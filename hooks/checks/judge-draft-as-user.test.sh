@@ -92,6 +92,16 @@ check "malformed command chain is skipped" "0" "$(calls)"
 
 
 
+start_stub allow
+OUT="$(bash_event s0 "NO_COLOR=1 gh pr comment 12 --body=ABC-123" | /bin/bash "$SCRIPT")"
+check "leading shell assignment preserves the draft" "<text> ABC-123 </text>" "$(hook_jq -r '.messages[1].content | gsub("\n"; " ")' "$TMP/calls" 2>/dev/null || true)"
+
+for redirection in '>/dev/null' '2>&1' '2>/dev/null'; do
+  start_stub allow
+  OUT="$(bash_event s0 "gh pr comment 12 --body 'Fix ABC-123' $redirection" | /bin/bash "$SCRIPT")"
+  check "output redirect $redirection preserves the draft" "<text> Fix ABC-123 </text>" "$(hook_jq -r '.messages[1].content | gsub("\n"; " ")' "$TMP/calls" 2>/dev/null || true)"
+done
+
 # 2. gh pr comment with --body + recorded BLOCK warns with PreToolUse context.
 start_stub block "bare ticket key ABC-123 needs a link"
 OUT="$(bash_event s1 "gh pr comment 12 --body 'Fix ABC-123 for @sam'" | /bin/bash "$SCRIPT" 2>"$TMP/err")"

@@ -59,6 +59,7 @@ case "$HOOK_TOOL_NAME" in
       *) verdict_bypass "$HOOK_ID" "not a post-as-user command" ;;
     esac
     CWD="$(json_get "$INPUT" '.cwd' 2>/dev/null || true)"
+    # Draft extraction skips shell assignments and output redirects without running them.
     DRAFT="$(hook_python "$__HOOK_LIB_DIR/draft-post-command.py" "$CWD" <<<"$COMMAND" 2>/dev/null || true)"
     ;;
   mcp__*)

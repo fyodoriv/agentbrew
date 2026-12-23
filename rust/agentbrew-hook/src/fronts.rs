@@ -421,12 +421,20 @@ fn poll_loop_hint(cx: &Cx) -> Step<Decision> {
     fallback()
 }
 
+fn shell_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        let mut bytes = name.bytes();
+        bytes.next().is_some_and(|byte| byte == b'_' || byte.is_ascii_alphabetic())
+            && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
+    })
+}
+
 // The shell helper handles quoting and ambiguous syntax. The native screen
 // only skips calls on which it can rule out a posting command.
 fn might_post_draft(command: &str) -> bool {
     command.contains(['\'', '"', '\\', '$', '`', '#', '<', '>', '(', ')', '{', '}'])
         || command.split(['\n', ';', '&', '|']).any(|part| {
-            let executable = part.split_ascii_whitespace().next();
+            let executable = part.split_ascii_whitespace().find(|word| !shell_assignment(word));
             matches!(executable, Some("gh" | "slack" | "chat" | "send-message"))
         })
 }

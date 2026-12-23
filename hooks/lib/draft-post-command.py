@@ -6,17 +6,27 @@ import sys
 from pathlib import Path
 
 
-# Quotes and escapes are opaque to the command separators. Reject shell
-# constructs that could change what runs or what text the command receives.
+# Quotes and escapes are opaque to separators and output redirects.
+# Keep literal arguments intact and reject syntax that could supply a draft.
+QUOTED = r"""(?:'[^']*'|"(?:[^"\\$\x60]|\\[^$\x60\n])*")"""
+WORD_ATOM = rf"""(?:{QUOTED}|\\[^\n]|[^ \t\r\n;|&<>()'"\\$\x60#{{}}*?\[])"""
+ASSIGNMENTS = re.compile(rf"^(?:[ \t\r]*[A-Za-z_][A-Za-z0-9_]*={WORD_ATOM}*[ \t\r]+)+")
+OUTPUT_OPERATOR = r"(?:(?:(?<![^ \t\r\n;|&])[0-9]+)?(?:>>|>\||>)|&>>?)"
+OUTPUT_REDIRECT = rf"{OUTPUT_OPERATOR}[ \t]*(?:&(?:[0-9]+|-)|{WORD_ATOM}+)(?=[ \t\r\n;|&<>]|$)"
 SHELL_TOKEN = re.compile(
-    r"""(?P<quote>'[^']*'|"(?:[^"\\$`]|\\[^$`\n])*")"""
-    r"""|(?P<escape>\\[\s\S])|(?P<separator>&&|\|\||[;\n|])"""
-    r"""|(?P<unclear>["'$`#&<>(){}*?\[~])"""
+    rf"(?P<quote>{QUOTED})|(?P<escape>\\[\s\S])|(?P<output>{OUTPUT_REDIRECT})"
+    r"|(?P<separator>&&|\|\||[;\n|])"
+    r"""|(?P<unclear>["'$\x60#&<>(){}*?\[~])"""
 )
 CONTROL_WORDS = {
     "if", "then", "elif", "else", "fi", "for", "while", "until", "do", "done",
     "case", "esac", "select", "function", "!",
 }
+
+
+def command_words(command):
+    # Remove assignments while their names and equals signs are still unquoted.
+    return shlex.split(ASSIGNMENTS.sub("", command, count=1))
 
 
 def split_commands(command):
@@ -28,18 +38,20 @@ def split_commands(command):
         kind = token.lastgroup
         if kind == "unclear":
             raise ValueError("unsupported shell syntax")
-        if kind == "separator" or token[0] == "\\\n":
+        if kind in ("separator", "output") or token[0] == "\\\n":
             pieces.append(command[start:token.start()])
             start = token.end()
+            if kind == "output":
+                pieces.append(" ")
             if kind == "separator":
-                words = shlex.split("".join(pieces))
+                words = command_words("".join(pieces))
                 if words:
                     commands.append(words)
                     needs_command = token[0] in ("&&", "||", "|")
                 elif token[0] != "\n":
                     raise ValueError("unexpected command separator")
                 pieces.clear()
-    words = shlex.split("".join(pieces) + command[start:])
+    words = command_words("".join(pieces) + command[start:])
     if words:
         commands.append(words)
     elif needs_command:

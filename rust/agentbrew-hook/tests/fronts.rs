@@ -351,6 +351,42 @@ fn a_command_a_hook_may_stop_reaches_its_script() {
     check_all(&hooks, &cases_for, &nothing);
 }
 
+fn assert_draft_reaches_runner(command: &str) {
+    let scratch = Scratch::new();
+    let checks = checks_dir();
+    let mut native = Command::new(BIN);
+    native.args(["run", "judge-draft-as-user"]);
+    let outcome = run(
+        native,
+        &scratch,
+        "draft.jsonl",
+        &[
+            ("AGENTBREW_HOOK_SCRIPTS_DIR", checks.to_str().unwrap()),
+            ("AGENTBREW_JUDGE_OLLAMA_URL", "fixture-disabled"),
+        ],
+        bash_call(command).as_bytes(),
+    );
+    assert_eq!(outcome.code, Some(0), "{command}: {outcome:?}");
+    // The runner produces an allow decision when it refuses the fixture URL.
+    // A bypass means the draft never reached it.
+    assert!(
+        outcome.rows.iter().any(|row| row.contains(r#""reason":"fail-open""#)),
+        "{command}: {outcome:?}"
+    );
+}
+
+#[test]
+fn a_draft_with_an_assignment_reaches_the_runner() {
+    assert_draft_reaches_runner("NO_COLOR=1 gh pr comment 12 --body=ABC-123");
+}
+
+#[test]
+fn a_draft_with_an_output_redirect_reaches_the_runner() {
+    for redirect in [">/dev/null", "2>&1", "2>/dev/null"] {
+        assert_draft_reaches_runner(&format!("gh pr comment 12 --body 'Fix ABC-123' {redirect}"));
+    }
+}
+
 fn edit_call(tool: &str, path: &str, text: &str) -> String {
     let key = if tool == "Write" { "content" } else { "new_string" };
     format!(

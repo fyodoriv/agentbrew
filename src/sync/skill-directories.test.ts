@@ -162,6 +162,23 @@ describe("Agentfile skillDirectories", () => {
     await syncSkills({ quiet: true });
     for (const host of hosts) expect(existsSync(linked(host, "first-local-fixture"))).toBe(false);
   });
+  it("drops a conflict when a link into the declared folder loses its target", async () => {
+    const f = fixture();
+    const dest = linked(".codex", "first-local-fixture");
+    mkdirSync(join(homedir(), ".codex", "skills"), { recursive: true });
+    symlinkSync(f.first, dest);
+    declare(f.owner, [f.root]);
+
+    await syncSkills({ quiet: true });
+    expect(loadManifest().localSkillConflicts).toContain(dest);
+    rmSync(f.first, { recursive: true });
+
+    await syncSkills({ quiet: true });
+    await syncSkills({ quiet: true });
+    expect(lstatSync(dest, { throwIfNoEntry: false })).toBeUndefined();
+    expect(loadManifest().localSkillConflicts).toEqual([]);
+  });
+
   it("clears owner conflict protection only after observing the destination absent", async () => {
     const f = fixture();
     declare(f.owner, [f.root]);

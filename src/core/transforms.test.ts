@@ -188,6 +188,16 @@ describe("resolveTransform('gemini') — TOML round-trip", () => {
     expect(parsed.prompt).not.toContain("<!--");
   });
 
+  it.each([
+    ["CRLF", "\r\n", "CRLF", "CRLF"],
+    ["quoted YAML description", "\n", '"Quoted desc"', "Quoted desc"],
+  ])("parses %s frontmatter", (_name, newline, rawDescription, description) => {
+    const content = ["---", `description: ${rawDescription}`, "---", "Prompt body."].join(newline);
+    const parsed = parseGemini(content);
+    expect(parsed.description).toBe(description);
+    expect(parsed.prompt.trim()).toBe("Prompt body.");
+  });
+
   it("description with double quotes survives parse (escape correctness)", () => {
     const content = `---
 description: Say "hello" world

@@ -152,6 +152,23 @@ describe("syncSkills", () => {
     expect(lstatSync(join(claudeSkillsDir, "debug")).isSymbolicLink()).toBe(true);
   });
 
+  it("deploys the higher-ranked skill from a case-only name clash and warns once", async () => {
+    const lower = join(testDir, "lower");
+    createSkill(minskySkillsDir, "Review");
+    createSkill(lower, "review");
+    const state = loadState();
+    if (!state) throw new Error("Fixture state missing");
+    state.skillSourceDirs?.push({ label: "lower", path: lower });
+
+    const result = await syncSkills({ quiet: true });
+
+    expect(result.skillCount).toBe(1);
+    expect(readdirSync(claudeSkillsDir)).toEqual(["Review"]);
+    expect(readlinkSync(join(claudeSkillsDir, "Review"))).toBe(join(minskySkillsDir, "Review"));
+    const warnings = vi.mocked(console.error).mock.calls.filter(([message]) => /Name clash/.test(String(message)));
+    expect(warnings).toEqual([[expect.stringMatching(/Review.*minsky.*lower/)]]);
+  });
+
   it("keeps a missing skipped-source link and installed copy while deploying healthy skills", async () => {
     const checkout = join(testDir, "retained");
     const source = join(checkout, "skills", "debug");

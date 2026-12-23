@@ -34,5 +34,5 @@ jobs:
           cat pull-control.log
           git restore -- src/mcp/mcp-git.ts
           test "$status" -eq 1
-          grep -F 'expect(head(dir)).toBe(head(source))' pull-control.log
+          LC_ALL=C sed -E $'s/\033\\[[0-9;]*m//g' pull-control.log | grep -F 'expect(head(dir)).toBe(head(source))'
           echo 'Confirmed red control when the cached checkout never pulls'

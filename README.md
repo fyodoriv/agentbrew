@@ -391,7 +391,8 @@ Sync keeps dirs owned by other Agentfiles or added by hand. It also keeps dirs r
 
 On macOS, `agentbrew setup opencode` checks which local processes could
 serve the Ollama endpoint. It reuses one healthy server and reports competing
-processes before starting a service. Existing services stay running. Use
+processes before starting a service. Existing services stay running, but
+agentbrew's own launcher reloads when its settings change. Use
 `agentbrew setup opencode --dry-run` for the same readiness check without setup.
 
 OpenCode's local Ollama bootstrap is separate from `defaultModel`. On V2 it writes `providers.ollama` with `reasoning_effort: "none"` for the selected model and removes the legacy provider and implicit small-model selection, so Qwen3 does not spend the readiness budget on reasoning or an implicit secondary model. On machines with at least 32 GB of memory it sets Qwen3's 40,960-token context and a 4,096-token output default; smaller-memory profiles keep their lower context bound. Automatic compaction is off for Qwen3 because the fixed instructions and tools can trigger a character-based compaction estimate in a fresh session; manual compaction remains available. Existing output limits, non-Qwen models, and other compaction choices are preserved. V1 keeps its existing provider shape.

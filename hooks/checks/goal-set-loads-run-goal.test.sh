@@ -122,10 +122,16 @@ marker_check "the new goal requires a fresh contract" 1
 printf '%s\n' old >"$RUN_GOAL_STATE_DIR/s.paths"
 printf '%s\n' active >"$RUN_GOAL_STATE_DIR/peer.contract.md"
 printf '%s\n' active >"$RUN_GOAL_STATE_DIR/peer.paths"
-touch -t 200001010000 "$RUN_GOAL_STATE_DIR/peer.paths"
+cp "$RUN_GOAL_STATE_DIR/peer.contract.md" "$FIXTURE_ROOT/peer-contract"
+touch -t 200001010000 "$RUN_GOAL_STATE_DIR/peer.contract.md" "$RUN_GOAL_STATE_DIR/peer.paths"
 check "new goal with stale paths" "/goal new path scope" 1
 paths_check "new goal clears the previous frozen paths" s.paths 0
 paths_check "new goal preserves another active session's older frozen paths" peer.paths 1
+if cmp -s "$RUN_GOAL_STATE_DIR/peer.contract.md" "$FIXTURE_ROOT/peer-contract"; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("new goal preserves another active session's older contract contents")
+fi
 printf '%s\n' old >"$RUN_GOAL_STATE_DIR/s.paths"
 check "clear with stale paths" "/goal clear" 0
 paths_check "goal clear clears the previous frozen paths" s.paths 0

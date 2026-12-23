@@ -1644,6 +1644,50 @@ edit_row() { # session, tool, path
     input:(if $n == "NotebookEdit" then {notebook_path:$f} else {file_path:$f} end)}]}}' >>"$ROOT/$1.jsonl"
 }
 git_repo() { mkdir -p "$1" && GIT_CONFIG_GLOBAL=/dev/null git -C "$1" init -q; }
+group_lifecycle() {
+goal repeat "Goal result: met"
+new_goal_row repeat $'ship it\nwith proof'
+printf 'ship it\nwith proof\n' >"$RUN_GOAL_STATE_DIR/repeat.owner.md"
+panel repeat 9 9 9
+expect "judges reach consensus before the condition repeats" 0 "$(run repeat)"
+new_goal_row repeat $'  ship it\nwith proof  '
+expect "repeating the same condition keeps its verdicts" 0 "$(run repeat)"
+new_goal_row repeat ""
+expect "checking goal status keeps its verdicts" 0 "$(run repeat)"
+
+goal changed "Goal result: met"
+new_goal_row changed "ship it"
+# Use the next condition in the prompt so only the scope can reject it.
+printf 'ship something else\n' >"$RUN_GOAL_STATE_DIR/changed.owner.md"
+panel changed 9 9 9
+new_goal_row changed "ship something else"
+expect "a different condition excludes matching verdicts from the prior goal" 2 "$(run changed)"
+
+goal cleared "Goal result: met"
+new_goal_row cleared "ship it"
+printf 'ship it\n' >"$RUN_GOAL_STATE_DIR/cleared.owner.md"
+panel cleared 9 9 9
+new_goal_row cleared "CLEAR"
+new_goal_row cleared "ship it"
+expect "setting the same condition after clearing needs new verdicts" 2 "$(run cleared)"
+
+local outside="$ROOT/other/lib.sh" out
+git_repo "$ROOT/other"
+printf 'edit\n' >"$outside"
+goal edited "Goal result: met"
+new_goal_row edited "ship it"
+printf 'ship it\n' >"$RUN_GOAL_STATE_DIR/edited.owner.md"
+edit_row edited Edit "$outside"
+new_goal_row edited "ship it"
+panel edited 9 9 9
+out="$(run_out edited)"
+check "repeating the same condition keeps its earlier edits" grep -Fq "this goal changed: $outside" <<<"$out"
+new_goal_row edited "ship something else"
+printf 'ship something else\n' >"$RUN_GOAL_STATE_DIR/edited.owner.md"
+panel edited 9 9 9
+expect "a different condition excludes earlier edits" 0 "$(run edited)"
+}
+
 group_editscope() {
 OTHER="$ROOT/other"; git_repo "$OTHER"; echo "x" >"$OTHER/lib.sh"; printf 'build/\n' >"$OTHER/.gitignore"
 mkdir -p "$OTHER/build"; echo "x" >"$OTHER/build/out.js"
@@ -1835,7 +1879,7 @@ STUB
 }
 
 # Slowest groups first, so the last groups to start are short ones.
-ALL_GROUPS="scope scope_pull path_read rounds giveup2 round10 round6 giveup models background_wait scores nextstep background notify cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin editscope labels overseer"
+ALL_GROUPS="scope scope_pull path_read rounds giveup2 round10 round6 giveup models background_wait scores nextstep background notify cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin lifecycle editscope labels overseer"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

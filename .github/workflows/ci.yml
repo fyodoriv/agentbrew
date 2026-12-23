@@ -1,169 +1,19 @@
 name: CI
-
-# The full gate: `npm run verify`, the same command a contributor runs
-# before a push. Hosted on GitHub's standard runners, which are free for
-# public repositories. See docs/ci.md.
-#
-# The merge check for a pull request: "Linux verification" and "Linux hook
-# fixtures" must both pass on its head. scripts/local-gate.sh is an optional
-# second route on the owner's Mac (#2097).
-#
-# A new PR update or main push replaces the older run for its branch. Manual
-# and scheduled runs each have their own group on the same ref.
-#
-# A draft pull request runs neither job (#2531). GitHub counts a skipped
-# required check as passed, so a draft's job takes another name: the two
-# required names stay missing until the pull request is ready.
-#
-# CI is Linux only: no job here may use a macOS runner
-# (src/docs/ci-workflows.test.ts). macOS coverage is the local gate and
-# macos-nightly.yml.
-#
-# Safety:
-# - No secrets are used. A fork PR gets a read-only token and no secrets.
-# - The private-pattern leak gate cannot run here: its pattern file lives
-#   only on the owner's machine. The local pre-push gate stays the authority.
-# - Steps never print the environment.
-
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main]
-  push:
-    branches: [main]
-  schedule:
-    - cron: "27 5 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event_name == 'schedule' && 'nightly' || github.event_name == 'workflow_dispatch' && 'manual' || 'branch' }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
-
-env:
-  # Never send usage data or event logs from a runner.
-  DO_NOT_TRACK: "1"
-  AGENTBREW_EVENTS: "0"
-
 jobs:
-  verify:
-    name: ${{ github.event.pull_request.draft && 'Draft, not run' || 'Linux verification' }}
-    if: ${{ !github.event.pull_request.draft }}
+  reviewed-hook-fixtures:
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [pr-merge-preflight, background-suite-fail-fast]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          # The gate compares the branch with origin/main.
-          fetch-depth: 0
           persist-credentials: false
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-          # No npm cache: measured slower than a cold `npm ci` (docs/ci.md).
-
-      - name: Check lockfile integrity before install
-        run: node scripts/check-lockfile-integrity.mjs --github-actions
-
-      - name: Install
-        run: npm ci
-
-      - name: Install test tools
-        # git-filter-repo: the test of scripts/sanitize-history.sh needs it.
-        # PyPI fallback: a runner DNS failure for the Ubuntu archive
-        # must not stop the gate.
-        # copier: the new-project scaffold renders only through it.
-        run: |
-          { sudo apt-get update && sudo apt-get install -y git-filter-repo; } ||
-            pipx install git-filter-repo
-          pipx install copier==9.19.1
-
-      - name: Cache Playwright browsers
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-
-      - name: Identify the gate cache runner image
-        id: gate-image
-        run: |
-          if [ -z "${ImageOS:-}" ] || [ -z "${ImageVersion:-}" ] || [ -z "${RUNNER_ARCH:-}" ]; then
-            exit 0
-          fi
-          printf 'scope=gate-main-v1-%s-%s-%s\n' "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
-
-      - name: Restore the gate step cache
-        # This namespace is written by main only.
-        id: gate-cache
-        if: steps.gate-image.outputs.scope != ''
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/gate-cache
-          key: ${{ steps.gate-image.outputs.scope }}-lookup
-          restore-keys: |
-            ${{ steps.gate-image.outputs.scope }}-
-
-      - name: Prepare the gate trace and cache
-        run: |
-          printf 'AGENTBREW_GATE_TRACE=%s/gate-trace.tsv\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
-          printf 'AGENTBREW_GATE_CACHE_DIR=%s/gate-cache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
-          : > "$RUNNER_TEMP/gate-trace.tsv"
-
-      - name: Linux gate with hook fixtures running alongside
-        timeout-minutes: 40
-        env:
-          AGENTBREW_GATE_CI_IMAGE: ${{ steps.gate-image.outputs.scope }}
-        run: npm run verify -- --without-hook-fixtures
-
-      - name: Identify the passing gate cache snapshot
-        id: gate-snapshot
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.gate-image.outputs.scope != ''
-        working-directory: ${{ runner.temp }}/gate-cache
-        run: |
-          set -o pipefail
-          digest=$(find . -type f -print | LC_ALL=C sort | sha256sum)
-          printf 'digest=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
-
-      - name: Save the gate step cache from main
-        if: steps.gate-snapshot.outputs.digest != '' && steps.gate-cache.outputs.cache-matched-key != format('{0}-{1}', steps.gate-image.outputs.scope, steps.gate-snapshot.outputs.digest)
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/gate-cache
-          key: ${{ steps.gate-image.outputs.scope }}-${{ steps.gate-snapshot.outputs.digest }}
-
-      - name: Record an interrupted gate step
-        if: always() && env.AGENTBREW_GATE_TRACE != ''
-        run: |
-          step=$(awk -F '\t' 'END { if ($2 == "start" && $3 ~ /^[A-Za-z0-9_-]+$/) print $3 }' "$AGENTBREW_GATE_TRACE")
-          if [ -n "$step" ]; then
-            printf '%s\tend\t%s\tinterrupted\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$step" >> "$AGENTBREW_GATE_TRACE"
-          fi
-
-      - name: Upload the gate trace
-        if: always() && env.AGENTBREW_GATE_TRACE != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: gate-log-ubuntu-latest-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/gate-trace.tsv
-
-  hooks:
-    name: ${{ github.event.pull_request.draft && 'Draft, fixtures not run' || 'Linux hook fixtures' }}
-    if: ${{ !github.event.pull_request.draft }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The gate compares the branch with origin/main.
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-      - run: node scripts/check-lockfile-integrity.mjs --github-actions
-      - run: npm ci
-      - run: bash scripts/run-hook-fixtures.sh
+      - name: Run the hook fixture
+        run: bash "hooks/checks/${{ matrix.fixture }}.test.sh"

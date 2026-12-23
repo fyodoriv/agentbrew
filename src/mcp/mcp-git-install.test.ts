@@ -1132,7 +1132,10 @@ describe("isolated candidate boundary", { timeout: REAL_GIT_TIMEOUT_MS }, () => 
         () => finish(new Error(`fixture setup: no readiness signal at ${path}`)),
         overlapWatchdogMs,
       );
+      let settled = false;
       function finish(error?: unknown) {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
         watcher.close();
         if (error) reject(error);
@@ -1562,8 +1565,14 @@ describe("isolated candidate boundary", { timeout: REAL_GIT_TIMEOUT_MS }, () => 
         await waitForOverlap(readyB, second, true);
       } finally {
         writeFileSync(release, "release");
-        codes = [await closedWithin(first, overlapWatchdogMs)];
-        if (second) codes.push(await closedWithin(second, overlapWatchdogMs));
+        const installers = second ? [first, second] : [first];
+        try {
+          codes = await Promise.all(installers.map((run) => closedWithin(run, 25_000)));
+        } finally {
+          for (const run of installers) {
+            if (run.child.exitCode === null && run.child.signalCode === null) run.child.kill();
+          }
+        }
       }
       expect(codes.length, "both requested invocations have results").toBe(2);
       expect(

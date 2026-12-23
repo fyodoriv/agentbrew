@@ -513,7 +513,7 @@
       "description": "Theory: we believe every skill in every agent removes \"works in Claude only\" surprises. Success: ≤ 0. Pivot: > 10 after the sync change: the sync model is wrong, so fix it upstream. See revamp/METRICS.md."
     },
     {
-      "name": "Revamp S12: get rules and commands rendered by Rulesync without losing hand edits",
+      "name": "Revamp S12: get my rules and commands in every agent, with no wrapper",
       "order": 14,
       "query": {
         "kind": "DataVisualizationNode",
@@ -542,7 +542,7 @@
           ]
         }
       },
-      "description": "Theory: we believe Rulesync can render our rules, so our delegates can go. Success: ≤ 0. Pivot: > 3, or upstream declines: keep our renderer and file the gap. See revamp/METRICS.md."
+      "description": "Theory: we believe writing rules and commands ourselves lets the wrappers go. The count keeps mcp-delegate.ts: it holds our own logic, and row X07 does not cover it (proposal D13). Success: ≤ 0. Pivot: > 3: more wrappers than at the start, so remove the new one. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S13: let stock tools look after my Mac",

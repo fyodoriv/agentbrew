@@ -38,7 +38,7 @@ U2	question	Each adopted or piloted tool in the required S22 agents	agent	#1673	
 U3	question	Hooks outside Claude Code, Codex and OpenCode need a fallback	agent	#1702	open, before M6	M6	none before M6
 U4	question	Our real private pattern in gitleaks' regex engine	agent	#1703	open, before M8	M8	none before M8
 U5	question	career-ops and the Rust identity crate for Outlook sign-in (X22)	agent	#1704	open, before M11	M11	none before M11
-U6	question	Where /schedule runs, and whether ruler supports hooks	-	-	dropped: no schedule (your call, 2026-12-07); ruler is not adopted (Rulesync is)	-	none
+U6	question	Where /schedule runs, and whether ruler supports hooks	-	-	dropped: no schedule (your call, 2026-12-07); ruler is not adopted (agentbrew writes rules itself, decision D14)	-	none
 U7	question	apm with a real private HTTPS overlay host	-	-	dropped: apm is not adopted	-	none
 U8	question	How much repair time a freeze really costs (4-week freeze trial)	-	-	dropped: the M15 outcome check measures your minutes instead	-	none
 U9	question	Who filed the issues behind issue-linked commits	story S05	#1682	answered: S05 needs a tasks.md issue in the PR's own repo	-	none

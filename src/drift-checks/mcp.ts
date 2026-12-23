@@ -281,9 +281,6 @@ function checkMcpDriftForAgent(
  * skipped writing them. `AGENTBREW_ONLY_MCP_AGENTS` carve-outs (overlay-desktop, copilot,
  * opencode, kiro, amp) are still drift-checked because native sync still
  * writes their configs.
- *
- * Mirrors the rules-to-ai-rules slice 4 precedent: see the canary skip
- * in `checkRulesDrift` (`src/drift-checks/rules.ts`).
  */
 function isNativeMcpAgentName(name: string): boolean {
   return !MCP_INTERSECTION_AGENTS.has(name);

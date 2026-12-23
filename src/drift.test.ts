@@ -51,47 +51,19 @@ vi.mock("./manifest.js", () => ({
 }));
 
 vi.mock("./sync/rules-sync.js", async (importOriginal) => {
-  // Re-export the real CANARY_DELEGATED_AGENTS Set so the slice 4 skip
-  // check in checkRulesDrift sees the actual CANARY_DELEGATED_AGENTS set; mock only
-  // the I/O-facing helpers.
+  // Mock only the I/O-facing helpers.
   const real = await importOriginal<typeof import("./sync/rules-sync.js")>();
   return {
-    CANARY_DELEGATED_AGENTS: real.CANARY_DELEGATED_AGENTS,
     chooseRulesFileWriters: real.chooseRulesFileWriters,
     loadSharedRules: vi.fn(() => undefined),
     extractManagedSection: vi.fn(() => undefined),
-    collectCanaryDelegation: vi.fn(() => new Map()),
   };
 });
 
-// Slice 4 of `delegate-commands-to-ai-rules`: mirror the rules-sync
-// pattern above for command-sync. Re-export the real
-// CANARY_DELEGATED_AGENTS Set so the drift-checks/commands.ts slice 4
-// skip check sees the canary agents; stub `collectCanaryDelegation`
-// to return content for both canaries so the drift surface still
-// includes them (and the existing assertions for canary drift still
-// fire). Tests that need the "canary skips drift" path can override
-// the stub per-test.
-vi.mock("./sync/command-sync.js", async (importOriginal) => {
-  const real = await importOriginal<typeof import("./sync/command-sync.js")>();
-  return {
-    ...real,
-    getAllSourceCommands: vi.fn(() => []),
-    collectCanaryDelegation: vi.fn((targets: ReadonlyArray<{ agentName: string }>) => {
-      const result = new Map<string, Map<string, string>>();
-      for (const t of targets) {
-        if (real.CANARY_DELEGATED_AGENTS.has(t.agentName)) {
-          // Empty inner Map is enough — drift check just asks
-          // "does this canary appear in delegation?" not "what
-          // content?". An empty inner Map signals "delegated, no
-          // skip" which matches sync's happy-path semantics.
-          result.set(t.agentName, new Map());
-        }
-      }
-      return result;
-    }),
-  };
-});
+vi.mock("./sync/command-sync.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./sync/command-sync.js")>()),
+  getAllSourceCommands: vi.fn(() => []),
+}));
 
 vi.mock("./sync/agents-sync.js", async (importOriginal) => ({
   toCodexAgent: (await importOriginal<typeof import("./sync/agents-sync.js")>()).toCodexAgent,
@@ -323,8 +295,6 @@ describe("checkRulesDrift", () => {
   });
 
   it("reports drift when rules file has no managed section", () => {
-    // Slice 4: use a carve-out path (augment) because canaries skip drift
-    // without delegated content.
     // `sync-and-drift-honor-detected-agents`: also seed augment as detected
     // — checkRulesDrift now filters by detection.
     mockLoadState.mockReturnValue(makeState({ agents: [{ name: "augment", detected: true }] }));
@@ -339,10 +309,6 @@ describe("checkRulesDrift", () => {
     expect(result[0]).toMatchObject({ type: "rules", detail: "no managed section — rules not deployed" });
   });
 
-  // Slice 4: canary (delegated) agents skip drift detection when
-  // delegation is empty, so these tests target a carve-out agent path
-  // (`augment/guidelines`) — augment is NOT in CANARY_DELEGATED_AGENTS,
-  // so it still goes through the native-path shared-rules comparison.
   it("reports drift when rules file is unreadable", () => {
     mockLoadState.mockReturnValue(makeState({ agents: [{ name: "augment", detected: true }] }));
     mockExistsSync.mockImplementation((p) => {
@@ -420,9 +386,6 @@ describe("checkRulesDrift", () => {
     // skills listing. Sync compresses it before writing.
     // The deployed managed section is the transformed content. Drift must apply the same
     // transforms before comparing, otherwise it always flags false-positive drift.
-    //
-    // Slice 4: targeting a carve-out (augment) — canary agents skip drift
-    // when delegation is empty, so they wouldn't exercise this code path.
     const rawMerged = [
       "# Rules",
       "",
@@ -455,56 +418,6 @@ describe("checkRulesDrift", () => {
 
     // Before fix: drift reports "managed section out of date" because rawMerged !== transformed.
     // After fix: drift applies compressSkillsListing before compare.
-    expect(checkRulesDrift()).toEqual([]);
-  });
-
-  // Slice 4 regression guard: every canary agent (claude-code + 10 others)
-  // must skip drift when delegation returns empty. This matches syncRules'
-  // skip behavior and prevents false-positive drift reports for users
-  // without ai-rules installed.
-  it("slice 4: canary agents skip drift when delegated content is missing", () => {
-    mockLoadState.mockReturnValue(
-      makeState({
-        agents: [
-          { name: "claude-code", detected: true },
-          { name: "codex", detected: true },
-          { name: "gemini-cli", detected: true },
-          { name: "amp", detected: true },
-          { name: "cline", detected: true },
-          { name: "copilot", detected: true },
-          { name: "firebender", detected: true },
-          { name: "goose", detected: true },
-          { name: "kilo", detected: true },
-          { name: "roo-code", detected: true },
-        ],
-      }),
-    );
-    mockExistsSync.mockImplementation((p) => {
-      const path = String(p);
-      // All canary rulesFile targets exist on disk with stale content.
-      return (
-        path.includes("shared-rules") ||
-        path.includes("CLAUDE") ||
-        path.includes("codex/AGENTS") ||
-        path.includes("gemini/GEMINI") ||
-        path.includes("amp/AGENTS") ||
-        path.includes("cline/AGENTS") ||
-        path.includes("copilot/AGENTS") ||
-        path.includes("firebender/AGENTS") ||
-        path.includes("goose/AGENTS") ||
-        path.includes("kilocode/AGENTS") ||
-        path.includes("roo/AGENTS")
-      );
-    });
-    mockReadFileSync.mockImplementation((p) => {
-      const path = String(p);
-      if (path.includes("shared-rules")) return "fresh content";
-      return "# Header\n<!-- agentbrew:start -->\nstale\n<!-- agentbrew:end -->";
-    });
-    mockLoadSharedRules.mockReturnValue("fresh content");
-    mockExtractManagedSection.mockReturnValue("stale");
-    // collectCanaryDelegation mock returns empty Map → every canary skips.
-
     expect(checkRulesDrift()).toEqual([]);
   });
 });

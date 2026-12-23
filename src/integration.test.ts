@@ -5,7 +5,6 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -733,11 +732,6 @@ describe("commands lifecycle", () => {
     await syncCommands();
     log3.reset();
 
-    // Slice 4 of `delegate-commands-to-ai-rules`: canary agents are
-    // delegated to `ai-rules generate`. The
-    // assertion pivots to opencode — a carve-out agent that keeps the
-    // native source-read path. Verifies the carve-out path still
-    // deploys correctly post-slice-4.
     const opencodeCmd = join(TEST_HOME, ".config", "opencode", "commands", "hello.md");
     expect(existsSync(opencodeCmd)).toBe(true);
     expect(readFileSync(opencodeCmd, "utf-8")).toContain("description:");
@@ -922,11 +916,7 @@ describe("end-to-end sync flow", () => {
     expect(augmentRules).toContain("E2E Rules");
     expect(augmentRules).toContain("Always test");
 
-    // 8. Canary command agents delegate to ai-rules and skip when it is
-    // missing. We assert on the opencode carve-out path, which is
-    // unaffected by that.
-
-    // 9. Verify opencode command (carve-out — keeps the native path).
+    // 8. Verify opencode command.
     const wsCmd = readFileSync(join(TEST_HOME, ".config", "opencode", "commands", "deploy.md"), "utf-8");
     expect(wsCmd).toContain("description: Deploy app");
 
@@ -1152,24 +1142,6 @@ describe("clean-slate new user", () => {
     const detectedRulesFiles = AGENT_DEFINITIONS.filter(
       (a) => a.rulesFile && detectedNames.has(a.name) && !seenPaths.has(a.rulesFile) && seenPaths.add(a.rulesFile),
     );
-    // Delegated agents get their managed section from the `ai-rules` CLI.
-    // Without that CLI (a clean hosted runner) the sync skips them, so a
-    // file may keep zero managed sections. Two is wrong in both cases.
-    let aiRulesInstalled = true;
-    try {
-      execFileSync(process.env.AGENTBREW_AI_RULES_BIN ?? "ai-rules", ["--version"], { stdio: "ignore" });
-    } catch {
-      aiRulesInstalled = false;
-    }
-    const { AGENTBREW_ONLY_RULES_AGENTS } = await import("./core/rules-agent-map.js");
-    const real = (file: string): string => (existsSync(file) ? realpathSync(file) : file);
-    const nativeFiles = new Set(
-      AGENT_DEFINITIONS.filter(
-        (a) => a.rulesFile && detectedNames.has(a.name) && AGENTBREW_ONLY_RULES_AGENTS.has(a.name),
-      ).map((a) => real(expandHome(a.rulesFile ?? ""))),
-    );
-    const minManagedSections = (filePath: string): number =>
-      aiRulesInstalled || nativeFiles.has(real(filePath)) ? 1 : 0;
     for (const agent of detectedRulesFiles) {
       const filePath = expandHome(agent.rulesFile ?? "");
       if (!existsSync(filePath)) continue;
@@ -1177,7 +1149,7 @@ describe("clean-slate new user", () => {
       const managedStartCount = (content.match(/<!-- agentbrew:start -->/g) ?? []).length;
       const label = `${agent.name} (${agent.rulesFile}) should have exactly one managed section after sync 1`;
       expect(managedStartCount, label).toBeLessThanOrEqual(1);
-      expect(managedStartCount, label).toBeGreaterThanOrEqual(minManagedSections(filePath));
+      expect(managedStartCount, label).toBeGreaterThanOrEqual(1);
     }
 
     // Second sync — must be a no-op for the file-sharing modules.
@@ -1204,7 +1176,7 @@ describe("clean-slate new user", () => {
       const managedStartCount = (content.match(/<!-- agentbrew:start -->/g) ?? []).length;
       const label = `${agent.name} (${agent.rulesFile}) should have exactly one managed section after sync 2`;
       expect(managedStartCount, label).toBeLessThanOrEqual(1);
-      expect(managedStartCount, label).toBeGreaterThanOrEqual(minManagedSections(filePath));
+      expect(managedStartCount, label).toBeGreaterThanOrEqual(1);
     }
 
     // Cleanup
@@ -2550,9 +2522,8 @@ describe("Agentfile parse → apply → sync (US16)", () => {
 // 22b. Cross-repo Agentfile → sync → teammate gets same setup (US23)
 // ═══════════════════════════════════════════════════════════════════════════
 
-// Tests in this describe spawn the `ai-rules generate` subprocess via
-// `syncRules()` (and `mcpm` via `syncMcpServers()` for MCP carve-outs),
-// so they're I/O- and process-creation-heavy. They pass in <500 ms in
+// Tests in this describe spawn the `mcpm` subprocess via `syncMcpServers()`
+// for MCP carve-outs, so they're I/O- and process-creation-heavy. They pass in <500 ms in
 // isolation but flake under `npm run test:all` parallel load — the
 // `Agentfile with rules deploys to all agents on sync` test was observed
 // to time out at the default 5 s during PR #939's verify run. Match the
@@ -3389,8 +3360,8 @@ const SYNC_AND_REPAIR_TIMEOUT_MS = 30_000;
 
 describe("instructions drift after sync and fix (#1426)", () => {
   const PROJECT_DIR = join(TEST_HOME, "projects", "rule-layers");
-  // OpenCode is detected in this fixture and gets its rules natively (no
-  // ai-rules CLI needed), through its link to the canonical AGENTS.md.
+  // OpenCode is detected in this fixture and gets its rules natively,
+  // through its link to the canonical AGENTS.md.
   const OPENCODE_RULES = join(TEST_HOME, ".config", "opencode", "AGENTS.md");
   const agentfileWithRules = (rules: string[]) =>
     ["rules: |", ...rules.map((line) => (line ? `  ${line}` : ""))].join("\n");

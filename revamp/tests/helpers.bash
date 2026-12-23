@@ -80,7 +80,7 @@ PILOT_RESULTS="${REVAMP_PILOT_RESULTS:-$DATA_DIR/pilot-results.tsv}"
 read -r -a MAS_EXCLUDED_IDS <<<"${REVAMP_MAS_EXCLUDED_IDS:-497799835 310633997}"
 DEFAULTS_JSON="${REVAMP_DEFAULTS_JSON:-$DOTFILES/data/macos-defaults.json}"
 # Entry points the checks call. Each one is built by the milestone named in STORIES.md.
-RETAINED_RENDER="${REVAMP_RETAINED_RENDER:-agentbrew render-staging}"
+OWN_SYNC="${REVAMP_OWN_SYNC:-agentbrew sync --only rules,commands}"
 DOCTOR_CMD="${REVAMP_DOCTOR_CMD:-$DOTFILES/bin/dotfiles-doctor --module chezmoi --json}"
 DEFAULTS_REAPPLY="${REVAMP_DEFAULTS_REAPPLY:-$DOTFILES/bin/dotfiles-defaults-reapply}"
 # Folder tiles bin/setup-dock puts in the Dock today; X13 must keep them.
@@ -720,41 +720,27 @@ check_issue_body_lint() {
   done
 }
 
-# -- X07: Rulesync renders a rule and a command into staging; hand edits stay.
-render_fixture() { # dir marker -> a project with one rule and one command, and a hand-edited home file
-  mkdir -p "$1/proj/.rulesync/rules" "$1/proj/.rulesync/commands" "$1/home/.claude"
-  printf -- '---\nroot: true\ntargets: ["*"]\n---\nrule-%s\n' "$2" >"$1/proj/.rulesync/rules/overview.md"
-  printf -- '---\ntargets: ["*"]\ndescription: fixture\n---\ncommand-%s\n' "$2" >"$1/proj/.rulesync/commands/revamp-fixture.md"
-  printf 'hand edit\n' >"$1/home/.claude/CLAUDE.md"; cp "$1/home/.claude/CLAUDE.md" "$1/hand-before"
-}
-
-rendered_ok() { # dir where marker
-  grep -rqs --exclude-dir=.rulesync "rule-$3" "$2" || { red "the renderer wrote no rule"; return; }
-  grep -rqs --exclude-dir=.rulesync "command-$3" "$2" || { red "the renderer wrote no command"; return; }
-  cmp -s "$1/hand-before" "$1/home/.claude/CLAUDE.md" || { red "the renderer changed a hand-edited file outside staging"; return; }
-}
-
-check_rulesync_render() {
-  command -v rulesync >/dev/null 2>&1 || { red "rulesync is not installed"; return; }
+# -- X07: agentbrew writes a rule and a command itself; hand edits stay.
+check_own_writer() {
   local t m
-  t="$(scratch)" || return; m="$RANDOM$RANDOM"; render_fixture "$t" "$m"
-  (cd "$t/proj" && HOME="$t/home" rulesync generate --targets claudecode --features rules,commands >/dev/null 2>&1) \
-    || { red "rulesync generate failed on a one-rule, one-command fixture"; return; }
-  rendered_ok "$t" "$t/proj" "$m"
-}
-
-# X07 fallback: our own delegates stay tracked and still render both kinds.
-check_retained_renderer() {
-  local f t m rc
-  for f in src/sync/rules-delegate.ts src/sync/commands-delegate.ts; do
-    tracked "$AGENTBREW" "$f"; rc=$?
-    case "$rc" in 0) ;; 1) red "the kept renderer is gone: $f"; return ;; *) incomplete "cannot read the agentbrew file list"; return ;; esac
-  done
-  t="$(scratch)" || return; m="$RANDOM$RANDOM"; render_fixture "$t" "$m"
-  # shellcheck disable=SC2086  # the entry point may carry arguments
-  (cd "$t/proj" && HOME="$t/home" $RETAINED_RENDER "$t/proj" "$t/stage" >/dev/null 2>&1) \
-    || { red "the kept renderer ($RETAINED_RENDER) failed on the fixture"; return; }
-  rendered_ok "$t" "$t/stage" "$m"
+  gone "$AGENTBREW" src/sync/rules-delegate.ts || return
+  gone "$AGENTBREW" src/sync/rulesync-render.ts || return
+  gone "$AGENTBREW" src/sync/commands-delegate.ts || return
+  t="$(scratch)" || return; m="$RANDOM$RANDOM"
+  mkdir -p "$t/.config/agentbrew/commands" "$t/.claude"
+  printf 'rule-%s\n' "$m" >"$t/.config/agentbrew/shared-rules.md"
+  printf 'command-%s\n' "$m" >"$t/.config/agentbrew/commands/revamp-fixture.md"
+  printf 'catalogVersion: fixture\nsources: []\nmcpServers: []\nagents:\n  - name: claude-code\n    detected: true\n    skillsDir: ~/.claude/skills\n' \
+    >"$t/.config/agentbrew/state.yaml"
+  printf 'hand edit\n' >"$t/.claude/CLAUDE.md"
+  # shellcheck disable=SC2086  # the entry point carries arguments
+  # A config override would send the sync into a live profile, so clear them all.
+  (cd "$t" && env -u AGENTBREW_DIR -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u XDG_CONFIG_HOME -u XDG_STATE_HOME \
+    HOME="$t" AGENTBREW_EVENTS=0 $OWN_SYNC >/dev/null 2>&1) \
+    || { red "agentbrew sync failed on a one-rule, one-command fixture"; return; }
+  grep -qs "rule-$m" "$t/.claude/CLAUDE.md" || { red "agentbrew wrote no rule"; return; }
+  grep -qxF 'hand edit' "$t/.claude/CLAUDE.md" || { red "agentbrew dropped a hand edit"; return; }
+  grep -qsxF "command-$m" "$t/.claude/commands/revamp-fixture.md" || { red "agentbrew wrote no command"; return; }
 }
 
 # -- X08: LaunchAgent handover. data/launchd-label-map.tsv:
@@ -2119,7 +2105,7 @@ story_S11() {
   aider_reads_agents_md "$HOME_DIR/.aider.conf.yml" || { red "$HOME_DIR/.aider.conf.yml has no read: entry for AGENTS.md"; return; }
 }
 
-story_S12() { rows_story "Rulesync render-only (X07)" X07; }
+story_S12() { rows_story "Own rules and commands writer (X07)" X07; }
 
 story_S13() { rows_story "stock Mac tools" X01 X08 X10 X13 X14 X17 X18 X19; }
 

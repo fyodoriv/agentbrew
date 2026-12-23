@@ -331,8 +331,7 @@ describe("loadAgentDefinitions", () => {
     const copilot = loadAgentDefinitions().find((d) => d.name === "copilot");
     expect(copilot?.skillsDir).toBe("~/.copilot/skills");
     expect(copilot?.mcpConfig).toContain("mcp.json");
-    // Slice 3c of `delegate-rules-to-ai-rules` adds a user-global
-    // rulesFile at ~/.copilot/AGENTS.md. Copilot reads project-local
+    // agentbrew has a user-global rulesFile at ~/.copilot/AGENTS.md. Copilot reads project-local
     // `.github/copilot-instructions.md` today; the user-global path
     // exists for consistency with agentbrew's convention and as an
     // upstream-contribution target.
@@ -340,9 +339,8 @@ describe("loadAgentDefinitions", () => {
   });
 
   it("slice 3c — free-capability gain agents in agents.yaml have rulesFile set", () => {
-    // Added by slice 3c of `delegate-rules-to-ai-rules`. ai-rules writes
-    // project-local AGENTS.md for each; agentbrew deploys the wrapped
-    // output to the user-global paths listed here. firebender + kilo
+    // agentbrew deploys the managed section to the user-global paths
+    // listed here. firebender + kilo
     // graduated from experimental to host rulesFile (the
     // "experimental ⇒ skills-only" invariant forbids any other sync
     // surface on experimental agents).

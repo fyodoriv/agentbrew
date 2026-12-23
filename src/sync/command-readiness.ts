@@ -5,13 +5,7 @@ import { loadState } from "../state.js";
 import { AGENT_DEFINITIONS } from "../types.js";
 import { expandHome } from "../utils.js";
 import { type CommandSkillSource, codexCommandSkillDrift, codexCommandSkillName } from "./codex-command-skills.js";
-import {
-  collectCanaryDelegation,
-  computeCommandsDiff,
-  getCommandSourceInventory,
-  getCommandTargets,
-  remapFilename,
-} from "./command-sync.js";
+import { computeCommandsDiff, getCommandSourceInventory, getCommandTargets, remapFilename } from "./command-sync.js";
 
 type ReadinessStatus = "ready" | "missing" | "stale" | "kept" | "unavailable";
 interface TargetReadiness {
@@ -40,7 +34,6 @@ function nativeReadiness(source: CommandSkillSource, skillsDir: string, manifest
 function legacyReadiness(
   source: CommandSkillSource,
   target: ReturnType<typeof getCommandTargets>[number],
-  delegated: ReturnType<typeof collectCanaryDelegation>,
   manifest: Manifest,
 ): TargetReadiness {
   const dir = expandHome(target.dir);
@@ -62,9 +55,8 @@ function legacyReadiness(
       },
     ],
     { prune: false },
-    delegated,
   )[0];
-  if (diff.skipped) return result(target.agentName, path, diff.skipReason === "no-dir" ? "missing" : "unavailable");
+  if (diff.skipped) return result(target.agentName, path, "missing");
   if (actual === undefined) return result(target.agentName, path, existsSync(path) ? "unavailable" : "missing");
   return result(target.agentName, path, diff.actions.length === 0 ? "ready" : changedStatus([path], manifest));
 }
@@ -77,7 +69,6 @@ export function commandReadiness() {
   const targets = getCommandTargets().filter(
     (target) => detected.has(target.agentName) && target.agentName !== "codex",
   );
-  const delegated = collectCanaryDelegation(targets, sources);
   const codex = detected.has("codex") ? AGENT_DEFINITIONS.find((agent) => agent.name === "codex") : undefined;
   const manifest = loadManifest();
   return {
@@ -86,7 +77,7 @@ export function commandReadiness() {
       filename: source.filename,
       sourcePath: source.sourcePath,
       targets: [
-        ...targets.map((target) => legacyReadiness(source, target, delegated, manifest)),
+        ...targets.map((target) => legacyReadiness(source, target, manifest)),
         ...(codex ? [nativeReadiness(source, expandHome(codex.skillsDir), manifest)] : []),
       ],
     })),

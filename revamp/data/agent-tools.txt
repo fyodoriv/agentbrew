@@ -5,4 +5,3 @@ mcp
 guard-hooks
 handoff
 analyze
-rulesync

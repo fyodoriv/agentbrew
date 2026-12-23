@@ -158,6 +158,6 @@ still the fallback when the foreground watcher is not running.
 
 ### Command renderer availability
 
-Claude Code prefers ai-rules output and falls back to the existing plain Markdown transform when ai-rules is unavailable. This covers every selected command, including Agentfile and user commands, with the same owner-edit protection and safe pruning. AMP and Firebender still require their delegated formats. Codex command skills use the native bridge independently.
+agentbrew writes rules and commands with its own code. No outside program is needed. Every selected command, including Agentfile and user commands, keeps the same owner-edit protection and safe pruning. Codex command skills use the native bridge independently.
 
 See [command readiness](command-readiness.md) for a content-free, source-scoped deployment check and [local skill directories](skill-directories.md) for automatic future skill selection and owner-safe removal. Test runs require a frozen repo inventory; concurrent source additions trip the isolation guard.

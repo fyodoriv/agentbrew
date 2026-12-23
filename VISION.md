@@ -296,7 +296,7 @@ Every new feature or change answers these in order:
 ## Success metrics
 
 Each measurable goal has a goal, a pivot, and an exact command in
-[`metrics.md`](metrics.md); `bash scripts/metrics.sh` prints them.
+[`metrics.md`](docs/metrics.md); `bash scripts/metrics.sh` prints them.
 
 - A new engineer on a team with a company plugin goes from zero to fully configured in under 2 minutes
 - `agentbrew plugin remove` leaves a fully functional generic tool
@@ -320,7 +320,7 @@ People can only trust AI output that is measured. Work runs in this order.
 | The privacy gate fails closed | blocks | `npx vitest run src/oss/no-internal-refs.test.ts` | Holds since #2562 closed #2560. |
 | A sync changes no file you wrote | blocks | `npm run proof:user-files` | Not measured: #2573. |
 | Each user story fails in 20% of runs or less | watched | `bash scripts/metrics.sh`, row `story_fail_rate` | Over for some stories on one machine. An exit 1 for findings, such as drift, counts as a failure: #2569. |
-| Code with no user story is deleted | watched | `bash scripts/metrics.sh`, row `source_lines` | Over the [kill line](metrics.md). First deletions: #2570. |
+| Code with no user story is deleted | watched | `bash scripts/metrics.sh`, row `source_lines` | Over the [kill line](docs/metrics.md). First deletions: #2570. |
 
 A row that blocks must hold before the AI quality track starts; the tasks of a
 watched row come first in the queue but do not hold the track back.

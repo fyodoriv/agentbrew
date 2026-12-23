@@ -58,6 +58,53 @@ Run a group:
 npm run eval:agent-artifacts -- --filter-pattern Jenkins
 ```
 
+## Skill evals with and without the skill
+
+`npm run eval:skills` asks whether a skill helps. It runs each case of the
+skill's `evals/evals.json` twice: with `SKILL.md` in the system prompt, and
+without it. It prints the share of expectations met in each arm and the
+difference in points.
+
+```bash
+heavy-run npm run eval:skills -- --skill report-upstream --skill pre-register --skill readme
+npm run eval:skills -- --skill-dir ../other-repo/skills/my-skill --list
+```
+
+`heavy-run` is optional: it queues the run on a busy machine.
+
+- **Wrapped tools.** promptfoo runs the matrix and grades each expectation.
+  The default grader is a local Ollama model, `qwen3:4b` (`--grader` changes it). Answers
+  come from `claude -p` (`--model`, default `sonnet`), one call at a time.
+- **Not reused.** The skill-creator benchmark starts subagents inside an agent
+  session, which load the person's own skills and rules.
+  `eval:orca-trace` checks tool calls, not answers.
+- **Isolation.** Each answer run uses `--safe-mode`, no tools, and an empty
+  folder. It gets no personal `CLAUDE.md`, installed skill, plugin, hook, MCP
+  server or memory. Before the cases, a live check plants a rule and a skill: a
+  run with project settings must see them, and an isolated run must not. It also
+  stops when the skill under test, or a plugin skill, is visible.
+- **What the check does not prove.** It plants project files only. That the
+  person's own rules, hooks and plugins are off rests on `--safe-mode`.
+- **What the model still receives.** The system prompt of the CLI itself,
+  including the skills it ships. Settings and hooks set by an administrator
+  still apply. **The model also receives the signed-in account's email address**,
+  even with `--safe-mode`, and can write it into an answer.
+- **Saved data.** An answer that holds an email address outside `example.com`,
+  `example.org` or `example.net` is refused and counted as an error.
+  `git@host` and `noreply@domain` are allowed.
+- **Refused cases.** The run stops before any model call when a prompt or an
+  expectation holds `file://`, `package:`, a `{{ }}` or `{% %}` template, or
+  such an email address.
+- **No score.** The command exits 1 and prints no score when an answer is
+  missing or failed, and lists which. It does the same when the grader could not
+  judge more than 10 expectations. An unjudged expectation is dropped from both
+  arms. A verdict scores as met only with a score of at least 0.5.
+- **Limits.** The skill text is injected, so this does not test whether the
+  skill triggers. There are no tools and no linked files, so expectations about
+  real actions judge what the answer says it would do. Cases that need input
+  files are skipped and listed. The grader is not yet checked against a person:
+  do not quote a score as a result.
+
 ## Plain-language output evals
 
 The global plain-language rule has deployment tests. These evals check

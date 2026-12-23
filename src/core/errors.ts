@@ -120,7 +120,7 @@ function writeSyncErrorLog(log: SyncErrorLog): void {
   }
 }
 
-export function saveSyncErrors(collector: SyncErrorCollector): void {
+export function saveSyncErrors(collector: SyncErrorCollector, _selected?: readonly string[]): void {
   for (const error of collector.errors) {
     const module = error instanceof SyncError ? error.module : undefined;
     recordEvent({ event: "error", story: storyForModule(module), ok: false, code: error.code, module });

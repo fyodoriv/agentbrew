@@ -30,6 +30,8 @@ __HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -d "$__HOOK_DIR/lib" ]; then __HOOK_LIB_DIR="$__HOOK_DIR/lib"; else __HOOK_LIB_DIR="$__HOOK_DIR/../lib"; fi
 source "$__HOOK_LIB_DIR/stdin-json.sh"
 source "$__HOOK_LIB_DIR/verdict.sh"
+# shellcheck source=../lib/gh-pr-body-from-command.sh
+source "$__HOOK_LIB_DIR/gh-pr-body-from-command.sh"
 
 readonly HOOK_ID="cross-team-code-batch"
 
@@ -53,7 +55,8 @@ if [ -z "$COMMAND" ]; then
 fi
 
 # Only fire on gh pr create
-if ! grep -qE '\bgh[[:space:]]+pr[[:space:]]+create\b' <<<"$COMMAND"; then
+gh_flag_gap="([[:space:]]+$GH_GLOBAL_FLAGS_RE)*[[:space:]]+"
+if ! grep -qE "\bgh${gh_flag_gap}pr${gh_flag_gap}create\b" <<<"$COMMAND"; then
   verdict_bypass "$HOOK_ID" "not gh pr create"
 fi
 

@@ -64,7 +64,43 @@ def command_words(command):
         return None
 
 
-def pr_options(action, words, strict=False):
+def repo_option(words, index):
+    """Return a literal repository value and the next word index."""
+    word = words[index]
+    flag, equals, value = word.partition("=")
+    if flag not in ("-R", "--repo"):
+        if not word.startswith("-R"):
+            return None
+        value = word[2:]
+    elif not equals:
+        index += 1
+        if index >= len(words):
+            return None
+        value = words[index]
+    if not re.fullmatch(rf"(?:{HOST}/)?{REPO}", value):
+        return None
+    return value, index + 1
+
+
+def pr_command(words, offset=0):
+    """Return the PR action index and any repository flag before it."""
+    if not words or os.path.basename(words[offset]) != "gh":
+        return None
+    index, repo = offset + 1, ""
+    for subcommand in ("pr", None):
+        if index < len(words) and words[index].startswith(("-R", "--repo")):
+            option = repo_option(words, index)
+            if option is None or repo:
+                return None
+            repo, index = option
+        if index >= len(words) or (subcommand is not None and words[index] != subcommand):
+            return None
+        if subcommand is not None:
+            index += 1
+    return index, repo
+
+
+def pr_options(action, words, strict=False, repo=""):
     values = {
         "checks": {"-i", "--interval", "-q", "--jq", "--json", "-t", "--template"},
         "create": {
@@ -85,23 +121,23 @@ def pr_options(action, words, strict=False):
         "ready": {"--undo"},
         "edit": {"--remove-milestone"},
     }[action]
-    repo, head, i = "", "", 0
+    head, i = "", 0
     while i < len(words):
         word = words[i]
         flag, equals, value = word.partition("=")
-        if word.startswith("-R") and word != "-R":
-            flag, equals, value = "-R", "=", word[2:]
-        if flag in ("--repo", "-R") or flag in values:
+        if word.startswith("-R") or flag == "--repo":
+            option = repo_option(words, i)
+            if option is None or (strict and repo):
+                return None
+            repo, i = option
+            continue
+        if flag in values:
             if not equals:
                 i += 1
                 if i >= len(words):
                     return None
                 value = words[i]
-            if flag in ("--repo", "-R"):
-                if (strict and repo) or not re.fullmatch(rf"(?:{HOST}/)?{REPO}", value):
-                    return None
-                repo = value
-            elif flag == "--match-head-commit":
+            if flag == "--match-head-commit":
                 if strict and (head or not re.fullmatch(r"[0-9a-fA-F]{40}", value)):
                     return None
                 head = value
@@ -121,23 +157,27 @@ def has_unsupported_words(command, words):
 
 def target(command, words=None):
     words = command_words(command) if words is None else words
-    if words is None or len(words) < 4 or has_unsupported_words(command, words):
+    position = pr_command(words)
+    if position is None or has_unsupported_words(command, words):
         return None
-    if os.path.basename(words[0]) != "gh" or words[1] != "pr":
+    index, repo = position
+    if len(words) <= index + 1:
         return None
-    action, number = words[2:4]
+    action, number = words[index:index + 2]
     if action not in ("checks", "view", "ready", "merge", "edit") or not number.isascii() or not number.isdigit():
         return None
-    options = pr_options(action, words[4:])
+    options = pr_options(action, words[index + 2:], repo=repo)
     return {"number": number, "repo": options[0]} if options is not None else None
 
 
 def pending_create(command, words, tool_id):
-    if words[1:3] != ["pr", "create"]:
+    position = pr_command(words)
+    if position is None or has_unsupported_words(command, words):
         return None
-    if os.path.basename(words[0]) != "gh" or has_unsupported_words(command, words):
+    index, repo = position
+    if words[index] != "create":
         return None
-    options = pr_options("create", words[3:])
+    options = pr_options("create", words[index + 1:], repo=repo)
     # Transcripts without a tool ID can still supply the number via checks.
     if not isinstance(tool_id, str):
         tool_id = None
@@ -236,32 +276,53 @@ def merge_preflight(command):
     words = command_words(command)
     if words is None:
         return "unsupported"
-    merge_positions = [
-        index for index in range(len(words) - 2)
-        if os.path.basename(words[index]) == "gh" and words[index + 1:index + 3] == ["pr", "merge"]
-    ]
-    if not merge_positions:
-        if words and os.path.basename(words[0]) == "gh" and any(
-            words[index:index + 2] == ["pr", "merge"] for index in range(1, len(words) - 1)
-        ):
-            return "unsupported"
+    merges = []
+    for offset, word in enumerate(words):
+        if os.path.basename(word) != "gh":
+            continue
+        position = pr_command(words, offset)
+        if position is not None and words[position[0]] == "merge":
+            merges.append((offset, *position))
+        elif position is None:
+            # A PR merge with unsupported flags must still reach the guard.
+            tail = []
+            for arg in words[offset + 1:]:
+                if arg and set(arg) <= set(PUNCTUATION):
+                    break
+                tail.append(arg)
+            # A different subcommand can use "pr" and "merge" as option values.
+            index = 0
+            while index < len(tail):
+                option = repo_option(tail, index)
+                if option is None:
+                    break
+                _, index = option
+            tail = tail[index:]
+            if tail and (tail[0] == "pr" or tail[0].startswith("-")):
+                if "pr" in tail and "merge" in tail[tail.index("pr") + 1:]:
+                    return "unsupported"
+    if not merges:
         return "irrelevant"
-    if merge_positions != [0] or len(words) < 4 or has_unsupported_words(command, words):
+    if len(merges) != 1 or merges[0][0] != 0 or has_unsupported_words(command, words):
         return "unsupported"
-    if words[3:] in (["--help"], ["--disable-auto"]):
+    _, index, repo = merges[0]
+    args = words[index + 1:]
+    if args in (["--help"], ["--disable-auto"]):
         return "irrelevant"
-    options = pr_options("merge", words[4:], strict=True)
+    if not args:
+        return "unsupported"
+    options = pr_options("merge", args[1:], strict=True, repo=repo)
     if options is None:
         return "unsupported"
     repo, head = options
     if not head:
         return "unsupported"
-    url = PUBLIC_PR_URL.fullmatch(words[3])
+    url = PUBLIC_PR_URL.fullmatch(args[0])
     if url is not None and not repo:
         slug, number = url.groups()
-    elif re.fullmatch(r"[0-9]+", words[3]) and re.fullmatch(rf"github\.com/{REPO}", repo, re.IGNORECASE | re.ASCII):
+    elif re.fullmatch(r"[0-9]+", args[0]) and re.fullmatch(rf"github\.com/{REPO}", repo, re.IGNORECASE | re.ASCII):
         _, _, slug = repo.partition("/")
-        number = words[3]
+        number = args[0]
     else:
         return "unsupported"
     number = number.lstrip("0")
@@ -273,12 +334,17 @@ def merge_preflight(command):
 
 def reviewer_request(command):
     words = command_words(command)
-    if words is None or target(command, words) is None or words[2] != "edit":
+    position = pr_command(words)
+    if position is None or target(command, words) is None:
         return False
-    if len(words) == 6 and words[4] == "--add-reviewer":
-        value = words[5]
-    elif len(words) == 5 and words[4].startswith("--add-reviewer="):
-        value = words[4].partition("=")[2]
+    index, _ = position
+    if words[index] != "edit":
+        return False
+    args = words[index + 2:]
+    if len(args) == 2 and args[0] == "--add-reviewer":
+        value = args[1]
+    elif len(args) == 1 and args[0].startswith("--add-reviewer="):
+        value = args[0].partition("=")[2]
     else:
         return False
     return bool(value.strip() and not value.startswith("-"))
@@ -317,10 +383,11 @@ def main():
                     if not isinstance(command, str):
                         continue
                     words = command_words(command)
-                    actions = [] if words is None else [
-                        words[i + 2] for i in range(len(words) - 2)
-                        if os.path.basename(words[i]) == "gh" and words[i + 1] == "pr"
-                    ]
+                    actions = []
+                    for offset in range(len(words or [])):
+                        position = pr_command(words, offset)
+                        if position is not None:
+                            actions.append(words[position[0]])
                     mentions_pr = (words is not None and "pr" in words) or re.search(
                         r"\bpr\s+(create|checks|ready|merge|view|edit)\b", command
                     )

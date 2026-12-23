@@ -115,6 +115,22 @@ cat "$(mk_transcript review.jsonl "$view" 'gh pr checks 10 -R octo/repo')" >> "$
 assert_exit_code "earlier red creation survives later reads" 2 \
   "$(run_mocked "$(stop_input "$TMP/result.jsonl")" "$red")"
 
+check_create_result "global repo flag on create preserves its target" "$result" 2 \
+  'gh -R octo/repo pr create --title x --body y'
+check_create_result "global repo flag on create rejects a different repository" "$result" 0 \
+  'gh -R other/repo pr create --title x --body y'
+for action in ready merge edit; do
+  transcript="$(mk_transcript flagged.jsonl "gh --repo=octo/repo pr $action 123")"
+  : > "$TMP/gh.args"
+  assert_exit_code "global repo flag on $action checks the exact PR" 2 \
+    "$(MOCK_GH_ARGS="$TMP/gh.args" run_mocked "$(stop_input "$transcript")" "$red")"
+  if ! grep -q '^pr view 123 --repo octo/repo --json ' "$TMP/gh.args"; then
+    FAIL=$((FAIL + 1)); FAIL_DETAILS+=("expected repository from the global flag on $action")
+  fi
+done
+transcript="$(mk_transcript flagged-checks.jsonl "$create" 'gh -Rocto/repo pr checks 123')"
+assert_exit_code "global repo flag on checks resolves a pending create" 2 "$(run_mocked "$(stop_input "$transcript")" "$red")"
+
 check_create_result "create text block" "$(jq '.content = [{type:"text",text:.content}]' <<<"$result")" 2
 check_create_result "unrelated result" "$(jq '.tool_use_id = "other"' <<<"$result")" 0
 check_create_result "failed create" "$(jq '.is_error = true' <<<"$result")" 0

@@ -136,17 +136,14 @@ entries can be pruned without deleting user-authored hooks in another agent's
 format.
 
 Sync copies each hook script to `~/.claude/codeassist/hooks-scripts/<id>.sh`.
-It lists the IDs it copied in `.agentbrew-deployed-hooks.json` in that
-directory. On the next sync it deletes a listed script that no manifest entry
-references any more. It also deletes old copies of the retired verifier
-scripts.
-
-A `*.sh` file in that directory that agentbrew did not deploy is an orphan
-when no agent hook config (for example `~/.claude/settings.json`) and no state
-hook command names it. Such files come from setups older than the tracking
-file. `agentbrew sync` deletes orphans; `sync --no-prune` and the quiet
-auto-sync only warn. A script that an agent config still names is never
-deleted.
+It lists the IDs it deployed in `.agentbrew-deployed-hooks.json`.
+Pruning can remove a stale, listed script or a known retired verifier only
+after sync reads the known settings files and finds no reference to it.
+The scan includes agent hook files even for undetected agents, project
+settings in the current directory and its parents, local Claude managed
+settings and state hook commands. If a settings file cannot be read, sync
+keeps every deployed script. Sync reports untracked scripts that have no known
+reference and leaves them in place.
 
 ### Orca's hook entries
 

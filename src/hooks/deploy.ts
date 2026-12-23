@@ -65,14 +65,13 @@ export interface DeployOptions {
   log?: Logger;
   /** Skip syntax-check (bash -n). Useful in tests with mock scripts. */
   skipSyntaxCheck?: boolean;
-  /** Text of every agent hook config (for example `~/.claude/settings.json`)
+  /** Text of every readable, known agent hook config (for example `~/.claude/settings.json`)
    *  plus state hook commands. A deploy-dir script named in none of them, and
    *  not deployed by agentbrew, is an orphan. Without this list no orphan is
    *  reported, because a reference cannot be ruled out. */
   referenceTexts?: string[];
-  /** Delete the orphans instead of only reporting them (`agentbrew sync`
-   *  prunes by default; `--no-prune` and the 30-minute auto-sync only report). */
-  removeOrphans?: boolean;
+  /** Allow pruning stale managed scripts when the reference scan is complete. */
+  prune?: boolean;
 }
 
 export interface DeployResult {
@@ -87,8 +86,6 @@ export interface DeployResult {
   /** `*.sh` files in the deploy dir that agentbrew does not track and no
    *  agent config references (see {@link DeployOptions.referenceTexts}). */
   orphans: string[];
-  /** True when the orphans were deleted. */
-  orphansRemoved: boolean;
 }
 
 /** The hook dispatcher (`hooks/dispatch.sh`), deployed beside the check scripts. See src/hooks/dispatch.ts. */
@@ -133,40 +130,44 @@ export function readDeployedHookIds(deployDir: string): string[] {
   }
 }
 
-/** Remove deployed scripts that agentbrew owns and no entry references,
- *  then record the current IDs for the next run. */
-function pruneStaleScripts(deployDir: string, entries: ManifestHookEntry[]): string[] {
-  const current = new Set(entries.map((entry) => entry.id));
+/** Keep references by filename and by ID in dispatcher and native commands. */
+function referencesScript(texts: string[], name: string): boolean {
+  const id = name.slice(0, -".sh".length).toLowerCase();
+  return texts.some(
+    (text) =>
+      text.includes(name.toLowerCase()) ||
+      (text.includes(id) &&
+        (text.includes(DISPATCHER_SCRIPT) || (text.includes("agentbrew-hook") && text.includes(" run ")))),
+  );
+}
+
+/** Preserve the inventory of stale scripts whose deletion must wait. */
+function reconcileDeployedScripts(deployDir: string, opts: DeployOptions, result: DeployResult): void {
+  const current = new Set(opts.entries.map((entry) => entry.id));
   const owned = new Set([...readDeployedHookIds(deployDir), ...RETIRED_VERIFIER_IDS]);
-  const pruned: string[] = [];
+  const references = opts.referenceTexts?.map((text) => text.toLowerCase());
+  const inventory = new Set(current);
   for (const id of owned) {
-    if (current.has(id)) continue;
-    const target = join(deployDir, `${id}.sh`);
+    if (current.has(id) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id)) continue;
+    const name = `${id}.sh`;
+    const target = join(deployDir, name);
     if (!existsSync(target)) continue;
+    if (opts.prune === false || !references || referencesScript(references, name)) {
+      inventory.add(id);
+      continue;
+    }
     rmSync(target, { force: true });
-    pruned.push(id);
+    result.pruned.push(id);
   }
-  writeFileSync(join(deployDir, DEPLOYED_IDS_FILE), `${JSON.stringify([...current].sort(), null, 2)}\n`);
-  return pruned;
-}
+  writeFileSync(join(deployDir, DEPLOYED_IDS_FILE), `${JSON.stringify([...inventory].sort(), null, 2)}\n`);
 
-/** Find untracked, unreferenced scripts. They predate deploy tracking (for
- *  example from an old overlay), so {@link pruneStaleScripts} never sees them. */
-function findOrphanScripts(deployDir: string, entries: ManifestHookEntry[], referenceTexts: string[]): string[] {
-  const current = new Set(entries.map((entry) => `${entry.id}.sh`));
-  return readdirSync(deployDir)
-    .filter((name) => name.endsWith(".sh") && name !== DISPATCHER_SCRIPT && !current.has(name))
-    .filter((name) => !referenceTexts.some((text) => text.includes(name)))
-    .sort();
-}
-
-/** Fill `result.orphans`, and delete them when `removeOrphans` is set. */
-function sweepOrphanScripts(deployDir: string, opts: DeployOptions, result: DeployResult): void {
-  if (!opts.referenceTexts || opts.referenceTexts.length === 0) return;
-  result.orphans = findOrphanScripts(deployDir, opts.entries, opts.referenceTexts);
-  if (!opts.removeOrphans || result.orphans.length === 0) return;
-  for (const name of result.orphans) rmSync(join(deployDir, name), { force: true });
-  result.orphansRemoved = true;
+  if (references) {
+    result.orphans = readdirSync(deployDir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".sh") && entry.name !== DISPATCHER_SCRIPT)
+      .map((entry) => entry.name)
+      .filter((name) => !inventory.has(name.slice(0, -".sh".length)) && !referencesScript(references, name))
+      .sort();
+  }
 }
 
 /**
@@ -246,7 +247,7 @@ function deployOneHook(
 
 export function deployHookScripts(opts: DeployOptions): DeployResult {
   const deployDir = opts.deployDir ?? defaultDeployDir();
-  const result: DeployResult = { deployed: 0, skipped: 0, errors: [], pruned: [], orphans: [], orphansRemoved: false };
+  const result: DeployResult = { deployed: 0, skipped: 0, errors: [], pruned: [], orphans: [] };
 
   // Ensure deploy dir exists
   if (!existsSync(deployDir)) {
@@ -272,8 +273,7 @@ export function deployHookScripts(opts: DeployOptions): DeployResult {
     }
   }
 
-  result.pruned = pruneStaleScripts(deployDir, opts.entries);
-  sweepOrphanScripts(deployDir, opts, result);
+  reconcileDeployedScripts(deployDir, opts, result);
 
   logDeployResult(result, opts.log);
 

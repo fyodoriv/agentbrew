@@ -18,7 +18,7 @@ vi.mock("../hooks/manifest.js", () => ({
 vi.mock("./statusline-sync.js", () => ({ syncStatusLine: vi.fn(() => "unchanged") }));
 vi.mock("../hooks/deploy.js", () => ({
   defaultDeployDir: vi.fn(() => "/deploy"),
-  deployHookScripts: vi.fn(() => ({ deployed: 0, errors: [], orphans: [], orphansRemoved: false })),
+  deployHookScripts: vi.fn(() => ({ deployed: 0, errors: [], orphans: [] })),
   readDeployedHookIds: vi.fn(() => []),
   readRegularHookFile: vi.fn(),
   resolveHookScriptSource: vi.fn(),

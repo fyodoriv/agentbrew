@@ -296,6 +296,18 @@ describe("runSyncParallel", () => {
   });
 });
 
+describe("a selected sync and the error log (#1918)", () => {
+  it.each([
+    ["parallel", runSyncParallel],
+    ["sequential", runSyncWithErrorCollection],
+  ])("%s: passes the selection on and clears nothing else", async (_mode, run) => {
+    await run([{ name: "mcp", fn: async () => undefined }], { syncModules: ["mcp"] });
+
+    expect(mockSaveSyncErrors).toHaveBeenCalledWith(expect.anything(), ["mcp"]);
+    expect(mockClearSyncErrors).not.toHaveBeenCalled();
+  });
+});
+
 describe("buildSyncModules", () => {
   it("returns buildSyncModules names in canonical order", () => {
     const modules = buildSyncModules({});

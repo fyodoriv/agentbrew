@@ -234,6 +234,22 @@ describe("dedupeSharedRulesFile", () => {
 });
 
 describe("syncRules", () => {
+  it("fails with the file and error code when a rules file cannot be read (#1910)", async () => {
+    mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockImplementation((p) => {
+      const path = String(p);
+      if (path.endsWith("/.claude/CLAUDE.md")) throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+      return path.includes("shared-rules") ? "# Shared Rules\nUse conventional commits." : "# Agent Config\n";
+    });
+
+    await expect(syncRules()).rejects.toThrow(/\.claude\/CLAUDE\.md.*EACCES/);
+
+    const printed = vi.mocked(console.log).mock.calls.flat().join("\n");
+    expect(printed).toContain("1 failed");
+    expect(printed).not.toContain("no rules file yet");
+  });
+
   it("returns early when not initialized", async () => {
     mockLoadState.mockReturnValue(undefined);
     await syncRules();
@@ -403,32 +419,6 @@ describe("syncRules", () => {
       .flat()
       .join(" ");
     expect(calls).toContain("permission denied");
-  });
-
-  it("treats unreadable target files as skipped", async () => {
-    mockLoadState.mockReturnValue({
-      agents: [],
-      sources: [],
-      mcpServers: [],
-      catalogVersion: "0.1.0",
-    });
-
-    mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockImplementation((p) => {
-      if (String(p).includes("shared-rules")) return "rules content";
-      throw new Error("EACCES: permission denied");
-    });
-
-    await syncRules();
-    const calls = [
-      ...(console.log as ReturnType<typeof vi.fn>).mock.calls,
-      ...(console.error as ReturnType<typeof vi.fn>).mock.calls,
-    ]
-      .flat()
-      .join(" ");
-    // Unreadable target files are treated as `skipped` in the diff and now
-    // collapse into the same missingFile summary line as missing files.
-    expect(calls).toMatch(/agent.*no rules file yet|agents.*no rules file yet/);
   });
 
   it("shows per-agent skip detail in verbose mode (rules)", async () => {

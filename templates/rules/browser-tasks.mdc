@@ -1,5 +1,5 @@
 ---
-description: Never skip tasks that need a web browser — use Playwright MCP or agent-browser
+description: Never skip tasks that need a web browser. Follow the session browser route.
 globs: ["**/TASKS.md"]
 ---
 
@@ -11,7 +11,7 @@ globs: ["**/TASKS.md"]
 
 ## ALWAYS drive the browser yourself
 
-**Never ask the user to open, navigate, paste, or click a URL.** When a task needs a page open, YOU open it. For SSO-gated pages, load the `sso-browser-isolation` skill, use the attach-first workflow: attach to the shared agents Chrome with `agent-browser connect 9223` or an equivalent CDP attach path, open your own tab, then navigate, snapshot, click, and read results yourself. Use the same browser for non-SSO pages.
+**Never ask the user to open, navigate, paste, or click a URL.** When a task needs a page open, YOU open it. For ordinary browser work, follow **Browser work** in the agent instructions. For SSO-gated pages, load the `sso-browser-isolation` skill and attach first to the shared agents Chrome with `agent-browser connect 9223` or an equivalent CDP attach path. Open your own tab, then navigate, snapshot, click, and read results yourself.
 
 This includes SSO: drive the redirect chain yourself and **poll URL/title plus DOM/snapshot changes for up to 120 seconds** — an SSO flow can auto-complete if the device session is still valid, landing back on the target page with no human action. Navigate, then poll before concluding anything is blocked, and continue early if the DOM changes from the auth screen into the target app.
 
@@ -25,14 +25,13 @@ Anti-pattern (do NOT do this): sit in a tight poll loop waiting for SSO. Anti-pa
 
 ## Available Tools (pick one)
 
-- **Playwright MCP** (`browser_navigate`, `browser_click`, `browser_type`, `browser_snapshot`) — preferred for form-filling and page interaction
-- **agent-browser skill** — preferred for screenshots and data extraction
+- **Session browser skill** — use the route in the agent instructions for page interaction, screenshots and data extraction.
 - **Org overlay browser skills** — when your team overlay ships SSO login skills, read those first for org-specific hosts; otherwise use attach-first (Mode 1) or a stable headed session (Mode 2).
 
 ## Browser Mode Selection (CRITICAL)
 
-Default to attach-first.
-Use **at most three browsers** (zero is fine):
+For shared sign-ins, default to attach-first.
+For this workflow, use **at most three browsers** (zero is fine):
 
 1. **The user's own browser.** Agents never use it unless the user says so.
 2. **One shared agents Chrome** on port `9223`. The user signs in once. Every agent attaches to it, works in its own tab, and shares its cookies. When it is down, **never start another browser**; report that it is down and which task is blocked.
@@ -42,7 +41,7 @@ Never raise or focus a window in any of them (see `sso-background-work`).
 
 ### Shared agents Chrome (default)
 
-For **Google Docs/Slides/Drive, Jenkins, Jira, any SSO-gated UI, and public pages**, attach and work in your own tab:
+For **Google Docs/Slides/Drive, Jenkins, Jira, and any SSO-gated UI**, attach and work in your own tab:
 
 ```bash
 PORT=9223
@@ -108,7 +107,7 @@ Chrome ProcessSingleton forwards launches against an already-open profile into t
 
 If a TASKS.md task involves Jira or any web portal:
 
-1. **DO attempt it** with Playwright/agent-browser
+1. **DO attempt it** with the browser selected above
 2. **DO background + parallel work** if SSO blocks after the initial poll — do not idle
 3. **DO NOT** mark it as "requires human action" and move on permanently
 4. **DO NOT** skip it in favor of code-only tasks without resuming when auth completes

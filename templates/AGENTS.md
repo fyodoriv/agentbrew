@@ -40,10 +40,15 @@ With `.worktrees/` or active orchestration, only the orchestrator may commit sou
 
 ### Browser work
 
-Automate in shared Chrome (9223, attach-first) or one locked `temp-browser`. Leave the user's browser alone unless told. Poll SSO up to 120s, then background per `sso-background-work`. Name every Chrome tab group you make.
+Follow an explicit browser choice first. For ordinary browser work, pick one skill:
+
+- In an Orca session (`ORCA_APP_VERSION` or `ORCA_USER_DATA_PATH` is set), use `orca-cli` for the embedded browser.
+- Outside Orca, use `agent-browser`.
+
+Leave the user's browser alone unless told. For shared sign-ins, use shared Chrome (9223, attach-first) or one locked `temp-browser`. Poll SSO up to 120s, then background per `sso-background-work`. Name every Chrome tab group you make.
 
 ### Verification + security
 
 Verify with fresh proof. Test agent artifacts or give `Agent artifact test exemption: <reason>`. Defensive security only. Never expose secrets. Update docs in the PR. Deliver ready work at wrap-up. Log pending work in a leak-checked draft PR and task. For cloud work needing local access, push and file commands in the default-branch task backend.
 
-Read `~/.config/agentbrew/shared-rules.md` for delivery, verification, and **## Ambition with models**. Reuse: GET → WRAP → CONTRIBUTE → ABSORB. Use `context-budget`, `perf-review`, and `agent-browser` for budgets, speed, and browsers.
+Read `~/.config/agentbrew/shared-rules.md` for delivery, verification, and **## Ambition with models**. Reuse: GET → WRAP → CONTRIBUTE → ABSORB. Use `context-budget` and `perf-review` for budgets and speed.

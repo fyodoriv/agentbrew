@@ -17,6 +17,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import yaml from "js-yaml";
 import { LOCAL_SKILL_DIRECTORY_ORIGIN } from "../agentfile-skill-directories.js";
 import { getSourceCacheDir } from "../catalog/index-source.js";
+import { refreshOrcaSkills } from "../catalog/orca-skills.js";
 import { recordedSkillConversion } from "../catalog/skill-conversions.js";
 import { sourceCheckoutKey } from "../catalog/source-checkout-lease.js";
 import { loadCatalog } from "../catalog/types.js";
@@ -1061,6 +1062,7 @@ function protectUnavailableSkillEntries(
  *  data-driven via {@link buildDeployTargets}). */
 export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>): Promise<SkillsSyncResult> {
   const { quiet, verbose, dryRun, log } = parseSyncConfig(options, ctx);
+  const orcaFailures = dryRun ? 0 : await syncOrcaSkills(log, quiet);
 
   // ── Read and pure diff phases ───────────────────────────────────────────
   const _state = ctx?.state ? ctx.state.load() : loadState();
@@ -1071,7 +1073,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     return {
       agentCount: 0,
       skillCount: 0,
-      failed: 0,
+      failed: orcaFailures,
       bySource: {},
       vendorNeutral: false,
       skipped: {},
@@ -1167,7 +1169,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
   return {
     agentCount: detectedAgents.length,
     skillCount: allSkills.size,
-    failed: targetResults.reduce((count, target) => count + target.failed, 0),
+    failed: targetResults.reduce((count, target) => count + target.failed, orcaFailures),
     bySource,
     vendorNeutral: vendorNeutralEnabled,
     skipped: skippedByTarget,
@@ -1183,6 +1185,27 @@ function warnSkillClashes(clashes: NameClash[], log: Logger, quiet: boolean, war
 export async function syncSkillsOrThrow(options?: SyncOptions, ctx?: Partial<Context>): Promise<void> {
   const { failed } = await syncSkills(options, ctx);
   if (failed > 0) throw new Error(`Skill deployment failed. Failed operations (${failed}).`);
+}
+
+async function syncOrcaSkills(log: Logger, quiet: boolean): Promise<number> {
+  const results = await refreshOrcaSkills();
+  let failed = 0;
+  for (const { scope, summary } of results) {
+    if (!summary) {
+      const args = scope === "project" ? " --local" : "";
+      log.error(
+        `Orca failed to refresh ${scope} skills. Use the Orca CLI with \`skills update --all${args} --dry-run\` to inspect.`,
+      );
+      failed++;
+    }
+  }
+  if (!quiet && results.some(({ summary }) => summary?.changedCount)) log.log("  Refreshed bundled Orca skills.");
+  if (results.some(({ summary }) => summary?.leftAloneCount)) {
+    log.warn(
+      "Orca kept existing skill copies. Use the Orca CLI with `skills update --all --dry-run` to inspect them. Add `--local` for project copies.",
+    );
+  }
+  return failed;
 }
 
 interface LogSyncOutputOpts {

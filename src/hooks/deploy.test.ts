@@ -87,7 +87,21 @@ describe("deployHookScripts pruning", () => {
     expect(existsSync(join(deployDir, "old-overlay-hook.sh"))).toBe(true);
   });
 
-  it("removes orphan scripts only when asked", () => {
+  it("keeps a stale managed script until settings no longer reference it", () => {
+    const options = { repoRoot, deployDir, skipSyntaxCheck: true };
+    deployHookScripts({ ...options, entries: [entry("keep-me"), entry("drop-me")] });
+    const target = join(deployDir, "drop-me.sh");
+    const current = { ...options, entries: [entry("keep-me")] };
+
+    deployHookScripts({ ...current, referenceTexts: [JSON.stringify({ command: target })] });
+    expect(existsSync(target)).toBe(true);
+    deployHookScripts(current);
+    expect(existsSync(target)).toBe(true);
+    expect(deployHookScripts({ ...current, referenceTexts: [] }).pruned).toEqual(["drop-me"]);
+    expect(existsSync(target)).toBe(false);
+  });
+
+  it("reports unknown scripts even when prune is requested", () => {
     mkdirSync(deployDir, { recursive: true });
     writeFileSync(join(deployDir, "old-overlay-hook.sh"), "#!/bin/bash\n");
     writeFileSync(join(deployDir, "claude-code-audit-logger.sh"), "#!/bin/bash\n");
@@ -103,8 +117,8 @@ describe("deployHookScripts pruning", () => {
     });
 
     expect(result.orphans).toEqual(["old-overlay-hook.sh"]);
-    expect(result.orphansRemoved).toBe(true);
-    expect(existsSync(join(deployDir, "old-overlay-hook.sh"))).toBe(false);
+    expect(result.orphansRemoved).toBe(false);
+    expect(existsSync(join(deployDir, "old-overlay-hook.sh"))).toBe(true);
     expect(existsSync(join(deployDir, "claude-code-audit-logger.sh"))).toBe(true);
     expect(existsSync(join(deployDir, "keep-me.sh"))).toBe(true);
   });

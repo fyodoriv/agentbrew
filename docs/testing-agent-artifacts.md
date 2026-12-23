@@ -34,6 +34,13 @@ Registered before the run:
 - **Pivot**: 1 unqualified receipt. Keep the cause unknown and do not run again
   without a new approval.
 
+Result: [run 51288516012](https://github.com/fyodoriv/agentbrew/actions/runs/51288516012),
+the one approved run, is `complete`. All 9 stages began and completed. `add`
+took 147 ms, `update` 158 ms, `rollback` 130 ms, `release` 14 ms and `remove`
+7 ms. Each assertion stage took under 1 ms. This run did not reproduce the
+timeout, so its cause stays unknown and no repair follows from it. The approval
+is used up.
+
 A test that runs a skill's scripts for real (scaffolds, Copier) gets slow fast.
 `src/skills/new-project-contract.test.ts` shows the fixes:
 

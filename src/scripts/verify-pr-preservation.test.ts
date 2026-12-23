@@ -5,6 +5,8 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it, type TestContext } from "vitest";
 
+// The real checker invokes Git and the fixture gh repeatedly in one child.
+const CHILD_WATCHDOG_MS = 15_000;
 const checker = fileURLToPath(new URL("../../scripts/verify-pr-closure-is-lossless.mjs", import.meta.url));
 
 function fixture(t: TestContext) {
@@ -101,8 +103,10 @@ process.stdout.write(JSON.stringify(record[process.argv[4]]));
       cwd,
       env,
       encoding: "utf8",
-      timeout: 5000,
+      timeout: CHILD_WATCHDOG_MS,
     });
+    expect(result.error, result.stderr).toBeUndefined();
+    expect(result.signal, result.stderr).toBeNull();
     expect(tracked()).toEqual(before);
     return result;
   }

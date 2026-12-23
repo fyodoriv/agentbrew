@@ -16,7 +16,6 @@ if [ "$1" = api ]; then
   [ "${2:-}" = --hostname ] && [ "${3:-}" = github.com ] || exit 96
   case "$GH_FIXTURE_MODE" in
     no-ref) exit 1 ;;
-    slow-ref) exec sleep 20 ;;
   esac
   case "${4:-}" in
     repos/fixture/repo/git/ref/heads/main|repos/fixture/alternate/git/ref/heads/main) ref=main ;;
@@ -29,8 +28,6 @@ fi
 [ "$1" = pr ] && [ "$2" = view ] || exit 97
 case "$GH_FIXTURE_MODE" in
   unavailable) exit 1 ;;
-  timeout) exec sleep 20 ;;
-  slow-ref) sleep 3 ;;
 esac
 printf '%s' "$GH_FIXTURE_RESPONSE"
 MOCK
@@ -106,16 +103,44 @@ check 'missing checks' 2 1 "$explicit" "$(jq -c '.statusCheckRollup = []' <<< "$
 check 'malformed response' 2 1 "$explicit" '{SYNTHETIC_PRIVATE_STATUS'
 check 'failed fetch' 2 1 "$explicit" '' unavailable
 
-started=$SECONDS
-check 'bounded timeout' 2 1 "$explicit" '' timeout
-[ "$((SECONDS-started))" -le 8 ]
-
 check 'base ref advanced beyond the passing PR snapshot' 2 1 "$explicit" "$ready" status "$advanced_sha"
 check 'current base with a slash' 0 1 "$explicit" "$(jq -c '.baseRefName = "feat/checkout"' <<< "$ready")"
 grep -Fxq repos/fixture/repo/git/ref/heads/feat%2Fcheckout "$GH_FIXTURE_RECEIPT"
 check 'ref lookup unavailable' 2 1 "$explicit" "$ready" no-ref
 check 'malformed live base' 2 1 "$explicit" "$ready" status bad-sha
 
-started=$SECONDS
-check 'both reads share the same timeout' 2 1 "$explicit" "$ready" slow-ref
-[ "$((SECONDS-started))" -le 7 ]
+# The shell controls above exercise the hook and its real gh argument routing.
+# Isolate the clock and transport here so scheduler delay cannot change the verdict.
+python3 -B - "$script" "$ready" "$head_sha" "$base_sha" <<'PYTHON'
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+from unittest.mock import patch
+
+helper = runpy.run_path(str(Path(sys.argv[1]).parent.parent / "lib" / "pr-command-target.py"))
+info, head, base = sys.argv[2:]
+args = (["42", "--repo", "github.com/fixture/repo"], "fixture/repo",
+        "https://github.com/fixture/repo/pull/42", "42", head)
+
+with patch.object(helper["time"], "monotonic", side_effect=[100, 100]), \
+     patch.object(helper["subprocess"], "run", side_effect=subprocess.TimeoutExpired("gh", 5)) as gh:
+    assert helper["read_merge_readiness"](*args) == "unavailable"
+    assert [call.kwargs["timeout"] for call in gh.call_args_list] == [5]
+
+def transport(command, *, timeout, **kwargs):
+    if command[1:3] == ["pr", "view"]:
+        return subprocess.CompletedProcess(command, 0, info.encode())
+    assert command[1] == "api"
+    if timeout < 3:
+        raise subprocess.TimeoutExpired(command, timeout)
+    ref = {"ref": "refs/heads/main", "object": {"sha": base, "type": "commit"}}
+    return subprocess.CompletedProcess(command, 0, json.dumps(ref).encode())
+
+with patch.object(helper["time"], "monotonic", side_effect=[100, 100, 103]), \
+     patch.object(helper["subprocess"], "run", side_effect=transport) as gh:
+    assert helper["read_merge_readiness"](*args) == "unavailable"
+    assert [call.kwargs["timeout"] for call in gh.call_args_list] == [5, 2]
+PYTHON
+printf '%s\n' 'ok - first timeout and shared lookup deadline'

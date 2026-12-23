@@ -4,7 +4,7 @@
 # **Hook**: manual-test-steps-start-at-app-url
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: shared-rules.md:700 "Manual Test Steps Start at the App URL (IRON LAW)"
+# **Source rule**: docs/hook-protocol.md "Manual test plan app URLs"
 #
 # Check the first instruction in an app test plan. Accept HTTPS app URLs and
 # HTTP loopback URLs for local testing.

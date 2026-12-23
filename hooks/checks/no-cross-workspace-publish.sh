@@ -4,8 +4,7 @@
 # **Hook**: no-cross-workspace-publish
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: templates/AGENTS.md "Cross-workspace publishing"
-#                  + dotfiles bin/gh (the shell backstop for gh pr create)
+# **Source rule**: docs/hook-protocol.md "Cross-workspace publishing" + dotfiles bin/gh
 #
 # Blocks publishing outside the session's workspace before the shell runs:
 #   - `gh pr create --repo <other>` (or a PR from a repo outside the workspace)

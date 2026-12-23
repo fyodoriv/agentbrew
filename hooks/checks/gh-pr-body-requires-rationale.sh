@@ -4,8 +4,7 @@
 # **Hook**: gh-pr-body-requires-rationale
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: shared-rules.md:504 "PR Format (canonical structure + brevity is IRON LAW)"
-#                  + dotfiles/bin/gh wrapper (formalized as hook 2026-05-27)
+# **Source rule**: docs/shared-rules.md "Git and delivery" + dotfiles/bin/gh
 #
 # Blocks `gh pr create` / `gh pr edit` when the PR body lacks ANY of:
 #   - A "## Summary" / "## Why" / "## What changed" section header

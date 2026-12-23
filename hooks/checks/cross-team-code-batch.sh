@@ -4,7 +4,7 @@
 # **Hook**: cross-team-code-batch
 # **Event**: PreToolUse on Bash (gh pr create)
 # **Verdict**: warn (block-by-default risk too high — CODEOWNERS parsing has edge cases)
-# **Source rule**: shared-rules.md:311 "Cross-Team Code Touches Batch Into a Single Last PR (HIGHEST PRIORITY IRON LAW)"
+# **Source rule**: no current rule text ("Cross-Team Code Touches Batch"); this hook header states the rule
 #
 # When `gh pr create` runs, check the staged diff against CODEOWNERS.
 # If the diff touches files owned by 2+ different teams AND the PR

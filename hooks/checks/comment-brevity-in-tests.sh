@@ -4,7 +4,7 @@
 # **Hook**: comment-brevity-in-tests
 # **Event**: PostToolUse on Write|Edit
 # **Verdict**: warn
-# **Source rule**: shared-rules.md:419 + templates/AGENTS.md:419 "Comment Brevity in Tests (IRON LAW)"
+# **Source rule**: templates/rules/code-style.mdc "Comment Brevity (IRON LAW)"
 #
 # Warns when a test file has 4+ line comment blocks above `it(...)` /
 # `describe(...)` / `test(...)` calls. Tests should be self-documenting

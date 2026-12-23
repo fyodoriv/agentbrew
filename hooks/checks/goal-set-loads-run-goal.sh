@@ -4,7 +4,7 @@
 # **Hook**: goal-set-loads-run-goal
 # **Event**: UserPromptSubmit
 # **Verdict**: warn (adds context; never blocks)
-# **Source rule**: skill-plugins/workflow/run-goal/SKILL.md
+# **Source rule**: skill-plugins/workflow/run-goal/SKILL.md (owner request 2026-10-15: run the goal skill every time a goal is set)
 #
 # Claude Code's built-in `/goal <condition>` fires UserPromptSubmit with the
 # raw prompt text. A skill description alone triggers only when the model

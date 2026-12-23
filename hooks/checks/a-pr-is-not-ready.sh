@@ -4,7 +4,7 @@
 # **Hook**: a-pr-is-not-ready
 # **Event**: Stop
 # **Verdict**: block
-# **Source rule**: shared-rules.md:645 "A PR Is Not Ready Until It's Rebased and Green (IRON LAW)"
+# **Source rule**: docs/hook-protocol.md "PR readiness lookup"
 #
 # When an agent's session included a `gh pr create` / `gh pr ready` /
 # `gh pr merge` / `gh pr edit` invocation, block the Stop event until the PR is:

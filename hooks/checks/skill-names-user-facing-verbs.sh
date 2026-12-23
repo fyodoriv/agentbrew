@@ -4,7 +4,7 @@
 # **Hook**: skill-names-user-facing-verbs
 # **Event**: PreToolUse on Write|Edit
 # **Verdict**: block
-# **Source rule**: shared-rules.md:759 "Skill Names Are User-Facing Verbs, Not Internal Jargon (IRON LAW)"
+# **Source rule**: docs/hook-protocol.md "Skill names"
 #
 # Blocks Write|Edit to a `SKILL.md` whose `name:` frontmatter field
 # contains internal jargon (acronyms, project codenames, vendor names,

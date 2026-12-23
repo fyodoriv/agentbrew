@@ -4,7 +4,7 @@
 # **Hook**: verify-before-completion
 # **Event**: Stop
 # **Verdict**: block
-# **Source rule**: shared-rules.md:231 "Verify Before Completion (IRON LAW)"
+# **Source rule**: docs/shared-rules.md "Verification"
 #
 # At the end of every agent turn (Stop event), check the transcript for
 # evidence that verification was actually run. If the agent modified code

@@ -4,7 +4,7 @@
 # **Hook**: no-git-add-all
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: shared-rules.md "Git Safety (Multi-Agent)" + agentbrew/AGENTS.md
+# **Source rule**: docs/shared-rules.md "Git and delivery"
 #
 # Block broad staging by git add and git commit in shared checkouts.
 # Allow named files and interactive patch selection.

@@ -4,7 +4,7 @@
 # **Hook**: gh-pr-body-related-prs-not-first
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: shared-rules.md "Never lead with cross-PR navigation sections"
+# **Source rule**: no current rule text ("Never lead with cross-PR navigation"); this hook header states the rule
 #
 # Blocks `gh pr create` / `gh pr edit` when Related PRs (or similar cross-PR
 # navigation sections) lead the description or appear before the main summary.

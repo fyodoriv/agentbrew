@@ -4,7 +4,7 @@
 # **Hook**: env-correct-urls
 # **Event**: PreToolUse on Bash (gh pr create / gh pr edit / gh issue create)
 # **Verdict**: warn (block-by-default risk too high — env contexts overlap legitimately)
-# **Source rule**: shared-rules.md:811 "Env-Correct URLs (IRON LAW)"
+# **Source rule**: no current rule text ("Env-Correct URLs"); this hook header states the rule
 #
 # Warns when a PR body references an URL for one environment but the PR
 # context implies a different environment. Common cases:

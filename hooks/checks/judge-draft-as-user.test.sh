@@ -1,0 +1,161 @@
+#!/bin/bash
+# Fixture for hooks/checks/judge-draft-as-user.sh (Bash and MCP entries).
+set -euo pipefail
+
+__HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../lib/stdin-json.sh
+source "$__HOOK_DIR/../lib/stdin-json.sh"
+SCRIPT="$__HOOK_DIR/judge-draft-as-user.sh"
+STUB="$__HOOK_DIR/../fixtures/judge-ollama-stub.pl"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/judge-draft-user.XXXXXX")"
+SERVER_PID=""
+cleanup() {
+  [ -z "$SERVER_PID" ] || kill "$SERVER_PID" 2>/dev/null || true
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+export HOOK_DECISIONS_LOG="$TMP/decisions.jsonl"
+export HOOK_REPORT_ONLY_FILE=/dev/null
+export XDG_STATE_HOME="$TMP/state"
+unset AGENTBREW_JUDGE_OLLAMA_URL AGENTBREW_JUDGE_MODEL AGENTBREW_JUDGE_TIMEOUT_MS HOOK_BYPASS_JUDGE_DRAFT_AS_USER
+
+PASS=0
+FAIL=0
+check() {
+  if [ "$2" = "$3" ]; then
+    PASS=$((PASS + 1))
+  else
+    FAIL=$((FAIL + 1))
+    echo "FAIL: $1 (expected [$2], got [$3])" >&2
+  fi
+}
+
+start_stub() {
+  stop_stub
+  rm -f "$TMP/port" "$TMP/calls"
+  /usr/bin/perl "$STUB" "$TMP/port" "$TMP/calls" "$1" "${2:-}" &
+  SERVER_PID=$!
+  for _ in $(seq 1 40); do
+    [ -s "$TMP/port" ] && break
+    sleep 0.05
+  done
+  export AGENTBREW_JUDGE_OLLAMA_URL="http://127.0.0.1:$(head -n 1 "$TMP/port")"
+}
+
+stop_stub() {
+  [ -z "$SERVER_PID" ] || kill "$SERVER_PID" 2>/dev/null || true
+  [ -z "$SERVER_PID" ] || wait "$SERVER_PID" 2>/dev/null || true
+  SERVER_PID=""
+}
+
+calls() {
+  if [ -f "$TMP/calls" ]; then wc -l <"$TMP/calls" | tr -d ' '; else echo 0; fi
+}
+
+bash_event() {
+  local session="$1" cmd="$2"
+  hook_jq -nc --arg s "$session" --arg c "$cmd" \
+    '{hook_event_name:"PreToolUse",session_id:$s,cwd:"/tmp",tool_name:"Bash",tool_input:{command:$c}}'
+}
+
+# 1. Ordinary Bash and Edit calls never reach the model.
+start_stub block
+for cmd in "git status" "npm run build" "gh pr view 12 --json comments" "rg 'gh pr comment' hooks/"; do
+  OUT="$(bash_event s0 "$cmd" | /bin/bash "$SCRIPT")"
+done
+OUT="$(hook_jq -nc '{hook_event_name:"PreToolUse",session_id:"s0",tool_name:"Edit",tool_input:{file_path:"/tmp/a.ts",new_string:"gh pr comment 1"}}' | /bin/bash "$SCRIPT")"
+check "ordinary Bash and Edit make zero model calls" "0" "$(calls)"
+
+OUT="$(bash_event s0 "rg -m 1 'use chat send' README.md" | /bin/bash "$SCRIPT")"
+check "quoted chat command in search makes zero model calls" "0" "$(calls)"
+OUT="$(bash_event s0 "chat send -m 'Thanks, no action needed.'" | /bin/bash "$SCRIPT")"
+check "actual chat send is judged" "1" "$(calls)"
+
+for separator in $'\n' '; ' ' && ' ' || ' ' | '; do
+  start_stub allow
+  OUT="$(bash_event s0 "cd work${separator}chat send -m 'Please review ABC-123'" | /bin/bash "$SCRIPT")"
+  check "chat send after $(printf '%q' "$separator") is judged" "1" "$(calls)"
+done
+start_stub allow
+OUT="$(bash_event s0 "echo ';' chat send -m 'This is quoted shell text'" | /bin/bash "$SCRIPT")"
+check "quoted separator does not start a post" "0" "$(calls)"
+OUT="$(bash_event s0 "'X=example' chat send -m 'not a chat call'" | /bin/bash "$SCRIPT")"
+check "quoted assignment is not treated as a prefix" "0" "$(calls)"
+
+OUT="$(bash_event s0 'chat send -m "$draft"' | /bin/bash "$SCRIPT")"
+check "expanded draft is skipped" "0" "$(calls)"
+OUT="$(bash_event s0 "chat send -m 'one' && gh pr comment 12 --body 'two'" | /bin/bash "$SCRIPT")"
+check "multiple posting commands are skipped" "0" "$(calls)"
+OUT="$(bash_event s0 "cd work && || chat send -m 'not an executable call'" | /bin/bash "$SCRIPT")"
+check "malformed command chain is skipped" "0" "$(calls)"
+
+
+
+start_stub allow
+OUT="$(bash_event s0 "NO_COLOR=1 gh pr comment 12 --body=ABC-123" | /bin/bash "$SCRIPT")"
+check "leading shell assignment preserves the draft" "<text> ABC-123 </text>" "$(hook_jq -r '.messages[1].content | gsub("\n"; " ")' "$TMP/calls" 2>/dev/null || true)"
+
+for redirection in '>/dev/null' '2>&1' '2>/dev/null'; do
+  start_stub allow
+  OUT="$(bash_event s0 "gh pr comment 12 --body 'Fix ABC-123' $redirection" | /bin/bash "$SCRIPT")"
+  check "output redirect $redirection preserves the draft" "<text> Fix ABC-123 </text>" "$(hook_jq -r '.messages[1].content | gsub("\n"; " ")' "$TMP/calls" 2>/dev/null || true)"
+done
+
+# 2. gh pr comment with --body + recorded BLOCK warns with PreToolUse context.
+start_stub block "bare ticket key ABC-123 needs a link"
+OUT="$(bash_event s1 "gh pr comment 12 --body 'Fix ABC-123 for @sam'" | /bin/bash "$SCRIPT" 2>"$TMP/err")"
+check "gh pr comment BLOCK exits 0" "0" "$?"
+grep -q 'WARN.*Draft-as-user check' <<<"$OUT"
+check "gh pr comment BLOCK warns" "0" "$?"
+check "gh pr comment BLOCK emits PreToolUse context" "true" "$(hook_jq -se --arg event PreToolUse -f "$__HOOK_DIR/../../scripts/assert-warning-context.jq" <<<"$OUT" >/dev/null && echo true || echo false)"
+check "gh pr comment called model once" "1" "$(calls)"
+
+# 3. --body-file is read relative to cwd and sent to the judge.
+mkdir -p "$TMP/repo"
+printf 'Thanks @sam, no action needed.\n' >"$TMP/repo/reply.md"
+start_stub allow "clear audience and no action needed"
+OUT="$(hook_jq -nc --arg cwd "$TMP/repo" '{hook_event_name:"PreToolUse",session_id:"s2",cwd:$cwd,tool_name:"Bash",tool_input:{command:"gh -R fyodoriv/agentbrew issue comment 9 --body-file reply.md"}}' | /bin/bash "$SCRIPT" 2>"$TMP/err")"
+check "body-file ALLOW is silent" "0:" "$?:$OUT$(cat "$TMP/err")"
+check "body-file called model once" "1" "$(calls)"
+
+mkdir -p "$TMP/repo/subdir"
+printf 'Different draft in subdirectory.\n' >"$TMP/repo/subdir/reply.md"
+OUT="$(hook_jq -nc --arg cwd "$TMP/repo" '{hook_event_name:"PreToolUse",session_id:"s2",cwd:$cwd,tool_name:"Bash",tool_input:{command:"cd subdir && gh pr comment 12 -F reply.md"}}' | /bin/bash "$SCRIPT")"
+check "relative body-file after cd is skipped" "1" "$(calls)"
+
+printf 'Fixture notes that must stay private.\n' >"$TMP/repo/notes.md"
+start_stub allow
+COMMAND=$'gh pr comment 12 --body \'Public update\'\nrg -F notes.md README.md'
+OUT="$(hook_jq -nc --arg cwd "$TMP/repo" --arg cmd "$COMMAND" '{hook_event_name:"PreToolUse",session_id:"s2",cwd:$cwd,tool_name:"Bash",tool_input:{command:$cmd}}' | /bin/bash "$SCRIPT")"
+check "newline keeps the first command's public body" "<text> Public update </text>" "$(hook_jq -r '.messages[1].content | gsub("\n"; " ")' "$TMP/calls")"
+
+stop_stub
+
+# 4. MCP post tool with recorded BLOCK warns; non-post MCP tool never calls model.
+start_stub block "no owner or action stated"
+MCP_OUT="$(hook_jq -nc '{hook_event_name:"PreToolUse",session_id:"s3",tool_name:"mcp__slack__send_message",tool_input:{channel:"C1",text:"Deploy is broken"}}' | /bin/bash "$SCRIPT" 2>"$TMP/err")"
+grep -q 'WARN.*Draft-as-user check' <<<"$MCP_OUT"
+check "MCP post BLOCK warns" "0" "$?"
+check "MCP post called model once" "1" "$(calls)"
+MCP_READ="$(hook_jq -nc '{hook_event_name:"PreToolUse",session_id:"s3",tool_name:"mcp__slack__get_reply",tool_input:{text:"read only"}}' | /bin/bash "$SCRIPT")"
+check "MCP read makes zero extra calls" "1" "$(calls)"
+stop_stub
+
+# 5. Bypass env var and dead model server both fail open.
+start_stub block
+OUT="$(bash_event s4 "gh pr review 12 --approve --body 'lgtm'" | HOOK_BYPASS_JUDGE_DRAFT_AS_USER=1 /bin/bash "$SCRIPT")"
+check "bypass env makes zero calls" "0" "$(calls)"
+stop_stub
+
+export AGENTBREW_JUDGE_OLLAMA_URL="http://127.0.0.1:9"
+OUT="$(bash_event s5 "gh pr comment 12 --body 'hello'" | /bin/bash "$SCRIPT" 2>"$TMP/err")"
+RC=$?
+check "dead server allows post silently" "0:" "$RC:$OUT"
+check "dead server prints no warning" "" "$(cat "$TMP/err")"
+
+if [ "$FAIL" -gt 0 ]; then
+  echo "judge-draft-as-user.test.sh: $FAIL failed, $PASS passed" >&2
+  exit 1
+fi
+echo "judge-draft-as-user.test.sh: $PASS passed"

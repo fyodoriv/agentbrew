@@ -47,7 +47,7 @@ const VALID_EVENTS = new Set([
   "Notification",
 ]);
 
-const VALID_TIERS = new Set(["deterministic"]);
+const VALID_TIERS = new Set(["deterministic", "local-judge"]);
 /** `<deploy dir>/dispatch.sh` is the dispatcher (src/hooks/dispatch.ts); no hook may take that file name. */
 const RESERVED_ID = "dispatch";
 const VALID_VERDICTS = new Set(["allow", "block", "warn", "mutate"]);
@@ -64,7 +64,8 @@ export interface ManifestHookEntry {
   event: string;
   matcher?: string;
   script: string;
-  tier: "deterministic";
+  /** `local-judge` hooks run only on rare events, warn first, and fail open when the loopback model is unavailable. */
+  tier: "deterministic" | "local-judge";
   verdict: "allow" | "block" | "warn" | "mutate";
   bypassEnvVar?: string;
   sourceRule?: string;
@@ -189,7 +190,7 @@ function validateEntry(entry: Record<string, unknown>, path: string, index: numb
   validateRequiredString(where, id, "description", entry.description);
   validateEnum({ where, id, field: "event" }, entry.event, VALID_EVENTS, `one of ${[...VALID_EVENTS].join(", ")}`);
   validateRequiredString(where, id, "script", entry.script);
-  validateEnum({ where, id, field: "tier" }, entry.tier, VALID_TIERS, "deterministic");
+  validateEnum({ where, id, field: "tier" }, entry.tier, VALID_TIERS, "deterministic or local-judge");
   validateEnum({ where, id, field: "verdict" }, entry.verdict, VALID_VERDICTS, "allow, block, warn, or mutate");
   validateOptionalString({ where, id, field: "matcher" }, entry.matcher);
   validateOptionalString({ where, id, field: "bypassEnvVar" }, entry.bypassEnvVar);

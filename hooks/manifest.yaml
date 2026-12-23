@@ -27,8 +27,10 @@
 #   event           Claude Code event: PreToolUse | PermissionDenied | PostToolUse | PostToolUseFailure | UserPromptSubmit | Stop | SubagentStop | SessionStart | SessionEnd | PreCompact | Notification
 #   matcher         optional Claude Code matcher (e.g. "Write|Edit", "Bash"). Omit to match all.
 #   script          path relative to agentbrew/hooks/ (e.g. checks/code-no-timestamps.sh)
-#   tier            "deterministic" (the LLM "verifier" tier was retired; see docs/hook-protocol.md)
-#   verdict         "block" (exit 2) | "warn" (stderr only) | "mutate" (rewrite tool_input)
+#   tier            "deterministic" | "local-judge" (rare-event, warn-only, fail-open loopback
+#                   model check; see docs/hook-protocol.md. The `claude --print` verifier tier
+#                   and PreToolUse/PostToolUse model calls on Bash or Edit stay retired.)
+#   verdict         "block" (exit 2) | "warn" (stderr/context only) | "mutate" (rewrite tool_input)
 #   bypassEnvVar    env var that disables this hook, or "none" to forbid bypass.
 #                   Default: HOOK_BYPASS_<ID_UPPERCASE> with hyphens replaced by underscores.
 #   sourceRule      the rule the hook enforces: owning file and "heading", never a line number
@@ -838,3 +840,55 @@ hooks:
     sourceRule: 'docs/hook-protocol.md "Home-folder searches" (owner request 2026-10-25: home-wide agent searches kept Spotlight and file importers busy, load 322)'
     agents: ["claude-code"]
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
+
+  # ── Local-model judges (issue #1389): rare events only, warn-only first, 3s timeout, fail-open ──
+  # Judged text goes only to a loopback Ollama server (default qwen3:4b). Ordinary Bash and Edit
+  # calls never call the model: Stop runs a cheap sentence-length count first, AskUserQuestion is
+  # rare, and the draft-as-user Bash hook screens commands (natively when agentbrew-hook is installed).
+
+  - id: judge-plain-language-stop
+    description: Warn when the agent's last reply breaks plain-language rules, after a cheap sentence-length count flags a long sentence or paragraph
+    event: Stop
+    script: checks/judge-plain-language-stop.sh
+    tier: local-judge
+    verdict: warn
+    bypassEnvVar: HOOK_BYPASS_JUDGE_PLAIN_LANGUAGE_STOP
+    sourceRule: 'docs/shared-rules.md "Communication" and "Fresh-reader review" (issue #1389)'
+    agents: ["claude-code"]
+    defaultEnabled: false  # opt in via the overlay `enabled:` after `ollama pull qwen3:4b`
+
+  - id: judge-ask-full-context
+    description: Warn when an AskUserQuestion call names an unexplained term, omits why the user is needed, or leaves an option's effect or where to act unclear
+    event: PreToolUse
+    matcher: AskUserQuestion
+    script: checks/judge-ask-full-context.sh
+    tier: local-judge
+    verdict: warn
+    bypassEnvVar: HOOK_BYPASS_JUDGE_ASK_FULL_CONTEXT
+    sourceRule: 'docs/shared-rules.md "Asks carry full context" (issue #1389, builds on #1249)'
+    agents: ["claude-code"]
+    defaultEnabled: false  # opt in via the overlay `enabled:` after `ollama pull qwen3:4b`
+
+  - id: judge-draft-as-user
+    description: Warn when a Bash command that posts as the user (gh pr/issue comment, gh pr review, chat send) breaks the draft-as-user checks; ordinary Bash calls bypass before any model call
+    event: PreToolUse
+    matcher: Bash
+    script: checks/judge-draft-as-user.sh
+    tier: local-judge
+    verdict: warn
+    bypassEnvVar: HOOK_BYPASS_JUDGE_DRAFT_AS_USER
+    sourceRule: 'docs/shared-rules.md "Judge every draft sent as the user" and skill-plugins/workflow/review-pr/references/draft-judge.md (issue #1389)'
+    agents: ["claude-code"]
+    defaultEnabled: false  # opt in via the overlay `enabled:` after `ollama pull qwen3:4b`
+
+  - id: judge-draft-as-user-mcp
+    description: Warn when an MCP send/post/comment/reply/message/review call posts a draft as the user that breaks the draft-as-user checks
+    event: PreToolUse
+    matcher: '^mcp__[a-zA-Z0-9_-]+__((slack_|chat_|github_)?(send|post|reply)(_[a-zA-Z0-9_-]+)?|(slack_|chat_|github_)?(add|create)_(issue_|pull_request_)?(message|comment|reply|review))$'
+    script: checks/judge-draft-as-user.sh
+    tier: local-judge
+    verdict: warn
+    bypassEnvVar: HOOK_BYPASS_JUDGE_DRAFT_AS_USER
+    sourceRule: 'docs/shared-rules.md "Judge every draft sent as the user" and skill-plugins/workflow/review-pr/references/draft-judge.md (issue #1389)'
+    agents: ["claude-code"]
+    defaultEnabled: false  # opt in via the overlay `enabled:` after `ollama pull qwen3:4b`

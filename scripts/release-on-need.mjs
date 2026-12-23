@@ -48,6 +48,13 @@ import { archiveName, hookFormula, PLATFORMS } from "./agentbrew-hook-formula.mj
 /** Checks that must exist and pass on the commit before it is released. */
 export const REQUIRED_CHECKS = ["Linux verification", "Linux hook fixtures", "No private identity / content leaks"];
 
+/**
+ * The macOS rerun watcher's job (#2626). The watcher runs only when a watched
+ * workflow ends non-success; its check lands on main's head and nothing
+ * restarts it, so it must never gate a release.
+ */
+export const MACOS_RERUN_CHECK = "Rerun a capacity-cancelled macOS job once";
+
 const PASSING = new Set(["success", "skipped", "neutral"]);
 const HEADER = /^(?<type>[a-z]+)(?:\([^)]*\))?(?<bang>!)?:\s/i;
 const BREAKING_FOOTER = /^BREAKING[ -]CHANGE:/m;
@@ -116,8 +123,12 @@ export function planRelease({ lastTag, packageVersion, commits }) {
  */
 export function gateProblem({ checkRuns, statuses = [], ownCheck, required = REQUIRED_CHECKS }) {
   // The release workflow's later jobs are named "<ownCheck>: ...". A failed
-  // one must not stop the run that repairs it.
-  const runs = checkRuns.filter((run) => run.name !== ownCheck && !run.name.startsWith(`${ownCheck}: `));
+  // one must not stop the run that repairs it. The macOS rerun watcher starts
+  // only when a watched run ends non-success, so its check is open or red on
+  // main's head with nothing to restart it; it never gates a release.
+  const runs = checkRuns.filter(
+    (run) => run.name !== ownCheck && !run.name.startsWith(`${ownCheck}: `) && run.name !== MACOS_RERUN_CHECK,
+  );
   const pending = runs.filter((run) => run.status !== "completed").map((run) => run.name);
   if (pending.length > 0) return `checks still running: ${pending.join(", ")}`;
   const failed = runs

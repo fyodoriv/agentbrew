@@ -1,0 +1,67 @@
+name: macOS rerun
+
+# One automatic rerun for a macOS job that a hosted run cancelled before any
+# step ran (no runner ever acquired it; docs/ci.md). The account shares 5
+# macOS slots across every repo, so a queued macOS job can wait past the
+# queue limit and land as cancelled with 0 steps; until now the only recovery
+# was a manual `gh run rerun` hours later (#1576).
+#
+# This workflow watches the only two workflows that run a macOS job, pinned
+# with the reason in src/docs/ci-workflows.test.ts. It reruns each cancelled
+# with-0-steps macOS job once, by itself, and only when the job's check-run
+# annotation says no runner acquired it — a deliberate cancel carries no such
+# annotation, so work someone stopped is never restarted. Exactly once: a run
+# already at attempt 2 or later never qualifies, so a job cancelled again is
+# never retried a second time (the #1576 pivot), and a job with a failed step
+# is never rerun at all.
+#
+# Safety: no secrets, no pull_request path. The token holds actions: write
+# for the rerun call, checks: read for the annotation lookup, and contents:
+# read for the checkout; the only write is the rerun call on a completed run
+# of the two pinned workflows. The job never builds the watched run's commit:
+# it checks out this file's default-branch ref for the script alone, and the
+# run id reaches the script through the event payload file, never the command
+# line.
+
+on:
+  workflow_run:
+    workflows: ["macOS nightly", "Release on need"]
+    types: [completed]
+
+# One watcher per watched run; an in-flight rerun is never interrupted.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+permissions:
+  # actions: write reruns the job; checks: read reads the not-acquired
+  # annotation; contents: read checks the script out.
+  actions: write
+  checks: read
+  contents: read
+
+env:
+  # Never send usage data or event logs from a runner.
+  DO_NOT_TRACK: "1"
+  AGENTBREW_EVENTS: "0"
+
+jobs:
+  rerun:
+    name: Rerun a capacity-cancelled macOS job once
+    # 'cancelled' is the capacity case; a failure can still carry a macOS job
+    # the run cancelled with 0 steps, so any non-success run is checked.
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+
+      - name: Rerun a macOS job cancelled with no runner, once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/rerun-cancelled-macos-jobs.mjs --repo "$GITHUB_REPOSITORY" --rerun

@@ -13,6 +13,7 @@ CI is Linux only; macOS coverage is the local gate and the nightly job.
 - Why: the account shares a few macOS slots across every repo. On 2026-12-13, PR jobs waiting for them queued about 300 runs for hours.
 - `macos-nightly.yml` runs the macOS full gate and the revamp negative controls, the Mac launchd handover cases included. It runs every night and by hand (`gh workflow run macos-nightly.yml`). It is never a required check.
 - One more macOS job exists: the release builds the Apple silicon `agentbrew-hook` archive on `macos-latest`, because the build script runs the binary. It is one short job per release (`release-on-need.yml`), never on a pull request or push. It starts only when the release lacks an archive.
+- A macOS job that a run cancelled before any step ran (no runner ever acquired it) is rerun once by `macos-rerun.yml`. It watches the two workflows that own macOS jobs and reruns a job that is cancelled with 0 steps, whose check-run annotation says no runner acquired it (the signal `ci-watch-fail-fast.sh` trusts), on a run still at attempt 1 — and never reruns anything else. A deliberate cancel carries no such annotation, so work someone stopped is not restarted; an absent or unreadable annotation means no rerun, with the reason in the plan output. Several qualifying jobs in one run go through one `rerun-failed-jobs` call so the posts cannot stale each other; a run with another failed job gets per-job reruns only. A run already at attempt 2 or later is never retried (#1576). The job names the count of those in its `retry_cancelled` output field for the pivot check. The watcher's own check lands on main's head and never gates a release.
 - On a PR, the optional local gate on the Mac is the macOS coverage.
 - GitHub Free runs at most 5 macOS jobs at once for the whole account ([limits](https://docs.github.com/en/actions/reference/limits#job-concurrency-limits-for-github-hosted-runners)). agentbrew, careerbrew and dotfiles share them, and the owner chose no paid runners. So this repo holds at most 2 macOS slots (#2233):
   - The nightly runs its macOS jobs one after another: the revamp controls wait for the full gate, pass or fail.
@@ -38,7 +39,7 @@ The full and changed-file lint commands include shipped skill scripts in
 | PR pre-registration | Pull request source or description changes | The changed-task check also runs in `npm run verify:changed` |
 | `oss-readiness` (no-internal-refs test, private-email check) | Every pull request and push to `main` | Part of `npm run verify` |
 | Private-pattern leak gates (pre-commit, pre-push, `gh` guard) | Never | Always |
-| Release on need (`release-on-need.yml`): tag, GitHub Release, `agentbrew-hook` archives, Homebrew formulae | After `CI` or `OSS Readiness` finishes on `main`, and by hand. Releases `main`'s head only when every check on it passed and a `feat`, `fix`, `perf` or breaking commit landed since the last tag. Never commits to `main`. Its `agentbrew-hook` jobs then attach one archive per platform and write the tap formula ([details](hook-protocol.md#native-entry-point)); the safe gate skips checks named `Release on need: ...`, so a failed one never blocks its own rerun. A run with no release need finishes the newest release (missing archives, a tap formula that is behind) and never lowers a tap version | Not needed |
+| Release on need (`release-on-need.yml`): tag, GitHub Release, `agentbrew-hook` archives, Homebrew formulae | After `CI` or `OSS Readiness` finishes on `main`, and by hand. Releases `main`'s head only when every check on it passed and a `feat`, `fix`, `perf` or breaking commit landed since the last tag. Never commits to `main`. Its `agentbrew-hook` jobs then attach one archive per platform and write the tap formula ([details](hook-protocol.md#native-entry-point)); the safe gate skips checks named `Release on need: ...`, so a failed one never blocks its own rerun, and the macOS rerun watcher check (`Rerun a capacity-cancelled macOS job once`), which nothing restarts. A run with no release need finishes the newest release (missing archives, a tap formula that is behind) and never lowers a tap version | Not needed |
 | Build check on a `v*` tag push (`publish.yml`, read-only) | Tags a person pushes. Tags from the release job use the workflow token, which starts no workflow | Not needed |
 | npm publish | Never (frozen until the Homebrew install works) | Never |
 
@@ -371,9 +372,9 @@ Re-measure after a lockfile or workflow change; drop a cache whose warm median i
 `src/docs/ci-workflows.test.ts` enforces these. Change the test in the same PR as a workflow.
 
 - No workflow reads a secret, with one exception: the release workflow gives `HOMEBREW_TAP_TOKEN` to its Homebrew tap steps only. A pull request from a fork gets a read-only token.
-- Every workflow sets `permissions`. Only the release workflow may write.
+- Every workflow sets `permissions`. Only the release workflow may write to the repository, and only `macos-rerun.yml` may write at all: it holds `actions: write` for the rerun call, with `checks: read` for the annotation lookup and `contents: read` for the checkout, pinned in `src/docs/ci-workflows.test.ts`.
 - Every action is GitHub-owned and pinned to a full commit SHA.
-- No `pull_request_target` or `issue_comment` trigger. Only the release workflow starts on `workflow_run`; it releases `main`'s head and never a pull request's run.
+- No `pull_request_target` or `issue_comment` trigger. Only `release-on-need.yml` and `macos-rerun.yml` start on `workflow_run`: the release releases `main`'s head and never a pull request's run, and the rerun watcher only reruns a completed run's cancelled macOS job — it never checks out or runs the watched run's code.
 - No job on a `pull_request`, `push` or `merge_group` trigger uses a macOS runner, a runner expression, or a reusable workflow.
 - No step prints the environment. The gate job sets `DO_NOT_TRACK=1`, so it sends no usage data.
 - The private-pattern file is never uploaded. The local gates stay the authority for leaks ([`SECURITY.md`](../SECURITY.md)).
@@ -594,7 +595,12 @@ says the job was not acquired by a runner, it prints
 `RUNNER CAPACITY: not a code failure; rerun with gh run rerun <run-id> --failed` in place
 of `FAILED`. Rerun the job; do not change code. A cancel with no annotation (a newer push
 or a manual cancel) stays `FAILED`. If the annotations cannot be read, it prints
-`RUNNER CAPACITY (likely)`. The exit code stays 1 until the rerun passes.
+`RUNNER CAPACITY (likely)`. The exit code stays 1 until the rerun passes. On the two
+workflows that own macOS jobs this rerun now happens once by itself: `macos-rerun.yml`
+reruns a macOS job cancelled with 0 steps whose check-run annotation says no runner
+acquired it, on a run at attempt 1, and never reruns a run already at attempt 2 or
+later or a job with a failed step (#1576). A cancel with a different or missing
+annotation (a newer push, a manual cancel) is left alone.
 
 ## Build, e2e and release checks
 

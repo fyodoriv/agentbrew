@@ -125,6 +125,21 @@ describe("gateProblem", () => {
     );
   });
 
+  it("never gates on the macOS rerun watcher check, running or failed", () => {
+    // The watcher only runs when a watched workflow ends non-success; its
+    // check lands on main's head and nothing restarts it (#2626).
+    const runs = [
+      ...green,
+      { name: "Rerun a capacity-cancelled macOS job once", status: "in_progress", conclusion: null },
+    ];
+    expect(gateProblem({ checkRuns: runs, ownCheck: "Release on need" })).toBeNull();
+    const failed = [
+      ...green,
+      { name: "Rerun a capacity-cancelled macOS job once", status: "completed", conclusion: "failure" },
+    ];
+    expect(gateProblem({ checkRuns: failed, ownCheck: "Release on need" })).toBeNull();
+  });
+
   it("blocks a failed check", () => {
     const runs = [...green, { name: "Revamp negative controls", status: "completed", conclusion: "failure" }];
     expect(gateProblem({ checkRuns: runs, ownCheck: "Release on need" })).toContain(

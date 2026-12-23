@@ -15,6 +15,9 @@ const workflows = readdirSync(workflowsDir)
 /** The one workflow that may write to the repository. */
 const RELEASE = "release-on-need.yml";
 
+/** The one other workflow that may write: it reruns a completed run's job. */
+const RERUN_WATCHER = "macos-rerun.yml";
+
 /** Lines that are not YAML comments. */
 function codeLines(text: string): string[] {
   return text.split("\n").filter((line) => !line.trim().startsWith("#"));
@@ -39,9 +42,10 @@ describe("hosted workflows", () => {
 
   it.each(workflows)("$name never runs fork code with repo rights or secrets", ({ name, text }) => {
     const release = name === RELEASE;
+    const watcher = name === RERUN_WATCHER;
     const code = codeLines(text).join("\n");
     expect(code).not.toMatch(
-      release ? /pull_request_target|issue_comment/ : /pull_request_target|workflow_run|issue_comment/,
+      release || watcher ? /pull_request_target|issue_comment/ : /pull_request_target|workflow_run|issue_comment/,
     );
     // Event text (a PR title, a branch name) may steer a job, never a script.
     const eventLines = codeLines(text).filter((line) => line.includes("github.event."));
@@ -59,9 +63,9 @@ describe("hosted workflows", () => {
     expect(code).not.toMatch(/^\s*(-\s*)?run:\s*(env|printenv|set)\s*$/m);
   });
 
-  it("only the release workflow may write to the repository", () => {
+  it("only the release and rerun workflows may write", () => {
     for (const { name, text } of workflows) {
-      if (name === RELEASE) continue;
+      if (name === RELEASE || name === RERUN_WATCHER) continue;
       expect(codeLines(text).join("\n"), name).not.toMatch(/:\s*write\b/);
     }
   });
@@ -72,6 +76,7 @@ describe("hosted workflows", () => {
       "ci-flake-report.yml": ["workflow_dispatch"],
       "ci.yml": ["pull_request", "push", "schedule", "workflow_dispatch"],
       "macos-nightly.yml": ["schedule", "workflow_dispatch"],
+      "macos-rerun.yml": ["workflow_run"],
       "oss-readiness.yml": ["pull_request", "push", "workflow_dispatch"],
       "pr-lint.yml": ["pull_request"],
       "pr-vision-trace.yml": ["workflow_dispatch"],
@@ -255,6 +260,59 @@ describe("hosted workflows", () => {
     expect(JSON.stringify(binaries)).not.toContain("secrets.");
   });
 
+  it("the macOS rerun watcher reruns a capacity-cancelled macOS job once, and nothing else", async () => {
+    // @ts-expect-error -- plain ESM script without type declarations
+    const { MACOS_RERUN_CHECK } = await import("../../scripts/release-on-need.mjs");
+    const text = workflows.find((w) => w.name === RERUN_WATCHER)?.text ?? "";
+    const code = codeLines(text).join("\n");
+    type Workflow = {
+      on: { workflow_run: { workflows: string[]; types: string[] } };
+      concurrency: { group: string; "cancel-in-progress": boolean };
+      permissions: Record<string, string>;
+      jobs: Record<
+        string,
+        {
+          name?: string;
+          if?: string;
+          "runs-on"?: string;
+          "timeout-minutes"?: number;
+          steps?: { uses?: string; with?: Record<string, unknown>; run?: string; env?: Record<string, string> }[];
+        }
+      >;
+    };
+    const workflow = load(text) as Workflow;
+    // It watches exactly the workflows that own macOS jobs (pinned above, with
+    // the reason). A new macOS job owner is a decision: add it here too.
+    expect(workflow.on.workflow_run.workflows).toEqual(["macOS nightly", "Release on need"]);
+    expect(workflow.on.workflow_run.types).toEqual(["completed"]);
+    // actions: write is the only write; checks: read serves the annotation
+    // lookup, contents: read the checkout. Anything else fails this pin.
+    expect(workflow.permissions).toEqual({ actions: "write", checks: "read", contents: "read" });
+    // A rerun in flight is never interrupted by a later event for the same run.
+    expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
+    expect(workflow.concurrency.group).toContain("github.event.workflow_run.id");
+    const jobs = Object.values(workflow.jobs);
+    expect(jobs).toHaveLength(1);
+    const job = jobs[0];
+    expect(job["runs-on"]).toBe("ubuntu-latest");
+    expect(job["timeout-minutes"]).toBeDefined();
+    expect(job.if).toContain("github.event.workflow_run.conclusion");
+    // The release gate skips exactly this check name; renaming the job
+    // without the constant breaks the pin below.
+    expect(job.name).toBe(MACOS_RERUN_CHECK);
+    // It never builds the watched run's commit: no head SHA anywhere, and the
+    // checkout takes the default-branch ref for the script alone.
+    expect(code).not.toContain("workflow_run.head_sha");
+    const checkout = job.steps?.find((step) => step.uses?.startsWith("actions/checkout@"));
+    expect(checkout?.with?.ref).toBeUndefined();
+    // The run id reaches the script through the event payload file; the rerun
+    // of the pinned cancelled job is the only call the token can make.
+    const step = job.steps?.find((s) => s.run?.includes("rerun-cancelled-macos-jobs.mjs"));
+    expect(step?.run).toContain("--rerun");
+    expect(step?.run).not.toContain("github.event");
+    expect(JSON.stringify(job.steps)).not.toMatch(/secrets\./);
+  });
+
   it.each(workflows)("$name gives every job a time limit", ({ text }) => {
     const { jobs } = load(text) as { jobs: Record<string, Record<string, unknown>> };
     for (const [name, job] of Object.entries(jobs)) {
@@ -295,7 +353,11 @@ describe("hosted workflows", () => {
   });
 
   it("runs every macOS job from the nightly workflow, plus one release build", () => {
-    const macos = workflows.filter(({ text }) => /macos-/.test(codeLines(text).join("\n"))).map(({ name }) => name);
+    // The rerun watcher names macOS in a script path but runs on Linux and
+    // holds no macOS slot; it is pinned separately above.
+    const macos = workflows
+      .filter(({ name, text }) => name !== RERUN_WATCHER && /macos-/.test(codeLines(text).join("\n")))
+      .map(({ name }) => name);
     // A new macOS job is a decision: add it here with its reason.
     expect(macos).toEqual(["macos-nightly.yml", RELEASE]);
     // The release builds the arm64 agentbrew-hook archive on macOS, because
@@ -327,7 +389,8 @@ describe("hosted workflows", () => {
     };
     const macos = workflows
       .map(({ name, text }) => ({ name, workflow: load(text) as Workflow }))
-      .filter(({ workflow }) => /macos/i.test(JSON.stringify(workflow.jobs)));
+      // The rerun watcher holds no macOS slot: it reruns one from Linux.
+      .filter(({ name, workflow }) => name !== RERUN_WATCHER && /macos/i.test(JSON.stringify(workflow.jobs)));
     expect(macos.map(({ name }) => name)).toEqual(["macos-nightly.yml", RELEASE]);
     for (const { name, workflow } of macos) {
       if (name === RELEASE) {

@@ -73,41 +73,29 @@ awk 'BEGIN {
 }' >"$repo/changed"
 printf 'one.txt @example/team-one\ntwo.txt @example/team-two\n* @example/team-two\n' >"$repo/CODEOWNERS"
 input='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"gh pr create --title \"fixture\""}}'
+check_cross_team() {
+  local label="$1" diff="$2" rc=0
+  (cd "$repo" && env -u BASH_ENV -u ENV FIXTURE_DIFF="$diff" PATH="$repo/bin:$PATH" \
+    bash "$DIR/cross-team-code-batch.sh" <<<"$input" >"$repo/out" 2>"$repo/err") || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    FAIL=$((FAIL + 1))
+    FAIL_DETAILS+=("cross-team $label: expected exit 0, got $rc")
+  elif ! grep -Fq 'PR diff touches 2 teams' "$repo/err" || grep -Fq 'other-team' "$repo/err"; then
+    FAIL=$((FAIL + 1))
+    FAIL_DETAILS+=("cross-team $label: expected a warning about the two fixture teams")
+  else
+    PASS=$((PASS + 1))
+  fi
+}
 for diff in staged fallback; do
-  for attempt in 1 2 3; do
-    rc=0
-    (cd "$repo" && env -u BASH_ENV -u ENV FIXTURE_DIFF="$diff" PATH="$repo/bin:$PATH" \
-      bash "$DIR/cross-team-code-batch.sh" <<<"$input" >"$repo/out" 2>"$repo/err") || rc=$?
-    if [ "$rc" -ne 0 ]; then
-      FAIL=$((FAIL + 1))
-      FAIL_DETAILS+=("cross-team $diff ($attempt): expected exit 0, got $rc")
-    elif ! grep -Fq 'PR diff touches 2 teams' "$repo/err"; then
-      FAIL=$((FAIL + 1))
-      FAIL_DETAILS+=("cross-team $diff ($attempt): expected a two-team warning")
-    else
-      PASS=$((PASS + 1))
-    fi
-  done
+  for attempt in 1 2 3; do check_cross_team "$diff ($attempt)" "$diff"; done
 done
 
 # A large match set must still use the first ownership line for each file.
 printf 'one.txt\ntwo.txt\n' >"$repo/changed"
 printf 'one.txt @example/team-one\ntwo.txt @example/team-two\n' >"$repo/CODEOWNERS"
 awk 'BEGIN { for (i = 1; i <= 25000; i++) printf "* @example/other-team-%04d #%080d\n", i, i }' >>"$repo/CODEOWNERS"
-for attempt in 1 2 3; do
-  rc=0
-  (cd "$repo" && env -u BASH_ENV -u ENV FIXTURE_DIFF=staged PATH="$repo/bin:$PATH" \
-    bash "$DIR/cross-team-code-batch.sh" <<<"$input" >"$repo/out" 2>"$repo/err") || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    FAIL=$((FAIL + 1))
-    FAIL_DETAILS+=("cross-team CODEOWNERS ($attempt): expected exit 0, got $rc")
-  elif ! grep -Fq 'PR diff touches 2 teams' "$repo/err" || grep -Fq 'other-team' "$repo/err"; then
-    FAIL=$((FAIL + 1))
-    FAIL_DETAILS+=("cross-team CODEOWNERS ($attempt): expected the first two explicit ownership matches")
-  else
-    PASS=$((PASS + 1))
-  fi
-done
+for attempt in 1 2 3; do check_cross_team "CODEOWNERS ($attempt)" staged; done
 
 echo ""
 echo "hook-large-input-pipefail: $PASS passed, $FAIL failed"

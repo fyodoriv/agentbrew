@@ -4,9 +4,7 @@
 # **Hook**: goal-judges-before-stop
 # **Event**: Stop
 # **Verdict**: block (after five blocks it downgrades the claim and allows)
-# **Source rule**: skill-plugins/workflow/run-goal/references/goal-judges.md
-#   (owner request 2026-11-22: a goal succeeds only when three of the best
-#   judges in its field agree it scores 8/10 or more)
+# **Source rule**: skill-plugins/workflow/run-goal/references/goal-judges.md (owner request 2026-11-22: a goal succeeds only with a 3-judge consensus of 8/10 or more)
 #
 # A goal may end as "met" only with a judge consensus. The hook is
 # success-gated: while a goal contract exists, Stop is allowed only when each

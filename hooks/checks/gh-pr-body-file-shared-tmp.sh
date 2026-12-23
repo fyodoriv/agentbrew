@@ -4,7 +4,7 @@
 # **Hook**: gh-pr-body-file-shared-tmp
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: docs/hook-protocol.md "PR body files in a shared temp folder"
+# **Source rule**: docs/hook-protocol.md "PR body files in a shared temp folder" (#2504)
 #
 # A shell outside the sandbox can expand TMPDIR to a different folder.
 # Check file arguments before gh can read another session's text.

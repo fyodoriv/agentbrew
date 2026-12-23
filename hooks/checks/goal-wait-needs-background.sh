@@ -4,7 +4,7 @@
 # **Hook**: goal-wait-needs-background
 # **Event**: Stop
 # **Verdict**: block (gives up after two blocks per wait, six per session)
-# **Source rule**: skill-plugins/workflow/run-goal/references/external-waits.md "Host forbids polling"
+# **Source rule**: skill-plugins/workflow/run-goal/references/external-waits.md "Host forbids polling" (a live goal answered about 30 native Stop re-fires in chat while CI was queued, 2026-12-02)
 #
 # Claude Code's native /goal evaluator re-fires Stop while the goal is not
 # met. It holds off only while native background work (a background Bash or

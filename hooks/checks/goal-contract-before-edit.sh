@@ -4,7 +4,7 @@
 # **Hook**: goal-contract-before-edit
 # **Event**: PreToolUse on Write|Edit|MultiEdit|NotebookEdit
 # **Verdict**: block (and auto-approves the one contract-file Write)
-# **Source rule**: skill-plugins/workflow/run-goal/SKILL.md "Order of work"
+# **Source rule**: skill-plugins/workflow/run-goal/SKILL.md "Order of work" (live runs edited before the contract)
 #
 # After `/goal <condition>`, run-goal says: write the goal contract before
 # the first edit. Live runs showed skill text alone is not enough (a

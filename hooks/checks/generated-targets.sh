@@ -4,7 +4,7 @@
 # **Hook**: generated-targets
 # **Event**: PreToolUse on Write|Edit
 # **Verdict**: block
-# **Source rule**: shared-rules.md "Edit the source, never the installed mirror"
+# **Source rule**: docs/hook-protocol.md "Edit the source, not the generated file"
 #
 # Blocks a Write or Edit to a file that `agentbrew sync` generates, and names
 # the source file to edit instead.

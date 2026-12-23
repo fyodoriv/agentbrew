@@ -74,7 +74,7 @@ if [ "${1:-}" = bundle ]; then
   exit 0
 fi
 
-for c in node jq codex claude; do
+for c in node jq codex claude timeout; do
   command -v "$c" >/dev/null 2>&1 || { echo "$c is not installed" >&2; exit 2; }
 done
 

@@ -4,7 +4,7 @@
 # **Hook**: code-no-timestamps
 # **Event**: PreToolUse on Write|Edit
 # **Verdict**: block
-# **Source rule**: shared-rules.md:826 "Code Has No Time Stamps (IRON LAW)"
+# **Source rule**: no current rule text ("Code Has No Time Stamps"); this hook header states the rule
 #
 # Blocks Write|Edit operations that introduce a literal YYYY-MM-DD date
 # comment into source-shaped files. The rule exists because timestamps

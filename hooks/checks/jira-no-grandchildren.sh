@@ -4,7 +4,7 @@
 # **Hook**: jira-no-grandchildren
 # **Event**: PreToolUse on mcp__jira-mcp__* (any tool call that creates a Jira issue)
 # **Verdict**: block
-# **Source rule**: shared-rules.md:1044 "Jira Hierarchy: No Grandchildren of an Epic (IRON LAW)"
+# **Source rule**: no current rule text ("Jira Hierarchy: No Grandchildren of an Epic"); this hook header states the rule
 #
 # Blocks Jira issue creation that would create a 3-level hierarchy
 # (Epic → Story/Task → Sub-task). The rule enforces a flat hierarchy:

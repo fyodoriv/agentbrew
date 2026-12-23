@@ -4,7 +4,7 @@
 # **Hook**: no-shell-xtrace
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: shared-rules.md "Verification + security": never expose secrets.
+# **Source rule**: shared-rules.md "Security and secrets" — never expose secrets
 #
 # Shell tracing (`bash -x`, `set -x`, `set -o xtrace`) prints every command with its
 # variables expanded. A script that loads a key into a variable prints the key, and the

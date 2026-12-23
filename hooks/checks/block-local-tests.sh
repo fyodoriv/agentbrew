@@ -4,7 +4,7 @@
 # **Hook**: block-local-tests
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: docs/ci.md "The hosted full gate is the merge check" (owner decisions 2026-11-16, 2026-12-14).
+# **Source rule**: docs/ci.md "The hosted full gate is the merge check"
 #
 # Blocks an ad hoc local test run inside an agentbrew checkout. A pull
 # request's tests run on hosted CI (the merge check) or in the optional

@@ -56,7 +56,7 @@ hooks:
     script: checks/background-suite-fail-fast.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md "Fast, safe iterations" — stuck or unwatched runs get a lasting fix
+    sourceRule: 'templates/AGENTS.md "Fast, safe iterations" — stuck or unwatched runs get a lasting fix'
     agents: ["claude-code"]
     defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
 
@@ -67,7 +67,7 @@ hooks:
     script: checks/detached-start-needs-watch.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md "Fast, safe iterations" — every long or background start has a working watch
+    sourceRule: 'templates/AGENTS.md "Fast, safe iterations" — every long or background start has a working watch'
     agents: ["claude-code"]
     defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
 
@@ -111,7 +111,7 @@ hooks:
     script: checks/start-refused-caught.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md "Fast, safe iterations" — confirm a start is alive before you report it
+    sourceRule: 'templates/AGENTS.md "Fast, safe iterations" — confirm a start is alive before you report it'
     agents: ["claude-code"]
     defaultEnabled: false  # Bash hooks are opt-in; enable via the overlay `enabled:`
 
@@ -202,7 +202,7 @@ hooks:
     script: checks/gh-pr-skill-requires-evals.sh
     tier: deterministic
     verdict: block
-    sourceRule: templates/AGENTS.md "Skill PRs Must Ship Evals (IRON LAW)" + Anthropic skill-creator / Superpowers writing-skills
+    sourceRule: 'docs/testing-agent-artifacts.md "Skill evals with and without the skill"'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -214,7 +214,7 @@ hooks:
     tier: deterministic
     verdict: block
     bypassEnvVar: HOOK_BYPASS_GH_PR_AGENT_ARTIFACTS_REQUIRE_TESTS
-    sourceRule: templates/AGENTS.md "Agent Artifact PRs Need Evidence" + src/agent-artifacts/inventory.ts
+    sourceRule: 'templates/AGENTS.md "Verification + security" + src/agent-artifacts/inventory.ts'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -236,7 +236,7 @@ hooks:
     script: checks/no-git-add-all.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md "Git Safety (Multi-Agent)" + agentbrew/AGENTS.md
+    sourceRule: 'docs/shared-rules.md "Git and delivery"'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -247,7 +247,7 @@ hooks:
     script: checks/no-force-push-protected.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md "Git Safety (Multi-Agent)"
+    sourceRule: 'docs/shared-rules.md "Git and delivery"'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -259,7 +259,7 @@ hooks:
     tier: deterministic
     verdict: block
     bypassEnvVar: HOOK_BYPASS_NO_CROSS_WORKSPACE_PUBLISH
-    sourceRule: templates/AGENTS.md "Cross-workspace publishing" + dotfiles bin/gh
+    sourceRule: 'docs/hook-protocol.md "Cross-workspace publishing" + dotfiles bin/gh'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -271,7 +271,7 @@ hooks:
     tier: deterministic
     verdict: block
     bypassEnvVar: none
-    sourceRule: agentbrew/TASKS.md policy "do NOT bypass commit hooks (--no-verify)" + dotfiles/TASKS.md
+    sourceRule: 'docs/hook-protocol.md "Keep commit hooks enabled"'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -282,7 +282,7 @@ hooks:
     script: checks/no-destructive-commands.sh
     tier: deterministic
     verdict: block
-    sourceRule: TASKS.md#block-remaining-dangerous-commands
+    sourceRule: 'docs/hook-protocol.md "Runtime contract"'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -409,7 +409,7 @@ hooks:
     tier: deterministic
     verdict: block
     bypassEnvVar: HOOK_BYPASS_GENERATED_TARGETS
-    sourceRule: shared-rules.md "Edit the source, never the installed mirror"
+    sourceRule: 'docs/hook-protocol.md "Edit the source, not the generated file"'
     agents: ["claude-code"]
 
   - id: doc-hygiene
@@ -452,7 +452,7 @@ hooks:
     script: checks/gh-pr-body-no-review-response.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md "PR bodies stay artifact-focused; reply to reviewers in comments, not the description"
+    sourceRule: 'no current rule text ("PR bodies stay artifact-focused"); this hook header states the rule'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -463,7 +463,7 @@ hooks:
     script: checks/gh-pr-body-related-prs-not-first.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md "Never lead with cross-PR navigation; put Related PRs near the bottom"
+    sourceRule: 'no current rule text ("Never lead with cross-PR navigation"); this hook header states the rule'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -547,7 +547,7 @@ hooks:
     script: checks/gdoc-comment-preservation.sh
     tier: deterministic
     verdict: block
-    sourceRule: 'no current rule text ("GDoc Comment Preservation"); this hook header states the rule'
+    sourceRule: 'templates/rules/gdoc-editing.mdc "Surgical edits only"'
     agents: ["claude-code"]
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
 
@@ -606,7 +606,7 @@ hooks:
     tier: deterministic
     verdict: warn
     bypassEnvVar: HOOK_BYPASS_NEXT_TASK_OPEN_WORK_FIRST
-    sourceRule: 'templates/AGENTS.md "Open work first" (owner request 2026-10-20: next-task observes open PRs and branches before starting a task)'
+    sourceRule: 'docs/hook-protocol.md "Next task: open work first"'
     agents: ["claude-code"]
 
   - id: goal-contract-before-edit

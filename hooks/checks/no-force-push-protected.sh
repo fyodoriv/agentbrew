@@ -4,7 +4,7 @@
 # **Hook**: no-force-push-protected
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: shared-rules.md "Git Safety (Multi-Agent)"
+# **Source rule**: docs/shared-rules.md "Git and delivery"
 #
 # Blocks `git push --force` / `git push -f` / `git push --force-with-lease`
 # when the push target is `main`, `master`, or `develop`. Force-pushing a

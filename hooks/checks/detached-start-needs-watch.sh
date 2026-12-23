@@ -4,7 +4,7 @@
 # **Hook**: detached-start-needs-watch
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: shared-rules.md "Fast, safe iterations" — every long or background start has a working watch
+# **Source rule**: templates/AGENTS.md "Fast, safe iterations" — every long or background start has a working watch
 #
 # A process started with `nohup`, `setsid`, `disown` or a trailing `&` inside a foreground call
 # leaves no watch: nothing tells the agent when it ends, or that it never started. On 2026-11-22

@@ -17,7 +17,7 @@ loads when. In short:
 The first "yes" is the home.
 
 1. Does a lint or hook enforce it? Keep one line that names the check, and
-   delete the prose copy in the same PR (the ratchet).
+   delete the prose copy once a new hook has been stable (the ratchet).
 2. Does every agent need it in every session? `templates/AGENTS.md` for all
    users, `~/.config/agentbrew/shared-rules.md` for one user. Keep it short and
    put the detail in an on-demand file.
@@ -43,7 +43,7 @@ ls skill-plugins/*/ | grep -i <topic>
 agentbrew catalog --sources list
 
 # 3. Installed skills
-grep -ril <topic> ~/.agents/skills/
+grep -Ril <topic> ~/.agents/skills/
 
 # 4. The catalog (sources you can install)
 agentbrew catalog | grep -i <topic>

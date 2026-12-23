@@ -4,7 +4,7 @@
 # **Hook**: gh-pr-body-no-review-response
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: shared-rules.md "PR bodies stay artifact-focused; reply to reviewers in comments, not the description"
+# **Source rule**: no current rule text ("PR bodies stay artifact-focused"); this hook header states the rule
 #
 # Blocks `gh pr create` / `gh pr edit` when the PR body contains review-response
 # sections that belong in PR comments, not durable PR descriptions.

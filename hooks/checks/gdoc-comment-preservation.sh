@@ -4,7 +4,7 @@
 # **Hook**: gdoc-comment-preservation
 # **Event**: PreToolUse on mcp__company-google-drive-mcp__* (any GDoc update)
 # **Verdict**: block
-# **Source rule**: no current rule text ("GDoc Comment Preservation"); this hook header states the rule
+# **Source rule**: templates/rules/gdoc-editing.mdc "Surgical edits only"
 #
 # Blocks any Google Docs update call that would delete or modify
 # existing reviewer comments. GDoc comments are anchors for cross-

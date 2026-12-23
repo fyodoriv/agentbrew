@@ -50,10 +50,14 @@ interface RulesTargetDiff {
  *  (see `nativeRules`); every other agent gets the shared rules as they are. */
 export function computeRulesDiff(
   mergedRules: string,
-  targets: Array<{ agentName: string; existingContent: string | undefined; expandedPath?: string }>,
+  targets: Array<{ agentName: string; existingContent: string | undefined; expandedPath?: string; readError?: string }>,
   headed?: ReadonlyMap<string, string>,
 ): RulesTargetDiff[] {
   return targets.map((target) => {
+    // A file that is there but cannot be read is not a missing file (#1910).
+    if (target.readError !== undefined) {
+      return { agentName: target.agentName, action: "error" as const, error: target.readError };
+    }
     if (target.existingContent === undefined) {
       return { agentName: target.agentName, action: "skipped" as const };
     }
@@ -284,7 +288,8 @@ function buildTargetInput(target: { agentName: string; expandedPath: string; lab
     try {
       existingContent = readFileSync(expandedPath, "utf-8");
     } catch (e) {
-      logSkipped("sync/rules-sync/buildTargetInput", e);
+      const code = (e as NodeJS.ErrnoException).code ?? errorMessage(e);
+      return { ...target, existingContent, readError: `cannot read the rules file ${expandedPath} (${code})` };
     }
   } else if (target.label) {
     existingContent = "";
@@ -427,6 +432,9 @@ export async function syncRules(options?: SyncOptions, ctx?: Partial<Context>): 
 
   if (!dryRun && !sharedManifest) saveManifest(manifest);
   if (!quiet) logRulesSyncSummary(log, diffResult.synced, diffResult.errors, dryRun, diffResult.missingFile);
+  // Thrown last, so the other files are written. The runner records it.
+  const unreadable = targetInputs.flatMap((target) => (target.readError === undefined ? [] : [target.readError]));
+  if (unreadable.length > 0) throw new Error(unreadable.join("; "));
 }
 
 /** Carve-out: shared (one-time bootstrap — extracts existing rules content from

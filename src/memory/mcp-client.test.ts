@@ -360,6 +360,25 @@ describe("memory MCP client tool errors (isError)", () => {
     );
   });
 
+  it.each([
+    "Failed to delete memory: database is locked",
+    '{"error": "Unknown tool: memory_delete"}',
+  ])("does not count the delete reply %s as deleted", async (reply) => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const client = createFetchMemoryMcpClient({ fetchImpl: async () => successResponse(reply) });
+
+    await expect(client.memoryDelete("live-id")).rejects.toThrow("memory_delete failed");
+  });
+
+  it("reads the service's own missing-row reply as not deleted", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const client = createFetchMemoryMcpClient({
+      fetchImpl: async () => successResponse("Error: Memory with hash dead-id not found"),
+    });
+
+    await expect(client.memoryDelete("dead-id")).resolves.toBe(false);
+  });
+
   it("reports a delete of a row that is already gone as not deleted, without throwing", async () => {
     const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
     const client = createFetchMemoryMcpClient({

@@ -572,6 +572,47 @@ describe("stale file versions", () => {
     expect(second.result.results[0]).toMatchObject({ detail: "not-saved", unsaved: ["fact.md"] });
   });
 
+  it("does not confirm a save when only punctuation differs", async () => {
+    const { projects, service, first } = await edited({ "fact.md": long("API version 1.2") }, long("API version 12"));
+    const rejecting: MemoryMcpClient = { ...service.memoryClient, memoryIngest: async () => ({ chunksStored: 0 }) };
+
+    const second = await sync(projects, rejecting, first.ledger);
+
+    expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(second.result.results[0]).toMatchObject({ detail: "not-saved", unsaved: ["fact.md"] });
+    expect(second.ledger.stores).toEqual(first.ledger.stores);
+  });
+
+  it("deletes nothing when a shortened section is not in any saved row", async () => {
+    const projects = join(fixtureRoot(), "projects");
+    const kept = `## A\n${long("alpha")}`;
+    const old = `## B\n${long("beta listens on port 5")}`;
+    const store = writeStore(projects, "-proj-alpha", { "fact.md": `${kept}\n\n${old}` });
+    const service = fakeService();
+    // Like the real service: one row per section, and short sections are dropped.
+    const bySection: MemoryMcpClient = {
+      ...service.memoryClient,
+      memoryIngest: async ({ directoryPath, tags }) => {
+        const source = join(directoryPath, "fact.md");
+        const parts = readFileSync(source, "utf-8").split(/^(?=## )/mu);
+        for (const content of parts.map((part) => part.trim()).filter((part) => part.length >= 100)) {
+          if (!service.rows.has(content)) {
+            service.rows.set(content, { id: content, content, tags, metadata: { source } });
+          }
+        }
+        return { chunksStored: service.rows.size };
+      },
+    };
+    const first = await sync(projects, bySection);
+    writeFileSync(join(store, "fact.md"), `${kept}\n\n## B\nport 5`, "utf-8");
+
+    const second = await sync(projects, bySection, first.ledger);
+
+    expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(contents(service.rows)).toEqual([kept, old]);
+    expect(second.result.results[0]).toMatchObject({ detail: "not-saved", notSure: 1 });
+  });
+
   it("deletes only rows with both tags and the same path, even when the list filter is wrong", async () => {
     const { projects, store, service, first } = await edited({ "fact.md": long("alpha v1") });
     const tags = service.rows.get(long("alpha v1"))!.tags;

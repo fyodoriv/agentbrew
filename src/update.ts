@@ -374,6 +374,7 @@ const SYNC_ENGINES: ReadonlyArray<{
 /** Runs every engine even when one fails, and records the result for `agentbrew status`. */
 async function syncAllEngines(requests: readonly string[], engines: typeof SYNC_ENGINES): Promise<boolean> {
   const collector = new SyncErrorCollector();
+  const selected = engines.length < SYNC_ENGINES.length ? engines.map((engine) => engine.name) : undefined;
   for (const engine of engines) {
     console.log(chalk.bold(engine.label));
     try {
@@ -383,13 +384,14 @@ async function syncAllEngines(requests: readonly string[], engines: typeof SYNC_
     }
   }
   if (collector.hasErrors) {
-    saveSyncErrors(collector);
+    saveSyncErrors(collector, selected);
     console.error(chalk.yellow(`\n  ⚠ ${collector.count} sync error(s):`));
     console.log(collector.summary());
     process.exitCode = 1;
     return false;
   }
-  clearSyncErrors();
+  if (selected) saveSyncErrors(collector, selected);
+  else clearSyncErrors();
   return true;
 }
 

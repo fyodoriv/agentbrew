@@ -344,7 +344,7 @@ export async function runSyncWithErrorCollection(modules: SyncModule[], options?
       reportSyncPreview(collector);
       return;
     }
-    saveSyncErrors(collector);
+    saveSyncErrors(collector, options?.syncModules);
     if (collector.hasErrors) {
       console.error(chalk.yellow(`  ⚠ ${collector.count} sync error(s) — run \`agentbrew status\` for details`));
       process.exitCode = 1;
@@ -399,12 +399,12 @@ export async function runSyncParallel(modules: SyncModule[], options?: SyncRunne
     // Save manifest once after all modules complete
     saveManifest(sharedManifest);
 
-    saveSyncErrors(collector);
+    saveSyncErrors(collector, options?.syncModules);
     if (collector.hasErrors) {
       console.error(chalk.yellow(`\n  ⚠ ${collector.count} sync error(s):`));
       console.log(collector.summary());
       process.exitCode = 1;
-    } else {
+    } else if (!options?.syncModules) {
       clearSyncErrors();
     }
 

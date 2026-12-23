@@ -120,21 +120,26 @@ function writeSyncErrorLog(log: SyncErrorLog): void {
   }
 }
 
-export function saveSyncErrors(collector: SyncErrorCollector): void {
+/**
+ * Record this run's errors. A selected run (`--only`) passes the modules it ran:
+ * the errors of other modules, and errors with no module, stay until a full run.
+ */
+export function saveSyncErrors(collector: SyncErrorCollector, selected?: readonly string[]): void {
   for (const error of collector.errors) {
     const module = error instanceof SyncError ? error.module : undefined;
     recordEvent({ event: "error", story: storyForModule(module), ok: false, code: error.code, module });
   }
-  writeSyncErrorLog({
-    lastSyncAt: new Date().toISOString(),
-    errors: collector.errors.map((error) => ({
-      timestamp: new Date().toISOString(),
-      code: error.code,
-      message: redactUrlCredentials(error.message),
-      module: error instanceof SyncError ? error.module : undefined,
-      agent: error instanceof SyncError ? error.agent : undefined,
-    })),
-  });
+  const kept = selected
+    ? (loadSyncErrors()?.errors ?? []).filter((entry) => !entry.module || !selected.includes(entry.module))
+    : [];
+  const current = collector.errors.map((error) => ({
+    timestamp: new Date().toISOString(),
+    code: error.code,
+    message: redactUrlCredentials(error.message),
+    module: error instanceof SyncError ? error.module : undefined,
+    agent: error instanceof SyncError ? error.agent : undefined,
+  }));
+  writeSyncErrorLog({ lastSyncAt: new Date().toISOString(), errors: [...kept, ...current] });
 }
 
 export function clearSyncErrors(): void {

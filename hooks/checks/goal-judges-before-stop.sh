@@ -38,6 +38,8 @@
 # named in the message. Files outside a git work tree, ignored by git, gone,
 # or in the state or judge folder are not part of the change. Bash changes
 # have their own Git check (`goal-state.sh --bash-scope`, issue #2192).
+# A recorded worktree can still block. Incidental Bash working directories
+# give advisory paths because Git cannot attribute their edits to this goal.
 #
 # **Goal end** (issue #1982): the host ends a native goal with a
 # `goal_status` attachment whose `met` or `failed` is true. After such a row
@@ -598,10 +600,25 @@ if [ -n "$TOKEN" ] && [ -z "$ENDED_NOTE" ] && [[ $'\n'"$ROWS" == *$'\nB\t'* ]]; 
   if ! omitted="$({ json_get "$INPUT" '.cwd'; printf '\n'; awk -F'\t' '$1=="B" {print $2}' <<<"$ROWS"; } |
     bash "$__HOOK_LIB_DIR/goal-state.sh" --bash-scope "$CONTRACT" "$JUDGE_DIR" 2>/dev/null)"; then
     add "cannot check Bash changes against Judged paths. Check the goal's Git worktrees and baseline"
-  elif [[ "$omitted" == slow$'\n'* ]]; then
-    SCOPE_NOTE="Git scan exceeded 300 ms. Check omitted Bash paths: ${omitted#*$'\n'}"
   elif [ -n "$omitted" ]; then
-    add "the Judged paths line omits changes in Bash worktrees: ${omitted//$'\n'/ }. Include the files or their parent directories before judging, or report the goal as partly met"
+    slow_scope=0
+    blocking_paths=""
+    advisory_paths=""
+    while IFS= read -r scope_line; do
+      case "$scope_line" in
+        slow) slow_scope=1 ;;
+        $'advisory\t'*) advisory_paths+=" ${scope_line#*$'\t'}" ;;
+        *) blocking_paths+=" $scope_line" ;;
+      esac
+    done <<<"$omitted"
+    if [ "$slow_scope" = 1 ]; then
+      SCOPE_NOTE="Git scan exceeded 300 ms. Check omitted Bash paths:$blocking_paths"
+    elif [ -n "$blocking_paths" ]; then
+      add "the Judged paths line omits changes in Bash worktrees:$blocking_paths. Include the files or their parent directories before judging, or report the goal as partly met"
+    fi
+    if [ -n "$advisory_paths" ]; then
+      SCOPE_NOTE+="${SCOPE_NOTE:+$'\n'}Git cannot attribute changes in these incidental Bash worktrees to this goal:$advisory_paths"
+    fi
   fi
 fi
 # An unofficial judge run (practice) uses up one round of the cap, so a

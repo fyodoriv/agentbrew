@@ -573,16 +573,18 @@ describe("canonical hook manifest", () => {
     expect(startupContextHooks()).toEqual([]);
   });
 
-  it("wires the TASKS.md backend guard by default, before Claude Code edits", () => {
+  it("wires the task backend guard by default for Claude Code and Codex", () => {
     const repoRoot = resolve(import.meta.dirname, "../..");
     const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", {
       overlayPath: join(tempRoot(), "missing-overlay.yaml"),
     });
     const usesGuard = (hook: { command?: string }) => hook.command?.endsWith("/tasks-md-backend-guard.sh");
-    expect(filterHooksForTarget(managed, "claude-code").find(usesGuard)).toMatchObject({
-      event: "PreToolUse",
-      matcher: "Write|Edit",
-    });
+    for (const target of ["claude-code", "codex"]) {
+      expect(filterHooksForTarget(managed, target).find(usesGuard)).toMatchObject({
+        event: "PreToolUse",
+        matcher: "Bash|Write|Edit",
+      });
+    }
   });
 
   it("wires the task edit check by default, into Claude Code only", () => {

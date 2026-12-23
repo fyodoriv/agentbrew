@@ -2,13 +2,14 @@
 # agentbrew/hooks/checks/tasks-md-backend-guard.sh
 #
 # **Hook**: tasks-md-backend-guard
-# **Event**: PreToolUse on Write|Edit
+# **Event**: PreToolUse on Bash|Write|Edit
 # **Verdict**: block
 # **Source rule**: shared-rules.md "Task queues" (one task source per repo)
 #
 # Blocks an agent Write or Edit to a TASKS.md when the repo's declared task
 # backend is `github-issues` or `jira`. A repo has one task source; parallel
 # sessions conflict when they also write a TASKS.md.
+# Checks the prediction fields when a command creates a GitHub task.
 #
 # The backend is read at the git root that holds the file, in order:
 # Agentfile.yaml / Agentfile.yml / Agentfile `task_backend:`, then
@@ -39,11 +40,12 @@ fi
 INPUT="$(read_hook_stdin)"
 
 status=0
-result=$(/usr/bin/python3 -I -S - 3<<<"$INPUT" 2>/dev/null <<'PY'
+result=$(/usr/bin/python3 -I -S - "$hook_lib" 3<<<"$INPUT" 2>/dev/null <<'PY'
 from pathlib import Path
 import json
 import os
 import re
+import runpy
 import sys
 
 try:
@@ -52,6 +54,16 @@ try:
     if event.get("hook_event_name") != "PreToolUse":
         sys.exit(14)
     tool = event["tool_name"]
+    if tool == "Bash":
+        command = event["tool_input"].get("command", "")
+        if isinstance(command, str) and all(word in command.lower() for word in ("gh", "issue", "tasks.md")):
+            working_dir = Path(event.get("cwd") or os.getcwd())
+            issue_guard = runpy.run_path(str(Path(sys.argv[1]) / "banned-items.py"))
+            missing = issue_guard["missing_task_issue_fields"](command, working_dir)
+            if missing:
+                print(f"{tool} {', '.join(missing)}")
+                sys.exit(12)
+        sys.exit(14)
     if tool not in ("Edit", "Write"):
         sys.exit(14)
     file = Path(event["tool_input"]["file_path"])
@@ -104,8 +116,9 @@ case "$status" in
     if [ "$backend" = jira ]; then
       verdict_block "$HOOK_ID" "This repo's task backend is jira, not TASKS.md. A repo has one task source. File or update the task in Jira instead; do not create or edit TASKS.md."
     fi
-    verdict_block "$HOOK_ID" "This repo's task backend is github-issues, not TASKS.md. A repo has one task source. File the task with: gh issue create --title \"<outcome>\" --body \"<field lines>\" --label tasks.md --label priority/P2. Claim with gh issue edit <N> --add-assignee @me; close with Closes #N in the PR."
+    verdict_block "$HOOK_ID" "This repo's task backend is github-issues, not TASKS.md. File it with scripts/add-task.sh or gh issue create with all five fields and --label tasks.md. Claim with gh issue edit <N> --add-assignee @me. Close with Closes #N in the PR."
     ;;
+  12) verdict_block "$HOOK_ID" "Missing or blank GitHub task fields: $backend. Pass --body-file with the absolute path of an existing file containing Hypothesis, Measurement, Success, Pivot and Anchor." ;;
   10) verdict_bypass "$HOOK_ID" "TASKS.md is not inside a git repo" ;;
   *) verdict_bypass "$HOOK_ID" "outside task file edit events" ;;
 esac

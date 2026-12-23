@@ -67,6 +67,7 @@ describe("Codex hook policy scope", () => {
     const codex = manifest.hooks.filter((hook) => hook.agents.includes("codex"));
     expect(codex.map((hook) => hook.id)).toContain("no-git-add-all");
     expect(codex.filter((hook) => hook.matcher !== "Bash")).toMatchObject([
+      { id: "tasks-md-backend-guard", event: "PreToolUse", matcher: "Bash|Write|Edit" },
       { id: "session-entry-context", event: "SessionStart" },
     ]);
     for (const id of [

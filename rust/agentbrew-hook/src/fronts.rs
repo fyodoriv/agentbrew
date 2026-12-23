@@ -788,6 +788,15 @@ fn tasks_md(cx: &Cx, event: &str) -> Step<Decision> {
 
 fn tasks_md_backend_guard(cx: &Cx) -> Step<Decision> {
     cx.no_bypass("HOOK_BYPASS_TASKS_MD_BACKEND_GUARD")?;
+    if cx.s(&["hook_event_name"]).as_deref() == Ok("PreToolUse")
+        && cx.s(&["tool_name"]).as_deref() == Ok("Bash")
+        && cx.s(&["tool_input", "command"]).is_ok_and(|command| {
+            let command = command.to_ascii_lowercase();
+            ["gh", "issue", "tasks.md"].into_iter().all(|word| command.contains(word))
+        })
+    {
+        return fallback();
+    }
     tasks_md(cx, "PreToolUse")
 }
 
@@ -1105,7 +1114,7 @@ pub const FRONTS: &[Front] = &[
     front!("selectors-pure", selectors_pure),
     front!("skill-names-user-facing-verbs", skill_names_user_facing_verbs),
     front!("start-refused-caught", start_refused_caught),
-    front!("tasks-md-backend-guard", tasks_md_backend_guard),
+    front!("tasks-md-backend-guard", tasks_md_backend_guard, ["banned-items.py", "banned-items.tsv", "destructive-command.py"]),
     front!("tasks-md-lint-on-edit", tasks_md_lint_on_edit),
     front!("tests-adapt-to-production", tests_adapt_to_production),
     front!("verify-before-completion", verify_before_completion, ["ci-watch-fail-fast.sh", "transcript-rows.jq", "verification-results.jq"]),
@@ -1302,6 +1311,14 @@ mod tests {
         assert_eq!(reason("tasks-md-backend-guard", event).as_deref(), Some("outside task file edit events"));
         let grep = r#"{"tool_name":"Grep","tool_input":{"path":"~"}}"#;
         assert_eq!(decide("no-home-crawl", &[], grep), Err(Stop::Fallback));
+    }
+
+    #[test]
+    fn task_backend_guard_only_delegates_possible_task_issue_commands() {
+        let pr = r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"gh pr view 42"}}"#;
+        assert_eq!(reason("tasks-md-backend-guard", pr).as_deref(), Some("outside task file edit events"));
+        let task = r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"gh issue create -l TASKS.md"}}"#;
+        assert_eq!(decide("tasks-md-backend-guard", &[], task), Err(Stop::Fallback));
     }
 
     #[test]

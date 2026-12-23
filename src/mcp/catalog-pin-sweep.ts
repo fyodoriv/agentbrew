@@ -153,6 +153,7 @@ function getCommandShape(entry: Record<string, unknown>): CatalogCommandShape | 
 }
 
 const NPM_VALUE_OPTIONS = new Set([
+  "--allow-scripts",
   "--cache",
   "--call",
   "--globalconfig",
@@ -182,12 +183,11 @@ function npmPositionalIndex(args: readonly string[], start: number): number {
 
 function npmExecPackageArgs(args: readonly string[]): { index: number; prefix?: string }[] {
   const subcommand = npmPositionalIndex(args, 0);
-  if (args[subcommand] !== "exec") return [];
+  if (!["exec", "x"].includes(args[subcommand])) return [];
 
   const separator = args.indexOf("--");
   const end = separator === -1 ? args.length : separator;
-  // npm forwards every argument after the separator as-is.
-  if (end < subcommand) return [{ index: subcommand + 1 }];
+  if (end < subcommand) return [];
 
   const packages: { index: number; prefix?: string }[] = [];
   let explicitCommand = false;
@@ -211,12 +211,20 @@ function findLaunchPins(shape: Pick<McpServer, "command" | "args">, pins: Catalo
       ? npmExecPackageArgs(args)
       : [{ index: args.findIndex((arg) => arg !== "-y" && arg !== "--yes") }];
   const launcher = command === "npm" ? "npx" : command;
-  return packageArgs.flatMap(({ index, prefix = "" }) => {
-    const from = args[index];
+  const selectors = packageArgs.map(({ index, prefix = "" }) => ({
+    index,
+    prefix,
+    from: args[index],
+    packageArg: args[index]?.slice(prefix.length) ?? "",
+  }));
+  return selectors.flatMap(({ index, prefix, from, packageArg }) => {
     if (!from) return [];
-    const packageArg = from.slice(prefix.length);
     const pin = pins.find((candidate) => candidate.command === launcher && argNeedsPin(packageArg, candidate));
-    return pin ? [{ index, from, to: prefix + pin.packageArg }] : [];
+    if (!pin) return [];
+    const hasKeptVersion = selectors.some(
+      (selector) => selector.packageArg.startsWith(`${pin.packageName}@`) && !argNeedsPin(selector.packageArg, pin),
+    );
+    return hasKeptVersion ? [] : [{ index, from, to: prefix + pin.packageArg }];
   });
 }
 

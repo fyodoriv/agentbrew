@@ -8,6 +8,7 @@ const SKILL_DIR = join(ROOT, "skill-plugins", "workflow", "run-goal");
 const waits = readFileSync(join(SKILL_DIR, "references", "external-waits.md"), "utf-8");
 const execution = readFileSync(join(SKILL_DIR, "references", "execution.md"), "utf-8");
 const hook = readFileSync(join(ROOT, "hooks", "checks", "background-suite-fail-fast.sh"), "utf-8");
+const watcher = readFileSync(join(ROOT, "hooks", "lib", "ci-watch-fail-fast.sh"), "utf-8");
 const evals = JSON.parse(readFileSync(join(SKILL_DIR, "evals", "evals.json"), "utf-8")).evals as Array<{
   id: number;
   prompt: string;
@@ -22,10 +23,17 @@ describe("run-goal CI fail-fast loop", () => {
   });
 
   // agentbrew#1795: the example had no tool timeout, so the hook blocked every call that copied it.
-  it("names a Bash tool timeout the hook accepts, next to the watcher example", () => {
-    const start = waits.slice(
-      waits.indexOf("## Start or reuse an owned wait"),
-      waits.indexOf("## Act on the first failure"),
+  it.each([
+    { name: "deployed watcher", doc: waits, source: watcher },
+    {
+      name: "watcher with a different default",
+      doc: waits.replaceAll("2700000 ms", "3600000 ms"),
+      source: watcher.replace(/^TIMEOUT=2700$/m, "TIMEOUT=3600"),
+    },
+  ])("names a Bash tool timeout the $name accepts, next to its example", ({ doc }) => {
+    const start = doc.slice(
+      doc.indexOf("## Start or reuse an owned wait"),
+      doc.indexOf("## Act on the first failure"),
     );
     const stated =
       /ci-watch-fail-fast\.sh <run-id> --repo <OWNER\/REPO>`[\s\S]{0,200}?tool `timeout` to at least\s+(\d+) ms/.exec(

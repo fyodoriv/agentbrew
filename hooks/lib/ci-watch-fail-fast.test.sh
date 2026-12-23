@@ -53,6 +53,7 @@ case "$*" in
   "pr checks"*)
     if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
     next checks | jq -r "$q" ;;
+  "repo view"*) [ -f "$FIX/current-repo" ] || exit 1; cat "$FIX/current-repo" ;;
   "pr view"*)
     if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
     echo '{"headRefOid":"abc123"}' | jq -r "$q" ;;
@@ -82,7 +83,7 @@ run_case() { # label expected-exit want-text... -- args...
   while [ "$1" != "--" ]; do wants+=("$1"); shift; done; shift
   local out got
   # shellcheck disable=SC2086 # REPO_ARGS is empty or two words.
-  out="$(cd "$CWD" && env -u BASH_ENV -u ENV -u GH_REPO GIT_CONFIG_GLOBAL=/dev/null FIX="$FIX" PATH="$ROOT/bin:$PATH" \
+  out="$(cd "$CWD" && env -u BASH_ENV -u ENV -u GH_REPO -u GH_HOST GIT_CONFIG_GLOBAL=/dev/null GH_CONFIG_DIR="$FIX/gh-config" FIX="$FIX" PATH="$ROOT/bin:$PATH" \
     bash ${BASH_MODE[@]+"${BASH_MODE[@]}"} "$SCRIPT" $REPO_ARGS --interval 0 "$@" 2>&1)"; got=$?
   [ "$got" = "$want_exit" ] || { echo "FAIL $label: expected exit $want_exit, got $got"; echo "$out"; FAIL=1; }
   # A want that starts with "!" is text the output must not contain.
@@ -225,6 +226,13 @@ fresh forbidden
 echo 'HTTP 403: Resource not accessible' >"$FIX/snap-fail"
 run_case "permission denied" 3 "gh failed 3 times" -- 1234567
 
+fresh certificate_repo
+echo '[]' >"$FIX/checks-1.json"
+printf '%s\n' 'GET https://api.github.com/repos/o/certificate-service/pulls/1373: HTTP 502' >"$FIX/snap-fail"
+REPO_ARGS="--repo o/certificate-service" run_case "certificate in repo name" 3 \
+  "gh failed 3 times" "!TLS or network error" -- 1373
+[ "$(grep -c '^pr checks ' "$FIX/calls")" = 3 ] || { echo "FAIL certificate repo: expected three snapshot attempts"; FAIL=1; }
+
 fresh limitedtimeout
 echo 'HTTP 429' >"$FIX/snap-fail"
 run_case "rate limit timeout" 124 "timed out" "rate limit" -- --timeout 0 1234567
@@ -248,6 +256,24 @@ for origin in https://github.com/o/r.git git@github.com:o/r.git; do
   echo "{\"status\":\"completed\",\"jobs\":[$(job A completed success 11)]}" >"$FIX/jobs-1.json"
   REPO_ARGS="" CWD="$FIX/repo" run_case "origin $origin" 0 "repo=o/r run=1234567" "completed with 'success'" -- 1234567
 done
+
+for origin in ssh://git@alias.example.com/o/r.git git@alias.example.com:o/r.git; do
+  fresh "alias-${origin%%:*}"
+  git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin "$origin"
+  printf 'o/r\n' >"$FIX/current-repo"
+  cp "$ROOT/green/jobs-1.json" "$FIX/"
+  REPO_ARGS="" CWD="$FIX/repo" run_case "SSH alias $origin" 0 "repo=o/r run=1234567" -- 1234567
+  grep -q '^repo view ' "$FIX/calls" && grep -q '^run view 1234567 --repo o/r ' "$FIX/calls" ||
+    { echo "FAIL SSH alias: expected GitHub CLI repository resolution"; FAIL=1; }
+done
+
+fresh enterprise
+git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin git@github.example.com:o/r.git
+mkdir -p "$FIX/gh-config"
+printf 'github.example.com:\n    git_protocol: ssh\n' >"$FIX/gh-config/hosts.yml"
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+REPO_ARGS="" CWD="$FIX/repo" run_case "configured enterprise origin" 0 "repo=github.example.com/o/r" -- 1234567
+if grep -q '^repo view ' "$FIX/calls"; then echo "FAIL enterprise: queried gh repo view"; FAIL=1; fi
 
 # 8. No --repo and no origin: exit 3 with the exact command to re-run.
 fresh norepo

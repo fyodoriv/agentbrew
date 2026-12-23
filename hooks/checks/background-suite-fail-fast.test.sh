@@ -153,6 +153,30 @@ for want in '2700 s' '1800 s' '2700000' '--timeout'; do
   grep -Fq -- "$want" <<<"$msg" || { echo "FAIL: background limit message lacks: $want"; FAIL=1; }
 done
 
+for watcher_call in \
+  '/bin/bash hooks/lib/ci-watch-fail-fast.sh 1373' \
+  'bash "hooks/lib/ci-watch-fail-fast.sh" 1373' \
+  'bash "$HOME/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh" 1373' \
+  'bash -x hooks/lib/ci-watch-fail-fast.sh 1373' \
+  'sh hooks/lib/ci-watch-fail-fast.sh 1373' \
+  'time bash hooks/lib/ci-watch-fail-fast.sh 1373' \
+  'timeout -k 10 3600 bash hooks/lib/ci-watch-fail-fast.sh 1373' \
+  'echo start | bash hooks/lib/ci-watch-fail-fast.sh 1373' \
+  'if true; then bash hooks/lib/ci-watch-fail-fast.sh 1373; fi' \
+  '{ bash hooks/lib/ci-watch-fail-fast.sh 1373; }'; do
+  check "bg watcher form: $watcher_call" 2 "$watcher_call" true "" "background watcher may run"
+done
+check "quoted watcher uses its own limit" 0 'sh "hooks/lib/ci-watch-fail-fast.sh" --timeout=600 1373' true
+check "watcher respects a short wrapper with options" 0 "timeout -k 10 600 $W 1373" true
+check "a short first watcher does not limit the second" 2 "timeout 600 $W 1373 && $W 1374" true
+check "a timeout around a file read is allowed" 0 "timeout 3600 cat hooks/lib/ci-watch-fail-fast.sh" true
+check "watcher name in an echo with an option is allowed" 0 'echo "hooks/lib/ci-watch-fail-fast.sh" --timeout 3600' true
+check "watcher name in another tool argument is allowed" 0 'some-tool hooks/lib/ci-watch-fail-fast.sh --timeout=3600' true
+check "quoted shell example is allowed" 0 "printf '%s' 'bash hooks/lib/ci-watch-fail-fast.sh --timeout 3600'" true
+check "watcher name in a heredoc is allowed" 0 'cat <<EOF
+bash hooks/lib/ci-watch-fail-fast.sh --timeout 3600
+EOF' true
+
 # The block message names the watcher, its --rest pass, and that the run is not cancelled.
 msg=$(jq -nc '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"gh run watch 1 --exit-status"}}' | bash "$SCRIPT" 2>&1 >/dev/null)
 for want in 'ci-watch-fail-fast.sh' '--rest' 'never cancels' 'first failed job' '--rest in the background' 'background timeout at least'; do

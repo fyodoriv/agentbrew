@@ -203,8 +203,6 @@ printf 'J\tcall\tja\t%s\t%s\n' "$paths_token" "$encoded_report" |
   GOAL_STATE_TOKEN="$paths_token" RUN_GOAL_JUDGE_DIR="$paths_root" bash "$OV" "$paths_root/frozen.contract.md" - \
     >"$paths_root/overseer.out"
 
-has "the judge prompt explains where to run GitHub readbacks" "$paths_root/judge.out" 'Run GitHub CLI (gh) readbacks outside the Bash sandbox'
-
 for prompt_file in "$paths_root/judge.out" "$paths_root/overseer.out"; do
   has "the prompt keeps the frozen path" "$prompt_file" "- $paths_root/original"
   if [ "$(grep -cF "$paths_root/edited" "$prompt_file")" = 1 ] && grep -qxF -- "- $paths_root/edited" "$prompt_file" &&
@@ -238,14 +236,18 @@ evidence="$paths_root/delivery.evidence.md"
 printf '%s\n' 'PR #10 MERGED' 'Merge commit: abc123' 'Suite: OK' 'Open tasks: none' >"$evidence"
 printf '%s\n' 'Judges: ja' "Judged paths: $evidence" >"$delivery"
 state_script="$DIR/../lib/goal-state.sh"
-if bash "$state_script" "$delivery" "$paths_root" >/dev/null; then
+if delivery_token="$(bash "$state_script" "$delivery" "$paths_root")"; then
   PASS=$((PASS + 1))
 else
   FAIL=$((FAIL + 1)); echo "  FAIL: a local delivery report remains judgeable"
 fi
-printf '%s\n' 'Judges: ja' "Judged paths: $paths_root/removed-worktree" >"$delivery"
+GOAL_STATE_TOKEN="$delivery_token" bash "$PROMPT_SH" "$delivery" ja "$paths_root" >"$paths_root/delivery.out"
+has "the delivery prompt includes the local report" "$paths_root/delivery.out" "- $evidence"
+has "the delivery prompt explains where to run GitHub readbacks" "$paths_root/delivery.out" 'Run GitHub CLI (gh) readbacks outside the Bash sandbox'
+missing_delivery="$paths_root/removed.contract.md"
+printf '%s\n' 'Judges: ja' "Judged paths: $paths_root/removed-worktree" >"$missing_delivery"
 delivery_rc=0
-delivery_error="$(bash "$state_script" "$delivery" "$paths_root" 2>&1)" || delivery_rc=$?
+delivery_error="$(bash "$state_script" "$missing_delivery" "$paths_root" 2>&1)" || delivery_rc=$?
 if [ "$delivery_rc" = 2 ] && grep -qF 'judged path missing' <<<"$delivery_error"; then
   PASS=$((PASS + 1))
 else

@@ -279,6 +279,8 @@ flag_create other-flag '--hostname=github.com --repo=o/r' 'Needs owner review (p
 flag_create short-attached '-Ro/r' 'Needs owner review (privacy).' 2
 flag_create quoted-rule '-R o/r' "The rule asks for the owner's review or approval before merge." 0
 flag_create marker-line '-R o/r' $'## Summary\nRoutine update.\n\n**Needs owner review**: privacy.' 2
+flag_create numbered-marker '-R o/r' '1. **Needs owner review**' 2
+flag_create heading-marker '-R o/r' "## Owner's review required" 2
 flag_create unmarked '--repo=o/r' 'Routine fix.' 0
 flag_create negated '-R o/r' "This does not need the owner's review." 0
 
@@ -330,6 +332,15 @@ EOF'
   result hd "https://github.com/o/r/pull/2384"
 } >"$T_FLAG_HD"
 expect_pr_block "global flag with stdin heredoc expected 2 naming #2384" flag-heredoc 2384 2 "$T_FLAG_HD"
+
+{
+  user "x"
+  bashj pipe "cat <<'EOF' | gh pr edit 42 -F -
+Needs owner review (privacy).
+EOF"
+  result pipe "ok"
+} >"$TMP/pipe-body.jsonl"
+expect_pr_block "a piped owner-review body blocks" "pipe-body" 42 2 "$TMP/pipe-body.jsonl"
 
 # Quoted text that only mentions a flagged gh pr command is not a command.
 T_FLAG_QUOTE="$TMP/flag-quote.jsonl"

@@ -172,6 +172,7 @@ Your role this round: $ROLE
 Rules:
 - Use only this prompt and the raw files in the judged paths. Do not read the judge file or the judge folder: its ## Calibration notes are written by the runner and are not evidence.
 - Run commands and reproduce each defect you report. Do not trust summaries, comments, or claims in the work; check them.
+- Run GitHub CLI (gh) readbacks outside the Bash sandbox when permitted. The sandbox can block GitHub TLS. Record any readback you cannot run.
 - Do not edit the judged paths or the judge file. Scratch files go under \$TMPDIR; remove them.
 - Score each rubric line, apply its caps, and take the lowest line as the final score.
 - Where the rubric above is weaker than your field's standard practice, apply the field's standard and say so.

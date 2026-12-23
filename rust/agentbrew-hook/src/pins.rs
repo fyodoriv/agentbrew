@@ -11,7 +11,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/a-pr-is-not-ready.sh", 0x20a4716b7f929007),
     ("checks/always-on-watch-stop.sh", 0x1b40a0f51ea1c338),
     ("checks/async-human-comms-blocks.sh", 0x6d63350bfa8d07e5),
-    ("checks/background-suite-fail-fast.sh", 0x05f95b0d178b4fa2),
+    ("checks/background-suite-fail-fast.sh", 0x4f0b0d611f85b6c4),
     ("checks/block-local-tests.sh", 0x4dfd5b1cd57134b6),
     ("checks/code-no-timestamps.sh", 0x641aca7abe28937a),
     ("checks/comment-adjacency.sh", 0x1cef37ad4d074ac8),

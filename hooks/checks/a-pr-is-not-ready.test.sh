@@ -109,6 +109,12 @@ check_create_result() {
 
 result='{"type":"tool_result","tool_use_id":"create","content":"https://github.com/octo/repo/pull/123\n"}'
 check_create_result "create URL blocks a red PR" "$result" 2
+# A later prompt and read-only commands cannot hide the created PR's failure.
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"Review another PR"}}' >> "$TMP/result.jsonl"
+cat "$(mk_transcript review.jsonl "$view" 'gh pr checks 10 -R octo/repo')" >> "$TMP/result.jsonl"
+assert_exit_code "earlier red creation survives later reads" 2 \
+  "$(run_mocked "$(stop_input "$TMP/result.jsonl")" "$red")"
+
 check_create_result "global repo flag on create preserves its target" "$result" 2 \
   'gh -R octo/repo pr create --title x --body y'
 check_create_result "global repo flag on create rejects a different repository" "$result" 0 \
@@ -124,11 +130,6 @@ for action in ready merge edit; do
 done
 transcript="$(mk_transcript flagged-checks.jsonl "$create" 'gh -Rocto/repo pr checks 123')"
 assert_exit_code "global repo flag on checks resolves a pending create" 2 "$(run_mocked "$(stop_input "$transcript")" "$red")"
-# A later prompt and read-only commands cannot hide the created PR's failure.
-printf '%s\n' '{"type":"user","message":{"role":"user","content":"Review another PR"}}' >> "$TMP/result.jsonl"
-cat "$(mk_transcript review.jsonl "$view" 'gh pr checks 10 -R octo/repo')" >> "$TMP/result.jsonl"
-assert_exit_code "earlier red creation survives later reads" 2 \
-  "$(run_mocked "$(stop_input "$TMP/result.jsonl")" "$red")"
 
 check_create_result "create text block" "$(jq '.content = [{type:"text",text:.content}]' <<<"$result")" 2
 check_create_result "unrelated result" "$(jq '.tool_use_id = "other"' <<<"$result")" 0

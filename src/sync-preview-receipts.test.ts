@@ -66,12 +66,15 @@ function runCase(mode: string, action: string, outcome: string) {
       errors: receiptState(savedErrors, before.errors, () => {
         const log = JSON.parse(savedErrors);
         if (typeof log.lastSyncAt !== "string") return false;
-        if (outcome === "success") return Array.isArray(log.errors) && log.errors.length === 0;
+        // The fixture is a selected sync, so the earlier error with no module stays (#1918).
+        const [earlier, ...current] = log.errors ?? [];
+        if (earlier?.message !== "earlier error") return false;
+        if (outcome === "success") return current.length === 0;
         return (
-          log.errors?.length === 1 &&
-          log.errors[0].code === "SYNC_ERROR" &&
-          log.errors[0].module === "instructions" &&
-          log.errors[0].message === "[instructions] synthetic module failed"
+          current.length === 1 &&
+          current[0].code === "SYNC_ERROR" &&
+          current[0].module === "instructions" &&
+          current[0].message === "[instructions] synthetic module failed"
         );
       }),
       events: receiptState(savedEvents, before.events, () => {

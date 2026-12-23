@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("./core/errors.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./core/errors.js")>()),
+  loadSyncErrors: vi.fn(),
+  saveSyncErrors: vi.fn(),
+}));
+
 vi.mock("node:fs", () => ({
   existsSync: vi.fn(() => false),
   readdirSync: vi.fn(() => []),
@@ -104,6 +110,7 @@ vi.mock("./core/events.js", () => ({
   storyForModule: vi.fn(() => "US08"),
 }));
 
+import { saveSyncErrors } from "./core/errors.js";
 import { recordEvent } from "./core/events.js";
 import {
   checkAgentDefsDrift,
@@ -193,6 +200,28 @@ describe("fix", () => {
         { agent: "codex", type: "commands", detail: "native command reference missing" },
       ]);
       await fix();
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = previousExit;
+    }
+  });
+
+  it("goes on after a rules failure, records it and ends with a failure (#1910)", async () => {
+    const previousExit = process.exitCode;
+    try {
+      process.exitCode = undefined;
+      mockLoadState.mockReturnValue(makeState() as never);
+      mockSyncRules.mockRejectedValueOnce(new Error("cannot read the rules file /x (EACCES)"));
+      await fix();
+      expect(vi.mocked(syncSkills)).toHaveBeenCalled();
+      expect(vi.mocked(syncHooks)).toHaveBeenCalled();
+      expect(vi.mocked(syncModels)).toHaveBeenCalled();
+      const [collector, selected] = vi.mocked(saveSyncErrors).mock.calls[0] ?? [];
+      expect(collector?.errors.map((error) => error.message)).toEqual([
+        "[rules] cannot read the rules file /x (EACCES)",
+      ]);
+      expect(selected).toEqual(["rules"]);
+      expect(vi.mocked(recordEvent)).toHaveBeenCalledWith(expect.objectContaining({ event: "repair", ok: false }));
       expect(process.exitCode).toBe(1);
     } finally {
       process.exitCode = previousExit;

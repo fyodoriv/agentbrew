@@ -7418,8 +7418,15 @@ SH
 
   # Run the probe code with synthetic skill records from the launcher SDK.
   stub python <<'SH'
-if [ "${2:-}" = --version ]; then echo 'OpenHands CLI fixture'; exit 0; fi
+if [ "${2:-}" = --version ]; then
+  printf '%s\n' "LITELLM_LOCAL_MODEL_COST_MAP=${LITELLM_LOCAL_MODEL_COST_MAP:-}" \
+    "LOG_TO_FILE=${LOG_TO_FILE:-}" >"$FIX/version-env"
+  echo 'OpenHands CLI fixture'
+  exit 0
+fi
 [ "$1" = -I ] && [ "$2" = -c ] && [ "$HOME" = "$FIX/home" ] || exit 9
+printf '%s\n' "LITELLM_LOCAL_MODEL_COST_MAP=${LITELLM_LOCAL_MODEL_COST_MAP:-}" \
+  "LOG_TO_FILE=${LOG_TO_FILE:-}" >"$FIX/probe-env"
 exec python3 -I -c '
 import os
 import sys
@@ -7443,7 +7450,7 @@ def load_user_skills():
     if mode == "discover":
         for config in (".agents", ".openhands"):
             source = root / config / "skills/handoff/SKILL.md"
-            if source.is_file():
+            if source.is_file() and "name: handoff" in source.read_text().splitlines():
                 yield SimpleNamespace(
                     name="handoff", description="fixture", source=source,
                     is_agentskills_format=True,
@@ -7457,7 +7464,11 @@ sys.argv = ["-c", *sys.argv[2:]]
 exec(probe)
 ' "${3}" "${@:4}"
 SH
-  printf '#!%s\n' "$T/bin/python" >"$T/bin/openhands"
+  # macOS can run a shell fallback for a launcher with a scripted interpreter.
+  {
+    printf '#!%s\n' "$T/bin/python"
+    printf '%s\n' 'exec "$FIX/bin/python" "$0" "$@"'
+  } >"$T/bin/openhands"
   chmod +x "$T/bin/openhands"
   ln -s "$T/source/fixture-skill" "$T/home/.agents/skills/fixture-skill"
 
@@ -7474,6 +7485,15 @@ SH
     rm "$T/home/$root/skills/handoff"
   done
 
+  mkdir -p "$T/home/.openhands/skills/handoff"
+  printf -- '---\nname: [handoff\ndescription: invalid YAML\n---\nsteps\n' >"$T/home/.openhands/skills/handoff/SKILL.md"
+  FIXTURE_DISCOVERY=discover run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  [ "$status" -eq 1 ]
+  grep -qxF "revamp-tool-check: openhands handoff $rev fail" "$ev"
+  grep -qxF "why: handoff OpenHands did not discover the handoff skill" "$ev"
+  rm "$T/home/.openhands/skills/handoff/SKILL.md"
+  rmdir "$T/home/.openhands/skills/handoff"
+
   FIXTURE_DISCOVERY=discover run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
   [ "$status" -eq 1 ]
   grep -qxF "revamp-tool-check: openhands handoff $rev fail" "$ev"
@@ -7487,6 +7507,13 @@ SH
   [ "$status" -eq 1 ]
   grep -qxF "why: handoff OpenHands user skill loader failed with exit 1" "$ev"
   ! grep -qF 'fixture SDK diagnostic' "$ev"
+
+  ln -s "$T/source/handoff" "$T/home/.openhands/skills/handoff"
+  LITELLM_LOCAL_MODEL_COST_MAP=False LOG_TO_FILE=true FIXTURE_DISCOVERY=discover \
+    run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  [ "$status" -eq 0 ]
+  diff -u <(printf '%s\n' 'LITELLM_LOCAL_MODEL_COST_MAP=True' 'LOG_TO_FILE=false') "$T/probe-env"
+  diff -u "$T/probe-env" "$T/version-env"
 
   stub openhands <<'SH'
 [ "$1" = --version ] && echo 'OpenHands CLI fixture'

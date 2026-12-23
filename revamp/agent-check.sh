@@ -79,10 +79,19 @@ while read -r tool; do tools+=("$tool"); done < <(agent_tools)
 # Stock macOS has no timeout(1); perl stops the command after CHECK_TIMEOUT seconds.
 with_timeout() { perl -e 'alarm shift; exec @ARGV or exit 127' "$CHECK_TIMEOUT" "$@"; }
 
+# OpenHands imports LiteLLM and configures its logger even for read-only commands.
+with_openhands_env() {
+  LITELLM_LOCAL_MODEL_COST_MAP=True LOG_TO_FILE=false "$@"
+}
+
 # Run with a time limit; print the output without color codes.
 run_cmd() {
   local out rc
-  out="$(with_timeout "$@" 2>&1 </dev/null)"; rc=$?
+  if [ "$1" = openhands ]; then
+    out="$(with_openhands_env with_timeout "$@" 2>&1 </dev/null)"; rc=$?
+  else
+    out="$(with_timeout "$@" 2>&1 </dev/null)"; rc=$?
+  fi
   printf '%s\n' "$out" | sed $'s/\x1b\\[[0-9;]*m//g'
   return "$rc"
 }
@@ -301,7 +310,7 @@ check_openhands_skills() { # [skill]
     echo "OpenHands skill discovery is unavailable for this launcher"; return 1
   fi
 
-  HOME="$HOME_DIR" with_timeout "$interpreter" -I -c '
+  HOME="$HOME_DIR" with_openhands_env with_timeout "$interpreter" -I -c '
 import sys
 from pathlib import Path
 

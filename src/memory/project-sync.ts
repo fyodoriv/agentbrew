@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type Dirent, readdirSync, statSync } from "node:fs";
+import { type Dirent, lstatSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { MEMORY_MCP_URL } from "./constants.js";
@@ -19,6 +19,7 @@ import {
 import {
   type FileRow,
   isMissingSource,
+  isRemovedSource,
   isRowStillUsed,
   likelyOldRows,
   listStoreRows,
@@ -42,6 +43,8 @@ export interface ClaudeProjectMemoryStore {
   ingestFileLimit: number;
   fingerprint: string;
   filenames: string[];
+  linkedFilenames: string[];
+  directoryMissing?: true;
   /** Metadata fingerprint of each file, keyed by a hash of its name. */
   files: Record<string, string>;
 }
@@ -53,7 +56,7 @@ export interface ProjectMemorySyncStoreResult {
   files: number;
   status: ProjectMemorySyncStoreStatus;
   chunksStored?: number;
-  detail?: "daemon-unavailable" | "tool-error" | "not-saved" | "busy";
+  detail?: "daemon-unavailable" | "tool-error" | "not-saved" | "busy" | "directory-missing";
   /** Rows deleted after replacement or removal of their source file. */
   deleted?: number;
   /** Rows without a full source path, plus changed files not fully saved: nothing of theirs is deleted. */
@@ -132,6 +135,23 @@ interface StoreInventory {
   fingerprint: string;
 }
 
+function linkedFileFingerprint(path: string): string {
+  try {
+    const link = lstatSync(path);
+    const target = statSync(path);
+    return fingerprint([
+      path,
+      String(link.ino),
+      String(link.mtimeMs),
+      String(target.ino),
+      String(target.mtimeMs),
+      String(target.size),
+    ]);
+  } catch {
+    return fingerprint([path, "unreadable"]);
+  }
+}
+
 /** Scan direct Markdown files without reading their content. */
 function scanProjectMemoryStores(projectsDir: string, prior?: ProjectMemorySyncLedger["stores"]): StoreInventory {
   const stores: ClaudeProjectMemoryStore[] = [];
@@ -146,6 +166,7 @@ function scanProjectMemoryStores(projectsDir: string, prior?: ProjectMemorySyncL
       const id = storeId(directory);
       const slug = claudeProjectDirToSlug(projectDir);
       let entries: Dirent[];
+      let directoryMissing: true | undefined;
       try {
         entries = readdirSync(directory, { withFileTypes: true });
       } catch (error) {
@@ -154,6 +175,8 @@ function scanProjectMemoryStores(projectsDir: string, prior?: ProjectMemorySyncL
           continue;
         }
         if (!prior?.[id]) continue;
+        complete = false;
+        directoryMissing = true;
         entries = [];
       }
       const markdown = entries.filter((entry) => entry.name.endsWith(".md"));
@@ -169,6 +192,11 @@ function scanProjectMemoryStores(projectsDir: string, prior?: ProjectMemorySyncL
           fileCount: filenames.length,
           ingestFileLimit: markdown.length,
           filenames,
+          linkedFilenames: markdown
+            .filter((entry) => entry.isSymbolicLink())
+            .map((entry) => entry.name)
+            .sort(),
+          directoryMissing,
           ...storeFingerprints(directory, filenames),
         });
       } catch {
@@ -179,7 +207,12 @@ function scanProjectMemoryStores(projectsDir: string, prior?: ProjectMemorySyncL
   } catch {
     complete = false;
   }
-  return { stores, complete, fingerprint: fingerprint(stores.flatMap((store) => [store.id, store.fingerprint])) };
+  const tree = stores.flatMap(({ id, fingerprint: files, directory, linkedFilenames }) => [
+    id,
+    files,
+    ...linkedFilenames.map((name) => linkedFileFingerprint(join(directory, name))),
+  ]);
+  return { stores, complete, fingerprint: fingerprint(tree) };
 }
 
 /** Discover populated Claude Code project-memory directories without reading their content. */
@@ -239,6 +272,7 @@ function storesToSync(
     const prior = ledger?.stores[store.id];
     return (
       force ||
+      store.directoryMissing ||
       !prior?.reconciled ||
       !prior.files ||
       prior.fingerprint !== store.fingerprint ||
@@ -310,6 +344,7 @@ async function previewStore(
     wouldDelete.push(...previewRemovedRows(rows.removed, inventory));
     return {
       ...result,
+      ...(store.directoryMissing ? { detail: "directory-missing" as const } : {}),
       ...(wouldDelete.length > 0 ? { wouldDelete } : {}),
       ...(rows.notSure > 0 ? { notSure: rows.notSure } : {}),
     };
@@ -378,7 +413,7 @@ function changedFiles(
 
 function storeRows(client: MemoryMcpClient, store: ClaudeProjectMemoryStore): Promise<StoreRows> {
   const tags = [PROJECT_MEMORY_TAG, projectMemorySourceTag(store)];
-  return listStoreRows(client, store.directory, tags, store.filenames);
+  return listStoreRows(client, store.directory, tags, store.filenames, store.directoryMissing);
 }
 
 interface SyncRun {
@@ -391,12 +426,24 @@ interface SyncRun {
 
 type StoreOutcome = Pick<ProjectMemorySyncStoreResult, "chunksStored" | "deleted" | "notSure" | "unsaved">;
 
+function readLinkedMemoryFile(directory: string, name: string): string | undefined {
+  try {
+    if (statSync(join(directory, name)).isFile()) return readMemoryFile(directory, name);
+  } catch {
+    // A dangling or unreadable link cannot rule out a live copy.
+  }
+  return undefined;
+}
+
 /** Every current file of every known store, or undefined when one cannot be read. */
 function readKnownFiles(stores: ClaudeProjectMemoryStore[]): Array<{ path: string; text: string }> | undefined {
   const files: Array<{ path: string; text: string }> = [];
-  for (const { directory, filenames } of stores) {
-    for (const name of filenames) {
-      const text = readMemoryFile(directory, name);
+  for (const { directory, filenames, linkedFilenames } of stores) {
+    const entries = [...filenames, ...linkedFilenames];
+    const links = new Set(linkedFilenames);
+    for (const name of entries) {
+      const read = links.has(name) ? readLinkedMemoryFile : readMemoryFile;
+      const text = read(directory, name);
       if (text === undefined) return undefined;
       files.push({ path: join(directory, name), text });
     }
@@ -466,6 +513,10 @@ function readStableFiles({ inventory, projectsDir, nextStores }: SyncRun) {
   return current.complete && current.fingerprint === inventory.fingerprint ? files : undefined;
 }
 
+function sourceStillRemoved(path: string, source: string): boolean {
+  return isRemovedSource(path) && (source === path || isRemovedSource(source));
+}
+
 /** Delete a row only if the file tree is stable and no other file still uses it. */
 async function deleteUnusedRows(
   client: MemoryMcpClient,
@@ -477,21 +528,36 @@ async function deleteUnusedRows(
   if (candidates.length === 0) return false;
 
   const files = readStableFiles(run);
-  if (!files || candidates.some(({ removed, path }) => removed && !isMissingSource(path))) {
+  if (!files) {
     outcome.unsaved = [...new Set([...(outcome.unsaved ?? []), ...candidates.map((plan) => plan.name)])];
     return false;
   }
 
   let retainedRemoval = false;
-  for (const { path, stale, removed } of candidates) {
-    const others = files.filter((file) => file.path !== path).map((file) => file.text);
-    for (const row of stale) {
-      if (isRowStillUsed(row, others)) {
-        retainedRemoval ||= removed === true;
-        continue;
-      }
-      if (await client.memoryDelete(row.id)) outcome.deleted = (outcome.deleted ?? 0) + 1;
+  for (const plan of candidates) {
+    const others = files.filter((file) => file.path !== plan.path).map((file) => file.text);
+    if (await deleteFileRows(client, plan, others, outcome)) retainedRemoval = true;
+  }
+  return retainedRemoval;
+}
+
+async function deleteFileRows(
+  client: MemoryMcpClient,
+  { path, name, stale, removed }: FileCleanup,
+  others: string[],
+  outcome: StoreOutcome,
+): Promise<boolean> {
+  let retainedRemoval = false;
+  for (const row of stale) {
+    if (isRowStillUsed(row, others)) {
+      retainedRemoval ||= removed === true;
+      continue;
     }
+    if (removed && !sourceStillRemoved(path, row.source)) {
+      outcome.unsaved = [...new Set([...(outcome.unsaved ?? []), name])];
+      break;
+    }
+    if (await client.memoryDelete(row.id)) outcome.deleted = (outcome.deleted ?? 0) + 1;
   }
   return retainedRemoval;
 }
@@ -514,6 +580,10 @@ async function syncStore(
   const outcome: StoreOutcome = {};
   let retainedRemoval: boolean;
   try {
+    if (store.directoryMissing) {
+      const { notSure } = await storeRows(client, store);
+      return { ...base, status: "skipped", detail: "directory-missing", notSure };
+    }
     retainedRemoval = await replaceOldVersions(client, store, run, outcome);
   } catch (error) {
     return { ...base, ...outcome, status: "skipped", ...failureDetail(error) };

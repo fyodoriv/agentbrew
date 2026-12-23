@@ -2,7 +2,7 @@
  * Decide which project-memory rows are old versions. Deleting a row removes it
  * from the owner's memory, so every doubt keeps the row.
  */
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { MemoryMcpClient } from "./mcp-client.js";
 
@@ -14,6 +14,7 @@ const SECTION_START = /^(#{1,6}\s+|Chapter\s+\d+|Section\s+\d+|Part\s+\d+|\d+\.\
 export interface FileRow {
   id: string;
   content: string;
+  source: string;
 }
 
 export interface StoreRows {
@@ -41,12 +42,7 @@ function directoryAliases(directory: string): Set<string> {
   try {
     aliases.add(realpathSync(resolved));
   } catch {
-    // If the memory directory was removed, its project directory may still have an alias.
-    try {
-      aliases.add(join(realpathSync(dirname(resolved)), basename(resolved)));
-    } catch {
-      // No canonical alias is available.
-    }
+    // The lexical path is the only available alias.
   }
   return aliases;
 }
@@ -57,6 +53,15 @@ export function isMissingSource(path: string): boolean {
     return false;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
+/** A missing file is evidence only while its parent directory is available. */
+export function isRemovedSource(path: string): boolean {
+  try {
+    return statSync(dirname(path)).isDirectory() && isMissingSource(path);
+  } catch {
+    return false;
   }
 }
 
@@ -72,6 +77,7 @@ export async function listStoreRows(
   directory: string,
   requiredTags: string[],
   filenames: string[],
+  directoryMissing = false,
 ): Promise<StoreRows> {
   const aliases = directoryAliases(directory);
   const found: StoreRows = { byFile: new Map(filenames.map((name) => [name, []])), removed: new Map(), notSure: 0 };
@@ -79,14 +85,14 @@ export async function listStoreRows(
     // Check the tags here too: a wrong list filter must not widen a delete.
     if (!requiredTags.every((tag) => row.tags.includes(tag))) continue;
     const source = row.metadata?.source;
-    if (typeof source !== "string" || !isAbsolute(source)) {
+    if (directoryMissing || typeof source !== "string" || !isAbsolute(source)) {
       found.notSure += 1;
       continue;
     }
     const name = directMarkdownName(source, aliases);
     if (!name) continue;
 
-    const fileRow = { id: row.id, content: row.content };
+    const fileRow = { id: row.id, content: row.content, source };
     const current = found.byFile.get(name);
     if (current) {
       current.push(fileRow);

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -756,14 +756,13 @@ describe("stale file versions", () => {
     expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])("reconciles the last file removal (remove memory directory: %s)", async (removeDir) => {
+  it("reconciles removal of the last file from an existing memory directory", async () => {
     const projects = join(fixtureRoot(), "projects");
     const text = long("last fact");
     const store = writeStore(projects, "-proj-alpha", { "fact.md": text });
     const service = fakeService();
     const first = await sync(projects, service.memoryClient);
-    if (removeDir) rmSync(store, { recursive: true });
-    else rmSync(join(store, "fact.md"));
+    rmSync(join(store, "fact.md"));
     const options = { projectsDir: projects, ledger: first.ledger, client: service.memoryClient };
     const writeLedger = vi.fn();
 
@@ -778,6 +777,73 @@ describe("stale file versions", () => {
     expect(second.result.results[0]).toMatchObject({ status: "synced", deleted: 1 });
     expect(contents(service.rows)).toEqual([]);
     expect(checkProjectMemorySync({ projectsDir: projects, ledger: second.ledger }).stale).toBe(0);
+  });
+
+  it("keeps rows when a known memory directory goes missing", async () => {
+    const projects = join(fixtureRoot(), "projects");
+    const text = long("last fact");
+    const store = writeStore(projects, "-proj-alpha", { "fact.md": text });
+    const service = fakeService();
+    const first = await sync(projects, service.memoryClient);
+    rmSync(store, { recursive: true });
+
+    const preview = await syncClaudeProjectMemories({
+      projectsDir: projects,
+      client: service.memoryClient,
+      ledger: first.ledger,
+      dryRun: true,
+    });
+    const second = await sync(projects, service.memoryClient, first.ledger);
+
+    expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(contents(service.rows)).toEqual([text]);
+    expect(second.result.results[0]).toMatchObject({ status: "skipped", detail: "directory-missing", notSure: 1 });
+    expect(second.ledger.stores).toEqual(first.ledger.stores);
+    expect(preview.results[0]).toMatchObject({ detail: "directory-missing", notSure: 1 });
+    expect(preview.results[0]?.wouldDelete).toBeUndefined();
+  });
+
+  it.each([false, true])("protects a removed file's row when another store has a link (broken: %s)", async (broken) => {
+    const root = fixtureRoot();
+    const projects = join(root, "projects");
+    const text = long("linked fact");
+    const store = writeStore(projects, "-proj-alpha", { "fact.md": text });
+    const other = writeStore(projects, "-proj-beta", {});
+    const service = fakeService();
+    const first = await sync(projects, service.memoryClient);
+    const target = join(root, "target.md");
+    if (!broken) writeFileSync(target, text, "utf-8");
+    symlinkSync(target, join(other, "copy.md"));
+    rmSync(join(store, "fact.md"));
+
+    const second = await sync(projects, service.memoryClient, first.ledger);
+
+    expect(contents(service.rows)).toEqual([text]);
+    expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(second.result.results[0]?.status).toBe(broken ? "skipped" : "synced");
+  });
+
+  it("rechecks a removed source before each row delete", async () => {
+    const projects = join(fixtureRoot(), "projects");
+    const text = long("first section");
+    const secondText = long("second section");
+    const store = writeStore(projects, "-proj-alpha", { "fact.md": text });
+    const service = fakeService();
+    const first = await sync(projects, service.memoryClient);
+    const row = service.rows.get(text)!;
+    service.rows.set(secondText, { ...row, id: secondText, content: secondText });
+    rmSync(join(store, "fact.md"));
+    const deleteRow = vi.fn(async (id: string) => {
+      writeFileSync(join(store, "fact.md"), secondText, "utf-8");
+      return service.memoryClient.memoryDelete(id);
+    });
+
+    const second = await sync(projects, { ...service.memoryClient, memoryDelete: deleteRow }, first.ledger);
+
+    expect(deleteRow.mock.calls).toEqual([[text]]);
+    expect(contents(service.rows)).toEqual([secondText]);
+    expect(second.result.results[0]).toMatchObject({ status: "skipped", deleted: 1, unsaved: ["fact.md"] });
+    expect(second.ledger.stores).toEqual(first.ledger.stores);
   });
 
   it("keeps a removed file's row while another project still uses it", async () => {

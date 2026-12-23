@@ -156,6 +156,7 @@ async function installFromSpecificSource(
   state: NonNullable<ReturnType<typeof requireState>>,
   name: string,
   from: string,
+  dryRun: boolean,
 ): Promise<void> {
   const source = getStateSources(state).find((s) => s.url === from);
   if (!source) {
@@ -165,6 +166,10 @@ async function installFromSpecificSource(
   const item = (source.availableItems ?? []).find((i) => i.name === name);
   if (!item) {
     cliNotFound(name, `in source '${from}'`, "Run `agentbrew sync --pull` to refresh the source index.");
+    return;
+  }
+  if (dryRun) {
+    showSimpleDryRun("skill", name, `from ${redactUrlCredentials(source.url)}`);
     return;
   }
   await installFromSource(source, name, installSummary);
@@ -520,13 +525,13 @@ export async function install(
     return;
   }
 
-  if (await installKnownSourceUrl(state, name)) return;
-
   if (options?.from) {
-    await installFromSpecificSource(state, name, options.from);
+    await installFromSpecificSource(state, name, options.from, options.dryRun ?? false);
     flushInstallSummary();
     return;
   }
+
+  if (await installKnownSourceUrl(state, name)) return;
 
   await installFromCatalog(state, catalog, name, options?.dryRun ?? false, {
     local: options?.local,

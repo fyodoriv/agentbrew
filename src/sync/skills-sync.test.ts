@@ -152,10 +152,8 @@ describe("syncSkills", () => {
     expect(lstatSync(join(claudeSkillsDir, "debug")).isSymbolicLink()).toBe(true);
   });
 
-  it.each([
-    ["normal sync", {}],
-    ["automatic sync", { quiet: true, warnOnSkillNameClashes: true }],
-  ] as const)("%s deploys the higher-ranked skill from a case-only name clash and warns once", async (_name, options) => {
+  it.each([false, true])("deploys one skill and warns once for a case clash (automatic: %s)", async (automatic) => {
+    const options = automatic ? { quiet: true, warnOnSkillNameClashes: true } : undefined;
     const lower = join(testDir, "lower");
     createSkill(minskySkillsDir, "Review");
     createSkill(lower, "review");

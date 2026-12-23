@@ -184,6 +184,8 @@ export interface McpJsonConfig {
 export interface SyncOptions {
   /** Per-invocation policy requests that must retain owner protection before installation succeeds. */
   requestedSkills?: readonly string[];
+  /** Report skill-name clashes even during quiet post-mutation sync. */
+  warnOnSkillNameClashes?: boolean;
   quiet?: boolean;
   verbose?: boolean;
   dryRun?: boolean;

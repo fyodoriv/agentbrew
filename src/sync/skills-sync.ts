@@ -25,7 +25,7 @@ import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
 import { errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
-import { logSkipped } from "../core/logger.js";
+import { createLogger, logSkipped } from "../core/logger.js";
 import { findAgentbrewRepoRoot } from "../core/repo-root.js";
 import { loadManifest, type Manifest, saveManifest } from "../manifest.js";
 import { BACKUPS_DIR, INSTALLED_SKILLS_DIR } from "../paths.js";
@@ -320,18 +320,22 @@ function symlinkTargetPath(entryPath: string, directory: string): string {
   return resolve(realDirectory, linkTarget);
 }
 
-function isDanglingDeclaredSkillLink(
+function retireDanglingDeclaredSkillLink(
   dest: string,
   roots: readonly string[],
   unavailable: (path: string) => boolean,
+  dryRun: boolean,
 ): boolean {
   if (roots.length === 0) return false;
   try {
     if (statSync(dest, { throwIfNoEntry: false })) return false;
     const target = symlinkTargetPath(dest, dirname(dest));
-    return roots.some((root) => isWithinPath(target, root)) && !unavailable(target);
+    if (basename(dest) !== basename(target)) return false;
+    if (!roots.some((root) => isWithinPath(target, root)) || unavailable(target)) return false;
+    if (!dryRun) unlinkSync(dest);
+    return true;
   } catch (error) {
-    logSkipped("sync/skills-sync/isDanglingDeclaredSkillLink", error);
+    logSkipped("sync/skills-sync/retireDanglingDeclaredSkillLink", error);
     return false;
   }
 }
@@ -1107,7 +1111,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     prune: options?.prune !== false,
     activeDirectories,
     preservePaths: preserveUnavailableSkillPaths(_state, manifest, activeDirectories, unavailable),
-    isDanglingDeclaredLink: (dest) => isDanglingDeclaredSkillLink(dest, declaredRoots, unavailable),
+    retireDanglingDeclaredLink: (dest) => retireDanglingDeclaredSkillLink(dest, declaredRoots, unavailable, dryRun),
   });
 
   // ── Apply phase ─────────────────────────────────────────────────────────
@@ -1147,8 +1151,8 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     saveManifest(manifest);
   }
 
+  warnSkillClashes(plan.clashes, log, quiet, options?.warnOnSkillNameClashes === true);
   if (!quiet) {
-    warnNameClashes("skill", plan.clashes, false, log);
     logSkillCopies(plan, backups, dryRun, log);
     logSyncOutput({
       targetResults,
@@ -1169,6 +1173,10 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     skipped: skippedByTarget,
     replacedCopies: backups.replaced,
   };
+}
+
+function warnSkillClashes(clashes: NameClash[], log: Logger, quiet: boolean, warnWhenQuiet: boolean): void {
+  warnNameClashes("skill", clashes, quiet && !warnWhenQuiet, quiet && warnWhenQuiet ? createLogger(false, true) : log);
 }
 
 /** Report one module error after all skill targets have been tried. */

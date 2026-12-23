@@ -64,7 +64,7 @@ export function reconcileLocalSkillLinks(
     prune: boolean;
     activeDirectories: ReadonlySet<string>;
     preservePaths?: ReadonlySet<string>;
-    isDanglingDeclaredLink: (dest: string) => boolean;
+    retireDanglingDeclaredLink: (dest: string) => boolean;
   },
 ): Set<string> {
   const retainsConflict = (dest: string): boolean => {
@@ -75,7 +75,7 @@ export function reconcileLocalSkillLinks(
       !options.prune ||
       !options.activeDirectories.has(dirname(dest)) ||
       options.preservePaths?.has(dest) === true ||
-      !options.isDanglingDeclaredLink(dest)
+      !options.retireDanglingDeclaredLink(dest)
     );
   };
   const receipts = { ...manifest.localSkillLinks };

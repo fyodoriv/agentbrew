@@ -70,6 +70,8 @@ export function loadCases(skill, { only } = {}) {
   const cases = [];
   const skipped = [];
   for (const item of JSON.parse(readFileSync(file, "utf-8")).evals) {
+    // The id becomes a promptfoo variable, and a file:// variable is loaded and run.
+    if (!Number.isInteger(item.id)) throw new Error(`${skill.name}: refused: a case id must be an integer`);
     if (only && String(item.id) !== only) continue;
     const expectations = item.expectations ?? item.assertions ?? [];
     if (item.files?.length) skipped.push({ skill: skill.name, id: item.id, reason: "needs input files" });
@@ -361,13 +363,21 @@ export function writeRecord(out, record) {
   writeFileSync(out, `${text}\n`);
 }
 
+/** A count of zero or NaN would expect no answers, so the completeness check would pass empty. */
+function repeatCount(argv) {
+  if (!argv.includes("--repeat")) return 1;
+  const value = argv[argv.indexOf("--repeat") + 1] ?? "";
+  if (!/^[1-9]\d*$/.test(value)) throw new Error("--repeat takes a whole number of 1 or more");
+  return Number(value);
+}
+
 export function parseArgs(argv) {
   const all = (name) => argv.flatMap((value, i) => (argv[i - 1] === name ? [value] : []));
   const one = (name, fallback) => all(name)[0] ?? fallback;
   return {
     skills: [...all("--skill"), ...all("--skill-dir")],
     only: one("--case"),
-    repeat: Number(one("--repeat", "1")),
+    repeat: repeatCount(argv),
     model: one("--model", "sonnet"),
     grader: one("--grader", "ollama:chat:qwen3:4b"),
     out: one(

@@ -160,7 +160,11 @@ async function installFromSpecificSource(
 ): Promise<void> {
   const source = getStateSources(state).find((s) => s.url === from);
   if (!source) {
-    cliNotFound(redactUrlCredentials(from), "in registered sources", "Run `agentbrew status` to list available sources.");
+    cliNotFound(
+      redactUrlCredentials(from),
+      "in registered sources",
+      "Run `agentbrew status` to list available sources.",
+    );
     return;
   }
   const item = (source.availableItems ?? []).find((i) => i.type === "skill" && i.name === name);

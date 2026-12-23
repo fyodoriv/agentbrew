@@ -25,7 +25,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: git checkout --detach 7a78a42597117f76af3f222b1752fd015bef7063
+      - run: git checkout --detach e72c2eb1ed21efedd737901e2a258754302304fe
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version

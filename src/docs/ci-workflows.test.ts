@@ -376,7 +376,11 @@ describe("hosted workflows", () => {
   });
 
   it.each([
-    { name: "ci.yml", selector: "github.event_name == 'workflow_dispatch' && '-manual'" },
+    {
+      name: "ci.yml",
+      // A manual run on main must not share a group with a branch named main-manual.
+      selector: "github.event_name == 'workflow_dispatch' && 'manual' || 'branch' }}-${{ github.head_ref",
+    },
     { name: "pr-vision-trace.yml", selector: "${{ inputs.pr_number }}" },
   ])("$name isolates manual runs by their target", ({ name, selector }) => {
     const text = workflows.find((workflow) => workflow.name === name)?.text ?? "";
@@ -468,7 +472,7 @@ describe("hosted workflows", () => {
     );
     expect(Object.values(ci.jobs).filter((job) => job.needs)).toEqual([]);
     // A main push must not cancel the nightly run, which shares main's ref.
-    expect(ci.concurrency.group).toContain("github.event_name == 'schedule' && '-nightly'");
+    expect(ci.concurrency.group).toContain("github.event_name == 'schedule' && 'nightly'");
   });
 
   it("keeps scripts/local-gate.sh as the optional route that posts the local-gate status", () => {

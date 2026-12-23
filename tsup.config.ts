@@ -6,6 +6,34 @@ import { defineConfig } from "tsup";
 const pkg = JSON.parse(readFileSync("./package.json", "utf-8"));
 const deps = Object.keys(pkg.dependencies ?? {});
 
+function checkoutVersion(): { release: string; display: string } | null {
+  if (process.env.AGENTBREW_BUILD_RELEASE === "1" || !lstatSync(".git", { throwIfNoEntry: false })) return null;
+
+  const git = (args: string[]) =>
+    execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5_000 }).trim();
+  try {
+    const releaseTags = git(["tag", "--list", "v*"])
+      .split("\n")
+      .filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag));
+    if (releaseTags.length === 0) return null;
+
+    const description = git([
+      "describe",
+      "--tags",
+      "--long",
+      "--abbrev=7",
+      ...releaseTags.flatMap((tag) => ["--match", tag]),
+      "HEAD",
+    ]);
+    const match = /^v(\d+\.\d+\.\d+)-(\d+)-g([0-9a-f]+)$/.exec(description);
+    if (!match) return null;
+    const [, release, distance, commit] = match;
+    return { release, display: distance === "0" ? release : `${release}+${distance}.${commit}` };
+  } catch {
+    return null;
+  }
+}
+
 const stageOutput = process.env.AGENTBREW_BUILD_OUT_DIR;
 const outDir = stageOutput ?? "dist";
 if (stageOutput) {
@@ -26,6 +54,7 @@ if (stageOutput) {
 }
 
 export default defineConfig({
+  define: { __AGENTBREW_CHECKOUT_VERSION__: JSON.stringify(checkoutVersion()) },
   entry: ["src/cli.ts", "src/project-context-task-backend.ts", "src/storybook-screenshot.ts"],
   format: ["esm"],
   target: "node20",

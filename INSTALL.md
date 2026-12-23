@@ -145,6 +145,9 @@ warns about the `SDKROOT` workaround. Signals, spawn failures, timeouts, and
 receipt errors still fail closed. Cargo installed through Rustup or Homebrew can be found even
 when its directory is absent from PATH. `scripts/build-source.sh` and
 `scripts/build-native-prebuilt.mjs` enforce this boundary.
+To regenerate the prebuilt pair, the builder asks Rustup for the toolchain's
+Cargo executable before isolating the offline build. This also works with the
+separate Cargo and Rustup wrappers installed by Homebrew.
 
 ## 5. Finish
 

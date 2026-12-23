@@ -54,11 +54,14 @@ import { autoSync, buildSyncModules, runSyncParallel, runSyncWithErrorCollection
 import { registerTeamCommands } from "./team/commands/cli-team.js";
 import { update } from "./update.js";
 
+declare const __AGENTBREW_CHECKOUT_VERSION__: { release: string; display: string } | null;
+const checkoutVersion = typeof __AGENTBREW_CHECKOUT_VERSION__ === "undefined" ? null : __AGENTBREW_CHECKOUT_VERSION__;
+
 let version: string;
 try {
-  ({ version } = JSON.parse(readFileSync(join(import.meta.dirname, "../package.json"), "utf-8")) as {
-    version: string;
-  });
+  version =
+    checkoutVersion?.release ??
+    (JSON.parse(readFileSync(join(import.meta.dirname, "../package.json"), "utf-8")) as { version: string }).version;
 } catch (cause) {
   throw new ConfigError("package.json", "could not read version — file missing or malformed", { cause });
 }
@@ -119,7 +122,7 @@ function configureProgramRoot(program: Command): void {
   program
     .name("agentbrew")
     .description("Skill manager and sync engine for AI coding tools")
-    .version(version)
+    .version(checkoutVersion?.display ?? version)
     .showSuggestionAfterError(true)
     .allowExcessArguments(true)
     .addHelpText("afterAll", "")

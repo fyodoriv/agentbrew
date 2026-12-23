@@ -1399,30 +1399,73 @@ describe("status agent runtime warnings", () => {
 
 describe("status Orca host", () => {
   const state = { agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" };
+  const registration = { source: "user", command: "tool", args: [], env: {} };
+  const orcaHost = {
+    version: "1.4.287",
+    inSession: true,
+    appPath: "/Applications/Orca.app",
+    userDataPath: "/home/user/Library/Application Support/orca",
+    codexHomes: {
+      system: { path: "/home/user/.codex", exists: true },
+      orca: { path: "/home/user/Library/Application Support/orca/codex-runtime-home/home", exists: true },
+    },
+    warnings: [],
+  };
 
   it("shows the Orca version and both Codex homes in compact and verbose status", async () => {
     const { detectOrcaHost } = await import("./core/hosts.js");
-    vi.mocked(detectOrcaHost).mockReturnValue({
-      version: "1.4.287",
-      inSession: true,
-      appPath: "/Applications/Orca.app",
-      userDataPath: "/home/user/Library/Application Support/orca",
-      codexHomes: {
-        system: { path: "/home/user/.codex", exists: true },
-        orca: { path: "/home/user/Library/Application Support/orca/codex-runtime-home/home", exists: true },
-      },
-      warnings: [],
-    });
-    mockLoadState.mockReturnValue(state);
+    mockLoadState.mockReturnValue({ ...state, mcpServers: [{ ...registration, name: "agentbrew-only" }] });
     for (const options of [{}, { verbose: true }]) {
+      vi.mocked(detectOrcaHost).mockReturnValueOnce(orcaHost);
       vi.mocked(console.log).mockClear();
-      await status(options);
+      await mockReadFileSync.withImplementation(
+        (path) =>
+          path === join(orcaHost.userDataPath, "mcp-servers", ".orca", "bot-tools.json")
+            ? '{"servers":[{"name":"orca-only"}]}'
+            : "",
+        () => status(options),
+      );
       const output = stripVTControlCharacters(vi.mocked(console.log).mock.calls.flat().join("\n"));
       expect(output).toContain("Host:         Orca 1.4.287 (in an Orca session)");
       expect(output).toContain("Codex home (system) /home/user/.codex");
       expect(output).toContain("Codex home (Orca) /home/user/Library/Application Support/orca/codex-runtime-home/home");
+      expect(output).not.toContain("Duplicate server names:");
     }
-    vi.mocked(detectOrcaHost).mockReturnValue(null);
+  });
+
+  it.each([{}, { verbose: true }])("warns once about each Orca MCP overlap in %j status", async (options) => {
+    const { detectOrcaHost } = await import("./core/hosts.js");
+    vi.mocked(detectOrcaHost).mockReturnValueOnce(orcaHost);
+    mockLoadState.mockReturnValue({
+      ...state,
+      mcpServers: ["playwright", "memory"].map((name) => ({ ...registration, name })),
+    });
+    await mockReadFileSync.withImplementation(
+      (path) =>
+        path === join(orcaHost.userDataPath, "mcp-servers", ".orca", "bot-tools.json")
+          ? JSON.stringify({
+              servers: [
+                { name: "playwright", command: "fixture-command" },
+                {
+                  name: "memory",
+                  url: "https://example.com/fixture-endpoint",
+                  headers: { Authorization: "fixture-secret" },
+                },
+                { name: "memory", command: "fixture-command" },
+                { name: "orca-only" },
+              ],
+            })
+          : "",
+      () => status(options),
+    );
+
+    const lines = vi.mocked(console.log).mock.calls.map((args) => stripVTControlCharacters(args.join(" ")));
+    expect(lines.filter((line) => line.includes("Duplicate server names:"))).toEqual([
+      expect.stringContaining('Duplicate server names: "memory", "playwright".'),
+    ]);
+    expect(lines.join("\n")).toContain("Keep Agentbrew as the shared memory source.");
+    expect(lines.join("\n")).toContain("agentbrew status --ci");
+    expect(lines.join("\n")).not.toMatch(/fixture-(secret|command|endpoint)|orca-only/);
   });
 
   it("prints no host line when Orca is absent", async () => {

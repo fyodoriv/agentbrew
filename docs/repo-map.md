@@ -221,6 +221,11 @@ Both Codex targets connect to managed memory over loopback HTTP with the
 same optional startup policy and timeouts. Terminal Codex bypasses mcpm for
 this server so the native limits apply.
 
+The `orca-bundled` catalog source delegates to the local Orca CLI through
+`src/catalog/orca-skills.ts`. Orca owns those skill folders and links.
+Skills sync asks Orca to update existing copies. Git source pulls and
+Agentbrew's link manifest do not manage them.
+
 Commands deploy as explicit native `agentbrew-command-<name>` skills under
 `~/.codex/skills/`; legacy clients also get `~/.codex/prompts/*.md`. The prompt transform keeps `description`, `argument-hint`, `$ARGUMENTS`,
 and positional placeholders. It removes Claude-only frontmatter. A command whose

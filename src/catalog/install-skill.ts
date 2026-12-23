@@ -23,6 +23,7 @@ import {
   scanDirectoryForSkills,
 } from "./index-source.js";
 import type { InstallSummary } from "./install.js";
+import { installOrcaSkill, ORCA_SKILL_SOURCE, orcaSkillPath } from "./orca-skills.js";
 import type { CatalogSkill } from "./types.js";
 
 /** Destination directory where catalog-installed skills are staged for sync. */
@@ -275,6 +276,7 @@ function trySourceFallback(cachePath: string, sourceUrl: string, skillName: stri
  *  perspective — no fetch, no state record needed. */
 export function isAlreadyInstalled(skill: CatalogSkill): boolean {
   if (skill.source === "built-in") return true;
+  if (skill.source === ORCA_SKILL_SOURCE) return existsSync(orcaSkillPath(skill.name));
   const state = loadState();
   const existingSource = (state?.sources ?? []).find((s) => s.url === skill.source);
   return Boolean(
@@ -282,7 +284,23 @@ export function isAlreadyInstalled(skill: CatalogSkill): boolean {
   );
 }
 
-/** Install a catalog skill — fetch from source, copy to staging, update state. */
+async function installBundledSkill(name: string, localDir?: string): Promise<void> {
+  try {
+    const result = await installOrcaSkill(name, localDir);
+    if (result.changedCount) console.log(`  ${ICON_SUCCESS} Applied Orca's bundled '${name}' skill.`);
+    if (result.leftAloneCount)
+      console.warn(
+        `  Orca kept existing copies of '${name}'. Use the Orca CLI with \`skills install --skill ${name}${localDir ? " --local" : ""} --dry-run\` to inspect them.`,
+      );
+  } catch {
+    cliError(
+      `Orca failed to install its bundled '${name}' skill.`,
+      `Run \`skills list\` with the installed Orca CLI, then retry.`,
+    );
+  }
+}
+
+/** Route catalog skills to the installer that owns their files. */
 export async function installSkill(
   skill: CatalogSkill,
   installSummary: InstallSummary,
@@ -292,7 +310,20 @@ export async function installSkill(
     installSummary.alreadyInstalled.push(skill.name);
     return;
   }
+  if (skill.source === ORCA_SKILL_SOURCE) {
+    await installBundledSkill(skill.name, localDir);
+    return;
+  }
 
+  await installCachedSkill(skill, installSummary, localDir);
+}
+
+/** Fetch from the source, copy to staging, and update state. */
+async function installCachedSkill(
+  skill: CatalogSkill,
+  installSummary: InstallSummary,
+  localDir?: string,
+): Promise<void> {
   // Already installed globally — skip unless installing locally. No "Installing"
   // banner so steady-state syncs stay quiet; the summary line fires at the end.
   if (!localDir && isAlreadyInstalled(skill)) {

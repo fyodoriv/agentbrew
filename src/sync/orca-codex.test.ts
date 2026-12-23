@@ -15,6 +15,7 @@ import TOML from "@iarna/toml";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { applyAgentfile } from "../agentfile-apply.js";
 import { createTestContext } from "../core/context.js";
+import { saveManifest } from "../manifest.js";
 import { findOrcaMcpDuplicates } from "../mcp/orca-ownership.js";
 import { loadState, saveState } from "../state.js";
 import { syncMcpServers } from "./mcp-sync.js";
@@ -283,7 +284,11 @@ describe("sync for Codex in Orca", () => {
     mkdirSync(codex, { recursive: true });
     const configPath = join(runtime, "config.toml");
     const codexConfigPath = join(codex, "config.toml");
-    writeFileSync(configPath, config);
+    writeFileSync(
+      configPath,
+      `${config}\n[mcp_servers.tasks-mcp]\ncommand = "npx"\nargs = ["-y", "tasks-mcp@latest"]\n`,
+    );
+    saveManifest({ hashes: {}, managedMcpServers: ["tasks-mcp"] });
     const state = loadState()!;
     state.mcpServers!.push({
       name: "playwright",
@@ -297,6 +302,9 @@ describe("sync for Codex in Orca", () => {
     const updated = readFileSync(configPath, "utf-8");
     expect(updated).toContain(config);
     expect(updated).toContain('"@playwright/mcp@0.0.87"');
+    expect(TOML.parse(updated).mcp_servers).toMatchObject({
+      "tasks-mcp": { command: "npx", args: ["-y", "tasks-mcp@0.10.2"] },
+    });
     expect(readFileSync(codexConfigPath, "utf-8")).toContain('"@playwright/mcp@0.0.87"');
     const manifest = join(homedir(), ".config", "agentbrew", "manifest.json");
     const snapshot = () => [configPath, codexConfigPath, manifest].map((path) => [digest(path), lstatSync(path).ino]);

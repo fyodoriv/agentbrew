@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as catalog from "../catalog/types.js";
 import { createTestContext } from "../core/context.js";
 import type { Manifest } from "../manifest.js";
 import { makeMcpAgentDef } from "../test-utils/mcp-fixtures.js";
@@ -417,6 +418,49 @@ describe("syncMcpServers no-prune: removal paths outside the per-client diff", (
     expect(servers["test-server"]).toEqual(prune ? undefined : stale);
     if (prune) {
       expect(mockDelegateMcpClientEdit).toHaveBeenCalledWith(expect.objectContaining({ serverName: "test-server" }));
+    }
+  });
+
+  it("pins an owner-edited Claude Code launch in place when mcpm and pruning are enabled", async () => {
+    const args = ["exec", "--", "@playwright/mcp@latest", "--isolated"];
+    const server = makeServer({ name: "playwright", command: "npm", args, source: "agentfile" });
+    const ownerEntry = { command: "npm", args, type: "stdio", env: { PLAYWRIGHT_BROWSERS_PATH: "fixture-browsers" } };
+    mockLoadState.mockReturnValue({
+      agents: [makeMcpAgentDef("claude-code")],
+      sources: [],
+      mcpServers: [server],
+      catalogVersion: "0.1.0",
+    });
+    mockReadMcpmServer.mockReturnValue(server);
+    mockMcpServerConfigEquals.mockReturnValue(true);
+    const loadCatalog = vi.spyOn(catalog, "loadCatalog").mockReturnValue({
+      skills: [],
+      rules: [],
+      mcp_servers: [
+        {
+          name: "playwright",
+          description: "Fixture",
+          category: "browser",
+          recommended: false,
+          command: "npx",
+          args: ["-y", "@playwright/mcp@0.0.87", "--isolated"],
+        },
+      ],
+    });
+    try {
+      const after = await syncWithClientConfig(
+        "/.claude.json",
+        { mcpServers: { playwright: ownerEntry } },
+        { prune: true },
+        { hashes: {} },
+      );
+      expect(after.mcpServers).toEqual({
+        playwright: { ...ownerEntry, args: ["exec", "--", "@playwright/mcp@0.0.87", "--isolated"] },
+      });
+      expect(mockDelegateMcpNew).not.toHaveBeenCalled();
+      expect(mockDelegateMcpClientEdit).not.toHaveBeenCalled();
+    } finally {
+      loadCatalog.mockRestore();
     }
   });
 });

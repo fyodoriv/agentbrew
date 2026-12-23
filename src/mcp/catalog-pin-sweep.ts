@@ -165,6 +165,20 @@ export function pinCatalogLaunches(servers: McpServer[]): McpServer[] {
   });
 }
 
+/** True if applying the catalog pin makes the existing launch match the desired one. */
+export function matchesCatalogPinnedLaunch(
+  command: string,
+  existingArgs: unknown,
+  desiredArgs: readonly string[],
+): boolean {
+  if (!isStringArray(existingArgs) || existingArgs.length !== desiredArgs.length) return false;
+  const change = findLaunchPin({ command, args: existingArgs }, getCatalogPins());
+  return (
+    change !== undefined &&
+    existingArgs.every((arg, index) => desiredArgs[index] === (index === change.index ? change.pin.packageArg : arg))
+  );
+}
+
 function pinSlice(name: string, entry: unknown, basePath: string, pins: CatalogPin[]): CatalogPinSlice | undefined {
   if (!isRecord(entry)) return undefined;
   const shape = getCommandShape(entry);

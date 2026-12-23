@@ -26,7 +26,7 @@ opencode (TUI / `opencode run`)
 Local LLM server (Ollama)
     │
     ▼
-Hardware-matched model — Qwen3-Coder / Qwen3-32B / GLM-4.6 / DeepSeek-V3
+Hardware-matched model — Qwen3-Coder / Qwen3
 ```
 
 Plus a **persistent `opencode serve` daemon** on `127.0.0.1:4096` that opencode
@@ -47,8 +47,7 @@ echo "chip=$chip mem=${mem_gb}GB"
 |---|---|---|---|
 | ≤ 32 GB | `qwen3:14b` (~9 GB Q4_K_M) | 32 768 | Fits with KV headroom; 30B-class swap-thrashes |
 | ≤ 64 GB | **`qwen3-coder:30b`** (MoE, 3B active, ~17 GB) | 65 536 | Coder-tuned, MoE = fast despite 30B params |
-| ≤ 96 GB | `qwen3:32b` (~18 GB dense) or `qwen3-coder:30b` | 131 072 | Dense for top quality; MoE for speed |
-| 128 GB+ | `glm-4.6` or `deepseek-v3.2` (if quantized) | 131 072 | Large dense models become viable; 480B still skip |
+| Over 64 GB | `qwen3:32b` (~18 GB dense) or `qwen3-coder:30b` | 131 072 | Dense for top quality; MoE for speed |
 
 **Always pull the small model `qwen3:0.6b` regardless of hardware** — opencode
 runs a separate "title agent" per session; routing it to a 0.6B drops title

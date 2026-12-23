@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const MODEL_DIGEST = "359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7";
 const CASES_DIGEST = "27f3e62c1c74606dbdca3131035ceb3900c9f3bc9058b61cfec28916e4daceba";
 const PROTOCOL_DIGEST = "6aa8a467e6c406f9ff52c3f0bd21c07169428ebb71cf7bc84f5aa46c675ac6f9";
-const METADATA_HELPER_DIGEST = "bd0ca5395ace13ed66ba854010a8cf622b4429b52b81ec8ea1ab4e900b368041";
+const METADATA_HELPER_DIGEST = "b38c053b3dc16e774a5b22711565ce95283c7f75c587617cd41c41d38c22b2ad";
 const BASELINE_RECEIPT_DIGEST = "4f3a3c464d94def699321c526fed2e98f8b78000dfe25c1e11a1df0f9f3e42e1";
 const RULE_DIGEST = "5ac5ea01fb2390374abd4a2cd605c6fef2022a51f69a13a8d8c218f0b1b2856b";
 const CASES_FILE = new URL("chat-followup-served-cases-821.json", import.meta.url);

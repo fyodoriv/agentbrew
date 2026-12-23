@@ -88,7 +88,7 @@ test("fails closed on transport, HTTP and malformed JSON failures", async () => 
 test("requires the same resolved model digest", async () => {
   const digest = "a".repeat(64);
   assert.equal(
-    await modelDigest(async () => ({ ok: true, json: async () => ({ models: [{ name: "qwen3:32b", digest }] }) })),
+    await modelDigest(async () => ({ ok: true, json: async () => ({ models: [{ name: "qwen3:14b", digest }] }) })),
     digest,
   );
   await assert.rejects(
@@ -99,7 +99,7 @@ test("requires the same resolved model digest", async () => {
   try {
     const skipped = runBaseline(absent, { FAKE_CHAT_NO_MODEL: "1" });
     assert.equal(skipped.status, 0, skipped.stderr);
-    assert.match(skipped.stdout, /^skipped: local model qwen3:32b is not installed$/m);
+    assert.match(skipped.stdout, /^skipped: local model qwen3:14b is not installed$/m);
     assert.equal(existsSync(absent.receipt), false);
   } finally {
     rmSync(absent.root, { recursive: true, force: true });
@@ -191,7 +191,7 @@ globalThis.fetch = async (url) => {
   if (process.env.FAKE_CHAT_DELAY) await new Promise((resolve) => setTimeout(resolve, 25));
   if (kind === "metadata" && process.env.FAKE_CHAT_NO_MODEL) return { ok: true, json: async () => ({ models: [] }) };
   if (kind === "metadata" && process.env.FAKE_CHAT_MODEL_GONE && lookups++) return { ok: true, json: async () => ({ models: [] }) };
-  if (kind === "metadata") return { ok: true, json: async () => ({ models: [{ name: "qwen3:32b", digest: "a".repeat(64) }] }) };
+  if (kind === "metadata") return { ok: true, json: async () => ({ models: [{ name: "qwen3:14b", digest: "a".repeat(64) }] }) };
   generation += 1;
   if (generation === 1 && process.env.FAKE_CHAT_CLAIM_SIGNAL) {
     writeFileSync(process.env.FAKE_CHAT_CLAIM_SIGNAL, "claim reached");

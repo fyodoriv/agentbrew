@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import yaml from "js-yaml";
 
-const MODEL = "qwen3:32b";
+const MODEL = "qwen3:14b";
 
 class ModelNotInstalled extends Error {}
 
@@ -82,7 +82,11 @@ export async function modelDigest(transport = fetch, name = MODEL) {
 
 export async function stableCohort(rule, digest, request, readDigest) {
   const results = await evaluate(rule, request);
-  if ((await readDigest()) !== digest) throw new Error("Model changed during the cohort");
+  // A model that was there at the first lookup and is gone now is an error, not a skip.
+  const now = await readDigest().catch((error) => {
+    throw new Error(error.message);
+  });
+  if (now !== digest) throw new Error("Model changed during the cohort");
   return results;
 }
 

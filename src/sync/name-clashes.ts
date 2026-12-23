@@ -120,7 +120,12 @@ export function formatNameClash(kind: "command" | "agent" | "skill", clash: Name
 }
 
 /** Warn once per clash on a sync that is not quiet. */
-export function warnNameClashes(kind: "command" | "agent" | "skill", clashes: NameClash[], quiet: boolean, log: Logger): void {
+export function warnNameClashes(
+  kind: "command" | "agent" | "skill",
+  clashes: NameClash[],
+  quiet: boolean,
+  log: Logger,
+): void {
   if (quiet) return;
   for (const clash of clashes) log.warn(`  ⚠ Name clash: ${formatNameClash(kind, clash)}`);
 }

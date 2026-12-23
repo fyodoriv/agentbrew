@@ -21,11 +21,11 @@ mkdir -p "$INSTALLED"
 printf -- '---\nname: run-goal\n---\n' >"$INSTALLED/SKILL.md"
 export RUN_GOAL_STATE_DIR="$FIXTURE_ROOT/state"
 
-# Usage: check "label" "<prompt>" <expect_context 0|1> [skill_dir] [extra env assignment]
+# Usage: check "label" "<prompt>" <expect_context 0|1> [skill_dir] [env] [session] [transcript]
 check() {
   local label="$1" prompt="$2" expect_context="$3" skill_dir="${4:-$INSTALLED}" extra_env="${5:-}"
   local input out code has_context
-  input="$(jq -cn --arg p "$prompt" '{hook_event_name:"UserPromptSubmit",session_id:"s",prompt:$p}')"
+  input="$(jq -cn --arg p "$prompt" --arg s "${6:-s}" --arg t "${7:-}"     '{hook_event_name:"UserPromptSubmit",session_id:$s,prompt:$p,transcript_path:$t}')"
   out="$(printf '%s' "$input" | env RUN_GOAL_SKILL_DIR="$skill_dir" $extra_env bash "$SCRIPT" 2>/dev/null)"
   code=$?
   has_context=0
@@ -136,6 +136,39 @@ printf '%s\n' old >"$RUN_GOAL_STATE_DIR/s.paths"
 check "clear with stale paths" "/goal clear" 0
 paths_check "goal clear clears the previous frozen paths" s.paths 0
 paths_check "goal clear preserves another active session's older frozen paths" peer.paths 1
+
+# Record actual transcript ownership before simulating a transcript deletion.
+transcripts="$FIXTURE_ROOT/transcripts"
+mkdir -p "$transcripts/original"
+for sid in abandoned live linked; do
+  transcript="$transcripts/$sid.jsonl"
+  : >"$transcript"
+  check "associate $sid with its transcript" "/goal test $sid" 1 "$INSTALLED" "X=1" "$sid" "$transcript"
+  printf 'contract\n' >"$RUN_GOAL_STATE_DIR/$sid.contract.md"
+  printf 'cached rows\n' >"$RUN_GOAL_STATE_DIR/$sid.rowscache"
+done
+transcript="$transcripts/original/moved.jsonl"
+: >"$transcript"
+check "associate a session with a project folder" "/goal test moved" 1 "$INSTALLED" "X=1" moved "$transcript"
+printf 'contract\n' >"$RUN_GOAL_STATE_DIR/moved.contract.md"
+mv "$transcripts/original" "$transcripts/moved"
+mkdir "$transcripts/original"
+
+rm "$transcripts/abandoned.jsonl" "$transcripts/linked.jsonl"
+ln -s "$transcripts/unknown.jsonl" "$transcripts/linked.jsonl"
+printf '\0%s' "$transcripts/malformed.jsonl" >"$RUN_GOAL_STATE_DIR/malformed.transcript"
+printf 'contract\n' >"$RUN_GOAL_STATE_DIR/malformed.contract.md"
+printf 'shared history\n' >"$RUN_GOAL_STATE_DIR/goal-judge-history.tsv"
+check "a new goal sweeps abandoned state" "/goal trigger cleanup" 1
+paths_check "a confirmed missing transcript loses its contract" abandoned.contract.md 0
+paths_check "a confirmed missing transcript loses its marker" abandoned.pending 0
+paths_check "a confirmed missing transcript loses its cached rows" abandoned.rowscache 0
+paths_check "an existing transcript keeps its contract" live.contract.md 1
+paths_check "a replaced project folder keeps its contract" moved.contract.md 1
+paths_check "a dangling transcript symlink keeps its contract" linked.contract.md 1
+paths_check "a legacy contract with no recorded transcript stays" peer.contract.md 1
+paths_check "a malformed ownership record keeps its contract" malformed.contract.md 1
+paths_check "the sweep leaves shared judge history alone" goal-judge-history.tsv 1
 
 # Malformed stdin must not block the prompt.
 MALFORMED_CODE=$(printf 'not json' | RUN_GOAL_SKILL_DIR="$INSTALLED" bash "$SCRIPT" >/dev/null 2>&1; echo $?)

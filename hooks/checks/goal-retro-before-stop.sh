@@ -121,21 +121,18 @@ case "$CLOCK_EPOCH" in
 esac
 
 # Never delete the contract here: a retro often passes mid-goal, and the
-# contract is the goal's record for the rest of the run (it is replaced by the
-# next /goal and aged out after seven days by goal-set-loads-run-goal).
+# contract is the goal's record for the rest of the run.
 
 
 TRANSCRIPT="$(json_get "$INPUT" '.transcript_path')"
 SKILLS=""
 # Goal end (see the header): count only skills used before the host's end row.
 if [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
-  SKILLS="$(hook_jq -r -s '
+  SKILLS="$(hook_jq -L "$__HOOK_LIB_DIR" -r -s '
+    include "goal-command";
     length as $n
-    | ([ range(0; $n) as $i | .[$i] | select(.type == "user") | .message.content | strings
-       | select(test("^\\s*<command-name>/goal</command-name>"))
-       | select((capture("<command-args>(?<a>[\\s\\S]*?)</command-args>").a // ""
-                | gsub("^\\s+|\\s+$"; "") | ascii_downcase)
-                | IN("", "clear", "stop", "off", "reset", "none", "cancel") | not)
+    | ([ range(0; $n) as $i | .[$i]
+       | select((goal_args | ascii_downcase) | IN("clear", "stop", "off", "reset", "none", "cancel") | not)
        | $i ] | last // -1) as $start
     | ([ range(0; $n) as $i | .[$i]
          | select(.type == "attachment" and (.attachment | type) == "object" and .attachment.type == "goal_status"

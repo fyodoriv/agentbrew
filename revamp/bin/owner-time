@@ -207,8 +207,7 @@ def jsonl_files(root, problems):
 
 
 def oldest_chat(root, problems=None):
-    """The last change of the oldest chat file, or None. Chat files are deleted
-    by age, so every chat from that time on is still there."""
+    """The last change of the oldest retained chat file, or None."""
     changed = []
     errors = problems if problems is not None else []
     for path in jsonl_files(root, errors):
@@ -525,6 +524,7 @@ def save_rows():
     gaps = []
     if found and not problems and not missing and previous is not None:
         for name in previous_sources:
+            # A recently updated chat file can still hold older prompts.
             first = first_prompt.get(name, NOW)
             if first <= previous:
                 continue

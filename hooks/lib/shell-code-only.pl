@@ -18,6 +18,10 @@ $s = '' unless defined $s;
 # Keep single option words and limit values, never whole quoted descriptions.
 my $skill_limits = @ARGV && $ARGV[0] eq '--skill-limits';
 my $suite = @ARGV && $ARGV[0] eq '--suite';
+my $watcher = @ARGV && $ARGV[0] eq '--watcher-limit';
+my $watcher_name = $watcher ? $ARGV[2] : '';
+my $shell_path = qr{(?:[^/\s]*/)*(?:bash|sh)};
+my $watcher_path = qr{(?:[\w./~\$\{\} -]*/)?\Q$watcher_name\E};
 # PR hooks need the original quoted arguments and the stdin body separately.
 # Keep offsets in the input so example flags never enter the argument scan.
 my $gh_file = @ARGV && $ARGV[0] eq '--gh-file-body';
@@ -37,6 +41,10 @@ sub quoted {
       push @vars, '$AGENTBREW_SECRET' if $word =~ /(?<!\\)\$\(\s*gh\s+auth\s+token\s*\)/;
       return join(' ', @vars) if @vars;
     }
+  }
+  if ($watcher) {
+    return $watcher_name if $word =~ /\A$watcher_path\z/;
+    return $word if $word =~ m{\A(?:$shell_path|--timeout(?:=\d+)?|--repo|--interval|--help|-h|\d+[smh]?)\z};
   }
   return $empty unless $suite;
   return $empty unless $word =~ /\A(?:
@@ -183,6 +191,75 @@ while ($i < $n) {
   $i++;
 }
 
+# Scan each command separately so its limits cannot apply to a later watcher.
+sub watcher_limit {
+  my ($default) = @_;
+  my $longest = 0;
+  my %scale = ('' => 1, s => 1, m => 60, h => 3600);
+  CALL: for my $call (split /[;&|()\n]+/, $out) {
+    my @args = grep { length } split /[ \t\r]+/, $call;
+    my $outer;
+    while (@args) {
+      if ($args[0] =~ /\A(?:if|then|elif|else|while|until|do|[!{]|env|[A-Za-z_]\w*=.*)\z/) {
+        shift @args;
+      } elsif ($args[0] eq 'time') {
+        shift @args;
+        shift @args if ($args[0] // '') eq '-p';
+      } elsif ($args[0] =~ m{\A(?:[^/\s]*/)*timeout\z}) {
+        shift @args;
+        while (($args[0] // '') =~ /\A-/) {
+          my $option = shift @args;
+          last if $option eq '--';
+          if ($option =~ /\A(?:-k|-s|--kill-after|--signal)\z/) {
+            next CALL unless defined shift @args;
+          } else {
+            next CALL unless $option =~ /\A(?:--foreground|--preserve-status|--verbose|-v|-[ks].+|--(?:kill-after|signal)=.+)\z/;
+          }
+        }
+        my $duration = shift @args // '';
+        if ($duration =~ /\A(\d+)([smh]?)\z/) {
+          my $seconds = $1 * $scale{$2};
+          $outer = $seconds if $seconds && (!defined($outer) || $seconds < $outer);
+        }
+      } else {
+        last;
+      }
+    }
+    if (($args[0] // '') =~ /\A$shell_path\z/) {
+      shift @args;
+      while (($args[0] // '') =~ /\A-/) {
+        my $option = shift @args;
+        last if $option eq '--';
+        if ($option eq '-o' || $option eq '-O') {
+          my $setting = shift @args;
+          next CALL if !defined($setting) || $setting eq 'noexec';
+        } else {
+          # These forms do not run a script passed as the next argument.
+          next CALL unless $option =~ /\A(?:-[A-Za-z]+|--noprofile|--norc|--posix)\z/;
+          next CALL if $option =~ /\A-[^-]*[cns]/;
+        }
+      }
+    }
+    next unless (shift @args // '') =~ /\A$watcher_path\z/;
+    my $inner = $default;
+    while (@args) {
+      my $arg = shift @args;
+      last if $arg eq '--';
+      next CALL if $arg eq '--help' || $arg eq '-h';
+      if ($arg eq '--timeout' || $arg =~ /\A--timeout=(.*)\z/) {
+        my $seconds = $arg eq '--timeout' ? shift @args : $1;
+        $inner = defined($seconds) && $seconds =~ /\A\d+\z/ ? $seconds : $default;
+      } elsif ($arg eq '--repo' || $arg eq '--interval') {
+        next CALL unless defined shift @args;
+      }
+    }
+    $inner = $outer if defined($outer) && $outer < $inner;
+    $longest = $inner if $inner > $longest;
+  }
+  # Keep the result in the shell's integer range, even for very large inputs.
+  return sprintf '%.0f', $longest > 9_000_000_000_000 ? 9_000_000_000_000 : $longest;
+}
+
 if ($gh) {
   if ($gh_file) {
     my $file_body = pr_file_heredoc($ARGV[1]);
@@ -194,6 +271,8 @@ if ($gh) {
   } else {
     print $command, substr($s, $start);
   }
+} elsif ($watcher) {
+  print watcher_limit($ARGV[1]);
 } elsif (@ARGV && $ARGV[0] eq '--sleep-loop-signal') {
   # Same command-position heuristic as poll-loop-hint, not a shell grammar.
   # A `sleep` counts only while a loop is open: each loop keyword opens one

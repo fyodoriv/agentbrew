@@ -134,9 +134,7 @@ Write the contract in the chat before you change anything. Fill in the template 
 - **Outcome**: one sentence. What is true when you are done?
 - **Done when**: two to five checkable criteria. Each one names a command, a
   file, a URL, or a reviewable artifact. Read a check's code before you promise it passes ([reachable criteria](references/goal-contract.md#reachable-criteria)). Add `Judges: <id>, <id>, <id>` and `Judged paths:` lines ([goal judges](references/goal-judges.md) step 1).
-  For a delivery goal that ends with merges, judge the local evidence report
-  that will still exist after the worktrees are removed. Use the absolute path
-  `<state dir>/<session id>.evidence.md` and collect fresh PR and CI readbacks.
+  For delivery goals, list the durable local evidence report under `Judged paths:`.
 - **Metric**: the primary number (Goal → Question → Metric), with its baseline,
   target, and the exact command that measures it. Add guard metrics that must
   not get worse (tests, lint, build).

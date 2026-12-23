@@ -18,7 +18,12 @@ import {
   resolveClaudeProjectsDir,
   syncClaudeProjectMemories,
 } from "./project-sync.js";
-import { type ProjectMemorySyncLedger, readProjectMemorySyncLedger } from "./project-sync-ledger.js";
+import * as syncLedger from "./project-sync-ledger.js";
+import {
+  acquireStoreSyncLock,
+  type ProjectMemorySyncLedger,
+  readProjectMemorySyncLedger,
+} from "./project-sync-ledger.js";
 
 const tempDirs: string[] = [];
 
@@ -798,9 +803,18 @@ describe("stale file versions", () => {
 
     expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
     expect(contents(service.rows)).toEqual([text]);
-    expect(second.result.results[0]).toMatchObject({ status: "skipped", detail: "directory-missing", notSure: 1 });
+    expect(second.result.results[0]).toMatchObject({
+      status: "skipped",
+      detail: "directory-missing",
+      notSure: 1,
+      missingProjectFolder: "-proj-alpha",
+    });
     expect(second.ledger.stores).toEqual(first.ledger.stores);
-    expect(preview.results[0]).toMatchObject({ detail: "directory-missing", notSure: 1 });
+    expect(preview.results[0]).toMatchObject({
+      detail: "directory-missing",
+      notSure: 1,
+      missingProjectFolder: "-proj-alpha",
+    });
     expect(preview.results[0]?.wouldDelete).toBeUndefined();
   });
 
@@ -846,6 +860,53 @@ describe("stale file versions", () => {
     await syncClaudeProjectMemories(options);
     expect(readProjectMemorySyncLedger()?.stores[betaId]).toBeDefined();
     expect(rows.has(missingText)).toBe(true);
+  });
+
+  it("refuses to forget a missing project while it is locked", async () => {
+    const root = fixtureRoot();
+    const projectsDir = join(root, "projects");
+    vi.stubEnv("XDG_STATE_HOME", join(root, "state"));
+    const folder = writeStore(projectsDir, "-proj-alpha", { "fact.md": long("alpha") });
+    const [{ id }] = discoverClaudeProjectMemoryStores(projectsDir);
+    await syncClaudeProjectMemories({ projectsDir, client: fakeService().memoryClient });
+    const before = readProjectMemorySyncLedger()!;
+    rmSync(folder, { recursive: true });
+
+    const release = acquireStoreSyncLock(id);
+    expect(release).toBeDefined();
+    try {
+      expect(() => forgetMissingProjectMemoryStore("-proj-alpha", { projectsDir })).toThrow(/another sync/iu);
+      expect(readProjectMemorySyncLedger()).toEqual(before);
+    } finally {
+      release?.();
+    }
+  });
+
+  it("preserves a concurrent ledger update when forgetting a missing project", async () => {
+    const root = fixtureRoot();
+    const projectsDir = join(root, "projects");
+    vi.stubEnv("XDG_STATE_HOME", join(root, "state"));
+    writeStore(projectsDir, "-proj-alpha", { "fact.md": long("alpha") });
+    const beta = writeStore(projectsDir, "-proj-beta", { "fact.md": long("beta") });
+    const [{ id: alphaId }] = discoverClaudeProjectMemoryStores(projectsDir);
+    await syncClaudeProjectMemories({ projectsDir, client: fakeService().memoryClient });
+    const before = readProjectMemorySyncLedger()!;
+    rmSync(beta, { recursive: true });
+
+    const updatedAlpha = { ...before.stores[alphaId], chunksStored: 42 };
+    const write = syncLedger.writeProjectMemorySyncLedger;
+    const interleaved = vi
+      .spyOn(syncLedger, "writeProjectMemorySyncLedger")
+      .mockImplementationOnce((next, path, options) => {
+        write({ ...before, stores: { ...before.stores, [alphaId]: updatedAlpha } }, path);
+        write(next, path, options);
+      });
+    try {
+      forgetMissingProjectMemoryStore("-proj-beta", { projectsDir });
+      expect(readProjectMemorySyncLedger()?.stores).toEqual({ [alphaId]: updatedAlpha });
+    } finally {
+      interleaved.mockRestore();
+    }
   });
 
   it.each([false, true])("protects a removed file's row when another store has a link (broken: %s)", async (broken) => {

@@ -709,7 +709,7 @@ exact folder name under `~/.claude/projects` that used to contain `memory`.
 This removes the store's ledger entry and leaves its saved rows in recall.
 The next sync can clean up old rows in other projects, including rows whose
 text was also in the missing folder. If the folder returns, sync discovers it
-again.
+again. Sync skips project folders that are symbolic links.
 
 Normal syncs use ledger fingerprints to skip unchanged stores. The first sync
 after an upgrade rechecks each store. It can ingest large stores and recover

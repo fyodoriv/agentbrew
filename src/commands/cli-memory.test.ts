@@ -519,6 +519,46 @@ describe("registerMemoryCommands", () => {
     expect(process.exitCode).toBeUndefined();
   });
 
+  it.each([false, true])("shows a copyable forget command and warning (JSON: %s)", async (json) => {
+    vi.mocked(syncClaudeProjectMemories).mockResolvedValueOnce({
+      stores: 1,
+      synced: 0,
+      skipped: 1,
+      unchanged: 0,
+      status: "degraded",
+      results: [
+        {
+          slug: "proj-beta's notes",
+          files: 0,
+          status: "skipped",
+          detail: "directory-missing",
+          missingProjectFolder: "-proj-beta's notes",
+        },
+      ],
+    });
+    const program = buildProgram();
+    await program.parseAsync(["node", "test", "memory", "sync-projects", ...(json ? ["--json"] : [])]);
+
+    const command = "agentbrew memory sync-projects --forget-missing='-proj-beta'\\''s notes'";
+    const warning = "The next sync can delete text that was also in the missing folder.";
+    if (json) {
+      const [output] = vi.mocked(console.log).mock.calls[0];
+      expect(JSON.parse(output).results[0]).toMatchObject({ forgetCommand: command, forgetWarning: warning });
+    } else {
+      expect(console.log).toHaveBeenCalledWith(expect.stringContaining(command));
+      expect(console.log).toHaveBeenCalledWith(expect.stringContaining(warning));
+    }
+  });
+
+  it("warns in sync help that forgetting can affect shared text", () => {
+    const sync = buildProgram()
+      .commands.find((command) => command.name() === "memory")
+      ?.commands.find((command) => command.name() === "sync-projects");
+    expect(sync?.helpInformation().replace(/\s+/gu, " ")).toContain(
+      "The next sync can delete text that was also in the missing folder.",
+    );
+  });
+
   it("reports degraded project-memory ingestion without failing the best-effort CLI", async () => {
     vi.mocked(syncClaudeProjectMemories).mockResolvedValueOnce({
       stores: 2,

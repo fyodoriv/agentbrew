@@ -225,7 +225,7 @@ function mergeLedger(
   for (const [id, entry] of Object.entries(current.stores)) {
     if (sameStore(base?.stores[id], entry)) continue;
     const mine = stores[id];
-    if (!mine || entry.lastSyncedAt > mine.lastSyncedAt) stores[id] = entry;
+    if (!mine || sameStore(base?.stores[id], mine) || entry.lastSyncedAt > mine.lastSyncedAt) stores[id] = entry;
   }
   // Another run pruned a store this run left untouched: keep it pruned.
   for (const [id, entry] of Object.entries(base?.stores ?? {})) {

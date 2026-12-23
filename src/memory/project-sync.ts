@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { type Dirent, lstatSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { MEMORY_MCP_URL } from "./constants.js";
 import {
   createFetchMemoryMcpClient,
@@ -57,6 +57,8 @@ export interface ProjectMemorySyncStoreResult {
   status: ProjectMemorySyncStoreStatus;
   chunksStored?: number;
   detail?: "daemon-unavailable" | "tool-error" | "not-saved" | "busy" | "directory-missing";
+  /** Exact Claude project folder name for the missing-store recovery command. */
+  missingProjectFolder?: string;
   /** Rows deleted after replacement or removal of their source file. */
   deleted?: number;
   /** Rows without a full source path, plus changed files not fully saved: nothing of theirs is deleted. */
@@ -350,6 +352,10 @@ function noProjectStoresResult(): ProjectMemorySyncResult {
   return { stores: 0, synced: 0, skipped: 0, unchanged: 0, status: "none", results: [] };
 }
 
+function missingProjectDetails(store: ClaudeProjectMemoryStore) {
+  return { detail: "directory-missing" as const, missingProjectFolder: basename(dirname(store.directory)) };
+}
+
 /** What a real run would delete from one store. Reads rows; writes nothing. */
 async function previewStore(
   client: MemoryMcpClient | undefined,
@@ -370,7 +376,7 @@ async function previewStore(
     wouldDelete.push(...previewRemovedRows(rows.removed, inventory));
     return {
       ...result,
-      ...(store.directoryMissing ? { detail: "directory-missing" as const } : {}),
+      ...(store.directoryMissing ? missingProjectDetails(store) : {}),
       ...(wouldDelete.length > 0 ? { wouldDelete } : {}),
       ...(rows.notSure > 0 ? { notSure: rows.notSure } : {}),
     };
@@ -608,7 +614,7 @@ async function syncStore(
   try {
     if (store.directoryMissing) {
       const { notSure } = await storeRows(client, store);
-      return { ...base, status: "skipped", detail: "directory-missing", notSure };
+      return { ...base, status: "skipped", ...missingProjectDetails(store), notSure };
     }
     retainedRemoval = await replaceOldVersions(client, store, run, outcome);
   } catch (error) {

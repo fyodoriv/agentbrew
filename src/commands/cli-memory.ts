@@ -137,12 +137,22 @@ function presentProjectMemoryPreview(store: ProjectMemorySyncStoreResult): void 
   for (const row of store.wouldDelete ?? []) console.log(`memory-sync:   likely delete ${row}`);
 }
 
+const FORGET_MISSING_WARNING = "The next sync can delete text that was also in the missing folder.";
+
+function projectMemoryForgetHint(store: ProjectMemorySyncStoreResult) {
+  if (store.missingProjectFolder === undefined) return undefined;
+  const folder = store.missingProjectFolder.replaceAll("'", `'\\''`);
+  return {
+    forgetCommand: `agentbrew memory sync-projects --forget-missing='${folder}'`,
+    forgetWarning: FORGET_MISSING_WARNING,
+  };
+}
+
 function presentProjectMemoryStore(store: ProjectMemorySyncStoreResult): void {
   if (store.detail === "directory-missing") {
     console.log(`memory-sync: ${store.slug} — memory folder missing, rows kept`);
-    console.log(
-      "  If the folder is gone for good, run agentbrew memory sync-projects --forget-missing=<project-folder>.",
-    );
+    const hint = projectMemoryForgetHint(store);
+    if (hint) console.log(`  If the folder is gone for good, run ${hint.forgetCommand}\n  ${hint.forgetWarning}`);
     return;
   }
   if (store.status === "would-sync") {
@@ -178,7 +188,7 @@ function presentProjectMemorySync(result: ProjectMemorySyncResult, options: Proj
   const toolErrors = result.results.filter((store) => store.detail === "tool-error");
   if (toolErrors.length > 0) process.exitCode = 1;
   if (options.json) {
-    printJson(result);
+    printJson({ ...result, results: result.results.map((store) => ({ ...store, ...projectMemoryForgetHint(store) })) });
     return;
   }
   if (!options.quiet) {
@@ -635,7 +645,7 @@ export function registerMemoryCommands(program: Command): void {
     .addOption(
       new Option(
         "--forget-missing <project-folder>",
-        "Remove a missing store from the sync ledger and keep its rows",
+        `Remove a missing store from the sync ledger. ${FORGET_MISSING_WARNING}`,
       ).conflicts(["check", "dryRun", "force"]),
     )
     .action(runProjectMemorySyncCommand);

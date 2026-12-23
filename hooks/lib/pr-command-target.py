@@ -290,8 +290,17 @@ def merge_preflight(command):
                 if arg and set(arg) <= set(PUNCTUATION):
                     break
                 tail.append(arg)
-            if "pr" in tail and "merge" in tail[tail.index("pr") + 1:]:
-                return "unsupported"
+            # A different subcommand can use "pr" and "merge" as option values.
+            index = 0
+            while index < len(tail):
+                option = repo_option(tail, index)
+                if option is None:
+                    break
+                _, index = option
+            tail = tail[index:]
+            if tail and (tail[0] == "pr" or tail[0].startswith("-")):
+                if "pr" in tail and "merge" in tail[tail.index("pr") + 1:]:
+                    return "unsupported"
     if not merges:
         return "irrelevant"
     if len(merges) != 1 or merges[0][0] != 0 or has_unsupported_words(command, words):

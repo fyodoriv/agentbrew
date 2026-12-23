@@ -103,15 +103,14 @@ if [ -z "$CONTENT" ]; then
 fi
 
 # Extract the `name:` line (in YAML frontmatter)
-NAME_VALUE=$(printf '%s' "$CONTENT" | grep -iE '^name:' | head -1 | sed 's/^name:[[:space:]]*//' | tr -d '"' | tr -d "'" || true)
+NAME_VALUE=$(grep -im1 -E '^name:' <<<"$CONTENT" | sed 's/^name:[[:space:]]*//' | tr -d '"' | tr -d "'" || true)
 
 if [ -z "$NAME_VALUE" ]; then
   verdict_bypass "$HOOK_ID" "no name: field in diff"
 fi
 
-# Check for jargon
-if grep -qiE "$JARGON_REGEX" <<<"$NAME_VALUE"; then
-  MATCH=$(printf '%s' "$NAME_VALUE" | grep -oiE "$JARGON_REGEX" | head -1)
+# Keep the first jargon match and read the rest so grep can finish.
+if MATCH=$(grep -oiE "$JARGON_REGEX" <<<"$NAME_VALUE" | awk 'NR == 1'); then
   verdict_block "$HOOK_ID" "Skill Names Are User-Facing Verbs (IRON LAW): name '$NAME_VALUE' in $FILE_PATH contains internal jargon '$MATCH'.
 Skill names are how the AGENT decides which skill to invoke. Rephrase as a verb the agent (and a new operator) can match against intent:
   - 'acme-loader' → 'understand-workspace-configuration'

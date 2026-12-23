@@ -387,7 +387,7 @@ Sync keeps dirs owned by other Agentfiles or added by hand. It also keeps dirs r
 
 **Default model.** `defaultModel` deploys one model id to every detected agent that has a file-managed model setting: Claude Code (`~/.claude/settings.json` `model`) and Codex (`~/.codex/config.toml` `model`). `modelOverrides` handles per-agent differences: a string swaps in that provider's id for the same model. `null` skips the agent (useful when a model isn't available on that agent's provider/gateway yet — drop the override line once it is).
 
-`defaultEffort` is written next to the model for agents that keep reasoning effort in its own key: Claude Code (`effortLevel`) and Codex (`model_reasoning_effort`). A skipped agent keeps its own effort too. `agentbrew init` writes the recommended default — `claude-opus-5-5` at `xhigh` effort, with Codex skipped — into a new Agentfile unless the machine already has a `defaultModel`.
+`defaultEffort` is written next to the model for agents that keep reasoning effort in its own key: Claude Code (`effortLevel`) and Codex (`model_reasoning_effort`). A skipped agent keeps its own effort too. In the Codex `config.toml`, sync changes only those values, so your comments and layout stay. `agentbrew init` writes the recommended default — `claude-opus-5-5` at `xhigh` effort, with Codex skipped — into a new Agentfile unless the machine already has a `defaultModel`.
 
 OpenCode's local Ollama bootstrap is separate from `defaultModel`. On V2 it writes `providers.ollama` with `reasoning_effort: "none"` for the selected model and removes the legacy provider and implicit small-model selection, so Qwen3 does not spend the readiness budget on reasoning or an implicit secondary model. On machines with at least 32 GB of memory it sets Qwen3's 40,960-token context and a 4,096-token output default; smaller-memory profiles keep their lower context bound. Automatic compaction is off for Qwen3 because the fixed instructions and tools can trigger a character-based compaction estimate in a fresh session; manual compaction remains available. Existing output limits, non-Qwen models, and other compaction choices are preserved. V1 keeps its existing provider shape.
 
@@ -492,6 +492,9 @@ agentbrew sync --rollback       # restore from last pre-sync snapshot
 ```
 
 Sync takes a [rollback snapshot](docs/user-stories/26-rollback.md) before deployment. Pruning only touches entries agentbrew deployed — user-added items are always preserved.
+
+A `--only` run keeps the recorded errors of the modules it did not run. A full
+sync clears them. Sync reports a rules file that it cannot read as an error.
 
 During a selected sync, Agentfiles defer live rule writes until you select
 `rules`, and defer pruning dropped Agentfile skills until you select `skills`.

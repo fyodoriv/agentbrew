@@ -90,6 +90,8 @@ check 'verified URL request' 0 1 "$url" "$(jq -c '.number = 73 | .url = "https:/
 grep -Fxq 73 "$GH_FIXTURE_RECEIPT"
 grep -Fxq github.com/fixture/alternate "$GH_FIXTURE_RECEIPT"
 check 'unrelated text' 0 0 "printf '%s' '$explicit'" "$ready"
+check 'issue search uses PR and merge as values' 0 0 'gh issue list --label pr --search merge' "$ready"
+check 'issue search with global repo flag' 0 0 'gh -R fixture/repo issue list --label pr --search merge' "$ready"
 check 'missing head precondition' 2 0 'gh pr merge 42 -R github.com/fixture/repo --squash' "$ready"
 check 'missing explicit repository' 2 0 "gh pr merge 42 --match-head-commit $head_sha" "$ready"
 check 'unconfigured status host' 2 0 "gh pr merge https://github.example.com/fixture/repo/pull/42 --match-head-commit $head_sha" "$ready"

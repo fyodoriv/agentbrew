@@ -677,7 +677,11 @@ Each store is tagged `claude-project-memory` and `project:<slug>`, so all
 primary agents search the same managed daemon while Claude remains the only
 local-file source.
 
-When you edit a memory file, the next sync deletes that file's old rows and ingests the new text. Old versions no longer show up as conflicts.
+When you edit a memory file, the next sync saves the new text and then deletes
+that file's old rows. It deletes nothing until the new text is confirmed. The
+service can reject a small edit made within a day of the last save as a
+duplicate; the sync keeps the old row and retries later.
+`sync-projects --dry-run` shows the likely deletes.
 
 Normal syncs use ledger fingerprints to skip unchanged stores; `--force` is
 the deliberate recovery path when a full re-ingest is needed. Each new record

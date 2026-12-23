@@ -116,7 +116,8 @@ export const AGENT_NOTES: Readonly<Record<string, string>> = {
     "--fresh-runtime chooses new cache-local state; the old runtime is retained and no data is copied; --yes is not this consent",
   "mcp.probe": "--deep installs and calls each server; ask first",
   "measure.context": "it runs `npx -y ccusage` (a download); pass --quick or --skip-ccusage unless the user agrees",
-  "memory.sync-projects": "it adds Claude project memories to the shared store; show --dry-run first",
+  "memory.sync-projects":
+    "it adds Claude project memories to the shared store and deletes old versions of edited ones; show --dry-run first",
   remove: "show --dry-run first; pass --yes only after the user says yes",
   "plugin.add": "show the declared capabilities first; pass --yes only after the user approves them",
   "plugin.update": "show the diff first; a capability change needs the user's own terminal",

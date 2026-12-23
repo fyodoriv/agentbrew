@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { MEMORY_MCP_URL } from "./constants.js";
 import {
   createFetchMemoryMcpClient,
@@ -10,11 +10,20 @@ import {
   type MemoryMcpClient,
 } from "./mcp-client.js";
 import {
+  acquireStoreSyncLock,
   type ProjectMemorySyncLedger,
   type ProjectMemorySyncStatus,
   readProjectMemorySyncLedger,
   writeProjectMemorySyncLedger,
 } from "./project-sync-ledger.js";
+import {
+  isFileSaved,
+  likelyOldRows,
+  listStoreRows,
+  oldVersionRows,
+  readMemoryFile,
+  type StoreRows,
+} from "./project-sync-rows.js";
 
 const PROJECT_MEMORY_TAG = "claude-project-memory";
 const PROJECT_MEMORY_SOURCE_TAG_PREFIX = "project-source:";
@@ -28,6 +37,7 @@ export interface ClaudeProjectMemoryStore {
   slug: string;
   fileCount: number;
   fingerprint: string;
+  filenames: string[];
   /** Metadata fingerprint of each file, keyed by a hash of its name. */
   files: Record<string, string>;
 }
@@ -39,7 +49,15 @@ export interface ProjectMemorySyncStoreResult {
   files: number;
   status: ProjectMemorySyncStoreStatus;
   chunksStored?: number;
-  detail?: "daemon-unavailable" | "tool-error";
+  detail?: "daemon-unavailable" | "tool-error" | "not-saved" | "busy";
+  /** Old-version rows deleted after their new text was saved. */
+  deleted?: number;
+  /** Rows kept because they do not record a full source path. */
+  notSure?: number;
+  /** Changed files whose new text the service did not confirm. */
+  unsaved?: string[];
+  /** Dry run only: rows likely to be deleted, as `file: row ID`. */
+  wouldDelete?: string[];
   /** The tool's error text when `detail` is `tool-error`. */
   error?: string;
 }
@@ -140,6 +158,7 @@ export function discoverClaudeProjectMemoryStores(projectsDir: string): ClaudePr
         id: storeId(directory),
         slug: claudeProjectDirToSlug(projectDir),
         fileCount: filenames.length,
+        filenames,
         ...storeFingerprints(directory, filenames),
       });
     } catch {
@@ -247,17 +266,51 @@ function noProjectStoresResult(): ProjectMemorySyncResult {
   return { stores: 0, synced: 0, skipped: 0, unchanged: 0, status: "none", results: [] };
 }
 
-function dryRunResult(
+/** What a real run would delete from one store. Reads rows; writes nothing. */
+async function previewStore(
+  client: MemoryMcpClient | undefined,
+  store: ClaudeProjectMemoryStore,
+  syncedFiles: Record<string, string> | undefined,
+): Promise<ProjectMemorySyncStoreResult> {
+  const result = { slug: store.slug, files: store.fileCount, status: "would-sync" as const };
+  const changed = changedFiles(store, syncedFiles);
+  if (changed.length === 0) return result;
+  if (!client) return { ...result, detail: "daemon-unavailable" };
+  try {
+    const rows = await storeRows(client, store, changed);
+    const wouldDelete = changed.flatMap((name) =>
+      likelyOldRows(readMemoryFile(store.directory, name) ?? "", rows.byFile.get(name) ?? []).map(
+        (row) => `${name}: ${row.id}`,
+      ),
+    );
+    return {
+      ...result,
+      ...(wouldDelete.length > 0 ? { wouldDelete } : {}),
+      ...(rows.notSure > 0 ? { notSure: rows.notSure } : {}),
+    };
+  } catch (error) {
+    return { ...result, ...failureDetail(error) };
+  }
+}
+
+async function dryRunResult(
+  options: ProjectMemorySyncOptions,
+  env: NodeJS.ProcessEnv,
   stores: ClaudeProjectMemoryStore[],
   ledger: ProjectMemorySyncLedger | undefined,
   force: boolean,
-): ProjectMemorySyncResult {
+): Promise<ProjectMemorySyncResult> {
   const targets = new Set(storesToSync(stores, ledger, force).map((store) => store.id));
-  const results = stores.map((store) =>
-    targets.has(store.id)
-      ? { slug: store.slug, files: store.fileCount, status: "would-sync" as const }
-      : { slug: store.slug, files: store.fileCount, status: "unchanged" as const },
-  );
+  const candidate = targets.size > 0 ? createProjectMemoryClient(options, env) : undefined;
+  const client = candidate && (await initializeClient(candidate)) ? candidate : undefined;
+  const results: ProjectMemorySyncStoreResult[] = [];
+  for (const store of stores) {
+    results.push(
+      targets.has(store.id)
+        ? await previewStore(client, store, ledger?.stores[store.id]?.files)
+        : { slug: store.slug, files: store.fileCount, status: "unchanged" },
+    );
+  }
   return {
     stores: stores.length,
     synced: results.filter((result) => result.status === "would-sync").length,
@@ -285,27 +338,85 @@ function unavailableResults(stores: ClaudeProjectMemoryStore[]): ProjectMemorySy
   }));
 }
 
+/** Files whose rows may now be old versions. Past the ingest limit, none are cleaned. */
+function changedFiles(store: ClaudeProjectMemoryStore, syncedFiles: Record<string, string> = {}): string[] {
+  if (store.fileCount > INGEST_FILE_LIMIT) return [];
+  return store.filenames.filter((name) => {
+    const key = fingerprint([name]);
+    return store.files[key] !== syncedFiles[key];
+  });
+}
+
+function storeRows(client: MemoryMcpClient, store: ClaudeProjectMemoryStore, changed: string[]): Promise<StoreRows> {
+  const tags = [PROJECT_MEMORY_TAG, projectMemorySourceTag(store)];
+  return listStoreRows(client, store.directory, tags, changed);
+}
+
+type StoreOutcome = Pick<ProjectMemorySyncStoreResult, "chunksStored" | "deleted" | "notSure" | "unsaved">;
+
 /**
- * Delete the rows of each file that changed since the last sync. Ingest only
- * adds rows, so old versions would otherwise stay and conflict with the new
- * one. This runs before ingest, so the service cannot reject the new text as a
- * duplicate of the old one. The file stays the source of truth: ingest writes
- * its current text back, and a failed run leaves the ledger stale for a retry.
+ * Save first, delete after: list the old rows, ingest, read back, and delete
+ * only when every changed file's text is confirmed. Fills `outcome` as it goes
+ * so a later failure still reports what was deleted.
  */
-async function deleteOldVersions(
+async function replaceOldVersions(
   client: MemoryMcpClient,
   store: ClaudeProjectMemoryStore,
-  syncedFiles: Record<string, string> = {},
+  syncedFiles: Record<string, string> | undefined,
+  outcome: StoreOutcome,
 ): Promise<void> {
-  // Past the limit, ingest might not write a deleted file's text back.
-  if (store.fileCount > INGEST_FILE_LIMIT) return;
-  const changed = new Set(Object.keys(store.files).filter((key) => store.files[key] !== syncedFiles[key]));
-  if (changed.size === 0) return;
-  const rows = await client.tagMatch([PROJECT_MEMORY_TAG, projectMemorySourceTag(store)], true);
-  for (const row of rows) {
-    const source = row.metadata?.source;
-    if (typeof source === "string" && changed.has(fingerprint([basename(source)]))) await client.memoryDelete(row.id);
+  const changed = changedFiles(store, syncedFiles);
+  const before = changed.length > 0 ? await storeRows(client, store, changed) : undefined;
+  outcome.chunksStored = (await client.memoryIngest(ingestOptions(store))).chunksStored;
+  if (!before) return;
+  const after = await storeRows(client, store, changed);
+  if (after.notSure > 0) outcome.notSure = after.notSure;
+  const files = changed.map((name) => ({ name, text: readMemoryFile(store.directory, name) }));
+  const unsaved = files
+    .filter(({ name, text }) => text === undefined || !isFileSaved(text, after.byFile.get(name) ?? []))
+    .map(({ name }) => name);
+  if (unsaved.length > 0) {
+    outcome.unsaved = unsaved;
+    return;
   }
+  for (const { name, text } of files) {
+    const stale = oldVersionRows(text ?? "", before.byFile.get(name) ?? [], after.byFile.get(name) ?? []);
+    for (const row of stale) {
+      if (await client.memoryDelete(row.id)) outcome.deleted = (outcome.deleted ?? 0) + 1;
+    }
+  }
+}
+
+function failureDetail(error: unknown): Pick<ProjectMemorySyncStoreResult, "detail" | "error"> {
+  // The daemon answered but the tool failed: report it so the command exits non-zero.
+  return error instanceof McpToolError
+    ? { detail: "tool-error", error: error.message }
+    : { detail: "daemon-unavailable" };
+}
+
+/** Sync one store. The ledger advances only when the new text is confirmed. */
+async function syncStore(
+  client: MemoryMcpClient,
+  store: ClaudeProjectMemoryStore,
+  nextStores: ProjectMemorySyncLedger["stores"],
+  now: () => Date,
+): Promise<ProjectMemorySyncStoreResult> {
+  const base = { slug: store.slug, files: store.fileCount };
+  const outcome: StoreOutcome = {};
+  try {
+    await replaceOldVersions(client, store, nextStores[store.id]?.files, outcome);
+  } catch (error) {
+    return { ...base, ...outcome, status: "skipped", ...failureDetail(error) };
+  }
+  if (outcome.unsaved) return { ...base, ...outcome, status: "skipped", detail: "not-saved" };
+  nextStores[store.id] = {
+    fingerprint: store.fingerprint,
+    fileCount: store.fileCount,
+    files: store.files,
+    lastSyncedAt: now().toISOString(),
+    chunksStored: outcome.chunksStored ?? 0,
+  };
+  return { ...base, ...outcome, status: "synced" };
 }
 
 async function ingestStores(
@@ -315,33 +426,7 @@ async function ingestStores(
   now: () => Date,
 ): Promise<ProjectMemorySyncStoreResult[]> {
   const results: ProjectMemorySyncStoreResult[] = [];
-  for (const store of stores) {
-    try {
-      await deleteOldVersions(client, store, nextStores[store.id]?.files);
-      const ingest = await client.memoryIngest(ingestOptions(store));
-      nextStores[store.id] = {
-        fingerprint: store.fingerprint,
-        fileCount: store.fileCount,
-        files: store.files,
-        lastSyncedAt: now().toISOString(),
-        chunksStored: ingest.chunksStored,
-      };
-      results.push({
-        slug: store.slug,
-        files: store.fileCount,
-        status: "synced",
-        chunksStored: ingest.chunksStored,
-      });
-    } catch (error) {
-      // The daemon answered but the tool failed: report the failure so the
-      // command exits non-zero. The ledger keeps this store's old entry.
-      results.push(
-        error instanceof McpToolError
-          ? { slug: store.slug, files: store.fileCount, status: "skipped", detail: "tool-error", error: error.message }
-          : { slug: store.slug, files: store.fileCount, status: "skipped", detail: "daemon-unavailable" },
-      );
-    }
-  }
+  for (const store of stores) results.push(await syncStore(client, store, nextStores, now));
   return results;
 }
 
@@ -427,6 +512,34 @@ async function syncStoreResults(
   }
 }
 
+/** Lock each store to sync; a store another run holds is reported as busy. */
+function lockStores(targets: ClaudeProjectMemoryStore[]) {
+  const locked: ClaudeProjectMemoryStore[] = [];
+  const busy: ProjectMemorySyncStoreResult[] = [];
+  const releases: Array<() => void> = [];
+  for (const store of targets) {
+    let release: (() => void) | undefined;
+    try {
+      release = acquireStoreSyncLock(store.id);
+    } catch {
+      // No lock, no sync: an unwritable state directory must not allow overlap.
+    }
+    if (release) {
+      locked.push(store);
+      releases.push(release);
+    } else {
+      busy.push({ slug: store.slug, files: store.fileCount, status: "skipped", detail: "busy" });
+    }
+  }
+  return {
+    locked,
+    busy,
+    release: () => {
+      for (const release of releases) release();
+    },
+  };
+}
+
 /**
  * Ingest populated Claude project-memory stores into the managed shared MCP.
  * This intentionally degrades instead of throwing: Ship It, the daily
@@ -441,20 +554,29 @@ export async function syncClaudeProjectMemories(
   if (stores.length === 0) return noProjectStoresResult();
 
   const now = options.now ?? (() => new Date());
-  const previous = options.ledger ?? readProjectMemorySyncLedger();
+  const readLedger = () => options.ledger ?? readProjectMemorySyncLedger();
   const force = options.force ?? false;
-  if (options.dryRun) return dryRunResult(stores, previous, force);
+  if (options.dryRun) return dryRunResult(options, env, stores, readLedger(), force);
 
-  const targets = storesToSync(stores, previous, force);
-  const nextStores = nextLedgerStores(stores, previous);
-  const targetResults = targets.length > 0 ? await syncStoreResults(options, env, targets, nextStores, now) : [];
-  const results = combineStoreResults(stores, targets, targetResults);
-  const result = resultFromStoreResults(stores, results);
-  // The default writer merges under a lock with what other runs wrote since
-  // `previous` was read, so concurrent runs keep each other's stores.
-  const writeLedger =
-    options.writeLedger ??
-    ((ledger: ProjectMemorySyncLedger) => writeProjectMemorySyncLedger(ledger, undefined, { base: previous }));
-  writeSyncEvidence(result, previous, nextStores, now, writeLedger);
-  return result;
+  const targets = storesToSync(stores, readLedger(), force);
+  const locks = lockStores(targets);
+  try {
+    // Read again under the locks: a run that just finished has newer evidence.
+    const previous = readLedger();
+    const nextStores = nextLedgerStores(stores, previous);
+    const { locked, busy } = locks;
+    const synced = locked.length > 0 ? await syncStoreResults(options, env, locked, nextStores, now) : [];
+    const skippedAsBusy = targets.filter((store) => !locked.includes(store));
+    const results = combineStoreResults(stores, [...locked, ...skippedAsBusy], [...synced, ...busy]);
+    const result = resultFromStoreResults(stores, results);
+    // The default writer merges under a lock with what other runs wrote since
+    // `previous` was read, so concurrent runs keep each other's stores.
+    const writeLedger =
+      options.writeLedger ??
+      ((ledger: ProjectMemorySyncLedger) => writeProjectMemorySyncLedger(ledger, undefined, { base: previous }));
+    writeSyncEvidence(result, previous, nextStores, now, writeLedger);
+    return result;
+  } finally {
+    locks.release();
+  }
 }

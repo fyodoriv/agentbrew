@@ -1,0 +1,116 @@
+/**
+ * Decide which project-memory rows are old versions. Deleting a row removes it
+ * from the owner's memory, so every doubt keeps the row.
+ */
+import { readFileSync, realpathSync } from "node:fs";
+import { basename, isAbsolute, join, resolve } from "node:path";
+import type { MemoryMcpClient } from "./mcp-client.js";
+
+/** The service's chunker drops any section shorter than this. */
+const MIN_CHUNK_CHARS = 100;
+/** The section starts the service's Markdown chunker splits at. */
+const SECTION_START = /^(#{1,6}\s+|Chapter\s+\d+|Section\s+\d+|Part\s+\d+|\d+\.\s+)/gim;
+
+export interface FileRow {
+  id: string;
+  content: string;
+}
+
+export interface StoreRows {
+  /** Rows that provably belong to one of the asked files. */
+  byFile: Map<string, FileRow[]>;
+  /** Rows that could belong to one of them but do not record a full path. */
+  notSure: number;
+}
+
+/** Chunking changes whitespace and drops sentence marks at overlaps, so compare without both. */
+function normalize(text: string): string {
+  return text.replace(/[\s.!?]+/gu, "");
+}
+
+function sections(text: string): string[] {
+  const starts = [0, ...[...text.matchAll(SECTION_START)].map((match) => match.index)];
+  return starts.map((start, index) => text.slice(start, starts[index + 1]).trim());
+}
+
+function directoryAliases(directory: string): string[] {
+  const resolved = resolve(directory);
+  try {
+    return [resolved, realpathSync(resolved)];
+  } catch {
+    return [resolved];
+  }
+}
+
+export async function listStoreRows(
+  client: MemoryMcpClient,
+  directory: string,
+  requiredTags: string[],
+  filenames: string[],
+): Promise<StoreRows> {
+  const paths = new Map(
+    directoryAliases(directory).flatMap((alias) => filenames.map((name) => [join(alias, name), name] as const)),
+  );
+  const found: StoreRows = { byFile: new Map(filenames.map((name) => [name, []])), notSure: 0 };
+  for (const row of await client.tagMatch(requiredTags, true)) {
+    // Check the tags here too: a wrong list filter must not widen a delete.
+    if (!requiredTags.every((tag) => row.tags.includes(tag))) continue;
+    const source = row.metadata?.source;
+    if (typeof source !== "string" || !isAbsolute(source)) {
+      if (typeof source !== "string" || filenames.includes(basename(source))) found.notSure += 1;
+      continue;
+    }
+    const name = paths.get(source);
+    if (name !== undefined) found.byFile.get(name)?.push({ id: row.id, content: row.content });
+  }
+  return found;
+}
+
+export function readMemoryFile(directory: string, name: string): string | undefined {
+  try {
+    return readFileSync(join(directory, name), "utf-8");
+  } catch {
+    return undefined;
+  }
+}
+
+function isCovered(section: string, contents: string[]): boolean {
+  const spans: Array<[number, number]> = [];
+  for (const content of contents) {
+    for (let at = section.indexOf(content); at !== -1; at = section.indexOf(content, at + 1)) {
+      spans.push([at, at + content.length]);
+    }
+  }
+  let end = 0;
+  for (const [from, to] of spans.sort((a, b) => a[0] - b[0])) {
+    if (from > end) return false;
+    end = Math.max(end, to);
+  }
+  return end >= section.length;
+}
+
+/** True when the rows hold all of the file's current text that the service can store. */
+export function isFileSaved(text: string, rows: FileRow[]): boolean {
+  const contents = rows.map((row) => normalize(row.content)).filter((content) => content.length > 0);
+  const kept = sections(text).filter((section) => section.length >= MIN_CHUNK_CHARS);
+  // A tiny file yields no chunks. That is safe only when there is no old row to replace.
+  if (kept.length === 0) return rows.length === 0 || contents.includes(normalize(text));
+  return kept.every((section) => isCovered(normalize(section), contents));
+}
+
+/** Old rows whose text left the file, or now sits inside a newly saved row. */
+export function oldVersionRows(text: string, before: FileRow[], after: FileRow[]): FileRow[] {
+  const current = normalize(text);
+  const oldIds = new Set(before.map((row) => row.id));
+  const added = after.filter((row) => !oldIds.has(row.id)).map((row) => normalize(row.content));
+  return before.filter((row) => {
+    const content = normalize(row.content);
+    return !current.includes(content) || added.some((next) => next !== content && next.includes(content));
+  });
+}
+
+/** Dry-run estimate, made before the new text is saved: rows that are not a whole current section. */
+export function likelyOldRows(text: string, before: FileRow[]): FileRow[] {
+  const whole = new Set([text, ...sections(text)].map(normalize));
+  return before.filter((row) => !whole.has(normalize(row.content)));
+}

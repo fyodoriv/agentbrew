@@ -117,7 +117,7 @@ export const AGENT_NOTES: Readonly<Record<string, string>> = {
   "mcp.probe": "--deep installs and calls each server; ask first",
   "measure.context": "it runs `npx -y ccusage` (a download); pass --quick or --skip-ccusage unless the user agrees",
   "memory.sync-projects":
-    "Show --dry-run first. Sync saves edits to Claude project memories and removes obsolete rows when safe.",
+    "Show --dry-run first. Sync saves edits and removes obsolete rows when safe. Use --forget-missing only when the user says the folder is gone for good.",
   remove: "show --dry-run first; pass --yes only after the user says yes",
   "plugin.add": "show the declared capabilities first; pass --yes only after the user approves them",
   "plugin.update": "show the diff first; a capability change needs the user's own terminal",

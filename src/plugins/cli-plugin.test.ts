@@ -38,6 +38,7 @@ import { defaultState, saveState } from "../state.js";
 import { fixtureGit, fixtureKey, type PluginFixture, pluginFixture } from "../test-utils/plugin-fixture.js";
 import { marketplaceDir } from "./claude-native.js";
 import { registerPluginCommands } from "./cli-plugin.js";
+import { lifecycleObservation } from "./lifecycle-observation.js";
 import { completeMarketplaceWorkerOutput, marketplaceObservation } from "./lifecycle-observation-output.js";
 import { revokeSigner, trustSigner } from "./signers.js";
 import { addPlugin, applyAdd, planAdd, pluginDir, pluginsRoot } from "./store.js";
@@ -184,6 +185,97 @@ describe("planAdd and applyAdd", () => {
 
     expect(staging()).toEqual([`.staging-${process.pid}-1`]);
     rmSync(join(pluginsRoot(), `.staging-${process.pid}-1`), { recursive: true });
+  });
+});
+
+describe("plugin lifecycle observation", () => {
+  const syntheticObserver = (times: number[]) => {
+    const records: Record<string, unknown>[] = [];
+    const fallback: string[] = [];
+    const observe = lifecycleObservation(
+      "synthetic-lifecycle",
+      (record) => records.push(JSON.parse(record)),
+      () => {
+        const next = times.shift();
+        if (next === undefined) throw new Error("Unexpected observation clock read");
+        return next;
+      },
+      (record) => fallback.push(record),
+    );
+    return { observe, records, fallback };
+  };
+
+  it("completed stage emits one begin and one matching completion", async () => {
+    const { observe, records, fallback } = syntheticObserver([100, 104]);
+
+    await expect(observe("add", () => "installed")).resolves.toBe("installed");
+
+    expect(records).toStrictEqual([
+      { invocation: "synthetic-lifecycle", stage: "add", state: "begin", time: 100 },
+      { invocation: "synthetic-lifecycle", stage: "add", state: "complete", time: 104, duration: 4 },
+    ]);
+    expect(fallback).toEqual([]);
+    expect(observe.health()).toBe("healthy");
+  });
+
+  it("incomplete stage keeps its begin record without a terminal state", async () => {
+    const { observe, records, fallback } = syntheticObserver([200]);
+    let settled = false;
+
+    let recordedWhenRun: typeof records | undefined;
+    const action = vi.fn(() => {
+      recordedWhenRun = [...records];
+      return new Promise<never>(() => {});
+    });
+
+    void observe("update", action).then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    const begin = { invocation: "synthetic-lifecycle", stage: "update", state: "begin", time: 200 };
+    expect(action).toHaveBeenCalledOnce();
+    expect(recordedWhenRun).toStrictEqual([begin]);
+    expect(records).toStrictEqual([begin]);
+    expect(settled).toBe(false);
+    expect(fallback).toEqual([]);
+    expect(observe.health()).toBe("pending");
+  });
+
+  it("failed private-marker stage preserves the error without disclosing payloads", async () => {
+    const { observe, records, fallback } = syntheticObserver([300, 303]);
+    const privateArgs = ["--signer", "PRIVATE_MARKER_KEY"];
+    const failure = Object.assign(
+      new Error(`PRIVATE_MARKER_MESSAGE ${privateArgs.join(" ")}`, { cause: "PRIVATE_MARKER_CAUSE" }),
+      { code: "PRIVATE_MARKER_CODE", path: "/private/marker/checkout" },
+    );
+    const consoles = (["log", "error", "warn", "info", "debug"] as const).map((name) =>
+      vi.spyOn(console, name).mockImplementation(() => {}),
+    );
+    // Earlier cases in this file leave their calls on the shared spies.
+    for (const spy of consoles) spy.mockClear();
+
+    await expect(
+      observe("rollback", () => {
+        throw failure;
+      }),
+    ).rejects.toBe(failure);
+
+    expect(records).toStrictEqual([
+      { invocation: "synthetic-lifecycle", stage: "rollback", state: "begin", time: 300 },
+      { invocation: "synthetic-lifecycle", stage: "rollback", state: "failed", time: 303, duration: 3 },
+    ]);
+    expect(fallback).toEqual([]);
+    expect(observe.health()).toBe("healthy");
+    for (const spy of consoles) {
+      expect(spy).not.toHaveBeenCalled();
+      spy.mockRestore();
+    }
   });
 });
 

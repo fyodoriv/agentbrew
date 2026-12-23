@@ -91,7 +91,14 @@ function install(): void {
   addPlugin(`${f.dir}@v1`, { yes: true, signer: KEY.pub });
 }
 
+let facetSeed: string | undefined;
+
 function installFacetFixture(options: { duplicateServer?: boolean; executableHook?: boolean } = {}): void {
+  const reusable = !options.duplicateServer && !options.executableHook;
+  if (reusable && facetSeed) {
+    addPlugin(facetSeed, { yes: true, signer: KEY.pub });
+    return;
+  }
   const f = pluginFixture({
     schema: 1,
     name: "fixture-native",
@@ -118,7 +125,9 @@ function installFacetFixture(options: { duplicateServer?: boolean; executableHoo
     chmodSync(join(f.dir, "hooks", "guard.sh"), 0o755);
     f.release(ref, { "hooks/guard.sh": "#!/bin/sh\nexit 0\n" });
   }
-  addPlugin(`${f.dir}@${ref}`, { yes: true, signer: KEY.pub });
+  const source = `${f.dir}@${ref}`;
+  if (reusable) facetSeed = source;
+  addPlugin(source, { yes: true, signer: KEY.pub });
 }
 
 function installCustomHooks(auxiliaryPath: string): void {
@@ -171,12 +180,18 @@ function resetNativeHome(): void {
   for (const dir of nativeHomeDirs) rmSync(join(home, dir), { recursive: true, force: true });
 }
 
+let inheritedMask: number;
+beforeAll(() => {
+  inheritedMask = process.umask(0o022);
+});
+
 beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   resetNativeHome();
 });
 
 afterAll(() => {
+  process.umask(inheritedMask);
   process.env.HOME = previousHome;
   rmSync(home, { recursive: true, force: true });
 });
@@ -816,13 +831,17 @@ describe("certified full native settings preflight", () => {
 });
 
 describe("certified full native publication interruption", () => {
-  it("preserves the owner and envelope after the first full write fails", async () => {
+  let writeAtomically: typeof atomicWrite;
+  beforeAll(async () => {
+    writeAtomically = (await vi.importActual<typeof import("write-file-atomic")>("write-file-atomic")).sync;
+  });
+
+  it("preserves the owner and envelope after the first full write fails", () => {
     installFacetFixture();
     const files = nativeFacetPaths();
     const owner = join(home, ".agentbrew-native-publication.lock");
-    const atomic = await vi.importActual<typeof import("write-file-atomic")>("write-file-atomic");
     vi.mocked(atomicWrite).mockImplementationOnce((...args) => {
-      atomic.sync(...args);
+      writeAtomically(...args);
       throw new Error("Synthetic full publication failure.");
     });
     const publish = () => emitClaudeNative({ certifyFullOutput: true });

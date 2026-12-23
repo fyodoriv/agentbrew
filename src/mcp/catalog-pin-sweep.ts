@@ -46,9 +46,14 @@ interface CatalogPin {
 
 interface CatalogPinSlice {
   basePath: string;
-  pin: CatalogPin;
-  from: string;
+  changes: LaunchPin[];
   apply(): void;
+}
+
+interface LaunchPin {
+  index: number;
+  from: string;
+  to: string;
 }
 
 interface CatalogCommandShape {
@@ -149,23 +154,20 @@ function getCommandShape(entry: Record<string, unknown>): CatalogCommandShape | 
 
 const NPM_VALUE_OPTIONS = new Set([
   "--cache",
+  "--call",
   "--globalconfig",
   "--location",
   "--loglevel",
+  "--package",
   "--prefix",
   "--registry",
   "--script-shell",
   "--userconfig",
   "--workspace",
+  "-c",
   "-w",
 ]);
 const NPM_EXPLICIT_COMMAND_OPTIONS = new Set(["--package", "-p", "--call", "-c"]);
-
-function npmUsesExplicitCommand(args: readonly string[]): boolean {
-  const separator = args.indexOf("--");
-  const options = args.slice(0, separator === -1 ? args.length : separator);
-  return options.some((arg) => NPM_EXPLICIT_COMMAND_OPTIONS.has(arg.split("=", 1)[0]));
-}
 
 function npmPositionalIndex(args: readonly string[], start: number): number {
   for (let index = start; index < args.length; index++) {
@@ -178,19 +180,50 @@ function npmPositionalIndex(args: readonly string[], start: number): number {
   return -1;
 }
 
-function findLaunchPin(shape: Pick<McpServer, "command" | "args">, pins: CatalogPin[]) {
-  let command = shape.command;
-  let index = shape.args.findIndex((arg) => arg !== "-y" && arg !== "--yes");
-  if (command === "npm") {
-    const subcommand = npmPositionalIndex(shape.args, 0);
-    if (shape.args[subcommand] !== "exec" || npmUsesExplicitCommand(shape.args)) return undefined;
-    command = "npx";
-    index = npmPositionalIndex(shape.args, subcommand + 1);
+function npmExecPackageArgs(args: readonly string[]): { index: number; prefix?: string }[] {
+  const subcommand = npmPositionalIndex(args, 0);
+  if (args[subcommand] !== "exec") return [];
+
+  const separator = args.indexOf("--");
+  const end = separator === -1 ? args.length : separator;
+  // npm forwards every argument after the separator as-is.
+  if (end < subcommand) return [{ index: subcommand + 1 }];
+
+  const packages: { index: number; prefix?: string }[] = [];
+  let explicitCommand = false;
+  for (let index = 0; index < end; index++) {
+    const arg = args[index];
+    const option = arg.split("=", 1)[0];
+    const takesNext = arg === option && NPM_VALUE_OPTIONS.has(option);
+    if (NPM_EXPLICIT_COMMAND_OPTIONS.has(option)) explicitCommand = true;
+    if (option === "--package") {
+      packages.push(takesNext ? { index: index + 1 } : { index, prefix: "--package=" });
+    }
+    if (takesNext) index++;
   }
-  const from = shape.args[index];
-  if (!from) return undefined;
-  const pin = pins.find((candidate) => candidate.command === command && argNeedsPin(from, candidate));
-  return pin ? { index, from, pin } : undefined;
+  return explicitCommand ? packages : [{ index: npmPositionalIndex(args, subcommand + 1) }];
+}
+
+function findLaunchPins(shape: Pick<McpServer, "command" | "args">, pins: CatalogPin[]): LaunchPin[] {
+  const { command, args } = shape;
+  const packageArgs =
+    command === "npm"
+      ? npmExecPackageArgs(args)
+      : [{ index: args.findIndex((arg) => arg !== "-y" && arg !== "--yes") }];
+  const launcher = command === "npm" ? "npx" : command;
+  return packageArgs.flatMap(({ index, prefix = "" }) => {
+    const from = args[index];
+    if (!from) return [];
+    const packageArg = from.slice(prefix.length);
+    const pin = pins.find((candidate) => candidate.command === launcher && argNeedsPin(packageArg, candidate));
+    return pin ? [{ index, from, to: prefix + pin.packageArg }] : [];
+  });
+}
+
+function pinArgs(args: string[], changes: LaunchPin[]): string[] {
+  const next = [...args];
+  for (const { index, to } of changes) next[index] = to;
+  return next;
 }
 
 /** Apply the same policy to desired launches before writing any client config. */
@@ -199,11 +232,8 @@ export function pinCatalogLaunches(servers: McpServer[]): McpServer[] {
   const pins = getCatalogPins();
   return servers.map((server) => {
     if (server.url || !isStringArray(server.args)) return server;
-    const change = findLaunchPin(server, pins);
-    if (!change) return server;
-    const args = [...server.args];
-    args[change.index] = change.pin.packageArg;
-    return { ...server, args };
+    const changes = findLaunchPins(server, pins);
+    return changes.length ? { ...server, args: pinArgs(server.args, changes) } : server;
   });
 }
 
@@ -214,29 +244,20 @@ export function matchesCatalogPinnedLaunch(
   desiredArgs: readonly string[],
 ): boolean {
   if (!isStringArray(existingArgs) || existingArgs.length !== desiredArgs.length) return false;
-  const change = findLaunchPin({ command, args: existingArgs }, getCatalogPins());
-  return (
-    change !== undefined &&
-    existingArgs.every((arg, index) => desiredArgs[index] === (index === change.index ? change.pin.packageArg : arg))
-  );
+  const changes = findLaunchPins({ command, args: existingArgs }, getCatalogPins());
+  return changes.length > 0 && pinArgs(existingArgs, changes).every((arg, index) => desiredArgs[index] === arg);
 }
 
 function pinSlice(name: string, entry: unknown, basePath: string, pins: CatalogPin[]): CatalogPinSlice | undefined {
   if (!isRecord(entry)) return undefined;
   const shape = getCommandShape(entry);
   if (!shape) return undefined;
-  const change = findLaunchPin(shape, pins);
-  if (!change) return undefined;
-  const { index, from, pin } = change;
+  const changes = findLaunchPins(shape, pins);
+  if (!changes.length) return undefined;
   return {
     basePath: `${basePath}.${name}`,
-    pin,
-    from,
-    apply: () => {
-      const args = [...shape.args];
-      args[index] = pin.packageArg;
-      shape.replaceArgs(args);
-    },
+    changes,
+    apply: () => shape.replaceArgs(pinArgs(shape.args, changes)),
   };
 }
 
@@ -297,11 +318,9 @@ function sweepOneObjectConfigForCatalogPins<T extends Record<string, unknown>>(
     return { fixedCount: 0, findings: [] };
   }
   const slices = collectCatalogPinSlices(config, mcpKey, pins);
-  const findings = slices.map((slice) => ({
-    path: slice.basePath,
-    from: slice.from,
-    to: slice.pin.packageArg,
-  }));
+  const findings = slices.flatMap(({ basePath, changes }) =>
+    changes.map(({ from, to }) => ({ path: basePath, from, to })),
+  );
   if (findings.length === 0 || dryRun) return { fixedCount: 0, findings };
 
   for (const slice of slices) {
@@ -341,19 +360,27 @@ export function sweepOneTomlConfigForCatalogPins(
     const before = readFileSync(path, "utf-8");
     const servers = parse(before)[mcpKey];
     if (!isRecord(servers)) return { fixedCount: 0, findings };
-    const changes = new Map<string, TomlArgPin>();
+    const changes = new Map<string, TomlArgPin[]>();
     for (const [name, entry] of Object.entries(servers)) {
       if (!isRecord(entry) || (serverNames && !serverNames.has(name))) continue;
       const shape = getCommandShape(entry);
-      const change = shape && findLaunchPin(shape, pins);
-      if (!shape || !change) continue;
-      const { index, from, pin } = change;
-      findings.push({ path: `${mcpKey}.${name}`, from, to: pin.packageArg });
-      changes.set(name, { field: shape.tomlArgsKey, index: index + shape.tomlArgsOffset, from, to: pin.packageArg });
+      if (!shape) continue;
+      const pinsForServer = findLaunchPins(shape, pins);
+      if (!pinsForServer.length) continue;
+      changes.set(
+        name,
+        pinsForServer.map(({ index, from, to }) => ({
+          field: shape.tomlArgsKey,
+          index: index + shape.tomlArgsOffset,
+          from,
+          to,
+        })),
+      );
+      findings.push(...pinsForServer.map(({ from, to }) => ({ path: `${mcpKey}.${name}`, from, to })));
     }
     if (dryRun || !changes.size) return { fixedCount: 0, findings };
     writeFileSync(path, pinTomlServerArgs(before, mcpKey, changes), "utf-8");
-    return { fixedCount: changes.size, findings };
+    return { fixedCount: findings.length, findings };
   } catch (e) {
     logSkipped("mcp/catalog-pin-sweep/toml", e);
     return { fixedCount: 0, findings };

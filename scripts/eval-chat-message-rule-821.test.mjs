@@ -95,6 +95,15 @@ test("requires the same resolved model digest", async () => {
     modelDigest(async () => ({ ok: true, json: async () => ({ models: [] }) })),
     /digest unavailable/,
   );
+  const absent = fakeModelFixture();
+  try {
+    const skipped = runBaseline(absent, { FAKE_CHAT_NO_MODEL: "1" });
+    assert.equal(skipped.status, 0, skipped.stderr);
+    assert.match(skipped.stdout, /^skipped: local model qwen3:32b is not installed$/m);
+    assert.equal(existsSync(absent.receipt), false);
+  } finally {
+    rmSync(absent.root, { recursive: true, force: true });
+  }
   const receipt = makeReceipt(await evaluate("", async () => "POST"), digest, "c".repeat(64));
   const hash = createHash("sha256").update(receipt).digest("hex");
   assert.throws(() => readReceipt(receipt, hash, "b".repeat(64), "c".repeat(64)), /identity mismatch/);
@@ -171,6 +180,7 @@ globalThis.fetch = async (url) => {
   const kind = String(url).endsWith("/api/tags") ? "metadata" : "generation";
   appendFileSync(process.env.FAKE_CHAT_REQUESTS, JSON.stringify({ kind }) + "\\n");
   if (process.env.FAKE_CHAT_DELAY) await new Promise((resolve) => setTimeout(resolve, 25));
+  if (kind === "metadata" && process.env.FAKE_CHAT_NO_MODEL) return { ok: true, json: async () => ({ models: [] }) };
   if (kind === "metadata") return { ok: true, json: async () => ({ models: [{ name: "qwen3:4b", digest: "a".repeat(64) }] }) };
   generation += 1;
   if (generation === 1 && process.env.FAKE_CHAT_CLAIM_SIGNAL) {

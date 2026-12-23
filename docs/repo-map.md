@@ -216,12 +216,17 @@ gives the verification count.
 The MCP writer edits only the changed server definitions in each
 `config.toml`, so Orca's project trust and other settings keep their
 original bytes. The catalog pin sweep runs on managed TOML server entries
-in these homes, as it does for terminal Codex. It updates the package argument and preserves the configured endpoint and launch flags. The other post-sync sweeps
-use formats other than Codex TOML. Rules update the managed section in
+in these homes, as it does for terminal Codex. It updates the package argument
+for `npx` and `npm exec`, including `npm --yes exec --`, and preserves the
+configured endpoint and launch flags. A remote entry update keeps hand-set
+headers and bearer settings on the same endpoint. Managed headers take
+precedence for names they specify. The other post-sync sweeps use formats
+other than Codex TOML. Rules update the managed section in
 `AGENTS.md`. The deployment manifest records the skill links agentbrew adds.
 Both Codex targets connect to managed memory over loopback HTTP with the
 same optional startup policy and timeouts. Terminal Codex bypasses mcpm for
-this server so the native limits apply.
+this server so the native limits apply. A disabled `mcpm_memory` entry or one
+with an `enabled_tools` list opts out of adding the native `memory` entry.
 
 The `orca-bundled` catalog source delegates to the local Orca CLI through
 `src/catalog/orca-skills.ts`. Orca owns those skill folders and links.

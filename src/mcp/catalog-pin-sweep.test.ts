@@ -263,4 +263,26 @@ describe("sweepOneJsonConfigForCatalogPins", () => {
     expect(after).toContain('args = ["exec", "--", "other-mcp@latest"]');
     expect(sweepOneTomlConfigForCatalogPins(path, "mcp_servers", false).findings).toEqual([]);
   });
+
+  it("pins npm exec with a leading yes flag and preserves the argument separator", () => {
+    const path = writeText(
+      "config.toml",
+      [
+        "[mcp_servers.tasks-mcp]",
+        'command = "npm"',
+        'args = ["--yes", "exec", "--", "tasks-mcp@latest", "--example"]',
+        "",
+      ].join("\n"),
+    );
+
+    expect(sweepOneTomlConfigForCatalogPins(path, "mcp_servers", false)).toEqual({
+      fixedCount: 1,
+      findings: [{ path: "mcp_servers.tasks-mcp", from: "tasks-mcp@latest", to: "tasks-mcp@0.10.2" }],
+    });
+    expect(parseToml(readFileSync(path, "utf-8"))).toEqual({
+      mcp_servers: {
+        "tasks-mcp": { command: "npm", args: ["--yes", "exec", "--", "tasks-mcp@0.10.2", "--example"] },
+      },
+    });
+  });
 });

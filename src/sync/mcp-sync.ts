@@ -328,11 +328,12 @@ export function computeDiffWithAdapter(
 
   for (const server of desiredServers) {
     const existing = existingEntries[server.name];
-    // A disabled legacy wrapper is an owner opt-out from native migration.
+    const wrapper = existingEntries[`${MCPM_PREFIX}${server.name}`];
+    // A disabled or tool-restricted wrapper is an owner opt-out from native migration.
     if (
       !existing &&
       agentName === "codex" &&
-      existingEntries[`${MCPM_PREFIX}${server.name}`]?.enabled === false &&
+      (wrapper?.enabled === false || Array.isArray(wrapper?.enabled_tools)) &&
       isManagedMemoryServer(server)
     ) {
       continue;

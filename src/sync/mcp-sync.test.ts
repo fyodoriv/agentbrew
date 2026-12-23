@@ -311,6 +311,28 @@ describe("syncMcpServers", () => {
     expect(mockWriteFileSync).not.toHaveBeenCalled();
   });
 
+  it("honors a Codex memory wrapper's enabled_tools restriction", async () => {
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+    };
+    enableMemoryInState(state);
+    const path = expandHome("~/.codex/config.toml");
+    const before = '[mcp_servers.mcpm_memory]\ncommand = "mcpm"\nargs = ["run", "memory"]\nenabled_tools = []\n';
+    configFiles[path] = before;
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+    const ctx = { ...createTestContext(state), manifest: { hashes: {} } };
+
+    await syncMcpServers({ quiet: true }, ctx);
+    expect(configFiles[path]).toBe(before);
+
+    await syncMcpServers({ quiet: true, prune: true }, ctx);
+    expect(configFiles[path]).toBe(before);
+  });
+
   it("syncs to non-claude agents via JSON", async () => {
     mockLoadState.mockReturnValue({
       agents: [makeMcpAgentDef("kiro")],

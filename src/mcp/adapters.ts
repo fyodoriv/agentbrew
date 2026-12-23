@@ -311,7 +311,8 @@ class YamlAdapter extends JsonAdapter {
   }
 }
 
-const CODEX_REMOTE_FIELDS = ["http_headers", "env_http_headers", "bearer_token_env_var"] as const;
+const CODEX_HEADER_FIELDS = ["http_headers", "env_http_headers"] as const;
+const CODEX_REMOTE_FIELDS = [...CODEX_HEADER_FIELDS, "bearer_token_env_var"] as const;
 const CODEX_REMOTE_DEFAULTS = ["startup_timeout_sec", "tool_timeout_sec", "required"] as const;
 
 function missingCodexRemoteDefaults(existing: JsonEntry, desired: JsonEntry) {
@@ -328,13 +329,57 @@ const BEARER_ENV_VALUE = /^Bearer \$\{([A-Z_][A-Z0-9_]*)(?::-[^}]*)?\}$/;
 
 function codexAuthorizationChanged(existing: JsonEntry, desired: JsonEntry): boolean {
   if (existing.bearer_token_env_var !== desired.bearer_token_env_var) return true;
-  return (["http_headers", "env_http_headers"] as const).some((field) => {
+  return CODEX_HEADER_FIELDS.some((field) => {
     const before = asRecord(existing[field]);
     const after = asRecord(desired[field]);
     return [...Object.keys(before), ...Object.keys(after)].some(
       (name) => name.toLowerCase() === "authorization" && before[name] !== after[name],
     );
   });
+}
+
+function codexRemoteFieldsMatch(existing: JsonEntry, desired: JsonEntry): boolean {
+  return (
+    existing.url === desired.url &&
+    existing.command === undefined &&
+    missingCodexRemoteDefaults(existing, desired).length === 0 &&
+    CODEX_HEADER_FIELDS.every((field) => desiredKeysMatch(existing[field], desired[field]))
+  );
+}
+
+function codexManagesAuthorization(entry: JsonEntry): boolean {
+  return (
+    Object.hasOwn(entry, "bearer_token_env_var") ||
+    CODEX_HEADER_FIELDS.some((field) =>
+      Object.keys(asRecord(entry[field])).some((name) => name.toLowerCase() === "authorization"),
+    )
+  );
+}
+
+function preserveCodexRemoteHeaders(existing: JsonEntry, desired: JsonEntry): JsonEntry {
+  // Headers may contain credentials. Keep them on the same endpoint during another update.
+  if (
+    typeof desired.url !== "string" ||
+    existing.url !== desired.url ||
+    (codexRemoteFieldsMatch(existing, desired) && !Object.hasOwn(desired, "bearer_token_env_var"))
+  ) {
+    return desired;
+  }
+  const entry = { ...desired };
+  const managedHeaders = new Set(
+    CODEX_HEADER_FIELDS.flatMap((field) => Object.keys(asRecord(desired[field])).map((name) => name.toLowerCase())),
+  );
+  if (Object.hasOwn(desired, "bearer_token_env_var")) managedHeaders.add("authorization");
+  for (const field of CODEX_HEADER_FIELDS) {
+    const ownerHeaders = Object.entries(asRecord(existing[field])).filter(
+      ([name]) => !managedHeaders.has(name.toLowerCase()),
+    );
+    if (ownerHeaders.length > 0) entry[field] = { ...Object.fromEntries(ownerHeaders), ...asRecord(desired[field]) };
+  }
+  if (!managedHeaders.has("authorization") && Object.hasOwn(existing, "bearer_token_env_var")) {
+    entry.bearer_token_env_var = existing.bearer_token_env_var;
+  }
+  return entry;
 }
 
 function assertCodexHelperUpdateAllowed(existing: JsonEntry, desired: JsonEntry): void {
@@ -401,14 +446,11 @@ class TomlAdapter extends JsonAdapter {
   override entriesMatch(existing: Record<string, unknown>, desired: Record<string, unknown>): boolean {
     const matches =
       "url" in desired
-        ? existing.url === desired.url &&
-          missingCodexRemoteDefaults(existing, desired).length === 0 &&
-          existing.command === undefined &&
-          existing.bearer_token_env_var === desired.bearer_token_env_var &&
-          desiredKeysMatch(existing.http_headers, desired.http_headers) &&
-          desiredKeysMatch(existing.env_http_headers, desired.env_http_headers)
+        ? codexRemoteFieldsMatch(existing, desired) &&
+          (existing.bearer_token_env_var === desired.bearer_token_env_var ||
+            (!Object.hasOwn(existing, "http_headers_helper") && !codexManagesAuthorization(desired)))
         : super.entriesMatch(existing, desired);
-    if (!matches) assertCodexHelperUpdateAllowed(existing, desired);
+    if (!matches) assertCodexHelperUpdateAllowed(existing, preserveCodexRemoteHeaders(existing, desired));
     return matches;
   }
 
@@ -419,6 +461,7 @@ class TomlAdapter extends JsonAdapter {
   ): void {
     const existing = entries[serverName];
     if (existing) {
+      entry = preserveCodexRemoteHeaders(existing, entry);
       assertCodexHelperUpdateAllowed(existing, entry);
       const missing = missingCodexRemoteDefaults(existing, entry);
       entry = { ...entry };

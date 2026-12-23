@@ -42,6 +42,12 @@ describe("docs/shared-rules.md — live merge gate", () => {
   const section = sharedRules.split("## Git and delivery")[1]?.split("\n## ")[0] ?? "";
   const rule = section.split("\n").find((line) => line.includes("**Merge gate (IRON LAW).**")) ?? "";
 
+  it("forbids bypassing required review outside approved repo families", () => {
+    const scope = section.split("\n").find((line) => line.startsWith("- **Scope:**"));
+    expect(scope).toContain("Never bypass a required review outside approved repo families.");
+    expect(scope).toContain("Never bypass someone else's PR.");
+  });
+
   it("requires current GitHub evidence for every merge path", () => {
     expect(rule).toMatch(/before any normal, admin, auto, API, or web merge/i);
     expect(rule).toContain("`headRefOid`, `mergeStateStatus`, and `statusCheckRollup` live");

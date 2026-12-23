@@ -311,6 +311,161 @@ describe("syncMcpServers", () => {
     expect(mockWriteFileSync).not.toHaveBeenCalled();
   });
 
+  it("honors a Codex memory wrapper's enabled_tools restriction", async () => {
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+    };
+    enableMemoryInState(state);
+    const path = expandHome("~/.codex/config.toml");
+    const before = '[mcp_servers.mcpm_memory]\ncommand = "mcpm"\nargs = ["run", "memory"]\nenabled_tools = []\n';
+    configFiles[path] = before;
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+    const ctx = { ...createTestContext(state), manifest: { hashes: {} } };
+
+    await syncMcpServers({ quiet: true }, ctx);
+    expect(configFiles[path]).toBe(before);
+
+    await syncMcpServers({ quiet: true, prune: true }, ctx);
+    expect(configFiles[path]).toBe(before);
+  });
+
+  it("retires only agentbrew-written Codex auth and warns about unknown ownership", async () => {
+    const server = makeServer({
+      name: "remote",
+      source: "agentfile",
+      url: "https://example.com/mcp",
+      headers: { Authorization: "Bearer ${MANAGED_FIXTURE}" },
+    });
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [server, { ...server, name: "manual", headers: { Authorization: "Bearer ${OWNER_FIXTURE}" } }],
+      catalogVersion: "0.1.0",
+    };
+    const path = expandHome("~/.codex/config.toml");
+    configFiles[path] =
+      '[mcp_servers.manual]\nurl = "https://example.com/mcp"\nbearer_token_env_var = "OWNER_FIXTURE"\n';
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+    const warn = vi.fn();
+    const ctx = { ...createTestContext(state), manifest: { hashes: {} } satisfies Manifest };
+    ctx.logger.warn = warn;
+    const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
+
+    await syncMcpServers({ quiet: true }, ctx);
+    expect(adapter.readEntries(path, "mcp_servers").remote.bearer_token_env_var).toBe("MANAGED_FIXTURE");
+    ctx.state.update((current) => {
+      current.mcpServers = [
+        { ...server, headers: undefined },
+        { ...server, name: "manual", headers: undefined },
+      ];
+    });
+    warn.mockClear();
+
+    await syncMcpServers({ quiet: true, dryRun: true }, ctx);
+    expect(adapter.readEntries(path, "mcp_servers").remote.bearer_token_env_var).toBe("MANAGED_FIXTURE");
+    await syncMcpServers({ quiet: true }, ctx);
+
+    expect(adapter.readEntries(path, "mcp_servers")).toEqual({
+      remote: { url: server.url },
+      manual: { url: server.url, bearer_token_env_var: "OWNER_FIXTURE" },
+    });
+    expect(warn.mock.calls.flat().filter((line) => line.includes("bearer_token_env_var"))).toEqual([
+      expect.stringMatching(/manual.*bearer_token_env_var/),
+    ]);
+    expect(warn.mock.calls.flat().join("\n")).not.toContain("OWNER_FIXTURE");
+  });
+
+  it("keeps a hand-set Codex env header when switching Authorization away from a bearer setting", async () => {
+    const server = makeServer({
+      name: "remote",
+      source: "agentfile",
+      url: "https://example.com/mcp",
+      headers: { Authorization: "${AUTH_FIXTURE}" },
+    });
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [server],
+      catalogVersion: "0.1.0",
+    };
+    const path = expandHome("~/.codex/config.toml");
+    configFiles[path] = [
+      "[mcp_servers.remote]",
+      'url = "https://example.com/mcp"',
+      'bearer_token_env_var = "OLD_FIXTURE"',
+      "[mcp_servers.remote.env_http_headers]",
+      'Authorization = "AUTH_FIXTURE"',
+      'X-Team = "TEAM_FIXTURE"',
+    ].join("\n");
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+
+    await syncMcpServers({ quiet: true }, createTestContext(state));
+
+    const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
+    expect(adapter.readEntries(path, "mcp_servers").remote).toEqual({
+      url: server.url,
+      env_http_headers: { Authorization: "AUTH_FIXTURE", "X-Team": "TEAM_FIXTURE" },
+    });
+  });
+
+  it("removes deployed Codex headers from the same table as a hand-set header", async () => {
+    const authorization = { Authorization: "Bearer ${AUTH_FIXTURE}" };
+    const server = makeServer({
+      name: "remote",
+      source: "agentfile",
+      url: "https://example.com/mcp",
+      headers: { ...authorization, "X-Api-Key": "${API_KEY_FIXTURE}", "X-Client": "client-fixture" },
+    });
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [server],
+      catalogVersion: "0.1.0",
+    };
+    const path = expandHome("~/.codex/config.toml");
+    configFiles[path] = [
+      "[mcp_servers.remote]",
+      'url = "https://example.com/mcp"',
+      "[mcp_servers.remote.env_http_headers]",
+      'X-Team = "TEAM_FIXTURE"',
+    ].join("\n");
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+    const ctx = { ...createTestContext(state), manifest: { hashes: {} } satisfies Manifest };
+    const warn = vi.fn();
+    ctx.logger.warn = warn;
+    const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
+
+    await syncMcpServers({ quiet: true }, ctx);
+    expect(adapter.readEntries(path, "mcp_servers").remote).toEqual({
+      url: server.url,
+      bearer_token_env_var: "AUTH_FIXTURE",
+      env_http_headers: { "X-Team": "TEAM_FIXTURE", "X-Api-Key": "API_KEY_FIXTURE" },
+      http_headers: { "X-Client": "client-fixture" },
+    });
+    ctx.state.update((current) => {
+      current.mcpServers = [{ ...server, headers: authorization }];
+    });
+    warn.mockClear();
+
+    await syncMcpServers({ quiet: true }, ctx);
+
+    expect(adapter.readEntries(path, "mcp_servers").remote).toEqual({
+      url: server.url,
+      bearer_token_env_var: "AUTH_FIXTURE",
+      env_http_headers: { "X-Team": "TEAM_FIXTURE" },
+    });
+    expect(warn.mock.calls.flat().filter((line) => line.includes("unknown ownership"))).toEqual([
+      'Codex MCP "remote" kept headers with unknown ownership in env_http_headers.X-Team.',
+    ]);
+  });
+
   it("syncs to non-claude agents via JSON", async () => {
     mockLoadState.mockReturnValue({
       agents: [makeMcpAgentDef("kiro")],

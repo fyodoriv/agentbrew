@@ -18,6 +18,9 @@ export interface Manifest {
   /** Set of MCP server names that agentbrew has deployed. Used by prune to
    *  distinguish agentbrew-managed servers from user-added ones. */
   managedMcpServers?: string[];
+  /** Codex config path → server → HTTP header fields last written by sync.
+   * Each field stores a fingerprint of the endpoint and value. */
+  codexMcpHeaders?: Record<string, Record<string, Record<string, string>>>;
   /** Set of "event:matcher" keys for hooks that agentbrew has deployed.
    *  Used to distinguish managed hooks from user-created ones. */
   managedHookKeys?: string[];
@@ -83,7 +86,7 @@ export function loadManifest(): Manifest {
 export function saveManifest(manifest: Manifest): void {
   try {
     mkdirSync(dirname(MANIFEST_PATH), { recursive: true });
-    writeFileSync(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, "utf-8");
+    writeFileSync(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, { encoding: "utf-8", mode: 0o600 });
   } catch (e) {
     logSkipped("manifest/save", e);
   }

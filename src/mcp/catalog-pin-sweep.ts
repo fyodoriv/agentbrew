@@ -141,11 +141,11 @@ function getCommandShape(entry: Record<string, unknown>): CatalogCommandShape | 
 
 function findLaunchPin(shape: Pick<McpServer, "command" | "args">, pins: CatalogPin[]) {
   // npm exec accepts the same package argument as npx, optionally after --.
-  const npmExec = shape.command === "npm" && shape.args[0] === "exec";
+  const isLaunchArg = (arg: string) => arg !== "-y" && arg !== "--yes";
+  const firstArg = shape.args.findIndex(isLaunchArg);
+  const npmExec = shape.command === "npm" && shape.args[firstArg] === "exec";
   const command = npmExec ? "npx" : shape.command;
-  const index = shape.args.findIndex(
-    (arg, i) => arg !== "-y" && arg !== "--yes" && !(npmExec && (i === 0 || arg === "--")),
-  );
+  const index = npmExec ? shape.args.findIndex((arg, i) => i > firstArg && arg !== "--" && isLaunchArg(arg)) : firstArg;
   const from = shape.args[index];
   if (!from) return undefined;
   const pin = pins.find((candidate) => candidate.command === command && argNeedsPin(from, candidate));

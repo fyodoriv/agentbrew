@@ -20,6 +20,20 @@ controls by name, check the reported test list: a broader match such as
 `plugin lifecycle observation output` can pass while the controls named by a
 shorter filter such as `plugin lifecycle observation` are still missing.
 
+The plugin lifecycle case in `src/plugins/cli-plugin.test.ts` once timed out at
+30,000 ms. Its cause is unknown. The owner approved one measured run of that
+case ([issue #1419](https://github.com/fyodoriv/agentbrew/issues/1419)).
+Registered before the run:
+
+- **Hypothesis**: one hosted Linux run through
+  `captureMarketplaceDiagnostic()` yields a qualified receipt (`complete`,
+  `open-stage` or `failed-stage`) with fixed stage records only. Predicted:
+  `complete`, with a begin and a completion for each of the 9 stages.
+- **Success**: 1 of 1 qualified receipts, 0 payload disclosures, unchanged
+  assertions and 30,000 ms limit.
+- **Pivot**: 1 unqualified receipt. Keep the cause unknown and do not run again
+  without a new approval.
+
 A test that runs a skill's scripts for real (scaffolds, Copier) gets slow fast.
 `src/skills/new-project-contract.test.ts` shows the fixes:
 

@@ -1,19 +1,21 @@
 # Used by hooks/checks/goal-judges-before-stop.sh with
 # `jq -R -r -n --argjson canon <{judge id: canonical prompt}> --arg lib <hook lib dir> --arg contract <contract path>
 # --arg mode <all|g|t> [--arg contract_sha <current contract hash>]`. Mode g prints only the G row (the hook runs it on the
-# grep-selected /goal command lines, so the full transcript is parsed once). Mode t prints only the T row.
+# grep-selected, line-numbered transcript rows, so the full transcript is
+# parsed once). Mode t prints only the T row.
 # Input: a Claude Code transcript, read as raw lines (a torn last line is
-# skipped, not fatal). Verdicts come from the latest `/goal <condition>`.
+# skipped, not fatal). Repeating the current condition keeps its verdicts.
 # When a contract hash is supplied, earlier panels on that contract also
 # count toward the round cap.
 # Output, tab-separated:
-#   G <active> <owner text, base64> <ended> <final state>   (mode g adds the last two)
+#   G <active> <owner text, base64> <ended> <final state> <start line>
 #               active is 1 when the last `/goal` command with an argument
 #               set a goal (not clear/stop/...); the owner text is that
 #               argument, read from the transcript the runner cannot edit;
 #               ended is 1 when a host `goal_status` attachment with met or
 #               failed true follows the latest goal start; the final state is
-#               the State of the last judge prompt before that row
+#               the State of the last judge prompt before that row.
+#               The start line is the original transcript line number.
 #   B <cwd>     distinct Bash working directories since the latest goal start
 #   R <n>       judge launches (background) with no completion yet; only
 #               a launch whose prompt is the exact official prompt counts
@@ -121,19 +123,39 @@ def defect_rows($id):
       | ["D", $id, ($title | @base64)] | @tsv
     end;
 
-[ inputs | fromjson? ] as $all
-| ([ range(0; $all | length) as $i | $all[$i]
-     | select(.type == "user") | .message.content | strings
-     | select(test("^\\s*<command-name>/goal</command-name>"))
-     | select((capture("<command-args>(?<a>[\\s\\S]*?)</command-args>").a // "" | trim | ascii_downcase)
-              | IN("", "clear", "stop", "off", "reset", "none", "cancel") | not)
-     | $i ]) as $goal_starts
+def goal_args:
+  select(.type == "user") | .message.content | strings
+  | select(test("^\\s*<command-name>/goal</command-name>"))
+  | capture("<command-args>(?<a>[\\s\\S]*?)</command-args>").a | trim
+  | select(. != "");
+
+def goal_ended:
+  .type == "attachment" and (.attachment | type) == "object" and .attachment.type == "goal_status"
+  and (.attachment.met == true or .attachment.failed == true);
+
+# A clear command or host end closes the goal. Keep its start so Stop can
+# check the finished goal until another condition is set.
+def goal_scope($all):
+  reduce (range(0; $all | length) as $i | $all[$i]
+          | if goal_ended then {end: $i} else {start: $i, args: goal_args} end) as $event
+    ({condition: "", starts: [], end: null};
+     if $event.end != null then
+       .end = $event.end
+     elif ($event.args | ascii_downcase | IN("clear", "stop", "off", "reset", "none", "cancel")) then
+       .condition = ""
+     elif .end != null or .condition != $event.args then
+       .condition = $event.args | .starts += [$event.start] | .end = null
+     else . end);
+
+(if $mode == "g" then
+    [ inputs | capture("^(?<line>[0-9]+):(?<json>.*)$")
+      | {line: (.line | tonumber), row: (.json | fromjson?)} ]
+  else [] end) as $selected
+| (if $mode == "g" then [$selected[].row] else [inputs | fromjson?] end) as $all
+| (if $mode == "t" then {} else goal_scope($all) end) as $scope
+| $scope.starts as $goal_starts
 | ($goal_starts | last // 0) as $start
-| ([ $all[] | select(.type == "user") | .message.content | strings
-     | select(test("^\\s*<command-name>/goal</command-name>"))
-     | (capture("<command-args>(?<a>[\\s\\S]*?)</command-args>").a // "" | trim)
-     | select(. != "") ] | last // "") as $lastargs
-| ($lastargs != "" and ($lastargs | ascii_downcase | IN("clear", "stop", "off", "reset", "none", "cancel") | not)) as $active
+| (if $scope.condition == "" then 0 else 1 end) as $active
 | if $mode == "t" then
   # Mode t prints only the T row, from the rows on stdin (the hook runs it on
   # the rows appended since its cached parse; an empty family keeps the cache's).
@@ -142,16 +164,15 @@ elif $mode == "g" then
   # The host ends a native goal with a goal_status row whose met or failed is
   # true. The last such row after the latest goal start ends the goal; the
   # state of the last judge prompt before it is the goal's final judged state.
-  ([ range(0; $all | length) as $i | $all[$i]
-     | select(.type == "attachment" and (.attachment | type) == "object" and .attachment.type == "goal_status"
-              and (.attachment.met == true or .attachment.failed == true))
-     | select($i > ($goal_starts | last // -1)) | $i ] | last) as $end
+  $scope.end as $end
   | (if $end == null then "" else
       [ $all[$start:$end][] | select(.type == "assistant") | .message.content[]? | select(.type? == "tool_use")
         | if .name == "Agent" or .name == "Task" then (.input.prompt | strings) else codex_body end
         | select(judge_prompt and judge_id != "") | header("State") | select(test("^[A-Za-z0-9_.-]+$")) ]
       | last // "" end) as $frozen
-  | "G\t\(if $active then 1 else 0 end)\t\($lastargs | @base64)\t\(if $end == null then 0 else 1 end)\t\($frozen)" else
+  | (if ($goal_starts | length) == 0 then 1 else $selected[$start].line end) as $start_line
+  | ["G", $active, ($scope.condition | @base64), (if $end == null then 0 else 1 end), $frozen, $start_line] | @tsv
+else
   $all[$start:] as $rows
 | ([ $rows[] | select(.type == "user") | .message.content | arrays | .[]
      | select(.type? == "tool_result") | {id: .tool_use_id, text: (.content | texts)} ]) as $results
@@ -231,7 +252,7 @@ elif $mode == "g" then
       elif $output.verdicts[0] == $report.verdict and $length > $report.length then
         .[$output.id] |= . + {text: $output.text, length: $length}
       else . end)) as $judge_reports
-| "G\t\(if $active then 1 else 0 end)\t\($lastargs | @base64)",
+| "G\t\($active)\t\($scope.condition | @base64)",
   "T\t\($runner)",
   ([ $rows[] | select(.type == "assistant") | .cwd as $cwd
      | .message.content[]? | select(.type? == "tool_use" and .name == "Bash")

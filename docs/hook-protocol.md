@@ -603,9 +603,12 @@ agent saves its contract there with Write. `goal-contract-before-edit`
 when it has "Done when", "Metric", and "Pivot", and blocks other file edits
 until it exists. A valid contract file, `/goal clear`, or a marker older
 than one day ends the block.
-Repeating the same goal condition keeps the saved contract and frozen paths.
-A different condition or a clear command removes them. Other sessions
-keep their frozen paths.
+Repeating an active goal condition keeps the saved contract and frozen paths.
+Stop also keeps earlier judge verdicts, edits, and round approvals in scope.
+Setting a different condition or clearing the goal removes the saved contract
+and frozen paths. Setting a goal after a clear command or a host end starts a
+new judging scope even when the condition matches. Starting a goal leaves
+other sessions' state in place, even when their contracts are older than seven days.
 
 `goal-judges-before-stop` ignores a native `/goal` unless `run-goal` is
 installed or the session has a `.pending` marker or a contract. Without
@@ -624,7 +627,7 @@ more characters. An overseer whose usage note shows no tool calls cannot
 change a score; the judge's score stands. Judged paths freeze at goal start
 in `<session id>.paths`; later prompts append paths the contract adds but
 never drop one. Every file an Edit, Write, MultiEdit, or NotebookEdit
-call changed after the last `/goal` line must sit under a judged path
+call changed since this goal started must sit under a judged path
 (`goal-state.sh --unjudged`); a changed file left out blocks, and the block
 names it. Files outside a git work tree, ignored by git, gone, or in the
 state or judge folder do not count. Bash changes have their own Git
@@ -729,7 +732,7 @@ at once (partly met); a wait counter that cannot be written never excuses a
 met claim. A give-up that cannot rewrite a met retro blocks instead of
 allowing. The judge
 set, rubric hashes, and the contract hash freeze at the goal's first round
-(read from earlier judge prompts after the last `/goal` command), only
+(read from earlier judge prompts for this goal), only
 the latest round can pass, and a goal gets `RUN_GOAL_JUDGE_ROUNDS` (2) full rounds (a state judged by only some judges is a focused re-judge, capped by `RUN_GOAL_JUDGE_FOCUSED` (4), and uses no full round); with 3 or more judges, one judge may score `RUN_GOAL_JUDGE_SLACK` (1) under the minimum when every other judge meets it; when the cap is used up below the bar, the block says to file each unmet finding as a task and write `Goal result: partly met (N tasks filed: <ids>)`, which the hook allows, and it never asks for another round; only the owner raises the cap, with the env var or for one goal by typing a message that starts with "approve round N" or "approve N more rounds" (whole harness blocks such as `<system-reminder>` before the typed text are dropped first; tool results, hook feedback and the runner's own text never count). Only `Agent`
 or `Task` results and their background notifications (user, `attachment`,
 or `queue-operation` rows) count. A result with two verdict blocks counts
@@ -895,8 +898,8 @@ up. Such runs file a task and cite its id instead. It gives up after
 three blocks, so a goal can always end. It never deletes the contract: a
 retro often passes mid-goal (an earlier version deleted it on the first
 passing Stop, so a goal lost its contract four times in one run and a skill
-used later was no longer checked). The next `/goal` replaces the contract,
-and files older than seven days are removed.
+used later was no longer checked). Starting a different goal or clearing
+the goal removes that session's contract.
 When the host ends a native goal with a `goal_status` row whose `met` or
 `failed` is true (after the latest `/goal`), skills first used after that
 row belong to follow-up turns and need no retro line (issue 2120). Skills

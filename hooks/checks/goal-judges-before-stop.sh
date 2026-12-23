@@ -31,7 +31,7 @@
 # marker for this session. An existing contract always enters judging.
 #
 # **Scope** (issue #1403): every file an Edit, Write, MultiEdit, or
-# NotebookEdit call changed after the last `/goal` line must sit under a
+# NotebookEdit call changed during the current goal must sit under a
 # judged path (`goal-state.sh --unjudged`); a changed file left out blocks,
 # named in the message. Files outside a git work tree, ignored by git, gone,
 # or in the state or judge folder are not part of the change. Bash changes
@@ -378,21 +378,24 @@ G_ACTIVE=0
 G_ENDED=0
 G_FINAL=""
 G_ROW=""
+GOAL_START_LINE=1
 SEL=""
 [ -z "$TRANSCRIPT" ] ||
-  SEL="$(grep -F -e '<command-name>/goal</command-name>' -e '"goal_status"' "$TRANSCRIPT" 2>/dev/null || true)"
+  SEL="$(grep -nF -e '<command-name>/goal</command-name>' -e '"goal_status"' "$TRANSCRIPT" 2>/dev/null || true)"
 # A host goal_status row that ends the goal: select the judge prompts too, so
 # mode g can name the goal's final judged state.
 case "$SEL" in *'"met":true'* | *'"failed":true'*)
-  SEL="$(grep -F -e '<command-name>/goal</command-name>' -e '"goal_status"' -e 'GOAL-JUDGE-PROMPT' "$TRANSCRIPT" 2>/dev/null || true)" ;;
+  SEL="$(grep -nF -e '<command-name>/goal</command-name>' -e '"goal_status"' -e 'GOAL-JUDGE-PROMPT' "$TRANSCRIPT" 2>/dev/null || true)" ;;
 esac
 if [ -n "$SEL" ]; then
   G_ROW="$(hook_jq -R -r -n --argjson canon '{}' --arg lib "$LIB_REAL" --arg contract "$CONTRACT" --arg mode g -f "$VJQ" <<<"$SEL" 2>/dev/null || true)"
   G_ACTIVE="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $2; d=1}')"
   G_ENDED="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $4; d=1}')"
   G_FINAL="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $5; d=1}')"
+  GOAL_START_LINE="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $6; d=1}')"
 fi
 case "$G_FINAL" in *[!A-Za-z0-9_.-]*) G_FINAL="" ;; esac
+case "$GOAL_START_LINE" in "" | *[!0-9]*) GOAL_START_LINE=1 ;; esac
 SEL=""
 # Match goal-set-loads-run-goal before writing any state for a native goal.
 # An existing contract still gates even without a readable transcript.
@@ -431,22 +434,13 @@ count() { local n=0; [ -f "$1" ] && n="$(cat "$1" 2>/dev/null || echo 0)"; case 
 PROBLEMS=""
 SEP=$'\036'
 add() { PROBLEMS="$PROBLEMS$SEP$1"; }
-# The numbered lines of real /goal messages. Claude Code also writes a copy
-# of a message as an api-request-blob row, which can come much later and must
-# not move the goal's start (issue 2524).
-goal_line_rows() {
-  grep -nF '<command-name>/goal</command-name>' "$TRANSCRIPT" 2>/dev/null |
-    grep -vF '"type":"api-request-blob"'
-}
 # Files this goal changed (issue #1403): each file_path or notebook_path of
-# an Edit, Write, MultiEdit, or NotebookEdit call after the last /goal line,
+# an Edit, Write, MultiEdit, or NotebookEdit call since the goal started,
 # up to the host goal_status row that ended the goal when the hook judges
 # the final state. One grep first, so jq reads only the lines with a path.
 changed_files() {
   [ -n "$TRANSCRIPT" ] || return 0
-  local gl
-  gl="$(goal_line_rows | tail -1 | cut -d: -f1 || true)"
-  tail -n +"${gl:-1}" "$TRANSCRIPT" 2>/dev/null |
+  tail -n +"$GOAL_START_LINE" "$TRANSCRIPT" 2>/dev/null |
     awk -v ended="${ENDED_NOTE:+1}" 'ended && index($0, "\"goal_status\"") &&
       (index($0, "\"met\":true") || index($0, "\"failed\":true")) { exit } { print }' |
     grep -F -e '"file_path"' -e '"notebook_path"' |
@@ -648,11 +642,10 @@ if [ "$RUNNING" -gt 0 ]; then
   fi
 fi
 
-# Owner approvals of more rounds: only the owner's own typed messages after
-# the last /goal line. One grep first, so a session with none runs no jq.
+# Owner approvals of more rounds: only the owner's typed messages during
+# this goal. One grep first, so a session with none runs no jq.
 if [ -n "$TRANSCRIPT" ] && grep -qi 'approve' "$TRANSCRIPT" 2>/dev/null; then
-  GL="$(goal_line_rows | tail -1 | cut -d: -f1 || true)"
-  APPROVED="$(tail -n +"${GL:-1}" "$TRANSCRIPT" | grep -i 'approve' | hook_jq -R -r --argjson base "$ROUNDS" '
+  APPROVED="$(tail -n +"$GOAL_START_LINE" "$TRANSCRIPT" | grep -i 'approve' | hook_jq -R -r --argjson base "$ROUNDS" '
     (try fromjson catch null) | select(type == "object" and .type == "user")
     | select((.isMeta // false) == false and (.isCompactSummary // false) == false and .toolUseResult == null)
     | .message.content

@@ -9,6 +9,7 @@ describe("browser rules — three-browser model (#322)", () => {
   const browserTasks = read("templates/rules/browser-tasks.mdc");
   const ssoBackground = read("templates/rules/sso-background-work.mdc");
   const sharedRules = read("docs/shared-rules.md");
+  const instructions = read("templates/AGENTS.md");
 
   it("states the three browsers: user, one shared agents Chrome, one locked temp browser", () => {
     expect(browserTasks).toMatch(/at most three browsers/i);
@@ -39,5 +40,16 @@ describe("browser rules — three-browser model (#322)", () => {
 
   it("keeps the no-focus rule from #312", () => {
     expect(browserTasks).toMatch(/never raise or focus a window/i);
+  });
+
+  it.each([
+    { context: "In an Orca session", skill: "orca-cli" },
+    { context: "Outside Orca", skill: "agent-browser" },
+  ])("routes ordinary browser requests $context to $skill only", ({ context, skill }) => {
+    const routes = instructions.split("\n").filter((line) => line.startsWith(`- ${context}`));
+    expect(routes).toHaveLength(1);
+    const browserSkills = routes[0].match(/`(?:orca-cli|agent-browser)`/gu);
+    expect(browserSkills).toEqual([`\`${skill}\``]);
+    expect(browserTasks).toContain("For ordinary browser work, follow **Browser work** in the agent instructions.");
   });
 });

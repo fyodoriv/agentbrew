@@ -1454,7 +1454,7 @@ SH
   [ "$status" -eq 64 ]
   run upkeep-report --help
   [ "$status" -eq 0 ]
-  [[ "$output" == *"standard runners bill nothing"*"64 bad argument." ]]
+  [[ "$output" == *"standard runners bill nothing"*"64 bad argument. Missing GitHub merge counts appear under gaps." ]]
 }
 
 @test "upkeep-report: the table names the baseline, the last 4 weeks and the gaps" {

@@ -84,6 +84,8 @@ HOOK_BYPASS_PR_MERGE_PREFLIGHT=1 check 'bypass skips GitHub' 0 0 "$explicit" "$r
 check 'verified numbered request' 0 1 "$explicit" "$ready"
 grep -Fxq 42 "$GH_FIXTURE_RECEIPT"
 grep -Fxq github.com/fixture/repo "$GH_FIXTURE_RECEIPT"
+check 'verified request with global repo flag' 0 1 \
+  "gh -R github.com/fixture/repo pr merge 42 --squash --match-head-commit $head_sha" "$ready"
 check 'verified URL request' 0 1 "$url" "$(jq -c '.number = 73 | .url = "https://github.com/fixture/alternate/pull/73"' <<< "$ready")"
 grep -Fxq 73 "$GH_FIXTURE_RECEIPT"
 grep -Fxq github.com/fixture/alternate "$GH_FIXTURE_RECEIPT"

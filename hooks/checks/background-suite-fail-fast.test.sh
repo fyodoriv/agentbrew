@@ -95,6 +95,7 @@ check "pr 1373 run watch blocked" 2 "timeout 1800 gh run watch 46110246456 --rep
 check "bg run watch blocked" 2 "gh run watch 46110246456 --exit-status" true
 check "run watch no exit-status blocked" 2 "gh run watch 46110246456" false
 check "pr checks watch blocked" 2 "gh pr checks 1373 --repo fyodoriv/agentbrew --watch" true
+check "pr checks watch with global repo flag blocked" 2 "gh -R fixture/repo pr checks 42 --watch" true
 check "pr checks watch fail-fast blocked" 2 "gh pr checks 1373 --watch --fail-fast" false
 check "chained run watch blocked" 2 "cd repo && gh run watch 46110246456 --exit-status" false
 check "one-shot pr checks ok" 0 "gh pr checks 1373 --repo fyodoriv/agentbrew --json bucket" false

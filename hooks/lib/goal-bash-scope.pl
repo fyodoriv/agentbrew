@@ -1,7 +1,8 @@
 # Git evidence for goal-judges-before-stop. Never interpret a Bash command.
 # start: remember the initial checkout and its already dirty files.
 # prompt: freeze HEAD for additional judged trees, before later commits.
-# check: compare the live trees to those commits, including untracked files.
+# check: compare recorded trees to those commits. Git changes in incidental
+# Bash directories are advisory because a working directory proves no write.
 use strict;
 use warnings;
 use Cwd qw(abs_path);
@@ -33,7 +34,9 @@ sub changes {
         : git($root, 'ls-files', '-z', '--cached');
     my $new = git($root, 'ls-files', '-z', '--others', '--exclude-standard');
     die "cannot read Git changes" unless defined $tracked && defined $new;
-    return split /\0/, $tracked . $new;
+    # Keep tracked edits even if they sit under one of these directories.
+    my @untracked = grep { !m{\A(?:rust/target|wt\.noindex)/} } split /\0/, $new;
+    return (split(/\0/, $tracked), @untracked);
 }
 
 # A dirty path is exempt only while its original file is unchanged.
@@ -54,6 +57,8 @@ for my $path ($cwd, @paths, split /\n/, $ENV{GOAL_BASH_DIRS} // '') {
     chomp $root;
     $roots{$root} = 1;
 }
+# Roots added by this check have no baseline from goal start or judging.
+my %recorded = map { $_ => 1 } keys %$base;
 for my $root (sort keys %roots) {
     next if exists $base->{$root};
     my $head = git($root, 'rev-parse', '--verify', '-q', 'HEAD') // '';
@@ -71,12 +76,13 @@ if ($mode ne 'check') {
     exit;
 }
 
-my (@omitted, @scanned);
+my (@omitted, @advisory, @scanned);
 for my $root (sort keys %$base) {
-    last if @omitted == 10;
+    my $paths = $recorded{$root} ? \@omitted : \@advisory;
+    next if @$paths == 10;
     next unless -d $root;
     next if grep { $root eq $_ || index("$root/", "$_/") == 0 } @covered;
-    push @scanned, $root;
+    push @scanned, $root if $recorded{$root};
     my $entry = $base->{$root};
     die "invalid baseline" unless $entry->{head} =~ /\A[0-9a-f]*\z/;
     for my $name (changes($root, $entry->{head})) {
@@ -84,8 +90,8 @@ for my $root (sort keys %$base) {
         next if grep { $path eq $_ || index($path, "$_/") == 0 } @covered;
         next if exists $entry->{dirty}{$name} && $entry->{dirty}{$name} eq stamp($path);
         $path =~ s/[[:cntrl:]]/?/g;
-        push @omitted, $path;
-        last if @omitted == 10;
+        push @$paths, $path;
+        last if @$paths == 10;
     }
 }
 # Slow scans report omissions without holding Stop (#2192).
@@ -99,3 +105,4 @@ if (@omitted) {
     }
     print "$_\n" for @omitted;
 }
+print "advisory\t$_\n" for @advisory;

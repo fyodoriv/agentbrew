@@ -146,11 +146,11 @@ gh_pr_inline_body() {
     body="$(gh_pr_inline_flag_body "$command")" || body=""
   fi
   # A multi-line body (such as a heredoc) is present in the command itself.
-  if [ -z "$body" ] && [[ "$mode" == raw || "$command" == *$'\n'* ]] && grep -qE -- '--body([[:space:]]|=)' <<<"$command"; then
+  if [ -z "$body" ] && [ "$mode" != literal ] && [[ "$mode" == raw || "$command" == *$'\n'* ]] && grep -qE -- '--body([[:space:]]|=)' <<<"$command"; then
     body="$command"
   fi
   [ -n "$body" ] || return 1
-  if [ "$mode" = raw ]; then
+  if [ "$mode" = raw ] || [ "$mode" = literal ]; then
     printf '%s' "$body"
   else
     printf '%s' "$body" | sed 's/\\n/\n/g'
@@ -241,8 +241,8 @@ gh_pr_body_or_file() {
   gh_pr_body_with_mode "$1" "$2" expanded
 }
 
-# gh_pr_body_text COMMAND REPO_DIR
-# Prints raw body text. The caller expands \n.
+# gh_pr_body_text COMMAND REPO_DIR [literal]
+# Prints raw body text. Literal mode declines to return the full command.
 gh_pr_body_text() {
-  gh_pr_body_with_mode "$1" "$2" raw
+  gh_pr_body_with_mode "$1" "$2" "${3:-raw}"
 }

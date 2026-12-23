@@ -201,12 +201,20 @@ the panel cannot finish. Never lower the vendor requirement to pass.
    A research or Q&A goal with no repo writes its answer to
    `<state dir>/<session id>.answer.md` (next to the contract; the write is
    pre-approved) and judges that file.
+   For a delivery goal that ends with merges, list the absolute path
+   `<state dir>/<session id>.evidence.md` from the start. Put fresh PR
+   state, merge commit SHAs, suite `Ran` or `OK` lines, and the remaining
+   open tasks in that file before the first judge prompt. Put PR URLs in
+   the evidence file. Use stable local paths for other files the judges
+   need to grade. Avoid temporary worktrees that will be removed.
+   Run GitHub CLI readbacks outside the Bash sandbox when permitted.
+   The sandbox can block GitHub TLS.
    The first judge prompt after `/goal` saves the judged paths to
    `<state dir>/<session id>.paths`. Each later prompt appends the paths
    newly added to the `Judged paths:` line, and the state token and the
    overseer read the same list. So the list can grow mid-goal but never
-   shrink: a path removed from the line stays judged. A new `/goal` starts
-   a new list. Any run of `goal-judge-prompt.sh` counts, even one to
+   shrink: a path removed from the line stays judged. A different goal condition starts
+   a new list. Repeating the same condition keeps the saved contract and list. Any run of `goal-judge-prompt.sh` counts, even one to
    preview a rubric: finish the `Judged paths:` line (code files included)
    before the first run, because round-1 judges see only the paths listed
    then.

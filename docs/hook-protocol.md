@@ -555,8 +555,9 @@ agent saves its contract there with Write. `goal-contract-before-edit`
 when it has "Done when", "Metric", and "Pivot", and blocks other file edits
 until it exists. A valid contract file, `/goal clear`, or a marker older
 than one day ends the block.
-The frozen paths file belongs to one goal within the session. A new goal
-or a clear command removes it. Other sessions keep their frozen paths.
+Repeating the same goal condition keeps the saved contract and frozen paths.
+A different condition or a clear command removes them. Other sessions
+keep their frozen paths.
 
 `goal-judges-before-stop` ignores a native `/goal` unless `run-goal` is
 installed or the session has a `.pending` marker or a contract. Without
@@ -1312,15 +1313,12 @@ Use `HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP=1` to bypass this reminder.
 ## Ask the owner about owner-review PRs
 
 `owner-review-pr-needs-ask` (Stop) finds each PR that the session created
-or edited with `gh pr create` or `gh pr edit` and marked for the owner's
-review ("needs owner review", "owner should review", "do not merge without
-the owner", "owner's review"). Global flags between `gh` and `pr` (for example
-`gh -R owner/repo pr create` or `gh --repo=owner/repo pr edit 12`) do not hide
-the command. Only a command that runs `gh` counts; text inside quotes or a
-heredoc body (test fixtures, `printf` strings) does not.
-The hook checks titles and inline text in the command. It also uses the
-shared body reader for `-F`, `--body-file` and
-`--body "$(cat body.md)"`. The file must still be readable at Stop.
+or edited with `gh pr create` or `gh pr edit` when a title or body line starts
+with an explicit marker such as `Needs owner review` or `Owner should review`.
+A sentence that quotes the rule does not mark a PR. Global flags such as
+`gh -R owner/repo pr create` still count. The hook uses the shared body reader
+for inline text, `-F`, `--body-file`, and `--body "$(cat body.md)"`. A file
+read at Stop must still be readable.
 A PR that `gh pr view` reports as merged is skipped. Each other one must be
 put to the owner before the
 session stops: an `AskUserQuestion` call that names it (`#12` or

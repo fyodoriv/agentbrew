@@ -223,5 +223,33 @@ else
   FAIL=$((FAIL + 1))
   echo "  FAIL: only the edit that drops a path should warn once and name the paths file"
 fi
+# A delivery report remains judgeable after the checkout is gone.
+cat >"$paths_root/ja.md" <<'EOF'
+Field: testing
+Applies: delivery evidence
+Rubric:
+- Correct: capped at 6 on a gap.
+- Safe: capped at 5 on a hole.
+- Clear: capped at 6 on a mismatch.
+Scale: lowest line after caps.
+EOF
+delivery="$paths_root/delivery.contract.md"
+evidence="$paths_root/delivery.evidence.md"
+printf '%s\n' 'PR #10 MERGED' 'Merge commit: abc123' 'Suite: OK' 'Open tasks: none' >"$evidence"
+printf '%s\n' 'Judges: ja' "Judged paths: $evidence" >"$delivery"
+state_script="$DIR/../lib/goal-state.sh"
+if bash "$state_script" "$delivery" "$paths_root" >/dev/null; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1)); echo "  FAIL: a local delivery report remains judgeable"
+fi
+printf '%s\n' 'Judges: ja' "Judged paths: $paths_root/removed-worktree" >"$delivery"
+delivery_rc=0
+delivery_error="$(bash "$state_script" "$delivery" "$paths_root" 2>&1)" || delivery_rc=$?
+if [ "$delivery_rc" = 2 ] && grep -qF 'judged path missing' <<<"$delivery_error"; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1)); echo "  FAIL: a removed worktree must still block judging ($delivery_error)"
+fi
 echo "goal-judge-claims: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

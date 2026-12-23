@@ -121,7 +121,9 @@ def table(head, rows):
 def render(pre, streams, states):
     def state(r):
         # the row's own id wins; a closed task closes the rule or question that points at it
-        return states.get(r['id']) or states.get(r['task']) or r['status']
+        own = states.get(r['id'])
+        linked = states.get(r['task']) if r['kind'] in ('rule', 'question') else None
+        return own or linked or r['status']
     status = {r['id']: state(r) for r in pre}
     first = [(cell(r['what']), cell(r['owner']), cell(r['blocks'].replace(',', ', ')), cell(r['day1']),
               '%s %s' % (cell(r['task']), cell(status[r['id']])))

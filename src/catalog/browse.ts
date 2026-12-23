@@ -1,9 +1,11 @@
+import { existsSync } from "node:fs";
 import chalk from "chalk";
 import { getStateSources } from "../agentfile.js";
 import { loadAgentDefinitions } from "../core/agents.js";
 import { showSources } from "../sources.js";
 import { loadState } from "../state.js";
 import type { AgentBrewState } from "../types.js";
+import { ORCA_SKILL_SOURCE, orcaSkillPath } from "./orca-skills.js";
 import type {
   Catalog,
   CatalogClaudePlugin,
@@ -48,7 +50,10 @@ function collectFilteredBuiltinSkills(
     .filter((s) => isVisibleByDeprecation(s, includeDeprecated) && matchesBuiltinSkill(s, search))
     .map((s) => ({
       ...s,
-      installed: installedBySource.get(s.source)?.has(s.name) ?? false,
+      installed:
+        s.source === ORCA_SKILL_SOURCE
+          ? existsSync(orcaSkillPath(s.name))
+          : (installedBySource.get(s.source)?.has(s.name) ?? false),
     }));
 }
 

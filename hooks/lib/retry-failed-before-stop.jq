@@ -39,15 +39,17 @@ def unique_by_id: group_by(.id) | map(select(length == 1) | .[0]) | INDEX(.id);
 | [ $calls | to_entries[] | .key as $i | .value as $c
     | select($unique_calls[$c.id] != null)
     | $unique_results[$c.id] as $r
-    | select($r != null) | { i: $i, name: $c.name, input: $c.input, failed: $r.failed, denied: $r.denied } ] as $done
+    | select($r != null) | { i: $i, id: $c.id, name: $c.name, input: $c.input, failed: $r.failed, denied: $r.denied } ] as $done
 | [ $done[] | select(.failed and (.denied | not)) | . as $f
+    | select(any($reported | split("\n")[]; . == $f.id) | not)
     | select(any($done[];
         .i > $f.i and .name == $f.name and (.name | valid_tool_name)
         and ($f.input | type == "object") and (.input | type == "object")
         and .input == $f.input and (.denied or (.failed | not))) | not) ]
 | if length == 0 then empty else
-    "Unresolved tool failures this turn: "
-    + (map(.name | safe_name) | unique | join(", "))
-    + ". Retry only authorized actions that are safe to repeat. "
-    + "Verify an uncertain outcome first, or report what is unresolved."
+    { ids: map(.id),
+      reason: ("Unresolved tool failures this turn: "
+        + (map(.name | safe_name) | unique | join(", "))
+        + ". Retry only authorized actions that are safe to repeat. "
+        + "Verify an uncertain outcome first, or report what is unresolved.") }
   end

@@ -104,6 +104,14 @@ test("requires the same resolved model digest", async () => {
   } finally {
     rmSync(absent.root, { recursive: true, force: true });
   }
+  const gone = fakeModelFixture();
+  try {
+    const lost = runBaseline(gone, { FAKE_CHAT_MODEL_GONE: "1" });
+    assert.notEqual(lost.status, 0, "a model that disappears mid-run is an error");
+    assert.doesNotMatch(lost.stdout, /skipped:/);
+  } finally {
+    rmSync(gone.root, { recursive: true, force: true });
+  }
   const receipt = makeReceipt(await evaluate("", async () => "POST"), digest, "c".repeat(64));
   const hash = createHash("sha256").update(receipt).digest("hex");
   assert.throws(() => readReceipt(receipt, hash, "b".repeat(64), "c".repeat(64)), /identity mismatch/);
@@ -176,11 +184,13 @@ console.log = (...args) => {
   originalLog(...args);
 };
 let generation = 0;
+let lookups = 0;
 globalThis.fetch = async (url) => {
   const kind = String(url).endsWith("/api/tags") ? "metadata" : "generation";
   appendFileSync(process.env.FAKE_CHAT_REQUESTS, JSON.stringify({ kind }) + "\\n");
   if (process.env.FAKE_CHAT_DELAY) await new Promise((resolve) => setTimeout(resolve, 25));
   if (kind === "metadata" && process.env.FAKE_CHAT_NO_MODEL) return { ok: true, json: async () => ({ models: [] }) };
+  if (kind === "metadata" && process.env.FAKE_CHAT_MODEL_GONE && lookups++) return { ok: true, json: async () => ({ models: [] }) };
   if (kind === "metadata") return { ok: true, json: async () => ({ models: [{ name: "qwen3:32b", digest: "a".repeat(64) }] }) };
   generation += 1;
   if (generation === 1 && process.env.FAKE_CHAT_CLAIM_SIGNAL) {

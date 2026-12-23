@@ -84,7 +84,8 @@ origin_repo() {
   url="${url%.git}"
   case "$url" in
     *://*) ;;
-    *:*) url="ssh://${url/:/\/}" ;;
+    # Bash 3.2 (macOS /bin/bash) keeps the backslash of ${url/:/\/}.
+    *:*) url="ssh://${url%%:*}/${url#*:}" ;;
     *) return 1 ;;
   esac
   [[ "$url" =~ ^(https?|ssh|git)://([^/@[:space:]]+@)?([[:alnum:]_.-]+(:[0-9]+)?)/([^/[:space:]]+/[^/[:space:]]+)$ ]] || return 1

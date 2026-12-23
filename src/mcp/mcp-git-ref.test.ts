@@ -216,12 +216,15 @@ describe("cloneOrUpdateRepo pins the exact ref (real git)", () => {
       dir = cloneOrUpdateRepo(source, "gitdir-env", "feature");
       expect(git(dir, "--git-dir=.git", "rev-parse", "HEAD")).toBe(feature);
       cloneOrUpdateRepo(source, "gitdir-env", "main");
-      // No ref: `mcp update` runs fetch --tags and pull, which must stay in the cache too.
+      expect(git(dir, "--git-dir=.git", "rev-parse", "HEAD")).toBe(main);
+      writeFileSync(join(source, "which.txt"), "after main was pinned\n");
+      git(source, "--git-dir=.git", "commit", "--quiet", "-am", "advance main");
+      // No ref: the cache must pull a new commit even when it inherits GIT_DIR.
       cloneOrUpdateRepo(source, "gitdir-env");
     } finally {
       delete process.env.GIT_DIR;
     }
-    expect(head(dir)).toBe(main);
+    expect(head(dir)).toBe(head(source));
     expect(git(victim, "rev-parse", "refs/heads/main")).toBe(unpushed);
     expect(git(victim, "symbolic-ref", "HEAD")).toBe("refs/heads/main");
   });

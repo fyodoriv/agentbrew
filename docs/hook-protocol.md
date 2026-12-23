@@ -2053,6 +2053,10 @@ source scripts. A difference alone cannot tell which copy is newer.
 Check that the listed source is a trusted checkout on current `main`.
 Run the printed repair command (`cd <source> && npm run build && node dist/cli.js sync`).
 It deploys the checkout's scripts to `~/.claude/codeassist/hooks-scripts/`.
+Sync leaves identical files in place. For a changed check, dispatcher or
+library file, it writes a temporary file beside the destination, sets its
+permissions and renames it into place. A running hook can finish reading
+the previous file.
 It leaves the pinned runtime in place. Update your launcher before using
 it again, or it can overwrite the repaired scripts.
 

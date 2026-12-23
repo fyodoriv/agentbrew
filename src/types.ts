@@ -142,6 +142,8 @@ export interface McpServerEntry {
   headers?: Record<string, string>;
 }
 
+export type CodexHeaderReceipts = Record<string, Record<string, string>>;
+
 /** Pluggable adapter for reading/writing MCP server configs in different file formats.
  *  Each format (JSON map, YAML extensions, TOML, desktop array) gets its own adapter. */
 export interface McpFormatAdapter {
@@ -150,7 +152,13 @@ export interface McpFormatAdapter {
 
   /** Write the full entries record back to the config file. */
   writeEntries(configPath: string, entries: Record<string, Record<string, unknown>>, mcpKey: string): void;
-  writeChanges?(configPath: string, mcpKey: string, changes: Map<string, Record<string, unknown> | undefined>): void;
+  writeChanges?(
+    configPath: string,
+    mcpKey: string,
+    changes: Map<string, Record<string, unknown> | undefined>,
+    headerReceipts?: CodexHeaderReceipts,
+  ): void;
+  readHeaderReceipts?(configPath: string): CodexHeaderReceipts | undefined;
 
   /** Convert an McpServer to the format-specific entry object. */
   toEntry(server: McpServer, agentName: string): Record<string, unknown>;

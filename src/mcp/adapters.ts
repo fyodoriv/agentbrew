@@ -1,10 +1,11 @@
 // Pattern: Adapter (Gamma et al. 1994, Design Patterns). See VISION.md "Pattern conformance index".
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { sync as writeFileSync } from "write-file-atomic";
 import { contentHash } from "../manifest.js";
 import { isManagedMemoryServer } from "../memory/enable.js";
-import type { AgentConfig, McpFormatAdapter, McpServer, McpServerEntry } from "../types.js";
+import type { AgentConfig, CodexHeaderReceipts, McpFormatAdapter, McpServer, McpServerEntry } from "../types.js";
 import { expandHome } from "../utils.js";
 import { applyEntryUpdate, convertEnvVars, toCanonical } from "./env-vars.js";
 import {
@@ -19,9 +20,8 @@ import {
   readTomlStrict,
   setServers,
   writeMcpJson,
-  writeToml,
 } from "./mcp.js";
-import { editTomlServers } from "./toml-server-edits.js";
+import { editTomlServers, readTomlHeaderReceipts, writeTomlHeaderReceipts } from "./toml-server-edits.js";
 
 // Slice 4b of `delegate-mcp-to-mcpm`: the `claude mcp add-json` /
 // `claude mcp remove` CLI bridge (`ClaudeAdapter.syncViaCli`,
@@ -528,8 +528,7 @@ function toCodexRemoteEntry(server: McpServer, url: string): Record<string, unkn
  * Codex `config.toml` (`[mcp_servers.<name>]` tables). Codex stays in
  * `MCP_INTERSECTION_AGENTS`, so stdio servers reach it through
  * `mcpm client edit`. This adapter writes the remote HTTPS servers that
- * `requiresNativeHttpTransport` withholds from mcpm, and rewrites the whole
- * file (other top-level keys preserved) the same way `model-sync` does.
+ * `requiresNativeHttpTransport` withholds from mcpm.
  */
 class TomlAdapter extends JsonAdapter {
   override readEntries(configPath: string, mcpKey: string): Record<string, Record<string, unknown>> {
@@ -537,9 +536,38 @@ class TomlAdapter extends JsonAdapter {
   }
 
   override writeEntries(configPath: string, entries: Record<string, Record<string, unknown>>, mcpKey: string): void {
-    const config = readTomlStrict(configPath);
-    setServers(config, entries as Record<string, McpServerEntry>, mcpKey);
-    writeToml(configPath, config);
+    const before = this.readEntries(configPath, mcpKey);
+    const changes = new Map<string, JsonEntry | undefined>();
+    for (const name of new Set([...Object.keys(before), ...Object.keys(entries)])) {
+      if (!isDeepStrictEqual(before[name], entries[name])) changes.set(name, entries[name]);
+    }
+    if (changes.size > 0) this.writeChanges(configPath, mcpKey, changes);
+  }
+
+  protected readText(configPath: string): string {
+    return existsSync(configPath) ? readFileSync(configPath, "utf-8") : "";
+  }
+
+  readHeaderReceipts(configPath: string): CodexHeaderReceipts | undefined {
+    return readTomlHeaderReceipts(this.readText(configPath));
+  }
+
+  writeChanges(
+    configPath: string,
+    mcpKey: string,
+    changes: Map<string, JsonEntry | undefined>,
+    headerReceipts?: CodexHeaderReceipts,
+  ): void {
+    const text = this.readText(configPath);
+    const receipts = headerReceipts ?? readTomlHeaderReceipts(text);
+    for (const [name, entry] of changes) {
+      if (receipts && !entry?.url) delete receipts[name];
+    }
+    const edited = changes.size > 0 ? editTomlServers(text, mcpKey, changes) : text;
+    const next = receipts ? writeTomlHeaderReceipts(edited, receipts) : edited;
+    if (text === next) return;
+    mkdirSync(dirname(configPath), { recursive: true });
+    writeFileSync(configPath, next, { encoding: "utf-8", mode: existsSync(configPath) ? undefined : 0o600 });
   }
 
   override toEntry(server: McpServer, agentName: string): Record<string, unknown> {
@@ -575,12 +603,9 @@ class TomlAdapter extends JsonAdapter {
   }
 
   override removeServer(configPath: string, serverName: string, mcpKey: string): boolean {
-    const config = readTomlStrict(configPath);
-    const servers = getServers(config, mcpKey);
+    const servers = this.readEntries(configPath, mcpKey);
     if (!servers[serverName]) return false;
-    delete servers[serverName];
-    setServers(config, servers, mcpKey);
-    writeToml(configPath, config);
+    this.writeChanges(configPath, mcpKey, new Map([[serverName, undefined]]));
     return true;
   }
 }
@@ -603,14 +628,10 @@ class OrcaCodexAdapter extends TomlAdapter {
     }
   }
 
-  writeChanges(configPath: string, mcpKey: string, changes: Map<string, Record<string, unknown> | undefined>): void {
+  protected override readText(configPath: string): string {
     const stat = lstatSync(configPath, { throwIfNoEntry: false });
     if (stat && !stat.isFile()) throw new Error("The Orca Codex config must be a regular file.");
-    const text = stat ? readFileSync(configPath, "utf-8") : "";
-    writeFileSync(configPath, editTomlServers(text, mcpKey, changes), {
-      encoding: "utf-8",
-      mode: stat ? stat.mode & 0o7777 : 0o600,
-    });
+    return stat ? readFileSync(configPath, "utf-8") : "";
   }
 }
 

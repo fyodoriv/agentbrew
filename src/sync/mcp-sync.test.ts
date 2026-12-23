@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as catalog from "../catalog/types.js";
 import { createTestContext } from "../core/context.js";
-import type { Manifest } from "../manifest.js";
+import { contentHash, type Manifest } from "../manifest.js";
 import { makeMcpAgentDef } from "../test-utils/mcp-fixtures.js";
 import type { AgentBrewState, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
@@ -318,7 +318,7 @@ describe("syncMcpServers", () => {
       mcpServers: [],
       catalogVersion: "0.1.0",
     };
-    enableMemoryInState(state);
+    const memory = enableMemoryInState(state);
     const path = expandHome("~/.codex/config.toml");
     const before = '[mcp_servers.mcpm_memory]\ncommand = "mcpm"\nargs = ["run", "memory"]\nenabled_tools = []\n';
     configFiles[path] = before;
@@ -331,6 +331,161 @@ describe("syncMcpServers", () => {
 
     await syncMcpServers({ quiet: true, prune: true }, ctx);
     expect(configFiles[path]).toBe(before);
+
+    configFiles[path] += `\n[mcp_servers.memory]\nurl = "${memory.url}"\n`;
+    await syncMcpServers({ quiet: true, prune: true, dryRun: true }, ctx);
+    expect(configFiles[path]).toContain("[mcp_servers.memory]");
+    await syncMcpServers({ quiet: true }, ctx);
+    const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
+    expect(adapter.readEntries(path, "mcp_servers")).toEqual({
+      mcpm_memory: { command: "mcpm", args: ["run", "memory"], enabled_tools: [] },
+    });
+    expect(configFiles[path]).toContain(before);
+  });
+
+  it.each([
+    { setting: 'http_headers = { "X-Team" = "team-fixture" }' },
+    { setting: 'enabled_tools = ["search"]' },
+  ])("keeps a customized native memory entry with $setting", async ({ setting }) => {
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+    };
+    const memory = enableMemoryInState(state);
+    const path = expandHome("~/.codex/config.toml");
+    const before = [
+      "[mcp_servers.mcpm_memory]",
+      'command = "mcpm"',
+      'args = ["run", "memory"]',
+      "enabled = false",
+      "",
+      "[mcp_servers.memory]",
+      `url = "${memory.url}"`,
+      setting,
+      "",
+    ].join("\n");
+    configFiles[path] = before;
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+    const ctx = createTestContext(state);
+    const warn = vi.fn();
+    ctx.logger.warn = warn;
+
+    await syncMcpServers({ quiet: true }, ctx);
+    expect(configFiles[path]).toBe(before);
+    expect(warn.mock.calls.flat()).toContain(
+      'Codex MCP "memory" kept the customized native entry alongside the restricted "mcpm_memory" wrapper.',
+    );
+  });
+
+  it("keeps comments outside the updated terminal Codex table", async () => {
+    const path = expandHome("~/.codex/config.toml");
+    const before = [
+      "# User settings",
+      'model = "user-model" # User model',
+      "",
+      "[mcp_servers.remote]",
+      'url = "https://example.com/old"',
+      "",
+      "# User server",
+      "[mcp_servers.other]",
+      'command = "example" # User launch',
+      "",
+    ].join("\n");
+    configFiles[path] = before;
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [makeServer({ name: "remote", url: "https://example.com/new" })],
+      catalogVersion: "0.1.0",
+    };
+    await syncMcpServers({ quiet: true }, createTestContext(state));
+    expect(configFiles[path]).toBe(before.replace("/old", "/new"));
+  });
+
+  it.each(["failed manifest save", "rollback"])("retires owned Codex headers after %s", async (scenario) => {
+    const server = makeServer({
+      name: "remote",
+      source: "agentfile",
+      url: "https://example.com/mcp",
+      headers: { Authorization: "Bearer ${MANAGED_FIXTURE}" },
+    });
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [server],
+      catalogVersion: "0.1.0",
+    };
+    const path = expandHome("~/.codex/config.toml");
+    const manifestPath = expandHome("~/.config/agentbrew/manifest.json");
+    configFiles[path] = '# Keep this comment\n[mcp_servers.remote]\nurl = "https://example.com/mcp"\n';
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+
+    if (scenario === "failed manifest save") {
+      mockWriteFileSync.mockImplementation((file, data) => {
+        if (String(file) === manifestPath) throw new Error("Fixture manifest write failed");
+        configFiles[String(file)] = String(data);
+      });
+    }
+    await syncMcpServers({ quiet: true }, createTestContext(state));
+    const snapshot = configFiles[path];
+    expect(snapshot).toContain('bearer_token_env_var = "MANAGED_FIXTURE"');
+    const nextState = { ...state, mcpServers: [{ ...server, headers: undefined }] };
+    const next = createTestContext(nextState);
+    if (scenario === "rollback") {
+      await syncMcpServers({ quiet: true }, next);
+      expect(configFiles[path]).not.toContain("bearer_token_env_var");
+      configFiles[path] = snapshot;
+    } else {
+      expect(mockWriteFileSync.mock.calls.some(([file]) => String(file) === manifestPath)).toBe(true);
+      expect(configFiles[manifestPath]).toBeUndefined();
+    }
+
+    const warn = vi.fn();
+    next.logger.warn = warn;
+    await syncMcpServers({ quiet: true }, next);
+
+    expect(configFiles[path]).not.toContain("bearer_token_env_var");
+    expect(configFiles[path]).toContain("# Keep this comment");
+    expect(warn.mock.calls.flat().join("\n")).not.toContain("unknown ownership");
+  });
+
+  it("uses legacy header receipts without claiming a hand-set replacement", async () => {
+    const url = "https://example.com/mcp";
+    const server = makeServer({ name: "managed", url });
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [server, { ...server, name: "manual" }],
+      catalogVersion: "0.1.0",
+    };
+    const path = expandHome("~/.codex/config.toml");
+    configFiles[path] = [
+      "[mcp_servers.managed]",
+      `url = "${url}"`,
+      'bearer_token_env_var = "OLD_FIXTURE"',
+      "[mcp_servers.manual]",
+      `url = "${url}"`,
+      'bearer_token_env_var = "OWNER_FIXTURE"',
+      "",
+    ].join("\n");
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+    const receipt = { bearer_token_env_var: contentHash(JSON.stringify([url, "OLD_FIXTURE"])) };
+    const manifest: Manifest = { hashes: {}, codexMcpHeaders: { [path]: { managed: receipt, manual: receipt } } };
+    const ctx = { ...createTestContext(state), manifest };
+    await syncMcpServers({ quiet: true }, ctx);
+
+    const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
+    expect(adapter.readEntries(path, "mcp_servers")).toEqual({
+      managed: { url },
+      manual: { url, bearer_token_env_var: "OWNER_FIXTURE" },
+    });
   });
 
   it("retires only agentbrew-written Codex auth and warns about unknown ownership", async () => {

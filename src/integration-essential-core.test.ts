@@ -118,6 +118,9 @@ import { fix as fixDrift } from "./repair.js";
 import { defaultState, getStatePath, loadState, saveState } from "./state.js";
 import { addMcpServer, syncMcpServers } from "./sync/mcp-sync.js";
 import { loadSharedRules, saveSharedRules, syncRules } from "./sync/rules-sync.js";
+import { buildSyncModules, runSyncParallel } from "./sync-runner.js";
+import { makeMcpAgentDef } from "./test-utils/mcp-fixtures.js";
+import type { McpServer } from "./types.js";
 
 // ── Setup / teardown ────────────────────────────────────────────────────────
 
@@ -255,6 +258,46 @@ describe("essential core: cross-agent sync (US 02–06, US 20)", () => {
     const augmentRules = (await import("node:fs")).readFileSync(join(TEST_HOME, ".augment", "guidelines.md"), "utf-8");
     expect(augmentRules).toContain("Use conventional commits");
     expect(augmentRules).not.toContain("\nold\n");
+  });
+
+  it("retires a managed Codex bearer setting after full sync adds a model above its receipt", async () => {
+    const codexDir = join(TEST_HOME, ".codex");
+    const configPath = join(codexDir, "config.toml");
+    mkdirSync(codexDir, { recursive: true });
+    writeFileSync(configPath, '[mcp_servers.remote]\nurl = "https://example.com/mcp"\n');
+    const remote: McpServer = {
+      name: "remote",
+      url: "https://example.com/mcp",
+      command: "",
+      args: [],
+      env: {},
+      source: "user",
+      headers: { Authorization: "Bearer ${CODEX_TEST_BEARER}" },
+    };
+    const state = {
+      ...defaultState(),
+      agents: [makeMcpAgentDef("codex")],
+      defaultModel: "fixture-model",
+      mcpServers: [remote],
+    };
+    const modules = buildSyncModules({ quiet: true });
+    const options = { skipGlobalAgentfile: true, installAgentfileItems: false };
+    try {
+      saveState(state);
+      await runSyncParallel(modules, options);
+      const deployed = readFileSync(configPath, "utf-8");
+      expect(deployed).toMatch(/^model = "fixture-model"\n# agentbrew MCP header receipts: /);
+      expect(deployed).toContain('bearer_token_env_var = "CODEX_TEST_BEARER"');
+
+      saveState({ ...state, mcpServers: [{ ...remote, headers: undefined }] });
+      await runSyncParallel(modules, options);
+      const updated = readFileSync(configPath, "utf-8");
+      expect(updated).not.toContain("bearer_token_env_var");
+      expect(updated).toContain('model = "fixture-model"');
+      expect(updated.match(/# agentbrew MCP header receipts:/g)).toHaveLength(1);
+    } finally {
+      rmSync(codexDir, { recursive: true, force: true });
+    }
   });
 });
 

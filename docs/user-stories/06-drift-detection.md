@@ -108,10 +108,12 @@ read-only, so `agentbrew sync` reports a write error for goose on this path.
 
 A same-endpoint Codex update keeps hand-set headers and bearer settings.
 When agentbrew specifies a header, its value takes precedence for that name.
-Sync records the HTTP headers and bearer settings it writes in the local
-manifest. If a header or bearer setting disappears from the Agentfile, sync
-removes it when the record matches the deployed value. If ownership is unclear,
-sync keeps the field and warns with the server and field names.
+Sync saves fingerprints for managed headers and bearer settings in a comment
+in `config.toml`. Config rollback restores the fingerprints with the settings.
+Sync reads older records from the local manifest when the comment is absent.
+If a header or bearer setting disappears from the Agentfile, sync removes it
+when its fingerprint matches. If ownership is unclear, sync keeps the field
+and warns with the server and field names.
 
 If a Codex entry already has a native `http_headers_helper`, the native MCP
 update refuses changes to that entry's URL or Authorization settings and

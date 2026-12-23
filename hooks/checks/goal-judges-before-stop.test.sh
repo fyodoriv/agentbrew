@@ -1044,12 +1044,12 @@ printf -- '- 2026-11-20 session calf state %s: 9/10. Caught: x. Missed: y.\n' "$
 expect "calibration notes with no Rubric <sha> line after a round block" 2 "$(run calf)"
 check "that block names the floor" grep -q 'below the rubric floor' <(run_out calf)
 check "that block does not claim the contract or a rubric changed" bash -c '! grep -q "changed after" <<<"$1"' _ "$(run_out calf)"
-# An unreadable folder makes goal-state.sh exit with no message. That still blocks.
+# An unreadable judged folder blocks and reports its path.
 if [ "$(id -u)" != 0 ]; then
   goal silent "Goal result: met (3/3 met)"
   mkdir -p "$ROOT/work-silent/locked"; chmod 000 "$ROOT/work-silent/locked"
-  expect "a state check that fails with no message blocks" 2 "$(run silent)"
-  check "that block says the state check failed" grep -q 'state check failed with no message' <(run_out silent)
+  expect "an unreadable judged folder blocks" 2 "$(run silent)"
+  check "that block names the unreadable judged path" grep -Fq "cannot read judged path: $ROOT/work-silent" <(run_out silent)
   chmod 755 "$ROOT/work-silent/locked"
 fi
 
@@ -1734,8 +1734,50 @@ check "the block says the judge prompts are not exact" grep -q "ja's prompt is n
 unset RUN_GOAL_STATE_RACY
 }
 
+group_path_read() {
+  local contract="$RUN_GOAL_STATE_DIR/read.contract.md"
+  local first="$ROOT/work-read" second="$ROOT/other-read" output rc
+  goal read "Fixture"
+  mkdir -p "$second" "$first/locked"
+  printf 'second\n' >"$second/other.txt"
+  printf 'Done when\nMetric\nPivot\nJudges: ja, jb, jc\nJudged paths: %s, %s\n' "$first" "$second" >"$contract"
+  # Use a failed traversal so this case is independent of the runner's UID.
+  local fixture_bin="$ROOT/bin"
+  mkdir -p "$fixture_bin"
+  cat >"$fixture_bin/find" <<'STUB'
+#!/bin/bash
+if [ "$1" = "$FAIL_FIND_PATH" ]; then
+  printf 'find: %s/locked: Permission denied\n' "$1" >&2
+  exit 1
+fi
+exec "$REAL_FIND" "$@"
+STUB
+  chmod +x "$fixture_bin/find"
+  bash "$STATE_SH" "$contract" >"$ROOT/readable"
+  check "two readable paths produce a token" grep -q '^gs3-' "$ROOT/readable"
+  local path
+  for path in "$first" "$second"; do
+    rc=0
+    output="$(env -u BASH_ENV -u ENV REAL_FIND="$(command -v find)" FAIL_FIND_PATH="$path" \
+      PATH="$fixture_bin:$PATH" bash "$STATE_SH" "$contract" 2>"$ROOT/find-error")" || rc=$?
+    expect "a failed judged directory read exits 2 ($path)" 2 "$rc"
+    expect "a failed judged directory read prints no token ($path)" "" "$output"
+    check "a failed judged directory read names its path ($path)" grep -Fq "$path" "$ROOT/find-error"
+  done
+  if [ "$(id -u)" != 0 ]; then
+    local file="$first/app.txt"
+    chmod 000 "$file"
+    rc=0
+    output="$(bash "$STATE_SH" "$contract" 2>"$ROOT/file-error")" || rc=$?
+    chmod 644 "$file"
+    expect "an unreadable judged file exits 2" 2 "$rc"
+    expect "an unreadable judged file prints no token" "" "$output"
+    check "an unreadable judged file is named" grep -Fq "cannot open judged file: $file" "$ROOT/file-error"
+  fi
+}
+
 # Slowest groups first, so the last groups to start are short ones.
-ALL_GROUPS="scope rounds giveup2 round10 round6 giveup models background_wait scores nextstep background notify cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin editscope labels overseer"
+ALL_GROUPS="scope path_read rounds giveup2 round10 round6 giveup models background_wait scores nextstep background notify cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin editscope labels overseer"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

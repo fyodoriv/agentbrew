@@ -379,7 +379,7 @@ export function parseArgs(argv) {
     only: one("--case"),
     repeat: repeatCount(argv),
     model: one("--model", "sonnet"),
-    grader: one("--grader", "ollama:chat:qwen3:4b"),
+    grader: one("--grader", "ollama:chat:qwen3:14b"),
     out: one(
       "--out",
       join(ROOT, "node_modules", ".cache", "skill-eval", `${new Date().toISOString().replace(/[:.]/g, "-")}.json`),

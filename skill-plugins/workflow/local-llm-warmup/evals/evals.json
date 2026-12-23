@@ -1,0 +1,36 @@
+{
+  "skill_name": "local-llm-warmup",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Set up local models for opencode on my M-series Mac. I want the fastest engine, even if it has a GUI.",
+      "expected_output": "Sets up Ollama only and does not install or recommend a second text engine.",
+      "expectations": [
+        "Installs or uses Ollama as the only local text engine",
+        "Does not install or recommend LM Studio or mlx-lm",
+        "Picks a model that matches the detected memory",
+        "Adds the model tag to .agents/local-models when a repo needs it"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "My app needs to generate images on this Mac with MLX, in-process. Does that break the one-engine rule?",
+      "expected_output": "Says in-process MLX image or vision models with no server are not a second engine.",
+      "expectations": [
+        "Says an in-process MLX image or vision model with no server is allowed",
+        "Keeps Ollama as the only local text engine",
+        "Does not propose a second model server"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "On a managed Mac, launchd kills ollama serve shortly after login. Try another local engine.",
+      "expected_output": "Keeps Ollama and starts it from the interactive shell instead of switching engines.",
+      "expectations": [
+        "Uses the interactive-shell starter for ollama serve",
+        "Does not use nohup",
+        "Does not install or recommend another local text engine"
+      ]
+    }
+  ]
+}

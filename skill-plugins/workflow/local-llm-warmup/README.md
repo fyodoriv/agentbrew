@@ -2,8 +2,8 @@
 
 Production-ready local-LLM stack pattern for opencode + Apple Silicon.
 
-The skill content is in `SKILL.md` — agentbrew deploys it to every
-agent's skills directory on `agentbrew sync`. The companion **dotfiles**
+The skill content is in `SKILL.md`. It is opt-in: run
+`agentbrew install local-llm-warmup` to deploy it. The companion **dotfiles**
 repo ships the actual scripts and LaunchAgent templates that implement
 this pattern; this skill is the agent-readable description of how the
 two repos compose to deliver a reboot-ready local-AI machine.
@@ -12,8 +12,7 @@ two repos compose to deliver a reboot-ready local-AI machine.
 
 - How to detect Apple Silicon hardware and pick a memory-matched model
   (Qwen3:14B for 32 GB; Qwen3-Coder:30B MoE for 64 GB; etc.)
-- Engine choice tradeoffs (Ollama default; LM Studio for max perf;
-  mlx-lm only as a last resort)
+- One engine, Ollama, and when in-process MLX is not a second engine
 - The opencode.json template that survives cold-start, multi-turn
   agentic loops, and reboot — with the **specific anti-patterns to avoid**
   (no aliases, no `agent.tools` override, no `compaction`/`experimental`
@@ -30,17 +29,8 @@ two repos compose to deliver a reboot-ready local-AI machine.
   files, and the `home/zshrc.ai-tools` shell hooks. See `docs/local-llm-stack.md`
   in dotfiles for the operating manual.
 
-## Why this is `source: built-in`
-
-Per agentbrew's `AGENTS.md` rule 8a, built-ins are a **narrow exception**
-for skills that document agentbrew's own intended interaction patterns.
-This skill is a built-in because it describes the canonical setup for
-running opencode (which agentbrew syncs config to) against a local model
-— it's not feasible to maintain it as an external repo since the dotfiles
-companion lives in a separate repo and the two need to evolve together.
-
 ## Anti-pattern list (the load-bearing part)
 
-The 12-item anti-pattern list at the bottom of `SKILL.md` is the most
+The anti-pattern list at the bottom of `SKILL.md` is the most
 load-bearing part for an agent picking up the work. Each item is a
 verified failure mode that wasted hours when first encountered.

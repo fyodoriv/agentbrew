@@ -62,9 +62,12 @@ fi
 
 # Check if title has BATCH/CROSS-TEAM prefix — if so, the agent has
 # explicitly acknowledged cross-team, allow.
-TITLE=$(printf '%s' "$COMMAND" | sed -nE 's/.*--title[[:space:]]+"([^"]*)".*/\1/p' | head -1)
+first_title() {
+  sed -nE -e "s/$1/\\1/" -e 't found' -e 'b' -e ':found' -e 'p' -e 'q' <<<"$COMMAND"
+}
+TITLE=$(first_title '.*--title[[:space:]]+"([^"]*)".*')
 if [ -z "$TITLE" ]; then
-  TITLE=$(printf '%s' "$COMMAND" | sed -nE "s/.*--title[[:space:]]+'([^']*)'.*/\1/p" | head -1)
+  TITLE=$(first_title ".*--title[[:space:]]+'([^']*)'.*")
 fi
 if grep -qiE '^\[(BATCH|CROSS.TEAM)\]' <<<"$TITLE"; then
   verdict_bypass "$HOOK_ID" "title has explicit [BATCH]/[CROSS-TEAM] prefix"
@@ -85,10 +88,10 @@ if [ -z "$CODEOWNERS" ]; then
 fi
 
 # Get the staged diff file list (cheap)
-CHANGED_FILES=$(git diff --name-only HEAD 2>/dev/null | head -200)
+CHANGED_FILES=$(git diff --name-only HEAD 2>/dev/null | sed -n '1,200p')
 if [ -z "$CHANGED_FILES" ]; then
   # Maybe nothing staged — try diff against origin/main
-  CHANGED_FILES=$(git diff --name-only origin/main...HEAD 2>/dev/null | head -200 || true)
+  CHANGED_FILES=$(git diff --name-only origin/main...HEAD 2>/dev/null | sed -n '1,200p' || true)
 fi
 if [ -z "$CHANGED_FILES" ]; then
   verdict_bypass "$HOOK_ID" "no changed files detected"
@@ -100,7 +103,7 @@ fi
 TEAMS_TOUCHED=$(
   while IFS= read -r file; do
     # Find matching CODEOWNERS line — first matching pattern (last in file by spec, but we accept first as heuristic)
-    grep -E "$(printf '%s' "$file" | sed 's/[[:punct:]]/\\&/g')|\\*\\*|\\*" "$CODEOWNERS" 2>/dev/null | head -1 | grep -oE '@[a-zA-Z0-9_/-]+'
+    grep -m1 -E "$(printf '%s' "$file" | sed 's/[[:punct:]]/\\&/g')|\\*\\*|\\*" "$CODEOWNERS" 2>/dev/null | grep -oE '@[a-zA-Z0-9_/-]+'
   done <<<"$CHANGED_FILES" | sort -u
 )
 

@@ -38,9 +38,12 @@ folders and retargeted owner links are preserved. Pre-existing destinations
 are not adopted by an all-folder declaration.
 
 Owner conflicts have separate manifest-scoped protection records. These remain
-after declaration removal and manual-selection restoration. Protection ends
-when the owner removes the destination and a sync observes it absent. The
-next sync can then deploy the selected source there. These records contain
+after declaration removal and manual-selection restoration. Sync clears the
+conflict when it finds the destination absent. A normal sync also clears
+the conflict and removes a dangling link into a declared folder on an
+active host when the link and target folder have the same name. An owner
+alias with a different name stays in place. Sync can then deploy the
+selected source at the cleared destination. These records contain
 local paths only; they hold no skill bodies or personal payloads.
 Standalone repair sweeps honor the same protection, including broken owner links.
 They also preserve retained deployment receipts for excluded hosts and deferred

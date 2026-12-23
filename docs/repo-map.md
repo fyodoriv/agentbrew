@@ -143,6 +143,9 @@ Run `npm run dev -- lint` after editing it to validate syntax and catalog shorth
 
 Skills are collected from installed source selections plus opt-in `skillSourceDirs` in `state.yaml`. A tracked source in `state.sources` is an index of available skills; only names listed in that source's `skillsInstalled` are symlinked during `agentbrew sync`. Legacy/manual `skillSourceDirs` outside tracked source paths remain explicit opt-in directories and deploy every skill they contain. A `skillSourceDirs` path inside the source cache (`~/.cache/agentbrew/sources/`) that no tracked source owns gets a `state.yaml` warning on load, because it would silently deploy every skill in that cache. The field keeps its name: renaming it would force a state migration for no behavior gain.
 
+Sync compares skill names without regard to case. The first-ranked source
+keeps its spelling, and sync reports a warning for each case-only clash.
+
 Skill sync counts failed links and target directory setup failures. The sync
 runner records one error for the skills module after it attempts all targets.
 
@@ -219,7 +222,9 @@ Commands deploy as explicit native `agentbrew-command-<name>` skills under
 `~/.codex/skills/`; legacy clients also get `~/.codex/prompts/*.md`. The prompt transform keeps `description`, `argument-hint`, `$ARGUMENTS`,
 and positional placeholders. It removes Claude-only frontmatter. A command whose
 frontmatter is not valid YAML is skipped for Codex only: the other commands and
-agents sync, and `sync` ends with an error that names the file. Codex custom
+agents sync, and `sync` ends with an error that names the file. Gemini reads
+YAML descriptions with LF or CRLF line endings and keeps its text fallback
+for invalid YAML. Codex custom
 agents deploy to `~/.codex/agents/*.toml`, with `name`, `description`, and
 `developer_instructions`. Model and tool frontmatter are not portable; the
 agent inherits Codex's model and permissions.

@@ -972,12 +972,18 @@ when it would hide an Orca URL tool with the same name. Sync preserves
 Orca project trust settings and leaves authentication files alone.
 Run `agentbrew sync --dry-run` to preview changes.
 
-Run `agentbrew status --ci` to check Orca MCP ownership. It reports
-`orca-mcp-duplicate-servers` and names servers registered by both Agentbrew
-and Orca. A count of `unknown` means Orca's bot tool list could not be read.
-Use one owner per server. Keep Agentbrew as the shared memory source. If Orca
-requires a separate token-scoped registration, document which client uses
-each registration before changing either one. These warnings are advisory.
+Run `agentbrew status` to see where Orca's MCP tools overlap with
+registrations Agentbrew syncs to Orca Codex homes. Keep one owner for each
+server the client uses. Agentbrew remains the shared memory source. If
+sync skips its stdio memory entry in Orca Codex homes, keep Orca's URL
+entry for native chat. Before removing any registration, verify that the
+affected client can use the one you keep. Document any token-scoped split.
+
+Run `agentbrew status --ci` to verify `orca-mcp-duplicate-servers=0`, then
+start a new Claude session in Orca and check for duplicate-tool warnings.
+A count of `unknown` means Agentbrew could not inspect Orca's bot tool
+list or Codex homes.
+The overlap check is advisory.
 `agentbrew status --json` exposes the names in `orcaMcpDuplicateServers`
 (`null` when unreadable, omitted when Orca is absent).
 

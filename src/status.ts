@@ -26,6 +26,7 @@ import {
   needsLoginMcpEntries,
   unhealthyMcpEntries,
 } from "./mcp/health-snapshot.js";
+import { findOrcaMcpDuplicates, orcaMcpWarningLines } from "./mcp/orca-ownership.js";
 import { COMMANDS_DIR } from "./paths.js";
 import { inspectNativePublicationStatus, type NativePublicationStatus } from "./plugins/native-publication-lock.js";
 import { getStatePath, requireState } from "./state.js";
@@ -305,13 +306,16 @@ function printAgentRuntime(state: AgentbrewState, details = false): void {
 }
 
 /** Print the Orca host lines: version, user data dir, and both Codex homes. */
-function printHostLines(prefix: string): void {
+function printHostLines(state: AgentbrewState, prefix: string): void {
   const orca = detectOrcaHost();
   if (!orca) return;
   const [first, ...rest] = orcaHostLines(orca);
   console.log(`${prefix}Host:         ${chalk.green(first)}`);
   for (const line of rest) console.log(`${prefix}              ${chalk.dim(line)}`);
   for (const warning of orca.warnings) console.log(`${prefix}${ICON_WARNING} ${chalk.yellow(warning)}`);
+  for (const line of orcaMcpWarningLines(findOrcaMcpDuplicates(state, orca.userDataPath))) {
+    console.log(`${prefix}${ICON_WARNING} ${chalk.yellow(line)}`);
+  }
 }
 
 function printVerboseAgentsSection(state: AgentbrewState): void {
@@ -762,7 +766,7 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
   console.log(`  Agents:       ${chalk.green(String(detectedAgents.length))} detected (${agentNames}${agentExtra})`);
 
   printAgentRuntime(state);
-  printHostLines("  ");
+  printHostLines(state, "  ");
   const unconfigured = getUnconfiguredAgents(state);
   if (unconfigured.length > 0) {
     const names = unconfigured.map((a) => a.name).join(", ");
@@ -846,7 +850,7 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
 async function statusVerbose(state: NonNullable<ReturnType<typeof requireState>>): Promise<void> {
   printVerboseAgentsSection(state);
   printAgentRuntime(state, true);
-  printHostLines("  ");
+  printHostLines(state, "  ");
   printVerboseModelSection(state);
   printVerboseServersSection(state);
   for (const { name, behind } of knownGitCheckoutLag()) {

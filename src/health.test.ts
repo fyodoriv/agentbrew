@@ -102,6 +102,11 @@ vi.mock("./sync/auto-repair-health.js", () => ({
   probeAutoRepairHealth: vi.fn(() => ({ backend: "launchagent", state: "not-loaded", loaded: false })),
 }));
 
+vi.mock("./sync/orca-codex-homes.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./sync/orca-codex-homes.js")>()),
+  getOrcaMcpHomes: () => [{ path: "/home/user/orca/home", label: "codex (Orca runtime)" }],
+}));
+
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { checkEnvHygiene } from "./core/env-sanitize.js";
 import { detectHosts, type OrcaHost } from "./core/hosts.js";
@@ -303,7 +308,16 @@ describe("healthCheck --ci mode", () => {
 
   it("reports each Orca MCP overlap once without exposing connection values", async () => {
     mockLoadState.mockReturnValue(
-      makeState({ mcpServers: ["playwright", "memory", "agentbrew-only"].map((name) => ({ name, source: "user" })) }),
+      makeState({
+        mcpServers: ["playwright", "memory", "agentbrew-only"].map((name) => ({
+          name,
+          source: "user",
+          command: "agentbrew-tool",
+          args: [],
+          env: {},
+          url: name === "memory" ? "https://example.com/agentbrew-memory" : undefined,
+        })),
+      }),
     );
     mockExistsSync.mockReturnValue(false);
     vi.mocked(detectHosts).mockReturnValueOnce({ orca: orcaHost });

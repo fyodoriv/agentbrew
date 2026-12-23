@@ -916,6 +916,8 @@ Offline or auth failures on plain `sync` print a one-line warning and fall back 
 
 Explicit `sync --pull` checks remote source caches again, even after an earlier read in the same process. It reports each refresh, skip or failure and records the accepted checkout's revision, never a newer remote revision over old files. Dirty or detached caches are retained with a reason. A pull copies no skill from a remote checkout with local edits, and says so. It exits nonzero when a source no longer ships an installed skill. A failed refresh exits nonzero. `sync --pull --dry-run` fetches and writes nothing.
 
+When a pull cannot re-lock a source, it names the source and the reason, such as a checkout lease, and still deploys. If that source no longer matches `agentbrew.lock`, plain `sync` stays stopped. Release the lease ([recovery steps](docs/source-lease-recovery.md)), then run `sync --pull` again.
+
 A pull prunes dropped skills against the Agentfile it applied, including an explicit file or merged workspace declarations. Use `--no-prune` to keep previously installed skills when their declarations are removed.
 
 ### Selected pull modules

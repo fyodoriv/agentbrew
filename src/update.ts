@@ -311,7 +311,25 @@ function printRefreshResults(refreshResults: RefreshResult[]): void {
   }
 }
 
-function printLockResults(sources: Source[], knownShas: ReadonlyMap<string, string>): void {
+/** Name why a source kept its old pin, and say when that pin still stops a plain sync. */
+function printUnlockedSource(source: string, sources: Source[], outcomes: readonly SourcePullOutcome[]): void {
+  const outcome = outcomes.find((candidate) => candidate.source === source);
+  const reason = outcome && !outcome.sha ? outcome.reason : "could not resolve SHA";
+  console.log(`  ${chalk.yellow("?")} ${redactUrlCredentials(source)} — lock not updated: ${reason}`);
+  const locked = readLock().locked.find((entry) => entry.source === source)?.sha;
+  const current = sources.find((candidate) => candidate.url === source)?.commitSha;
+  if (!locked || !current || locked === current) return;
+  const recovery = outcome?.checkoutId ? ` Release checkout ${outcome.checkoutId}: ${SOURCE_LEASE_RECOVERY_URL}` : "";
+  console.log(
+    chalk.yellow(`    It still differs from agentbrew.lock, so \`agentbrew sync\` stays stopped.${recovery}`),
+  );
+}
+
+function printLockResults(
+  sources: Source[],
+  knownShas: ReadonlyMap<string, string>,
+  outcomes: readonly SourcePullOutcome[],
+): void {
   const lock = readLock();
   if (lock.locked.length > 0) {
     console.log(chalk.bold("\nLock file"));
@@ -326,7 +344,7 @@ function printLockResults(sources: Source[], knownShas: ReadonlyMap<string, stri
       } else if (result.status === "pruned") {
         console.log(`  ${chalk.dim("−")} ${result.source} — ${chalk.dim("source removed, entry pruned")}`);
       } else if (result.status === "error") {
-        console.log(`  ${chalk.yellow("?")} ${result.source} — ${chalk.dim("could not resolve SHA")}`);
+        printUnlockedSource(result.source, sources, outcomes);
       }
     }
   }
@@ -548,7 +566,7 @@ async function refreshSourceBytesAndReceipts(
 
   // 5. Update lock file with latest SHAs (skip in dry-run)
   if (!isDryRun) {
-    printLockResults(sources, knownShas);
+    printLockResults(sources, knownShas, outcomes);
   }
 
   const checkoutIds = [...new Set(outcomes.flatMap((outcome) => (outcome.checkoutId ? [outcome.checkoutId] : [])))];

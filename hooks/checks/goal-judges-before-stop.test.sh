@@ -205,9 +205,27 @@ for form in "Goal result: met" "- Goal result: met" "**Goal result:** met" "GOAL
   "Goal result: not only met" "Goal result: pending nothing, met" "Goal result: blocked? no, met" \
   "Goal result: partly met, ready to merge" "Goal result: partly met - everything works now" \
   "Goal result: unmet; resolved" "Goal result: stopped; fixed" "Goal result: not met, but it works" \
-  "Goal result: failed, nothing left to do"; do
+  "Goal result: failed, nothing left to do" "Goal result: unmetric" "Goal result: not metaphorically done" \
+  "Goal results: met" "Goal result: not meton CI"; do
   i=$((${i:-0} + 1)); goal "fm$i" "$form"; expect "retro '$form' is gated" 2 "$(run "fm$i")"
 done
+local plural_note=$'Goal result: not met\nGoal results: met'
+goal plural-note "$plural_note"
+expect "a plural heading does not change a not-met retro" 0 "$(run plural-note)"
+
+# The scratch mutant must change both decisions. The normal fixtures would
+# miss a lost boundary if the rest of the sentence still forced a claim.
+local original="$SCRIPT" mutant="$ROOT/retro-mutant"
+mkdir -p "$mutant"
+ln -s "$HERE/../lib" "$mutant/lib"
+perl -pe 's/\(\[\^a-z\]\|\$\)//g if /^function result\(l\)|^  if \(l !~ \/\^goal result|^  if \(r ~ \/\^\(partly met/' \
+  "$SCRIPT" >"$mutant/goal-judges-before-stop.sh"
+SCRIPT="$mutant/goal-judges-before-stop.sh"
+goal mutant-prefix "Goal result: not meton CI"
+expect "removing the not-met boundary incorrectly skips judging" 0 "$(run mutant-prefix)"
+goal mutant-plural "$plural_note"
+expect "removing the result-label boundary incorrectly claims success" 2 "$(run mutant-plural)"
+SCRIPT="$original"
 }
 
 group_scores() {
@@ -1396,6 +1414,13 @@ group_scope() {
   echo output >"$repo/out/ignored"
   panel shell 9 9 9
   expect "judged changes, ignored output and unchanged prior work allow" 0 "$(run shell)"
+  mkdir -p "$repo/rust/target/debug" "$repo/wt.noindex/scratch"
+  printf 'build output\n' >"$repo/rust/target/debug/log"
+  expect "untracked Rust build output does not block consensus" 0 "$(run shell)"
+  rm -f "$repo/rust/target/debug/log"
+  printf 'worktree scratch\n' >"$repo/wt.noindex/scratch/log"
+  expect "untracked worktree scratch output does not block consensus" 0 "$(run shell)"
+  rm -f "$repo/wt.noindex/scratch/log"
   bash_call shell b2 "bash patch.sh"
   echo edited >"$repo/$outside"
   expect "a Bash-only edit outside judged paths blocks" 2 "$(run shell)"
@@ -1418,6 +1443,20 @@ group_scope() {
   expect "Bash calls before the latest goal do not count" 0 "$(run other)"
   bash_call other later "bash after.sh" "$(jq -cn --arg cwd "$repo" '{cwd:$cwd}')"
   check "the new Bash cwd enters scope after a cached pass" grep -Fq "/new.sh" <(run_out other)
+
+  local incidental="$ROOT/incidental"
+  git init -q "$incidental"
+  printf 'original\n' >"$incidental/peer.txt"
+  git -C "$incidental" add peer.txt
+  git -C "$incidental" -c user.name=Tester -c user.email=test@example.com commit -qm initial
+  goal reader "Goal result: met (3/3 met)"
+  new_goal_row reader ship
+  echo ship >"$RUN_GOAL_STATE_DIR/reader.owner.md"
+  bash_call reader view "git status --short" "$(jq -cn --arg cwd "$incidental" '{cwd:$cwd}')"
+  panel reader 9 9 9
+  bash -c 'printf "another session\n" > "$1"' _ "$incidental/peer.txt"
+  expect "an unrelated edit in an incidental Bash checkout does not block" 0 "$(run reader)"
+  check "the advisory names the incidental edit" grep -Fq "/peer.txt" <(run_out reader)
 
   # Simulate a slow, large index. Keep the actual Git diff and path checks.
   mkdir "$ROOT/slow"

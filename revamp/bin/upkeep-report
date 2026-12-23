@@ -18,6 +18,9 @@
 #   agent_hours  main-thread tool time in the agent perf log for the repo's
 #                project (calls over 30 min are human wait and left out);
 #                null for a week before the log starts
+#   merged_prs   GitHub PRs merged that week, by UTC merge date
+#   agent_hours_per_merge  tool hours divided by merged PRs; null when the
+#                tool-time evidence or merge count is missing, or no PR merged
 #   ci_wall_minutes  wall minutes of completed workflow runs started that week,
 #                queue time included (the ci_minutes_per_merge_7d formula in
 #                metrics.sh); not billed runner minutes. --ci only; null without it
@@ -47,8 +50,8 @@
 # Every path comes from tests/helpers.bash, so REVAMP_* variables point the
 # report at fixtures (REVAMP_PERF_DIR for the perf log).
 #
-# Exit codes: 0 report printed, 2 a repo, the git log, the perf log or GitHub
-# could not be read (nothing printed on stdout), 64 bad argument.
+# Exit codes: 0 report printed, 2 a required input could not be read (no stdout),
+# 64 bad argument. Missing GitHub merge counts appear under gaps.
 set -u
 here="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=SCRIPTDIR/../tests/helpers.bash
@@ -60,7 +63,7 @@ while [ $# -gt 0 ]; do
     --json) json=1 ;;
     --ci) ci=1 ;;
     --weeks) weeks="${2:-}"; shift ;;
-    -h | --help) sed -n '4,51p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '4,/^set -u$/{ /^set -u$/!p; }' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "upkeep-report: unknown argument $1" >&2; exit 64 ;;
   esac
   shift
@@ -69,7 +72,6 @@ done
 is_day "$TODAY" || { echo "upkeep-report: today is not a date: $TODAY" >&2; exit 64; }
 fail() { echo "upkeep-report: $*" >&2; exit 2; }
 
-PERF_DIR="${REVAMP_PERF_DIR:-${XDG_STATE_HOME:-$HOME_DIR/.local/state}/agentbrew/perf}"
 cutoff="$(locked_cutoff 2>/dev/null)" || cutoff=""
 
 # The first and last week starts (UTC Mondays). The last week ended on or before
@@ -147,19 +149,36 @@ done
 # Agent tool time from the perf log: one line per day and project, with the
 # first day the log covers. A missing log is no data (null), not 0 hours.
 repos_json="$(for r in "${TOOL_REPOS[@]}"; do basename "$r"; done | jq -R . | jq -sc .)"
-agent='{"since":null,"rows":[]}'
-if [ -d "$PERF_DIR" ]; then
-  files=("$PERF_DIR"/*.jsonl)
-  if [ -e "${files[0]}" ]; then
-    agent="$(cat "${files[@]}" | jq -cn --argjson repos "$repos_json" '
-      [inputs | objects | select(.ts | type == "string") | . + {day: .ts[:10]}] as $all
-      | {since: ($all | map(.day) | min),
-         rows: [$all[] | select((.ev == null) and (.ms | type == "number") and .ms < 1800000
-                  and .agent == null and (.bg != true) and (.project | IN($repos[])))
-                | {repo: .project, day, ms}]
-               | group_by([.repo, .day]) | map(.[0] + {ms: (map(.ms) | add)})}')" || fail "cannot read the agent perf log in $PERF_DIR"
-  fi
-fi
+agent="$(set -o pipefail; perf_rows | jq -cn --argjson repos "$repos_json" "$PERF_ROWS_JQ"'
+  [perf_rows] as $all
+  | {since: ($all | map(.day) | min),
+     rows: [$all[] | tool_time | select(.project | IN($repos[])) | {repo: .project, day, ms}]
+           | group_by([.repo, .day]) | map(.[0] + {ms: (map(.ms) | add)})}')" \
+  || fail "cannot read the agent perf log in $PERF_DIR"
+
+# Ask GitHub for repo/week counts in bounded batches. Counts do not depend
+# on fetching a complete page of PRs. GitHub date ranges include both dates.
+merge_search="$(jq -cn --arg first "$first" --arg last "$last" --argjson repos "$repos_json" \
+  --args '$ARGS.positional as $slugs
+  | def iso: strftime("%Y-%m-%d");
+    def day: strptime("%Y-%m-%d") | mktime;
+    [$repos | to_entries[] as $r
+     | [$slugs[] | select(test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$") and (split("/") | last) == $r.value)] as $matches
+     | select(($matches | length) == 1)
+     | range(($first | day); ($last | day) + 1; 604800) as $start
+     | {key: "r\($r.key)w\(($start - ($first | day)) / 604800)", repo: $r.value, start: ($start | iso),
+        term: "repo:\($matches[0]) is:pr is:merged merged:\($start | iso)..\($start + 518400 | iso)"}]' "${GH_REPOS[@]}")" \
+  || fail "cannot build the merged PR query"
+merges='[]'
+while IFS= read -r batch; do
+  query="$(jq -r '"query { " + (map("\(.key): search(type: ISSUE, first: 1, query: \(.term | @json)) { issueCount }") | join(" ")) + " }"' <<<"$batch")" || fail "cannot encode the merged PR query"
+  counts="$(gh api graphql -f "query=$query" 2>/dev/null)" || counts='{}'
+  batch_counts="$(jq -ce --argjson requests "$batch" '
+    .data as $counts | [$requests[] | {repo, start, count: $counts[.key].issueCount}
+      | select(.count | type == "number" and . >= 0 and . == floor)]' <<<"$counts" 2>/dev/null)" || continue
+  merges="$(jq -cn --argjson merges "$merges" --argjson batch "$batch_counts" '$merges + $batch')" \
+    || fail "cannot collect the merged PR counts"
+done < <(jq -c 'range(0; length; 48) as $i | .[$i:$i + 48]' <<<"$merge_search")
 
 # CI runner minutes from GitHub, one line per completed run (--ci only).
 # The list is long (a busy repo starts thousands of runs a week), so it has its
@@ -204,12 +223,13 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/upkeep-report.XXXXXX")" || fail "cannot make a
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' "$agent" >"$tmp/agent.json"
 printf '%s\n' "$runs" >"$tmp/runs.json"
+printf '%s\n' "$merges" >"$tmp/merges.json"
 printf '%s\n' "$sync_time" >"$tmp/sync-time.json"
 printf '%s' "$sync_commits" >"$tmp/sync-commits.tsv"
 printf '%s\n' "$owner" >"$tmp/owner.json"
 report="$(jq -Rn --arg first "$first" --arg last "$last" --arg cut "$cutoff" --arg today "$TODAY" \
   --argjson repos "$repos_json" --slurpfile agentf "$tmp/agent.json" --slurpfile runsf "$tmp/runs.json" --slurpfile ownerf "$tmp/owner.json" --argjson ci "$ci" \
-  --slurpfile stf "$tmp/sync-time.json" --rawfile synccommits "$tmp/sync-commits.tsv" \
+  --slurpfile mergesf "$tmp/merges.json" --slurpfile stf "$tmp/sync-time.json" --rawfile synccommits "$tmp/sync-commits.tsv" \
   --argjson syncpaths "$(printf '%s\n' "${SYNC_PATHS[@]}" | jq -R . | jq -sc .)" '
   def day: strptime("%Y-%m-%d") | mktime;
   def monday: . - (((strftime("%u") | tonumber) - 1) * 86400);
@@ -227,6 +247,8 @@ report="$(jq -Rn --arg first "$first" --arg last "$last" --arg cut "$cutoff" --a
   | ([$roots[].from] | max) as $covered
   | ($agent.rows | map(. + {start: (.day | wk)})) as $ag
   | $agent.since as $agent_from
+  | ($ag | map(.start) | unique) as $measured_weeks
+  | $mergesf[0] as $merges
   | ($runs | map(. + {start: (.day | wk)})) as $ru
   | ($stf[0] | map(. + {start: (.day | wk)})) as $st
   # Sync-engine upkeep commits, without bot commits (a bot costs the owner no time).
@@ -238,7 +260,13 @@ report="$(jq -Rn --arg first "$first" --arg last "$last" --arg cut "$cutoff" --a
       | {gross: ($c | length), bot: $bot, revamp: $rev, self_made: (($c | length) - $bot - $rev)};
     def hours($rows; $start):
       if $agent_from == null or $start < $agent_from then null
-      else ([$rows[].ms] | add // 0) / 3600000 | r1 end;
+      else ([$rows[].ms] | add // 0) / 3600000 end;
+    def per_merge($hours; $merges):
+      if $hours == null or $merges == null or $merges == 0 then null else $hours / $merges end;
+    def effort($rows; $start; $merges):
+      hours($rows; $start) as $h
+      | {agent_hours: (if $h == null then null else $h | r1 end), merged_prs: $merges,
+         agent_hours_per_merge: per_merge((if ($rows | length) > 0 then $h else null end); $merges)};
     def sync_min($kind; $start):
       [$st[] | select(.kind == $kind and .start == $start) | .min]
       | if length == 0 then null else add end;
@@ -259,14 +287,23 @@ report="$(jq -Rn --arg first "$first" --arg last "$last" --arg cut "$cutoff" --a
        | ([$commits[] | select(.start == $s)]) as $wc
        | ([$ag[] | select(.start == $s)]) as $wa
        | ([$ru[] | select(.start == $s)]) as $wr
+       | ([$merges[] | select(.start == $s)]) as $wm
        | {week: ($s | day | strftime("%G-W%V")), start: $s, complete: true}
          + counts($wc)
+         + effort($wa; $s; if ($wm | length) == ($repos | length) then ($wm | map(.count) | add) else null end)
          + {owner_minutes: $owner[$s].owner_minutes, owner_minutes_source: $owner[$s].owner_minutes_source,
-            agent_hours: hours($wa; $s), ci_wall_minutes: minutes($wr),
+            ci_wall_minutes: minutes($wr),
             sync_engine: {upkeep_commits: ([$sc[] | select(.start == $s)] | length),
                           owner_minutes: sync_min("sync_engine"; $s), apm_watch_minutes: sync_min("apm_watch"; $s)},
             repos: ([$repos[] as $r | {key: $r, value: (counts([$wc[] | select(.repo == $r)])
-              + {agent_hours: hours([$wa[] | select(.repo == $r)]; $s), ci_wall_minutes: minutes([$wr[] | select(.repo == $r)])})}] | from_entries)}]}
+              + effort([$wa[] | select(.repo == $r)]; $s; ([$wm[] | select(.repo == $r) | .count][0]))
+              + {ci_wall_minutes: minutes([$wr[] | select(.repo == $r)])})}] | from_entries)}]}
+  | [.weeks[] | select(.merged_prs == null)] as $unknown_merges
+  | if ($unknown_merges | length) == 0 then . else .gaps += [{column: "merged_prs",
+      reason: "GitHub merge counts unavailable for \($unknown_merges | length) week(s) from \($unknown_merges[0].start)"}] end
+  | [.weeks[] | .start as $s | select(.agent_hours == null or ($s | IN($measured_weeks[]) | not))] as $unknown_hours
+  | if ($unknown_hours | length) == 0 then . else .gaps += [{column: "agent_hours_per_merge",
+      reason: "no usable tool-time measurement for \($unknown_hours | length) week(s) from \($unknown_hours[0].start)"}] end
   # owner_minutes is a gap until every week from the first of the 4 S21 baseline
   # weeks on has a number (all reported weeks when no rule change is locked).
   | (if $cut == "" then "" else ($cut | day) - 7 * 86400 | monday - 3 * 7 * 86400 | iso end) as $need
@@ -279,7 +316,14 @@ report="$(jq -Rn --arg first "$first" --arg last "$last" --arg cut "$cutoff" --a
     def per4w($w): if $w.weeks == 0 then null else . * 4 / $w.weeks | r1 end;
     (if $cut == "" then null else
        ($cut | day) as $c | [.weeks[] | select((.start | day) + 604800 <= $c and (.start | day) + 9 * 604800 > $c)] | .[-8:]
-       | window(.) as $b | $b + {self_made_per_4w: ($b.self_made | per4w($b)), net_per_4w: ($b.net | per4w($b))} end) as $baseline
+       | . as $bw
+       | window($bw) as $b
+       | $b + {self_made_per_4w: ($b.self_made | per4w($b)), net_per_4w: ($b.net | per4w($b)),
+           agent_hours_per_merge: (if $b.weeks == 8 and all($bw[];
+               .merged_prs != null and .agent_hours != null and (.start | IN($measured_weeks[]))) then
+               (([$ag[] | select(.start | IN($bw[].start)) | .ms] | add // 0) / 3600000) as $hours
+               | per_merge($hours; ($bw | map(.merged_prs) | add))
+             else null end)} end) as $baseline
   | def sync_summary:
       (.weeks[-8:]) as $w
       | (if $cut == "" then false else ($w | length) == 8 and all($w[]; (.start | day) >= ($cut | day)) end) as $window
@@ -304,12 +348,13 @@ fi
 
 jq -r '"Upkeep report for \(.repos | join(", ")) on \(.today). First rule change: \(.first_rule_change // "not locked")\n"' <<<"$report"
 jq -r 'def cell: if . == null then "-" else tostring end;
-  (["week", "start", "gross", "bot", "revamp", "self_made", "agent_h", "ci_wall_min", "owner_min", "sync_commits"] | @tsv),
-  (.weeks[] | [.week, .start, .gross, .bot, .revamp, .self_made, (.agent_hours | cell), (.ci_wall_minutes | cell), (.owner_minutes | cell), .sync_engine.upkeep_commits] | @tsv)' <<<"$report" \
+  (["week", "start", "gross", "bot", "revamp", "self_made", "agent_h", "merged_prs", "agent_h_per_merge", "ci_wall_min", "owner_min", "sync_commits"] | @tsv),
+  (.weeks[] | [.week, .start, .gross, .bot, .revamp, .self_made, (.agent_hours | cell), (.merged_prs | cell),
+    (.agent_hours_per_merge | if . == null then "not measured" else . * 1000 | round / 1000 end), (.ci_wall_minutes | cell), (.owner_minutes | cell), .sync_engine.upkeep_commits] | @tsv)' <<<"$report" \
   | column -t -s $'\t'
 jq -r '"",
   (if .baseline == null then "Baseline: none until data/rollout.tsv locks first_rule_change."
-   else "Baseline (\(.baseline.weeks) weeks before the first rule change): self-made \(.baseline.self_made_per_4w) and net \(.baseline.net_per_4w) per 4 weeks." end),
+   else "Baseline (\(.baseline.weeks) weeks before the first rule change): self-made \(.baseline.self_made_per_4w) and net \(.baseline.net_per_4w) per 4 weeks. Agent hours per merge: \(.baseline.agent_hours_per_merge // "not measured")." end),
   "Last 4 weeks: self-made \(.last_4w.self_made), revamp \(.last_4w.revamp), bot \(.last_4w.bot), net \(.last_4w.net) (gross minus bot).",
   "Sync engine (#1631), latest \(.sync_engine.weeks) weeks: \(.sync_engine.verdict)\(if .sync_engine.reason then " (\(.sync_engine.reason))" else "" end); owner minutes a week \(.sync_engine.owner_minutes_mean // "-") (success under \(.sync_engine.success_under), pivot over \(.sync_engine.pivot_over)), apm release reading \(.sync_engine.apm_watch_minutes_mean // "-"), upkeep commits \(.sync_engine.upkeep_commits_8w).",
   "Gaps: \(.gaps | map("\(.column): \(.reason)") | join("; "))."' <<<"$report"

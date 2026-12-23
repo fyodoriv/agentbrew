@@ -370,7 +370,7 @@
           ]
         }
       },
-      "description": "Theory: we believe one task store for every repo is simpler than a second lint to keep (owner answer Q3). Success: apps_on_issues ≥ 3, with 0 tasks lost (S07 maps each task to its own issue); apps_with_npm_tasks_md ≤ 0. Pivot: apps_on_issues < 3 when the app move ends; apps_with_npm_tasks_md > 1. See revamp/METRICS.md."
+      "description": "Theory: we believe one task store for every repo is simpler than a second lint to keep (owner answer Q3). Success: apps_on_issues ≥ 4, with 0 tasks lost (S07 maps each task to its own issue); apps_with_npm_tasks_md ≤ 0. Pivot: apps_on_issues < 4 when the app move ends; apps_with_npm_tasks_md > 1. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S08: install the first native tool with one brew command",

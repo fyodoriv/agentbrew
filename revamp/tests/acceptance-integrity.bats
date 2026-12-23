@@ -1624,7 +1624,11 @@ app_on_issues() { # app: its TASKS.md (two open tasks, one done) moved to issues
   git -C "$r" add TASKS.md; git -C "$r" commit -qm 'first task'
   echo '- [ ] fix login' >>"$r/TASKS.md"
   git -C "$r" add -A; git -C "$r" commit -qm tasks; rev="$(git -C "$r" rev-parse --short HEAD)"
-  git -C "$r" rm -q TASKS.md
+  if [ "${2:-}" = pointer ]; then
+    printf '# Tasks\n\nUse GitHub Issues.\n' >"$r/TASKS.md"
+  else
+    git -C "$r" rm -q TASKS.md
+  fi
   printf 'task_backend: github-issues\n' >"$r/Agentfile.yaml"
   git -C "$r" add -A; git -C "$r" commit -qm backend
   publish_app "$r"
@@ -1635,22 +1639,22 @@ app_on_issues() { # app: its TASKS.md (two open tasks, one done) moved to issues
 }
 migration_edit() { # awk program applied to the migration record
   awk -F'\t' -v OFS='\t' "$1" "$REVAMP_LOCAL_TASK_MIGRATION" >"$T/m2" && mv "$T/m2" "$REVAMP_LOCAL_TASK_MIGRATION"
-  seal_rows
+  seal_rows "${2:-app1}"
 }
 
 seal_rows() {
   local count hash
   count="$(tail -n +2 "$REVAMP_LOCAL_TASK_MIGRATION" | awk 'END {print NR}')"
   hash="$(tail -n +2 "$REVAMP_LOCAL_TASK_MIGRATION" | LC_ALL=C sort | shasum -a 256 | cut -d' ' -f1)"
-  printf 'app\tcount\tsha256\napp1\t%s\t%s\n' "$count" "$hash" >"$REVAMP_TASK_MIGRATION"
+  printf 'app\tcount\tsha256\n%s\t%s\t%s\n' "${1:-app1}" "$count" "$hash" >"$REVAMP_TASK_MIGRATION"
 }
 
 @test "S07 tracked record contains only app names, counts and digests" {
   awk -F'\t' '
     NR == 1 { if ($0 != "app\tcount\tsha256") exit 1; next }
-    NF != 3 || $1 !~ /^(comic-studio|sidequest|cashcast)$/ || seen[$1]++ ||
+    NF != 3 || $1 !~ /^(comic-studio|sidequest|cashcast|cashcast-public)$/ || seen[$1]++ ||
       $2 !~ /^[1-9][0-9]*$/ || length($3) != 64 || $3 !~ /^[0-9a-f]+$/ { exit 1 }
-    END { if (NR != 4) exit 1 }
+    END { if (NR != 5) exit 1 }
   ' "$REAL_DIR/data/task-migration.tsv"
 }
 
@@ -1669,6 +1673,80 @@ esac
 SH
   run story_S07
   [ "$status" -eq 0 ]
+}
+
+public_cashcast_migration() {
+  app_on_issues app1 pointer
+  export REVAMP_CASHCAST_PUBLIC="$T/apps/app1"
+  export REVAMP_TASKS_APPS=cashcast-public
+  TASKS_APPS=(cashcast-public)
+  migration_edit 'NR > 1 { $1 = "cashcast-public" } NR == 3 { $5 = "neutral" } { print }' cashcast-public
+  jq '.[1].title = "Neutral issue title"' "$T/gh-issues.json" >"$T/issues"
+  mv "$T/issues" "$T/gh-issues.json"
+  stub gh <<'SH'
+case "$*" in
+  *" -R fixture/cashcast "*) cat "$FIX/gh-issues.json" ;;
+  *) exit 1 ;;
+esac
+SH
+}
+
+@test "S07 public cashcast accepts the pointer and the sealed neutral-title row" {
+  public_cashcast_migration
+  printf '\nA newer pointer edit.\n' >>"$REVAMP_CASHCAST_PUBLIC/TASKS.md"
+  publish_app "$REVAMP_CASHCAST_PUBLIC" TASKS.md
+  run story_S07
+  [ "$status" -eq 0 ]; [[ "$output" == *"1 neutral-title row"* && "$output" != *"fix login"* ]]
+  jq '.[1].body = ""' "$T/gh-issues.json" >"$T/issues"
+  mv "$T/issues" "$T/gh-issues.json"
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"#22 Hypothesis"* ]]
+
+  metrics_fixture
+  REVAMP_GAUGES="$(shipped_gauge apps_on_issues)" run_metrics --dry-run
+  gauge apps_on_issues | jq -e '.readable and .value == 1 and .target == 4'
+}
+
+@test "S07 public cashcast rejects a lost task or missing issue even with a valid seal" {
+  public_cashcast_migration
+  migration_edit 'NR != 3' cashcast-public
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"lost 1 of 2"* ]]
+  public_cashcast_migration
+  migration_edit 'NR == 3 { $4 = 99 } { print }' cashcast-public
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"#99 does not exist"* ]]
+}
+
+@test "S07 public cashcast rejects every open task bullet" {
+  public_cashcast_migration
+  local repo="$REVAMP_CASHCAST_PUBLIC" bullet
+  for bullet in '* [ ]' '+ [ ]' '  - [ ]' '- [ ]'; do
+    printf '%s synthetic private task\n' "$bullet" >>"$repo/TASKS.md"
+    publish_app "$repo" TASKS.md
+    run story_S07
+    [ "$status" -eq 1 ]; [[ "$output" == *"open task"* && "$output" != *"synthetic private task"* ]]
+    git -C "$repo" show HEAD^:TASKS.md >"$repo/TASKS.md"
+    publish_app "$repo" TASKS.md
+  done
+}
+
+@test "S07 public cashcast uses the sealed source after a pointer cleanup" {
+  public_cashcast_migration
+  local repo="$REVAMP_CASHCAST_PUBLIC"
+  printf '%s\n' '- [ ] synthetic stray task' >>"$repo/TASKS.md"
+  publish_app "$repo" TASKS.md
+  git -C "$repo" show HEAD^:TASKS.md >"$repo/TASKS.md"
+  publish_app "$repo" TASKS.md
+  run story_S07
+  [ "$status" -eq 0 ]
+}
+
+@test "S07 public cashcast rejects an unmarked title mismatch" {
+  public_cashcast_migration
+  migration_edit 'NR == 3 { NF = 4 } { print }' cashcast-public
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"differs from issue #22"* && "$output" != *"fix login"* ]]
 }
 
 @test "S07 story and both gauges reject tampering without printing private titles" {

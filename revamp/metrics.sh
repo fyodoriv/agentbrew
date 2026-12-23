@@ -140,7 +140,7 @@ tasks_md_files_in_tooling|S06|files|down|0|0
 open_task_issues|S06|issues|down|363|404
 task_issues_missing_fields|S06|issues|down|0|10
 apps_with_npm_tasks_md|S07|apps|down|0|1
-apps_on_issues|S07|apps|up|3|3
+apps_on_issues|S07|apps|up|4|4
 agentbrew_hook_brew_installed|S08|bool|up|1|1
 npm_packages_deprecated|S09|packages|up|5|5
 claude_hook_commands|S10|commands|down|69|75
@@ -297,7 +297,7 @@ g_task_issues_missing_fields() {
 }
 # A pending app is still searchable. A broken migration invalidates both gauges.
 app_migration_status() {
-  git -C "$2" cat-file -e HEAD:TASKS.md 2>/dev/null && return 1
+  task_file_migrated "$1" "$2" 2>/dev/null || return
   [ "$(app_backend "$2")" = github-issues ] || return 1
   verified_task_rows "$1" >/dev/null 2>&1 || return 2
 }

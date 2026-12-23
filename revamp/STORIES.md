@@ -27,7 +27,7 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S04 | see net upkeep down 75% for real | S03 holds, and over the 4 current weeks gross minus bot (revamp and adoption work count as upkeep) is at most 25% of the 8 baseline weeks per 4 weeks |
 | S05 | know every merged PR has a written task, passing tests and a review | every PR merged in the last 14 days, and on or after the `judge_gate_active` UTC timestamp locked in `data/rollout.tsv` (older PRs are reported, not counted), passes [the review rule](#the-s05-review-rule). The first PR that breaks it is red and is named with the missing part. With no break it stays incomplete until 7 days after activation. No counted PR, no locked date or a full page of results is incomplete |
 | S06 | find every tooling task in GitHub Issues with its five fields filled | the four tooling repos track no `TASKS.md`, every open `tasks.md` issue has a non-blank Hypothesis, Measurement, Success, Pivot and Anchor (a full page is incomplete), and the GitHub filing path (`scripts/add-task.sh --dry-run`, plus `tasks-md check-issue` when installed) accepts a complete body and rejects each field left out or blank |
-| S07 | find my app tasks in GitHub Issues too, with none lost | comic-studio, sidequest and cashcast track no `TASKS.md`, declare `task_backend: github-issues`, call no npm tasks.md package, and the verified local record maps every open task (`- [ ] ` line) of the app's last `TASKS.md` (`src_rev` resolves to the first parent of the latest removal on first-parent history) to its own issue in the private app repository, whose title equals the task text and whose body has the five fields (owner answer Q3, 2026-12-07) |
+| S07 | find my app tasks in GitHub Issues too, with none lost | comic-studio, sidequest, private cashcast and public cashcast declare `task_backend: github-issues` and call no npm tasks.md package. Public cashcast may keep a `TASKS.md` pointer with zero open task lines. The other apps remove the file. The verified local record maps every open task from the first parent of the migration commit to its own issue with all five fields. Titles match unless the local record marks the public issue as neutral. (owner answer Q3, 2026-12-07) |
 | S08 | install the first native tool with one brew command | `fyodoriv/tap/agentbrew-hook` is installed by Homebrew and the `agentbrew-hook` on PATH is that native executable |
 | S09 | see old npm packages point to Homebrew, only after brew works | each old npm package is deprecated with a notice that names its brew formula, and that formula is installed through brew |
 | S10 | get fast guard hooks from one native binary | every [eligible Claude hook](#s10-hook-ownership) runs `agentbrew-hook`, with a median under 10 ms on its fixtures |
@@ -400,17 +400,26 @@ from both inputs.
 ### S07 private migration record
 
 S07 and its gauges read each app’s default branch from `origin` in a scratch repository.
-They check the queue, backend, npm references and removal history at that commit.
+They check the queue, backend, npm references and migration history at that commit.
 Local branches and uncommitted edits stay untouched. If the default branch cannot
 be read, S07 reports `incomplete` and the gauges report unreadable.
 
 Keep `~/.local/state/revamp/task-migration.tsv` outside git with mode 600.
-Use tab-separated columns `app`, `src_rev`, `task`, `issue`. For each app, exclude the header,
+Keep the tab-separated header `app`, `src_rev`, `task`, `issue`.
+Add a fifth field, `neutral`, to each public cashcast row with a neutral issue title.
+S07 skips the title comparison for those rows and reports their count.
+It still checks the original task, the distinct issue number and the five fields.
+For each app, exclude the header,
 sort its complete rows with `LC_ALL=C sort` and hash the bytes including each final LF
 with `shasum -a 256`. Publish only the app name, row count and digest.
-S07 checks the original queue and the private issues after verifying the digest.
+For `cashcast-public`, use the first parent of the commit that emptied the queue.
+Include every line that starts with `- [ ] ` in that parent's `TASKS.md`.
+The source must be on the default branch's first-parent history. The next commit that
+changes the file must empty the queue. The current pointer also needs zero open
+tasks, including indented checkboxes and checkboxes with `*` or `+` bullets.
 Both gauges report unreadable if a migrated app fails the count or digest check.
 The npm gauge scans tracked files, including nested packages and scripts, even without a root package manifest.
 Use `REVAMP_LOCAL_TASK_MIGRATION` to select a local record and `REVAMP_CASHCAST_PRIVATE`
 to point at a checkout of `fyodoriv/cashcast-private` when the usual app directory
-tracks the public repository. The other apps use their own private repositories.
+tracks the public repository. Use `REVAMP_CASHCAST_PUBLIC` if the public checkout
+is outside the usual app directory. S07 checks public issues in `fyodoriv/cashcast`.

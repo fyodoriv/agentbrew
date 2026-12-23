@@ -121,7 +121,7 @@ PostHog holds only those five sends (read on 2026-12-13). So the four weeks befo
 | S06 | tasks in GitHub Issues with five fields are easier to act on and to measure | `tasks_md_files_in_tooling` | 0 (P1) | ≤ 0 | > 0: a `TASKS.md` came back, so remove it and find what wrote it |
 | S06 | | `open_task_issues` | 404 (P1) | ≤ 363 (10% under the baseline) | > 404 at 4 weekly reads in a row: filing outpaces doing, so add a WIP cap |
 | S06 | | `task_issues_missing_fields` | 10 (P1) | ≤ 0 | > 10: the filing gate lets incomplete issues in, so fix `tasks-md check-issue` first |
-| S07 | one task store for every repo is simpler than a second lint to keep (owner answer Q3) | `apps_on_issues` | 0 (P4) | ≥ 3, with 0 tasks lost (S07 maps each task to its own issue) | < 3 when the app move ends: S07 names the app; if it lost a task, stop, restore its TASKS.md from git and fix the import |
+| S07 | one task store for every repo is simpler than a second lint to keep (owner answer Q3) | `apps_on_issues` | 0 (P4) | ≥ 4, with 0 tasks lost (S07 maps each task to its own issue) | < 4 when the app move ends: S07 names the app; if it lost a task, stop, restore its TASKS.md from git and fix the import |
 | S07 | | `apps_with_npm_tasks_md` | 1 (P1) | ≤ 0 | > 1: another app took up the npm package, so move it in the same batch |
 | S08 | one brew command is the simplest install | `agentbrew_hook_brew_installed` (1 = yes) | 0 (P1) | ≥ 1 | < 1 because brew tap fails on a clean Mac: ship a release binary instead |
 | S09 | old npm users find the new home only when the notice names it | `npm_packages_deprecated` | 0 (P1) | ≥ 5 (of 5) | < 5 four weeks after S08 reads 1: the notices are stuck, so deprecate the rest by hand with the brew notice |

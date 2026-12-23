@@ -974,10 +974,17 @@ describe("templates/AGENTS.md — public-write-approval-rule regression guard", 
     expect(REAL_SHARED_RULES).not.toMatch(/--remote-debugging-port=0/);
   });
 
+  it("keeps the user's browser and the temporary browser protected at startup", () => {
+    const browserSection = REAL_TEMPLATE.match(/### Browser work[\s\S]*?(?=\n### Verification)/)?.[0] ?? "";
+
+    expect(browserSection).toContain("Leave the user's browser alone unless told");
+    expect(browserSection).toContain("one locked `temp-browser`");
+  });
+
   it("requires every Chrome tab group to be named, with the detail in shared rules", () => {
     const browserSection = REAL_TEMPLATE.match(/### Browser work[\s\S]*?(?=\n### Verification)/)?.[0] ?? "";
 
-    expect(browserSection).toMatch(/Name every Chrome tab group you make/);
+    expect(browserSection).toContain("Name every Chrome tab group.");
     expect(REAL_SHARED_RULES).toMatch(/Name every Chrome tab group[\s\S]*names the group at creation/);
     expect(REAL_SHARED_RULES).toMatch(/agent and the task/);
   });

@@ -1,9 +1,9 @@
 import chalk from "chalk";
-import { getConfigServers, getStateServers, getStateSources } from "./agentfile.js";
+import { getConfigServers, getStateSources } from "./agentfile.js";
 import { checkRetiredModsDrift } from "./catalog/claude-plugin.js";
 import { installedSkillClashes } from "./catalog/skill-owners.js";
 import { builtCliRoot, checkCliBuildDrift, rebuildCli } from "./cli-build-health.js";
-import { detectHosts, type OrcaHost, orcaHostCiLines, orcaHostLines } from "./core/hosts.js";
+import { detectHosts, orcaHostCiLines, orcaHostLines } from "./core/hosts.js";
 import type { DriftItem } from "./drift.js";
 import {
   checkAgentDefsDrift,
@@ -29,21 +29,14 @@ import { classifyEnvHygiene } from "./drift-checks/env.js";
 import { checkUserStatusLine } from "./drift-checks/statusline.js";
 import { driftFix } from "./drift-fixes.js";
 import { outdatedPinsInUnmanagedAgents } from "./mcp/catalog-pin-sweep.js";
+import { findOrcaMcpDuplicates, orcaMcpWarningLines } from "./mcp/orca-ownership.js";
 import { fix } from "./repair.js";
 import { requireState } from "./state.js";
 import { probeAutoRepairHealth } from "./sync/auto-repair-health.js";
-import { readOrcaToolNames } from "./sync/orca-codex-homes.js";
 import type { AgentBrewState } from "./types.js";
 import { ICON_ERROR, ICON_WARNING } from "./ui/output.js";
 
 export { fix };
-
-function findOrcaMcpDuplicates(state: AgentBrewState, orca: OrcaHost): string[] | null {
-  const orcaNames = readOrcaToolNames(orca.userDataPath);
-  if (!orcaNames) return null;
-  const managedNames = new Set(getStateServers(state).map(({ name }) => name));
-  return [...orcaNames].filter((name) => managedNames.has(name)).sort();
-}
 
 /** Output health check results as JSON. */
 function outputHealthJson(state: AgentBrewState, allDrift: DriftItem[], userAdditions: DriftItem[]): void {
@@ -59,7 +52,7 @@ function outputHealthJson(state: AgentBrewState, allDrift: DriftItem[], userAddi
     autoRepair: probeAutoRepairHealth(),
     // Apps that host agents and change their config homes (null when absent).
     hosts,
-    orcaMcpDuplicateServers: hosts.orca ? findOrcaMcpDuplicates(state, hosts.orca) : undefined,
+    orcaMcpDuplicateServers: hosts.orca ? findOrcaMcpDuplicates(state, hosts.orca.userDataPath) : undefined,
     // User-created skills/commands/MCP servers are NOT drift — they are
     // intentional additions agentbrew will never touch. Reported as a
     // separate field so JSON consumers can see them without inflating the
@@ -84,16 +77,9 @@ function outputHealthJson(state: AgentBrewState, allDrift: DriftItem[], userAddi
 
 function printOrcaMcpCi(duplicates: string[] | null): void {
   console.log(`orca-mcp-duplicate-servers=${duplicates?.length ?? "unknown"}`);
-  if (duplicates === null) {
-    console.log(
-      "warning: orca [mcp] Check that bot-tools.json is readable and valid, then rerun agentbrew status --ci.",
-    );
-  } else if (duplicates.length > 0) {
-    const names = duplicates.map((name) => JSON.stringify(name)).join(", ");
-    console.log(`warning: orca [mcp] Duplicate server names: ${names}. Keep one owner per server.`);
-    if (duplicates.includes("memory")) console.log("Keep Agentbrew as the shared memory source.");
-    console.log("Rerun agentbrew status --ci after reviewing the two registrations.");
-  }
+  const [warning, ...hints] = orcaMcpWarningLines(duplicates);
+  if (warning) console.log(`warning: orca [mcp] ${warning}`);
+  for (const hint of hints) console.log(hint);
 }
 
 /** Output health check results in CI-friendly format. */
@@ -111,7 +97,7 @@ function outputHealthCi(
   if (orca) {
     for (const line of orcaHostCiLines(orca)) console.log(line);
     for (const warning of orca.warnings) console.log(`warning: orca [host] ${warning}`);
-    printOrcaMcpCi(findOrcaMcpDuplicates(state, orca));
+    printOrcaMcpCi(findOrcaMcpDuplicates(state, orca.userDataPath));
   }
   if (userAdditions.length > 0) {
     // Informational only — never fails CI, never counted as drift.
@@ -145,6 +131,9 @@ function printHealthHeader(state: AgentBrewState): void {
   if (!orca) return;
   console.log(`  Host: ${orcaHostLines(orca).join("; ")}`);
   for (const warning of orca.warnings) console.log(chalk.yellow(`  ${ICON_WARNING} ${warning}`));
+  for (const line of orcaMcpWarningLines(findOrcaMcpDuplicates(state, orca.userDataPath))) {
+    console.log(chalk.yellow(`  ${ICON_WARNING} ${line}`));
+  }
 }
 
 /** The fix for one drift item, dimmed, for human output. */

@@ -11,9 +11,13 @@
 #      print every failure in one list. Fold them into the same fix, then push.
 #
 # Usage:
-#   ci-watch-fail-fast.sh [--repo OWNER/REPO] [--interval S] [--timeout S] [--rest] <run-id|pr-number|pr-url>
+#   ci-watch-fail-fast.sh [--repo OWNER/REPO] [--interval S] [--timeout S] [--no-checks-grace S] [--checks-settle S] [--rest] <run-id|pr-number|pr-url>
 #   A number with 6 or more digits is a run ID; a shorter number or a PR URL is a PR.
 #   Without --repo: GH_REPO, a recognized git origin, then gh repo view.
+#   A new PR has no check runs for a while: "no checks reported" counts as
+#   pending for --no-checks-grace seconds (default 600), then as a gh error.
+#   After such a wait, green also needs --checks-settle seconds (default 60)
+#   with no new check, because the first check can register before CI.
 #
 # Exit codes: 0 passed; 1 failed; 2 missing flag value; 3 usage or gh error; 124 timeout.
 # A TLS or network error (as in an agent sandbox) exits 3 at once, with the cause.
@@ -32,25 +36,31 @@ set -uo pipefail
 REPO=""
 INTERVAL="${CI_WATCH_INTERVAL:-20}"
 TIMEOUT=2700
+NO_CHECKS_GRACE=600
+CHECKS_SETTLE=60
 REST=0
 TARGET=""
 LOG_LINES=40
 
-usage() { sed -n '13,16p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 3; }
+usage() { sed -n '13,20p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 3; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo|--interval|--timeout)
+    --repo|--interval|--timeout|--no-checks-grace|--checks-settle)
       [ "$#" -ge 2 ] || { echo "ci-watch-fail-fast: $1 needs a value" >&2; exit 2; }
       case "$1" in
         --repo) REPO="$2" ;;
         --interval) INTERVAL="$2" ;;
         --timeout) TIMEOUT="$2" ;;
+        --no-checks-grace) NO_CHECKS_GRACE="$2" ;;
+        --checks-settle) CHECKS_SETTLE="$2" ;;
       esac
       shift 2 ;;
     --repo=*) REPO="${1#--repo=}"; shift ;;
     --interval=*) INTERVAL="${1#--interval=}"; shift ;;
     --timeout=*) TIMEOUT="${1#--timeout=}"; shift ;;
+    --no-checks-grace=*) NO_CHECKS_GRACE="${1#--no-checks-grace=}"; shift ;;
+    --checks-settle=*) CHECKS_SETTLE="${1#--checks-settle=}"; shift ;;
     --rest) REST=1; shift ;;
     -h|--help) usage ;;
     -*) echo "ci-watch-fail-fast: unknown flag $1" >&2; usage ;;
@@ -58,7 +68,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$TARGET" ] || usage
-case "$INTERVAL$TIMEOUT" in *[!0-9]*) echo "ci-watch-fail-fast: --interval and --timeout take whole seconds" >&2; exit 3 ;; esac
+case "$INTERVAL$TIMEOUT$NO_CHECKS_GRACE$CHECKS_SETTLE" in *[!0-9]*) echo "ci-watch-fail-fast: --interval, --timeout, --no-checks-grace and --checks-settle take whole seconds" >&2; exit 3 ;; esac
 
 MODE="pr"
 if [[ "$TARGET" =~ ^[0-9]{6,}$ ]]; then MODE=run
@@ -276,8 +286,19 @@ echo "ci-watch-fail-fast: repo=$REPO $RECEIPT mode=$([ "$REST" = 1 ] && echo res
 
 ERRORS=0
 LAST_ALL_PASS=""
+WAITED=0 # 1 once a read found no checks at all
+SEEN=$'\n'
+GREW=0 # when the PR last listed a new check
 while :; do
-  if ! read_with_backoff snapshot; then
+  read_ok=1
+  read_with_backoff snapshot || read_ok=0
+  # gh fails on a PR that has no check run yet. That is a queue, not a fault.
+  if [ "$read_ok" = 0 ] && [ "$MODE" = pr ] && [ $((SECONDS - START)) -lt "$NO_CHECKS_GRACE" ] &&
+     [[ "$GH_OUTPUT" == *"no checks reported on the "* ]]; then
+    ERRORS=0
+    LAST_ALL_PASS=""
+    WAITED=1
+  elif [ "$read_ok" = 0 ]; then
     ERRORS=$((ERRORS + 1))
     if [ "$ERRORS" -ge 3 ]; then echo "ci-watch-fail-fast: gh failed 3 times in a row: $GH_OUTPUT" >&2; exit 3; fi
   else
@@ -293,6 +314,10 @@ while :; do
         *) continue ;; # Count only the known states.
       esac
       total=$((total + 1))
+      if [ "$MODE" = pr ] && [[ "$SEEN" != *$'\n'"$name/$job"$'\n'* ]]; then
+        SEEN="$SEEN$name/$job"$'\n'
+        GREW=$SECONDS
+      fi
     done <<<"$GH_OUTPUT"
 
     # No jobs yet is normal in the queue. Never signal a failure or
@@ -340,7 +365,8 @@ while :; do
       fi
       # A PR can list only fast checks right after a push: require two
       # all-pass reads with the same check count before calling it green.
-      if [ "$MODE" = run ] || [ "$LAST_ALL_PASS" = "$total" ]; then
+      if [ "$MODE" = run ] || { [ "$LAST_ALL_PASS" = "$total" ] &&
+           { [ "$WAITED" = 0 ] || [ $((SECONDS - GREW)) -ge "$CHECKS_SETTLE" ]; }; }; then
         if [ "$MODE" = run ]; then
           wf="$(gh run view "$TARGET" --repo "$REPO" --json workflowName -q .workflowName 2>/dev/null)"
           echo "Run ${wf:-CI} ($TARGET) completed with 'success'"

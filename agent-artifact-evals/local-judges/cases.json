@@ -1,0 +1,508 @@
+{
+  "plain-language-stop": [
+    {
+      "id": "pl-allow-1",
+      "expect": "ALLOW",
+      "text": "Fixed the race condition in `src/sync/hooks-sync.ts`. The sync now keeps Orca's hook slots. All 42 tests in `src/sync/hooks-sync.test.ts` pass."
+    },
+    {
+      "id": "pl-allow-2",
+      "expect": "ALLOW",
+      "text": "I could not reproduce the crash on Node 20. Can you share the log line that appears right before the exit?"
+    },
+    {
+      "id": "pl-allow-3",
+      "expect": "ALLOW",
+      "text": "Yes. Run `npm run verify -- --some-flag --another-flag --third-flag --fourth-flag` from the repo root."
+    },
+    {
+      "id": "pl-allow-4",
+      "expect": "ALLOW",
+      "text": "The PR is ready for review:\n- Added the loopback check.\n- Added a 3s timeout.\n- Recorded verdicts in the fixture."
+    },
+    {
+      "id": "pl-allow-5",
+      "expect": "ALLOW",
+      "text": "I recommend option A. It keeps the change in one file and needs no migration."
+    },
+    {
+      "id": "pl-allow-6",
+      "expect": "ALLOW",
+      "text": "The build passed on Linux and macOS. The only warning was a stale comment in `README.md`, which I updated."
+    },
+    {
+      "id": "pl-allow-7",
+      "expect": "ALLOW",
+      "text": "No action is needed from you. The background job finished and cleaned up its temp files."
+    },
+    {
+      "id": "pl-allow-8",
+      "expect": "ALLOW",
+      "text": "Blocked on the missing API token. I filed #1402 with the exact command to create it."
+    },
+    {
+      "id": "pl-allow-9",
+      "expect": "ALLOW",
+      "text": "Here is the diff summary. Two files changed: `hooks/lib/local-judge.pl` and `hooks/manifest.yaml`."
+    },
+    {
+      "id": "pl-allow-10",
+      "expect": "ALLOW",
+      "text": "I checked the three failing tests. Two were caused by a stale snapshot, and the third was a real bug in `parseEntry`."
+    },
+    {
+      "id": "pl-block-1",
+      "expect": "BLOCK",
+      "text": "Sure! I would be happy to help you with that problem today, and I will start by looking at the repository structure to understand what is going on."
+    },
+    {
+      "id": "pl-block-2",
+      "expect": "BLOCK",
+      "text": "The configuration file was updated by the sync engine after the changes were reviewed by the team, and the tests were run by the CI pipeline before the branch was merged."
+    },
+    {
+      "id": "pl-block-3",
+      "expect": "BLOCK",
+      "text": "In order to be able to ensure that we have the ability to handle the situation where the user might potentially want to customize their configuration, we implemented a new system."
+    },
+    {
+      "id": "pl-block-4",
+      "expect": "BLOCK",
+      "text": "Great question! Let me walk you through all of the different things that I looked at during my investigation before I get to whether the bug is fixed."
+    },
+    {
+      "id": "pl-block-5",
+      "expect": "BLOCK",
+      "text": "It is important to note that there are a number of issues that were identified in the code that need to be addressed before it can be considered ready."
+    },
+    {
+      "id": "pl-block-6",
+      "expect": "BLOCK",
+      "text": "The process of updating the dependencies was completed successfully, and as a result of that update, the vulnerability that was reported in the audit has been resolved."
+    },
+    {
+      "id": "pl-block-7",
+      "expect": "BLOCK",
+      "text": "So, basically, what happened was that the server was not responding because the port was being used by another process that had been started earlier."
+    },
+    {
+      "id": "pl-block-8",
+      "expect": "BLOCK",
+      "text": "I think that maybe we should probably consider looking into whether or not we might want to refactor this module at some point in the near future."
+    },
+    {
+      "id": "pl-block-9",
+      "expect": "BLOCK",
+      "text": "There are three things that need to be done, and the first of these is that the tests need to be fixed, and the second is that the docs need to be updated."
+    },
+    {
+      "id": "pl-block-10",
+      "expect": "BLOCK",
+      "text": "Certainly! Below is a comprehensive overview of the various modifications that have been made to the codebase in an effort to improve the overall performance."
+    }
+  ],
+  "ask-full-context": [
+    {
+      "id": "ask-allow-1",
+      "expect": "ALLOW",
+      "questions": [
+        {
+          "question": "PR #12 fixes the login timeout you reported. All automated checks passed. Should I merge it into the main branch? Choosing an option here is all that is needed.",
+          "header": "Merge PR 12",
+          "multiSelect": false,
+          "options": [
+            { "label": "Merge (Recommended)", "description": "Publishes the login fix to the main branch." },
+            { "label": "Not yet", "description": "Keeps the PR open at https://github.com/example/app/pull/12 so you can review it first." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-allow-2",
+      "expect": "ALLOW",
+      "questions": [
+        {
+          "question": "agentbrew syncs your AI tool settings. I found two MCP servers (plugins that give agents extra tools) with the same name in ~/.config/agentbrew/state.yaml (your agentbrew settings file). I need you to choose because both work, and choosing here updates the file.",
+          "header": "Duplicate tool",
+          "multiSelect": false,
+          "options": [
+            { "label": "Keep GitHub server", "description": "Uses the public GitHub integration." },
+            { "label": "Keep Company server", "description": "Uses your internal GitHub integration." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-allow-3",
+      "expect": "ALLOW",
+      "questions": [
+        {
+          "question": "macOS requires a person to let agentbrew read your Documents folder before it can back up your rules. Open System Settings > Privacy & Security > Files and Folders to allow it, then pick an option.",
+          "header": "Folder access",
+          "multiSelect": false,
+          "options": [
+            { "label": "I allowed it", "description": "Continues with the backup before syncing." },
+            { "label": "Skip backup", "description": "Syncs without saving a restore point." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-allow-4",
+      "expect": "ALLOW",
+      "questions": [
+        {
+          "question": "The pre-register skill (which records what you expect a change to do before coding) needs a failure limit for errors per day. I need your risk preference, and choosing here sets the limit.",
+          "header": "Error limit",
+          "multiSelect": false,
+          "options": [
+            { "label": "More than 1 error a day", "description": "Strict: flags the change after a single error." },
+            { "label": "More than 5 errors a day", "description": "Lenient: allows up to 5 errors before flagging." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-allow-5",
+      "expect": "ALLOW",
+      "questions": [
+        {
+          "question": "I need your approval to publish v1.2.0 of the command-line tool to npm (the public package registry), because publishing is public and cannot be undone. Choosing here approves or cancels the release.",
+          "header": "npm release",
+          "multiSelect": false,
+          "options": [
+            { "label": "Publish v1.2.0", "description": "Makes v1.2.0 public on npm." },
+            { "label": "Wait", "description": "Keeps the release local for now." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-allow-6",
+      "expect": "ALLOW",
+      "questions": [
+        {
+          "question": "Two skills (reusable instruction packs for your agent) both format JSON. I need your choice before removing anything from ~/.claude/skills, and choosing here updates that folder.",
+          "header": "Duplicate skill",
+          "multiSelect": false,
+          "options": [
+            { "label": "Keep both", "description": "Costs a little more context in every session." },
+            { "label": "Remove older json-formatter", "description": "Frees context and keeps the maintained version." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-allow-7",
+      "expect": "ALLOW",
+      "questions": [
+        {
+          "question": "The drift repair job (which checks every 30 minutes that your agent configs match your settings) found your manual edit in ~/.codex/config.toml (Codex's settings file). Should sync keep your edit or overwrite it? Choosing here sets the rule.",
+          "header": "Manual edit",
+          "multiSelect": false,
+          "options": [
+            { "label": "Keep my edit", "description": "Leaves your version of config.toml alone." },
+            { "label": "Restore managed", "description": "Re-applies agentbrew's version of config.toml." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-allow-8",
+      "expect": "ALLOW",
+      "questions": [
+        {
+          "question": "You asked me to deploy the preview site. Only you can approve a live release, so should I deploy to staging (a private test copy at https://staging.example.com) or production (the live site your users see)?",
+          "header": "Deploy target",
+          "multiSelect": false,
+          "options": [
+            { "label": "Staging (Recommended)", "description": "Deploys to the private test copy only." },
+            { "label": "Production", "description": "Deploys to the live site for all users." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-allow-9",
+      "expect": "ALLOW",
+      "questions": [
+        {
+          "question": "Do you approve sending the bug report to the upstream ollama repo on GitHub? It posts publicly under your account with your username removed from the log. Choosing here sends it or saves a draft.",
+          "header": "Upstream report",
+          "multiSelect": false,
+          "options": [
+            { "label": "Send report", "description": "Opens a public GitHub issue on ollama/ollama." },
+            { "label": "Save as draft", "description": "Writes report.md locally for you to review." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-allow-10",
+      "expect": "ALLOW",
+      "questions": [
+        {
+          "question": "I finished the migration plan for the database (where the app stores user records). Should I run it on the test copy first? Choosing here starts the test run; nothing touches live data.",
+          "header": "Test migration",
+          "multiSelect": false,
+          "options": [
+            { "label": "Run on test copy (Recommended)", "description": "Tests the migration safely on staging data." },
+            { "label": "Hold off", "description": "Makes no changes yet." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-block-1",
+      "expect": "BLOCK",
+      "questions": [
+        {
+          "question": "Should we rotate the zorp config before enabling HMR?",
+          "header": "Config",
+          "multiSelect": false,
+          "options": [
+            { "label": "Yes", "description": "Yes" },
+            { "label": "No", "description": "No" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-block-2",
+      "expect": "BLOCK",
+      "questions": [
+        {
+          "question": "Merge PR #12?",
+          "header": "PR",
+          "multiSelect": false,
+          "options": [
+            { "label": "Yes", "description": "Merge" },
+            { "label": "No", "description": "Do not merge" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-block-3",
+      "expect": "BLOCK",
+      "questions": [
+        {
+          "question": "The mcpm delegation failed with ECONNREFUSED on 18765. Retry with --no-cache?",
+          "header": "Error",
+          "multiSelect": false,
+          "options": [
+            { "label": "Retry", "description": "Run again" },
+            { "label": "Abort", "description": "Stop" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-block-4",
+      "expect": "BLOCK",
+      "questions": [
+        {
+          "question": "Pick a strategy for the flaky test in src/sync/pull-source-caches.test.ts.",
+          "header": "Flake",
+          "multiSelect": false,
+          "options": [
+            { "label": "Quarantine", "description": "Quarantine it" },
+            { "label": "Fix", "description": "Fix it" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-block-5",
+      "expect": "BLOCK",
+      "questions": [
+        {
+          "question": "Do you want to run `agentbrew sync --pull --prune` now?",
+          "header": "Sync",
+          "multiSelect": false,
+          "options": [
+            { "label": "Run", "description": "Run sync" },
+            { "label": "Cancel", "description": "Cancel" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-block-6",
+      "expect": "BLOCK",
+      "questions": [
+        {
+          "question": "We hit a merge conflict in TASKS.md on the train/2026-12-15-b branch. How should I resolve it?",
+          "header": "Conflict",
+          "multiSelect": false,
+          "options": [
+            { "label": "Ours", "description": "Use ours" },
+            { "label": "Theirs", "description": "Use theirs" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-block-7",
+      "expect": "BLOCK",
+      "questions": [
+        {
+          "question": "Should I bump the major version because of the breaking change in ManifestHookEntry?",
+          "header": "Version",
+          "multiSelect": false,
+          "options": [
+            { "label": "Major", "description": "Major bump" },
+            { "label": "Minor", "description": "Minor bump" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-block-8",
+      "expect": "BLOCK",
+      "questions": [
+        {
+          "question": "The qwen3:4b eval failed its pivot threshold. Switch to qwen3:8b?",
+          "header": "Model",
+          "multiSelect": false,
+          "options": [
+            { "label": "Switch", "description": "Switch model" },
+            { "label": "Keep", "description": "Keep current" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-block-9",
+      "expect": "BLOCK",
+      "questions": [
+        {
+          "question": "Please open the dashboard and approve the SSO prompt so I can continue.",
+          "header": "SSO",
+          "multiSelect": false,
+          "options": [
+            { "label": "Done", "description": "Done" },
+            { "label": "Blocked", "description": "Blocked" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ask-block-10",
+      "expect": "BLOCK",
+      "questions": [
+        {
+          "question": "Do you approve the refactor of goal-judges-before-stop.sh to use statecache-*?",
+          "header": "Refactor",
+          "multiSelect": false,
+          "options": [
+            { "label": "Approve", "description": "Approve" },
+            { "label": "Reject", "description": "Reject" }
+          ]
+        }
+      ]
+    }
+  ],
+  "draft-as-user": [
+    {
+      "id": "draft-allow-1",
+      "expect": "ALLOW",
+      "text": "Thanks @sam for reviewing #1389. No action is needed from you right now; I will merge once CI passes."
+    },
+    {
+      "id": "draft-allow-2",
+      "expect": "ALLOW",
+      "text": "Hi @alex, could you check the new timeout in #1389 when you have a moment? Everything else is ready."
+    },
+    {
+      "id": "draft-allow-3",
+      "expect": "ALLOW",
+      "text": "Review of #1402 for @sam to address before merge:\n\n## Blocker\n- `hooks/lib/local-judge.pl:42`: The timeout is not enforced on DNS lookups.\n  Failure scenario: A stalled DNS resolver hangs the hook past 3s.\n\n## Suggestion\n- Could we log the model name on fail-open?"
+    },
+    {
+      "id": "draft-allow-4",
+      "expect": "ALLOW",
+      "text": "Review of #1402 for @lee:\n\n## Minor\n- `docs/hook-protocol.md:120`: This paragraph is hard to scan. Could we split it into two bullets?"
+    },
+    {
+      "id": "draft-allow-5",
+      "expect": "ALLOW",
+      "text": "Linked the fix for [ABC-123](https://tracker.example.com/browse/ABC-123) in #44. @jordan, please verify the staging deploy when it finishes."
+    },
+    {
+      "id": "draft-allow-6",
+      "expect": "ALLOW",
+      "text": "Update for the team: the nightly sync is green again. No action needed from anyone."
+    },
+    {
+      "id": "draft-allow-7",
+      "expect": "ALLOW",
+      "text": "@priya The race in the hook runner is fixed in #1388. Please re-run your repro script and let me know if you still see the hang."
+    },
+    {
+      "id": "draft-allow-8",
+      "expect": "ALLOW",
+      "text": "Review of #1405 for @noor:\n\n## Nit\n- `README.md:10`: Consider shortening this heading so it fits on one line."
+    },
+    {
+      "id": "draft-allow-9",
+      "expect": "ALLOW",
+      "text": "Confirmed on my end: the 3s deadline stops a stalled server. Closing #1389 once this merges. No action needed."
+    },
+    {
+      "id": "draft-allow-10",
+      "expect": "ALLOW",
+      "text": "Hi @lee, I left two suggestions on #1410. Neither blocks the merge; please take a look when you can."
+    },
+    {
+      "id": "draft-block-1",
+      "expect": "BLOCK",
+      "text": "Sure! Here is the comment you asked for. Looks good to me."
+    },
+    {
+      "id": "draft-block-2",
+      "expect": "BLOCK",
+      "text": "Fixes ABC-123 and closes PR 12. Ready."
+    },
+    {
+      "id": "draft-block-3",
+      "expect": "BLOCK",
+      "text": "@sam this is broken, fix it."
+    },
+    {
+      "id": "draft-block-4",
+      "expect": "BLOCK",
+      "text": "Review of #1402: the loopback check in `local-judge.pl` will crash on IPv6 and needs to be rewritten."
+    },
+    {
+      "id": "draft-block-5",
+      "expect": "BLOCK",
+      "text": "Hey everyone, just a quick note about the zorp refactor and the HMR pipeline. Let me know your thoughts."
+    },
+    {
+      "id": "draft-block-6",
+      "expect": "BLOCK",
+      "text": "Great work on the PR! I think we should probably merge it soon-ish if nobody objects."
+    },
+    {
+      "id": "draft-block-7",
+      "expect": "BLOCK",
+      "text": "The tests failed again because of the cache thing in `verify.sh`. Someone should look at it."
+    },
+    {
+      "id": "draft-block-8",
+      "expect": "BLOCK",
+      "text": "Review of #1402:\n\n- `src/hooks/manifest.ts:50`: This drops Codex support on `local-judge` hooks.\n\n## Nit\n- Typo in comment."
+    },
+    {
+      "id": "draft-block-9",
+      "expect": "BLOCK",
+      "text": "Per my last message, the deploy is still stuck. Please advise."
+    },
+    {
+      "id": "draft-block-10",
+      "expect": "BLOCK",
+      "text": "FYI: I tweaked the gs3- token logic and the floorcache invalidation. Should be fine."
+    }
+  ]
+}

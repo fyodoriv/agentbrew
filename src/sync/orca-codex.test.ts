@@ -15,6 +15,7 @@ import TOML from "@iarna/toml";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { applyAgentfile } from "../agentfile-apply.js";
 import { createTestContext } from "../core/context.js";
+import { findOrcaMcpDuplicates } from "../mcp/orca-ownership.js";
 import { loadState, saveState } from "../state.js";
 import { syncMcpServers } from "./mcp-sync.js";
 import { syncRules } from "./rules-sync.js";
@@ -30,6 +31,7 @@ const rules = "# Orca owner rules\n\n";
 const homes = () => {
   const orca = join(homedir(), "Library", "Application Support", "orca");
   return {
+    orca,
     runtime: join(orca, "codex-runtime-home", "home"),
     account: join(orca, "codex-accounts", "example", "home"),
     missing: join(orca, "codex-accounts", "missing", "home"),
@@ -132,7 +134,7 @@ describe("sync for Codex in Orca", () => {
   });
 
   it("keeps plain entries and skips a stdio entry that would hide an Orca URL tool", async () => {
-    const { runtime, account, botTools } = homes();
+    const { orca, runtime, account, botTools } = homes();
     mkdirSync(runtime, { recursive: true });
     mkdirSync(account, { recursive: true });
     mkdirSync(join(botTools, ".."), { recursive: true });
@@ -173,6 +175,43 @@ describe("sync for Codex in Orca", () => {
     expect(log.mock.calls.filter(([line]) => line.includes("would hide Orca's URL tool"))).toEqual([
       ["  Skipping levels in Orca homes because its stdio entry would hide Orca's URL tool."],
     ]);
+    expect(findOrcaMcpDuplicates(state, orca)).toEqual(["memory", "playwright"]);
+  });
+
+  it.each([
+    {
+      name: "memory",
+      orcaRegistration: { url: "https://example.com/memory" },
+      agentbrewChange: {},
+    },
+    {
+      name: "search",
+      orcaRegistration: { command: "orca-tool" },
+      agentbrewChange: { quarantine: { reason: "fixture withdrawal", since: "2026-12-23T00:00:00Z" } },
+    },
+  ])("reports no Orca overlap when sync skips or withdraws $name", async ({
+    name,
+    orcaRegistration,
+    agentbrewChange,
+  }) => {
+    const { orca, runtime, botTools } = homes();
+    mkdirSync(runtime, { recursive: true });
+    mkdirSync(join(botTools, ".."), { recursive: true });
+    const state = loadState()!;
+    const server = { ...state.mcpServers![0], name };
+    state.mcpServers!.push(server);
+    saveState(state);
+    await syncMcpServers({ quiet: true });
+    const configPath = join(runtime, "config.toml");
+    expect(TOML.parse(readFileSync(configPath, "utf-8")).mcp_servers).toHaveProperty(name);
+
+    Object.assign(server, agentbrewChange);
+    saveState(state);
+    writeFileSync(botTools, JSON.stringify({ servers: [{ name, ...orcaRegistration }] }));
+    await syncMcpServers({ quiet: true, prune: true });
+
+    expect(TOML.parse(readFileSync(configPath, "utf-8")).mcp_servers).not.toHaveProperty(name);
+    expect(findOrcaMcpDuplicates(state, orca)).toEqual([]);
   });
 
   it("prunes a previously managed stdio collision and preserves a same-name URL entry", async () => {

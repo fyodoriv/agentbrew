@@ -15,7 +15,7 @@ vi.mock("write-file-atomic", () => ({
   sync: vi.fn(),
 }));
 
-vi.mock("./orca-codex-homes.js", () => ({ getOrcaCodexHomes: () => [] }));
+vi.mock("./orca-codex-homes.js", () => ({ getOrcaMcpHomes: () => [], getOrcaCodexHomes: () => [] }));
 
 vi.mock("node:child_process", () => ({
   spawnSync: vi.fn(() => ({

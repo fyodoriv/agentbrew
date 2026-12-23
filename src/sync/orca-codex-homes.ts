@@ -1,5 +1,6 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import type { AgentConfig, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 
 const ORCA_DIR = "~/Library/Application Support/orca";
@@ -25,25 +26,37 @@ export function getOrcaCodexHomes(): Array<{ path: string; label: string }> {
   return homes;
 }
 
-/** Read only the name and transport metadata from Orca's registrations. */
-function readOrcaBotTools(userDataPath: string): Array<{ name: string; usesUrl: boolean }> | undefined {
+export function getOrcaMcpHomes(agents: readonly AgentConfig[], userDataPath?: string) {
+  if (!agents.some((agent) => agent.name === "codex" && agent.detected)) return [];
+  // MCP sync writes only under the standard Orca data directory.
+  if (userDataPath && resolve(userDataPath) !== expandHome(ORCA_DIR)) return [];
+  return getOrcaCodexHomes();
+}
+
+/** Read only the names and URL transport flags from Orca's registrations. */
+export function readOrcaBotTools(
+  userDataPath = expandHome(ORCA_DIR),
+): { names: Set<string>; urlNames: Set<string> } | undefined {
   try {
     const path = join(userDataPath, "mcp-servers", ".orca", "bot-tools.json");
     const { servers } = JSON.parse(readFileSync(path, "utf-8"));
     if (!Array.isArray(servers) || !servers.every((server) => typeof server?.name === "string")) return undefined;
-    return servers.map(({ name, url }) => ({ name, usesUrl: typeof url === "string" }));
+    return {
+      names: new Set(servers.map(({ name }) => name)),
+      urlNames: new Set(servers.filter(({ url }) => typeof url === "string").map(({ name }) => name)),
+    };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { names: new Set(), urlNames: new Set() };
     return undefined;
   }
 }
 
-export function readOrcaToolNames(userDataPath: string): Set<string> | undefined {
-  const tools = readOrcaBotTools(userDataPath);
-  return tools && new Set(tools.map(({ name }) => name));
-}
-
-export function readOrcaUrlToolNames(): Set<string> | undefined {
-  const tools = readOrcaBotTools(expandHome(ORCA_DIR));
-  return tools && new Set(tools.filter(({ usesUrl }) => usesUrl).map(({ name }) => name));
+export function selectOrcaMcpServers(servers: readonly McpServer[], urlNames: ReadonlySet<string>) {
+  const skippedServers = new Map<string, McpServer>();
+  const eligible = servers.filter((server) => {
+    if (server.url || !urlNames.has(server.name)) return true;
+    skippedServers.set(server.name, server);
+    return false;
+  });
+  return { eligible, skippedServers };
 }

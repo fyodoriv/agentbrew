@@ -19,11 +19,24 @@ it(
 it(
   "reaps only eligible sprint worktrees",
   () => {
-    const output = execFileSync("bash", ["skill-plugins/workflow/quota-sprint/tests/reap.sh"], {
+    const output = execFileSync("bash", ["skill-plugins/workflow/quota-sprint/tests/reap.sh", "selection"], {
       encoding: "utf8",
       timeout: sprintFixtureTimeoutMs,
     });
     expect(output).toContain("PASS safe removal");
+  },
+  sprintTestTimeoutMs,
+);
+
+it(
+  "continues reaping other sprint worktrees after an unknown state or removal failure",
+  () => {
+    const output = execFileSync("bash", ["skill-plugins/workflow/quota-sprint/tests/reap.sh", "continuation"], {
+      encoding: "utf8",
+      timeout: sprintFixtureTimeoutMs,
+    });
+    expect(output).toContain("PASS master default and continuation after unknown state or failed removal");
+    expect(output).toContain("PASS keeping ahead commits");
   },
   sprintTestTimeoutMs,
 );

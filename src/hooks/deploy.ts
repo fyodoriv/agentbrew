@@ -25,17 +25,18 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
-  chmodSync,
   closeSync,
   constants,
-  copyFileSync,
   existsSync,
+  fchmodSync,
   fstatSync,
   mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -64,14 +65,13 @@ export interface DeployOptions {
   log?: Logger;
   /** Skip syntax-check (bash -n). Useful in tests with mock scripts. */
   skipSyntaxCheck?: boolean;
-  /** Text of every agent hook config (for example `~/.claude/settings.json`)
+  /** Text of every readable, known agent hook config (for example `~/.claude/settings.json`)
    *  plus state hook commands. A deploy-dir script named in none of them, and
    *  not deployed by agentbrew, is an orphan. Without this list no orphan is
    *  reported, because a reference cannot be ruled out. */
   referenceTexts?: string[];
-  /** Delete the orphans instead of only reporting them (`agentbrew sync`
-   *  prunes by default; `--no-prune` and the 30-minute auto-sync only report). */
-  removeOrphans?: boolean;
+  /** Allow pruning stale managed scripts when the reference scan is complete. */
+  prune?: boolean;
 }
 
 export interface DeployResult {
@@ -86,8 +86,6 @@ export interface DeployResult {
   /** `*.sh` files in the deploy dir that agentbrew does not track and no
    *  agent config references (see {@link DeployOptions.referenceTexts}). */
   orphans: string[];
-  /** True when the orphans were deleted. */
-  orphansRemoved: boolean;
 }
 
 /** The hook dispatcher (`hooks/dispatch.sh`), deployed beside the check scripts. See src/hooks/dispatch.ts. */
@@ -132,40 +130,44 @@ export function readDeployedHookIds(deployDir: string): string[] {
   }
 }
 
-/** Remove deployed scripts that agentbrew owns and no entry references,
- *  then record the current IDs for the next run. */
-function pruneStaleScripts(deployDir: string, entries: ManifestHookEntry[]): string[] {
-  const current = new Set(entries.map((entry) => entry.id));
+/** Keep references by filename and by ID in dispatcher and native commands. */
+function referencesScript(texts: string[], name: string): boolean {
+  const id = name.slice(0, -".sh".length).toLowerCase();
+  return texts.some(
+    (text) =>
+      text.includes(name.toLowerCase()) ||
+      (text.includes(id) &&
+        (text.includes(DISPATCHER_SCRIPT) || (text.includes("agentbrew-hook") && text.includes(" run ")))),
+  );
+}
+
+/** Preserve the inventory of stale scripts whose deletion must wait. */
+function reconcileDeployedScripts(deployDir: string, opts: DeployOptions, result: DeployResult): void {
+  const current = new Set(opts.entries.map((entry) => entry.id));
   const owned = new Set([...readDeployedHookIds(deployDir), ...RETIRED_VERIFIER_IDS]);
-  const pruned: string[] = [];
+  const references = opts.referenceTexts?.map((text) => text.toLowerCase());
+  const inventory = new Set(current);
   for (const id of owned) {
-    if (current.has(id)) continue;
-    const target = join(deployDir, `${id}.sh`);
+    if (current.has(id) || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id)) continue;
+    const name = `${id}.sh`;
+    const target = join(deployDir, name);
     if (!existsSync(target)) continue;
+    if (opts.prune === false || !references || referencesScript(references, name)) {
+      inventory.add(id);
+      continue;
+    }
     rmSync(target, { force: true });
-    pruned.push(id);
+    result.pruned.push(id);
   }
-  writeFileSync(join(deployDir, DEPLOYED_IDS_FILE), `${JSON.stringify([...current].sort(), null, 2)}\n`);
-  return pruned;
-}
+  writeFileSync(join(deployDir, DEPLOYED_IDS_FILE), `${JSON.stringify([...inventory].sort(), null, 2)}\n`);
 
-/** Find untracked, unreferenced scripts. They predate deploy tracking (for
- *  example from an old overlay), so {@link pruneStaleScripts} never sees them. */
-function findOrphanScripts(deployDir: string, entries: ManifestHookEntry[], referenceTexts: string[]): string[] {
-  const current = new Set(entries.map((entry) => `${entry.id}.sh`));
-  return readdirSync(deployDir)
-    .filter((name) => name.endsWith(".sh") && name !== DISPATCHER_SCRIPT && !current.has(name))
-    .filter((name) => !referenceTexts.some((text) => text.includes(name)))
-    .sort();
-}
-
-/** Fill `result.orphans`, and delete them when `removeOrphans` is set. */
-function sweepOrphanScripts(deployDir: string, opts: DeployOptions, result: DeployResult): void {
-  if (!opts.referenceTexts || opts.referenceTexts.length === 0) return;
-  result.orphans = findOrphanScripts(deployDir, opts.entries, opts.referenceTexts);
-  if (!opts.removeOrphans || result.orphans.length === 0) return;
-  for (const name of result.orphans) rmSync(join(deployDir, name), { force: true });
-  result.orphansRemoved = true;
+  if (references) {
+    result.orphans = readdirSync(deployDir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".sh") && entry.name !== DISPATCHER_SCRIPT)
+      .map((entry) => entry.name)
+      .filter((name) => !inventory.has(name.slice(0, -".sh".length)) && !referencesScript(references, name))
+      .sort();
+  }
 }
 
 /**
@@ -179,6 +181,45 @@ function sweepOrphanScripts(deployDir: string, opts: DeployOptions, result: Depl
  * Then removes stale scripts: IDs that an earlier run deployed (or the
  * retired verifier IDs) that no entry references now.
  */
+/** Replace a live script only after its complete contents and mode are ready. */
+function deployScriptFile(source: string, target: string): boolean {
+  const content = readFileSync(source);
+  const mode = 0o755;
+  let previous: number | undefined;
+  try {
+    previous = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (previous !== undefined) {
+    try {
+      const stat = fstatSync(previous);
+      if (!stat.isFile()) throw new Error("hook destination is not a regular file");
+      if (content.equals(readFileSync(previous))) {
+        if ((stat.mode & 0o7777) !== mode) fchmodSync(previous, mode);
+        return false;
+      }
+    } finally {
+      closeSync(previous);
+    }
+  }
+
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  const fd = openSync(temporary, "wx", mode);
+  try {
+    try {
+      writeFileSync(fd, content);
+      fchmodSync(fd, mode);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temporary, target);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+  return true;
+}
+
 function deployOneHook(
   entry: ManifestHookEntry,
   repoRoot: string,
@@ -198,9 +239,7 @@ function deployOneHook(
   }
   const targetPath = join(deployDir, `${entry.id}.sh`);
   try {
-    copyFileSync(sourcePath, targetPath);
-    chmodSync(targetPath, 0o755);
-    return { deployed: true };
+    return { deployed: deployScriptFile(sourcePath, targetPath) };
   } catch (err) {
     return { deployed: false, error: `copy failed: ${err instanceof Error ? err.message : String(err)}` };
   }
@@ -208,7 +247,7 @@ function deployOneHook(
 
 export function deployHookScripts(opts: DeployOptions): DeployResult {
   const deployDir = opts.deployDir ?? defaultDeployDir();
-  const result: DeployResult = { deployed: 0, skipped: 0, errors: [], pruned: [], orphans: [], orphansRemoved: false };
+  const result: DeployResult = { deployed: 0, skipped: 0, errors: [], pruned: [], orphans: [] };
 
   // Ensure deploy dir exists
   if (!existsSync(deployDir)) {
@@ -226,16 +265,15 @@ export function deployHookScripts(opts: DeployOptions): DeployResult {
   // Copy each manifest-referenced script.
   for (const entry of opts.entries) {
     const { deployed, error } = deployOneHook(entry, opts.repoRoot, deployDir, opts.skipSyntaxCheck ?? false);
-    if (!deployed) {
+    if (error) {
       result.skipped += 1;
-      if (error) result.errors.push({ id: entry.id, error });
-    } else {
+      result.errors.push({ id: entry.id, error });
+    } else if (deployed) {
       result.deployed += 1;
     }
   }
 
-  result.pruned = pruneStaleScripts(deployDir, opts.entries);
-  sweepOrphanScripts(deployDir, opts, result);
+  reconcileDeployedScripts(deployDir, opts, result);
 
   logDeployResult(result, opts.log);
 
@@ -272,8 +310,7 @@ function deployDispatcher(opts: DeployOptions, deployDir: string, result: Deploy
     }
   }
   const target = join(deployDir, DISPATCHER_SCRIPT);
-  copyFileSync(source, target);
-  chmodSync(target, 0o755);
+  deployScriptFile(source, target);
 }
 
 /** Copy every file in the canonical lib/ dir to the deploy lib/ dir.
@@ -289,8 +326,7 @@ function deployLibDir(repoRoot: string, libDeployDir: string, log?: Logger): voi
     const src = join(sourceLib, f);
     if (!statSync(src).isFile()) continue;
     const dst = join(libDeployDir, f);
-    copyFileSync(src, dst);
-    chmodSync(dst, 0o755);
+    deployScriptFile(src, dst);
   }
 }
 

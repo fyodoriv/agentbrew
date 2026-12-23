@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import yaml from "js-yaml";
 import { afterAll, afterEach, beforeAll, describe, expect, it, type RunnerTask } from "vitest";
 
@@ -544,12 +544,23 @@ describe("new-project skill", () => {
     const deps = join(dir, "node_modules");
     mkdirSync(deps, { recursive: true });
     symlinkSync(join(process.cwd(), "node_modules", "typescript"), join(deps, "typescript"), "junction");
+    const fixtureBin = join(dir, "fixture-bin");
+    mkdirSync(fixtureBin);
+    // The generated gate still runs its real layout checks. Package scripts
+    // are tested separately and need not start npm for each file layout.
+    writeFileSync(
+      join(fixtureBin, "npm"),
+      '#!/bin/sh\ncase "$*" in "run --if-present lint"|"run --if-present typecheck"|test) exit 0 ;; *) exit 64 ;; esac\n',
+      { mode: 0o755 },
+    );
     const check = (orphan: string, placement: string, filename = "") =>
       spawnSync("/bin/bash", [join(dir, "scripts", "check.sh"), "fast"], {
         cwd: dir,
         encoding: "utf-8",
         env: {
           ...env,
+          PATH: `${fixtureBin}${delimiter}${env.PATH}`,
+          NO_CACHE: "1",
           CHECK_OFFLINE: "1",
           CHECK_ORPHAN_TESTS: orphan,
           CHECK_TEST_PLACEMENT: placement,

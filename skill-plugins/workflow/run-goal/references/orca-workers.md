@@ -265,6 +265,13 @@ changed only because npm had rewritten `package-lock.json`.
   skips the trim for the pass. The finished-worktree checks still run.
   An unreadable or empty Orca worktree list skips trims for that repo.
   Orca records with a newline in the path are ignored.
+  A helper whose parent has exited (parent pid 1) is printed as an `orphan`
+  line with its pid and name. After 24 hours the script **ignores** it: it no
+  longer prevents trimming or removal. A detached agent process and its
+  descendants are never ignored. A build that you detach on purpose and that
+  runs longer than a day is ignored too.
+  A process whose folder cannot be read counts for every path that its command
+  names. If it is an agent, GC keeps everything.
   When Orca reports an idle or finished agent, old parked agents and
   interactive shells do not prevent trimming. A resumed worker runs the repo
   setup again to restore its build output.
@@ -273,8 +280,8 @@ changed only because npm had rewritten `package-lock.json`.
   still allows the prune. Unreadable file lists and index reads count as
   trim failures. If uv cannot take its cache lock, the next pass
   retries. See [uv cache safety](https://docs.astral.sh/uv/concepts/cache/#cache-safety).
-- **It fails closed.** When the agent list is unreadable, empty or truncated, a
-  PR list is unreadable, the open PR list is cut, origin cannot be fetched, or an agent points at a
+- **It fails closed.** When the agent list is unreadable, empty or truncated or
+  has a record with no worktree path, a PR list is unreadable, the open PR list is cut, origin cannot be fetched, or an agent points at a
   worktree it cannot map, it removes nothing for that scope and exits 3.
   Report that line. Do not remove by hand to get around it. A cut list of all
   PRs (more than 1000) only warns and keeps any worktree with no PR found.

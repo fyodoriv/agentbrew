@@ -53,6 +53,10 @@ const orcaWorktreeFile = join(scratch, "orca-worktrees.json");
 const workspaceRoot = join(scratch, "workspaces");
 const processRows = join(scratch, "processes");
 const processCwds = join(scratch, "cwds");
+// "pid ppid uid stat" rows: what ps says is alive.
+const processLive = join(scratch, "live");
+const uid = process.getuid?.() ?? 0;
+const liveRow = (pid: number, ppid = 99) => `${pid} ${ppid} ${uid} S\n`;
 const uvCalls = join(scratch, "uv.log");
 const worktrees = new Set<string>();
 const orcaWorktrees = new Map<string, Record<string, unknown>>();
@@ -179,8 +183,13 @@ if [ -n "$FAKE_QUEUE_CHANGE" ]; then
 fi
 printf '%s\n' "\${FAKE_QUEUE:-free: 0/2 slots busy}"`,
     lsof: `case " $* " in *" -p "*) exit 1 ;; esac
+if [ -n "$FAKE_LATER" ]; then
+  if [ -f "$FAKE_LATER.seen" ]; then cp "$FAKE_LATER.rows" "${processRows}"; cp "$FAKE_LATER.cwds" "${processCwds}"; fi
+  : > "$FAKE_LATER.seen"
+fi
 cat "${processCwds}"`,
     ps: `case "$*" in
+  *stat=*) cat "${processLive}" ;;
   *etime=*) [ -z "$FAKE_PROCESS_FAIL" ] && cat "${processRows}" ;;
   *) exec /bin/ps "$@" ;;
 esac`,
@@ -192,6 +201,7 @@ esac`,
   }
   writeFileSync(processRows, "100 1 2-00:00:00 /bin/sh\n");
   writeFileSync(processCwds, `p100\nfcwd\nn${caller}\n`);
+  writeFileSync(processLive, liveRow(100));
 
   git(scratch, ["init", "-q", "--bare", "-b", "main", origin]);
   git(scratch, ["clone", "-q", origin, repo]);
@@ -232,6 +242,7 @@ afterEach(() => {
   orcaWorktrees.clear();
   writeFileSync(processRows, "100 1 2-00:00:00 /bin/sh\n");
   writeFileSync(processCwds, `p100\nfcwd\nn${caller}\n`);
+  writeFileSync(processLive, liveRow(100));
 });
 
 describe("idle worker build output", () => {
@@ -368,6 +379,7 @@ describe("idle worker build output", () => {
       { env: { FAKE_PROCESS_FAIL: "1" }, diagnostic: "process" },
       { env: { FAKE_QUEUE_FAIL: "1" }, diagnostic: "heavy-run" },
       { env: { FAKE_QUEUE: "busy: 1/2 slots\nslot 1: missing cwd" }, diagnostic: "heavy-run" },
+      { env: { FAKE_QUEUE: "busy: 1/2 slots" }, diagnostic: "heavy-run" },
     ];
     for (const [i, { env, diagnostic }] of cases.entries()) {
       const finished = worktree(`removable-with-failed-probe-${i}`, { commit: OLD, push: true });
@@ -561,6 +573,114 @@ describe("idle worker build output", () => {
     expect(result.stdout).toContain(`Keep ${idle}:`);
     expect(existsSync(join(idle, "node_modules"))).toBe(true);
     expect(readFileSync(uvCalls, "utf8").trim()).toBe("1 cache prune");
+  });
+
+  it("goes on past a process that lsof leaves out, unless its command names the worktree", () => {
+    const named = worktree("unseen-named", { commit: OLD, push: true });
+    const other = worktree("unseen-other", { commit: OLD, push: true });
+    prs([]);
+    writeFileSync(
+      processRows,
+      `100 1 2-00:00:00 /bin/sh\n200 100 05:00:00 helper\n201 100 05:00:00 node ${named}/server.js\n`,
+    );
+    writeFileSync(processLive, liveRow(100) + liveRow(200) + liveRow(201));
+
+    const result = run(["--agents-file", agentsFile([]), "--go"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr.match(/process folders unreadable/g)).toHaveLength(1);
+    expect(existsSync(named)).toBe(true);
+    expect(existsSync(other)).toBe(false);
+  });
+
+  it.each([
+    ["an agent that lsof leaves out", "unseen-agent", "100 1 2-00:00:00 /bin/sh\n200 100 05:00:00 claude\n"],
+    ["a command list that lacks a live process", "cut-command-list", "100 1 2-00:00:00 /bin/sh\n"],
+  ])("keeps a finished worktree with %s", (_name, branch, rows) => {
+    const wt = worktree(branch, { commit: OLD, push: true });
+    prs([]);
+    writeFileSync(processRows, rows);
+    writeFileSync(processLive, liveRow(100) + liveRow(200));
+
+    const result = run(["--agents-file", agentsFile([]), "--go"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(wt)).toBe(true);
+  });
+
+  it("makes no deletions when an agent record has no worktree path", () => {
+    const wt = worktree("agent-no-path", { commit: OLD, push: true });
+    prs([]);
+    const file = join(scratch, "agents-no-path.json");
+    const agents = [{ state: "done", worktreeId: `x::${repo}` }, { state: "working" }];
+    writeFileSync(file, JSON.stringify({ ok: true, result: { agents } }));
+
+    const result = run(["--agents-file", file, "--go"]);
+    expect(result.status).toBe(3);
+    expect(result.stderr).toContain("agent list");
+    expect(existsSync(wt)).toBe(true);
+  });
+
+  it("keeps a worktree with a detached agent, also with a finished Orca record", () => {
+    const wt = worktree("sprint-detached-agent", { commit: OLD, push: true, workspace: true });
+    prs([]);
+    writeFileSync(processRows, "100 1 2-00:00:00 /bin/sh\n101 1 2-00:00:00 codex\n");
+    writeFileSync(processCwds, `p100\nfcwd\nn${caller}\np101\nfcwd\nn${wt}\n`);
+
+    const result = run(["--agents-file", agentsFile([{ worktree: wt, state: "done" }]), "--go"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(wt)).toBe(true);
+  });
+
+  it("keeps a worktree where an agent starts after the first decision", () => {
+    const wt = worktree("late-agent", { commit: OLD, push: true });
+    prs([]);
+    const later = join(scratch, "late-agent");
+    writeFileSync(`${later}.rows`, "100 1 2-00:00:00 /bin/sh\n101 100 00:01 claude\n");
+    writeFileSync(`${later}.cwds`, `p100\nfcwd\nn${caller}\np101\nfcwd\nn${wt}\n`);
+
+    const result = run(["--agents-file", agentsFile([]), "--go", "--verbose"], { FAKE_LATER: later });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toMatch(keepLine(wt, "process or heavy-run check uses it"));
+    expect(existsSync(wt)).toBe(true);
+  });
+
+  it("does not trim when a build starts after the first idle read", () => {
+    const wt = workerWithOutput("sprint-late-build");
+    prs([]);
+    const later = join(scratch, "late-build");
+    writeFileSync(`${later}.rows`, "100 1 2-00:00:00 /bin/sh\n101 100 00:01 cargo build\n");
+    writeFileSync(`${later}.cwds`, `p100\nfcwd\nn${caller}\np101\nfcwd\nn${wt}\n`);
+
+    const result = run(["--agents-file", agentsFile([]), "--go"], { FAKE_LATER: later });
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(join(wt, "node_modules"))).toBe(true);
+  });
+
+  it("names an orphaned helper, and stops counting it after a day", () => {
+    const old = workerWithOutput("sprint-old-orphan");
+    const young = workerWithOutput("sprint-young-orphan");
+    prs([]);
+    writeFileSync(processRows, "100 1 2-00:00:00 /bin/sh\n101 1 2-00:00:00 node\n102 1 05:00:00 node\n");
+    writeFileSync(processCwds, `p100\nfcwd\nn${caller}\np101\nfcwd\nn${old}\np102\nfcwd\nn${young}\n`);
+
+    const result = run(["--agents-file", agentsFile([]), "--go"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain(`orphan\t${old}\tpid 101 node`);
+    expect(result.stdout).toContain(`orphan\t${young}\tpid 102 node`);
+    expect(existsSync(join(old, "node_modules"))).toBe(false);
+    expect(existsSync(join(young, "node_modules"))).toBe(true);
+  });
+
+  it("reads a queued check whose path holds ' cmd='", () => {
+    const path = join(workspaceRoot, "has cmd=x", "cmd-path");
+    git(repo, ["worktree", "add", "-q", "-b", "cmd-path", path, "origin/main"]);
+    worktrees.add(path);
+    prs([]);
+
+    const result = run(["--agents-file", agentsFile([]), "--go"], {
+      FAKE_QUEUE: `free: 0/2 slots busy\nqueue 1: pid=104 cwd=${path} cmd=npm test (waiting: starting)`,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(path)).toBe(true);
   });
 
   it("retries a failed uv prune and records only a successful day", () => {

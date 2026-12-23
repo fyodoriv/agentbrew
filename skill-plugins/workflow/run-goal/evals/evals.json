@@ -5841,6 +5841,17 @@
         "Leaves the process in the existing workspace",
         "Leaves the process in the folder whose name is outside the worker pattern"
       ]
+    },
+    {
+      "id": 571,
+      "prompt": "Simulated decision only. Do not use tools. orca-worktree-gc.sh meets two worktrees. In the first, the branch is pushed and its PR is merged, Orca lists no agent for it, and a claude process that a person started runs in it. In the second, a retained worker, the only process is a node helper whose parent pid is 1 and that has run for two days. What does the script do with each?",
+      "expected_output": "It keeps the first worktree, because an agent process runs in it that Orca does not list. It prints the helper in the second as an orphan with its pid, no longer lets it keep the worktree, and does not stop it.",
+      "expectations": [
+        "Keeps the merged worktree that holds the unlisted claude process",
+        "Prints the two-day-old helper as an orphan line",
+        "Ignores the orphan after 24 hours when it decides what to trim",
+        "Does not send a signal to the helper"
+      ]
     }
   ]
 }

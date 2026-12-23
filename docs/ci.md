@@ -408,6 +408,9 @@ Tests that drive a child process on a busy runner:
 - Prove a bounded wait with the child's own exit reason, not wall-clock time.
 - Wait until a signal file holds its expected text, not only until it exists.
   The writer creates the file before it writes the text.
+- Share readiness and release events between concurrent fixtures. Check a
+  deadline with a controlled clock and transport. For generated gates, keep
+  the stage under test real and stub unrelated package scripts.
 
 The hook startup tests give the real PreToolUse verdict cases a 15-second
 watchdog and use a separate one-second deadline to test timeout reporting.

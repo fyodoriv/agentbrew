@@ -143,7 +143,8 @@ fails:
    database without the triggers is also refused, because agentbrew writes only
    to a database it can recognize.
 2. It writes a new backup, verifies it, and compares its row count with the
-   database.
+   database. Verification also runs the search index's own `integrity-check`,
+   so it does not depend on the `sqlite3` version.
 3. It sets `PRAGMA trusted_schema = ON`, which some macOS `sqlite3` builds need
    for the index triggers, and reads it back.
 4. In the write transaction, before the first update, it repeats the check of
@@ -170,10 +171,9 @@ shows as `text value (hidden)`, and the profile can still fail on it. Deleted re
 are counted and left as they are: the total covers active records only, so a
 query of the whole table can show more. The table's
 full-text index triggers fire on that update, as they do for upstream's own
-metadata updates. If the count
-of changed records is lower than expected, the command exits 1, says that some
-changes are already committed, and gives the undo steps (stop the job, copy the
-backup over the database, start the job). If another writer holds the database
+metadata updates. Before the
+commit, the transaction checks that no record still holds the text that was
+read. If one does, the command exits 1 and nothing changes. If another writer holds the database
 for more than 10 s, the command exits 1 with `memory database is busy; nothing
 changed; backup kept at <path>; retry`. Upstream has no tool to edit metadata for many records, so this is a
 direct database update inside the protected-backup path. Daily backup rotation

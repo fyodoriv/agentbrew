@@ -94,7 +94,8 @@ npm run eval:skills -- --skill-dir ../other-repo/skills/my-skill --list
   `git@host` and `noreply@domain` are allowed.
 - **Refused cases.** The run stops before any model call when a prompt or an
   expectation holds `file://`, `package:`, a `{{ }}` or `{% %}` template, or
-  such an email address.
+  such an email address. It also stops on a case id that is not an integer,
+  and on a `--repeat` that is not a whole number of 1 or more.
 - **No score.** The command exits 1 and prints no score when an answer is
   missing or failed, and lists which. It does the same when the grader could not
   judge more than 10 expectations. An unjudged expectation is dropped from both

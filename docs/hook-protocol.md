@@ -136,17 +136,14 @@ entries can be pruned without deleting user-authored hooks in another agent's
 format.
 
 Sync copies each hook script to `~/.claude/codeassist/hooks-scripts/<id>.sh`.
-It lists the IDs it copied in `.agentbrew-deployed-hooks.json` in that
-directory. On the next sync it deletes a listed script that no manifest entry
-references any more. It also deletes old copies of the retired verifier
-scripts.
-
-A `*.sh` file in that directory that agentbrew did not deploy is an orphan
-when no agent hook config (for example `~/.claude/settings.json`) and no state
-hook command names it. Such files come from setups older than the tracking
-file. `agentbrew sync` deletes orphans; `sync --no-prune` and the quiet
-auto-sync only warn. A script that an agent config still names is never
-deleted.
+It lists the IDs it deployed in `.agentbrew-deployed-hooks.json`.
+Pruning can remove a stale, listed script or a known retired verifier only
+after sync reads the known settings files and finds no reference to it.
+The scan includes agent hook files even for undetected agents, project
+settings in the current directory and its parents, local Claude managed
+settings and state hook commands. If a settings file cannot be read, sync
+keeps every deployed script. Sync reports untracked scripts that have no known
+reference and leaves them in place.
 
 ### Orca's hook entries
 
@@ -1304,7 +1301,10 @@ service or file permission error stays unresolved. Without a
 known user turn, the hook allows the stop. It shows validated tool names
 and prompts the agent to
 verify uncertain outcomes before repeating an authorized, safe action.
-The reminder runs once. `stop_hook_active` allows the next stop.
+The reminder runs once for each failed call. `stop_hook_active` allows the
+next stop, and later stops skip the calls already reported. A good result can
+exit non-zero (`grep -c` with no match), and no retry of it can succeed. The
+reported call IDs stay in `${XDG_STATE_HOME:-~/.local/state}/agentbrew/`.
 Use `HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP=1` to bypass this reminder.
 
 ## Ask the owner about owner-review PRs
@@ -2061,6 +2061,10 @@ source scripts. A difference alone cannot tell which copy is newer.
 Check that the listed source is a trusted checkout on current `main`.
 Run the printed repair command (`cd <source> && npm run build && node dist/cli.js sync`).
 It deploys the checkout's scripts to `~/.claude/codeassist/hooks-scripts/`.
+Sync leaves identical files in place. For a changed check, dispatcher or
+library file, it writes a temporary file beside the destination, sets its
+permissions and renames it into place. A running hook can finish reading
+the previous file.
 It leaves the pinned runtime in place. Update your launcher before using
 it again, or it can overwrite the repaired scripts.
 

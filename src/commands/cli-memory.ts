@@ -131,16 +131,32 @@ function presentProjectMemoryCheck(result: ProjectMemorySyncCheck, options: Proj
 
 function presentProjectMemoryStore(store: ProjectMemorySyncStoreResult): void {
   if (store.status === "would-sync") {
-    console.log(`memory-sync: would sync ${store.slug} (${store.files} files)`);
+    const unread = store.detail ? " — rows not read, delete preview unavailable" : "";
+    console.log(`memory-sync: would sync ${store.slug} (${store.files} files)${unread}`);
+    for (const row of store.wouldDelete ?? []) console.log(`memory-sync:   likely delete ${row}`);
   } else if (store.status === "unchanged") {
     console.log(`memory-sync: ${store.slug} — up to date`);
   } else if (store.detail === "tool-error") {
     console.log(`memory-sync: ${store.slug} — failed: ${store.error ?? "tool error"}`);
+  } else if (store.detail === "not-saved") {
+    const files = store.unsaved?.join(", ") ?? "";
+    console.log(`memory-sync: ${store.slug} — new text not confirmed (${files}); nothing deleted, will retry`);
+  } else if (store.detail === "busy") {
+    console.log(`memory-sync: ${store.slug} — another sync is running, skipped`);
   } else if (store.status === "skipped") {
     console.log(`memory-sync: ${store.slug} — daemon unavailable, skipped`);
   } else {
     console.log(`memory-sync: ${store.slug} — ${store.files} files, ${store.chunksStored ?? 0} new chunks`);
   }
+}
+
+function presentOldRowCounts(result: ProjectMemorySyncResult, dryRun: boolean | undefined): void {
+  const total = (count: (store: ProjectMemorySyncStoreResult) => number | undefined) =>
+    result.results.reduce((sum, store) => sum + (count(store) ?? 0), 0);
+  const removed = dryRun
+    ? `likely to delete ${total((store) => store.wouldDelete?.length)}`
+    : `deleted ${total((store) => store.deleted)}`;
+  console.log(`memory-sync: ${removed} old rows, skipped ${total((store) => store.notSure)} rows or files (not sure)`);
 }
 
 function presentProjectMemorySync(result: ProjectMemorySyncResult, options: ProjectMemorySyncCommandOptions): void {
@@ -161,10 +177,17 @@ function presentProjectMemorySync(result: ProjectMemorySyncResult, options: Proj
   }
   const action = options.dryRun ? "would sync" : "synced";
   const unchanged = result.unchanged > 0 ? ` (${result.unchanged} up to date)` : "";
-  const unavailable = result.skipped - toolErrors.length;
+  const unavailable = result.results.filter(
+    (store) => store.status === "skipped" && store.detail === "daemon-unavailable",
+  ).length;
+  const waiting = result.skipped - unavailable - toolErrors.length;
+  const pending = waiting > 0 ? ` (${waiting} not confirmed or busy, will retry)` : "";
   const skipped = unavailable > 0 ? ` (${unavailable} skipped — daemon unavailable)` : "";
   const failed = toolErrors.length > 0 ? ` (${toolErrors.length} failed)` : "";
-  console.log(`memory-sync: ${result.synced}/${result.stores} stores ${action}${unchanged}${skipped}${failed}`);
+  console.log(
+    `memory-sync: ${result.synced}/${result.stores} stores ${action}${unchanged}${skipped}${pending}${failed}`,
+  );
+  presentOldRowCounts(result, options.dryRun);
   for (const store of toolErrors) {
     if (options.quiet) console.error(`memory-sync: ${store.slug} — failed: ${store.error ?? "tool error"}`);
   }
@@ -585,7 +608,7 @@ export function registerMemoryCommands(program: Command): void {
   memory
     .command("sync-projects")
     .description("Ingest Claude project-memory files into the managed shared memory store")
-    .option("--dry-run", "List populated stores without contacting the MCP daemon")
+    .option("--dry-run", "Show what a sync would ingest and delete, without writing")
     .option("--force", "Re-ingest every populated store regardless of metadata freshness")
     .option("--quiet", "Print only the summary")
     .option("--json", "Output result as JSON")

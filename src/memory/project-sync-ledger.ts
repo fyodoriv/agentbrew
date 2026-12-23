@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { memoryProjectSyncLedgerPath } from "./paths.js";
@@ -10,6 +10,8 @@ export interface ProjectMemorySyncStoreLedger {
   fileCount: number;
   lastSyncedAt: string;
   chunksStored: number;
+  /** Absent in entries written before old-version cleanup. */
+  files?: Record<string, string>;
 }
 
 export interface ProjectMemorySyncLedger {
@@ -30,7 +32,9 @@ function isStoreLedger(value: unknown): value is ProjectMemorySyncStoreLedger {
     typeof value.fingerprint === "string" &&
     typeof value.fileCount === "number" &&
     typeof value.lastSyncedAt === "string" &&
-    typeof value.chunksStored === "number"
+    typeof value.chunksStored === "number" &&
+    (value.files === undefined ||
+      (isRecord(value.files) && Object.values(value.files).every((file) => typeof file === "string")))
   );
 }
 
@@ -94,7 +98,7 @@ function lockAgeMs(lockDir: string): number | undefined {
  * live lock that replaced the stale one is never removed. A guard left by a
  * killed waiter is itself removed after LOCK_STALE_MS.
  */
-function reclaimStaleLock(lockDir: string): void {
+function reclaimStaleLock(lockDir: string, isStale = () => (lockAgeMs(lockDir) ?? 0) > LOCK_STALE_MS): void {
   const guard = `${lockDir}.reclaim`;
   try {
     mkdirSync(guard);
@@ -104,7 +108,7 @@ function reclaimStaleLock(lockDir: string): void {
     return;
   }
   try {
-    if ((lockAgeMs(lockDir) ?? 0) > LOCK_STALE_MS) rmSync(lockDir, { recursive: true, force: true });
+    if (isStale()) rmSync(lockDir, { recursive: true, force: true });
   } finally {
     rmSync(guard, { recursive: true, force: true });
   }
@@ -141,6 +145,50 @@ function withLedgerLock<T>(path: string, fn: () => T): T {
   } finally {
     if (locked) rmSync(lockDir, { recursive: true, force: true });
   }
+}
+
+/** A sync never runs this long, so an older lock has a reused process ID. */
+const SYNC_LOCK_MAX_MS = 60 * 60 * 1000;
+
+function syncLockAbandoned(lockDir: string): boolean {
+  const age = lockAgeMs(lockDir);
+  if (age === undefined) return false;
+  if (age > SYNC_LOCK_MAX_MS) return true;
+  let owner: number;
+  try {
+    owner = Number(readFileSync(`${lockDir}/pid`, "utf-8"));
+  } catch {
+    // The owner has not written its ID yet, or was killed before it could.
+    return age > LOCK_STALE_MS;
+  }
+  try {
+    process.kill(owner, 0);
+    return false;
+  } catch (error) {
+    return errorCode(error) === "ESRCH";
+  }
+}
+
+/**
+ * Take the one-sync-per-store lock without waiting. Returns the release
+ * function, or undefined while another run holds it. Lifecycle: held from the
+ * row listing to the ledger write; a lock left by a dead process is reclaimed.
+ */
+export function acquireStoreSyncLock(storeId: string, path = memoryProjectSyncLedgerPath()): (() => void) | undefined {
+  const lockDir = `${path}.${storeId.replace(/[^a-z0-9]/giu, "-")}.sync.lock`;
+  mkdirSync(dirname(path), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      mkdirSync(lockDir);
+      writeFileSync(`${lockDir}/pid`, String(process.pid), "utf-8");
+      return () => rmSync(lockDir, { recursive: true, force: true });
+    } catch (error) {
+      if (errorCode(error) !== "EEXIST") throw error;
+    }
+    if (!syncLockAbandoned(lockDir)) return undefined;
+    reclaimStaleLock(lockDir, () => syncLockAbandoned(lockDir));
+  }
+  return undefined;
 }
 
 function sameStore(a: ProjectMemorySyncStoreLedger | undefined, b: ProjectMemorySyncStoreLedger): boolean {

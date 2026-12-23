@@ -101,3 +101,21 @@ describe("project-memory scheduler receipt", () => {
     });
   });
 });
+
+describe("receipt for a store that cannot be confirmed", () => {
+  it("lets the session-end hook keep its normal wait", () => {
+    const receipt = writeProjectMemorySyncResultReceipt(
+      {
+        stores: 1,
+        synced: 0,
+        skipped: 1,
+        unchanged: 0,
+        status: "degraded",
+        results: [{ slug: "example", files: 1, status: "skipped", detail: "not-saved" }],
+      },
+      { path: receiptPath() },
+    );
+
+    expect(receipt).toMatchObject({ outcome: "ok", skipped: 1 });
+  });
+});

@@ -803,6 +803,10 @@ const DUPLICATE_STORE = /duplicate content detected/i;
 const SIMILAR_STORE = /similar to ([a-f0-9]+)/i;
 const PLAIN_TEXT_ERROR = /^\s*Error\b/i;
 const PLAIN_TEXT_UPDATE_FAILURE = /^\s*(?:Error|Failed)\b/i;
+/** A refused call answers `{"error": …}` as text. */
+const PLAIN_TEXT_DELETE_FAILURE = /^\s*(?:Error\b|Failed\b|\{\s*"error")/i;
+/** Upstream 12.9.0 says "Memory with hash <hash> not found". */
+const MISSING_ROW = /^\s*Error:\s*Memory (?:with hash \S+ )?not found\b/i;
 
 /**
  * Upstream 12.9.0 still answers some write failures as plain text without
@@ -981,8 +985,8 @@ export function createFetchMemoryMcpClient(
         arguments: { content_hash: id },
       });
       // A row that is already gone is not a failed delete: report it as not deleted.
-      if (/^\s*Error:\s*Memory not found\b/i.test(toolResultText(result))) return false;
-      throwOnPlainTextFailure("memory_delete", result, PLAIN_TEXT_ERROR);
+      if (MISSING_ROW.test(toolResultText(result))) return false;
+      throwOnPlainTextFailure("memory_delete", result, PLAIN_TEXT_DELETE_FAILURE);
       return true;
     },
   };

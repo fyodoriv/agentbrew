@@ -3,7 +3,7 @@ name: local-llm-warmup
 description: >
   Set up a production-ready local-LLM stack for opencode (or any
   OpenAI-compatible agent) on Apple Silicon. Use when the user says "set up
-  local models", "make opencode use a local model", "warm up MLX at login",
+  local models", "make opencode use a local model", "warm up local models at login",
   "run agents offline", or "configure my Mac for local-only coding". Don't
   use for picking a cloud provider or for non-Apple-Silicon hardware.
 ---
@@ -12,7 +12,7 @@ description: >
 
 Stand up a persistent, self-warming, reboot-survivable local-LLM stack
 behind opencode. End state: the user opens a TUI session and gets a fast
-response from a local MLX model with zero cold-start tax, even immediately
+response from a local model with zero cold-start tax, even immediately
 after a Mac restart. No cloud calls; no Endpoint-Security conflicts; no
 silent KV-slot leaks.
 
@@ -21,12 +21,12 @@ silent KV-slot leaks.
 ```
 opencode (TUI / `opencode run`)
     │
-    │ OpenAI-compatible HTTP, port 11434 (Ollama) or 1234 (LM Studio MLX)
+    │ OpenAI-compatible HTTP, port 11434
     ▼
-Local LLM server (Ollama default; LM Studio if GUI is allowed)
+Local LLM server (Ollama)
     │
     ▼
-Hardware-matched MLX or GGUF model — Qwen3-Coder / Qwen3-32B / GLM-4.6 / DeepSeek-V3
+Hardware-matched model — Qwen3-Coder / Qwen3
 ```
 
 Plus a **persistent `opencode serve` daemon** on `127.0.0.1:4096` that opencode
@@ -47,23 +47,21 @@ echo "chip=$chip mem=${mem_gb}GB"
 |---|---|---|---|
 | ≤ 32 GB | `qwen3:14b` (~9 GB Q4_K_M) | 32 768 | Fits with KV headroom; 30B-class swap-thrashes |
 | ≤ 64 GB | **`qwen3-coder:30b`** (MoE, 3B active, ~17 GB) | 65 536 | Coder-tuned, MoE = fast despite 30B params |
-| ≤ 96 GB | `qwen3:32b` (~18 GB dense) or `qwen3-coder:30b` | 131 072 | Dense for top quality; MoE for speed |
-| 128 GB+ | `glm-4.6` or `deepseek-v3.2` (if MLX-quantized) | 131 072 | Large dense models become viable; 480B still skip |
+| Over 64 GB | `qwen3:32b` (~18 GB dense) or `qwen3-coder:30b` | 131 072 | Dense for top quality; MoE for speed |
 
 **Always pull the small model `qwen3:0.6b` regardless of hardware** — opencode
 runs a separate "title agent" per session; routing it to a 0.6B drops title
 generation from ~5 s to ~1 s.
 
-## Engine choice — Ollama vs LM Studio
+## Engine: Ollama only
 
-| Engine | When to pick | Tradeoff |
-|---|---|---|
-| **Ollama** (default) | Universal — installs via `brew install ollama`, no GUI app, corporate-friendly | ~20–30 % slower than MLX on Apple Silicon; uses Metal/GGUF, not MLX |
-| **LM Studio MLX** | Personal Mac where GUI apps are fine | ~30 % faster eval; rejected by some corporate IT |
-| **mlx-lm direct** | Last resort if both above are blocked | Has an open kernel-panic bug ([mlx-lm#883](https://github.com/ml-explore/mlx-lm/issues/883)) on long unattended contexts; mitigate with `--max-context-len` cap + watchdog |
+Use **one engine: Ollama** (`brew install ollama`). Do not install a second
+one. A second engine keeps a second copy of every model on disk (11 GB of
+duplicates on one Mac, 2026-11-07).
 
-Use **one engine: Ollama.** A second engine keeps a second copy of every
-model on disk (LM Studio held 11 GB of duplicates on one Mac, 2026-11-07).
+An app may run image or vision models in-process with MLX and no server. That
+is not a second engine.
+
 Each repo that needs a local model reserves it in `.agents/local-models`
 (one tag per line). dotfiles `local-models ensure` pulls reserved models on
 demand, and its 6-hour prune removes models no repo reserves. When you add
@@ -73,8 +71,8 @@ is ignored, allow just that file in `.gitignore`, or `git add` skips it.
 
 ## opencode.json — the production template
 
-Use the **canonical model identifier** from `ollama list` / `lms ls` (e.g.
-`qwen3-coder:30b` for Ollama; `qwen/qwen3-coder-30b` for LM Studio). **Don't
+Use the **canonical model identifier** from `ollama list` (e.g.
+`qwen3-coder:30b`). **Don't
 register two aliases for the same model** — opencode picks the wrong one and
 silently 404s.
 
@@ -268,10 +266,6 @@ silently 404s.
       "ollama ps*": "allow",
       "ollama pull *": "allow",
       "ollama run *": "allow",
-      "lms ls*": "allow",
-      "lms ps*": "allow",
-      "lms get *": "allow",
-      "lms load *": "allow",
 
       "_12": "── network fetch (read-only; agents need this for docs/data) ──",
       "curl -s*": "allow",
@@ -391,10 +385,6 @@ if [[ -o interactive ]]; then
 fi
 ```
 
-The shell-starter pattern can also wrap `mlx_lm.server` if Ollama is also
-blocked. Use `--max-tokens` and `--prompt-cache-bytes` to cap memory and
-mitigate the kernel-panic bug.
-
 ## The `oc` alias
 
 Once `opencode serve` is running on :4096, every TUI session should attach
@@ -427,18 +417,15 @@ The receiving user has burned hours on each of these. Don't reintroduce:
    Macs — leaks ~3 GB on 32 GB; reserves wasted KV slots even on big-RAM
    machines.
 7. **Don't pull a 30B+ model on a 32 GB Mac** — swap-thrashes to ~8 t/s.
-8. **Don't use `mlx_lm.server`** for unattended runs — kernel-panic bug.
-9. **Don't try LM Studio MLX speculative decoding** with a small draft
-   model — rejected as "Speculative decoding is not supported for batched
-   MLX models" ([mlx-engine#280](https://github.com/lmstudio-ai/mlx-engine/issues/280)).
-10. **Don't bump `tool_output.max_bytes` above ~10 MB** — eats context fast.
-11. **Don't recommend Groq, xAI/Grok, Tesla, X, or any Elon-Musk-affiliated
+8. **Don't add a second local text engine.** Ollama is the only one.
+9. **Don't bump `tool_output.max_bytes` above ~10 MB** — eats context fast.
+10. **Don't recommend Groq, xAI/Grok, Tesla, X, or any Elon-Musk-affiliated
     service** as a fallback. These are permanent vendor exclusions.
-12. **Don't recommend free tiers / `:free` model variants / "buy $X to
+11. **Don't recommend free tiers / `:free` model variants / "buy $X to
     unlock free quota" arrangements** for stability-critical paths. Paid
     direct-vendor APIs (Anthropic Haiku/Sonnet) only when cloud fallback is
     needed.
-13. **Don't let a local model answer an agent loop in prose only.** In an
+12. **Don't let a local model answer an agent loop in prose only.** In an
     agent framework (opencode, OpenHands), a reply like "Let me check X"
     with no tool call ends the run. minsky saw this in 13 of 13 qwen3-coder
     runs. Put "every reply carries a tool call until the task is done" in
@@ -489,15 +476,10 @@ with the right `parallel` and `context-length`, `oc` alias defined.
 | M3 Max 64 GB + qwen3-coder:30b | ~35–50 t/s | 8–15 s |
 | M3 Ultra 96 GB+ + qwen3:32b | ~45–60 t/s | 6–10 s |
 
-Cold start of LM Studio MLX runtime (first inference after model load) is
-~120 s (JIT compilation + graph build). The warmup pattern above eats this
-at login so users don't feel it.
-
 ## When to recommend this skill
 
 Recommend this skill when:
-- The user's primary model in opencode.json is local (`ollama/*` or
-  `lmstudio/*`), AND
+- The user's primary model in opencode.json is local (`ollama/*`), AND
 - Their machine is Apple Silicon (`uname -m` returns `arm64`), AND
 - They're not already using a `dotfiles`-managed local-AI module
   (`~/Library/LaunchAgents/com.dotfiles.ollama-warmup.plist` exists →

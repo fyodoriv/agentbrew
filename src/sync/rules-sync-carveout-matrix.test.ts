@@ -1,26 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { AGENTBREW_ONLY_RULES_AGENTS } from "../core/rules-agent-map.js";
 import { AGENT_DEFINITIONS, type AgentConfig } from "../types.js";
-import { CANARY_DELEGATED_AGENTS } from "./rules-sync.js";
+import { HEADED_RULE_AGENTS } from "./native-rules.js";
 
 /**
- * Per-agent carve-out × delegated matrix tests for rules sync.
+ * Per-agent matrix for rules sync: which agents get their own rendered content
+ * (`HEADED_RULE_AGENTS`) and which get the shared rules as they are.
  *
- * Sister to `src/sync/mcp-sync-carveout-matrix.test.ts` (PR #1078). Same
- * pattern: locks in the metadata invariants that define which agents get
- * native rules writes (carve-outs) vs which get ai-rules delegation
- * (CANARY_DELEGATED_AGENTS).
- *
- * The 36K-LOC `rules-sync.test.ts` extensively covers per-rule SYNC behavior
- * (merged content, replaceManagedSection, dedup, drift detection). This file
- * is the orthogonal lock: per-AGENT METADATA correctness, so a future change
- * that flips an agent's rulesFile or moves an agent across the
- * delegation boundary fails loudly here even when the integration tests pass.
- *
- * Surfaced 2026-05-25 ecosystem audit (subagent report § "Test Coverage Holes").
- * Membership is pinned by `CARVEOUT_MATRIX` / `DELEGATED_MATRIX` below and must
- * stay aligned with {@link AGENTBREW_ONLY_RULES_AGENTS} and
- * `CANARY_DELEGATED_AGENTS` in `rules-sync.ts`.
+ * Sister to `src/sync/mcp-sync-carveout-matrix.test.ts` (PR #1078). It locks the
+ * per-agent metadata, so a change that flips an agent's rulesFile or moves it
+ * across that boundary fails loudly here even when the integration tests pass.
  */
 
 /**
@@ -42,7 +30,7 @@ function defOf(name: string): Omit<AgentConfig, "detected"> {
 // ── Carve-out matrix (native rules write target) ──────────────────────────
 //
 // Each row pins (a) the expected rulesFile path, (b) the
-// classification (in AGENTBREW_ONLY_RULES_AGENTS, NOT in CANARY_DELEGATED_AGENTS).
+// classification (not in HEADED_RULE_AGENTS).
 // A carve-out that drifts on either path silently breaks rules sync for that
 // agent — this matrix is the regression fence.
 
@@ -57,27 +45,10 @@ interface CarveoutRow {
 }
 
 const CARVEOUT_MATRIX: CarveoutRow[] = [
-  {
-    name: "augment",
-    // Single-file rules surface. Native because not in ai-rules'
-    // supported list (potential upstream PR — see AGENTBREW_ONLY_RULES_RATIONALE).
-    expectedRulesFile: "~/.augment/guidelines.md",
-  },
-  {
-    name: "claude-desktop",
-    // Shares ~/.claude/CLAUDE.md with claude-code via the readsFrom mechanism
-    // in agents.yaml. ai-rules conflates them under `claude` so claude-desktop
-    // appears in AGENTBREW_ONLY_RULES_RATIONALE as a "carve-out at the
-    // delegation boundary" — the actual file write happens via claude-code's
-    // path. Pin both the rulesFile and the classification so a future
-    // un-sharing surfaces here.
-    expectedRulesFile: "~/.claude/CLAUDE.md",
-  },
-  {
-    name: "opencode",
-    // ai-rules has no global-rules target for OpenCode; native write.
-    expectedRulesFile: "~/.config/opencode/AGENTS.md",
-  },
+  { name: "augment", expectedRulesFile: "~/.augment/guidelines.md" },
+  // Shares ~/.claude/CLAUDE.md with claude-code through readsFrom in agents.yaml.
+  { name: "claude-desktop", expectedRulesFile: "~/.claude/CLAUDE.md" },
+  { name: "opencode", expectedRulesFile: "~/.config/opencode/AGENTS.md" },
 ];
 
 describe("Rules carve-out matrix — per-agent metadata invariants", () => {
@@ -91,39 +62,22 @@ describe("Rules carve-out matrix — per-agent metadata invariants", () => {
       expect(def.rulesFile).toBe(row.expectedRulesFile);
     });
 
-    it("is classified as native carve-out (in AGENTBREW_ONLY_RULES_AGENTS, NOT in CANARY_DELEGATED_AGENTS)", () => {
-      expect(AGENTBREW_ONLY_RULES_AGENTS.has(row.name)).toBe(true);
-      expect(CANARY_DELEGATED_AGENTS.has(row.name)).toBe(false);
+    it("gets the shared rules as they are (not in HEADED_RULE_AGENTS)", () => {
+      expect(HEADED_RULE_AGENTS.has(row.name)).toBe(false);
     });
-  });
-
-  it("CARVEOUT_MATRIX covers every name in AGENTBREW_ONLY_RULES_AGENTS (no carve-out goes unmatrixed)", () => {
-    const matrixNames = new Set(CARVEOUT_MATRIX.map((r) => r.name));
-    const missing = [...AGENTBREW_ONLY_RULES_AGENTS].filter((name) => !matrixNames.has(name));
-    expect(missing).toEqual([]);
-  });
-
-  it("CARVEOUT_MATRIX has no name that isn't actually a carve-out (catches stale matrix entries)", () => {
-    const stale = CARVEOUT_MATRIX.filter((r) => !AGENTBREW_ONLY_RULES_AGENTS.has(r.name)).map((r) => r.name);
-    expect(stale).toEqual([]);
   });
 });
 
-// ── Delegated matrix (ai-rules-managed; native rules skips) ───────────────
-//
-// Each row asserts the agent IS in CANARY_DELEGATED_AGENTS (so native rules
-// sync defers to ai-rules) and NOT in the carve-out set. Together with the
-// carve-out matrix, this pins the delegation boundary — a single agent
-// landing in BOTH (or NEITHER) is a sync bug.
+// ── Rendered matrix (own content: the `# agentbrew` heading) ─────────
 
-interface DelegatedRow {
+interface RenderedRow {
   /** Agent name. */
   name: string;
   /** Rules surface shape; every live agent writes a single rules file. */
   shape: "rulesFile-only";
 }
 
-const DELEGATED_MATRIX: DelegatedRow[] = [
+const RENDERED_MATRIX: RenderedRow[] = [
   // claude-code: single CLAUDE.md (no per-file dir for global rules).
   { name: "claude-code", shape: "rulesFile-only" },
   // codex: single AGENTS.md.
@@ -146,15 +100,14 @@ const DELEGATED_MATRIX: DelegatedRow[] = [
   { name: "roo-code", shape: "rulesFile-only" },
 ];
 
-describe("Rules delegated matrix — ai-rules-managed agents", () => {
-  describe.each(DELEGATED_MATRIX)("$name", (row) => {
+describe("Rules rendered matrix", () => {
+  describe.each(RENDERED_MATRIX)("$name", (row) => {
     it("appears in AGENT_DEFINITIONS (agents.yaml)", () => {
       expect(() => defOf(row.name)).not.toThrow();
     });
 
-    it("is classified as ai-rules-delegated (in CANARY_DELEGATED_AGENTS, NOT in AGENTBREW_ONLY_RULES_AGENTS)", () => {
-      expect(CANARY_DELEGATED_AGENTS.has(row.name)).toBe(true);
-      expect(AGENTBREW_ONLY_RULES_AGENTS.has(row.name)).toBe(false);
+    it("is in HEADED_RULE_AGENTS", () => {
+      expect(HEADED_RULE_AGENTS.has(row.name)).toBe(true);
     });
 
     it(`has expected rules-surface shape: ${row.shape}`, () => {
@@ -163,26 +116,7 @@ describe("Rules delegated matrix — ai-rules-managed agents", () => {
     });
   });
 
-  it("DELEGATED_MATRIX covers every name in CANARY_DELEGATED_AGENTS (no delegated agent unmatrixed)", () => {
-    const matrixSet = new Set(DELEGATED_MATRIX.map((r) => r.name));
-    const missing = [...CANARY_DELEGATED_AGENTS].filter((name) => !matrixSet.has(name));
-    expect(missing).toEqual([]);
-  });
-});
-
-// ── Boundary invariants (carve-out + delegated are disjoint, matrix-aligned) ─
-
-describe("Rules carve-out + delegated boundary invariants", () => {
-  it("the two sets are disjoint (no agent is in both)", () => {
-    const overlap = [...AGENTBREW_ONLY_RULES_AGENTS].filter((name) => CANARY_DELEGATED_AGENTS.has(name));
-    expect(overlap).toEqual([]);
-  });
-
-  it("AGENTBREW_ONLY_RULES_AGENTS matches CARVEOUT_MATRIX names", () => {
-    expect([...AGENTBREW_ONLY_RULES_AGENTS].sort()).toEqual(CARVEOUT_MATRIX.map((row) => row.name).sort());
-  });
-
-  it("CANARY_DELEGATED_AGENTS matches DELEGATED_MATRIX names", () => {
-    expect([...CANARY_DELEGATED_AGENTS].sort()).toEqual(DELEGATED_MATRIX.map((row) => row.name).sort());
+  it("RENDERED_MATRIX matches HEADED_RULE_AGENTS", () => {
+    expect([...HEADED_RULE_AGENTS].sort()).toEqual(RENDERED_MATRIX.map((row) => row.name).sort());
   });
 });

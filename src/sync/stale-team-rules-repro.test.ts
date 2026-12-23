@@ -3,17 +3,14 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("./rules-delegate.js", () => ({
-  delegateRulesGenerate: vi.fn(
-    ({ agents, sharedRules }: { agents: string[]; sharedRules: string }) =>
-      new Map(agents.map((name) => [name, sharedRules])),
-  ),
+vi.mock("./native-rules.js", () => ({
+  nativeRules: vi.fn((agents: string[], sharedRules: string) => new Map(agents.map((name) => [name, sharedRules]))),
 }));
 
 import { applyAgentfile } from "../agentfile.js";
 import { defaultState, loadState, saveState } from "../state.js";
 import { AGENT_DEFINITIONS } from "../types.js";
-import { delegateRulesGenerate } from "./rules-delegate.js";
+import { nativeRules } from "./native-rules.js";
 import { loadSharedRules, saveSharedRules, syncRules } from "./rules-sync.js";
 import { hashAgentfileRuleBody } from "./stale-agentfile-artifacts.js";
 
@@ -78,8 +75,6 @@ describe("removed-worktree heading regression", () => {
     saveSharedRules("owner prose\n<!-- agentfile-rules: gone -->\n## Team Rules\n<!-- /agentfile-rules: gone -->\n");
     await syncRules({ quiet: true, dryRun: true });
     expect(loadSharedRules()).toContain("agentfile-rules: gone");
-    expect(delegateRulesGenerate).toHaveBeenCalledWith(
-      expect.objectContaining({ sharedRules: expect.not.stringContaining("agentfile-rules: gone") }),
-    );
+    expect(nativeRules).toHaveBeenCalledWith(expect.anything(), expect.not.stringContaining("agentfile-rules: gone"));
   });
 });

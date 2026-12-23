@@ -3,9 +3,9 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./rules-delegate.js", () => ({
-  delegateRulesGenerate: vi.fn(
-    ({ agents, sharedRules }: { agents: string[]; sharedRules: string }) =>
+vi.mock("./native-rules.js", () => ({
+  nativeRules: vi.fn(
+    (agents: string[], sharedRules: string) =>
       new Map(agents.map((agent) => [agent, `Synthetic renderer\n${sharedRules}`])),
   ),
 }));
@@ -14,7 +14,7 @@ import { installRule } from "../catalog/install-other.js";
 import { loadCatalog } from "../catalog/types.js";
 import { defaultState, saveState } from "../state.js";
 import { AGENT_DEFINITIONS } from "../types.js";
-import { delegateRulesGenerate } from "./rules-delegate.js";
+import { nativeRules } from "./native-rules.js";
 import { saveSharedRules, syncRules } from "./rules-sync.js";
 
 const ruleName = "memory-first-research";
@@ -76,11 +76,6 @@ describe("shared-memory research catalog rule", () => {
       expect(deployed).not.toContain("SYNTHETIC_PRIVATE_NOTE_BODY");
     }
     expect(readFileSync(privateNote, "utf-8")).toBe("SYNTHETIC_PRIVATE_NOTE_BODY\n");
-    expect(delegateRulesGenerate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        agents: ["claude-code", "codex"],
-        sharedRules: expect.stringContaining(rule.content.trim()),
-      }),
-    );
+    expect(nativeRules).toHaveBeenCalledWith(["claude-code", "codex"], expect.stringContaining(rule.content.trim()));
   });
 });

@@ -187,12 +187,7 @@
 
 - name: copilot
   skillsDir: ~/.copilot/skills
-  # rulesFile: user-global AGENTS.md added by slice 3c of
-  # `delegate-rules-to-ai-rules`. ai-rules writes project-local
-  # `AGENTS.md`; agentbrew writes the wrapped content here so Copilot
-  # can read user-global rules once upstream adds support. Until then,
-  # the file exists for consistency with agentbrew's convention and as a
-  # documented upstream-contribution target.
+  # User-global rules; Copilot does not read this path yet.
   rulesFile: ~/.copilot/AGENTS.md
   mcpConfigVscodeMcp: true
   mcpKey: servers
@@ -219,16 +214,8 @@
   skillsDir: ~/.config/amp/skills
   mcpConfig: ~/.config/amp/settings.json
   mcpKey: amp.mcpServers
-  # rulesFile: ai-rules writes AGENTS.md for amp; agentbrew deploys the
-  # wrapped output here (parallel to ~/.config/amp/settings.json).
-  # Added by slice 3c of `delegate-rules-to-ai-rules`.
+  # agentbrew's user-global rules file for this agent.
   rulesFile: ~/.config/amp/AGENTS.md
-  # commandsDir: ai-rules generates commands for amp at
-  # `<project>/.agents/commands/<name>-ai-rules.md`; agentbrew deploys
-  # the wrapped output to a user-level path mirroring `~/.config/amp/`
-  # so amp's CLI picks up agentbrew commands the same way it picks up
-  # rules. Added by slice 5 of `delegate-commands-to-ai-rules` as a
-  # free-capability gain — no native commandTransform code path.
   commandsDir: ~/.config/amp/commands
 
 - name: goose
@@ -236,9 +223,7 @@
   mcpConfig: ~/.config/goose/config.yaml
   mcpKey: extensions
   mcpFormat: yaml
-  # rulesFile: ai-rules writes AGENTS.md for goose; agentbrew deploys the
-  # wrapped output here (parallel to ~/.config/goose/config.yaml).
-  # Added by slice 3c of `delegate-rules-to-ai-rules`.
+  # agentbrew's user-global rules file for this agent.
   rulesFile: ~/.config/goose/AGENTS.md
 
 - name: cline
@@ -247,10 +232,7 @@
     extensionId: saoudrizwan.claude-dev
     filename: cline_mcp_settings.json
   supportedSkillFeatures: [allowed-tools, hooks]
-  # rulesFile: ai-rules writes AGENTS.md for cline; agentbrew deploys the
-  # wrapped output here. Cline reads project-local `.clinerules` today;
-  # this user-global path is an upstream-contribution target.
-  # Added by slice 3c of `delegate-rules-to-ai-rules`.
+  # agentbrew's user-global rules file for this agent.
   rulesFile: ~/.cline/AGENTS.md
 
 - name: roo-code
@@ -258,9 +240,7 @@
   mcpConfigVscodeExt:
     extensionId: rooveterinaryinc.roo-cline
     filename: cline_mcp_settings.json
-  # rulesFile: ai-rules writes AGENTS.md for roo (renamed from roo-code
-  # by rules-agent-map.ts); agentbrew deploys the wrapped output here.
-  # Added by slice 3c of `delegate-rules-to-ai-rules`.
+  # agentbrew's user-global rules file for this agent.
   rulesFile: ~/.roo/AGENTS.md
 
 # NOTE: the overlay-desktop agent (team desktop app) is provided by
@@ -301,13 +281,7 @@
 
 - name: kilo
   skillsDir: ~/.kilocode/skills
-  # rulesFile: ai-rules writes AGENTS.md for kilocode (renamed from kilo
-  # by rules-agent-map.ts); agentbrew deploys the wrapped output here.
-  # Graduated from experimental by slice 3c of `delegate-rules-to-ai-rules`
-  # because adding any non-skills sync surface violates the
-  # "experimental ⇒ skills-only" invariant (src/core/agents.test.ts).
-  # ai-rules upstream lists kilocode in its supported agents, signaling
-  # enough real-world validation to drop the experimental badge.
+  # agentbrew's user-global rules file for this agent.
   rulesFile: ~/.kilocode/AGENTS.md
 
 - name: droid
@@ -426,21 +400,8 @@
 
 - name: firebender
   skillsDir: ~/.firebender/skills
-  # rulesFile: ai-rules writes AGENTS.md for firebender; agentbrew deploys
-  # the wrapped output here. Graduated from experimental by slice 3c of
-  # `delegate-rules-to-ai-rules` because adding any non-skills sync
-  # surface violates the "experimental ⇒ skills-only" invariant
-  # (src/core/agents.test.ts). ai-rules upstream lists firebender in its
-  # supported agents, signaling enough real-world validation to drop the
-  # experimental badge.
+  # agentbrew's user-global rules file for this agent.
   rulesFile: ~/.firebender/AGENTS.md
-  # commandsDir: ai-rules generates commands for firebender at
-  # `<project>/.firebender/commands/<name>-ai-rules.mdc`; agentbrew
-  # deploys the wrapped output to a user-level path mirroring
-  # `~/.firebender/`. Added by slice 5 of `delegate-commands-to-ai-rules`
-  # as a free-capability gain — no native commandTransform code path.
-  # The `.mdc` extension matches firebender's expected file shape per
-  # ai-rules' upstream docs.
   commandsDir: ~/.firebender/commands
   commandFileExt: .mdc
 

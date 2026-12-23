@@ -33,6 +33,6 @@ selection. See `src/sync/command-file-sources.test.ts`.
 
 Declared command paths remain desired while absent. Their unchanged outputs are pruned, parent-folder watch coverage detects recreation, and both hosts restore the source through normal sync. Removing the owning declaration unregisters its path without removing another owner’s sources.
 
-Claude Code command deployment does not depend on ai-rules availability: native Markdown is the supported fallback for every selected source. Existing owner edits survive refresh and removal; other delegated-only hosts still report unavailable rendering.
+Command deployment needs no outside program: agentbrew writes the source text for every agent. Existing owner edits survive refresh and removal.
 
 Integrations inspect `agentbrew commands list --json` and match their exact winning source plus every expected host. Missing, stale, kept or unavailable artifacts block requested readiness without overwriting owner data. See [command readiness](../command-readiness.md).

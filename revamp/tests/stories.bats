@@ -28,7 +28,7 @@ load helpers
 
 @test "S11 every Claude skill reaches Codex, OpenCode and ~/.agents; aider reads AGENTS.md" { check_story S11; }
 
-@test "S12 Rulesync renders rules and commands; our delegates are gone" { check_story S12; }
+@test "S12 agentbrew writes rules and commands itself; the wrappers are gone" { check_story S12; }
 
 @test "S13 stock tools look after the Mac" { check_story S13; }
 

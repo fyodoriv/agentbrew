@@ -145,7 +145,7 @@ is the hosted connector pointer. Unavailable makes no product judgment.
 | MCPM (mcpm.sh) | Contribute | Existing selective MCP delegation remains. Python profiles and client integration are documented; CLI delegation does not require a language rewrite. |
 | Smithery CLI | Complementary | MCP tools, skills and authentication CLI. Canonical repo now redirects to arcadeai-labs/smithery-cli. Not full multi-surface desired state. |
 | install-mcp | Complementary | MCP installation helper. Latest repository release is dated 2025; release age does not imply no current repository work. |
-| block/ai-rules | Contribute | Existing selective rules delegation remains. Rust CLI with prebuilt installer, rule status and MCP output. The old Go/runtime-mismatch explanation was incorrect. |
+| block/ai-rules | Keep separate | agentbrew no longer runs it: its own code writes rules and commands (revamp decision D14). Rust CLI with prebuilt installer, rule status and MCP output. The old Go/runtime-mismatch explanation was incorrect. |
 | skillfile | Keep separate | Declarative Skillfile and locked skill installation. Full machine ownership and scheduled repair were not established. |
 | ai-rules-sync | Keep separate | Active native-asset federation through Git symlinks, including user scope, rules, skills, commands and agents. Explicitly avoids format conversion; stagnation is no longer a valid reason. |
 | OpenViking | Complementary | Runtime context database for knowledge, memory and skills. Popularity does not establish configuration-sync parity. |

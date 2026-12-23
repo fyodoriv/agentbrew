@@ -120,7 +120,7 @@ Both thresholds hold. This closes the field observation for #1425.
 ## What the hosted gate does not cover
 
 - **Leaks.** The private-pattern file is not on the runner. Run the local leak check before every push. `npm run verify:changed` runs it. It stops if `git diff` fails, and prints `leak check: skipped, no local pattern file` on a machine without the file.
-- **Tools the runner lacks.** The runner has no `ai-rules` CLI and no agent CLIs. Tests that need them accept the documented skip there. A change to delegated rule sync (`src/sync/rules-delegate.ts`) still needs `npm run verify:changed` on a machine with `ai-rules`.
+- **Tools the runner lacks.** The runner has no agent CLIs. Tests that need them accept the documented skip there.
 - **Linux image.** The Linux job uses `ubuntu-latest`. Keep the pinned Playwright version compatible with the runner image.
 
 The pre-push hook runs `npm run check:oss`. Its tracked-file scan reports

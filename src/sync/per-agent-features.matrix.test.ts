@@ -10,7 +10,7 @@
  *      sync code's expectations).
  *
  *   2. The classification of an agent into native carve-out vs delegated
- *      (mcpm / ai-rules) sync stays consistent with its actual config
+ *      (mcpm) sync stays consistent with its actual config
  *      paths and the AGENTBREW_ONLY_* sets in `src/core/*-agent-map.ts`.
  *
  *   3. No path collision: agent defs must not share the same target path for the same feature —
@@ -31,10 +31,9 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { AGENTBREW_ONLY_COMMANDS_AGENTS, AGENTBREW_TO_AI_RULES_COMMANDS } from "../core/commands-agent-map.js";
 import { AGENTBREW_ONLY_MCP_AGENTS, AGENTBREW_TO_MCPM } from "../core/mcp-agent-map.js";
-import { AGENTBREW_ONLY_RULES_AGENTS, AGENTBREW_TO_AI_RULES } from "../core/rules-agent-map.js";
 import { AGENT_DEFINITIONS, VENDOR_NEUTRAL_SKILLS_DIR } from "../types.js";
+import { HEADED_RULE_AGENTS } from "./native-rules.js";
 
 /**
  * Paths that multiple agents legitimately share (vendor-neutral skill dirs).
@@ -134,7 +133,7 @@ describe("Per-agent path schema", () => {
 describe("Carve-out classification stays consistent with agents.yaml", () => {
   // For each (agent, surface) pair, the agent is either:
   //   - A native carve-out (agentbrew writes directly), OR
-  //   - Delegated (mcpm / ai-rules writes via the bridge), OR
+  //   - Delegated (mcpm writes), OR
   //   - Not configured for that surface at all.
   // The three sets must be mutually exclusive AND collectively cover every
   // agent that has the surface configured. Drift means a surface gets neither
@@ -150,33 +149,9 @@ describe("Carve-out classification stays consistent with agents.yaml", () => {
     }
   });
 
-  it("AGENTBREW_ONLY_RULES_AGENTS subset every agent has rulesFile", () => {
-    for (const carveout of AGENTBREW_ONLY_RULES_AGENTS) {
-      const agent = AGENT_DEFINITIONS.find((a) => a.name === carveout);
-      expect(agent, `Unknown rules carve-out: ${carveout}`).toBeDefined();
-      // Rules carve-outs MUST have a rulesFile to write to.
-      if (agent) {
-        expect(agent.rulesFile !== undefined, `${carveout} is a rules carve-out but has no rulesFile`).toBe(true);
-      }
-    }
-  });
-
-  it("AGENTBREW_ONLY_COMMANDS_AGENTS subset every agent has commandsDir", () => {
-    for (const carveout of AGENTBREW_ONLY_COMMANDS_AGENTS) {
-      const agent = AGENT_DEFINITIONS.find((a) => a.name === carveout);
-      expect(agent, `Unknown commands carve-out: ${carveout}`).toBeDefined();
-      if (agent) {
-        expect(agent.commandsDir, `${carveout} is a commands carve-out but has no commandsDir`).toBeDefined();
-      }
-    }
-  });
-
-  it("every rename in AGENTBREW_TO_AI_RULES has a corresponding agent in AGENT_DEFINITIONS", () => {
-    for (const [agentbrewName] of Object.entries(AGENTBREW_TO_AI_RULES)) {
-      expect(
-        AGENT_DEFINITIONS.find((a) => a.name === agentbrewName),
-        `Rename "${agentbrewName}" → ai-rules name has no matching agentbrew agent`,
-      ).toBeDefined();
+  it("every agent in HEADED_RULE_AGENTS has a rulesFile", () => {
+    for (const name of HEADED_RULE_AGENTS) {
+      expect(AGENT_DEFINITIONS.find((a) => a.name === name)?.rulesFile, name).toBeDefined();
     }
   });
 
@@ -185,15 +160,6 @@ describe("Carve-out classification stays consistent with agents.yaml", () => {
       expect(
         AGENT_DEFINITIONS.find((a) => a.name === agentbrewName),
         `Rename "${agentbrewName}" → mcpm name has no matching agentbrew agent`,
-      ).toBeDefined();
-    }
-  });
-
-  it("every rename in AGENTBREW_TO_AI_RULES_COMMANDS has a corresponding agent", () => {
-    for (const [agentbrewName] of Object.entries(AGENTBREW_TO_AI_RULES_COMMANDS)) {
-      expect(
-        AGENT_DEFINITIONS.find((a) => a.name === agentbrewName),
-        `Commands rename "${agentbrewName}" → ai-rules name has no matching agentbrew agent`,
       ).toBeDefined();
     }
   });

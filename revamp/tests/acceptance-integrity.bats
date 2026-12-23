@@ -406,14 +406,17 @@ done
 EOF
 }
 
-# agentbrew: render-staging (the kept X07 renderer) and memory doctor.
-stub_agentbrew() { # render mode: good | fail | rule-only
-  echo "$1" >"$T/agentbrew-mode"
+# agentbrew: sync (the X07 writer) and memory doctor.
+stub_agentbrew() { # sync mode: good | fail | empty | clobber | rule-only
+  echo "${1:-good}" >"$T/agentbrew-mode"
   stub agentbrew <<'EOF'
 case "$1" in
-  render-staging) m="$(cat "$FIX/agentbrew-mode")"; [ "$m" != fail ] || exit 1
-    mkdir -p "$3/.claude/commands"; sed -n 5p "$2/.rulesync/rules/overview.md" >"$3/CLAUDE.md"
-    [ "$m" = rule-only ] || sed -n 5p "$2/.rulesync/commands/revamp-fixture.md" >"$3/.claude/commands/revamp-fixture.md" ;;
+  sync) m="$(cat "$FIX/agentbrew-mode")"
+    c="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+    case "$m" in fail) exit 1 ;; empty) exit 0 ;; clobber) : >"$c/CLAUDE.md" ;; esac
+    cat "$HOME/.config/agentbrew/shared-rules.md" >>"$c/CLAUDE.md"
+    [ "$m" = rule-only ] && exit 0
+    mkdir -p "$c/commands"; cp "$HOME/.config/agentbrew/commands/revamp-fixture.md" "$c/commands/" ;;
   memory) [ -z "$MEMDOC_FAIL" ] ;;
   *) exit 1 ;;
 esac
@@ -1064,6 +1067,33 @@ line(path, {"type": "event_msg", "timestamp": at("2026-11-23", "09:20").isoforma
   run owner_time snapshot
   [ "$status" -eq 0 ]
   jq -e --argjson t "$later" '.prompts_through == $t' "$meta"
+}
+
+@test "owner-time: a prompt gap between snapshots makes affected weeks null" {
+  owner_time_fixture
+  owner 'weeks("2026-11-23", 2)'
+  owner_time snapshot
+
+  local chats="$T/home/.claude/projects/p"
+  rm "$chats/oldest.jsonl" "$chats/tool.jsonl" "$chats/other.jsonl"
+  owner '
+weeks("2027-01-11", 2)
+usage(at("2026-12-21", "09:00"), at("2026-12-21", "11:00"))
+path = f"{home}/.codex/sessions/2026/12/21/retained.jsonl"
+line(path, {"type": "session_meta", "payload": {"cwd": "/tmp"}})
+line(path, {"type": "event_msg", "timestamp": at("2026-12-21", "09:20").isoformat(),
+            "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": "x"}]}}})
+'
+  TZ=UTC touch -t 202701110900 "$chats/tool.jsonl" "$chats/other.jsonl"
+  export REVAMP_NOW_EPOCH=1800835200 # 25 January 2027 at 00:00 UTC
+  owner_time snapshot
+  owner_time snapshot
+  jq -e '.prompt_holes | length == 1' "$T/home/.local/state/revamp/owner-time-meta.json"
+
+  run owner_weeks
+  [ "$status" -eq 0 ]
+  jq -e '.["2026-11-30"] == [80,"measured"] and .["2026-12-21"] == [null,null]
+    and .["2027-01-18"] == [80,"measured"]' <<<"$output"
 }
 
 @test "owner-time: a baseline week older than the oldest chat file has no number" {
@@ -2129,54 +2159,49 @@ skills_fixture() {
 
 # --------------------------------------------- S12 replacement behavior (X07)
 
-rulesync_stub() { # mode: good | fail | empty | clobber | rule-only
-  echo "$1" >"$T/rulesync-mode"
-  stub rulesync <<'EOF'
-m="$(cat "$FIX/rulesync-mode")"
-case "$m" in
-  fail) exit 42 ;;
-  empty) exit 0 ;;
-  clobber) echo overwritten >"$HOME/.claude/CLAUDE.md" ;;
-esac
-sed -n '5p' .rulesync/rules/overview.md >CLAUDE.md
-[ "$m" = rule-only ] && exit 0
-mkdir -p .claude/commands; sed -n '5p' .rulesync/commands/revamp-fixture.md >.claude/commands/revamp-fixture.md
-EOF
-}
 
 x07_merged() {
   set_upstream X07=https://github.com/dyoshikawa/rulesync/pull/9
   echo "https://github.com/dyoshikawa/rulesync/pull/9 MERGED feat: --strict flag fails on a skipped target" >"$T/pr-states"; stub_gh
 }
 
-@test "S12 replacement behavior: Rulesync renders into staging and keeps the hand edit" {
-  x07_merged; rulesync_stub good
+@test "S12 replacement behavior: our own sync writes the rule and the command and keeps the hand edit" {
+  x07_merged; stub_agentbrew good
   run story_S12
   [ "$status" -eq 0 ]
 }
 
-@test "S12 replacement behavior: a renderer that always fails is red even with the delegates gone" {
-  x07_merged; rulesync_stub fail
+@test "S12 replacement behavior: a sync that fails, writes nothing or drops the hand edit is red" {
+  x07_merged
+  for case in "fail:sync failed" "empty:wrote no rule" "rule-only:wrote no command" "clobber:dropped a hand edit"; do
+    stub_agentbrew "${case%%:*}"
+    run story_S12
+    [ "$status" -eq 1 ]; [[ "$output" == *"${case#*:}"* ]]
+  done
+}
+
+@test "S12 replacement behavior: a tracked renderer or commands wrapper is red" {
+  x07_merged; stub_agentbrew good
+  for f in rulesync-render.ts commands-delegate.ts; do
+    commit_files "$T/apps/tooling/agentbrew" "src/sync/$f"
+    run story_S12
+    [ "$status" -eq 1 ]; [[ "$output" == *"$f is still tracked"* ]]
+    git -C "$T/apps/tooling/agentbrew" rm -q "src/sync/$f"
+    git -C "$T/apps/tooling/agentbrew" commit -qm "rm $f"
+  done
+}
+
+@test "S12 replacement behavior: a tracked rules wrapper keeps X07 red" {
+  x07_merged; stub_agentbrew good; commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts
   run story_S12
   [ "$status" -eq 1 ]
 }
 
-@test "S12 replacement behavior: a renderer that writes nothing is red" {
-  x07_merged; rulesync_stub empty
-  run story_S12
-  [ "$status" -eq 1 ]
-}
-
-@test "S12 replacement behavior: a renderer that overwrites a hand edit is red" {
-  x07_merged; rulesync_stub clobber
-  run story_S12
-  [ "$status" -eq 1 ]; [[ "$output" == *"hand-edited"* ]]
-}
-
-@test "S12 replacement behavior: a tracked delegate keeps X07 red" {
-  x07_merged; rulesync_stub good; commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts
-  run story_S12
-  [ "$status" -eq 1 ]
+@test "S12 replacement behavior: a set CLAUDE_CONFIG_DIR is not written to" {
+  x07_merged; stub_agentbrew good; mkdir -p "$T/live-profile"
+  CLAUDE_CONFIG_DIR="$T/live-profile" run story_S12
+  [ "$status" -eq 0 ]
+  [ -z "$(ls -A "$T/live-profile")" ]
 }
 
 # ------------------------------------------------------ S13 Mac cutover rows
@@ -3000,7 +3025,7 @@ four_prs() { # state for X07 X08 X14 X26, each in its expected upstream repo and
 }
 
 contrib_good() { # the behavior each of the four contributions was for works
-  mac_good; rulesync_stub good; stub_agentbrew good; mms_fixture good
+  mac_good; stub_agentbrew; mms_fixture good
 }
 
 @test "S17 contribution lifecycle: the real replace list tracks all four M14 contributions" {
@@ -3019,7 +3044,7 @@ contrib_good() { # the behavior each of the four contributions was for works
 }
 
 @test "S17 contribution outcome: closed unmerged with a failing fallback is red" {
-  stub_agentbrew fail; mms_fixture broken-import; four_prs CLOSED CLOSED CLOSED CLOSED
+  mms_fixture broken-import; four_prs CLOSED CLOSED CLOSED CLOSED
   run story_S17
   [ "$status" -eq 1 ]; [[ "$output" == *"declined and fallback fails"* ]]
 }
@@ -3053,9 +3078,9 @@ x07_open() { # createdAt of an open X07 PR in the expected upstream repo
   echo "$R7 $1" >"$T/pr-created"; stub_gh
 }
 
-x07_fallback() { # mode for the kept renderer: good | fail; the delegates stay tracked
-  commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts src/sync/commands-delegate.ts
-  stub_agentbrew "$1"
+x07_fallback() { # good: our own sync works; fail: the renderer came back
+  stub_agentbrew good
+  [ "$1" = good ] || commit_files "$T/apps/tooling/agentbrew" src/sync/rulesync-render.ts
 }
 
 @test "upstream fallback deadline: an open PR younger than six weeks waits, even with a working fallback" {
@@ -3102,7 +3127,7 @@ x07_fallback() { # mode for the kept renderer: good | fail; the delegates stay t
   [ "$status" -eq 0 ]; [[ "$output" == *"kept our own path"* ]]
   run story_S17
   [ "$status" -eq 0 ]
-  stub_agentbrew fail
+  commit_files "$T/apps/tooling/agentbrew" src/sync/rulesync-render.ts
   run story_S12
   [ "$status" -eq 1 ]
   run story_S17
@@ -3490,27 +3515,31 @@ declined_x14() { # [mas_script mode]: X14 declined as the real data has it
 
 # --------------------------------------------------- retirement behavior
 
-@test "retirement behavior: a kept renderer that fails is red" {
-  four_prs CLOSED MERGED MERGED MERGED; stub_agentbrew fail
-  commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts src/sync/commands-delegate.ts
-  set_upstream X07=$R7
-  { head -1 "$REVAMP_MANIFEST"; grep $'^X07\t' "$REVAMP_MANIFEST" | awk -F'\t' -v OFS='\t' '{ $4 = "-"; print }'; } >"$T/m" && mv "$T/m" "$REVAMP_MANIFEST"
+@test "retirement behavior: a renderer that came back fails the X07 fallback" {
+  four_prs CLOSED MERGED MERGED MERGED; x07_fallback fail; set_upstream X07=$R7
   run row_eval X07
-  [ "$status" -eq 1 ]; [[ "$output" == *"kept renderer"* ]]
+  [ "$status" -eq 1 ]; [[ "$output" == *"still tracked"* ]]
 }
 
-@test "retirement behavior: a kept renderer that writes only the rule is red" {
-  four_prs CLOSED MERGED MERGED MERGED; stub_agentbrew rule-only
-  commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts src/sync/commands-delegate.ts
-  { head -1 "$REVAMP_MANIFEST"; grep $'^X07\t' "$REVAMP_MANIFEST" | awk -F'\t' -v OFS='\t' '{ $4 = "-"; print }'; } >"$T/m" && mv "$T/m" "$REVAMP_MANIFEST"
-  run row_eval X07
-  [ "$status" -eq 1 ]; [[ "$output" == *"no command"* ]]
+@test "retirement behavior: one wrapper left fails the X07 fallback" {
+  four_prs CLOSED MERGED MERGED MERGED; stub_agentbrew good; set_upstream X07=$R7
+  for f in rules-delegate.ts commands-delegate.ts rulesync-render.ts; do
+    commit_files "$T/apps/tooling/agentbrew" "src/sync/$f"
+    run row_eval X07
+    [ "$status" -eq 1 ]; [[ "$output" == *"$f is still tracked"* ]]
+    git -C "$T/apps/tooling/agentbrew" rm -q "src/sync/$f"
+    git -C "$T/apps/tooling/agentbrew" commit -qm "rm $f"
+  done
 }
 
-@test "retirement behavior: a working kept renderer is done by fallback" {
-  four_prs CLOSED MERGED MERGED MERGED; stub_agentbrew good
-  commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts src/sync/commands-delegate.ts
-  { head -1 "$REVAMP_MANIFEST"; grep $'^X07\t' "$REVAMP_MANIFEST" | awk -F'\t' -v OFS='\t' '{ $4 = "-"; print }'; } >"$T/m" && mv "$T/m" "$REVAMP_MANIFEST"
+@test "retirement behavior: our own sync that writes no command fails the X07 fallback" {
+  four_prs CLOSED MERGED MERGED MERGED; stub_agentbrew rule-only; set_upstream X07=$R7
+  run row_eval X07
+  [ "$status" -eq 1 ]; [[ "$output" == *"wrote no command"* ]]
+}
+
+@test "retirement behavior: our own sync that works is done by fallback" {
+  four_prs CLOSED MERGED MERGED MERGED; x07_fallback good; set_upstream X07=$R7
   run row_eval X07
   [ "$status" -eq 0 ]; [[ "$output" == *"done by fallback"* ]]
 }
@@ -4361,14 +4390,14 @@ EOF
   [ "$status" -eq 1 ]; [[ "$output" == *"no issue labelled plan"* ]]
 }
 
-@test "provenance: story behavior: S12 with a renderer that writes the rule but no command is red" {
-  x07_merged; rulesync_stub rule-only
+@test "provenance: story behavior: S12 with a sync that writes the rule but no command is red" {
+  x07_merged; stub_agentbrew rule-only
   run story_S12
-  [ "$status" -eq 1 ]; [[ "$output" == *"no command"* ]]
+  [ "$status" -eq 1 ]; [[ "$output" == *"wrote no command"* ]]
 }
 
-@test "provenance: story behavior: S12 with a rule and a command rendered passes" {
-  x07_merged; rulesync_stub good
+@test "provenance: story behavior: S12 with a rule and a command written passes" {
+  x07_merged; stub_agentbrew good
   run story_S12
   [ "$status" -eq 0 ]
 }
@@ -4802,7 +4831,7 @@ agent_matrix() { # date for every env; each row names a real agentbrew commit an
   run story_S22; [ "$status" -eq 0 ]
   sed -i.bak '/revamp-tool-check/d' "$T/home/agent-logs/kimi.txt"
   run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"5 of 6 agents"* ]]
-  agent_matrix 2026-11-30; sed -i.bak '/ rulesync /d' "$T/home/agent-logs/openhands.txt"
+  agent_matrix 2026-11-30; sed -i.bak '/ analyze /d' "$T/home/agent-logs/openhands.txt"
   run story_S22; [ "$status" -eq 1 ]
   # S23: the LaunchAgent restore must be rehearsed against the current snapshot
   restore_receipt 2026-11-27
@@ -6398,7 +6427,7 @@ SH
 
 @test "restore rehearsal rejects unusable snapshots of tool results after a newer failure" {
   agent_matrix 2026-11-30
-  local entry="revamp-tool-check: kimi rulesync $AGENT_REV"
+  local entry="revamp-tool-check: kimi analyze $AGENT_REV"
   echo "$entry fail" >>"$T/home/agent-logs/kimi.txt"
   run story_S22; [ "$status" -eq 1 ]
   echo "$entry pass" >>"$T/home/agent-logs/kimi.txt"
@@ -6893,16 +6922,13 @@ SH
   stub claude <<'SH'
 case "$1" in --version) echo 1.0 ;; mcp) echo 'memory: http://127.0.0.1/mcp (HTTP) - Connected' ;; *) exit 1 ;; esac
 SH
-  stub rulesync <<'SH'
-cat .rulesync/rules/overview.md >CLAUDE.md
-SH
   stub guard <<'SH'
 printf 'revamp-tool-check: %s guard-hooks %s pass\n' "$3" "$2"
 SH
   REVAMP_GUARD_CHECK="$T/bin/guard" REVAMP_TODAY=2026-12-05 \
     run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code kimi
   [ "$status" -eq 1 ]
-  [[ "$output" == *"claude-code: pass (6 of 6 tools pass)"* ]]; [[ "$output" == *"kimi: fail (0 of 6 tools pass)"* ]]
+  [[ "$output" == *"claude-code: pass (5 of 5 tools pass)"* ]]; [[ "$output" == *"kimi: fail (0 of 5 tools pass)"* ]]
   grep -qxF "why: skills kimi is not installed on this Mac" "$T/home/.local/state/revamp/agent-matrix/kimi-2026-12-05.txt"
   AGENT_ENVS=(claude-code); [ "$(agent_envs_passing)" = 1 ]
   AGENT_ENVS=(kimi); [ "$(agent_envs_passing)" = 0 ]
@@ -6921,7 +6947,7 @@ case "$1" in --version) echo 1.0 ;; *) exit 1 ;; esac
 SH
   REVAMP_GUARD_CHECK="$T/bin/guard" REVAMP_TODAY=2026-12-06 \
     run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
-  [ "$status" -eq 1 ]; [[ "$output" == *"claude-code: fail (5 of 6 tools pass)"* ]]
+  [ "$status" -eq 1 ]; [[ "$output" == *"claude-code: fail (4 of 5 tools pass)"* ]]
   AGENT_ENVS=(claude-code); [ "$(agent_envs_passing)" = 0 ]
 }
 
@@ -6975,9 +7001,6 @@ case "$1" in
   *) exit 1 ;;
 esac
 SH
-  stub rulesync <<'SH'
-cp .rulesync/rules/overview.md AGENTS.md
-SH
   stub guard <<'SH'
 printf 'revamp-tool-check: %s guard-hooks %s pass\n' "$3" "$2"
 SH
@@ -6986,8 +7009,8 @@ SH
   printf 'read:\n  - %s\n  - %s\n  - %s\n' "$T/home/AGENTS.md" \
     "$T/home/.agents/skills/handoff/SKILL.md" "$T/home/.agents/skills/analyze/SKILL.md" >"$T/home/.aider.conf.yml"
   run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
-  [ "$status" -eq 1 ]; [[ "$output" == *"aider: fail (5 of 6 tools pass)"* ]]
-  for s in skills handoff analyze guard-hooks rulesync; do grep -qxF "revamp-tool-check: aider $s $rev pass" "$ev"; done
+  [ "$status" -eq 1 ]; [[ "$output" == *"aider: fail (4 of 5 tools pass)"* ]]
+  for s in skills handoff analyze guard-hooks; do grep -qxF "revamp-tool-check: aider $s $rev pass" "$ev"; done
   # an `aider mcp list` that claims a connection does not count: aider has no MCP client
   grep -qxF "revamp-tool-check: aider mcp $rev fail" "$ev"
   grep -qxF "why: mcp aider has no MCP client (aider --help lists no MCP option)" "$ev"
@@ -6997,7 +7020,7 @@ SH
   # unsupported: only AGENTS.md is read, so neither skill is in the prompt
   printf 'read:\n  - %s\n' "$T/home/AGENTS.md" >"$T/home/.aider.conf.yml"
   run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
-  [[ "$output" == *"aider: fail (3 of 6 tools pass)"* ]]
+  [[ "$output" == *"aider: fail (2 of 5 tools pass)"* ]]
   grep -qxF "why: handoff aider's prompt does not hold the handoff skill (list its SKILL.md under read: in ~/.aider.conf.yml)" "$ev"
   # unsupported: a file with only the skill's name line is not the skill
   printf -- '---\nname: handoff\ndescription: fixture\n---\n' >"$T/home/fake-handoff.md"
@@ -7190,13 +7213,13 @@ SH
   grep -qxF "revamp-tool-check: openhands skills $rev pass" "$ev"
 }
 
-@test "agent check: OpenHands loads shared skills and AGENTS.md and needs enabled memory" {
-  local rev ev s mode
+@test "agent check: OpenHands loads shared skills and needs enabled memory" {
+  local rev ev s
   rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
   ev="$T/home/.local/state/revamp/agent-matrix/openhands-$REVAMP_TODAY.txt"
   printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
   export REVAMP_AGENT_TOOLS="$T/tools"
-  printf '%s\n' mcp guard-hooks handoff analyze rulesync >"$REVAMP_AGENT_TOOLS"
+  printf '%s\n' mcp guard-hooks handoff analyze >"$REVAMP_AGENT_TOOLS"
   for s in handoff analyze; do
     mkdir -p "$T/home/.agents/skills/$s"
     printf -- '---\nname: %s\ndescription: fixture\n---\nsteps\n' "$s" >"$T/home/.agents/skills/$s/SKILL.md"
@@ -7208,16 +7231,6 @@ case "$*" in
   *) exit 1 ;;
 esac
 SH
-  stub rulesync <<'SH'
-[ "$3" = agentsmd ] || exit 1
-case "${RULESYNC_MODE:-root}" in
-  root) sed -n '5p' .rulesync/rules/overview.md >AGENTS.md ;;
-  skipped) exit 0 ;;
-  wrong-path) sed -n '5p' .rulesync/rules/overview.md >other.md ;;
-  partial-rule) printf '%s\n' 'prefix-rule-agent-check-suffix' >AGENTS.md ;;
-  unsupported) exit 1 ;;
-esac
-SH
   stub guard <<'SH'
 printf 'revamp-tool-check: %s guard-hooks %s pass\n' "$3" "$2"
 SH
@@ -7225,21 +7238,10 @@ SH
   run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
   [ "$status" -eq 0 ]
   grep -qxF "revamp-agent-check: openhands $rev pass" "$ev"
-  grep -qxF "revamp-tool-check: openhands rulesync $rev pass" "$ev"
-  for mode in skipped wrong-path partial-rule unsupported; do
-    RULESYNC_MODE="$mode" run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
-    [ "$status" -eq 1 ]
-    grep -qxF "revamp-tool-check: openhands rulesync $rev fail" "$ev"
-    if [ "$mode" = unsupported ]; then
-      grep -qxF 'why: rulesync rulesync generate failed for agentsmd' "$ev"
-    else
-      grep -qxF 'why: rulesync rulesync did not render the complete rule in AGENTS.md for openhands' "$ev"
-    fi
-  done
   rm "$T/home/.agents/skills/analyze/SKILL.md"
-  RULESYNC_MODE=wrong-path MEMORY_STATUS="✗ disabled" run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  MEMORY_STATUS="✗ disabled" run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
   [ "$status" -eq 1 ]
-  for s in mcp analyze rulesync; do
+  for s in mcp analyze; do
     grep -qxF "revamp-tool-check: openhands $s $rev fail" "$ev"
   done
 }
@@ -7258,15 +7260,11 @@ case "$*" in
   *) exit 1 ;;
 esac
 SH
-  stub rulesync <<'SH'
-[ "$3" = agentsmd ] || exit 1
-cp .rulesync/rules/overview.md AGENTS.md
-SH
   stub guard <<'SH'
 printf 'revamp-tool-check: %s guard-hooks %s pass\n' "$3" "$2"
 SH
   export REVAMP_GUARD_CHECK="$T/bin/guard" REVAMP_TODAY=2026-12-05
-  export AGENT_TOOL_LIST="mcp guard-hooks handoff analyze rulesync"
+  export AGENT_TOOL_LIST="mcp guard-hooks handoff analyze"
 
   # positive: the shipped analyze skill (folded description) in the shared folder
   mkdir -p "$T/home/.agents/skills/analyze"

@@ -90,14 +90,11 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       from the manifest to preserve untracked grants.
                                                                       Post-sync endpoint and mcpm cleanup also use
                                                                       managedMcpServers and honor `--no-prune`.
-shared-rules.md                  →  rules-sync.ts                →  Native writes for `AGENTBREW_ONLY_RULES_AGENTS` (paths in
-                                                                      src/sync/rules-sync-carveout-matrix.test.ts); agents in
-                                                                      `CANARY_DELEGATED_AGENTS` go through `ai-rules generate`
-                                                                      via rules-delegate.ts. A native writer can cover a shared path
-                                                                      when delegation returns no content. Status checks the same writer.
-~/.config/agentbrew/commands/    →  command-sync.ts              →  Native carve-outs per `src/core/commands-agent-map.ts`;
-                                                                      `CANARY_DELEGATED_AGENTS` go through `ai-rules generate`
-                                                                      via commands-delegate.ts
+shared-rules.md                  →  rules-sync.ts                →  Managed section written by agentbrew. Agents in
+                                                                      `HEADED_RULE_AGENTS` (native-rules.ts) get a heading.
+                                                                      Status checks the same writer.
+~/.config/agentbrew/commands/    →  command-sync.ts              →  Source text written by agentbrew, through each
+                                                                      agent's transform
 installed skills + opt-in dirs  →  skills-sync.ts               →  ~/.*/skills/* (symlinks — agents with readsFrom are skipped)
 ~/.config/agentbrew/agents/      →  agents-sync.ts               →  ~/.claude/agents/*.md, ~/.codex/agents/*.md, etc.
 templates/AGENTS.md              →  instructions-sync.ts         →  ~/.claude/CLAUDE.md, ~/.augment/guidelines.md, etc.

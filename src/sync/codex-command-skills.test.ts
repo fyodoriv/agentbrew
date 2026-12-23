@@ -25,7 +25,6 @@ import {
 import { syncCommands } from "./command-sync.js";
 
 vi.mock("./builtin-commands.js", () => ({ builtinCommandsDir: () => undefined, builtinCommandNames: () => [] }));
-vi.mock("./commands-delegate.js", () => ({ delegateCommandsGenerate: vi.fn(() => new Map()) }));
 
 describe("native Codex command skills", () => {
   it("makes a winning source command available as an explicit native skill", async () => {
@@ -297,18 +296,9 @@ describe("primary-host commands from one source", () => {
       catalogVersion: "fixture",
       commandSourceDirs: [{ label: "fixture", path: source }],
     });
-    const { delegateCommandsGenerate } = await import("./commands-delegate.js");
-    vi.mocked(delegateCommandsGenerate).mockReturnValueOnce(
-      new Map([["claude-code", new Map(names.map((name) => [name, readFileSync(join(source, name), "utf-8")]))]]),
-    );
     await syncCommands({ quiet: true });
     const future = "future-action.md";
     writeFileSync(join(source, future), "Report a harmless future result.\n");
-    vi.mocked(delegateCommandsGenerate).mockReturnValueOnce(
-      new Map([
-        ["claude-code", new Map([...names, future].map((name) => [name, readFileSync(join(source, name), "utf-8")]))],
-      ]),
-    );
     await syncCommands({ quiet: true });
     for (const name of [...names, future]) {
       const content = readFileSync(join(source, name), "utf-8");

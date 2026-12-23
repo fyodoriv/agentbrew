@@ -4,13 +4,8 @@ import { SHARED_RULES_PATH } from "../paths.js";
 import { dedupeSharedRulesContent } from "../rules-hygiene.js";
 import { loadState } from "../state.js";
 import { compressSkillsListing } from "../sync/instructions-content.js";
-import {
-  CANARY_DELEGATED_AGENTS,
-  chooseRulesFileWriters,
-  collectCanaryDelegation,
-  extractManagedSection,
-  loadSharedRules,
-} from "../sync/rules-sync.js";
+import { nativeRules } from "../sync/native-rules.js";
+import { chooseRulesFileWriters, extractManagedSection, loadSharedRules } from "../sync/rules-sync.js";
 import { AGENT_DEFINITIONS } from "../types.js";
 import { expandHome } from "../utils.js";
 import type { DriftItem } from "./types.js";
@@ -70,22 +65,8 @@ function checkSharedRulesSourceDrift(content: string): DriftItem[] {
  * A managed section that exists but contains outdated content is flagged so
  * users know to re-sync without waiting for a full sync to discover changes.
  *
- * Slice 3a of `delegate-rules-to-ai-rules` (TASKS.md): for delegated agents
- * (claude-code, codex, gemini-cli, and the 8 others per
- * `CANARY_DELEGATED_AGENTS`), the deployed managed section is the
- * ai-rules-generated content rather than the native shared rules. Drift
- * must compare against the SAME content syncRules writes, otherwise it
- * reports false-positive drift right after a successful sync. We invoke
- * `collectCanaryDelegation` (same helper syncRules uses) to compute
- * per-target expected content.
- *
- * Slice 4: delegated agents whose delegation returns no content are
- * SKIPPED from drift detection (not compared against `freshRules`) —
- * mirroring syncRules' skip semantics. Otherwise drift would falsely
- * report all `CANARY_DELEGATED_AGENTS` as out-of-date whenever `ai-rules` is
- * missing (their deployed content came from a previous run with
- * ai-rules present). Carve-outs (augment) still
- * compare against `freshRules` via the native path.
+ * Some agents' managed section differs from the shared rules, so drift compares
+ * against `nativeRules`, the same text `syncRules` writes.
  */
 export function checkRulesDrift(): DriftItem[] {
   const START_MARKER = "<!-- agentbrew:start -->";
@@ -121,17 +102,12 @@ export function checkRulesDrift(): DriftItem[] {
   const sourceDrift = userRules ? checkSharedRulesSourceDrift(userRules) : [];
   const freshRules = userRules ? compressSkillsListing(userRules) : undefined;
 
-  // Invoke the same delegation path syncRules uses so drift compares
-  // against the actual deployed content for canary agents.
-  const delegated = collectCanaryDelegation(allTargets, freshRules);
-  const targets = chooseRulesFileWriters(allTargets, delegated);
+  const agentNames = allTargets.map((t) => t.agentName);
+  const rendered = freshRules ? nativeRules(agentNames, freshRules) : new Map<string, string>();
+  const targets = chooseRulesFileWriters(allTargets, rendered);
 
   const targetDrift = targets
-    .map((t) => {
-      const delegatedContent = delegated.get(t.agentName);
-      if (delegatedContent === undefined && CANARY_DELEGATED_AGENTS.has(t.agentName)) return undefined;
-      return checkRulesDriftForTarget(t, delegatedContent ?? freshRules, START_MARKER);
-    })
+    .map((t) => checkRulesDriftForTarget(t, rendered.get(t.agentName) ?? freshRules, START_MARKER))
     .filter((d): d is DriftItem => d !== undefined);
   return [...sourceDrift, ...targetDrift];
 }

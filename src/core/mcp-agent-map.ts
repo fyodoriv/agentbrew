@@ -100,9 +100,6 @@ export const AGENTBREW_ONLY_MCP_AGENTS: ReadonlySet<string> = new Set(Object.key
  * slice 5a); slice 4a moved it here so the sync orchestrator and the
  * drift checker can also import it for skip semantics.
  *
- * Mirrors the `CANARY_DELEGATED_AGENTS` Set in `src/sync/rules-sync.ts`
- * for the rules-to-ai-rules delegation. Same shape, different agent set.
- *
  * The native carve-outs are NOT in this Set
  * — they continue to receive native sync writes per
  * `AGENTBREW_ONLY_MCP_RATIONALE`. Product-specific overlay agents (e.g.

@@ -12,7 +12,7 @@ The result has `version: 1` and a `commands` array. Each command has its `filena
 | `kept` | An existing artifact differs from its last managed version. Owner content remains untouched. |
 | `unavailable` | The target cannot be read or its required renderer inventory is unavailable. |
 
-Codex readiness checks the native command wrapper, original command reference and explicit invocation policy. It uses the same naming and verification code as sync, including long or mixed-case filenames. Legacy prompt compatibility does not replace the native check. Claude uses preferred delegated content or its supported native Markdown fallback.
+Codex readiness checks the native command wrapper, original command reference and explicit invocation policy. It uses the same naming and verification code as sync, including long or mixed-case filenames. Legacy prompt compatibility does not replace the native check. Claude gets the source Markdown.
 
 An integration must match the exact winning source path and require every client it expects. Missing commands, missing target rows, unknown versions and invalid JSON are not readiness proof. A filename match alone does not prove that the requested source won a collision. A zero sync exit does not prove that an owner-preserved output matches the request.
 

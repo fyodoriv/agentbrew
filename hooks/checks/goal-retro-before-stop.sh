@@ -49,8 +49,8 @@
 # its blocks in `<session_id>.stopblocks`. On success it clears the counter;
 # after three blocks it leaves the counter at the limit and allows. It never
 # deletes the contract: a retro often passes mid-goal, and a later skill must
-# still be listed. goal-set-loads-run-goal replaces both files on the next
-# /goal and deletes files older than seven days.
+# still be listed. goal-set-loads-run-goal clears both files when this
+# session sets a different goal or clears its goal.
 #
 # **Goal end** (issue #2120, as #1982 in goal-judges-before-stop): the host
 # ends a native goal with a `goal_status` attachment whose `met` or `failed`

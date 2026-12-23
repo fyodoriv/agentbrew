@@ -780,6 +780,50 @@ class Admission(unittest.TestCase):
             run = next((self.root / "runs").iterdir())
             self.assertEqual((run / "host").read_text(), "codex")
 
+    def test_skipped_issue_can_retry_but_uncertain_create_cannot(self):
+        self.tasks = self.tasks[:1]
+        (self.root / "enabled").touch()
+        self.check(False)
+        run = self.root / "runs" / "sample@repo-1"
+        self.assertEqual(self.actions, ["launch"])
+        samples = json.loads((self.root / "samples.json").read_text())
+        self.assertEqual(samples["admitted"], 0)
+
+        def lose_create_receipt(path, action):
+            if action == "launch":
+                (path / "workers" / path.name).mkdir()
+                raise subprocess.CalledProcessError(1, "sprint.sh")
+
+        self.lifecycle_effect = lose_create_receipt
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.check(False)
+        self.assertEqual(self.launch.call_args_list[-1].args, (run, "launch"))
+        samples = json.loads((self.root / "samples.json").read_text())
+        self.assertEqual(samples["admitted"], NOW)
+
+        self.check(False)
+        self.assertNotIn("launch", self.actions)
+
+    def test_skipped_issue_leaves_its_slot_for_the_next_issue(self):
+        (self.root / "enabled").touch()
+        self.tasks = [("sample/repo", "repo", number) for number in (41, 42)]
+        self.conf["review"] = 1
+
+        def skip_first_issue(run, action):
+            if action == "launch" and run.name == "sample@repo-42":
+                (run / "workers" / run.name).mkdir()
+
+        self.lifecycle_effect = skip_first_issue
+        self.check(False)
+
+        runs = self.root / "runs"
+        self.assertEqual(
+            [call.args for call in self.launch.call_args_list],
+            [(runs / "sample@repo-41", "launch"), (runs / "sample@repo-42", "launch")],
+        )
+        self.assertFalse((runs / "sample@repo-41/workers/sample@repo-41").exists())
+        self.assertTrue((runs / "sample@repo-42/workers/sample@repo-42").is_dir())
+
     def claude(self, used):
         # Weekly reset 57297 s away puts the pace line at 86%.
         self.rows = [usage.window("claude", "weekly", "fixture", used, NOW + 57297, NOW)]

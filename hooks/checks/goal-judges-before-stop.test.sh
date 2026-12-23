@@ -676,6 +676,7 @@ for v in 1 2 3; do
   panel restart 9 7 9
   echo "v$v-edit" >"$ROOT/work-restart/app.txt"
 done
+goal_status_row restart failed "deliver the export"
 new_goal_row restart "deliver the export"
 expect "an unchanged contract still requires fresh verdicts after a restart" 2 "$(run restart)"
 panel restart 9 9 9
@@ -1385,8 +1386,8 @@ expect "two Codex runs of one judge on one state are a re-roll" 2 "$(run cx10)"
 
 # Issue #1982: the host writes a goal_status row (met or failed) when a native
 # goal ends. Follow-up edits after that row are outside the goal.
-goal_status_row() { # session, met|failed|open
-  jq -cn --arg k "$2" '{type:"attachment",attachment:({type:"goal_status",condition:"ship v2"}
+goal_status_row() { # session, met|failed|open, [condition]
+  jq -cn --arg k "$2" --arg c "${3:-ship v2}" '{type:"attachment",attachment:({type:"goal_status",condition:$c}
     + (if $k == "met" then {met:true,reason:"done"} elif $k == "failed" then {met:false,failed:true,reason:"gave up"}
        else {met:false,sentinel:true} end))}' >>"$ROOT/$1.jsonl"
 }
@@ -1581,6 +1582,22 @@ expect "a met row with no judging round still needs judges" 2 "$(run gnone)"
 goal gnew "Goal result: met (3/3 met)"; new_goal_row gnew "first goal"; panel gnew 9 9 9; goal_status_row gnew met
 new_goal_row gnew "second goal"; printf 'second goal\n' >"$RUN_GOAL_STATE_DIR/gnew.owner.md"
 expect "a met row before the latest /goal does not end the new goal" 2 "$(run gnew)"
+
+local terminal session path
+for terminal in met failed; do
+  session="restart-$terminal"
+  goal "$session" "Goal result: met"
+  new_goal_row "$session" "ship v2"
+  printf 'ship v2\n' >"$RUN_GOAL_STATE_DIR/$session.owner.md"
+  panel "$session" 9 9 9
+  expect "consensus before a $terminal end allows" 0 "$(run "$session")"
+  goal_status_row "$session" "$terminal"
+  new_goal_row "$session" "ship v2"
+  path="$ROOT/work-$session/app.txt"
+  printf 'v3\n' >"$path"
+  edit_row "$session" Edit "$path"
+  expect "restarting the same condition after $terminal needs fresh verdicts" 2 "$(run "$session")"
+done
 }
 
 # Issue #1405: each block names the right next step and the real pass bar.
@@ -1644,6 +1661,50 @@ edit_row() { # session, tool, path
     input:(if $n == "NotebookEdit" then {notebook_path:$f} else {file_path:$f} end)}]}}' >>"$ROOT/$1.jsonl"
 }
 git_repo() { mkdir -p "$1" && GIT_CONFIG_GLOBAL=/dev/null git -C "$1" init -q; }
+group_lifecycle() {
+goal repeat "Goal result: met"
+new_goal_row repeat $'ship it\nwith proof'
+printf 'ship it\nwith proof\n' >"$RUN_GOAL_STATE_DIR/repeat.owner.md"
+panel repeat 9 9 9
+expect "judges reach consensus before the condition repeats" 0 "$(run repeat)"
+new_goal_row repeat $'  ship it\nwith proof  '
+expect "repeating the same condition keeps its verdicts" 0 "$(run repeat)"
+new_goal_row repeat ""
+expect "checking goal status keeps its verdicts" 0 "$(run repeat)"
+
+goal changed "Goal result: met"
+new_goal_row changed "ship it"
+# Use the next condition in the prompt so only the scope can reject it.
+printf 'ship something else\n' >"$RUN_GOAL_STATE_DIR/changed.owner.md"
+panel changed 9 9 9
+new_goal_row changed "ship something else"
+expect "a different condition excludes matching verdicts from the prior goal" 2 "$(run changed)"
+
+goal cleared "Goal result: met"
+new_goal_row cleared "ship it"
+printf 'ship it\n' >"$RUN_GOAL_STATE_DIR/cleared.owner.md"
+panel cleared 9 9 9
+new_goal_row cleared "CLEAR"
+new_goal_row cleared "ship it"
+expect "setting the same condition after clearing needs new verdicts" 2 "$(run cleared)"
+
+local outside="$ROOT/other/lib.sh" out
+git_repo "$ROOT/other"
+printf 'edit\n' >"$outside"
+goal edited "Goal result: met"
+new_goal_row edited "ship it"
+printf 'ship it\n' >"$RUN_GOAL_STATE_DIR/edited.owner.md"
+edit_row edited Edit "$outside"
+new_goal_row edited "ship it"
+panel edited 9 9 9
+out="$(run_out edited)"
+check "repeating the same condition keeps its earlier edits" grep -Fq "this goal changed: $outside" <<<"$out"
+new_goal_row edited "ship something else"
+printf 'ship something else\n' >"$RUN_GOAL_STATE_DIR/edited.owner.md"
+panel edited 9 9 9
+expect "a different condition excludes earlier edits" 0 "$(run edited)"
+}
+
 group_editscope() {
 OTHER="$ROOT/other"; git_repo "$OTHER"; echo "x" >"$OTHER/lib.sh"; printf 'build/\n' >"$OTHER/.gitignore"
 mkdir -p "$OTHER/build"; echo "x" >"$OTHER/build/out.js"
@@ -1835,7 +1896,7 @@ STUB
 }
 
 # Slowest groups first, so the last groups to start are short ones.
-ALL_GROUPS="scope scope_pull path_read rounds giveup2 round10 round6 giveup models background_wait scores nextstep background notify cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin editscope labels overseer"
+ALL_GROUPS="scope scope_pull path_read rounds giveup2 round10 round6 giveup models background_wait scores nextstep background notify cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin lifecycle editscope labels overseer"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

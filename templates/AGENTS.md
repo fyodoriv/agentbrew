@@ -40,12 +40,12 @@ With `.worktrees/` or active orchestration, only the orchestrator may commit sou
 
 ### Browser work
 
-Follow an explicit browser choice first. For ordinary browser work, pick one skill:
+Follow explicit browser choices first.
 
-- In an Orca session (`ORCA_APP_VERSION` or `ORCA_USER_DATA_PATH` is set), use `orca-cli` for the embedded browser.
+- In an Orca session (`ORCA_APP_VERSION` or `ORCA_USER_DATA_PATH` set), use `orca-cli`.
 - Outside Orca, use `agent-browser`.
 
-Leave the user's browser alone unless told. For shared sign-ins, use shared Chrome (9223, attach-first) or one locked `temp-browser`. Poll SSO up to 120s, then background per `sso-background-work`. Name every Chrome tab group you make.
+For sign-ins, attach to shared Chrome (9223). Poll up to 120 s. Name each Chrome tab group you create.
 
 ### Verification + security
 

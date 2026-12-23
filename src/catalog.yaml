@@ -1962,14 +1962,6 @@ mcp_servers:
     recommended: false
     note: "Run `mempalace init ~/.mempalace` once before first use to seed the local store."
 
-  - name: skillclaw
-    description: "Skill-evolution proxy — captures session traces, evolves SKILL.md files via workflow/agent engines. Distinct from memory MCPs (mempalace/openviking)."
-    command: uvx
-    args: ["skillclaw"]
-    category: memory
-    recommended: false
-    note: "Run `skillclaw setup` once before first use to configure provider, model, and storage. Pairs with `skillclaw-evolve-server` for the evolution loop."
-
 # ── cli_tools ────────────────────────────────────────────────────────────
 # External CLI binaries (jenkins, gh, ...) that ship pre-built slash
 # commands for agents. Each entry points at a directory under

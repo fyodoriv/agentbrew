@@ -14,6 +14,16 @@ It scans direct children and `skills/`, with its existing bounded recursive
 fallback when neither layout contains skills. Agent feature limits still apply. Codex and its Orca homes receive up to 24 compatible managed skill links per native directory. Sync prioritizes requested skills, then core workflow skills, then the remaining names in alphabetical order. Use `agentbrew sync --only skills --dry-run --verbose` to see omitted names. The shared vendor-neutral directory and host-installed plugins have separate owners.
 No new renderer or host-specific copy path is used.
 
+For Codex workers, set `[skills]` with `include_instructions = false` in
+`~/.codex/config.toml` or in a trusted project's `.codex/config.toml`.
+Agentbrew's own project uses this setting. It omits the automatic startup
+catalog, including shared and plugin skill descriptions. Codex can still
+use explicitly selected skills. Read the selected `SKILL.md` on demand and
+use `agentbrew status --verbose` to find managed sources. Start a
+single CLI session with `-c skills.include_instructions=false` to try it.
+Set `include_instructions = true` in a trusted project when it needs
+automatic skill discovery. See the [Codex configuration reference](https://developers.openai.com/codex/config-reference/).
+
 `sources:` registers a browsable source whose installed skill names remain
 explicit selections. `skillDirectories:` opts a local folder into all-skill
 deployment. An all-folder declaration takes effect before path deduplication,

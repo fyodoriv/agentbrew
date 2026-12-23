@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parse as parseToml } from "@iarna/toml";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadCatalog } from "../catalog/types.js";
 import {
@@ -232,5 +233,34 @@ describe("sweepOneJsonConfigForCatalogPins", () => {
     expect(result.fixedCount).toBe(1);
     expect(after).toContain('"tasks-mcp@0.10.2"');
     expect(after).toContain('"unrelated-example@latest"');
+  });
+
+  it("pins the npm exec browser launch without changing the launcher or its arguments", () => {
+    const path = writeText(
+      "config.toml",
+      [
+        "[mcp_servers.playwright]",
+        'command = "npm"',
+        'args = ["exec", "--yes", "--", "@playwright/mcp@latest", "--isolated"]',
+        "[mcp_servers.other]",
+        'command = "npm"',
+        'args = ["exec", "--", "other-mcp@latest"]',
+        "",
+      ].join("\n"),
+    );
+    const preview = sweepOneTomlConfigForCatalogPins(path, "mcp_servers", true);
+    const afterPreview = readFileSync(path, "utf-8");
+    expect(preview.findings).toHaveLength(1);
+    expect(afterPreview).toContain('"@playwright/mcp@latest"');
+    const result = sweepOneTomlConfigForCatalogPins(path, "mcp_servers", false);
+    expect(result.fixedCount).toBe(1);
+    const after = readFileSync(path, "utf-8");
+    expect(parseToml(after)).toMatchObject({
+      mcp_servers: {
+        playwright: { command: "npm", args: ["exec", "--yes", "--", result.findings[0].to, "--isolated"] },
+      },
+    });
+    expect(after).toContain('args = ["exec", "--", "other-mcp@latest"]');
+    expect(sweepOneTomlConfigForCatalogPins(path, "mcp_servers", false).findings).toEqual([]);
   });
 });

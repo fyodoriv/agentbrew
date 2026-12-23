@@ -344,6 +344,7 @@ function toCodexRemoteEntry(server: McpServer, url: string): Record<string, unkn
   if (isManagedMemoryServer(server)) {
     entry.startup_timeout_sec = 3;
     entry.tool_timeout_sec = 3;
+    entry.required = false;
   }
   const httpHeaders: Record<string, string> = {};
   const envHttpHeaders: Record<string, string> = {};
@@ -391,8 +392,11 @@ class TomlAdapter extends JsonAdapter {
     const matches =
       "url" in desired
         ? existing.url === desired.url &&
-          (desired.startup_timeout_sec === undefined || existing.startup_timeout_sec === desired.startup_timeout_sec) &&
+          (desired.startup_timeout_sec === undefined ||
+            (existing.startup_timeout_sec === desired.startup_timeout_sec &&
+              existing.startup_timeout_ms === undefined)) &&
           (desired.tool_timeout_sec === undefined || existing.tool_timeout_sec === desired.tool_timeout_sec) &&
+          (desired.required === undefined || existing.required === desired.required) &&
           existing.command === undefined &&
           existing.bearer_token_env_var === desired.bearer_token_env_var &&
           desiredKeysMatch(existing.http_headers, desired.http_headers) &&
@@ -411,6 +415,7 @@ class TomlAdapter extends JsonAdapter {
     if (existing) assertCodexHelperUpdateAllowed(existing, entry);
     super.applyUpdate(entries, serverName, entry);
     const updated = entries[serverName];
+    if (entry.startup_timeout_sec !== undefined) delete updated.startup_timeout_ms;
     for (const key of CODEX_REMOTE_FIELDS) {
       if (!(key in entry) && key in updated) delete updated[key];
     }

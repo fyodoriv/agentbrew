@@ -142,10 +142,15 @@ function pinSlice(name: string, entry: unknown, basePath: string, pins: CatalogP
   if (!isRecord(entry)) return undefined;
   const shape = getCommandShape(entry);
   if (!shape) return undefined;
-  const index = shape.args.findIndex((arg) => arg !== "-y" && arg !== "--yes");
+  // npm exec accepts the same package argument as npx, optionally after --.
+  const npmExec = shape.command === "npm" && shape.args[0] === "exec";
+  const command = npmExec ? "npx" : shape.command;
+  const index = shape.args.findIndex(
+    (arg, i) => arg !== "-y" && arg !== "--yes" && !(npmExec && (i === 0 || arg === "--")),
+  );
   const from = shape.args[index];
   if (!from) return undefined;
-  const pin = pins.find((candidate) => candidate.command === shape.command && argNeedsPin(from, candidate));
+  const pin = pins.find((candidate) => candidate.command === command && argNeedsPin(from, candidate));
   if (!pin) return undefined;
   return {
     basePath: `${basePath}.${name}`,

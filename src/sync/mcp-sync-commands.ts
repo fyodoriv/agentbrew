@@ -5,11 +5,12 @@ import { AgentBrewError, errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import { buildMcpmClientList } from "../core/mcp-agent-map.js";
 import { getAdapter } from "../mcp/adapters.js";
+import { isManagedMemoryServer } from "../memory/enable.js";
 import { requireState, saveState } from "../state.js";
 import type { AgentConfig, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 import { delegateMcpUninstall, isMcpmAvailable } from "./mcp-delegate.js";
-import { getMcpTargetAgents, syncMcpServers } from "./mcp-sync.js";
+import { getMcpTargetAgents, getNativeHttpTargetAgents, syncMcpServers } from "./mcp-sync.js";
 
 interface AddMcpServerOptions {
   /** Candidate publication reports success only after its final readback. */
@@ -191,7 +192,7 @@ export async function removeMcpServer(name: string, ctx?: Context): Promise<void
     return;
   }
 
-  state.mcpServers.splice(index, 1);
+  const [removed] = state.mcpServers.splice(index, 1);
   state.declinedMcpServers = [...new Set([...(state.declinedMcpServers ?? []), name])];
   if (ctx) ctx.state.save(state);
   else saveState(state);
@@ -203,6 +204,9 @@ export async function removeMcpServer(name: string, ctx?: Context): Promise<void
   if (mcpmAvailable) bridgeRemoveToMcpm(state.agents, name, log);
 
   const mcpAgents = getMcpTargetAgents(state.agents, { mcpmAvailable });
+  if (mcpmAvailable && isManagedMemoryServer(removed)) {
+    mcpAgents.push(...getNativeHttpTargetAgents(state.agents).filter((agent) => agent.name === "codex"));
+  }
   pruneServerFromAgents(name, mcpAgents, log);
   log.log("");
 }

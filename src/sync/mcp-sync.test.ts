@@ -70,6 +70,7 @@ import { sync as writeFileSync } from "write-file-atomic";
 import { discoverUnmanagedServers } from "../import.js";
 import * as adapters from "../mcp/adapters.js";
 import { JsonAdapter } from "../mcp/adapters.js";
+import { disableMemoryInState, enableMemoryInState } from "../memory/enable.js";
 import { prepareMemoryForMcpSync } from "../memory/sync-hooks.js";
 import { loadState, saveState } from "../state.js";
 import {
@@ -219,6 +220,50 @@ describe("syncMcpServers", () => {
     expect(requiresNativeHttpTransport(memory)).toBe(false);
     expect(getMcpTargetAgents(primary).map((agent) => agent.name)).toEqual(["kiro"]);
     expect(getMcpmIntersectionAgents(primary).map((agent) => agent.name)).toEqual(["claude-code", "codex"]);
+  });
+
+  it("writes optional, bounded Codex memory directly even when mcpm is available", async () => {
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+    };
+    const memory = enableMemoryInState(state);
+    const path = expandHome("~/.codex/config.toml");
+    configFiles[path] = [
+      "[mcp_servers.memory]",
+      `url = "${memory.url}"`,
+      "required = true",
+      "startup_timeout_ms = 10000",
+      "[mcp_servers.mcpm_memory]",
+      'command = "mcpm"',
+      'args = ["run", "memory"]',
+      "[mcp_servers.other]",
+      'command = "npm"',
+      'args = ["exec", "--", "example-mcp@1.0.0"]',
+      "",
+    ].join("\n");
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+
+    const ctx = { ...createTestContext(state), manifest: { hashes: {} } satisfies Manifest };
+    await syncMcpServers({ quiet: true }, ctx);
+
+    expect(mockDelegateMcpNew).not.toHaveBeenCalled();
+    const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
+    const entries = adapter.readEntries(path, "mcp_servers");
+    expect(entries.memory).toEqual({ url: memory.url, required: false, startup_timeout_sec: 3, tool_timeout_sec: 3 });
+    expect(entries.mcpm_memory).toBeDefined();
+
+    await syncMcpServers({ quiet: true, prune: true, dryRun: true }, ctx);
+    expect(adapter.readEntries(path, "mcp_servers")).toEqual(entries);
+    await syncMcpServers({ quiet: true, prune: true }, ctx);
+    expect(adapter.readEntries(path, "mcp_servers")).toEqual({ memory: entries.memory, other: entries.other });
+
+    ctx.state.update(disableMemoryInState);
+    await syncMcpServers({ quiet: true, prune: true }, ctx);
+    expect(adapter.readEntries(path, "mcp_servers")).toEqual({ other: entries.other });
   });
 
   it("syncs to non-claude agents via JSON", async () => {

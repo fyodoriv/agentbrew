@@ -657,30 +657,9 @@ describe("memory in catalog", () => {
 });
 
 describe("skillclaw in catalog", () => {
-  it("includes skillclaw MCP server in catalog data with the memory category", () => {
-    // SkillClaw is skill-evolution rather than memory, but per the open
-    // question in the catalog-add task: don't create a single-entry
-    // category prematurely. Sits in `memory` next to mempalace + openviking
-    // until a second skill-evolution entry surfaces.
+  it("does not register the SkillClaw CLI as an MCP server", () => {
     mockLoadState.mockReturnValue(makeState());
-    const data = getCatalogData({ mcp: true });
-    const skillclaw = data.mcpServers.find((s) => s.name === "skillclaw");
-    expect(skillclaw).toBeDefined();
-    expect(skillclaw!.category).toBe("memory");
-    expect(skillclaw!.recommended).toBe(false);
-  });
-
-  it("disambiguates skillclaw from memory MCPs in the description", () => {
-    // SkillClaw is skill-evolution, not memory. The catalog description
-    // must spell out the protocol difference so users don't install all
-    // three (mempalace + openviking + skillclaw) thinking they overlap.
-    mockLoadState.mockReturnValue(makeState());
-    const data = getCatalogData({ mcp: true });
-    const skillclaw = data.mcpServers.find((s) => s.name === "skillclaw");
-    expect(skillclaw).toBeDefined();
-    const description = skillclaw!.description;
-    const mentionsNeighbour = /mempalace|openviking|memory/iu.test(description);
-    expect(mentionsNeighbour).toBe(true);
+    expect(getCatalogData({ mcp: true }).mcpServers.map((server) => server.name)).not.toContain("skillclaw");
   });
 });
 

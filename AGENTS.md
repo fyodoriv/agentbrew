@@ -7,7 +7,8 @@ Repo: `github.com/fyodoriv/agentbrew` (`main`).
 
 Bug or idea? Offer a [safe report](CONTRIBUTING.md#report-problems-and-ideas).
 
-Read this file first, then only the doc the routing table names. `README.md`
+Read this file first, then only the doc the routing table names. Read needed skills
+at `~/.agents/skills/<name>/SKILL.md`. Use `agentbrew status --verbose` to find sources. `README.md`
 is the user manual. `CLAUDE.md` links here. Docs map: [`docs/README.md`](docs/README.md).
 
 ## Commands

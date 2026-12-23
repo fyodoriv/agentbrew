@@ -16,14 +16,7 @@ import {
   readProjectMemorySyncLedger,
   writeProjectMemorySyncLedger,
 } from "./project-sync-ledger.js";
-import {
-  isFileSaved,
-  likelyOldRows,
-  listStoreRows,
-  oldVersionRows,
-  readMemoryFile,
-  type StoreRows,
-} from "./project-sync-rows.js";
+import { likelyOldRows, listStoreRows, readMemoryFile, type StoreRows, safeOldRows } from "./project-sync-rows.js";
 
 const PROJECT_MEMORY_TAG = "claude-project-memory";
 const PROJECT_MEMORY_SOURCE_TAG_PREFIX = "project-source:";
@@ -52,7 +45,7 @@ export interface ProjectMemorySyncStoreResult {
   detail?: "daemon-unavailable" | "tool-error" | "not-saved" | "busy";
   /** Old-version rows deleted after their new text was saved. */
   deleted?: number;
-  /** Rows kept because they do not record a full source path. */
+  /** Rows without a full source path, plus changed files not fully saved: nothing of theirs is deleted. */
   notSure?: number;
   /** Changed files whose new text the service did not confirm. */
   unsaved?: string[];
@@ -370,20 +363,20 @@ async function replaceOldVersions(
   outcome.chunksStored = (await client.memoryIngest(ingestOptions(store))).chunksStored;
   if (!before) return;
   const after = await storeRows(client, store, changed);
-  if (after.notSure > 0) outcome.notSure = after.notSure;
-  const files = changed.map((name) => ({ name, text: readMemoryFile(store.directory, name) }));
-  const unsaved = files
-    .filter(({ name, text }) => text === undefined || !isFileSaved(text, after.byFile.get(name) ?? []))
-    .map(({ name }) => name);
+  const plans = changed.map((name) => {
+    const text = readMemoryFile(store.directory, name);
+    const rows = (found: StoreRows) => found.byFile.get(name) ?? [];
+    return { name, stale: text === undefined ? undefined : safeOldRows(text, rows(before), rows(after)) };
+  });
+  const unsaved = plans.filter((plan) => !plan.stale).map((plan) => plan.name);
+  const notSure = after.notSure + unsaved.length;
+  if (notSure > 0) outcome.notSure = notSure;
   if (unsaved.length > 0) {
     outcome.unsaved = unsaved;
     return;
   }
-  for (const { name, text } of files) {
-    const stale = oldVersionRows(text ?? "", before.byFile.get(name) ?? [], after.byFile.get(name) ?? []);
-    for (const row of stale) {
-      if (await client.memoryDelete(row.id)) outcome.deleted = (outcome.deleted ?? 0) + 1;
-    }
+  for (const row of plans.flatMap((plan) => plan.stale ?? [])) {
+    if (await client.memoryDelete(row.id)) outcome.deleted = (outcome.deleted ?? 0) + 1;
   }
 }
 

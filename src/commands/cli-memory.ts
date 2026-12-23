@@ -156,7 +156,7 @@ function presentOldRowCounts(result: ProjectMemorySyncResult, dryRun: boolean | 
   const removed = dryRun
     ? `likely to delete ${total((store) => store.wouldDelete?.length)}`
     : `deleted ${total((store) => store.deleted)}`;
-  console.log(`memory-sync: ${removed} old rows, skipped ${total((store) => store.notSure)} rows (not sure)`);
+  console.log(`memory-sync: ${removed} old rows, skipped ${total((store) => store.notSure)} rows or files (not sure)`);
 }
 
 function presentProjectMemorySync(result: ProjectMemorySyncResult, options: ProjectMemorySyncCommandOptions): void {

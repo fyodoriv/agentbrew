@@ -73,6 +73,15 @@ function validIsoTimestamp(value: string | undefined, fallback: Date): string {
   return value && Number.isFinite(Date.parse(value)) ? value : fallback.toISOString();
 }
 
+/**
+ * The session-end hook retries a degraded run at the next session. A store that
+ * may never be confirmed must instead wait the normal time between runs.
+ */
+function schedulerOutcome(result: ProjectMemorySyncResult): ProjectMemorySyncResult["status"] {
+  const skipped = result.results.filter((store) => store.status === "skipped");
+  return skipped.length > 0 && skipped.every((store) => store.detail === "not-saved") ? "ok" : result.status;
+}
+
 export function writeProjectMemorySyncResultReceipt(
   result: ProjectMemorySyncResult,
   options: {
@@ -93,7 +102,7 @@ export function writeProjectMemorySyncResultReceipt(
     startedAt,
     completedAt,
     elapsedMs,
-    outcome: result.status,
+    outcome: schedulerOutcome(result),
     stores: result.stores,
     synced: result.synced,
     skipped: result.skipped,

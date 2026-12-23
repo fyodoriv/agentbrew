@@ -23,9 +23,9 @@ export interface StoreRows {
   notSure: number;
 }
 
-/** Chunking changes whitespace and drops sentence marks at overlaps, so compare without both. */
+/** Chunking changes white space only; every other character can change a fact. */
 function normalize(text: string): string {
-  return text.replace(/[\s.!?]+/gu, "");
+  return text.replace(/\s+/gu, " ").trim();
 }
 
 function sections(text: string): string[] {
@@ -83,23 +83,15 @@ function isCovered(section: string, contents: string[]): boolean {
   }
   let end = 0;
   for (const [from, to] of spans.sort((a, b) => a[0] - b[0])) {
-    if (from > end) return false;
+    // Two chunks can meet at white space that neither of them keeps.
+    if (from > end && section.slice(end, from).trim() !== "") return false;
     end = Math.max(end, to);
   }
-  return end >= section.length;
-}
-
-/** True when the rows hold all of the file's current text that the service can store. */
-export function isFileSaved(text: string, rows: FileRow[]): boolean {
-  const contents = rows.map((row) => normalize(row.content)).filter((content) => content.length > 0);
-  const kept = sections(text).filter((section) => section.length >= MIN_CHUNK_CHARS);
-  // A tiny file yields no chunks. That is safe only when there is no old row to replace.
-  if (kept.length === 0) return rows.length === 0 || contents.includes(normalize(text));
-  return kept.every((section) => isCovered(normalize(section), contents));
+  return section.slice(end).trim() === "";
 }
 
 /** Old rows whose text left the file, or now sits inside a newly saved row. */
-export function oldVersionRows(text: string, before: FileRow[], after: FileRow[]): FileRow[] {
+function oldVersionRows(text: string, before: FileRow[], after: FileRow[]): FileRow[] {
   const current = normalize(text);
   const oldIds = new Set(before.map((row) => row.id));
   const added = after.filter((row) => !oldIds.has(row.id)).map((row) => normalize(row.content));
@@ -107,6 +99,23 @@ export function oldVersionRows(text: string, before: FileRow[], after: FileRow[]
     const content = normalize(row.content);
     return !current.includes(content) || added.some((next) => next !== content && next.includes(content));
   });
+}
+
+/**
+ * The old rows of one file that are safe to delete, or undefined when some part
+ * of its current text, short or long, would be in no remaining row.
+ */
+export function safeOldRows(text: string, before: FileRow[], after: FileRow[]): FileRow[] | undefined {
+  // With no rows at all there is nothing to delete. Only a file too small for the service is done.
+  if (before.length === 0 && after.length === 0) {
+    return sections(text).every((section) => section.length < MIN_CHUNK_CHARS) ? [] : undefined;
+  }
+  const current = normalize(text);
+  if (current === "") return undefined;
+  const stale = oldVersionRows(text, before, after);
+  const staleIds = new Set(stale.map((row) => row.id));
+  const remaining = after.filter((row) => !staleIds.has(row.id)).map((row) => normalize(row.content));
+  return isCovered(current, remaining.filter(Boolean)) ? stale : undefined;
 }
 
 /** Dry-run estimate, made before the new text is saved: rows that are not a whole current section. */

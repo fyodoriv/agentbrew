@@ -678,7 +678,9 @@ primary agents search the same managed daemon while Claude remains the only
 local-file source.
 
 When you edit a memory file, the next sync saves the new text and then deletes
-that file's old rows. It deletes nothing until the new text is confirmed. The
+that file's old rows. It deletes nothing until every part of the new text is
+confirmed. The service drops sections under its minimum size, so a file with
+such a section keeps its old rows. The
 service can reject a small edit made within a day of the last save as a
 duplicate; the sync keeps the old row and retries later.
 `sync-projects --dry-run` shows the likely deletes.

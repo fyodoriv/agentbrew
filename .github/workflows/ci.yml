@@ -15,9 +15,9 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm ci
-      - name: Print and format the hook sync diagnostics
+      - name: Check hook sync lint, types and focused tests
         run: |
           files=(src/hooks/deploy.ts src/hooks/deploy.test.ts src/sync/hooks-sync.ts src/sync/hooks-sync.test.ts src/sync/orca-hooks.test.ts)
-          node_modules/.bin/biome check --max-diagnostics=100 "${files[@]}" || true
-          node_modules/.bin/biome check --write --max-diagnostics=100 "${files[@]}" || true
-          git diff --no-color -- "${files[@]}"
+          node_modules/.bin/biome check --max-diagnostics=100 "${files[@]}"
+          node_modules/.bin/tsc --noEmit
+          node_modules/.bin/vitest run src/hooks/deploy.test.ts src/sync/hooks-sync.test.ts

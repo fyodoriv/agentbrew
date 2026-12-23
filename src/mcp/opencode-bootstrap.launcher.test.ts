@@ -1,4 +1,5 @@
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { expandHome } from "../utils.js";
 
@@ -48,7 +49,8 @@ const verbs = () => host.launchctl.mock.calls.map(([args]) => args[0]);
 describe("bootstrapOpencode with one healthy Ollama server", () => {
   beforeEach(() => {
     rmSync(plist(), { force: true });
-    host.launchctl.mockClear();
+    host.launchctl.mockReset();
+    process.exitCode = 0;
     host.serving = true;
     vi.spyOn(console, "log").mockImplementation(() => {});
   });
@@ -63,6 +65,37 @@ describe("bootstrapOpencode with one healthy Ollama server", () => {
     host.launchctl.mockClear();
     await setup();
     expect(verbs()).toEqual([]);
+  });
+
+  it("puts the previous launcher back and loads it when launchd refuses the new one", async () => {
+    host.jobs = "10\t0\tcom.agentbrew.ollama\n";
+    mkdirSync(dirname(plist()), { recursive: true });
+    writeFileSync(plist(), "previous launcher");
+    let loads = 0;
+    host.launchctl.mockImplementation((args: string[]) => {
+      if (args[0] === "load" && ++loads === 1) throw new Error("load failed");
+    });
+
+    await setup();
+
+    expect(readFileSync(plist(), "utf-8")).toBe("previous launcher");
+    expect(loads).toBe(2);
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
+  });
+
+  it("fails without a model step when the reloaded server never answers", async () => {
+    host.jobs = "10\t0\tcom.agentbrew.ollama\n";
+    host.launchctl.mockImplementation((args: string[]) => {
+      if (args[0] === "load") host.serving = false;
+    });
+    vi.mocked(console.log).mockClear();
+
+    await setup();
+
+    expect(process.exitCode).toBe(1);
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("model ready"));
+    process.exitCode = 0;
   });
 
   it("leaves a server that another owner runs", async () => {
@@ -81,6 +114,7 @@ describe("bootstrapOpencode with one healthy Ollama server", () => {
     await setup(true);
 
     expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Would start Ollama service"));
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Would install optimized launchd agent"));
     expect(existsSync(plist())).toBe(false);
   });
 });

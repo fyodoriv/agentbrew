@@ -194,6 +194,10 @@ describe("local Ollama process evidence", () => {
     });
   });
 
+  it("counts `ollama start`, the alias of `ollama serve`, as a server", () => {
+    expect(localOllamaProcesses("", "101 ollama start").serving).toEqual(new Set(["101"]));
+  });
+
   it("keeps an unrelated listener visible and ignores client commands", () => {
     expect(localOllamaProcesses("p301\nf3\n", "112 ollama list")).toEqual({
       listening: new Set(["301"]),

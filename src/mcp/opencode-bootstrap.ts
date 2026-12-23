@@ -312,12 +312,27 @@ function ollamaLauncherIsStale(env: Record<string, string>): boolean {
   return !existsSync(plistPath) || readFileSync(plistPath, "utf-8") !== plist;
 }
 
-/** Write the launcher, reload it and wait for the server. False when launchd refuses it. */
+/**
+ * Write the launcher, reload it and wait for the server. False when launchd
+ * refuses it or the server never answers. A refused launcher is replaced by the
+ * one that was there before.
+ */
 function installOllamaLauncher(env: Record<string, string>): boolean {
-  const plistPath = writeOllamaLaunchdPlist(env);
+  const { plistPath } = renderOllamaLaunchdPlist(env);
+  const previous = existsSync(plistPath) ? readFileSync(plistPath, "utf-8") : undefined;
+  writeOllamaLaunchdPlist(env);
   console.log(chalk.green(`  ✓ Launchd agent written: ${chalk.dim(plistPath)}`));
   if (!loadLaunchdAgent(plistPath)) {
-    console.log(chalk.yellow("  ⚠ Could not load the Ollama launchd agent. Check ~/Library/Logs/ollama.log."));
+    let outcome = "";
+    if (previous !== undefined) {
+      writeFileSync(plistPath, previous, "utf-8");
+      outcome = loadLaunchdAgent(plistPath)
+        ? " The previous launcher is loaded again."
+        : " The previous launcher file is back, but launchd did not load it.";
+    }
+    console.log(
+      chalk.yellow(`  ⚠ Could not load the Ollama launchd agent.${outcome} Check ~/Library/Logs/ollama.log.`),
+    );
     process.exitCode = 1;
     return false;
   }
@@ -329,7 +344,8 @@ function installOllamaLauncher(env: Record<string, string>): boolean {
     execFileSync("sleep", ["1"], { stdio: "pipe" });
   }
   console.log(chalk.yellow("  ⚠ Launchd loaded but Ollama not responding — check ~/Library/Logs/ollama.log"));
-  return true;
+  process.exitCode = 1;
+  return false;
 }
 
 /** Find the ollama binary path. */
@@ -404,7 +420,7 @@ export function localOllamaProcesses(
   const listening = new Set([...listeners.matchAll(/^p(\d+)$/gm)].map((match) => match[1]));
   const serving = new Set<string>();
   for (const line of commands.split("\n")) {
-    const server = /^\s*(\d+)\s+(?:[^\n]*\/)?ollama[ \t]+serve(?:\s|$)/.exec(line);
+    const server = /^\s*(\d+)\s+(?:[^\n]*\/)?ollama[ \t]+(?:serve|start)(?:\s|$)/.exec(line);
     if (server) serving.add(server[1]);
   }
   return { listening, serving };

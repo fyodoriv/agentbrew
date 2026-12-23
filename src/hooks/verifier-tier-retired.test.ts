@@ -36,4 +36,28 @@ describe("LLM verifier tier is retired", () => {
       /HOOK_MODEL|HOOK_PROMPT_VERSION|promptVersion/,
     );
   });
+
+  it("restricts local-judge hooks to opt-in, warn-only, non-edit rare events", () => {
+    const { resolved } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", {
+      overlayPath: join(repoRoot, ".missing-hook-overlay.test.yaml"),
+    });
+    const judges = resolved.hooks.filter((hook) => hook.tier === "local-judge");
+    expect(judges.map((hook) => hook.id).sort()).toEqual([
+      "judge-ask-full-context",
+      "judge-draft-as-user",
+      "judge-draft-as-user-mcp",
+      "judge-plain-language-stop",
+    ]);
+    for (const hook of judges) {
+      expect(hook.verdict, hook.id).toBe("warn");
+      expect(hook.defaultEnabled, hook.id).toBe(false);
+      expect(hook.event, hook.id).not.toBe("PostToolUse");
+      if (hook.event === "PreToolUse") {
+        expect(hook.matcher, hook.id).not.toMatch(/Write|Edit/);
+      }
+      const source = readFileSync(join(repoRoot, "hooks", hook.script), "utf8");
+      expect(source, hook.id).toContain("local-judge.sh");
+      expect(source, hook.id).not.toMatch(/verdict_block/);
+    }
+  });
 });

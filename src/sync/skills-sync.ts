@@ -36,6 +36,7 @@ import { AGENT_DEFINITIONS, DEFAULT_SUPPORTED_SKILL_FEATURES, VENDOR_NEUTRAL_SKI
 import { dormantCatalogOwnerPaths } from "../update-owner-preservation.js";
 import { expandHome } from "../utils.js";
 import { protectedLocalSkillPaths, reconcileLocalSkillLinks } from "./local-skill-links.js";
+import { type NameClash, warnNameClashes } from "./name-clashes.js";
 import { getOrcaCodexHomes } from "./orca-codex-homes.js";
 
 interface SkillSource {
@@ -319,6 +320,22 @@ function symlinkTargetPath(entryPath: string, directory: string): string {
   return resolve(realDirectory, linkTarget);
 }
 
+function isDanglingDeclaredSkillLink(
+  dest: string,
+  roots: readonly string[],
+  unavailable: (path: string) => boolean,
+): boolean {
+  if (roots.length === 0) return false;
+  try {
+    if (statSync(dest, { throwIfNoEntry: false })) return false;
+    const target = symlinkTargetPath(dest, dirname(dest));
+    return roots.some((root) => isWithinPath(target, root)) && !unavailable(target);
+  } catch (error) {
+    logSkipped("sync/skills-sync/isDanglingDeclaredSkillLink", error);
+    return false;
+  }
+}
+
 /** Carve-out: shared (per-entry user-data preserver; isolating this keeps
  *  {@link cleanSymlinks} under biome's cognitive-complexity limit).
  *  Removes broken/agentbrew-managed symlinks and `.agentbrew-filtered`-marked
@@ -509,26 +526,37 @@ export function collectSkills(
 ): {
   skills: Map<string, CollectedSkill>;
   bySource: Record<string, number>;
+  clashes: NameClash[];
 } {
-  const skills = new Map<string, CollectedSkill>();
+  const winners = new Map<string, CollectedSkill>();
+  const clashes = new Map<string, NameClash>();
   const bySource: Record<string, number> = {};
 
   for (const source of scannedSources) {
     for (const skillPath of source.skillPaths) {
       const name = basename(skillPath);
-      if (!skills.has(name)) {
-        skills.set(name, {
-          name,
-          sourcePath: skillPath,
-          sourceLabel: source.label,
-          features: featuresByPath?.get(skillPath) ?? [],
-        });
-        bySource[source.label] = (bySource[source.label] ?? 0) + 1;
+      const key = name.toLowerCase();
+      const winner = winners.get(key);
+      if (winner) {
+        if (winner.name !== name) {
+          const clash: NameClash = clashes.get(key) ?? { name: winner.name, owner: winner.sourceLabel, skipped: [] };
+          clash.skipped = [...new Set([...clash.skipped, source.label])];
+          clashes.set(key, clash);
+        }
+        continue;
       }
+      winners.set(key, {
+        name,
+        sourcePath: skillPath,
+        sourceLabel: source.label,
+        features: featuresByPath?.get(skillPath) ?? [],
+      });
+      bySource[source.label] = (bySource[source.label] ?? 0) + 1;
     }
   }
 
-  return { skills, bySource };
+  const skills = new Map([...winners.values()].map((skill) => [skill.name, skill]));
+  return { skills, bySource, clashes: [...clashes.values()] };
 }
 
 /** Carve-out: shared (per-target symlink plan; skills declaring a feature
@@ -876,6 +904,7 @@ interface SkillsPlan {
   detectedAgents: Omit<AgentConfig, "detected">[];
   allSkills: Map<string, CollectedSkill>;
   bySource: Record<string, number>;
+  clashes: NameClash[];
   deployTargets: DeployTarget[];
   vendorNeutralEnabled: boolean;
   diffs: SkillTargetDiff[];
@@ -907,7 +936,7 @@ function planSkillsSync(state: AgentBrewState | undefined, requestedSkills: read
   // per the vercel-labs/skills compatibility matrix.
   const featuresByPath = buildFeatureMap(scannedSources);
 
-  const { skills: allSkills, bySource } = collectSkills(scannedSources, featuresByPath);
+  const { skills: allSkills, bySource, clashes } = collectSkills(scannedSources, featuresByPath);
 
   const filteredAgentNames = new Set(detectedAgents.map((a) => a.name));
   const filteredAgents = filterReadsFromAgents(detectedAgents, filteredAgentNames);
@@ -925,7 +954,7 @@ function planSkillsSync(state: AgentBrewState | undefined, requestedSkills: read
     }
   }
 
-  return { detectedAgents, allSkills, bySource, deployTargets, vendorNeutralEnabled, diffs, knownSourcePaths };
+  return { detectedAgents, allSkills, bySource, clashes, deployTargets, vendorNeutralEnabled, diffs, knownSourcePaths };
 }
 
 /** Carve-out: shared (every skill copy in the plan's deploy targets). */
@@ -1078,6 +1107,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     prune: options?.prune !== false,
     activeDirectories,
     preservePaths: preserveUnavailableSkillPaths(_state, manifest, activeDirectories, unavailable),
+    isDanglingDeclaredLink: (dest) => isDanglingDeclaredSkillLink(dest, declaredRoots, unavailable),
   });
 
   // ── Apply phase ─────────────────────────────────────────────────────────
@@ -1118,6 +1148,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
   }
 
   if (!quiet) {
+    warnNameClashes("skill", plan.clashes, false, log);
     logSkillCopies(plan, backups, dryRun, log);
     logSyncOutput({
       targetResults,

@@ -160,7 +160,7 @@ describe("syncSkills", () => {
     if (!state) throw new Error("Fixture state missing");
     state.skillSourceDirs?.push({ label: "lower", path: lower });
 
-    const result = await syncSkills({ quiet: true });
+    const result = await syncSkills();
 
     expect(result.skillCount).toBe(1);
     expect(readdirSync(claudeSkillsDir)).toEqual(["Review"]);

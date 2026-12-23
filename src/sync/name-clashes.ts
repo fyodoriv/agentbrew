@@ -19,7 +19,7 @@ import { commandSourceFiles } from "./command-source-files.js";
 /** One name that more than one source ships. */
 export interface NameClash {
   name: string;
-  /** The source whose file is used (listed last). */
+  /** The source whose file is used. */
   owner: string;
   /** Sources that also ship the name; their file is not used. */
   skipped: string[];
@@ -114,12 +114,13 @@ export function agentNameClashes(state: AgentBrewState | undefined): NameClash[]
 }
 
 /** One status or sync line for a clash, for example: `command review from b; skipped from a`. */
-export function formatNameClash(kind: "command" | "agent", clash: NameClash): string {
-  return `${kind} ${clash.name} from ${clash.owner}; skipped from ${clash.skipped.join(", ")} (the source listed later wins)`;
+export function formatNameClash(kind: "command" | "agent" | "skill", clash: NameClash): string {
+  const precedence = kind === "skill" ? "first" : "later";
+  return `${kind} ${clash.name} from ${clash.owner}; skipped from ${clash.skipped.join(", ")} (the source listed ${precedence} wins)`;
 }
 
 /** Warn once per clash on a sync that is not quiet. */
-export function warnNameClashes(kind: "command" | "agent", clashes: NameClash[], quiet: boolean, log: Logger): void {
+export function warnNameClashes(kind: "command" | "agent" | "skill", clashes: NameClash[], quiet: boolean, log: Logger): void {
   if (quiet) return;
   for (const clash of clashes) log.warn(`  ⚠ Name clash: ${formatNameClash(kind, clash)}`);
 }

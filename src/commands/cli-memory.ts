@@ -41,6 +41,7 @@ import {
 import { memoryMaintainMarkerPath, resolveMemoryBackupsDir, resolveMemoryDbPath } from "../memory/paths.js";
 import {
   checkProjectMemorySync,
+  forgetMissingProjectMemoryStore,
   type ProjectMemorySyncCheck,
   type ProjectMemorySyncResult,
   type ProjectMemorySyncStoreResult,
@@ -111,6 +112,7 @@ interface ProjectMemorySyncCommandOptions {
   quiet?: boolean;
   json?: boolean;
   check?: boolean;
+  forgetMissing?: string;
 }
 
 function presentProjectMemoryCheck(result: ProjectMemorySyncCheck, options: ProjectMemorySyncCommandOptions): void {
@@ -138,6 +140,9 @@ function presentProjectMemoryPreview(store: ProjectMemorySyncStoreResult): void 
 function presentProjectMemoryStore(store: ProjectMemorySyncStoreResult): void {
   if (store.detail === "directory-missing") {
     console.log(`memory-sync: ${store.slug} — memory folder missing, rows kept`);
+    console.log(
+      "  If the folder is gone for good, run agentbrew memory sync-projects --forget-missing=<project-folder>.",
+    );
     return;
   }
   if (store.status === "would-sync") {
@@ -202,6 +207,12 @@ function presentProjectMemorySync(result: ProjectMemorySyncResult, options: Proj
 }
 
 async function runProjectMemorySyncCommand(options: ProjectMemorySyncCommandOptions): Promise<void> {
+  if (options.forgetMissing !== undefined) {
+    forgetMissingProjectMemoryStore(options.forgetMissing);
+    if (options.json) printJson({ forgotten: true });
+    else console.log("memory-sync: removed the missing store from the ledger. Run sync-projects to resume cleanup.");
+    return;
+  }
   if (options.check) {
     presentProjectMemoryCheck(checkProjectMemorySync({ force: options.force }), options);
     return;
@@ -621,6 +632,12 @@ export function registerMemoryCommands(program: Command): void {
     .option("--quiet", "Print only the summary")
     .option("--json", "Output result as JSON")
     .option("--check", "Check project-memory freshness offline without testing daemon health")
+    .addOption(
+      new Option(
+        "--forget-missing <project-folder>",
+        "Remove a missing store from the sync ledger and keep its rows",
+      ).conflicts(["check", "dryRun", "force"]),
+    )
     .action(runProjectMemorySyncCommand);
 
   memory

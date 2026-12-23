@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { type Dirent, lstatSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { MEMORY_MCP_URL } from "./constants.js";
 import {
   createFetchMemoryMcpClient,
@@ -222,6 +222,32 @@ export function discoverClaudeProjectMemoryStores(projectsDir: string): ClaudePr
 
 export function resolveClaudeProjectsDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
   return env.AGENTBREW_CLAUDE_PROJECTS_DIR ?? env.DOTFILES_CLAUDE_PROJECTS_DIR ?? join(home, ".claude", "projects");
+}
+
+/** Forget a missing store's sync evidence without contacting the memory service. */
+export function forgetMissingProjectMemoryStore(
+  projectFolder: string,
+  { projectsDir = resolveClaudeProjectsDir() }: Pick<ProjectMemorySyncOptions, "projectsDir"> = {},
+): void {
+  if (!projectFolder || projectFolder !== basename(projectFolder) || [".", ".."].includes(projectFolder)) {
+    throw new Error("Use the exact project folder name, without its parent path or the memory subfolder.");
+  }
+  const directory = join(projectsDir, projectFolder, "memory");
+  const id = storeId(directory);
+  const release = acquireStoreSyncLock(id);
+  if (!release) throw new Error("Another sync is using this project. Try again when it finishes.");
+  try {
+    const base = readProjectMemorySyncLedger();
+    if (!base?.stores[id]) throw new Error("This project has no memory sync ledger entry.");
+    if (!isRemovedSource(directory)) {
+      throw new Error("The memory folder still exists or its absence could not be confirmed.");
+    }
+    const stores = { ...base.stores };
+    delete stores[id];
+    writeProjectMemorySyncLedger({ ...base, stores }, undefined, { base });
+  } finally {
+    release();
+  }
 }
 
 function resolveMcpUrl(env: NodeJS.ProcessEnv): string {

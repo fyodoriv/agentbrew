@@ -96,6 +96,7 @@ vi.mock("../memory/pack-reconcile.js", () => ({
 
 vi.mock("../memory/project-sync.js", () => ({
   checkProjectMemorySync: vi.fn(() => ({ stores: 1, stale: 0, status: "ok" })),
+  forgetMissingProjectMemoryStore: vi.fn(),
   syncClaudeProjectMemories: vi.fn(async () => ({
     stores: 1,
     synced: 1,
@@ -120,7 +121,11 @@ import { invokeMemoryMaintenance } from "../memory/invoke.js";
 import { installMemoryLaunchAgents, kickstartMemoryDaemon, memoryLaunchAgentSupported } from "../memory/launchagent.js";
 import { probeMemoryToolsList } from "../memory/mcp-client.js";
 import { memoryMaintainMarkerPath } from "../memory/paths.js";
-import { checkProjectMemorySync, syncClaudeProjectMemories } from "../memory/project-sync.js";
+import {
+  checkProjectMemorySync,
+  forgetMissingProjectMemoryStore,
+  syncClaudeProjectMemories,
+} from "../memory/project-sync.js";
 import { saveState } from "../state.js";
 import { registerMemoryCommands } from "./cli-memory.js";
 import { buildTestProgram } from "./test-program.js";
@@ -585,6 +590,23 @@ describe("registerMemoryCommands", () => {
     await program.parseAsync(["node", "test", "memory", "sync-projects", "--force", "--quiet"]);
 
     expect(syncClaudeProjectMemories).toHaveBeenCalledWith({ dryRun: undefined, force: true });
+  });
+
+  it("forgets the named missing project without running a sync", async () => {
+    const program = buildProgram();
+    await program.parseAsync(["node", "test", "memory", "sync-projects", "--forget-missing=-proj-beta", "--json"]);
+
+    expect(forgetMissingProjectMemoryStore).toHaveBeenCalledWith("-proj-beta");
+    expect(syncClaudeProjectMemories).not.toHaveBeenCalled();
+    expect(console.log).toHaveBeenCalledWith(JSON.stringify({ forgotten: true }, null, 2));
+  });
+
+  it.each(["--dry-run", "--check", "--force"])("rejects forgetting a missing project with %s", async (flag) => {
+    const program = buildProgram();
+    await expect(
+      program.parseAsync(["node", "test", "memory", "sync-projects", "--forget-missing=-proj-beta", flag]),
+    ).rejects.toMatchObject({ code: "commander.conflictingOption" });
+    expect(forgetMissingProjectMemoryStore).not.toHaveBeenCalled();
   });
 
   it("returns a nonzero exit code when project-memory freshness has drifted", async () => {

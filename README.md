@@ -702,6 +702,15 @@ If a current file or link cannot be read, sync keeps the rows. Sync rechecks row
 from removed files when the project file tree changes.
 `sync-projects --dry-run` shows the likely deletes without writing the ledger.
 
+A known missing memory folder pauses cleanup in all projects. Restore the
+folder if it may still hold text you need. If it is gone for good, run
+`agentbrew memory sync-projects --forget-missing=<project-folder>`. Use the
+exact folder name under `~/.claude/projects` that used to contain `memory`.
+This removes the store's ledger entry and leaves its saved rows in recall.
+The next sync can clean up old rows in other projects, including rows whose
+text was also in the missing folder. If the folder returns, sync discovers it
+again.
+
 Normal syncs use ledger fingerprints to skip unchanged stores. The first sync
 after an upgrade rechecks each store. It can ingest large stores and recover
 files that older syncs missed. Use `--force` for a full

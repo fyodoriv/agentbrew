@@ -50,6 +50,7 @@ describe("memory MCP client response parsing", () => {
     await client.memoryIngest({
       directoryPath: "/tmp/claude-project/memory",
       fileExtensions: ["md"],
+      maxFiles: 102,
       recursive: false,
       memoryType: "reference",
       chunkSize: 2_000,
@@ -74,6 +75,7 @@ describe("memory MCP client response parsing", () => {
         arguments: {
           directory_path: "/tmp/claude-project/memory",
           file_extensions: ["md"],
+          max_files: 102,
           recursive: false,
           memory_type: "reference",
           chunk_size: 2_000,

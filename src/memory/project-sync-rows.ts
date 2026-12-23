@@ -2,8 +2,8 @@
  * Decide which project-memory rows are old versions. Deleting a row removes it
  * from the owner's memory, so every doubt keeps the row.
  */
-import { readFileSync, realpathSync } from "node:fs";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { MemoryMcpClient } from "./mcp-client.js";
 
 /** The service's chunker drops any section shorter than this. */
@@ -19,6 +19,8 @@ export interface FileRow {
 export interface StoreRows {
   /** Rows that provably belong to one of the asked files. */
   byFile: Map<string, FileRow[]>;
+  /** Rows with a direct, absolute source path whose file has been removed. */
+  removed: Map<string, FileRow[]>;
   /** Rows that could belong to one of them but do not record a full path. */
   notSure: number;
 }
@@ -33,13 +35,36 @@ function sections(text: string): string[] {
   return starts.map((start, index) => text.slice(start, starts[index + 1]).trim());
 }
 
-function directoryAliases(directory: string): string[] {
+function directoryAliases(directory: string): Set<string> {
   const resolved = resolve(directory);
+  const aliases = new Set([resolved]);
   try {
-    return [resolved, realpathSync(resolved)];
+    aliases.add(realpathSync(resolved));
   } catch {
-    return [resolved];
+    // If the memory directory was removed, its project directory may still have an alias.
+    try {
+      aliases.add(join(realpathSync(dirname(resolved)), basename(resolved)));
+    } catch {
+      // No canonical alias is available.
+    }
   }
+  return aliases;
+}
+
+export function isMissingSource(path: string): boolean {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
+function directMarkdownName(source: string, aliases: Set<string>): string | undefined {
+  const name = basename(source);
+  const parent = dirname(source);
+  if (aliases.has(parent) && source === join(parent, name) && name.endsWith(".md")) return name;
+  return undefined;
 }
 
 export async function listStoreRows(
@@ -48,20 +73,28 @@ export async function listStoreRows(
   requiredTags: string[],
   filenames: string[],
 ): Promise<StoreRows> {
-  const paths = new Map(
-    directoryAliases(directory).flatMap((alias) => filenames.map((name) => [join(alias, name), name] as const)),
-  );
-  const found: StoreRows = { byFile: new Map(filenames.map((name) => [name, []])), notSure: 0 };
+  const aliases = directoryAliases(directory);
+  const found: StoreRows = { byFile: new Map(filenames.map((name) => [name, []])), removed: new Map(), notSure: 0 };
   for (const row of await client.tagMatch(requiredTags, true)) {
     // Check the tags here too: a wrong list filter must not widen a delete.
     if (!requiredTags.every((tag) => row.tags.includes(tag))) continue;
     const source = row.metadata?.source;
     if (typeof source !== "string" || !isAbsolute(source)) {
-      if (typeof source !== "string" || filenames.includes(basename(source))) found.notSure += 1;
+      found.notSure += 1;
       continue;
     }
-    const name = paths.get(source);
-    if (name !== undefined) found.byFile.get(name)?.push({ id: row.id, content: row.content });
+    const name = directMarkdownName(source, aliases);
+    if (!name) continue;
+
+    const fileRow = { id: row.id, content: row.content };
+    const current = found.byFile.get(name);
+    if (current) {
+      current.push(fileRow);
+    } else if (isMissingSource(source)) {
+      const removed = found.removed.get(name) ?? [];
+      removed.push(fileRow);
+      found.removed.set(name, removed);
+    }
   }
   return found;
 }

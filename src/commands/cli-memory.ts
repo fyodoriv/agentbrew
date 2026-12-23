@@ -140,7 +140,7 @@ function presentProjectMemoryStore(store: ProjectMemorySyncStoreResult): void {
     console.log(`memory-sync: ${store.slug} — failed: ${store.error ?? "tool error"}`);
   } else if (store.detail === "not-saved") {
     const files = store.unsaved?.join(", ") ?? "";
-    console.log(`memory-sync: ${store.slug} — new text not confirmed (${files}); nothing deleted, will retry`);
+    console.log(`memory-sync: ${store.slug} — could not confirm sync (${files}), will retry`);
   } else if (store.detail === "busy") {
     console.log(`memory-sync: ${store.slug} — another sync is running, skipped`);
   } else if (store.status === "skipped") {

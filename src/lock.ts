@@ -4,7 +4,9 @@ import { dirname, join } from "node:path";
 import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileSync } from "write-file-atomic";
+import { SOURCE_LEASE_RECOVERY_URL } from "./catalog/source-checkout-lease.js";
 import { logSkipped } from "./core/logger.js";
+import { redactUrlCredentials } from "./core/redact-url.js";
 import { pluginDrift } from "./plugins/store.js";
 import { getGitHeadSha } from "./skills/skill-versions.js";
 import type { Source } from "./types.js";
@@ -248,7 +250,15 @@ export function refuseLockDrift(sources: Source[]): boolean {
   if (violations.length === 0) return false;
   console.error(chalk.red("\n✗ Sync stopped: these items no longer match agentbrew.lock"));
   for (const v of violations) {
-    console.error(`  ${ICON_ERROR} ${v.source} — locked ${v.lockedSha.slice(0, 8)}, now ${v.currentSha.slice(0, 8)}`);
+    console.error(
+      `  ${ICON_ERROR} ${redactUrlCredentials(v.source)} — locked ${v.lockedSha.slice(0, 8)}, now ${v.currentSha.slice(0, 8)}`,
+    );
+  }
+  for (const source of sources) {
+    if (!source.skippedCheckoutId || !violations.some((v) => v.source === source.url)) continue;
+    console.error(
+      `  ${redactUrlCredentials(source.url)}: \`sync --pull\` cannot re-lock it until checkout ${source.skippedCheckoutId} is released: ${SOURCE_LEASE_RECOVERY_URL}`,
+    );
   }
   console.error(
     chalk.dim(

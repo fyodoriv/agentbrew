@@ -372,6 +372,24 @@ describe("hosted workflows", () => {
     }
   });
 
+  it.each([
+    { name: "ci.yml", selector: "github.event_name == 'workflow_dispatch' && '-manual'" },
+    { name: "pr-vision-trace.yml", selector: "${{ inputs.pr_number }}" },
+  ])("$name isolates manual runs by their target", ({ name, selector }) => {
+    const text = workflows.find((workflow) => workflow.name === name)?.text ?? "";
+    const workflow = load(text) as { concurrency: { group: string } };
+    expect(workflow.concurrency.group).toContain(selector);
+  });
+
+  it("queues manual Mac runs behind the nightly without replacing pending runs", () => {
+    const text = workflows.find((workflow) => workflow.name === "macos-nightly.yml")?.text ?? "";
+    const workflow = load(text) as { concurrency: unknown };
+    expect(workflow.concurrency).toEqual({
+      group: "${{ github.workflow }}",
+      queue: "max",
+    });
+  });
+
   it("ci.yml runs the same gate as a local checkout", () => {
     const text = workflows.find((w) => w.name === "ci.yml")?.text ?? "";
     expect(text).toMatch(/run: npm run verify -- --without-hook-fixtures$/m);

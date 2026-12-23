@@ -276,7 +276,7 @@ while (my $f = <STDIN>) { chomp $f;
   my $is_retro = $retro ne "" && $f =~ /\.retro\.md\z/ && (Cwd::abs_path($f) // "") eq $retro;
   my $o = $is_retro ? undef : $old{$f}; my ($sum, $body);
   if ($k ne "" && $o && $o->[0] eq $k) { ($sum, $body) = @$o[1,2]; }
-  else { open(my $h, "<:raw", $f) or next;
+  else { open(my $h, "<:raw", $f) or die "goal-state: cannot open judged file: $f: $!\n";
     my $c = do { local $/; <$h> }; close $h;
     $c =~ s/\r\n?/\n/g;
     $c = join "", grep { my $n = lc; $n =~ tr/*_`//d; $n =~ s/^[\s#>0-9.)-]*//; $n !~ /^goal result(?:[^a-z]|$)/ }

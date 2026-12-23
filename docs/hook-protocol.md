@@ -597,8 +597,9 @@ contract, each judge's rubric (its file up to `## Calibration`), and the
 LF line endings and trailing spaces and end-of-file blank lines cut), so any
 other edit by any tool, a space inside a line included, makes the verdicts
 stale, while a trailing-space edit or a commit keeps the state (judging it
-again is a re-roll). A failed judged-path listing blocks Stop and names the
-path. The state check produces no token when a listing fails.
+again is a re-roll). If a judged path cannot be listed or a judged file
+cannot be opened, Stop blocks and names the path or file. The state check
+produces no token.
 
 When a live goal uses Bash, Stop checks Git for changes outside the judged
 paths. The `/goal` hook saves the starting checkout's HEAD and existing

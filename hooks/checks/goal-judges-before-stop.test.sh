@@ -1764,6 +1764,16 @@ STUB
     expect "a failed judged directory read prints no token ($path)" "" "$output"
     check "a failed judged directory read names its path ($path)" grep -Fq "$path" "$ROOT/find-error"
   done
+  if [ "$(id -u)" != 0 ]; then
+    local file="$first/app.txt"
+    chmod 000 "$file"
+    rc=0
+    output="$(bash "$STATE_SH" "$contract" 2>"$ROOT/file-error")" || rc=$?
+    chmod 644 "$file"
+    expect "an unreadable judged file exits 2" 2 "$rc"
+    expect "an unreadable judged file prints no token" "" "$output"
+    check "an unreadable judged file is named" grep -Fq "cannot open judged file: $file" "$ROOT/file-error"
+  fi
 }
 
 # Slowest groups first, so the last groups to start are short ones.

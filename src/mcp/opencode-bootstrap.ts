@@ -1,5 +1,5 @@
-import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { arch, cpus, platform, totalmem } from "node:os";
 import { join } from "node:path";
 import chalk from "chalk";
@@ -15,7 +15,8 @@ import { AGENTBREW_OLLAMA_LABEL, deferToOllamaApp, ollamaAppOwnsStartup } from "
 const OPENCODE_CONFIG = "~/.config/opencode/opencode.json";
 const OPENCODE_SKILLS_DIR = "~/.config/opencode/skills";
 const OPENCODE_COMMANDS_DIR = "~/.config/opencode/commands";
-const OLLAMA_URL = "http://localhost:11434/v1";
+const OLLAMA_HOST = "http://localhost:11434";
+const OLLAMA_URL = `${OLLAMA_HOST}/v1`;
 
 // ── Hardware detection ──────────────────────────────────────────────────────
 
@@ -203,6 +204,7 @@ export function selectModel(profile: MachineProfile): ModelRecommendation {
  */
 export function computeOllamaEnv(profile: MachineProfile): Record<string, string> {
   const env: Record<string, string> = {};
+  if (profile.os === "darwin") env.OLLAMA_HOST = OLLAMA_HOST;
 
   // Flash Attention: massive speedup on Apple Silicon Metal backend
   env.OLLAMA_FLASH_ATTENTION = "1";
@@ -238,7 +240,7 @@ export function computeOllamaEnv(profile: MachineProfile): Record<string, string
  * - Runs KeepAlive so it restarts on crash
  * - Logs to ~/Library/Logs/ollama.log for debugging
  */
-function writeOllamaLaunchdPlist(env: Record<string, string>): string {
+function renderOllamaLaunchdPlist(env: Record<string, string>): { plistPath: string; plist: string } {
   const plistPath = expandHome("~/Library/LaunchAgents/com.agentbrew.ollama.plist");
   const ollamaPath = findOllamaBinary();
   const logPath = expandHome("~/Library/Logs/ollama.log");
@@ -286,9 +288,64 @@ ${envEntries}
 </plist>
 `;
 
+  return { plistPath, plist };
+}
+
+function writeOllamaLaunchdPlist(env: Record<string, string>): string {
+  const { plistPath, plist } = renderOllamaLaunchdPlist(env);
   mkdirSync(expandHome("~/Library/LaunchAgents"), { recursive: true });
   writeFileSync(plistPath, plist, "utf-8");
   return plistPath;
+}
+
+/** True when the listener on the Ollama port is the process of our launchd job. */
+function agentbrewLauncherOwnsServer(): boolean {
+  const jobs = probeLaunchctl(["list"], 5_000)?.stdout ?? "";
+  const job = jobs.split("\n").find((line) => line.trim().split(/\s+/).at(-1) === AGENTBREW_OLLAMA_LABEL);
+  const pid = job?.trim().split(/\s+/)[0] ?? "";
+  return probeLocalOllama()?.listening.has(pid) ?? false;
+}
+
+/** True when the installed launcher differs from the one these settings produce. */
+function ollamaLauncherIsStale(env: Record<string, string>): boolean {
+  const { plistPath, plist } = renderOllamaLaunchdPlist(env);
+  return !existsSync(plistPath) || readFileSync(plistPath, "utf-8") !== plist;
+}
+
+/**
+ * Write the launcher, reload it and wait for the server. False when launchd
+ * refuses it or the server never answers. A refused launcher is replaced by the
+ * one that was there before.
+ */
+function installOllamaLauncher(env: Record<string, string>): boolean {
+  const { plistPath } = renderOllamaLaunchdPlist(env);
+  const previous = existsSync(plistPath) ? readFileSync(plistPath, "utf-8") : undefined;
+  writeOllamaLaunchdPlist(env);
+  console.log(chalk.green(`  ✓ Launchd agent written: ${chalk.dim(plistPath)}`));
+  if (!loadLaunchdAgent(plistPath)) {
+    let outcome = "";
+    if (previous !== undefined) {
+      writeFileSync(plistPath, previous, "utf-8");
+      outcome = loadLaunchdAgent(plistPath)
+        ? " The previous launcher is loaded again."
+        : " The previous launcher file is back, but launchd did not load it.";
+    }
+    console.log(
+      chalk.yellow(`  ⚠ Could not load the Ollama launchd agent.${outcome} Check ~/Library/Logs/ollama.log.`),
+    );
+    process.exitCode = 1;
+    return false;
+  }
+  for (let i = 0; i < 15; i++) {
+    if (isOllamaRunning()) {
+      console.log(chalk.green("  ✓ Ollama running (Interactive QoS, nice -10, Flash Attention)"));
+      return true;
+    }
+    execFileSync("sleep", ["1"], { stdio: "pipe" });
+  }
+  console.log(chalk.yellow("  ⚠ Launchd loaded but Ollama not responding — check ~/Library/Logs/ollama.log"));
+  process.exitCode = 1;
+  return false;
 }
 
 /** Find the ollama binary path. */
@@ -312,19 +369,6 @@ function loadLaunchdAgent(plistPath: string): boolean {
     } catch {
       // Not loaded — fine
     }
-    // Stop any existing ollama serve (brew services or manual)
-    try {
-      execFileSync("brew", ["services", "stop", "ollama"], { stdio: "pipe", timeout: 10_000 });
-    } catch {
-      // Not running via brew — fine
-    }
-    try {
-      execFileSync("pkill", ["-f", "ollama serve"], { stdio: "pipe", timeout: 3_000 });
-    } catch {
-      // Not running — fine
-    }
-    // Brief pause for port release
-    execFileSync("sleep", ["1"], { stdio: "pipe" });
     // Load our optimized agent
     runLaunchctl(["load", plistPath], { stdio: "pipe", timeout: 5_000 });
     return true;
@@ -349,20 +393,83 @@ function isInstalled(bin: string): boolean {
 /** Check if Ollama service is running. */
 function isOllamaRunning(): boolean {
   try {
-    execFileSync("curl", ["-sf", "http://localhost:11434/api/tags"], {
+    const result = execFileSync("curl", ["--noproxy", "*", "-sf", `${OLLAMA_HOST}/api/tags`], {
       stdio: "pipe",
+      encoding: "utf-8",
       timeout: 5_000,
     });
-    return true;
+    const response = JSON.parse(result) as { models?: unknown } | null;
+    return Array.isArray(response?.models);
   } catch {
     return false;
   }
 }
 
+/** Probe a local process table without printing its arguments. */
+function readProcessTable(command: string, args: string[]): string | undefined {
+  const result = spawnSync(command, args, { encoding: "utf-8", timeout: 3_000, maxBuffer: 65_536 });
+  if (result.error) return undefined;
+  if (result.status === 0) return result.stdout;
+  return result.status === 1 && !result.stderr.trim() && !result.stdout.trim() ? "" : undefined;
+}
+
+export function localOllamaProcesses(
+  listeners: string,
+  commands: string,
+): { listening: Set<string>; serving: Set<string> } {
+  const listening = new Set([...listeners.matchAll(/^p(\d+)$/gm)].map((match) => match[1]));
+  const serving = new Set<string>();
+  for (const line of commands.split("\n")) {
+    const server = /^\s*(\d+)\s+(?:[^\n]*\/)?ollama[ \t]+(?:serve|start)(?:\s|$)/.exec(line);
+    if (server) serving.add(server[1]);
+  }
+  return { listening, serving };
+}
+
+function probeLocalOllama(): ReturnType<typeof localOllamaProcesses> | undefined {
+  const listeners = readProcessTable("/usr/sbin/lsof", ["-nP", "-iTCP:11434", "-sTCP:LISTEN", "-Fp"]);
+  const ollama = readProcessTable("/usr/bin/pgrep", ["-x", "ollama"]);
+  if (listeners === undefined || ollama === undefined) return undefined;
+  const candidates = ollama
+    .trim()
+    .split(/\s+/)
+    .filter((pid) => /^\d+$/.test(pid));
+  const commands =
+    candidates.length === 0 ? "" : readProcessTable("/bin/ps", ["-ww", "-p", candidates.join(","), "-o", "pid=,args="]);
+  return commands === undefined ? undefined : localOllamaProcesses(listeners, commands);
+}
+
+function checkLocalOllamaReadiness(): "available" | "reuse" | "invalid" {
+  const processes = probeLocalOllama();
+  const pids = processes ? new Set([...processes.listening, ...processes.serving]) : new Set();
+  if (!processes || pids.size > 1) {
+    const reason = processes ? `found ${pids.size} competing processes` : "process ownership could not be checked";
+    console.error(`  Ollama readiness failed at ${OLLAMA_URL}: ${reason}. Existing services were left running.`);
+    process.exitCode = 1;
+    return "invalid";
+  }
+  const responding = isOllamaRunning();
+  if (processes.listening.size === 1 && processes.serving.size === 1 && responding) return "reuse";
+  if (pids.size === 0 && !responding) return "available";
+  console.error(
+    `  Ollama readiness failed at ${OLLAMA_URL}: the listener could not be verified as an active Ollama server.`,
+  );
+  process.exitCode = 1;
+  return "invalid";
+}
+
+function ollamaCommandEnv(): NodeJS.ProcessEnv {
+  return platform() === "darwin" ? { ...process.env, OLLAMA_HOST } : process.env;
+}
+
 /** Check if a model is already pulled in Ollama. */
 function isModelPulled(model: string): boolean {
   try {
-    const output = execFileSync("ollama", ["list"], { stdio: "pipe", timeout: 10_000 }).toString();
+    const output = execFileSync("ollama", ["list"], {
+      stdio: "pipe",
+      timeout: 10_000,
+      env: ollamaCommandEnv(),
+    }).toString();
     // Match the base model name (before any quantization suffix)
     const baseName = model.split(":")[0];
     const tag = model.split(":")[1] ?? "";
@@ -409,7 +516,7 @@ function startOllamaFallback(environment: Record<string, string>): boolean {
 function pullModel(model: string): boolean {
   try {
     console.log(chalk.dim(`  Pulling ${model} (this may take a while on first run)...`));
-    execFileSync("ollama", ["pull", model], { stdio: "inherit", timeout: 1_200_000 });
+    execFileSync("ollama", ["pull", model], { stdio: "inherit", timeout: 1_200_000, env: ollamaCommandEnv() });
     return true;
   } catch (e) {
     logSkipped("opencode-bootstrap/pullModel", e);
@@ -602,6 +709,39 @@ export async function bootstrapOpencode(options?: { model?: string; dryRun?: boo
 
   console.log(chalk.bold("\n── Setup ───────────────────────────────────\n"));
 
+  const appOwnsStartup =
+    profile.isAppleSilicon &&
+    profile.os === "darwin" &&
+    ollamaAppOwnsStartup(probeLaunchctl(["list"], 5_000)?.stdout ?? "");
+  // Retire our old launcher before the readiness check: it competes with the app.
+  if (appOwnsStartup) {
+    // The app's login item serves port 11434; a second launcher only fails.
+    deferToOllamaApp({
+      dryRun,
+      plistPath: expandHome(`~/Library/LaunchAgents/${AGENTBREW_OLLAMA_LABEL}.plist`),
+      backupDir: join(expandHome(BACKUPS_DIR), "launchagents"),
+      unload: (plist) => {
+        try {
+          runLaunchctl(["unload", plist], { stdio: "pipe", timeout: 5_000 });
+        } catch (e) {
+          logSkipped("opencode-bootstrap/unloadRetiredLauncher", e);
+        }
+      },
+      load: (plist) => {
+        try {
+          runLaunchctl(["load", plist], { stdio: "pipe", timeout: 5_000 });
+        } catch (e) {
+          logSkipped("opencode-bootstrap/restoreLauncher", e);
+        }
+      },
+      isRunning: isOllamaRunning,
+      sleep: () => execFileSync("sleep", ["1"], { stdio: "pipe" }),
+    });
+  }
+
+  let ollamaReadiness = profile.os === "darwin" ? checkLocalOllamaReadiness() : "available";
+  if (ollamaReadiness === "invalid") return;
+
   // ── 2. Install Ollama ───────────────────────────────────────────────────
   if (isInstalled("ollama")) {
     console.log(chalk.green("  ✓ Ollama installed"));
@@ -610,35 +750,19 @@ export async function bootstrapOpencode(options?: { model?: string; dryRun?: boo
   } else {
     if (!installOllama()) return;
     console.log(chalk.green("  ✓ Ollama installed"));
+    if (profile.os === "darwin") ollamaReadiness = checkLocalOllamaReadiness();
+    if (ollamaReadiness === "invalid") return;
   }
 
   // ── 3. Configure + start Ollama with optimal settings ───────────────────
-  if (profile.isAppleSilicon && profile.os === "darwin") {
+  const tunedLauncher = !appOwnsStartup && profile.isAppleSilicon && profile.os === "darwin";
+  if (ollamaReadiness === "reuse" && !(tunedLauncher && agentbrewLauncherOwnsServer())) {
+    console.log(chalk.green(`  ✓ Reusing the existing Ollama endpoint at ${OLLAMA_URL}`));
+  } else if (tunedLauncher) {
     const ollamaEnv = computeOllamaEnv(profile);
 
-    if (ollamaAppOwnsStartup(probeLaunchctl(["list"], 5_000)?.stdout ?? "")) {
-      // The app's login item serves port 11434; a second launcher only fails.
-      deferToOllamaApp({
-        dryRun,
-        plistPath: expandHome(`~/Library/LaunchAgents/${AGENTBREW_OLLAMA_LABEL}.plist`),
-        backupDir: join(expandHome(BACKUPS_DIR), "launchagents"),
-        unload: (plist) => {
-          try {
-            runLaunchctl(["unload", plist], { stdio: "pipe", timeout: 5_000 });
-          } catch (e) {
-            logSkipped("opencode-bootstrap/unloadRetiredLauncher", e);
-          }
-        },
-        load: (plist) => {
-          try {
-            runLaunchctl(["load", plist], { stdio: "pipe", timeout: 5_000 });
-          } catch (e) {
-            logSkipped("opencode-bootstrap/restoreLauncher", e);
-          }
-        },
-        isRunning: isOllamaRunning,
-        sleep: () => execFileSync("sleep", ["1"], { stdio: "pipe" }),
-      });
+    if (ollamaReadiness === "reuse" && !ollamaLauncherIsStale(ollamaEnv)) {
+      console.log(chalk.green(`  ✓ Ollama launcher is current; reusing ${OLLAMA_URL}`));
     } else if (dryRun) {
       console.log(chalk.blue("  ~ Would install optimized launchd agent:"));
       for (const [k, v] of Object.entries(ollamaEnv)) {
@@ -646,28 +770,7 @@ export async function bootstrapOpencode(options?: { model?: string; dryRun?: boo
       }
       console.log(chalk.blue("      ProcessType=Interactive, Nice=-10"));
     } else {
-      const plistPath = writeOllamaLaunchdPlist(ollamaEnv);
-      console.log(chalk.green(`  ✓ Launchd agent written: ${chalk.dim(plistPath)}`));
-
-      if (loadLaunchdAgent(plistPath)) {
-        // Wait for Ollama to come up via launchd
-        let started = false;
-        for (let i = 0; i < 15; i++) {
-          if (isOllamaRunning()) {
-            started = true;
-            break;
-          }
-          execFileSync("sleep", ["1"], { stdio: "pipe" });
-        }
-        if (started) {
-          console.log(chalk.green("  ✓ Ollama running (Interactive QoS, nice -10, Flash Attention)"));
-        } else {
-          console.log(chalk.yellow("  ⚠ Launchd loaded but Ollama not responding — check ~/Library/Logs/ollama.log"));
-        }
-      } else {
-        console.log(chalk.yellow("  ⚠ Could not load launchd agent — falling back to manual start"));
-        if (!isOllamaRunning()) startOllamaFallback(ollamaEnv);
-      }
+      if (!installOllamaLauncher(ollamaEnv)) return;
 
       // Print tuning summary
       console.log(chalk.dim(`      Flash Attention: ON (Metal)`));
@@ -675,7 +778,7 @@ export async function bootstrapOpencode(options?: { model?: string; dryRun?: boo
       console.log(chalk.dim(`      Context: ${ollamaEnv.OLLAMA_NUM_CTX} tokens`));
       console.log(chalk.dim(`      Priority: Interactive QoS, nice -10`));
     }
-  } else {
+  } else if (!appOwnsStartup) {
     // Non-Apple-Silicon: just start Ollama normally
     if (isOllamaRunning()) {
       console.log(chalk.green("  ✓ Ollama service running"));

@@ -844,14 +844,23 @@ function removeUnverifiedCopies(dir: string): void {
   }
 }
 
-/** Keep `newest` and the next newest copies, so upgrades cannot fill the disk. */
+/**
+ * Keep `newest` and the next newest copies, so upgrades cannot fill the disk.
+ * An older copy goes only when it is readable and holds no more active rows than
+ * `newest`: after an upgrade that lost rows, it can be the only full copy.
+ */
 function prunePreUpgradeCopies(newest: string): void {
   const dir = dirname(newest);
   const older = readdirSync(dir)
     .filter((name) => PRE_UPGRADE_DB.test(name) && name !== basename(newest))
     .sort()
     .reverse();
-  for (const name of older.slice(PRE_UPGRADE_KEEP - 1)) rmSync(join(dir, name), { force: true });
+  const rows = verifySqliteBackup(newest).activeCount;
+  if (rows === undefined) return;
+  for (const name of older.slice(PRE_UPGRADE_KEEP - 1)) {
+    const held = verifySqliteBackup(join(dir, name)).activeCount;
+    if (held !== undefined && held <= rows) rmSync(join(dir, name), { force: true });
+  }
 }
 
 /** A verified database copy that daily rotation keeps, because its name does not end in `.db`. */

@@ -560,8 +560,9 @@ restarts the job, then stores, recalls and deletes one synthetic record. When a
 step fails, sync restores the old job. Before the new service starts, sync
 waits for a quiet database (no maintenance run or memory command, and the old
 process gone within 20 s) and writes `backups/pre-upgrade-*.sqlite`, which
-daily rotation skips. Sync keeps the 3 newest of these copies. A copy with fewer
-rows stops the upgrade. A rollback does not
+daily rotation skips. Sync keeps the 3 newest of these copies. It also keeps an
+older copy that holds more rows than the newest one, or that it cannot read. A
+copy with fewer rows than the database stops the upgrade. A rollback does not
 restore the database; the error and `memory doctor` print the restore command. While the installed
 pin differs, `memory maintain`, `fix`, `dashboard`, `repair-confidence` and the
 doctor's schema check do not open the database. A job with any other or unreadable

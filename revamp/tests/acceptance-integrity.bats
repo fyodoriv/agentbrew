@@ -1260,6 +1260,58 @@ upkeep_repos() {
   jq -e '[.weeks[] | select(.start == "2026-10-12") | .agent_hours, .repos.agentbrew.agent_hours] == [1, 1]' <<<"$output"
 }
 
+@test "upkeep-report: agent hours per merge covers eight baseline weeks and the next week" {
+  upkeep_repos
+  export REVAMP_GH_REPOS="fixture/agentbrew fixture/dotfiles fixture/tasks.md fixture/careerbrew"
+  stub gh <<'SH'
+[ "$1 $2" = "api graphql" ] || exit 1
+[[ "$4" == *'repo:fixture/agentbrew is:pr is:merged merged:2026-08-10..2026-08-16'* ]] || exit 1
+[[ "$4" == *'repo:fixture/tasks.md is:pr is:merged merged:2026-10-26..2026-11-01'* ]] || exit 1
+cat "$FIX/counts.json"
+SH
+  mkdir -p "$T/perf"
+  jq -n '{data: ([range(4) as $repo | range(12) as $week |
+      {key: "r\($repo)w\($week)", value: {issueCount: (if $week == 0 and $repo == 0 then 11 elif $week < 9 then $repo + 1 else 0 end)}}] | from_entries)}' >"$T/counts.json"
+  for i in {0..11}; do
+    day="$(date -j -v+"$((i * 7))"d -f %F 2026-08-10 +%F)"
+    jq -nc --arg day "$day" '{ts: ($day + "T00:00:00Z"), ev: "turn"},
+      (range(9) | {ts: ($day + "T01:00:00Z"), project:"agentbrew", ms:1200000})' >>"$T/perf/${day:0:7}.jsonl"
+  done
+
+  run "$REAL_DIR/bin/upkeep-report" --json
+  [ "$status" -eq 0 ]
+  jq -e '.baseline.weeks == 8 and .baseline.agent_hours_per_merge == (24 / 90)
+    and (.weeks[0] | .merged_prs == 20 and .agent_hours_per_merge == 0.15 and .repos.agentbrew.agent_hours_per_merge == (3 / 11))
+    and (.weeks[1:9] | length == 8 and all(.[]; .agent_hours == 3 and .merged_prs == 10 and .agent_hours_per_merge == 0.3
+      and .repos.agentbrew.agent_hours_per_merge == 3))
+    and (.weeks[9:] | all(.[]; .merged_prs == 0 and .agent_hours_per_merge == null))' <<<"$output"
+
+  jq -e '.weeks[2].repos.dotfiles | .merged_prs == 2 and .agent_hours_per_merge == null' <<<"$output"
+
+  # A week with a turn and merged PRs has no effort evidence without tool rows.
+  jq -c 'select(.ts[:10] != "2026-08-24" or has("ev"))' "$T/perf/2026-08.jsonl" >"$T/perf-filtered"
+  mv "$T/perf-filtered" "$T/perf/2026-08.jsonl"
+  run "$REAL_DIR/bin/upkeep-report" --json
+  [ "$status" -eq 0 ]
+  jq -e '.baseline.agent_hours_per_merge == null and
+    (.weeks[2] | .merged_prs == 10 and .agent_hours_per_merge == null)' <<<"$output"
+  run "$REAL_DIR/bin/upkeep-report"
+  [ "$status" -eq 0 ]
+  [[ "$(awk '/2026-08-24/ && /W35/' <<<"$output")" == *"not measured"* ]]
+
+  jq 'del(.data.r0w0) | .data.r0w1.issueCount = -1' "$T/counts.json" >"$T/incomplete.json"
+  mv "$T/incomplete.json" "$T/counts.json"
+  run "$REAL_DIR/bin/upkeep-report" --json
+  [ "$status" -eq 0 ]
+  jq -e '(.weeks[:2] | all(.[]; .agent_hours == 3 and .merged_prs == null and .agent_hours_per_merge == null))
+    and .baseline.agent_hours_per_merge == null and ([.gaps[].column] | index("merged_prs") != null)' <<<"$output"
+
+  rm "$T/perf/"*.jsonl
+  run "$REAL_DIR/bin/upkeep-report" --json
+  [ "$status" -eq 0 ]
+  jq -e '.weeks[2] | .agent_hours == null and .merged_prs == 10 and .agent_hours_per_merge == null' <<<"$output"
+}
+
 dated_file_commit() { # repo date subject path [author]: a commit on that UTC day that adds one file
   local who="${5:-fixture}"
   mkdir -p "$(dirname "$1/$4")"; echo "$2 $3" >>"$1/$4"; git -C "$1" add "$4"
@@ -5442,6 +5494,49 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6.6 and .pivot_met == true'
 }
 
+@test "metrics: agent hours per merge joins the exact seven-day windows" {
+  metrics_fixture; stub_gh_files
+  export REVAMP_GH_REPOS="fixture/agentbrew"
+  local row
+  row="$(shipped_gauge agent_hours_per_merge_7d)"
+  mkdir -p "$T/perf"
+  jq -nc '["2026-11-30T13:26:39Z","2026-11-30T13:26:40Z","2026-12-01T14:00:00Z",
+    "2026-12-06T14:00:00Z","2026-12-07T13:26:40Z"][] | {ts:., project:"agentbrew", ms:1200000}' >"$T/perf/2026-12.jsonl"
+  jq -nc '{ts:"2026-12-06T12:00:00Z", project:"other", ms:1200000},
+    {ts:"2026-12-06T12:00:00Z", project:"agentbrew", ms:1800000},
+    {ts:"2026-12-06T12:00:00Z", project:"agentbrew", tool:"Bash", ms:1200000, shellMode:"background"},
+    {ts:"2026-12-06T12:00:00Z", project:"agentbrew", ms:1200000, bg:true},
+    {ts:"2026-12-06T12:00:00Z", project:"agentbrew", ms:1200000, agent:"Explore"}' >>"$T/perf/2026-12.jsonl"
+  jq -n '["2026-11-30T13:26:39Z","2026-11-30T13:26:40Z","2026-12-06T00:00:00Z",
+    "2026-12-07T13:26:40Z"] | map({mergedAt:.})' >"$T/gh-prs.json"
+
+  REVAMP_GAUGES="$row" run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge agent_hours_per_merge_7d | jq -e '.readable and .value == 0.5 and .unit == "hours"'
+
+  echo '[]' >"$T/gh-prs.json"
+  REVAMP_GAUGES="$row" run_metrics --dry-run
+  gauge agent_hours_per_merge_7d | jq -e '.readable == false and (has("value") | not)'
+  echo '[{"mergedAt":"2026-12-06T00:00:00Z"}]' >"$T/gh-prs.json"
+  rm "$T/perf/2026-12.jsonl"
+  REVAMP_GAUGES="$row" run_metrics --dry-run
+  gauge agent_hours_per_merge_7d | jq -e '.readable == false and (has("value") | not)'
+}
+
+@test "metrics: agent hours per merge is unreadable without measured tool rows" {
+  metrics_fixture; stub_gh_files
+  export REVAMP_GH_REPOS="fixture/agentbrew"
+  mkdir -p "$T/perf"
+  jq -nc '{ts:"2026-11-30T10:00:00Z", project:"agentbrew", ms:1200000},
+    {ts:"2026-12-06T12:00:00Z", project:"agentbrew", ev:"turn"},
+    {ts:"2026-12-06T12:00:00Z", project:"other", ms:1200000}' >"$T/perf/2026-12.jsonl"
+  echo '[{"mergedAt":"2026-12-06T00:00:00Z"}]' >"$T/gh-prs.json"
+
+  REVAMP_GAUGES="$(shipped_gauge agent_hours_per_merge_7d)" run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge agent_hours_per_merge_7d | jq -e '.readable == false and (has("value") | not)'
+}
+
 @test "metrics: every gauge has one METRICS.md row whose Success and Pivot numbers are the sent target and pivot" {
   local rows
   rows="$(sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | sed "s/^GAUGES='//; s/'\$//")"
@@ -5458,6 +5553,12 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
       if (!(g in dir)) { print "row for unknown gauge " g; bad = 1; next }
       seen[g]++
       so = dir[g] == "up" ? "≥" : "≤"; po = dir[g] == "up" ? "<" : ">"
+      if (tgt[g] == "baseline" && g == "agent_hours_per_merge_7d") {
+        if (s != "≤ baseline" || index(p, "≥ 125% of baseline for 2 consecutive weeks.") != 1 || piv[g] != "") {
+          print g ": expected the report baseline and a 2-week pivot"; bad = 1
+        }
+        next
+      }
       if (tgt[g] == "hook_total") {
         if (g != "claude_hook_commands_native" || s != "≥ hook_total (all eligible commands)") { print g ": wrong hook target"; bad = 1 }
       } else if (num(s, so) == "none" || num(s, so) != tgt[g] + 0) { print g ": Success \"" s "\" must start with " so " " tgt[g]; bad = 1 }
@@ -6022,6 +6123,22 @@ posthog_run() { # suite revision: a local send record for r123 and the same rows
   run bash "$REAL_DIR/posthog-dashboard.sh" check --run latest
   [ "$status" -eq 4 ]
   [[ "$output" != *testkeyabcdef* ]]
+}
+
+@test "dashboard: agent hours per merge fails verification when the checked run is unreadable" {
+  metrics_fixture; stub_posthog
+  export POSTHOG_PERSONAL_KEY=phx_testkeyabcdefghijklmnopqrstu
+  echo '{"results": [[1]], "columns": ["n"]}' >"$T/ph-tile.json"
+  posthog_run abc1234
+  jq -c 'if .properties.name == "agent_hours_per_merge_7d" then
+    .properties |= (del(.value) | .readable = false) else . end' "$T/sent.jsonl" >"$T/s2"
+  mv "$T/s2" "$T/sent.jsonl"
+  jq '.results |= map(if .[0] == "agent_hours_per_merge_7d" then .[1] = null | .[2] = "false" else . end)' "$T/ph-run.json" >"$T/r2"
+  mv "$T/r2" "$T/ph-run.json"
+
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+  [ "$status" -eq 4 ]
+  [[ "$output" == *"agent_hours_per_merge_7d is unreadable"* ]]
 }
 
 @test "PostHog verifies clean run contents" {

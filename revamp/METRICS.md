@@ -159,9 +159,16 @@ These answer "are our repos going well?" outside any one story.
 | `open_prs_older_7d` | work in progress stays small, so nothing rots (Little's law: fewer open items, shorter waits) | 16 (P4) | ≤ 0 | > 16 at 2 weekly reads in a row: stop starting and finish open PRs |
 | `reverted_merges_14d_pct` | judge-gated merges stay safe without owner review (DORA change failure rate; one decimal, so 1 in 19 reads 5.2) | 0.0 (P4) | ≤ 2 | > 5: add a third judge and a second passing round for that area (the owner does not review code) |
 | `ci_runner_min_per_merge_7d` | the revamp does not buy speed with CI time ([runner minutes](#ci-runner-minutes) per merged PR) | 738.6 (GH: 99,709 runner minutes, 135 PRs) | ≤ 739 (flat or down) | > 923 (25% over the baseline) at 2 weekly reads in a row: find the slow job first |
+| `agent_hours_per_merge_7d` | agent tool time per merged PR stays flat or falls as upkeep falls ([agent effort](#agent-effort-per-merge)) | 8-week ratio from `upkeep-report --json` | ≤ baseline | ≥ 125% of baseline for 2 consecutive weeks. Pause new automation in the stream and find the slow step. |
 | `owner_decisions_open` | execution never waits on the owner by surprise; every wait has a due date (`decisions.tsv`) | 3 (P4) | ≤ 3, and each pending row closes by its due date | > 6 (double the baseline): put the waits in one owner session, first in the daily report |
 | `owner_decisions_overdue` | the same, past the due date | 0 (P5) | ≤ 0 | > 0: the daily report puts it first and the blocked stream stops |
 | `hook_false_blocks_7d` | false blocks guide the M6 port order ([below](#hook-false-blocks)) | none | ≤ 0 marked wrong in 7 days | > 0: review the hooks with false blocks before porting them |
+
+### Agent effort per merge
+
+`agent_hours_per_merge_7d` divides main-thread tool hours by GitHub PRs merged in the same rolling 7-day UTC window and repo set. The gauge emits only the ratio. The gauge is unreadable when there are no measured foreground tool calls, merge evidence is missing, or zero PRs merged. Background Bash commands and background agents are excluded. The dashboard check fails if its run contains an unreadable value for this gauge. Tool hours measure elapsed tool calls. The log has no model-time or spend data.
+
+Use `revamp/bin/upkeep-report --json` to compare complete ISO weeks with `.baseline.agent_hours_per_merge`. The baseline divides total tool hours by total merges across the 8 baseline weeks. Compare each weekly ratio with that baseline to check the 2-week pivot. A week with no ratio cannot establish the pivot.
 
 ### Repo health history
 

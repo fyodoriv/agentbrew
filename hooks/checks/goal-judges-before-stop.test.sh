@@ -1916,8 +1916,26 @@ STUB
   fi
 }
 
+group_selection() {
+  local output status
+  output="$(ONLY=otif /bin/bash "$0" --list 2>&1)"
+  status=$?
+  expect "a partial filter lists one group" notify "$output"
+  expect "listing a match succeeds" 0 "$status"
+
+  output="$(ONLY='not*' /bin/bash "$0" --list 2>&1)"
+  status=$?
+  expect "a filter treats a glob as literal text" 2 "$status"
+  check "a filter with no matches names the filter" grep -Fq -- 'no group matches ONLY=not*' <<<"$output"
+
+  output="$(ONLY=notify /bin/bash "$0" retro 2>&1)"
+  status=$?
+  expect "the filter applies to the named groups" 2 "$status"
+  check "an empty intersection names the filter" grep -Fq -- 'no group matches ONLY=notify' <<<"$output"
+}
+
 # Slowest groups first, so the last groups to start are short ones.
-ALL_GROUPS="scope scope_pull path_read rounds giveup2 round10 round6 giveup models background_wait scores nextstep background notify cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin lifecycle editscope labels overseer"
+ALL_GROUPS="scope scope_pull path_read rounds giveup2 round10 round6 giveup models background_wait scores nextstep background notify cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin lifecycle editscope labels overseer selection"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

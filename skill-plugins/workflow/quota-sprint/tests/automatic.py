@@ -804,6 +804,26 @@ class Admission(unittest.TestCase):
         self.check(False)
         self.assertNotIn("launch", self.actions)
 
+    def test_skipped_issue_leaves_its_slot_for_the_next_issue(self):
+        (self.root / "enabled").touch()
+        self.tasks = [("sample/repo", "repo", number) for number in (41, 42)]
+        self.conf["review"] = 1
+
+        def skip_first_issue(run, action):
+            if action == "launch" and run.name == "sample@repo-42":
+                (run / "workers" / run.name).mkdir()
+
+        self.lifecycle_effect = skip_first_issue
+        self.check(False)
+
+        runs = self.root / "runs"
+        self.assertEqual(
+            [call.args for call in self.launch.call_args_list],
+            [(runs / "sample@repo-41", "launch"), (runs / "sample@repo-42", "launch")],
+        )
+        self.assertFalse((runs / "sample@repo-41/workers/sample@repo-41").exists())
+        self.assertTrue((runs / "sample@repo-42/workers/sample@repo-42").is_dir())
+
     def claude(self, used):
         # Weekly reset 57297 s away puts the pace line at 86%.
         self.rows = [usage.window("claude", "weekly", "fixture", used, NOW + 57297, NOW)]

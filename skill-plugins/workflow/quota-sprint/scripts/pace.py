@@ -512,10 +512,14 @@ def pace_runs(dry, scheduled, failed, stop_requested=None):
         )
     if dry:
         return
-    for host, (repo, selector, number) in zip(assignments, tasks):
+    slots = iter(assignments)
+    host = next(slots, None)
+    for repo, selector, number in tasks:
+        while host is not None and time.time() >= deadlines[host] - 300:
+            host = next(slots, None)
         admission_closed = stop_requested() if stop_requested is not None else not (STATE / "enabled").exists()
-        if admission_closed or time.time() >= deadlines[host] - 300:
-            continue
+        if host is None or admission_closed:
+            break
         run = task_run(repo, number)
         (run / "workers").mkdir(parents=True, exist_ok=True)
         (run / "answers").mkdir(exist_ok=True)
@@ -535,6 +539,7 @@ def pace_runs(dry, scheduled, failed, stop_requested=None):
             if (run / "workers" / run.name).is_dir():
                 samples["admitted"] = now
                 write(STATE / "samples.json", json.dumps(samples).encode())
+                host = next(slots, None)
 
 
 def choose_claude(ids, model):

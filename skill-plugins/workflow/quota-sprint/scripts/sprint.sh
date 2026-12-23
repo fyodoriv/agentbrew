@@ -74,17 +74,22 @@ if [[ $action == launch ]]; then
       link=()
       task="TASKS.md entry ${issue#task-} in $repo"
     else
-      [[ $issue =~ ^[1-9][0-9]*$ ]] || die "Invalid issue"
+      [[ $issue =~ ^[1-9][0-9]*$ ]] || { echo "Skipping $task: invalid issue number" >&2; continue; }
     fi
     key="${repo//\//@}-$issue"
     [[ ! -d workers/$key ]] || continue
     if [[ ${#link[@]} -gt 0 ]]; then
-      if ! issue_state=$(gh_call issue view "$issue" --repo "$repo" --json state --jq .state); then
+      if ! issue_state=$(gh_call api "repos/$repo/issues/$issue" --hostname github.com |
+        jq -er --arg repo "https://api.github.com/repos/$repo" --arg issue "$issue" '
+          select(type == "object" and (has("pull_request") | not))
+          | select((.number | tostring) == $issue)
+          | select((.repository_url | ascii_downcase) == ($repo | ascii_downcase))
+          | .state'); then
         issue_state=
       fi
       case "$issue_state" in
-        OPEN) ;;
-        CLOSED) echo "Skipping $task: issue is closed"; continue ;;
+        open) ;;
+        closed) echo "Skipping $task: issue is closed"; continue ;;
         *) echo "Skipping $task: could not verify issue is open" >&2; continue ;;
       esac
       (( $(now) < stop )) || break

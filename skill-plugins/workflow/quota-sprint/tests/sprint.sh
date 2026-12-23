@@ -20,13 +20,16 @@ cat > "$temp/bin/gh" <<'STUB'
 set -euo pipefail
 case "$1 $2" in
   'issue list') echo '[{"number":1,"assignees":[]},{"number":2,"assignees":[]}]' ;;
-  'issue view')
-    [[ $4 == --repo && $5 == example/project && $6 == --json && $7 == state && $8 == --jq && $9 == .state ]]
-    case "$3" in
-      1) echo CLOSED ;;
-      2) echo OPEN ;;
+  'api repos/example/project/issues/'*)
+    [[ $3 == --hostname && $4 == github.com ]]
+    case "${2##*/}" in
+      1) echo '{"number":1,"state":"closed","repository_url":"https://api.github.com/repos/example/project"}' ;;
+      2) echo '{"number":2,"state":"open","repository_url":"https://api.github.com/repos/example/project"}' ;;
       3) exit 1 ;;
       4) echo null ;;
+      5) echo '{"number":5,"state":"open","repository_url":"https://api.github.com/repos/example/project","pull_request":{}}' ;;
+      6) echo '{"number":6,"state":"open","repository_url":"https://api.github.com/repos/example/other"}' ;;
+      7) echo '{"number":8,"state":"open","repository_url":"https://api.github.com/repos/example/project"}' ;;
       *) exit 1 ;;
     esac ;;
   'api rate_limit') [[ ${GH_OFFLINE:-0} == 0 ]] && echo '4800' ;;
@@ -106,6 +109,28 @@ launch_out=$(SPRINT_DIR="$checks" run launch 2>&1)
 [[ $launch_out == *'Skipping example/project#4: could not verify issue is open'* ]]
 [[ ! -e "$checks/workers/example@project-3" && ! -e "$checks/workers/example@project-4" ]]
 count '--issue 2 ' 2
+# A pull request or an issue with a different repo or number cannot take the slot.
+identity="$temp/identity"
+mkdir -p "$identity/workers"
+echo codex > "$identity/host"
+echo 1800002400 > "$identity/reset"
+printf 'example/project\trepo-id\t%s\n' 5 6 7 2 > "$identity/queue"
+SPRINT_DIR="$identity" run launch
+for invalid in 5 6 7; do
+  count "--issue $invalid " 0
+  [[ ! -e "$identity/workers/example@project-$invalid" ]]
+done
+count '--issue 2 ' 3
+# A malformed row must not block the valid row after it.
+spaces="$temp/spaces"
+mkdir -p "$spaces/workers"
+echo codex > "$spaces/host"
+echo 1800002400 > "$spaces/reset"
+printf 'example/project\trepo-id\t2 \nexample/project\trepo-id\t2\n' > "$spaces/queue"
+space_out=$(SPRINT_DIR="$spaces" run launch 2>&1)
+[[ $space_out == *'Skipping example/project#2 : invalid issue number'* ]]
+count '--issue 2 ' 4
+echo 'PASS issue identity and malformed-row continuation'
 # File-backed tasks do not have a GitHub issue to look up.
 files="$temp/files"
 mkdir -p "$files/workers"

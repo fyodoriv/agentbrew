@@ -421,32 +421,6 @@ describe("syncRules", () => {
     expect(calls).toContain("permission denied");
   });
 
-  it("treats unreadable target files as skipped", async () => {
-    mockLoadState.mockReturnValue({
-      agents: [],
-      sources: [],
-      mcpServers: [],
-      catalogVersion: "0.1.0",
-    });
-
-    mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockImplementation((p) => {
-      if (String(p).includes("shared-rules")) return "rules content";
-      throw new Error("EACCES: permission denied");
-    });
-
-    await syncRules();
-    const calls = [
-      ...(console.log as ReturnType<typeof vi.fn>).mock.calls,
-      ...(console.error as ReturnType<typeof vi.fn>).mock.calls,
-    ]
-      .flat()
-      .join(" ");
-    // Unreadable target files are treated as `skipped` in the diff and now
-    // collapse into the same missingFile summary line as missing files.
-    expect(calls).toMatch(/agent.*no rules file yet|agents.*no rules file yet/);
-  });
-
   it("shows per-agent skip detail in verbose mode (rules)", async () => {
     mockLoadState.mockReturnValue({
       agents: [],

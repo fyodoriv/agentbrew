@@ -131,7 +131,8 @@ model. Edit calls and ordinary Bash commands skip it too. Draft checks cover
 literal `gh pr comment`, `gh issue comment`, and `gh pr review` bodies, chat
 send commands, and supported MCP message fields. If a compound Bash command
 uses a relative body file, the hook skips it because the posting command can
-run in a different directory.
+run in a different directory. The draft hook reads one posting command at a
+time and skips calls with multiple posts or shell syntax it cannot resolve.
 
 Enable the hooks in `~/.config/agentbrew/hooks-overlay/manifest.yaml`. Add these
 IDs to the existing `enabled:` list:

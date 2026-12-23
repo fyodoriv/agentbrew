@@ -421,6 +421,16 @@ fn poll_loop_hint(cx: &Cx) -> Step<Decision> {
     fallback()
 }
 
+// The shell helper handles quoting and ambiguous syntax. The native screen
+// only skips calls on which it can rule out a posting command.
+fn might_post_draft(command: &str) -> bool {
+    command.contains(['\'', '"', '\\', '$', '`', '#', '<', '>', '(', ')', '{', '}'])
+        || command.split(['\n', ';', '&', '|']).any(|part| {
+            let executable = part.split_ascii_whitespace().next();
+            matches!(executable, Some("gh" | "slack" | "chat" | "send-message"))
+        })
+}
+
 fn judge_draft_as_user(cx: &Cx) -> Step<Decision> {
     cx.no_bypass("HOOK_BYPASS_JUDGE_DRAFT_AS_USER")?;
     let mut vars = input_vars(cx)?;
@@ -433,7 +443,7 @@ fn judge_draft_as_user(cx: &Cx) -> Step<Decision> {
                 return Ok(vars.bypass("no command"));
             }
             if !any_in(&command, &["comment", "review", "send", "post", "reply"])
-                || !(gh_then(&command, &["pr", "issue"]) || any_in(&command, &["slack", "chat", "send-message"])) {
+                || !might_post_draft(&command) {
                 return Ok(vars.bypass("not a post-as-user command"));
             }
             fallback()
@@ -1117,7 +1127,7 @@ pub const FRONTS: &[Front] = &[
     front!("goal-set-loads-run-goal", goal_set_loads_run_goal, ["goal-bash-scope.pl", "goal-judge-hosted.py", "goal-judge-hosted.sh", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh"]),
     front!("goal-wait-needs-background", goal_wait_needs_background, ["background-launches.jq"]),
     front!("jira-no-grandchildren", jira_no_grandchildren),
-    front!("judge-draft-as-user", judge_draft_as_user, ["gh-pr-body-from-command.sh", "local-judge.sh", "local-judge.pl", "shell-code-only.pl"]),
+    front!("judge-draft-as-user", judge_draft_as_user, ["draft-post-command.py", "local-judge.sh", "local-judge.pl"]),
     front!("manual-test-steps-start-at-app-url", manual_test_steps_start_at_app_url, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("next-task-open-work-first", next_task_open_work_first),
     front!("no-binary-screenshots", no_binary_screenshots, ["git-staging.py"]),
@@ -1532,6 +1542,10 @@ mod tests {
             "slack send --text 'hi'",
         ] {
             assert_eq!(decide("judge-draft-as-user", &[], &bash(command)), Err(Stop::Fallback), "{command}");
+        }
+        for sep in ["\n", ";", "&&", "||", "|"] {
+            let command = format!("cd work{sep}chat send -m review");
+            assert_eq!(decide("judge-draft-as-user", &[], &bash(&command)), Err(Stop::Fallback), "{command}");
         }
         let bypassed = decide("judge-draft-as-user", &[("HOOK_BYPASS_JUDGE_DRAFT_AS_USER", "1")], &bash("gh pr comment 1"));
         assert_eq!(bypassed, Err(Stop::Fallback));

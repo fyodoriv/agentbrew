@@ -72,6 +72,25 @@ check "quoted chat command in search makes zero model calls" "0" "$(calls)"
 OUT="$(bash_event s0 "chat send -m 'Thanks, no action needed.'" | /bin/bash "$SCRIPT")"
 check "actual chat send is judged" "1" "$(calls)"
 
+for separator in $'\n' '; ' ' && ' ' || ' ' | '; do
+  start_stub allow
+  OUT="$(bash_event s0 "cd work${separator}chat send -m 'Please review ABC-123'" | /bin/bash "$SCRIPT")"
+  check "chat send after $(printf '%q' "$separator") is judged" "1" "$(calls)"
+done
+start_stub allow
+OUT="$(bash_event s0 "echo ';' chat send -m 'This is quoted shell text'" | /bin/bash "$SCRIPT")"
+check "quoted separator does not start a post" "0" "$(calls)"
+OUT="$(bash_event s0 "'X=example' chat send -m 'not a chat call'" | /bin/bash "$SCRIPT")"
+check "quoted assignment is not treated as a prefix" "0" "$(calls)"
+
+OUT="$(bash_event s0 'chat send -m "$draft"' | /bin/bash "$SCRIPT")"
+check "expanded draft is skipped" "0" "$(calls)"
+OUT="$(bash_event s0 "chat send -m 'one' && gh pr comment 12 --body 'two'" | /bin/bash "$SCRIPT")"
+check "multiple posting commands are skipped" "0" "$(calls)"
+OUT="$(bash_event s0 "cd work && || chat send -m 'not an executable call'" | /bin/bash "$SCRIPT")"
+check "malformed command chain is skipped" "0" "$(calls)"
+
+
 
 # 2. gh pr comment with --body + recorded BLOCK warns with PreToolUse context.
 start_stub block "bare ticket key ABC-123 needs a link"
@@ -94,6 +113,12 @@ mkdir -p "$TMP/repo/subdir"
 printf 'Different draft in subdirectory.\n' >"$TMP/repo/subdir/reply.md"
 OUT="$(hook_jq -nc --arg cwd "$TMP/repo" '{hook_event_name:"PreToolUse",session_id:"s2",cwd:$cwd,tool_name:"Bash",tool_input:{command:"cd subdir && gh pr comment 12 -F reply.md"}}' | /bin/bash "$SCRIPT")"
 check "relative body-file after cd is skipped" "1" "$(calls)"
+
+printf 'Fixture notes that must stay private.\n' >"$TMP/repo/notes.md"
+start_stub allow
+COMMAND=$'gh pr comment 12 --body \'Public update\'\nrg -F notes.md README.md'
+OUT="$(hook_jq -nc --arg cwd "$TMP/repo" --arg cmd "$COMMAND" '{hook_event_name:"PreToolUse",session_id:"s2",cwd:$cwd,tool_name:"Bash",tool_input:{command:$cmd}}' | /bin/bash "$SCRIPT")"
+check "newline keeps the first command's public body" "<text> Public update </text>" "$(hook_jq -r '.messages[1].content | gsub("\n"; " ")' "$TMP/calls")"
 
 stop_stub
 

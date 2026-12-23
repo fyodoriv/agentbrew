@@ -2,7 +2,7 @@
 # Synthetic loopback Ollama stub for hook fixtures (#1389).
 # Usage: judge-ollama-stub.pl <port-file> <count-file> <allow|block|slow> [reason]
 # Serves POST /api/show and /api/chat until killed. Writes its ephemeral port once, appends
-# one line per /api/chat call to <count-file>, and returns a recorded verdict.
+# the JSON body of each /api/chat call to <count-file>, and returns a recorded verdict.
 use strict;
 use warnings;
 use IO::Socket::INET;
@@ -44,7 +44,7 @@ while (my $conn = $srv->accept()) {
     }
     if ($headers =~ m{^POST /api/chat\s}) {
         open my $cf, '>>', $count_file or die $!;
-        print $cf "1\n";
+        print $cf "$body\n";
         close $cf;
     }
 

@@ -28,7 +28,7 @@ check() {
   fi
 }
 
-# Start a one-shot loopback stub: $1 = mode (allow, block, truncated, malformed, slow, http500).
+# Start a loopback stub that serves model metadata before a recorded chat reply.
 with_stub() {
   local mode="$1"
   local port_file="$TMP/port.$mode"
@@ -63,16 +63,17 @@ while (length($body) < $len) {
 }
 if ($headers =~ m{^POST /api/show\s}) {
     my $status = $mode eq 'show500' ? '500 Internal Server Error' : '200 OK';
-    my $metadata = '{"model_info":{"general.architecture":"qwen3"}}';
-    $metadata = '{"remote_host":"https://example.com"}' if $mode eq 'remote-host';
-    $metadata = '{"remote_model":"cloud-model"}' if $mode eq 'remote-model';
+    my $info = { model_info => { 'general.architecture' => 'qwen3' } };
+    $info->{remote_host} = 'https://example.com' if $mode eq 'remote-host';
+    $info->{remote_model} = 'cloud-model' if $mode eq 'remote-model';
+    my $metadata = encode_json($info);
     $metadata = 'not JSON' if $mode eq 'show-malformed';
     $metadata = '{}' if $mode eq 'show-empty';
     print $conn "HTTP/1.1 $status\r\nContent-Length: " . length($metadata) . "\r\nConnection: close\r\n\r\n$metadata";
     close $conn;
-    last if $mode =~ /\A(?:remote-|show)/;
     next;
 }
+next unless $headers =~ m{^POST /api/chat\s};
 open my $fh, '>', $capture or die $!;
 print $fh $body;
 close $fh;
@@ -154,6 +155,7 @@ for mode in remote-host remote-model show500 show-malformed show-empty; do
   AGENTBREW_JUDGE_OLLAMA_URL="http://127.0.0.1:$STUB_PORT" local_judge_run "ask-full-context" "r" "private draft"
   check "$mode fails open" "fail-open" "$LOCAL_JUDGE_OUTCOME"
   check "$mode receives no chat request" "0" "$(test ! -e "$TMP/request.json" && echo 0 || echo 1)"
+  kill "$SERVER_PID" 2>/dev/null || true
   wait "$SERVER_PID" 2>/dev/null || true
   SERVER_PID=""
 done

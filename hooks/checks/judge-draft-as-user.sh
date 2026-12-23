@@ -28,9 +28,6 @@ source "$__HOOK_LIB_DIR/stdin-json.sh"
 # shellcheck source=../lib/verdict.sh
 # shellcheck disable=SC1091
 source "$__HOOK_LIB_DIR/verdict.sh"
-# shellcheck source=../lib/gh-pr-body-from-command.sh
-# shellcheck disable=SC1091
-source "$__HOOK_LIB_DIR/gh-pr-body-from-command.sh"
 # shellcheck source=../lib/local-judge.sh
 # shellcheck disable=SC1091
 source "$__HOOK_LIB_DIR/local-judge.sh"
@@ -61,86 +58,8 @@ case "$HOOK_TOOL_NAME" in
       *comment*|*review*|*send*|*post*|*reply*) ;;
       *) verdict_bypass "$HOOK_ID" "not a post-as-user command" ;;
     esac
-    if gh_in_command_position "$COMMAND" 'pr[[:space:]]+comment' ||
-      gh_in_command_position "$COMMAND" 'issue[[:space:]]+comment' ||
-      gh_in_command_position "$COMMAND" 'pr[[:space:]]+review'; then
-      CWD="$(json_get "${INPUT:-{\}}" '.cwd' 2>/dev/null || true)"
-      DRAFT="$(hook_python -c '
-import os
-import shlex
-import sys
-
-cwd = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else os.getcwd()
-command = sys.stdin.read().replace("\\\n", "")
-try:
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    words = list(lexer)
-except ValueError:
-    sys.exit(0)
-
-segments = []
-segment = []
-for word in words:
-    if word in (";", "&&", "||", "|", "&", "(", ")", ">", "<", ">>", "<<"):
-        segments.append(segment)
-        segment = []
-    else:
-        segment.append(word)
-segments.append(segment)
-for segment in segments:
-    while segment and "=" in segment[0]:
-        segment = segment[1:]
-    if not segment or segment[0] != "gh":
-        continue
-    if {"pr", "issue"} & set(segment) and {"comment", "review"} & set(segment):
-        break
-else:
-    sys.exit(0)
-
-body = None
-body_file = None
-for i, word in enumerate(segment):
-    key, sep, inline = word.partition("=")
-    value = inline if sep else (segment[i + 1] if i + 1 < len(segment) else None)
-    if key in ("--body", "-b"):
-        body = value
-    elif key in ("--body-file", "-F"):
-        body_file = value
-    elif word.startswith("-b") and len(word) > 2:
-        body = word[2:]
-    elif word.startswith("-F") and len(word) > 2:
-        body_file = word[2:]
-if body_file and body_file != "-" and not body_file.startswith("$"):
-    if not os.path.isabs(body_file) and len(segments) != 1:
-        sys.exit(0)
-    path = body_file if os.path.isabs(body_file) else os.path.join(cwd, body_file)
-    if os.path.isfile(path):
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            body = fh.read(65536)
-if body and not body.startswith("$"):
-    print(body[:32768], end="")
-' "$CWD" <<<"$COMMAND" 2>/dev/null || true)"
-    elif [[ "$COMMAND" =~ ^[[:space:]]*(slack|chat|send-message)[[:space:]]+(send|post|reply)([[:space:]]|$) ]]; then
-      DRAFT="$(hook_python -c '
-import shlex
-import sys
-
-try:
-    lexer = shlex.shlex(sys.stdin.read(), posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    words = list(lexer)
-except ValueError:
-    sys.exit(0)
-for i, word in enumerate(words[2:], start=2):
-    if word in (";", "&&", "||", "|", "&", "(", ")", ">", "<", ">>", "<<"):
-        break
-    if word in ("--text", "--message", "-m") and i + 1 < len(words):
-        print(words[i + 1][:32768], end="")
-        break
-' <<<"$COMMAND" 2>/dev/null || true)"
-    fi
+    CWD="$(json_get "$INPUT" '.cwd' 2>/dev/null || true)"
+    DRAFT="$(hook_python "$__HOOK_LIB_DIR/draft-post-command.py" "$CWD" <<<"$COMMAND" 2>/dev/null || true)"
     ;;
   mcp__*)
     [[ "$HOOK_TOOL_NAME" =~ $MCP_POST ]] || verdict_bypass "$HOOK_ID" "not a post-as-user MCP tool"

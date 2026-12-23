@@ -2870,7 +2870,23 @@ EOF
   [ "$status" -eq 2 ]; [[ "$output" =~ "codex is not installed" ]]
 }
 
+@test "gauge regression: missing timeout makes the plugin trial incomplete" {
+  local tool isolated="$T/no-timeout"
+  mkdir -p "$isolated"
+  for tool in cat dirname env find grep jq mkdir mktemp rm sed sort tail tr; do
+    ln -s "$(command -v "$tool")" "$isolated/$tool"
+  done
+  for tool in node codex claude; do
+    stub "$tool" <<<'exit 0'
+    ln -s "$T/bin/$tool" "$isolated/$tool"
+  done
+  run env PATH="$isolated" /bin/bash "$REAL_DIR/plugin-bundle-trial.sh"
+  [ "$status" -eq 2 ]; [[ "$output" == *"timeout is not installed"* ]]
+  [[ "$output" != *"verdict"* ]]
+}
+
 @test "plugin bundle trial: a failed marketplace add exits 2 and names the command, not a pivot" {
+  stub timeout <<<'shift; "$@"'
   stub node <<<'exit 0'
   stub codex <<<'echo "codex boom: $*" >&2; exit 1'
   stub claude <<<'exit 1'
@@ -5924,6 +5940,18 @@ daily_report_age_h|S20|hours|down|16' run_metrics --dry-run
   gauge reverted_merges_14d_pct | jq -e '.value == 2.5 and .success_met == false and .pivot_met == false'
 }
 
+@test "gauge regression: revert subjects with scope and bang contribute to the rate" {
+  metrics_fixture; stub_gh_files
+  jq -n '[range(10) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]' >"$T/gh-prs.json"
+  local subject
+  for subject in 'Revert a merge' 'revert(sync): undo a change' 'revert!: remove it' 'fix: explain a revert'; do
+    git -C "$T/apps/tooling/agentbrew" commit -q --allow-empty -m "$subject"
+  done
+  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge reverted_merges_14d_pct | jq -e '.readable and .value == 30 and .pivot_met'
+}
+
 stub_posthog() { # curl stub: run query -> ph-run.json, tile queries -> ph-tile.json, dashboards -> ph-dash*.json
   stub curl <<'SH'
 cat >/dev/null; body=""; m=GET; url=""
@@ -5948,6 +5976,29 @@ posthog_run() { # suite revision: a local send record for r123 and the same rows
   all_run_ids | jq -c --arg rev "$1" '.[] | .[0] | {properties: ({run_id: "r123", suite_rev: $rev} + (if test("^S[0-9]+$") then {story: ., status: "green"} else {name: ., value: 1, readable: true} end))}' >"$T/sent.jsonl"
   jq -s '{results: [.[].properties | if has("story") then [.story, null, null, .status, .suite_rev] else [.name, "1", "true", null, .suite_rev] end]}' "$T/sent.jsonl" >"$T/ph-run.json"
   bash "$REAL_DIR/posthog-dashboard.sh" tiles | jq '{tiles: [.tiles[] | {insight: {name, query}}]}' >"$T/ph-dash.json"
+}
+
+@test "gauge regression: dashboard finds the send copy beside either sync path" {
+  metrics_fixture; stub_posthog
+  printf -v POSTHOG_PERSONAL_KEY 'phx_%020d' 0
+  export POSTHOG_PERSONAL_KEY REVAMP_POSTHOG_API=http://127.0.0.1:1
+  [ "$(command -v curl)" = "$T/bin/curl" ]
+  echo '{"results": [[1]], "columns": ["n"]}' >"$T/ph-tile.json"
+  posthog_run abc1234
+  mkdir -p "$T/custom-state" "$REVAMP_HOME/.local/state/revamp" "$T/fallback-home"
+  mv "$REVAMP_LAST_SENT" "$T/custom-state/metrics-last-sent.jsonl"
+  unset REVAMP_LAST_SENT
+  export REVAMP_LAST_SYNC="$T/custom-state/sync-receipt"
+  echo 123 >"$REVAMP_LAST_SYNC"
+
+  run env HOME="$T/fallback-home" bash "$REAL_DIR/posthog-dashboard.sh" check
+  [ "$status" -eq 0 ]; [[ "$output" == *"run r123: all"* ]]
+
+  mv "$T/custom-state/metrics-last-sent.jsonl" "$REVAMP_HOME/.local/state/revamp/"
+  mv "$REVAMP_LAST_SYNC" "$REVAMP_HOME/.local/state/revamp/metrics-last-sync"
+  unset REVAMP_LAST_SYNC
+  run env HOME="$T/fallback-home" bash "$REAL_DIR/posthog-dashboard.sh" check
+  [ "$status" -eq 0 ]; [[ "$output" == *"run r123: all"* ]]
 }
 
 @test "dashboard run verification: check exits 4 on an error, an empty result or a missing gauge, and 0 on a full run" {
@@ -6442,6 +6493,19 @@ SH
   jq -e '.milestone_waiting.M10 == [] and .milestone_waiting.M11 == ["#1704"] and .submission_waiting == {M12:["D4"], M14:["D4"]}' <<<"$output"
 }
 
+@test "gauge regression: a closed linked task leaves a decision open" {
+  local pre="$REAL_DIR/data/prestart.tsv" streams="$REAL_DIR/data/streams.tsv"
+  printf '%s\n' '{"#1684":"closed","#1633":"closed"}' >"$T/st.json"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$streams" "$T/st.json"
+  [ "$status" -eq 0 ]
+  jq -e '(.milestone_waiting.M3 | index("first_rule_change") != null)
+    and (.rules | contains("<td>#1633</td><td>closed</td>"))' <<<"$output"
+  jq '.first_rule_change = "closed"' "$T/st.json" >"$T/st-closed.json"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$streams" "$T/st-closed.json"
+  [ "$status" -eq 0 ]
+  jq -e '.milestone_waiting.M3 | index("first_rule_change") == null' <<<"$output"
+}
+
 @test "prestart shows an exit for every milestone including research and pilots" {
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$REAL_DIR/data/prestart.tsv" "$REAL_DIR/data/streams.tsv"
   [ "$status" -eq 0 ]
@@ -6651,6 +6715,17 @@ set_decision() { # id answer source due
   awk -F'\t' -v OFS='\t' -v id="$1" -v a="$2" -v s="$3" -v due="$4" \
     'NR > 1 && $1 == id { $2 = a; $3 = s; $4 = due } { print }' "$REVAMP_DECISIONS" >"$T/dec.tmp"
   mv "$T/dec.tmp" "$REVAMP_DECISIONS"
+}
+
+@test "gauge regression: a directory cannot release a pilot" {
+  pilot_fixture </dev/null
+  set_decision D7 'keep (pilot passed)' 'owner 2026-11-03' -
+  local outcome
+  for outcome in $(pilot_outs X25); do
+    printf 'X25\t%s\tpass\t2026-11-01\t~/pilot/\n' "$outcome" >>"$PILOT_RESULTS"
+  done
+  run check_pilot_release X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"no pilot evidence"* ]]
 }
 
 @test "pilot decision exits: missing pilot evidence cannot release a replacement" {

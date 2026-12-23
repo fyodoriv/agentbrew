@@ -425,7 +425,7 @@ pilot_evidence() {
     is_day "$day" || { echo "$row $o: result date '$day' is not a day"; return 2; }
     case "$ev" in
       https://*) ;;
-      /* | \~/*) path="${ev/#\~/$HOME_DIR}"; [ -s "$path" ] || { missing="$missing $o(evidence not found)"; continue; } ;;
+      /* | \~/*) path="${ev/#\~/$HOME_DIR}"; [ -f "$path" ] && [ -s "$path" ] || { missing="$missing $o(evidence not found)"; continue; } ;;
       *) missing="$missing $o(no evidence)"; continue ;;
     esac
     case "$res" in pass) ;; fail) fails="$fails $o" ;; *) echo "$row $o: result '$res' is not pass or fail"; return 2 ;; esac

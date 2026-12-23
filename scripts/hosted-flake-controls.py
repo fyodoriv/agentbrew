@@ -31,6 +31,19 @@ cases = {
         [*vitest, "src/plugins/claude-native.test.ts", "-t", "refuses special file permissions"],
         "synthetic mode refusal",
     ),
+    "2475-mask": (
+        "src/plugins/claude-native-selected.ts",
+        "invalid hook copy mask", "synthetic receipt mask refusal",
+        [*vitest, "src/plugins/claude-native.test.ts", "-t", "refuses a receipt mask"],
+        "synthetic receipt mask refusal",
+    ),
+    "2475-exec": (
+        "src/plugins/claude-native-selected.ts",
+        "    mode: file.mode & ~hookCopyMask,",
+        "    mode: file.mode & ~hookCopyMask & ~0o077,",
+        [*vitest, "src/plugins/claude-native.test.ts", "-t", "keeps a signed executable hook mode"],
+        "keeps a signed executable hook mode",
+    ),
     "2393": (
         "hooks/lib/pr-command-target.py", "deadline = time.monotonic() + 5", "deadline = time.monotonic() + 4",
         ["bash", "hooks/checks/pr-merge-preflight.test.sh"], "AssertionError",

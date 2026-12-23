@@ -39,7 +39,11 @@ jobs:
           node-version-file: .node-version
       - run: npm ci
       - name: Verify the missing runtime case on main with local-only Git
-        run: GIT_ALLOW_PROTOCOL=file npx vitest run src/mcp/mcp-git-install.test.ts -t 'after the cache is gone'
+        run: |
+          fixture_bin="$(mktemp -d)"
+          printf '%s\n' '#!/bin/sh' 'GIT_ALLOW_PROTOCOL=file exec /usr/bin/git "$@"' > "$fixture_bin/git"
+          chmod 755 "$fixture_bin/git"
+          PATH="$fixture_bin:$PATH" npx vitest run src/mcp/mcp-git-install.test.ts -t 'after the cache is gone'
   controls:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -49,7 +53,7 @@ jobs:
       matrix:
         issues:
           - '2489 2486 2477'
-          - '2475 2393 2362'
+          - '2475 2475-mask 2475-exec 2393 2362'
           - '2361 2360 2359'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

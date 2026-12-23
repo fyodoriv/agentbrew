@@ -89,7 +89,7 @@ Required fields per hook:
   events gets one entry per event, each with its own ID (the `perf-record`
   hooks do this).
 - `script`: path relative to `hooks/`.
-- `tier`: `deterministic`. The LLM verifier tier was retired because `claude --print` takes about 10 seconds per call, far past a hook budget, and every verifier failed open.
+- `tier`: `deterministic` or `local-judge`. Local judges run only on selected events and warn on the result.
 - `verdict`: `allow`, `block`, `warn`, or `mutate`. Use `allow` for a hook that only records or schedules work and never warns, such as `perf-record`.
 
 Optional fields:
@@ -122,6 +122,47 @@ State hooks (from `state.yaml` / Agentfile) and manifest hooks merge per hook,
 not per group. Hooks that share an event and matcher land in one group, with
 state hooks first. A manifest hook is dropped only when a state hook has the
 same event, matcher, and command.
+
+## Local-model judges
+
+Claude Code can use Ollama to check long Stop replies, questions from
+`AskUserQuestion`, and drafts sent as the user. Short replies skip the
+model. Edit calls and ordinary Bash commands skip it too. Draft checks cover
+literal `gh pr comment`, `gh issue comment`, and `gh pr review` bodies, chat
+send commands, and supported MCP message fields.
+
+Enable the hooks in `~/.config/agentbrew/hooks-overlay/manifest.yaml`. Add these
+IDs to the existing `enabled:` list:
+
+```yaml
+enabled:
+  - judge-plain-language-stop
+  - judge-ask-full-context
+  - judge-draft-as-user
+  - judge-draft-as-user-mcp
+```
+
+On your Mac, set Ollama to local-only mode, install `qwen3:4b`, start the
+server, and run `agentbrew sync --only hooks`. The hooks connect to
+`http://127.0.0.1:11434` by default. Set `AGENTBREW_JUDGE_OLLAMA_URL` for a
+different loopback port and `AGENTBREW_JUDGE_MODEL` to select a local model.
+See [Ollama structured outputs](https://docs.ollama.com/capabilities/structured-outputs)
+and the [Claude Code hook reference](https://code.claude.com/docs/en/hooks).
+
+The hooks warn and preserve exit status 0. PreToolUse warnings add context
+to Claude. Stop warnings go to stderr. If the server fails, returns invalid
+JSON, or takes 3 seconds, the hook lets the action continue. The
+`judge-perf/YYYY-MM.jsonl` log under `${XDG_STATE_HOME:-$HOME/.local/state}/agentbrew`
+records the model, outcome and latency in milliseconds. Set
+`AGENTBREW_JUDGE_PERF_LOG=0` to turn it off.
+
+Run `heavy-run node scripts/eval-local-judges.mjs` to replay synthetic
+verdicts and check the hook wiring. Run the same command with
+`--live --model qwen3:4b` to measure model accuracy, false alarms and
+median latency per judge. Require at least 90% accuracy, at most 10% false
+alarms and a median of at most 2 seconds. If accuracy is below 80%, try
+`qwen3:8b`. If that also scores below 80%, keep the model hooks disabled
+and use deterministic checks.
 
 ## Sync targets
 

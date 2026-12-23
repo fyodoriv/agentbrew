@@ -86,7 +86,7 @@ describe("docs name current rule places", () => {
     const cited = new Set<string>();
 
     for (const paragraph of rules.split(/\n(?=- |\n|#)/)) {
-      const references = paragraph.matchAll(/\bhooks? `[a-z0-9-]+`(?:, `[a-z0-9-]+`)*/g);
+      const references = paragraph.matchAll(/\bhooks? `[a-z0-9-]+`(?:, `[a-z0-9-]+`)*/gi);
       for (const [reference] of references) {
         expect(paragraph.trim().split("\n"), reference).toHaveLength(1);
         for (const [, id] of reference.matchAll(/`([a-z0-9-]+)`/g)) {

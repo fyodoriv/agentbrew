@@ -3,8 +3,9 @@ import { parse } from "@iarna/toml";
 import semver from "semver";
 import { sync as writeFileSync } from "write-file-atomic";
 import { type CatalogMcpServer, loadCatalog } from "../catalog/types.js";
+import { loadAgentDefinitions } from "../core/agents.js";
 import { logSkipped } from "../core/logger.js";
-import { AGENT_DEFINITIONS, type AgentConfig, type McpServer } from "../types.js";
+import type { AgentConfig, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 import { readGooseYaml, readMcpJsonStrict, reportMcpConfigReadFailure, writeGooseYaml, writeMcpJson } from "./mcp.js";
 
@@ -323,7 +324,7 @@ export function sweepCatalogPins(options: CatalogPinSweepOptions = {}): CatalogP
     ? new Set(detected.filter((agent) => agent.detected).map((agent) => agent.name))
     : undefined;
   const results: CatalogPinFileResult[] = [];
-  for (const agent of AGENT_DEFINITIONS) {
+  for (const agent of loadAgentDefinitions()) {
     if (!agent.mcpConfig) continue;
     if (detectedNames && !detectedNames.has(agent.name)) continue;
     const path = expandHome(agent.mcpConfig);
@@ -376,7 +377,7 @@ export function outdatedPinsInUnmanagedAgents(
 ): CatalogPinFileResult[] {
   const unmanaged = new Set(agents.filter((agent) => agent.detected === false).map((agent) => agent.name));
   const results: CatalogPinFileResult[] = [];
-  for (const agent of AGENT_DEFINITIONS) {
+  for (const agent of loadAgentDefinitions()) {
     if (!agent.mcpConfig || !unmanaged.has(agent.name)) continue;
     const path = expandHome(agent.mcpConfig);
     if (!existsSync(path)) continue;

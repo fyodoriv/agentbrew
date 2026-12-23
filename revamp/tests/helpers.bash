@@ -1615,6 +1615,19 @@ clean_goals_28d() {
     and .finished >= $since and .finished <= $today and (.skill_edits | type) == "number" and .skill_edits == 0)] | length' "$GOAL_LOG" 2>/dev/null
 }
 
+# Read the local perf log for the upkeep report and the rolling effort gauge.
+PERF_DIR="${REVAMP_PERF_DIR:-${XDG_STATE_HOME:-$HOME_DIR/.local/state}/agentbrew/perf}"
+perf_rows() {
+  local files=("$PERF_DIR"/*.jsonl)
+  [ ! -e "${files[0]}" ] || cat "${files[@]}"
+}
+PERF_ROWS_JQ='def utc_seconds: sub("\\.[0-9]+Z$"; "Z") | fromdate;
+  def perf_rows: inputs | objects | select(.ts | type == "string")
+    | (try (.ts | utc_seconds) catch empty) as $time | . + {time: $time, day: (.ts[:10])};
+  def tool_time: select(.ev == null and (.ms | type == "number") and .ms >= 0 and .ms < 1800000
+    and .agent == null and .bg != true);
+  def hours: (map(.ms) | add // 0) / 3600000;'
+
 upkeep_json() {
   command -v upkeep-report >/dev/null 2>&1 || { red "no upkeep-report command"; return; }
   local out

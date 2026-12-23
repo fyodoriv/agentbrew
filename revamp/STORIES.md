@@ -249,7 +249,9 @@ A hand check: with a Claude-format `.mcp.json` added next to `mcp.json` (server 
 - Each row is one complete ISO week (Monday to Sunday, UTC), for all four repos together and for each repo under `repos`.
 - `gross` counts upkeep commits on each repo's default branch (`origin/HEAD`). An upkeep commit has a conventional `fix` or `chore` subject.
 - `bot` is the part of `gross` that a `[bot]` author made. `revamp` is the part scoped `(revamp)`. `self_made` is `gross - bot - revamp`.
-- `agent_hours` is main-thread tool time from the agent perf log, without calls over 30 min. A week that starts before the log is `null`, not 0.
+- `agent_hours` is main-thread tool time from the agent perf log, excluding calls of 30 min or more. A week that starts before the log is `null`, not 0.
+- `merged_prs` counts PRs by GitHub merge date in UTC. `agent_hours_per_merge` divides tool hours by merged PRs before rounding. Both fields appear for all repos together and for each repo. Missing GitHub counts are `null` and listed under `gaps`. Missing perf evidence or zero merges also leaves the ratio `null`.
+- `.baseline.agent_hours_per_merge` divides total tool hours by total merges across the 8 baseline weeks when those weeks have the required evidence.
 - `--ci` adds `ci_wall_minutes`: the wall minutes of completed workflow runs, queue time included. This is the formula of `ci_minutes_per_merge_7d`, not billed runner minutes. It reads every run from GitHub, so it is slow (about a minute a week for agentbrew).
 - `baseline` sums the 8 weeks before the locked cutoff and gives `self_made_per_4w` and `net_per_4w` (net is `gross - bot`, the S04 number). `last_4w` sums the latest 4 complete weeks. `baseline` is `null` until the cutoff is locked.
 - `gaps` names each column that has no data source yet: owner minutes, owner-requested jobs, and billed runner minutes. The report never shows these as 0.

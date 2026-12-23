@@ -65,6 +65,7 @@ commits_7d_human|Commits per week
 open_prs_older_7d|Open PRs older than a week
 reverted_merges_14d_pct|Reverted merges, % (14 days)
 ci_runner_min_per_merge_7d|CI runner minutes per merged PR
+agent_hours_per_merge_7d|Agent hours per merged PR
 owner_decisions_open|Decisions waiting on you
 owner_decisions_overdue|Decisions past their due date
 upkeep_baseline_weeks|Baseline weeks before the first rule (of 8)

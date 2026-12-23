@@ -515,12 +515,12 @@ g_open_prs_older_7d() {
 g_reverted_merges_14d_pct() {
   # Revert commits on the default branch per merged PR, 14 days (DORA change failure proxy).
   # GitHub's revert button says "Revert ..."; our own commits use the conventional
-  # "revert:" header. Both count.
+  # revert headers, including optional scopes and breaking-change markers.
   local r n=0 m log
   for r in "${TOOL_REPOS[@]}"; do
     need_repo "$r" 2>/dev/null || return 1
     log="$(git -C "$r" log "$GIT_REF" --since="$(days_ago 14)" --format='%s' 2>/dev/null)" || return 1
-    n=$((n + $(grep -cE '^Revert |^revert:' <<<"$log" || true)))
+    n=$((n + $(grep -cE '^Revert |^revert(\([^)]+\))?!?:' <<<"$log" || true)))
   done
   m="$(g_prs_merged_14d)" || return 1
   [ "${m:-0}" -gt 0 ] || return 1

@@ -29,8 +29,8 @@
 # **State** (session-file scope, shared with goal-set-loads-run-goal):
 # `<session_id>.pending` exists from `/goal <condition>` until a valid
 # contract file is written or `/goal clear` runs. `<session_id>.contract.md`
-# holds the contract; goal-set-loads-run-goal deletes contract files older
-# than seven days. A pending marker older than one day is stale: this hook
+# holds the contract until this session starts a different goal or clears it.
+# A pending marker older than one day is stale: this hook
 # deletes it and allows the edit. Nothing else reads or writes these files.
 #
 # **Bypass**: `HOOK_BYPASS_GOAL_CONTRACT_BEFORE_EDIT=1`

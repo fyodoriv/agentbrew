@@ -38,7 +38,7 @@
 # `<state dir>/<session_id>.pending` and names `<session_id>.contract.md` in
 # the context, so goal-contract-before-edit can hold file edits until the
 # contract is saved there. A new goal or `/goal clear` removes the prior
-# goal's frozen paths file. This hook also prunes old contract files. See
+# goal's frozen paths file. Other sessions keep their goal state. See
 # goal-contract-before-edit.sh for the rest of the lifecycle.
 
 set -euo pipefail
@@ -128,7 +128,6 @@ if [ -n "$SESSION_ID" ] && mkdir -p "$STATE_DIR" 2>/dev/null; then
   # The owner's words for the judge prompts; goal-judges-before-stop
   # rewrites this file from the transcript if it differs.
   printf '%s\n' "$CONDITION" >"$STATE_DIR/$SESSION_ID.owner.md" 2>/dev/null || true
-  find "$STATE_DIR" \( -name '*.contract.md' -o -name '*.retro.md' -o -name '*.stopblocks' -o -name '*.judgeblocks' -o -name '*.judgewaits' -o -name '*.owner.md' -o -name '*.gitbase' \) -mtime +7 -delete 2>/dev/null || true
 fi
 
 log_decision "$HOOK_ID" "warn" "goal set: added run-goal context"

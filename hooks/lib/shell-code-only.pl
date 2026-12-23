@@ -54,8 +54,15 @@ sub quoted {
 sub pr_heredoc {
   my ($offset) = @_;
   my ($before) = substr($out, 0, $offset) =~ /([^;&|()\n]*)\z/;
-  my ($after) = substr($out, $offset) =~ /\A([^;&|()\n]*)/;
+  my $tail = substr($out, $offset);
+  my ($after) = $tail =~ /\A([^;&|()\n]*)/;
   my $call = $before . $after;
+  # A bare cat passes this literal heredoc directly to gh. Other pipes may
+  # change the text, so only inspect the stdin of the immediate receiver.
+  if ($call =~ /\A[ \t]*cat[ \t]*<<[ \t]*\z/ &&
+      substr($tail, length $after) =~ /\A\|([ \t]*(?:[A-Za-z_]\w*=\S+[ \t]+)*(?:command[ \t]+)?gh[ \t]+[^;&|()\n]*)/) {
+    $call = $1;
+  }
   my $gflag = qr/(?:-R=?\s*[^\s;&|()]+|--[A-Za-z][A-Za-z-]*(?:=[^\s;&|()]+|\s+[^\s;&|()]+)?)/;
   return 0 unless $call =~ /\bgh(?:\s+$gflag)*\s+pr(?:\s+$gflag)*\s+(?:create|edit)\b/;
   return $call =~ /\s(?:--body-file(?:=|\s+)|-F\s*)-(?=\s|<|$)/;

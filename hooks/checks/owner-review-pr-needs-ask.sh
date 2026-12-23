@@ -57,7 +57,7 @@ SESSION_ID="$(json_get "${INPUT:-{\}}" '.session_id')"
 [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ] || verdict_bypass "$HOOK_ID" "no transcript"
 case "$SESSION_ID" in "" | *[!A-Za-z0-9_-]*) SESSION_ID="unknown" ;; esac
 
-MARK_RE='^[[:blank:]]*((#{1,6}|[-*])[[:blank:]]+)?(\*\*)?(needs owner review|owner should review|do not merge without the owner)(\*\*)?([[:blank:]:.(]|$)'
+MARK_RE="^[[:blank:]]*((#{1,6}|[-*]|[0-9]+[.)])[[:blank:]]+)?(\*\*)?(needs owner review|owner should review|do not merge without the owner|owner['’]s review required)(\*\*)?([[:blank:]:.(]|$)"
 # Negated phrases ("does not need the owner's review") do not mark a PR.
 NEG_RE="(does not|doesn.t|do not|don.t|no|not|never|without)( need| needs| require| requires)?( an?| the)? (owner review|owner.s review|owner should review)"
 

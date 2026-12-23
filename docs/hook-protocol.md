@@ -1314,10 +1314,12 @@ Use `HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP=1` to bypass this reminder.
 
 `owner-review-pr-needs-ask` (Stop) finds each PR that the session created
 or edited with `gh pr create` or `gh pr edit` when a title or body line starts
-with an explicit marker such as `Needs owner review` or `Owner should review`.
+with an explicit marker such as `Needs owner review` or `Owner's review required`.
+A heading, numbered list item, or bold marker also counts.
 A sentence that quotes the rule does not mark a PR. Global flags such as
 `gh -R owner/repo pr create` still count. The hook uses the shared body reader
-for inline text, `-F`, `--body-file`, and `--body "$(cat body.md)"`. A file
+for inline text, `-F`, `--body-file`, and `--body "$(cat body.md)"`. A literal
+heredoc piped directly from `cat` to `gh pr edit -F -` also counts. A file
 read at Stop must still be readable.
 A PR that `gh pr view` reports as merged is skipped. Each other one must be
 put to the owner before the

@@ -1,8 +1,10 @@
+import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { syncSkills } from "../sync/skills-sync.js";
+import { createSilentLogger } from "../core/logger.js";
+import { syncSkills, syncSkillsOrThrow } from "../sync/skills-sync.js";
 import { installSkill, isAlreadyInstalled } from "./install-skill.js";
 import { installOrcaSkill, refreshOrcaSkills } from "./orca-skills.js";
 import { loadBaseCatalog } from "./types.js";
@@ -35,9 +37,15 @@ const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
 const [, , family, action, selector, ...args] = process.argv;
+if (process.env.FIXTURE_ORCA_NO_JSON && args.includes("--json")) {
+  console.error("unknown option --json");
+  process.exit(1);
+}
 assert.equal(family, "skills");
 assert.ok(action === "install" || action === "update");
 assert.equal(selector, action === "install" ? "--skill" : "--all");
+assert.ok(!args.includes("--force"), "Bundled skill operations must preserve edits");
+if (action === "install") assert.equal(args[0], "orca-cli");
 assert.ok(args.includes("--json"));
 assert.equal(process.env.ORCA_PAIRING_CODE, undefined);
 assert.equal(process.env.ORCA_ENVIRONMENT, undefined);
@@ -67,6 +75,17 @@ describe("Orca skills catalog source", () => {
     const skills = loadBaseCatalog().skills.filter((skill) => skill.source === "orca-bundled");
     expect(skills).toEqual(expect.arrayContaining([expect.objectContaining({ name: "orca-cli", recommended: false })]));
     expect(skills.every((skill) => !skill.recommended)).toBe(true);
+  });
+
+  it.each(
+    [
+      ["--skill", "wrong-skill", "--json"],
+      ["--skill", "orca-cli", "--json", "--force"],
+    ].map((args) => ({ args })),
+  )("rejects invalid fixture install arguments $args", ({ args }) => {
+    bundle("release-1");
+    const result = spawnSync(join(bin, "orca"), ["skills", "install", ...args], { encoding: "utf-8" });
+    expect(result.status).toBe(1);
   });
 
   it("installs the selected guide and refreshes both scopes from the replacement CLI", async () => {
@@ -118,7 +137,7 @@ describe("Orca skills catalog source", () => {
     expect(readFileSync(globalSkill, "utf-8")).toBe("release-1");
   });
 
-  it("reports a failed global refresh and still refreshes the project", async () => {
+  it("skips a failed global refresh and still refreshes the project", async () => {
     bundle("release-1");
     await installOrcaSkill("orca-cli");
     await installOrcaSkill("orca-cli", cwd);
@@ -127,12 +146,29 @@ describe("Orca skills catalog source", () => {
     vi.stubEnv("FIXTURE_ORCA_FAIL_GLOBAL", "1");
     const changedDir = vi.spyOn(process, "cwd").mockReturnValue(cwd);
     try {
-      await expect(syncSkills({ quiet: true })).resolves.toMatchObject({ failed: 1 });
+      await expect(syncSkills({ quiet: true })).resolves.toMatchObject({ failed: 0 });
     } finally {
       changedDir.mockRestore();
     }
     expect(readFileSync(globalSkill, "utf-8")).toBe("release-1");
     expect(readFileSync(localSkill, "utf-8")).toBe("release-2");
+  });
+
+  it("warns once and lets sync continue when Orca rejects JSON output", async () => {
+    bundle("release-1");
+    await installOrcaSkill("orca-cli");
+    await installOrcaSkill("orca-cli", cwd);
+
+    vi.stubEnv("FIXTURE_ORCA_NO_JSON", "1");
+    const changedDir = vi.spyOn(process, "cwd").mockReturnValue(cwd);
+    const logger = createSilentLogger();
+    const warn = vi.spyOn(logger, "warn");
+    try {
+      await expect(syncSkillsOrThrow({ quiet: true }, { logger })).resolves.toBeUndefined();
+    } finally {
+      changedDir.mockRestore();
+    }
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/update Orca/i));
   });
 
   it("uses native installation and refresh through catalog and skills sync", async () => {

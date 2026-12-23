@@ -266,7 +266,8 @@ Orca writes the shared copies and links for the agents it detects.
 Outside Orca on Linux, put `orca-ide` on your `PATH`.
 `agentbrew sync --only skills` asks Orca to refresh existing bundled copies
 for your user and current project. Orca keeps customized copies and reports
-skips. To inspect a skip or verify the match, run
+skips. If Orca cannot refresh its skills, Agentbrew warns and continues syncing.
+To inspect a skip or verify the match, run
 `orca skills update --all --dry-run`. Add `--local` for project copies.
 See the [browser routing rule](templates/AGENTS.md#browser-work) for which
 skill to use in each session.

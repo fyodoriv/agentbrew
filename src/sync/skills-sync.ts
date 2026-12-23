@@ -1062,7 +1062,7 @@ function protectUnavailableSkillEntries(
  *  data-driven via {@link buildDeployTargets}). */
 export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>): Promise<SkillsSyncResult> {
   const { quiet, verbose, dryRun, log } = parseSyncConfig(options, ctx);
-  const orcaFailures = dryRun ? 0 : await syncOrcaSkills(log, quiet);
+  if (!dryRun) await syncOrcaSkills(log, quiet);
 
   // ── Read and pure diff phases ───────────────────────────────────────────
   const _state = ctx?.state ? ctx.state.load() : loadState();
@@ -1073,7 +1073,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     return {
       agentCount: 0,
       skillCount: 0,
-      failed: orcaFailures,
+      failed: 0,
       bySource: {},
       vendorNeutral: false,
       skipped: {},
@@ -1169,7 +1169,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
   return {
     agentCount: detectedAgents.length,
     skillCount: allSkills.size,
-    failed: targetResults.reduce((count, target) => count + target.failed, orcaFailures),
+    failed: targetResults.reduce((count, target) => count + target.failed, 0),
     bySource,
     vendorNeutral: vendorNeutralEnabled,
     skipped: skippedByTarget,
@@ -1187,17 +1187,11 @@ export async function syncSkillsOrThrow(options?: SyncOptions, ctx?: Partial<Con
   if (failed > 0) throw new Error(`Skill deployment failed. Failed operations (${failed}).`);
 }
 
-async function syncOrcaSkills(log: Logger, quiet: boolean): Promise<number> {
+async function syncOrcaSkills(log: Logger, quiet: boolean): Promise<void> {
   const results = await refreshOrcaSkills();
-  let failed = 0;
-  for (const { scope, summary } of results) {
-    if (!summary) {
-      const args = scope === "project" ? " --local" : "";
-      log.error(
-        `Orca failed to refresh ${scope} skills. Use the Orca CLI with \`skills update --all${args} --dry-run\` to inspect.`,
-      );
-      failed++;
-    }
+  const skippedScopes = results.filter(({ summary }) => !summary).map(({ scope }) => scope);
+  if (skippedScopes.length) {
+    log.warn(`Skipped Orca skill refresh (${skippedScopes.join(", ")}). Update Orca and rerun skills sync.`);
   }
   if (!quiet && results.some(({ summary }) => summary?.changedCount)) log.log("  Refreshed bundled Orca skills.");
   if (results.some(({ summary }) => summary?.leftAloneCount)) {
@@ -1205,7 +1199,6 @@ async function syncOrcaSkills(log: Logger, quiet: boolean): Promise<number> {
       "Orca kept existing skill copies. Use the Orca CLI with `skills update --all --dry-run` to inspect them. Add `--local` for project copies.",
     );
   }
-  return failed;
 }
 
 interface LogSyncOutputOpts {

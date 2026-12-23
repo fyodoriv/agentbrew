@@ -61,19 +61,29 @@ with open(sys.argv[1], "rb") as transcript, mmap.mmap(
 PY
 }
 
-# The call IDs already reported, one JSON string per line, per transcript.
+# The call IDs already reported, one per line, per transcript. jq reads them as
+# a file: a long list does not fit in one argument. A half-written line matches
+# no call.
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/agentbrew/$HOOK_ID"
 STATE_FILE="$STATE_DIR/$(printf '%s' "$TRANSCRIPT" | cksum | tr -c '0-9\n' '-')"
-REPORTED="$(hook_jq -nc '[inputs]' "$STATE_FILE" 2>/dev/null)"
+readonly KEEP_IDS=200
+SEEN="$STATE_FILE"
+[ -f "$SEEN" ] || SEEN=/dev/null
 
 FOUND="$(reverse_messages 2>/dev/null |
-  hook_jq -L "$__HOOK_LIB_DIR" -nc --argjson reported "${REPORTED:-[]}" \
+  hook_jq -L "$__HOOK_LIB_DIR" -nc --rawfile reported "$SEEN" \
     -f "$__HOOK_LIB_DIR/retry-failed-before-stop.jq" 2>/dev/null)"
 [ -n "$FOUND" ] || verdict_allow "$HOOK_ID" "no unreported failures"
 REASON="$(printf '%s' "$FOUND" | hook_jq -r '.reason')"
-# A state write failure only means one more reminder later.
+# Keep the newest IDs. The empty line ends a half-written one. A state write
+# failure only means one more reminder later.
 mkdir -p "$STATE_DIR" 2>/dev/null &&
-  printf '%s' "$FOUND" | hook_jq -c '.ids[]' >>"$STATE_FILE" 2>/dev/null
+  {
+    cat "$SEEN"
+    echo
+    printf '%s' "$FOUND" | hook_jq -r '.ids[] | select(contains("\n") | not)'
+  } 2>/dev/null | grep . | tail -n "$KEEP_IDS" >"$STATE_FILE.$$" &&
+  mv -f "$STATE_FILE.$$" "$STATE_FILE"
 
 # shellcheck disable=SC2016
 hook_jq -nc --arg reason "$REASON" '{decision: "block", reason: $reason}' || exit 0

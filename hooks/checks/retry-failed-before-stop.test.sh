@@ -106,10 +106,13 @@ check "Test 3c MCP text failure → block ($OUT)" "$(printf '%s' "$OUT" | jq -es
 OUT="$(run_hook "$T3" false)"
 check "Test 3d explicit Bash failure → block ($OUT)" "$(printf '%s' "$OUT" | jq -es '.[0] | .decision=="block" and (.reason|contains("Bash"))' >/dev/null 2>&1 && echo 0 || echo 1)"
 
-OUT="$(run_hook "$T1" true)"
+# A fresh transcript for each: T1's calls are already reported.
+cp "$T1" "$TMP/active.jsonl"
+OUT="$(run_hook "$TMP/active.jsonl" true)"
 check "Test 4 stop_hook_active → allow ($OUT)" "$([ -z "$OUT" ] && echo 0 || echo 1)"
 
-OUT="$(HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP=1 run_hook "$T1" false)"
+cp "$T1" "$TMP/bypass.jsonl"
+OUT="$(HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP=1 run_hook "$TMP/bypass.jsonl" false)"
 check "Test 5 bypass → allow ($OUT)" "$([ -z "$OUT" ] && echo 0 || echo 1)"
 
 T6="$TMP/clean.jsonl"
@@ -319,6 +322,21 @@ check "Test 22b a later stop stays quiet about the same call ($OUT)" "$?"
 } >>"$T22"
 OUT="$(run_hook "$T22" false)"
 check "Test 22c a new failure blocks and names only itself ($OUT)" "$(printf '%s' "$OUT" | jq -e '.decision=="block" and (.reason|contains("Query") and (contains("Bash")|not))' >/dev/null 2>&1 && echo 0 || echo 1)"
+
+# The reported list stays short, and a half-written entry hides no other one.
+T23="$TMP/long-list.jsonl"
+{
+  user "run many checks"
+  call t1 Bash '{"command":"false"}'
+  result t1 true "Exit code 1"
+} >"$T23"
+STATE="$XDG_STATE_HOME/agentbrew/retry-failed-before-stop/$(printf '%s' "$T23" | cksum | tr -c '0-9\n' '-')"
+awk 'BEGIN { for (i = 0; i < 500; i++) print "old" i; printf "half-writ" }' >"$STATE"
+OUT="$(run_hook "$T23" false)"
+check "Test 23a a new failure blocks past a half-written entry ($OUT)" "$(printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null 2>&1 && echo 0 || echo 1)"
+check "Test 23b only the newest 200 ids stay" "$([ "$(grep -c . "$STATE")" = 200 ] && [ "$(tail -n 1 "$STATE")" = t1 ] && echo 0 || echo 1)"
+OUT="$(run_hook "$T23" false)" && [ -z "$OUT" ]
+check "Test 23c the reported call stays quiet ($OUT)" "$?"
 
 echo ""
 echo "retry-failed-before-stop.sh: $PASS passed, $FAIL failed"

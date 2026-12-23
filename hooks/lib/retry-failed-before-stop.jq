@@ -41,7 +41,7 @@ def unique_by_id: group_by(.id) | map(select(length == 1) | .[0]) | INDEX(.id);
     | $unique_results[$c.id] as $r
     | select($r != null) | { i: $i, id: $c.id, name: $c.name, input: $c.input, failed: $r.failed, denied: $r.denied } ] as $done
 | [ $done[] | select(.failed and (.denied | not)) | . as $f
-    | select(any($reported[]; . == $f.id) | not)
+    | select(any($reported | split("\n")[]; . == $f.id) | not)
     | select(any($done[];
         .i > $f.i and .name == $f.name and (.name | valid_tool_name)
         and ($f.input | type == "object") and (.input | type == "object")

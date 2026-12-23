@@ -297,7 +297,7 @@ g_task_issues_missing_fields() {
 }
 # A pending app is still searchable. A broken migration invalidates both gauges.
 app_migration_status() {
-  git -C "$2" cat-file -e HEAD:TASKS.md 2>/dev/null && return 1
+  task_file_migrated "$1" "$2" 2>/dev/null || return
   [ "$(app_backend "$2")" = github-issues ] || return 1
   verified_task_rows "$1" >/dev/null 2>&1 || return 2
 }

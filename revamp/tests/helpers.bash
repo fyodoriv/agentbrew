@@ -60,7 +60,7 @@ CAREERBREW="${REVAMP_CAREERBREW:-$APPS/careerbrew}"
 TOOL_REPOS=("$AGENTBREW" "$DOTFILES" "$TASKSMD" "$CAREERBREW")
 read -r -a GH_REPOS <<<"${REVAMP_GH_REPOS:-fyodoriv/agentbrew fyodoriv/dotfiles fyodoriv/careerbrew tasksmd/tasks.md}"
 read -r -a PLAN_REPOS <<<"${REVAMP_PLAN_REPOS:-fyodoriv/agentbrew fyodoriv/dotfiles}"
-read -r -a TASKS_APPS <<<"${REVAMP_TASKS_APPS:-comic-studio sidequest cashcast}"
+read -r -a TASKS_APPS <<<"${REVAMP_TASKS_APPS:-comic-studio sidequest cashcast cashcast-public}"
 REVAMP_DIR="$(cd "$(dirname "${BATS_TEST_FILENAME:-${BASH_SOURCE[0]}}")/.." && pwd)"
 MANIFEST="${REVAMP_MANIFEST:-$REVAMP_DIR/replacements.tsv}"
 DECISIONS="${REVAMP_DECISIONS:-$REVAMP_DIR/decisions.tsv}"
@@ -118,7 +118,7 @@ read -r -a AGENT_ENVS <<<"${REVAMP_AGENT_ENVS:-claude-code codex opencode orca k
 # What the agent-config restore rehearsal must cover (plan: "If something goes wrong").
 # A target that does not exist on this Mac is deferred to the first Mac that has it.
 read -r -a RESTORE_TARGETS <<<"${REVAMP_RESTORE_TARGETS:-.claude .claude.json .codex .config/opencode .kiro}"
-# GitHub owner of the three app repos (S07 reads their issues).
+# GitHub owner of the app repos (S07 reads their issues).
 APP_GH_OWNER="${REVAMP_APP_GH_OWNER:-fyodoriv}"
 # Pages of the daily report: the stable private page (task #1671). Empty = any claude.ai artifact page.
 DAILY_REPORT_URL="${REVAMP_DAILY_REPORT_URL:-}"
@@ -1871,15 +1871,26 @@ story_S06() {
   if command -v tasks-md >/dev/null 2>&1; then check_issue_body_lint || return; fi
 }
 
-# Owner answer Q3 (2026-12-07): issues everywhere. Each app tracks no TASKS.md,
-# declares the github-issues backend, calls no npm tasks.md package, and the
-# migration record maps every open task of its last TASKS.md to its own issue.
+# Owner answer Q3 (2026-12-07): each app moves its open tasks to GitHub Issues.
 task_app_path() {
-  if [ "$1" = cashcast ]; then
-    printf '%s' "${REVAMP_CASHCAST_PRIVATE:-$APPS/cashcast}"
-  else
-    printf '%s' "$APPS/$1"
-  fi
+  case "$1" in
+    cashcast) printf '%s' "${REVAMP_CASHCAST_PRIVATE:-$APPS/cashcast}" ;;
+    cashcast-public) printf '%s' "${REVAMP_CASHCAST_PUBLIC:-$APPS/cashcast}" ;;
+    *) printf '%s' "$APPS/$1" ;;
+  esac
+}
+
+# 0: ready for GitHub Issues, 1: file queue remains, 2: unreadable.
+task_file_migrated() {
+  local app="$1" r="$2" rc=0
+  git -C "$r" cat-file -e HEAD:TASKS.md 2>/dev/null || return 0
+  [ "$app" = cashcast-public ] || { red "$app still tracks TASKS.md"; return; }
+  git -C "$r" grep -q -e '^- \[ \] ' HEAD -- TASKS.md 2>/dev/null || rc=$?
+  case "$rc" in
+    0) red "$app still has an open task in TASKS.md" ;;
+    1) return 0 ;;
+    *) incomplete "cannot read the task pointer for $app" ;;
+  esac
 }
 
 # Borrow local objects, but read HEAD from the server. The gauges share one
@@ -1934,7 +1945,7 @@ story_S07() (
   trap 'rm -rf "$dir"' EXIT
   for app in "${TASKS_APPS[@]}"; do
     r="$(task_app_snapshot "$app" "$dir")" || return
-    git -C "$r" cat-file -e HEAD:TASKS.md 2>/dev/null && { red "$app still tracks TASKS.md"; return; }
+  task_file_migrated "$app" "$r" || return
     [ "$(app_backend "$r")" = github-issues ] || { red "$app does not declare task_backend: github-issues"; return; }
     rc=0
     app_uses_npm_tasks "$r" || rc=$?
@@ -1948,9 +1959,12 @@ story_S07() (
 )
 
 task_migration_ok() { # app repo -> 0 when every open task of the moved TASKS.md has its own issue with the five fields
-  local app="$1" r="$2" rows revs rev src mapped lost extra dup json bad
+  local app="$1" r="$2" rows revs rev src mapped lost extra dup json bad neutral
   local repo="$app"
-  [ "$app" != cashcast ] || repo=cashcast-private
+  case "$app" in
+    cashcast) repo=cashcast-private ;;
+    cashcast-public) repo=cashcast ;;
+  esac
   rows="$(verified_task_rows "$app")" || return
   revs="$(cut -f2 <<<"$rows" | sort -u)"
   [ "$(wc -l <<<"$revs" | tr -d ' ')" = 1 ] || { red "$app migration rows name more than one source commit"; return; }
@@ -1958,16 +1972,26 @@ task_migration_ok() { # app repo -> 0 when every open task of the moved TASKS.md
   [[ "$rev" =~ ^[a-f0-9]{4,40}$ ]] || { red "$app invalid source revision"; return; }
   src="$(git -C "$r" show "$rev:TASKS.md" 2>/dev/null)" || { red "$app source commit $rev has no TASKS.md"; return; }
   local removal parent
-  removal="$(git -C "$r" log --first-parent --diff-filter=D --no-renames -1 --format=%H HEAD -- TASKS.md)"
+  if [ "$app" = cashcast-public ]; then
+    # Pointer edits leave the open-task lines untouched.
+    removal="$(git -C "$r" log --first-parent --diff-merges=first-parent --no-patch \
+      -1 --format=%H -G '^- \[ \] ' HEAD -- TASKS.md 2>/dev/null)" \
+      || { incomplete "cannot read task migration history for $app"; return; }
+  else
+    removal="$(git -C "$r" log --first-parent --diff-filter=D --no-renames -1 --format=%H HEAD -- TASKS.md)"
+  fi
   parent="$(git -C "$r" rev-parse --verify "$removal^1" 2>/dev/null)"
   [ -n "$removal" ] && [ "$parent" = "$(git -C "$r" rev-parse --verify "$rev^{commit}")" ] \
-    || { red "$app source must be the commit before removal of TASKS.md"; return; }
+    || { red "$app source must be the commit before removal of the TASKS.md queue"; return; }
   src="$(sed -n 's/^- \[ \] //p' <<<"$src" | sort)"
   mapped="$(cut -f3 <<<"$rows" | sort)"
   lost="$(comm -23 <(printf '%s\n' "$src") <(printf '%s\n' "$mapped") | grep -c . || true)"
   extra="$(comm -13 <(printf '%s\n' "$src") <(printf '%s\n' "$mapped") | grep -c . || true)"
   [ "$lost" = 0 ] || { red "$app lost $lost of $(grep -c . <<<"$src") tasks in the move (no issue row)"; return; }
   [ "$extra" = 0 ] || { red "$app has $extra migration rows that match no task in $rev:TASKS.md"; return; }
+  awk -F'\t' -v app="$app" '
+    NF != 4 && !(app == "cashcast-public" && NF == 5 && $5 == "neutral") { exit 1 }
+  ' <<<"$rows" || { red "$app has an invalid migration row format"; return; }
   cut -f4 <<<"$rows" | grep -qvE '^[1-9][0-9]*$' && { red "$app has a migration row without an issue number"; return; }
   dup="$(cut -f4 <<<"$rows" | sort | uniq -d | head -1)"
   [ -z "$dup" ] || { red "$app maps two tasks to the same issue #$dup"; return; }
@@ -1982,9 +2006,13 @@ task_migration_ok() { # app repo -> 0 when every open task of the moved TASKS.md
   bad="$(jq -r --rawfile rows /dev/fd/3 '
     INDEX(.[]; .number | tostring) as $issues
     | $rows | split("\n")[] | select(length > 0) | split("\t")
-    | select($issues[.[3]].title != .[2]) | "#\(.[3])"
+    | select(.[4] != "neutral" and $issues[.[3]].title != .[2]) | "#\(.[3])"
   ' 3<<<"$rows" <<<"$json")" || { incomplete "$app could not compare migration titles"; return; }
   [ -z "$bad" ] || { red "$app mapped task title differs from issue $bad"; return; }
+  if [ "$app" = cashcast-public ]; then
+    neutral="$(awk -F'\t' '$5 == "neutral" { n++ } END { print n+0 }' <<<"$rows")"
+    printf '%s: %s neutral-title rows\n' "$app" "$neutral"
+  fi
 }
 
 is_native_exe() { [ -n "$1" ] && file -L "$1" 2>/dev/null | grep -qE 'Mach-O.*executable'; }

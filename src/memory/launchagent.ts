@@ -796,9 +796,11 @@ export function rollbackMemoryDaemonUpgrade(
     const plist = shellQuote(memoryPlistPath());
     return `${failure}; ${why}, so the old job was not loaded. Next: when no memory service process is left, run: launchctl unload ${plist} ; cp ${shellQuote(backupPath)} ${plist} && launchctl load ${plist}${data}`;
   };
-  const release = acquireMemoryDbLock();
-  if (!release) return notLoaded("a memory command is using the database");
+  let release: (() => void) | undefined;
   try {
+    // Inside the try: a throw here must still return, so maintenance loads again.
+    release = acquireMemoryDbLock();
+    if (!release) return notLoaded("a memory command is using the database");
     const pid = daemonProcessId();
     if (pid === undefined) return notLoaded("launchd could not show the new memory process");
     unloadPlist(memoryPlistPath());
@@ -814,16 +816,51 @@ export function rollbackMemoryDaemonUpgrade(
   } catch (error) {
     return `${failure}; restoring the previous job failed: ${launchctlErrorText(error)}. Saved copy: ${backupPath}. ${next}${data}`;
   } finally {
-    release();
+    release?.();
   }
 }
 
 /** True unless launchd shows that no maintenance run is active. */
 function maintenanceMayBeRunning(): boolean {
-  const job = probeLaunchctl(["print", `gui/${userInfo().uid}/${MEMORY_MAINTAIN_LABEL}`], 5_000);
+  let job: ReturnType<typeof probeLaunchctl>;
+  try {
+    job = probeLaunchctl(["print", `gui/${userInfo().uid}/${MEMORY_MAINTAIN_LABEL}`], 5_000);
+  } catch (error) {
+    if (!(error instanceof ProbeTimeoutError)) throw error;
+    return true;
+  }
   if (!job) return true;
   if (job.status === 113) return false;
   return job.status !== 0 || /^\tstate = running$/m.test(job.stdout);
+}
+
+const PRE_UPGRADE_KEEP = 3;
+
+/** Remove copies that a killed run left half written. The caller holds the database lock. */
+function removeUnverifiedCopies(dir: string): void {
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    if (/^pre-upgrade-.*\.sqlite\.unverified/u.test(name)) rmSync(join(dir, name), { force: true });
+  }
+}
+
+/**
+ * Keep `newest` and the next newest copies, so upgrades cannot fill the disk.
+ * An older copy goes only when it is readable and holds no more active rows than
+ * `newest`: after an upgrade that lost rows, it can be the only full copy.
+ */
+function prunePreUpgradeCopies(newest: string): void {
+  const dir = dirname(newest);
+  const older = readdirSync(dir)
+    .filter((name) => PRE_UPGRADE_DB.test(name) && name !== basename(newest))
+    .sort()
+    .reverse();
+  const rows = verifySqliteBackup(newest).activeCount;
+  if (rows === undefined) return;
+  for (const name of older.slice(PRE_UPGRADE_KEEP - 1)) {
+    const held = verifySqliteBackup(join(dir, name)).activeCount;
+    if (held !== undefined && held <= rows) rmSync(join(dir, name), { force: true });
+  }
 }
 
 /** A verified database copy that daily rotation keeps, because its name does not end in `.db`. */
@@ -833,11 +870,13 @@ function writePreUpgradeDbBackup(home: string): string | undefined {
   // Copy under another name first: a file with the pre-upgrade name is always verified.
   const unverified = `${dest}.unverified`;
   try {
+    removeUnverifiedCopies(dirname(dest));
     sqliteBackup(defaultMemoryDbPath(home), unverified);
     // Row counts only, never contents. A copy with fewer rows is not a backup.
     const rows = sqliteActiveCount(defaultMemoryDbPath(home));
     if (rows === undefined || !verifySqliteBackup(unverified, { minActiveCount: rows }).ok) return undefined;
     renameSync(unverified, dest);
+    prunePreUpgradeCopies(dest);
     return dest;
   } catch {
     return undefined;
@@ -923,7 +962,7 @@ function quietDatabaseForUpgrade(
     };
   };
   if (maintenanceMayBeRunning()) {
-    return giveUp("memory maintenance is running. Next: run `agentbrew sync` again when it ends");
+    return giveUp("memory maintenance is running or launchd could not say. Next: run `agentbrew sync` again later");
   }
   const maintain = maintainPlistPath();
   if (isPlistLoaded(MEMORY_MAINTAIN_LABEL)) {

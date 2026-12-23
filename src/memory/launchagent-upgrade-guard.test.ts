@@ -44,6 +44,7 @@ vi.mock("../core/launchctl.js", async (importOriginal) => ({
 import { ProbeTimeoutError, probeLaunchctl, runLaunchctl } from "../core/launchctl.js";
 import { fakePlutil, parsePlistXml } from "../test-utils/fake-plutil.js";
 import { MEMORY_PINNED_SPEC, MEMORY_UVX_ARGS } from "./constants.js";
+import * as guard from "./db-guard.js";
 import * as invoke from "./invoke.js";
 import {
   buildMaintainPlist,
@@ -1112,6 +1113,75 @@ describe("memory daemon upgrade guard", () => {
       expect(String(rows).trim()).toBe("1");
       expect(readFileSync(plist, "utf-8")).toBe(old);
       rmSync(bin, { recursive: true, force: true });
+    });
+
+    /** A synthetic pre-upgrade copy that holds `rows` active records. */
+    function writeCopy(name: string, rows: number): void {
+      const inserts = "INSERT INTO memories VALUES (NULL);".repeat(rows);
+      execFileSync("sqlite3", [
+        join(defaultMemoryBackupsDir(), name),
+        `CREATE TABLE memories (deleted_at TEXT); ${inserts}`,
+      ]);
+    }
+
+    it("keeps the 3 newest database copies and removes a killed copy (#2508)", () => {
+      installPinnedJob(OLD_PIN, true);
+      const dir = defaultMemoryBackupsDir();
+      const older = [1, 2, 3, 4].map((day) => `pre-upgrade-2020-01-0${day}.sqlite`);
+      const killed = "pre-upgrade-2020-01-05.sqlite.unverified";
+      for (const name of older) writeCopy(name, 1);
+      for (const name of [killed, `${killed}-wal`]) writeFileSync(join(dir, name), "synthetic");
+
+      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+
+      const newest = basename(result.upgradeDbBackup as string);
+      expect(preUpgradeCopies().sort()).toEqual([older[2], older[3], newest]);
+      expect(readdirSync(dir).filter((name) => name.includes(".unverified"))).toEqual([]);
+    });
+
+    it("keeps a fuller copy and an unreadable copy through three failed upgrades (#2508)", () => {
+      installPinnedJob(OLD_PIN, true);
+      const full = "pre-upgrade-2020-01-01.sqlite";
+      const unreadable = "pre-upgrade-2020-01-02.sqlite";
+      writeCopy(full, 3);
+      writeFileSync(join(defaultMemoryBackupsDir(), unreadable), "synthetic");
+
+      // The live database holds one row: fewer than the full copy.
+      const copies = [1, 2, 3].map(() => {
+        const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+        rollbackMemoryDaemonUpgrade(result.upgradeBackup as string, "synthetic failure");
+        return basename(result.upgradeDbBackup as string);
+      });
+
+      expect(preUpgradeCopies().sort()).toEqual([full, unreadable, ...copies]);
+    });
+
+    it("releases the database when launchd cannot say whether maintenance runs (#2508)", () => {
+      const old = installPinnedJob(OLD_PIN, true);
+      const probe = vi.mocked(probeLaunchctl).getMockImplementation();
+      vi.mocked(probeLaunchctl).mockImplementation((args, timeout) => {
+        if (args[1]?.endsWith(MEMORY_MAINTAIN_LABEL)) throw new ProbeTimeoutError("launchctl", 5_000);
+        return probe?.(args, timeout);
+      });
+
+      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+
+      expect(result.reason).toContain("memory upgrade did not start: memory maintenance is running or");
+      expect(readFileSync(plist, "utf-8")).toBe(old);
+      expect(changes()).toEqual([]);
+      expect(lockIsHeld()).toBe(false);
+    });
+
+    it("returns the failure when the rollback cannot take the lock (#2508)", () => {
+      installPinnedJob(OLD_PIN, true);
+      const upgraded = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      vi.spyOn(guard, "acquireMemoryDbLock").mockImplementation(() => {
+        throw new Error("synthetic lock error");
+      });
+
+      const reason = rollbackMemoryDaemonUpgrade(upgraded.upgradeBackup as string, "synthetic failure");
+
+      expect(reason).toContain("restoring the previous job failed: synthetic lock error");
     });
 
     it("leaves no pre-upgrade file when the copy fails half way (#2494)", () => {

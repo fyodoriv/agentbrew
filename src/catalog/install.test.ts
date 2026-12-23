@@ -64,12 +64,16 @@ vi.mock("../sync/rules-sync.js", () => ({
   saveSharedRules: vi.fn(),
 }));
 
+vi.mock("../sync/soft-update.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../sync/soft-update.js")>()),
+  indexSourceNow: vi.fn(() => true),
+}));
+
 vi.mock("./index-source.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("./index-source.js")>();
   return {
     ...original,
     getSourceCachePath: vi.fn(),
-    indexSourceNow: vi.fn(() => true),
     isSourceFailed: vi.fn(original.isSourceFailed),
     scanDirectoryForSkills: vi.fn(original.scanDirectoryForSkills),
   };
@@ -137,8 +141,9 @@ import { loadState, saveState } from "../state.js";
 import { formatSuggestion } from "../suggest.js";
 import { delegateMcpClientEdit, delegateMcpInstall, delegateMcpNew, readMcpmServer } from "../sync/mcp-delegate.js";
 import { addMcpServer } from "../sync/mcp-sync.js";
+import { indexSourceNow } from "../sync/soft-update.js";
 import { isBuiltInSkill } from "./builtin-skill.js";
-import { getSourceCachePath, indexSourceNow, isSourceFailed, scanDirectoryForSkills } from "./index-source.js";
+import { getSourceCachePath, isSourceFailed, scanDirectoryForSkills } from "./index-source.js";
 import { flushInstallSummary, install, RULES_REFRESH_HINT_COMMAND } from "./install.js";
 import { resetSourceFallbackAnnounced } from "./install-skill.js";
 import { mockSkillCacheExists } from "./mock-skill-cache-exists.js";

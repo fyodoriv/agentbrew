@@ -6,6 +6,7 @@ import { createContext } from "../core/context.js";
 import { existingText, jsonTextFor } from "../core/json-text-edit.js";
 import type { Logger } from "../core/logger.js";
 import { logSkipped } from "../core/logger.js";
+import { setTopLevelTomlStrings } from "../core/toml-value-edit.js";
 import { loadState } from "../state.js";
 import type { AgentConfig, ModelConfig, SyncOptions } from "../types.js";
 import { AGENT_DEFINITIONS } from "../types.js";
@@ -95,11 +96,6 @@ function readConfigFile(filePath: string, format: ModelConfig["format"]): Record
   return parsed as Record<string, unknown>;
 }
 
-function serializeConfigFile(config: Record<string, unknown>, format: ModelConfig["format"], filePath: string): string {
-  if (format === "toml") return TOML.stringify(config as TOML.JsonMap);
-  return jsonTextFor(existingText(filePath), config);
-}
-
 type TargetOutcome =
   | { kind: "updated"; changes: string[] }
   | { kind: "up-to-date" }
@@ -141,6 +137,7 @@ function syncSingleTarget(target: ModelTarget, run: ModelPlan): TargetOutcome {
   if (!config) return { kind: "skipped", reason: "config file is not a key/value object" };
 
   const changes: string[] = [];
+  const written: Array<[string, string]> = [];
   for (const setting of desiredSettings(target, model, run.defaultEffort)) {
     const current = getValueAtPath(config, setting.path);
     if (current === setting.value) continue;
@@ -148,12 +145,17 @@ function syncSingleTarget(target: ModelTarget, run: ModelPlan): TargetOutcome {
       return { kind: "skipped", reason: `key path '${setting.path}' blocked by a non-object value` };
     }
     changes.push(describeChange(setting.label, current, setting.value));
+    written.push([setting.path, setting.value]);
   }
   if (changes.length === 0) return { kind: "up-to-date" };
 
-  if (!run.dryRun) {
-    writeFileAtomicSync(filePath, serializeConfigFile(config, target.modelConfig.format, filePath), "utf-8");
-  }
+  // TOML is edited in place: a rewrite of the parsed object drops every comment (#1909).
+  const next =
+    target.modelConfig.format === "toml"
+      ? setTopLevelTomlStrings(readFileSync(filePath, "utf-8"), written)
+      : jsonTextFor(existingText(filePath), config);
+  if (next === undefined) return { kind: "skipped", reason: "cannot change the TOML file without losing its layout" };
+  if (!run.dryRun) writeFileAtomicSync(filePath, next, "utf-8");
   return { kind: "updated", changes };
 }
 

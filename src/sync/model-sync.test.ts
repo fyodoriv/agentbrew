@@ -126,6 +126,27 @@ describe("syncModels", () => {
     expect(readFileSync(path, "utf-8")).toBe(original.replace("claude-opus-4-8", "claude-5-fable-max"));
   });
 
+  it("keeps comments and layout in the Codex config.toml (#1909)", async () => {
+    const path = writeCodexConfig({});
+    const original = `# my settings
+model = "gpt-old" # pinned by hand
+
+[profiles.fast] # quick runs
+model = "gpt-mini"
+`;
+    writeFileSync(path, original);
+    vi.mocked(loadState).mockReturnValue(
+      stateWith({ agents: [agent("codex")], modelOverrides: { codex: "gpt-new" }, defaultEffort: "high" }),
+    );
+
+    await syncModels({ quiet: true });
+
+    // Only the model value changes; the missing effort key is added above the first table.
+    expect(readFileSync(path, "utf-8")).toBe(
+      original.replace('"gpt-old" # pinned by hand\n', '"gpt-new" # pinned by hand\nmodel_reasoning_effort = "high"\n'),
+    );
+  });
+
   it("writes TOML for codex using the per-agent override id", async () => {
     const path = writeCodexConfig({ mcpServers: { playwright: { command: "npx" } } });
     vi.mocked(loadState).mockReturnValue(

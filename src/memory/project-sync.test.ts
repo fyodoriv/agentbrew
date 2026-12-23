@@ -613,6 +613,85 @@ describe("stale file versions", () => {
     expect(second.result.results[0]).toMatchObject({ detail: "not-saved", notSure: 1 });
   });
 
+  describe("text that two files share", () => {
+    const part = (title: string, label: string) => `## ${title}\n${long(label)}`;
+    const shared = part("S", "shared fact");
+
+    /** Like the real service: one row per section, and identical text keeps only its first row. */
+    function sectionService() {
+      const service = fakeService();
+      const memoryClient: MemoryMcpClient = {
+        ...service.memoryClient,
+        memoryIngest: async ({ directoryPath, tags }) => {
+          for (const name of readdirSync(directoryPath).sort()) {
+            const source = join(directoryPath, name);
+            for (const section of readFileSync(source, "utf-8").split(/^(?=## )/mu)) {
+              const content = section.trim();
+              if (content.length >= 100 && !service.rows.has(content)) {
+                service.rows.set(content, { id: content, content, tags, metadata: { source } });
+              }
+            }
+          }
+          return { chunksStored: service.rows.size };
+        },
+      };
+      return { rows: service.rows, memoryClient };
+    }
+
+    it("keeps a row another file of the store still holds, and stays current", async () => {
+      const projects = join(fixtureRoot(), "projects");
+      const store = writeStore(projects, "-proj-alpha", {
+        "a.md": `${part("A", "alpha v1")}\n\n${shared}`,
+        "b.md": shared,
+      });
+      const service = sectionService();
+      const first = await sync(projects, service.memoryClient);
+      writeFileSync(join(store, "a.md"), part("A", "alpha v2"), "utf-8");
+
+      const second = await sync(projects, service.memoryClient, first.ledger);
+
+      expect(contents(service.rows)).toEqual([part("A", "alpha v2"), shared]);
+      expect(second.result.results[0]).toMatchObject({ status: "synced", deleted: 1 });
+    });
+
+    async function twoStores() {
+      const projects = join(fixtureRoot(), "projects");
+      const alpha = writeStore(projects, "-proj-alpha", { "a.md": `${part("A", "alpha v1")}\n\n${shared}` });
+      const beta = writeStore(projects, "-proj-beta", { "b.md": shared });
+      const service = sectionService();
+      const first = await sync(projects, service.memoryClient);
+      writeFileSync(join(alpha, "a.md"), part("A", "alpha v2"), "utf-8");
+      return { projects, beta, service, first };
+    }
+
+    it("keeps a row a file of another store still holds", async () => {
+      const { projects, service, first } = await twoStores();
+
+      const second = await sync(projects, service.memoryClient, first.ledger);
+
+      expect(contents(service.rows)).toEqual([part("A", "alpha v2"), shared]);
+      expect(second.result.results[0]).toMatchObject({ slug: "proj-alpha", status: "synced", deleted: 1 });
+    });
+
+    it("deletes nothing when a file of another store cannot be read", async () => {
+      const { projects, beta, service, first } = await twoStores();
+      const vanishing: MemoryMcpClient = {
+        ...service.memoryClient,
+        memoryIngest: async (options) => {
+          const stored = await service.memoryClient.memoryIngest(options);
+          rmSync(join(beta, "b.md"), { force: true });
+          return stored;
+        },
+      };
+
+      const second = await sync(projects, vanishing, first.ledger);
+
+      expect(service.rows.has(part("A", "alpha v1"))).toBe(true);
+      expect(service.rows.has(shared)).toBe(true);
+      expect(second.result.results[0]).toMatchObject({ detail: "not-saved" });
+    });
+  });
+
   it("deletes only rows with both tags and the same path, even when the list filter is wrong", async () => {
     const { projects, store, service, first } = await edited({ "fact.md": long("alpha v1") });
     const tags = service.rows.get(long("alpha v1"))!.tags;

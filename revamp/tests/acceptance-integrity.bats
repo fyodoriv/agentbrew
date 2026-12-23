@@ -1066,6 +1066,31 @@ line(path, {"type": "event_msg", "timestamp": at("2026-11-23", "09:20").isoforma
   jq -e --argjson t "$later" '.prompts_through == $t' "$meta"
 }
 
+@test "owner-time: a prompt gap between snapshots makes affected weeks null" {
+  owner_time_fixture
+  owner 'weeks("2026-11-23", 2)'
+  owner_time snapshot
+
+  local chats="$T/home/.claude/projects/p"
+  rm "$chats/oldest.jsonl" "$chats/tool.jsonl" "$chats/other.jsonl"
+  owner '
+weeks("2027-01-11", 2)
+usage(at("2026-12-21", "09:00"), at("2026-12-21", "11:00"))
+path = f"{home}/.codex/sessions/2026/12/21/retained.jsonl"
+line(path, {"type": "session_meta", "payload": {"cwd": "/tmp"}})
+line(path, {"type": "event_msg", "timestamp": at("2026-12-21", "09:20").isoformat(),
+            "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": "x"}]}}})
+'
+  TZ=UTC touch -t 202701110900 "$chats/tool.jsonl" "$chats/other.jsonl"
+  export REVAMP_NOW_EPOCH=1800921600 # 25 January 2027 at 00:00 UTC
+  owner_time snapshot
+
+  run owner_weeks
+  [ "$status" -eq 0 ]
+  jq -e '.["2026-11-30"] == [80,"measured"] and .["2026-12-21"] == [null,null]
+    and .["2027-01-18"] == [80,"measured"]' <<<"$output"
+}
+
 @test "owner-time: a baseline week older than the oldest chat file has no number" {
   owner_time_fixture
   owner 'weeks("2026-11-09", 4)'

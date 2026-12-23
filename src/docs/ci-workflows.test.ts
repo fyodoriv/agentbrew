@@ -262,19 +262,21 @@ describe("hosted workflows", () => {
     }
   });
 
-  it.each(workflows)("$name groups manual runs by branch", ({ text }) => {
+  it.each(workflows)("$name groups manual runs by their scope", ({ name, text }) => {
     const workflow = load(text) as {
       on: Record<string, unknown>;
       concurrency?: { group: string; "cancel-in-progress": boolean | string };
     };
     if (!("workflow_dispatch" in workflow.on)) return;
     const group = workflow.concurrency?.group;
-    expect(group).toContain("github.ref");
     expect(group).not.toContain("github.run_id");
+    expect(group).not.toContain("github.sha");
+    // The shared Mac queue has its own exact concurrency assertion below.
+    if (name === "macos-nightly.yml") return;
+    expect(group).toContain(name === "pr-vision-trace.yml" ? "inputs.pr_number" : "github.ref");
     if ("pull_request" in workflow.on) expect(group).toContain("github.head_ref");
     // A release must finish even when a newer push supersedes CI.
     expect(workflow.concurrency?.["cancel-in-progress"]).toBe(!("workflow_run" in workflow.on));
-    expect(group).not.toContain("github.sha");
   });
 
   // The account shares a few macOS runner slots across every repo, and a
@@ -328,10 +330,11 @@ describe("hosted workflows", () => {
       .filter(({ workflow }) => /macos/i.test(JSON.stringify(workflow.jobs)));
     expect(macos.map(({ name }) => name)).toEqual(["macos-nightly.yml", RELEASE]);
     for (const { name, workflow } of macos) {
-      // A newer run of the same ref replaces the older one. A release cut in
-      // half must finish, so the release queues instead.
-      expect(workflow.concurrency?.group, name).toMatch(/github\.workflow.*github\.ref/);
-      expect(workflow.concurrency?.["cancel-in-progress"], name).toBe(name !== RELEASE);
+      if (name === RELEASE) {
+        // A release must complete before another release starts on the same ref.
+        expect(workflow.concurrency?.group, name).toMatch(/github\.workflow.*github\.ref/);
+        expect(workflow.concurrency?.["cancel-in-progress"], name).toBe(false);
+      }
       // A macOS matrix takes at most 2 slots per run.
       for (const [id, job] of Object.entries(workflow.jobs)) {
         if (!/macos/i.test(JSON.stringify(job.strategy ?? {}))) continue;
@@ -370,6 +373,28 @@ describe("hosted workflows", () => {
       expect(concurrency?.group, name).toMatch(/github\.head_ref|github\.event\.pull_request\.number/);
       expect(concurrency?.["cancel-in-progress"], name).toBe(true);
     }
+  });
+
+  it.each([
+    {
+      name: "ci.yml",
+      // A manual run on main must not share a group with a branch named main-manual.
+      selector: "github.event_name == 'workflow_dispatch' && 'manual' || 'branch' }}-${{ github.head_ref",
+    },
+    { name: "pr-vision-trace.yml", selector: "${{ inputs.pr_number }}" },
+  ])("$name isolates manual runs by their target", ({ name, selector }) => {
+    const text = workflows.find((workflow) => workflow.name === name)?.text ?? "";
+    const workflow = load(text) as { concurrency: { group: string } };
+    expect(workflow.concurrency.group).toContain(selector);
+  });
+
+  it("queues manual Mac runs behind the nightly without replacing pending runs", () => {
+    const text = workflows.find((workflow) => workflow.name === "macos-nightly.yml")?.text ?? "";
+    const workflow = load(text) as { concurrency: unknown };
+    expect(workflow.concurrency).toEqual({
+      group: "${{ github.workflow }}",
+      queue: "max",
+    });
   });
 
   it("ci.yml runs the same gate as a local checkout", () => {
@@ -447,7 +472,7 @@ describe("hosted workflows", () => {
     );
     expect(Object.values(ci.jobs).filter((job) => job.needs)).toEqual([]);
     // A main push must not cancel the nightly run, which shares main's ref.
-    expect(ci.concurrency.group).toContain("github.event_name == 'schedule' && '-nightly'");
+    expect(ci.concurrency.group).toContain("github.event_name == 'schedule' && 'nightly'");
   });
 
   it("keeps scripts/local-gate.sh as the optional route that posts the local-gate status", () => {

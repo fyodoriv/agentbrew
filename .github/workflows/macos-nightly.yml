@@ -21,9 +21,10 @@ on:
         type: boolean
         default: false
 
+# Share one Mac slot across refs and keep waiting runs when a manual run arrives.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}
+  queue: max
 
 permissions:
   contents: read

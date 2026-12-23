@@ -8,9 +8,8 @@ name: CI
 # fixtures" must both pass on its head. scripts/local-gate.sh is an optional
 # second route on the owner's Mac (#2097).
 #
-# One run per branch at a time: a new push to a PR, a manual run on its
-# branch, or a new main push cancels the older run of the same branch. The
-# nightly run has its own group, so a main push never cancels it.
+# A new PR update or main push replaces the older run for its branch. Manual
+# and scheduled runs each have their own group on the same ref.
 #
 # A draft pull request runs neither job (#2531). GitHub counts a skipped
 # required check as passed, so a draft's job takes another name: the two
@@ -37,7 +36,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}${{ github.event_name == 'schedule' && '-nightly' || '' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event_name == 'schedule' && 'nightly' || github.event_name == 'workflow_dispatch' && 'manual' || 'branch' }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}
   cancel-in-progress: true
 
 permissions:

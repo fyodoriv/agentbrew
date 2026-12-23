@@ -189,6 +189,22 @@ describe("sync error persistence", () => {
     expect(loadSyncErrors()?.errors.map((error) => error.module ?? error.code)).toEqual(["skills", "CONFIG_ERROR"]);
   });
 
+  it("a selected sync that fails saves its error and keeps the others (#1918)", () => {
+    const full = new SyncErrorCollector();
+    full.add(new SyncError("mcp", "old mcp failure"));
+    full.add(new SyncError("skills", "deploy failed"));
+    saveSyncErrors(full);
+
+    const selected = new SyncErrorCollector();
+    selected.add(new SyncError("mcp", "new mcp failure"));
+    saveSyncErrors(selected, ["mcp"]);
+
+    expect(loadSyncErrors()?.errors.map((error) => error.message)).toEqual([
+      "[skills] deploy failed",
+      "[mcp] new mcp failure",
+    ]);
+  });
+
   it("loadSyncErrors returns undefined when no file exists", () => {
     const log = loadSyncErrors();
     expect(log).toBeUndefined();

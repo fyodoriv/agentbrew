@@ -597,20 +597,23 @@ other edit by any tool, a space inside a line included, makes the verdicts
 stale, while a trailing-space edit or a commit keeps the state (judging it
 again is a re-roll).
 
-When a live goal uses Bash, Stop also checks Git for changes outside the
-judged paths. It names up to ten omitted paths and blocks a success claim.
-If the Git scan takes over 300 ms and a scanned index has at least 10,000
-entries, Stop lists the paths in a warning or an existing block. A slow
-scan of a large tree alone does not block Stop. The
-`/goal` hook saves the starting checkout's HEAD and the file metadata of
-existing changes in `<session id>.gitbase`. The first judge prompt records
-HEAD for other judged worktrees. Stop compares the current files to those
-commits and includes non-ignored untracked files. It skips unchanged
-pre-existing edits in the starting checkout and the state and judge folders.
-A worktree known only from a Bash or Stop working directory uses its current
-HEAD. Changes already committed there, changes outside Git, and writes to
-trees absent from these paths and working directories can escape the check.
-Use a separate worktree to avoid attributing concurrent edits to the goal.
+When a live goal uses Bash, Stop checks Git for changes outside the judged
+paths. The `/goal` hook saves the starting checkout's HEAD and existing
+changes in `<session id>.gitbase`. The first judge prompt records HEAD for
+other judged worktrees. An omitted path in those recorded trees blocks a
+success claim. Stop skips unchanged prior edits, ignored files, the state
+and judge folders, and untracked files under `rust/target/` and `wt.noindex/`.
+Tracked changes in those directories still count.
+
+When Stop learns about a worktree only from a working directory, it compares
+the live files to HEAD and lists changes as an advisory. Git cannot identify
+which session wrote them. Edits recorded by the session's file tools still
+need judged paths. Changes already committed in an incidental tree, changes
+outside Git, and trees absent from the contract and working directories can
+escape the Bash check. Use a separate worktree for concurrent work.
+
+If the Git scan takes over 300 ms and a recorded index has at least 10,000
+entries, Stop lists the omitted Bash paths in a warning or an existing block.
 
 Changing a comment can make a verdict stale without fixing the work.
 The Stop hook also compares the code in the current round with earlier

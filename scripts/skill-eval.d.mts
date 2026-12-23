@@ -33,8 +33,7 @@ export interface Score {
   graded: number;
   percent: number | null;
   casesPassed: number;
-  answers: number;
-  errors: number;
+  cases: number;
   ungraded: number;
 }
 export interface SummaryRow {
@@ -42,7 +41,6 @@ export interface SummaryRow {
   with: Score;
   without: Score;
   delta: number | null;
-  errors: number;
 }
 
 export const ARMS: string[];
@@ -57,7 +55,7 @@ export function systemPrompt(arm: string, skillDir: string): string;
 export function claudeArgs(options: { model: string; system?: string; isolated?: boolean }): string[];
 export function childEnv(env?: Record<string, string | undefined>): Record<string, string | undefined>;
 export function isolationViolations(init: Init | undefined, allowedSkills?: string[]): string[];
-export function preflight(options: { model: string; bin?: string }): { allowedSkills: string[] };
+export function preflight(options: { model: string; bin?: string; evaluated?: string[] }): { allowedSkills: string[] };
 export function answer(options: {
   arm: string;
   skillDir: string;
@@ -69,3 +67,8 @@ export function answer(options: {
 export function toAnswers(rows: unknown[]): Answer[];
 export function summarize(answers: Answer[]): { skills: SummaryRow[]; total: SummaryRow; repeats: SummaryRow[] };
 export function writeRecord(out: string, record: unknown): void;
+export function findGaps(cases: SkillCase[], answers: Answer[], repeat: number): string[];
+export function formatSummary(summary: ReturnType<typeof summarize>): string;
+export function noScoreReasons(gaps: string[], total: SummaryRow): string[];
+export function runPromptfoo(config: unknown, options: { repeat: number; dir: string; bin?: string }): unknown[];
+export function main(argv: string[], deps?: { promptfoo?: (config: unknown, options: unknown) => unknown[] }): number;

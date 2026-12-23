@@ -81,13 +81,24 @@ npm run eval:skills -- --skill-dir ../other-repo/skills/my-skill --list
 - **Isolation.** Each answer run uses `--safe-mode`, no tools, and an empty
   folder. It gets no personal `CLAUDE.md`, installed skill, plugin, hook, MCP
   server or memory. Before the cases, a live check plants a rule and a skill: a
-  run with project settings must see them, and an isolated run must not.
+  run with project settings must see them, and an isolated run must not. It also
+  stops when the skill under test, or a plugin skill, is visible.
+- **What the check does not prove.** It plants project files only. That the
+  person's own rules, hooks and plugins are off rests on `--safe-mode`.
 - **What the model still receives.** The system prompt of the CLI itself,
   including the skills it ships. Settings and hooks set by an administrator
   still apply. **The model also receives the signed-in account's email address**,
   even with `--safe-mode`, and can write it into an answer.
 - **Saved data.** An answer that holds an email address outside `example.com`,
   `example.org` or `example.net` is refused and counted as an error.
+  `git@host` and `noreply@domain` are allowed.
+- **Refused cases.** The run stops before any model call when a prompt or an
+  expectation holds `file://`, `package:`, a `{{ }}` or `{% %}` template, or
+  such an email address.
+- **No score.** The command exits 1 and prints no score when an answer is
+  missing or failed, and lists which. It does the same when the grader could not
+  judge more than 10 expectations. An unjudged expectation is dropped from both
+  arms. A verdict scores as met only with a score of at least 0.5.
 - **Limits.** The skill text is injected, so this does not test whether the
   skill triggers. There are no tools and no linked files, so expectations about
   real actions judge what the answer says it would do. Cases that need input

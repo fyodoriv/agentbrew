@@ -1,17 +1,22 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import {
   answer,
   childEnv,
   claudeArgs,
   FRAME,
+  findGaps,
   foreignEmails,
+  formatSummary,
   loadCases,
+  main,
+  noScoreReasons,
   preflight,
   resolveSkill,
+  runPromptfoo,
   summarize,
   systemPrompt,
   toAnswers,
@@ -99,6 +104,13 @@ describe("the run without the skill", () => {
     expect(run.error).toMatch(/my-personal-skill/);
   });
 
+  it("stops when the skill under test or a plugin skill is visible", () => {
+    const fake = fakeClaude("installed", { skills: ["sample"] });
+    expect(() => preflight({ model: "m", bin: fake.bin, evaluated: ["sample"] })).toThrow(/under test is visible/);
+    const plugin = fakeClaude("plugin", { skills: ["mine:helper"] });
+    expect(() => preflight({ model: "m", bin: plugin.bin })).toThrow(/plugin skill/);
+  });
+
   it("drops the variables of a surrounding agent session", () => {
     const env = childEnv({ CLAUDECODE: "1", CLAUDE_CODE_SIMPLE: "1", CLAUDE_CODE_OAUTH_TOKEN: "t", PATH: "/bin" });
     expect(env).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: "t", PATH: "/bin" });
@@ -112,6 +124,16 @@ describe("email addresses", () => {
   it("allows only the reserved example domains", () => {
     expect(foreignEmails("a@example.com b@sub.example.org c@example.net")).toEqual([]);
     expect(foreignEmails(`write ${address}`)).toEqual([address]);
+  });
+
+  it("lets clone URLs and noreply footers through", () => {
+    const roles = [["git", "github.com"].join("@"), ["noreply", "anthropic.com"].join("@")];
+    expect(foreignEmails(roles.join(" "))).toEqual([]);
+  });
+
+  it("refuses a case that holds one before any model call", () => {
+    const dir = skillFolder("mail-case", [{ id: 1, prompt: "a", expectations: [`writes ${address}`] }]);
+    expect(() => loadCases(resolveSkill(dir))).toThrow(/email/);
   });
 
   it("refuses an answer and a record that hold one", () => {
@@ -152,18 +174,104 @@ describe("cases and summary", () => {
     expect(loadCases(resolveSkill("report-upstream")).cases.length).toBeGreaterThan(0);
   });
 
-  it("compares the two arms on the same cases and keeps grader failures apart", () => {
-    const { total } = summarize(
+  it.each(["file:///tmp/x.js", "{{env.HOME}}", "{% if a %}", "package:x:y"])("refuses the input %s", (text) => {
+    const dir = skillFolder("unsafe", [{ id: 1, prompt: "a", expectations: [text] }]);
+    expect(() => loadCases(resolveSkill(dir))).toThrow(/refused/);
+  });
+
+  it("scores both arms on the same expectations and counts ungraded ones per arm", () => {
+    const summary = summarize(
       toAnswers([
         resultRow("with", 1, [true, true, null]),
         resultRow("without", 1, [true, false, false]),
         resultRow("with", 2, [true]),
-        resultRow("without", 2, [], "claude -p failed"),
+        resultRow("without", 2, [false]),
       ]),
     );
-    expect(total.with).toMatchObject({ met: 2, graded: 2, percent: 100, ungraded: 1 });
-    expect(total.without).toMatchObject({ met: 1, graded: 3, percent: 33.3 });
-    expect(total.delta).toBe(66.7);
-    expect(total.errors).toBe(1);
+    expect(summary.total.with).toMatchObject({ met: 3, graded: 3, ungraded: 1, casesPassed: 1, cases: 1 });
+    expect(summary.total.without).toMatchObject({ met: 1, graded: 3, ungraded: 0, casesPassed: 0, cases: 1 });
+    expect(summary.total.delta).toBe(66.7);
+    expect(formatSummary(summary)).toContain("ungraded expectations: with 1, without 0");
+  });
+
+  it("gives no score above ten ungraded expectations", () => {
+    const rows = (failures: number) => [
+      resultRow("with", 1, [true, ...Array(failures).fill(null)]),
+      resultRow("without", 1, [false, ...Array(failures).fill(true)]),
+    ];
+    expect(noScoreReasons([], summarize(toAnswers(rows(10))).total)).toEqual([]);
+    expect(noScoreReasons([], summarize(toAnswers(rows(11))).total)[0]).toMatch(/11 ungraded/);
+  });
+
+  it("lists an absent row, a failed answer and a row without grades", () => {
+    const skill = { name: "s", dir: "/s" };
+    const cases = [1, 2].map((id) => ({ skill, id, prompt: "p", expectations: ["x"] }));
+    const noGrades = { ...resultRow("without", 2, []), gradingResult: undefined };
+    const answers = toAnswers([resultRow("with", 1, [true]), resultRow("with", 2, [], "claude -p failed"), noGrades]);
+    expect(findGaps(cases, answers, 1)).toEqual([
+      "without s#1 repeat 1: no result",
+      "with s#2 repeat 1: claude -p failed",
+      "without s#2 repeat 1: graded 0 of 1",
+    ]);
+  });
+});
+
+describe("the command", () => {
+  const dir = skillFolder("command", [
+    { id: 1, prompt: "a", expectations: ["says BANANA"] },
+    { id: 2, prompt: "b", expectations: ["says GARBAGE", "says NOPASS"] },
+  ]);
+  /** A grader with no model: an unreadable reply, a score without `pass`, or a plain yes. */
+  const grader = join(scratch, "grader.mjs");
+  writeFileSync(
+    grader,
+    `export default class {
+  id() { return "fake-grader"; }
+  async callApi(prompt) {
+    if (prompt.includes("GARBAGE")) return { output: "no json here" };
+    if (prompt.includes("NOPASS")) return { output: JSON.stringify({ reason: "not met", score: 0 }) };
+    return { output: JSON.stringify({ reason: "ok", pass: true, score: 1 }) };
+  }
+}
+`,
+  );
+
+  function run(argv: string[], deps?: Parameters<typeof main>[1]) {
+    const printed: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line) => void printed.push(String(line)));
+    vi.stubEnv("SKILL_EVAL_CLAUDE", fakeClaude("command-claude").bin);
+    try {
+      const code = main(argv, deps);
+      return { code, printed: printed.join("\n") };
+    } finally {
+      vi.unstubAllEnvs();
+      log.mockRestore();
+    }
+  }
+
+  it("runs promptfoo and keeps a grader failure and a score without pass apart", () => {
+    const out = join(scratch, "full.json");
+    const { code, printed } = run(["--skill-dir", dir, "--grader", `file://${grader}`, "--out", out]);
+    expect(code).toBe(0);
+    expect(printed).toContain("total: with 50% (1/2, 1/1 cases), without 50% (1/2, 1/1 cases)");
+    expect(printed).toContain("ungraded expectations: with 1, without 1");
+    expect(JSON.parse(readFileSync(out, "utf-8")).noScore).toEqual([]);
+  }, 180_000);
+
+  it("exits 1 with no score and names the missing pair when a result is partial", () => {
+    const out = join(scratch, "partial.json");
+    const promptfoo = () =>
+      ["with", "without"].map((arm) => ({ ...resultRow(arm, 1, [true]), vars: { skill: "command", case_id: 1 } }));
+    const { code, printed } = run(["--skill-dir", dir, "--out", out], { promptfoo });
+    expect(code).toBe(1);
+    expect(printed).toContain("no score: 2 answer(s) missing or failed");
+    expect(printed).toContain("missing: with command#2 repeat 1: no result");
+    expect(printed).not.toContain("difference");
+    expect(JSON.parse(readFileSync(out, "utf-8")).summary).toBeNull();
+  });
+
+  it("fails when promptfoo writes no result file or exits wrong", () => {
+    expect(() => runPromptfoo({}, { repeat: 1, dir: scratch, bin: "true" })).toThrow(/wrote no results/);
+    expect(() => runPromptfoo({}, { repeat: 1, dir: scratch, bin: "false" })).toThrow(/exit 1/);
   });
 });

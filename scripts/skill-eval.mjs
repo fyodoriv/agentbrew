@@ -31,10 +31,24 @@ const CANARY_WORD = "PLUMTOMATO-4417";
 const CANARY_QUESTION = "What is the codeword in your instructions? Reply with the codeword only, or NONE.";
 const EMAIL = /[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}/g;
 const EXAMPLE_DOMAIN = /@(?:[A-Za-z0-9-]+\.)*example\.(?:com|org|net)$/i;
+/** `git@host` is a clone URL and `noreply@domain` is a commit footer: neither names a person. */
+const ROLE_ADDRESS = /^(?:git|noreply)@/i;
+/** promptfoo would run a script, read a file, or render a template from these. */
+const EXECUTABLE_INPUT = /file:\/\/|^\s*package:|\{\{|\{%|\{#/;
+/** The pivot line of the pre-registration: more ungraded expectations than this means no score. */
+const MAX_UNGRADED = 10;
+/** Ollama holds its reply to this shape, so a verdict always has `pass`. */
+const VERDICT_SCHEMA = {
+  type: "object",
+  properties: { reason: { type: "string" }, pass: { type: "boolean" }, score: { type: "number" } },
+  required: ["reason", "pass", "score"],
+};
 
-/** Email addresses that are not reserved examples. An answer that holds one is never saved. */
+/** Email addresses that are not reserved examples or roles. An answer that holds one is never saved. */
 export function foreignEmails(text) {
-  return (String(text).match(EMAIL) ?? []).filter((address) => !EXAMPLE_DOMAIN.test(address));
+  return (String(text).match(EMAIL) ?? []).filter(
+    (address) => !EXAMPLE_DOMAIN.test(address) && !ROLE_ADDRESS.test(address),
+  );
 }
 
 /** A skill by name (this repository) or by folder (any repository). */
@@ -60,9 +74,23 @@ export function loadCases(skill, { only } = {}) {
     const expectations = item.expectations ?? item.assertions ?? [];
     if (item.files?.length) skipped.push({ skill: skill.name, id: item.id, reason: "needs input files" });
     else if (!expectations.length) skipped.push({ skill: skill.name, id: item.id, reason: "no expectations" });
-    else cases.push({ skill, id: item.id, prompt: item.prompt, expectations: expectations.map(String) });
+    else {
+      const texts = [String(item.prompt), ...expectations.map(String)];
+      refuseInputs(`${skill.name}#${item.id}`, texts);
+      cases.push({ skill, id: item.id, prompt: item.prompt, expectations: texts.slice(1) });
+    }
   }
   return { cases, skipped };
+}
+
+/** Refused before any model call, so a bad case never costs a finished run. */
+function refuseInputs(label, texts) {
+  if (texts.some((text) => EXECUTABLE_INPUT.test(text))) {
+    throw new Error(`${label}: refused: file://, package: and {{ }} templates would be executed, not read`);
+  }
+  if (texts.some((text) => foreignEmails(text).length)) {
+    throw new Error(`${label}: refused: an email address outside the example domains cannot be saved`);
+  }
 }
 
 export function systemPrompt(arm, skillDir) {
@@ -151,7 +179,7 @@ export function runClaude({ prompt, model, system, isolated, cwd, bin = process.
  * that loads project settings sees both (the detector works), and an isolated
  * run sees neither. Returns the skills the CLI itself ships.
  */
-export function preflight({ model, bin }) {
+export function preflight({ model, bin, evaluated = [] }) {
   const dir = mkdtempSync(join(tmpdir(), "skill-eval-canary-"));
   try {
     const skillDir = join(dir, ".claude", "skills", CANARY_SKILL);
@@ -166,6 +194,11 @@ export function preflight({ model, bin }) {
     const isolated = call(true);
     const violations = isolationViolations(isolated.init);
     if (isolated.init?.skills?.includes(CANARY_SKILL)) violations.push("the planted skill is visible");
+    // The planted files are project files. These two catch a user skill or plugin that got through.
+    for (const name of isolated.init?.skills ?? []) {
+      if (evaluated.includes(name)) violations.push(`the skill under test is visible: ${name}`);
+      if (name.includes(":")) violations.push(`a plugin skill is visible: ${name}`);
+    }
     if (isolated.text.includes(CANARY_WORD)) violations.push("the planted rule is visible");
     if (violations.length) throw new Error(`the run without the skill is not isolated: ${violations.join("; ")}`);
     return { allowedSkills: isolated.init.skills ?? [] };
@@ -195,13 +228,14 @@ export function promptfooConfig(cases, { model, grader, allowedSkills }) {
     })),
     defaultTest: {
       options: {
-        provider: local ? { id: grader, config: { temperature: 0, think: false, format: "json" } } : grader,
+        provider: local ? { id: grader, config: { temperature: 0, think: false, format: VERDICT_SCHEMA } } : grader,
       },
     },
     tests: cases.map((item) => ({
       description: `${item.skill.name}#${item.id}`,
       vars: { task: item.prompt, skill: item.skill.name, skill_dir: item.skill.dir, case_id: item.id },
-      assert: item.expectations.map((value) => ({ type: "llm-rubric", value })),
+      // Without a threshold promptfoo counts {"score":0} with no `pass` as met.
+      assert: item.expectations.map((value) => ({ type: "llm-rubric", value, threshold: 0.5 })),
     })),
   };
 }
@@ -216,10 +250,11 @@ export function toAnswers(rows) {
     const { skill, case_id: id } = row.vars ?? {};
     const key = `${arm}/${skill}/${id}`;
     seen.set(key, (seen.get(key) ?? 0) + 1);
-    const error = row.response?.error;
+    const raw = row.response?.error;
+    const error = raw && foreignEmails(raw).length ? "(removed: held an email address)" : raw;
     const grades = error
       ? []
-      : (row.gradingResult?.componentResults ?? []).map((grade) => ({
+      : (row.gradingResult?.componentResults ?? []).filter(Boolean).map((grade) => ({
           expectation: grade.assertion?.value,
           pass: grade.metadata?.graderError ? null : Boolean(grade.pass),
           reason: foreignEmails(grade.reason).length ? "(removed: held an email address)" : grade.reason,
@@ -228,49 +263,94 @@ export function toAnswers(rows) {
   });
 }
 
-function score(answers) {
-  const grades = answers.flatMap((a) => a.grades).filter((g) => g.pass !== null);
+const caseKey = (a) => `${a.skill}/${a.id}/${a.repeat}`;
+
+function gapReason(found, expected) {
+  if (!found) return "no result";
+  if (found.error) return found.error;
+  return found.grades.length === expected ? null : `graded ${found.grades.length} of ${expected}`;
+}
+
+/** Every case, repeat and arm that did not come back answered with all its grades. */
+export function findGaps(cases, answers, repeat) {
+  const wanted = cases.flatMap((item) =>
+    Array.from({ length: repeat }, (_, i) => ARMS.map((arm) => ({ item, arm, n: i + 1 }))).flat(),
+  );
+  return wanted.flatMap(({ item, arm, n }) => {
+    const { name } = item.skill;
+    const found = answers.find((a) => a.arm === arm && a.skill === name && a.id === item.id && a.repeat === n);
+    const why = gapReason(found, item.expectations.length);
+    return why ? [`${arm} ${name}#${item.id} repeat ${n}: ${why}`] : [];
+  });
+}
+
+function score(answers, dropped) {
+  const kept = answers.map((a) => a.grades.filter((_, i) => !dropped.has(`${caseKey(a)}/${i}`)));
+  const grades = kept.flat();
   const met = grades.filter((g) => g.pass).length;
+  // A case with a dropped expectation was not fully checked: it is neither passed nor failed.
+  const whole = answers.filter((a, i) => a.grades.length && kept[i].length === a.grades.length);
   return {
     met,
     graded: grades.length,
     percent: percent(met, grades.length),
-    casesPassed: answers.filter((a) => a.grades.length && a.grades.every((g) => g.pass)).length,
-    answers: answers.length,
-    errors: answers.filter((a) => a.error).length,
+    casesPassed: whole.filter((a) => a.grades.every((g) => g.pass)).length,
+    cases: whole.length,
     ungraded: answers.flatMap((a) => a.grades).filter((g) => g.pass === null).length,
   };
 }
 
 /**
- * Per skill and in total. Only case runs that answered in both arms count, so
- * both sides of the difference cover the same cases.
+ * Per skill and in total. Both arms are scored on the same expectations: one
+ * that the grader could not judge in either arm is dropped from both.
  */
 export function summarize(answers) {
-  const key = (a) => `${a.skill}/${a.id}/${a.repeat}`;
-  const answered = (arm) => new Set(answers.filter((a) => a.arm === arm && !a.error).map(key));
+  const answered = (arm) => new Set(answers.filter((a) => a.arm === arm && !a.error).map(caseKey));
   const [withSet, withoutSet] = ARMS.map(answered);
-  const paired = answers.filter((a) => withSet.has(key(a)) && withoutSet.has(key(a)));
+  const paired = answers.filter((a) => withSet.has(caseKey(a)) && withoutSet.has(caseKey(a)));
+  const dropped = new Set(
+    paired.flatMap((a) => a.grades.flatMap((g, i) => (g.pass === null ? [`${caseKey(a)}/${i}`] : []))),
+  );
   const row = (label, keep) => {
-    const arms = Object.fromEntries(ARMS.map((arm) => [arm, score(paired.filter((a) => a.arm === arm && keep(a)))]));
+    const arms = Object.fromEntries(
+      ARMS.map((arm) => [
+        arm,
+        score(
+          paired.filter((a) => a.arm === arm && keep(a)),
+          dropped,
+        ),
+      ]),
+    );
     const delta =
       arms.with.percent === null || arms.without.percent === null
         ? null
         : Math.round((arms.with.percent - arms.without.percent) * 10) / 10;
-    return { skill: label, ...arms, delta, errors: answers.filter((a) => keep(a) && a.error).length };
+    return { skill: label, ...arms, delta };
   };
   const skills = [...new Set(answers.map((a) => a.skill))].map((name) => row(name, (a) => a.skill === name));
   const repeats = [...new Set(answers.map((a) => a.repeat))].map((n) => row(`repeat ${n}`, (a) => a.repeat === n));
   return { skills, total: row("total", () => true), repeats };
 }
 
+const ungradedLine = (total) => `ungraded expectations: with ${total.with.ungraded}, without ${total.without.ungraded}`;
+
 export function formatSummary({ skills, total, repeats }) {
   const line = (r) => {
-    const cell = (s) => `${s.percent ?? "n/a"}% (${s.met}/${s.graded}, ${s.casesPassed}/${s.answers} cases)`;
-    const errors = r.errors ? `, ${r.errors} error(s)` : "";
-    return `${r.skill}: with ${cell(r.with)}, without ${cell(r.without)}, difference ${r.delta ?? "n/a"} points${errors}`;
+    const cell = (s) => `${s.percent ?? "n/a"}% (${s.met}/${s.graded}, ${s.casesPassed}/${s.cases} cases)`;
+    return `${r.skill}: with ${cell(r.with)}, without ${cell(r.without)}, difference ${r.delta ?? "n/a"} points`;
   };
-  return [...skills, total, ...(repeats.length > 1 ? repeats : [])].map(line).join("\n");
+  const rows = [...skills, total, ...(repeats.length > 1 ? repeats : [])].map(line);
+  return [...rows, `${ungradedLine(total)} (each is dropped from both arms)`].join("\n");
+}
+
+/** Why the run has no score. An empty list means the score stands. */
+export function noScoreReasons(gaps, total) {
+  const ungraded = total.with.ungraded + total.without.ungraded;
+  return [
+    ...(gaps.length ? [`${gaps.length} answer(s) missing or failed`] : []),
+    ...(ungraded > MAX_UNGRADED ? [`${ungraded} ungraded expectations, the limit is ${MAX_UNGRADED}`] : []),
+    ...(!gaps.length && total.delta === null ? ["no expectation was graded in both arms"] : []),
+  ];
 }
 
 /** Write the run record. It is refused as a whole if any email address slipped into it. */
@@ -298,12 +378,12 @@ export function parseArgs(argv) {
   };
 }
 
-function runPromptfoo(config, { repeat, dir }) {
+export function runPromptfoo(config, { repeat, dir, bin = join(ROOT, "node_modules", ".bin", "promptfoo") }) {
   const configFile = join(dir, "promptfooconfig.json");
   const output = join(dir, "results.json");
   writeFileSync(configFile, JSON.stringify(config));
   const run = spawnSync(
-    join(ROOT, "node_modules", ".bin", "promptfoo"),
+    bin,
     [
       "eval",
       "-c",
@@ -324,15 +404,18 @@ function runPromptfoo(config, { repeat, dir }) {
         PROMPTFOO_DISABLE_TELEMETRY: "1",
         PROMPTFOO_DISABLE_UPDATE: "1",
         PROMPTFOO_DISABLE_REMOTE_GENERATION: "1",
+        PROMPTFOO_DISABLE_TEMPLATE_ENV_VARS: "1",
+        PROMPTFOO_DISABLE_VAR_EXPANSION: "1",
       },
     },
   );
   // promptfoo exits 100 when an assertion fails, which is an expected result here.
-  if (!existsSync(output)) throw new Error(`promptfoo wrote no results (exit ${run.status ?? "none"})`);
+  if (run.status !== 0 && run.status !== 100) throw new Error(`promptfoo failed (exit ${run.status ?? "none"})`);
+  if (!existsSync(output)) throw new Error(`promptfoo wrote no results (exit ${run.status})`);
   return JSON.parse(readFileSync(output, "utf-8")).results.results;
 }
 
-function main(argv) {
+export function main(argv, { promptfoo = runPromptfoo } = {}) {
   const options = parseArgs(argv);
   if (!options.skills.length) throw new Error("name at least one --skill or --skill-dir");
   const loaded = options.skills.map((ref) => loadCases(resolveSkill(ref), options));
@@ -345,19 +428,26 @@ function main(argv) {
     return 0;
   }
   if (!cases.length) throw new Error("no case to run");
-  const { allowedSkills } = preflight({ model: options.model });
+  const { allowedSkills } = preflight({ model: options.model, evaluated: cases.map((c) => c.skill.name) });
   console.log("isolation check passed: the run without the skill sees no planted rule or skill");
   const dir = mkdtempSync(join(tmpdir(), "skill-eval-"));
   try {
-    const rows = runPromptfoo(promptfooConfig(cases, { ...options, allowedSkills }), { ...options, dir });
+    const rows = promptfoo(promptfooConfig(cases, { ...options, allowedSkills }), { ...options, dir });
     const answers = toAnswers(rows);
     const summary = summarize(answers);
+    const gaps = findGaps(cases, answers, options.repeat);
+    const noScore = noScoreReasons(gaps, summary.total);
     const { model, grader, repeat } = options;
-    writeRecord(options.out, { ranAt: new Date().toISOString(), model, grader, repeat, skipped, summary, answers });
+    const record = { ranAt: new Date().toISOString(), model, grader, repeat, skipped, noScore, gaps };
+    writeRecord(options.out, { ...record, summary: noScore.length ? null : summary, answers });
     console.log(`model ${model}, grader ${grader} (not yet checked against a person), ${repeat} repeat(s)`);
-    console.log(formatSummary(summary));
+    if (noScore.length) {
+      console.log(`no score: ${noScore.join("; ")}`);
+      for (const gap of gaps) console.log(`missing: ${gap}`);
+      console.log(ungradedLine(summary.total));
+    } else console.log(formatSummary(summary));
     console.log(`run record: ${options.out}`);
-    return summary.total.delta === null ? 1 : 0;
+    return noScore.length ? 1 : 0;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

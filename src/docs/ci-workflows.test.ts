@@ -262,19 +262,21 @@ describe("hosted workflows", () => {
     }
   });
 
-  it.each(workflows)("$name groups manual runs by branch", ({ text }) => {
+  it.each(workflows)("$name groups manual runs by their scope", ({ name, text }) => {
     const workflow = load(text) as {
       on: Record<string, unknown>;
       concurrency?: { group: string; "cancel-in-progress": boolean | string };
     };
     if (!("workflow_dispatch" in workflow.on)) return;
     const group = workflow.concurrency?.group;
-    expect(group).toContain("github.ref");
     expect(group).not.toContain("github.run_id");
+    expect(group).not.toContain("github.sha");
+    // The shared Mac queue has its own exact concurrency assertion below.
+    if (name === "macos-nightly.yml") return;
+    expect(group).toContain(name === "pr-vision-trace.yml" ? "inputs.pr_number" : "github.ref");
     if ("pull_request" in workflow.on) expect(group).toContain("github.head_ref");
     // A release must finish even when a newer push supersedes CI.
     expect(workflow.concurrency?.["cancel-in-progress"]).toBe(!("workflow_run" in workflow.on));
-    expect(group).not.toContain("github.sha");
   });
 
   // The account shares a few macOS runner slots across every repo, and a

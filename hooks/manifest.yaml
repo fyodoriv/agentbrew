@@ -391,15 +391,15 @@ hooks:
     agents: ["claude-code"]
 
   - id: tasks-md-backend-guard
-    description: Block Write/Edit to TASKS.md in a repo whose declared task backend is github-issues or jira
+    description: Block incomplete GitHub tasks and TASKS.md edits in GitHub or Jira task repos
     event: PreToolUse
-    matcher: Write|Edit
+    matcher: Bash|Write|Edit
     script: checks/tasks-md-backend-guard.sh
     tier: deterministic
     verdict: block
     bypassEnvVar: HOOK_BYPASS_TASKS_MD_BACKEND_GUARD
     sourceRule: shared-rules.md "Task queues" (one task source per repo)
-    agents: ["claude-code"]
+    agents: ["claude-code", "codex"]
 
   - id: generated-targets
     description: Block Write/Edit to files agentbrew sync generates (rules files, generated hook entries) and name the source file

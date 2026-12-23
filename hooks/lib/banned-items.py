@@ -1,5 +1,6 @@
 """Check one tool payload. Only the rule ID and remedy leave this process."""
 
+import csv
 import json
 import os
 from pathlib import Path
@@ -22,7 +23,9 @@ HTTP_DATA_FLAGS = {
 ISSUE_VALUE_FLAGS = {
     "--label", "-l", "--title", "-t", "--body", "-b", "--body-file", "-F",
     "--assignee", "-a", "--project", "-p", "--milestone", "-m", "--template", "-T",
+    "--repo", "-R", "--recover", "--type", "--parent", "--blocked-by", "--blocking", "--attach",
 }
+TASK_FIELDS = ("Hypothesis", "Measurement", "Success", "Pivot", "Anchor")
 
 
 def load_rules():
@@ -33,7 +36,7 @@ def load_rules():
         yield rule_id, mode, re.compile(scope), re.compile(pattern), remedy
 
 
-def options(args, value_flags):
+def options(args, value_flags, attached_shorthand=False):
     """Read named options, excluding values that are themselves option-shaped."""
     args = iter(args)
     for arg in args:
@@ -42,6 +45,8 @@ def options(args, value_flags):
         flag, equals, value = arg.partition("=")
         if flag in value_flags:
             yield flag, value if equals else next(args, "")
+        elif attached_shorthand and flag[:2] in value_flags and len(flag) > 2:
+            yield flag[:2], arg[2:]
 
 
 def command_matches(mode, pattern, args):
@@ -82,10 +87,18 @@ def command_matches(mode, pattern, args):
 
 def check_commands(source, rules):
     shell = runpy.run_path(str(LIB / "destructive-command.py"))
-    return scan(source, rules, shell, 0)
+    for name, args in shell_commands(source, shell):
+        for rule_id, mode, scope, pattern, remedy in rules:
+            if mode == "config":
+                continue
+            for length in range(min(3, len(args)) + 1):
+                command_scope = " ".join([name, *args[:length]])
+                if scope.fullmatch(command_scope) and command_matches(mode, pattern, args[length:]):
+                    return rule_id, remedy
+    return None
 
 
-def scan(source, rules, shell, depth):
+def shell_commands(source, shell, depth=0):
     for command, _ in shell["simple_commands"](source):
         lexer = shlex.shlex(command.replace("\\\n", ""), posix=True, punctuation_chars="<>")
         lexer.whitespace_split = True
@@ -109,18 +122,72 @@ def scan(source, rules, shell, depth):
                 if not flag.startswith("-") or flag == "--":
                     break
                 if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", flag) and index + 1 < len(args):
-                    finding = scan(args[index + 1], rules, shell, depth + 1)
-                    if finding:
-                        return finding
+                    yield from shell_commands(args[index + 1], shell, depth + 1)
                     break
-        for rule_id, mode, scope, pattern, remedy in rules:
-            if mode == "config":
-                continue
-            for length in range(min(3, len(args)) + 1):
-                command_scope = " ".join([name, *args[:length]])
-                if scope.fullmatch(command_scope) and command_matches(mode, pattern, args[length:]):
-                    return rule_id, remedy
+        yield name, args
+
+
+def task_body_file(value, cwd):
+    if not value or value == "-" or any(char in value for char in "$`*?[]"):
+        return None
+    path = Path(value)
+    if not path.is_absolute():
+        if cwd is None:
+            return None
+        path = cwd / path
+    try:
+        if path.is_file():
+            with path.open(encoding="utf-8") as stream:
+                return stream.read(262_144)
+    except (OSError, ValueError):
+        pass
     return None
+
+
+def has_task_field(body, field):
+    inline = rf"^[ \t>*-]*\*{{0,2}}{field}\*{{0,2}}[ \t]*:[ \t]*\*{{0,2}}[ \t]*[^ \t\r\n*_]"
+    next_field = rf"[ \t>*-]*\*{{0,2}}(?:{'|'.join(TASK_FIELDS)})\*{{0,2}}[ \t]*:"
+    heading = (
+        rf"^#{{1,6}}[ \t]*{field}[ \t]*\r?\n(?:[ \t]*\r?\n)*"
+        rf"(?!{next_field})[ \t]*[^#\s*_]"
+    )
+    return re.search(inline, body, re.M) or re.search(heading, body, re.M)
+
+
+def missing_task_issue_fields(source, cwd):
+    shell = runpy.run_path(str(LIB / "destructive-command.py"))
+    for name, args in shell_commands(source, shell):
+        if name == "cd":
+            cwd = None
+        if name != "gh issue":
+            continue
+        words = iter(args)
+        if shell["gh_command_word"](words) not in {"create", "new"}:
+            continue
+        body = ""
+        body_file = None
+        labels = set()
+        for flag, value in options(words, ISSUE_VALUE_FLAGS, attached_shorthand=True):
+            if flag in {"-l", "--label"}:
+                labels.update(label.strip().lower() for label in next(csv.reader([value])))
+            elif flag in {"-b", "--body"}:
+                body = value
+            elif flag in {"-F", "--body-file"}:
+                body_file = value
+        if "tasks.md" not in labels:
+            continue
+        if body_file:
+            body = task_body_file(body_file, cwd)
+        # A heredoc can supply the body only when the command runs. Inspect
+        # the submitted text without executing any shell expansion.
+        if body is None:
+            body = source
+        missing = [field for field in TASK_FIELDS if not has_task_field(body, field)]
+        if missing and not body_file and any(char in body for char in "$`"):
+            missing = [field for field in TASK_FIELDS if not has_task_field(source, field)]
+        if missing:
+            return missing
+    return []
 
 
 def check_config(path, new, old, rules):

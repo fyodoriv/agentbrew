@@ -25,17 +25,18 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
-  chmodSync,
   closeSync,
   constants,
-  copyFileSync,
   existsSync,
+  fchmodSync,
   fstatSync,
   mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -179,6 +180,45 @@ function sweepOrphanScripts(deployDir: string, opts: DeployOptions, result: Depl
  * Then removes stale scripts: IDs that an earlier run deployed (or the
  * retired verifier IDs) that no entry references now.
  */
+/** Replace a live script only after its complete contents and mode are ready. */
+function deployScriptFile(source: string, target: string): boolean {
+  const content = readFileSync(source);
+  const mode = 0o755;
+  let previous: number | undefined;
+  try {
+    previous = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (previous !== undefined) {
+    try {
+      const stat = fstatSync(previous);
+      if (!stat.isFile()) throw new Error("hook destination is not a regular file");
+      if (content.equals(readFileSync(previous))) {
+        if ((stat.mode & 0o7777) !== mode) fchmodSync(previous, mode);
+        return false;
+      }
+    } finally {
+      closeSync(previous);
+    }
+  }
+
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  const fd = openSync(temporary, "wx", mode);
+  try {
+    try {
+      writeFileSync(fd, content);
+      fchmodSync(fd, mode);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temporary, target);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+  return true;
+}
+
 function deployOneHook(
   entry: ManifestHookEntry,
   repoRoot: string,
@@ -198,9 +238,7 @@ function deployOneHook(
   }
   const targetPath = join(deployDir, `${entry.id}.sh`);
   try {
-    copyFileSync(sourcePath, targetPath);
-    chmodSync(targetPath, 0o755);
-    return { deployed: true };
+    return { deployed: deployScriptFile(sourcePath, targetPath) };
   } catch (err) {
     return { deployed: false, error: `copy failed: ${err instanceof Error ? err.message : String(err)}` };
   }
@@ -226,10 +264,10 @@ export function deployHookScripts(opts: DeployOptions): DeployResult {
   // Copy each manifest-referenced script.
   for (const entry of opts.entries) {
     const { deployed, error } = deployOneHook(entry, opts.repoRoot, deployDir, opts.skipSyntaxCheck ?? false);
-    if (!deployed) {
+    if (error) {
       result.skipped += 1;
-      if (error) result.errors.push({ id: entry.id, error });
-    } else {
+      result.errors.push({ id: entry.id, error });
+    } else if (deployed) {
       result.deployed += 1;
     }
   }
@@ -272,8 +310,7 @@ function deployDispatcher(opts: DeployOptions, deployDir: string, result: Deploy
     }
   }
   const target = join(deployDir, DISPATCHER_SCRIPT);
-  copyFileSync(source, target);
-  chmodSync(target, 0o755);
+  deployScriptFile(source, target);
 }
 
 /** Copy every file in the canonical lib/ dir to the deploy lib/ dir.
@@ -289,8 +326,7 @@ function deployLibDir(repoRoot: string, libDeployDir: string, log?: Logger): voi
     const src = join(sourceLib, f);
     if (!statSync(src).isFile()) continue;
     const dst = join(libDeployDir, f);
-    copyFileSync(src, dst);
-    chmodSync(dst, 0o755);
+    deployScriptFile(src, dst);
   }
 }
 

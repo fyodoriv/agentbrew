@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -57,6 +57,40 @@ describe("deployHookScripts pruning", () => {
 
     expect(existsSync(join(deployDir, "pr-body-explains-why.sh"))).toBe(false);
     expect(existsSync(join(deployDir, "comment-proportionality-verifier.sh"))).toBe(false);
+  });
+
+  it("keeps unchanged scripts and replaces changed scripts with a new inode", () => {
+    const scripts = [
+      ["checks/keep-me.sh", "keep-me.sh"],
+      ["dispatch.sh", "dispatch.sh"],
+      ["lib/helper.sh", "lib/helper.sh"],
+    ].map(([source, target]) => ({
+      source: join(repoRoot, "hooks", source),
+      target: join(deployDir, target),
+    }));
+    const original = "#!/bin/bash\nexit 0\n";
+    const updated = "#!/bin/bash\nexit 1\n";
+    for (const { source } of scripts) writeFileSync(source, original);
+    const options = { repoRoot, deployDir, entries: [entry("keep-me")], skipSyntaxCheck: true };
+    deployHookScripts(options);
+    const before = scripts.map(({ target }) => {
+      utimesSync(target, 946684800, 946684800);
+      return statSync(target);
+    });
+
+    expect(deployHookScripts(options).deployed).toBe(0);
+    for (const [i, { source, target }] of scripts.entries()) {
+      expect(statSync(target).mtimeMs).toBe(before[i].mtimeMs);
+      expect(statSync(target).ino).toBe(before[i].ino);
+      writeFileSync(source, updated);
+    }
+
+    expect(deployHookScripts(options).deployed).toBe(1);
+    for (const [i, { target }] of scripts.entries()) {
+      expect(statSync(target).ino).not.toBe(before[i].ino);
+      expect(readFileSync(target, "utf8")).toBe(updated);
+      expect(statSync(target).mode & 0o777).toBe(0o755);
+    }
   });
 
   it("keeps scripts that agentbrew did not deploy", () => {

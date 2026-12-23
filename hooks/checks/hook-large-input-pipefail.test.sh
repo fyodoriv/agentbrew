@@ -61,8 +61,7 @@ cat >"$repo/bin/git" <<'FAKE'
 #!/bin/bash
 case "$*" in
   'rev-parse --show-toplevel') pwd ;;
-  'diff --name-only HEAD') [ "$FIXTURE_DIFF" != fallback ] || exit 0; cat changed ;;
-  'diff --name-only origin/main...HEAD') cat changed ;;
+  'diff --name-only HEAD') cat changed ;;
   *) exit 64 ;;
 esac
 FAKE
@@ -74,8 +73,9 @@ awk 'BEGIN {
 printf 'one.txt @example/team-one\ntwo.txt @example/team-two\n* @example/team-two\n' >"$repo/CODEOWNERS"
 input='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"gh pr create --title \"fixture\""}}'
 check_cross_team() {
-  local label="$1" diff="$2" rc=0
-  (cd "$repo" && env -u BASH_ENV -u ENV FIXTURE_DIFF="$diff" PATH="$repo/bin:$PATH" \
+  local label="$1" fixture_repo="$2" rc=0
+  shift 2
+  (cd "$fixture_repo" && env -u BASH_ENV -u ENV "$@" \
     bash "$DIR/cross-team-code-batch.sh" <<<"$input" >"$repo/out" 2>"$repo/err") || rc=$?
   if [ "$rc" -ne 0 ]; then
     FAIL=$((FAIL + 1))
@@ -87,15 +87,51 @@ check_cross_team() {
     PASS=$((PASS + 1))
   fi
 }
-for diff in staged fallback; do
-  for attempt in 1 2 3; do check_cross_team "$diff ($attempt)" "$diff"; done
+for attempt in 1 2 3; do check_cross_team "staged ($attempt)" "$repo" PATH="$repo/bin:$PATH"; done
+
+# Build a real clean checkout whose upstream has enough deleted paths to fill
+# Git's output pipe. Trees avoid writing thousands of files to the worktree.
+fallback_repo="$repo/fallback"
+mkdir -p "$fallback_repo" || exit 1
+fallback_git() {
+  env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$fallback_repo" \
+    -c user.name=Fixture -c user.email=fixture@example.com -c commit.gpgsign=false "$@"
+}
+fallback_git init -q -b main || exit 1
+blob="$(fallback_git hash-object -w --stdin </dev/null)" || exit 1
+large_tree="$(awk -v blob="$blob" '{ sub("^src/", "zz_"); printf "100644 blob %s\t%s\n", blob, $0 }' "$repo/changed" | fallback_git mktree)" || exit 1
+empty_tree="$(fallback_git mktree </dev/null)" || exit 1
+base="$(fallback_git commit-tree "$large_tree" -m "fixture upstream")" || exit 1
+head="$(fallback_git commit-tree "$empty_tree" -p "$base" -m "fixture removes paths")" || exit 1
+fallback_git update-ref refs/remotes/origin/main "$base" || exit 1
+fallback_git update-ref HEAD "$head" || exit 1
+cp "$repo/CODEOWNERS" "$fallback_repo/CODEOWNERS" || exit 1
+fallback_git diff --quiet HEAD || exit 1
+fallback_git diff --name-only origin/main...HEAD >"$repo/fallback-diff" || exit 1
+[ "$(wc -c <"$repo/fallback-diff")" -gt 1048576 ] || exit 1
+
+# The hook's fallback can still warn after a broken pipe. Check that Git finished
+# the fallback diff successfully as well as checking the warning.
+trace="$repo/git-trace.jsonl"
+for attempt in 1 2 3; do
+  : >"$trace"
+  check_cross_team "fallback ($attempt)" "$fallback_repo" \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TRACE2_EVENT="$trace"
+  if ! jq -es '
+    any(group_by(.sid)[];
+      any(.[]; .event == "start" and .argv[1:] == ["diff", "--name-only", "origin/main...HEAD"])
+      and any(.[]; .event == "exit" and .code == 0))
+  ' "$trace" >/dev/null; then
+    FAIL=$((FAIL + 1))
+    FAIL_DETAILS+=("cross-team fallback ($attempt): Git did not finish the fallback diff")
+  fi
 done
 
 # A large match set must still use the first ownership line for each file.
 printf 'one.txt\ntwo.txt\n' >"$repo/changed"
 printf 'one.txt @example/team-one\ntwo.txt @example/team-two\n' >"$repo/CODEOWNERS"
 awk 'BEGIN { for (i = 1; i <= 25000; i++) printf "* @example/other-team-%04d #%080d\n", i, i }' >>"$repo/CODEOWNERS"
-for attempt in 1 2 3; do check_cross_team "CODEOWNERS ($attempt)" staged; done
+for attempt in 1 2 3; do check_cross_team "CODEOWNERS ($attempt)" "$repo" PATH="$repo/bin:$PATH"; done
 
 echo ""
 echo "hook-large-input-pipefail: $PASS passed, $FAIL failed"

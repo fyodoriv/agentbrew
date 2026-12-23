@@ -176,6 +176,19 @@ describe("sync error persistence", () => {
     expect(log!.lastSyncAt).toBeTruthy();
   });
 
+  it("a selected sync keeps recorded errors of unselected modules (#1918)", () => {
+    const full = new SyncErrorCollector();
+    full.add(new SyncError("mcp", "old mcp failure"));
+    full.add(new SyncError("skills", "deploy failed"));
+    full.add(new ConfigError("/path/state.yaml", "parse error"));
+    saveSyncErrors(full);
+
+    saveSyncErrors(new SyncErrorCollector(), ["mcp"]);
+
+    // The mcp error is gone. The skills error and the one with no module stay.
+    expect(loadSyncErrors()?.errors.map((error) => error.module ?? error.code)).toEqual(["skills", "CONFIG_ERROR"]);
+  });
+
   it("loadSyncErrors returns undefined when no file exists", () => {
     const log = loadSyncErrors();
     expect(log).toBeUndefined();

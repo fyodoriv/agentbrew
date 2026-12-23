@@ -234,6 +234,22 @@ describe("dedupeSharedRulesFile", () => {
 });
 
 describe("syncRules", () => {
+  it("fails with the file and error code when a rules file cannot be read (#1910)", async () => {
+    mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockImplementation((p) => {
+      const path = String(p);
+      if (path.endsWith("/.claude/CLAUDE.md")) throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+      return path.includes("shared-rules") ? "# Shared Rules\nUse conventional commits." : "# Agent Config\n";
+    });
+
+    await expect(syncRules()).rejects.toThrow(/\.claude\/CLAUDE\.md.*EACCES/);
+
+    const printed = vi.mocked(console.log).mock.calls.flat().join("\n");
+    expect(printed).toContain("1 failed");
+    expect(printed).not.toContain("no rules file yet");
+  });
+
   it("returns early when not initialized", async () => {
     mockLoadState.mockReturnValue(undefined);
     await syncRules();

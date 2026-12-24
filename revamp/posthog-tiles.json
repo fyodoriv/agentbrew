@@ -60,7 +60,7 @@
         "kind": "DataTableNode",
         "source": {
           "kind": "HogQLQuery",
-          "query": "SELECT properties.story AS story, transform(properties.name, ['stories_green', 'undo_tags_on_origin', 'eval_only_commits_28d', 'goals_zero_skill_edits_28d', 'upkeep_weeks_reported', 'net_upkeep_pct_of_baseline', 'prs_merged_14d', 'prs_14d_closing_issue_pct', 'prs_14d_reviewed_pct', 'tasks_md_files_in_tooling', 'open_task_issues', 'task_issues_missing_fields', 'apps_with_npm_tasks_md', 'apps_on_issues', 'agentbrew_hook_brew_installed', 'npm_packages_deprecated', 'claude_hook_commands', 'claude_hook_commands_native', 'skills_missing_outside_claude', 'sync_delegates_left', 'launchagents_installed', 'ollama_launchagents_ours', 'careerbrew_py_files', 'job_search_parity_pass', 'upstream_contributions_merged', 'core_rows_old_path_left', 'plan_files_in_repos', 'plan_issues', 'daily_report_age_h', 'owner_minutes_week_4w', 'agent_envs_passing', 'restore_rehearsal_age_days', 'career_ops_pin_ok', 'worker_hosts_active', 'dashboard_gauges', 'usage_gaps_open', 'skill_gain_points', 'prs_merged_7d', 'pr_lead_time_median_h', 'main_ci_success_pct', 'commits_7d_human', 'open_prs_older_7d', 'reverted_merges_14d_pct', 'ci_runner_min_per_merge_7d', 'agent_hours_per_merge_7d', 'owner_decisions_open', 'owner_decisions_overdue', 'upkeep_baseline_weeks', 'daily_report_late_7d', 'hook_false_blocks_7d'], ['Stories green', 'Repos with an undo tag on GitHub', 'Eval-only commits, worst skill-week', 'Goals with no skill edit, 28 days', 'Weeks with an upkeep report', 'Upkeep, % of the start level', 'PRs merged, 14 days', 'PRs that close an issue, %', 'PRs with the saved reviews, %', 'TASKS.md files left in tooling', 'Open task issues', 'Task issues missing a field', 'Apps still on the npm tasks.md', 'Apps with tasks in GitHub Issues', 'Hook tool installed by brew (1 = yes)', 'Old npm packages marked deprecated', 'Claude hooks run by our scripts', 'Claude hooks run natively', 'Skills missing in other agents', 'Sync delegate files left', 'Background jobs (LaunchAgents) installed', 'Our Ollama background jobs', 'careerbrew Python files left', 'Job-search features at parity', 'Fixes merged upstream', 'Core rows left to move off the old path', 'Plan files kept in repos', 'Plans kept as issues', 'Daily report age, hours', 'Your minutes a week, 4-week mean', 'Agents with a recent pass', 'Days since restore rehearsal', 'career-ops pin includes the location fix (1 = yes)', 'Hosts with a worker on plan tasks (of 3)', 'Plan lines that read a dashboard or the board', 'Open usage gaps (of 25)', 'Skill gain, points (whole cases)', 'PRs merged per week', 'PR lead time, median hours', 'Main-branch CI pass rate, %', 'Commits per week', 'Open PRs older than a week', 'Reverted merges, % (14 days)', 'CI runner minutes per merged PR', 'Agent hours per merged PR', 'Decisions waiting on you', 'Decisions past their due date', 'Baseline weeks before the first rule (of 8)', 'Missed daily report slots, 7 days', 'Hook false blocks, 7 days'], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY story, properties.name ORDER BY story, gauge"
+          "query": "SELECT properties.story AS story, transform(properties.name, ['stories_green', 'undo_tags_on_origin', 'eval_only_commits_28d', 'goals_zero_skill_edits_28d', 'upkeep_weeks_reported', 'net_upkeep_pct_of_baseline', 'prs_merged_14d', 'prs_14d_closing_issue_pct', 'prs_14d_reviewed_pct', 'tasks_md_files_in_tooling', 'open_task_issues', 'task_issues_missing_fields', 'apps_with_npm_tasks_md', 'apps_on_issues', 'agentbrew_hook_brew_installed', 'npm_packages_deprecated', 'claude_hook_commands', 'claude_hook_commands_native', 'skills_missing_outside_claude', 'sync_delegates_left', 'launchagents_installed', 'ollama_launchagents_ours', 'careerbrew_py_files', 'job_search_parity_pass', 'upstream_contributions_merged', 'core_rows_old_path_left', 'plan_files_in_repos', 'plan_issues', 'daily_report_age_h', 'owner_minutes_week_4w', 'agent_envs_passing', 'restore_rehearsal_age_days', 'career_ops_pin_ok', 'worker_hosts_active', 'dashboard_gauges', 'usage_gaps_open', 'refused_calls_pct', 'queue_wait_p95_s', 'overload_samples_pct', 'board_uses', 'skill_gain_points', 'prs_merged_7d', 'pr_lead_time_median_h', 'main_ci_success_pct', 'commits_7d_human', 'open_prs_older_7d', 'reverted_merges_14d_pct', 'ci_runner_min_per_merge_7d', 'agent_hours_per_merge_7d', 'owner_decisions_open', 'owner_decisions_overdue', 'upkeep_baseline_weeks', 'daily_report_late_7d', 'hook_false_blocks_7d'], ['Stories green', 'Repos with an undo tag on GitHub', 'Eval-only commits, worst skill-week', 'Goals with no skill edit, 28 days', 'Weeks with an upkeep report', 'Upkeep, % of the start level', 'PRs merged, 14 days', 'PRs that close an issue, %', 'PRs with the saved reviews, %', 'TASKS.md files left in tooling', 'Open task issues', 'Task issues missing a field', 'Apps still on the npm tasks.md', 'Apps with tasks in GitHub Issues', 'Hook tool installed by brew (1 = yes)', 'Old npm packages marked deprecated', 'Claude hooks run by our scripts', 'Claude hooks run natively', 'Skills missing in other agents', 'Sync delegate files left', 'Background jobs (LaunchAgents) installed', 'Our Ollama background jobs', 'careerbrew Python files left', 'Job-search features at parity', 'Fixes merged upstream', 'Core rows left to move off the old path', 'Plan files kept in repos', 'Plans kept as issues', 'Daily report age, hours', 'Your minutes a week, 4-week mean', 'Agents with a recent pass', 'Days since restore rehearsal', 'career-ops pin includes the location fix (1 = yes)', 'Hosts with a worker on plan tasks (of 3)', 'Plan lines that read a dashboard or the board', 'Open usage gaps (of 25)', 'Tool calls refused by a hook, %', 'Heavy-run queue wait, 95th percentile, seconds', 'Samples with the Mac overloaded, %', 'Real uses of the message board', 'Skill gain, points (whole cases)', 'PRs merged per week', 'PR lead time, median hours', 'Main-branch CI pass rate, %', 'Commits per week', 'Open PRs older than a week', 'Reverted merges, % (14 days)', 'CI runner minutes per merged PR', 'Agent hours per merged PR', 'Decisions waiting on you', 'Decisions past their due date', 'Baseline weeks before the first rule (of 8)', 'Missed daily report slots, 7 days', 'Hook false blocks, 7 days'], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY story, properties.name ORDER BY story, gauge"
         }
       }
     },
@@ -991,7 +991,7 @@
         "kind": "DataVisualizationNode",
         "source": {
           "kind": "HogQLQuery",
-          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'dashboard_gauges') AS dashboard_gauges FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
+          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'dashboard_gauges') AS dashboard_gauges, maxIf(toFloat(properties.value), properties.name = 'refused_calls_pct') AS refused_calls_pct, maxIf(toFloat(properties.value), properties.name = 'queue_wait_p95_s') AS queue_wait_p95_s, maxIf(toFloat(properties.value), properties.name = 'overload_samples_pct') AS overload_samples_pct, maxIf(toFloat(properties.value), properties.name = 'board_uses') AS board_uses FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
         },
         "display": "ActionsLineGraph",
         "chartSettings": {
@@ -1010,11 +1010,59 @@
                   "label": "Plan lines that read a dashboard or the board"
                 }
               }
+            },
+            {
+              "column": "refused_calls_pct",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "Tool calls refused by a hook, %"
+                }
+              }
+            },
+            {
+              "column": "queue_wait_p95_s",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "Heavy-run queue wait, 95th percentile, seconds"
+                }
+              }
+            },
+            {
+              "column": "overload_samples_pct",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "Samples with the Mac overloaded, %"
+                }
+              }
+            },
+            {
+              "column": "board_uses",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "Real uses of the message board"
+                }
+              }
             }
           ]
         }
       },
-      "description": "Theory: we believe numbers from real sessions move the plan faster than pull-request counts. Success: ≥ 5. Pivot: < 3 on 22 January 2027: read the dashboards by hand on the daily page and drop the gauges. See revamp/METRICS.md."
+      "description": "Theory: we believe numbers from real sessions move the plan faster than pull-request counts. Success: dashboard_gauges ≥ 5; refused_calls_pct ≤ 1; queue_wait_p95_s ≤ 300; overload_samples_pct ≤ 15; board_uses ≥ 10. Pivot: dashboard_gauges < 3 on 22 January 2027; refused_calls_pct > 2; queue_wait_p95_s > 600; overload_samples_pct > 30; board_uses < 3. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S27: have 0 open usage gaps",

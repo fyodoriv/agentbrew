@@ -61,6 +61,10 @@ career_ops_pin_ok|career-ops pin includes the location fix (1 = yes)
 worker_hosts_active|Hosts with a worker on plan tasks (of 3)
 dashboard_gauges|Plan lines that read a dashboard or the board
 usage_gaps_open|Open usage gaps (of 25)
+refused_calls_pct|Tool calls refused by a hook, %
+queue_wait_p95_s|Heavy-run queue wait, 95th percentile, seconds
+overload_samples_pct|Samples with the Mac overloaded, %
+board_uses|Real uses of the message board
 skill_gain_points|Skill gain, points (whole cases)
 prs_merged_7d|PRs merged per week
 pr_lead_time_median_h|PR lead time, median hours

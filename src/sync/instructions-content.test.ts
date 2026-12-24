@@ -25,6 +25,14 @@ describe("templates/AGENTS.md token budget", () => {
   });
 });
 
+describe("templates/AGENTS.md shared memory rule", () => {
+  it("asks for one search before a third fix try", () => {
+    const template = readFileSync(instructionsTemplatePath, "utf8");
+
+    expect(template).toContain("`memory_search` before context decisions and, once, a third fix try");
+  });
+});
+
 describe("estimateTokens", () => {
   it("returns ceil(charCount / 4) for a number", () => {
     expect(estimateTokens(100)).toBe(25);

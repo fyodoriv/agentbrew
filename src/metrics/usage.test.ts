@@ -43,6 +43,8 @@ function fakeHome(): string {
       decision("selectors-pure", "block", "2026-10-15T10:00:00.000Z", ""),
     ].join("\n"),
   );
+  // A rotated log counts too; its rows still pass the window filter.
+  writeFileSync(join(cache, "hook-decisions.2026-10-15.jsonl"), decision("rotated-hook", "warn"));
   writeFileSync(
     join(cache, "mcp-health.json"),
     JSON.stringify({

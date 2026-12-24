@@ -401,6 +401,55 @@ pub fn log_line(hook_id: &str, decision: &Decision, secs: u64) -> String {
     line
 }
 
+/// How long a rotated log stays after its last write.
+const ROTATED_DAYS: u64 = 30;
+
+/// Every row starts with this many bytes up to the end of its day.
+const DAY_PREFIX: usize = "{\"timestamp\":\"YYYY-MM-DD".len();
+
+/// The daily rotation of `__rotate_log` in `lib/log-decision.sh`.
+fn rotate_log(path: &Path, line: &str) {
+    let Some(prefix) = line.as_bytes().get(..DAY_PREFIX) else { return };
+    let Some(today) = line.get(DAY_PREFIX - 10..DAY_PREFIX) else { return };
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return };
+    if !fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() > 0) {
+        return;
+    }
+    let mut first = Vec::with_capacity(DAY_PREFIX);
+    let read = fs::File::open(path).and_then(|file| file.take(DAY_PREFIX as u64).read_to_end(&mut first));
+    if read.is_err() || first == prefix {
+        return;
+    }
+    let stem = name.strip_suffix(".jsonl").unwrap_or(name);
+    // A hard link never replaces a file, so of two writers at once only one rotates.
+    if fs::hard_link(path, path.with_file_name(format!("{stem}.{today}.jsonl"))).is_err() {
+        return;
+    }
+    let _ = fs::remove_file(path);
+    prune_rotated(path, stem);
+}
+
+fn prune_rotated(path: &Path, stem: &str) {
+    let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let day = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(stem)?.strip_prefix('.')?.strip_suffix(".jsonl"));
+        // `find -mtime +30`: more than 30 whole days.
+        let old = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|at| at.elapsed().ok())
+            .is_some_and(|age| age.as_secs() / 86_400 > ROTATED_DAYS);
+        if day.is_some_and(|day| day.len() == 10) && old {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Appends one row. As in the script, a log that cannot be written is not an error.
 fn append_log(path: &Path, line: &str) {
     if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
@@ -408,6 +457,7 @@ fn append_log(path: &Path, line: &str) {
             let _ = fs::create_dir_all(dir);
         }
     }
+    rotate_log(path, line);
     if let Ok(mut file) = OpenOptions::new().append(true).create(true).open(path) {
         let _ = file.write_all(line.as_bytes());
     }
@@ -419,6 +469,22 @@ mod tests {
 
     fn no_env(_: &str) -> Option<OsString> {
         None
+    }
+
+    #[test]
+    fn a_log_from_an_earlier_day_rotates_once() {
+        let dir = std::env::temp_dir().join(format!("agentbrew-rotate-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("hook-decisions.jsonl");
+        let rotated = dir.join("hook-decisions.2026-12-16.jsonl");
+        let old = "{\"timestamp\":\"2026-12-15T23:59:59.000Z\"}\n";
+        let new = "{\"timestamp\":\"2026-12-16T00:00:00.000Z\"}\n";
+        fs::write(&log, old).unwrap();
+        append_log(&log, new);
+        append_log(&log, new);
+        assert_eq!(fs::read_to_string(&rotated).unwrap(), old);
+        assert_eq!(fs::read_to_string(&log).unwrap(), format!("{new}{new}"));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -32,10 +32,10 @@
 # HOOK_DECISIONS_LOG overrides the log file path. The fixture runner and
 # hook tests point it at a temp file so they never touch the real log.
 #
-# The log is append-only and bounded by a daily rotation: at the start of
-# each day the previous file is moved to hook-decisions.<date>.jsonl.
-# Use `find ~/.cache/agentbrew/ -name "hook-decisions.*.jsonl" -mtime +30 -delete`
-# to garbage-collect old logs (or let the cron heal do it).
+# Daily rotation: the first write of a UTC day moves a file that starts on an
+# earlier day to hook-decisions.<today>.jsonl, and deletes rotated files that
+# had no write for over 30 days. Readers read the live and the rotated files.
+# The native writer (rust/agentbrew-hook/src/native.rs) does the same.
 
 set -euo pipefail
 
@@ -57,6 +57,21 @@ __ensure_log_dir() {
   fi
 }
 
+# Rotate before an append. $1 is the timestamp of the row. Never fails.
+# A normal write costs one builtin read and no process.
+__rotate_log() {
+  local today="${1%%T*}" first="" rotated name
+  [ -n "$today" ] && [ -s "$__LOG_FILE" ] && [ ! -L "$__LOG_FILE" ] || return 0
+  IFS= read -r first 2>/dev/null <"$__LOG_FILE" || true
+  [[ "$first" != '{"timestamp":"'"$today"* ]] || return 0
+  rotated="${__LOG_FILE%.jsonl}.$today.jsonl"
+  # A hard link never replaces a file, so of two hooks at once only one rotates.
+  [ ! -e "$rotated" ] && ln "$__LOG_FILE" "$rotated" 2>/dev/null || return 0
+  rm -f "$__LOG_FILE" 2>/dev/null || true
+  name="${__LOG_FILE##*/}"
+  find "$__LOG_DIR" -maxdepth 1 -name "${name%.jsonl}.????-??-??.jsonl" -mtime +30 -delete 2>/dev/null || true
+}
+
 # Append a decision to the log. All fields except hookId, decision, and
 # reason are optional; populated from env vars set by the calling hook
 # script (HOOK_TOOL_NAME, HOOK_EVENT_NAME, HOOK_LATENCY_MS).
@@ -74,6 +89,8 @@ log_decision() {
   # set -e, a failed step here would end the hook before its verdict.
   local timestamp
   timestamp="$(date -u +"%Y-%m-%dT%H:%M:%S.000Z" 2>/dev/null || date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null)" || timestamp=""
+
+  __rotate_log "$timestamp"
 
   # Build the JSON line via jq -nc (compact, single-line, escaped). Falling
   # back to printf if jq isn't available — log lines may be ugly but the

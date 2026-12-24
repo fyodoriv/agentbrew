@@ -3,7 +3,7 @@
  * machine. It reads local logs that agentbrew already writes and
  * uploads nothing:
  *   - the agent perf log (perf-record hooks) through agent-perf.mjs,
- *   - the hook decision log (~/.cache/agentbrew/hook-decisions.jsonl),
+ *   - the hook decision log (~/.cache/agentbrew/hook-decisions*.jsonl),
  *   - the MCP health snapshot (~/.cache/agentbrew/mcp-health.json),
  *   - the content-free event log, for the estimated time saved (core/gains.ts).
  *
@@ -11,9 +11,9 @@
  * or PR. It holds only aggregates: no project names, paths, session ids,
  * prompts, or hook reasons.
  */
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir, platform, release } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { type GainSummary, gainLine, summarizeGains } from "../core/gains.js";
 import { logSkipped } from "../core/logger.js";
@@ -150,11 +150,25 @@ function parseHookRow(line: string, sinceMs: number): HookRow | undefined {
   }
 }
 
+/** The live hook log and each rotated `<name>.<date>.jsonl` with a write inside the window. */
+function hookLogFiles(path: string, sinceMs: number): string[] {
+  const dir = dirname(path);
+  if (!existsSync(dir)) return [];
+  const live = basename(path);
+  const stem = `${basename(path, ".jsonl")}.`;
+  return readdirSync(dir)
+    .filter((name) => name.startsWith(stem) && /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name.slice(stem.length)))
+    .filter((name) => (statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0) >= sinceMs)
+    .concat(existsSync(path) ? [live] : [])
+    .map((name) => join(dir, name));
+}
+
 export function collectHookStats(path: string, sinceMs: number): UsageMetrics["hooks"] {
-  if (!existsSync(path)) return { available: false, decisions: 0, blocks: 0, warns: 0, top: [] };
+  const files = hookLogFiles(path, sinceMs);
+  if (!files.length) return { available: false, decisions: 0, blocks: 0, warns: 0, top: [] };
   const byHook = new Map<string, HookStat>();
   let decisions = 0;
-  for (const line of readTail(path, HOOK_LOG_TAIL_BYTES).split("\n")) {
+  for (const line of files.flatMap((file) => readTail(file, HOOK_LOG_TAIL_BYTES).split("\n"))) {
     const row = parseHookRow(line, sinceMs);
     if (!row) continue;
     decisions += 1;

@@ -449,6 +449,9 @@ still reaches stderr and the helper attempts to log the decision.
 Each verdict helper calls `log_decision` in `hooks/lib/log-decision.sh`. It
 appends one JSON line to `~/.cache/agentbrew/hook-decisions.jsonl`.
 
+- The first write of a UTC day moves a log that starts on an earlier day to
+  `hook-decisions.<today>.jsonl`. It also deletes rotated files with no write
+  for over 30 days. Readers must read `hook-decisions*.jsonl`.
 - `HOOK_DECISIONS_LOG` overrides the log path.
   `scripts/run-hook-fixtures.sh` and `scripts/verify-changed.sh` point it
   at a temp file, so fixture runs never touch the real log.

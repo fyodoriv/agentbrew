@@ -12,10 +12,12 @@
  * Usage: node scripts/skill-eval.mjs [--skill <name>]... [--skill-dir <path>]...
  *        [--case <id>] [--repeat <n>] [--model <id>] [--grader <provider>]
  *        [--out <file>] [--list]
+ *
+ * scripts/skill-eval-check.mjs compares the grader of a saved run with a person.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -41,6 +43,8 @@ const EXECUTABLE_INPUT = /file:\/\/|^\s*package:|\{\{|\{%|\{#/;
 const MAX_UNGRADED = 10;
 /** No person has compared the grader with their own verdicts, so every score says so. */
 const UNCHECKED = "unchecked";
+/** The case count of the VISION.md target. Under it, a score says what it cannot show. */
+const TARGET_CASES = 60;
 const RESAMPLES = 10_000;
 /** Ollama holds its reply to this shape, so a verdict always has `pass`. */
 const VERDICT_SCHEMA = {
@@ -269,7 +273,8 @@ export function toAnswers(rows) {
           pass: grade.metadata?.graderError ? null : Boolean(grade.pass),
           reason: foreignEmails(grade.reason).length ? "(removed: held an email address)" : grade.reason,
         }));
-    return { arm, skill, id, repeat: seen.get(key), answer: error ? null : row.response?.output, error, grades };
+    const answer = error ? null : row.response?.output;
+    return { arm, skill, id, repeat: seen.get(key), prompt: row.vars?.task, answer, error, grades };
   });
 }
 
@@ -326,7 +331,7 @@ function score(answers) {
 }
 
 /** mulberry32 with a fixed seed: the same answers always give the same interval. */
-function seededRandom(seed) {
+export function seededRandom(seed) {
   let state = seed;
   return () => {
     state = (state + 0x6d2b79f5) | 0;
@@ -427,32 +432,37 @@ export function evaluationEvents(answers) {
 
 const ungradedLine = (total) => `ungraded expectations: with ${total.with.ungraded}, without ${total.without.ungraded}`;
 
-const scored = (value, unit = "%") => (value === null ? "n/a" : `${value}${unit} ${UNCHECKED}`);
+const scored = (value, mark, unit = "%") => (value === null ? "n/a" : `${value}${unit} ${mark}`);
 
 /** The main line: the share of cases passed on each side, the gain, and how sure it is. */
-function gainLine(r) {
+function gainLine(r, mark) {
   const spread = r.interval ? `${r.interval[0]} to ${r.interval[1]}` : "n/a, needs 2 cases";
   return (
-    `${r.skill}: cases passed with ${scored(r.with.passRate)}, without ${scored(r.without.passRate)}, ` +
-    `gain ${scored(r.gain_points, " points")} (95% interval ${spread}; ${r.with.cases} case(s))`
+    `${r.skill}: cases passed with ${scored(r.with.passRate, mark)}, without ${scored(r.without.passRate, mark)}, ` +
+    `gain ${scored(r.gain_points, mark, " points")} (95% interval ${spread}; ${r.with.cases} case(s))`
   );
 }
 
 /** pass^3 and the share of expectations, which is always shown beside the main line. */
-function detailLines(r) {
-  const met = (s) => `${scored(s.percent)} (${s.met}/${s.graded})`;
-  const gap = scored(r.expectation_points, " points");
+function detailLines(r, mark) {
+  const met = (s) => `${scored(s.percent, mark)} (${s.met}/${s.graded})`;
+  const gap = scored(r.expectation_points, mark, " points");
   return [
-    `  pass^3 (3 tries all pass): with ${scored(r.with.pass3)}, without ${scored(r.without.pass3)} ` +
+    `  pass^3 (3 tries all pass): with ${scored(r.with.pass3, mark)}, without ${scored(r.without.pass3, mark)} ` +
       `(covers ${r.with.pass3Cases} of ${r.allCases} case(s))`,
     `  expectations met: with ${met(r.with)}, without ${met(r.without)}, difference ${gap}`,
   ];
 }
 
-export function formatSummary({ skills, total, repeats }) {
+export function formatSummary({ skills, total, repeats }, mark = UNCHECKED) {
+  const n = total.allCases;
+  const limit =
+    `${n} cases can prove the tool and give a baseline, but cannot tell +10 from +5. ` +
+    `No keep-or-remove decision uses ${n} cases.`;
   return [
-    ...[...skills, total].flatMap((r) => [gainLine(r), ...detailLines(r)]),
-    ...(repeats.length > 1 ? repeats.map(gainLine) : []),
+    ...[...skills, total].flatMap((r) => [gainLine(r, mark), ...detailLines(r, mark)]),
+    ...(repeats.length > 1 ? repeats.map((r) => gainLine(r, mark)) : []),
+    ...(n < TARGET_CASES ? [limit] : []),
     `cases with an unjudged check: ${total.unjudgedCases} of ${total.allCases}`,
     `${ungradedLine(total)} (each drops its try from both arms)`,
   ].join("\n");
@@ -493,9 +503,10 @@ export function parseArgs(argv) {
     repeat: repeatCount(argv),
     model: one("--model", "sonnet"),
     grader: one("--grader", "ollama:chat:qwen3:14b"),
+    // Outside the repository: a record holds model answers and, later, a person's labels.
     out: one(
       "--out",
-      join(ROOT, "node_modules", ".cache", "skill-eval", `${new Date().toISOString().replace(/[:.]/g, "-")}.json`),
+      join(homedir(), ".cache", "agentbrew", "skill-eval", `${new Date().toISOString().replace(/[:.]/g, "-")}.json`),
     ),
     list: argv.includes("--list"),
   };

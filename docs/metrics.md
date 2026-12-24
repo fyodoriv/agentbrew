@@ -40,7 +40,9 @@ Checked values, not goals. Re-measure before you quote them.
 ## Notes
 
 - Skill benefit (pass rate on eval cases with a skill, minus without it) is
-  **not measured yet**. It joins the table above when a command prints it. See
+  **not measured yet**. It joins the table above when a command prints a score
+  that a person checked
+  ([how](testing-agent-artifacts.md#check-the-grader-against-a-person)). See
   [`VISION.md` § What comes next](VISION.md#what-comes-next).
 - The README `## Proof` section is generated. `npm run docs:proof` saves the
   numbers to `docs/proof/metrics.json` (value, date, data kind, command, and a

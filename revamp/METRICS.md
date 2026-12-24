@@ -149,7 +149,7 @@ PostHog holds only those five sends (read on 2026-12-13). So the four weeks befo
 | S26 | | `queue_wait_p95_s` (gap G01: 95th percentile `heavy-run` wait, 14 days; unreadable when the Mac dashboard does not answer) | none | ≤ 300 | > 600: move more checks to hosted CI |
 | S26 | | `overload_samples_pct` (gap G06: load samples over the limit, 14 days; unreadable when the Mac dashboard does not answer) | none | ≤ 15 | > 30: lower the `heavy-run` slot count |
 | S26 | | `board_uses` (gap G24: real uses in the board trial; unreadable before day 14 or when the board does not answer) | none | ≥ 10 | < 3: remove the board |
-| S27 | a written limit for each gap turns a dashboard into work | `usage_gaps_open` (`usage-gaps.sh`; a gap that cannot be read counts as open; unreadable when a dashboard or the board does not answer) | 25 of 25 (2026-12-24) | ≤ 0 | > 9 on 8 February 2027: keep the top 5 gaps and close the rest as not worth it |
+| S27 | a written limit for each gap turns a dashboard into work | `usage_gaps_open` (`usage-gaps.sh`; a gap that cannot be read counts as open; unreadable when a dashboard or the board does not answer; a removed board, `board-removed` in `decisions.tsv`, is not asked) | 25 of 25 (2026-12-24) | ≤ 0 | > 9 on 8 February 2027: keep the top 5 gaps and close the rest as not worth it |
 | S28 | agentbrew's skills make an agent pass more cases | `skill_gain_points` (whole cases; unreadable until a checked score has 60 cases) | none | ≥ 10 on 60 cases, low end of the 95% interval above 0, by 30 June 2027 (the owner still has to confirm this line) | < 5 on 60 cases: rewrite or remove each skill that gains nothing (the owner still has to confirm this line) |
 
 ## Repo health
@@ -164,12 +164,25 @@ These answer "are our repos going well?" outside any one story.
 | `main_ci_success_pct` | the main branch stays green; timed-out and failed runs count, skipped and cancelled do not | 96.0 (P1) | ≥ 95 over the last 20 runs per repo | < 90 at 2 weekly reads in a row: stop merging features and fix main first |
 | `commits_7d_human` | gross change volume falls as upkeep falls | 133 (P1) | ≤ 133 while `prs_merged_7d` holds | > 223 (the 4-week median) at 2 weekly reads in a row: churn is back, so look for upkeep commits |
 | `open_prs_older_7d` | work in progress stays small, so nothing rots (Little's law: fewer open items, shorter waits) | 16 (P4) | ≤ 0 | > 16 at 2 weekly reads in a row: stop starting and finish open PRs |
-| `reverted_merges_14d_pct` | judge-gated merges stay safe without owner review (DORA change failure rate; one decimal, so 1 in 19 reads 5.2) | 0.0 (P4) | ≤ 2 | > 5: add a third judge and a second passing round for that area (the owner does not review code) |
+| `change_fail_rate_7d_pct` | judge-gated merges stay safe without owner review (DORA change fail rate; a merge to the default branch stands for a deployment; [how it counts](#change-fail-rate)) | 12.8 (first read, #2699: agentbrew and careerbrew) | ≤ 5 over 7 days, two weekly reads in a row | > 10 at 2 weekly reads in a row: stop feature merges and fix main first |
+| `main_breaks_7d` | the rate has a few causes, not many: one break also marks each later commit until the fix lands | 16 (first read, #2699) | ≤ 6 separate breaks in 7 days | > 12 at 2 weekly reads in a row: main breaks most days, so find which check lets the breaks in |
 | `ci_runner_min_per_merge_7d` | the revamp does not buy speed with CI time ([runner minutes](#ci-runner-minutes) per merged PR) | 738.6 (GH: 99,709 runner minutes, 135 PRs) | ≤ 739 (flat or down) | > 923 (25% over the baseline) at 2 weekly reads in a row: find the slow job first |
 | `agent_hours_per_merge_7d` | agent tool time per merged PR stays flat or falls as upkeep falls ([agent effort](#agent-effort-per-merge)) | 8-week ratio from `upkeep-report --json` | ≤ baseline | ≥ 125% of baseline for 2 consecutive weeks. Pause new automation in the stream and find the slow step. |
 | `owner_decisions_open` | execution never waits on the owner by surprise; every wait has a due date (`decisions.tsv`) | 3 (P4) | ≤ 3, and each pending row closes by its due date | > 6 (double the baseline): put the waits in one owner session, first in the daily report |
 | `owner_decisions_overdue` | the same, past the due date | 0 (P5) | ≤ 0 | > 0: the daily report puts it first and the blocked stream stops |
 | `hook_false_blocks_7d` | false blocks guide the M6 port order ([below](#hook-false-blocks)) | none | ≤ 0 marked wrong in 7 days | > 0: review the hooks with false blocks before porting them |
+
+### Change fail rate
+
+`change_fail_rate_7d_pct` follows the [DORA change fail rate](https://dora.dev/guides/dora-metrics/). These repos have no other deployment, so **a merge to the default branch stands for a deployment**.
+
+- **Commits:** every commit pushed to a repo's default branch in the last 7 days with a finished push run. Skipped, cancelled and neutral runs say nothing.
+- **Failed:** a run on the commit did not succeed, or a later commit reverts it. The revert is matched by title. When no earlier commit of the window has that title, the revert counts instead. Each commit counts once.
+- **Rate:** failed commits divided by all commits, over all repos.
+- **Breaks:** `main_breaks_7d` counts failed commits in a row, in one repo, as one break. A reverted commit with green checks is not a break.
+- **Unreadable:** a repo that cannot be read, or has no finished push run in the window, makes both gauges unreadable. They are never sent as 0 then.
+
+It replaced `reverted_merges_14d_pct` (#2699). That gauge counted only reverts. The tooling repos fix forward, so it read 0 after more than 1,500 merges. Its old PostHog values are kept under the old name.
 
 ### Agent effort per merge
 
@@ -181,6 +194,8 @@ Use `revamp/bin/upkeep-report --json` to compare complete ISO weeks with `.basel
 
 Weekly reads of the same gauges from GitHub history (key GH), each window ending at 14:20 UTC. They give the four weeks before the baseline and the latest week.
 PostHog windows start at a UTC midnight (`merged:>=date`), so their counts differ a little from these: 154 merged PRs at P1, against 135 here.
+
+`reverted_merges_14d_pct` is retired ([change fail rate](#change-fail-rate)); its column stays as history.
 
 | Week ending | `prs_merged_7d` | `pr_lead_time_median_h` | `main_ci_success_pct` | `commits_7d_human` | `open_prs_older_7d` | `reverted_merges_14d_pct` | `ci_runner_min_per_merge_7d` |
 |---|---|---|---|---|---|---|---|

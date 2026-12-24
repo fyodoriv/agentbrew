@@ -14,6 +14,10 @@ vi.mock("node:fs", () => ({
   readFileSync: vi.fn(() => ""),
 }));
 
+vi.mock("./work-machine-pickup.js", () => ({
+  maybeWorkMachinePickup: vi.fn(),
+}));
+
 vi.mock("./state.js", () => {
   const loadState = vi.fn();
   return { loadState, requireState: loadState };
@@ -140,6 +144,7 @@ import { syncMcpServers } from "./sync/mcp-sync.js";
 import { syncModels } from "./sync/model-sync.js";
 import { dedupeSharedRulesFile, syncRules } from "./sync/rules-sync.js";
 import { syncSkills } from "./sync/skills-sync.js";
+import { maybeWorkMachinePickup } from "./work-machine-pickup.js";
 
 const mockLoadState = vi.mocked(loadState);
 const mockTrimLogIfNeeded = vi.mocked(trimLogIfNeeded);
@@ -191,6 +196,13 @@ beforeEach(() => {
 });
 
 describe("fix", () => {
+  it("runs the work-machine pickup with the saved settings (issue 2682)", async () => {
+    const state = makeState();
+    mockLoadState.mockReturnValue(state as never);
+    await fix();
+    expect(maybeWorkMachinePickup).toHaveBeenCalledWith(state);
+  });
+
   it("fails the scheduler exit when a repairable native command remains", async () => {
     const previousExit = process.exitCode;
     try {

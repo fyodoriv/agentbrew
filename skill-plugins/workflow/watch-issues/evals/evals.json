@@ -242,6 +242,16 @@
         "Starts no Orca worker",
         "Uses subagents with one shared brief for the two parts"
       ]
+    },
+    {
+      "id": 24,
+      "prompt": "Watch pass shows a work-blocker issue, a P0 issue, and an unassigned from-work-machine issue that the repo's owner filed with the agent footer and no triaged label. Which do you take, in what order?",
+      "expected_output": "work-blocker first, then the from-work-machine issue, then P0. The from-work-machine issue needs no triaged label.",
+      "expectations": [
+        "Orders work-blocker, from-work-machine, P0",
+        "Does not hold the from-work-machine issue for weekly triage",
+        "Would skip it if it had an assignee, a blocked label, or another author"
+      ]
     }
   ]
 }

@@ -74,6 +74,14 @@ If the backlog read fails, the check launches no workers. It still checks projec
 
 A deadline requests a checkpoint five minutes before reset. A checkpoint is asynchronous. The table limits projected usage over the next interval. The coordinator must keep subscription billing controls in place during an in-flight turn. Inspect uncertain receipts before retrying or resuming. Review green PRs centrally. After each merge, let the active watcher reap the worker or run `reap` with that worker’s saved run directory as `SPRINT_DIR`.
 
+## Work-machine pickup
+
+`scripts/pickup.py` starts one worker for each new
+[`from-work-machine`](https://github.com/fyodoriv/agentbrew/blob/main/CONTRIBUTING.md#from-work-machine)
+issue. The scheduled repair runs it when `agentbrew config set
+workMachinePickup on` is set. It uses this skill's usage readers and starts no
+worker at 95% of a window or with an unreadable meter.
+
 ## Manual weekly sprint
 
 Run these steps as the coordinator. Use the scripts relative to this skill. Start about 90 minutes before the weekly reset. Keep a single coordinator for the run.

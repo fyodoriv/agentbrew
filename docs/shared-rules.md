@@ -60,6 +60,8 @@ These apply to skills, chains, and wizards that perform work (real edits), not r
   P1, P2, and P3 across repositories before taking the next task. Recheck the
   current queue and keep each blocked higher-priority task visible with its
   specific prerequisite.
+- In GitHub issue queues, take `work-blocker` issues first, then the repo
+  owner's unassigned `from-work-machine` issues, then P0.
 - Stability, regression-catching, observability, deployment-infra, auth-path, data-integrity, and CI-gate work is P0 unless a repo explicitly says otherwise.
 - User-facing friction is P0 or P1: a wrong or surprising default, or a workaround the user must remember, is P0; an inconsistency between entry points or missing `--help` is P1. P2 needs a written reason for the deferral.
 - **Measure every task (IRON LAW):** Record `Hypothesis`, `Measurement`, `Success`, `Pivot`, and `Anchor` on every task, at every priority. Use a valid `ID` and a separate, nonempty `Success` field for file-backed tasks. Check with `npx @tasks-md/lint --require-prereg TASKS.md` (hook `tasks-md-lint-on-edit`).

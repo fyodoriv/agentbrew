@@ -366,6 +366,10 @@ export interface AgentBrewState {
    *     `--no-auto-repair` does this).
    */
   autoRepair?: "on" | "off";
+  /** Home machine only: the scheduled repair starts a worker per from-work-machine issue (#2682). */
+  workMachinePickup?: "on" | "off";
+  /** Pickup workers at a time, "1" to "6". */
+  workMachinePickupWorkers?: string;
   /** Per-user macOS repair admission; selecting a queue does not rewrite an installed job. */
   scheduledRepairQueue?: "direct" | "heavy-run";
   /**

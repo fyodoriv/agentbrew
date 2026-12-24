@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { filterHooksForTarget, toClaudeHooksConfig } from "../sync/hooks-sync.js";
 import { withDispatcher } from "./dispatch.js";
 
@@ -601,7 +601,13 @@ describe("canonical hook manifest", () => {
       isolate: true,
     });
     expect([...resolvedManifest.offByDefault].sort()).toEqual(
-      [...bashHookIds, "context-budget-measure", "skill-scoped-limits", ...OWNER_WORKFLOW_HOOK_IDS].sort(),
+      [
+        ...bashHookIds,
+        "context-budget-measure",
+        "issue-work-machine-label",
+        "skill-scoped-limits",
+        ...OWNER_WORKFLOW_HOOK_IDS,
+      ].sort(),
     );
     expect(resolvedManifest.hooks.find((hook) => hook.id === "skill-scoped-limits")).toMatchObject({
       event: "PreToolUse",
@@ -745,6 +751,21 @@ describe("canonical hook manifest", () => {
         agents: ["claude-code"],
       });
     }
+  });
+
+  it("turns the work-machine label hook on by itself on a corporate machine only (issue 2682)", () => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const config = tempRoot();
+    mkdirSync(join(config, "chezmoi"), { recursive: true });
+    vi.stubEnv("XDG_CONFIG_HOME", config);
+    for (const corporate of [false, true]) {
+      writeFileSync(join(config, "chezmoi", "chezmoi.yaml"), `data:\n  is_enterprise: ${corporate}\n`);
+      const { resolved: manifest } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", {
+        overlayPath: join(config, "missing-overlay.yaml"),
+      });
+      expect(manifest.offByDefault.includes("issue-work-machine-label")).toBe(!corporate);
+    }
+    vi.unstubAllEnvs();
   });
 
   it("ships perf-brief on and perf-task-review opt-in, for Claude Code only", () => {

@@ -41,6 +41,8 @@
 #                   itself, or must not share an environment with other checks.
 #   defaultEnabled  optional; false makes the hook opt-in. Its script still deploys, but sync wires it into
 #                   agent hooks files only when the overlay lists its id under `enabled:`. Omit to keep it on.
+#   enableOnCorporate  optional; true turns a `defaultEnabled: false` hook on when the machine is corporate
+#                   (lib/work-machine-label.sh corporate).
 #
 # **Adding a hook**: copy an existing entry below, change the id, write
 # the script under checks/, ship a .test.sh fixture, add
@@ -116,6 +118,18 @@ hooks:
     sourceRule: 'templates/AGENTS.md "Fast, safe iterations" — confirm a start is alive before you report it'
     agents: ["claude-code"]
     defaultEnabled: false  # Bash hooks are opt-in; enable via the overlay `enabled:`
+
+  - id: issue-work-machine-label
+    description: On a corporate machine, add the from-work-machine label to each issue an agent opens in the owner's own repos
+    event: PostToolUse
+    matcher: Bash
+    script: checks/issue-work-machine-label.sh
+    tier: deterministic
+    verdict: warn
+    sourceRule: 'CONTRIBUTING.md "from-work-machine" (issue 2682)'
+    agents: ["claude-code", "codex"]
+    defaultEnabled: false  # Bash hooks are opt-in
+    enableOnCorporate: true  # on by itself on the work machine only
 
   - id: block-local-tests
     description: Block ad hoc local test runs (vitest, npm test, npm run verify*) in an agentbrew checkout; tests run on hosted CI (the merge check) or scripts/local-gate.sh

@@ -64,6 +64,20 @@ export const SETTINGS: readonly Setting[] = [
     appliesOn: "the next `agentbrew install <source>`",
   },
   {
+    key: "workMachinePickup",
+    default: "off",
+    allowed: ["off", "on"],
+    help: "on: the scheduled repair starts one Orca worker for each new from-work-machine issue you filed. Never on a corporate machine.",
+    appliesOn: "the next scheduled repair (needs the auto-sync job and the quota-sprint skill)",
+  },
+  {
+    key: "workMachinePickupWorkers",
+    default: "2",
+    allowed: ["1", "2", "3", "4", "5", "6"],
+    help: "How many work-machine pickup workers run at a time.",
+    appliesOn: "the next scheduled repair",
+  },
+  {
     key: "autoRepair",
     default: "on",
     allowed: ["on", "off"],

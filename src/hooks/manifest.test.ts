@@ -10,6 +10,7 @@ import {
   loadManagedHooksFromManifest,
   loadManifestFile,
   manifestEntryToManagedHook,
+  olderCliHint,
   resolveManifest,
 } from "./manifest.js";
 
@@ -256,6 +257,46 @@ describe("loadManifestFile", () => {
 
     writeFileSync(path, readFileSync(path, "utf-8").replace("tier: local-judge", "tier: verifier"));
     expect(() => loadManifestFile(path)).toThrow(/tier 'verifier' must be deterministic or local-judge/u);
+  });
+
+  it("gives the update step when a manifest value is newer than the CLI (#2648)", () => {
+    const root = tempRoot();
+    const path = join(root, "manifest.yaml");
+    writeManifest(
+      path,
+      `
+      version: 1
+      hooks:
+        - id: newer-check
+          description: A tier from a later release
+          event: Stop
+          script: checks/newer-check.sh
+          tier: future-tier
+          verdict: warn
+      `,
+    );
+    expect(() => loadManifestFile(path)).toThrow(
+      /tier 'future-tier' must be .*older than this manifest.*update your Agentbrew source checkout/su,
+    );
+
+    writeManifest(path, "version: 2\nhooks: []");
+    expect(() => loadManifestFile(path)).toThrow(/unsupported version 2.*older than this manifest/su);
+  });
+
+  it("names the update step for each kind of CLI install", () => {
+    const checkout = tempRoot();
+    mkdirSync(join(checkout, ".git"));
+    const standalone = tempRoot();
+
+    expect(olderCliHint(join(checkout, "hooks", "manifest.yaml"), checkout)).toContain(
+      `run \`(cd ${checkout} && npm run build)\``,
+    );
+    expect(olderCliHint(join(standalone, "manifest.yaml"), checkout)).toContain(
+      `run \`(cd ${checkout} && git pull --ff-only && npm run build)\``,
+    );
+    expect(olderCliHint(join(checkout, "manifest.yaml"), standalone)).toContain(`CLI at ${standalone}`);
+    expect(olderCliHint(join(checkout, "manifest.yaml"), standalone)).toContain("reinstall Agentbrew");
+    expect(olderCliHint(join(checkout, "manifest.yaml"), null)).toContain("update your Agentbrew source checkout");
   });
 
   it("rejects an invalid enabled list and a non-boolean defaultEnabled", () => {

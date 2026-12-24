@@ -90,6 +90,8 @@ Required fields per hook:
   hooks do this).
 - `script`: path relative to `hooks/`.
 - `tier`: `deterministic` or `local-judge`. Local judges run only on selected events and warn on the result.
+- An unknown `event`, `tier`, `verdict` or manifest `version` stops hook sync. The error names the CLI in use
+  and the update step, because a CLI built before a new value was added cannot read it.
 - `verdict`: `allow`, `block`, `warn`, or `mutate`. Use `allow` for a hook that only records or schedules work and never warns, such as `perf-record`.
 
 Optional fields:

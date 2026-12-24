@@ -165,9 +165,10 @@ worker_hosts_active|S25|hosts|up|3|2
 prs_merged_7d|health|prs|up|135|111
 pr_lead_time_median_h|health|hours|down|24|48
 main_ci_success_pct|health|pct|up|95|90
+change_fail_rate_7d_pct|health|pct|down|5|10
+main_breaks_7d|health|breaks|down|6|12
 commits_7d_human|health|commits|down|133|223
 open_prs_older_7d|health|prs|down|0|16
-reverted_merges_14d_pct|health|pct|down|2|5
 ci_runner_min_per_merge_7d|health|minutes|down|739|923
 agent_hours_per_merge_7d|health|hours|down|baseline
 owner_decisions_open|health|decisions|down|3|6
@@ -513,19 +514,59 @@ g_open_prs_older_7d() {
   done
   echo "$n"
 }
-g_reverted_merges_14d_pct() {
-  # Revert commits on the default branch per merged PR, 14 days (DORA change failure proxy).
-  # GitHub's revert button says "Revert ..."; our own commits use the conventional
-  # revert headers, including optional scopes and breaking-change markers.
-  local r n=0 m log
-  for r in "${TOOL_REPOS[@]}"; do
-    need_repo "$r" 2>/dev/null || return 1
-    log="$(git -C "$r" log "$GIT_REF" --since="$(days_ago 14)" --format='%s' 2>/dev/null)" || return 1
-    n=$((n + $(grep -cE '^Revert |^revert(\([^)]+\))?!?:' <<<"$log" || true)))
+# The DORA change fail rate. A merge to a default branch stands for a deployment
+# (these repos deploy nothing else), so each commit pushed there in 7 days is one.
+# It failed when a check on it did, or when a later commit reverts it.
+# Input: one repo's push runs. Output: one row per commit with a finished run
+# (skipped, cancelled and neutral say nothing). A revert names its target only by
+# title; when no earlier commit of the window has it, the revert counts instead.
+MAIN_ROWS_JQ='def plain: sub(" \\(#[0-9]+\\)$"; "");
+  def is_revert: test("^(Revert |revert(\\([^)]+\\))?!?:)");
+  def target: plain
+    | if startswith("Revert ") then ltrimstr("Revert ") | ltrimstr("\"") | rtrimstr("\"")
+      else sub("^revert(\\([^)]+\\))?!?: *"; "") end | plain;
+  [group_by(.headSha)[] | {sha: .[0].headSha, at: (map(.createdAt) | min), title: (.[0].displayTitle | plain),
+      done: map(select(.status == "completed" and ((.conclusion // "") | IN("skipped", "cancelled", "neutral") | not)))}] as $commits
+  | [$commits[] | . as $c | select($c.title | is_revert) | ($c.title | target) as $t
+      | [$commits[] | select(.title == $t and .at < $c.at and (.done | length) > 0)] | sort_by(.at) | (last // $c) | .sha] as $reverted
+  | $commits | map(select(.done | length > 0)
+      | {repo: $r, at, broke: any(.done[]; .conclusion != "success"), reverted: (.sha | IN($reverted[]))})'
+# The rows of every repo, kept for this run so both gauges read GitHub once.
+# Fails (unreadable, never 0) when a repo cannot be read or has no finished push
+# run on its default branch. One UTC day per read: GitHub lists at most 1,000.
+main_commits() {
+  local r d head page runs rows all='[]'
+  [ -z "${RUN_TMP:-}" ] || [ ! -s "$RUN_TMP/main-commits.json" ] || { cat "$RUN_TMP/main-commits.json"; return; }
+  for r in "${GH_REPOS[@]}"; do
+    head="$(ghq repo view "$r" --json defaultBranchRef --jq .defaultBranchRef.name)" || return 1
+    [ -n "$head" ] || return 1
+    runs='[]'
+    for d in 7 6 5 4 3 2 1 0; do
+      page="$(ghq run list -R "$r" --branch "$head" --event push --created "$(days_ago "$d")" --limit "$GH_LIMIT" \
+        --json headSha,status,conclusion,createdAt,displayTitle)" || return 1
+      not_full "$page" || return 1
+      runs="$(json_concat "$runs" "$page")" || return 1
+    done
+    rows="$(jq -c --arg r "$r" "$MAIN_ROWS_JQ" <<<"$runs")" || return 1
+    [ "$rows" != '[]' ] || return 1
+    all="$(json_concat "$all" "$rows")" || return 1
   done
-  m="$(g_prs_merged_14d)" || return 1
-  [ "${m:-0}" -gt 0 ] || return 1
-  dec1 "$(awk -v n="$n" -v m="$m" 'BEGIN { print n * 100 / m }')"
+  [ -z "${RUN_TMP:-}" ] || printf '%s\n' "$all" >"$RUN_TMP/main-commits.json"
+  printf '%s\n' "$all"
+}
+g_change_fail_rate_7d_pct() {
+  local rows v
+  rows="$(main_commits)" || return 1
+  v="$(jq -e '(map(select(.broke or .reverted)) | length) * 100 / length' <<<"$rows")" || return 1
+  dec1 "$v"
+}
+# Separate breaks: one break also marks each later commit until the fix lands, so
+# count only the failed commits whose previous commit (same repo) passed.
+g_main_breaks_7d() {
+  local rows
+  rows="$(main_commits)" || return 1
+  jq -e 'group_by(.repo) | map(sort_by(.at) | map(.broke) as $b
+    | [range($b | length) | select($b[.] and (. == 0 or ($b[. - 1] | not)))] | length) | add' <<<"$rows"
 }
 # CI runner minutes: the run time of every job (completed_at - started_at), every
 # attempt, so parallel jobs each count. A run's wall time is not this: it hides

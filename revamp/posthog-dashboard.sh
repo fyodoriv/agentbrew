@@ -62,9 +62,10 @@ worker_hosts_active|Hosts with a worker on plan tasks (of 3)
 prs_merged_7d|PRs merged per week
 pr_lead_time_median_h|PR lead time, median hours
 main_ci_success_pct|Main-branch CI pass rate, %
+change_fail_rate_7d_pct|DORA change fail rate, % (7 days)
+main_breaks_7d|Separate main-branch breaks, 7 days
 commits_7d_human|Commits per week
 open_prs_older_7d|Open PRs older than a week
-reverted_merges_14d_pct|Reverted merges, % (14 days)
 ci_runner_min_per_merge_7d|CI runner minutes per merged PR
 agent_hours_per_merge_7d|Agent hours per merged PR
 owner_decisions_open|Decisions waiting on you

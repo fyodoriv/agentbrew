@@ -1,8 +1,10 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ensureAiderReadsRules } from "./aider-read.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createLogger } from "../core/logger.js";
+import { saveState } from "../state.js";
+import { ensureAiderReadsRules, syncAiderRead } from "./aider-read.js";
 
 describe("ensureAiderReadsRules", () => {
   let dir: string;
@@ -144,5 +146,30 @@ describe("ensureAiderReadsRules", () => {
     expect(run({ rulesPath: join(dir, "missing", "AGENTS.md") }).status).toBe("no-rules");
     expect(run({ dryRun: true }).status).toBe("created");
     expect(() => readFileSync(configPath)).toThrow();
+  });
+});
+
+describe("syncAiderRead with skillsOff", () => {
+  const config = () => join(homedir(), ".aider.conf.yml");
+  afterEach(() => rmSync(config(), { force: true }));
+
+  it("says an off skill is off and does not ask to install it", () => {
+    saveState({
+      catalogVersion: "fixture",
+      agents: [],
+      aiderReadSkills: ["handoff"],
+      skillsOff: { Handoff: "no use in 28 days" },
+    });
+    writeFileSync(config(), "model: local/x\n");
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      syncAiderRead({ dryRun: false, quiet: false, log: createLogger(false) });
+      const warnings = warn.mock.calls.join("\n");
+      expect(warnings).toContain("skill handoff is off (skillsOff)");
+      expect(warnings).not.toContain("install it, then sync");
+    } finally {
+      warn.mockRestore();
+    }
+    expect(readFileSync(config(), "utf-8")).not.toContain("handoff");
   });
 });

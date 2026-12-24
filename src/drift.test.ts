@@ -454,6 +454,19 @@ describe("checkSkillsDrift", () => {
     expect(result[0]).toMatchObject({ agent: "claude-code", type: "skills", detail: "missing skill: my-skill" });
   });
 
+  it("does not report a skill that is off as missing", () => {
+    mockLoadState.mockReturnValue(
+      makeState({
+        agents: [{ name: "claude-code", detected: true, skillsDir: "/tmp/skills" }],
+        sources: [{ url: "u/r", type: "local", skillsInstalled: ["My-Skill"], availableItems: [], addedAt: "" }],
+        skillsOff: { "my-skill": "no use in 28 days" },
+      }),
+    );
+    mockExistsSync.mockReturnValue(false);
+
+    expect(checkSkillsDrift()).toEqual([]);
+  });
+
   it("returns empty when all skills are present", () => {
     mockLoadState.mockReturnValue(
       makeState({

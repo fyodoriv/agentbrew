@@ -72,17 +72,25 @@ function textOf(content) {
   return Array.isArray(content) ? content.map((part) => part?.text ?? "").join("\n") : "";
 }
 
-/** Codex rollout rows. */
+/** Codex rollout rows: direct tool calls, and `exec` calls that run JavaScript. */
 function codexReader(events) {
   const pending = new Map();
   return ({ type, payload }) => {
     if (type !== "response_item" || !payload) return;
     if (payload.type === "function_call") codexCall(payload, pending, events);
-    else if (payload.type === "function_call_output") codexResult(payload, pending, events);
-    else if (payload.type === "custom_tool_call" && /\bmemory_search\s*\(/.test(payload.input ?? "")) {
-      events.push({ type: "search" });
+    else if (payload.type === "custom_tool_call") codexScript(payload, pending, events);
+    else if (/^(?:function|custom_tool)_call_output$/.test(payload.type)) {
+      codexResult(payload, pending, events);
     }
   };
+}
+
+/** A script with several commands cannot tie an exit code to one, so none of them counts. */
+function codexScript({ input = "", call_id }, pending, events) {
+  if (/(?:\b|__)memory_search\s*\(/.test(input)) events.push({ type: "search" });
+  if (input.match(/\btools\.exec_command\s*\(/g)?.length !== 1) return;
+  const command = /\bcmd["']?\s*:\s*(["'`])((?:\\.|(?!\1)[^\\])*)\1/.exec(input)?.[2];
+  if (command) pending.set(call_id, attemptKey(command));
 }
 
 function codexCall({ name = "", arguments: args, call_id }, pending, events) {
@@ -120,6 +128,9 @@ function codexExitCode(output) {
   const text = textOf(output);
   const code = parseJson(text)?.metadata?.exit_code;
   if (Number.isInteger(code)) return code;
+  // A script prints the command result as JSON; two codes could be quoted output.
+  const printed = [...text.matchAll(/"exit_code"\s*:\s*(-?\d+)/g)];
+  if (printed.length === 1) return Number(printed[0][1]);
   const header = text.split(/^Output:/m)[0].slice(0, 500);
   const found = /(?:^Exit code:|Process exited with code)\s+(-?\d+)/m.exec(header);
   return found ? Number(found[1]) : null;

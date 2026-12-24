@@ -221,8 +221,20 @@ It prints counts only: no path, command, or chat text.
 | `reachedThird` | The command failed a third time |
 
 Limits: a changed command counts as a new attempt, so long debugs are
-undercounted. OpenCode chats and Claude Code subagent chats are not read. A host
+undercounted. Codex scripts that run several commands, or print only a command's
+output, give no exit code and are not counted. OpenCode chats and Claude Code
+subagent chats are not read. A host
 with chats but `chatsWithCommands=0` means the script did not parse its format.
+
+Baseline, taken 2026-12-24 before the line was deployed:
+
+| Window | Chats | Debug sessions | Searched first |
+|---|---|---|---|
+| 2026-12-10 to 2026-12-24 | 869 | 4 | 2 (50%) |
+| All history | 1591 | 29 | 6 (21%) |
+
+Two weeks holds few debug sessions, so one session moves the share a lot. Read
+the counts with the percentage.
 
 Target: `searchedFirst` in 80% or more of debug sessions two weeks after
 rollout. Remove the line if the share did not rise.

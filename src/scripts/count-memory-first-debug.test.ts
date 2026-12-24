@@ -61,6 +61,24 @@ function codexRows(steps: Step[]) {
   });
 }
 
+/** The newer Codex format: one `exec` call that runs JavaScript. */
+function codexScriptRows(commands: number) {
+  const call = `const r = await tools.exec_command({workdir: "/x", cmd: "npm test"}); text(r)`;
+  const rows = (call_id: string, input: string, result: string) =>
+    [
+      { type: "custom_tool_call", name: "exec", call_id, input },
+      {
+        type: "custom_tool_call_output",
+        call_id,
+        output: [{ text: "Script completed\nOutput:\n" }, { text: result }],
+      },
+    ].map((payload) => ({ type: "response_item", timestamp: "2026-12-01T10:00:00Z", payload }));
+  return [
+    ...rows("search", "await tools.mcp__memory__memory_search({query: 'q'})", "[]"),
+    ...["a", "b", "c"].flatMap((id) => rows(id, Array(commands).fill(call).join(";"), '{"exit_code":1}')),
+  ];
+}
+
 function scratch() {
   const root = mkdtempSync(join(tmpdir(), "memory-first-"));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
@@ -109,6 +127,16 @@ it.each([
   const expected = { debugSessions: 1, searchedFirst: first, searchedAfterSecond: after, reachedThird: third };
   expect(result.claude).toMatchObject(expected);
   expect(result.codex).toMatchObject(expected);
+});
+
+it.each([
+  { commands: 1, debugSessions: 1 },
+  { commands: 2, debugSessions: 0 },
+])("reads a Codex script that runs $commands command(s)", ({ commands, debugSessions }) => {
+  const box = scratch();
+  box.codexChat(codexScriptRows(commands));
+
+  expect(box.count().codex).toMatchObject({ debugSessions, searchedFirst: debugSessions });
 });
 
 it("counts only repeated failures of one attempt that really ran", () => {

@@ -27,8 +27,9 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import yaml from "js-yaml";
+import { builtCliRoot, rebuildCommand } from "../cli-build-health.js";
 import { logSkipped } from "../core/logger.js";
 import type { ManagedHook } from "../types.js";
 
@@ -112,6 +113,22 @@ export function overlayManifestPath(): string {
 }
 
 /**
+ * What to do when a manifest holds a value this CLI does not know: a later
+ * release may have added it, so name this CLI and the command that updates it.
+ */
+export function olderCliHint(manifestPath: string, cliRoot: string | null = builtCliRoot()): string {
+  const lead = "Fix a typo, or this CLI is older than this manifest:";
+  if (!cliRoot) return `${lead} update your Agentbrew source checkout, then retry.`;
+  const at = `${lead} the CLI at ${cliRoot} needs an update:`;
+  if (!existsSync(join(cliRoot, ".git"))) return `${at} reinstall Agentbrew from your normal installation source.`;
+  // A manifest inside the CLI's own checkout is already new; only dist/ is behind.
+  const command = resolve(manifestPath).startsWith(resolve(cliRoot) + sep)
+    ? rebuildCommand(cliRoot)
+    : `(cd ${cliRoot} && git pull --ff-only && npm run build)`;
+  return `${at} run \`${command}\`, then retry.`;
+}
+
+/**
  * Load and parse a single manifest file. Returns the parsed contents or
  * null if the file doesn't exist (overlay is optional). Throws on
  * malformed YAML or schema-invalid entries — the operator wants to
@@ -132,7 +149,9 @@ export function loadManifestFile(path: string): ManifestFile | null {
   }
   const obj = parsed as Record<string, unknown>;
   if (obj.version !== 1) {
-    throw new Error(`hook manifest: ${path} has unsupported version ${obj.version} (only 1 supported)`);
+    throw new Error(
+      `hook manifest: ${path} has unsupported version ${obj.version} (only 1 supported). ${olderCliHint(path)}`,
+    );
   }
   const hooks = (obj.hooks ?? []) as unknown[];
   if (!Array.isArray(hooks)) {
@@ -157,6 +176,7 @@ function validateRequiredString(where: string, id: string, field: string, value:
 }
 
 interface ValidationContext {
+  path: string;
   where: string;
   id: string;
   field: string;
@@ -164,7 +184,8 @@ interface ValidationContext {
 
 function validateEnum(ctx: ValidationContext, value: unknown, validSet: Set<string>, validDesc: string): void {
   if (typeof value !== "string" || !validSet.has(value)) {
-    throw new Error(`${ctx.where} (${ctx.id}): ${ctx.field} '${value}' must be ${validDesc}`);
+    const problem = `${ctx.where} (${ctx.id}): ${ctx.field} '${value}' must be ${validDesc}`;
+    throw new Error(`${problem}. ${olderCliHint(ctx.path)}`);
   }
 }
 
@@ -188,13 +209,18 @@ function validateEntry(entry: Record<string, unknown>, path: string, index: numb
   const id = entry.id as string;
   validateRequiredString(where, id, "id", entry.id);
   validateRequiredString(where, id, "description", entry.description);
-  validateEnum({ where, id, field: "event" }, entry.event, VALID_EVENTS, `one of ${[...VALID_EVENTS].join(", ")}`);
+  validateEnum(
+    { path, where, id, field: "event" },
+    entry.event,
+    VALID_EVENTS,
+    `one of ${[...VALID_EVENTS].join(", ")}`,
+  );
   validateRequiredString(where, id, "script", entry.script);
-  validateEnum({ where, id, field: "tier" }, entry.tier, VALID_TIERS, "deterministic or local-judge");
-  validateEnum({ where, id, field: "verdict" }, entry.verdict, VALID_VERDICTS, "allow, block, warn, or mutate");
-  validateOptionalString({ where, id, field: "matcher" }, entry.matcher);
-  validateOptionalString({ where, id, field: "bypassEnvVar" }, entry.bypassEnvVar);
-  validateOptionalStringArray({ where, id, field: "agents" }, entry.agents);
+  validateEnum({ path, where, id, field: "tier" }, entry.tier, VALID_TIERS, "deterministic or local-judge");
+  validateEnum({ path, where, id, field: "verdict" }, entry.verdict, VALID_VERDICTS, "allow, block, warn, or mutate");
+  validateOptionalString({ path, where, id, field: "matcher" }, entry.matcher);
+  validateOptionalString({ path, where, id, field: "bypassEnvVar" }, entry.bypassEnvVar);
+  validateOptionalStringArray({ path, where, id, field: "agents" }, entry.agents);
   if (entry.id === RESERVED_ID) {
     throw new Error(`${where} (${id}): id '${RESERVED_ID}' is the hook dispatcher's own script name`);
   }

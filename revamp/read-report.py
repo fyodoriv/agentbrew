@@ -6,10 +6,18 @@ serves only a JavaScript shell; the page content loads in a signed-in browser.
 So this reader checks the coordinator's publish receipt against a second record:
 the save's version id and fields extracted from the reopened page text.
 
+  read-report.py --dashboards
+      Run it before each save. Prints the page's Dashboards block: a read time,
+      then numbers, yes, no or unknown only. It never prints a command's own
+      output, so no chat text, id or path can reach the page. First, when the
+      plan's numbers were last sent over 7 days ago, it runs run.sh and
+      metrics.sh to send them.
+
   read-report.py --saved [URL] VERSION
       Omit URL to use REVAMP_DAILY_REPORT_URL from the environment or settings file.
       Pipe the reopened report body into stdin before record-report.py. Appends
-      {"url", "version", "saved", "pivots_first", "prs"} to the version log. A version id that is
+      {"url", "version", "saved", "pivots_first", "prs", "dashboards"} to the
+      version log. A version id that is
       already in the log for this page is refused: an unchanged page is not a
       new publication.
 
@@ -23,20 +31,38 @@ the save's version id and fields extracted from the reopened page text.
 Files: the receipt is REVAMP_DAILY_REPORT (default
 ~/.local/state/revamp/daily-report.json). The version log is
 REVAMP_REPORT_VERSIONS (default ~/.local/state/revamp/report-versions.jsonl).
+secret-findings-seen.json, next to the receipt, holds one digest and first-seen
+time per secret finding, so the block can count the new ones.
 """
 import datetime
 import fcntl
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 URL_RE = r"https://claude\.ai/(code/)?artifact/[A-Za-z0-9_-]{6,}"
 VERSION_RE = r"[A-Za-z0-9_.:-]{1,128}"
 # Save the page, reopen it, check it, then record: 30 minutes covers that check.
 MAX_GAP_S = 1800
+# The Dashboards block: receipt key and page label, in page order.
+DASHBOARD_ROWS = (
+    ("viewers_answer", "Viewers answer"),
+    ("open_gaps", "Open usage gaps"),
+    ("new_secret_findings", "New secret findings"),
+    ("stale_finished_chats", "Finished chats open over 24 h"),
+)
+VIEWERS = {1: "yes", 0: "no"}
+# A finding is new for one day after a report first counts it (#2688).
+NEW_FINDING_S = 86400
+# The window of usage gap G12, which also says whether the session archive is fresh.
+FINDING_DAYS = 28
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def receipt_path():
@@ -59,15 +85,132 @@ def entries(url):
     return [row for row in rows if row.get("url") == url]
 
 
+def quiet(command, timeout=None):
+    """Run one reader. Its output can hold private text, so callers keep only numbers."""
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return subprocess.CompletedProcess(command, 127, "", "")
+
+
+def send_overdue_numbers():
+    """Send the plan's numbers when the last send is over 7 days old. Never stops the report."""
+    metrics = str(Path(__file__).with_name("metrics.sh"))
+    if quiet(["bash", metrics, "due", "--days", "8"]).returncode != 1:
+        return
+    queue = ["heavy-run"] if shutil.which("heavy-run") else []
+    for command in (queue + ["bash", str(Path(__file__).with_name("run.sh"))], ["bash", metrics]):
+        status = quiet(command).returncode
+        if status:
+            print(f"read-report: the numbers were not sent: {Path(command[-1]).name} exit {status}", file=sys.stderr)
+            return
+
+
+def usage_gaps():
+    """The open gap count and each row's value, from usage-gaps.sh (story S27)."""
+    script = os.getenv("REVAMP_GAPS_SCRIPT") or str(Path(__file__).with_name("usage-gaps.sh"))
+    result = quiet(["bash", script], timeout=600)
+    total, values = None, {}
+    if result.returncode == 0:
+        for line in result.stdout.splitlines():
+            cells = line.split("\t")
+            match = re.fullmatch(r"open_gaps ([0-9]+)", line)
+            if match:
+                total = int(match[1])
+            elif len(cells) > 2 and re.fullmatch(r"[0-9]+", cells[2]):
+                values[cells[0]] = int(cells[2])
+    return total, values
+
+
+def new_secret_findings(now):
+    """Count the findings first seen in the last day. None when the list cannot be read in full."""
+    since = (now - datetime.timedelta(days=FINDING_DAYS)).strftime("%Y-%m-%d")
+    result = quiet(["agentsview", "secrets", "list", "--json", "--limit", "500", "--date-from", since], timeout=120)
+    if result.returncode != 0:
+        return None
+    keys = ("session_id", "rule_name", "location_kind", "message_ordinal",
+            "call_index", "event_index", "match_index")
+    try:
+        listing = json.loads(result.stdout)
+        if listing.get("next_cursor"):
+            return None
+        current = {hashlib.sha256(json.dumps([row.get(key) for key in keys]).encode()).hexdigest()
+                   for row in listing["findings"] or []}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    path = receipt_path().with_name("secret-findings-seen.json")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    seen = json.loads(path.read_text()) if path.exists() else {}
+    stamp = now.strftime(TIME_FORMAT)
+    for digest in current:
+        seen.setdefault(digest, stamp)
+    kept = {digest: first for digest, first in seen.items()
+            if digest in current or now.timestamp() - utc(first) < FINDING_DAYS * 86400}
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
+        json.dump(kept, out)
+    os.replace(out.name, path)
+    return sum(now.timestamp() - utc(kept[digest]) < NEW_FINDING_S for digest in current)
+
+
+def dashboards():
+    send_overdue_numbers()
+    viewers = {0: 1, 1: 0}.get(quiet(["dotfiles-mac-dashboard", "check"], timeout=60).returncode)
+    total, values = usage_gaps()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    block = dict(
+        viewers_answer=viewers,
+        # usage-gaps.sh counts an unreadable row as open, so a silent source would raise the total.
+        open_gaps=total if viewers == 1 and "G12" in values else None,
+        # G12 cannot be read from a stale archive; a count from it would read low.
+        new_secret_findings=new_secret_findings(now) if "G12" in values else None,
+        stale_finished_chats=values.get("G14"),
+    )
+    print("Dashboards")
+    print(f"Read {now.strftime(TIME_FORMAT)}")
+    for key, label in DASHBOARD_ROWS:
+        value = VIEWERS.get(block[key]) if key == "viewers_answer" else block[key]
+        print(f"{label}: {'unknown' if value is None else value}")
+
+
+def dashboard_fields(rows):
+    """Parse the Dashboards section. Any other line in it is refused."""
+    shape = "expected the Dashboards block that --dashboards prints, with nothing added"
+    if len(rows) != len(DASHBOARD_ROWS) + 1:
+        raise ValueError(shape)
+    stamp = re.fullmatch(r"Read ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)", rows[0])
+    if not stamp:
+        raise ValueError(shape)
+    age = datetime.datetime.now(datetime.timezone.utc).timestamp() - utc(stamp[1])
+    if not -60 <= age <= 2 * MAX_GAP_S:
+        raise ValueError("the Dashboards block is over an hour old; run --dashboards again")
+    block = dict(read_at=stamp[1])
+    for (key, label), row in zip(DASHBOARD_ROWS, rows[1:]):
+        value = r"yes|no" if key == "viewers_answer" else r"[0-9]{1,9}"
+        match = re.fullmatch(f"{re.escape(label)}: ({value}|unknown)", row)
+        if not match:
+            raise ValueError(shape)
+        if match[1] == "unknown":
+            block[key] = None
+        elif key == "viewers_answer":
+            block[key] = 1 if match[1] == "yes" else 0
+        else:
+            block[key] = int(match[1])
+    return block
+
+
 def page_fields(text):
     """Read the plain-text report body described in STORIES.md. Keep no prose."""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    headings = ("Pivots", "Merged PRs", "Upkeep")
+    headings = ("Pivots", "Merged PRs", "Dashboards", "Upkeep")
     if any(lines.count(name) != 1 for name in headings):
-        raise ValueError("expected one Pivots, Merged PRs and Upkeep heading each")
-    start = lines.index("Merged PRs") + 1
-    end = next((i for i in range(start, len(lines)) if lines[i] in headings), len(lines))
-    rows = lines[start:end]
+        raise ValueError("expected one Pivots, Merged PRs, Dashboards and Upkeep heading each")
+
+    def section(name):
+        start = lines.index(name) + 1
+        end = next((i for i in range(start, len(lines)) if lines[i] in headings), len(lines))
+        return lines[start:end]
+
+    rows = section("Merged PRs")
     if not rows:
         raise ValueError("expected PR rows or None under Merged PRs")
     prs = []
@@ -77,7 +220,7 @@ def page_fields(text):
             if not match:
                 raise ValueError("expected owner/repo#number at the start of each merged PR row")
             prs.append(dict(repo=match[1], number=int(match[2])))
-    return dict(pivots_first=lines[0] == "Pivots", prs=prs)
+    return dict(pivots_first=lines[0] == "Pivots", prs=prs, dashboards=dashboard_fields(section("Dashboards")))
 
 
 def saved(url, version):
@@ -120,7 +263,9 @@ def read(url):
 
 def main(argv):
     try:
-        if len(argv) in (3, 4) and argv[1] == "--saved":
+        if argv[1:] == ["--dashboards"]:
+            dashboards()
+        elif len(argv) in (3, 4) and argv[1] == "--saved":
             url = argv[2] if len(argv) == 4 else subprocess.check_output(
                 ["bash", "-p", Path(__file__).with_name("report-url.bash")], text=True
             )
@@ -128,7 +273,7 @@ def main(argv):
         elif len(argv) == 2 and not argv[1].startswith("-"):
             read(argv[1])
         else:
-            print("usage: read-report.py URL | read-report.py --saved [URL] VERSION", file=sys.stderr)
+            print("usage: read-report.py URL | --dashboards | --saved [URL] VERSION", file=sys.stderr)
             return 2
     except subprocess.CalledProcessError:
         return 1

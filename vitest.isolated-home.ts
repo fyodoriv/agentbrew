@@ -37,6 +37,9 @@ process.env.AGENTBREW_HOOK_BIN = "";
 // Hook sync writes one command per check in tests; a dispatcher test turns it on
 // (src/hooks/dispatch.ts).
 process.env.AGENTBREW_HOOK_DISPATCH = "0";
+// Hook sync does not download or install the agent board in tests
+// (src/sync/board-sync.ts); its own tests unset this.
+process.env.AGENTBREW_NO_AGENT_BOARD = "1";
 // Keep the real npm cache so `npx` in tests stays offline-fast.
 process.env.npm_config_cache ??= join(realHome, ".npm");
 process.env.HOME = scratchHome;

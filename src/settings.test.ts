@@ -77,6 +77,8 @@ describe("settings table", () => {
       ["skillInstallMode", "auto", "default"],
       ["autoRepair", "on", "default"],
       ["builtinCommands", "on", "default"],
+      ["agentBoard", "on", "default"],
+      ["agentBoardPrivateDirs", "none", "default"],
       ["hookDispatcher", "on", "default"],
       ["plannerModel", "claude-opus-5-6", "default"],
       ["plannerEffort", "xhigh", "default"],

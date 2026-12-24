@@ -123,6 +123,12 @@ skills:
     category: productivity
     recommended: false
 
+  - name: agent-board
+    description: "A local board on this machine for facts that are true right now (broken main, limits, who changes what). agentbrew sync turns it on. Don't use it for tasks or lasting lessons."
+    source: fyodoriv/agentbrew
+    category: productivity
+    recommended: false
+
   - name: wrap-up
     description: "Wrap up a session: find unfinished work in every touched repo, deliver what is ready, and put the rest in a leak-checked draft PR with a Pending list and a task per item. Its open-work.sh feeds next-task and the repo checkups."
     source: fyodoriv/agentbrew

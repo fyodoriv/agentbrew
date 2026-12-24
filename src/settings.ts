@@ -78,6 +78,22 @@ export const SETTINGS: readonly Setting[] = [
     appliesOn: "the next `agentbrew sync`",
   },
   {
+    key: "agentBoard",
+    default: "on",
+    allowed: ["on", "off"],
+    help: "on: sync installs the local agent message board and shows it at session start. off: sync removes its hooks.",
+    appliesOn: "the next `agentbrew sync`",
+  },
+  {
+    key: "agentBoardPrivateDirs",
+    default: "none",
+    allowed: [],
+    accepts: (value) => value === "none" || value.split(",").every((dir) => /^(~\/|\/)[^,\n]+$/.test(dir.trim())),
+    example: "~/apps/finance,~/apps/stories",
+    help: "Folders whose sessions read the agent board but cannot post to it.",
+    appliesOn: "the next `agentbrew sync`",
+  },
+  {
     key: "hookDispatcher",
     default: "on",
     allowed: ["on", "off"],

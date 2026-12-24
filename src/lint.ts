@@ -10,11 +10,17 @@ import {
 } from "./agent-bloat-lint.js";
 import { AGENTFILE_NAMES, getStateServers, getStateSources, loadAgentfile, validateAgentfileMcp } from "./agentfile.js";
 import { renderDeployRules } from "./catalog/covered-rules.js";
+import { loadCatalog } from "./catalog/types.js";
 import { errorMessage } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
 import { MCP_INTERSECTION_AGENTS } from "./core/mcp-agent-map.js";
 import { detectSecretsInServers } from "./core/secret-detector.js";
-import { explainGlobalInstructionsSize, type InstructionsOwnerKind } from "./global-instructions-size.js";
+import {
+  explainGlobalInstructionsSize,
+  type InstructionsOwnerKind,
+  type InstructionsWriterBytes,
+  measureWriterBytes,
+} from "./global-instructions-size.js";
 import { getAdapter } from "./mcp/adapters.js";
 import { sweepCatalogPins } from "./mcp/catalog-pin-sweep.js";
 import { sweepPlaywrightIsolated } from "./mcp/playwright-isolated-sweep.js";
@@ -28,9 +34,9 @@ import {
   unmanagedText,
 } from "./rules-conflict-lint.js";
 import {
+  AGENTBREW_WRITTEN_BYTE_BUDGET,
   DEPLOYED_RULES_FILE_CHAR_BUDGET,
   findSharedRulesBloat,
-  GLOBAL_INSTRUCTIONS_BYTE_BUDGET,
   projectedDeployedRulesSize,
   SHARED_RULES_GROWTH_CHAR_THRESHOLD,
   type SharedRulesBloatFinding,
@@ -141,6 +147,27 @@ function printGlobalInstructionsOwners(content: string, targetPath: string): voi
   }
 }
 
+/** Split a deployed file by writer; only agentbrew's own text has a budget. */
+function writerBytes(content: string): InstructionsWriterBytes & { written: number } {
+  const names = new Set(loadCatalog().rules.map((rule) => rule.name));
+  const bytes = measureWriterBytes(content, names);
+  return { ...bytes, written: bytes.instructions + bytes.catalogRules };
+}
+
+function printUncountedBytes(bytes: InstructionsWriterBytes): void {
+  console.error(
+    `      Not counted: owner rules ${bytes.ownerShared}, overlay rules ${bytes.overlayRules}, personal text ${bytes.ownerPersonal} bytes.`,
+  );
+}
+
+function readOverBudget(path: string): { content: string; bytes: ReturnType<typeof writerBytes> } | undefined {
+  const file = statSync(path, { throwIfNoEntry: false });
+  if (!file || file.size <= AGENTBREW_WRITTEN_BYTE_BUDGET) return undefined;
+  const content = readFileSync(path, "utf-8");
+  const bytes = writerBytes(content);
+  return bytes.written > AGENTBREW_WRITTEN_BYTE_BUDGET ? { content, bytes } : undefined;
+}
+
 function lintGlobalInstructionBytes(): number {
   let errors = 0;
   const seen = new Set<string>();
@@ -151,15 +178,16 @@ function lintGlobalInstructionBytes(): number {
     if (seen.has(expandedPath)) continue;
     seen.add(expandedPath);
     try {
-      const file = statSync(expandedPath, { throwIfNoEntry: false });
-      if (!file || file.size <= GLOBAL_INSTRUCTIONS_BYTE_BUDGET) continue;
-      const content = readFileSync(expandedPath, "utf-8");
+      const over = readOverBudget(expandedPath);
+      if (!over) continue;
+      const { content, bytes } = over;
       const sameAs = reported.get(content);
       console.error(
-        `  ${ICON_ERROR} ${agentName} global instructions: ${file.size} bytes > ${GLOBAL_INSTRUCTIONS_BYTE_BUDGET} (${expandedPath})${sameAs ? `; same text as ${sameAs}` : ""}`,
+        `  ${ICON_ERROR} ${agentName} global instructions: agentbrew wrote ${bytes.written} bytes > ${AGENTBREW_WRITTEN_BYTE_BUDGET} (${expandedPath})${sameAs ? `; same text as ${sameAs}` : ""}`,
       );
       if (!sameAs) {
         reported.set(content, agentName);
+        printUncountedBytes(bytes);
         printGlobalInstructionsOwners(content, expandedPath);
       }
     } catch {
@@ -537,7 +565,11 @@ export function lintRuleOwnership(cwd = process.cwd()): { errors: number; warnin
   console.log("");
   console.log(chalk.bold("Rule conflicts\n"));
   const canonicalPath = getCanonicalInstructionsPath();
-  const canonical = readRuleSource(canonicalPath, { budgetBytes: GLOBAL_INSTRUCTIONS_BYTE_BUDGET, homePaths: true });
+  const canonical = readRuleSource(canonicalPath, {
+    budgetBytes: AGENTBREW_WRITTEN_BYTE_BUDGET,
+    measureBytes: (content) => writerBytes(content).written,
+    homePaths: true,
+  });
   const sources: RuleSource[] = canonical ? [canonical] : [];
   const repoGuide = readRuleSource(join(cwd, "AGENTS.md"), { budgetBytes: REPO_GUIDE_BYTE_BUDGET, repoRoot: cwd });
   if (repoGuide && resolve(repoGuide.path) !== canonicalPath) sources.push(repoGuide);

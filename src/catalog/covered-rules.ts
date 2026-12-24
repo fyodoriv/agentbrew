@@ -55,7 +55,10 @@ export function dropCoveredRules(content: string, rules: readonly CatalogRule[])
     const cover = rule.coveredBy;
     const block = cover && untouchedBlock(lines, rule);
     if (!cover || !block) continue;
-    const stated = sectionBodies(lines, cover.section).some((body) => squash(body).includes(squash(cover.phrase)));
+    const stated = sectionBodies(lines, cover.section).some((body) => {
+      const text = squash(body);
+      return cover.phrases.every((phrase) => text.includes(squash(phrase)));
+    });
     if (stated) lines = [...lines.slice(0, block[0]), ...lines.slice(block[1])];
   }
   return lines.join("\n");

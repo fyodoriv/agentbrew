@@ -25,6 +25,17 @@ describe("catalog rules that a shared-rules section already states", () => {
     expect(dropCoveredRules(content, rules)).toBe(`${section}\n${block("conventional-commits")}`);
   });
 
+  it.each(
+    covered.map((rule) => [rule.name, rule] as const),
+  )("keeps %s until the section holds every part of it", (_name, rule) => {
+    const { section: heading, phrases } = rule.coveredBy ?? { section: "", phrases: [] };
+    for (const missing of phrases) {
+      const rest = phrases.filter((phrase) => phrase !== missing).join(". ");
+      const content = `## ${heading}\n\n${rest}\n\n${block(rule.name)}`;
+      expect(dropCoveredRules(content, rules)).toBe(content);
+    }
+  });
+
   it.each([
     ["the section is absent", block("minimal-changes")],
     ["the section does not state the rule", `## Scope discipline\n\nStay in scope.\n\n${block("minimal-changes")}`],

@@ -4,8 +4,8 @@ These rules are intentionally compact: they are loaded into every agent session.
 
 ## Session entry
 
-- Read the canonical project docs before non-trivial work. For the file list, use hook `session-entry-context` or run `bash ~/.config/agentbrew/scripts/load-project-context.sh` at the repo root.
-- Use loaded VISION/user-story/competitor context for reasoning only. **Vision trace in PRs (IRON LAW):** add `## Vision trace` only when the repo has the pr-vision-trace CI gate; otherwise omit it (no opt-out HTML comments). Enterprise GHE product repos never use that gate — cite Jira tickets instead.
+- Read the canonical project docs before non-trivial work. For the file list, use hook `session-entry-context` or run `bash ~/.config/agentbrew/scripts/load-project-context.sh` at the repo root. Read the listed files to depth 2.
+- Use loaded VISION/user-story/competitor context for reasoning only. **Vision trace in PRs (IRON LAW):** add `## Vision trace` only when the repo has the pr-vision-trace CI gate (a check script or workflow); otherwise omit it (no opt-out HTML comments). Enterprise GHE product repos never use that gate — cite Jira tickets instead.
 - If a user request conflicts with VISION/ROADMAP, quote the conflict and ask whether to proceed, amend docs, or drop the request.
 
 ## Documentation audiences (IRON LAW)

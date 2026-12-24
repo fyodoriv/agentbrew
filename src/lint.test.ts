@@ -104,11 +104,14 @@ describe("lint", () => {
     try {
       mkdirSync(join(mockHome, ".codex"));
       const target = expandHome(host.rulesFile);
-      writeFileSync(target, "é".repeat(4096));
+      // The owner's text is over the budget on its own and does not count.
+      const file = (text: string) =>
+        `<!-- agentbrew:instructions:start -->\n${text}\n<!-- agentbrew:instructions:end -->\n${"own ".repeat(5000)}\n`;
+      writeFileSync(target, file("é".repeat(6144)));
       expect(lint()).toBe(true);
-      writeFileSync(target, `${"é".repeat(4096)}!`);
+      writeFileSync(target, file(`${"é".repeat(6144)}!`));
       expect(lint()).toBe(false);
-      expect(console.error).toHaveBeenCalledWith(expect.stringContaining("8193 bytes"));
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining("agentbrew wrote 12289 bytes"));
     } finally {
       definitions.pop();
     }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explainGlobalInstructionsSize } from "./global-instructions-size.js";
+import { explainGlobalInstructionsSize, measureWriterBytes } from "./global-instructions-size.js";
 
 const PATHS = {
   "shared-rules": "~/.config/agentbrew/shared-rules.md",
@@ -55,5 +55,33 @@ describe("explainGlobalInstructionsSize", () => {
     const { parts, sections } = explainGlobalInstructionsSize("## Notes\nhello\n", PATHS);
     expect(parts).toEqual([{ owner: "user-text", path: PATHS["user-text"], bytes: 14 }]);
     expect(sections).toEqual([{ heading: "Notes", owner: "user-text", bytes: 15 }]);
+  });
+});
+
+describe("measureWriterBytes", () => {
+  it("counts the template and catalog blocks apart from owner and overlay text", () => {
+    const content = [
+      "<!-- agentbrew:instructions:start -->",
+      "template",
+      "<!-- agentbrew:instructions:end -->",
+      "mine",
+      "<!-- agentbrew:start -->",
+      "## Own",
+      "<!-- agentfile-rules: team -->",
+      "overlay",
+      "<!-- /agentfile-rules: team -->",
+      "<!-- rule: known -->",
+      "catalog",
+      "<!-- rule: my-rule -->",
+      "owned",
+      "<!-- agentbrew:end -->",
+    ].join("\n");
+    expect(measureWriterBytes(content, new Set(["known"]))).toEqual({
+      instructions: "template".length,
+      catalogRules: "<!-- rule: known -->\ncatalog".length,
+      overlayRules: "<!-- agentfile-rules: team -->\noverlay\n<!-- /agentfile-rules: team -->".length,
+      ownerShared: "## Own\n<!-- rule: my-rule -->\nowned".length,
+      ownerPersonal: "mine".length,
+    });
   });
 });

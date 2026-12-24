@@ -56,7 +56,7 @@ Owner decision, 22 December 2026: one review, two for risky changes. The owner w
 2. Every check passed, at least one with success.
    For one workflow and check name, a success that started last sets the older runs aside. A newest run that is skipped or neutral sets only cancelled runs aside. Every run counts when a name or start time is missing, or two runs share the last start time.
 3. An agent that did not write the change saved a `PR-REVIEW v1` comment that approves the merged head. Only the owner's and the bot's comments count (`REVAMP_APP_GH_OWNER`, `REVAMP_REVIEW_BOT`).
-4. A PR that changes a path in [`data/risky-paths.tsv`](data/risky-paths.tsv) needs two such reviews with two review ids.
+4. A PR that changes a path in [`hooks/lib/risky-paths.tsv`](../hooks/lib/risky-paths.tsv) needs two such reviews with two review ids.
    A renamed file counts under both its old and its new path.
 
 Bot PRs are reported, not counted; `ready` still asks two reviews of one that changes a risky path. A `changes` verdict blocks until the same review id approves that head.
@@ -68,6 +68,7 @@ node revamp/pr-review.mjs ready OWNER/REPO NUMBER
 ```
 
 `ready` prints the SHA for `gh pr merge --match-head-commit`, or the missing part.
+The opt-in [`pr-merge-review-record` hook](../docs/hook-protocol.md#review-record-merge-guard) runs `ready` before an agent merges.
 
 ## S10 hook ownership
 
@@ -290,7 +291,7 @@ Small checked-in files in `data/`. A check that needs an empty file reports inco
 | `data/task-migration.tsv` | `app`, `count`, `sha256` only. Keep titles and issue numbers on the owner’s machine. | M9 migration (#1674) |
 | `data/agent-matrix.tsv` | `env`, `result`, `date`, `revision`, `evidence`: one row per check, appended in order | the agent who runs the S22 check (`bash revamp/agent-check.sh`), before each M8 batch (#1673) |
 | `data/agent-tools.txt` | the tools every agent must run for S22, one per line | the agent who runs the S22 check, when a tool is adopted or dropped (#1680). `bash scripts/agent-guard-check.sh` prints the `guard-hooks` lines (#1702) |
-| `data/risky-paths.tsv` | `repo` (`*` for every repo), `path_regex` (a JavaScript regular expression on a changed path), `why`: the paths that need two S05 reviews | the agent who adds such code, in the same PR |
+| `../hooks/lib/risky-paths.tsv` | `repo` (`*` for every repo), `path_regex` (a JavaScript regular expression on a changed path), `why`: the paths that need two S05 reviews | the agent who adds such code, in the same PR |
 | `data/rollout.tsv` | `change`, `date`: the locked `first_rule_change` and `judge_gate_active` dates (`-` until set) | the owner, in its own PR: `first_rule_change` before the first M3 rule PR (S03, S04 and S21 stay red while it is `-`, is not a real calendar day such as `2026-02-30`, or differs from the report, #1684); `judge_gate_active` records when the S05 review rule turned on, in YYYY-MM-DDTHH:MM:SSZ format (S05 is incomplete until 7 days after it) |
 | `data/prestart.tsv` | `id`, `kind` (submission, task, decision, gate, rule, question), `what`, `owner`, `task`, `status`, `blocks` (milestones), `day1`: every pre-start blocker, rule that starts now, and question not checked yet. Submission rows hold upstream submission while other work can start. Each milestone displays its own waits and exit criteria. M2 closes on research review. M10 and M13 close on the D7 and D8 pilot outcomes. R1 gates stream 0 (prep, M1); R4 gates each implementation stream, re-judged when its entry tasks close | the coordinating session, when a blocker, rule or question is added or closed (#1681, #1715) |
 | `~/.local/state/revamp/workers.tsv` | `date`, `host`, `task`, `state` (`working`, `done`, `blocked`, `stopped`): one row per worker event, appended in order (S25) | the coordinating session, each time `/work plan` starts, checks or stops a worker |

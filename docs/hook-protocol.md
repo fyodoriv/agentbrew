@@ -923,6 +923,27 @@ transcript in batches, so a contract printed 6 to 8 seconds earlier was
 often not on disk yet, and real contracts were blocked. A hook cannot wait
 that long (the hook timeout is 5 s).
 
+## Review record merge guard
+
+`pr-merge-review-record` is an opt-in Claude Code and Codex check. It applies to
+`fyodoriv/agentbrew`, `dotfiles`, `careerbrew` and `tasks.md`. Before an agent
+runs `gh pr merge`, it runs `ready` from the
+[S05 review rule](../revamp/STORIES.md#the-s05-review-rule). It refuses the
+merge and names the missing part. It also refuses:
+
+- a merge without `--match-head-commit` for the ready head (the message gives the SHA);
+- `--auto`, which can merge a later head;
+- `gh api -X PUT .../pulls/N/merge`;
+- a pull request or repository held in a shell variable;
+- any guarded merge when GitHub cannot be read.
+
+Add `pr-merge-review-record` to `enabled:` in the hooks overlay, then run
+`agentbrew sync`. Sync deploys the rule and its risky-path list from
+`hooks/lib/` with the script. A person can still merge by hand.
+`HOOK_BYPASS_PR_MERGE_REVIEW_RECORD=1` in the agent's environment skips it.
+It reads command text only. It does not see a merge inside a script file, a
+GraphQL mutation or a web click.
+
 ## Stage files by name
 
 Enable `no-git-add-all` to avoid staging another agent's edits in a shared

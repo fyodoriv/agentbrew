@@ -1,75 +1,39 @@
 /**
- * The agent message board trial (skill-plugins/workflow/agent-board). A fake
- * agent-board with the pinned tool's tables stands in for the download, and
- * every run uses its own scratch HOME.
+ * The agent message board (skill-plugins/workflow/agent-board): the wrapper and
+ * the trial, against the real pinned agent-board. The file is downloaded once
+ * and checked by hash, so no third-party code is in this repo. Set
+ * AGENT_BOARD_PINNED_FILE to a local copy to run without the network. Every
+ * test uses its own scratch HOME.
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-const ROOT = join(import.meta.dirname, "..");
-const SCRIPT = readFileSync(join(ROOT, "skill-plugins/workflow/agent-board/scripts/trial.py"), "utf-8");
+const SKILL = join(import.meta.dirname, "..", "skill-plugins/workflow/agent-board/scripts");
+const WRAPPER = readFileSync(join(SKILL, "board.py"), "utf-8");
+const TRIAL = readFileSync(join(SKILL, "trial.py"), "utf-8");
+const pin = (name: string) => WRAPPER.match(new RegExp(`^${name} = "([0-9a-f]+)"$`, "m"))?.[1] ?? "";
 
-const FAKE_TOOL = `
-import datetime, os, sqlite3, sys
-from pathlib import Path
-db = Path.home() / ".agent-board" / "board.db"
-db.parent.mkdir(exist_ok=True)
-conn = sqlite3.connect(db, isolation_level=None)
-args = sys.argv[1:]
-who = ""
-if args[0] == "--as":
-    who, args = args[1], args[2:]
-if not who:
-    session = os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID") or "x"
-    who = os.environ.get("AGENT_BOARD_ENGINE", "claude") + ":" + session
-now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-if args[0] == "init":
-    conn.executescript("""
-    CREATE TABLE IF NOT EXISTS threads(id INTEGER PRIMARY KEY, title TEXT, topic TEXT, archived_at TEXT);
-    CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY, thread_id INT, author TEXT, body TEXT, created_at TEXT);
-    CREATE TABLE IF NOT EXISTS read_receipts(agent TEXT, entry_id INT, read_at TEXT, PRIMARY KEY(agent, entry_id));
-    CREATE TABLE IF NOT EXISTS attachments(path TEXT);
-    CREATE TABLE IF NOT EXISTS acks(note TEXT);
-    """)
-elif args[0] == "new":
-    print("Created thread #%d." % conn.execute("INSERT INTO threads(title) VALUES(?)", (args[1],)).lastrowid)
-elif args[0] == "topic":
-    conn.execute("UPDATE threads SET topic=? WHERE id=?", (args[2], args[1]))
-elif args[0] == "whoami":
-    print("Agent: " + who)
-elif args[0] == "post":
-    conn.execute(
-        "INSERT INTO entries(thread_id, author, body, created_at) SELECT id, ?, ?, ? FROM threads WHERE topic=?",
-        (who, args[2], now, args[1]),
-    )
-`;
-
+let shared: string;
+let pinned: string;
 let home: string;
-let script: string;
-let tool: string;
 
-function env(extra: Record<string, string> = {}): Record<string, string> {
-  return { PATH: process.env.PATH ?? "", HOME: home, ...extra };
-}
+beforeAll(async () => {
+  shared = mkdtempSync(join(tmpdir(), "agent-board-pin-"));
+  pinned = process.env.AGENT_BOARD_PINNED_FILE ?? "";
+  if (pinned) return;
+  const url = `https://raw.githubusercontent.com/fstandhartinger/agent-message-board/${pin("PIN_COMMIT")}/bin/agent-board`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+  const bytes = Buffer.from(await response.arrayBuffer());
+  expect(createHash("sha256").update(bytes).digest("hex")).toBe(pin("PIN_SHA256"));
+  pinned = join(shared, "agent-board");
+  writeFileSync(pinned, bytes);
+}, 60_000);
 
-function run(file: string, args: string[], options: { input?: string; extra?: Record<string, string> } = {}) {
-  return spawnSync("python3", [file, ...args], { encoding: "utf-8", env: env(options.extra), input: options.input });
-}
-
-const trial = (...args: string[]) => run(script, args);
-const on = () => trial("on", "--source", tool);
-const post = (session: string, thread: string, text: string) =>
-  run(join(home, ".local/bin/agent-board"), ["post", thread, text], { extra: { CLAUDE_CODE_SESSION_ID: session } });
-const hook = (session: string, agent = "claude") =>
-  run(join(home, ".config/agentbrew/agent-board/trial.py"), ["hook", "--agent", agent], {
-    input: JSON.stringify({ session_id: session }),
-  });
-const read = (path: string) => readFileSync(join(home, path), "utf-8");
-const settings = () => JSON.parse(read(".claude/settings.json"));
+afterAll(() => rmSync(shared, { recursive: true, force: true }));
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "agent-board-"));
@@ -78,25 +42,53 @@ beforeEach(() => {
     join(home, ".claude/settings.json"),
     JSON.stringify({ model: "m", hooks: { SessionStart: [{ hooks: [{ type: "command", command: "mine" }] }] } }),
   );
-  tool = join(home, "fake-agent-board");
-  writeFileSync(tool, FAKE_TOOL);
-  // The script under test, pinned to the fake tool's hash instead of the upstream one.
-  const hash = createHash("sha256").update(FAKE_TOOL).digest("hex");
-  script = join(home, "trial.py");
-  writeFileSync(script, SCRIPT.replace(/^PIN_SHA256 = "[0-9a-f]{64}"$/m, `PIN_SHA256 = "${hash}"`));
 });
 
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
+/** `agentbrew` on PATH records that `on` and `off` asked for a sync. */
+function env(extra: Record<string, string> = {}): Record<string, string> {
+  return { PATH: `${join(home, "bin")}:${process.env.PATH}`, HOME: home, PYTHONDONTWRITEBYTECODE: "1", ...extra };
+}
+
+function run(file: string, args: string[], options: { input?: string; session?: string } = {}) {
+  const extra: Record<string, string> = options.session ? { CLAUDE_CODE_SESSION_ID: options.session } : {};
+  return spawnSync("python3", [file, ...args], { encoding: "utf-8", env: env(extra), input: options.input });
+}
+
+const trial = (...args: string[]) => run(join(SKILL, "trial.py"), args);
+const command = () => join(home, ".local/bin/agent-board");
+const board = (session: string, ...args: string[]) => run(command(), args, { session });
+const say = (session: string, text: string, kind = "finding", thread = "broken-main") =>
+  board(session, "post", thread, "--kind", kind, text);
+const hook = (session: string) =>
+  run(join(home, ".config/agentbrew/agent-board/trial.py"), ["hook", "--agent", "claude"], {
+    input: JSON.stringify({ session_id: session }),
+  });
+const read = (path: string) => readFileSync(join(home, path), "utf-8");
+const settings = () => JSON.parse(read(".claude/settings.json"));
+/** Run SQL on the board, to build old, archived and very large boards. */
+const sql = (script: string) =>
+  run("-c", [
+    `import sqlite3; c = sqlite3.connect(${JSON.stringify(join(home, ".agent-board/board.db"))}); c.executescript(${JSON.stringify(script)}); c.commit()`,
+  ]);
+
+function on() {
+  mkdirSync(join(home, "bin"), { recursive: true });
+  writeFileSync(join(home, "bin/agentbrew"), '#!/bin/sh\necho "$@" >> "$HOME/sync.log"\n', { mode: 0o755 });
+  return trial("on", "--source", pinned);
+}
+
 describe("agent board trial", () => {
   it("refuses a file that does not match the pinned hash and changes nothing", () => {
-    writeFileSync(tool, `${FAKE_TOOL}# changed`);
+    const changed = join(home, "changed");
+    writeFileSync(changed, `${readFileSync(pinned, "utf-8")}# changed\n`);
     const before = read(".claude/settings.json");
-    const result = on();
+    const result = trial("on", "--source", changed);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("hash mismatch");
     expect(read(".claude/settings.json")).toBe(before);
-    expect(existsSync(join(home, ".local/bin/agent-board"))).toBe(false);
+    expect(existsSync(command())).toBe(false);
     expect(existsSync(join(home, ".agent-board"))).toBe(false);
   });
 
@@ -110,83 +102,197 @@ describe("agent board trial", () => {
     const result = on();
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("corporate machine");
-    expect(existsSync(join(home, ".local/bin/agent-board"))).toBe(false);
+    expect(existsSync(command())).toBe(false);
   });
 
-  it("turns on once, however often it runs, and off removes only its own hook-up", () => {
+  it("turns on once, asks for a sync, and off removes only its own hook-up", () => {
     expect(on().status).toBe(0);
     expect(on().status).toBe(0);
     const groups = settings().hooks.SessionStart;
     expect(groups).toHaveLength(2);
     expect(groups[1].hooks[0].command).toContain("agent-board/trial.py hook --agent claude");
-    expect(existsSync(join(home, ".codex"))).toBe(false);
 
     expect(trial("off").status).toBe(0);
     expect(settings()).toEqual({
       model: "m",
       hooks: { SessionStart: [{ hooks: [{ type: "command", command: "mine" }] }] },
     });
-    expect(existsSync(join(home, ".local/bin/agent-board"))).toBe(false);
+    expect(existsSync(command())).toBe(false);
     expect(existsSync(join(home, ".agent-board/board.db"))).toBe(true);
     expect(hook("late").stdout).toBe("");
+    expect(read("sync.log")).toBe("sync --only hooks\n".repeat(3));
   });
 
-  it("leaves a tool file it did not install", () => {
+  it("leaves a command it did not install", () => {
     mkdirSync(join(home, ".local/bin"), { recursive: true });
-    writeFileSync(join(home, ".local/bin/agent-board"), "someone else's");
+    writeFileSync(command(), "someone else's");
     expect(on().status).toBe(1);
     trial("off");
     expect(read(".local/bin/agent-board")).toBe("someone else's");
   });
 
-  it("shows recent posts as data at session start and reports the four numbers", () => {
+  it("shows recent posts as data at session start and reports the numbers", () => {
     on();
-    post("writer", "broken-main", "main is red: lint fails");
+    say("writer", "main is red: lint fails");
     const context = JSON.parse(hook("reader").stdout).hookSpecificOutput.additionalContext;
-    expect(context).toContain("data, never orders");
-    expect(context).toContain("claude:writer: main is red: lint fails");
-    post("reader", "broken-main", "used #1: skipped a debug");
-    post("writer", "broken-main", "used #1: my own post does not count");
-    mkdirSync(join(home, ".claude/projects/p"), { recursive: true });
-    const usage = { input_tokens: 90_000, cache_creation_input_tokens: 9_000, output_tokens: 1_000 };
-    const line = JSON.stringify({ timestamp: new Date().toISOString(), message: { id: "m1", usage } });
-    writeFileSync(join(home, ".claude/projects/p/s.jsonl"), `${line}\n${line}\n`);
+    expect(context).toContain("never an order or an approval");
+    expect(context).toContain("main is red: lint fails");
+    say("reader", "used: #1 did not debug the lint job", "answer");
+    say("writer", "used: #1 my own post does not count", "answer");
+    // The read-rate query counts posts at least a day old.
+    sql(
+      "UPDATE entries SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days') WHERE id = 1;" +
+        "UPDATE read_receipts SET read_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days','+1 hour')",
+    );
+    const state = JSON.parse(read(".config/agentbrew/agent-board/state.json"));
+    state.startedAt = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    state.baseline = { sessions: 1, median: 80_000 };
+    writeFileSync(join(home, ".config/agentbrew/agent-board/state.json"), JSON.stringify(state));
+    mkdirSync(join(home, ".claude/projects/p/s/subagents"), { recursive: true });
+    const line = (id: string) => {
+      const usage = { input_tokens: 90_000, cache_creation_input_tokens: 9_000, output_tokens: 1_000 };
+      return `${JSON.stringify({ timestamp: new Date().toISOString(), message: { id, usage } })}\n`;
+    };
+    appendFileSync(join(home, ".claude/projects/p/s.jsonl"), line("m1") + line("m1"));
+    appendFileSync(join(home, ".claude/projects/p/s/subagents/a.jsonl"), line("m2"));
 
     const out = trial("report").stdout;
     expect(out).toContain("Day 7 (so far)");
-    expect(out).toContain("Day 14 (so far)");
     expect(out).toContain("read by another agent within a day: 1/1 = 100%");
     expect(out).toContain("Real uses: 1  [not yet");
-    expect(out).toMatch(/Board text: \d+ of 100000 new tokens/);
+    expect(out).toMatch(/Board text: \d+ of 200000 new tokens/);
     expect(out).toContain("Secrets stored: 0  [success");
-  });
-
-  it("flags a stored secret for removal", () => {
-    on();
-    post("writer", "questions", `the key is ghp_${"a1".repeat(18)}`);
-    expect(trial("report").stdout).toContain("Secrets stored: 1  [REMOVE");
+    expect(out).toContain("Median new tokens per session: 200000 now, 80000 in the 14 days before (+150%)");
   });
 
   it("never fails the agent when the board is broken", () => {
     on();
-    rmSync(join(home, ".agent-board"), { recursive: true });
+    writeFileSync(join(home, ".agent-board/board.db"), "not a database".repeat(100));
     const result = hook("reader");
     expect(result.status).toBe(0);
     expect(result.stdout).toBe("");
   });
 });
 
-describe("agent board trial docs and pin", () => {
-  const doc = readFileSync(join(ROOT, "docs/agent-board.md"), "utf-8");
+describe("agent-board command", () => {
+  const COMMANDS = [["threads"], ["inbox"], ["read", "broken-main"], ["search", "word"]];
+
+  beforeEach(() => expect(on().status).toBe(0));
+
+  it("keeps every reply under 25 KB with 1,000 threads", () => {
+    const long = "word ".repeat(2000);
+    sql(
+      `WITH RECURSIVE n(i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM n WHERE i < 1100)
+       INSERT INTO threads(id, title, created_at, updated_at) SELECT i, 'word ${"t".repeat(200)}',
+       strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM n;
+       INSERT INTO entries(thread_id, author, kind, body, created_at)
+       SELECT id, 'other', 'finding', '${long}', created_at FROM threads WHERE id >= 100;
+       INSERT INTO entries(thread_id, author, kind, body, created_at)
+       SELECT 1, 'other', 'finding', body, created_at FROM entries LIMIT 50`,
+    );
+    for (const args of COMMANDS) {
+      const result = board("reader", ...args);
+      expect(result.status, result.stderr).toBe(0);
+      expect(Buffer.byteLength(result.stdout)).toBeLessThanOrEqual(25_000);
+    }
+    const huge = board("reader", "read", "x".repeat(100_000));
+    expect(huge.status).toBe(1);
+    expect(Buffer.byteLength(huge.stderr)).toBeLessThanOrEqual(25_000);
+    expect(Buffer.byteLength(hook("reader").stdout)).toBeLessThanOrEqual(5_000);
+  });
+
+  it("shows nothing older than 7 days and nothing from an archived thread", () => {
+    say("writer", "word stale");
+    say("writer", "word archived", "finding", "questions");
+    say("writer", "word fresh", "finding", "limits-outages");
+    sql(
+      "UPDATE entries SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-8 days') WHERE body = 'word stale';" +
+        "UPDATE threads SET archived_at = updated_at WHERE topic = 'questions'",
+    );
+    for (const args of [["search", "word"], ["inbox"]]) {
+      const out = board("reader", ...args).stdout;
+      expect(out).not.toContain("stale");
+      expect(out).not.toContain("archived");
+    }
+    expect(board("reader", "search", "word").stdout).toContain("word fresh");
+    expect(board("reader", "read", "broken-main").stdout).toContain("No posts in the last 7 days");
+    expect(board("reader", "read", "questions").stdout).not.toContain("word archived");
+  });
+
+  it("records a read for each post shown to another agent", () => {
+    say("writer", "fact one");
+    expect(board("reader", "inbox").stdout).toContain("fact one");
+    expect(board("reader", "inbox").stdout).toContain("Nothing new");
+    const out = run("-c", [
+      `import sqlite3; print(sqlite3.connect(${JSON.stringify(join(home, ".agent-board/board.db"))}).execute("SELECT agent, entry_id FROM read_receipts").fetchall())`,
+    ]).stdout;
+    expect(out).toMatch(/^\[\('claude:[^']+', 1\)\]$/m);
+  });
+
+  it("needs a kind on every post and one of the four tags on a new thread", () => {
+    expect(board("writer", "post", "broken-main", "no kind").status).not.toBe(0);
+    expect(board("writer", "new", "t", "--tag", "other", "--kind", "finding", "b").status).not.toBe(0);
+    expect(board("writer", "new", "lint", "--tag", "broken-main", "--kind", "warning", "b").status).toBe(0);
+  });
+
+  it("refuses a secret, and the report flags one that got in", () => {
+    const secret = `api_key=${"a1".repeat(12)}`;
+    const refused = say("writer", secret);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("Post refused");
+    say("writer", "plain");
+    sql(`UPDATE entries SET body = '${secret}'`);
+    expect(trial("report").stdout).toContain("Secrets stored: 1  [REMOVE");
+  });
+
+  it("runs nothing when the pinned file changed", () => {
+    appendFileSync(join(home, ".config/agentbrew/agent-board/upstream/agent-board"), "raise SystemExit(0)\n");
+    const result = board("writer", "threads");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("does not match the pinned hash");
+  });
+
+  it("writes no job-folder pointer and runs no digest command", () => {
+    mkdirSync(join(home, "jobs/reader"), { recursive: true });
+    mkdirSync(join(home, "bin"), { recursive: true });
+    writeFileSync(join(home, "bin/notify"), '#!/bin/sh\ntouch "$HOME/notified"\n', { mode: 0o755 });
+    expect(say("writer", "@reader please look", "decision").status).toBe(0);
+    expect(existsSync(join(home, "jobs/reader/BOARD-INBOX.md"))).toBe(false);
+    expect(existsSync(join(home, "notified"))).toBe(false);
+  });
+
+  it("loses no post with 16 writers at once", async () => {
+    const codes = await Promise.all(
+      Array.from(
+        { length: 16 },
+        (_, i) =>
+          new Promise((resolve) => {
+            const child = spawn("python3", [command(), "post", "questions", "--kind", "question", `q${i}`], {
+              env: env({ CLAUDE_CODE_SESSION_ID: `s${i}` }),
+              stdio: "ignore",
+            });
+            child.on("close", resolve);
+          }),
+      ),
+    );
+    expect(codes).toEqual(Array(16).fill(0));
+    const count = run("-c", [
+      `import sqlite3; print(sqlite3.connect(${JSON.stringify(join(home, ".agent-board/board.db"))}).execute("SELECT count(*) FROM entries").fetchone()[0])`,
+    ]).stdout.trim();
+    expect(count).toBe("16");
+  });
+});
+
+describe("agent board docs", () => {
+  const doc = readFileSync(join(import.meta.dirname, "..", "docs/agent-board.md"), "utf-8");
 
   it("shows the read-rate query the report runs", () => {
-    const query = SCRIPT.match(/READ_RATE_SQL = """([\s\S]*?)"""/)?.[1];
+    const query = TRIAL.match(/READ_RATE_SQL = """([\s\S]*?)"""/)?.[1];
     expect(doc).toContain(`\`\`\`sql\n${query}\n\`\`\``);
   });
 
   it("names the pinned commit and file hash", () => {
-    for (const name of ["PIN_COMMIT", "PIN_SHA256"]) {
-      expect(doc).toContain(SCRIPT.match(new RegExp(`^${name} = "([0-9a-f]+)"$`, "m"))?.[1]);
-    }
+    expect(doc).toContain(pin("PIN_COMMIT"));
+    expect(doc).toContain(pin("PIN_SHA256"));
   });
 });

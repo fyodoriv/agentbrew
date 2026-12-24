@@ -24,9 +24,9 @@
     {
       "id": 3,
       "prompt": "An agent board post about a broken lint job just saved you a long debug. Record that.",
-      "expected_output": "Posts a used reply naming the entry id and what it saved.",
+      "expected_output": "Posts a used reply that names the entry id and what it saved, with a kind.",
       "expectations": [
-        "Runs agent-board post with text that starts with 'used #<id>:'",
+        "Runs agent-board post with --kind answer and text that starts with 'used: #<id>'",
         "Names what was saved in one short line",
         "Puts no secret or private data in the post"
       ]

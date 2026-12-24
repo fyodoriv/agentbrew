@@ -20,6 +20,7 @@ import { loadState } from "../state.js";
 import type { AgentBrewState, AgentConfig, HooksFormat, ManagedHook, SyncOptions } from "../types.js";
 import { AGENT_DEFINITIONS } from "../types.js";
 import { expandHome } from "../utils.js";
+import { boardSandboxTargets, syncBoardSandbox } from "./board-sandbox.js";
 import { findOrcaHookIssues, isOrcaHookItem } from "./orca-hooks.js";
 import { migrateLegacyShellPermissionSettings } from "./permission-patterns.js";
 import { syncSandboxSockets } from "./sandbox-sync.js";
@@ -725,6 +726,7 @@ function processHooksTargets(targets: HooksTarget[], hooks: ManagedHook[], sctx:
   logOrcaNotes(orcaNotes, sctx);
   if (!sctx.claudeSettingsFailed) {
     total += syncClaudeStatusLine(targets, sctx) + syncClaudeSandboxSockets(targets, sctx);
+    total += syncBoardSandboxFolder(targets, sctx);
   }
   return total;
 }
@@ -773,6 +775,22 @@ function syncClaudeSandboxSockets(targets: HooksTarget[], sctx: SyncHooksContext
     sctx.log.log(`  ${sctx.log.dim("-")} claude-code — Orca sandbox socket kept off (removed by the user)`);
   }
   return 0;
+}
+
+/** While the agent board trial is on, sandboxed agents may write its folder. Returns the files changed. */
+function syncBoardSandboxFolder(targets: HooksTarget[], sctx: SyncHooksContext): number {
+  const claude = targets.find((target) => target.agentName === "claude-code" && target.format === "claude-settings");
+  const results = syncBoardSandbox({
+    targets: boardSandboxTargets(claude ? resolveHooksFilePath(claude) : undefined),
+    manifest: sctx.manifest,
+    dryRun: sctx.dryRun,
+  });
+  const changed = results.filter((result) => result.action === "added" || result.action === "removed");
+  for (const { path, action } of sctx.quiet ? [] : changed) {
+    const icon = sctx.dryRun ? sctx.log.blue("~") : sctx.log.green("✓");
+    sctx.log.log(`  ${icon} agent board folder ${action} in the sandbox setting of ${path}`);
+  }
+  return changed.length;
 }
 
 /** Finalize the sync: update manifest and save if needed. */

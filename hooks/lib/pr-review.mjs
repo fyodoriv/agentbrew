@@ -11,10 +11,13 @@ import { pathToFileURL } from "node:url";
 
 const footer = "---\n_🤖 Written by an agent, not Fyodor. Ping me if this looks off._";
 const verdicts = ["approve", "changes"];
-const prFields = "number,title,author,headRefOid,headRefName,isCrossRepository,closingIssuesReferences,comments,files,changedFiles,statusCheckRollup";
+// Claude, Codex (gpt) and Kimi model ids. `claude-code` and `codex-cli` name agents, not models.
+const modelId = /^(claude|gpt|kimi)-(?!(code|cli)$)[a-z0-9][a-z0-9._-]*(\[1m\])?$/;
+const prFields =
+  "number,title,author,headRefOid,headRefName,isCrossRepository,closingIssuesReferences,comments,files,changedFiles,statusCheckRollup";
 const usage = `Usage: node revamp/pr-review.mjs ready OWNER/REPO NUMBER
        node revamp/pr-review.mjs record OWNER/REPO NUMBER --head SHA --verdict approve|changes
-         --reviewer MODEL --findings FILE [--review-id ID]
+         --findings FILE [--reviewer MODEL_ID] [--review-id ID]
        node revamp/pr-review.mjs check OWNER/REPO < merged-pr-list.json`;
 
 function gh(args, input) {
@@ -181,12 +184,30 @@ grep -icE -f <(printf '%s\\n' "$OSS_READINESS_INTERNAL_PATTERN")
   if (count.trim() !== "0") throw new Error("The leak check matched the comment text, so nothing was posted");
 }
 
+// Planners review, so a record with no --reviewer names the planner model (docs/worker-models.md).
+function plannerModel() {
+  try {
+    const { settings } = JSON.parse(
+      execFileSync("agentbrew", ["config", "--json"], { encoding: "utf8", stdio: "pipe", timeout: 60_000 }),
+    );
+    return settings.find(({ key }) => key === "plannerModel").value;
+  } catch {
+    throw new Error(
+      "No plannerModel read from `agentbrew config`; pass --reviewer, for example --reviewer claude-opus-5-6",
+    );
+  }
+}
+
 function record(repo, number, options) {
-  const { head, verdict, reviewer, findings } = options;
+  const { head, verdict, findings } = options;
   const id = options["review-id"] ?? randomUUID();
-  if (!/^[0-9a-f]{40}$/.test(head ?? "") || !verdicts.includes(verdict) || !reviewer || !findings)
-    throw new Error(usage);
-  if (/[\r\n]/.test(`${reviewer}${id}`)) throw new Error("--reviewer and --review-id must each be one line");
+  if (!/^[0-9a-f]{40}$/.test(head ?? "") || !verdicts.includes(verdict) || !findings) throw new Error(usage);
+  const reviewer = options.reviewer ?? plannerModel();
+  if (!modelId.test(reviewer))
+    throw new Error(
+      `"${reviewer}" is not a model id; pass the model that reviewed, for example --reviewer claude-opus-5-6`,
+    );
+  if (/[\r\n]/.test(id)) throw new Error("--review-id must be one line");
   const list = readFileSync(findings, "utf8").trim();
   if (!list) throw new Error("The findings file is empty; say what was checked");
   const pr = view(repo, number, "headRefOid,files,changedFiles");

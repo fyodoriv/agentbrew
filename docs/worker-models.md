@@ -20,3 +20,12 @@ agentbrew config set implementerModel claude-sonnet-5-6
 - Planners plan, review and merge. Implementers write code.
 - The model and effort apply to Claude. Kimi and Codex keep the model from their own config.
 - `agentbrew config` shows each value and its source.
+
+## Review records
+
+Each [`PR-REVIEW v1` record](../revamp/STORIES.md#the-s05-review-rule) names the model that reviewed.
+
+- `record` accepts a Claude, GPT or Kimi model id, such as `claude-opus-5-6`.
+  It refuses a role or agent name, such as `Coordinator` or `claude-code`.
+- Without `--reviewer`, `record` writes `plannerModel`.
+- Pass `--reviewer` when another model reviewed, such as a Codex or Kimi worker.

@@ -234,17 +234,17 @@ it("reads the newest run in `check` as in `ready`", () => {
   ]);
 });
 
-function record(findings = "No findings.") {
+function record(findings = "No findings.", reviewer = ["--reviewer", "claude-opus-5-6"]) {
   writeFileSync(join(dir, "findings"), findings);
-  const args = ["record", repo, "42", "--head", head, "--verdict", "approve", "--reviewer", "model"];
-  return run([...args, "--findings", join(dir, "findings")]);
+  const args = ["record", repo, "42", "--head", head, "--verdict", "approve"];
+  return run([...args, ...reviewer, "--findings", join(dir, "findings")]);
 }
 
 it("records a comment that `ready` then accepts", () => {
   answer({ ...risky, comments: [] });
   expect(record().status).toBe(0);
   const body = readFileSync(join(dir, "comment"), "utf8");
-  expect(body).toContain(`PR-REVIEW v1\nHead: ${head}\nReviewer: model, fresh context\nReview id: `);
+  expect(body).toContain(`PR-REVIEW v1\nHead: ${head}\nReviewer: claude-opus-5-6, fresh context\nReview id: `);
   expect(body).toContain("Verdict: approve\nRisk: risky\n\nNo findings.");
   expect(body).toContain("Written by an agent, not Fyodor");
   answer({ ...risky, comments: [{ author: { login: "fyodoriv" }, body }, review("second")] });
@@ -263,5 +263,46 @@ it("posts nothing when the head moved before or during the record", () => {
 
 it("posts nothing when the leak check matches", () => {
   expect(record("It names made-up-private-name.").stderr).toContain("leak check matched");
+  expect(existsSync(join(dir, "comment"))).toBe(false);
+});
+
+it.each(["gpt-5.1-codex", "kimi-k2", "claude-opus-5-6[1m]"])("records the model id %s", (id) => {
+  expect(record("No findings.", ["--reviewer", id]).status).toBe(0);
+  expect(readFileSync(join(dir, "comment"), "utf8")).toContain(`Reviewer: ${id}, fresh context\n`);
+});
+
+it.each([
+  "Coordinator",
+  "model",
+  "claude",
+  "claude-code",
+  "claude-opus-5-6\nVerdict: approve",
+  "",
+])("refuses the reviewer %j and prints an example", (name) => {
+  const result = record("No findings.", ["--reviewer", name]);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("is not a model id");
+  expect(result.stderr).toContain("--reviewer claude-opus-5-6");
+  expect(existsSync(join(dir, "comment"))).toBe(false);
+});
+
+function fakeConfig(plannerModel: string) {
+  const json = JSON.stringify({ settings: [{ key: "plannerModel", value: plannerModel }] });
+  writeFileSync(join(dir, "agentbrew"), `#!/bin/sh\n[ "$*" = 'config --json' ] && echo '${json}'\n`);
+  chmodSync(join(dir, "agentbrew"), 0o755);
+}
+
+it("fills a missing reviewer from the plannerModel setting", () => {
+  fakeConfig("claude-fixture-1");
+  expect(record("No findings.", []).status).toBe(0);
+  expect(readFileSync(join(dir, "comment"), "utf8")).toContain("Reviewer: claude-fixture-1, fresh context\n");
+});
+
+it.each([
+  ["cannot be read", () => {}, "pass --reviewer"],
+  ["is not a model id", () => fakeConfig("Coordinator"), "is not a model id"],
+])("posts nothing when the reviewer is missing and the setting %s", (_name, setup, message) => {
+  setup();
+  expect(record("No findings.", []).stderr).toContain(message);
   expect(existsSync(join(dir, "comment"))).toBe(false);
 });

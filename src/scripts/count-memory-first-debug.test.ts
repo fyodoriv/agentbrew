@@ -150,6 +150,96 @@ it("counts only repeated failures of one attempt that really ran", () => {
   expect(box.count().claude).toMatchObject({ chats: 4, chatsWithCommands: 4, debugSessions: 1 });
 });
 
+const piped = "npm run thing 2>&1 | tail -5";
+
+it.each([
+  { name: "a piped run that exits 0 as no fix", steps: [fail(), ok(piped), fail()], debugSessions: 1 },
+  { name: "a piped run that exits non-zero as a failure", steps: [fail(), fail(piped)], debugSessions: 1 },
+])("counts $name on both hosts", ({ steps, debugSessions }) => {
+  const box = scratch();
+  box.claudeChat("one", claudeRows(steps));
+  box.codexChat(codexRows(steps));
+
+  expect(box.count().total).toMatchObject({ debugSessions: debugSessions * 2, reachedThird: 0 });
+});
+
+/** One Claude Code shell call and its result. */
+function claudeCall(id: string, input: object, content: string, isError: boolean, type?: string) {
+  return [
+    { type: type ?? "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input }] } },
+    {
+      type: type ?? "user",
+      message: { content: [{ type: "tool_result", tool_use_id: id, content, is_error: isError }] },
+    },
+  ];
+}
+
+const command = "npm run thing";
+const failed = (id: string, type?: string) => claudeCall(id, { command }, "Exit code 1", true, type);
+
+it.each([
+  {
+    name: "a background start is no fix",
+    rows: [...failed("a"), ...claudeCall("b", { command, run_in_background: true }, "started", false), ...failed("c")],
+    debugSessions: 1,
+  },
+  {
+    name: "a timeout is a failure",
+    rows: [...failed("a"), ...claudeCall("b", { command }, "Command timed out after 2m", true)],
+    debugSessions: 1,
+  },
+  {
+    name: "a copy in another row type is not a second failure",
+    rows: [...failed("a"), ...failed("a", "api-request-blob")],
+    debugSessions: 0,
+  },
+])("reads Claude Code rows: $name", ({ rows, debugSessions }) => {
+  const box = scratch();
+  box.claudeChat("one", rows);
+
+  expect(box.count().claude).toMatchObject({ chats: 1, debugSessions });
+});
+
+/** One Codex `exec_command` call and its raw output. */
+function codexCall(call_id: string, args: object, output: string) {
+  return [
+    { type: "function_call", name: "exec_command", arguments: JSON.stringify(args), call_id },
+    { type: "function_call_output", call_id, output },
+  ].map((payload) => ({ type: "response_item", payload }));
+}
+
+const exited = "Process exited with code 1\nOutput:\n";
+const running = "Process running with session ID 5\nOutput:\nProcess exited with code 1";
+
+it.each([
+  { name: "a command still running is no failure", args: [{ cmd: command }], output: running, debugSessions: 0 },
+  {
+    name: "two exit codes in one output prove nothing",
+    args: [{ cmd: command }],
+    output: '{"exit_code":1} {"exit_code":1}',
+    debugSessions: 0,
+  },
+  {
+    name: "a `bash -lc` wrapper is the same attempt as its script",
+    args: [{ command: ["bash", "-lc", command] }, { cmd: command }],
+    output: exited,
+    debugSessions: 1,
+  },
+])("reads Codex rows: $name", ({ args, output, debugSessions }) => {
+  const box = scratch();
+  const calls = args.length === 1 ? [args[0], args[0]] : args;
+  box.codexChat(calls.flatMap((arg, i) => codexCall(`call-${i}`, arg as object, output)));
+
+  expect(box.count().codex).toMatchObject({ chats: 1, debugSessions });
+});
+
+it("counts a chat whose only command was piped as one with commands", () => {
+  const box = scratch();
+  box.claudeChat("one", claudeRows([ok(piped)]));
+
+  expect(box.count().claude).toMatchObject({ chatsWithCommands: 1, debugSessions: 0 });
+});
+
 it("selects chats by start time", () => {
   const box = scratch();
   box.claudeChat("before", claudeRows([fail(), fail()], "2026-12-01T10:00:00Z"));

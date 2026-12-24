@@ -220,8 +220,11 @@ It prints counts only: no path, command, or chat text.
 | `searchedAfterSecond` | A search came after the second failure: the part the line can change |
 | `reachedThird` | The command failed a third time |
 
-Limits: a changed command counts as a new attempt, so long debugs are
-undercounted. Codex scripts that run several commands, or print only a command's
+Limits: the count can miss or over-count debugs. A changed command is a new
+attempt. A failing run piped into `tail` or `head` exits 0, so it is not counted
+as a failure or as a fix. Repeated CI polling (`gh pr checks` exits non-zero
+while pending) and one command run in two folders can count as a debug. A debug
+with no fix and no third failure stays open, so a much later search still counts. Codex scripts that run several commands, or print only a command's
 output, give no exit code and are not counted. OpenCode chats and Claude Code
 subagent chats are not read. A host
 with chats but `chatsWithCommands=0` means the script did not parse its format.

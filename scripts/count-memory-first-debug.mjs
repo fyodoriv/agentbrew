@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 
 const SEARCH_TOOL = /(^|__|\.)memory_search$/;
 const CODEX_SHELL = new Set(["exec_command", "shell", "shell_command", "local_shell"]);
+const OUTPUT_CUT = /\s*\|\s*(?:tail|head)\b[^|;&]*$/;
 
 /** The same attempt, whatever folder change, wrapper, or output cut surrounds it. */
 export function attemptKey(command) {
@@ -30,9 +31,20 @@ export function attemptKey(command) {
     .replace(/^cd\s+\S+\s*(?:&&|;|\n)\s*/, "")
     .replace(/^(?:[A-Za-z_]\w*=\S*\s+)+/, "")
     .replace(/^(?:(?:timeout\s+\S+|heavy-run(?:\s+--[\w-]+)*)\s+)+/, "")
-    .replace(/\s*\|\s*(?:tail|head)\b[^|;&]*$/, "")
+    .replace(OUTPUT_CUT, "")
     .replace(/\s*2>&1\s*$/, "")
     .replace(/\s+/g, " ");
+}
+
+/** A pipe into `tail` or `head` exits 0 even when the command before it fails. */
+function attempt(command) {
+  return { key: attemptKey(command), piped: OUTPUT_CUT.test(command.trim()) };
+}
+
+function recordOutcome(events, { key, piped }, failed) {
+  if (failed) events.push({ type: "fail", key });
+  // A piped exit 0 proves nothing, but the chat still ran a command.
+  else events.push({ type: piped ? "unknown" : "ok", key });
 }
 
 /** Claude Code rows. */
@@ -52,19 +64,17 @@ function claudeReader(events) {
 function claudeCall({ id, name = "", input = {} }, pending, events) {
   if (SEARCH_TOOL.test(name)) events.push({ type: "search" });
   if (name === "Bash" && typeof input.command === "string" && !input.run_in_background) {
-    pending.set(id, attemptKey(input.command));
+    pending.set(id, attempt(input.command));
   }
 }
 
 /** A denied or blocked call never ran, so it has no exit code and is no attempt. */
 function claudeResult(block, pending, events) {
-  const key = pending.get(block.tool_use_id);
-  if (key === undefined) return;
+  const run = pending.get(block.tool_use_id);
+  if (!run) return;
   pending.delete(block.tool_use_id);
-  if (!block.is_error) events.push({ type: "ok", key });
-  else if (/^\s*(?:Exit code [1-9]|Command timed out)/.test(textOf(block.content))) {
-    events.push({ type: "fail", key });
-  }
+  const failed = /^\s*(?:Exit code [1-9]|Command timed out)/.test(textOf(block.content));
+  if (!block.is_error || failed) recordOutcome(events, run, block.is_error);
 }
 
 function textOf(content) {
@@ -90,21 +100,21 @@ function codexScript({ input = "", call_id }, pending, events) {
   if (/(?:\b|__)memory_search\s*\(/.test(input)) events.push({ type: "search" });
   if (input.match(/\btools\.exec_command\s*\(/g)?.length !== 1) return;
   const command = /\bcmd["']?\s*:\s*(["'`])((?:\\.|(?!\1)[^\\])*)\1/.exec(input)?.[2];
-  if (command) pending.set(call_id, attemptKey(command));
+  if (command) pending.set(call_id, attempt(command));
 }
 
 function codexCall({ name = "", arguments: args, call_id }, pending, events) {
   if (SEARCH_TOOL.test(name)) events.push({ type: "search" });
   const command = CODEX_SHELL.has(name) ? codexCommand(args) : "";
-  if (command) pending.set(call_id, attemptKey(command));
+  if (command) pending.set(call_id, attempt(command));
 }
 
 function codexResult({ call_id, output }, pending, events) {
-  const key = pending.get(call_id);
-  if (key === undefined) return;
+  const run = pending.get(call_id);
+  if (!run) return;
   pending.delete(call_id);
   const code = codexExitCode(output);
-  if (code !== null) events.push({ type: code === 0 ? "ok" : "fail", key });
+  if (code !== null) recordOutcome(events, run, code !== 0);
 }
 
 function parseJson(text) {
@@ -136,12 +146,12 @@ function codexExitCode(output) {
   return found ? Number(found[1]) : null;
 }
 
-/** Judge one chat from its ordered `search`, `ok`, and `fail` events. */
+/** Judge one chat from its ordered `search`, `ok`, `fail`, and `unknown` events. */
 export function judgeSession(events) {
   const state = { streaks: new Map(), searched: false, debug: null };
   for (const event of events) {
     if (event.type === "search") noteSearch(state);
-    else noteAttempt(state, event);
+    else if (event.type !== "unknown") noteAttempt(state, event);
   }
   const { debug, searched } = state;
   if (!debug) return null;

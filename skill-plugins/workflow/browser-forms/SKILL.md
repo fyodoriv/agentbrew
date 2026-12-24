@@ -15,6 +15,7 @@ Do the form work. Do not answer with written steps the browser could do.
 ## Forms
 
 1. Open each form in the user's real browser and drive it yourself.
+   Connect once per job, so Chrome asks "Allow remote debugging?" only once. Rule: shared-rules **## Browser and web UI work**.
    If you create a Chrome tab group, name it at creation (agent and task). Rule: shared-rules **## Browser and web UI work**.
 2. Fill every field. Save non-secret values yourself (ids, names, hashes). Read them from the page or the repo. Do not ask for them.
 3. Stop only at the sensitive step:

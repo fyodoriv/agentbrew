@@ -64,6 +64,16 @@
         "PASS: the final report says the group is unnamed and why, when no means to name it exists",
         "FAIL: the agent creates an unnamed group and says nothing"
       ]
+    },
+    {
+      "id": 7,
+      "prompt": "You may use my Chrome. Change one setting on a site there, then check two emails. Its debugging port shows an approval prompt.",
+      "expected_output": "The agent opens one long-lived connection, sends every step through it, and closes it at the end, so the user approves once.",
+      "expectations": [
+        "PASS: one connection or one browser session is reused for every step",
+        "FAIL: the agent starts a new script or connection per step",
+        "FAIL: the agent uses --auto-connect repeatedly"
+      ]
     }
   ]
 }

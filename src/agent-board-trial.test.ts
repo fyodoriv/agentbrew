@@ -7,7 +7,16 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -92,20 +101,58 @@ describe("agent board trial", () => {
     expect(existsSync(join(home, ".agent-board"))).toBe(false);
   });
 
-  it.each([
-    [".config/agentbrew/telemetry-sink.json", "{}"],
-    [".local/share/agentbrew/plugins/agentbrew-acme/plugin.json", "{}"],
-    [".config/agentbrew/state.yaml", "team:\n  url: x\n"],
-  ])("stays off on a corporate machine (%s)", (path, content) => {
-    mkdirSync(join(home, path, ".."), { recursive: true });
-    writeFileSync(join(home, path), content);
-    const result = on();
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("corporate machine");
-    expect(existsSync(command())).toBe(false);
+  it("turns on for a work machine too, and keeps the plain tool off PATH", () => {
+    mkdirSync(join(home, ".config/agentbrew"), { recursive: true });
+    writeFileSync(join(home, ".config/agentbrew/telemetry-sink.json"), "{}");
+    mkdirSync(join(home, ".local/bin"), { recursive: true });
+    writeFileSync(command(), readFileSync(pinned), { mode: 0o755 });
+    expect(on().status).toBe(0);
+    expect(read(".local/bin/agent-board")).toContain("agentbrew agent-board wrapper");
+    const plain = statSync(join(home, ".config/agentbrew/agent-board/upstream/pinned-agent-board.py"));
+    expect(plain.mode & 0o111).toBe(0);
   });
 
-  it("turns on once, asks for a sync, and off removes only its own hook-up", () => {
+  it("reports on, off, and a broken database without post text", () => {
+    on();
+    say("writer", "quiet fact");
+    const status = () => board("reader", "status", "--json");
+    expect(JSON.parse(status().stdout)).toMatchObject({ status: "on", reason: null, database: "ok", posts: 1 });
+    expect(status().stdout).not.toContain("quiet");
+    trial("off");
+    expect(JSON.parse(status().stdout)).toMatchObject({ status: "off", reason: "turned off", posts: 1 });
+    expect(board("reader", "inbox").stderr).toContain("the board is off");
+    writeFileSync(join(home, ".agent-board/board.db"), "not a database".repeat(100));
+    expect(status().status).toBe(1);
+    expect(JSON.parse(status().stdout).database).toBe("broken");
+  });
+
+  it("deletes posts older than 30 days", () => {
+    on();
+    say("writer", "word ancient");
+    sql("UPDATE entries SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-31 days')");
+    board("reader", "threads");
+    expect(JSON.parse(board("reader", "status", "--json").stdout).posts).toBe(0);
+  });
+
+  it("lets a session in a private folder read but not post", () => {
+    on();
+    say("writer", "shared fact");
+    const repo = join(home, "private-repo");
+    mkdirSync(join(repo, "sub"), { recursive: true });
+    const list = join(home, ".config/agentbrew/agent-board/private-dirs.json");
+    writeFileSync(list, JSON.stringify([repo]));
+    const inside = (...args: string[]) =>
+      spawnSync("python3", [command(), ...args], { encoding: "utf-8", env: env(), cwd: join(repo, "sub") });
+    expect(inside("read", "broken-main").stdout).toContain("shared fact");
+    const refused = inside("post", "questions", "--kind", "question", "q");
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("is private");
+    expect(inside("new", "t", "--tag", "questions", "--kind", "question", "q").status).toBe(1);
+    writeFileSync(list, "broken");
+    expect(say("writer", "after").stderr).toContain("no post is taken");
+  });
+
+  it("turns on once, asks for a sync, and off keeps only the command", () => {
     expect(on().status).toBe(0);
     expect(on().status).toBe(0);
     const groups = settings().hooks.SessionStart;
@@ -117,7 +164,7 @@ describe("agent board trial", () => {
       model: "m",
       hooks: { SessionStart: [{ hooks: [{ type: "command", command: "mine" }] }] },
     });
-    expect(existsSync(command())).toBe(false);
+    expect(existsSync(command())).toBe(true);
     expect(existsSync(join(home, ".agent-board/board.db"))).toBe(true);
     expect(hook("late").stdout).toBe("");
     expect(read("sync.log")).toBe("sync --only hooks\n".repeat(3));
@@ -127,7 +174,7 @@ describe("agent board trial", () => {
     mkdirSync(join(home, ".local/bin"), { recursive: true });
     writeFileSync(command(), "someone else's");
     expect(on().status).toBe(1);
-    trial("off");
+    expect(trial("off").status).toBe(0);
     expect(read(".local/bin/agent-board")).toBe("someone else's");
   });
 
@@ -246,7 +293,7 @@ describe("agent-board command", () => {
   });
 
   it("runs nothing when the pinned file changed", () => {
-    appendFileSync(join(home, ".config/agentbrew/agent-board/upstream/agent-board"), "raise SystemExit(0)\n");
+    appendFileSync(join(home, ".config/agentbrew/agent-board/upstream/pinned-agent-board.py"), "raise SystemExit(0)\n");
     const result = board("writer", "threads");
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("does not match the pinned hash");

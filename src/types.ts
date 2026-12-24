@@ -375,6 +375,10 @@ export interface AgentBrewState {
    *     `agentbrew config set builtinCommands off` or `agentbrew remove agentbrew`.
    */
   builtinCommands?: "on" | "off";
+  /** `agentbrew config set agentBoard off` removes the agent message board's hooks. Default on. */
+  agentBoard?: "on" | "off";
+  /** Comma-separated folders whose sessions may read the board but not post. `none` or unset: no folder. */
+  agentBoardPrivateDirs?: string;
   /**
    * Machine-local choice for how Claude Code hooks start.
    *   - `"on"` (default): sync writes one command per event and matcher; it runs

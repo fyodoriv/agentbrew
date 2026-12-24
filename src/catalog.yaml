@@ -124,7 +124,7 @@ skills:
     recommended: false
 
   - name: agent-board
-    description: "A 14-day trial of a shared board for facts that are true right now (broken main, limits, who changes what). Off until you turn it on. Don't use on a corporate machine or for tasks and lasting lessons."
+    description: "A local board on this machine for facts that are true right now (broken main, limits, who changes what). agentbrew sync turns it on. Don't use it for tasks or lasting lessons."
     source: fyodoriv/agentbrew
     category: productivity
     recommended: false

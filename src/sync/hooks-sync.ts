@@ -21,6 +21,7 @@ import type { AgentBrewState, AgentConfig, HooksFormat, ManagedHook, SyncOptions
 import { AGENT_DEFINITIONS } from "../types.js";
 import { expandHome } from "../utils.js";
 import { boardSandboxTargets, syncBoardSandbox } from "./board-sandbox.js";
+import { syncAgentBoard } from "./board-sync.js";
 import { findOrcaHookIssues, isOrcaHookItem } from "./orca-hooks.js";
 import { migrateLegacyShellPermissionSettings } from "./permission-patterns.js";
 import { syncSandboxSockets } from "./sandbox-sync.js";
@@ -675,6 +676,7 @@ function logOrcaNotes(notes: OrcaNotes, sctx: SyncHooksContext): void {
 }
 
 interface SyncHooksContext {
+  state: AgentBrewState;
   quiet: boolean;
   verbose: boolean;
   dryRun: boolean;
@@ -725,6 +727,8 @@ function processHooksTargets(targets: HooksTarget[], hooks: ManagedHook[], sctx:
   }
   logOrcaNotes(orcaNotes, sctx);
   if (!sctx.claudeSettingsFailed) {
+    // Before the sandbox folder: it follows the board's on or off state.
+    syncAgentBoard({ state: sctx.state, dryRun: sctx.dryRun, log: sctx.log });
     total += syncClaudeStatusLine(targets, sctx) + syncClaudeSandboxSockets(targets, sctx);
     total += syncBoardSandboxFolder(targets, sctx);
   }
@@ -777,7 +781,7 @@ function syncClaudeSandboxSockets(targets: HooksTarget[], sctx: SyncHooksContext
   return 0;
 }
 
-/** While the agent board trial is on, sandboxed agents may write its folder. Returns the files changed. */
+/** While the agent board is on, sandboxed agents may write its folder. Returns the files changed. */
 function syncBoardSandboxFolder(targets: HooksTarget[], sctx: SyncHooksContext): number {
   const claude = targets.find((target) => target.agentName === "claude-code" && target.format === "claude-settings");
   const results = syncBoardSandbox({
@@ -846,6 +850,7 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
 
   const { manifest, previousManagedKeys } = prepareSyncContext(ctx);
   const sctx: SyncHooksContext = {
+    state,
     quiet,
     verbose,
     dryRun,

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Turn the 14-day agent message board trial on or off and report on it.
+"""Install the agent message board, turn it on or off, and report on it.
 
 Usage: trial.py on | off | report   (docs: docs/agent-board.md)
-`hook` is what the SessionStart hook runs; it never fails the agent.
+`agentbrew sync` runs `on` or `off` from the `agentBoard` setting. `hook` is what
+the SessionStart hook runs; it never fails the agent.
 """
 
 from __future__ import annotations
@@ -31,9 +32,11 @@ from board import (
     BoardError,
     board_dir,
     brief,
-    corporate_reasons,
     home,
     load_upstream,
+    off_reason,
+    pin_ok,
+    purge,
     trial_dir,
     upstream_path,
 )
@@ -146,15 +149,31 @@ def without_our_hooks(data: dict) -> dict:
     return data
 
 
-def set_hook(agent: str, path: Path, enabled: bool) -> None:
+def hook_is_current(data: dict) -> bool:
+    """True when one of our hooks is there and its interpreter and script still exist."""
+    for group in data.get("hooks", {}).get("SessionStart", []):
+        for hook in group.get("hooks", []):
+            command = str(hook.get("command", ""))
+            if HOOK_MARK in command:
+                words = shlex.split(command)
+                return len(words) > 1 and all(Path(word).exists() for word in words[:2])
+    return False
+
+
+def set_hook(agent: str, path: Path, enabled: bool) -> bool:
+    """Add or remove our hook. True when the file changed."""
     if not enabled and (not path.exists() or HOOK_MARK not in path.read_text(errors="replace")):
-        return
-    data = without_our_hooks(read_json(path))
+        return False
+    data = read_json(path)
+    if enabled and hook_is_current(data):
+        return False
+    data = without_our_hooks(data)
     if enabled:
         command = shlex.join([sys.executable, str(trial_dir() / "trial.py"), "hook", "--agent", agent])
         group = {"hooks": [{"type": "command", "command": command, "timeout": 10}]}
         data.setdefault("hooks", {}).setdefault("SessionStart", []).append(group)
     write_atomic(path, json.dumps(data, indent=2) + "\n")
+    return True
 
 
 def fetch_tool(source: str) -> bytes:
@@ -198,30 +217,40 @@ def sync_sandbox() -> None:
         print("Run `agentbrew sync --only hooks` to update the sandbox setting for ~/.agent-board.")
 
 
-def turn_on(source: str) -> None:
-    reasons = corporate_reasons()
-    if reasons:
-        raise BoardError(f"this looks like a corporate machine ({', '.join(reasons)}). The trial stays off.")
+def install_command() -> None:
+    """Put the wrapper on PATH as `agent-board`, so the plain tool is never that command."""
+    path = tool_path()
+    if path.exists() and not wrapper_is_ours():
+        if hashlib.sha256(path.read_bytes()).hexdigest() != PIN_SHA256:
+            raise BoardError(f"{path} exists and agentbrew did not write it. Move it away first.")
+        path.unlink()
+    scripts = Path(__file__).resolve().parent
+    trial_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    install(scripts / "board.py", trial_dir() / "board.py", 0o600)
+    install(scripts / "trial.py", trial_dir() / "trial.py", 0o600)
+    install(scripts / "board.py", path, 0o755)
+
+
+def turn_on(source: str, sync: bool) -> list[str]:
+    """Install and turn on. Returns lines the user must see, only when something changed."""
     if sys.version_info < (3, 10):
         raise BoardError("agent-board needs Python 3.10 or newer.")
     files = hook_files()
     if not files:
-        raise BoardError("no ~/.claude or ~/.codex folder, so there is no agent to hook up.")
+        return []
     for path in files.values():
         read_json(path)
-    if tool_path().exists() and not wrapper_is_ours():
-        raise BoardError(f"{tool_path()} exists and agentbrew did not write it. Move it away first.")
-    payload = fetch_tool(source)
-
-    scripts = Path(__file__).resolve().parent
-    upstream_path().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    upstream_path().write_bytes(payload)
+    install_command()
+    if not pin_ok():
+        payload = fetch_tool(source)
+        upstream_path().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # Not executable: the plain tool must not be run by accident.
+        upstream_path().write_bytes(payload)
+        upstream_path().chmod(0o600)
     board_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
-    tool_path().parent.mkdir(parents=True, exist_ok=True)
-    install(scripts / "board.py", trial_dir() / "board.py", 0o600)
-    install(scripts / "trial.py", trial_dir() / "trial.py", 0o600)
-    install(scripts / "board.py", tool_path(), 0o755)
     seed_threads()
+    purge(load_upstream())
 
     state = load_state()
     if "startedAt" not in state:
@@ -229,30 +258,34 @@ def turn_on(source: str) -> None:
         start = now().replace(microsecond=0)
         state["startedAt"] = start.isoformat()
         state["baseline"] = session_median(start - dt.timedelta(days=BASELINE_DAYS), start)
-    state.pop("stoppedAt", None)
-    write_atomic(trial_dir() / "state.json", json.dumps(state) + "\n")
-    for agent, path in files.items():
-        set_hook(agent, path, True)
-    sync_sandbox()
-    installed = trial_dir() / "trial.py"
-    print(f"Board trial is on for: {', '.join(files)}. New sessions see the board.")
-    if "codex" in files:
-        print("Codex: open /hooks once and trust the new SessionStart hook.")
-    print(f"Report: {sys.executable} {installed} report")
-    print(f"Off:    {sys.executable} {installed} off")
+    if state.pop("stoppedAt", None) or not (trial_dir() / "state.json").exists():
+        write_atomic(trial_dir() / "state.json", json.dumps(state) + "\n")
+    changed = [agent for agent, path in files.items() if set_hook(agent, path, True)]
+    if sync:
+        sync_sandbox()
+    if not changed:
+        return []
+    lines = [f"The agent board is on for: {', '.join(changed)}. New sessions see it."]
+    if "codex" in changed:
+        lines.append("Codex: open /hooks once and trust the new SessionStart hook.")
+    return lines
 
 
-def turn_off() -> None:
-    for agent, path in hook_files().items():
-        set_hook(agent, path, False)
-    if wrapper_is_ours():
-        tool_path().unlink()
+def turn_off(sync: bool) -> list[str]:
+    """Remove the hooks. The command stays, so `agent-board status` can say it is off."""
+    files = hook_files()
+    if not files:
+        return []
+    changed = [agent for agent, path in files.items() if set_hook(agent, path, False)]
+    if not tool_path().exists() or wrapper_is_ours():
+        install_command()
     state = load_state()
     if state and "stoppedAt" not in state:
         state["stoppedAt"] = now().isoformat()
         write_atomic(trial_dir() / "state.json", json.dumps(state) + "\n")
-    sync_sandbox()
-    print(f"Board trial is off: hooks and {tool_path()} removed. Posts stay in {db_path()}.")
+    if sync:
+        sync_sandbox()
+    return [f"The agent board is off for: {', '.join(changed)}. Posts stay in {db_path()}."] if changed else []
 
 
 def hook_context(agent: str, payload: dict) -> str:
@@ -265,13 +298,15 @@ def hook_context(agent: str, payload: dict) -> str:
     os.environ["AGENT_BOARD_ENGINE"] = agent
     variable = "CLAUDE_CODE_SESSION_ID" if agent == "claude" else "CODEX_THREAD_ID"
     os.environ[variable] = str(payload.get("session_id") or os.getppid())
-    return brief(load_upstream())
+    board = load_upstream()
+    purge(board)
+    return brief(board)
 
 
 def run_hook(agent: str) -> None:
     try:
         payload = json.loads(sys.stdin.read(1_000_000) or "{}")
-        if corporate_reasons() or "stoppedAt" in load_state():
+        if off_reason():
             return
         context = hook_context(agent, payload)
         output = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
@@ -383,13 +418,13 @@ def median_line(baseline: dict, sessions: dict[str, int], done: bool) -> str:
 def report() -> None:
     state = load_state()
     if not state or not db_path().is_file():
-        raise BoardError("no trial data. Turn the trial on first.")
+        raise BoardError("no data yet. Run `agentbrew sync` first.")
     start = parse_time(state["startedAt"])
     stop = parse_time(state["stoppedAt"]) if "stoppedAt" in state else now()
     conn = sqlite3.connect(db_path().resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
     try:
         secrets = stored_secrets(conn)
-        print(f"Agent board trial, started {start:%Y-%m-%d}" + (f", stopped {stop:%Y-%m-%d}" if "stoppedAt" in state else ""))
+        print(f"Agent board, started {start:%Y-%m-%d}" + (f", stopped {stop:%Y-%m-%d}" if "stoppedAt" in state else ""))
         for day in (7, 14):
             limit = start + dt.timedelta(days=day)
             end = min(limit, stop, now())
@@ -421,12 +456,15 @@ def report() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="trial.py", description="14-day agent message board trial.")
+    parser = argparse.ArgumentParser(prog="trial.py", description="The agent message board.")
     sub = parser.add_subparsers(dest="command", required=True)
     on = sub.add_parser("on", help="Install the pinned agent-board and hook it into agent session start.")
-    on.add_argument("--source", default=PIN_URL, help="Local copy of the pinned agent-board file (same hash).")
-    sub.add_parser("off", help="Remove the hooks and the tool. Posts are kept for the report.")
-    sub.add_parser("report", help="Print the four trial numbers for day 7 and day 14.")
+    source = os.environ.get("AGENT_BOARD_PINNED_FILE") or PIN_URL
+    on.add_argument("--source", default=source, help="Local copy of the pinned agent-board file (same hash).")
+    off = sub.add_parser("off", help="Remove the hooks. The command and the posts stay.")
+    for command in (on, off):
+        command.add_argument("--no-sync", action="store_true", help="Set by `agentbrew sync` itself.")
+    sub.add_parser("report", help="Print the numbers for day 7 and day 14.")
     hook = sub.add_parser("hook", help="SessionStart hook (run by the agent).")
     hook.add_argument("--agent", choices=("claude", "codex"), default="claude")
     args = parser.parse_args(argv)
@@ -435,12 +473,12 @@ def main(argv: list[str] | None = None) -> int:
         run_hook(args.agent)
         return 0
     try:
-        if args.command == "on":
-            turn_on(args.source)
-        elif args.command == "off":
-            turn_off()
-        else:
+        if args.command == "report":
             report()
+        else:
+            sync = not args.no_sync
+            for line in turn_on(args.source, sync) if args.command == "on" else turn_off(sync):
+                print(line)
     except (BoardError, OSError, sqlite3.Error) as exc:
         print(f"agent-board trial: {exc}", file=sys.stderr)
         return 1

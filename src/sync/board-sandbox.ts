@@ -2,10 +2,10 @@
  * Lets sandboxed Claude Code and Codex commands write to the agent board
  * folder (docs/agent-board.md), and to nothing else new.
  *
- * The folder is added only while the trial is on (its state.json), and only
+ * The folder is added only while the board is on (its state.json), and only
  * what agentbrew added is removed when it goes off. No network change and no
- * wider permission. An entry the user removed stays removed until the next
- * trial. A settings file that cannot be read or edited safely is left alone.
+ * wider permission. An entry the user removed stays removed until the board
+ * is turned off and on again. A settings file that cannot be read or edited safely is left alone.
  */
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,7 +23,7 @@ export type BoardSandboxAction = "added" | "removed" | "unchanged" | "kept-user"
 
 export const boardFolder = (): string => expandHome("~/.agent-board");
 
-/** The trial is on when its state file has a start and no stop. */
+/** The board is on when its state file has a start and no stop. */
 export function boardTrialActive(): boolean {
   const path = expandHome("~/.config/agentbrew/agent-board/state.json");
   try {
@@ -124,7 +124,7 @@ export function boardSandboxTargets(claudeSettings: string | undefined): BoardSa
   return [...(claudeSettings ? [{ kind: "claude" as const, path: claudeSettings }] : []), ...codex];
 }
 
-/** Bring one settings file in line with the trial, and write it unless this is a dry run. */
+/** Bring one settings file in line with the board, and write it unless this is a dry run. */
 function syncOne(
   target: BoardSandboxTarget,
   state: { active: boolean; folder: string; added: boolean; dryRun: boolean },
@@ -154,7 +154,7 @@ export function syncBoardSandbox(options: {
 }): Array<BoardSandboxTarget & { action: BoardSandboxAction }> {
   const { targets, manifest, dryRun, active = boardTrialActive(), folder = boardFolder() } = options;
   const managed = new Set(manifest.managedBoardSandbox ?? []);
-  // With the trial off, only a file agentbrew changed is looked at again.
+  // With the board off, only a file agentbrew changed is looked at again.
   const results = targets
     .filter((target) => active || managed.has(target.path))
     .map((target) => {

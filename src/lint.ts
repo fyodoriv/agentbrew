@@ -9,6 +9,7 @@ import {
   summarizeAgentBloat,
 } from "./agent-bloat-lint.js";
 import { AGENTFILE_NAMES, getStateServers, getStateSources, loadAgentfile, validateAgentfileMcp } from "./agentfile.js";
+import { renderDeployRules } from "./catalog/covered-rules.js";
 import { errorMessage } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
 import { MCP_INTERSECTION_AGENTS } from "./core/mcp-agent-map.js";
@@ -37,12 +38,7 @@ import {
   stripManagedSharedRulesBlocks,
 } from "./rules-hygiene.js";
 import { getStatePath, loadState } from "./state.js";
-import {
-  compressSkillsListing,
-  DEFAULT_TOKEN_WARNING_THRESHOLD,
-  estimateTokens,
-  measureSections,
-} from "./sync/instructions-content.js";
+import { DEFAULT_TOKEN_WARNING_THRESHOLD, estimateTokens, measureSections } from "./sync/instructions-content.js";
 import {
   getCanonicalInstructionsPath,
   getInstructionsSourcePath,
@@ -405,7 +401,7 @@ function lintDeployedSizeBudget(sharedRules: string): { errors: number; warnings
   } catch (e) {
     logSkipped("lint/deployed-size-instructions", e);
   }
-  const deployRules = compressSkillsListing(sharedRules);
+  const deployRules = renderDeployRules(sharedRules);
   const projected = projectedDeployedRulesSize(instructions, deployRules);
   if (projected <= DEFAULT_TOKEN_WARNING_THRESHOLD) return { errors: 0, warnings: 0 };
 

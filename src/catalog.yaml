@@ -2067,15 +2067,10 @@ rules:
     category: workflow
     recommended: false
     content: |
-      Ask only people in the target conversation; send anyone else a separate message.
-      Write every ticket, PR, and issue id as a labeled link.
-      Before saving any draft or submitting a pending PR review, an independent judge
-      subagent checks the exact text, live facts, conversation members and who must act.
-      Save or show only after APPROVED; judge edits again. A review ask needs a
-      functional judge PASS for every feature, with no FAIL.
-      If the draft describes or proposes a new test suite, manifest, script, or CI step,
-      reject it when an existing one can do the job.
-      Use review-pr/references/draft-judge.md for the judge procedure.
+      Before saving any draft as the user or submitting a pending PR review, get
+      APPROVED from an independent judge: review-pr/references/draft-judge.md.
+      It checks the target conversation, each labeled link, the live facts, and that
+      an existing one can do the job before the draft adds a test suite or script.
 
   - name: recommended-option-first
     description: "List the recommended option first wherever a doc offers options."
@@ -2131,15 +2126,10 @@ rules:
     category: workflow
     recommended: false
     content: |
-      Before saying a PR is ready or drafting a review ask, a fresh independent judge
-      runs every feature against the running app or preview at the current PR head.
-      For UI work, open every panel and component under every value of each input,
-      filter, and dropdown; capture and inspect screenshots. A control that changes
-      nothing visible is a FAIL unless its stated behavior explains that result.
-      Give PASS or FAIL per feature with a screenshot or transcript. Fix every FAIL
-      and judge again. Green build checks alone do not prove functionality.
-      Reject a new test suite, manifest, script, or CI step when an existing one can do the job.
-      Follow review-pr/references/feature-readiness.md.
+      Before saying a PR is ready or drafting a review ask, get an independent PASS
+      or FAIL for every feature, run for real at the current head, under every value
+      of each UI input: review-pr/references/feature-readiness.md. Fix every FAIL.
+      Reject a new suite, script, or CI step when an existing one can do the job.
 
   - name: pr-evidence-labels
     description: "Explain what a PR changes and label each real or mocked proof."
@@ -2264,6 +2254,7 @@ rules:
     category: code-quality
     recommended: true
     rationale: "Focused edits are easier to review, less likely to break, and simpler to revert."
+    coveredBy: { section: "Scope discipline", phrase: "smallest change that satisfies the request" }
     content: |
       Smallest change that satisfies the request. See shared-rules **## Scope discipline**.
 
@@ -2282,6 +2273,7 @@ rules:
     category: quality
     recommended: true
     rationale: "Agents must prove their work. Evidence before assertions prevents false claims."
+    coveredBy: { section: "Verification", phrase: "before claiming completion" }
     content: |
       No completion claims without fresh verification. See shared-rules **## Verification**.
 
@@ -2290,6 +2282,7 @@ rules:
     category: task-management
     recommended: true
     rationale: "Consistent task format enables multi-agent coordination and tooling."
+    coveredBy: { section: "Task queues", phrase: "@tasks-md/lint" }
     content: |
       TASKS.md follows tasks.md spec — see shared-rules **## Task queues**. Lint with `npx @tasks-md/lint TASKS.md`.
 
@@ -2307,6 +2300,7 @@ rules:
     category: context
     recommended: true
     rationale: "Agents working in a project without its vision, architecture, and roadmap context produce drift — they reinvent solved problems, propose features that contradict strategy, and miss user-story constraints. Treating canonical docs as mandatory session context is the cheapest fix and the dominant 2026 pattern (AGENTS.md @-imports + cross-agent rules + SessionStart hooks)."
+    coveredBy: { section: "Session entry", phrase: "load-project-context.sh" }
     content: |
       Before non-trivial work: `bash ~/.config/agentbrew/scripts/load-project-context.sh` — read listed files to depth 2. See shared-rules **## Session entry**.
 
@@ -2323,6 +2317,7 @@ rules:
     category: quality
     recommended: true
     rationale: "The `load-project-context` rule loads VISION/user-story context for reasoning, but most repos — especially enterprise GHE product repos — do not run the pr-vision-trace CI gate. Agents were polluting those PRs with Vision trace sections copied from other repos' templates. This rule scopes Vision trace to repos that explicitly adopted `scripts/check-pr-vision-trace.mjs` + `.github/workflows/pr-vision-trace.yml`."
+    coveredBy: { section: "Session entry", phrase: "pr-vision-trace" }
     content: |
       Add `## Vision trace` only if root has pr-vision-trace CI gate (check script or workflow). Otherwise omit; enterprise GHE cites Jira. See shared-rules **## Session entry**.
   - name: agent-attribution-footer

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
+import { renderDeployRules } from "../catalog/covered-rules.js";
 import { loadAgentDefinitions } from "../core/agents.js";
 import { logSkipped } from "../core/logger.js";
 import { lintCounts, silentLintCounts } from "../lint.js";
@@ -8,12 +9,7 @@ import { CONTEXT_BUDGET_LATEST_PATH, CONTEXT_BUDGET_METRICS_DIR, SHARED_RULES_PA
 import { pruneOldMetrics } from "../plugins/leak-audit.js";
 import { DEPLOYED_RULES_FILE_CHAR_BUDGET, findSharedRulesBloat, projectedDeployedRulesSize } from "../rules-hygiene.js";
 import { collectStatusData } from "../status.js";
-import {
-  compressSkillsListing,
-  DEFAULT_TOKEN_WARNING_THRESHOLD,
-  estimateTokens,
-  measureSections,
-} from "../sync/instructions-content.js";
+import { DEFAULT_TOKEN_WARNING_THRESHOLD, estimateTokens, measureSections } from "../sync/instructions-content.js";
 import { getInstructionsSourcePath } from "../sync/instructions-sync.js";
 import { ICON_ERROR, ICON_SUCCESS, ICON_WARNING } from "../ui/output.js";
 import { expandHome } from "../utils.js";
@@ -201,7 +197,7 @@ export function buildContextBudgetSnapshot(options?: {
 }): ContextBudgetSnapshot {
   const shared = readSharedRulesContent();
   const instructions = readInstructionsContent();
-  const deployRules = shared ? compressSkillsListing(shared.content) : "";
+  const deployRules = shared ? renderDeployRules(shared.content) : "";
   const projectedChars = projectedDeployedRulesSize(instructions, deployRules);
   const projectedTokens = estimateTokens(projectedChars);
   const bloatFindings = shared ? findSharedRulesBloat(shared.content) : [];

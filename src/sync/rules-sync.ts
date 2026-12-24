@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import chalk from "chalk";
 import { sync as writeFileSync } from "write-file-atomic";
 import { undetectedAgentNames } from "../agents.js";
+import { renderDeployRules } from "../catalog/covered-rules.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
 import { errorMessage } from "../core/errors.js";
@@ -18,7 +19,6 @@ import { AGENT_DEFINITIONS } from "../types.js";
 import { ICON_INFO, ICON_SUCCESS } from "../ui/output.js";
 import { expandHome } from "../utils.js";
 import { refreshCatalogTemplateRules } from "./catalog-template-rules.js";
-import { compressSkillsListing } from "./instructions-sync.js";
 import { describeMarkerPairing, indexOfMarkerAtLineStart } from "./marker-utils.js";
 import { nativeRules } from "./native-rules.js";
 import { getOrcaCodexHomes } from "./orca-codex-homes.js";
@@ -371,7 +371,7 @@ function loadDeployRules(quiet: boolean, log: Logger, previewContent?: string): 
     if (!quiet) log.warn("No shared rules file found.");
     return undefined;
   }
-  return compressSkillsListing(userRules);
+  return renderDeployRules(userRules);
 }
 
 function refreshRulesSafely(manifest: Manifest, dryRun: boolean): void {

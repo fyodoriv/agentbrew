@@ -24,6 +24,17 @@ exceptions live in `docs/shared-rules.md`: the owner's style lock in
 **## Communication** and the default-browser choice in
 **## Browser and web UI work**.
 
+## Rules a section already states
+
+Some catalog rules only point at a shared-rules section. Each one names that
+section and words from it (`coveredBy` in `src/catalog.yaml`). Sync and drift
+checks leave the rule out of agent files when all of these are true:
+
+- `shared-rules.md` has the `## <section>` heading, and the section holds the words.
+- The rule block still holds the catalog text, with no lines of your own after it.
+
+`shared-rules.md` itself does not change. The rule returns when the section goes.
+
 ## Hook enforcement
 
 When a hook enforces a rule by default on every agent that loads it, keep

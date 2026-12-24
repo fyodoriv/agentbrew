@@ -115,6 +115,11 @@ export interface CatalogRule {
   recommended: boolean;
   rationale?: string;
   content: string;
+  /**
+   * The `## <section>` of shared rules that states this rule, and words from it.
+   * Sync leaves the rule out of agent files while that section holds them.
+   */
+  coveredBy?: { section: string; phrase: string };
   deprecated?: CatalogDeprecation;
 }
 

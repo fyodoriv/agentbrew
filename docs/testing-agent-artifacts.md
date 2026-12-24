@@ -109,10 +109,13 @@ npm run eval:skills -- --skill-dir ../other-repo/skills/my-skill --list
   `pass3Cases` say how many cases are.
 - **Second line.** The share of expectations met is always shown. A case with
   many checks can fail in both arms and hide a real gain.
-- **`unchecked`.** No person has compared the grader with their own verdicts,
-  so each printed score says `unchecked` and `summary` holds
-  `grader_checked: false`.
-- **Run record.** `summary` holds `gain_points`, `interval` and `pass3`.
+- **`unchecked`.** A new run has no labels from a person, so each printed
+  score says `unchecked` and `summary` holds `grader_checked: false`. See
+  [Check the grader against a person](#check-the-grader-against-a-person).
+- **Few cases.** Under 60 cases, the output says that the cases cannot tell +10
+  from +5, and that no keep-or-remove decision uses them.
+- **Run record.** It is saved outside the repository, in
+  `~/.cache/agentbrew/skill-eval/` unless `--out` names a file. `summary` holds `gain_points`, `interval` and `pass3`.
   `events` holds each verdict in the shape of the OpenTelemetry event
   [`gen_ai.evaluation.result`](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/registry/events/gen_ai.evaluation.result.md);
   `skill_eval.*` attributes say which skill, case, try and arm it is.
@@ -148,6 +151,36 @@ npm run eval:skills -- --skill-dir ../other-repo/skills/my-skill --list
   skill triggers. There are no tools and no linked files, so expectations about
   real actions judge what the answer says it would do. Cases that need input
   files are skipped and listed. Do not quote an `unchecked` score as a result.
+
+### Check the grader against a person
+
+A score is a result only after the owner has compared the grader with their own
+verdicts. Use the record of a run with `--repeat 3`.
+
+```bash
+npm run eval:skills:check -- sheet <record.json>   # writes <record>.labels.md
+npm run eval:skills:check -- score <record.json>   # after the owner filled it
+```
+
+- **The sheet.** 30 graded answers, with an equal share per skill and arm. It
+  holds no grader verdict and no arm name. The owner types `y` or `n` after each
+  `label` line. **An agent never writes a label.** A second `sheet` run does not
+  overwrite the file.
+- **Agreement.** The share of the 30 answers where the person and the grader
+  agree that the try passed (every check met). The share of agreeing checks is
+  printed beside it.
+- **What `score` prints.** The agreement next to each score, the skipped cases,
+  and the gain spread between the runs. It saves `summary.agreement` and `check`
+  in the record.
+
+| Agreement and runs | Result |
+|---|---|
+| 85% or more | The score is checked. |
+| 75% to under 85% | The score stays `unchecked`. |
+| Under 75% | No score. Rewrite the rubric once and run again. |
+| Gain differs by over 10 points between runs | No score. |
+
+The success line also needs 3 runs that stay within 5 points.
 
 ## Plain-language output evals
 

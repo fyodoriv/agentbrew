@@ -162,8 +162,9 @@ def orca_accounts():
             check=True,
         )
         data = json.loads(result.stdout)
-        return data["result"]["rateLimits"] if data.get("ok") else {}
-    except (KeyError, ValueError, OSError, subprocess.SubprocessError):
+        limits = data["result"]["rateLimits"] if data.get("ok") else None
+        return limits if isinstance(limits, dict) else {}
+    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
         return {}
 
 

@@ -83,6 +83,8 @@ else { fs.appendFileSync(${JSON.stringify(started)}, a.join(" ") + "\\n");
   vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
   vi.stubEnv("BASH_ENV", undefined);
   vi.stubEnv("ENV", undefined);
+  // Inside Orca it names the real CLI, which would read the person's meters.
+  vi.stubEnv("ORCA_CLI_COMMAND", undefined);
   const lines: string[] = [];
   const run = (state: Partial<AgentBrewState> = { workMachinePickup: "on" }) =>
     maybeWorkMachinePickup(state as AgentBrewState, { home, log: (line) => lines.push(line) });

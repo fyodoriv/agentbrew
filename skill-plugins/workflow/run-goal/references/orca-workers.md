@@ -130,6 +130,8 @@ The lines apply to the weekly and monthly windows, not the Fable weekly one.
 
 - Exit 3 means: start nothing for that agent. The output names another agent.
   Use it, or park the task when no agent has room.
+- A running Codex or Kimi worker with an unreadable meter goes on, and the
+  check tells it to save its work and check again outside the sandbox.
 - A start sets `## Stop line` in the brief, and replaces an earlier one. It
   tells the worker to check its meter with `--running` and what a handoff is.
 - For a review brief, add `--reviewer`: its handoff is a report, with no

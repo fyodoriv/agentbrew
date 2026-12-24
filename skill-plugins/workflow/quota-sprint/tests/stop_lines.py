@@ -41,7 +41,7 @@ class StopLines(unittest.TestCase):
         data = json.dumps({"ok": True, "result": {"rateLimits": accounts}})
         self.fake("orca", f"echo '{data}'")
 
-    def run_script(self, *args):
+    def run_script(self, *args, cli=None):
         env = dict(
             os.environ,
             PATH=f"{self.root}{os.pathsep}/usr/bin{os.pathsep}/bin",
@@ -51,6 +51,8 @@ class StopLines(unittest.TestCase):
         )
         for key in ("BASH_ENV", "ENV", "ORCA_CLI_COMMAND"):
             env.pop(key, None)
+        if cli:
+            env["ORCA_CLI_COMMAND"] = cli
         return subprocess.run(
             [sys.executable, "-B", str(SCRIPT), *args],
             env=env,
@@ -101,7 +103,23 @@ class StopLines(unittest.TestCase):
         self.assertIn("Run it outside the agent sandbox", brief)
         self.assertIn("## Delivery\n\nOpen a PR.", brief)
         self.start("gemini")
-        self.assertEqual(self.brief.read_text(), "Do the task.\n\n## Delivery\n\nOpen a PR.\n")
+        self.assertEqual(self.brief.read_text().split(), "Do the task. ## Delivery Open a PR.".split())
+
+    def test_text_added_below_the_section_and_a_quoted_heading_stay(self):
+        self.meters(codex=10, claude=10)
+        quoted = "Fix this:\n```\n## Stop line\nquoted\n```\n"
+        self.brief.write_text(quoted)
+        self.start("claude")
+        added = "\n# Delivery\n\n### Acceptance\n\nPlain review findings.\n"
+        self.brief.write_text(self.brief.read_text() + added)
+        self.start("codex")
+        self.start("codex")
+        brief = self.brief.read_text()
+        self.assertIn(quoted, brief)
+        self.assertIn(added, brief)
+        self.assertEqual(brief.count("<!-- stop-line:start -->"), 1)
+        self.assertEqual(brief.count("<!-- stop-line:end -->"), 1)
+        self.assertNotIn("--agent claude", brief)
 
     def test_a_reviewer_is_not_told_to_commit_or_push(self):
         self.meters(codex=10)
@@ -120,6 +138,85 @@ class StopLines(unittest.TestCase):
         self.assertNotIn("Save a handoff now", self.brief.read_text())
         self.meters(codex=91)
         self.assertEqual(self.start("codex", "--after-reset").returncode, 3)
+
+    def kimi(self, **used):
+        now = time.time()
+        lines = []
+        for name, value in used.items():
+            reset = time.strftime("%a %b %d %H:%M UTC", time.gmtime(now + 86400))
+            label = {"five_hour": "5-hour"}.get(name, name.title())
+            lines.append(f"{label}: {100 - value}% quota left; resets {reset}")
+        self.fake("kimi-usage", "cat <<'END'\n" + "\n".join(lines) + "\nEND")
+        self.fake("kimi", "exit 0")
+
+    def test_kimi_reads_its_weekly_and_monthly_windows(self):
+        self.meters()
+        for used in (dict(weekly=91, monthly=10), dict(weekly=10, monthly=91)):
+            self.kimi(**{"five_hour": 10}, **used)
+            run = self.start("kimi")
+            self.assertEqual(run.returncode, 3, run.stdout)
+            self.assertIn("91% used", run.stdout)
+        self.kimi(five_hour=99, weekly=10, monthly=10)
+        self.assertEqual(self.start("kimi").returncode, 0)
+        self.kimi(five_hour=10, monthly=10)
+        run = self.start("kimi")
+        self.assertEqual(run.returncode, 3, run.stdout)
+        self.assertIn("kimi meter unreadable", run.stdout)
+
+    def test_the_lines_are_exactly_90_and_95(self):
+        self.meters(codex=89)
+        self.assertEqual(self.start("codex").returncode, 0)
+        self.meters(codex=90)
+        self.assertEqual(self.start("codex").returncode, 3)
+        for agent in ("codex", "claude"):
+            self.meters(**{agent: 94})
+            self.assertEqual(self.run_script("--agent", agent, "--running").returncode, 0)
+            self.meters(**{agent: 95})
+            self.assertEqual(self.run_script("--agent", agent, "--running").returncode, 3)
+
+    def test_a_high_five_hour_window_does_not_count(self):
+        now = int(time.time())
+        account = dict(
+            status="ok",
+            updatedAt=now * 1000,
+            weekly=dict(usedPercent=10, resetsAt=(now + 86400) * 1000),
+            session=dict(usedPercent=99, resetsAt=(now + 3600) * 1000),
+        )
+        data = json.dumps({"ok": True, "result": {"rateLimits": {"codex": account}}})
+        self.fake("orca", f"echo '{data}'")
+        self.assertEqual(self.start("codex").returncode, 0)
+        self.assertEqual(self.run_script("--agent", "codex", "--running").returncode, 0)
+
+    def test_an_unreadable_meter_keeps_a_running_worker_and_saves_its_work(self):
+        self.meters()
+        for flags, keep in (((), "commit and push now"), (("--reviewer",), "report your findings")):
+            run = self.run_script("--agent", "codex", "--running", *flags)
+            self.assertEqual(run.returncode, 0)
+            self.assertIn("again outside the agent sandbox", run.stdout)
+            self.assertIn(keep, run.stdout)
+        run = self.run_script("--agent", "claude", "--running")
+        self.assertEqual((run.returncode, run.stdout), (0, "claude meter unreadable: go on\n"))
+
+    def test_no_rate_limits_never_refuses_claude(self):
+        for reply in ('{"ok": true, "result": {"rateLimits": null}}', '{"ok": true, "result": null}'):
+            self.fake("orca", f"echo '{reply}'")
+            run = self.start("claude")
+            self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_extra_usage_starts_no_codex_worker(self):
+        self.meters(codex=10)
+        self.fake("orca", (self.root / "orca").read_text().split("\n", 1)[1].replace(
+            '"status": "ok",', '"status": "ok", "extraUsage": {},'))
+        run = self.start("codex")
+        self.assertEqual(run.returncode, 3, run.stdout)
+        self.assertIn("extra usage reported", run.stdout)
+
+    def test_the_cli_named_by_orca_cli_command_is_used(self):
+        self.meters(codex=91)
+        (self.root / "orca").rename(self.root / "orca-dev")
+        self.meters(codex=10)
+        run = self.run_script("--agent", "codex", cli=str(self.root / "orca-dev"))
+        self.assertIn("91% used", run.stdout)
 
     def test_below_the_lines_the_brief_only_carries_the_check(self):
         self.meters(codex=89)

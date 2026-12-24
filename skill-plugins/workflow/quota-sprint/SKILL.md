@@ -88,12 +88,16 @@ python3 -B "$lines" --agent codex --running         # during a job
 
 - Codex and Kimi take no new job at 90%, or with an unreadable meter. At 95% a
   running job saves a handoff and ends.
+- A running Codex or Kimi job with an unreadable meter goes on (exit 0). The
+  check asks it to commit, push, and check again outside the sandbox.
+- Codex and Kimi also take no new job while extra usage is reported.
 - Claude has no line for new jobs, because its limit is reset by hand. At 95% it
   saves a handoff and goes on.
 - Exit 3 means: do not start (the output names another agent), or, with
   `--running`, save a handoff now.
-- A start sets `## Stop line` in the brief, with the `--running` command. Run
-  that check outside the agent sandbox. `--reviewer` asks for a report as the
+- A start sets `## Stop line` in the brief, with the `--running` command. It
+  replaces only the text between its `stop-line` comment markers. Run that
+  check outside the agent sandbox. `--reviewer` asks for a report as the
   handoff, with no commit or push.
 - After a reset by hand, add `--after-reset` if the check still refuses on an
   old or missing reading. A current reading over the line still refuses.

@@ -22,8 +22,9 @@ HANDOFF = 95
 # Claude's limit is reset by hand: it has no line for new jobs.
 CAPPED = ("codex", "kimi")
 LONG = ("weekly", "monthly")
-MARK = "## Stop line"
-SECTION = re.compile(rf"^{MARK}\n.*?(?=^## |\Z)", re.M | re.S)
+OPEN, CLOSE = "<!-- stop-line:start -->", "<!-- stop-line:end -->"
+# Only the marked span is ours. Text around it, quoted headings too, is the brief's.
+SECTION = re.compile(rf"(?:^\n)?^{OPEN}\n(?:(?!^{OPEN}$).)*?^{CLOSE}$\n?", re.M | re.S)
 FRESH = 900
 STOP = 3
 
@@ -43,13 +44,17 @@ def meter(agent, accounts):
 
 
 def may_start(agent, row):
-    return agent not in CAPPED or (row is not None and row["used"] < NO_NEW_JOBS)
+    if agent not in CAPPED:
+        return True
+    # A reason on a reading means paid usage, which no worker may spend.
+    return row is not None and row["used"] < NO_NEW_JOBS and not row["reason"]
 
 
 def describe(agent, row):
     if row is None:
         return f"{agent} meter unreadable"
-    return f"{agent} {row['window']} {row['used']:g}% used"
+    paid = f", {row['reason']}" if row["reason"] else ""
+    return f"{agent} {row['window']} {row['used']:g}% used{paid}"
 
 
 def other_agents(agent, accounts):
@@ -68,6 +73,7 @@ def other_agents(agent, accounts):
 def brief_section(agent, row=None, reviewer=False):
     """The stop line a worker reads: how to check, and what a handoff is."""
     check = f"python3 -B {shlex.quote(str(Path(__file__).resolve()))} --agent {agent} --running"
+    check += " --reviewer" if reviewer else ""
     after = "End your turn." if agent in CAPPED else "Then go on with the task."
     handoff = (
         "report your findings so far and what is\n"
@@ -80,12 +86,13 @@ def brief_section(agent, row=None, reviewer=False):
     if row is not None and row["used"] >= HANDOFF:
         now = f"{describe(agent, row)}. Save a handoff now, before any long step.\n"
     return (
-        f"{MARK}\n\n{now}"
+        f"{OPEN}\n## Stop line\n\n{now}"
         "After each major step, and at least once an hour, run:\n"
         f"`{check}`\n"
         "Run it outside the agent sandbox: inside it, Orca cannot be reached and the\n"
         "meter can read as unreadable.\n"
         f"When it exits 3, save a handoff: {handoff} {after}\n"
+        f"{CLOSE}\n"
     )
 
 
@@ -95,7 +102,15 @@ def set_brief(path, section=""):
     path.write_text(f"{text}\n\n{section}".rstrip() + "\n")
 
 
-def running(agent, row):
+def running(agent, row, reviewer=False):
+    if row is None and agent in CAPPED:
+        # A broken meter must not end good work, so keep what is done safe.
+        keep = "report your findings so far" if reviewer else "commit and push now"
+        print(
+            f"{describe(agent, row)}: run this check again outside the agent sandbox, "
+            f"{keep}, then go on"
+        )
+        return 0
     if row is None or row["used"] < HANDOFF:
         print(f"{describe(agent, row)}: go on")
         return 0
@@ -144,7 +159,7 @@ def main(argv=None):
     accounts = orca_accounts()
     row = meter(args.agent, accounts)
     if args.running:
-        return running(args.agent, row)
+        return running(args.agent, row, args.reviewer)
     return start(args.agent, row, accounts, args)
 
 

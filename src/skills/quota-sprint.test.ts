@@ -50,3 +50,9 @@ it("limits continuous worker admission by subscription, machine and backlog capa
     timeout: sprintFixtureTimeoutMs,
   });
 });
+
+it("stops worker starts at the weekly limit lines outside a sprint", () => {
+  execFileSync("python3", ["-B", "skill-plugins/workflow/quota-sprint/tests/stop_lines.py"], {
+    timeout: sprintFixtureTimeoutMs,
+  });
+});

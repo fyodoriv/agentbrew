@@ -28,5 +28,14 @@ check "pnpm tests" 0 "pnpm run test" "already running" false
 check "yarn tests" 0 "yarn run test" "already running" false
 check "bun tests" 0 "bun run test" "already running" false
 check "nested start caught" 2 "gh run view \$(npm run dev)" "lock held" false
+# An agent's tool-activity record shows its own call as running; nothing refused to start.
+check "tool record, JSON lines" 0 "orca worker start --task t" '{"kind":"tool","name":"Bash","state":"completed"}
+{"kind":"tool","name":"Bash","state":"running"}' false
+check "tool record, nested and indented" 0 "orca worker start --task t" $'{\n  "entries": [\n    {\n      "kind": "tool",\n      "name": "Bash",\n      "state": "running"\n    }\n  ],\n  "limited": true\n}' false
+check "launcher state beside a tool record" 2 "sidequest gifts refill" '{"kind":"tool","name":"Bash","state":"running"}
+{"state":"running","since":"12:01"}' false
+check "launcher state in a list" 2 "sidequest gifts refill" '{"runs":[{"state":"running","pid":1}]}' false
+check "launcher state with a kind" 2 "sidequest gifts refill" '{"kind":"refill","state":"running"}' false
+check "refusal text beside a tool record" 2 "npm run dev" '{"kind":"tool","name":"Bash","state":"running"} lock held' false
 [ "$FAIL" = 0 ] && echo "start-refused-caught: all passed"
 exit $FAIL

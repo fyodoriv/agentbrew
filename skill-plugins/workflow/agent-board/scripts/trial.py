@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -48,6 +49,7 @@ from board import (
 HOOK_MARK = "agent-board/trial.py"
 BASELINE_DAYS = 14
 CHARS_PER_TOKEN = 4
+WEB_TIMEOUT_SECONDS = 10
 USED_RE = re.compile(r"^\s*used:?\s*#(\d+)\b", re.IGNORECASE)
 
 # The same query is in docs/agent-board.md; a test keeps the two equal.
@@ -181,7 +183,7 @@ def install_web(source: str) -> None:
             if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == pin:
                 continue
             if remote:
-                with urllib.request.urlopen(f"{WEB_URL}/{name}", timeout=60) as response:
+                with urllib.request.urlopen(f"{WEB_URL}/{name}", timeout=WEB_TIMEOUT_SECONDS) as response:
                     payload = response.read(2_000_000)
             else:
                 payload = (Path(source).parent / "web" / name).read_bytes()
@@ -189,10 +191,11 @@ def install_web(source: str) -> None:
                 raise BoardError(f"{name} does not match its pinned hash")
             target.mkdir(mode=0o700, parents=True, exist_ok=True)
             replace_file(path, payload, 0o600)
-    except (BoardError, OSError) as exc:
+    except (BoardError, OSError, http.client.HTTPException) as exc:
         # A local --source without a web folder is normal; say nothing then.
         if remote or isinstance(exc, BoardError):
-            print(f"agent-board trial: viewer files not installed: {exc}", file=sys.stderr)
+            # stdout: `agentbrew sync` drops the stderr of a run that succeeds.
+            print(f"agent-board trial: viewer files not installed: {exc}", flush=True)
 
 
 def wrapper_is_ours() -> bool:
@@ -262,7 +265,6 @@ def turn_on(source: str, sync: bool) -> list[str]:
         upstream_path().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Not executable: the plain tool must not be run by accident.
         replace_file(upstream_path(), payload, 0o600)
-    install_web(source)
     board_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
     seed_threads()
     purge()
@@ -278,6 +280,8 @@ def turn_on(source: str, sync: bool) -> list[str]:
     changed = [agent for agent, path in files.items() if set_hook(agent, path, True)]
     if sync:
         sync_sandbox()
+    # Last: a slow or silent network must not stop the hooks above.
+    install_web(source)
     if not changed:
         return []
     lines = [

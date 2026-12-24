@@ -23,14 +23,16 @@ With the setting on, sync does this:
    `7fd32053b7e6aa9c549c9e718793a2867eeb2cd51a088d2498f9a0739a4fdc41`, or it is not installed.
 2. Installs the agentbrew wrapper as `~/.local/bin/agent-board`. The downloaded file goes to
    `~/.config/agentbrew/agent-board/upstream/`, off `PATH` and not executable.
-   It also puts the page files of the upstream read-only viewer (`web/public` at the same
-   commit, each with its own SHA-256 pin in `board.py`) in `~/.config/agentbrew/agent-board/web/`.
-   agentbrew starts no viewer. A failed download is one warning, and the board still works.
 3. Creates the four threads in `~/.agent-board/board.db`.
 4. Adds one SessionStart hook to `~/.claude/settings.json` and `~/.codex/hooks.json`,
    for each agent that is set up. In Codex, trust the hook once in `/hooks`.
 5. The first time, records the median new tokens per session of the 14 days before.
 6. Sets the [sandbox folder](#sandboxed-agents).
+7. Last, after the hooks, puts the page files of the upstream read-only viewer (`web/public` at
+   the same commit, each with its own SHA-256 pin in `board.py`) in
+   `~/.config/agentbrew/agent-board/web/`. agentbrew starts no viewer. A viewer must set
+   `AGENT_BOARD_WEB_ROOT` to that folder. A failed download is one warning, and the board
+   still works.
 
 With the setting off, sync removes the hooks and the sandbox setting. The command and
 the posts stay, so `status` and the report still work. Posts older than 30 days are

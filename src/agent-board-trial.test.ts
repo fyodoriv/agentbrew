@@ -125,13 +125,37 @@ describe("agent board trial", () => {
       const result = trial("on", "--source", join(source, "agent-board"));
 
       expect(result.status).toBe(0);
-      expect(result.stderr).toContain("app.js does not match its pinned hash");
+      // `agentbrew sync` shows stdout of a successful run, and drops its stderr.
+      expect(result.stdout).toContain("app.js does not match its pinned hash");
       expect(existsSync(join(home, ".config/agentbrew/agent-board/web/index.html"))).toBe(true);
       expect(existsSync(join(home, ".config/agentbrew/agent-board/web/app.js"))).toBe(false);
       expect(JSON.parse(board("reader", "status", "--json").stdout)).toMatchObject({ status: "on" });
     },
     DOWNLOAD_AND_INSTALL_LIMIT_MS,
   );
+
+  it("sets the hooks before a short viewer download, and survives a cut reply", () => {
+    expect(on().status).toBe(0);
+    expect(trial("off").status).toBe(0);
+    const fake = [
+      "import http.client, sys, urllib.request",
+      "from pathlib import Path",
+      `sys.path.insert(0, ${JSON.stringify(SKILL)})`,
+      "import trial",
+      "def cut(url, timeout):",
+      "    hooked = 'agent-board/trial.py' in (Path.home() / '.claude/settings.json').read_text()",
+      "    print(f'download timeout={timeout} hooked={hooked}')",
+      "    raise http.client.IncompleteRead(b'')",
+      "urllib.request.urlopen = cut",
+      "sys.exit(trial.main(['on', '--no-sync', '--source', 'https://example.invalid/agent-board']))",
+    ].join("\n");
+
+    const result = run("-c", [fake]);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("download timeout=10 hooked=True");
+    expect(result.stdout).toContain("viewer files not installed");
+  });
 
   it("turns on for a work machine too, and keeps the plain tool off PATH", () => {
     mkdirSync(join(home, ".config/agentbrew"), { recursive: true });

@@ -6746,8 +6746,8 @@ JSON
 {"number": 2, "title": "feat: extend the report", "createdAt": "2026-12-07T03:00:00Z", "mergedAt": "2026-12-07T04:00:00Z", "files": ["a.sh"]}
 {"number": 3, "title": "fix: opened before #1 merged", "createdAt": "2026-12-07T01:30:00Z", "mergedAt": "2026-12-07T05:00:00Z", "files": ["a.sh"]}
 {"number": 4, "title": "fix: another file", "createdAt": "2026-12-07T04:30:00Z", "mergedAt": "2026-12-07T05:00:00Z", "files": ["z.sh"]}
-{"number": 5, "title": "feat: old work", "createdAt": "2026-11-28T00:00:00Z", "mergedAt": "2026-11-29T00:00:00Z", "files": ["old.sh"]}
-{"number": 6, "title": "fix: old fix", "createdAt": "2026-11-29T01:00:00Z", "mergedAt": "2026-11-29T02:00:00Z", "files": ["old.sh"]}
+{"number": 5, "title": "feat: old work", "createdAt": "2026-11-30T05:00:00Z", "mergedAt": "2026-11-30T06:00:00Z", "files": ["old.sh"]}
+{"number": 6, "title": "fix: old fix", "createdAt": "2026-11-30T07:00:00Z", "mergedAt": "2026-11-30T08:00:00Z", "files": ["old.sh"]}
 {"number": 7, "title": "fixture: not a fix title", "createdAt": "2026-12-07T05:00:00Z", "mergedAt": "2026-12-07T06:00:00Z", "files": ["a.sh"]}
 JSON
   run bash "$REAL_DIR/split-fixes.sh"

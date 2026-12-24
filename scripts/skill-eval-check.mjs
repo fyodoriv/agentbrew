@@ -90,6 +90,7 @@ function fenced(text) {
 const answerId = (i) => `A${String(i + 1).padStart(2, "0")}`;
 
 export function renderSheet(record, picks) {
+  if (picks.some((a) => !a.prompt)) throw new Error("the record holds no request text: run the eval again");
   const blocks = picks.map((a, i) => {
     const id = answerId(i);
     const checks = a.grades.map((g, n) => {

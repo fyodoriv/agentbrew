@@ -1,9 +1,9 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
-import { evaluationEvents, summarize, toAnswers } from "../../scripts/skill-eval.mjs";
+import { evaluationEvents, parseArgs, summarize, toAnswers } from "../../scripts/skill-eval.mjs";
 import { judge, main, parseSheet, pickAnswers, sheetPath } from "../../scripts/skill-eval-check.mjs";
 
 const scratch = mkdtempSync(join(tmpdir(), "skill-eval-check-"));
@@ -84,6 +84,21 @@ describe("the label sheet", () => {
     const { labels } = parseSheet(sheet);
     expect(labels.size).toBe(60);
     expect([...labels.values()].every((value) => value === null)).toBe(true);
+  });
+
+  it("shows the request of each picked case, and refuses a record that has none", () => {
+    const file = save("request");
+    run(["sheet", file]);
+    const [first] = pickAnswers(record());
+    expect(readFileSync(sheetPath(file), "utf-8")).toContain(`~~~~\nrequest ${first.id}\n~~~~`);
+    const full = record();
+    const older = save("older", { ...full, answers: full.answers.map(({ prompt, ...kept }) => kept) });
+    expect(() => main(["sheet", older])).toThrow(/holds no request text/);
+  });
+
+  it("reads a record that is saved outside the repository by default", () => {
+    const { out } = parseArgs([]);
+    expect(relative(resolve(import.meta.dirname, "../.."), out).startsWith("..")).toBe(true);
   });
 
   it("is never written over, and gives no agreement while a label is blank", () => {

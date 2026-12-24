@@ -84,6 +84,7 @@ export function evaluationEvents(
 export function writeRecord(out: string, record: unknown): void;
 export function findGaps(cases: SkillCase[], answers: Answer[], repeat: number): string[];
 export function formatSummary(summary: ReturnType<typeof summarize>, mark?: string): string;
+export function parseArgs(argv: string[]): { out: string; repeat: number };
 export function seededRandom(seed: number): () => number;
 export function noScoreReasons(gaps: string[], total: SummaryRow): string[];
 export function runPromptfoo(config: unknown, options: { repeat: number; dir: string; bin?: string }): unknown[];

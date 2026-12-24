@@ -52,7 +52,7 @@ for r in "${GH_REPOS[@]}"; do
     page="$(gh pr list -R "$r" --state merged --search "merged:$day" --limit "$GH_LIMIT" \
       --json number,title,createdAt,mergedAt,files 2>"$tmp/err")" \
       || { echo "split-fixes.sh: cannot read merged PRs of $r for $day: $(tr '\n' ' ' <"$tmp/err")" >&2; exit 2; }
-    [ -n "$page" ] && jq -e --argjson lim "$GH_LIMIT" 'type == "array" and length < $lim' >/dev/null 2>&1 <<<"${page:-null}" \
+    jq -e --argjson lim "$GH_LIMIT" 'type == "array" and length < $lim' >/dev/null 2>&1 <<<"${page:-null}" \
       || { echo "split-fixes.sh: the merged PR list of $r for $day is unreadable or may be cut off (limit $GH_LIMIT)" >&2; exit 2; }
     jq -c --arg r "$r" '.[] + {repo: $r}' <<<"$page" >>"$tmp/all" || exit 2
     t=$((t + 86400))

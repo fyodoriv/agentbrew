@@ -24,6 +24,30 @@ exceptions live in `docs/shared-rules.md`: the owner's style lock in
 **## Communication** and the default-browser choice in
 **## Browser and web UI work**.
 
+## Rules a section already states
+
+Some catalog rules only point at a shared-rules section. Each one names that
+section and words for each part of the rule (`coveredBy` in `src/catalog.yaml`). Sync and drift
+checks leave the rule out of agent files when all of these are true:
+
+- `shared-rules.md` has the `## <section>` heading, and the section holds all the words.
+- The rule block still holds the catalog text, with no lines of your own after it.
+
+`shared-rules.md` itself does not change. The rule returns when the section goes.
+
+## Byte budgets
+
+- Shipped defaults (template plus recommended rules): 8 KiB, checked in CI.
+- On your machine, `agentbrew lint` counts only what agentbrew writes: the
+  template block and catalog rule blocks. The limit is 12 KiB. A default install
+  fits with room for some opt-in rules. All opt-in rules together do not fit:
+  lint then fails, so you choose which to keep.
+- Your own rules, personal text and `agentfile-rules` blocks do not count.
+  `agentbrew lint` prints the bytes per writer for each deployed file, pass or
+  fail: template, catalog rules, owner rules, each overlay block, personal text.
+- The separate 40,000 character budget covers the template and shared rules,
+  not personal text outside the agentbrew markers.
+
 ## Hook enforcement
 
 When a hook enforces a rule by default on every agent that loads it, keep
@@ -51,7 +75,7 @@ it (such as `~/.claude/CLAUDE.md`), and on `AGENTS.md` in the current folder.
 | `rule-missing-path` | A repo path (`docs/…`, `scripts/…`) or an agentbrew GitHub link names a file that does not exist. The deployed file checks `~/` paths outside the shared bootstrap block. That block can name optional agents and settings absent on a fresh install. | Fix the path or delete the stale rule. |
 | `rule-missing-anchor` | A link anchor, or a pointer such as shared-rules **## Task queues**, names a heading that does not exist. | Point at a real heading. |
 | `rule-retired-name` | A retired tool (Windsurf, Devin, minsky) is named in a sentence that does not say it was removed or archived. | Delete the rule or say it is history. |
-| `rule-byte-budget` | The global instructions file is over 8 KiB (8,192 bytes), or a repo `AGENTS.md` over 16,000 bytes. | Move detail into a skill or an on-demand file. |
+| `rule-byte-budget` | agentbrew's own text in the global instructions file (template block and catalog rule blocks) is over 12 KiB (12,288 bytes), or a repo `AGENTS.md` over 16,000 bytes. | Move detail into a skill or an on-demand file. |
 | `rule-personal-drift` | The hand-kept text outside the agentbrew markers differs between the canonical file and a separate agent copy. | Copy the canonical text into the copy. |
 
 CI runs the same check on the public sources (`templates/AGENTS.md`, this

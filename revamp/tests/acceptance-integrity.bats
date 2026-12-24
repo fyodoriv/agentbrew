@@ -107,7 +107,13 @@ stub_gh() { # pr list, issue list and pr view read fixture files; GH_FAIL=1 fail
   stub_gh_prs <<'EOF'
 [ -z "$GH_FAIL" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
 case "$1 $2" in
-  "pr list") cat "$FIX/gh-prs.json" ;;
+  "pr list") day="$(printf '%s\n' "$@" | sed -n 's/^merged:\([0-9-]*\)$/\1/p')"
+    # an exact-day search gets only the PRs merged on that day
+    if [ -z "$day" ]; then cat "$FIX/gh-prs.json"; else
+      printf '%s\n' "$day" >>"$FIX/gh-days"
+      [ "$day" != "${GH_FAIL_DAY:-none}" ] || { echo "HTTP 504: 504 Gateway Timeout" >&2; exit 1; }
+      jq -c --arg d "$day" 'map(select(.mergedAt | startswith($d)))' "$FIX/gh-prs.json" 2>/dev/null || cat "$FIX/gh-prs.json"
+    fi ;;
   "api --paginate") cat "$FIX/gh-rest-files" 2>/dev/null || : ;;
   "issue list") case " $* " in
       *" --label plan "*) cat "$FIX/gh-plan.json" 2>/dev/null || echo '[{"number":1}]' ;;
@@ -6740,8 +6746,8 @@ JSON
 {"number": 2, "title": "feat: extend the report", "createdAt": "2026-12-07T03:00:00Z", "mergedAt": "2026-12-07T04:00:00Z", "files": ["a.sh"]}
 {"number": 3, "title": "fix: opened before #1 merged", "createdAt": "2026-12-07T01:30:00Z", "mergedAt": "2026-12-07T05:00:00Z", "files": ["a.sh"]}
 {"number": 4, "title": "fix: another file", "createdAt": "2026-12-07T04:30:00Z", "mergedAt": "2026-12-07T05:00:00Z", "files": ["z.sh"]}
-{"number": 5, "title": "feat: old work", "createdAt": "2026-11-28T00:00:00Z", "mergedAt": "2026-11-29T00:00:00Z", "files": ["old.sh"]}
-{"number": 6, "title": "fix: old fix", "createdAt": "2026-11-29T01:00:00Z", "mergedAt": "2026-11-29T02:00:00Z", "files": ["old.sh"]}
+{"number": 5, "title": "feat: old work", "createdAt": "2026-11-30T05:00:00Z", "mergedAt": "2026-11-30T06:00:00Z", "files": ["old.sh"]}
+{"number": 6, "title": "fix: old fix", "createdAt": "2026-11-30T07:00:00Z", "mergedAt": "2026-11-30T08:00:00Z", "files": ["old.sh"]}
 {"number": 7, "title": "fixture: not a fix title", "createdAt": "2026-12-07T05:00:00Z", "mergedAt": "2026-12-07T06:00:00Z", "files": ["a.sh"]}
 JSON
   run bash "$REAL_DIR/split-fixes.sh"
@@ -6758,6 +6764,32 @@ JSON
   [[ "$output" == *"#8 followed #2 by 8 h: a.sh"* ]]
 }
 
+@test "split fixes: one request per day, and the days are joined" {
+  stub_gh
+  export REVAMP_NOW_EPOCH=1796650000 # 2026-12-07 13:26:40 UTC
+  split_prs <<'JSON'
+{"number": 1, "title": "feat: add the report", "createdAt": "2026-12-06T21:00:00Z", "mergedAt": "2026-12-06T23:00:00Z", "files": ["a.sh"]}
+{"number": 2, "title": "fix: an empty list", "createdAt": "2026-12-06T23:30:00Z", "mergedAt": "2026-12-07T01:00:00Z", "files": ["a.sh"]}
+JSON
+  run bash "$REAL_DIR/split-fixes.sh" --days 2
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fixture/one #2 followed #1 by 2 h: a.sh"* ]]
+  [[ "$output" == *"split fixes: 1 in the last 2 days"* ]]
+  [ "$(tr '\n' ' ' <"$FIX/gh-days")" = "2026-12-05 2026-12-06 2026-12-07 " ]
+}
+
+@test "split fixes: a failed day exits 2 and names the day and the GitHub error" {
+  stub_gh
+  export REVAMP_NOW_EPOCH=1796650000
+  split_prs <<'JSON'
+{"number": 1, "title": "feat: a", "createdAt": "2026-12-07T01:00:00Z", "mergedAt": "2026-12-07T02:00:00Z", "files": ["a.sh"]}
+JSON
+  GH_FAIL_DAY=2026-12-03 run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"cannot read merged PRs of fixture/one for 2026-12-03: HTTP 504: 504 Gateway Timeout"* ]]
+  [[ "$output" != *"split fixes:"* ]]
+}
+
 @test "split fixes: an unreadable or cut-off PR list is never 0, and bad arguments stop" {
   stub_gh
   export REVAMP_NOW_EPOCH=1796650000
@@ -6766,7 +6798,7 @@ JSON
 {"number": 2, "title": "feat: b", "createdAt": "2026-12-07T01:00:00Z", "mergedAt": "2026-12-07T02:00:00Z", "files": ["b.sh"]}
 JSON
   GH_FAIL=1 run bash "$REAL_DIR/split-fixes.sh"
-  [ "$status" -eq 2 ]; [[ "$output" == *"cannot read merged PRs of fixture/one"* ]]
+  [ "$status" -eq 2 ]; [[ "$output" == *"cannot read merged PRs of fixture/one"*"error connecting to api.github.com"* ]]
   REVAMP_GH_LIMIT=2 run bash "$REAL_DIR/split-fixes.sh"
   [ "$status" -eq 2 ]; [[ "$output" == *"may be cut off"* ]]
   echo 'not json' >"$FIX/gh-prs.json"

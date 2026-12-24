@@ -23,12 +23,15 @@ OWNER = "fyodoriv"
 REPOS = ("agentbrew", "dotfiles", "careerbrew", "tasks.md")
 NAMES = "|".join(map(re.escape, REPOS))
 REMOTE = re.compile(rf"[:/]{OWNER}/({NAMES})(?:\.git)?/?$", re.IGNORECASE)
-PR_URL = re.compile(r"https://([^/]+)/([^/]+)/([^/]+)/pull/([0-9]+)(?:[/?#].*)?", re.IGNORECASE)
+PR_URL = re.compile(r"https?://([^/]+)/([^/]+)/([^/]+)/pull/([0-9]+)(?:[/?#].*)?", re.IGNORECASE)
 API_MERGE = re.compile(r"(?:https://api\.github\.com/)?/?repos/([^/]+)/([^/]+)/pulls/[^/]+/merge(?:\?.*)?")
 REDIRECT = re.compile(r"(?:[0-9]*(?:>>?|<)|&>>?)(&[0-9-]+|.*)")
-HEREDOC = re.compile(r"""<<(-?)[ \t]*('[^']*'|"[^"]*"|\\?[\w.-]+)""")
+HEREDOC = re.compile(r"""<<(-?)[ \t]*('[^']*'|"[^"]*"|\\?[A-Za-z_][\w.-]*)""")
 SHORT_VALUES = "AbFRt"
 TEXT_COMMANDS = ("echo", "printf", "git", "grep", "rg")
+SHELLS = ("bash", "sh", "zsh", "eval")
+# Shell words that can come before a command in the same simple command.
+LEADING = ("if", "then", "do", "else", "elif", "while", "until", "{", "!", "time", "builtin", "command")
 # The manifest gives the hook 15 seconds, and a cancelled hook does not block.
 SECONDS = 10
 DIRECT = "Write it as literal text: gh pr merge NUMBER -R OWNER/REPO --match-head-commit SHA."
@@ -283,7 +286,7 @@ def judge(slug, number, head, deadline):
         if "is not ready:" in error:
             raise Refusal(
                 f"{slug} {error}. Save each missing review with agentbrew revamp/pr-review.mjs record, "
-                "or fix the named part, then merge again.",
+                "by an agent that did not write the change, or fix the named part.",
             )
         raise Refusal(f"The review record of {slug}#{number} could not be read from GitHub: {error[:300]}")
     ready = re.search(r"^[0-9a-f]{40}$", result.stdout, re.MULTILINE)
@@ -292,7 +295,7 @@ def judge(slug, number, head, deadline):
     if (head or "").lower() != ready[0]:
         raise Refusal(
             f"{slug}#{number} is ready at {ready[0]}. "
-            f"Add --match-head-commit {ready[0]} so that no later push merges unreviewed.",
+            f"Use --match-head-commit {ready[0]} as literal text, so that no later push merges unreviewed.",
         )
 
 
@@ -360,9 +363,11 @@ def check_words(words, cwd, env_repo, deadline, command):
         options = merge_options(words[second + 1:])
         if options["skip"]:
             continue
-        if any(os.path.basename(before) == "xargs" for before in words[:start]):
-            raise Refusal(f"xargs hides the pull request of this merge. {DIRECT}")
         repo = options["repo"] or repo_flag(words[start + 1:second]) or assigned_repo(words[:start], env_repo)
+        # xargs may pass a URL, so only a named repository that is not guarded is safe.
+        piped = any(os.path.basename(before) == "xargs" for before in words[:start])
+        if piped and not (repo and named_repo(repo) is None):
+            raise Refusal(f"xargs hides the pull request of this merge. {DIRECT}")
         merge = target(options, repo, cwd, deadline, command)
         if merge is None:
             continue
@@ -402,16 +407,24 @@ def check(script, cwd, env_repo, deadline, command, depth=0):
             raise Refusal(f"This merge command could not be parsed. {DIRECT}")
         if not words:
             continue
+        while words and words[0] in LEADING:
+            words = words[1:]
+        if not words:
+            continue
         name = SHELL["executable_name"](iter(words))
         if words[0] in ("cd", "pushd"):
             folder = os.path.expanduser("".join(words[1:2]) or "~")
             cwd = os.path.join(cwd or "", folder) if literal(folder) and folder != "-" else None
         elif words[0] == "export":
             env_repo = assigned_repo(words, env_repo)
-        elif name in ("bash", "sh", "zsh", "eval") and depth < 3:
-            check(nested_command(name, words), cwd, env_repo, deadline, command, depth + 1)
         elif name not in TEXT_COMMANDS:
             check_words(words, cwd, env_repo, deadline, command)
+            # A wrapper such as timeout or nohup can stand before the shell.
+            for index, word in enumerate(words):
+                shell = os.path.basename(word)
+                if shell in SHELLS and depth < 3:
+                    nested = nested_command(shell, words[index:])
+                    check(nested, cwd, env_repo, deadline, command, depth + 1)
 
 
 def main():

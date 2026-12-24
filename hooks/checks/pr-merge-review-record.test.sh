@@ -133,6 +133,27 @@ check 'loop over URLs' 2 "for u in https://github.com/$repo/pull/42; do gh pr me
 check 'xargs hides the number' 2 'echo 7 | xargs gh pr merge --squash' 'xargs hides'
 check 'unbalanced quote around a merge' 2 "gh pr merge 42 -R $repo -t \"open" 'could not be parsed'
 
+# Shell words before a command do not hide it: wrappers, keywords and groups.
+answer '' src/status.ts
+for wrapped in "timeout 600 bash -c '$merge'" "nohup bash -c '$merge'" "if true; then bash -c '$merge'; fi" \
+  "{ bash -c '$merge'; }" "eval '$merge'"; do
+  check "wrapped shell: $wrapped" 2 "$wrapped" 'no review of the merged head'
+done
+for moved in "if true; then cd $scratch/guarded; gh pr merge 42; fi" "{ cd $scratch/guarded; gh pr merge 42; }" \
+  "for i in 1; do cd $scratch/guarded; gh pr merge 42; done" "if cd $scratch/guarded; then gh pr merge 42; fi" \
+  "export GH_REPO=$repo; gh pr merge 42" "{ export GH_REPO=$repo; gh pr merge 42; }"; do
+  check "moved target: $moved" 2 "$moved" 'no review of the merged head'
+done
+check 'arithmetic shift is not a here-document' 2 "$(printf 'echo $((1<<2))\n%s' "$merge")" 'no review'
+check 'http URL' 2 "gh pr merge http://github.com/$repo/pull/42" 'no review'
+
+answer one src/status.ts
+check 'API placeholders' 2 "gh api -X PUT 'repos/{owner}/{repo}/pulls/42/merge'" 'through the API' "$scratch/guarded"
+check 'API method joined to -X' 2 "gh api -XPUT repos/$repo/pulls/42/merge" 'through the API'
+check 'API method after =' 2 "gh api --method=PUT repos/$repo/pulls/42/merge" 'through the API'
+check 'disable auto' 0 "gh pr merge 42 -R $repo --disable-auto"
+check 'xargs in a named other repository' 0 'gh pr list -R fixture/repo | xargs -n1 gh pr merge -R fixture/repo --squash'
+
 answer one src/status.ts
 touch "$scratch/slow"
 started=$SECONDS

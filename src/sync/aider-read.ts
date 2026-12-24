@@ -6,8 +6,9 @@ import { findExecutable } from "../core/agent-runtime.js";
 import { errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import { CANONICAL_INSTRUCTIONS_PATH } from "../paths.js";
+import { offSkillKeys } from "../skills-off.js";
 import { loadState } from "../state.js";
-import { VENDOR_NEUTRAL_SKILLS_DIR } from "../types.js";
+import { type AgentBrewState, VENDOR_NEUTRAL_SKILLS_DIR } from "../types.js";
 import { expandHome } from "../utils.js";
 
 /** Aider has no global rules file. It loads read-only context from the
@@ -162,6 +163,16 @@ function entryLabel(path: string, rulesPath: string): string {
   return path === rulesPath ? "AGENTS.md" : basename(dirname(path));
 }
 
+/** `aiderReadSkills` without the ones `skillsOff:` turns off, each one named. */
+function aiderSkillsOn(state: AgentBrewState | undefined, quiet: boolean, log: Logger): string[] {
+  const off = offSkillKeys(state);
+  return (state?.aiderReadSkills ?? []).filter((name) => {
+    if (!off.has(name.toLowerCase())) return true;
+    if (!quiet) log.warn(`  ! aider: skill ${name} is off (skillsOff); not added to read:`);
+    return false;
+  });
+}
+
 /** Sync step: point aider at the deployed AGENTS.md and chosen skills when aider is installed or configured. */
 export function syncAiderRead(options: { dryRun: boolean; quiet: boolean; log: Logger }): AiderReadStatus {
   const { dryRun, quiet, log } = options;
@@ -172,7 +183,7 @@ export function syncAiderRead(options: { dryRun: boolean; quiet: boolean; log: L
     result = ensureAiderReadsRules({
       configPath,
       rulesPath,
-      skillPaths: aiderSkillPaths(loadState()?.aiderReadSkills),
+      skillPaths: aiderSkillPaths(aiderSkillsOn(loadState(), quiet, log)),
       aiderOnPath: findExecutable("aider", process.env.PATH ?? "") !== undefined,
       dryRun,
     });

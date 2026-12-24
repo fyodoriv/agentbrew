@@ -41,16 +41,22 @@ skillsOff:
   some-unused-skill: no use in 28 days
 ```
 
-Sync then deploys no link for that name to any agent, from any source. It also
-removes the links it made before. The skill stays installed and listed in
+A plain list of names works too. Any other shape makes sync and lint reject the
+Agentfile, so the previous list stays.
+
+Sync then deploys no link for that name, from any source, to the agents it
+deploys to. It also removes the links it made there before. Excluded and
+undetected agents keep what they have. Sync warns about a name that matches no
+skill, and `sync --dry-run` names the skills it would turn off. Delete a line that sync reports as matching no
+skill. The skill stays installed and listed in
 `skills:`, so nothing is downloaded again. `agentbrew status --verbose` shows
 each off skill with its reason.
 
 - Only the authoritative Agentfile (the global one, or `--agentfile`) sets the
   list. It replaces the list, and a project Agentfile cannot change it.
   `agentbrew agentfile merge` joins the lists of its inputs.
-- sync removes only links. A real skill folder that another tool or a person
-  made stays, and sync names its path. Move it out of the skills folder.
+- sync removes only links. A real skill folder stays, and so can a link that
+  `--no-prune` keeps. Sync names each path. Move it out of the skills folder.
 - Keep skills that guard rare but serious work, even with no recent use.
 
 To draft the list from 28 days of [AgentsView](https://github.com/wesm/agentsview)

@@ -31,7 +31,7 @@ import { findAgentbrewRepoRoot } from "../core/repo-root.js";
 import { loadManifest, type Manifest, saveManifest } from "../manifest.js";
 import { BACKUPS_DIR, INSTALLED_SKILLS_DIR } from "../paths.js";
 import { pluginSkillDirs } from "../plugins/contributions.js";
-import { offSkillKeys } from "../skills-off.js";
+import { matchOffNames, offSkillKeys } from "../skills-off.js";
 import { loadState } from "../state.js";
 import type { AgentBrewState, AgentConfig, SkillFeature, SkillSourceDir, Source, SyncOptions } from "../types.js";
 import { AGENT_DEFINITIONS, DEFAULT_SUPPORTED_SKILL_FEATURES, VENDOR_NEUTRAL_SKILLS_DIR } from "../types.js";
@@ -1161,6 +1161,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
 
   warnSkillClashes(plan.clashes, log, quiet, options?.warnOnSkillNameClashes === true);
   if (!quiet) {
+    warnOffSkillNames(_state, knownSourcePaths, dryRun, log);
     warnOffSkillsStillPresent(_state, deployTargets, dryRun, log);
     logSkillCopies(plan, backups, dryRun, log);
     logSyncOutput({
@@ -1184,7 +1185,25 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
   };
 }
 
-/** An off skill can stay visible: agentbrew removes only links it made. */
+/** Say what `skillsOff:` will not do (a name no source has) and, in a dry run,
+ *  what it would do. */
+function warnOffSkillNames(
+  state: AgentBrewState | undefined,
+  knownSourcePaths: ReadonlySet<string>,
+  dryRun: boolean,
+  log: Logger,
+): void {
+  const { matched, unmatched } = matchOffNames(
+    state,
+    [...knownSourcePaths].map((path) => basename(path)),
+  );
+  if (dryRun && matched.length > 0) log.warn(`  ~ skillsOff: would turn off ${matched.join(", ")}`);
+  for (const name of unmatched) {
+    log.warn(`  ! skillsOff: ${name} matches no skill in any source; check the spelling.`);
+  }
+}
+
+/** An off skill can stay visible: sync removes only links it can tell are its own. */
 function warnOffSkillsStillPresent(
   state: AgentBrewState | undefined,
   targets: DeployTarget[],
@@ -1195,7 +1214,9 @@ function warnOffSkillsStillPresent(
   for (const name of Object.keys(state?.skillsOff ?? {})) {
     const left = targets.map((target) => join(target.skillsDir, name)).filter((path) => existsSync(path));
     if (left.length > 0) {
-      log.warn(`  ! skillsOff: ${name} is still at ${left.join(", ")}. agentbrew did not make it; move it away.`);
+      log.warn(
+        `  ! skillsOff: ${name} is still at ${left.join(", ")}. Sync kept it; move it away if it should be off.`,
+      );
     }
   }
 }

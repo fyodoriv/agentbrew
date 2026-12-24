@@ -12,6 +12,7 @@ unset GH_HOST GH_REPO
 cat > "$scratch/bin/gh" <<'MOCK'
 #!/bin/bash
 set -euo pipefail
+[ ! -e "$FIXTURE/slow" ] || sleep 30
 [ ! -e "$FIXTURE/offline" ] || { echo 'error connecting to api.github.com' >&2; exit 1; }
 case "$1 $2" in
   'pr view')
@@ -104,7 +105,40 @@ check 'train name on a fork asks an issue' 2 "$merge" 'closes no issue'
 answer one src/status.ts "$train"
 check 'each merge of a chain is judged' 2 "$merge && gh pr merge 43 -R $repo" 'is ready at'
 
+# Command substitutions run, also inside double quotes. Single quotes and here-documents do not.
+answer '' src/status.ts
+for captured in "out=\"\$($merge 2>&1)\"; echo \"\$out\"" "echo \"\$($merge)\"" "echo \$($merge)" \
+  "x=\`$merge\`" "echo \"\`$merge\`\""; do
+  check "captured merge: $captured" 2 "$captured" 'no review of the merged head'
+done
+check 'single-quoted substitution is text' 0 "echo '\$($merge)' '\`$merge\`'"
+check 'escaped substitution is text' 0 "echo \"\\\$($merge)\""
+body="$(printf 'gh pr create --body "$(cat <<%s\nsay " once\n%s\nEND\n)"' "'END'" "$merge")"
+check 'quoted body in a here-document is text' 0 "$body"
+
+check 'subshell cd does not move the merge' 2 "(cd $scratch/other && ls); gh pr merge 42 --squash" 'no review' "$scratch/guarded"
+check 'cd inside a subshell holds for its merge' 0 "(cd $scratch/other && gh pr merge 1 --squash)" '' "$scratch/guarded"
+
+check 'API path with one variable' 2 'gh api -X PUT "repos/$REPO/pulls/42/merge"' 'through the API'
+check 'API path with two variables' 2 'gh api -X PUT "repos/$OWNER/$NAME/pulls/42/merge"' 'through the API'
+check 'API path with a query' 2 "gh api -X put 'repos/$repo/pulls/42/merge?x=1'" 'through the API'
+check 'SSH form of the repository' 2 "gh pr merge 42 -R git@github.com:$repo.git" 'no review'
+
+check 'number loop in another repository' 0 'for n in 1 2; do gh pr merge $n --squash; done'
+check 'brace loop in another repository' 0 'for n in {1..3}; do gh pr merge "${n}" --squash; done'
+check 'number loop in a guarded checkout' 2 'for n in 1 2; do gh pr merge $n; done' 'not literal text' "$scratch/guarded"
+check 'variable that may hold a URL' 2 'gh pr merge "$PR_URL" --squash' 'may hold a URL'
+check 'loop over URLs' 2 "for u in https://github.com/$repo/pull/42; do gh pr merge \$u; done" 'may hold a URL'
+
+check 'xargs hides the number' 2 'echo 7 | xargs gh pr merge --squash' 'xargs hides'
+check 'unbalanced quote around a merge' 2 "gh pr merge 42 -R $repo -t \"open" 'could not be parsed'
+
 answer one src/status.ts
+touch "$scratch/slow"
+started=$SECONDS
+check 'slow GitHub refuses before the hook limit' 2 "$merge" 'in time'
+[ $((SECONDS - started)) -lt 14 ] || { echo 'slow GitHub took too long to refuse' >&2; exit 1; }
+rm "$scratch/slow"
 touch "$scratch/offline"
 check 'GitHub cannot be read' 2 "$merge" 'could not be read from GitHub'
 check 'GitHub cannot resolve the branch' 2 'gh pr merge' 'GitHub could not be read' "$scratch/guarded"

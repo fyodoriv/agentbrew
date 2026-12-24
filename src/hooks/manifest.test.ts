@@ -555,6 +555,10 @@ describe("canonical hook manifest", () => {
     expect(bashHookIds).toContain("no-shell-xtrace");
     expect(bashHookIds).toContain("gh-pr-body-file-shared-tmp");
     expect(bashHookIds).toContain("judge-draft-as-user");
+    // Its own process, so its 10 s deadline ends before the hook timeout.
+    expect(resolvedManifest.hooks.find((hook) => hook.id === "pr-merge-review-record")).toMatchObject({
+      isolate: true,
+    });
     expect([...resolvedManifest.offByDefault].sort()).toEqual(
       [...bashHookIds, "context-budget-measure", "skill-scoped-limits", ...OWNER_WORKFLOW_HOOK_IDS].sort(),
     );

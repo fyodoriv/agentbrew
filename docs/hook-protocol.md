@@ -925,7 +925,10 @@ that long (the hook timeout is 5 s).
 
 ## Review record merge guard
 
-`pr-merge-review-record` is an opt-in Claude Code and Codex check. It applies to
+`pr-merge-review-record` is an opt-in check for Claude Code and Codex only.
+It does not cover every agent: Kimi gets no hook, and a merge through an MCP
+tool is not a Bash call, so no agent's MCP merge is checked. OpenCode runs
+Claude hooks through a plugin that lets the call run when a hook fails. It applies to
 `fyodoriv/agentbrew`, `dotfiles`, `careerbrew` and `tasks.md`. Before an agent
 runs `gh pr merge`, it runs `ready` from the
 [S05 review rule](../revamp/STORIES.md#the-s05-review-rule). It refuses the
@@ -935,14 +938,21 @@ merge and names the missing part. It also refuses:
 - `--auto`, which can merge a later head;
 - `gh api -X PUT .../pulls/N/merge`;
 - a pull request or repository held in a shell variable;
-- any guarded merge when GitHub cannot be read.
+- any guarded merge when GitHub cannot be read within 10 seconds.
+
+It also reads merges inside `$(...)` and backticks. In a folder of another
+repository, with no `-R` or URL, a loop such as `for n in 1 2` passes because
+the command binds `n` to digits only. A variable that may hold a URL, such as
+`"$PR_URL"`, is refused there too: it could name a guarded pull request.
 
 Add `pr-merge-review-record` to `enabled:` in the hooks overlay, then run
 `agentbrew sync`. Sync deploys the rule and its risky-path list from
 `hooks/lib/` with the script. A person can still merge by hand.
 `HOOK_BYPASS_PR_MERGE_REVIEW_RECORD=1` in the agent's environment skips it.
 It reads command text only. It does not see a merge inside a script file, a
-GraphQL mutation or a web click.
+here-document fed to a shell, `ssh`, `curl`, a command held in a variable, a
+GraphQL mutation or a web click. It runs as its own process (`isolate: true`),
+so the 10 second limit ends before the 15 second hook timeout.
 
 ## Stage files by name
 

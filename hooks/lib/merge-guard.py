@@ -10,6 +10,7 @@ import os
 import re
 import runpy
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -23,10 +24,13 @@ REPOS = ("agentbrew", "dotfiles", "careerbrew", "tasks.md")
 NAMES = "|".join(map(re.escape, REPOS))
 REMOTE = re.compile(rf"[:/]{OWNER}/({NAMES})(?:\.git)?/?$", re.IGNORECASE)
 PR_URL = re.compile(r"https://([^/]+)/([^/]+)/([^/]+)/pull/([0-9]+)(?:[/?#].*)?", re.IGNORECASE)
-API_MERGE = re.compile(r"(?:https://api\.github\.com/)?/?repos/([^/]+)/([^/]+)/pulls/[^/]+/merge")
+API_MERGE = re.compile(r"(?:https://api\.github\.com/)?/?repos/([^/]+)/([^/]+)/pulls/[^/]+/merge(?:\?.*)?")
 REDIRECT = re.compile(r"(?:[0-9]*(?:>>?|<)|&>>?)(&[0-9-]+|.*)")
+HEREDOC = re.compile(r"""<<(-?)[ \t]*('[^']*'|"[^"]*"|\\?[\w.-]+)""")
 SHORT_VALUES = "AbFRt"
 TEXT_COMMANDS = ("echo", "printf", "git", "grep", "rg")
+# The manifest gives the hook 15 seconds, and a cancelled hook does not block.
+SECONDS = 10
 DIRECT = "Write it as literal text: gh pr merge NUMBER -R OWNER/REPO --match-head-commit SHA."
 
 
@@ -36,6 +40,121 @@ class Refusal(Exception):
 
 def literal(value):
     return not any(character in value for character in "$`*?[]{}")
+
+
+def heredoc_end(source, start, pending):
+    """The index after the here-document bodies that start at `start`."""
+    for tabs, delimiter in pending:
+        prefix = r"^\t*" if tabs else "^"
+        end = re.compile(prefix + re.escape(delimiter) + r"(?:\n|$)", re.M).search(source, start)
+        start = end.end() if end else len(source)
+    pending.clear()
+    return start
+
+
+def scan(source):
+    """What a shell command runs, in order.
+
+    Yields ("run", simple command), ("(", "") and (")", "") around a subshell, and
+    ("sub", body) for each `$(...)` or backtick pair that is unquoted or double-quoted.
+    Single-quoted text and here-document bodies are data.
+    """
+    frames, pending, words = [], [], []
+    index = body = 0
+
+    def inside():
+        return "$(" in frames or "`" in frames
+
+    def keep(text):
+        if not inside():
+            words.append(text)
+
+    def command():
+        text = "".join(words)
+        words.clear()
+        return ("run", text)
+
+    while index < len(source):
+        char, top = source[index], frames[-1] if frames else ""
+        if char == "\\":
+            keep(source[index:index + 2])
+            index += 2
+            continue
+        if source.startswith("$(", index) or (char == "`" and top != "`"):
+            width = 2 if char == "$" else 1
+            if not inside():
+                body = index + width
+            frames.append("$(" if char == "$" else "`")
+            index += width
+            continue
+        if (char == "`" and top == "`") or (char == ")" and top == "$("):
+            frames.pop()
+            if not inside():
+                yield ("sub", source[body:index].replace("\\`", "`"))
+                keep("$SUB")
+        elif char == '"':
+            keep(char)
+            if top == '"':
+                frames.pop()
+            else:
+                frames.append('"')
+        elif top == '"':
+            keep(char)
+        elif char == "'":
+            end = source.find("'", index + 1)
+            end = len(source) if end < 0 else end
+            keep(source[index:end + 1])
+            index = end
+        elif char == "#" and (index == 0 or source[index - 1] in " \t\n;&|()<>"):
+            end = source.find("\n", index)
+            index = len(source) if end < 0 else end
+            continue
+        elif source.startswith("<<<", index):
+            keep("<<<")
+            index += 2
+        elif source.startswith("<<", index) and HEREDOC.match(source, index):
+            found = HEREDOC.match(source, index)
+            pending.append((found[1], found[2].strip("\\'\"")))
+            index = found.end()
+            continue
+        elif source.startswith((">&", "<&", "&>", ">|"), index):
+            keep(source[index:index + 2])
+            index += 1
+        elif char == "(" or (char == ")" and top == "("):
+            if char == "(":
+                frames.append("(")
+            else:
+                frames.pop()
+            if not inside():
+                yield command()
+                yield (char, "")
+        elif char == "\n":
+            if not inside():
+                yield command()
+            index = heredoc_end(source, index + 1, pending)
+            continue
+        elif char in ";&|)" and not inside():
+            yield command()
+        else:
+            keep(char)
+        index += 1
+    if inside():
+        yield ("sub", source[body:])
+    yield command()
+
+
+def only_numbers(selector, command):
+    """True when the command binds this variable to digits only, so it cannot hold a URL."""
+    variable = re.fullmatch(r"\$\{?([A-Za-z_]\w*)\}?", selector)
+    if variable is None:
+        return False
+    name = variable[1]
+    if re.search(rf"\bread\b[^;\n]*\b{name}\b", command):
+        return False
+    loops = re.findall(rf"\bfor\s+{name}\s+in\s+([^;\n]*)", command)
+    values = [value for loop in loops for value in loop.split()]
+    values += re.findall(rf"(?<![\w$-]){name}=([^\s;&|)]*)", command)
+    return bool(values) and all(re.fullmatch(r"[0-9]+|\{[0-9]+\.\.[0-9]+\}", value) for value in values)
 
 
 def guarded(owner, name):
@@ -48,7 +167,8 @@ def named_repo(value):
     """A literal --repo or GH_REPO value: its guarded slug, or None for any other repository."""
     if not literal(value):
         raise Refusal(f"The repository '{value}' is not literal text. {DIRECT}")
-    parts = re.sub(r"^[a-z]+://", "", value.strip("/"), flags=re.IGNORECASE).split("/")
+    value = re.sub(r"^git@github\.com:", "", value.strip("/"), flags=re.IGNORECASE)
+    parts = re.sub(r"^[a-z]+://", "", value, flags=re.IGNORECASE).split("/")
     if len(parts) == 3 and parts[0].lower() == "github.com":
         parts = parts[1:]
     return guarded(*parts) if len(parts) == 2 else None
@@ -57,15 +177,22 @@ def named_repo(value):
 def run(args, deadline, cwd=None):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
-        raise Refusal("The review record check ran out of time. Try the merge again.")
+        raise Refusal("GitHub could not be read in time, so the review record is unknown. Merge one at a time.")
     try:
-        return subprocess.run(
-            args, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=remaining,
+        # Its own process group: a child of node or gh would hold the pipes open past the deadline.
+        process = subprocess.Popen(
+            args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, start_new_session=True,
         )
-    except subprocess.TimeoutExpired:
-        raise Refusal("GitHub could not be read in time, so the review record is unknown. Try again.")
-    except (OSError, UnicodeError) as error:
-        raise Refusal(f"The review record check could not run {args[0]}: {error}")
+        try:
+            out, error = process.communicate(timeout=remaining)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise Refusal("GitHub could not be read in time, so the review record is unknown. Merge one at a time.")
+    except (OSError, UnicodeError) as problem:
+        raise Refusal(f"The review record check could not run {args[0]}: {problem}")
+    return subprocess.CompletedProcess(args, process.returncode, out, error)
 
 
 def checkout_is_guarded(cwd, deadline):
@@ -122,13 +249,17 @@ def merge_options(words):
     return found
 
 
-def target(options, repo, cwd, deadline):
+def target(options, repo, cwd, deadline, command):
     """(guarded slug, number) of one merge, or None when the repository is not guarded."""
     selector = options["selector"]
     url = PR_URL.fullmatch(selector or "")
     if url is None:
         if selector and not literal(selector) and not (repo and named_repo(repo) is None):
-            raise Refusal(f"The pull request '{selector}' is not literal text. {DIRECT}")
+            numbers = only_numbers(selector, command)
+            if numbers and not repo and not checkout_is_guarded(cwd, deadline):
+                return None
+            url_risk = "" if numbers else " and may hold a URL"
+            raise Refusal(f"The pull request '{selector}' is not literal text{url_risk}. {DIRECT}")
         if repo:
             slug = named_repo(repo)
             if slug is None:
@@ -177,14 +308,18 @@ def check_api(words, cwd, deadline):
             method = word[2:].lstrip("=")
     if method.upper() != "PUT":
         return
+    refusal = f"A merge through the API skips the review record check. {DIRECT}"
     for word in words:
+        # A variable can hold the whole OWNER/REPO, so such a path is never judged by its text.
+        if "$" in word and re.search(r"repos/.*/pulls/.*/merge", word):
+            raise Refusal(refusal)
         path = API_MERGE.fullmatch(word)
         if not path:
             continue
         owner, name = path.groups()
         # gh fills {owner}/{repo} from the checkout.
         if guarded(owner, name) if literal(owner + name) else checkout_is_guarded(cwd, deadline):
-            raise Refusal(f"A merge through the API skips the review record check. {DIRECT}")
+            raise Refusal(refusal)
 
 
 def repo_flag(words):
@@ -210,7 +345,7 @@ def assigned_repo(words, default):
     return next((word[8:] for word in words if word.startswith("GH_REPO=")), default)
 
 
-def check_words(words, cwd, env_repo, deadline):
+def check_words(words, cwd, env_repo, deadline, command):
     """Judge each `gh` call in the words of one simple command."""
     for start, word in enumerate(words):
         if os.path.basename(word) != "gh":
@@ -228,7 +363,7 @@ def check_words(words, cwd, env_repo, deadline):
         if any(os.path.basename(before) == "xargs" for before in words[:start]):
             raise Refusal(f"xargs hides the pull request of this merge. {DIRECT}")
         repo = options["repo"] or repo_flag(words[start + 1:second]) or assigned_repo(words[:start], env_repo)
-        merge = target(options, repo, cwd, deadline)
+        merge = target(options, repo, cwd, deadline, command)
         if merge is None:
             continue
         if options["auto"]:
@@ -245,13 +380,24 @@ def nested_command(name, words):
     return ""
 
 
-def check(command, cwd, env_repo, deadline, depth=0):
-    for segment, _ in SHELL["simple_commands"](command.replace("\\\n", " ")):
+def check(script, cwd, env_repo, deadline, command, depth=0):
+    """Judge each merge in `script`, a part of the whole `command`."""
+    outer = []
+    for kind, text in scan(script.replace("\\\n", " ")):
+        if kind == "(":
+            outer.append((cwd, env_repo))
+            continue
+        if kind == ")":
+            cwd, env_repo = outer.pop()
+            continue
+        if kind == "sub":
+            check(text, cwd, env_repo, deadline, command, depth)
+            continue
         try:
-            words = shlex.split(segment)
+            words = shlex.split(text)
         except ValueError:
             # A broken piece of quoted text matters only when it can hold a merge.
-            if not re.search(r"\bgh\b.*\bpr\b.*\bmerge\b", segment, re.DOTALL):
+            if not re.search(r"\bgh\b.*\bpr\b.*\bmerge\b", text, re.DOTALL):
                 continue
             raise Refusal(f"This merge command could not be parsed. {DIRECT}")
         if not words:
@@ -263,16 +409,17 @@ def check(command, cwd, env_repo, deadline, depth=0):
         elif words[0] == "export":
             env_repo = assigned_repo(words, env_repo)
         elif name in ("bash", "sh", "zsh", "eval") and depth < 3:
-            check(nested_command(name, words), cwd, env_repo, deadline, depth + 1)
+            check(nested_command(name, words), cwd, env_repo, deadline, command, depth + 1)
         elif name not in TEXT_COMMANDS:
-            check_words(words, cwd, env_repo, deadline)
+            check_words(words, cwd, env_repo, deadline, command)
 
 
 def main():
     try:
         event = json.load(sys.stdin)
         cwd = event.get("cwd") or os.getcwd()
-        check(event["tool_input"]["command"], cwd, os.environ.get("GH_REPO"), time.monotonic() + 90)
+        command = event["tool_input"]["command"]
+        check(command, cwd, os.environ.get("GH_REPO"), time.monotonic() + SECONDS, command)
     except Refusal as refusal:
         print(f"block\n{refusal}")
         return

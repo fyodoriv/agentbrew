@@ -25,6 +25,7 @@ New top-level `docs/*.md` file? Add a row here in the same PR.
 
 | Doc | Answers | Audience |
 |---|---|---|
+| [`agent-board.md`](agent-board.md) | How do I run the message board trial, and what do its four numbers mean? | human, agent |
 | [`install-details.md`](install-details.md) | How do git installs, install env vars, and the skills CLI fallback work? | both |
 | [`drift-detection.md`](drift-detection.md) | How does scheduled repair work, and what does each drift line mean? | both |
 | [`skill-directories.md`](skill-directories.md) | How do I deploy every current and future local skill while preserving other owners? | both |

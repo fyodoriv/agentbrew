@@ -526,6 +526,8 @@ python3 revamp/record-report.py --friction
 
 - **What it runs:** `agentsview friction run --json`, which builds the digest of
   each complete day that has none, then `agentsview friction patterns --kind error`.
+- **Stale archive:** when `agentsview session list` shows no session of the last
+  2 days, the line says `not available` and nothing is saved for that day.
 - **A group** is one error pattern seen in two or more sessions. It is new the
   first time it is counted, so the first count is the whole backlog.
 - **Once a day:** a second run on the same day prints the same count.
@@ -533,7 +535,7 @@ python3 revamp/record-report.py --friction
   keeps the date, the count and pattern hashes, never failure text.
 - **Turn it on once:** the Friction Log is off by default in the viewer. Run
   `agentsview friction run` in a terminal and answer yes. Until then the line
-  says `not available`.
+  says `not available`. A viewer that does not answer gives the same line.
 - **Read a group:** `agentsview friction patterns --kind error`, on this Mac only.
 - **Stop:** if most groups are noise after 14 days, drop the publish step and
   set `[friction] enabled = false` in `~/.agentsview/config.toml`.

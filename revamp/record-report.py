@@ -9,6 +9,7 @@ import fcntl
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -19,18 +20,27 @@ def friction_state_path():
     return Path(os.getenv("REVAMP_FRICTION_STATE", "~/.local/state/revamp/friction-groups.json")).expanduser()
 
 
+class StaleArchive(Exception):
+    pass
+
+
 def agentsview(*args):
-    # Its output holds failure text: read it here and never pass it on.
-    return subprocess.run(["agentsview", "friction", *args], capture_output=True, text=True,
+    # Its output holds chat and failure text: read it here and never pass it on.
+    return subprocess.run(["agentsview", *args], capture_output=True, text=True,
                           check=True, timeout=600).stdout
 
 
 def repeated_failures():
     """Fingerprints (hashes) of the failure groups seen in two or more sessions."""
-    agentsview("run", "--json")  # builds the digests of the complete days that have none
+    agentsview("friction", "run", "--json")  # builds the digests of the complete days that have none
+    # An archive that stopped syncing would read as "no new failures".
+    recent = json.loads(agentsview("session", "list", "--since", "2d", "--limit", "1", "--include-one-shot",
+                                   "--include-automated", "--include-children", "--json"))
+    if not recent["sessions"]:
+        raise StaleArchive
     found, cursor = set(), ""
     while True:
-        page = json.loads(agentsview("patterns", "--json", "--kind", "error", "--limit", "1000",
+        page = json.loads(agentsview("friction", "patterns", "--json", "--kind", "error", "--limit", "1000",
                                      *(["--cursor", cursor] if cursor else [])))
         found.update(p["fingerprint"] for p in page["patterns"] or [] if p["session_count"] >= 2)
         cursor = page.get("next_cursor")
@@ -55,13 +65,25 @@ def friction():
     print(f"New repeated failure groups: {state['new_groups']}")
 
 
+def saved_dashboards(url):
+    """The Dashboards numbers of this publication's page save, or None."""
+    reader = runpy.run_path(str(Path(__file__).with_name("read-report.py")))
+    rows = reader["entries"](url)
+    if not rows:
+        return None
+    age = datetime.datetime.now(datetime.timezone.utc).timestamp() - reader["utc"](rows[-1]["saved"])
+    return rows[-1].get("dashboards") if 0 <= age <= reader["MAX_GAP_S"] else None
+
+
 def main():
     if sys.argv[1:] == ["--friction"]:
         try:
             friction()
+        except StaleArchive:
+            sys.exit("New repeated failure groups: not available (the archive holds no session of the last 2 days)")
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
-            sys.exit("New repeated failure groups: not available "
-                     "(run `agentsview friction run`; it offers to turn the Friction Log on)")
+            sys.exit("New repeated failure groups: not available (the viewer did not answer; one possible "
+                     "cause is that the Friction Log is off, which `agentsview friction run` offers to turn on)")
         return
     if sys.argv[1:]:
         sys.exit("usage: record-report.py [--friction] (without it, pipe report.json)")
@@ -90,8 +112,12 @@ def main():
             raise ValueError("the report URL changed")
         now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         history = previous["history"] + [now]
+        receipt = dict(url=url, published=now, pivots_first=report["pivots_first"], prs=prs, history=history)
+        dashboards = saved_dashboards(url)
+        if dashboards:
+            receipt["dashboards"] = dashboards
         with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
-            json.dump(dict(url=url, published=now, pivots_first=report["pivots_first"], prs=prs, history=history), out)
+            json.dump(receipt, out)
         os.replace(out.name, path)
 
 

@@ -24,6 +24,7 @@ echo "$*" >> "${root}/calls"
 echo "SECRET failure text" >&2
 [ -e "${root}/off" ] && exit 1
 case "$*" in
+  "session list"*) [ -e "${root}/stale" ] && echo '{"sessions":[]}' || echo '{"sessions":[{}]}' ;;
   *patterns*--cursor*) cat "${root}/page2" ;;
   *patterns*) cat "${root}/page1" ;;
 esac
@@ -87,6 +88,21 @@ describe("daily failure count", () => {
     expect(calls.split("\n")[0]).toBe("friction run --json");
     expect(run().stdout).toBe("New repeated failure groups: 1\n");
     expect(readFileSync(join(root, "calls"), "utf8")).toBe(calls);
+  });
+
+  it("reports no count and saves none when the archive has no recent session", () => {
+    const { root, state, pages, run } = setup();
+    pages([], []);
+    writeFileSync(join(root, "stale"), "");
+    const r = run();
+    expect([r.status, r.stdout]).toEqual([1, ""]);
+    expect(r.stderr).toContain("no session of the last 2 days");
+    expect(existsSync(state)).toBe(false);
+    expect(readFileSync(join(root, "calls"), "utf8")).toContain("session list --since 2d");
+
+    rmSync(join(root, "stale"));
+    pages([["a", 2]], []);
+    expect(run().stdout).toBe("New repeated failure groups: 1\n");
   });
 
   it("says the count is not available when the viewer fails", () => {

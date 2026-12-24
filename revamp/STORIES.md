@@ -352,10 +352,26 @@ upkeep numbers from the current metrics dry run. Include the split fixes of
 the last 7 days from `bash revamp/split-fixes.sh` (rule N10; see
 [`METRICS.md`](METRICS.md#daily-report-checks)). Include the output of
 `node revamp/actions-minutes.mjs`, warnings first
-([Actions minutes](METRICS.md#actions-minutes)).
-Include the one line of `python3 revamp/record-report.py --friction`: the count
-of new repeated tool failure groups, and no failure text
+([Actions minutes](METRICS.md#actions-minutes)). Add the output of
+`revamp/read-report.py --dashboards` as it is (see below).
+
+Under `Upkeep`, include the one line of
+`python3 revamp/record-report.py --friction`: the count of new repeated tool
+failure groups, and no failure text
 ([Daily failure count](../docs/observability.md#daily-failure-count-owner-mac)).
+A `not available` line goes under `Upkeep` too; the `Dashboards` block refuses
+extra lines.
+
+Run `--dashboards` outside an agent sandbox before each save. It prints the
+`Dashboards` block: a read time, whether both viewers answer
+(`dotfiles-mac-dashboard check`), the open usage gaps
+([`usage-gaps.sh`](usage-gaps.sh)), the secret findings first counted in the
+last 24 hours, and the finished chats open for over 24 hours. A value it cannot
+read is `unknown`, never 0. The open gap total is also `unknown` when a viewer
+does not answer or the session archive cannot be read, because `usage-gaps.sh`
+counts an unreadable gap as open. The block holds no chat text, id or path. When the
+last send of the plan's numbers is over 7 days old, the command first runs
+`run.sh` and `metrics.sh`, so it can wait in the heavy-run queue.
 
 Set `REVAMP_DAILY_REPORT_URL` once in the settings file below. Before saving,
 prepare a private `report.json` from the planned report. Include every merged
@@ -378,13 +394,21 @@ Pivots
 None
 Merged PRs
 example/project#42 issue #41, scores unavailable
+Dashboards
+Read 2026-01-31T09:00:00Z
+Viewers answer: yes
+Open usage gaps: 12
+New secret findings: 0
+Finished chats open over 24 h: 3
 Upkeep
 Current metrics and split fixes
 ```
 
 Log the reopened text with the version id the save returned. To override
 the configured link, put the page link before the version id. Record the
-planned report within 30 minutes of the save. If publication fails, keep
+planned report within 30 minutes of the save. `--saved` refuses a changed
+`Dashboards` block or one over an hour old. The recorder copies its numbers
+from that save into the receipt's `dashboards` object. If publication fails, keep
 the prior receipt.
 
 ```sh

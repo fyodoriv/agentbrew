@@ -11,7 +11,15 @@ const HELPERS = join(REVAMP, "tests", "helpers.bash");
 const READER = join(REVAMP, "read-report.py");
 const URL = "https://claude.ai/artifact/AbCdEf123";
 const roots: string[] = [];
-const PAGE = "Pivots\nNone\nMerged PRs\nNone\nUpkeep\nExample metrics";
+const BLOCK = [
+  "Dashboards",
+  `Read ${new Date().toISOString().replace(/\.\d+Z$/, "Z")}`,
+  "Viewers answer: yes",
+  "Open usage gaps: 12",
+  "New secret findings: 0",
+  "Finished chats open over 24 h: unknown",
+].join("\n");
+const PAGE = `Pivots\nNone\nMerged PRs\nNone\n${BLOCK}\nUpkeep\nExample metrics`;
 
 afterEach(() => {
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -212,7 +220,7 @@ describe("S20 publication reader", () => {
 
   it("reads pivot order and PRs from the saved page even when the receipt disagrees", () => {
     const home = scratch();
-    const page = "Merged PRs\nexample/one#42 details\nexample/two#7\nUpkeep\nPrivate prose\nPivots\nNone";
+    const page = `Merged PRs\nexample/one#42 details\nexample/two#7\n${BLOCK}\nUpkeep\nPrivate prose\nPivots\nNone`;
     expect(reader(home, ["--saved", URL, "v1"], page).status).toBe(0);
     const log = readFileSync(join(home, "versions.jsonl"), "utf8");
     expect(log).not.toContain("Private prose");

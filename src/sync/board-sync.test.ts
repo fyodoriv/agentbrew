@@ -2,9 +2,12 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createContext } from "../core/context.js";
 import { setSetting } from "../settings.js";
+import { defaultState, saveState } from "../state.js";
 import type { AgentBrewState } from "../types.js";
 import { privateFolders, syncAgentBoard } from "./board-sync.js";
+import { syncHooks } from "./hooks-sync.js";
 
 const lines: string[] = [];
 const log = { log: (line: string) => lines.push(line), warn: (line: string) => lines.push(line) };
@@ -55,6 +58,19 @@ describe("syncAgentBoard", () => {
     sync({});
     expect(existsSync(file(".local/bin/agent-board"))).toBe(false);
     expect(lines).toEqual(["  agent board would be on"]);
+  });
+
+  it("warns in a hook sync when it cannot remove the sandbox folder", async () => {
+    vi.stubEnv("AGENTBREW_NO_AGENT_BOARD", "1");
+    const config = file(".codex/config.toml");
+    mkdirSync(file(".codex"), { recursive: true });
+    writeFileSync(config, "broken = [");
+    saveState({ ...defaultState(), agents: [{ name: "claude-code", detected: true }] } as AgentBrewState);
+    const { logger } = createContext({ quiet: true });
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    await syncHooks({ quiet: true }, { logger, manifest: { hashes: {}, managedBoardSandbox: [config] } });
+    expect(warn.mock.calls.join("\n")).toContain("agent board folder is still in");
+    rmSync(file(".codex"), { recursive: true, force: true });
   });
 
   it("checks the setting values", () => {

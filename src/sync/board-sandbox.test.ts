@@ -100,6 +100,16 @@ describe("syncBoardSandbox", () => {
     expect(read(codex)).toBe('[sandbox_workspace_write]\nwritable_roots = [\n  "/mine",\n]\n');
   });
 
+  it.each([
+    [`["/mine", "${FOLDER}"]`, '["/mine"]'],
+    [`["${FOLDER}"]`, "[]"],
+  ])("removes its folder from the one-line list %s", (before, after) => {
+    writeFileSync(codex.path, `[sandbox_workspace_write]\nwritable_roots = ${before}\n`);
+    manifest.managedBoardSandbox = [codex.path];
+    expect(sync(false, [codex])).toEqual(["removed"]);
+    expect(read(codex)).toBe(`[sandbox_workspace_write]\nwritable_roots = ${after}\n`);
+  });
+
   it("says when it cannot remove its folder, and tries again next time", () => {
     sync(true, [codex]);
     writeFileSync(codex.path, "broken = [");

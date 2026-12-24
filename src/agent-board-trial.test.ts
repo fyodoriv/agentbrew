@@ -9,12 +9,16 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -349,6 +353,9 @@ describe("agent-board command", () => {
     `eyJ${"a".repeat(12)}.eyJ${"b".repeat(12)}.${"c".repeat(12)}`,
     `aws_secret_access_key=${"Ab1/".repeat(10)}`,
     "postgres://app:hunter2hunter2@db.example.com/main",
+    `Authorization: Basic ${"ZGVwbG95".repeat(3)}`,
+    `SECRET_KEY=${"9f8a7b6c".repeat(4)}`,
+    "-----BEGIN PGP PRIVATE KEY BLOCK-----",
   ])("refuses a secret in a title or a text (%#)", (secret) => {
     expect(say("writer", `see ${secret}`).stderr).toContain("Post refused");
     const titled = board("writer", "new", secret, "--tag", "questions", "--kind", "question", "body");
@@ -375,6 +382,71 @@ describe("agent-board command", () => {
       cwd: tree,
     });
     expect(post.stderr).toContain("is private");
+  });
+
+  it("lets the wrapper's check pass a line that only names a variable or a plain word", () => {
+    const lines = [
+      "missing secret: NPM_TOKEN is not set",
+      "GITHUB_TOKEN: permission denied",
+      "token: unauthorized",
+      "password=undefined",
+      "password: Tr0ub4dor3x",
+      "token: unauthorized, token=abc123def456",
+    ];
+    const code = `import json,sys; sys.path.insert(0, ${JSON.stringify(SKILL)}); from board import has_secret; print(json.dumps([has_secret(line) for line in json.loads(sys.argv[1])]))`;
+    const out = run("-c", [code, JSON.stringify(lines)]).stdout;
+    expect(JSON.parse(out)).toEqual([false, false, false, false, true, true]);
+  });
+
+  /** Post from `cwd` with `folders` listed as private. */
+  const postFrom = (cwd: string, folders: string[], extra = "") => {
+    writeFileSync(join(home, ".config/agentbrew/agent-board/private-dirs.json"), JSON.stringify(folders));
+    const code = `import pathlib,runpy,sys\n${extra}\nsys.argv=[${JSON.stringify(command())},"post","questions","--kind","question","q"]\nrunpy.run_path(sys.argv[0], run_name="__main__")`;
+    return spawnSync("python3", ["-c", code], { encoding: "utf-8", env: env(), cwd });
+  };
+
+  it("blocks a private folder listed through a symlink", () => {
+    const real = join(home, "finance");
+    mkdirSync(real);
+    symlinkSync(real, join(home, "link"));
+    // With resolve() off, only a same-file check can tell that the two are one folder.
+    const result = postFrom(real, [join(home, "link")], "pathlib.Path.resolve=lambda self,*a,**k: self");
+    expect(result.stderr).toContain("is private");
+  });
+
+  it.runIf(process.platform === "darwin")("blocks a private folder listed in another letter case", () => {
+    mkdirSync(join(home, "finance"));
+    expect(postFrom(join(home, "finance"), [join(home, "Finance")]).stderr).toContain("is private");
+  });
+
+  it.runIf(process.getuid?.() !== 0)("refuses a post when a private folder cannot be checked", () => {
+    const locked = join(home, "locked");
+    mkdirSync(join(locked, "finance"), { recursive: true });
+    chmodSync(locked, 0o000);
+    try {
+      expect(postFrom(home, [join(locked, "finance")]).stderr).toContain("cannot check the private folder");
+    } finally {
+      chmodSync(locked, 0o700);
+    }
+  });
+
+  it("deletes old posts while the board is off", () => {
+    say("writer", "old");
+    expect(trial("off").status).toBe(0);
+    sql("UPDATE entries SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-31 days')");
+    expect(trial("off").status).toBe(0);
+    expect(JSON.parse(board("reader", "status", "--json").stdout).posts).toBe(0);
+  });
+
+  it("keeps a symlinked settings file a link", () => {
+    expect(trial("off").status).toBe(0);
+    const settingsPath = join(home, ".claude/settings.json");
+    const target = join(home, "dotfiles-settings.json");
+    renameSync(settingsPath, target);
+    symlinkSync(target, settingsPath);
+    expect(on().status).toBe(0);
+    expect(lstatSync(settingsPath).isSymbolicLink()).toBe(true);
+    expect(readFileSync(target, "utf-8")).toContain("agent-board/trial.py");
   });
 
   it("needs a kind on every post and one of the four tags on a new thread", () => {

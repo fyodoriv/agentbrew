@@ -87,6 +87,8 @@ function dropEntry(list: string, entry: string): string {
   // An entry on its own line goes with the line.
   const ownLine = new RegExp(`\\r?\\n[ \\t]*${quoted}[ \\t]*,?[ \\t]*(?=\\r?\\n)`);
   if (ownLine.test(list)) return list.replace(ownLine, "");
+  // Exactly what sync wrote goes first, so the rest of the list keeps its bytes.
+  if (list.includes(`${entry}, `)) return list.replace(`${entry}, `, "");
   const withNext = new RegExp(`${quoted}[ \\t]*,\\s*`);
   if (withNext.test(list)) return list.replace(withNext, "");
   return list.replace(new RegExp(`(,\\s*)?${quoted}`), "");

@@ -27,7 +27,6 @@ from board import (
     PIN_SHA256,
     KEEP_DAYS,
     PIN_URL,
-    SECRET_RES,
     SEEDER,
     THREADS,
     WRAPPER_MARK,
@@ -35,6 +34,7 @@ from board import (
     board_dir,
     brief,
     home,
+    has_secret,
     load_upstream,
     off_reason,
     pin_ok,
@@ -404,7 +404,7 @@ def stored_secrets(conn: sqlite3.Connection) -> int:
         "SELECT body FROM entries UNION ALL SELECT title FROM threads UNION ALL SELECT path FROM attachments "
         "UNION ALL SELECT note FROM acks"
     )
-    return sum(1 for (text,) in texts if any(pattern.search(text or "") for pattern in SECRET_RES))
+    return sum(1 for (text,) in texts if has_secret(text or ""))
 
 
 def verdict(value: float | None, success: bool, pivot: bool, complete: bool = True) -> str:

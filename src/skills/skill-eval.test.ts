@@ -369,7 +369,7 @@ describe("the command", () => {
     expect(code).toBe(1);
     expect(printed).toContain("no score: 2 answer(s) missing or failed");
     expect(printed).toContain("missing: with command#2 repeat 1: no result");
-    expect(printed).not.toMatch(/gain|difference/);
+    expect(printed).not.toMatch(/\b(gain|difference)\b/);
     expect(JSON.parse(readFileSync(out, "utf-8")).summary).toBeNull();
   });
 

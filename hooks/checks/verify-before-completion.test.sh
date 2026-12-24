@@ -378,20 +378,32 @@ limit_stop() { # $1 = transcript; prints the exit code, keeps stdout
   echo $?
 }
 LIMIT="$TMP/limit.jsonl"
-printf '%s\n' "$USER_PROMPT" "$EDIT_TS" "$DONE" >"$LIMIT"
+edit_call() { # $1 = tool call id, $2 = file
+  jq -c --arg id "$1" --arg path "$2" '.message.content[0] |= (.id = $id | .input.file_path = $path)' <<<"$EDIT_TS"
+}
+printf '%s\n' "$USER_PROMPT" "$(edit_call e1 "$REPO/src/foo.ts")" "$DONE" >"$LIMIT"
 for attempt in 1 2 3; do
   assert_exit_code "limit: Stop $attempt blocks" 2 "$(limit_stop "$LIMIT")"
 done
 assert_exit_code "limit: Stop 4 lets the chat stop" 0 "$(limit_stop "$LIMIT")"
 assert_exit_code "limit: the person sees a warning" 0 \
   "$(jq -e '.systemMessage | test("Stop limit reached")' "$TMP/limit.out" >/dev/null 2>&1; echo $?)"
-printf '%s\n' "$EDIT_TS" >>"$LIMIT"
+edit_call e2 "$REPO/src/foo.ts" >>"$LIMIT"
 assert_exit_code "limit: a new edit starts a new count" 2 "$(limit_stop "$LIMIT")"
 # The same number of edits in a later turn is a new point too.
-printf '%s\n' "$USER_PROMPT" "$EDIT_TS" "$DONE" >"$LIMIT"
+printf '%s\n' "$USER_PROMPT" "$(edit_call e3 "$REPO/src/foo.ts")" "$DONE" >"$LIMIT"
 for attempt in 1 2 3 4; do limit_stop "$LIMIT" >/dev/null; done
-printf '%s\n' "$USER_PROMPT" "$EDIT_TS" >>"$LIMIT"
+printf '%s\n' "$USER_PROMPT" "$(edit_call e4 "$REPO/src/foo.ts")" >>"$LIMIT"
 assert_exit_code "limit: an edit in a new turn starts a new count" 2 "$(limit_stop "$LIMIT")"
+# A removed worktree drops its edits from the count. The next edit is still a
+# new point, although the number of counted edits is the same as before.
+GONE="$TMP/gone-worktree"
+git init -q "$GONE"
+printf '%s\n' "$USER_PROMPT" "$(edit_call gone "$GONE/a.ts")" "$DONE" >"$LIMIT"
+for attempt in 1 2 3 4; do limit_stop "$LIMIT" >/dev/null; done
+rm -rf "$GONE"
+edit_call other "$REPO/src/bar.ts" >>"$LIMIT"
+assert_exit_code "limit: an edit after a removed worktree starts a new count" 2 "$(limit_stop "$LIMIT")"
 assert_exit_code "limit: no writable state blocks once per continuation" 0 \
   "$(HOOK_STOP_LIMIT_DIR=/dev/null/x; jq -cn --arg p "$LIMIT" '{hook_event_name:"Stop",transcript_path:$p,stop_hook_active:true}' |
     HOOK_STOP_LIMIT_DIR="$HOOK_STOP_LIMIT_DIR" bash "$SCRIPT" >/dev/null 2>&1; echo $?)"

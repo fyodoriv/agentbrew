@@ -461,13 +461,15 @@ starts with `gave up`. The hosted gate still stops a bad merge.
 A passed retro clears the `goal-retro-before-stop` count. A skill used after
 that opens a new point, so one long goal can see more than three blocks.
 
-`verdict_stop_block` in `hooks/lib/verdict.sh` counts the blocks. It keeps
-one small file per chat and hook under
+`verdict_stop_block` in `hooks/lib/verdict.sh` counts the blocks of the
+first two hooks. It keeps one small file per chat and hook under
 `~/.local/state/agentbrew/stop-limit` (`HOOK_STOP_LIMIT_DIR` overrides it)
 and removes files older than 14 days. When it cannot write the file, it
-blocks only the first Stop of a continuation (`stop_hook_active`). A
-[report-only week](#report-only-week) does not use up the limit. A new Stop
-hook that can block more than once should use this helper.
+blocks only the first Stop of a continuation (`stop_hook_active`). In these
+two hooks, a [report-only week](#report-only-week) does not use up the
+limit. `goal-retro-before-stop` keeps its own counter in the goal state
+folder, and that counter also runs in a report-only week. A new Stop hook
+that can block more than once should use the helper.
 
 ## Decision log
 

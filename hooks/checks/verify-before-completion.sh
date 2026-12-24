@@ -107,7 +107,7 @@ fi
 # The parser counts this turn's edits and matches checks to successful results.
 COUNTS="$(hook_jq -L "$__HOOK_LIB_DIR" -Rnr --argjson outside "$OUTSIDE" -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null)" ||
   verdict_bypass "$HOOK_ID" "could not read the transcript"
-IFS=$'\t' read -r CODE_EDITS VERIFY_CMDS TOTAL_EDITS <<< "$COUNTS"
+IFS=$'\t' read -r CODE_EDITS VERIFY_CMDS LAST_EDIT <<< "$COUNTS"
 
 if [ "$CODE_EDITS" = "0" ]; then
   verdict_bypass "$HOOK_ID" "no code-file edits this turn"
@@ -143,7 +143,7 @@ if [ "$VERIFY_CMDS" = "0" ]; then
     verdict_allow "$HOOK_ID" "not verified yet: a background ci-watch-fail-fast.sh watch is pending for HEAD"
   fi
   CHAT="$(json_get "$INPUT" '.session_id')"
-  verdict_stop_block "$HOOK_ID" "${CHAT:-$TRANSCRIPT_PATH}" "edit $TOTAL_EDITS" "Verify Before Completion: found $CODE_EDITS code edit(s) and no successful check result. Use the gate in the project guide. For a hosted gate, read the exact run once it ends with bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id>."
+  verdict_stop_block "$HOOK_ID" "${CHAT:-$TRANSCRIPT_PATH}" "edit $LAST_EDIT" "Verify Before Completion: found $CODE_EDITS code edit(s) and no successful check result. Use the gate in the project guide. For a hosted gate, read the exact run once it ends with bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id>."
 fi
 
 verdict_allow "$HOOK_ID" "verified ($VERIFY_CMDS verify cmd(s) for $CODE_EDITS code edit(s))"

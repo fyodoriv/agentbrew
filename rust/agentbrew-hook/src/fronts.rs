@@ -1116,7 +1116,7 @@ pub const FRONTS: &[Front] = &[
     front!("comment-brevity-in-tests", comment_brevity_in_tests),
     front!("comment-proportionality", comment_proportionality),
     front!("cross-team-code-batch", cross_team_code_batch, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
-    front!("detached-start-needs-watch", detached_start_needs_watch),
+    front!("detached-start-needs-watch", detached_start_needs_watch, ["detached-start.py"]),
     front!("env-correct-urls", env_correct_urls, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("gdoc-comment-preservation", gdoc_comment_preservation),
     front!("gdoc-surgical-edit-only", gdoc_surgical_edit_only),

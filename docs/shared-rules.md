@@ -280,6 +280,11 @@ Every request to set up a tool (skill, MCP server, command, hook, plugin, CLI) f
 - Prove it in a scratch HOME (`HOME=$(mktemp -d)`) with one real call (or `--help` when it needs a login), then install for real.
 - Pin every version: a tag or commit (`--git <url> --ref <tag>`, catalog entry, Agentfile), never a moving branch. Report what you checked.
 
+## Shell commands on this Mac
+
+- `sed` is GNU sed: edit in place with `sed -i`, never `sed -i ''`.
+- `git grep` options go before the pattern: `git grep -n <pattern> <rev> -- <path>`.
+
 ## Local AI models
 
 Ollama is the one local model engine; never install a second one (LM Studio, mlx-lm) next to it. An app may run image or vision models in-process with MLX and no server; that is not a second engine. A repo that needs a local model lists its tag in `.agents/local-models` in the same PR, so dotfiles `local-models` keeps it and removes models no repo lists. Pull models on demand (`local-models ensure`), never "just in case".

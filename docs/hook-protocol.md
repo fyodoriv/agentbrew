@@ -1193,34 +1193,27 @@ In Bash and zsh, `|&` pipes both standard output and standard error to the
 next command. The hook allows `npm run build |& tail -20`. Adding a trailing
 `&` puts the pipeline in the background and requires a watch.
 
-The hook checks `nohup`, `setsid`, `disown` and `coproc` in command
-position, including after `sudo` or `env`. Searches such as `rg -n nohup`
-and lookups such as `command -v setsid` can run without a watch. In
-`rg nohup; wait; setsid job`, the `wait` comes too early to count.
+The hook reads the shell syntax with
+[`detached-start.py`](../hooks/lib/detached-start.py). It never runs the
+command. A real start is an `&`, `nohup`, `setsid`, `disown` or `coproc`
+that the shell runs. That includes `bash -c`, `eval`, `ssh`, `trap`,
+substitutions, and a heredoc or pipe that feeds a shell, also one that `su`,
+`sudo -s` or `sudo -i` opens. It includes a script that the same call writes
+and then runs. When the script name is a variable, a glob or a pipe, a text
+file such as `body.md` counts only if the call can be seen to pick it.
 
-The hook ignores quoted `&` in ordinary arguments, including query strings in
-`agent-browser open "https://example.com/?a=1&b=2"` and
-`x=$(curl -s "https://example.com/?a=1&b=2")`. It checks the commands inside
-the substitution. It keeps quoted code for runners such as `bash -c`, `eval`
-and `ssh`. If a pipeline feeds a shell, the hook checks the whole pipeline.
-A custom wrapper that runs argument text as shell code can escape detection.
+Text stays text. An `&` can sit in a quoted argument, a URL, a regular
+expression, a redirect such as `2>&1`, or a heredoc for a file or a
+non-shell program. Searches such as `rg -n nohup` and lookups such as
+`command -v setsid` need no watch. In `rg nohup; wait; setsid job`, the
+`wait` comes too early to count.
 
-For example, `gh api "search/issues?q=bug&per_page=1"` runs in the foreground.
-A single-quoted `gh issue create --body` argument can describe a background
-job in Markdown backticks. Inside double quotes, backticks run a command,
-so the hook still checks for a detached start. A trailing `&` outside the
-quotes still needs a watch.
-
-The hook ignores `&` inside a quoted heredoc when `python`, `python3`,
-`node`, `perl` or `ruby` reads its script from stdin. Both `python3 <<'EOF'`
-and `python3 - <<'EOF'` work, even if another script follows. The hook still
-checks the command line for a trailing `&`. It checks shell heredocs,
-shell substitutions in unquoted heredocs and commands that use `-c`.
-
-A heredoc fed to `cat` that writes a `.md` or `.txt` file (a PR body) or
-stdout is text too, even next to a script run. Its body stays code when an
-unquoted tag holds `$(` or a backtick, when the `cat` line pipes on, or when
-a command that is not data-only names the file (`bash body.md`).
+The hook blocks when it cannot tell. Examples: a command that does not
+parse, a quoted `&` sent to `tmux` or `find -exec`, `python3 -c` code that
+holds `&` and can start a process, and `eval "$X"` next to a quoted `&`.
+The message then says to write the text with the Write tool and pass the
+file. It catches mistakes, not evasion: a custom wrapper that runs argument
+text, and a start inside an interpreter's heredoc script, can get through.
 
 `start-refused-caught` checks the output for signs that a launch failed,
 such as "lock held" or "already running". It skips standalone `gh run view`,

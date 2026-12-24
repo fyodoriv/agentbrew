@@ -1,8 +1,9 @@
 #!/bin/bash
 # Test fixture for checks/poll-loop-hint.sh
 #
-# Advisory hook: every case exits 0. A loop with `sleep` must print the hint
-# as PreToolUse additionalContext on stdout; every other case prints nothing.
+# A loop that can sleep over 60 seconds in the foreground exits 2 (refused).
+# A shorter until/while sleep loop exits 0 with the hint as PreToolUse
+# additionalContext; every other case exits 0 and prints nothing.
 
 set -uo pipefail
 
@@ -36,12 +37,81 @@ run_case() {
   fi
 }
 
-# Loops that poll with sleep → hint.
-run_case "until loop with sleep" hint 'until gh pr view 5 --json state | grep -q MERGED; do sleep 10; done'
-run_case "while loop with sleep" hint 'while ! curl -sf localhost:3000; do sleep 2; done; echo up'
-run_case "multi-line loop after cd" hint $'cd ~/x && until tail -3 log | grep -E "done|fail"; do\n  sleep 30\ndone'
-run_case "while true with sleep later in body" hint 'while true; do test -f out.txt && break; echo waiting; sleep 5; done'
-run_case "sleep after an inner for loop ends" hint 'while true; do for f in *.log; do wc -l "$f"; done; sleep 5; done'
+# run_block <label> <command> [tool timeout ms]
+run_block() {
+  local label="$1" cmd="$2" ms="${3:-}" err rc=0
+  err="$(jq -nc --arg cmd "$cmd" --arg ms "$ms" \
+    '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:({command:$cmd} + (if $ms == "" then {} else {timeout:($ms|tonumber)} end))}' |
+    bash "$SCRIPT" 2>&1 >/dev/null)" || rc=$?
+  if [ "$rc" = 2 ] && [[ "$err" == *"timeout to 60000 ms or less"* && "$err" == *"run_in_background: true"* && "$err" == *"ci-watch-fail-fast.sh <run-id>"* ]]; then
+    PASS=$((PASS + 1))
+  else
+    FAIL=$((FAIL + 1)); FAIL_DETAILS+=("$label: expected refusal, got rc=$rc '$err'")
+  fi
+}
+
+# Loops with no fixed end, or over 60 seconds in total → refused.
+run_block "until loop with sleep" 'until gh pr view 5 --json state | grep -q MERGED; do sleep 10; done'
+run_block "while loop with sleep" 'while ! curl -sf localhost:3000; do sleep 2; done; echo up'
+run_block "multi-line loop after cd" $'cd ~/x && until tail -3 log | grep -E "done|fail"; do\n  sleep 30\ndone'
+run_block "while true with sleep later in body" 'while true; do test -f out.txt && break; echo waiting; sleep 5; done'
+run_block "sleep after an inner for loop ends" 'while true; do for f in *.log; do wc -l "$f"; done; sleep 5; done'
+run_block "do on its own line" $'until make\ndo sleep 5\ndone'
+run_block "for over a seq" 'for i in $(seq 1 40); do gh pr checks 5 && break; sleep 30; done'
+run_block "for over a brace range" $'for i in {1..10}\ndo\n  sleep 10\ndone'
+run_block "for over words" 'for i in 1 2 3; do sleep 1m; done'
+run_block "C-style for" 'for ((i=0; i<30; i++)); do sleep 5; done'
+run_block "one long sleep in a for over a variable" 'for pr in $PRS; do sleep 300; done'
+run_block "2>&1 is not a background job" 'until make 2>&1; do sleep 5; done && echo ok'
+run_block "a tool timeout over 60 seconds" 'until test -f x; do sleep 5; done' 600000
+
+# A tool timeout of 60 seconds or less caps the call → hint.
+out="$(jq -nc '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"until test -f x; do sleep 5; done",timeout:60000}}' | bash "$SCRIPT" 2>/dev/null)"; rc=$?
+if [ "$rc" = 0 ] && printf '%s' "$out" | jq -e '.hookSpecificOutput.additionalContext | test("run_in_background")' >/dev/null 2>&1; then
+  PASS=$((PASS + 1)); else
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("capped tool timeout: rc=$rc out='$out'"); fi
+
+# Detached watchers are never refused.
+run_case "loop detached with &" hint '(until test -f x; do sleep 5; done; echo ok) > log 2>&1 &'
+run_case "nohup loop" hint 'nohup ./watch.sh & while true; do sleep 100; done'
+run_case "detached for loop" silent 'for i in $(seq 100); do sleep 60; done >log &'
+
+run_block "sleep in a case arm" 'while true; do case "$(cat st)" in ok) break;; *) sleep 30;; esac; done'
+run_block "sleep infinity" 'for i in 1; do sleep infinity; done'
+run_block "endless C-style for" 'for ((;;)); do sleep 1; done'
+run_block "seq with a step over the limit" 'for i in $(seq 0 10 100); do sleep 10; done'
+run_case "seq with a step at the limit" silent 'for i in $(seq 0 10 50); do sleep 10; done'
+run_block "C-style <= over the limit" 'for ((i=1; i<=13; i++)); do sleep 5; done'
+run_case "C-style < at the limit" silent 'for ((i=1; i<13; i++)); do sleep 5; done'
+
+# The hook fails open: a missing parser never refuses, and the parser has a
+# time limit.
+BROKEN="$(mktemp -d "${TMPDIR:-/tmp}/poll-loop-hint.XXXXXX")"
+HOOKS_DIR="$(dirname "$(dirname "$SCRIPT")")"
+cp "$SCRIPT" "$BROKEN/"
+# Copy the shell libraries only. `lib` can be a symlink to the real folder, so
+# a copy of the folder followed by `rm` would delete the real parser.
+mkdir "$BROKEN/lib"
+cp "$HOOKS_DIR"/lib/*.sh "$BROKEN/lib/"
+out="$(jq -nc '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"until x; do sleep 5; done"}}' |
+  bash "$BROKEN/poll-loop-hint.sh" 2>/dev/null)"; rc=$?
+rm -rf "$BROKEN"
+if [ "$rc" = 0 ] && [ -z "$out" ]; then PASS=$((PASS + 1)); else
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("missing parser: rc=$rc out='$out'"); fi
+
+# A command that never ends on stdin stands in for one that is slow to parse.
+started=$SECONDS
+{ (sleep 4; echo x) 2>/dev/null | perl "$HOOKS_DIR/lib/shell-code-only.pl" --sleep-loop-seconds >/dev/null; } 2>/dev/null
+rc=$?
+if [ "$rc" != 0 ] && [ $((SECONDS - started)) -le 6 ]; then PASS=$((PASS + 1)); else
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("parser time limit: rc=$rc"); fi
+
+# Short loops and single sleeps → allowed.
+run_case "short for loop" silent 'for i in 1 2 3; do curl -sf localhost:3000 && break; sleep 5; done'
+run_case "for loop at the limit" silent 'for i in $(seq 12); do sleep 5; done'
+run_case "single long sleep" silent 'sleep 90; echo wake'
+run_case "rate-limited for over a variable" silent 'for f in $FILES; do upload "$f"; sleep 2; done'
+run_case "rate-limited while read" hint 'while IFS= read -r f; do echo "$f"; sleep 1; done < list.txt'
 
 # Loops without sleep → silent.
 run_case "plain until without sleep" silent 'until make build; do git pull; done'

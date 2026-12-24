@@ -844,14 +844,14 @@ hooks:
     defaultEnabled: false  # opt in via the overlay `enabled:`
 
   - id: poll-loop-hint
-    description: Hint, never block, when a Bash call polls with an until/while loop that sleeps; name background runs and blocking waits instead
+    description: Refuse a foreground Bash sleep loop that can run over 60 seconds and name the background wait; hint when a tool timeout of 60 seconds or a detached job bounds it
     event: PreToolUse
     matcher: Bash
     script: checks/poll-loop-hint.sh
     tier: deterministic
-    verdict: warn
+    verdict: block
     bypassEnvVar: HOOK_BYPASS_POLL_LOOP_HINT
-    sourceRule: 'docs/agent-perf.md "Hooks that use the log" (2026-10-18 agent time review: until loops were the top recurring step)'
+    sourceRule: 'docs/agent-perf.md "Hooks that use the log" (2026-10-18 agent time review: until loops were the top recurring step; issue 1424: refuse long foreground sleep loops)'
     agents: ["claude-code"]
     defaultEnabled: false
 

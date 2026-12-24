@@ -412,7 +412,7 @@ fn poll_loop_hint(cx: &Cx) -> Step<Decision> {
         return Ok(vars.bypass("already run in the background"));
     }
     let command = cx.s(&["tool_input", "command"])?;
-    if !any_in(&command, &["until", "while"]) {
+    if !any_in(&command, &["until", "while", "for"]) {
         return Ok(vars.bypass("no loop keyword"));
     }
     if !command.contains("sleep") {
@@ -1274,6 +1274,7 @@ mod tests {
             ("cross-team-code-batch", "gh --repo=o/r pr create --title x"),
             ("no-binary-screenshots", "git add shot.png"),
             ("poll-loop-hint", "until gh run view; do sleep 5; done"),
+            ("poll-loop-hint", "for i in 1 2; do sleep 60; done"),
             ("pr-merge-preflight", "gh pr merge 5"),
             ("pr-merge-preflight", "gh -R github.com/o/r pr merge 5"),
             ("pr-merge-preflight", "g\\h p'r' merge"),

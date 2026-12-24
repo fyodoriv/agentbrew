@@ -59,6 +59,7 @@ The command runs from the repo root and prints `<value> <volume>`.
 
 - A command that fails is tried once more, then the gap is open. A missing source must fail the command, so it never reads as 0.
 - A window with less than the minimum volume is open. A quiet week does not close a gap.
+- A stopped source does not close a gap. A row that reads the viewer database fails when its newest session is over 1 day old. G03 reads the rotated hook logs too, and fails when its oldest row is newer than the window start.
 - A later change to a limit needs a row in `decisions.tsv` with the reason.
 - A closed gap stays in the table. A new gap needs a number, a command and a limit in the same change.
 - The viewer, the Mac dashboard and the board need localhost, so run S26 and S27 outside an agent sandbox. In hosted CI their rows are open.

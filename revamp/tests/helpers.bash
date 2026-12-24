@@ -2741,10 +2741,13 @@ story_S28() {
     || { incomplete "the grader is unchecked: it needs 30 labels by a person and 85% agreement"; return; }
 }
 
-# The gain in points of a green S28 record that holds 60 cases or more.
+# "<gain> <reading for the pass line>" of a green S28 record with 60 cases or more.
+# Without a low end of the interval above 0, the reading stays under the line of 10.
 skill_gain_points() {
   local r
   story_S28 >/dev/null 2>&1 || return 1
   r="$(newest_skill_record)" || return 1
-  jq -e 'select([.answers[] | "\(.skill)#\(.id)"] | unique | length >= 60) | .summary.gain_points' <<<"$r"
+  jq -er 'select([.answers[] | "\(.skill)#\(.id)"] | unique | length >= 60) | .summary.gain_points as $g
+    | (.summary.interval | if type == "array" then .[0] elif type == "object" then .low else null end) as $low
+    | "\($g) \(if ($low | type) == "number" and $low > 0 then $g else [$g, 9.99] | min end)"' <<<"$r"
 }

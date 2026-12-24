@@ -143,6 +143,12 @@ describe("usage-gaps.sh with a synthetic table", () => {
   });
 });
 
+const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+const allow = (days: number) =>
+  `${JSON.stringify({ timestamp: daysAgo(days), hookId: "h", decision: "allow", sessionId: "s" })}\n`;
+const skillRecord = (summary: object | null) =>
+  JSON.stringify({ summary, answers: Array.from({ length: 21 }, (_, i) => ({ skill: `s${i % 3}`, id: i })) });
+
 describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_000 }, () => {
   const root = join(scratch, "real");
   const home = join(root, "home");
@@ -165,12 +171,9 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       join(home, ".config/agentbrew/scripts/agent-perf.mjs"),
       "console.log(JSON.stringify({sleepLoops:{groups:[]},toolMs:400*3600000,blocked:100,attempts:30000}))\n",
     );
-    put(hookLog, `${JSON.stringify({ timestamp: now, hookId: "h", decision: "allow", sessionId: "s" })}\n`);
+    put(hookLog, allow(15) + allow(0));
     put(join(home, ".codex/sessions/a.jsonl"), '{"used_percent":40.0,"window_minutes":10080}\n');
-    put(
-      join(home, ".cache/agentbrew/skill-eval/a.json"),
-      JSON.stringify({ answers: Array.from({ length: 21 }, (_, i) => ({ skill: `s${i % 3}`, id: i })) }),
-    );
+    put(join(home, ".cache/agentbrew/skill-eval/a.json"), skillRecord({}));
     put(join(home, ".local/state/revamp/metrics-last-sync"), `${Math.floor(Date.now() / 1000)}\n`);
     put(join(home, ".claude/skills/used/SKILL.md"), "x\n");
     put(join(home, ".claude/projects/p.jsonl"), "x\n");
@@ -223,6 +226,60 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       expect(result.rows.get("G22")?.slice(1, 3)).toEqual(["open", "101"]);
     } finally {
       writeFileSync(hookLog, before);
+    }
+  });
+
+  it("counts the hook blocks in rotated logs, and needs rows back to the window start", () => {
+    const before = readFileSync(hookLog, "utf-8");
+    const rotated = join(dirname(hookLog), "hook-decisions.2026-01-01.jsonl");
+    const blocks = Array.from({ length: 160 }, (_, i) =>
+      JSON.stringify({ timestamp: daysAgo(1), hookId: "h", decision: "block", sessionId: `s${i % 16}` }),
+    );
+    try {
+      writeFileSync(hookLog, allow(0));
+      put(rotated, allow(15) + blocks.join("\n") + "\n");
+      expect(run(root, home, bin).rows.get("G03")?.slice(1, 3)).toEqual(["open", "16"]);
+      rmSync(rotated);
+      expect(run(root, home, bin).rows.get("G03")?.[5]).toBe("not readable");
+    } finally {
+      rmSync(rotated, { force: true });
+      writeFileSync(hookLog, before);
+    }
+  });
+
+  it("keeps G07 open for a record with no score", () => {
+    const record = join(home, ".cache/agentbrew/skill-eval/a.json");
+    writeFileSync(record, skillRecord(null));
+    try {
+      expect(run(root, home, bin).rows.get("G07")?.[1]).toBe("open");
+    } finally {
+      writeFileSync(record, skillRecord({}));
+    }
+  });
+
+  it("closes no gap from a viewer that stopped 13 days ago", () => {
+    const db = join(home, ".agentsview/sessions.db");
+    cpSync(db, `${db}.saved`);
+    try {
+      execFileSync("sqlite3", [db], {
+        input: "update sessions set started_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-13 days');",
+      });
+      const result = run(root, home, bin);
+      for (const id of ["G03", "G05", "G11", "G12", "G13", "G16", "G17", "G18", "G19", "G20", "G25"])
+        expect(result.rows.get(id)?.[5], id).toBe("not readable");
+    } finally {
+      cpSync(`${db}.saved`, db);
+    }
+  });
+
+  it("keeps G14 open when the chat list is cut off", () => {
+    const stub = join(bin, "orca");
+    const before = readFileSync(stub, "utf-8");
+    writeFileSync(stub, `#!/bin/bash\necho '{"result":{"truncated":true,"worktrees":[{"agents":[]}]}}'\n`);
+    try {
+      expect(run(root, home, bin).rows.get("G14")?.[5]).toBe("not readable");
+    } finally {
+      writeFileSync(stub, before);
     }
   });
 

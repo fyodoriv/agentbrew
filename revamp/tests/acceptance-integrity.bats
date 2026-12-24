@@ -5355,7 +5355,8 @@ skill_record() { # jq filter on a checked 60-case record
 
 @test "S28 positive: a fresh checked record is green and gives the gain" {
   skill_record; run story_S28; [ "$status" -eq 0 ]
-  run skill_gain_points; [ "$status" -eq 0 ]; [ "$output" = 12 ]
+  run skill_gain_points; [ "$status" -eq 0 ]; [ "$output" = "12 12" ]
+  skill_record '.summary.interval = [-1, 22]'; run skill_gain_points; [ "$output" = "12 9.99" ]
 }
 
 @test "S28 false success: no record, an old one, two skills or one try is red; an unchecked grader is incomplete" {

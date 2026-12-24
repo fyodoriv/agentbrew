@@ -146,6 +146,21 @@ describe("deployHookScripts pruning", () => {
     expect(existsSync(target)).toBe(false);
   });
 
+  it("keeps a stale script that only a run-group command still names", () => {
+    const options = { repoRoot, deployDir, skipSyntaxCheck: true };
+    deployHookScripts({ ...options, entries: [entry("keep-me"), entry("drop-me")] });
+    const command = "/opt/homebrew/bin/agentbrew-hook run-group keep-me drop-me";
+
+    const result = deployHookScripts({
+      ...options,
+      entries: [entry("keep-me")],
+      referenceTexts: [JSON.stringify({ command })],
+    });
+
+    expect(result.pruned).toEqual([]);
+    expect(existsSync(join(deployDir, "drop-me.sh"))).toBe(true);
+  });
+
   it("reports unknown scripts even when prune is requested", () => {
     mkdirSync(deployDir, { recursive: true });
     writeFileSync(join(deployDir, "old-overlay-hook.sh"), "#!/bin/bash\n");

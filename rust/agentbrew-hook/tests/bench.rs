@@ -227,5 +227,6 @@ fn each_dispatcher_group_in_the_settings_is_timed_as_written() {
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(json.contains(r#""groups":[{"event":"PreToolUse","matcher":"Bash","checks":["a","b"],"#), "{json}");
     assert!(number_after(&json, r#""groups""#, "median_ms") >= 50.0, "{json}");
+    assert!(json.contains(r#""exit":0,"timed_out":false,"native":false}],"skipped""#), "{json}");
     assert!(json.contains("a group on SessionStart is not timed"), "{json}");
 }

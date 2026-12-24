@@ -4,9 +4,11 @@
 //! Only the two forms sync writes count, and only with words that need no
 //! shell quoting, so the bench never runs another command from that file:
 //! `<agentbrew-hook> run-group <id>...` and
-//! `bash <folder>/dispatch.sh [--front <binary>] <id>...`.
+//! `bash <scripts folder>/dispatch.sh [--front <binary>] <id>...`. A person's
+//! own `dispatch.sh` in another folder is never run.
 
 use crate::json::{self, Value};
+use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group {
@@ -22,14 +24,15 @@ fn shell_safe(word: &str) -> bool {
 }
 
 /// The check ids of a group command, or None for every other command.
-pub fn group_checks(command: &str) -> Option<Vec<String>> {
+pub fn group_checks(command: &str, scripts_dir: &Path) -> Option<Vec<String>> {
+    let dispatcher = scripts_dir.join("dispatch.sh");
     let words: Vec<&str> = command.split(' ').collect();
     if !words.iter().all(|word| shell_safe(word)) {
         return None;
     }
     let ids = match words.as_slice() {
         [binary, "run-group", ids @ ..] if binary.rsplit('/').next() == Some("agentbrew-hook") => ids,
-        ["bash", script, rest @ ..] if script.ends_with("/dispatch.sh") => match rest {
+        ["bash", script, rest @ ..] if Path::new(script) == dispatcher => match rest {
             ["--front", _, ids @ ..] => ids,
             ids => ids,
         },
@@ -54,7 +57,7 @@ fn items(value: Option<&Value>) -> &[Value] {
 }
 
 /// Every group command in the text of a Claude Code settings file.
-pub fn groups(settings: &str) -> Vec<Group> {
+pub fn groups(settings: &str, scripts_dir: &Path) -> Vec<Group> {
     let Some(root) = json::parse(settings.as_bytes()) else { return Vec::new() };
     let Some(Value::Object(events)) = root.get("hooks") else { return Vec::new() };
     let mut found = Vec::new();
@@ -62,7 +65,7 @@ pub fn groups(settings: &str) -> Vec<Group> {
         for entry in items(Some(entries)) {
             for hook in items(entry.get("hooks")) {
                 let Some(command) = text(hook, "command") else { continue };
-                let Some(checks) = group_checks(command) else { continue };
+                let Some(checks) = group_checks(command, scripts_dir) else { continue };
                 found.push(Group {
                     event: event.clone(),
                     matcher: text(entry, "matcher").map(ToString::to_string),
@@ -89,7 +92,7 @@ mod tests {
           "Stop":[{"hooks":[
             {"command":"bash /h/s/dispatch.sh --front /opt/bin/agentbrew-hook c d"},
             {"command":"bash /h/s/dispatch.sh e f"}]}]}}"#;
-        let found: Vec<_> = groups(settings).into_iter().map(|g| (g.event, g.matcher, g.checks.join(" "))).collect();
+        let found: Vec<_> = groups(settings, Path::new("/h/s")).into_iter().map(|g| (g.event, g.matcher, g.checks.join(" "))).collect();
         assert_eq!(
             found,
             [
@@ -109,15 +112,17 @@ mod tests {
             "bash '/h x/dispatch.sh' a",
             "/opt/bin/other run-group a",
             "/opt/bin/agentbrew-hook run-group",
+            // A person's own script that has the dispatcher's name.
+            "bash /h/proj/dispatch.sh deploy",
         ] {
-            assert_eq!(group_checks(command), None, "{command}");
+            assert_eq!(group_checks(command, Path::new("/h")), None, "{command}");
         }
     }
 
     #[test]
     fn unreadable_settings_give_no_group() {
         for settings in ["", "[]", "{", r#"{"hooks":[]}"#] {
-            assert!(groups(settings).is_empty(), "{settings}");
+            assert!(groups(settings, Path::new("/h")).is_empty(), "{settings}");
         }
     }
 }

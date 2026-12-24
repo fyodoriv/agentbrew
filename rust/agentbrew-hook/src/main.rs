@@ -305,7 +305,7 @@ fn run_bench(options: &bench::Options) -> ExitCode {
     }
     // The groups sync wrote for this user; no file means no group to time.
     let settings = env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude/settings.json"));
-    let groups = settings.and_then(|path| fs::read_to_string(path).ok()).map_or_else(Vec::new, |text| registered::groups(&text));
+    let groups = settings.and_then(|path| fs::read_to_string(path).ok()).map_or_else(Vec::new, |text| registered::groups(&text, &dir));
     let report = match bench::run_bench(&exe, &dir, bench::manifest_hooks(), groups, options.runs, load) {
         Ok(report) => report,
         Err(error) => return fail(EXIT_NOT_FOUND, &format!("bench failed: {error}")),

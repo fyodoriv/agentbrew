@@ -2186,6 +2186,16 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
   [ "$status" -eq 1 ]; [[ "$output" == *"2 of 3"*"dispatcher groups started by bash: 2"* ]]
 }
 
+@test "S10 is red when run-group is registered and the binary does not know it" {
+  hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[{"command":"agentbrew-hook run-group a b"}]}]}}'
+  stub agentbrew-hook <<<'[ "$1" = --help ] && { echo "  agentbrew-hook run <id>"; exit 0; }; echo "{\"median_ms\": 3.1}"'
+  run story_S10
+  [ "$status" -eq 1 ]; [[ "$output" == *"does not know run-group"*"brew upgrade"* ]]
+  stub agentbrew-hook <<<'[ "$1" = --help ] && { echo "  agentbrew-hook run-group <id>..."; exit 0; }; echo "{\"median_ms\": 3.1}"'
+  run story_S10
+  [ "$status" -eq 0 ]
+}
+
 @test "S10 rejects a deployed shell hook even when its name mentions the binary" {
   hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
     {"command":"agentbrew-hook run x"},

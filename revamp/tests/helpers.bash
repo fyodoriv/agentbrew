@@ -2098,6 +2098,9 @@ story_S10() {
   other=$((total - native))
   [ "$other" -eq 0 ] || { red "$other of $total eligible Claude hook commands do not run agentbrew-hook (direct scripts: $dotfiles dotfiles, $deploy deploy folder; dispatcher groups started by bash: $bashgroup; other agentbrew-hook forms: $form); $(s10_sync_hint "$dotfiles" "$bashgroup")"; return; }
   command -v agentbrew-hook >/dev/null 2>&1 || { red "agentbrew-hook is not on PATH"; return; }
+  # An older binary exits 64 on run-group, so every check of the group is skipped.
+  [ "$group" -eq 0 ] || agentbrew-hook --help 2>/dev/null | grep -qF 'agentbrew-hook run-group <id>...' \
+    || { red "$group of $total eligible Claude hook commands are run-group, and agentbrew-hook on PATH does not know run-group: run brew upgrade fyodoriv/tap/agentbrew-hook, then agentbrew sync --only hooks"; return; }
   out="$(agentbrew-hook bench --fixtures --json --max-load "$S10_MAX_LOAD" 2>&1)" || rc=$?
   # Exit 75: the machine is too busy (or its load is unknown), so no median is a fact.
   [ "$rc" -ne 75 ] || { incomplete "the machine is too busy to time hooks: $(last_line "$out")"; return; }

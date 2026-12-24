@@ -1913,7 +1913,8 @@ agentbrew-hook bench                      # a table, slowest hook first
   event of its event and matcher. `groups` has `event`, `matcher`, `checks`,
   `median_ms`, `min_ms`, `max_ms`, `exit`, `timed_out` and `native` (no `bash`
   started). `median_ms` at the top stays the per-hook median. A group on a
-  once-per-session event, or a command that needs shell quoting, is not timed.
+  once-per-session event, a command that needs shell quoting, or a
+  `dispatch.sh` outside the scripts folder is not timed.
 
 - **Hooks:** the entries of `hooks/manifest.yaml`, built into the binary.
   A hook whose script is not in the scripts folder is skipped.

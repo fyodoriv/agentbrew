@@ -92,7 +92,9 @@ the same ID stays separate.
 
 A group that sync writes as `bash .../dispatch.sh` counts against native
 coverage, and S10 reports how many there are. A `run-group` command counts as
-native. It still starts `bash` for a check with no native answer. The 10 ms
+native. It still starts `bash` for a check with no native answer. S10 is red
+when such a command is registered and the binary on `PATH` does not list
+`run-group`. The 10 ms
 median is per hook: it does not gate the time of a group. The
 [bench](../docs/hook-protocol.md#benchmark) reports each group.
 

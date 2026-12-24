@@ -126,6 +126,16 @@ fn a_check_without_a_script_is_reported_and_the_rest_still_run() {
 }
 
 #[test]
+fn native_0_asks_no_front() {
+    let scratch = deploy("off");
+    // With no dispatcher there, only a run that skips the fronts exits 127 here.
+    fs::remove_file(scratch.0.join("s/dispatch.sh")).unwrap();
+    let out = group(&scratch, &CHECKS, &[("AGENTBREW_HOOK_NATIVE", "0")], &bash_event("ls"));
+    assert_eq!(out.code, Some(127), "{out:?}");
+    assert!(out.rows.is_empty(), "{:?}", out.rows);
+}
+
+#[test]
 fn the_native_modes_hold_for_a_group() {
     let scratch = deploy("modes");
     let only = [("AGENTBREW_HOOK_NATIVE", "only")];

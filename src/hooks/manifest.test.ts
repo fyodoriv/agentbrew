@@ -276,7 +276,7 @@ describe("loadManifestFile", () => {
       `,
     );
     expect(() => loadManifestFile(path)).toThrow(
-      /tier 'future-tier' must be .*older than this manifest.*npm run build/su,
+      /tier 'future-tier' must be .*older than this manifest.*update your Agentbrew source checkout/su,
     );
 
     writeManifest(path, "version: 2\nhooks: []");

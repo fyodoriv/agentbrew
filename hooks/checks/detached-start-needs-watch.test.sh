@@ -194,7 +194,7 @@ check "python heredoc, a script, then a detach still blocked" 2 "python3 - <<'EO
 x = 1 & 2
 EOF
 bash t.sh; nohup y &" false
-check "python heredoc with an unquoted tag next to a script blocked" 2 "python3 - <<EOF
+check "python heredoc with an unquoted literal body next to a script ok" 0 "python3 - <<EOF
 x = 1 & 2
 EOF
 bash t.sh" false
@@ -283,5 +283,122 @@ check "PR body heredoc then a real detach blocked" 2 "cat > body.md <<'EOF'
 Ann & Bob
 EOF
 nohup y &" false
+# Text the shell never runs, shaped like real blocked calls.
+check "perl edit with a Rust reference ok" 0 "perl -0pi -e 's/fn load\(\n    store: &Store,/fn load(s: &S,/' src/lib.rs" false
+check "python -I stdin script with an ampersand ok" 0 "python3 -I - <<'EOF'
+s=s.replace('pub const A: &str','pub const B: &str')
+EOF
+heavy-run cargo clippy" false
+check "API query in a loop ok" 0 'for r in a b; do gh api "repos/o/$r/runs?status=queued&per_page=1" --jq .n; done; q=$((q+$(gh api "r?x=1&y=2" --jq .n)))' false
+check "sed replacement with the matched text ok" 0 'sed -i "s/^map <C-x> <Nop>$/&/" home/vimrc' false
+check "written source file then formatter ok" 0 "cat > x.rs <<'EOF'
+let a = &b;
+EOF
+rustfmt --edition 2021 x.rs" false
+check "syntax check of a written script ok" 0 "cat > x.sh <<'EOF'
+echo 'a & b'
+EOF
+bash -n x.sh" false
+check "program path in a variable ok" 0 "PY=/usr/bin/python3; \$PY - <<'EOF'
+print(5 & 3)
+EOF" false
+check "sourced env file next to an ampersand ok" 0 '. "$S/env.sh"; echo "a & b"' false
+check "shell name as a search word ok" 0 "which bash; grep -n sh f; echo 'a & b'" false
+check "editor command ok" 0 "vim -es -c 'echo &ft' -c 'qa!'" false
+check "AppleScript concatenation ok" 0 "osascript -e 'set body of r to (body of r) & \"x\"'" false
+# Issues #1428, #1439, #1842, #1438, #1432.
+check "PR body heredoc inside a substitution ok (#1428)" 0 "gh pr create --title t --body \"\$(cat <<'EOF'
+Ann & Bob
+EOF
+)\"" false
+check "real detach after a substitution heredoc (#1428)" 2 "gh pr create --body \"\$(cat <<'EOF'
+Ann & Bob
+EOF
+)\"; nohup y &" false
+check "node -e with a quoted ampersand ok (#1439)" 0 "node -e \"console.log('a & b')\"" false
+check "python -c with a quoted ampersand ok (#1439)" 0 "python3 -c 'print(5 & 3)'" false
+check "gh --repo with a body heredoc ok (#1842)" 0 "cat > body.md <<'EOF'
+Ann & Bob
+EOF
+gh pr create --repo o/r --body-file body.md" false
+check "quoted ampersand next to a substitution ok (#1432)" 0 'echo "$(pwd) a & b" | sed "s/a & b/x/"' false
+msg="$(jq -nc '{tool_name:"Bash",tool_input:{command:"tmux send-keys \u0027a & b\u0027"}}' | bash "$SCRIPT" 2>&1 >/dev/null)" || true
+case "$msg" in *"Write tool"*run_in_background*) ;; *) echo "FAIL a doubtful quoted ampersand names the fix (#1438)"; FAIL=1 ;; esac
+# A heredoc fed to a shell stays code next to another heredoc (#1863).
+check "shell heredoc before a python heredoc blocked (#1863)" 2 "bash <<'SH'; python3 - <<'EOF'
+sleep 99 &
+SH
+print(1)
+EOF" false
+# Ways to hide a real start.
+for hidden in \
+  "bash -c -- 'sleep 9 &'" "bash -c -e 'sleep 9 &'" "bash <<<'sleep 9 &'" "eval sleep 9 \\&" \
+  "X='sleep 9 &'; eval \"\$X\"" "X='sleep 9 &'; bash -c \"\$X\"" "A=nohup; \$A sleep 9" \
+  "echo 'sleep 9 &' | (bash)" "echo 'sleep 9 &' | xargs -I{} sh -c '{}'" "echo 'run &' | ssh h" \
+  "echo 'sleep 9 &' | at now" "env -S 'nohup sleep 9'" "function f { nohup x; }; f" \
+  "printf 'sleep 9 &\\n' > a.sh; bash a.sh" "echo 'nohup x' > a.sh && sh a.sh" \
+  "echo \"\$(case a in a) nohup x;; b) true;; esac)\"" "trap 'sleep 9 &' EXIT" "git grep -O'sh -c \"x &\"' a" \
+  "echo a >x#y; sleep 9 &" "echo \${x:-#}; sleep 9 &" "echo \$((1<<2)); sleep 9 &" "[[ \$x =~ ^a(b|c)\$ ]]; sleep 9 &"; do
+  check "hidden start: $hidden" 2 "$hidden" false
+done
+for hidden in \
+  "bash -c \"\$(cat <<'EOF'
+sleep 9 &
+EOF
+)\"" "read -r -d '' s <<'EOF'
+sleep 9 &
+EOF
+eval \"\$s\"" "cat <<-EOF > a.sh
+	sleep 9 &
+	EOF
+bash a.sh" "cat > a <<'EOF'
+sleep 9 &
+EOF
+mv a b; bash b" "cat > a.sh <<'EOF'
+sleep 9 &
+EOF
+for f in *.sh; do bash \"\$f\"; done" "echo \$(cat <<EOF
+)
+EOF
+); sleep 9 &"; do
+  check "hidden start in a heredoc: ${hidden%%
+*}" 2 "$hidden" false
+done
+# Holes an independent review found in the first version of the parser.
+for hidden in \
+  "echo 'sleep 1 &' |
+bash" \
+  "cat <<'EOF' | { cd /tmp && bash; }
+sleep 1 &
+EOF" \
+  "{ cd /tmp && bash -s; } <<'EOF'
+sleep 1 &
+EOF" \
+  "(cd /tmp && bash) <<EOF
+sleep 1 &
+EOF" \
+  "{ echo 'sleep 1 &'; } > r.sh; bash r.sh" \
+  "(echo 'sleep 1 &') > r.sh; bash r.sh" \
+  "cat <<'EOF' | tee r.sh >/dev/null
+sleep 1 &
+EOF
+bash r.sh" \
+  "dd of=r.sh <<EOF
+sleep 1 &
+EOF
+bash r.sh" \
+  'sleep 1 & echo "$(wait)"' '(sleep 1 &); wait' 'x=$(sleep 1 >/dev/null 2>&1 & echo $!); wait'; do
+  check "review hole: ${hidden%%
+*}" 2 "$hidden" false
+done
+check "shift inside arithmetic ok" 0 'echo $((n - 1 << 2)); let x=1<<2' false
+check "regex with angle brackets after if ok" 0 'if [[ $x =~ (<<|>>) ]]; then echo; fi' false
+check "arithmetic bit test ok" 0 'echo $(( total - used & 0xff ))' false
+check "interpreter behind a runner ok" 0 'uv run python -c "print(1 & 2)"' false
+check "git messages next to -c and stash ok" 0 'git -c user.name=x commit -m "R & D" && git stash push -m "R & D"' false
+check "tool output eval next to a query string ok" 0 'eval "$(brew shellenv)" && curl "https://x.test/?a=1&b=2"' false
+check "find with a data program ok" 0 "find . -name '*.md' -exec grep -l 'R&D' {} +" false
+# A command the parser cannot read is blocked.
+check "unclosed quote with an ampersand blocked" 2 "echo 'a & b" false
 [ "$FAIL" = 0 ] && echo "detached-start-needs-watch: all passed"
 exit $FAIL

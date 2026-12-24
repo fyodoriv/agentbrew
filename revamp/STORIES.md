@@ -13,7 +13,7 @@ A check turns green only when the story is true on this Mac and in the repos.
 - The prestart bytecode check runs the renderer in a scratch directory. Keep `decisions.tsv` beside the script there because the renderer reads it relative to its own path.
 - When a control forbids output, use `run grep` and require exit status 1. A match or a read error must fail the control. Bats can continue after a bare `! grep` fails.
 - Metrics: `bash revamp/metrics.sh` sends each story's status and its gauges to PostHog; `bash revamp/metrics.sh due` says when they were last sent. Theories, targets and pivots per story: [`METRICS.md`](METRICS.md).
-- The first run is kept as history in `baseline-2026-12-06.tsv` (0 of 19 green; S20–S23 and the new S07 were added on 2026-12-07 before execution started; S24 and S25 were added on 2026-12-09 for the career-ops move and the `/work` workers, and S20 moved from once a day to twice a day).
+- The first run is kept as history in `baseline-2026-12-06.tsv` (0 of 19 green; S20–S23 and the new S07 were added on 2026-12-07 before execution started; S24 and S25 were added on 2026-12-09 for the career-ops move and the `/work` workers, and S20 moved from once a day to twice a day; S26, S27 and S28 were added on 2026-12-24 for the dashboards, the usage gaps and the skill score).
 - The checks are read-only toward repos and this Mac. Behavior checks (our own rules and commands sync, restic round trip, chezmoi add/forget, verify and rollback) run only in scratch folders. Run `memory_maintain_survivor_ok` only at the separate retirement step. It runs the memory job and writes a backup (see [Memory maintenance survivor](#memory-maintenance-survivor)). The checks need `bats`, `jq`, `rg`, `gh` (signed in) and `npm`.
 
 Source: the 12 research reports merged on 2026-12-06 (`SYNTHESIS.md` in the plan's scratch folder).
@@ -46,6 +46,33 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S23 | restore all agent config from a backup rehearsed in the last 30 days | the receipt `~/.local/state/revamp/restore-rehearsal.tsv` has, as the newest row per target (latest date; on the same date the later line), `identical` = `yes` within 30 days and an archive that exists, matches the row's sha256 and holds the target, for each of `.claude`, `.claude.json`, `.codex`, `.config/opencode` and `.kiro` that exists on this Mac (a missing one, today `.kiro`, is checked on the first Mac that has it); and the last row of `~/.local/state/revamp/launchd-restore.tsv` (`date`, `snapshot_sha256`, `result`) is a `pass` within 30 days, rehearsed against the current before-M7 LaunchAgent snapshot (same sha256). The personal profile uses the new policy rehearsal receipt and checks that revoked labels are still off. Every receipt date must be a real calendar day: an impossible day such as `2026-02-30` is red ("has no valid date"), never rolled into the next month. Every M6, M7 and M8 deletion waits for it |
 | S24 | start a job search from careerbrew backed by career-ops | careerbrew's `config/career-ops.yaml` on GitHub `main` (read with `gh api`) pins career-ops to a full 40-character commit SHA (`commit:`, not a tag), and GitHub's compare API says that commit is identical to or ahead of `cd3a80d7`, the US-only location fix (decisions E1, E2). A gh or network failure is incomplete |
 | S25 | have one worker per host on plan tasks | careerbrew's `skills/careerbrew-work-plan/SKILL.md` on GitHub `main` names claude, codex and kimi and has a quota rule, and the receipt `~/.local/state/revamp/workers.tsv` (`date`, `host`, `task`, `state`) has, for each of claude, codex and kimi, a newest row (latest date; on the same date the later line) dated within 2 days whose state is `working` or `done` (decisions H1, H2). No receipt is red; an unreadable one, or one with another header, is incomplete |
+| S26 | see the plan run on my two dashboards and the board | at least 5 lines of `revamp/metrics.sh` (comments do not count) read the agent viewer, the Mac dashboard or the board; `dotfiles-mac-dashboard check` passes; `metrics.sh due --days 8` says the last send is 7 days old or less; the daily report receipt has a `dashboards` object with a number `open_gaps` and a `read_at` time under 24 hours old; the board is on, or `decisions.tsv` holds `board-removed`. Due 22 January 2027 |
+| S27 | have 0 open usage gaps | [`usage-gaps.sh`](usage-gaps.sh) reads every row of [`data/usage-gaps.tsv`](data/usage-gaps.tsv) and prints `open_gaps 0`. A row whose command fails, or whose window has too little data, is open. The limits in the table are the ones committed before the first fix, or a decision row explains each change. Due 28 February 2027 (at most 8 open on 8 February) |
+| S28 | know if agentbrew makes my agents better | the newest saved skill score scores at least 3 built-in skills with and without the skill, 3 tries for each case; it shows the gain in points, a 95% interval and pass^3; the grader agrees with a person on 30 answers at 85% or more; a person wrote the labels; the record is 35 days old or less. A score with an unchecked grader is `incomplete`, never green. Due 28 February 2027. See [the score record](#the-s28-score-record) |
+
+S26 ends inside the plan. S27 and S28 end after the plan's end date of 8 February 2027, on 28 February 2027.
+
+## The S27 gap table
+
+Each row has an id, a comparison (`<=` or `>=`), a limit, a minimum volume, a title and one command.
+The command runs from the repo root and prints `<value> <volume>`.
+
+- A command that fails is tried once more, then the gap is open. A missing source must fail the command, so it never reads as 0.
+- A window with less than the minimum volume is open. A quiet week does not close a gap.
+- A stopped source does not close a gap. A row that reads the viewer database fails when its newest session is over 1 day old. G03 reads the rotated hook logs too, and fails when its oldest row is newer than the window start.
+- A later change to a limit needs a row in `decisions.tsv` with the reason.
+- A closed gap stays in the table. A new gap needs a number, a command and a limit in the same change.
+- The viewer, the Mac dashboard and the board need localhost, so run S26 and S27 outside an agent sandbox. In hosted CI their rows are open.
+
+## The S28 score record
+
+The check reads the newest `*.json` by `ranAt` in `~/.cache/agentbrew/skill-eval/` (`REVAMP_SKILL_EVAL_DIR`).
+It needs `summary.skills` (3 or more), `summary.repeats_per_case` (3 or more), `summary.gain_points`, `summary.interval`, `summary.pass3`,
+and a `grader` object with `agreement_pct` (85 or more), `labels` (30 or more) and `labels_by: "person"`.
+Today's `npm run eval:skills` record has no such fields yet (#2706, #2707), so S28 is not green.
+
+The goal lines (a gain of 10 points or more on 60 cases, stop under 5) are a choice that the owner still has to confirm.
+The stop lines in [`docs/VISION.md`](../docs/VISION.md) stay as they are.
 
 ## The S05 review rule
 

@@ -232,7 +232,15 @@ A false block is a call that a hook stopped and should not have. Each hook gets 
 **The three busiest Stop and Bash hooks (#2696, done by 2027-01-22).** Run one week each, in this order: `verify-before-completion`, then `retry-failed-before-stop`, then `detached-start-needs-watch`. Each needs 50 marks or more.
 
 1. Start the week after `agentbrew sync` has deployed the current hooks: `bash revamp/hook-false-blocks.sh start <hook>`. Under 50 rows at its end? Start a new week with `--days 14`: only the newest week of a hook counts.
-2. After the week, take a random sample of 50 rows: `bash revamp/hook-false-blocks.sh list --hook <hook> | python3 -I -c 'import random,sys; r=sys.stdin.readlines(); sys.stdout.writelines(random.sample(r, min(50, len(r))))'`.
+2. After the week, take a random sample of 50 rows of that week only. `list` also prints unmarked rows of older weeks, and `report` does not count those. So filter by the week's start date:
+
+   ```bash
+   hook=verify-before-completion
+   since="$(bash revamp/hook-false-blocks.sh report | awk -F'\t' -v h="$hook" '$1 == h { print $2 }')"
+   bash revamp/hook-false-blocks.sh list --hook "$hook" | awk -F'\t' -v since="${since:?no week for this hook}" '$2 >= since' |
+     python3 -I -c 'import random,sys; r=sys.stdin.readlines(); sys.stdout.writelines(random.sample(r, min(50, len(r))))'
+   ```
+
 3. A second model, not the one that ran the session, reads each row's session transcript at that time. It marks the row with `mark <id> right|wrong --by judge:<model id>`.
 4. The owner checks 10 of the 50 and runs `mark` again for each. The last mark of a row decides.
 5. The share of wrong blocks is `wrong / (right + wrong)` in `report`. Write the three shares here, with the sample size. The `false_blocks` column and `ready` need every row marked, so they stay open after a sample. So does the gauge, for 7 days.

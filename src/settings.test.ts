@@ -131,7 +131,7 @@ describe("settings table", () => {
   it("refuses an unknown key and names the real keys", () => {
     const result = setSetting("claudePermission", "keep");
     expect(result).toMatchObject({ ok: false, error: "Unknown setting: claudePermission" });
-    expect(result.ok ? "" : result.hint).toContain("claudePermissions, skillInstallMode, autoRepair");
+    expect(result.ok ? "" : result.hint).toContain("claudePermissions, skillInstallMode, workMachinePickup");
   });
 
   it("refuses a value outside the allowed list and writes nothing", () => {

@@ -89,7 +89,8 @@ machine. `agentbrew report --on` turns them back on.
   signed-in GitHub account owns. It covers `agentbrew report` (which posts to
   your own repo there), `scripts/add-task.sh`, and a `gh issue create` that
   Claude Code or Codex runs, task skills included (hook
-  `issue-work-machine-label`). The label is added after the issue exists, so it
+  `issue-work-machine-label`, which `agentbrew sync` turns on by itself on a
+  corporate machine only). The label is added after the issue exists, so it
   never stops a filing. A missing label is created. Other agents and a command
   you type yourself get no label.
 - **What it does:** `/watch-issues` lists these issues after `work-blocker` and

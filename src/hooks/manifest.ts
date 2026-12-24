@@ -25,6 +25,7 @@
  * `agentbrew/hooks/manifest.yaml` to verify the canonical entries parse.
  */
 
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
@@ -73,6 +74,8 @@ export interface ManifestHookEntry {
   agents?: string[];
   /** `false` makes the hook opt-in per machine via the overlay `enabled:` list. Omitted means on. */
   defaultEnabled?: boolean;
+  /** With `defaultEnabled: false`: on anyway on a corporate machine. */
+  enableOnCorporate?: boolean;
   /** `true` lets Claude Code run the hook in the background; the tool call does not wait for it. */
   async?: boolean;
   /** `true` keeps the hook out of the hook dispatcher: it runs as its own command, in its own process. */
@@ -100,6 +103,21 @@ export interface ResolvedManifest {
   offByDefault: string[];
   /** Hook IDs in overlay that REPLACED a canonical entry. */
   overrides: string[];
+}
+
+/** The one corporate-role check, shared with the from-work-machine label (issue 2682). */
+function isCorporateMachine(repoRoot: string): boolean {
+  const script = join(repoRoot, "hooks", "lib", "work-machine-label.sh");
+  return existsSync(script) && spawnSync("bash", [script, "corporate"], { timeout: 10_000 }).status === 0;
+}
+
+/** IDs of `defaultEnabled: false` hooks that nothing turns on for this machine. */
+function hooksOffByDefault(repoRoot: string, hooks: ManifestHookEntry[], enabled: Set<string>): string[] {
+  const corporate = hooks.some((entry) => entry.enableOnCorporate) && isCorporateMachine(repoRoot);
+  return hooks
+    .filter((entry) => entry.defaultEnabled === false && !enabled.has(entry.id))
+    .filter((entry) => !(corporate && entry.enableOnCorporate))
+    .map((entry) => entry.id);
 }
 
 /** Default location of the canonical manifest, relative to the agentbrew repo root. */
@@ -224,7 +242,7 @@ function validateEntry(entry: Record<string, unknown>, path: string, index: numb
   if (entry.id === RESERVED_ID) {
     throw new Error(`${where} (${id}): id '${RESERVED_ID}' is the hook dispatcher's own script name`);
   }
-  for (const field of ["defaultEnabled", "async", "isolate"] as const) {
+  for (const field of ["defaultEnabled", "enableOnCorporate", "async", "isolate"] as const) {
     if (entry[field] !== undefined && typeof entry[field] !== "boolean") {
       throw new Error(`${where} (${id}): ${field} must be a boolean or omitted`);
     }
@@ -291,13 +309,13 @@ export function resolveManifest(
   }
 
   const enabled = new Set(overlay?.enabled ?? []);
-  const offByDefault = hooks.filter((entry) => entry.defaultEnabled === false && !enabled.has(entry.id));
+  const offByDefault = hooksOffByDefault(repoRoot, hooks, enabled);
 
   return {
     hooks,
     disabledByOverlay: [...disabled],
     enabledByOverlay: [...enabled],
-    offByDefault: offByDefault.map((entry) => entry.id),
+    offByDefault,
     overrides,
   };
 }

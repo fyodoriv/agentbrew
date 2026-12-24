@@ -4,12 +4,13 @@
 # **Hook**: issue-work-machine-label
 # **Event**: PostToolUse on Bash
 # **Verdict**: warn (context only, and only when the label could not be added)
-# **Source rule**: CONTRIBUTING.md "`from-work-machine`" (issue 2682)
+# **Source rule**: CONTRIBUTING.md "from-work-machine" (issue 2682)
 #
 # On a corporate machine, adds the from-work-machine label to each issue that an
 # agent just opened with `gh issue create` in one of the owner's repos. It runs
 # after the create, so the label can never stop the filing. It reads the issue URL
 # that gh printed. Role, owner and label rules live in lib/work-machine-label.sh.
+# Off by default; on by itself on a corporate machine (manifest enableOnCorporate).
 # Bypass: HOOK_BYPASS_ISSUE_WORK_MACHINE_LABEL=1.
 # Test: bash issue-work-machine-label.test.sh
 

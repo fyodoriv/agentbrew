@@ -32,8 +32,16 @@ Never create or edit `TASKS.md`, even if a stale copy exists.
   `- **Success**: …`, `- **Pivot**: …`, `- **Anchor**: …`.
 - Priority: one label, `priority/P0` to `priority/P3`.
 - Claim: run `node ~/.agents/skills/task-claim/scripts/task-claim.mjs claim <N>`
-  (skill `task-claim`) from the repo's checkout. Exit 1: another session has the
-  task, so pick another. Then `gh issue edit <N> --add-assignee @me`.
+  (skill `task-claim`) from the repo's checkout, with the issue number.
+  Exit 3: another session has the task, so pick another. Any other non-zero
+  exit is an error (exit 1: install it with `agentbrew install task-claim`):
+  stop and report it.
+- After you win, list the open PRs that close the issue:
+  `gh pr list --state open --limit 200 --json number,closingIssuesReferences --jq '.[] | select(any(.closingIssuesReferences[]; .number == <N>)) | .number'`.
+  If there is one that you were not asked to resume, run `release <N>` and pick
+  another task. Else run `gh issue edit <N> --add-assignee @me`.
+- Run `renew <N>` at each milestone and before you open the PR (exit 3: stop).
+  Run `release <N>` when you give the task up, and after its PR merges.
 - Update (next step, blocker, PR link): `gh issue comment <N> --body "…"`.
 - Close: put `Closes #N` in the PR body. The merge closes the issue.
   With no PR: `gh issue close <N> --comment "<evidence>"`.

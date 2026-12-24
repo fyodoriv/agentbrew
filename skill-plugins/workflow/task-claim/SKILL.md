@@ -17,16 +17,30 @@ commit sits on the default branch and changes no file.
 Run from a checkout of the repo that holds the task:
 
 ```sh
-node <skill-dir>/scripts/task-claim.mjs claim <issue number or task ID>
+node <skill-dir>/scripts/task-claim.mjs claim <issue number>
 ```
+
+For a GitHub issue, always use the number. Use a task ID only when there is
+no issue: two names for one task give two claims.
 
 | Exit | Meaning | What you do |
 |---|---|---|
 | 0 | You hold the task. | Start work. |
-| 1 | A live claim exists. | Pick another task. Do not start this one. |
-| 2 | The claim failed (no session id, no access, no network). | Report the error. Do not treat the task as yours. |
+| 3 | A live claim exists. | Pick another task. Do not start this one. |
+| 2 or other | The claim failed (no session id, no access, no network; 1: the script is missing or broke). | Stop and report the error. Do not treat the task as yours. |
 
-After you win on GitHub Issues, you can also run
+After you win, check for an open PR that closes the issue. A claim can have
+expired while its PR waits:
+
+```sh
+gh pr list --state open --limit 200 --json number,closingIssuesReferences \
+  --jq '.[] | select(any(.closingIssuesReferences[]; .number == <N>)) | .number'
+```
+
+If there is one, do not start a second PR: run `release <N>` and pick another
+task, unless that PR is the work you were asked to resume.
+
+On GitHub Issues, you can also run
 `gh issue edit <N> --add-assignee @me`, so people see the task is taken.
 An assignee left by a dead session does not block a claim.
 
@@ -34,7 +48,7 @@ An assignee left by a dead session does not block a claim.
 
 - A claim expires after 240 minutes (`--ttl-minutes`). A dead session needs
   no cleanup: the next `claim` takes the task over.
-- Run `renew <task>` at each milestone and before you open the PR. Exit 1
+- Run `renew <task>` at each milestone and before you open the PR. Exit 3
   means another session took the task: stop, and do not open a second PR.
 - Run `release <task>` when you give the task up, and after its PR merges.
   Keep the claim while your PR is open.
@@ -46,6 +60,10 @@ The script reads `TASK_CLAIM_SESSION`, `CLAUDE_CODE_SESSION_ID`, or
 you keep for the whole session. Parallel subagents can share a session id:
 give each one its own (`--session "<id>.<label>"`), or `renew` and `release`
 cannot tell them apart.
+
+The session id is visible to anyone who can read the repo: put no private name
+in it. Claims live on `origin`: in a fork checkout, pass `--remote` for the repo
+that holds the issue.
 
 ## For a person
 

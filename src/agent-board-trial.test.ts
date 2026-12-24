@@ -92,6 +92,9 @@ function on() {
   return trial("on", "--source", pinned);
 }
 
+// The viewer test downloads one pinned file before it runs the installer.
+const DOWNLOAD_AND_INSTALL_LIMIT_MS = 60_000;
+
 describe("agent board trial", () => {
   it("refuses a file that does not match the pinned hash and changes nothing", () => {
     const changed = join(home, "changed");
@@ -124,7 +127,7 @@ describe("agent board trial", () => {
     expect(existsSync(join(home, ".config/agentbrew/agent-board/web/index.html"))).toBe(true);
     expect(existsSync(join(home, ".config/agentbrew/agent-board/web/app.js"))).toBe(false);
     expect(JSON.parse(board("reader", "status", "--json").stdout)).toMatchObject({ status: "on" });
-  }, 60_000);
+  }, DOWNLOAD_AND_INSTALL_LIMIT_MS);
 
   it("turns on for a work machine too, and keeps the plain tool off PATH", () => {
     mkdirSync(join(home, ".config/agentbrew"), { recursive: true });

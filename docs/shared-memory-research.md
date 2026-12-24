@@ -195,3 +195,33 @@ rules sync path in a scratch HOME. A synthetic external renderer supplies
 the primary hosts' delegated output. The test checks
 selected rule content on both hosts, preserves host-local notes, and never
 reads an account or a real message, document, email, or meeting body.
+
+## Daemon memory use
+
+The daemon sets `MCP_MEMORY_ONNX_PROVIDERS=CPUExecutionProvider`. Upstream picks
+CoreML first on a Mac. One daemon on CoreML held 3.1 GB after a day, almost all
+of it heap (#2671).
+
+A test on 2026-12-24 used the pinned service, its real model, synthetic text and
+no database:
+
+| Provider | Memory after 600 calls of mixed lengths | Time for the 600 calls |
+|---|---|---|
+| CoreML | 1.2 to 1.7 GB | 144 s |
+| CPU | 225 MB | 19 s |
+
+Search results did not change. For 500 synthetic documents and 100 queries, the
+top 5 matched in every query, with the stored vectors from either provider. So
+old vectors need no rebuild, and there is no memory cap or restart rule.
+
+To read the live daemon, take its footprint every 5 minutes for 24 hours. This
+reads process counters only. `ps` RSS leaves out compressed memory, so use
+`footprint`:
+
+```bash
+for _ in $(seq 288); do
+  footprint "$(pgrep -f 'bin/memory server --streamable-http')" |
+    awk '/ phys_footprint:/ {print $2, $3}'
+  sleep 300
+done | tee memory-footprint.txt
+```

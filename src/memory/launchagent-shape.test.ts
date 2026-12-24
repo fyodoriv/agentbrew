@@ -52,6 +52,11 @@ describe("classifyMemoryDaemonPlist", () => {
     expect(shape(withoutEnvKey("MCP_BOOTSTRAP_MAX_TOKENS"))).toBe("older");
   });
 
+  it("pins embeddings to the CPU and upgrades a plist without that pin (#2671)", () => {
+    expect(plist().EnvironmentVariables).toHaveProperty("MCP_MEMORY_ONNX_PROVIDERS", "CPUExecutionProvider");
+    expect(shape(withoutEnvKey("MCP_MEMORY_ONNX_PROVIDERS"))).toBe("older");
+  });
+
   it("blocks a plist that lacks a key agentbrew did not add later", () => {
     for (const key of ["MCP_MEMORY_STORAGE_BACKEND", "MCP_EMBEDDING_MODEL", "MCP_BACKUP_ENABLED"]) {
       expect(shape(withoutEnvKey(key))).toEqual({ foreign: `environment ${key} is missing` });

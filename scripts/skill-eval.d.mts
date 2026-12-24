@@ -31,6 +31,7 @@ export interface Answer {
 export interface Score {
   passRate: number | null;
   pass3: number | null;
+  pass3Cases: number;
   cases: number;
   met: number;
   graded: number;
@@ -70,7 +71,12 @@ export function answer(options: {
   bin?: string;
 }): { output?: string; error?: string };
 export function toAnswers(rows: unknown[]): Answer[];
-export function summarize(answers: Answer[]): { skills: SummaryRow[]; total: SummaryRow; repeats: SummaryRow[] };
+export function summarize(answers: Answer[]): {
+  grader_checked: boolean;
+  skills: SummaryRow[];
+  total: SummaryRow;
+  repeats: SummaryRow[];
+};
 export function evaluationEvents(
   answers: Answer[],
 ): { name: string; attributes: Record<string, string | number | boolean | undefined> }[];

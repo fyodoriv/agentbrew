@@ -313,9 +313,11 @@ const allThree = ({ tries, passed }) => (passed * (passed - 1) * (passed - 2)) /
 function score(answers) {
   const cases = [...byCase(answers).values()];
   const grades = answers.flatMap((a) => a.grades);
+  const repeated = cases.filter((c) => c.tries >= 3);
   return {
     passRate: percent(cases.map((c) => c.passed / c.tries)),
-    pass3: percent(cases.filter((c) => c.tries >= 3).map(allThree)),
+    pass3: percent(repeated.map(allThree)),
+    pass3Cases: repeated.length,
     cases: cases.length,
     met: grades.filter((g) => g.pass).length,
     graded: grades.length,
@@ -356,7 +358,8 @@ function inBothArms(answers, keep) {
   return answers.filter((a) => withSet.has(caseKey(a)) && withoutSet.has(caseKey(a)));
 }
 
-const difference = (a, b) => (a === null || b === null ? null : Math.round((a - b) * 10) / 10);
+/** Subtracts the exact shares: two rounded percents can be 0.1 off. */
+const difference = (a, b) => (a.graded && b.graded ? points(a.met / a.graded - b.met / b.graded) : null);
 
 function summaryRow(skill, paired) {
   // A try with an unjudged expectation is neither passed nor failed: it leaves both arms.
@@ -378,7 +381,7 @@ function summaryRow(skill, paired) {
     ...arms,
     gain_points: percent(differences),
     interval: interval(differences),
-    expectation_points: difference(arms.with.percent, arms.without.percent),
+    expectation_points: difference(arms.with, arms.without),
     unjudgedCases: byCase(paired.filter((a) => a.grades.some((g) => g.pass === null))).size,
     allCases: byCase(paired).size,
   };
@@ -393,7 +396,8 @@ export function summarize(answers) {
   const row = (label, keep) => summaryRow(label, paired.filter(keep));
   const skills = [...new Set(answers.map((a) => a.skill))].map((name) => row(name, (a) => a.skill === name));
   const repeats = [...new Set(answers.map((a) => a.repeat))].map((n) => row(`repeat ${n}`, (a) => a.repeat === n));
-  return { skills, total: row("total", () => true), repeats };
+  // `jq .summary` must say what the printed `unchecked` says.
+  return { grader_checked: false, skills, total: row("total", () => true), repeats };
 }
 
 /** Each grade as an OpenTelemetry `gen_ai.evaluation.result` event; `skill_eval.*` says which grade it is. */
@@ -439,7 +443,8 @@ function detailLines(r) {
   const met = (s) => `${scored(s.percent)} (${s.met}/${s.graded})`;
   const gap = scored(r.expectation_points, " points");
   return [
-    `  pass^3 (3 tries all pass): with ${scored(r.with.pass3)}, without ${scored(r.without.pass3)}`,
+    `  pass^3 (3 tries all pass): with ${scored(r.with.pass3)}, without ${scored(r.without.pass3)} ` +
+      `(covers ${r.with.pass3Cases} of ${r.allCases} case(s))`,
     `  expectations met: with ${met(r.with)}, without ${met(r.without)}, difference ${gap}`,
   ];
 }

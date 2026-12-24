@@ -209,6 +209,45 @@ describe("cases and summary", () => {
     expect(summarize(toAnswers(rowsOf(twice))).total.interval).toEqual([0, 66.7]);
   });
 
+  it("gives the exact seeded interval of 5 cases, whatever Math.random does", () => {
+    /** Tries passed out of 3: the differences are 1, 2/3, 1/3, 0 and -1/3. */
+    const passed = [
+      [3, 0],
+      [2, 0],
+      [1, 0],
+      [0, 0],
+      [0, 1],
+    ];
+    const tries = (n: number) => [0, 1, 2].map((i) => [i < n]);
+    const rows = rowsOf(passed.map(([a, b]) => ({ with: tries(a), without: tries(b) })));
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      expect(summarize(toAnswers(rows)).total.interval).toEqual([-6.7, 73.3]);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it("gives no pass^3 for a case with exactly 2 whole tries, and says what it covers", () => {
+    const cases = [
+      { with: [[true], [true], [true]], without: [[true], [true], [true]] },
+      { with: [[true], [false], [null]], without: [[false], [false], [false]] },
+    ];
+    const summary = summarize(toAnswers(rowsOf(cases)));
+    expect(summary.total.with).toMatchObject({ pass3: 100, pass3Cases: 1 });
+    expect(formatSummary(summary)).toContain("(covers 1 of 2 case(s))");
+    const alone = summarize(toAnswers(rowsOf(cases.slice(1))));
+    expect(alone.total.with).toMatchObject({ passRate: 50, pass3: null, pass3Cases: 0 });
+    expect(alone.grader_checked).toBe(false);
+  });
+
+  it("takes the difference of expectations from the exact shares", () => {
+    const rows = rowsOf([
+      { with: [[true, true, true, true, true, false]], without: [[true, true, true, true, false, false]] },
+    ]);
+    expect(summarize(toAnswers(rows)).total.expectation_points).toBe(16.7);
+  });
+
   it("leaves a try with an unjudged expectation out of both sides", () => {
     const cases = [
       { with: [yes, [true, null]], without: [no, [false, false]] },
@@ -315,6 +354,7 @@ describe("the command", () => {
       expect(printed).toContain("ungraded expectations: with 1, without 1");
       const record = JSON.parse(readFileSync(out, "utf-8"));
       expect(record.noScore).toEqual([]);
+      expect(record.summary.grader_checked).toBe(false);
       expect(record.summary.total).toMatchObject({ gain_points: 0, interval: null, with: { pass3: null } });
       expect(record.events).toHaveLength(6);
     },

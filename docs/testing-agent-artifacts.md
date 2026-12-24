@@ -105,10 +105,13 @@ npm run eval:skills -- --skill-dir ../other-repo/skills/my-skill --list
   tries of one case are not independent. It needs 2 cases. The seed is fixed.
 - **pass^3.** The chance that 3 tries of a case all pass, as in
   [tau-bench](https://arxiv.org/abs/2406.12045). It needs `--repeat 3` or more.
+  A case with under 3 whole tries is not covered; the printed line and
+  `pass3Cases` say how many cases are.
 - **Second line.** The share of expectations met is always shown. A case with
   many checks can fail in both arms and hide a real gain.
 - **`unchecked`.** No person has compared the grader with their own verdicts,
-  so each score says `unchecked`.
+  so each printed score says `unchecked` and `summary` holds
+  `grader_checked: false`.
 - **Run record.** `summary` holds `gain_points`, `interval` and `pass3`.
   `events` holds each verdict in the shape of the OpenTelemetry event
   [`gen_ai.evaluation.result`](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/registry/events/gen_ai.evaluation.result.md);

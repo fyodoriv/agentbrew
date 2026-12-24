@@ -260,6 +260,66 @@ sub watcher_limit {
   return sprintf '%.0f', $longest > 9_000_000_000_000 ? 9_000_000_000_000 : $longest;
 }
 
+# The longest time the command can spend in `sleep` inside its loops:
+# whole seconds, or `unbounded` for a polling `until`/`while` loop. A lone
+# `&` prints `background`, so a detached watcher is never counted.
+sub sleep_loop_seconds {
+  my $code = $out;
+  $code =~ s/\n/;/g;
+  return 'background' if ($code =~ s/&&|>&|<&|&>|\|&//gr) =~ /&/;
+  my $position = qr/(?:^|[;&|({!]|(?<![\w-])(?:do|then|else)(?=\s))\s*/;
+  my %scale = ('' => 1, s => 1, m => 60, h => 3600, d => 86400);
+  my (@open, $total);
+  $total = 0;
+  while ($code =~ /${position}(?:(until|while|for)(?![\w-])|(done)(?=[\s;&|)<>}]|$)|sleep[ \t]+([^\s;&|()<>}]+))/g) {
+    my ($loop, $done, $pause) = ($1, $2, $3);
+    if (defined $done) { pop @open; next; }
+    if (defined $loop) {
+      my $head = substr($code, pos($code));
+      # `while read` walks its input; it does not poll.
+      push @open, $loop eq 'for' ? for_count($head)
+        : $loop eq 'while' && $head =~ /\A\s+(?:[A-Za-z_]\w*=\S*\s+)*read\s/ ? 1
+        : 'unbounded';
+      next;
+    }
+    next unless @open;
+    return 'unbounded' if $pause eq 'infinity' || grep { $_ eq 'unbounded' } @open;
+    next unless $pause =~ /\A(\d*\.?\d+)([smhd]?)\z/;
+    my $seconds = $1 * $scale{$2};
+    $seconds *= $_ for @open;
+    $total += $seconds;
+  }
+  # Stay in the shell's integer range.
+  return sprintf '%.0f', $total > 9_000_000_000 ? 9_000_000_000 : $total;
+}
+
+# Iterations of the `for` header that starts $head. A list the text does not
+# show, such as a variable or a glob, counts as one.
+sub for_count {
+  my ($head) = @_;
+  if ($head =~ /\A\s*\(\(/) {
+    return 'unbounded' if $head =~ /\A\s*\(\(\s*;\s*;\s*\)\)/;
+    return 1 unless $head =~ /\A\s*\(\(\s*\w+\s*=\s*(\d+)\s*;\s*\w+\s*(<=?)\s*(\d+)\s*;/;
+    return range_count($1, $2 eq '<' ? $3 - 1 : $3);
+  }
+  return 1 unless $head =~ /\A\s+\w+\s+in\s+([^;]*)/;
+  my $list = $1;
+  return range_count($1, $2) if $list =~ /\A\{(\d+)\.\.(\d+)\}\s*\z/;
+  if ($list =~ /\A(?:\$\(|`)\s*seq\s+(\d+)(?:\s+(\d+))?(?:\s+(\d+))?\s*[)`]\s*\z/) {
+    return range_count(1, $1) unless defined $2;
+    return range_count($1, $2) unless defined $3;
+    return $2 ? int(range_count($1, $3) / $2) : 1;
+  }
+  return 1 if $list =~ /[\$`*?{]/;
+  my @words = split ' ', $list;
+  return scalar(@words) || 1;
+}
+
+sub range_count {
+  my ($from, $to) = @_;
+  return $to >= $from ? $to - $from + 1 : 1;
+}
+
 if ($gh) {
   if ($gh_file) {
     my $file_body = pr_file_heredoc($ARGV[1]);
@@ -273,6 +333,8 @@ if ($gh) {
   }
 } elsif ($watcher) {
   print watcher_limit($ARGV[1]);
+} elsif (@ARGV && $ARGV[0] eq '--sleep-loop-seconds') {
+  print sleep_loop_seconds();
 } elsif (@ARGV && $ARGV[0] eq '--sleep-loop-signal') {
   # Same command-position heuristic as poll-loop-hint, not a shell grammar.
   # A `sleep` counts only while a loop is open: each loop keyword opens one

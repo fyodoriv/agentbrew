@@ -15,7 +15,7 @@ agents can see which steps are slow and which slow steps repeat.
 | `~/.config/agentbrew/scripts/agent-perf.mjs` | Reads the log: `report`, `brief`, `statusline`, `turn`. |
 | Hook `perf-brief` (SessionStart) | Gives the agent the project's 7-day brief and a safe iteration hint when data exists. |
 | Hook `perf-task-review` (Stop, opt-in) | Asks for a "Time review" after a long turn. Enable it in the hooks overlay `enabled:` list. |
-| Hook `poll-loop-hint` (PreToolUse Bash, opt-in) | Hints at a background run or a blocking wait when a command polls with a `sleep` loop. Enable it in the hooks overlay `enabled:` list. |
+| Hook `poll-loop-hint` (PreToolUse Bash, opt-in) | Refuses a foreground `sleep` loop that can run over 60 seconds, and hints at a background wait on a shorter one. Enable it in the hooks overlay `enabled:` list. |
 | Claude Code `statusLine` | Shows session time, tool time, and the slowest step. |
 | Skill `perf-review` | Tells an agent how to read the report and when to file a speedup task. |
 
@@ -280,8 +280,8 @@ loop's `done`. Each loop keyword opens a loop and each `done` closes the
 newest one, so a sleep after the loop ends does not count. Quotes,
 comments and heredoc bodies are removed. This is not a shell grammar; it
 does not prove execution or causal polling. Until/while takes precedence
-when both signals occur. The hint still warns
-only on until/while; observing for/sleep does not add a warning.
+when both signals occur. These enums only
+describe syntax; the hook decides on the length of the sleeps (below).
 
 `shellMode` is foreground or background only when the payload explicitly
 sets the Boolean `run_in_background`; otherwise it is unknown. Raw commands
@@ -308,26 +308,28 @@ absent aliases, partial cohorts, or an unavailable timeout-rate guard.
 The time review on 2026-10-18 found that foreground `until` loops were the
 most expensive recurring step: an agent that polls with `sleep` waits until
 the loop ends or the call times out. The opt-in hook `poll-loop-hint`
-(PreToolUse, Bash) does not read the log. It fires before such a call and
-adds a hint as `additionalContext`. It never blocks.
+(PreToolUse, Bash) does not read the log. It fires before such a call.
 
-- It fires when an `until` or `while` loop in command position has a `sleep`
-  command before its `done`. A `sleep` after the loop ends gets no hint.
-- It stays silent for loops without `sleep`, for `run_in_background: true`
-  calls, and for the words inside quotes, comments, or heredoc bodies.
+- It refuses a loop whose `sleep` calls can add up to more than 60 seconds:
+  any `until` or `while` loop, or a `for` loop whose count times sleep is
+  over 60. A `for` list that the command text does not show (a variable or a
+  glob) counts as one item. `while read` counts as one item too.
+- The refusal names the background wait: the same command with
+  `run_in_background: true`, or
+  `hooks/lib/ci-watch-fail-fast.sh <run-id>` in the background for CI.
+- A shorter `until` or `while` loop, or a call with a Bash `timeout` of
+  60000 ms or less, gets only a hint as `additionalContext`.
+- It never refuses `run_in_background: true` calls or commands that detach
+  with `&`. A single `sleep` outside a loop is allowed, and so is a `sleep`
+  after the loop's `done`.
+- Words inside quotes, comments, or heredoc bodies do not count.
   `hooks/lib/shell-code-only.pl` strips those parts first. A loop inside
   `bash -c '...'` is quoted text, so the hook misses it.
-- The hint names three cheaper waits: run the command with
-  `run_in_background: true` and wait for the completion notice; use a
-  wait that ends on the first failure, such as
-  `hooks/lib/ci-watch-fail-fast.sh <run-id>` on the CI run for your head
-  commit, or `wait <pid>`; or raise the
-  poll interval and cap the total time.
 - Turn it on with `- poll-loop-hint` under `enabled:` in
   `~/.config/agentbrew/hooks-overlay/manifest.yaml`, then run
   `agentbrew sync`. Bypass: `HOOK_BYPASS_POLL_LOOP_HINT=1`.
-- Check the effect with the `until <arg>` line of the time review 7 days
-  after you turn it on.
+- Check the effect with row G02 of `bash revamp/usage-gaps.sh` 7 days after
+  the change is synced.
 
 ## Status line
 

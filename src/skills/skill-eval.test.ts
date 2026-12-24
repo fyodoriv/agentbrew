@@ -7,6 +7,7 @@ import {
   answer,
   childEnv,
   claudeArgs,
+  evaluationEvents,
   FRAME,
   findGaps,
   foreignEmails,
@@ -179,25 +180,76 @@ describe("cases and summary", () => {
     expect(() => loadCases(resolveSkill(dir))).toThrow(/refused/);
   });
 
-  it("scores both arms on the same expectations and counts ungraded ones per arm", () => {
-    const summary = summarize(
-      toAnswers([
-        resultRow("with", 1, [true, true, null]),
-        resultRow("without", 1, [true, false, false]),
-        resultRow("with", 2, [true]),
-        resultRow("without", 2, [false]),
-      ]),
+  /** A case lists its tries per arm; a try lists the verdicts of its expectations. */
+  type Tries = (boolean | null)[][];
+  function rowsOf(cases: { with: Tries; without: Tries }[]) {
+    return cases.flatMap((item, i) =>
+      (["with", "without"] as const).flatMap((arm) => item[arm].map((passes) => resultRow(arm, i + 1, passes))),
     );
-    expect(summary.total.with).toMatchObject({ met: 3, graded: 3, ungraded: 1, casesPassed: 1, cases: 1 });
-    expect(summary.total.without).toMatchObject({ met: 1, graded: 3, ungraded: 0, casesPassed: 0, cases: 1 });
-    expect(summary.total.delta).toBe(66.7);
+  }
+  const yes = [true, true];
+  const no = [true, false];
+  /** Case 1: 3 of 3 tries against 1 of 3. Case 2: 2 of 3 on both sides. */
+  const fixture = [
+    { with: [yes, yes, yes], without: [yes, no, no] },
+    { with: [[true], [true], [false]], without: [[true], [false], [true]] },
+  ];
+
+  it("counts whole cases: the known gain, interval and pass^3 of 2 cases and 3 repeats", () => {
+    const { total } = summarize(toAnswers(rowsOf(fixture)));
+    expect(total.with).toMatchObject({ passRate: 83.3, pass3: 50, cases: 2, met: 8, graded: 9 });
+    expect(total.without).toMatchObject({ passRate: 50, pass3: 0, cases: 2, met: 6, graded: 9 });
+    expect(total.gain_points).toBe(33.3);
+    expect(total.interval).toEqual([0, 66.7]);
+    expect(total.expectation_points).toBe(22.2);
+  });
+
+  it("resamples cases, so more tries of the same cases do not narrow the interval", () => {
+    const twice = fixture.map((c) => ({ with: [...c.with, ...c.with], without: [...c.without, ...c.without] }));
+    expect(summarize(toAnswers(rowsOf(twice))).total.interval).toEqual([0, 66.7]);
+  });
+
+  it("leaves a try with an unjudged expectation out of both sides", () => {
+    const cases = [
+      { with: [yes, [true, null]], without: [no, [false, false]] },
+      { with: [yes], without: [no] },
+    ];
+    const summary = summarize(toAnswers(rowsOf(cases)));
+    expect(summary.total.with).toMatchObject({ met: 4, graded: 4, ungraded: 1, passRate: 100, pass3: null });
+    expect(summary.total.without).toMatchObject({ met: 2, graded: 4, ungraded: 0, passRate: 0 });
+    expect(summary.total).toMatchObject({ gain_points: 100, unjudgedCases: 1, allCases: 2 });
     expect(formatSummary(summary)).toContain("ungraded expectations: with 1, without 0");
+  });
+
+  it("marks every printed score unchecked", () => {
+    const printed = formatSummary(summarize(toAnswers(rowsOf(fixture))));
+    expect(printed).toContain("gain 33.3 points unchecked (95% interval 0 to 66.7; 2 case(s))");
+    expect(printed).toContain("pass^3 (3 tries all pass): with 50% unchecked, without 0% unchecked");
+    expect(printed).toContain("expectations met: with 88.9% unchecked (8/9), without 66.7% unchecked (6/9)");
+    // "95% interval" is the only number with a unit that is not a score.
+    expect(printed.replaceAll("95% interval", "").match(/\d(%| points)(?! unchecked)/g)).toBeNull();
+  });
+
+  it("writes each grade as a gen_ai.evaluation.result event", () => {
+    const [met, failed, ungraded] = evaluationEvents(toAnswers([resultRow("with", 1, [true, false, null])]));
+    expect(met.name).toBe("gen_ai.evaluation.result");
+    expect(met.attributes).toMatchObject({
+      "gen_ai.evaluation.name": "skill_expectation",
+      "gen_ai.evaluation.score.value": 1,
+      "gen_ai.evaluation.score.label": "pass",
+      "skill_eval.arm": "with",
+    });
+    expect(failed.attributes).toMatchObject({ "gen_ai.evaluation.score.value": 0 });
+    expect(ungraded.attributes).toMatchObject({ "error.type": "grader_error" });
+    expect(Object.keys(ungraded.attributes)).not.toContain("gen_ai.evaluation.score.value");
   });
 
   it("gives no score above ten ungraded expectations", () => {
     const rows = (failures: number) => [
       resultRow("with", 1, [true, ...Array(failures).fill(null)]),
       resultRow("without", 1, [false, ...Array(failures).fill(true)]),
+      resultRow("with", 2, [true]),
+      resultRow("without", 2, [false]),
     ];
     expect(noScoreReasons([], summarize(toAnswers(rows(10))).total)).toEqual([]);
     expect(noScoreReasons([], summarize(toAnswers(rows(11))).total)[0]).toMatch(/11 ungraded/);
@@ -258,9 +310,13 @@ describe("the command", () => {
       const out = join(scratch, "full.json");
       const { code, printed } = run(["--skill-dir", dir, "--grader", `file://${grader}`, "--out", out]);
       expect(code).toBe(0);
-      expect(printed).toContain("total: with 50% (1/2, 1/1 cases), without 50% (1/2, 1/1 cases)");
+      expect(printed).toContain("total: cases passed with 100% unchecked, without 100% unchecked, gain 0 points");
+      expect(printed).toContain("cases with an unjudged check: 1 of 2");
       expect(printed).toContain("ungraded expectations: with 1, without 1");
-      expect(JSON.parse(readFileSync(out, "utf-8")).noScore).toEqual([]);
+      const record = JSON.parse(readFileSync(out, "utf-8"));
+      expect(record.noScore).toEqual([]);
+      expect(record.summary.total).toMatchObject({ gain_points: 0, interval: null, with: { pass3: null } });
+      expect(record.events).toHaveLength(6);
     },
     PROMPTFOO_RUN_LIMIT_MS,
   );
@@ -273,7 +329,7 @@ describe("the command", () => {
     expect(code).toBe(1);
     expect(printed).toContain("no score: 2 answer(s) missing or failed");
     expect(printed).toContain("missing: with command#2 repeat 1: no result");
-    expect(printed).not.toContain("difference");
+    expect(printed).not.toMatch(/gain|difference/);
     expect(JSON.parse(readFileSync(out, "utf-8")).summary).toBeNull();
   });
 

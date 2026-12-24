@@ -5,7 +5,9 @@
  * Runs the cases of a skill's evals/evals.json twice: once with SKILL.md in
  * the system prompt and once without it. promptfoo runs the matrix and grades
  * each expectation with a local model. This file adds only what promptfoo does
- * not have: an isolated `claude -p` provider and a with/without summary.
+ * not have: an isolated `claude -p` provider and a with/without summary. The
+ * score is the share of cases passed: a try passes only when every expectation
+ * passes, tries are averaged per case first, and then the cases.
  *
  * Usage: node scripts/skill-eval.mjs [--skill <name>]... [--skill-dir <path>]...
  *        [--case <id>] [--repeat <n>] [--model <id>] [--grader <provider>]
@@ -37,6 +39,9 @@ const ROLE_ADDRESS = /^(?:git|noreply)@/i;
 const EXECUTABLE_INPUT = /file:\/\/|^\s*package:|\{\{|\{%|\{#/;
 /** The pivot line of the pre-registration: more ungraded expectations than this means no score. */
 const MAX_UNGRADED = 10;
+/** No person has compared the grader with their own verdicts, so every score says so. */
+const UNCHECKED = "unchecked";
+const RESAMPLES = 10_000;
 /** Ollama holds its reply to this shape, so a verdict always has `pass`. */
 const VERDICT_SCHEMA = {
   type: "object",
@@ -242,7 +247,10 @@ export function promptfooConfig(cases, { model, grader, allowedSkills }) {
   };
 }
 
-const percent = (met, graded) => (graded ? Math.round((1000 * met) / graded) / 10 : null);
+const mean = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
+/** A share from 0 to 1 as a percent with one decimal; no values give no score. */
+const points = (share) => Math.round(share * 1000) / 10;
+const percent = (values) => (values.length ? points(mean(values)) : null);
 
 /** Fold promptfoo result rows into one record per answer. A grader failure is "ungraded", never "failed". */
 export function toAnswers(rows) {
@@ -286,63 +294,163 @@ export function findGaps(cases, answers, repeat) {
   });
 }
 
-function score(answers, dropped) {
-  const kept = answers.map((a) => a.grades.filter((_, i) => !dropped.has(`${caseKey(a)}/${i}`)));
-  const grades = kept.flat();
-  const met = grades.filter((g) => g.pass).length;
-  // A case with a dropped expectation was not fully checked: it is neither passed nor failed.
-  const whole = answers.filter((a, i) => a.grades.length && kept[i].length === a.grades.length);
+/** Tries grouped by case. A try passes only when every one of its expectations passes. */
+function byCase(answers) {
+  const cases = new Map();
+  for (const a of answers) {
+    const key = `${a.skill}/${a.id}`;
+    const found = cases.get(key) ?? { tries: 0, passed: 0 };
+    found.tries += 1;
+    if (a.grades.every((g) => g.pass)) found.passed += 1;
+    cases.set(key, found);
+  }
+  return cases;
+}
+
+/** pass^3 of tau-bench: the chance that 3 tries of a case all pass. A case needs 3 tries to count. */
+const allThree = ({ tries, passed }) => (passed * (passed - 1) * (passed - 2)) / (tries * (tries - 1) * (tries - 2));
+
+function score(answers) {
+  const cases = [...byCase(answers).values()];
+  const grades = answers.flatMap((a) => a.grades);
   return {
-    met,
+    passRate: percent(cases.map((c) => c.passed / c.tries)),
+    pass3: percent(cases.filter((c) => c.tries >= 3).map(allThree)),
+    cases: cases.length,
+    met: grades.filter((g) => g.pass).length,
     graded: grades.length,
-    percent: percent(met, grades.length),
-    casesPassed: whole.filter((a) => a.grades.every((g) => g.pass)).length,
-    cases: whole.length,
-    ungraded: answers.flatMap((a) => a.grades).filter((g) => g.pass === null).length,
+    percent: percent(grades.map((g) => Number(g.pass))),
+  };
+}
+
+/** mulberry32 with a fixed seed: the same answers always give the same interval. */
+function seededRandom(seed) {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
 /**
- * Per skill and in total. Both arms are scored on the same expectations: one
- * that the grader could not judge in either arm is dropped from both.
+ * 95% percentile bootstrap of the gain. It resamples cases, not tries: the tries
+ * of one case are not independent. One case says nothing about the spread.
+ */
+function interval(differences) {
+  if (differences.length < 2) return null;
+  const random = seededRandom(1);
+  const pick = () => differences[Math.floor(random() * differences.length)];
+  const means = Array.from({ length: RESAMPLES }, () => mean(differences.map(pick))).sort((a, b) => a - b);
+  return [means[Math.floor(RESAMPLES * 0.025)], means[Math.ceil(RESAMPLES * 0.975) - 1]].map(points);
+}
+
+const judged = (a) => a.grades.length > 0 && a.grades.every((g) => g.pass !== null);
+
+/** The answers whose try passes `keep` in both arms. */
+function inBothArms(answers, keep) {
+  const [withSet, withoutSet] = ARMS.map(
+    (arm) => new Set(answers.filter((a) => a.arm === arm && keep(a)).map(caseKey)),
+  );
+  return answers.filter((a) => withSet.has(caseKey(a)) && withoutSet.has(caseKey(a)));
+}
+
+const difference = (a, b) => (a === null || b === null ? null : Math.round((a - b) * 10) / 10);
+
+function summaryRow(skill, paired) {
+  // A try with an unjudged expectation is neither passed nor failed: it leaves both arms.
+  const whole = inBothArms(paired, judged);
+  const arms = Object.fromEntries(
+    ARMS.map((arm) => {
+      const grades = paired.filter((a) => a.arm === arm).flatMap((a) => a.grades);
+      const ungraded = grades.filter((g) => g.pass === null).length;
+      return [arm, { ...score(whole.filter((a) => a.arm === arm)), ungraded }];
+    }),
+  );
+  const [withCases, withoutCases] = ARMS.map((arm) => byCase(whole.filter((a) => a.arm === arm)));
+  const differences = [...withCases].map(([key, c]) => {
+    const other = withoutCases.get(key);
+    return c.passed / c.tries - other.passed / other.tries;
+  });
+  return {
+    skill,
+    ...arms,
+    gain_points: percent(differences),
+    interval: interval(differences),
+    expectation_points: difference(arms.with.percent, arms.without.percent),
+    unjudgedCases: byCase(paired.filter((a) => a.grades.some((g) => g.pass === null))).size,
+    allCases: byCase(paired).size,
+  };
+}
+
+/**
+ * Per skill, in total and per repeat. Both arms are scored on the same tries:
+ * one that is missing or unjudged in either arm is left out of both.
  */
 export function summarize(answers) {
-  const answered = (arm) => new Set(answers.filter((a) => a.arm === arm && !a.error).map(caseKey));
-  const [withSet, withoutSet] = ARMS.map(answered);
-  const paired = answers.filter((a) => withSet.has(caseKey(a)) && withoutSet.has(caseKey(a)));
-  const dropped = new Set(
-    paired.flatMap((a) => a.grades.flatMap((g, i) => (g.pass === null ? [`${caseKey(a)}/${i}`] : []))),
-  );
-  const row = (label, keep) => {
-    const arms = Object.fromEntries(
-      ARMS.map((arm) => [
-        arm,
-        score(
-          paired.filter((a) => a.arm === arm && keep(a)),
-          dropped,
-        ),
-      ]),
-    );
-    const delta =
-      arms.with.percent === null || arms.without.percent === null
-        ? null
-        : Math.round((arms.with.percent - arms.without.percent) * 10) / 10;
-    return { skill: label, ...arms, delta };
-  };
+  const paired = inBothArms(answers, (a) => !a.error);
+  const row = (label, keep) => summaryRow(label, paired.filter(keep));
   const skills = [...new Set(answers.map((a) => a.skill))].map((name) => row(name, (a) => a.skill === name));
   const repeats = [...new Set(answers.map((a) => a.repeat))].map((n) => row(`repeat ${n}`, (a) => a.repeat === n));
   return { skills, total: row("total", () => true), repeats };
 }
 
+/** Each grade as an OpenTelemetry `gen_ai.evaluation.result` event; `skill_eval.*` says which grade it is. */
+export function evaluationEvents(answers) {
+  return answers.flatMap((a) =>
+    a.grades.map((grade) => ({
+      name: "gen_ai.evaluation.result",
+      attributes: {
+        "gen_ai.evaluation.name": "skill_expectation",
+        ...(grade.pass === null
+          ? { "error.type": "grader_error" }
+          : {
+              "gen_ai.evaluation.score.value": Number(grade.pass),
+              "gen_ai.evaluation.score.label": grade.pass ? "pass" : "fail",
+            }),
+        "gen_ai.evaluation.explanation": grade.reason,
+        "skill_eval.skill": a.skill,
+        "skill_eval.case_id": a.id,
+        "skill_eval.repeat": a.repeat,
+        "skill_eval.arm": a.arm,
+        "skill_eval.expectation": grade.expectation,
+        "skill_eval.grader_checked": false,
+      },
+    })),
+  );
+}
+
 const ungradedLine = (total) => `ungraded expectations: with ${total.with.ungraded}, without ${total.without.ungraded}`;
 
+const scored = (value, unit = "%") => (value === null ? "n/a" : `${value}${unit} ${UNCHECKED}`);
+
+/** The main line: the share of cases passed on each side, the gain, and how sure it is. */
+function gainLine(r) {
+  const spread = r.interval ? `${r.interval[0]} to ${r.interval[1]}` : "n/a, needs 2 cases";
+  return (
+    `${r.skill}: cases passed with ${scored(r.with.passRate)}, without ${scored(r.without.passRate)}, ` +
+    `gain ${scored(r.gain_points, " points")} (95% interval ${spread}; ${r.with.cases} case(s))`
+  );
+}
+
+/** pass^3 and the share of expectations, which is always shown beside the main line. */
+function detailLines(r) {
+  const met = (s) => `${scored(s.percent)} (${s.met}/${s.graded})`;
+  const gap = scored(r.expectation_points, " points");
+  return [
+    `  pass^3 (3 tries all pass): with ${scored(r.with.pass3)}, without ${scored(r.without.pass3)}`,
+    `  expectations met: with ${met(r.with)}, without ${met(r.without)}, difference ${gap}`,
+  ];
+}
+
 export function formatSummary({ skills, total, repeats }) {
-  const line = (r) => {
-    const cell = (s) => `${s.percent ?? "n/a"}% (${s.met}/${s.graded}, ${s.casesPassed}/${s.cases} cases)`;
-    return `${r.skill}: with ${cell(r.with)}, without ${cell(r.without)}, difference ${r.delta ?? "n/a"} points`;
-  };
-  const rows = [...skills, total, ...(repeats.length > 1 ? repeats : [])].map(line);
-  return [...rows, `${ungradedLine(total)} (each is dropped from both arms)`].join("\n");
+  return [
+    ...[...skills, total].flatMap((r) => [gainLine(r), ...detailLines(r)]),
+    ...(repeats.length > 1 ? repeats.map(gainLine) : []),
+    `cases with an unjudged check: ${total.unjudgedCases} of ${total.allCases}`,
+    `${ungradedLine(total)} (each drops its try from both arms)`,
+  ].join("\n");
 }
 
 /** Why the run has no score. An empty list means the score stands. */
@@ -351,7 +459,7 @@ export function noScoreReasons(gaps, total) {
   return [
     ...(gaps.length ? [`${gaps.length} answer(s) missing or failed`] : []),
     ...(ungraded > MAX_UNGRADED ? [`${ungraded} ungraded expectations, the limit is ${MAX_UNGRADED}`] : []),
-    ...(!gaps.length && total.delta === null ? ["no expectation was graded in both arms"] : []),
+    ...(!gaps.length && total.gain_points === null ? ["no try was graded whole in both arms"] : []),
   ];
 }
 
@@ -449,7 +557,12 @@ export function main(argv, { promptfoo = runPromptfoo } = {}) {
     const noScore = noScoreReasons(gaps, summary.total);
     const { model, grader, repeat } = options;
     const record = { ranAt: new Date().toISOString(), model, grader, repeat, skipped, noScore, gaps };
-    writeRecord(options.out, { ...record, summary: noScore.length ? null : summary, answers });
+    writeRecord(options.out, {
+      ...record,
+      summary: noScore.length ? null : summary,
+      answers: answers.map(({ grades, ...kept }) => kept),
+      events: evaluationEvents(answers),
+    });
     console.log(`model ${model}, grader ${grader} (not yet checked against a person), ${repeat} repeat(s)`);
     if (noScore.length) {
       console.log(`no score: ${noScore.join("; ")}`);

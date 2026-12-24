@@ -22,7 +22,7 @@ WRAPPERS = {
     "time": "of", "nice": "n", "timeout": "ks", "gtimeout": "ks", "xargs": "IEnPLsda", "stdbuf": "ioe",
     "caffeinate": "tw", "heavy-run": "", "chronic": "", "noglob": "", "nocorrect": "",
 }
-STDIN_RUNNERS = {"at", "batch", "parallel", "tmux", "screen", "crontab", "ssh"}
+STDIN_RUNNERS = {"at", "batch", "parallel", "tmux", "screen", "crontab"}
 # `-c` here is an editor command, not shell text.
 EDITORS = {"vim", "nvim", "vi", "ex"}
 EDITOR_SPAWNS = re.compile(r":!|system\s*\(|job_?start|jobstart|:term|termopen")
@@ -166,14 +166,17 @@ class Scan:
                     continue
                 self.i += 1
                 finish()
-                parens.append(self.shell)
+                parens.append((self.shell, cases))
                 self.lexer.shells += 1
                 self.shell = command.shell = self.lexer.shells
             elif c == ")":
                 self.i += 1
-                if parens:
+                if parens and cases + case_step() <= parens[-1][1]:
                     finish()
-                    self.shell = command.shell = parens.pop()
+                    self.shell = command.shell = parens.pop()[0]
+                    continue
+                elif parens:
+                    finish()
                     continue
                 elif closer == ")" and cases + case_step() <= 0:
                     if heredocs:
@@ -205,25 +208,19 @@ class Scan:
                 self.word()
 
     def arithmetic(self):
-        """Read `((expr))`. Text that could be two subshells stays code."""
+        """Read `((expr))` as bash does: the second `(` must close right before the first."""
         if not self.at("(("):
             return False
-        depth, j = 0, self.i
+        depth, j = 0, self.i + 1
         while j < len(self.s):
             depth += {"(": 1, ")": -1}.get(self.s[j], 0)
             if not depth:
                 break
             j += 1
-        if depth or self.s[j - 1 : j + 1] != "))":
+        if depth or self.s[j + 1 : j + 2] != ")":
             return False
-        body = self.s[self.i + 2 : j - 1]
-        bare, found = body, 1
-        while found:
-            bare, found = re.subn(r"\$\([^()]*\)|`[^`]*`", "0", bare)
-        if "\n" in bare or re.search(r"[A-Za-z_]\w*\s+(?:[A-Za-z_$]|--?[A-Za-z])|&\s*$|;\s*\w+\s+\w", bare):
-            return False
-        self.substitutions(body)
-        self.i = j + 1
+        self.substitutions(self.s[self.i + 2 : j])
+        self.i = j + 2
         return True
 
     def substitutions(self, text):
@@ -555,14 +552,14 @@ def runs(command):
             if len(flag) == 2 and flag[1] in "bcDEeFIiJLlmOopQRSWw" and rest:
                 rest.pop(0)
         out.append(" ".join(w.text for w in rest[1:]))
-    elif (
-        name not in DATA | EDITORS | {"git", "gh"}
-        and not any(INTERPRETERS.match(base(w.text)) for w in words)
-        and not syntax_check(words)
-    ):
+    elif name not in DATA | EDITORS | {"git", "gh"} and not INTERPRETERS.match(name) and not syntax_check(words):
         at = shell_at(words)
         value = command_string(words[at or 0 :])
-        if at is None and value is None:
+        if at is None and value is not None:
+            before = words[: words.index(value)]
+            if any(INTERPRETERS.match(base(w.text)) for w in before) and name not in RUNNERS:
+                value = None
+        elif at is None:
             value = flag_value(words, r"--eval\Z|--exec\Z")
         if value is not None:
             out.append(value.text)
@@ -573,7 +570,7 @@ def tainted(word, anywhere):
     """A dynamic word can carry a start: a variable from anywhere, a substitution from its own text."""
     if not DYNAMIC.match(word.text):
         return False
-    if word.text.startswith(("$(", "`")):
+    if word.text.startswith(("$(", "`")) and not re.search(r"\$[\w{@*]", word.text):
         return bool(SUSPECT.search(word.text))
     return anywhere
 
@@ -590,7 +587,8 @@ def opaque(command, texts):
     if DYNAMIC.match(words[0].text):
         own = [w.text for w in words[1:]] + [body for _, body in command.docs]
         starters = any(re.search(r"\b(?:nohup|setsid|disown)\b", a) for a in command.values)
-        return starters or any(SUSPECT.search(t) for t in own) or command.piped and anywhere
+        reads_stdin = len(words) == 1 or words[1].text.startswith("-")
+        return starters or any(SUSPECT.search(t) for t in own) or command.piped and reads_stdin and anywhere
     if head in ("source", "."):
         path = words[1].text if len(words) > 1 else ""
         return anywhere and (not path or bool(DYNAMIC.match(path)) or path.startswith(("/dev/", "<(")))
@@ -611,7 +609,8 @@ def opaque(command, texts):
         return anywhere and (path.startswith(("/dev/", "<(")) or bool(DYNAMIC.match(path)))
     if any(w.text in ("--version", "--help") for w in words[at + 1 :]):
         return False
-    return anywhere and not command.docs
+    fed = command.piped or any(op.startswith("<") for op, _ in command.redirects)
+    return anywhere and not command.docs and (at == 0 or fed)
 
 
 def reads_stdin_as_shell(command):
@@ -742,7 +741,8 @@ def may_run_text(command):
     if name == "find":
         ran = [base(texts[i + 1]) for i, t in enumerate(texts[:-1]) if t in ("-exec", "-execdir", "-ok", "-okdir")]
         return any(program_name not in DATA for program_name in ran)
-    name = next((base(t) for t in texts if INTERPRETERS.match(base(t))), name)
+    if name not in RUNNERS | DATA:
+        name = next((base(t) for t in texts if INTERPRETERS.match(base(t))), name)
     if INTERPRETERS.match(name):
         code = flag_value(words, r"-[A-Za-z]*[ce]\Z|--eval\Z|--print\Z")
         return code is not None and bool(SUSPECT.search(code.text) and SPAWNS.search(code.text))
@@ -812,6 +812,11 @@ def files_run(lexer, written):
                 ran.add(base(script))
             elif (script and (DYNAMIC.match(script) or "*" in script)) or (not script and command.piped):
                 ran.update(files)
+        at = shell_at(words)
+        code = [w.text for w in words[1:]] if name == "eval" else []
+        if at is not None and (value := command_string(words[at:])):
+            code.append(value.text)
+        ran.update(f for f in files for text in code if f in text)
         if name in ("eval", "xargs") or name in RUNNERS:
             ran.update(named)
         elif named and name in ("cp", "mv", "ln", "install", "rsync"):

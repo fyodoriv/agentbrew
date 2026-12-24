@@ -398,6 +398,25 @@ check "interpreter behind a runner ok" 0 'uv run python -c "print(1 & 2)"' false
 check "git messages next to -c and stash ok" 0 'git -c user.name=x commit -m "R & D" && git stash push -m "R & D"' false
 check "tool output eval next to a query string ok" 0 'eval "$(brew shellenv)" && curl "https://x.test/?a=1&b=2"' false
 check "find with a data program ok" 0 "find . -name '*.md' -exec grep -l 'R&D' {} +" false
+# Holes the second review pass found.
+for hidden in \
+  "cat > job.sh <<'EOF'
+sleep 1 &
+EOF
+bash -c \"\$(cat job.sh)\"" \
+  "cat > job.sh <<'EOF'
+sleep 1 &
+EOF
+eval \"\$(<job.sh)\"" \
+  "C='sleep 1 &'; eval \"\$(echo \"\$C\")\"" \
+  "docker run --rm node sh -c 'sleep 1 &'" "bash -c 'sleep 1 &' node" \
+  "bash -c 'sleep 1 & command -v /usr/bin/python3'" "tmux new -d -s node 'sleep 1 &'" \
+  "((sleep 1 &) && (true))" "sleep 1 & (case x in x) wait;; esac)"; do
+  check "second review hole: ${hidden%%
+*}" 2 "$hidden" false
+done
+check "shell name as an argument ok" 0 'apt-get install -y zsh && pkill -f zsh; echo "R&D"' false
+check "ssh and a script behind a variable after a pipe ok" 0 'ls | head; ssh host uptime; $PY s.py; echo "R&D"' false
 # A command the parser cannot read is blocked.
 check "unclosed quote with an ampersand blocked" 2 "echo 'a & b" false
 [ "$FAIL" = 0 ] && echo "detached-start-needs-watch: all passed"

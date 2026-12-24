@@ -27,6 +27,8 @@ from board import (
     PIN_SHA256,
     KEEP_DAYS,
     PIN_URL,
+    WEB_PINS,
+    WEB_URL,
     SEEDER,
     THREADS,
     WRAPPER_MARK,
@@ -169,6 +171,30 @@ def fetch_tool(source: str) -> bytes:
     return payload
 
 
+def install_web(source: str) -> None:
+    """Put the pinned viewer files beside the tool. The board works without them."""
+    remote = source.startswith("https://")
+    target = trial_dir() / "web"
+    try:
+        for name, pin in WEB_PINS.items():
+            path = target / name
+            if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == pin:
+                continue
+            if remote:
+                with urllib.request.urlopen(f"{WEB_URL}/{name}", timeout=60) as response:
+                    payload = response.read(2_000_000)
+            else:
+                payload = (Path(source).parent / "web" / name).read_bytes()
+            if hashlib.sha256(payload).hexdigest() != pin:
+                raise BoardError(f"{name} does not match its pinned hash")
+            target.mkdir(mode=0o700, parents=True, exist_ok=True)
+            replace_file(path, payload, 0o600)
+    except (BoardError, OSError) as exc:
+        # A local --source without a web folder is normal; say nothing then.
+        if remote or isinstance(exc, BoardError):
+            print(f"agent-board trial: viewer files not installed: {exc}", file=sys.stderr)
+
+
 def wrapper_is_ours() -> bool:
     path = tool_path()
     return path.is_file() and WRAPPER_MARK.encode() in path.read_bytes()
@@ -236,6 +262,7 @@ def turn_on(source: str, sync: bool) -> list[str]:
         upstream_path().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Not executable: the plain tool must not be run by accident.
         replace_file(upstream_path(), payload, 0o600)
+    install_web(source)
     board_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
     seed_threads()
     purge()

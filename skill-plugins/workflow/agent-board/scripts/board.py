@@ -26,6 +26,16 @@ WRAPPER_MARK = "agentbrew agent-board wrapper"
 PIN_COMMIT = "c7a69979f53bb1c077199afa4b6e4738c2a48b6d"
 PIN_SHA256 = "7fd32053b7e6aa9c549c9e718793a2867eeb2cd51a088d2498f9a0739a4fdc41"
 PIN_URL = f"https://raw.githubusercontent.com/fstandhartinger/agent-message-board/{PIN_COMMIT}/bin/agent-board"
+# The page files of the upstream read-only viewer, from web/public at PIN_COMMIT.
+# agentbrew installs them and starts no server; the wrapper still has no `web`.
+WEB_URL = f"https://raw.githubusercontent.com/fstandhartinger/agent-message-board/{PIN_COMMIT}/web/public"
+WEB_PINS = {
+    "index.html": "9585828d97494abe4f008dc522f5f09d8dbf3843a813a997c47bf50e9c551931",
+    "app.js": "a0f56c585442d54f19d953ef4dbdbe1e3e3868372bae7e582ed58b652548f356",
+    "styles.css": "5790acdd9e8df6d41556ad403e70e194d517e27ef1c5282c679b5ccba5ea71b9",
+    "artifact-badges.js": "859b79a945418c7ae81e91d219008f20635810f3c5c679fec6a1cb6bb9458e23",
+    "artifact-badges.css": "993ccc7d7df8289a795bb557ed6b362134553673b66df26252545afc8ff48be3",
+}
 
 THREADS = {
     "broken-main": "Broken main",

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A new Claude Code or Codex chat starts with the shared memory profile. The
+  `session-memory-profile` hook loads it, with one retry, when memory is
+  enabled. A dead server gives one line and the chat goes on (#2702).
 - `agentbrew config set plannerModel|plannerEffort|implementerModel|implementerEffort|implementerAgents`
   names the worker models once. `quota-sprint` and the `run-goal` Orca recipes
   read them. `quota-sprint` no longer moves Claude workers to Opus while usage

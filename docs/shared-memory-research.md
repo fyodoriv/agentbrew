@@ -195,3 +195,49 @@ rules sync path in a scratch HOME. A synthetic external renderer supplies
 the primary hosts' delegated output. The test checks
 selected rule content on both hosts, preserves host-local notes, and never
 reads an account or a real message, document, email, or meeting body.
+
+## Search before a long debug
+
+The deployed instructions ask agents to run `memory_search` once, before a third
+try at the same failing step. It blocks nothing. The line lives in
+[`templates/AGENTS.md`](../templates/AGENTS.md), because the debugging skill in
+the catalog comes from another project. A hook is added only if the line is not
+enough.
+
+Count how often it happens, from this machine's Claude Code and Codex chats:
+
+```bash
+node scripts/count-memory-first-debug.mjs --until <rollout date>   # baseline
+node scripts/count-memory-first-debug.mjs --since <rollout date>   # after sync
+```
+
+It prints counts only: no path, command, or chat text.
+
+| Count | Meaning |
+|---|---|
+| `debugSessions` | Chats where one shell command failed twice with no success in between |
+| `searchedFirst` | A search came before the third failure of that command, or before its fix |
+| `searchedAfterSecond` | A search came after the second failure: the part the line can change |
+| `reachedThird` | The command failed a third time |
+
+Limits: the count can miss or over-count debugs. A changed command is a new
+attempt. A failing run piped into `tail` or `head` exits 0, so it is not counted
+as a failure or as a fix. Repeated CI polling (`gh pr checks` exits non-zero
+while pending) and one command run in two folders can count as a debug. A debug
+with no fix and no third failure stays open, so a much later search still counts. Codex scripts that run several commands, or print only a command's
+output, give no exit code and are not counted. OpenCode chats and Claude Code
+subagent chats are not read. A host
+with chats but `chatsWithCommands=0` means the script did not parse its format.
+
+Baseline, taken 2026-12-24 before the line was deployed:
+
+| Window | Chats | Debug sessions | Searched first |
+|---|---|---|---|
+| 2026-12-10 to 2026-12-24 | 869 | 4 | 2 (50%) |
+| All history | 1591 | 29 | 6 (21%) |
+
+Two weeks holds few debug sessions, so one session moves the share a lot. Read
+the counts with the percentage.
+
+Target: `searchedFirst` in 80% or more of debug sessions two weeks after
+rollout. Remove the line if the share did not rise.

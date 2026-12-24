@@ -154,42 +154,62 @@ function writerBytes(content: string): InstructionsWriterBytes & { written: numb
   return { ...bytes, written: bytes.instructions + bytes.catalogRules };
 }
 
-function printUncountedBytes(bytes: InstructionsWriterBytes): void {
-  console.error(
-    `      Not counted: owner rules ${bytes.ownerShared}, overlay rules ${bytes.overlayRules}, personal text ${bytes.ownerPersonal} bytes.`,
-  );
+/** Where the bytes of a deployed file come from. Printed on pass and on failure. */
+function printWriterSizes(agentName: string, path: string, bytes: InstructionsWriterBytes): void {
+  const parts = [
+    `template ${bytes.instructions}`,
+    `catalog rules ${bytes.catalogRules}`,
+    `owner rules ${bytes.ownerShared}`,
+    ...bytes.overlayBlocks.map((block) => `overlay ${block.id} ${block.bytes}`),
+    `personal text ${bytes.ownerPersonal}`,
+  ];
+  console.log(`  ${ICON_INFO} ${agentName} instructions, bytes: ${parts.join(", ")} (${path})`);
 }
 
-function readOverBudget(path: string): { content: string; bytes: ReturnType<typeof writerBytes> } | undefined {
-  const file = statSync(path, { throwIfNoEntry: false });
-  if (!file || file.size <= AGENTBREW_WRITTEN_BYTE_BUDGET) return undefined;
+interface MeasuredInstructions {
+  agentName: string;
+  content: string;
+  written: number;
+}
+
+/** Read one deployed file and print its sizes, once for each distinct text. */
+function measureInstructions(
+  agentName: string,
+  path: string,
+  measured: Map<string, MeasuredInstructions>,
+): MeasuredInstructions | undefined {
+  if (!statSync(path, { throwIfNoEntry: false })) return undefined;
   const content = readFileSync(path, "utf-8");
+  const seen = measured.get(content);
+  if (seen) return seen;
   const bytes = writerBytes(content);
-  return bytes.written > AGENTBREW_WRITTEN_BYTE_BUDGET ? { content, bytes } : undefined;
+  printWriterSizes(agentName, path, bytes);
+  const entry = { agentName, content, written: bytes.written };
+  measured.set(content, entry);
+  return entry;
+}
+
+function reportOverBudget(agentName: string, path: string, file: MeasuredInstructions): void {
+  const sameAs = file.agentName === agentName ? undefined : file.agentName;
+  console.error(
+    `  ${ICON_ERROR} ${agentName} global instructions: agentbrew wrote ${file.written} bytes > ${AGENTBREW_WRITTEN_BYTE_BUDGET} (${path})${sameAs ? `; same text as ${sameAs}` : ""}`,
+  );
+  if (!sameAs) printGlobalInstructionsOwners(file.content, path);
 }
 
 function lintGlobalInstructionBytes(): number {
   let errors = 0;
   const seen = new Set<string>();
-  const reported = new Map<string, string>();
+  const measured = new Map<string, MeasuredInstructions>();
   const state = loadState();
   if (state && !Array.isArray(state.agents)) return 0; // lintStateYaml reports malformed state.
   for (const { agentName, expandedPath } of getRulesFileTargets(state)) {
     if (seen.has(expandedPath)) continue;
     seen.add(expandedPath);
     try {
-      const over = readOverBudget(expandedPath);
-      if (!over) continue;
-      const { content, bytes } = over;
-      const sameAs = reported.get(content);
-      console.error(
-        `  ${ICON_ERROR} ${agentName} global instructions: agentbrew wrote ${bytes.written} bytes > ${AGENTBREW_WRITTEN_BYTE_BUDGET} (${expandedPath})${sameAs ? `; same text as ${sameAs}` : ""}`,
-      );
-      if (!sameAs) {
-        reported.set(content, agentName);
-        printUncountedBytes(bytes);
-        printGlobalInstructionsOwners(content, expandedPath);
-      }
+      const file = measureInstructions(agentName, expandedPath, measured);
+      if (!file || file.written <= AGENTBREW_WRITTEN_BYTE_BUDGET) continue;
+      reportOverBudget(agentName, expandedPath, file);
     } catch {
       console.error(`  ${ICON_ERROR} Cannot measure ${agentName} global instructions`);
     }

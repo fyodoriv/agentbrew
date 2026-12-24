@@ -79,7 +79,9 @@ describe("measureWriterBytes", () => {
     expect(measureWriterBytes(content, new Set(["known"]))).toEqual({
       instructions: "template".length,
       catalogRules: "<!-- rule: known -->\ncatalog".length,
-      overlayRules: "<!-- agentfile-rules: team -->\noverlay\n<!-- /agentfile-rules: team -->".length,
+      overlayBlocks: [
+        { id: "team", bytes: "<!-- agentfile-rules: team -->\noverlay\n<!-- /agentfile-rules: team -->".length },
+      ],
       ownerShared: "## Own\n<!-- rule: my-rule -->\nowned".length,
       ownerPersonal: "mine".length,
     });

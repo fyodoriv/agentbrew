@@ -3,7 +3,6 @@
 Before saying a PR is ready or drafting a review ask, send a fresh independent
 judge the PR head, stated features, and running app or deployed preview. Do
 not give the judge the author's reasoning. It runs each feature for real.
-Green build checks alone do not prove that a feature works.
 For UI work, check every panel and component under every value of each input,
 filter, and dropdown. Capture each state and inspect the screenshot. A control
 that changes nothing visible fails unless its specified behavior explains it.

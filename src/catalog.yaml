@@ -2131,10 +2131,15 @@ rules:
     category: workflow
     recommended: false
     content: |
-      Before saying a PR is ready or drafting a review ask, get an independent PASS
-      or FAIL for every feature, run for real at the current head, under every value
-      of each UI input: review-pr/references/feature-readiness.md. Fix every FAIL.
-      Reject a new suite, script, or CI step when an existing one can do the job.
+      Before saying a PR is ready or drafting a review ask, a fresh independent judge
+      runs every feature against the running app or preview at the current PR head.
+      For UI work, open every panel and component under every value of each input,
+      filter, and dropdown; capture and inspect screenshots. A control that changes
+      nothing visible is a FAIL unless its stated behavior explains that result.
+      Give PASS or FAIL per feature with a screenshot or transcript. Fix every FAIL
+      and judge again. Green build checks alone do not prove functionality.
+      Reject a new test suite, manifest, script, or CI step when an existing one can do the job.
+      Follow review-pr/references/feature-readiness.md.
 
   - name: pr-evidence-labels
     description: "Explain what a PR changes and label each real or mocked proof."

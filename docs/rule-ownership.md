@@ -42,8 +42,11 @@ checks leave the rule out of agent files when all of these are true:
   template block and catalog rule blocks. The limit is 12 KiB. A default install
   fits with room for some opt-in rules. All opt-in rules together do not fit:
   lint then fails, so you choose which to keep.
-- Your own rules and `agentfile-rules` blocks do not count, and lint reports
-  their size apart. The 40,000 character budget still covers the whole file.
+- Your own rules, personal text and `agentfile-rules` blocks do not count.
+  `agentbrew lint` prints the bytes per writer for each deployed file, pass or
+  fail: template, catalog rules, owner rules, each overlay block, personal text.
+- The separate 40,000 character budget covers the template and shared rules,
+  not personal text outside the agentbrew markers.
 
 ## Hook enforcement
 

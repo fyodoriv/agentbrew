@@ -107,8 +107,8 @@ export interface InstructionsWriterBytes {
   instructions: number;
   /** Catalog rule blocks agentbrew writes. */
   catalogRules: number;
-  /** `agentfile-rules` blocks from the owner's or an overlay's Agentfile. */
-  overlayRules: number;
+  /** Each `agentfile-rules` block, from the owner's or an overlay's Agentfile. */
+  overlayBlocks: { id: string; bytes: number }[];
   /** The rest of the managed block: the owner's `shared-rules.md`. */
   ownerShared: number;
   /** Text outside the agentbrew markers. */
@@ -122,26 +122,27 @@ export interface InstructionsWriterBytes {
 export function measureWriterBytes(content: string, catalogRules: ReadonlySet<string>): InstructionsWriterBytes {
   const template = takeBlock(content, INSTRUCTIONS_START_MARKER, INSTRUCTIONS_END_MARKER);
   const shared = takeBlock(template.rest, START_MARKER, END_MARKER);
-  const lines: Record<"catalogRules" | "overlayRules" | "ownerShared", string[]> = {
-    catalogRules: [],
-    overlayRules: [],
-    ownerShared: [],
-  };
-  let overlay = false;
+  const lines: Record<"catalogRules" | "ownerShared", string[]> = { catalogRules: [], ownerShared: [] };
+  const overlays: { id: string; lines: string[] }[] = [];
+  let overlay: string[] | undefined;
   let rule = false;
   for (const line of shared.inner.split("\n")) {
-    if (/^\s*<!--\s*agentfile-rules:/.test(line)) overlay = true;
+    const id = /^\s*<!--\s*agentfile-rules:\s*(\S+)\s*-->/.exec(line)?.[1];
+    if (id !== undefined) {
+      overlay = [];
+      overlays.push({ id, lines: overlay });
+    }
     const name = /^\s*<!--\s*rule:\s*(\S+)\s*-->/.exec(line)?.[1];
     if (name !== undefined) rule = catalogRules.has(name);
     else if (/^(#{1,6}\s|\s*<!--)/.test(line)) rule = false;
-    lines[overlay ? "overlayRules" : rule ? "catalogRules" : "ownerShared"].push(line);
-    if (/^\s*<!--\s*\/agentfile-rules:/.test(line)) overlay = false;
+    (overlay ?? lines[rule ? "catalogRules" : "ownerShared"]).push(line);
+    if (/^\s*<!--\s*\/agentfile-rules:/.test(line)) overlay = undefined;
   }
   const size = (text: string): number => byteLength(text.trim());
   return {
     instructions: size(template.inner),
     catalogRules: size(lines.catalogRules.join("\n")),
-    overlayRules: size(lines.overlayRules.join("\n")),
+    overlayBlocks: overlays.map((block) => ({ id: block.id, bytes: size(block.lines.join("\n")) })),
     ownerShared: size(lines.ownerShared.join("\n")),
     ownerPersonal: size(shared.rest),
   };

@@ -33,10 +33,10 @@ vi.mock("./mcp/adapters.js", () => ({
   })),
 }));
 
-import { lint, validateConfig } from "./lint.js";
+import { lint, lintRuleOwnership, validateConfig } from "./lint.js";
 import { getAdapter } from "./mcp/adapters.js";
 import { getStatePath, loadState } from "./state.js";
-import { getInstructionsSourcePath } from "./sync/instructions-sync.js";
+import { getCanonicalInstructionsPath, getInstructionsSourcePath } from "./sync/instructions-sync.js";
 import { getSkillSources } from "./sync/skills-sync.js";
 import type { AgentConfig, McpFormatAdapter } from "./types.js";
 import { AGENT_DEFINITIONS } from "./types.js";
@@ -109,12 +109,25 @@ describe("lint", () => {
         `<!-- agentbrew:instructions:start -->\n${text}\n<!-- agentbrew:instructions:end -->\n${"own ".repeat(5000)}\n`;
       writeFileSync(target, file("é".repeat(6144)));
       expect(lint()).toBe(true);
+      expect(console.log).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "codex instructions, bytes: template 12288, catalog rules 0, owner rules 0, personal text",
+        ),
+      );
       writeFileSync(target, file(`${"é".repeat(6144)}!`));
       expect(lint()).toBe(false);
       expect(console.error).toHaveBeenCalledWith(expect.stringContaining("agentbrew wrote 12289 bytes"));
     } finally {
       definitions.pop();
     }
+  });
+
+  it("does not budget the owner's own text in the canonical instructions file", () => {
+    const canonical = join(testDir, "canonical.md");
+    writeFileSync(canonical, `## My rules\n\n${"own ".repeat(5000)}\n`);
+    vi.mocked(getCanonicalInstructionsPath).mockReturnValueOnce(canonical);
+
+    expect(lintRuleOwnership(testDir).errors).toBe(0);
   });
 
   it("names the owner file and the largest sections of oversized global instructions", () => {

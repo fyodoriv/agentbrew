@@ -90,9 +90,11 @@ Bot PRs are reported, not counted; `ready` still asks two reviews of one that ch
 Record from a checkout of main, with the findings in a file; then check before the merge:
 
 ```sh
-node revamp/pr-review.mjs record OWNER/REPO NUMBER --head SHA --verdict approve --reviewer MODEL --findings FILE
+node revamp/pr-review.mjs record OWNER/REPO NUMBER --head SHA --verdict approve --reviewer MODEL_ID --findings FILE
 node revamp/pr-review.mjs ready OWNER/REPO NUMBER
 ```
+
+`MODEL_ID` is the [model that reviewed](../docs/worker-models.md#review-records).
 
 `ready` prints the SHA for `gh pr merge --match-head-commit`, or the missing part.
 The opt-in [`pr-merge-review-record` hook](../docs/hook-protocol.md#review-record-merge-guard) runs `ready` before an agent merges.

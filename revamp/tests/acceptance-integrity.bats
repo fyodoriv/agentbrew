@@ -5346,6 +5346,56 @@ s26_good() {
   : >"$REVAMP_GAPS_SCRIPT"; run story_S27; [ "$status" -eq 2 ]
 }
 
+gap_fixture() { # one reading per gap the S26 gauges read, and the viewers and board they need
+  export REVAMP_GAPS_TABLE="$T/gaps.tsv"
+  unset BASH_ENV ENV # a host BASH_ENV would put real tools before the stubs
+  { printf 'id\top\tlimit\tmin_volume\tgap\tcommand\n'
+    printf '%s\t<=\t1\t%s\tt\techo %s\n' G01 200 '240 900' G06 15000 '12.5 20000' G15 20000 '0.8 30000' G24 14 '11 20'
+  } >"$REVAMP_GAPS_TABLE"
+  stub dotfiles-mac-dashboard <<<'exit "${DASH_RC:-0}"'
+  stub agent-board <<<'echo "{\"status\":\"${BOARD:-on}\"}"'
+  stub sqlite3 <<<'echo "${FRESH:-1}"'
+}
+s26_gauges() {
+  local n rows=""
+  for n in usage_gaps_open refused_calls_pct queue_wait_p95_s overload_samples_pct board_uses; do
+    rows+="$(shipped_gauge "$n")"$'\n'
+  done
+  REVAMP_GAUGES="${rows%$'\n'}" run_metrics --dry-run
+  [ "$status" -eq 0 ]
+}
+
+@test "S26 gauges send the gap readings as numbers, and metrics.sh has 5 lines that read a dashboard or the board" {
+  metrics_fixture; gap_fixture
+  s26_gauges
+  gauge usage_gaps_open | jq -e '.value == 25'
+  gauge refused_calls_pct | jq -e '.value == 0.8 and .success_met == true'
+  gauge queue_wait_p95_s | jq -e '.value == 240 and .success_met == true'
+  gauge overload_samples_pct | jq -e '.value == 12.5 and .pivot_met == false'
+  gauge board_uses | jq -e '.value == 11'
+  METRICS_SH="$REAL_DIR/metrics.sh"
+  [ "$(dashboard_gauge_lines)" -ge 5 ]
+}
+
+@test "S26 gauges: a viewer or board that does not answer, or too little data, is readable=false, never 0" {
+  local n
+  metrics_fixture; gap_fixture
+  DASH_RC=1 s26_gauges
+  for n in usage_gaps_open queue_wait_p95_s overload_samples_pct; do
+    gauge "$n" | jq -e '.readable == false and (has("value") | not)'
+  done
+  FRESH=0 s26_gauges
+  gauge usage_gaps_open | jq -e '.readable == false and (has("value") | not)'
+  BOARD=off s26_gauges
+  for n in usage_gaps_open board_uses; do gauge "$n" | jq -e '.readable == false and (has("value") | not)'; done
+  printf 'board-removed\n' >>"$REVAMP_DECISIONS"
+  BOARD=off s26_gauges
+  gauge usage_gaps_open | jq -e '.value == 25'
+  sed 's/echo 240 900/echo 240 199/; s/echo 0.8 30000/exit 1/' "$REVAMP_GAPS_TABLE" >"$T/g" && mv "$T/g" "$REVAMP_GAPS_TABLE"
+  s26_gauges
+  for n in queue_wait_p95_s refused_calls_pct; do gauge "$n" | jq -e '.readable == false and (has("value") | not)'; done
+}
+
 skill_record() { # jq filter on a checked 60-case record
   SKILL_EVAL_DIR="$T/skill-eval"; mkdir -p "$SKILL_EVAL_DIR"
   jq -n '{ranAt: "2026-12-01T10:00:00.000Z", grader: {agreement_pct: 90, labels: 30, labels_by: "person"},

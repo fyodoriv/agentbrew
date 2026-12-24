@@ -88,8 +88,8 @@ npm run eval:agent-artifacts -- --filter-pattern Jenkins
 
 `npm run eval:skills` asks whether a skill helps. It runs each case of the
 skill's `evals/evals.json` twice: with `SKILL.md` in the system prompt, and
-without it. It prints the share of expectations met in each arm and the
-difference in points.
+without it. It prints the share of cases passed in each arm and the gain in
+points.
 
 ```bash
 heavy-run npm run eval:skills -- --skill report-upstream --skill pre-register --skill readme
@@ -98,6 +98,24 @@ npm run eval:skills -- --skill-dir ../other-repo/skills/my-skill --list
 
 `heavy-run` is optional: it queues the run on a busy machine.
 
+- **The score.** A try passes only when every expectation passes. The tries of
+  a case are averaged first, then the cases. The gain is the difference of the
+  two arms in points.
+- **95% interval.** A bootstrap that resamples cases, not tries, because the
+  tries of one case are not independent. It needs 2 cases. The seed is fixed.
+- **pass^3.** The chance that 3 tries of a case all pass, as in
+  [tau-bench](https://arxiv.org/abs/2406.12045). It needs `--repeat 3` or more.
+  A case with under 3 whole tries is not covered; the printed line and
+  `pass3Cases` say how many cases are.
+- **Second line.** The share of expectations met is always shown. A case with
+  many checks can fail in both arms and hide a real gain.
+- **`unchecked`.** No person has compared the grader with their own verdicts,
+  so each printed score says `unchecked` and `summary` holds
+  `grader_checked: false`.
+- **Run record.** `summary` holds `gain_points`, `interval` and `pass3`.
+  `events` holds each verdict in the shape of the OpenTelemetry event
+  [`gen_ai.evaluation.result`](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/registry/events/gen_ai.evaluation.result.md);
+  `skill_eval.*` attributes say which skill, case, try and arm it is.
 - **Wrapped tools.** promptfoo runs the matrix and grades each expectation.
   The default grader is a local Ollama model, `qwen3:14b` (`--grader` changes it). Answers
   come from `claude -p` (`--model`, default `sonnet`), one call at a time.
@@ -124,13 +142,12 @@ npm run eval:skills -- --skill-dir ../other-repo/skills/my-skill --list
   and on a `--repeat` that is not a whole number of 1 or more.
 - **No score.** The command exits 1 and prints no score when an answer is
   missing or failed, and lists which. It does the same when the grader could not
-  judge more than 10 expectations. An unjudged expectation is dropped from both
-  arms. A verdict scores as met only with a score of at least 0.5.
+  judge more than 10 expectations. A try with an unjudged expectation is left
+  out of both arms. A verdict scores as met only with a score of at least 0.5.
 - **Limits.** The skill text is injected, so this does not test whether the
   skill triggers. There are no tools and no linked files, so expectations about
   real actions judge what the answer says it would do. Cases that need input
-  files are skipped and listed. The grader is not yet checked against a person:
-  do not quote a score as a result.
+  files are skipped and listed. Do not quote an `unchecked` score as a result.
 
 ## Plain-language output evals
 

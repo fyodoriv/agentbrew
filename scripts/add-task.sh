@@ -151,7 +151,8 @@ case "$BACKEND" in
     url="$(gh "${GH_ARGS[@]}")"
     printf '%s\n' "$url"
     # Work machine only; always exits 0, so a label never fails the filing.
-    bash "$(dirname "$0")/../hooks/lib/work-machine-label.sh" label "${url##*$'\n'}"
+    labeller="$(dirname "$0")/../hooks/lib/work-machine-label.sh"
+    if [ -f "$labeller" ]; then bash "$labeller" label "${url##*$'\n'}"; fi
     echo "✓ filed a GitHub issue: $TITLE (id=$ID). Claim it: gh issue edit <N> --add-assignee @me"
     exit 0
     ;;

@@ -131,6 +131,10 @@ CAREER_OPS_FIX="${REVAMP_CAREER_OPS_FIX:-cd3a80d754fe31ccb2866452d59915f3c7e3a0b
 # (date, host, task, state) to the receipt when it starts, checks or stops a worker.
 WORKERS="${REVAMP_WORKERS:-$HOME_DIR/.local/state/revamp/workers.tsv}"
 read -r -a WORKER_HOSTS <<<"${REVAMP_WORKER_HOSTS:-claude codex kimi}"
+# Dashboards, usage gaps and the skill score (S26 to S28).
+METRICS_SH="${REVAMP_METRICS_SH:-$REVAMP_DIR/metrics.sh}"
+GAPS_SCRIPT="${REVAMP_GAPS_SCRIPT:-$REVAMP_DIR/usage-gaps.sh}"
+SKILL_EVAL_DIR="${REVAMP_SKILL_EVAL_DIR:-$HOME_DIR/.cache/agentbrew/skill-eval}"
 # The four upstream contributions named in milestone M14.
 M14_CONTRIBUTIONS=(X07 X08 X14 X26)
 # The only rows whose upstream project's rules refuse our change (decision D12).
@@ -2662,4 +2666,85 @@ story_S25() {
   fi
   [ -z "$reds" ] || { red "${reds%; }${incs:+ (also unreadable: $incs)}"; return; }
   [ -z "$incs" ] || { incomplete "$incs"; return; }
+}
+
+# Lines of metrics.sh that read the agent viewer, the Mac dashboard or the board.
+# Comments do not count. The names stay here, not in metrics.sh: a line there
+# that only names them would count itself.
+dashboard_gauge_lines() {
+  [ -r "$METRICS_SH" ] || return 1
+  awk '!/^[[:space:]]*#/ && /agentsview|mac-dashboard|agent-board/ { n++ } END { print n + 0 }' "$METRICS_SH"
+}
+
+# The plan runs on the two dashboards and the board. Red when any part is red;
+# incomplete only when no part is red and one could not be read.
+story_S26() {
+  local n reds="" incs="" read_at age
+  if n="$(dashboard_gauge_lines)"; then
+    [ "$n" -ge 5 ] || reds="$n dashboard gauge lines in metrics.sh (needs 5); "
+  else
+    incs="cannot read $METRICS_SH; "
+  fi
+  dotfiles-mac-dashboard check >/dev/null 2>&1 || incs="${incs}a viewer does not answer (dotfiles-mac-dashboard check); "
+  bash "$REVAMP_DIR/metrics.sh" due --days 8 >/dev/null 2>&1 || reds="${reds}the last send of the numbers is over 7 days old; "
+  if [ -e "$DAILY_REPORT" ] && ! jq -e . "$DAILY_REPORT" >/dev/null 2>&1; then
+    incs="${incs}the daily report receipt is not valid JSON; "
+  elif read_at="$(jq -er 'select(.dashboards.open_gaps | type == "number") | .dashboards.read_at | strings' "$DAILY_REPORT" 2>/dev/null)" \
+    && age="$(age_hours "$read_at")" && [ "$age" -ge 0 ] && [ "$age" -lt 24 ]; then
+    :
+  else
+    reds="${reds}the daily report has no dashboards block read in the last 24 hours; "
+  fi
+  if ! grep -q 'board-removed' "$DECISIONS" 2>/dev/null; then
+    if ! command -v agent-board >/dev/null 2>&1; then
+      incs="${incs}agent-board is not installed; "
+    elif ! agent-board status --json 2>/dev/null | jq -e '.status == "on"' >/dev/null 2>&1; then
+      reds="${reds}the board is off and decisions.tsv has no board-removed row; "
+    fi
+  fi
+  [ -z "$reds" ] || { red "${reds%; }${incs:+ (also unreadable: ${incs%; })}"; return; }
+  [ -z "$incs" ] || { incomplete "${incs%; }"; return; }
+}
+
+# 0 open usage gaps. The script itself counts a gap that it cannot read as open.
+story_S27() {
+  local out total
+  out="$(bash "$GAPS_SCRIPT" 2>/dev/null)" || { incomplete "the gap script failed"; return; }
+  total="$(awk '$1 == "open_gaps" { print $2 }' <<<"$out")"
+  [[ "$total" =~ ^[0-9]+$ ]] || { incomplete "the gap script printed no total"; return; }
+  [ "$total" = 0 ] || { red "$total open gaps: $(awk -F'\t' '$2 == "open" { printf "%s%s", s, $1; s = " " }' <<<"$out")"; return; }
+}
+
+# The newest skill score record by its ranAt time, as JSON. 1: no record; 2: a
+# record cannot be read.
+newest_skill_record() {
+  local f files=()
+  for f in "$SKILL_EVAL_DIR"/*.json; do [ -e "$f" ] && files+=("$f"); done
+  [ "${#files[@]}" -gt 0 ] || return 1
+  jq -cse 'if all(.[]; type == "object" and (.ranAt | type) == "string") then max_by(.ranAt) else error("no ranAt") end' "${files[@]}" 2>/dev/null || return 2
+}
+
+# A person-checked score for 3 skills, at most 35 days old.
+story_S28() {
+  local r rc age
+  r="$(newest_skill_record)"; rc=$?
+  [ "$rc" != 1 ] || { red "no saved skill score in $SKILL_EVAL_DIR"; return; }
+  [ "$rc" = 0 ] || { incomplete "a skill score record in $SKILL_EVAL_DIR cannot be read"; return; }
+  age="$(age_hours "$(jq -r '.ranAt | sub("\\.[0-9]+Z$"; "Z")' <<<"$r")")" || { incomplete "the newest skill score has no readable time"; return; }
+  [ "$age" -ge 0 ] && [ "$age" -le $((35 * 24)) ] || { red "the newest skill score is over 35 days old"; return; }
+  jq -e '.summary | type == "object" and (.skills | type == "array" and length >= 3)
+    and (.repeats_per_case | type == "number" and . >= 3) and (.gain_points | type) == "number"
+    and .interval != null and .pass3 != null' <<<"$r" >/dev/null 2>&1 \
+    || { red "the newest record has no score for 3 skills with 3 tries, gain, interval and pass^3"; return; }
+  jq -e '.grader | type == "object" and .labels_by == "person" and (.labels | type == "number" and . >= 30)
+    and (.agreement_pct | type == "number" and . >= 85)' <<<"$r" >/dev/null 2>&1 \
+    || { incomplete "the grader is unchecked: it needs 30 labels by a person and 85% agreement"; return; }
+}
+
+# The gain in points of a green S28 record that holds 60 cases or more.
+skill_gain_points() {
+  local r
+  story_S28 >/dev/null 2>&1 || return 1
+  r="$(newest_skill_record)" || return 1
+  jq -e 'select([.answers[] | "\(.skill)#\(.id)"] | unique | length >= 60) | .summary.gain_points' <<<"$r"
 }

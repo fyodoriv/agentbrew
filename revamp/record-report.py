@@ -4,10 +4,21 @@ import fcntl
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+
+def saved_dashboards(url):
+    """The Dashboards numbers of this publication's page save, or None."""
+    reader = runpy.run_path(str(Path(__file__).with_name("read-report.py")))
+    rows = reader["entries"](url)
+    if not rows:
+        return None
+    age = datetime.datetime.now(datetime.timezone.utc).timestamp() - reader["utc"](rows[-1]["saved"])
+    return rows[-1].get("dashboards") if 0 <= age <= reader["MAX_GAP_S"] else None
 
 
 def main():
@@ -36,8 +47,12 @@ def main():
             raise ValueError("the report URL changed")
         now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         history = previous["history"] + [now]
+        receipt = dict(url=url, published=now, pivots_first=report["pivots_first"], prs=prs, history=history)
+        dashboards = saved_dashboards(url)
+        if dashboards:
+            receipt["dashboards"] = dashboards
         with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
-            json.dump(dict(url=url, published=now, pivots_first=report["pivots_first"], prs=prs, history=history), out)
+            json.dump(receipt, out)
         os.replace(out.name, path)
 
 

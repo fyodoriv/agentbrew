@@ -4,7 +4,7 @@ Edit sources and skill symlink targets from `agentbrew status --verbose`. Previe
 
 ## Shared memory
 
-A start hook gives Claude Code and Codex the memory profile. If a chat starts with no profile and no "unavailable" line (OpenCode, ChatGPT Work), call `get_bootstrap_profile`. Claude Code, ChatGPT Work/Codex and OpenCode use `memory_search` before context decisions and, once, a third fix try, `commit_session_legacy` once at finish. On bootstrap or recall timeout, retry once. Name failed tools, report "shared memory unavailable", and continue from current sources. Diagnose with `agentbrew memory doctor`. Deterministic CLI actions may proceed. Keep privacy settings and private records. Date findings and correct stale facts. Recall new saved findings before claiming persistence; an acknowledgment or counter is not proof. Keep deduplication enabled.
+A start hook loads the profile. Without it or its "unavailable" line (OpenCode), call `get_bootstrap_profile`. Use `memory_search` before context decisions and, once, a third fix try, `commit_session_legacy` once at finish. On a memory timeout, retry once. Name failed tools, say "shared memory unavailable", continue from current sources. Run `agentbrew memory doctor`. Deterministic CLI actions may proceed. Keep privacy settings and private records. Date findings; fix stale ones. Recall new saved findings before claiming persistence; an acknowledgment or counter is not proof. Keep deduplication enabled.
 
 Headless saves need explicit authorization and compatible owner policy. Use the [invocation-only recipe](https://github.com/fyodoriv/agentbrew/blob/main/docs/shared-memory-research.md#headless-session-save). Never persist the grant.
 

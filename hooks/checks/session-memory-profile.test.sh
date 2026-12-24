@@ -94,6 +94,10 @@ assert unavailable(run(text=header + "No data available yet.\n")[0])
 assert unavailable(run(text='{"error": "Unknown tool"}')[0])
 assert unavailable(run(target="http://127.0.0.1:1/mcp")[0]), "dead server must give one line"
 
+# 0.0.0.0 reaches the fixture server but is not the loopback address.
+run(target=f"http://0.0.0.0:{server.server_port}/mcp")
+assert mode["calls"] == 0, "a non-loopback URL override must be ignored"
+
 text = run(text=header + "x" * 20000)[0]
 assert len(text) < 3200, len(text)
 

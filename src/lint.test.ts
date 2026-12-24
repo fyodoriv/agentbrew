@@ -145,6 +145,7 @@ describe("lint", () => {
       const content = [
         "<!-- agentbrew:instructions:start -->",
         "# Short bootstrap",
+        "t".repeat(13_000),
         "<!-- agentbrew:instructions:end -->",
         "<!-- agentbrew:start -->",
         "## Git and delivery",

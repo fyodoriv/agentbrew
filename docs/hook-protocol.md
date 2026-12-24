@@ -509,7 +509,10 @@ counted before it is ported (agentbrew#1675).
   logs the decision `would-block` and exits `0`. The call runs.
 - A missing, unreadable or malformed file changes nothing: the hook blocks.
   The hook blocks again by itself the day after `until`.
-- Only a block made through `verdict_block` can be report-only.
+- Only a block made through `verdict_block` can be report-only. A hook that
+  prints its own `decision: "block"` JSON must first run
+  `__verdict_report_only "$HOOK_ID" && verdict_block ...`, as
+  `retry-failed-before-stop` does.
 - `scripts/run-hook-fixtures.sh` and `scripts/verify-changed.sh` set
   `HOOK_REPORT_ONLY_FILE=/dev/null`, so a week on your machine cannot turn a
   fixture block into a pass. A hook test you run directly should do the same.

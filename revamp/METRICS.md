@@ -229,6 +229,15 @@ A false block is a call that a hook stopped and should not have. Each hook gets 
 3. Read the result. `bash revamp/hook-false-blocks.sh report` prints one line per hook: its week, would-blocks, right, wrong, no mark, and its false-block count.
 4. Before a hook's M6 port starts, `bash revamp/hook-false-blocks.sh ready <hook>` must exit 0. It does when the week has ended and every row of it has a mark. It exits 2 for a week that starts over 30 days ago: log rotation may have deleted its rows, so start a new week.
 
+**The three busiest Stop and Bash hooks (#2696, done by 2027-01-22).** Run one week each, in this order: `verify-before-completion`, then `retry-failed-before-stop`, then `detached-start-needs-watch`. Each needs 50 marks or more.
+
+1. Start the week after `agentbrew sync` has deployed the current hooks: `bash revamp/hook-false-blocks.sh start <hook>`. Under 50 rows at its end? Start a new week with `--days 14`: only the newest week of a hook counts.
+2. After the week, take a random sample of 50 rows: `bash revamp/hook-false-blocks.sh list --hook <hook> | python3 -I -c 'import random,sys; r=sys.stdin.readlines(); sys.stdout.writelines(random.sample(r, min(50, len(r))))'`.
+3. A second model, not the one that ran the session, reads each row's session transcript at that time. It marks the row with `mark <id> right|wrong --by judge:<model id>`.
+4. The owner checks 10 of the 50 and runs `mark` again for each. The last mark of a row decides.
+5. The share of wrong blocks is `wrong / (right + wrong)` in `report`. Write the three shares here, with the sample size. The `false_blocks` column and `ready` need every row marked, so they stay open after a sample. So does the gauge, for 7 days.
+6. Act on each share: under 5% wrong, leave the hook as it is. Over 30%, make it a warning until it is fixed.
+
 - The gauge `hook_false_blocks_7d` is the number of rows marked `wrong` in the last 7 days, over all hooks. Only this number is sent.
 - It is not readable before the first week starts, while a row of the last 7 days has no mark, or when a file is malformed. It is never sent as 0 then.
 - Only rows from a real agent session count. The rows hold hook messages, which can quote commands and paths, so they stay on this Mac.

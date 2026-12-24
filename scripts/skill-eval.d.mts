@@ -24,6 +24,7 @@ export interface Answer {
   skill: string;
   id: number;
   repeat: number;
+  prompt?: string;
   answer: string | null | undefined;
   error?: string;
   grades: Grade[];
@@ -82,7 +83,8 @@ export function evaluationEvents(
 ): { name: string; attributes: Record<string, string | number | boolean | undefined> }[];
 export function writeRecord(out: string, record: unknown): void;
 export function findGaps(cases: SkillCase[], answers: Answer[], repeat: number): string[];
-export function formatSummary(summary: ReturnType<typeof summarize>): string;
+export function formatSummary(summary: ReturnType<typeof summarize>, mark?: string): string;
+export function seededRandom(seed: number): () => number;
 export function noScoreReasons(gaps: string[], total: SummaryRow): string[];
 export function runPromptfoo(config: unknown, options: { repeat: number; dir: string; bin?: string }): unknown[];
 export function main(argv: string[], deps?: { promptfoo?: (config: unknown, options: unknown) => unknown[] }): number;

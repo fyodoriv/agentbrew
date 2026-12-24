@@ -36,9 +36,15 @@ describe("syncAgentBoard", () => {
     expect(existsSync(file(".claude/settings.json"))).toBe(false);
   });
 
-  it("turns off from the setting and writes the private folders", () => {
-    sync({ agentBoard: "off", agentBoardPrivateDirs: "~/a, /b" });
+  it("installs nothing when the setting is off from the start", () => {
+    sync({ agentBoard: "off", agentBoardPrivateDirs: "~/a" });
     expect(lines).toEqual([]);
+    expect(existsSync(file(".local/bin/agent-board"))).toBe(false);
+    expect(existsSync(file(".config/agentbrew/agent-board"))).toBe(false);
+  });
+
+  it("writes the private folders", () => {
+    sync({ agentBoardPrivateDirs: "~/a, /b" });
     const written = readFileSync(file(".config/agentbrew/agent-board/private-dirs.json"), "utf-8");
     expect(JSON.parse(written)).toEqual(["~/a", "/b"]);
   });

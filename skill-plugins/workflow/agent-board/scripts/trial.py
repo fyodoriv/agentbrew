@@ -25,7 +25,9 @@ from pathlib import Path
 
 from board import (
     PIN_SHA256,
+    KEEP_DAYS,
     PIN_URL,
+    SECRET_RES,
     SEEDER,
     THREADS,
     WRAPPER_MARK,
@@ -59,27 +61,6 @@ READ_RATE_SQL = """with p as (
     and julianday(e.created_at) between julianday(:start) and julianday(:end))
 select count(*), coalesce(sum(seen), 0) from p"""
 
-SECRET_RES = [
-    re.compile(pattern)
-    for pattern in (
-        r"\bsk-(?:ant-|live-|test-|proj-)?[A-Za-z0-9_-]{20,}",
-        r"\bgh[pousr]_[A-Za-z0-9]{20,}",
-        r"\bgithub_pat_[A-Za-z0-9_]{20,}",
-        r"\bhf_[A-Za-z0-9]{20,}",
-        r"\b(?:xox[baprs]|xapp)-[A-Za-z0-9-]{16,}",
-        r"\bAKIA[0-9A-Z]{16}\b",
-        r"\bAIza[0-9A-Za-z_-]{30,}",
-        r"\bnpm_[A-Za-z0-9]{36,}",
-        r"\bpypi-[A-Za-z0-9_-]{50,}",
-        r"\bATATT3x[A-Za-z0-9_-]{20,}",
-        r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
-        r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
-        r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{20,}",
-        r"(?i)(?:api[_-]?key|token|password|passwd|secret)['\"]?\s*[:=]\s*['\"]?[A-Za-z0-9/+=._-]{8,}",
-    )
-]
-
-
 def tool_path() -> Path:
     return home() / ".local" / "bin" / "agent-board"
 
@@ -110,7 +91,7 @@ def write_atomic(path: Path, text: str, mode: int = 0o600) -> None:
     if target.exists():
         mode = target.stat().st_mode & 0o777
     tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
-    tmp.write_text(text)
+    tmp.write_text(text, encoding="utf-8")
     tmp.chmod(mode)
     tmp.replace(target)
 
@@ -125,7 +106,7 @@ def read_json(path: Path) -> dict:
     if not path.exists():
         return {}
     try:
-        data = json.loads(path.read_text() or "{}")
+        data = json.loads(path.read_text(encoding="utf-8") or "{}")
     except ValueError as exc:
         raise BoardError(f"{path} is not valid JSON; fix it first. Nothing was changed there.") from exc
     if not isinstance(data, dict) or not isinstance(data.get("hooks", {}), dict):
@@ -172,7 +153,7 @@ def set_hook(agent: str, path: Path, enabled: bool) -> bool:
         command = shlex.join([sys.executable, str(trial_dir() / "trial.py"), "hook", "--agent", agent])
         group = {"hooks": [{"type": "command", "command": command, "timeout": 10}]}
         data.setdefault("hooks", {}).setdefault("SessionStart", []).append(group)
-    write_atomic(path, json.dumps(data, indent=2) + "\n")
+    write_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
     return True
 
 
@@ -193,9 +174,17 @@ def wrapper_is_ours() -> bool:
     return path.is_file() and WRAPPER_MARK.encode() in path.read_bytes()
 
 
+def replace_file(target: Path, data: bytes, mode: int) -> None:
+    """Atomic: a running command sees the old file or the new one, never half."""
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    tmp.write_bytes(data)
+    tmp.chmod(mode)
+    tmp.replace(target)
+
+
 def install(source: Path, target: Path, mode: int) -> None:
     if source.resolve() != target.resolve():
-        shutil.copyfile(source, target)
+        replace_file(target, source.read_bytes(), mode)
     target.chmod(mode)
 
 
@@ -246,11 +235,10 @@ def turn_on(source: str, sync: bool) -> list[str]:
         payload = fetch_tool(source)
         upstream_path().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Not executable: the plain tool must not be run by accident.
-        upstream_path().write_bytes(payload)
-        upstream_path().chmod(0o600)
+        replace_file(upstream_path(), payload, 0o600)
     board_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
     seed_threads()
-    purge(load_upstream())
+    purge()
 
     state = load_state()
     if "startedAt" not in state:
@@ -265,7 +253,10 @@ def turn_on(source: str, sync: bool) -> list[str]:
         sync_sandbox()
     if not changed:
         return []
-    lines = [f"The agent board is on for: {', '.join(changed)}. New sessions see it."]
+    lines = [
+        f"The agent board is on for: {', '.join(changed)}. New sessions see it.",
+        "Turn it off: agentbrew config set agentBoard off, then agentbrew sync.",
+    ]
     if "codex" in changed:
         lines.append("Codex: open /hooks once and trust the new SessionStart hook.")
     return lines
@@ -274,17 +265,19 @@ def turn_on(source: str, sync: bool) -> list[str]:
 def turn_off(sync: bool) -> list[str]:
     """Remove the hooks. The command stays, so `agent-board status` can say it is off."""
     files = hook_files()
-    if not files:
+    state = load_state()
+    # Never installed: `off` installs nothing.
+    if not files or not (state or wrapper_is_ours()):
         return []
     changed = [agent for agent, path in files.items() if set_hook(agent, path, False)]
     if not tool_path().exists() or wrapper_is_ours():
         install_command()
-    state = load_state()
     if state and "stoppedAt" not in state:
         state["stoppedAt"] = now().isoformat()
         write_atomic(trial_dir() / "state.json", json.dumps(state) + "\n")
     if sync:
         sync_sandbox()
+    purge()  # posts still expire while the board is off
     return [f"The agent board is off for: {', '.join(changed)}. Posts stay in {db_path()}."] if changed else []
 
 
@@ -298,9 +291,8 @@ def hook_context(agent: str, payload: dict) -> str:
     os.environ["AGENT_BOARD_ENGINE"] = agent
     variable = "CLAUDE_CODE_SESSION_ID" if agent == "claude" else "CODEX_THREAD_ID"
     os.environ[variable] = str(payload.get("session_id") or os.getppid())
-    board = load_upstream()
-    purge(board)
-    return brief(board)
+    purge()
+    return brief(load_upstream())
 
 
 def run_hook(agent: str) -> None:
@@ -310,7 +302,7 @@ def run_hook(agent: str) -> None:
             return
         context = hook_context(agent, payload)
         output = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
-        print(json.dumps(output))
+        print(json.dumps(output, ensure_ascii=False))
     except Exception as exc:  # noqa: BLE001 - a hook must never break the agent
         print(f"agent-board trial hook skipped: {type(exc).__name__}", file=sys.stderr)
 
@@ -372,6 +364,23 @@ def shown_chars(start: dt.datetime, end: dt.datetime) -> int:
     return sum(record["chars"] for _, record in records if start <= parse_time(record["at"]) <= end)
 
 
+def shown_at_start(conn: sqlite3.Connection, start: dt.datetime, end: dt.datetime) -> int:
+    """Useful posts that another session's start note showed within a day."""
+    rows = conn.execute("SELECT id, author, kind, created_at FROM entries WHERE author <> ?", (SEEDER,))
+    useful = {
+        row[0]: (row[1], parse_time(row[3]))
+        for row in rows
+        if row[2] != "answer" and start <= parse_time(row[3]) <= end and now() - parse_time(row[3]) >= dt.timedelta(1)
+    }
+    seen = set()
+    for _, record in jsonl_records(board_dir(), start, '"start"'):
+        at = parse_time(record["at"])
+        for entry in record.get("start", []):
+            if entry in useful and record["agent"] != useful[entry][0] and at - useful[entry][1] < dt.timedelta(1):
+                seen.add(entry)
+    return len(seen)
+
+
 def measure(conn: sqlite3.Connection, start: dt.datetime, end: dt.datetime) -> dict:
     span = {"start": start.isoformat(), "end": end.isoformat(), "now": now().isoformat()}
     useful, read = conn.execute(READ_RATE_SQL, span).fetchone()
@@ -386,7 +395,8 @@ def measure(conn: sqlite3.Connection, start: dt.datetime, end: dt.datetime) -> d
         if match and authors.get(int(match.group(1)), author) != author:
             used.add((author, int(match.group(1))))
     chars = shown_chars(start, end) + sum(len(body) for _, body in posts)
-    return {"useful": useful, "read": read, "used": len(used), "board_tokens": chars // CHARS_PER_TOKEN}
+    shown = shown_at_start(conn, start, end)
+    return {"useful": useful, "read": read, "shown": shown, "used": len(used), "board_tokens": chars // CHARS_PER_TOKEN}
 
 
 def stored_secrets(conn: sqlite3.Connection) -> int:
@@ -426,6 +436,9 @@ def report() -> None:
         secrets = stored_secrets(conn)
         print(f"Agent board, started {start:%Y-%m-%d}" + (f", stopped {stop:%Y-%m-%d}" if "stoppedAt" in state else ""))
         for day in (7, 14):
+            if now() - start > dt.timedelta(days=KEEP_DAYS):
+                print(f"\nDay {day}: no verdict. Posts older than {KEEP_DAYS} days are deleted.")
+                continue
             limit = start + dt.timedelta(days=day)
             end = min(limit, stop, now())
             values = measure(conn, start, end)
@@ -436,8 +449,9 @@ def report() -> None:
             used = values["used"]
             done = end >= limit
             print(f"\nDay {day}" + ("" if done else " (so far)"))
+            print(f"  Useful posts shown at start within a day: {values['shown']}/{values['useful']}")
             print(
-                f"  Useful posts read by another agent within a day: {values['read']}/{values['useful']}"
+                f"  Useful posts opened by an agent (read, search, inbox) within a day: {values['read']}/{values['useful']}"
                 + (f" = {rate:.0%}" if rate is not None else "")
                 + f"  [{verdict(rate, (rate or 0) >= 0.40, (rate or 0) < 0.15, done)}; success 40%, remove under 15%]"
             )

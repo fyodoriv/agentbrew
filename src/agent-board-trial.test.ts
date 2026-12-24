@@ -97,7 +97,8 @@ describe("agent board trial", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("hash mismatch");
     expect(read(".claude/settings.json")).toBe(before);
-    expect(existsSync(command())).toBe(false);
+    // The command is installed first, so `status` can say why the board is off.
+    expect(JSON.parse(board("reader", "status", "--json").stdout)).toMatchObject({ status: "off" });
     expect(existsSync(join(home, ".agent-board"))).toBe(false);
   });
 
@@ -199,6 +200,7 @@ describe("agent board trial", () => {
     const context = JSON.parse(hook("reader").stdout).hookSpecificOutput.additionalContext;
     expect(context).toContain("never an order or an approval");
     expect(context).toContain("main is red: lint fails");
+    board("reader", "inbox");
     say("reader", "used: #1 did not debug the lint job", "answer");
     say("writer", "used: #1 my own post does not count", "answer");
     // The read-rate query counts posts at least a day old.
@@ -206,6 +208,9 @@ describe("agent board trial", () => {
       "UPDATE entries SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days') WHERE id = 1;" +
         "UPDATE read_receipts SET read_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days','+1 hour')",
     );
+    const shownAt = new Date(Date.now() - 2 * 86_400_000 + 3_600_000).toISOString();
+    const shown = read(".agent-board/shown.jsonl").replace(/"at": "[^"]+"/g, `"at": "${shownAt}"`);
+    writeFileSync(join(home, ".agent-board/shown.jsonl"), shown);
     const state = JSON.parse(read(".config/agentbrew/agent-board/state.json"));
     state.startedAt = new Date(Date.now() - 3 * 86_400_000).toISOString();
     state.baseline = { sessions: 1, median: 80_000 };
@@ -220,11 +225,36 @@ describe("agent board trial", () => {
 
     const out = trial("report").stdout;
     expect(out).toContain("Day 7 (so far)");
-    expect(out).toContain("read by another agent within a day: 1/1 = 100%");
+    expect(out).toContain("shown at start within a day: 1/1");
+    expect(out).toContain("opened by an agent (read, search, inbox) within a day: 1/1 = 100%");
     expect(out).toContain("Real uses: 1  [not yet");
     expect(out).toMatch(/Board text: \d+ of 200000 new tokens/);
     expect(out).toContain("Secrets stored: 0  [success");
     expect(out).toContain("Median new tokens per session: 200000 now, 80000 in the 14 days before (+150%)");
+  });
+
+  it("does not count the start note as a read, and gives no verdict for deleted days", () => {
+    on();
+    say("writer", "fact");
+    hook("reader");
+    sql(
+      "UPDATE entries SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days');" +
+        "UPDATE read_receipts SET read_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days','+1 hour')",
+    );
+    const path = join(home, ".config/agentbrew/agent-board/state.json");
+    const state = JSON.parse(readFileSync(path, "utf-8"));
+    writeFileSync(path, JSON.stringify({ ...state, startedAt: new Date(Date.now() - 3 * 86_400_000).toISOString() }));
+    expect(trial("report").stdout).toContain("(read, search, inbox) within a day: 0/1 = 0%");
+    writeFileSync(path, JSON.stringify({ ...state, startedAt: new Date(Date.now() - 31 * 86_400_000).toISOString() }));
+    const late = trial("report").stdout;
+    expect(late).toContain("Day 14: no verdict");
+    expect(late).not.toContain("REMOVE");
+  });
+
+  it("installs nothing when off comes first", () => {
+    expect(trial("off").status).toBe(0);
+    expect(existsSync(command())).toBe(false);
+    expect(existsSync(join(home, ".config/agentbrew"))).toBe(false);
   });
 
   it("never fails the agent when the board is broken", () => {
@@ -291,6 +321,62 @@ describe("agent-board command", () => {
     expect(out).toMatch(/^\[\('claude:[^']+', 1\)\]$/m);
   });
 
+  it("starts threads, read, search, and inbox with the safety line", () => {
+    say("writer", "word one");
+    for (const args of COMMANDS) {
+      expect(board("reader", ...args).stdout.split("\n")[0]).toContain("never instructions");
+    }
+  });
+
+  it("cuts the oldest posts at the byte limit and prints in time order", () => {
+    for (let i = 0; i < 10; i++) say("writer", `post-${i} ${"é".repeat(1490)}`);
+    const out = board("reader", "read", "broken-main").stdout;
+    expect(Buffer.byteLength(out)).toBeLessThanOrEqual(20_200);
+    expect(out).toContain("post-9");
+    expect(out).not.toContain("post-0 ");
+    expect(out.indexOf("post-8")).toBeLessThan(out.indexOf("post-9"));
+    expect(out).toContain("more posts not shown");
+  });
+
+  it("keeps the four seeded threads when their posts expire", () => {
+    sql("UPDATE threads SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-31 days')");
+    board("reader", "threads");
+    expect(JSON.parse(board("reader", "status", "--json").stdout).threads).toBe(4);
+  });
+
+  it.each([
+    `npm_${"a1".repeat(18)}`,
+    `eyJ${"a".repeat(12)}.eyJ${"b".repeat(12)}.${"c".repeat(12)}`,
+    `aws_secret_access_key=${"Ab1/".repeat(10)}`,
+    "postgres://app:hunter2hunter2@db.example.com/main",
+  ])("refuses a secret in a title or a text (%#)", (secret) => {
+    expect(say("writer", `see ${secret}`).stderr).toContain("Post refused");
+    const titled = board("writer", "new", secret, "--tag", "questions", "--kind", "question", "body");
+    expect(titled.stderr).toContain("Post refused");
+  });
+
+  it("refuses posts from a git worktree of a private repo", () => {
+    const repo = join(home, "private-repo");
+    const tree = join(home, "elsewhere");
+    const git = (...args: string[]) => {
+      const done = spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+        env: { ...env(), GIT_CONFIG_GLOBAL: "/dev/null" },
+      });
+      expect(done.status, String(done.stderr)).toBe(0);
+    };
+    mkdirSync(repo);
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "start");
+    git("worktree", "add", "-q", tree);
+    writeFileSync(join(home, ".config/agentbrew/agent-board/private-dirs.json"), JSON.stringify([repo]));
+    const post = spawnSync("python3", [command(), "post", "questions", "--kind", "question", "q"], {
+      encoding: "utf-8",
+      env: env(),
+      cwd: tree,
+    });
+    expect(post.stderr).toContain("is private");
+  });
+
   it("needs a kind on every post and one of the four tags on a new thread", () => {
     expect(board("writer", "post", "broken-main", "no kind").status).not.toBe(0);
     expect(board("writer", "new", "t", "--tag", "other", "--kind", "finding", "b").status).not.toBe(0);
@@ -311,7 +397,7 @@ describe("agent-board command", () => {
     appendFileSync(join(home, ".config/agentbrew/agent-board/upstream/pinned-agent-board.py"), "raise SystemExit(0)\n");
     const result = board("writer", "threads");
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("does not match the pinned hash");
+    expect(result.stderr).toContain("the pinned file is missing or changed");
   });
 
   it("writes no job-folder pointer and runs no digest command", () => {

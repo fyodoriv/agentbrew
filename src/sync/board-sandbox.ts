@@ -19,7 +19,7 @@ import { getOrcaCodexHomes } from "./orca-codex-homes.js";
 
 const MARK = "# agentbrew agent-board";
 
-export type BoardSandboxAction = "added" | "removed" | "unchanged" | "kept-user" | "skipped";
+export type BoardSandboxAction = "added" | "removed" | "unchanged" | "kept-user" | "skipped" | "not-removed";
 
 export const boardFolder = (): string => expandHome("~/.agent-board");
 
@@ -81,11 +81,22 @@ function addRoot(text: string, folder: string, hasList: boolean): string {
   return `${text}${gap}[sandbox_workspace_write] ${MARK}\n${line}\n`;
 }
 
+/** Drop one entry of a writable_roots list, on one line or many, with its comma and space. */
+function dropEntry(list: string, entry: string): string {
+  const quoted = entry.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // An entry on its own line goes with the line.
+  const ownLine = new RegExp(`\\r?\\n[ \\t]*${quoted}[ \\t]*,?[ \\t]*(?=\\r?\\n)`);
+  if (ownLine.test(list)) return list.replace(ownLine, "");
+  const withNext = new RegExp(`${quoted}[ \\t]*,\\s*`);
+  if (withNext.test(list)) return list.replace(withNext, "");
+  return list.replace(new RegExp(`(,\\s*)?${quoted}`), "");
+}
+
 function removeRoot(text: string, folder: string): string {
   const entry = JSON.stringify(folder);
   const own = `writable_roots = [${entry}] ${MARK}\n`;
   if (!text.includes(own)) {
-    return text.includes(`${entry}, `) ? text.replace(`${entry}, `, "") : text.replace(entry, "");
+    return text.replace(/^[ \t]*writable_roots[ \t]*=[ \t]*\[[^\]]*\]/m, (list) => dropEntry(list, entry));
   }
   // The table header agentbrew wrote goes too when nothing else is left under it.
   const emptyTable = new RegExp(`^\\[sandbox_workspace_write\\] ${MARK}\\n(?=\\s*(\\[|$(?![\\s\\S])))`, "m");
@@ -158,9 +169,10 @@ export function syncBoardSandbox(options: {
   const results = targets
     .filter((target) => active || managed.has(target.path))
     .map((target) => {
-      const action = syncOne(target, { active, folder, added: managed.has(target.path), dryRun });
+      let action = syncOne(target, { active, folder, added: managed.has(target.path), dryRun });
+      if (!active && action === "skipped") action = "not-removed";
       if (action === "added") managed.add(target.path);
-      if (!active && action !== "skipped") managed.delete(target.path);
+      if (!active && action !== "not-removed") managed.delete(target.path);
       return { ...target, action };
     });
   if (!dryRun) manifest.managedBoardSandbox = managed.size > 0 ? [...managed] : undefined;

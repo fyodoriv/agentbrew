@@ -794,6 +794,11 @@ function syncBoardSandboxFolder(targets: HooksTarget[], sctx: SyncHooksContext):
     const icon = sctx.dryRun ? sctx.log.blue("~") : sctx.log.green("✓");
     sctx.log.log(`  ${icon} agent board folder ${action} in the sandbox setting of ${path}`);
   }
+  for (const { path, action } of results) {
+    if (action === "not-removed") {
+      sctx.log.warn(`  agent board folder is still in ${path}: remove ~/.agent-board from it by hand`);
+    }
+  }
   return changed.length;
 }
 

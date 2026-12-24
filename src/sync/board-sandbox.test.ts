@@ -79,6 +79,25 @@ describe("syncBoardSandbox", () => {
     expect(read(codex)).toBe(config);
   });
 
+  it.each([
+    ["first", [FOLDER, "/a", "/b"]],
+    ["in the middle", ["/a", FOLDER, "/b"]],
+    ["last", ["/a", "/b", FOLDER]],
+  ])("removes its folder from a list on many lines when it is %s", (_name, roots) => {
+    sync(true, [codex]);
+    const lines = roots.map((root) => `  "${root}",`).join("\n");
+    writeFileSync(codex.path, `[sandbox_workspace_write]\nwritable_roots = [\n${lines}\n]\n`);
+    expect(sync(false, [codex])).toEqual(["removed"]);
+    expect(read(codex)).toBe('[sandbox_workspace_write]\nwritable_roots = [\n  "/a",\n  "/b",\n]\n');
+  });
+
+  it("says when it cannot remove its folder, and tries again next time", () => {
+    sync(true, [codex]);
+    writeFileSync(codex.path, "broken = [");
+    expect(sync(false, [codex])).toEqual(["not-removed"]);
+    expect(manifest.managedBoardSandbox).toEqual([codex.path]);
+  });
+
   it("leaves a folder the user added, and does not add back one the user removed", () => {
     writeFileSync(claude.path, JSON.stringify({ sandbox: { filesystem: { allowWrite: [FOLDER] } } }));
     expect(sync(true, [claude])).toEqual(["unchanged"]);

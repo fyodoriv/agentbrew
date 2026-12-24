@@ -5,8 +5,9 @@
  * skill's trial.py; a failure there is one warning and never stops a sync.
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { findAgentbrewRepoRoot } from "../core/repo-root.js";
 import type { AgentBrewState } from "../types.js";
 import { expandHome } from "../utils.js";
@@ -34,7 +35,7 @@ function writePrivateFolders(folders: string[]): void {
   }
   if (current === next || (current === undefined && folders.length === 0)) return;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileSync(path, next, { mode: 0o600 });
+  writeFileAtomicSync(path, next, { mode: 0o600 });
 }
 
 export function syncAgentBoard(options: {
@@ -53,7 +54,10 @@ export function syncAgentBoard(options: {
     return;
   }
   try {
-    writePrivateFolders(privateFolders(state.agentBoardPrivateDirs));
+    // `off` before the first install writes nothing.
+    if (action === "on" || existsSync(expandHome("~/.config/agentbrew/agent-board"))) {
+      writePrivateFolders(privateFolders(state.agentBoardPrivateDirs));
+    }
     const run = spawnSync("python3", [join(root, BOARD_SCRIPT), action, "--no-sync"], {
       encoding: "utf-8",
       timeout: 90_000,

@@ -56,10 +56,11 @@ function dotfilesHookId(command: string): string | undefined {
   return scriptId(expandHome(command), expandHome("~/.config/dotfiles/hooks/"));
 }
 
-/** An older binary would reject the command and skip the guard. */
-function supportsDotfiles(binary: string): boolean {
+/** True when `--help` of the binary lists `usage`. An older binary would reject
+ *  a command it does not list, and so skip the guard. */
+export function binaryLists(binary: string, usage: string): boolean {
   const result = spawnSync(binary, ["--help"], { encoding: "utf8", timeout: 1000, maxBuffer: 16384 });
-  return result.status === 0 && result.stdout.includes("agentbrew-hook run-dotfiles <id>");
+  return result.status === 0 && result.stdout.includes(usage);
 }
 
 export function shellWord(value: string): string {
@@ -102,7 +103,7 @@ export function withNativeEntryPoint(
     const dotfilesId = dotfilesHookId(hook.command);
     if (dotfilesId === undefined) return hook;
     if (dotfilesSupported === undefined) {
-      dotfilesSupported = supportsDotfiles(binary);
+      dotfilesSupported = binaryLists(binary, "agentbrew-hook run-dotfiles <id>");
       if (!dotfilesSupported) options.onDotfilesFallback?.(agentName, binary);
     }
     return dotfilesSupported ? { ...hook, command: `${shellWord(binary)} run-dotfiles ${dotfilesId}` } : hook;

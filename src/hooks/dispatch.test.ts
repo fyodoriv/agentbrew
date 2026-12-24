@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, onTestFinished } from "vitest";
 import type { ManagedHook } from "../types.js";
 import { dispatchCommand, dispatchedIds, dispatcherEnabled, withDispatcher } from "./dispatch.js";
 
@@ -123,5 +126,36 @@ describe("dispatcherEnabled", () => {
     expect(dispatcherEnabled({}, { hookDispatcher: "off" })).toBe(false);
     expect(dispatcherEnabled({ AGENTBREW_HOOK_DISPATCH: "0" }, { hookDispatcher: "on" })).toBe(false);
     expect(dispatcherEnabled({ AGENTBREW_HOOK_DISPATCH: "1" }, { hookDispatcher: "off" })).toBe(true);
+  });
+});
+
+/** A stand-in binary whose `--help` lists the given usage line. */
+function helpBinary(usage: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "dispatch-bin-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "agentbrew-hook");
+  writeFileSync(path, `#!/bin/sh\necho '  ${usage}'\n`, { mode: 0o755 });
+  return path;
+}
+
+describe("native group runner", () => {
+  const command = (binary: string) =>
+    withDispatcher("claude-code", [hook("a"), hook("b")], { ...options, binary })[0].command;
+
+  it("writes run-group for a binary that lists it", () => {
+    const binary = helpBinary("agentbrew-hook run-group <id>...");
+    expect(command(binary)).toBe(`${binary} run-group a b`);
+  });
+
+  it("keeps the bash dispatcher for an older binary, which would skip every check", () => {
+    const binary = helpBinary("agentbrew-hook run <id>");
+    expect(command(binary)).toBe(`bash ${DEPLOY}/dispatch.sh --front ${binary} a b`);
+  });
+
+  it("reads the check ids of a run-group command, and of no other binary command", () => {
+    expect(dispatchedIds(`${BINARY} run-group a b`, DEPLOY)).toEqual(["a", "b"]);
+    expect(dispatchedIds(`${BINARY} run a`, DEPLOY)).toBeUndefined();
+    expect(dispatchedIds(`${BINARY} run-group`, DEPLOY)).toBeUndefined();
+    expect(dispatchedIds("/usr/bin/other run-group a", DEPLOY)).toBeUndefined();
   });
 });

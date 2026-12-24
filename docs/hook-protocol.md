@@ -90,6 +90,8 @@ Required fields per hook:
   hooks do this).
 - `script`: path relative to `hooks/`.
 - `tier`: `deterministic` or `local-judge`. Local judges run only on selected events and warn on the result.
+- An unknown `event`, `tier`, `verdict` or manifest `version` stops hook sync. The error names the CLI in use
+  and the update step, because a CLI built before a new value was added cannot read it.
 - `verdict`: `allow`, `block`, `warn`, or `mutate`. Use `allow` for a hook that only records or schedules work and never warns, such as `perf-record`.
 
 Optional fields:
@@ -1671,8 +1673,14 @@ of one event and matcher in one process.
 matcher and timeout, in place of one per check:
 
 ```text
+<agentbrew-hook> run-group <id> <id> ...
 bash ~/.claude/codeassist/hooks-scripts/dispatch.sh [--front <agentbrew-hook>] <id> <id> ...
 ```
+
+Sync writes the first form when the binary's `--help` lists `run-group` (see
+[Native group runner](#native-group-runner)). Else it writes the second: an
+older binary would reject `run-group`, and every check of the group would be
+skipped.
 
 The ids are the deployed check scripts, in manifest order, without repeats.
 `dispatch.sh` and its helpers (`lib/dispatch-shims.sh`, `lib/dispatch-merge.jq`)
@@ -1764,6 +1772,29 @@ and this repo's `block-local-tests` are two different scripts with one name
 (each guards its own checkout); both run, because the dispatcher keys on the
 script, not the name. A native `dispatch` verb in `agentbrew-hook` would run
 all fronts in one process and start the dispatcher only for the rest.
+
+## Native group runner
+
+A dispatcher command starts `bash` for every tool call, also when a
+[native front](#native-fronts) can answer each check. `agentbrew-hook
+run-group <id>...` runs the group itself:
+
+1. It reads the event once. It asks the front of each check, in order, in its
+   own process. A front only allows or bypasses, prints nothing and exits 0,
+   so an answered check needs nothing else. Its log row is the script's row.
+2. When every check has an answer, it exits 0. No `bash` starts.
+3. At the first check with no answer, it replaces itself with
+   `bash <scripts folder>/dispatch.sh --front <itself> <the rest>` and passes
+   the event on. So the order, the first block, the merged output and rewritten
+   input stay the dispatcher's own.
+
+A check after the first unanswered one is asked by the dispatcher, one process
+each. `AGENTBREW_HOOK_NATIVE=0` and `=only` work as for `run`: `only` exits 75
+when some check needs its script. With no `dispatch.sh` in the scripts folder
+a group that needs a script exits 127.
+
+The code is `rust/agentbrew-hook/src/group.rs`, and
+`rust/agentbrew-hook/tests/group.rs` compares it with `dispatch.sh`.
 
 ## Native entry point
 
@@ -1906,8 +1937,17 @@ median taken on a busy machine never decides S10.
 
 ```bash
 agentbrew-hook bench --fixtures --json | jq '.median_ms'
+agentbrew-hook bench --fixtures --json | jq '.groups'
 agentbrew-hook bench                      # a table, slowest hook first
 ```
+
+- **Groups:** the bench also times each dispatcher group in
+  `~/.claude/settings.json`, with the command as sync wrote it, on the fixture
+  event of its event and matcher. `groups` has `event`, `matcher`, `checks`,
+  `median_ms`, `min_ms`, `max_ms`, `exit`, `timed_out` and `native` (no `bash`
+  started). `median_ms` at the top stays the per-hook median. A group on a
+  once-per-session event, a command that needs shell quoting, or a
+  `dispatch.sh` outside the scripts folder is not timed.
 
 - **Hooks:** the entries of `hooks/manifest.yaml`, built into the binary.
   A hook whose script is not in the scripts folder is skipped.
@@ -1932,7 +1972,7 @@ agentbrew-hook bench                      # a table, slowest hook first
 - **Isolation:** hooks run in a scratch `HOME` and working folder, with a
   scratch `HOOK_DECISIONS_LOG`, so the bench never writes your logs.
 - **Output:** JSON with `median_ms`, `hooks_timed`, `hooks_native`,
-  `runs_per_fixture`, `load_1m_before`, `load_1m_after`, `hooks`
+  `runs_per_fixture`, `load_1m_before`, `load_1m_after`, `groups`, `hooks`
   (slowest first: `id`, `event`, `tool`,
   `median_ms`, `min_ms`, `max_ms`, `exit`, `timed_out`, `native`) and
   `skipped` (`id`, `reason`). A run over 10 s is stopped and timed at 10 s.

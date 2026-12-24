@@ -1,7 +1,7 @@
 //! A strict JSON reader for hook events.
 //!
 //! It keeps object keys and string values, which is all a native front reads.
-//! Numbers and arrays are checked but not kept. Any input that `jq` and Python
+//! Numbers are checked but not kept. Any input that `jq` and Python
 //! could read in different ways (invalid UTF-8, a lone surrogate, text after
 //! the value) is an error, so the caller starts the hook script instead.
 
@@ -11,7 +11,7 @@ pub enum Value {
     Bool(bool),
     Number,
     Str(String),
-    Array,
+    Array(Vec<Value>),
     Object(Vec<(String, Value)>),
 }
 
@@ -112,20 +112,21 @@ impl Reader<'_> {
 
     fn array(&mut self, depth: usize) -> Option<Value> {
         self.at += 1;
+        let mut items = Vec::new();
         self.space();
         if self.peek()? == b']' {
             self.at += 1;
-            return Some(Value::Array);
+            return Some(Value::Array(items));
         }
         loop {
             self.space();
-            self.value(depth + 1)?;
+            items.push(self.value(depth + 1)?);
             self.space();
             match self.peek()? {
                 b',' => self.at += 1,
                 b']' => {
                     self.at += 1;
-                    return Some(Value::Array);
+                    return Some(Value::Array(items));
                 }
                 _ => return None,
             }
@@ -252,7 +253,7 @@ mod tests {
         assert_eq!(text(input.get("command")), Some("git status"));
         assert_eq!(input.get("run_in_background"), Some(&Value::Bool(false)));
         assert_eq!(input.get("timeout"), Some(&Value::Number));
-        assert_eq!(event.get("list"), Some(&Value::Array));
+        assert!(matches!(event.get("list"), Some(Value::Array(items)) if items.len() == 3));
         assert_eq!(event.get("missing"), None);
     }
 

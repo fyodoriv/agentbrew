@@ -2057,23 +2057,29 @@ claude_hook_counts() {
   jq -er '
     def binary: "^(?:(?:[A-Za-z0-9_/.+@:-]*/)?agentbrew-hook|\u0027/[^\\n]*/agentbrew-hook\u0027)";
     def script: "^(?:bash )?(?:~|/[^\\n]*|[$]HOME)/";
+    def ids: "(?: [A-Za-z0-9][A-Za-z0-9_-]*)+\\z";
     [.hooks // {} | .[][] | .hooks[]? | select((.type // "command") == "command")
       | .command // empty
       | if test(binary + " run(?:-dotfiles)? [A-Za-z0-9][A-Za-z0-9_-]*\\z") then "native"
+        elif test(binary + " run-group" + ids) then "group"
+        elif test(script + "\\.claude/codeassist/hooks-scripts/dispatch\\.sh(?: --front [^ ]+)?" + ids) then "bashgroup"
         elif test(binary + "(?:\\s|\\z)") then "form"
         elif test(script + "\\.claude/codeassist/hooks-scripts/[^/]+\\.sh\\z") then "deploy"
         elif test(script + "\\.config/dotfiles/hooks/[^/]+\\.sh\\z") then "dotfiles"
         else empty end]
-    | [length, (("native", "dotfiles", "deploy", "form") as $kind | map(select(. == $kind)) | length)]
+    | def n(k): map(select(. == k)) | length;
+      [length, n("native") + n("group"), n("dotfiles"), n("deploy"), n("form"), n("bashgroup"), n("group")]
     | @tsv' "$HOME_DIR/.claude/settings.json"
 }
 
 # Why sync left a script direct (src/hooks/native-entry.ts): it found no binary,
 # or one from before run-dotfiles, or it has not run since the binary changed.
-s10_sync_hint() { # direct-dotfiles-count
+s10_sync_hint() { # direct-dotfiles-count bash-group-count
   command -v agentbrew-hook >/dev/null 2>&1 || { echo "agentbrew-hook is not on PATH"; return; }
   if [ "$1" -gt 0 ] && ! agentbrew-hook --help 2>/dev/null | grep -qF 'agentbrew-hook run-dotfiles <id>'; then
     echo "agentbrew-hook on PATH has no run-dotfiles: run brew upgrade fyodoriv/tap/agentbrew-hook, then agentbrew sync --only hooks"
+  elif [ "$2" -gt 0 ] && ! agentbrew-hook --help 2>/dev/null | grep -qF 'agentbrew-hook run-group <id>...'; then
+    echo "agentbrew-hook on PATH has no run-group: run brew upgrade fyodoriv/tap/agentbrew-hook, then agentbrew sync --only hooks"
   else
     echo "run agentbrew sync --only hooks"
   fi
@@ -2083,15 +2089,18 @@ s10_sync_hint() { # direct-dotfiles-count
 S10_MAX_LOAD=4
 
 story_S10() {
-  local cfg="$HOME_DIR/.claude/settings.json" counts total native dotfiles deploy form other out ms rc=0 after
+  local cfg="$HOME_DIR/.claude/settings.json" counts total native dotfiles deploy form bashgroup group other out ms rc=0 after
   [ -r "$cfg" ] || { incomplete "cannot read $cfg"; return; }
   counts="$(claude_hook_counts 2>&1)" \
     || { red "Claude hook settings cannot be parsed: $(last_line "$counts")"; return; }
-  read -r total native dotfiles deploy form <<<"$counts"
+  read -r total native dotfiles deploy form bashgroup group <<<"$counts"
   [ "$total" -gt 0 ] || { red "no eligible Claude hook commands found"; return; }
   other=$((total - native))
-  [ "$other" -eq 0 ] || { red "$other of $total eligible Claude hook commands do not run agentbrew-hook (direct scripts: $dotfiles dotfiles, $deploy deploy folder; other agentbrew-hook forms: $form); $(s10_sync_hint "$dotfiles")"; return; }
+  [ "$other" -eq 0 ] || { red "$other of $total eligible Claude hook commands do not run agentbrew-hook (direct scripts: $dotfiles dotfiles, $deploy deploy folder; dispatcher groups started by bash: $bashgroup; other agentbrew-hook forms: $form); $(s10_sync_hint "$dotfiles" "$bashgroup")"; return; }
   command -v agentbrew-hook >/dev/null 2>&1 || { red "agentbrew-hook is not on PATH"; return; }
+  # An older binary exits 64 on run-group, so every check of the group is skipped.
+  [ "$group" -eq 0 ] || agentbrew-hook --help 2>/dev/null | grep -qF 'agentbrew-hook run-group <id>...' \
+    || { red "$group of $total eligible Claude hook commands are run-group, and agentbrew-hook on PATH does not know run-group: run brew upgrade fyodoriv/tap/agentbrew-hook, then agentbrew sync --only hooks"; return; }
   out="$(agentbrew-hook bench --fixtures --json --max-load "$S10_MAX_LOAD" 2>&1)" || rc=$?
   # Exit 75: the machine is too busy (or its load is unknown), so no median is a fact.
   [ "$rc" -ne 75 ] || { incomplete "the machine is too busy to time hooks: $(last_line "$out")"; return; }
@@ -2101,7 +2110,7 @@ story_S10() {
   after="$(jq -r '.load_1m_after | numbers' <<<"$out" 2>/dev/null)"
   [ -z "$after" ] || awk -v l="$after" -v m="$S10_MAX_LOAD" 'BEGIN { exit !(l <= m) }' \
     || { incomplete "the load average rose to $after during the bench, over $S10_MAX_LOAD; time the hooks again on a quieter machine"; return; }
-  awk -v m="$ms" 'BEGIN { exit !(m < 10) }' || { red "hook median is $ms ms; budget is 10 ms"; return; }
+  awk -v m="$ms" 'BEGIN { exit !(m < 10) }' || { red "hook median is $ms ms; budget is 10 ms (per hook; $group of $total commands are dispatcher groups)"; return; }
 }
 
 aider_reads_agents_md() {

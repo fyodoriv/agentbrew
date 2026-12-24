@@ -107,7 +107,13 @@ stub_gh() { # pr list, issue list and pr view read fixture files; GH_FAIL=1 fail
   stub_gh_prs <<'EOF'
 [ -z "$GH_FAIL" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
 case "$1 $2" in
-  "pr list") cat "$FIX/gh-prs.json" ;;
+  "pr list") day="$(printf '%s\n' "$@" | sed -n 's/^merged:\([0-9-]*\)$/\1/p')"
+    # an exact-day search gets only the PRs merged on that day
+    if [ -z "$day" ]; then cat "$FIX/gh-prs.json"; else
+      printf '%s\n' "$day" >>"$FIX/gh-days"
+      [ "$day" != "${GH_FAIL_DAY:-none}" ] || { echo "HTTP 504: 504 Gateway Timeout" >&2; exit 1; }
+      jq -c --arg d "$day" 'map(select(.mergedAt | startswith($d)))' "$FIX/gh-prs.json" 2>/dev/null || cat "$FIX/gh-prs.json"
+    fi ;;
   "api --paginate") cat "$FIX/gh-rest-files" 2>/dev/null || : ;;
   "issue list") case " $* " in
       *" --label plan "*) cat "$FIX/gh-plan.json" 2>/dev/null || echo '[{"number":1}]' ;;
@@ -2129,7 +2135,7 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
     {"command":"echo agentbrew-hook run y"},
     {"command":"agentbrew-hook run-dotfiles block-local-tests"}
   ]}]}}'
-  [ "$(claude_hook_counts)" = $'2\t2\t0\t0\t0' ]
+  [ "$(claude_hook_counts)" = $'2\t2\t0\t0\t0\t0\t0' ]
   stub agentbrew-hook <<<'echo "{\"median_ms\": 3.1}"'
   run story_S10
   [ "$status" -eq 0 ]
@@ -2160,10 +2166,10 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
     {"command":"bash ~/.claude/codeassist/hooks-scripts/y.sh"},
     {"command":"agentbrew-hook bench"}
   ]}]}}'
-  [ "$(claude_hook_counts)" = $'5\t1\t2\t1\t1' ]
+  [ "$(claude_hook_counts)" = $'5\t1\t2\t1\t1\t0\t0' ]
   run story_S10
   [ "$status" -eq 1 ]
-  [[ "$output" == *"4 of 5 eligible Claude hook commands do not run agentbrew-hook (direct scripts: 2 dotfiles, 1 deploy folder; other agentbrew-hook forms: 1); agentbrew-hook is not on PATH" ]]
+  [[ "$output" == *"4 of 5 eligible Claude hook commands do not run agentbrew-hook (direct scripts: 2 dotfiles, 1 deploy folder; dispatcher groups started by bash: 0; other agentbrew-hook forms: 1); agentbrew-hook is not on PATH" ]]
   # The 2026-12-16 regression: a binary from before run-dotfiles keeps every dotfiles script direct.
   stub agentbrew-hook <<<'[ "$1" = --help ] && echo "  agentbrew-hook run <id>"'
   run story_S10
@@ -2173,6 +2179,27 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
   run story_S10
   [ "$status" -eq 1 ]; [[ "$output" == *"4 of 5"*"; run agentbrew sync --only hooks" ]]
   [[ "$output" != *"has no run-dotfiles"* ]]
+}
+
+@test "S10 counts dispatcher groups, and only a run-group one as native" {
+  hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
+    {"command":"/opt/bin/agentbrew-hook run-group a b"},
+    {"command":"bash /home/test/.claude/codeassist/hooks-scripts/dispatch.sh --front /opt/bin/agentbrew-hook c d"},
+    {"command":"bash /home/test/.claude/codeassist/hooks-scripts/dispatch.sh e f"}
+  ]}]}}'
+  [ "$(claude_hook_counts)" = $'3\t1\t0\t0\t0\t2\t1' ]
+  run story_S10
+  [ "$status" -eq 1 ]; [[ "$output" == *"2 of 3"*"dispatcher groups started by bash: 2"* ]]
+}
+
+@test "S10 is red when run-group is registered and the binary does not know it" {
+  hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[{"command":"agentbrew-hook run-group a b"}]}]}}'
+  stub agentbrew-hook <<<'[ "$1" = --help ] && { echo "  agentbrew-hook run <id>"; exit 0; }; echo "{\"median_ms\": 3.1}"'
+  run story_S10
+  [ "$status" -eq 1 ]; [[ "$output" == *"does not know run-group"*"brew upgrade"* ]]
+  stub agentbrew-hook <<<'[ "$1" = --help ] && { echo "  agentbrew-hook run-group <id>..."; exit 0; }; echo "{\"median_ms\": 3.1}"'
+  run story_S10
+  [ "$status" -eq 0 ]
 }
 
 @test "S10 rejects a deployed shell hook even when its name mentions the binary" {
@@ -6740,8 +6767,8 @@ JSON
 {"number": 2, "title": "feat: extend the report", "createdAt": "2026-12-07T03:00:00Z", "mergedAt": "2026-12-07T04:00:00Z", "files": ["a.sh"]}
 {"number": 3, "title": "fix: opened before #1 merged", "createdAt": "2026-12-07T01:30:00Z", "mergedAt": "2026-12-07T05:00:00Z", "files": ["a.sh"]}
 {"number": 4, "title": "fix: another file", "createdAt": "2026-12-07T04:30:00Z", "mergedAt": "2026-12-07T05:00:00Z", "files": ["z.sh"]}
-{"number": 5, "title": "feat: old work", "createdAt": "2026-11-28T00:00:00Z", "mergedAt": "2026-11-29T00:00:00Z", "files": ["old.sh"]}
-{"number": 6, "title": "fix: old fix", "createdAt": "2026-11-29T01:00:00Z", "mergedAt": "2026-11-29T02:00:00Z", "files": ["old.sh"]}
+{"number": 5, "title": "feat: old work", "createdAt": "2026-11-30T05:00:00Z", "mergedAt": "2026-11-30T06:00:00Z", "files": ["old.sh"]}
+{"number": 6, "title": "fix: old fix", "createdAt": "2026-11-30T07:00:00Z", "mergedAt": "2026-11-30T08:00:00Z", "files": ["old.sh"]}
 {"number": 7, "title": "fixture: not a fix title", "createdAt": "2026-12-07T05:00:00Z", "mergedAt": "2026-12-07T06:00:00Z", "files": ["a.sh"]}
 JSON
   run bash "$REAL_DIR/split-fixes.sh"
@@ -6758,6 +6785,32 @@ JSON
   [[ "$output" == *"#8 followed #2 by 8 h: a.sh"* ]]
 }
 
+@test "split fixes: one request per day, and the days are joined" {
+  stub_gh
+  export REVAMP_NOW_EPOCH=1796650000 # 2026-12-07 13:26:40 UTC
+  split_prs <<'JSON'
+{"number": 1, "title": "feat: add the report", "createdAt": "2026-12-06T21:00:00Z", "mergedAt": "2026-12-06T23:00:00Z", "files": ["a.sh"]}
+{"number": 2, "title": "fix: an empty list", "createdAt": "2026-12-06T23:30:00Z", "mergedAt": "2026-12-07T01:00:00Z", "files": ["a.sh"]}
+JSON
+  run bash "$REAL_DIR/split-fixes.sh" --days 2
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fixture/one #2 followed #1 by 2 h: a.sh"* ]]
+  [[ "$output" == *"split fixes: 1 in the last 2 days"* ]]
+  [ "$(tr '\n' ' ' <"$FIX/gh-days")" = "2026-12-05 2026-12-06 2026-12-07 " ]
+}
+
+@test "split fixes: a failed day exits 2 and names the day and the GitHub error" {
+  stub_gh
+  export REVAMP_NOW_EPOCH=1796650000
+  split_prs <<'JSON'
+{"number": 1, "title": "feat: a", "createdAt": "2026-12-07T01:00:00Z", "mergedAt": "2026-12-07T02:00:00Z", "files": ["a.sh"]}
+JSON
+  GH_FAIL_DAY=2026-12-03 run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"cannot read merged PRs of fixture/one for 2026-12-03: HTTP 504: 504 Gateway Timeout"* ]]
+  [[ "$output" != *"split fixes:"* ]]
+}
+
 @test "split fixes: an unreadable or cut-off PR list is never 0, and bad arguments stop" {
   stub_gh
   export REVAMP_NOW_EPOCH=1796650000
@@ -6766,7 +6819,7 @@ JSON
 {"number": 2, "title": "feat: b", "createdAt": "2026-12-07T01:00:00Z", "mergedAt": "2026-12-07T02:00:00Z", "files": ["b.sh"]}
 JSON
   GH_FAIL=1 run bash "$REAL_DIR/split-fixes.sh"
-  [ "$status" -eq 2 ]; [[ "$output" == *"cannot read merged PRs of fixture/one"* ]]
+  [ "$status" -eq 2 ]; [[ "$output" == *"cannot read merged PRs of fixture/one"*"error connecting to api.github.com"* ]]
   REVAMP_GH_LIMIT=2 run bash "$REAL_DIR/split-fixes.sh"
   [ "$status" -eq 2 ]; [[ "$output" == *"may be cut off"* ]]
   echo 'not json' >"$FIX/gh-prs.json"

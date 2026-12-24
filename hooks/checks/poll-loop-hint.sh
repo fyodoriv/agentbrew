@@ -15,7 +15,10 @@
 #   until test -f build.done; do sleep 10; done
 # A Bash `timeout` of 60000 ms or less caps the call, so it is not refused.
 #
-# **Hints on**: a shorter `until`/`while` sleep loop (`additionalContext`).
+# **Hints on** (`additionalContext`): a `while read` loop with 60 seconds of
+# sleep or less, an `until`/`while` sleep loop in a command with `&`, and one
+# in a call with a tool `timeout` of 60000 ms or less. A `for` loop with such
+# a timeout gets nothing.
 #
 # **Never refuses**: calls with `run_in_background: true`, and commands that
 # detach with `&`, so a background watcher always runs.
@@ -64,7 +67,11 @@ case "$COMMAND" in
   *) verdict_bypass "$HOOK_ID" "no sleep" ;;
 esac
 
-SECONDS_ASLEEP="$(printf '%s' "$COMMAND" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" --sleep-loop-seconds)"
+# A parser that fails or runs out of time must not refuse: perl exits 2 for a
+# missing script, and the host reads exit 2 as a refusal.
+if ! SECONDS_ASLEEP="$(printf '%s' "$COMMAND" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" --sleep-loop-seconds)"; then
+  verdict_allow "$HOOK_ID" "cannot read the command"
+fi
 LONG=0
 case "$SECONDS_ASLEEP" in
   unbounded) LONG=1 ;;
@@ -79,10 +86,10 @@ if [ "$LONG" = 1 ]; then
   esac
 fi
 if [ "$LONG" = 1 ]; then
-  verdict_block "$HOOK_ID" "This foreground sleep loop can run over $MAX_SECONDS seconds. Run the same command with run_in_background: true; you get a notice when it ends. For CI, run bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id> with run_in_background: true. A single short sleep is fine."
+  verdict_block "$HOOK_ID" "This foreground sleep loop can run over $MAX_SECONDS seconds. Run the same command with run_in_background: true; you get a notice when it ends. For CI, run bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id> with run_in_background: true. A single short sleep is fine. To wait a short time for a local server, set the tool timeout to $((MAX_SECONDS * 1000)) ms or less."
 fi
 
-SIGNAL="$(printf '%s' "$COMMAND" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" --sleep-loop-signal)"
+SIGNAL="$(printf '%s' "$COMMAND" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" --sleep-loop-signal)" || SIGNAL=""
 if [ "$SIGNAL" != "until-while-sleep-v1" ]; then
   verdict_allow "$HOOK_ID" "no sleep-based poll loop"
 fi

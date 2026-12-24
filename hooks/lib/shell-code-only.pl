@@ -10,6 +10,10 @@
 use strict;
 use warnings;
 
+# The refusal check has a time limit: SIGALRM ends it, and the hook then
+# lets the call pass.
+alarm 2 if @ARGV && $ARGV[0] eq '--sleep-loop-seconds';
+
 local $/;
 my $s = <STDIN>;
 $s = '' unless defined $s;
@@ -268,11 +272,13 @@ sub sleep_loop_seconds {
   $code =~ s/\n/;/g;
   return 'background' if ($code =~ s/&&|>&|<&|&>|\|&//gr) =~ /&/;
   my $position = qr/(?:^|[;&|({!]|(?<![\w-])(?:do|then|else)(?=\s))\s*/;
+  # A `case` arm also starts a command after `)`. `done` cannot follow one.
+  my $start = qr/(?:\)\s*|$position)/;
   my %scale = ('' => 1, s => 1, m => 60, h => 3600, d => 86400);
   my (@open, $total);
   $total = 0;
-  while ($code =~ /${position}(?:(until|while|for)(?![\w-])|(done)(?=[\s;&|)<>}]|$)|sleep[ \t]+([^\s;&|()<>}]+))/g) {
-    my ($loop, $done, $pause) = ($1, $2, $3);
+  while ($code =~ /${position}(done)(?=[\s;&|)<>}]|$)|${start}(?:(until|while|for)(?![\w-])|sleep[ \t]+([^\s;&|()<>}]+))/g) {
+    my ($done, $loop, $pause) = ($1, $2, $3);
     if (defined $done) { pop @open; next; }
     if (defined $loop) {
       my $head = substr($code, pos($code));
@@ -342,11 +348,12 @@ if ($gh) {
   # a sleep loop.
   $out =~ s/\n/;/g;
   my $position = qr/(?:^|[;&|({]|\s(?:do|then|else))\s*/;
+  my $start = qr/(?:\)\s*|$position)/;
   my @open;
   my $signal = 'not-observed-v1';
-  while ($out =~ /${position}(?:(until|while|for)\s|(done)(?=[\s;&|)<>]|$)|(sleep)(?=\s|;|$))/g) {
-    if (defined $1) { push @open, $1; }
-    elsif (defined $2) { pop @open; }
+  while ($out =~ /${position}(done)(?=[\s;&|)<>]|$)|${start}(?:(until|while|for)\s|(sleep)(?=\s|;|$))/g) {
+    if (defined $2) { push @open, $2; }
+    elsif (defined $1) { pop @open; }
     elsif (grep { $_ ne 'for' } @open) { $signal = 'until-while-sleep-v1'; last; }
     elsif (@open) { $signal = 'for-sleep-v1'; }
   }

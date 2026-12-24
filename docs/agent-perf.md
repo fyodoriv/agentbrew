@@ -15,7 +15,7 @@ agents can see which steps are slow and which slow steps repeat.
 | `~/.config/agentbrew/scripts/agent-perf.mjs` | Reads the log: `report`, `brief`, `statusline`, `turn`. |
 | Hook `perf-brief` (SessionStart) | Gives the agent the project's 7-day brief and a safe iteration hint when data exists. |
 | Hook `perf-task-review` (Stop, opt-in) | Asks for a "Time review" after a long turn. Enable it in the hooks overlay `enabled:` list. |
-| Hook `poll-loop-hint` (PreToolUse Bash, opt-in) | Refuses a foreground `sleep` loop that can run over 60 seconds, and hints at a background wait on a shorter one. Enable it in the hooks overlay `enabled:` list. |
+| Hook `poll-loop-hint` (PreToolUse Bash, opt-in) | Refuses a foreground `sleep` loop that can run over 60 seconds, and names a background wait. Enable it in the hooks overlay `enabled:` list. |
 | Claude Code `statusLine` | Shows session time, tool time, and the slowest step. |
 | Skill `perf-review` | Tells an agent how to read the report and when to file a speedup task. |
 
@@ -317,8 +317,13 @@ the loop ends or the call times out. The opt-in hook `poll-loop-hint`
 - The refusal names the background wait: the same command with
   `run_in_background: true`, or
   `hooks/lib/ci-watch-fail-fast.sh <run-id>` in the background for CI.
-- A shorter `until` or `while` loop, or a call with a Bash `timeout` of
-  60000 ms or less, gets only a hint as `additionalContext`.
+- Only a hint (`additionalContext`) goes to a `while read` loop with 60
+  seconds of sleep or less, and to an `until` or `while` loop in a command
+  with `&` or in a call with a Bash `timeout` of 60000 ms or less. A `for`
+  loop with that timeout gets nothing.
+- To wait a short time for a local server, set the tool `timeout` to 60000 ms
+  or less.
+- A command that the parser cannot read within 2 seconds passes.
 - It never refuses `run_in_background: true` calls or commands that detach
   with `&`. A single `sleep` outside a loop is allowed, and so is a `sleep`
   after the loop's `done`.

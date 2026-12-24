@@ -43,7 +43,7 @@ run_block() {
   err="$(jq -nc --arg cmd "$cmd" --arg ms "$ms" \
     '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:({command:$cmd} + (if $ms == "" then {} else {timeout:($ms|tonumber)} end))}' |
     bash "$SCRIPT" 2>&1 >/dev/null)" || rc=$?
-  if [ "$rc" = 2 ] && [[ "$err" == *"run_in_background: true"* && "$err" == *"ci-watch-fail-fast.sh <run-id>"* ]]; then
+  if [ "$rc" = 2 ] && [[ "$err" == *"timeout to 60000 ms or less"* && "$err" == *"run_in_background: true"* && "$err" == *"ci-watch-fail-fast.sh <run-id>"* ]]; then
     PASS=$((PASS + 1))
   else
     FAIL=$((FAIL + 1)); FAIL_DETAILS+=("$label: expected refusal, got rc=$rc '$err'")
@@ -75,6 +75,34 @@ if [ "$rc" = 0 ] && printf '%s' "$out" | jq -e '.hookSpecificOutput.additionalCo
 run_case "loop detached with &" hint '(until test -f x; do sleep 5; done; echo ok) > log 2>&1 &'
 run_case "nohup loop" hint 'nohup ./watch.sh & while true; do sleep 100; done'
 run_case "detached for loop" silent 'for i in $(seq 100); do sleep 60; done >log &'
+
+run_block "sleep in a case arm" 'while true; do case "$(cat st)" in ok) break;; *) sleep 30;; esac; done'
+run_block "sleep infinity" 'for i in 1; do sleep infinity; done'
+run_block "endless C-style for" 'for ((;;)); do sleep 1; done'
+run_block "seq with a step over the limit" 'for i in $(seq 0 10 100); do sleep 10; done'
+run_case "seq with a step at the limit" silent 'for i in $(seq 0 10 50); do sleep 10; done'
+run_block "C-style <= over the limit" 'for ((i=1; i<=13; i++)); do sleep 5; done'
+run_case "C-style < at the limit" silent 'for ((i=1; i<13; i++)); do sleep 5; done'
+
+# The hook fails open: a missing parser never refuses, and the parser has a
+# time limit.
+BROKEN="$(mktemp -d "${TMPDIR:-/tmp}/poll-loop-hint.XXXXXX")"
+HOOKS_DIR="$(dirname "$(dirname "$SCRIPT")")"
+cp "$SCRIPT" "$BROKEN/"
+cp -R "$HOOKS_DIR/lib" "$BROKEN/lib"
+rm "$BROKEN/lib/shell-code-only.pl"
+out="$(jq -nc '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"until x; do sleep 5; done"}}' |
+  bash "$BROKEN/poll-loop-hint.sh" 2>/dev/null)"; rc=$?
+rm -rf "$BROKEN"
+if [ "$rc" = 0 ] && [ -z "$out" ]; then PASS=$((PASS + 1)); else
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("missing parser: rc=$rc out='$out'"); fi
+
+# A command that never ends on stdin stands in for one that is slow to parse.
+started=$SECONDS
+{ (sleep 4; echo x) 2>/dev/null | perl "$HOOKS_DIR/lib/shell-code-only.pl" --sleep-loop-seconds >/dev/null; } 2>/dev/null
+rc=$?
+if [ "$rc" != 0 ] && [ $((SECONDS - started)) -le 6 ]; then PASS=$((PASS + 1)); else
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("parser time limit: rc=$rc"); fi
 
 # Short loops and single sleeps → allowed.
 run_case "short for loop" silent 'for i in 1 2 3; do curl -sf localhost:3000 && break; sleep 5; done'

@@ -29,18 +29,24 @@ export interface Answer {
   grades: Grade[];
 }
 export interface Score {
+  passRate: number | null;
+  pass3: number | null;
+  pass3Cases: number;
+  cases: number;
   met: number;
   graded: number;
   percent: number | null;
-  casesPassed: number;
-  cases: number;
   ungraded: number;
 }
 export interface SummaryRow {
   skill: string;
   with: Score;
   without: Score;
-  delta: number | null;
+  gain_points: number | null;
+  interval: number[] | null;
+  expectation_points: number | null;
+  unjudgedCases: number;
+  allCases: number;
 }
 
 export const ARMS: string[];
@@ -65,7 +71,15 @@ export function answer(options: {
   bin?: string;
 }): { output?: string; error?: string };
 export function toAnswers(rows: unknown[]): Answer[];
-export function summarize(answers: Answer[]): { skills: SummaryRow[]; total: SummaryRow; repeats: SummaryRow[] };
+export function summarize(answers: Answer[]): {
+  grader_checked: boolean;
+  skills: SummaryRow[];
+  total: SummaryRow;
+  repeats: SummaryRow[];
+};
+export function evaluationEvents(
+  answers: Answer[],
+): { name: string; attributes: Record<string, string | number | boolean | undefined> }[];
 export function writeRecord(out: string, record: unknown): void;
 export function findGaps(cases: SkillCase[], answers: Answer[], repeat: number): string[];
 export function formatSummary(summary: ReturnType<typeof summarize>): string;

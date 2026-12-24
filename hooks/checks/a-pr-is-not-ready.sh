@@ -99,7 +99,7 @@ run_limited() { # $1 = seconds, then the command
 }
 
 # bash 3.2 treats an empty "${REPO_ARGS[@]}" as unbound under `set -u`.
-PR_INFO=$(run_limited 5 gh pr view "$PR_NUM" ${REPO_ARGS[@]+"${REPO_ARGS[@]}"} --json state,mergeable,mergeStateStatus,statusCheckRollup 2>/dev/null || echo "")
+PR_INFO=$(run_limited 5 gh pr view "$PR_NUM" ${REPO_ARGS[@]+"${REPO_ARGS[@]}"} --json state,mergeable,mergeStateStatus,statusCheckRollup,headRefOid 2>/dev/null || echo "")
 
 if [ -z "$PR_INFO" ]; then
   verdict_warn "$HOOK_ID" "Couldn't fetch PR #$PR_NUM status (gh timed out or unauthenticated). Run \`gh pr checks $PR_NUM\` manually before claiming done."
@@ -112,21 +112,28 @@ case "$PR_STATE" in
   MERGED|CLOSED) verdict_allow "$HOOK_ID" "PR #$PR_NUM is $PR_STATE" ;;
 esac
 
+# The limit counts per PR, problem and head commit: a push starts a new count.
+CHAT="$(json_get "$INPUT" '.session_id')"
+HEAD_SHA=$(echo "$PR_INFO" | hook_jq -r '.headRefOid // ""' 2>/dev/null || echo "")
+block_open_pr() { # $1 = problem, $2 = message
+  verdict_stop_block "$HOOK_ID" "${CHAT:-$TRANSCRIPT_PATH}" "$REPO#$PR_NUM $1 $HEAD_SHA" "$2"
+}
+
 # Check for FAILURE conclusions
 FAILED=$(echo "$PR_INFO" | hook_jq -r '[.statusCheckRollup[]?.conclusion] | map(select(. == "FAILURE")) | length' 2>/dev/null || echo "0")
 
 if [ "$FAILED" -gt 0 ]; then
-  verdict_block "$HOOK_ID" "A PR Is Not Ready (IRON LAW): PR #$PR_NUM has $FAILED failing CI check(s). Run \`gh pr checks $PR_NUM\` to see which. Fix CI before claiming done. If failures are expected (e.g. WIP draft), bypass via HOOK_BYPASS_A_PR_IS_NOT_READY=1 and document the reason in the PR body."
+  block_open_pr failing "A PR Is Not Ready (IRON LAW): PR #$PR_NUM has $FAILED failing CI check(s). Run \`gh pr checks $PR_NUM\` to see which. Fix CI before claiming done. If failures are expected (e.g. WIP draft), bypass via HOOK_BYPASS_A_PR_IS_NOT_READY=1 and document the reason in the PR body."
 fi
 
 # Check for behind-main / dirty mergeable
 MERGE_STATE=$(echo "$PR_INFO" | hook_jq -r '.mergeStateStatus // ""' 2>/dev/null)
 case "$MERGE_STATE" in
   "BEHIND")
-    verdict_block "$HOOK_ID" "A PR Is Not Ready (IRON LAW): PR #$PR_NUM is BEHIND main. Rebase + push before claiming done: \`git fetch origin main && git rebase origin/main && git push --force-with-lease\`. Bypass: HOOK_BYPASS_A_PR_IS_NOT_READY=1."
+    block_open_pr behind "A PR Is Not Ready (IRON LAW): PR #$PR_NUM is BEHIND main. Rebase + push before claiming done: \`git fetch origin main && git rebase origin/main && git push --force-with-lease\`. Bypass: HOOK_BYPASS_A_PR_IS_NOT_READY=1."
     ;;
   "DIRTY")
-    verdict_block "$HOOK_ID" "A PR Is Not Ready (IRON LAW): PR #$PR_NUM has merge conflicts. Resolve via rebase before claiming done. Bypass: HOOK_BYPASS_A_PR_IS_NOT_READY=1."
+    block_open_pr conflicts "A PR Is Not Ready (IRON LAW): PR #$PR_NUM has merge conflicts. Resolve via rebase before claiming done. Bypass: HOOK_BYPASS_A_PR_IS_NOT_READY=1."
     ;;
 esac
 

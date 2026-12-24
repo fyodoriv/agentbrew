@@ -46,8 +46,9 @@
 # **State** (session-file scope, shared with goal-set-loads-run-goal and
 # goal-contract-before-edit): the hook acts only while
 # `<session_id>.contract.md` exists (a goal with a saved contract). It counts
-# its blocks in `<session_id>.stopblocks`. On success it clears the counter;
-# after three blocks it leaves the counter at the limit and allows. It never
+# its blocks in `<session_id>.stopblocks`. On success it clears the counter,
+# so a skill used later opens a new point; after three blocks it leaves the
+# counter at the limit, warns and allows. It never
 # deletes the contract: a retro often passes mid-goal, and a later skill must
 # still be listed. goal-set-loads-run-goal clears both files when this
 # session sets a different goal or clears its goal.
@@ -309,7 +310,7 @@ blocks=0
 case "$blocks" in "" | *[!0-9]*) blocks=0 ;; esac
 if [ "$blocks" -ge "$MAX_BLOCKS" ]; then
   # The counter stays at the limit, so later Stops in this goal allow too.
-  verdict_allow "$HOOK_ID" "gave up after $MAX_BLOCKS blocks; missing:$MISSING"
+  verdict_stop_give_up "$HOOK_ID" "gave up after $MAX_BLOCKS blocks; missing:$MISSING$CLOSEOUT_MISSING"
 fi
 echo $((blocks + 1)) >"$COUNTER"
 

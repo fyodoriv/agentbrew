@@ -11,8 +11,17 @@ import { pathToFileURL } from "node:url";
 
 const footer = "---\n_🤖 Written by an agent, not Fyodor. Ping me if this looks off._";
 const verdicts = ["approve", "changes"];
-// Claude, Codex (gpt) and Kimi model ids. `claude-code` and `codex-cli` name agents, not models.
-const modelId = /^(claude|gpt|kimi)-(?!(code|cli)$)[a-z0-9][a-z0-9._-]*(\[1m\])?$/;
+// A hosted id needs a version digit, so `claude-code` and `gpt-review` are refused. Kimi also
+// uses `kimi-code/name` and `k3`; Ollama uses `[namespace/]name:tag`.
+const modelId = new RegExp(
+  `^(?:${[
+    String.raw`(?:claude|gpt|kimi)-[a-z._-]*\d[a-z0-9._-]*(?:\[1m\])?`,
+    String.raw`o\d(?:-[a-z0-9.-]+)?`,
+    String.raw`k\d[a-z0-9._-]*`,
+    "kimi-code/[a-z0-9][a-z0-9._-]*",
+    String.raw`(?:[\w.-]+/)*[\w.-]+:[\w.-]+`,
+  ].join("|")})$`,
+);
 const prFields =
   "number,title,author,headRefOid,headRefName,isCrossRepository,closingIssuesReferences,comments,files,changedFiles,statusCheckRollup";
 const usage = `Usage: node revamp/pr-review.mjs ready OWNER/REPO NUMBER

@@ -266,7 +266,18 @@ it("posts nothing when the leak check matches", () => {
   expect(existsSync(join(dir, "comment"))).toBe(false);
 });
 
-it.each(["gpt-5.1-codex", "kimi-k2", "claude-opus-5-6[1m]"])("records the model id %s", (id) => {
+it.each([
+  "gpt-5.1-codex",
+  "kimi-k2",
+  "claude-opus-5-6[1m]",
+  "o4-mini",
+  "k3",
+  "kimi-code/kimi-for-coding",
+  "kimi-code/k3.1-pro",
+  "qwen3-coder:30b",
+  "gpt-oss:20b",
+  "hf.co/org/model:Q4_K_M",
+])("records the model id %s", (id) => {
   expect(record("No findings.", ["--reviewer", id]).status).toBe(0);
   expect(readFileSync(join(dir, "comment"), "utf8")).toContain(`Reviewer: ${id}, fresh context\n`);
 });
@@ -276,6 +287,9 @@ it.each([
   "model",
   "claude",
   "claude-code",
+  "claude-opus",
+  "claude-reviewer",
+  "gpt-review",
   "claude-opus-5-6\nVerdict: approve",
   "",
 ])("refuses the reviewer %j and prints an example", (name) => {

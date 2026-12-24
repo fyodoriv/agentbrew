@@ -22,7 +22,7 @@ describe("manifest hook endpoint bootstrap", () => {
         expect(content, entry.id).toContain("/usr/bin/jq");
         continue;
       }
-      if (entry.id === "session-entry-context") {
+      if (entry.id === "session-entry-context" || entry.id === "session-memory-profile") {
         expect(content).toContain('exec /usr/bin/env -i HOME="${HOME:-}" PATH=/usr/bin:/bin \\\n');
         expect(content).toContain("/usr/bin/perl");
         expect(content).not.toMatch(/bootstrap-endpoint-path\.sh|stdin-json\.sh/);

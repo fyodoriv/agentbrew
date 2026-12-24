@@ -767,6 +767,17 @@ hooks:
     agents: ["claude-code", "codex"]
     isolate: true
 
+  - id: session-memory-profile
+    description: At session start, load a short shared memory profile into the chat (silent unless memory is enabled; one line when the server is down)
+    event: SessionStart
+    script: checks/session-memory-profile.sh
+    tier: deterministic
+    verdict: allow
+    bypassEnvVar: HOOK_BYPASS_SESSION_MEMORY_PROFILE
+    sourceRule: 'templates/AGENTS.md "Shared memory"'
+    agents: ["claude-code", "codex"]
+    isolate: true
+
   - id: perf-brief
     description: At session start, give the agent the 7-day agent time brief for the project (silent without data)
     event: SessionStart

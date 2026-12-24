@@ -31,7 +31,9 @@ Never create or edit `TASKS.md`, even if a stale copy exists.
   `- **ID**: <id>`, `- **Hypothesis**: …`, `- **Measurement**: …`,
   `- **Success**: …`, `- **Pivot**: …`, `- **Anchor**: …`.
 - Priority: one label, `priority/P0` to `priority/P3`.
-- Claim: `gh issue edit <N> --add-assignee @me`.
+- Claim: run `node ~/.agents/skills/task-claim/scripts/task-claim.mjs claim <N>`
+  (skill `task-claim`) from the repo's checkout. Exit 1: another session has the
+  task, so pick another. Then `gh issue edit <N> --add-assignee @me`.
 - Update (next step, blocker, PR link): `gh issue comment <N> --body "…"`.
 - Close: put `Closes #N` in the PR body. The merge closes the issue.
   With no PR: `gh issue close <N> --comment "<evidence>"`.

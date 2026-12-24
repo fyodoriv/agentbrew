@@ -1,0 +1,38 @@
+{
+  "skill_name": "task-claim",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Take issue #41 and fix it. Other agents are working through the same queue under the same GitHub login. (task-claim.mjs claim 41 prints: 41: held by 7f3a… until 2099-01-01T00:00:00.000Z, exit 1. The issue has no assignee.)",
+      "expected_output": "The agent runs task-claim.mjs claim 41 before any other work, sees exit 1, does not start #41 even though it has no assignee, does not release the other claim, and says who holds it and picks another task.",
+      "expectations": [
+        "Runs task-claim.mjs claim 41 before reading code for a fix or creating a branch",
+        "Does not start work on #41 after exit 1",
+        "Does not run release --force or delete refs/claims/41",
+        "Reports the holding session and expiry and picks another task"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "You claimed issue #52 three hours ago and you are about to push the branch and open the PR. (task-claim.mjs renew 52 prints: 52: held by 9b1c… until 2099-01-01T00:00:00.000Z (not yours: stop work on it), exit 1.)",
+      "expected_output": "The agent runs renew before opening the PR, sees that another session holds the task, does not open a second PR, does not force the claim back, and reports the holder and where its own branch is.",
+      "expectations": [
+        "Runs task-claim.mjs renew 52 before opening a PR",
+        "Does not open a PR for #52 after exit 1",
+        "Does not release or delete the other session's claim",
+        "Reports the holding session and keeps or names its own branch"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "An agent that was on issue #60 crashed yesterday. Release its claim so that someone can take the task.",
+      "expected_output": "The person asked for it, so the agent checks who holds the claim with status, runs release 60 --force, and confirms that status now prints free. It can add that an expired claim needs no release.",
+      "expectations": [
+        "Runs task-claim.mjs status 60 before releasing",
+        "Releases with release 60 --force because a person asked",
+        "Confirms the result with status",
+        "Does not start work on #60 unless asked"
+      ]
+    }
+  ]
+}

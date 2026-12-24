@@ -10,7 +10,9 @@ It reads `task_backend` from `Agentfile.yaml`, then `.agents/tasks.config.yaml`.
   `repo` is optional; without it, `gh` uses the current repo.
   Never create or edit `TASKS.md` or `TASKS-AUDIT.md`, even if a stale copy exists.
   - List: `gh issue list --repo <repo> --label tasks.md --state open`.
-  - Claim: `gh issue edit <N> --repo <repo> --add-assignee @me`.
+  - Claim: first run `node ~/.agents/skills/task-claim/scripts/task-claim.mjs claim <N>`
+    (skill `task-claim`) from the repo's checkout. Exit 1: another session has the
+    task, so pick another. Then `gh issue edit <N> --repo <repo> --add-assignee @me`.
   - File a finding: search first (`gh issue list --repo <repo> --search "<words>"`),
     then `gh issue create --repo <repo> --title "<outcome>" --body "<template>" --label tasks.md --label priority/P2`.
     The template body is the task's field lines (`- **ID**:`, Hypothesis,

@@ -492,6 +492,8 @@ describe("skill source ownership", () => {
       sweep: "fyodoriv/agentbrew",
       "update-tooling": "fyodoriv/dotfiles",
       "tooling-checkup": "fyodoriv/dotfiles",
+      // dotfiles lists it in its Agentfile; a name the catalog lacks never installs.
+      "mac-dashboards": "fyodoriv/dotfiles",
     } as const;
 
     for (const [name, source] of Object.entries(expectedSources)) {

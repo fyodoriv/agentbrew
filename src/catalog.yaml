@@ -298,6 +298,12 @@ skills:
     category: meta
     recommended: false
 
+  - name: mac-dashboards
+    description: "Read this Mac's live workload and agent session history from the local dashboards, and restart them. Don't use for one command's runtime."
+    source: fyodoriv/dotfiles
+    category: meta
+    recommended: false
+
   - name: agentfile-init
     description: "Bootstrap an Agentfile.yaml for any project — detects tech stack, suggests MCP servers from catalog, writes ready-to-sync config."
     source: built-in

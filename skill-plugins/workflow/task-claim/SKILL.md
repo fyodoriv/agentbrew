@@ -33,9 +33,12 @@ After you win, check for an open PR that closes the issue. A claim can have
 expired while its PR waits:
 
 ```sh
-gh pr list --state open --limit 200 --json number,closingIssuesReferences \
-  --jq '.[] | select(any(.closingIssuesReferences[]; .number == <N>)) | .number'
+gh pr list --state open --limit 200 --json number,url,closingIssuesReferences \
+  --jq '.[] | (.url | sub("/pull/[0-9]+$"; "/issues/<N>")) as $issue
+    | select(any(.closingIssuesReferences[]; .url == $issue)) | .number'
 ```
+
+If the list command fails, run `release <N>`, stop and report it. A failed read is not an empty list.
 
 If there is one, do not start a second PR: run `release <N>` and pick another
 task, unless that PR is the work you were asked to resume.

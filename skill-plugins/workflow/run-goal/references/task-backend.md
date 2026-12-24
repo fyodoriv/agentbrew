@@ -37,7 +37,8 @@ Never create or edit `TASKS.md`, even if a stale copy exists.
   exit is an error (exit 1: install it with `agentbrew install task-claim`):
   stop and report it.
 - After you win, list the open PRs that close the issue:
-  `gh pr list --state open --limit 200 --json number,closingIssuesReferences --jq '.[] | select(any(.closingIssuesReferences[]; .number == <N>)) | .number'`.
+  `gh pr list --state open --limit 200 --json number,url,closingIssuesReferences --jq '.[] | (.url | sub("/pull/[0-9]+$"; "/issues/<N>")) as $issue | select(any(.closingIssuesReferences[]; .url == $issue)) | .number'`.
+  If the list command fails, run `release <N>`, stop and report it. A failed read is not an empty list.
   If there is one that you were not asked to resume, run `release <N>` and pick
   another task. Else run `gh issue edit <N> --add-assignee @me`.
 - Run `renew <N>` at each milestone and before you open the PR (exit 3: stop).

@@ -164,12 +164,18 @@ describe("task-claim", () => {
   it(
     "puts a claim on the default branch's history, changes no file and names no person",
     async () => {
-      const person = { ...env, GIT_AUTHOR_EMAIL: "person@example.com", GIT_COMMITTER_EMAIL: "person@example.com" };
+      const person = {
+        ...env,
+        GIT_AUTHOR_NAME: "A Person",
+        GIT_AUTHOR_EMAIL: "person@example.com",
+        GIT_COMMITTER_NAME: "A Person",
+        GIT_COMMITTER_EMAIL: "person@example.com",
+      };
       expect((await claimWith(person, 0, "claim", "rooted", "--session", "a")).code).toBe(0);
       expect(inRemote("rev-parse", "refs/claims/rooted^")).toBe(inRemote("rev-parse", "main"));
       expect(inRemote("diff", "--name-only", "main", "refs/claims/rooted")).toBe("");
-      expect(inRemote("log", "-1", "--format=%ae %ce", "refs/claims/rooted")).toBe(
-        "task-claim@example.invalid task-claim@example.invalid",
+      expect(inRemote("log", "-1", "--format=%an %ae %cn %ce", "refs/claims/rooted")).toBe(
+        "task-claim task-claim@example.invalid task-claim task-claim@example.invalid",
       );
     },
     CLAIM_TIMEOUT_MS,

@@ -10,9 +10,11 @@
 
 mod bench;
 mod fronts;
+mod group;
 mod json;
 mod native;
 mod pins;
+mod registered;
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -49,11 +51,17 @@ Usage:
                              binary gives a cheap allow or bypass verdict itself;
                              for every other event it runs the script <id>.sh.
                              The output and exit code are the hook's own.
+  agentbrew-hook run-group <id>...
+                             Run the checks of one dispatcher group in order.
+                             The binary answers each leading check that it can.
+                             From the first check that needs its script, the
+                             dispatcher dispatch.sh runs the rest.
   agentbrew-hook run-dotfiles <id>
                              Execute ~/.config/dotfiles/hooks/<id>.sh directly
                              with its own interpreter.
   agentbrew-hook bench [--fixtures] [--json] [--runs <n>] [--max-load <n>]
-                             Time every hook on a fixture event and print the
+                             Time every hook, and every dispatcher group in
+                             ~/.claude/settings.json, on a fixture event. Print the
                              median (default 5 runs each) and the load average.
                              --max-load refuses to run, with exit 75, when the
                              1-minute load average is above <n>.
@@ -72,6 +80,7 @@ enum Action {
     Help,
     Version,
     Run(String),
+    RunGroup(Vec<String>),
     RunDotfiles(String),
     Bench(bench::Options),
 }
@@ -87,6 +96,10 @@ fn parse_args(args: &[OsString]) -> Result<Action, String> {
         ["run-dotfiles", ..] => Err("run-dotfiles takes one hook id".to_string()),
         ["run", id] => Err(format!("not a hook id: {id:?}")),
         ["run", ..] => Err("run takes one hook id".to_string()),
+        ["run-group", ids @ ..] if !ids.is_empty() && ids.iter().all(|id| is_hook_id(id)) => {
+            Ok(Action::RunGroup(ids.iter().map(ToString::to_string).collect()))
+        }
+        ["run-group", ..] => Err("run-group takes one or more hook ids".to_string()),
         ["bench", flags @ ..] => parse_bench(flags).map(Action::Bench),
         [] => Err("no command given".to_string()),
         [other, ..] => Err(format!("unknown command: {other:?}")),
@@ -183,8 +196,7 @@ fn run(id: &str) -> ExitCode {
             &format!("no hook script {}; run `agentbrew sync` to deploy it", script.display()),
         );
     }
-    let mode = env::var_os(native::MODE_ENV);
-    let mode = mode.as_deref().and_then(OsStr::to_str).unwrap_or("");
+    let mode = native_mode();
     let mut read = None;
     if mode != "0" {
         if let Some(front) = fronts::find(id) {
@@ -197,14 +209,20 @@ fn run(id: &str) -> ExitCode {
             return ExitCode::from(native::EXIT_UNDECIDED);
         }
     }
-    start_script(&script, read)
+    start_bash(&[script.into_os_string()], read)
 }
 
-/// Runs the hook script. `read` is the stdin that a front has taken; the
-/// script gets it again.
-fn start_script(script: &Path, read: Option<Vec<u8>>) -> ExitCode {
+fn native_mode() -> String {
+    env::var_os(native::MODE_ENV).and_then(|mode| mode.into_string().ok()).unwrap_or_default()
+}
+
+/// Replaces this process with `bash <args>`: a hook script, or the dispatcher.
+/// `args` starts with that script. `read` is the stdin that a front has taken;
+/// bash gets it again.
+fn start_bash(args: &[OsString], read: Option<Vec<u8>>) -> ExitCode {
     let mut bash = Command::new("bash");
-    bash.arg(script);
+    bash.args(args);
+    let script = Path::new(&args[0]);
     match read {
         None => {}
         Some(input) if input.is_empty() => {
@@ -285,7 +303,10 @@ fn run_bench(options: &bench::Options) -> ExitCode {
     if let Err(problem) = bench::load_guard(load, options.max_load) {
         return fail(EXIT_BUSY, &problem);
     }
-    let report = match bench::run_bench(&exe, &dir, bench::manifest_hooks(), options.runs, load) {
+    // The groups sync wrote for this user; no file means no group to time.
+    let settings = env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude/settings.json"));
+    let groups = settings.and_then(|path| fs::read_to_string(path).ok()).map_or_else(Vec::new, |text| registered::groups(&text));
+    let report = match bench::run_bench(&exe, &dir, bench::manifest_hooks(), groups, options.runs, load) {
         Ok(report) => report,
         Err(error) => return fail(EXIT_NOT_FOUND, &format!("bench failed: {error}")),
     };
@@ -312,6 +333,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Action::Run(id)) => run(&id),
+        Ok(Action::RunGroup(ids)) => group::run(&ids),
         Ok(Action::RunDotfiles(id)) => run_dotfiles(&id),
         Ok(Action::Bench(options)) => run_bench(&options),
         Err(problem) => {
@@ -339,6 +361,7 @@ mod tests {
             parse_args(&args(&["run", "no-git-add-all"])),
             Ok(Action::Run("no-git-add-all".to_string()))
         );
+        assert_eq!(parse_args(&args(&["run-group", "a", "b"])), Ok(Action::RunGroup(vec!["a".into(), "b".into()])));
     }
 
     #[test]
@@ -361,6 +384,9 @@ mod tests {
         assert!(parse_args(&args(&[])).is_err());
         assert!(parse_args(&args(&["run"])).is_err());
         assert!(parse_args(&args(&["run", "a", "b"])).is_err());
+        assert!(parse_args(&args(&["run-group"])).is_err());
+        assert!(parse_args(&args(&["run-group", "a", "../b"])).is_err());
+        assert!(parse_args(&args(&["run-group", "--front", "a"])).is_err());
         assert!(parse_args(&args(&["bench", "--runs"])).is_err());
         assert!(parse_args(&args(&["bench", "--runs", "0"])).is_err());
         assert!(parse_args(&args(&["bench", "--runs", "x"])).is_err());

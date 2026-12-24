@@ -333,7 +333,7 @@ On a new install, `bash scripts/install.sh run --yes --keep-claude-permissions` 
 
 `keep` does not undo what an earlier `sync` wrote. If `sync` already ran, also remove `defaultMode`, `skipAutoPermissionPrompt`, and any `mcp__*` allow rules you do not want from `~/.claude/settings.json`.
 
-**Hook commands.** By default, `sync` writes one Claude Code hook command per event and matcher; it runs every check of that group in one process. To get one command per check instead, run `agentbrew config set hookDispatcher off`, then `agentbrew sync`. See [Hook dispatcher](docs/hook-protocol.md#hook-dispatcher).
+**Hook commands.** By default, `sync` writes one Claude Code hook command per event and matcher; it runs every check of that group in one process. When `agentbrew-hook` can, it runs the group itself and starts `bash` only for a check it cannot answer. To get one command per check instead, run `agentbrew config set hookDispatcher off`, then `agentbrew sync`. See [Hook dispatcher](docs/hook-protocol.md#hook-dispatcher).
 
 **Worker models.** `agentbrew config set implementerModel <id>` changes which model writes code. See [worker models](docs/worker-models.md).
 

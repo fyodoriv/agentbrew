@@ -30,7 +30,7 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S07 | find my app tasks in GitHub Issues too, with none lost | comic-studio, sidequest, private cashcast and public cashcast declare `task_backend: github-issues` and call no npm tasks.md package. Public cashcast may keep a `TASKS.md` pointer with zero open task lines. The other apps remove the file. The verified local record maps every open task from the first parent of the migration commit to its own issue with all five fields. Titles match unless the local record marks the public issue as neutral. (owner answer Q3, 2026-12-07) |
 | S08 | install the first native tool with one brew command | `fyodoriv/tap/agentbrew-hook` is installed by Homebrew and the `agentbrew-hook` on PATH is that native executable |
 | S09 | see old npm packages point to Homebrew, only after brew works | each old npm package is deprecated with a notice that names its brew formula, and that formula is installed through brew |
-| S10 | get fast guard hooks from one native binary | every [eligible Claude hook](#s10-hook-ownership) runs `agentbrew-hook`, with a median under 10 ms on its fixtures |
+| S10 | get fast guard hooks from one native binary | every [eligible Claude hook command](#s10-hook-ownership), dispatcher groups included, runs `agentbrew-hook`, with a per-hook median under 10 ms on its fixtures |
 | S11 | get every skill in every agent I use | every Claude skill is in `~/.agents/skills` (Kimi, Orca) and in a folder that Codex (`~/.codex/skills`, `~/.agents/skills`) and OpenCode (`~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills`) read by themselves, and `~/.aider.conf.yml` lists `AGENTS.md` under `read:` |
 | S12 | get my rules and commands in every agent, with no wrapper | row X07 is done: agentbrew writes rules and commands for every agent with its own code, `agentbrew sync` writes a fixture rule and command and keeps a hand edit, and the wrappers and the renderer are gone |
 | S13 | let stock tools look after my Mac | rows X01, X08, X10, X13, X14, X17, X18 and X19 pass their behavior checks; X08 and X14 are [declined](#declined-upstream), so their fallbacks decide them. The personal profile checks [local-only Git maintenance](#personal-mac-schedule-policy-2026-12-20) |
@@ -83,11 +83,18 @@ the same commands as the story check.
 |---|---|
 | `~/.claude/codeassist/hooks-scripts/` | `agentbrew-hook run <id>` |
 | `~/.config/dotfiles/hooks/` | `agentbrew-hook run-dotfiles <id>` |
+| a [dispatcher group](../docs/hook-protocol.md#hook-dispatcher) | `agentbrew-hook run-group <id>...` |
 
 A direct script or shell fallback in either folder counts against native
 coverage. The dotfiles runner executes the original file so its shebang
 selects the interpreter and it can find its helpers. A deployed hook with
 the same ID stays separate.
+
+A group that sync writes as `bash .../dispatch.sh` counts against native
+coverage, and S10 reports how many there are. A `run-group` command counts as
+native. It still starts `bash` for a check with no native answer. The 10 ms
+median is per hook: it does not gate the time of a group. The
+[bench](../docs/hook-protocol.md#benchmark) reports each group.
 
 A red S10 counts the direct scripts by folder and names the cause: no
 `agentbrew-hook` on `PATH`, a binary from before `run-dotfiles` (upgrade it,

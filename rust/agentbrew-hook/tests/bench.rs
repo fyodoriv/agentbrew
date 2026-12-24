@@ -31,6 +31,8 @@ fn bench(dir: &Path, extra: &[&str]) -> Output {
         .args(["bench", "--fixtures", "--json"])
         .args(extra)
         .env("AGENTBREW_HOOK_SCRIPTS_DIR", dir)
+        // The groups come from this HOME, never from the runner's own settings.
+        .env("HOME", dir)
         .output()
         .unwrap()
 }
@@ -206,4 +208,24 @@ fn a_bad_max_load_is_a_usage_error() {
     let out = bench(&scratch.0, &["--max-load", "0"]);
     assert_eq!(out.status.code(), Some(64));
     assert!(String::from_utf8_lossy(&out.stderr).contains("--max-load takes a number above 0"));
+}
+
+#[test]
+fn each_dispatcher_group_in_the_settings_is_timed_as_written() {
+    let scratch = Scratch::new("groups");
+    fs::write(scratch.0.join("no-git-add-all.sh"), "exit 0\n").unwrap();
+    fs::write(scratch.0.join("dispatch.sh"), "sleep 0.05\n").unwrap();
+    fs::create_dir_all(scratch.0.join(".claude")).unwrap();
+    let dispatcher = scratch.0.join("dispatch.sh").display().to_string();
+    let settings = format!(
+        r#"{{"hooks":{{"PreToolUse":[{{"matcher":"Bash","hooks":[{{"command":"bash {dispatcher} a b"}}]}}],
+            "SessionStart":[{{"hooks":[{{"command":"bash {dispatcher} c d"}}]}}]}}}}"#
+    );
+    fs::write(scratch.0.join(".claude/settings.json"), settings).unwrap();
+    let out = bench(&scratch.0, &["--runs", "1"]);
+    let json = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(json.contains(r#""groups":[{"event":"PreToolUse","matcher":"Bash","checks":["a","b"],"#), "{json}");
+    assert!(number_after(&json, r#""groups""#, "median_ms") >= 50.0, "{json}");
+    assert!(json.contains("a group on SessionStart is not timed"), "{json}");
 }

@@ -2129,7 +2129,7 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
     {"command":"echo agentbrew-hook run y"},
     {"command":"agentbrew-hook run-dotfiles block-local-tests"}
   ]}]}}'
-  [ "$(claude_hook_counts)" = $'2\t2\t0\t0\t0' ]
+  [ "$(claude_hook_counts)" = $'2\t2\t0\t0\t0\t0\t0' ]
   stub agentbrew-hook <<<'echo "{\"median_ms\": 3.1}"'
   run story_S10
   [ "$status" -eq 0 ]
@@ -2160,10 +2160,10 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
     {"command":"bash ~/.claude/codeassist/hooks-scripts/y.sh"},
     {"command":"agentbrew-hook bench"}
   ]}]}}'
-  [ "$(claude_hook_counts)" = $'5\t1\t2\t1\t1' ]
+  [ "$(claude_hook_counts)" = $'5\t1\t2\t1\t1\t0\t0' ]
   run story_S10
   [ "$status" -eq 1 ]
-  [[ "$output" == *"4 of 5 eligible Claude hook commands do not run agentbrew-hook (direct scripts: 2 dotfiles, 1 deploy folder; other agentbrew-hook forms: 1); agentbrew-hook is not on PATH" ]]
+  [[ "$output" == *"4 of 5 eligible Claude hook commands do not run agentbrew-hook (direct scripts: 2 dotfiles, 1 deploy folder; dispatcher groups started by bash: 0; other agentbrew-hook forms: 1); agentbrew-hook is not on PATH" ]]
   # The 2026-12-16 regression: a binary from before run-dotfiles keeps every dotfiles script direct.
   stub agentbrew-hook <<<'[ "$1" = --help ] && echo "  agentbrew-hook run <id>"'
   run story_S10
@@ -2173,6 +2173,17 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
   run story_S10
   [ "$status" -eq 1 ]; [[ "$output" == *"4 of 5"*"; run agentbrew sync --only hooks" ]]
   [[ "$output" != *"has no run-dotfiles"* ]]
+}
+
+@test "S10 counts dispatcher groups, and only a run-group one as native" {
+  hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
+    {"command":"/opt/bin/agentbrew-hook run-group a b"},
+    {"command":"bash /home/test/.claude/codeassist/hooks-scripts/dispatch.sh --front /opt/bin/agentbrew-hook c d"},
+    {"command":"bash /home/test/.claude/codeassist/hooks-scripts/dispatch.sh e f"}
+  ]}]}}'
+  [ "$(claude_hook_counts)" = $'3\t1\t0\t0\t0\t2\t1' ]
+  run story_S10
+  [ "$status" -eq 1 ]; [[ "$output" == *"2 of 3"*"dispatcher groups started by bash: 2"* ]]
 }
 
 @test "S10 rejects a deployed shell hook even when its name mentions the binary" {

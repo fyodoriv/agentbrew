@@ -4,18 +4,20 @@
  * Each Bash tool call used to start one hook process per check. The script
  * `hooks/dispatch.sh` (deployed as `<deploy dir>/dispatch.sh`) reads the event
  * once and runs every check of one group in one process. This module turns
- * the deployed-script hooks of a group into that one command. Contract:
- * docs/hook-protocol.md "Hook dispatcher". No module-scope state.
+ * the deployed-script hooks of a group into that one command. A binary that
+ * has `run-group` gets `<binary> run-group <id>...`: it starts the script only
+ * for a check it cannot answer. Contract: docs/hook-protocol.md "Hook
+ * dispatcher" and "Native group runner". No module-scope state.
  *
  * Sync and the drift check both call `withDispatcher`, so they agree on the
  * command form, as they do for the native entry point (native-entry.ts).
  */
 
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { loadState } from "../state.js";
 import type { AgentBrewState, ManagedHook } from "../types.js";
 import { DISPATCHER_SCRIPT, defaultDeployDir } from "./deploy.js";
-import { deployedHookId, findNativeHookBinary, shellWord } from "./native-entry.js";
+import { binaryLists, deployedHookId, findNativeHookBinary, shellWord } from "./native-entry.js";
 
 /** Env override of the `hookDispatcher` setting: `0` off, `1` on. Tests set it to `0`. */
 const DISPATCH_ENV = "AGENTBREW_HOOK_DISPATCH";
@@ -41,19 +43,30 @@ export function dispatcherEnabled(
 }
 
 /** The command that runs the checks `ids`, in order, through the dispatcher.
- *  `binary` must be a path that needs no shell quoting. */
-export function dispatchCommand(deployDir: string, ids: string[], binary?: string): string {
+ *  `binary` must be a path that needs no shell quoting. With `runGroup` the
+ *  binary runs the group itself and starts the dispatcher when it has to. */
+export function dispatchCommand(deployDir: string, ids: string[], binary?: string, runGroup = false): string {
+  if (binary && runGroup) return `${binary} run-group ${ids.join(" ")}`;
   const front = binary ? `--front ${binary} ` : "";
   return `bash ${shellWord(join(deployDir, DISPATCHER_SCRIPT))} ${front}${ids.join(" ")}`;
 }
 
 /** The check ids a dispatcher command runs, or undefined when `command` is not one. */
 export function dispatchedIds(command: string, deployDir: string): string[] | undefined {
+  const ids = scriptGroupIds(command, deployDir) ?? nativeGroupIds(command);
+  return ids && ids.length > 0 && ids.every((id) => id !== "") ? ids : undefined;
+}
+
+function scriptGroupIds(command: string, deployDir: string): string[] | undefined {
   const prefix = `bash ${shellWord(join(deployDir, DISPATCHER_SCRIPT))} `;
   if (!command.startsWith(prefix)) return undefined;
   const words = command.slice(prefix.length).split(" ");
-  const ids = words[0] === "--front" ? words.slice(2) : words;
-  return ids.length > 0 && ids.every((id) => id !== "") ? ids : undefined;
+  return words[0] === "--front" ? words.slice(2) : words;
+}
+
+function nativeGroupIds(command: string): string[] | undefined {
+  const [binary, verb, ...ids] = command.split(" ");
+  return verb === "run-group" && basename(binary) === "agentbrew-hook" ? ids : undefined;
 }
 
 export interface DispatchOptions {
@@ -94,6 +107,11 @@ export function withDispatcher(agentName: string, hooks: ManagedHook[], options:
   const found = options.binary === undefined ? findNativeHookBinary() : options.binary;
   // A path that needs shell quoting stays out: dispatchedIds reads plain words.
   const binary = found && shellWord(found) === found ? found : undefined;
+  let runGroup: boolean | undefined;
+  const supportsRunGroup = () => {
+    runGroup ??= binary !== undefined && binaryLists(binary, "agentbrew-hook run-group <id>...");
+    return runGroup;
+  };
 
   const groups = collectGroups(hooks, deployDir);
   const emitted = new Set<string>();
@@ -105,7 +123,7 @@ export function withDispatcher(agentName: string, hooks: ManagedHook[], options:
       result.push(hook);
     } else if (!emitted.has(key)) {
       emitted.add(key);
-      result.push(groupHook(group, deployDir, binary));
+      result.push(groupHook(group, deployDir, binary, supportsRunGroup()));
     }
   }
   return result;
@@ -130,9 +148,9 @@ function collectGroups(hooks: ManagedHook[], deployDir: string): Map<string, Gro
 }
 
 /** The one hook that stands for a group: its first check's fields, the dispatcher command. */
-function groupHook(group: Group, deployDir: string, binary: string | undefined): ManagedHook {
+function groupHook(group: Group, deployDir: string, binary: string | undefined, runGroup: boolean): ManagedHook {
   const { first } = group;
-  const hook: ManagedHook = { ...first, command: dispatchCommand(deployDir, group.ids, binary) };
+  const hook: ManagedHook = { ...first, command: dispatchCommand(deployDir, group.ids, binary, runGroup) };
   if (first.timeout !== undefined) hook.timeout = first.timeout * Math.min(group.ids.length, MAX_TIMEOUT_FACTOR);
   return hook;
 }

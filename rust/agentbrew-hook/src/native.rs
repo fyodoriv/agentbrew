@@ -293,27 +293,39 @@ pub enum Attempt {
 
 pub fn attempt(front: &Front, script: &Path) -> Attempt {
     let env: EnvFn = &|name| std::env::var_os(name);
-    if !pins_match(front, script) {
-        return Attempt::Fallback(None);
-    }
-    if LOG_OVERRIDES.iter().any(|name| env(name).is_some_and(|value| !value.is_empty())) {
-        return Attempt::Fallback(None);
-    }
-    let Some(log) = log_path(env) else { return Attempt::Fallback(None) };
+    let Some(log) = ready(front, script, env) else { return Attempt::Fallback(None) };
     let mut raw = Vec::new();
     if front.reads_stdin && io::stdin().lock().read_to_end(&mut raw).is_err() {
         return Attempt::Fallback(Some(raw));
     }
     let stdin = front.reads_stdin.then_some(());
-    match (front.run)(&Cx::new(env, &raw)) {
+    if answer(front, &raw, env, &log) {
+        return Attempt::Exit(0);
+    }
+    Attempt::Fallback(stdin.map(|()| raw))
+}
+
+/// The decision log, when the front may answer for `script` at all. Checked
+/// before stdin is read.
+pub fn ready(front: &Front, script: &Path, env: EnvFn) -> Option<PathBuf> {
+    if !pins_match(front, script) || LOG_OVERRIDES.iter().any(|name| env(name).is_some_and(|value| !value.is_empty())) {
+        return None;
+    }
+    log_path(env)
+}
+
+/// Runs a [`ready`] front on the event. True when it answered: its row is in
+/// the log and the hook's exit code is 0.
+pub fn answer(front: &Front, raw: &[u8], env: EnvFn, log: &Path) -> bool {
+    match (front.run)(&Cx::new(env, raw)) {
         Ok(decision) | Err(Stop::Done(decision)) => {
             if decision.log {
                 // The `hookId` a script logs is its own name.
-                append_log(&log, &log_line(front.id, &decision, now_secs()));
+                append_log(log, &log_line(front.id, &decision, now_secs()));
             }
-            Attempt::Exit(0)
+            true
         }
-        Err(Stop::Fallback) => Attempt::Fallback(stdin.map(|()| raw)),
+        Err(Stop::Fallback) => false,
     }
 }
 

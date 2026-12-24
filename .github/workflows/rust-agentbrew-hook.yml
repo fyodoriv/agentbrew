@@ -13,6 +13,8 @@ on:
       # file the script names; the parity runs compare the two on real events.
       - hooks/checks/**
       - hooks/lib/**
+      # `run-group` hands a group to the dispatcher; tests/group.rs compares them.
+      - hooks/dispatch.sh
       - scripts/run-hook-fixtures.sh
       - scripts/hook-native-parity.sh
       # The bench builds in the hook list.

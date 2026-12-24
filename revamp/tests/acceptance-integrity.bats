@@ -6399,6 +6399,12 @@ posthog_run() { # suite revision: a local send record for r123 and the same rows
   posthog_run abc1234
   run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
   [ "$status" -eq 0 ]; [[ "$output" == *"tiles match"* ]]
+  # PostHog returns a whole number as 6.0 for a gauge that was sent as 6
+  jq -c 'if .properties.name == "stories_green" then .properties.value = 6 else . end' "$T/sent.jsonl" >"$T/s2" && mv "$T/s2" "$T/sent.jsonl"
+  jq '.results |= map(if .[0] == "stories_green" then .[1] = "6.0" else . end)' "$T/ph-run.json" >"$T/r2" && mv "$T/r2" "$T/ph-run.json"
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+  [ "$status" -eq 0 ]
+  posthog_run abc1234
   # a value in PostHog that differs from what was sent
   jq '.results |= map(if .[0] == "stories_green" then .[1] = "9" else . end)' "$T/ph-run.json" >"$T/r2" && mv "$T/r2" "$T/ph-run.json"
   run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123

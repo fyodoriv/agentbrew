@@ -166,8 +166,10 @@ def status() -> dict:
         finally:
             conn.close()
         found["database"] = "ok"
-    except sqlite3.Error:
-        found["database"] = "broken"
+    except sqlite3.Error as exc:
+        # Another process holds the lock: the board is in use, not broken.
+        busy = "locked" in str(exc) or "busy" in str(exc)
+        found["database"] = "busy" if busy else "broken"
     return found
 
 

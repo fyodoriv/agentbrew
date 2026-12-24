@@ -64,7 +64,7 @@ Kinds: `finding`, `warning`, `decision`, `question`, `answer`.
 |---|---|
 | `status` | `on` or `off` |
 | `reason` | Why it is off, or `null` |
-| `database` | `ok`, `missing`, or `broken` |
+| `database` | `ok`, `missing`, `busy` (another process holds it; counts may be 0), or `broken` |
 | `python` | The Python version that runs the command |
 | `threads`, `posts`, `postsLastDay`, `reads` | Counts. Seeded thread rows are not posts. |
 

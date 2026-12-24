@@ -126,6 +126,21 @@ describe("agent board trial", () => {
     expect(JSON.parse(status().stdout).database).toBe("broken");
   });
 
+  it("reports a locked database as busy, not broken", () => {
+    on();
+    const script = [
+      "import sqlite3, subprocess, sys",
+      `db = sqlite3.connect(${JSON.stringify(join(home, ".agent-board/board.db"))}, isolation_level=None)`,
+      'db.execute("PRAGMA locking_mode=EXCLUSIVE")',
+      'db.execute("BEGIN EXCLUSIVE")',
+      'db.execute("UPDATE threads SET title = title")',
+      `sys.exit(subprocess.run(["python3", ${JSON.stringify(command())}, "status", "--json"]).returncode)`,
+    ].join("\n");
+    const result = run("-c", [script]);
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).database).toBe("busy");
+  });
+
   it("deletes posts older than 30 days", () => {
     on();
     say("writer", "word ancient");

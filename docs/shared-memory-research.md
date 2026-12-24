@@ -195,3 +195,34 @@ rules sync path in a scratch HOME. A synthetic external renderer supplies
 the primary hosts' delegated output. The test checks
 selected rule content on both hosts, preserves host-local notes, and never
 reads an account or a real message, document, email, or meeting body.
+
+## Search before a long debug
+
+The deployed instructions ask agents to run `memory_search` once, before a third
+try at the same failing step. It blocks nothing. The line lives in
+[`templates/AGENTS.md`](../templates/AGENTS.md), because the debugging skill in
+the catalog comes from another project. A hook is added only if the line is not
+enough.
+
+Count how often it happens, from this machine's Claude Code and Codex chats:
+
+```bash
+node scripts/count-memory-first-debug.mjs --until <rollout date>   # baseline
+node scripts/count-memory-first-debug.mjs --since <rollout date>   # after sync
+```
+
+It prints counts only: no path, command, or chat text.
+
+| Count | Meaning |
+|---|---|
+| `debugSessions` | Chats where one shell command failed twice with no success in between |
+| `searchedFirst` | A search came before the third failure of that command, or before its fix |
+| `searchedAfterSecond` | A search came after the second failure: the part the line can change |
+| `reachedThird` | The command failed a third time |
+
+Limits: a changed command counts as a new attempt, so long debugs are
+undercounted. OpenCode chats and Claude Code subagent chats are not read. A host
+with chats but `chatsWithCommands=0` means the script did not parse its format.
+
+Target: `searchedFirst` in 80% or more of debug sessions two weeks after
+rollout. Remove the line if the share did not rise.

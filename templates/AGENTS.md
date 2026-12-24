@@ -4,7 +4,7 @@ Edit sources and skill symlink targets from `agentbrew status --verbose`. Previe
 
 ## Shared memory
 
-Claude Code, ChatGPT Work/Codex and OpenCode use `get_bootstrap_profile` at entry, `memory_search` before context decisions, `commit_session_legacy` once at finish. On bootstrap or recall timeout, retry once. Name failed tools, report "shared memory unavailable", and continue from current sources. Diagnose with `agentbrew memory doctor`. Deterministic CLI actions may proceed. Keep privacy settings and private records. Date findings and correct stale facts. Recall new saved findings before claiming persistence, since an acknowledgment or counter is not proof. Keep deduplication enabled.
+Claude Code, ChatGPT Work/Codex and OpenCode use `get_bootstrap_profile` at entry, `memory_search` before context decisions and, once, a third fix try, `commit_session_legacy` once at finish. On bootstrap or recall timeout, retry once. Name failed tools, report "shared memory unavailable", and continue from current sources. Diagnose with `agentbrew memory doctor`. Deterministic CLI actions may proceed. Keep privacy settings and private records. Date findings and correct stale facts. Recall new saved findings before claiming persistence; an acknowledgment or counter is not proof. Keep deduplication enabled.
 
 Headless saves need explicit authorization and compatible owner policy. Use the [invocation-only recipe](https://github.com/fyodoriv/agentbrew/blob/main/docs/shared-memory-research.md#headless-session-save). Never persist the grant.
 
@@ -12,13 +12,13 @@ Headless saves need explicit authorization and compatible owner policy. Use the 
 
 For non-trivial work run `bash ~/.config/agentbrew/scripts/load-project-context.sh` at the repo root. Follow links to depth 2. Use `agentfile-init` if needed. Inventory with `wrap-up`. Resume `## Pending` drafts first.
 
-Read `task-command-center` before coding from TASKS.md, Jira, Slack, or multi-repo work. Use `detect-task-backend` for queues. Edit TASKS.md only for file backends.
+Read `task-command-center` before coding from TASKS.md, Jira, Slack or multi-repo work. Use `detect-task-backend` for queues. Edit TASKS.md only for file backends.
 
 - Every task carries its measurement: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`. For user-facing changes name the event, tile or metrics command. See shared-rules **## Task queues**.
 
 ### User-facing language
 
-Write agent-authored natural-language text so a reader with little time or attention can scan it. This is the default style. Follow a user's explicit request for another style. Use ASD-STE100-style plain English in prose and code comments. Put the answer first. Use short paragraphs, short, direct sentences and active voice. Keep one idea per sentence or bullet. Use headings, bullets, or numbered steps for scanning. Preserve verbatim text and required formats.
+Write agent-authored natural-language text so a reader with little time or attention can scan it. This is the default style. Follow a user's explicit request for another style. Use ASD-STE100-style plain English in prose and code comments. Put the answer first. Use short paragraphs, short, direct sentences and active voice. Keep one idea per sentence or bullet. Use headings, bullets, or numbered steps. Preserve verbatim text and required formats.
 
 ### Report tool problems upstream
 

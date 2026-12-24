@@ -14,6 +14,9 @@ trap 'rm -rf "$TMP"' EXIT
 PASS=0
 FAIL=0
 FAIL_DETAILS=()
+# Most cases repeat one open point on purpose. No writable state folder means
+# no block limit for them; the limit cases below set a real folder.
+export HOOK_STOP_LIMIT_DIR=/dev/null/no-limit
 
 assert_exit_code() {
   local label="$1" expected="$2" actual="$3"
@@ -367,6 +370,31 @@ run_transcript "a copied tool result keeps a passed check" 0 "$USER_PROMPT" "$ED
 BASH_FAIL="$(jq -c '.message.content[0] |= (.is_error = true | .content = "Exit code 1")' <<<"$BASH_OK")"
 run_transcript "copied rows keep the block for a failed check" 2 "$USER_PROMPT" "$EDIT_TS" "$BASH_TEST" "$BASH_FAIL" "$(blob "$BASH_TEST")" "$(blob "$BASH_OK")" "$DONE"
 run_transcript "a copied edit does not count as a new edit" 0 "$USER_PROMPT" "$EDIT_TS" "$BASH_TEST" "$BASH_OK" "$(blob "$EDIT_TS")" "$DONE"
+
+# Issue 2695: the fourth Stop for the same open point ends with a warning.
+limit_stop() { # $1 = transcript; prints the exit code, keeps stdout
+  jq -cn --arg p "$1" '{hook_event_name:"Stop",session_id:"limit",transcript_path:$p,stop_hook_active:true}' |
+    HOOK_STOP_LIMIT_DIR="$TMP/limit" bash "$SCRIPT" >"$TMP/limit.out" 2>/dev/null
+  echo $?
+}
+LIMIT="$TMP/limit.jsonl"
+printf '%s\n' "$USER_PROMPT" "$EDIT_TS" "$DONE" >"$LIMIT"
+for attempt in 1 2 3; do
+  assert_exit_code "limit: Stop $attempt blocks" 2 "$(limit_stop "$LIMIT")"
+done
+assert_exit_code "limit: Stop 4 lets the chat stop" 0 "$(limit_stop "$LIMIT")"
+assert_exit_code "limit: the person sees a warning" 0 \
+  "$(jq -e '.systemMessage | test("Stop limit reached")' "$TMP/limit.out" >/dev/null 2>&1; echo $?)"
+printf '%s\n' "$EDIT_TS" >>"$LIMIT"
+assert_exit_code "limit: a new edit starts a new count" 2 "$(limit_stop "$LIMIT")"
+# The same number of edits in a later turn is a new point too.
+printf '%s\n' "$USER_PROMPT" "$EDIT_TS" "$DONE" >"$LIMIT"
+for attempt in 1 2 3 4; do limit_stop "$LIMIT" >/dev/null; done
+printf '%s\n' "$USER_PROMPT" "$EDIT_TS" >>"$LIMIT"
+assert_exit_code "limit: an edit in a new turn starts a new count" 2 "$(limit_stop "$LIMIT")"
+assert_exit_code "limit: no writable state blocks once per continuation" 0 \
+  "$(HOOK_STOP_LIMIT_DIR=/dev/null/x; jq -cn --arg p "$LIMIT" '{hook_event_name:"Stop",transcript_path:$p,stop_hook_active:true}' |
+    HOOK_STOP_LIMIT_DIR="$HOOK_STOP_LIMIT_DIR" bash "$SCRIPT" >/dev/null 2>&1; echo $?)"
 
 echo ""
 echo "verify-before-completion.sh: $PASS passed, $FAIL failed"

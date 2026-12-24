@@ -8,7 +8,7 @@
 
 /// A file below `hooks/`, then its FNV-1a hash (`native::fnv1a`).
 pub const REVIEWED: &[(&str, u64)] = &[
-    ("checks/a-pr-is-not-ready.sh", 0xfbe1417141c81f9e),
+    ("checks/a-pr-is-not-ready.sh", 0xa7f4360f0303ec68),
     ("checks/always-on-watch-stop.sh", 0x1b40a0f51ea1c338),
     ("checks/async-human-comms-blocks.sh", 0x97d617c8bd4b0191),
     ("checks/background-suite-fail-fast.sh", 0x67810ef39f8cbc4e),
@@ -33,7 +33,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/git-strip-agent-attribution.sh", 0x6da1c5fc791ec92e),
     ("checks/goal-contract-before-edit.sh", 0xae59e146d29f3697),
     ("checks/goal-judges-before-stop.sh", 0x549a979c160c2c24),
-    ("checks/goal-retro-before-stop.sh", 0x9742d0fd039d1fba),
+    ("checks/goal-retro-before-stop.sh", 0xee2da630b5caf681),
     ("checks/goal-set-loads-run-goal.sh", 0x0e2a4a96a05e822f),
     ("checks/goal-wait-needs-background.sh", 0x40bf8a88bfe3281a),
     ("checks/jira-no-grandchildren.sh", 0x61dbd9a2259a2ab8),
@@ -60,7 +60,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/tasks-md-backend-guard.sh", 0xa2c6343f4e01c667),
     ("checks/tasks-md-lint-on-edit.sh", 0xa4a6885862181f90),
     ("checks/tests-adapt-to-production.sh", 0x8f6ca567dc5fa302),
-    ("checks/verify-before-completion.sh", 0x959adf6e7ffb2777),
+    ("checks/verify-before-completion.sh", 0x2ef6642f9fccf752),
     ("lib/always-on-watch-stop.py", 0x9f77d44c2bb91425),
     ("lib/background-launches.jq", 0xc8744ac9f2d5b0bd),
     ("lib/banned-items.py", 0x94b71c579ebe6d5e),
@@ -94,8 +94,8 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/strip-agent-attribution.sh", 0xf3216d1e75a769e1),
     ("lib/test-suite.sh", 0x0c360f17cd0b31c8),
     ("lib/transcript-rows.jq", 0xa7c096bcfc51b003),
-    ("lib/verdict.sh", 0xaa3b12be131155f1),
-    ("lib/verification-results.jq", 0x3c2c058bd135b651),
+    ("lib/verdict.sh", 0x6a6d2f9b5b754bdd),
+    ("lib/verification-results.jq", 0xaeddf614f2885d86),
 ];
 
 const fn same(a: &[u8], b: &[u8]) -> bool {

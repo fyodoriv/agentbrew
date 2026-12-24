@@ -80,14 +80,15 @@ def passed($gate):
 if ($ARGS.named.mode // "") == "edited-paths" then
   transcript_rows | blocks | code_edit_path
 else
+# `total` counts edits in the whole chat: it tells one open point from the next.
 reduce transcript_rows as $row
-  ({edits: 0, checks: {}};
-    if $row | starts_turn then {edits: 0, checks: {}}
+  ({edits: 0, total: 0, checks: {}};
+    if $row | starts_turn then {edits: 0, total: .total, checks: {}}
     else reduce ($row | blocks) as $entry (.;
       ($entry | code_edit_path // null) as $path |
       # The hook excludes scratch paths outside any Git working tree.
       if $path != null and (($ARGS.named.outside // []) | index($path) == null) then
-        .edits += 1 | .paths[$path] = true
+        .edits += 1 | .total += 1 | .paths[$path] = true
       elif $entry.type == "tool_use" and $entry.name == "Bash" and
            ($entry.id | type) == "string" and $entry.id != "" then
         ($entry.input.command | without_leading_cd) as $command |
@@ -112,6 +113,6 @@ reduce transcript_rows as $row
     end)
 | .edits as $edits
 # Keep the current turn's paths for the pending watch check.
-| ([$edits, ([.checks[] | select(.passed and .after_edit == $edits)] | length)] | @tsv),
+| ([$edits, ([.checks[] | select(.passed and .after_edit == $edits)] | length), .total] | @tsv),
   ((.paths // {}) | keys[])
 end

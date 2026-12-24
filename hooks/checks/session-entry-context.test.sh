@@ -52,7 +52,7 @@ context = json.loads(out)["hookSpecificOutput"]
 assert context["hookEventName"] == "SessionStart"
 text = context["additionalContext"]
 assert "AGENTS.md" in text and "Agentfile.yaml" in text
-assert "get_bootstrap_profile" in text and "memory_search" in text
+assert "memory_search" in text and "get_bootstrap_profile" not in text
 print(f"{sys.argv[4]} hook subprocess: {elapsed:.3f}s (not asserted: wall time depends on load)")
 PY
 }

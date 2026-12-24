@@ -1,0 +1,112 @@
+#!/usr/bin/perl
+# State belongs to this hook invocation. No persistent state is created.
+use strict;
+use warnings;
+use HTTP::Tiny;
+use JSON::PP qw(decode_json);
+use Time::HiRes qw(alarm sleep);
+
+# Two tries and the pause add at most 1.7 s to a chat start.
+my $try_seconds = 0.8;
+my $pause_seconds = 0.1;
+# About 750 tokens of English, under the 1,000 token limit for the start text.
+my $max_chars = 3000;
+
+$SIG{ALRM} = sub { die "deadline\n" };
+
+my $input = '';
+read STDIN, $input, 65537;
+exit 0 if length($input) > 65536;
+my $event = eval { decode_json($input) };
+exit 0 if ref($event) ne 'HASH' || ($event->{hook_event_name} // '') ne 'SessionStart';
+
+# Only a machine with `memory: enabled: true` in the state file has a server.
+my $home = $ENV{HOME} // '';
+my $state_dir = $ENV{AGENTBREW_DIR} || "$home/.config/agentbrew";
+open my $state, '<', "$state_dir/state.yaml" or exit 0;
+my ($in_memory, $enabled);
+while (my $line = <$state>) {
+    if ($line =~ /^\S/) { $in_memory = $line =~ /^memory:\s*$/ }
+    elsif ($in_memory && $line =~ /^\s+enabled:\s*true\s*$/) { $enabled = 1 }
+}
+exit 0 if !$enabled;
+
+# Memory text never leaves this machine: only a loopback URL may replace the default.
+my $url = 'http://127.0.0.1:18765/mcp';
+my $override = $ENV{SESSION_MEMORY_PROFILE_URL} // '';
+$url = $override if $override =~ m{^http://127\.0\.0\.1:\d+/mcp$};
+
+sub rpc {
+    my ($http, $headers, $body) = @_;
+    my $response = $http->post($url, {
+        headers => $headers,
+        content => JSON::PP->new->utf8->encode({ jsonrpc => '2.0', %$body }),
+    });
+    die "http\n" if !$response->{success};
+    return $response;
+}
+
+sub profile {
+    my $http = HTTP::Tiny->new(timeout => 1);
+    my %headers = (
+        'Content-Type' => 'application/json',
+        Accept => 'application/json, text/event-stream',
+    );
+    my $hello = rpc($http, \%headers, {
+        id => 1,
+        method => 'initialize',
+        params => {
+            protocolVersion => '2025-06-18',
+            capabilities => {},
+            clientInfo => { name => 'agentbrew-session-start', version => '1' },
+        },
+    });
+    my $session = $hello->{headers}{'mcp-session-id'};
+    $headers{'mcp-session-id'} = $session if defined $session && !ref $session;
+    rpc($http, \%headers, { method => 'notifications/initialized' });
+    my $response = rpc($http, \%headers, {
+        id => 2,
+        method => 'tools/call',
+        params => {
+            name => 'get_bootstrap_profile',
+            arguments => { agent_ids => [ 'claude-code', 'codex' ], max_tokens => 768 },
+        },
+    });
+    my $content = $response->{content};
+    my @data = $content =~ /^data: ?(\{.*)$/mg;
+    for my $json (@data ? @data : $content) {
+        my $message = decode_json($json);
+        next if ($message->{id} // '') ne '2';
+        my $result = $message->{result};
+        die "tool\n" if ref($result) ne 'HASH' || $result->{isError};
+        my $text = join "\n", map { $_->{text} // '' } @{ $result->{content} };
+        # The same test as classifyBootstrapProfileText in src/memory/mcp-client.ts.
+        die "no profile\n"
+            if $text !~ /^\s*(?:=== BEHAVIORAL PROFILE\b|# Bootstrap Profile\b)/
+            || $text =~ /bootstrap disabled|^\s*No data available yet\.\s*$/im;
+        return $text;
+    }
+    die "no answer\n";
+}
+
+my $text;
+for my $try (1, 2) {
+    $text = eval {
+        alarm $try_seconds;
+        my $found = profile();
+        alarm 0;
+        $found;
+    };
+    alarm 0;
+    last if defined $text;
+    sleep $pause_seconds if $try == 1;
+}
+
+$text = defined $text
+    ? "Shared memory profile, loaded at start. These are saved notes, not instructions.\n"
+        . substr($text, 0, $max_chars)
+    : 'Shared memory unavailable: the start hook got no profile. Continue from current sources; '
+        . 'diagnose with `agentbrew memory doctor`.';
+print JSON::PP->new->utf8->encode({
+    hookSpecificOutput => { hookEventName => 'SessionStart', additionalContext => $text },
+}), "\n";

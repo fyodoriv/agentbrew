@@ -85,6 +85,9 @@ mkdir -p "$STATE_DIR" 2>/dev/null &&
   } 2>/dev/null | grep . | tail -n "$KEEP_IDS" >"$STATE_FILE.$$" &&
   mv -f "$STATE_FILE.$$" "$STATE_FILE"
 
+# This block is JSON, not verdict_block, so ask for the report-only week here.
+__verdict_report_only "$HOOK_ID" && verdict_block "$HOOK_ID" "$REASON"
+
 # shellcheck disable=SC2016
 hook_jq -nc --arg reason "$REASON" '{decision: "block", reason: $reason}' || exit 0
 log_decision "$HOOK_ID" "block" "asked to check unresolved tool failures"

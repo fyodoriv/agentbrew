@@ -4,7 +4,8 @@ Read this when a goal or a task runs inside Orca, a multi-agent IDE. Orca
 workers are agents in their own worktrees that report back to you.
 
 Contents: Pick the route first · Goals on the Orca route · Worker models · Start recipes ·
-Fan-out lessons · Disagreement · Quota limits · Ledger · Finished worktrees ·
+Fan-out lessons · Disagreement · Quota limits · Coordinator handoff ·
+Finished worker chats · Ledger · Finished worktrees ·
 Liveness, restarts, and other repos · Tasks (grind, watch-issues)
 
 ## Pick the route first
@@ -205,6 +206,72 @@ When an agent reports a usage limit:
    [--reset-at <ISO time>]`, and each restart with `orca-ledger.py resume
    --task <id>`. While parked, the other agent and local models keep the
    unblocked work moving.
+
+## Coordinator handoff
+
+A chat that runs for days compacts many times, and each compaction drops
+detail. **After 3 compactions, hand off and start a fresh chat.** This holds
+for every coordinator, on either route. After each compaction, count them:
+
+```sh
+# coordinator-compactions: prints how many times this chat compacted
+log=""
+if [ -n "${CODEX_THREAD_ID:-}" ]; then
+  log="$(find "${CODEX_HOME:-$HOME/.codex}/sessions" -name "rollout-*$CODEX_THREAD_ID.jsonl" 2>/dev/null | head -n 1)"
+  mark='"type":"compacted"'
+elif [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
+  log="$(find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" -name "$CLAUDE_CODE_SESSION_ID.jsonl" 2>/dev/null | head -n 1)"
+  mark='"subtype":"compact_boundary"'
+fi
+if [ -n "$log" ]; then grep -cF -- "$mark" "$log" || true; else echo unknown; fi
+```
+
+On `unknown`, add one line to the goal log after each compaction and count
+those lines.
+
+At 3 or more, start no new worker. Finish the step in hand. On the native
+route, subagents belong to this chat: wait for every running subagent to
+report before you end. Then:
+
+1. Write the handoff with the `handoff` skill, and follow its coordinator
+   list.
+2. Start the fresh chat, outside the agent sandbox. Run the `orca-models`
+   block first; for a Claude coordinator:
+   `"$orca" agent launch --agent claude --model "${plannerModel:?no worker model}" --effort "${plannerEffort:?no worker effort}" --prompt "First run $orca orchestration run-use --id <run id>. Then read <handoff path> and continue as coordinator" --json`.
+   A Codex coordinator passes `--agent codex` and no model or effort.
+3. The fresh chat's first step, `run-use`, binds the Run to it.
+4. Confirm with `"$orca" orchestration run-show --id <run id>` that the new
+   chat coordinates the Run. Then stop your own watchers and schedules, and
+   end: no dispatch, merge, or release from the old chat.
+
+An active `/goal` stays with the old chat: ask the owner to set it again in
+the new one.
+
+With no Orca route, or when the launch fails, save the handoff and give the
+owner its path and the one-line prompt for the fresh chat.
+
+## Finished worker chats
+
+Close each worker chat once it has reported **and** its work is saved. Saved
+means: `git status --porcelain` in its worktree prints nothing, every commit
+is on origin (`git log origin/<branch>..HEAD` prints nothing), and you have
+read its report. A research or review worker is saved once you have read and
+copied its report. Never commit or push a report only to close a chat. A
+worker you still owe a fix round is not finished.
+
+- **Saved:** a supervised worker:
+  `"$orca" orchestration worker-release --dispatch <dispatch id>`. A worker
+  started with `worktree create` or `agent launch`:
+  `"$orca" terminal close --terminal <handle> --tab`.
+- **Not saved, or owed a fix round:** keep it open. Orca releases a supervised worker by itself
+  about 2 minutes after `worker_done`, so run
+  `"$orca" orchestration worker-keep-open --dispatch <dispatch id>` as soon as
+  you see either one. Ask a worker with unsaved code to commit and push, check
+  again, then release it.
+- Close only the chats of workers you started, never the owner's.
+
+Closing a chat keeps its worktree; [Finished worktrees](#finished-worktrees)
+removes that.
 
 ## Ledger
 

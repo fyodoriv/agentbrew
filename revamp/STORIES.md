@@ -355,6 +355,13 @@ the last 7 days from `bash revamp/split-fixes.sh` (rule N10; see
 ([Actions minutes](METRICS.md#actions-minutes)). Add the output of
 `revamp/read-report.py --dashboards` as it is (see below).
 
+Under `Upkeep`, include the one line of
+`python3 revamp/record-report.py --friction`: the count of new repeated tool
+failure groups, and no failure text
+([Daily failure count](../docs/observability.md#daily-failure-count-owner-mac)).
+A `not available` line goes under `Upkeep` too; the `Dashboards` block refuses
+extra lines.
+
 Run `--dashboards` outside an agent sandbox before each save. It prints the
 `Dashboards` block: a read time, whether both viewers answer
 (`dotfiles-mac-dashboard check`), the open usage gaps

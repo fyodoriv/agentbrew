@@ -893,7 +893,7 @@ node ~/.config/agentbrew/scripts/agent-perf.mjs brief                  # 5-line 
 node ~/.config/agentbrew/scripts/agent-perf.mjs report --project NAME --blocked-pct --guards-hash HASH  # blocked % for a bet
 ```
 
-At session start, Claude Code and Codex get the project document list and a shared-memory reminder from [`session-entry-context`](docs/hook-protocol.md#manifest-schema).
+At session start, Claude Code and Codex get the project document list and a shared-memory reminder from [`session-entry-context`](docs/hook-protocol.md#manifest-schema). When shared memory is enabled, [`session-memory-profile`](docs/shared-memory-research.md#profile-at-session-start) also loads the memory profile.
 
 At session start, the `perf-brief` hook gives the agent a short brief of the slowest steps. When dotfiles is installed, the `updates-landed` hook also passes on its once-a-day "updates landed, run the checkup" line (`dotfiles-updates-landed`; dotfiles keeps that state), so the agent can suggest the checkup. After a turn with 5 or more minutes of tool time, the opt-in `perf-task-review` Stop hook asks the agent for a short "Time review" once. The opt-in `retry-failed-before-stop` Stop hook names unresolved tool failures and prompts the agent to verify uncertain outcomes before it retries safe, authorized actions.
 
@@ -903,7 +903,7 @@ In other agents, use the owner workflow's closeout steps directly.
 
 `AGENTBREW_PERF_REVIEW_MIN_SECS` changes the threshold. Turn it on by listing it under `enabled:` in `~/.config/agentbrew/hooks-overlay/manifest.yaml`.
 
-The opt-in `poll-loop-hint` hook adds a hint when a Bash command polls with an `until`/`while` loop and `sleep`: run it in the background or use a blocking wait instead. `agentbrew sync` also sets the Claude Code status line to `agent-perf.mjs statusline`, unless you set your own. The `perf-review` skill explains how to read the report; the `session-report` skill covers tokens and cost.
+The opt-in `poll-loop-hint` hook refuses a foreground Bash `sleep` loop that can run over 60 seconds and names the background wait instead. To wait a short time for a local server, set the tool `timeout` to 60000 ms or less: an `until`/`while` loop then gets a hint. Background watchers are never refused. `agentbrew sync` also sets the Claude Code status line to `agent-perf.mjs statusline`, unless you set your own. The `perf-review` skill explains how to read the report; the `session-report` skill covers tokens and cost.
 
 Row schema, privacy rules, hooks, and the full command reference: [`docs/agent-perf.md`](docs/agent-perf.md).
 The report separates sleep-loop syntax observations from unknown historical

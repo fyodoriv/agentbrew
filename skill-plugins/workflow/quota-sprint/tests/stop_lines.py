@@ -59,8 +59,8 @@ class StopLines(unittest.TestCase):
             timeout=20,
         )
 
-    def start(self, agent):
-        return self.run_script("--agent", agent, "--brief", str(self.brief))
+    def start(self, agent, *flags):
+        return self.run_script("--agent", agent, "--brief", str(self.brief), *flags)
 
     def test_codex_at_91_refuses_a_new_worker_and_names_another_agent(self):
         self.meters(codex=91, claude=40)
@@ -88,6 +88,38 @@ class StopLines(unittest.TestCase):
         self.assertIn("Then go on with the task.", brief)
         run = self.run_script("--agent", "claude", "--running")
         self.assertEqual((run.returncode, run.stdout.strip().split(": ")[1]), (3, "save a handoff then go on"))
+
+    def test_a_reused_brief_names_only_the_last_agent(self):
+        self.meters(codex=10, claude=10)
+        self.start("claude")
+        self.brief.write_text(self.brief.read_text() + "\n## Delivery\n\nOpen a PR.\n")
+        self.start("codex")
+        brief = self.brief.read_text()
+        self.assertEqual(brief.count("## Stop line"), 1)
+        self.assertNotIn("--agent claude", brief)
+        self.assertIn("--agent codex --running", brief)
+        self.assertIn("Run it outside the agent sandbox", brief)
+        self.assertIn("## Delivery\n\nOpen a PR.", brief)
+        self.start("gemini")
+        self.assertEqual(self.brief.read_text(), "Do the task.\n\n## Delivery\n\nOpen a PR.\n")
+
+    def test_a_reviewer_is_not_told_to_commit_or_push(self):
+        self.meters(codex=10)
+        self.start("codex", "--reviewer")
+        brief = self.brief.read_text()
+        self.assertIn("Do not edit, commit or push.", brief)
+        self.assertNotIn("push your branch", brief)
+
+    def test_after_a_reset_by_hand_only_a_current_reading_refuses(self):
+        self.meters()
+        self.session(96)
+        self.assertIn("add --after-reset", self.start("codex").stdout)
+        run = self.start("codex", "--after-reset")
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertIn("codex reset by hand", run.stdout)
+        self.assertNotIn("Save a handoff now", self.brief.read_text())
+        self.meters(codex=91)
+        self.assertEqual(self.start("codex", "--after-reset").returncode, 3)
 
     def test_below_the_lines_the_brief_only_carries_the_check(self):
         self.meters(codex=89)

@@ -2,10 +2,11 @@
 
 Codex and Kimi take no new job at 90% and end with a handoff at 95%. Claude may
 use up to 100%, so it only saves a handoff at 95%. Exit 3 means: do not start
-(or, with --running, save a handoff now).
+(or, with --running, save a handoff now). The Fable weekly window is not read.
 """
 
 import argparse
+import re
 import shlex
 import shutil
 import sys
@@ -22,6 +23,8 @@ HANDOFF = 95
 CAPPED = ("codex", "kimi")
 LONG = ("weekly", "monthly")
 MARK = "## Stop line"
+SECTION = re.compile(rf"^{MARK}\n.*?(?=^## |\Z)", re.M | re.S)
+FRESH = 900
 STOP = 3
 
 
@@ -35,7 +38,7 @@ def meter(agent, accounts):
     over = [r for r in live if r["used"] >= NO_NEW_JOBS]
     if over:
         return max(over, key=lambda r: r["used"])
-    fresh = len(live) == len(rows) and all(0 <= now - r["stamp"] <= 900 for r in live)
+    fresh = len(live) == len(rows) and all(0 <= now - r["stamp"] <= FRESH for r in live)
     return max(live, key=lambda r: r["used"]) if live and fresh else None
 
 
@@ -62,10 +65,17 @@ def other_agents(agent, accounts):
     return names
 
 
-def brief_section(agent, row=None):
+def brief_section(agent, row=None, reviewer=False):
     """The stop line a worker reads: how to check, and what a handoff is."""
     check = f"python3 -B {shlex.quote(str(Path(__file__).resolve()))} --agent {agent} --running"
     after = "End your turn." if agent in CAPPED else "Then go on with the task."
+    handoff = (
+        "report your findings so far and what is\n"
+        "left to review. Do not edit, commit or push."
+        if reviewer
+        else "commit your work, push your branch, and list the\n"
+        "remaining steps under `## Pending` in a draft PR, as the repo rules allow."
+    )
     now = ""
     if row is not None and row["used"] >= HANDOFF:
         now = f"{describe(agent, row)}. Save a handoff now, before any long step.\n"
@@ -73,15 +83,16 @@ def brief_section(agent, row=None):
         f"{MARK}\n\n{now}"
         "After each major step, and at least once an hour, run:\n"
         f"`{check}`\n"
-        "When it exits 3, save a handoff: commit your work, push your branch, and list the\n"
-        f"remaining steps under `## Pending` in a draft PR, as the repo rules allow. {after}\n"
+        "Run it outside the agent sandbox: inside it, Orca cannot be reached and the\n"
+        "meter can read as unreadable.\n"
+        f"When it exits 3, save a handoff: {handoff} {after}\n"
     )
 
 
-def add_to_brief(path, agent, row):
-    text = path.read_text()
-    if MARK not in text:
-        path.write_text(f"{text.rstrip()}\n\n{brief_section(agent, row)}")
+def set_brief(path, section=""):
+    """Replace any earlier stop line, which may name another agent."""
+    text = SECTION.sub("", path.read_text()).rstrip()
+    path.write_text(f"{text}\n\n{section}".rstrip() + "\n")
 
 
 def running(agent, row):
@@ -93,16 +104,23 @@ def running(agent, row):
     return STOP
 
 
-def start(agent, row, accounts, brief):
-    if may_start(agent, row):
-        if brief:
-            add_to_brief(brief, agent, row)
-        print(f"{describe(agent, row)}: start")
+def start(agent, row, accounts, args):
+    old = row is not None and time.time() - row["stamp"] > FRESH
+    # A reset by hand makes an old log reading wrong. A current one still holds.
+    reset = args.after_reset and (row is None or old)
+    if reset or may_start(agent, row):
+        if args.brief:
+            shown = None if reset else row
+            set_brief(args.brief, brief_section(agent, shown, args.reviewer))
+        found = f"{agent} reset by hand, no current reading" if reset else describe(agent, row)
+        print(f"{found}: start")
         return 0
     names = other_agents(agent, accounts)
     advice = f"Use {names[0]}." if names else "No other agent has room: park the task."
     print(f"{describe(agent, row)}: no new {agent} worker. {advice}")
-    if row is not None and row["used"] >= HANDOFF:
+    if row is None or old:
+        print(f"No current reading. If you reset {agent} by hand, add --after-reset.")
+    elif row["used"] >= HANDOFF:
         print(f"Running {agent} workers: save a handoff and end.")
     return STOP
 
@@ -111,17 +129,23 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--agent", required=True)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--brief", type=Path, help="add the stop line to this worker brief")
+    mode.add_argument("--brief", type=Path, help="set the stop line in this worker brief")
     mode.add_argument("--running", action="store_true", help="check during a job")
+    parser.add_argument("--reviewer", action="store_true", help="the brief is for a reviewer")
+    parser.add_argument(
+        "--after-reset", action="store_true", help="you reset the limit by hand"
+    )
     args = parser.parse_args(argv)
     if args.agent not in WINDOWS:
+        if args.brief:
+            set_brief(args.brief)
         print(f"{args.agent} has no usage reader: no stop line")
         return 0
     accounts = orca_accounts()
     row = meter(args.agent, accounts)
     if args.running:
         return running(args.agent, row)
-    return start(args.agent, row, accounts, args.brief)
+    return start(args.agent, row, accounts, args)
 
 
 if __name__ == "__main__":

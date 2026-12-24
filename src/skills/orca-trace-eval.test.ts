@@ -175,7 +175,8 @@ describe("runCase with a fake orca CLI on PATH", () => {
     // Fake agentbrew, so the host's own settings never decide the result.
     "agentbrew() { return 127; }",
     block("orca-models"),
-    // No stop_lines path: the recipe says so and starts, with no read of the host's meters.
+    // A missing script: the recipe says so and starts, with no read of the host's meters.
+    'stop_lines="$dir/absent.py"',
     block("orca-stop-line"),
     `route="$(\n${block("orca-route")})"`,
     'if [ "$route" = orca ]; then',

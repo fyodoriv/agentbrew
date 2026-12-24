@@ -109,7 +109,7 @@ function runWithFakeOrca(script: string, scenario: Scenario) {
   const stopLog = join(dir, "stop.log");
   writeFileSync(
     stopLines,
-    `import sys\nopen(${JSON.stringify(stopLog)}, "a").write(sys.argv[2] + " " + sys.argv[4] + "\\n")\n` +
+    `import sys\nopen(${JSON.stringify(stopLog)}, "a").write(" ".join([sys.argv[2], *sys.argv[4:]]) + "\\n")\n` +
       `sys.exit(${scenario.atStopLine ? 3 : 0})\n`,
   );
   const prelude = [
@@ -303,7 +303,21 @@ describe("Orca route and start recipes (fake orca on PATH)", () => {
       expect(closed.calls).toEqual([]);
     }
     const reviewer = runWithFakeOrca(blocks.get("orca-start-reviewer") ?? "", {});
-    expect(reviewer.stopChecks).toEqual([`codex ${reviewer.dir}/review.md`]);
+    expect(reviewer.stopChecks).toEqual([`codex ${reviewer.dir}/review.md --reviewer`]);
+  });
+
+  it("finds the installed stop line script when the block is copied as written (#2698)", () => {
+    const home = mkdtempSync(join(tmpdir(), "stop-line-home-"));
+    const scripts = join(home, ".config/agentbrew/installed-skills/quota-sprint/scripts");
+    mkdirSync(scripts, { recursive: true });
+    writeFileSync(join(scripts, "stop_lines.py"), "print('checked')\n");
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
+    delete env.BASH_ENV;
+    delete env.ENV;
+    delete env.stop_lines;
+    const script = `${blocks.get("orca-stop-line")}\nstop_line claude brief.md`;
+    const result = spawnSync("bash", ["-c", script], { env, encoding: "utf-8" });
+    expect(result.stdout.trim()).toBe("checked");
   });
 
   it("passes the configured planner and implementer pairs to the workers", () => {

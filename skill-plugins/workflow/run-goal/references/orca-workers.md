@@ -110,9 +110,12 @@ the meter first, with the `quota-sprint` skill's readers. Define `stop_line` in
 the same shell, and run it outside the agent sandbox, like the Orca calls.
 
 ```sh
-# orca-stop-line: stop_lines=<quota-sprint source>/scripts/stop_lines.py
-stop_line() { # agent brief
-  if [ -r "${stop_lines:-}" ]; then python3 -B "$stop_lines" --agent "$1" --brief "$2"
+# orca-stop-line
+stop_lines="${stop_lines:-$HOME/.config/agentbrew/installed-skills/quota-sprint/scripts/stop_lines.py}"
+stop_line() { # agent brief [--reviewer] [--after-reset]
+  if [ -r "$stop_lines" ]; then
+    agent=$1 file=$2; shift 2
+    python3 -B "$stop_lines" --agent "$agent" --brief "$file" "$@"
   else echo "quota-sprint is not installed: no stop line check"; fi
 }
 ```
@@ -122,12 +125,16 @@ stop_line() { # agent brief
 | Codex, Kimi | at 90%, or with an unreadable meter | saves a handoff and ends |
 | Claude | never | saves a handoff and goes on, up to 100% |
 
-The lines apply to the weekly and monthly windows.
+The lines apply to the weekly and monthly windows, not the Fable weekly one.
 
 - Exit 3 means: start nothing for that agent. The output names another agent.
   Use it, or park the task when no agent has room.
-- A start adds `## Stop line` to the brief. It tells the worker to check its
-  meter with `--running` and what a handoff is.
+- A start sets `## Stop line` in the brief, and replaces an earlier one. It
+  tells the worker to check its meter with `--running` and what a handoff is.
+- For a review brief, add `--reviewer`: its handoff is a report, with no
+  commit or push. Add it in the planner recipe too when that worker reviews.
+- You reset a limit by hand and the check still refuses on an old or missing
+  reading: add `--after-reset`. A current reading over the line still refuses.
 - A sprint keeps its own [pacing](../../quota-sprint/SKILL.md#ai-distribution-of-work).
 
 ## Start recipes
@@ -156,7 +163,7 @@ to diff (`git diff <base>..<head>`).
 
 ```sh
 # orca-start-reviewer
-stop_line codex "$review_brief" &&
+stop_line codex "$review_brief" --reviewer &&
 "$orca" orchestration worker-start --environment local \
   --worktree "path:$writer_worktree" \
   --agent codex --spec-file "$review_brief" --json

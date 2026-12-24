@@ -77,7 +77,8 @@ A deadline requests a checkpoint five minutes before reset. A checkpoint is asyn
 ## Stop lines outside a sprint
 
 A sprint paces itself. Every other worker start uses `scripts/stop_lines.py`,
-which reads the same meters. It applies to weekly and monthly windows.
+which reads the same meters. It applies to weekly and monthly windows, not the
+Fable weekly one.
 
 ```bash
 lines="$HOME/.config/agentbrew/installed-skills/quota-sprint/scripts/stop_lines.py"
@@ -91,7 +92,11 @@ python3 -B "$lines" --agent codex --running         # during a job
   saves a handoff and goes on.
 - Exit 3 means: do not start (the output names another agent), or, with
   `--running`, save a handoff now.
-- A start adds `## Stop line` to the brief, with the `--running` command.
+- A start sets `## Stop line` in the brief, with the `--running` command. Run
+  that check outside the agent sandbox. `--reviewer` asks for a report as the
+  handoff, with no commit or push.
+- After a reset by hand, add `--after-reset` if the check still refuses on an
+  old or missing reading. A current reading over the line still refuses.
 
 ## Work-machine pickup
 

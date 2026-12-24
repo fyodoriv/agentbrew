@@ -35,6 +35,8 @@ export interface Manifest {
   /** Claude Code `sandbox.network.allowUnixSockets` entries agentbrew added (src/sync/sandbox-sync.ts).
    *  An entry listed here but gone from settings.json was removed by the user and is not added again. */
   managedSandboxSockets?: string[];
+  /** Settings files where agentbrew added the agent board folder (src/sync/board-sandbox.ts). */
+  managedBoardSandbox?: string[];
   /** Server names that the sync-time mcpm bridge tried to install via
    *  `mcpm install <name>` but mcpm could not resolve (server not in
    *  mcpm's registry). Skipped on subsequent syncs to avoid the

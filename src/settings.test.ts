@@ -79,6 +79,8 @@ describe("settings table", () => {
       ["workMachinePickupWorkers", "2", "default"],
       ["autoRepair", "on", "default"],
       ["builtinCommands", "on", "default"],
+      ["agentBoard", "on", "default"],
+      ["agentBoardPrivateDirs", "none", "default"],
       ["hookDispatcher", "on", "default"],
       ["plannerModel", "claude-opus-5-6", "default"],
       ["plannerEffort", "xhigh", "default"],

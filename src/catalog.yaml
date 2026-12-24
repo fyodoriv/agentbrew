@@ -123,6 +123,12 @@ skills:
     category: productivity
     recommended: false
 
+  - name: agent-board
+    description: "A local board on this machine for facts that are true right now (broken main, limits, who changes what). agentbrew sync turns it on. Don't use it for tasks or lasting lessons."
+    source: fyodoriv/agentbrew
+    category: productivity
+    recommended: false
+
   - name: wrap-up
     description: "Wrap up a session: find unfinished work in every touched repo, deliver what is ready, and put the rest in a leak-checked draft PR with a Pending list and a task per item. Its open-work.sh feeds next-task and the repo checkups."
     source: fyodoriv/agentbrew
@@ -2271,6 +2277,7 @@ rules:
     category: code-quality
     recommended: true
     rationale: "Focused edits are easier to review, less likely to break, and simpler to revert."
+    coveredBy: { section: "Scope discipline", phrases: ["smallest change that satisfies the request"] }
     content: |
       Smallest change that satisfies the request. See shared-rules **## Scope discipline**.
 
@@ -2289,6 +2296,7 @@ rules:
     category: quality
     recommended: true
     rationale: "Agents must prove their work. Evidence before assertions prevents false claims."
+    coveredBy: { section: "Verification", phrases: ["quote fresh results before claiming completion"] }
     content: |
       No completion claims without fresh verification. See shared-rules **## Verification**.
 
@@ -2297,6 +2305,7 @@ rules:
     category: task-management
     recommended: true
     rationale: "Consistent task format enables multi-agent coordination and tooling."
+    coveredBy: { section: "Task queues", phrases: ["default task file format is tasks.md", "@tasks-md/lint"] }
     content: |
       TASKS.md follows tasks.md spec — see shared-rules **## Task queues**. Lint with `npx @tasks-md/lint TASKS.md`.
 
@@ -2314,6 +2323,7 @@ rules:
     category: context
     recommended: true
     rationale: "Agents working in a project without its vision, architecture, and roadmap context produce drift — they reinvent solved problems, propose features that contradict strategy, and miss user-story constraints. Treating canonical docs as mandatory session context is the cheapest fix and the dominant 2026 pattern (AGENTS.md @-imports + cross-agent rules + SessionStart hooks)."
+    coveredBy: { section: "Session entry", phrases: ["load-project-context.sh", "to depth 2"] }
     content: |
       Before non-trivial work: `bash ~/.config/agentbrew/scripts/load-project-context.sh` — read listed files to depth 2. See shared-rules **## Session entry**.
 
@@ -2330,6 +2340,7 @@ rules:
     category: quality
     recommended: true
     rationale: "The `load-project-context` rule loads VISION/user-story context for reasoning, but most repos — especially enterprise GHE product repos — do not run the pr-vision-trace CI gate. Agents were polluting those PRs with Vision trace sections copied from other repos' templates. This rule scopes Vision trace to repos that explicitly adopted `scripts/check-pr-vision-trace.mjs` + `.github/workflows/pr-vision-trace.yml`."
+    coveredBy: { section: "Session entry", phrases: ["pr-vision-trace CI gate", "check script or workflow", "cite Jira"] }
     content: |
       Add `## Vision trace` only if root has pr-vision-trace CI gate (check script or workflow). Otherwise omit; enterprise GHE cites Jira. See shared-rules **## Session entry**.
   - name: agent-attribution-footer

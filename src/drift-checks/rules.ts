@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
+import { renderDeployRules } from "../catalog/covered-rules.js";
 import { logSkipped } from "../core/logger.js";
 import { SHARED_RULES_PATH } from "../paths.js";
 import { dedupeSharedRulesContent } from "../rules-hygiene.js";
 import { loadState } from "../state.js";
-import { compressSkillsListing } from "../sync/instructions-content.js";
 import { nativeRules } from "../sync/native-rules.js";
 import { chooseRulesFileWriters, extractManagedSection, loadSharedRules } from "../sync/rules-sync.js";
 import { AGENT_DEFINITIONS } from "../types.js";
@@ -95,12 +95,12 @@ export function checkRulesDrift(): DriftItem[] {
   if (!existsSync(sharedPath)) return [];
 
   // Build fresh shared rules for content comparison. Apply the same
-  // transform syncRules applies before writing (compressSkillsListing);
+  // transform syncRules applies before writing (renderDeployRules);
   // otherwise drift compares deployed transformed
   // content against raw content and always reports false-positive drift.
   const userRules = loadSharedRules();
   const sourceDrift = userRules ? checkSharedRulesSourceDrift(userRules) : [];
-  const freshRules = userRules ? compressSkillsListing(userRules) : undefined;
+  const freshRules = userRules ? renderDeployRules(userRules) : undefined;
 
   const agentNames = allTargets.map((t) => t.agentName);
   const rendered = freshRules ? nativeRules(agentNames, freshRules) : new Map<string, string>();

@@ -1,4 +1,11 @@
+/** What agentbrew ships by default: the template plus the recommended rules. */
 export const GLOBAL_INSTRUCTIONS_BYTE_BUDGET = 8 * 1024;
+/**
+ * What agentbrew wrote into one deployed file: the template block and the
+ * catalog rule blocks. Above the default budget to leave room for opt-in rules.
+ * The owner's and the overlay's text do not count.
+ */
+export const AGENTBREW_WRITTEN_BYTE_BUDGET = 12 * 1024;
 export const DEPLOYED_RULES_FILE_CHAR_BUDGET = 40_000;
 
 export const SHARED_RULES_SECTION_TOKEN_BUDGET = 5000;

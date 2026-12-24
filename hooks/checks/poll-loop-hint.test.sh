@@ -89,8 +89,10 @@ run_case "C-style < at the limit" silent 'for ((i=1; i<13; i++)); do sleep 5; do
 BROKEN="$(mktemp -d "${TMPDIR:-/tmp}/poll-loop-hint.XXXXXX")"
 HOOKS_DIR="$(dirname "$(dirname "$SCRIPT")")"
 cp "$SCRIPT" "$BROKEN/"
-cp -R "$HOOKS_DIR/lib" "$BROKEN/lib"
-rm "$BROKEN/lib/shell-code-only.pl"
+# Copy the shell libraries only. `lib` can be a symlink to the real folder, so
+# a copy of the folder followed by `rm` would delete the real parser.
+mkdir "$BROKEN/lib"
+cp "$HOOKS_DIR"/lib/*.sh "$BROKEN/lib/"
 out="$(jq -nc '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"until x; do sleep 5; done"}}' |
   bash "$BROKEN/poll-loop-hint.sh" 2>/dev/null)"; rc=$?
 rm -rf "$BROKEN"

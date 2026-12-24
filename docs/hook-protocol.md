@@ -1226,7 +1226,9 @@ a command that is not data-only names the file (`bash body.md`).
 such as "lock held" or "already running". It skips standalone `gh run view`,
 `gh run list`, `gh run watch` and `run test` scripts from npm, pnpm, Yarn
 or Bun. Logs and test names can quote those messages. A command such as
-`gh run list && npm run dev` still gets checked.
+`gh run list && npm run dev` still gets checked. A tool-activity record
+(`{"kind":"tool","name":…,"state":"running"}`) is skipped: it shows a tool
+call, not a start.
 
 ### Background test suites
 

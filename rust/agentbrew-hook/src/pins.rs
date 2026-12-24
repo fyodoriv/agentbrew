@@ -85,7 +85,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/goal-transcript-state.pl", 0x406e9f06b3022cf2),
     ("lib/local-judge.pl", 0x73133b33a55a20fa),
     ("lib/local-judge.sh", 0xba87459483023e1c),
-    ("lib/log-decision.sh", 0xbec84118653508f3),
+    ("lib/log-decision.sh", 0x9e23fb32acdf58c6),
     ("lib/no-home-crawl.py", 0x70a7bb7d8840eab6),
     ("lib/pr-command-target.py", 0xd26c39e608a8d485),
     ("lib/retry-failed-before-stop.jq", 0x26ae2496e7442d8d),

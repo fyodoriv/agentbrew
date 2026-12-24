@@ -62,7 +62,7 @@ if [ ! -f "$LOG" ]; then
 fi
 
 HOOK_IDS="$HOOK_IDS" SINCE_DAYS="$SINCE_DAYS" STRICT="$STRICT" python3 - "$LOG" <<'PY'
-import collections, datetime, json, os, sys
+import collections, datetime, glob, json, os, sys
 
 log_path = sys.argv[1]
 hook_ids = [h for h in os.environ.get("HOOK_IDS", "").splitlines() if h.strip()]
@@ -73,7 +73,11 @@ cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=
 ENFORCING = {"block", "warn", "mutate"}
 counts = collections.defaultdict(collections.Counter)
 total = 0
-with open(log_path) as f:
+# The live log and the rotated <name>.<date>.jsonl files beside it.
+stem = log_path[: -len(".jsonl")] if log_path.endswith(".jsonl") else log_path
+rotated = glob.glob(glob.escape(stem) + ".[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].jsonl")
+for path in sorted(rotated) + [log_path]:
+  with open(path) as f:
     for line in f:
         line = line.strip()
         if not line:

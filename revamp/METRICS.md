@@ -50,8 +50,8 @@ Two events, both content-free:
 
 | Event | Properties | One per |
 |---|---|---|
-| `revamp.story` | `story` (S01…S25), `status` (green, red, incomplete), `green` (true/false) | story, per run |
-| `revamp.gauge` | `story` (S01…S25 or `health`), `name`, `value`, `unit`, `direction` (up = higher is better), `target` (a number or a rule label), `readable`, `success_met` (true/false, numeric targets only), `pivot_met` (true/false, gauges with a documented pivot only) | gauge, per run |
+| `revamp.story` | `story` (S01…S28), `status` (green, red, incomplete), `green` (true/false) | story, per run |
+| `revamp.gauge` | `story` (S01…S28 or `health`), `name`, `value`, `unit`, `direction` (up = higher is better), `target` (a number or a rule label), `readable`, `success_met` (true/false, numeric targets only), `pivot_met` (true/false, gauges with a documented pivot only) | gauge, per run |
 
 Both carry `run_id` (one per run), `suite_rev` (the suite's commit) and agentbrew's random install id.
 They never carry names, paths, titles or the reasons from `run.sh`. Every property must be a number, a boolean or a short token (`[A-Za-z0-9_.:$-]`, at most 64 characters). An event with any other value is dropped, nothing is sent and the run exits 5.
@@ -144,6 +144,9 @@ PostHog holds only those five sends (read on 2026-12-13). So the four weeks befo
 | S23 | a rehearsed restore makes the deletions in M6, M7 and M8 safe | `restore_rehearsal_age_days` (newest row per target decides, and the LaunchAgent restore rehearsal counts too) | none | ≤ 30 before each deletion batch | > 30, or unreadable, when a deletion PR is ready: hold it; 1 or more newest rows not identical: no deletion until a full rerun passes |
 | S24 | a careerbrew job search on a pinned career-ops commit with the US-only location fix does not drift with upstream releases (E1, E2) | `career_ops_pin_ok` (1 when the S24 check passes, 0 when red, unreadable when GitHub cannot be read) | 1 (DOC: pin `cd3a80d7`, green) | ≥ 1 at every check | < 1 when job search prep starts (January 2027): hold the search and re-pin to a full SHA with the fix |
 | S25 | one worker per host (Claude, Codex, Kimi) keeps plan tasks moving without the owner starting each one (decisions H1, H2) | `worker_hosts_active` (hosts whose newest `workers.tsv` row is working or done within 2 days; no receipt reads 0) | 3 (DOC: all three hosts have a working row) | ≥ 3 (of 3) | < 2: the worker setup is not paying off, so drop to the hosts that work, record it in `decisions.tsv`, and fix the launch before adding hosts back |
+| S26 | numbers from real sessions move the plan faster than pull-request counts | `dashboard_gauges` (lines of `metrics.sh` that read the viewer, the Mac dashboard or the board) | 0 (2026-12-24) | ≥ 5 | < 3 on 22 January 2027: read the dashboards by hand on the daily page and drop the gauges |
+| S27 | a written limit for each gap turns a dashboard into work | `usage_gaps_open` (`usage-gaps.sh`; a gap that cannot be read counts as open) | 25 of 25 (2026-12-24) | ≤ 0 | > 9 on 8 February 2027: keep the top 5 gaps and close the rest as not worth it |
+| S28 | agentbrew's skills make an agent pass more cases | `skill_gain_points` (whole cases; unreadable until a checked score has 60 cases) | none | ≥ 10 on 60 cases, low end of the 95% interval above 0, by 30 June 2027 (the owner still has to confirm this line) | < 5 on 60 cases: rewrite or remove each skill that gains nothing (the owner still has to confirm this line) |
 
 ## Repo health
 
@@ -151,7 +154,7 @@ These answer "are our repos going well?" outside any one story.
 
 | Gauge | Theory | Baseline | Success | Pivot |
 |---|---|---|---|---|
-| `stories_green` | the revamp lands story by story | 0 (P1) | ≥ 25 (every story in `STORIES.md`) | < 1 when M3 ends: no story is green, so re-plan before M4 |
+| `stories_green` | the revamp lands story by story | 0 (P1) | ≥ 28 (every story in `STORIES.md`) | < 1 when M3 ends: no story is green, so re-plan before M4 |
 | `prs_merged_7d` | output stays steady while upkeep drops | 154 (P1); 135 (GH) | ≥ 135 (the lowest of the 4 weeks before the baseline) | < 111 (half the 4-week median of 222) at 2 weekly reads in a row: output halved, so find what blocks merges |
 | `pr_lead_time_median_h` | smaller PRs merge faster (median over 14 days; the mean of the two middle PRs for an even count) | 1.0 (P1) | ≤ 24 h | > 48 at 2 weekly reads in a row: PRs wait two days, so find what holds them |
 | `main_ci_success_pct` | the main branch stays green; timed-out and failed runs count, skipped and cancelled do not | 96.0 (P1) | ≥ 95 over the last 20 runs per repo | < 90 at 2 weekly reads in a row: stop merging features and fix main first |
@@ -205,7 +208,7 @@ A false block is a call that a hook stopped and should not have. Each hook gets 
 1. Start the week: `bash revamp/hook-false-blocks.sh start <hook>`. For 7 days (UTC) the hook does not block. It logs each call it would have blocked as a `would-block` row in the hook decision log. The day after, it blocks again by itself.
 2. Mark each row. `bash revamp/hook-false-blocks.sh list` prints the rows with no mark: id, time, hook, session and the hook's message. The owner or a judge runs `bash revamp/hook-false-blocks.sh mark <id> right` (the block was correct) or `mark <id> wrong` (a false block). A judge adds `--by judge:<name>`.
 3. Read the result. `bash revamp/hook-false-blocks.sh report` prints one line per hook: its week, would-blocks, right, wrong, no mark, and its false-block count.
-4. Before a hook's M6 port starts, `bash revamp/hook-false-blocks.sh ready <hook>` must exit 0. It does when the week has ended and every row of it has a mark.
+4. Before a hook's M6 port starts, `bash revamp/hook-false-blocks.sh ready <hook>` must exit 0. It does when the week has ended and every row of it has a mark. It exits 2 for a week that starts over 30 days ago: log rotation may have deleted its rows, so start a new week.
 
 - The gauge `hook_false_blocks_7d` is the number of rows marked `wrong` in the last 7 days, over all hooks. Only this number is sent.
 - It is not readable before the first week starts, while a row of the last 7 days has no mark, or when a file is malformed. It is never sent as 0 then.

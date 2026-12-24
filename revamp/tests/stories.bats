@@ -55,3 +55,9 @@ load helpers
 @test "S24 careerbrew pins career-ops to a full commit that includes the US-only location fix" { check_story S24; }
 
 @test "S25 the work-plan skill names claude, codex and kimi, and each host worked on plan tasks in the last 2 days" { check_story S25; }
+
+@test "S26 the plan reads both dashboards and the board" { check_story S26; }
+
+@test "S27 the usage gap script counts 0 open gaps" { check_story S27; }
+
+@test "S28 a person-checked score shows what 3 skills gain" { check_story S28; }

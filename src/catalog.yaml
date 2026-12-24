@@ -659,6 +659,13 @@ skills:
     category: workflow
     recommended: false
 
+  - name: task-claim
+    description: "Claim a task so only one agent session works on it: a git ref on the repo names the session, expires, and a person can release it."
+    source: fyodoriv/agentbrew
+    category: task-management
+    recommended: true
+    rationale: "Agents share one GitHub login, so an assignee does not stop two of them from taking the same issue."
+
   - name: watch-issues
     description: "Keeps watching repos: each pass lists new issues, unblocked tasks, and red PRs, ships each fix, and repeats on a schedule (/loop)."
     source: fyodoriv/agentbrew

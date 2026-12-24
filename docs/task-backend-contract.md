@@ -80,10 +80,26 @@ One issue is one task:
 - Labels: `tasks.md` and one of `priority/P0` … `priority/P3`.
 - List: `gh issue list --label tasks.md --state open`.
 - Add: use `scripts/add-task.sh`. For direct `gh issue create --label tasks.md`, include all five measurement fields in `--body` or `--body-file`.
-- Claim: `gh issue edit N --add-assignee @me`.
+- Claim: see [Claim a task](#claim-a-task).
 - Close: the PR body says `Closes #N`, or `gh issue close N`.
 
 Under `github-issues` or `jira`, the repo keeps no tasks in `TASKS.md`. `tasks-lint` fails when declarations disagree or when such a repo still has `TASKS.md` tasks. The `tasks-md-backend-guard` hook blocks agent edits to `TASKS.md` in those repos and stops direct GitHub task creation when a measurement field is missing or blank.
+
+## Claim a task
+
+Agents can share one GitHub login, so an assignee does not say which agent has
+a task. The [`task-claim`](../skill-plugins/workflow/task-claim/SKILL.md) skill
+claims with the git ref `refs/claims/<task>` on `origin`:
+
+- The claim names the session. The push is never forced, so only one of many
+  concurrent claims wins.
+- A claim expires after 240 minutes without `renew`. Then another session can
+  take it over.
+- A person can list claims with `status` and end one with `release <task> --force`.
+
+The assignee (`gh issue edit N --add-assignee @me`) stays as a hint for people.
+The `next-task` and `task-ops` skills come from `tasksmd/tasks.md` and do not
+run this claim yet.
 
 ## API
 

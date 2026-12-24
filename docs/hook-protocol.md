@@ -1166,8 +1166,10 @@ The hook reads the shell syntax with
 [`detached-start.py`](../hooks/lib/detached-start.py). It never runs the
 command. A real start is an `&`, `nohup`, `setsid`, `disown` or `coproc`
 that the shell runs. That includes `bash -c`, `eval`, `ssh`, `trap`,
-substitutions, and a heredoc or pipe that feeds a shell. It includes a
-script that the same call writes and then runs.
+substitutions, and a heredoc or pipe that feeds a shell, also one that `su`,
+`sudo -s` or `sudo -i` opens. It includes a script that the same call writes
+and then runs. When the script name is a variable, a glob or a pipe, a text
+file such as `body.md` counts only if the call can be seen to pick it.
 
 Text stays text. An `&` can sit in a quoted argument, a URL, a regular
 expression, a redirect such as `2>&1`, or a heredoc for a file or a

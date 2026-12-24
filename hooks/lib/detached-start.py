@@ -8,6 +8,7 @@ string and heredoc body is text. Input it cannot read raises, and the hook
 blocks on any failure.
 """
 
+import fnmatch
 import os
 import re
 import sys
@@ -22,6 +23,8 @@ WRAPPERS = {
     "time": "of", "nice": "n", "timeout": "ks", "gtimeout": "ks", "xargs": "IEnPLsda", "stdbuf": "ioe",
     "caffeinate": "tw", "heavy-run": "", "chronic": "", "noglob": "", "nocorrect": "",
 }
+# Long wrapper options whose value is the next word.
+LONG_VALUES = {"--user", "--group", "--chdir", "--prompt", "--host", "--role", "--type", "--unset"}
 STDIN_RUNNERS = {"at", "batch", "parallel", "tmux", "screen", "crontab"}
 # `-c` here is an editor command, not shell text.
 EDITORS = {"vim", "nvim", "vi", "ex"}
@@ -422,6 +425,16 @@ def base(text):
     return text.rsplit("/", 1)[-1]
 
 
+def takes_word(flag, values):
+    """True when the next word is this option's value: `-u bob`, `-iu bob`, `--user bob`."""
+    if flag.startswith("--"):
+        return bool(values) and flag in LONG_VALUES
+    for at, letter in enumerate(flag[1:], 1):
+        if letter in values:
+            return at == len(flag) - 1
+    return False
+
+
 def program(command):
     """The words from the program that runs, past assignments and wrappers."""
     words, i, assigned = command.words, 0, []
@@ -445,7 +458,7 @@ def program(command):
                 flag = words[j].text
                 if name == "command" and flag in ("-v", "-V"):
                     return [], assigned
-                j += 2 if len(flag) == 2 and flag[1] in values else 1
+                j += 2 if takes_word(flag, values) else 1
             j += j < len(words) and words[j].text == "--"
             if name in ("timeout", "gtimeout"):
                 j += 1
@@ -499,6 +512,39 @@ def shell_at(words):
         if base(word.text) in SHELLS | {"ssh"} or word.text in ("$SHELL", "${SHELL}"):
             return index
     return None
+
+
+def opens_shell(words):
+    """`su`, or `sudo -s` / `-i` with no command: a shell that reads its input."""
+    head = base(words[0].text)
+    if head == "su":
+        return command_string(words) is None and not any(w.text in ("--version", "--help") for w in words)
+    if head not in ("sudo", "doas"):
+        return False
+    for word in words[1:]:
+        if word.text in ("--shell", "--login"):
+            return True
+        if re.match(r"-[A-Za-z]", word.text):
+            for letter in word.text[1:]:
+                if letter in WRAPPERS[head]:
+                    break
+                if letter in "si":
+                    return True
+    return False
+
+
+def remote_words(words):
+    """What `ssh` runs on the other side, split as the remote shell splits it."""
+    rest = [w.text for w in words]
+    while rest and rest[0].startswith("-"):
+        if len(rest.pop(0)) == 2 and rest and re.match(r"[^-]*[=/]|\d+$", rest[0]):
+            rest.pop(0)
+    remote = Command(0, False)
+    for text in " ".join(rest[1:]).split():
+        word = Word()
+        word.text = text
+        remote.words.append(word)
+    return program(remote)[0]
 
 
 def syntax_check(words):
@@ -575,13 +621,16 @@ def tainted(word, anywhere):
     return anywhere
 
 
-def opaque(command, texts):
+def opaque(command, texts, scripts_hold):
     """True when the command runs code this file cannot read and a start may be in it."""
     words = command.program
     if not words or syntax_check(words):
         return False
     head = base(words[0].text)
     anywhere = any(SUSPECT.search(t) for t in texts)
+    if opens_shell(words):
+        fed = command.piped or any(op.startswith("<") for op, _ in command.redirects)
+        return anywhere and fed and not command.docs
     if command.piped and anywhere and head in STDIN_RUNNERS:
         return True
     if DYNAMIC.match(words[0].text):
@@ -603,6 +652,7 @@ def opaque(command, texts):
     code = command_string(words[at:])
     if code is not None:
         return (code.expands or code.text == "{}") and tainted(code, anywhere)
+    anywhere = scripts_hold
     scripts = [w for w in words[at + 1 :] if not w.text.startswith(("-", "+")) and w.text not in ("pipefail", "errexit")]
     if scripts and "-s" not in [w.text for w in words[at + 1 :]]:
         path = scripts[0].text
@@ -615,15 +665,14 @@ def opaque(command, texts):
 
 def reads_stdin_as_shell(command):
     words = command.program
+    if words and opens_shell(words):
+        return True
     at = shell_at(words) if words else None
     if at is None:
         return False
     if base(words[at].text) == "ssh":
-        rest = [w.text for w in words[at + 1 :]]
-        while rest and rest[0].startswith("-"):
-            if len(rest.pop(0)) == 2 and rest and re.match(r"[^-]*[=/]|\d+$", rest[0]):
-                rest.pop(0)
-        return len(rest) < 2 or shell_at([w for w in words[at + 1 :] if w.text in rest[1:]]) is not None
+        remote = remote_words(words[at + 1 :])
+        return not remote or opens_shell(remote) or shell_at(remote) is not None
     if command_string(words[at:]) is not None:
         return False
     rest = [w.text for w in words[at + 1 :]]
@@ -792,6 +841,24 @@ def script_of(command):
     return next((w.text for op, w in command.redirects if op == "<"), "")
 
 
+def may_be_chosen(lexer, name, script, piped):
+    """Can a shell we cannot follow (`bash "$F"`, a glob, a pipe) pick this file?"""
+    if SHELL_FILE.search(name) or any(name in value for value in lexer.assigned):
+        return True
+    # `*.md`, `$(ls *.md)`, `$(echo body.md)`
+    if any(fnmatch.fnmatch(name, base(part)) for part in re.findall(r"[^\s()\"'`|;]+", script)):
+        return True
+    for command in lexer.commands:
+        words = getattr(command, "program", [])
+        if not words:
+            continue
+        head = base(words[0].text)
+        if head == "for" or piped and head == "cat":
+            if any(fnmatch.fnmatch(name, base(w.text)) for w in words[1:]):
+                return True
+    return False
+
+
 def files_run(lexer, written):
     """Bodies of the written files that a step of the same call may run as shell."""
     files = [name for name, _ in written]
@@ -811,7 +878,7 @@ def files_run(lexer, written):
             if base(script) in files:
                 ran.add(base(script))
             elif (script and (DYNAMIC.match(script) or "*" in script)) or (not script and command.piped):
-                ran.update(files)
+                ran.update(f for f in files if may_be_chosen(lexer, f, script, not script))
         at = shell_at(words)
         code = [w.text for w in words[1:]] if name == "eval" else []
         if at is not None and (value := command_string(words[at:])):
@@ -833,7 +900,8 @@ def judge(source):
     lexer.parse(source)
     written = [f for c in lexer.commands for f in written_files(c)]
     unread = False
-    for body in files_run(lexer, written) if written else []:
+    ran = files_run(lexer, written) if written else []
+    for body in ran:
         if body is None:
             unread = True
         else:
@@ -849,11 +917,15 @@ def judge(source):
     texts = [w.text for c in lexer.commands for w in c.words] + [body for c in lexer.commands for _, body in c.docs]
     if unread and any(SUSPECT.search(t) for t in texts):
         return "unsure"
+    notes = {body for name, body in written if not SHELL_FILE.search(name) and body not in ran}
+    held = [w.text for c in lexer.commands for w in c.words]
+    held += [body for c in lexer.commands for _, body in c.docs if body not in notes]
+    scripts_hold = any(SUSPECT.search(t) for t in held)
     for command in lexer.commands:
         if getattr(command, "unclear", False) or may_run_text(command):
             return "unsure"
         command.values = lexer.assigned
-        if getattr(command, "program", None) and opaque(command, texts):
+        if getattr(command, "program", None) and opaque(command, texts, scripts_hold):
             return "unsure"
     return "none"
 

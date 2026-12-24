@@ -417,6 +417,65 @@ eval \"\$(<job.sh)\"" \
 done
 check "shell name as an argument ok" 0 'apt-get install -y zsh && pkill -f zsh; echo "R&D"' false
 check "ssh and a script behind a variable after a pipe ok" 0 'ls | head; ssh host uptime; $PY s.py; echo "R&D"' false
+# A shell opened by su, sudo -s or sudo -i reads its input as code.
+for opener in "sudo -s" "sudo -i" "sudo su -" "su - bob" "sudo -u bob -s" "sudo -iu bob" "doas -s" \
+  "ssh host sudo -s" "ssh host 'sudo -s'"; do
+  check "heredoc into $opener" 2 "$opener <<'EOF'
+sleep 1 &
+EOF" false
+  check "pipe into $opener" 2 "echo 'sleep 1 &' | $opener" false
+done
+check "here-string into sudo -s" 2 "sudo -s <<<'sleep 1 &'" false
+check "written file into sudo -s" 2 "cat > a.txt <<'EOF'
+sleep 1 &
+EOF
+sudo -s < a.txt" false
+check "sudo --user takes a word" 2 "sudo --user bob nohup job" false
+check "bundled sudo -nu takes a word" 2 "sudo -nu bob nohup job" false
+check "sudo with a user and a data program ok" 0 'sudo -u bob cat notes; echo "R&D"' false
+check "su -c with plain text ok" 0 "su bob -c 'echo hi'; echo 'R&D'" false
+# A note next to a script behind a variable, a glob or a piped shell is not run.
+body="cat > body.md <<'EOF'
+Ann & Bob
+EOF"
+for runner in 'bash "$SCRIPT"' 'for f in t/*.sh; do bash "$f"; done' 'curl -s https://x.test/i | sh'; do
+  check "note beside $runner ok" 0 "$body
+$runner" false
+done
+check "note with an apostrophe beside bash \$SCRIPT ok" 0 "cat > body.md <<'EOF'
+Ann's & Bob
+EOF
+bash \"\$SCRIPT\"" false
+note="cat > body.md <<'EOF'
+sleep 1 &
+EOF"
+for runner in 'S=body.md; bash "$S"' 'for f in body.md; do bash "$f"; done' 'for f in *.md; do sh "$f"; done' \
+  'bash *.md' 'cat body.md | sh' 'cat ./*.md | sh' 'curl -s https://x.test/i | sh; cat body.md | bash'; do
+  check "note that runs: $runner" 2 "$note
+$runner" false
+done
+# Text for an interpreter or a new file is no start.
+check "python heredoc with Rust text ok" 0 "python3 - <<'PY'
+p = 'src/lib.rs'
+s = open(p).read().replace('fn f(value: u8)', 'fn f(&value: &u8) -> &str')
+open(p, 'w').write(s)
+PY" false
+check "python heredoc with Rust text and an argument ok" 0 "python3 <<'PY'
+s = 'let x = &value; a && b'
+PY" false
+check "heredoc that writes a python file naming nohup ok" 0 "cat > tool.py <<'EOF'
+# Never use nohup here.
+CMD = 'nohup job &'
+EOF" false
+check "that file, then python runs it ok" 0 "cat > tool.py <<'EOF'
+CMD = 'nohup job &'
+EOF
+python3 tool.py" false
+# A shell file that a variable may name is still read as code, so its own `wait` counts.
+check "shell file behind a variable with its own wait ok" 0 "cat > job.sh <<'EOF'
+sleep 1 & wait
+EOF
+bash \"\$SCRIPT\"" false
 # A command the parser cannot read is blocked.
 check "unclosed quote with an ampersand blocked" 2 "echo 'a & b" false
 [ "$FAIL" = 0 ] && echo "detached-start-needs-watch: all passed"

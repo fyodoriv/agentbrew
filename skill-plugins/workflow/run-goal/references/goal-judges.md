@@ -631,7 +631,7 @@ session is one goal:
 ```bash
 jq -r 'select(.hookId=="goal-judges-before-stop" and ((.sessionId // "") | test("^[0-9a-f]{8}-[0-9a-f]{4}-"))
     and ((.reason // "") | test("no active goal contract") | not))
-  | [.sessionId, .decision, .reason] | @tsv' ~/.cache/agentbrew/hook-decisions.jsonl |
+  | [.sessionId, .decision, .reason] | @tsv' ~/.cache/agentbrew/hook-decisions*.jsonl |
   awk -F'\t' '{last[$1]=$2" "$3; if ($2=="block") bl[$1]=1} END{for (s in last) { n++; r=last[s];
     if (r ~ /judge consensus/) c++; else if (r ~ /gave up/) g++; else if (r ~ /bypass/) b++; else o++
     if (bl[s] && r ~ /gave up|not met/) f++ }

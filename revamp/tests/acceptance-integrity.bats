@@ -6923,6 +6923,16 @@ hfb_weeks() { # "hook since until"...
 }
 hfb_id() { bash "$REAL_DIR/hook-false-blocks.sh" list | awk -F'\t' -v n="$1" 'NR == n { print $1 }'; }
 
+@test "hook false blocks: a week older than the log retention cannot be read" {
+  export REVAMP_HOME="$T/home" REVAMP_NOW_EPOCH=1796650000 # 2026-12-07; the oldest kept day is 2026-11-07
+  hfb_row 2026-12-06T12:00:00.000Z other-hook
+  hfb_weeks "hook-a 2026-11-06 2026-11-12"
+  hfb ready hook-a; [ "$status" -eq 2 ]; [[ "$output" == *"before 2026-11-07"* ]]
+  hfb report; [ "$status" -eq 0 ]; [[ "$output" == *"not readable: log deleted"* ]]
+  hfb_weeks "hook-a 2026-11-07 2026-11-13"
+  hfb ready hook-a; [ "$status" -eq 0 ]; [[ "$output" == "hook-a: 0 false blocks in 0 would-blocks"* ]]
+}
+
 @test "hook false blocks: a report-only week turns a block into a logged would-block, then ends" {
   local lib="$REAL_DIR/../hooks/lib/verdict.sh" log="$T/home/.cache/agentbrew/hook-decisions.jsonl" id
   id="$(awk '/^  - id:/ { print $3; exit }' "$REAL_DIR/../hooks/manifest.yaml")"

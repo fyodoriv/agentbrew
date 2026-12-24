@@ -113,7 +113,14 @@ describe("daily report dashboards block", () => {
 
   it("says no for a silent viewer and unknown for a findings list that is cut off", () => {
     const t = setup({ viewers: 1, cursor: 500 });
-    expect(rows(t.block())).toEqual(expect.arrayContaining(["Viewers answer: no", "New secret findings: unknown"]));
+    expect(rows(t.block())).toEqual(
+      expect.arrayContaining(["Viewers answer: no", "Open usage gaps: unknown", "New secret findings: unknown"]),
+    );
+  });
+
+  it("says unknown for the gap total when the session archive cannot be read", () => {
+    const t = setup({ gaps: "G12\topen\t-\t<= 0\nG14\topen\t3\t<= 0\nopen_gaps 12\n" });
+    expect(rows(t.block())).toEqual(expect.arrayContaining(["Viewers answer: yes", "Open usage gaps: unknown"]));
   });
 
   it("counts a finding as new for one day after a report first counts it", () => {

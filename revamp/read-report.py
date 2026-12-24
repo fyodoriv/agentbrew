@@ -159,7 +159,8 @@ def dashboards():
     now = datetime.datetime.now(datetime.timezone.utc)
     block = dict(
         viewers_answer=viewers,
-        open_gaps=total,
+        # usage-gaps.sh counts an unreadable row as open, so a silent source would raise the total.
+        open_gaps=total if viewers == 1 and "G12" in values else None,
         # G12 cannot be read from a stale archive; a count from it would read low.
         new_secret_findings=new_secret_findings(now) if "G12" in values else None,
         stale_finished_chats=values.get("G14"),

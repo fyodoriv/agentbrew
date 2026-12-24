@@ -92,6 +92,9 @@ function on() {
   return trial("on", "--source", pinned);
 }
 
+// The viewer test downloads one pinned file before it runs the installer.
+const DOWNLOAD_AND_INSTALL_LIMIT_MS = 60_000;
+
 describe("agent board trial", () => {
   it("refuses a file that does not match the pinned hash and changes nothing", () => {
     const changed = join(home, "changed");
@@ -104,6 +107,54 @@ describe("agent board trial", () => {
     // The command is installed first, so `status` can say why the board is off.
     expect(JSON.parse(board("reader", "status", "--json").stdout)).toMatchObject({ status: "off" });
     expect(existsSync(join(home, ".agent-board"))).toBe(false);
+  });
+
+  it(
+    "installs only viewer files that match their pins",
+    async () => {
+      const source = join(home, "source");
+      mkdirSync(join(source, "web"), { recursive: true });
+      writeFileSync(join(source, "agent-board"), readFileSync(pinned));
+      const base = `https://raw.githubusercontent.com/fstandhartinger/agent-message-board/${pin("PIN_COMMIT")}/web/public`;
+      const page = await fetch(`${base}/index.html`, { signal: AbortSignal.timeout(30_000) });
+      writeFileSync(join(source, "web/index.html"), Buffer.from(await page.arrayBuffer()));
+      writeFileSync(join(source, "web/app.js"), "changed");
+      mkdirSync(join(home, "bin"), { recursive: true });
+      writeFileSync(join(home, "bin/agentbrew"), "#!/bin/sh\n", { mode: 0o755 });
+
+      const result = trial("on", "--source", join(source, "agent-board"));
+
+      expect(result.status).toBe(0);
+      // `agentbrew sync` shows stdout of a successful run, and drops its stderr.
+      expect(result.stdout).toContain("app.js does not match its pinned hash");
+      expect(existsSync(join(home, ".config/agentbrew/agent-board/web/index.html"))).toBe(true);
+      expect(existsSync(join(home, ".config/agentbrew/agent-board/web/app.js"))).toBe(false);
+      expect(JSON.parse(board("reader", "status", "--json").stdout)).toMatchObject({ status: "on" });
+    },
+    DOWNLOAD_AND_INSTALL_LIMIT_MS,
+  );
+
+  it("sets the hooks before a short viewer download, and survives a cut reply", () => {
+    expect(on().status).toBe(0);
+    expect(trial("off").status).toBe(0);
+    const fake = [
+      "import http.client, sys, urllib.request",
+      "from pathlib import Path",
+      `sys.path.insert(0, ${JSON.stringify(SKILL)})`,
+      "import trial",
+      "def cut(url, timeout):",
+      "    hooked = 'agent-board/trial.py' in (Path.home() / '.claude/settings.json').read_text()",
+      "    print(f'download timeout={timeout} hooked={hooked}')",
+      "    raise http.client.IncompleteRead(b'')",
+      "urllib.request.urlopen = cut",
+      "sys.exit(trial.main(['on', '--no-sync', '--source', 'https://example.invalid/agent-board']))",
+    ].join("\n");
+
+    const result = run("-c", [fake]);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("download timeout=10 hooked=True");
+    expect(result.stdout).toContain("viewer files not installed");
   });
 
   it("turns on for a work machine too, and keeps the plain tool off PATH", () => {

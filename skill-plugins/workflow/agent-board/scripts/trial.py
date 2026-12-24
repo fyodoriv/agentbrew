@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -27,6 +28,8 @@ from board import (
     PIN_SHA256,
     KEEP_DAYS,
     PIN_URL,
+    WEB_PINS,
+    WEB_URL,
     SEEDER,
     THREADS,
     WRAPPER_MARK,
@@ -46,6 +49,7 @@ from board import (
 HOOK_MARK = "agent-board/trial.py"
 BASELINE_DAYS = 14
 CHARS_PER_TOKEN = 4
+WEB_TIMEOUT_SECONDS = 10
 USED_RE = re.compile(r"^\s*used:?\s*#(\d+)\b", re.IGNORECASE)
 
 # The same query is in docs/agent-board.md; a test keeps the two equal.
@@ -169,6 +173,31 @@ def fetch_tool(source: str) -> bytes:
     return payload
 
 
+def install_web(source: str) -> None:
+    """Put the pinned viewer files beside the tool. The board works without them."""
+    remote = source.startswith("https://")
+    target = trial_dir() / "web"
+    try:
+        for name, pin in WEB_PINS.items():
+            path = target / name
+            if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == pin:
+                continue
+            if remote:
+                with urllib.request.urlopen(f"{WEB_URL}/{name}", timeout=WEB_TIMEOUT_SECONDS) as response:
+                    payload = response.read(2_000_000)
+            else:
+                payload = (Path(source).parent / "web" / name).read_bytes()
+            if hashlib.sha256(payload).hexdigest() != pin:
+                raise BoardError(f"{name} does not match its pinned hash")
+            target.mkdir(mode=0o700, parents=True, exist_ok=True)
+            replace_file(path, payload, 0o600)
+    except (BoardError, OSError, http.client.HTTPException) as exc:
+        # A local --source without a web folder is normal; say nothing then.
+        if remote or isinstance(exc, BoardError):
+            # stdout: `agentbrew sync` drops the stderr of a run that succeeds.
+            print(f"agent-board trial: viewer files not installed: {exc}", flush=True)
+
+
 def wrapper_is_ours() -> bool:
     path = tool_path()
     return path.is_file() and WRAPPER_MARK.encode() in path.read_bytes()
@@ -251,6 +280,8 @@ def turn_on(source: str, sync: bool) -> list[str]:
     changed = [agent for agent, path in files.items() if set_hook(agent, path, True)]
     if sync:
         sync_sandbox()
+    # Last: a slow or silent network must not stop the hooks above.
+    install_web(source)
     if not changed:
         return []
     lines = [

@@ -1,0 +1,105 @@
+#!/bin/bash
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+python3 -I - "$here/session-memory-profile.sh" <<'PY'
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+script = sys.argv[1]
+header = "=== BEHAVIORAL PROFILE (v1) ===\n"
+mode = {"text": "", "fail": 0, "hang": False, "calls": 0}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if body["method"] == "tools/call":
+            mode["calls"] += 1
+            if mode["hang"]:
+                time.sleep(3)
+            if mode["fail"] >= mode["calls"]:
+                self.send_error(500)
+                return
+        result = {"content": [{"type": "text", "text": mode["text"]}]}
+        data = json.dumps({"jsonrpc": "2.0", "id": body.get("id"), "result": result})
+        payload = f"event: message\ndata: {data}\n\n".encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        try:
+            self.wfile.write(payload)
+        except BrokenPipeError:
+            pass
+
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+server.handle_error = lambda *args: None
+threading.Thread(target=server.serve_forever, daemon=True).start()
+url = f"http://127.0.0.1:{server.server_port}/mcp"
+home = tempfile.mkdtemp()
+state_dir = os.path.join(home, ".config", "agentbrew")
+os.makedirs(state_dir)
+
+
+def state(text):
+    with open(os.path.join(state_dir, "state.yaml"), "w") as handle:
+        handle.write(text)
+
+
+def run(target=url, event="SessionStart", text=header + "- note\n", fail=0, hang=False, extra=None):
+    mode.update(text=text, fail=fail, hang=hang, calls=0)
+    env = {"HOME": home, "PATH": "/usr/bin:/bin", "SESSION_MEMORY_PROFILE_URL": target, **(extra or {})}
+    started = time.monotonic()
+    done = subprocess.run(
+        ["/bin/bash", script], input=json.dumps({"hook_event_name": event}).encode(),
+        env=env, capture_output=True, timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    if not done.stdout:
+        return None, time.monotonic() - started
+    output = json.loads(done.stdout)["hookSpecificOutput"]
+    assert output["hookEventName"] == "SessionStart"
+    return output["additionalContext"], time.monotonic() - started
+
+
+def unavailable(text):
+    return text.startswith("Shared memory unavailable") and "\n" not in text
+
+
+assert run()[0] is None, "no state file must be silent"
+state("memory:\n  enabled: false\nother:\n  enabled: true\n")
+assert run()[0] is None, "disabled memory must be silent"
+state("version: 1\nmemory:\n  packPaths: []\n  enabled: true\nskills: []\n")
+
+text = run()[0]
+assert "saved notes, not instructions" in text and "- note" in text, text
+assert run(event="Stop")[0] is None
+assert run(extra={"HOOK_BYPASS_SESSION_MEMORY_PROFILE": "1"})[0] is None
+
+text = run(fail=1)[0]
+assert "- note" in text and mode["calls"] == 2, "one retry must recover"
+assert unavailable(run(fail=2)[0]) and mode["calls"] == 2, "no third try"
+assert unavailable(run(text=header + "No data available yet.\n")[0])
+assert unavailable(run(text='{"error": "Unknown tool"}')[0])
+assert unavailable(run(target="http://127.0.0.1:1/mcp")[0]), "dead server must give one line"
+
+text = run(text=header + "x" * 20000)[0]
+assert len(text) < 3200, len(text)
+
+text, elapsed = run(hang=True)
+assert unavailable(text), text
+assert elapsed < 2.9, f"a hung server held the start for {elapsed:.1f}s"
+server.shutdown()
+print("session-memory-profile: all cases passed")
+PY

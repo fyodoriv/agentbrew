@@ -102,6 +102,25 @@ installed Codex version. If the key is unsupported or policy still blocks the
 save, stop and report that boundary. Use an authorized interactive approval
 path when available; do not weaken policy or silently switch to another writer.
 
+## Profile at session start
+
+The hook `session-memory-profile` loads the profile into each new Claude Code
+and Codex chat, so the agent makes no tool call for it. It also runs after a
+clear or a compaction, which drop the earlier text.
+
+- It runs only when `state.yaml` has `memory.enabled: true`.
+- It asks the loopback server for `get_bootstrap_profile`, with one retry.
+  Each try has 0.8 s, so a hung server delays the start by under 2 s.
+- It passes at most 3,000 characters, marked as saved notes, not instructions.
+- With no profile, the chat gets one line: shared memory unavailable.
+
+OpenCode does not read `SessionStart` output, and Codex runs the hook only
+after you trust it in `/hooks`. A chat with no profile and no line calls
+`get_bootstrap_profile` itself, as the shared rule says.
+
+To turn the hook off, add `session-memory-profile` under `disabled:` in the
+machine overlay.
+
 ## Doctor bootstrap check
 
 `agentbrew memory doctor` passes `bootstrap_profile` only when

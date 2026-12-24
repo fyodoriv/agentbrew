@@ -86,7 +86,7 @@ $listing = decode('UTF-8', $listing, FB_QUIET);
 $listing =~ s/^\s+|\s+$//g;
 exit 0 if $listing eq '';
 
-my $text = 'Use configured shared memory: get_bootstrap_profile, then memory_search '
+my $text = 'Use configured shared memory: memory_search '
     . "before context-dependent decisions. This reminder does not prove recall.\n"
     . $listing;
 my $json = JSON::PP->new->utf8;

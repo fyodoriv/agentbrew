@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentBrewState } from "./types.js";
 import { maybeWorkMachinePickup } from "./work-machine-pickup.js";
 
+// Each pickup run starts many short stub processes.
+const stubbedPickupTimeoutMs = 30_000;
 const label = { name: "from-work-machine" };
 function issue(login: string, extra: object = {}) {
   return { author: { login }, assignees: [], labels: [label], state: "OPEN", ...extra };
@@ -92,7 +94,9 @@ describe("work-machine pickup", () => {
     expect(launched()).toEqual([]);
   });
 
-  it("starts the owner's free issues only, up to the limit, and never twice", { timeout: 30_000 }, () => {
+  it("starts the owner's free issues only, up to the limit, and never twice", {
+    timeout: stubbedPickupTimeoutMs,
+  }, () => {
     const { run, launched, lines } = fixture();
     expect(run()).toBe("ran");
     expect(launched()).toEqual([4, 5]);
@@ -103,7 +107,7 @@ describe("work-machine pickup", () => {
     expect(launched()).toEqual([4, 5, 6]);
   });
 
-  it("starts nothing without usage room", { timeout: 30_000 }, () => {
+  it("starts nothing without usage room", { timeout: stubbedPickupTimeoutMs }, () => {
     const { run, launched, lines } = fixture();
     vi.stubEnv("STUB_USED", "97");
     expect(run()).toBe("ran");

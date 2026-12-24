@@ -163,6 +163,10 @@ restore_rehearsal_age_days|S23|days|down|30|30
 career_ops_pin_ok|S24|bool|up|1|1
 worker_hosts_active|S25|hosts|up|3|2
 dashboard_gauges|S26|lines|up|5|3
+refused_calls_pct|S26|pct|down|1|2
+queue_wait_p95_s|S26|seconds|down|300|600
+overload_samples_pct|S26|pct|down|15|30
+board_uses|S26|uses|up|10|3
 usage_gaps_open|S27|gaps|down|0|9
 skill_gain_points|S28|points|up|10|5
 prs_merged_7d|health|prs|up|135|111
@@ -179,10 +183,37 @@ owner_decisions_overdue|health|decisions|down|0|0
 hook_false_blocks_7d|health|blocks|down|0|0'
 
 g_stories_green() { [ -r "$RESULTS" ] && awk -F'\t' 'NR > 1 && $2 == "green"' "$RESULTS" | count_lines; }
-# S26 to S28 use the story helpers. S27's script counts an unreadable gap as open.
+# S26 to S28 use the story helpers.
 g_dashboard_gauges() { dashboard_gauge_lines; }
+# One gap row's reading, by the same command and least volume as usage-gaps.sh, so
+# the gauge and the gap agree. A failed command or too little data is unreadable.
+gap_value() { # gap id
+  local table="${REVAMP_GAPS_TABLE:-$here/data/usage-gaps.tsv}" min cmd out
+  IFS=$'\t' read -r min cmd < <(awk -F'\t' -v id="$1" '$1 == id { print $4 "\t" $6 }' "$table" 2>/dev/null)
+  [ -n "$cmd" ] || return 1
+  out="$(cd "$here/.." && HOME="$HOME_DIR" to bash -c "set -o pipefail; $cmd" 2>/dev/null </dev/null)" || return 1
+  [[ "$out" =~ ^\ *([0-9]+(\.[0-9]+)?)\ +([0-9]+)\ *$ ]] && [ "${BASH_REMATCH[3]}" -ge "$min" ] || return 1
+  echo "${BASH_REMATCH[1]}"
+}
+g_refused_calls_pct() { gap_value G15; }
+# A dashboard or board that does not answer leaves its gauge unreadable.
+g_queue_wait_p95_s() { to dotfiles-mac-dashboard check >/dev/null 2>&1 && gap_value G01; }
+g_overload_samples_pct() { to dotfiles-mac-dashboard check >/dev/null 2>&1 && gap_value G06; }
+# `agent-board status` exits 0 when the board is off, so read the word.
+board_on() { to agent-board status --json 2>/dev/null | jq -e '.status == "on"' >/dev/null 2>&1; }
+g_board_uses() { board_on && gap_value G24; }
+# usage-gaps.sh counts an unreadable gap as open, so a viewer or board that is
+# down or stale would raise the count: the gauge is unreadable then.
+viewer_fresh() { # the newest session in the viewer's archive is at most a day old, as the gap rows require
+  [ "$(to sqlite3 -readonly -cmd '.timeout 20000' "file:$HOME_DIR/.agentsview/sessions.db?mode=ro" \
+    "select julianday('now')-julianday(max(started_at))<=1 from sessions" 2>/dev/null)" = 1 ]
+}
 g_usage_gaps_open() {
   local out
+  to dotfiles-mac-dashboard check >/dev/null 2>&1 || return 1 # the Mac dashboard and agentsview
+  # A removed board (the S26 rule: a board-removed row) is not a board that is down.
+  grep -q 'board-removed' "$DECISIONS" 2>/dev/null || board_on || return 1
+  viewer_fresh || return 1
   out="$(bash "$GAPS_SCRIPT" 2>/dev/null)" || return 1
   awk '$1 == "open_gaps" { print $2; found = 1 } END { exit !found }' <<<"$out"
 }

@@ -174,6 +174,31 @@ describe("attempts and blocked calls", () => {
     expect(brief).toContain("Blocked calls: 3 never ran (top: cd <path> 2x)");
   });
 
+  it("names the allowed forms next to the blocked calls", () => {
+    writeRows([attempt("npx vitest", "b1")]);
+    const bin = join(base, "bin");
+    mkdirSync(bin);
+    appendFileSync(join(bin, "heavy-run"), "");
+
+    const plain = buildBrief({}, { ...ctx(), path: "" });
+    expect(plain).toContain("run_in_background, not nohup or &");
+    expect(plain).toContain("git add <files>");
+    expect(plain).not.toContain("heavy-run");
+    expect(plain).not.toContain("hosted CI");
+
+    expect(buildBrief({}, { ...ctx(), path: bin })).toContain("heavy-run <command>");
+
+    const checkout = join(base, "alpha");
+    mkdirSync(join(checkout, "hooks"), { recursive: true });
+    mkdirSync(join(checkout, "src", "hooks"), { recursive: true });
+    appendFileSync(join(checkout, "hooks", "manifest.yaml"), "");
+    appendFileSync(join(checkout, "src", "hooks", "manifest.ts"), "");
+    const inside = buildBrief({ project: "alpha" }, { ...ctx(), cwd: join(checkout, "src"), path: bin });
+    expect(inside).toContain("tests run on hosted CI here");
+    expect(inside).not.toContain("heavy-run");
+    expect(inside.split("\n").length).toBeLessThanOrEqual(5);
+  });
+
   it("pairs a call whose completion row landed in another project (a cd into another repo)", () => {
     writeRows([
       // `cd ~/beta && rg …` starts in alpha; the completion row is written under beta.

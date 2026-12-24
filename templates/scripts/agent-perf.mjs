@@ -43,7 +43,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DAY_MS = 86_400_000;
@@ -561,6 +561,30 @@ export function formatReport(report) {
   return lines.join("\n");
 }
 
+/** True in an agentbrew checkout, where the block-local-tests hook refuses local test runs. */
+function testsRunOnHostedCi(cwd) {
+  for (let dir = cwd; dir && dir !== "/" && dir !== "."; dir = dirname(dir)) {
+    if (existsSync(join(dir, "hooks", "manifest.yaml")) && existsSync(join(dir, "src", "hooks", "manifest.ts"))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The forms the guards accept, for the refusals agents hit most. Named up front so the first try passes. */
+function allowedForms(cwd, path = "") {
+  let tests = "";
+  if (testsRunOnHostedCi(cwd)) tests = "tests run on hosted CI here, so push instead of npm test or vitest; ";
+  else if (path.split(delimiter).some((dir) => dir && existsSync(join(dir, "heavy-run")))) {
+    tests = "full test suite or build: heavy-run <command>; ";
+  }
+  return (
+    `One refused part drops the whole command. Use: ${tests}` +
+    "background work: run_in_background, not nohup or &; background tests: add a fail-fast limit (--bail=50, --maxfail=50); " +
+    "CI wait: ci-watch-fail-fast.sh, not --watch; staging: git add <files>."
+  );
+}
+
 /** At most five lines for an agent at session start. Empty when there is no data. */
 export function buildBrief(opts, ctx = {}) {
   const report = buildReport({ ...opts, days: 7, all: false }, ctx);
@@ -577,7 +601,7 @@ export function buildBrief(opts, ctx = {}) {
   if (report.blocked > 0) {
     const top = report.blockedKeys[0];
     lines.push(
-      `Blocked calls: ${report.blocked} never ran (top: ${top.key} ${top.count}x); split compound Bash commands and meet hook gates first to save a round trip each.`,
+      `Blocked calls: ${report.blocked} never ran (top: ${top.key} ${top.count}x). ${allowedForms(opts.cwd || ctx.cwd || process.cwd(), ctx.path ?? process.env.PATH)}`,
     );
   }
   // Keys are sorted by total time, so the first repeat that costs a minute is the best target.

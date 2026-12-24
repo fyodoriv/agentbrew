@@ -340,7 +340,7 @@ describe("agent-board command", () => {
 
   it("keeps the four seeded threads when their posts expire", () => {
     sql("UPDATE threads SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-31 days')");
-    board("reader", "threads");
+    expect(say("writer", "after the purge").status).toBe(0);
     expect(JSON.parse(board("reader", "status", "--json").stdout).threads).toBe(4);
   });
 

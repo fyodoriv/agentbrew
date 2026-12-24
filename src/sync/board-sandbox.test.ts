@@ -91,6 +91,15 @@ describe("syncBoardSandbox", () => {
     expect(read(codex)).toBe('[sandbox_workspace_write]\nwritable_roots = [\n  "/a",\n  "/b",\n]\n');
   });
 
+  it("removes its folder after an editor trimmed the space behind its comma", () => {
+    const folder = "/Users/x/.agent-board";
+    writeFileSync(codex.path, `[sandbox_workspace_write]\nwritable_roots = [\n  "${folder}",\n  "/mine",\n]\n`);
+    manifest.managedBoardSandbox = [codex.path];
+    const [result] = syncBoardSandbox({ targets: [codex], manifest, dryRun: false, active: false, folder });
+    expect(result?.action).toBe("removed");
+    expect(read(codex)).toBe('[sandbox_workspace_write]\nwritable_roots = [\n  "/mine",\n]\n');
+  });
+
   it("says when it cannot remove its folder, and tries again next time", () => {
     sync(true, [codex]);
     writeFileSync(codex.path, "broken = [");

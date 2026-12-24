@@ -26,6 +26,7 @@ afterEach(() => {
 const finding = (ordinal: number) => ({
   session_id: "private-session-id",
   rule_name: "fixture-rule",
+  agent: "claude",
   message_ordinal: ordinal,
   redacted_match: "PRIVATE chat text",
   project: "/private/path",
@@ -82,13 +83,13 @@ function setup(fixture: { due?: number; viewers?: number; gaps?: string; finding
 const rows = (block: string) => block.trim().split("\n").slice(2);
 
 describe("daily report dashboards block", () => {
-  it("prints numbers only and copies them from the saved page into the receipt", () => {
+  it("prints numbers and finding sources only and copies them from the saved page into the receipt", () => {
     const t = setup();
     const block = t.block();
     expect(rows(block)).toEqual([
       "Viewers answer: yes",
       "Open usage gaps: 12",
-      "New secret findings: 1",
+      "New secret findings: 1 (fixture-rule from claude 1)",
       "Finished chats open over 24 h: 3",
     ]);
     expect(block).not.toMatch(/private/i);
@@ -101,6 +102,7 @@ describe("daily report dashboards block", () => {
       viewers_answer: 1,
       open_gaps: 12,
       new_secret_findings: 1,
+      new_secret_sources: "fixture-rule from claude 1",
       stale_finished_chats: 3,
     });
     expect(readFileSync(join(t.root, "secret-findings-seen.json"), "utf8")).not.toMatch(/private/i);
@@ -131,7 +133,22 @@ describe("daily report dashboards block", () => {
     for (const key of Object.keys(seen)) seen[key] = "2026-01-01T00:00:00Z";
     writeFileSync(file, JSON.stringify(seen));
     t.set({ findings: [finding(1), finding(2)] });
-    expect(rows(t.block())).toContain("New secret findings: 1");
+    expect(rows(t.block())).toContain("New secret findings: 1 (fixture-rule from claude 1)");
+  });
+
+  // Issue #2688: the owner learns which rule and agent, never the value.
+  it("names each new finding's rule and agent, and nothing that is not a name", () => {
+    const t = setup({
+      findings: [
+        { ...finding(1), rule_name: "github-pat", agent: "codex" },
+        { ...finding(2), rule_name: "github-pat", agent: "codex" },
+        { ...finding(3), rule_name: "PRIVATE value", agent: "/private/path" },
+      ],
+    });
+    const block = t.block();
+    expect(rows(block)).toContain("New secret findings: 3 (github-pat from codex 2, other from other 1)");
+    expect(block).not.toMatch(/private/i);
+    expect(t.save(block).status).toBe(0);
   });
 
   it("sends the plan's numbers only when the last send is overdue", () => {
@@ -147,6 +164,8 @@ describe("daily report dashboards block", () => {
   it.each([
     ["an added line", (block: string) => `${block}chat /private/path\n`],
     ["text in place of a number", (block: string) => block.replace("gaps: 12", "gaps: abc123")],
+    ["text in place of a source", (block: string) => block.replace(/\(fixture-rule.*\)/, "(see /private/path)")],
+    ["a source on another row", (block: string) => block.replace("gaps: 12", "gaps: 12 (a from b 1)")],
     ["an old read time", (block: string) => block.replace(/Read .*/, "Read 2026-01-01T00:00:00Z")],
     ["no block", () => ""],
   ])("refuses a saved page with %s", (_name, change) => {

@@ -117,6 +117,16 @@ hooks:
     agents: ["claude-code"]
     defaultEnabled: false  # Bash hooks are opt-in; enable via the overlay `enabled:`
 
+  - id: issue-work-machine-label
+    description: On a corporate machine, add the from-work-machine label to each issue an agent opens in the owner's own repos
+    event: PostToolUse
+    matcher: Bash
+    script: checks/issue-work-machine-label.sh
+    tier: deterministic
+    verdict: warn
+    sourceRule: 'CONTRIBUTING.md "from-work-machine" (issue 2682)'
+    agents: ["claude-code", "codex"]
+
   - id: block-local-tests
     description: Block ad hoc local test runs (vitest, npm test, npm run verify*) in an agentbrew checkout; tests run on hosted CI (the merge check) or scripts/local-gate.sh
     event: PreToolUse

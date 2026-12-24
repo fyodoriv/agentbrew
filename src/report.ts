@@ -11,7 +11,8 @@
  *   5. post with `gh issue create` only when `--yes` is passed. An agent passes
  *      `--yes` only after the person read the draft and said yes in chat.
  * When the signed-in GitHub account owns the repo, it posts nothing: the owner
- * files a task in the repo's own task queue instead.
+ * files a task in the repo's own task queue instead. The work (corporate) machine
+ * is the exception: it posts there and labels the issue `from-work-machine`.
  * `agentbrew report --off` stops agents from offering reports on this machine;
  * `--on` turns offers back on.
  */
@@ -19,6 +20,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { defaultRunner, githubSlug, type Runner, readRemotes, resolveUpstream } from "./contribute.js";
+import { findAgentbrewRepoRoot } from "./core/repo-root.js";
 import { readOssReadinessEnv, requireOssPattern } from "./oss/oss-readiness-env.js";
 import { resolveStateHome } from "./utils.js";
 
@@ -349,6 +351,12 @@ function buildDraft(options: ReportOptions, home: string, run: Runner, cwd: stri
   return { repo, me, title: title.text, body: `${body.text.trimEnd()}${FOOTER}`, label: options.label, scrub };
 }
 
+/** The one owner of the corporate-role check and the from-work-machine label (issue 2682). */
+function workMachineScript(): string {
+  const marker = "hooks/lib/work-machine-label.sh";
+  return join(findAgentbrewRepoRoot(marker) ?? "", marker);
+}
+
 function printDraft(draft: Draft, duplicates: string[], log: (line: string) => void): void {
   log(`agentbrew report → ${draft.repo}`);
   log("Safety check (nothing has been posted):");
@@ -364,7 +372,7 @@ function printDraft(draft: Draft, duplicates: string[], log: (line: string) => v
   log(welcomeLine(draft.repo));
 }
 
-function postIssue(draft: Draft, run: Runner, cwd: string): { url?: string; error?: string } {
+function postIssue(draft: Draft, run: Runner, cwd: string): { url?: string; note?: string; error?: string } {
   if (!draft.me) return { error: "GitHub CLI is not signed in. Run: gh auth login" };
   const bodyPath = join(tmpdir(), `agentbrew-report-${process.pid}.md`);
   writeFileSync(bodyPath, draft.body);
@@ -385,7 +393,10 @@ function postIssue(draft: Draft, run: Runner, cwd: string): { url?: string; erro
   );
   rmSync(bodyPath, { force: true });
   if (posted.status !== 0) return { error: `gh issue create failed: ${posted.stderr}` };
-  return { url: posted.stdout.split("\n").pop() };
+  const url = posted.stdout.split("\n").pop() ?? "";
+  // Adds nothing off the work machine or in another owner's repo, and never fails.
+  const label = run("bash", [workMachineScript(), "label", url], cwd);
+  return { url, note: label.stdout || undefined };
 }
 
 export function report(options: ReportOptions = {}): ReportResult {
@@ -399,7 +410,9 @@ export function report(options: ReportOptions = {}): ReportResult {
   const draft = buildDraft(options, home, run, cwd);
   if ("ok" in draft) return draft;
   const { repo, scrub } = draft;
-  if (draft.me && repo.split("/")[0].toLowerCase() === draft.me.toLowerCase()) {
+  // The work machine cannot push a fix to the owner's repo, so there the issue is the task.
+  const owns = draft.me !== "" && repo.split("/")[0].toLowerCase() === draft.me.toLowerCase();
+  if (owns && run("bash", [workMachineScript(), "corporate"], cwd).status !== 0) {
     log(`agentbrew report: you own ${repo}. Nothing posted.`);
     log("File it as a task in the repo's own task queue (TASKS.md or its issue tracker) instead.");
     return { ok: true, mode: "owner", repo };
@@ -426,6 +439,7 @@ export function report(options: ReportOptions = {}): ReportResult {
   const posted = postIssue(draft, run, cwd);
   if (posted.error) return { ...base, ok: false, mode: "draft", error: posted.error };
   log(`Posted: ${posted.url}`);
+  if (posted.note) log(posted.note);
   log("Next: offer a fix PR. Only with a second yes: branch, fix, run the gate, then `agentbrew contribute`.");
   return { ...base, ok: true, mode: "posted", issueUrl: posted.url };
 }

@@ -93,6 +93,8 @@ Small bugs, data loss, and safety gaps get a fix PR instead (see step 5).
    When the finding stops `/work` on the work Mac, add `--label work-blocker`
    (to this command and to the posting one). The watch-issues loop on the other
    Mac picks those issues up before all other work.
+   On the work Mac, agentbrew adds `from-work-machine` by itself and also posts
+   to your own repos; pass no label for it.
    Without agentbrew: do the same by hand and show the result.
 3. **Check approval and show the preview.** Reuse an existing approval only for
    the exact finding, action, and destination already approved. A tool name alone

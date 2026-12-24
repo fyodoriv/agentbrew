@@ -75,6 +75,8 @@ describe("settings table", () => {
       ["scheduledRepairQueue", "direct", "default"],
       ["claudePermissions", "manage", "default"],
       ["skillInstallMode", "auto", "default"],
+      ["workMachinePickup", "off", "default"],
+      ["workMachinePickupWorkers", "2", "default"],
       ["autoRepair", "on", "default"],
       ["builtinCommands", "on", "default"],
       ["hookDispatcher", "on", "default"],

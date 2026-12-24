@@ -1,0 +1,124 @@
+/** Issue 2682: the pickup of from-work-machine issues, with stub gh and orca. */
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AgentBrewState } from "./types.js";
+import { maybeWorkMachinePickup } from "./work-machine-pickup.js";
+
+const label = { name: "from-work-machine" };
+function issue(login: string, extra: object = {}) {
+  return { author: { login }, assignees: [], labels: [label], state: "OPEN", ...extra };
+}
+
+const ISSUES: Record<number, object> = {
+  1: issue("someone"),
+  2: issue("me", { assignees: [{ login: "me" }] }),
+  3: issue("me", { labels: [label, { name: "Blocked: owner" }] }),
+  4: issue("me"),
+  5: issue("me"),
+  6: issue("me"),
+};
+
+function stub(bin: string, name: string, body: string): void {
+  const path = join(bin, name);
+  writeFileSync(path, `#!/usr/bin/env node\nconst a = process.argv.slice(2);\n${body}`);
+  chmodSync(path, 0o755);
+}
+
+function fixture(options: { corporate?: boolean } = {}) {
+  const home = mkdtempSync(join(tmpdir(), "pickup-"));
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  mkdirSync(join(home, ".config/chezmoi"), { recursive: true });
+  writeFileSync(join(home, ".config/chezmoi/chezmoi.yaml"), `data:\n  is_enterprise: ${options.corporate ?? false}\n`);
+  const started = join(home, "started");
+  writeFileSync(started, "");
+  const found = Object.keys(ISSUES).map((n) => ({ number: Number(n), repository: { nameWithOwner: "me/demo" } }));
+  stub(
+    bin,
+    "gh",
+    `const say = (v) => console.log(typeof v === "string" ? v : JSON.stringify(v));
+if (a[0] === "api") say("me");
+else if (a[0] === "search") say(${JSON.stringify(found)});
+else say(${JSON.stringify(ISSUES)}[a[2]]);`,
+  );
+  stub(
+    bin,
+    "orca",
+    `const fs = require("fs");
+const ok = (result) => console.log(JSON.stringify({ ok: true, result }));
+const verb = a[0] + " " + a[1];
+if (verb === "account list") ok({ rateLimits: { claude: { status: "ok", updatedAt: Date.now(),
+  weekly: { usedPercent: Number(process.env.STUB_USED || 10), resetsAt: Date.now() + 86400000 } } } });
+else if (verb === "agent models") ok({ models: [{ id: "claude-sonnet-5-6" }] });
+else if (verb === "agent list") ok({ agents: [{ state: "working" }] });
+else if (verb === "repo list") ok({ repos: [{ id: "r1", gitRemoteIdentity: { canonicalKey: "github.com/me/demo" } }] });
+else { fs.appendFileSync(${JSON.stringify(started)}, a.join(" ") + "\\n");
+  const tree = ${JSON.stringify(home)} + "/wt-" + a[a.indexOf("--issue") + 1];
+  fs.mkdirSync(tree); ok({ worktree: { path: tree } }); }`,
+  );
+  stub(bin, "claude", "");
+  stub(
+    bin,
+    "agentbrew",
+    `console.log(JSON.stringify({ settings: [{ key: "implementerAgents", value: "claude" },
+  { key: "implementerModel", value: "claude-sonnet-5-6" }, { key: "implementerEffort", value: "medium" }] }));`,
+  );
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("XDG_CONFIG_HOME", join(home, ".config"));
+  vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+  vi.stubEnv("BASH_ENV", undefined);
+  vi.stubEnv("ENV", undefined);
+  const lines: string[] = [];
+  const run = (state: Partial<AgentBrewState> = { workMachinePickup: "on" }) =>
+    maybeWorkMachinePickup(state as AgentBrewState, { home, log: (line) => lines.push(line) });
+  const launched = () =>
+    readFileSync(started, "utf-8")
+      .split("\n")
+      .filter((l) => l.startsWith("worktree create"))
+      .map((l) => Number(/--issue (\d+)/.exec(l)?.[1]));
+  return { home, run, lines, launched };
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+describe("work-machine pickup", () => {
+  it("is off by default", () => {
+    const { run, launched } = fixture();
+    expect(run({})).toBe("off");
+    expect(launched()).toEqual([]);
+  });
+
+  it("starts the owner's free issues only, up to the limit, and never twice", { timeout: 30_000 }, () => {
+    const { run, launched, lines } = fixture();
+    expect(run()).toBe("ran");
+    expect(launched()).toEqual([4, 5]);
+    expect(run()).toBe("ran");
+    expect(launched()).toEqual([4, 5]);
+    expect(lines.at(-1)).toBe("Work-machine pickup: started 0, running 2/2");
+    expect(run({ workMachinePickup: "on", workMachinePickupWorkers: "3" })).toBe("ran");
+    expect(launched()).toEqual([4, 5, 6]);
+  });
+
+  it("starts nothing without usage room", { timeout: 30_000 }, () => {
+    const { run, launched, lines } = fixture();
+    vi.stubEnv("STUB_USED", "97");
+    expect(run()).toBe("ran");
+    expect(launched()).toEqual([]);
+    expect(lines).toContain("No agent has usage room; no worker started");
+  });
+
+  it("does nothing on a corporate machine", () => {
+    const { run, launched, home } = fixture({ corporate: true });
+    expect(run()).toBe("ran");
+    expect(launched()).toEqual([]);
+    expect(existsSync(join(home, ".local/state/agentbrew/work-machine-pickup"))).toBe(false);
+  });
+
+  it("runs the script from this checkout", () => {
+    expect(existsSync(resolve("skill-plugins/workflow/quota-sprint/scripts/pickup.py"))).toBe(true);
+  });
+});

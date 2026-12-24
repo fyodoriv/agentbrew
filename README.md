@@ -225,6 +225,8 @@ agentbrew works the same way on both. What changes is what a company plugin adds
 
 **Corporate plugins.** A company plugin is a private repo named `agentbrew-<org>`. Its companions are `careerbrew-<org>` (career workflows) and `dotfiles-<org>` (machine setup). To find yours, ask your team for its `agentbrew-<org>` link, or run `agentbrew plugin list` on a machine that already has it. To build one, run `agentbrew plugin new <dir> --name <name>` and read [Company plugins](#company-plugins).
 
+**Filing from the work machine.** Issues that the corporate machine opens in your own repos get the [`from-work-machine`](CONTRIBUTING.md#from-work-machine) label. On your personal machine, `agentbrew config set workMachinePickup on` starts a worker for each one.
+
 ## Install a skill or MCP server
 
 `agentbrew install quota-sprint` adds [`/quota-sprint owner/repo`](skill-plugins/workflow/quota-sprint/SKILL.md), which paces Orca workers across subscription windows.

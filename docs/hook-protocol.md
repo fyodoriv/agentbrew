@@ -1197,6 +1197,12 @@ such as "lock held" or "already running". It skips standalone `gh run view`,
 or Bun. Logs and test names can quote those messages. A command such as
 `gh run list && npm run dev` still gets checked.
 
+`issue-work-machine-label` runs after a `gh issue create`. On a corporate
+machine it adds `from-work-machine` to the new issue in a repo you own
+([contract](../CONTRIBUTING.md#from-work-machine)). It reads the URL that `gh`
+printed, so a background call or a redirected output gets no label. Bypass:
+`HOOK_BYPASS_ISSUE_WORK_MACHINE_LABEL=1`.
+
 ### Background test suites
 
 The opt-in `background-suite-fail-fast` hook requires a limit when a Bash

@@ -49,7 +49,9 @@ Do not offer when:
 | a skill built into the Claude app (artifact-design, dataviz, workflow-authoring) | no public repo: scrub the text by hand as in step 2, save it as a task, and tell the person to send it through the app's own feedback; nothing is posted |
 
 When the signed-in GitHub account owns that repo, do not open an issue: add a
-task to the repo's own task queue (`TASKS.md` or its tracker) instead.
+task to the repo's own task queue (`TASKS.md` or its tracker) instead. The
+exception is the work (corporate) Mac: it cannot push a fix, so there `agentbrew
+report` posts the issue to your own repo.
 Small bugs, data loss, and safety gaps get a fix PR instead (see step 5).
 
 ## Steps

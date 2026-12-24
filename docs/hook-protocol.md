@@ -1231,7 +1231,8 @@ or Bun. Logs and test names can quote those messages. A command such as
 `issue-work-machine-label` is off by default and on by itself on a corporate
 machine (manifest `enableOnCorporate`). After a `gh issue create` it adds `from-work-machine` to the new issue in a repo you own
 ([contract](../CONTRIBUTING.md#from-work-machine)). It reads the URL that `gh`
-printed, so a background call or a redirected output gets no label. Bypass:
+printed, and labels only an issue created in the last 10 minutes. It tells the
+agent when it skips one, or when a create printed no URL. Bypass:
 `HOOK_BYPASS_ISSUE_WORK_MACHINE_LABEL=1`.
 
 ### Background test suites

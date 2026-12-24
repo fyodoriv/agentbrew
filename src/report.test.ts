@@ -263,12 +263,26 @@ describe("agentbrew report", () => {
   it("posts to the owner's own repo on the work machine and labels it there (issue 2682)", () => {
     const { home, body } = scratch();
     const { run, calls } = fakeGh({ login: "fyodoriv", corporate: true });
+    patternFile(home, "export OSS_READINESS_INTERNAL_PATTERN=fixture-corp\n");
     const base = { title: "t", bodyFile: body, repo: "fyodoriv/agentbrew", home, user: "jdoe", run, log: () => {} };
 
     expect(report(base).mode).toBe("draft");
     expect(report({ ...base, yes: true }).mode).toBe("posted");
     const label = calls.find((c) => c.includes("work-machine-label.sh label"));
     expect(label).toContain("https://github.com/fyodoriv/agentbrew/issues/1234");
+  });
+
+  it.each([
+    "fyodoriv/agentbrew",
+    "someone-else/tool",
+  ])("posts nothing to %s on the work machine without the private pattern (issue 2682)", (repo) => {
+    const { home, body } = scratch();
+    const { run, calls } = fakeGh({ login: "fyodoriv", corporate: true });
+    const result = report({ title: "t", bodyFile: body, repo, yes: true, home, user: "jdoe", run, log: () => {} });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("private-name pattern is missing");
+    expect(calls.some((call) => call.startsWith("gh issue create"))).toBe(false);
   });
 
   it("lists similar issues before asking", () => {

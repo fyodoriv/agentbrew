@@ -12,7 +12,9 @@ cat >"$ROOT/bin/gh" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$*" >>"$STUB_LOG"
 case "$1 $2" in
-  "api user") echo fyodoriv ;;
+  "api --hostname") [ "$3 $4" = "github.com user" ] && echo fyodoriv ;;
+  # Seconds since creation: issues 100-199 are old.
+  "issue view") case "$3" in */issues/1??) echo 99999 ;; *) echo 5 ;; esac ;;
   "issue edit") [ -e "$STUB_LABEL" ] || exit 1 ;;
   "label create") [ -z "${STUB_NO_CREATE:-}" ] || exit 1; : >"$STUB_LABEL" ;;
 esac
@@ -26,7 +28,7 @@ run() { # run <machine> <command> <stdout>
   : >"$STUB_LOG"
   jq -nc --arg c "$2" --arg o "$3" \
     '{hook_event_name:"PostToolUse",tool_name:"Bash",tool_input:{command:$c},tool_response:{stdout:$o,stderr:""}}' |
-    HOME="$ROOT/$1" PATH="$ROOT/bin:$PATH" bash "$SCRIPT" 2>"$ROOT/err"
+    HOME="$ROOT/$1" PATH="$ROOT/bin:$PATH" bash "$SCRIPT" >"$ROOT/out" 2>"$ROOT/err"
   RC=$?
 }
 url=https://github.com/fyodoriv/agentbrew/issues/7
@@ -48,12 +50,34 @@ run corp 'gh issue list --json url' "$url"
 
 rm -f "$STUB_LABEL"
 run corp 'gh issue create --title t --body b' "$url"
-{ grep -q '^label create from-work-machine -R fyodoriv/agentbrew ' "$STUB_LOG" && [ "$(edits)" = 2 ] && [ "$RC" = 0 ]; } ||
+{ grep -q '^label create from-work-machine -R github.com/fyodoriv/agentbrew ' "$STUB_LOG" && [ "$(edits)" = 2 ] && [ "$RC" = 0 ]; } ||
   fail "a missing label is created, then added"
 rm -f "$STUB_LABEL"
-STUB_NO_CREATE=1 run corp 'gh issue create --title t --body b' "$url" >/dev/null
-{ [ "$RC" = 0 ] && grep -q 'from-work-machine label not added; the issue is filed' "$ROOT/err"; } ||
-  fail "a label that cannot be created says so and does not fail"
+context() { jq -r '.hookSpecificOutput.additionalContext // empty' "$ROOT/out"; }
+STUB_NO_CREATE=1 run corp 'gh issue create --title t --body b' "$url"
+{ [ "$RC" = 0 ] && context | grep -q 'from-work-machine label not added; the issue is filed'; } ||
+  fail "the agent sees that the label was not added"
+
+: >"$STUB_LABEL"
+base=https://github.com/fyodoriv/agentbrew/issues
+labelled() { grep '^issue edit ' "$STUB_LOG" | sed -E 's#.*/issues/([0-9]+) .*#\1#' | sort -n | tr '\n' ' '; }
+listed="$(for n in 101 102 103 104 105 106; do echo "$base/$n"; done)"
+run corp 'gh issue list --json url -q ".[].url"; gh issue create -t x -b y' "$listed
+$base/8"
+[ "$(labelled)" = "8 " ] || fail "listed old issues get no label and the new one does: $(labelled)"
+context | grep -q "more than 10 minutes ago: $base/101" || fail "a skipped old issue is named"
+
+many="$(for n in 11 12 13 14 15 16 17; do echo "$base/$n"; done)"
+run corp 'for t in a b c d e f g; do gh issue create -t "$t" -b y; done' "$many"
+[ "$(labelled)" = "11 12 13 14 15 16 17 " ] || fail "every new issue of a loop is labelled: $(labelled)"
+
+ISSUE_LABEL_BUDGET_SECONDS=0 run corp 'gh issue create -t x -b y' "$url"
+context | grep -q "not checked (hook time limit).*$url" || fail "a URL past the time budget is named"
+
+run corp 'url=$(gh issue create -t x -b y)' ''
+context | grep -q 'printed no issue URL' || fail "a captured URL is not a silent drop"
+run corp 'rg "gh issue create" docs' 'docs/a.md: text'
+[ -z "$(context)" ] || fail "a search for the words stays quiet"
 
 [ "$FAIL" = 0 ] && echo "issue-work-machine-label: all passed"
 exit $FAIL

@@ -312,6 +312,7 @@ interface Draft {
   body: string;
   label?: string;
   scrub: ScrubResult;
+  hasPrivatePattern: boolean;
 }
 
 /** Validates the input, resolves the repo, and scrubs the text. */
@@ -348,13 +349,31 @@ function buildDraft(options: ReportOptions, home: string, run: Runner, cwd: stri
     findings: body.findings.map((f, i) => ({ ...f, count: f.count + (title.findings[i]?.count ?? 0) })),
     remaining: body.remaining + title.remaining,
   };
-  return { repo, me, title: title.text, body: `${body.text.trimEnd()}${FOOTER}`, label: options.label, scrub };
+  return {
+    repo,
+    me,
+    title: title.text,
+    body: `${body.text.trimEnd()}${FOOTER}`,
+    label: options.label,
+    scrub,
+    hasPrivatePattern: Boolean(privatePattern),
+  };
 }
 
 /** The one owner of the corporate-role check and the from-work-machine label (issue 2682). */
-function workMachineScript(): string {
+function workMachineScript(): string | undefined {
   const marker = "hooks/lib/work-machine-label.sh";
-  return join(findAgentbrewRepoRoot(marker) ?? "", marker);
+  const root = findAgentbrewRepoRoot(marker);
+  // Never a relative path: bash would run a file from the current folder.
+  return root ? join(root, marker) : undefined;
+}
+
+/** The machine role; undefined when the check cannot run. */
+function corporateRole(run: Runner, cwd: string): boolean | undefined {
+  const script = workMachineScript();
+  const status = script ? run("bash", [script, "corporate"], cwd).status : undefined;
+  if (status === 0) return true;
+  return status === 1 ? false : undefined;
 }
 
 function printDraft(draft: Draft, duplicates: string[], log: (line: string) => void): void {
@@ -372,7 +391,19 @@ function printDraft(draft: Draft, duplicates: string[], log: (line: string) => v
   log(welcomeLine(draft.repo));
 }
 
+// Without the pattern nothing checks for company names, so only a known
+// personal machine may post.
+function postingBlocker(draft: { hasPrivatePattern: boolean }, run: Runner, cwd: string): string | undefined {
+  if (draft.hasPrivatePattern || corporateRole(run, cwd) === false) return undefined;
+  return (
+    "Not posted: this may be a work machine and the private-name pattern is missing " +
+    "(~/.config/oss-readiness/oss-readiness.env). Add it, then run again."
+  );
+}
+
 function postIssue(draft: Draft, run: Runner, cwd: string): { url?: string; note?: string; error?: string } {
+  const blocked = postingBlocker(draft, run, cwd);
+  if (blocked) return { error: blocked };
   if (!draft.me) return { error: "GitHub CLI is not signed in. Run: gh auth login" };
   const bodyPath = join(tmpdir(), `agentbrew-report-${process.pid}.md`);
   writeFileSync(bodyPath, draft.body);
@@ -395,8 +426,9 @@ function postIssue(draft: Draft, run: Runner, cwd: string): { url?: string; note
   if (posted.status !== 0) return { error: `gh issue create failed: ${posted.stderr}` };
   const url = posted.stdout.split("\n").pop() ?? "";
   // Adds nothing off the work machine or in another owner's repo, and never fails.
-  const label = run("bash", [workMachineScript(), "label", url], cwd);
-  return { url, note: label.stdout || undefined };
+  const script = workMachineScript();
+  const note = script ? run("bash", [script, "label", url], cwd).stdout : "";
+  return { url, note: note || undefined };
 }
 
 export function report(options: ReportOptions = {}): ReportResult {
@@ -412,7 +444,7 @@ export function report(options: ReportOptions = {}): ReportResult {
   const { repo, scrub } = draft;
   // The work machine cannot push a fix to the owner's repo, so there the issue is the task.
   const owns = draft.me !== "" && repo.split("/")[0].toLowerCase() === draft.me.toLowerCase();
-  if (owns && run("bash", [workMachineScript(), "corporate"], cwd).status !== 0) {
+  if (owns && corporateRole(run, cwd) !== true) {
     log(`agentbrew report: you own ${repo}. Nothing posted.`);
     log("File it as a task in the repo's own task queue (TASKS.md or its issue tracker) instead.");
     return { ok: true, mode: "owner", repo };

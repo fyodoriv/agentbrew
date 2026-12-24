@@ -1,4 +1,5 @@
 /** Issue 2682: the pickup of from-work-machine issues, with stub gh and orca. */
+import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -20,6 +21,7 @@ const ISSUES: Record<number, object> = {
   4: issue("me"),
   5: issue("me"),
   6: issue("me"),
+  7: issue("someone"),
 };
 
 function stub(bin: string, name: string, body: string): void {
@@ -36,7 +38,11 @@ function fixture(options: { corporate?: boolean } = {}) {
   writeFileSync(join(home, ".config/chezmoi/chezmoi.yaml"), `data:\n  is_enterprise: ${options.corporate ?? false}\n`);
   const started = join(home, "started");
   writeFileSync(started, "");
-  const found = Object.keys(ISSUES).map((n) => ({ number: Number(n), repository: { nameWithOwner: "me/demo" } }));
+  // Issue 7 is in another account's repo and comes first, so only the owner check stops it.
+  const found = [7, 1, 2, 3, 4, 5, 6].map((number) => ({
+    number,
+    repository: { nameWithOwner: number === 7 ? "someone/tool" : "me/demo" },
+  }));
   stub(
     bin,
     "gh",
@@ -52,10 +58,12 @@ else say(${JSON.stringify(ISSUES)}[a[2]]);`,
 const ok = (result) => console.log(JSON.stringify({ ok: true, result }));
 const verb = a[0] + " " + a[1];
 if (verb === "account list") ok({ rateLimits: { claude: { status: "ok", updatedAt: Date.now(),
+  extraUsage: process.env.STUB_EXTRA ? {} : undefined,
   weekly: { usedPercent: Number(process.env.STUB_USED || 10), resetsAt: Date.now() + 86400000 } } } });
 else if (verb === "agent models") ok({ models: [{ id: "claude-sonnet-5-6" }] });
-else if (verb === "agent list") ok({ agents: [{ state: "working" }] });
-else if (verb === "repo list") ok({ repos: [{ id: "r1", gitRemoteIdentity: { canonicalKey: "github.com/me/demo" } }] });
+else if (verb === "agent list") ok({ agents: [{ state: process.env.STUB_AGENT_STATE || "working" }] });
+else if (verb === "repo list") ok({ repos: ["me/demo", "someone/tool"].map((repo, i) =>
+  ({ id: "r" + i, gitRemoteIdentity: { canonicalKey: "github.com/" + repo } })) });
 else { fs.appendFileSync(${JSON.stringify(started)}, a.join(" ") + "\\n");
   const tree = ${JSON.stringify(home)} + "/wt-" + a[a.indexOf("--issue") + 1];
   fs.mkdirSync(tree); ok({ worktree: { path: tree } }); }`,
@@ -113,6 +121,40 @@ describe("work-machine pickup", () => {
     expect(run()).toBe("ran");
     expect(launched()).toEqual([]);
     expect(lines).toContain("No agent has usage room; no worker started");
+  });
+
+  it.each(["done", "idle"])("frees the slot of a %s worker", { timeout: stubbedPickupTimeoutMs }, (state) => {
+    const { run, launched } = fixture();
+    run();
+    vi.stubEnv("STUB_AGENT_STATE", state);
+    run();
+    expect(launched()).toEqual([4, 5, 6]);
+  });
+
+  it("starts nothing when extra billing is reported", { timeout: stubbedPickupTimeoutMs }, () => {
+    const { run, launched } = fixture();
+    vi.stubEnv("STUB_EXTRA", "1");
+    run();
+    expect(launched()).toEqual([]);
+  });
+
+  it("does not run beside another pickup", { timeout: stubbedPickupTimeoutMs }, async () => {
+    const { run, launched, lines, home } = fixture();
+    const state = join(home, ".local/state/agentbrew/work-machine-pickup");
+    mkdirSync(state, { recursive: true });
+    const holder = spawn("python3", [
+      "-c",
+      "import fcntl,sys,time\nf=open(sys.argv[1],'w')\nfcntl.flock(f,fcntl.LOCK_EX)\nprint('locked',flush=True)\ntime.sleep(60)",
+      join(state, "lock"),
+    ]);
+    try {
+      await new Promise((done) => holder.stdout.once("data", done));
+      run();
+      expect(launched()).toEqual([]);
+      expect(lines).toContain("Work-machine pickup is already running");
+    } finally {
+      holder.kill();
+    }
   });
 
   it("does nothing on a corporate machine", () => {

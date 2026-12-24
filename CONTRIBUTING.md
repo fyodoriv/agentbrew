@@ -91,7 +91,10 @@ machine. `agentbrew report --on` turns them back on.
   Claude Code or Codex runs, task skills included (hook
   `issue-work-machine-label`, which `agentbrew sync` turns on by itself on a
   corporate machine only). The label is added after the issue exists, so it
-  never stops a filing. A missing label is created. Other agents and a command
+  never stops a filing. A missing label is created. The hook labels only an
+  issue created in the last 10 minutes and tells the agent about each one it
+  skipped. `agentbrew report` posts nothing from a corporate machine without the
+  private-name pattern in `~/.config/oss-readiness/oss-readiness.env`. Other agents and a command
   you type yourself get no label.
 - **What it does:** `/watch-issues` lists these issues after `work-blocker` and
   above P0, without waiting for `triaged`. It ranks only an issue whose author

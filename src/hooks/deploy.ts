@@ -137,7 +137,7 @@ function referencesScript(texts: string[], name: string): boolean {
     (text) =>
       text.includes(name.toLowerCase()) ||
       (text.includes(id) &&
-        (text.includes(DISPATCHER_SCRIPT) || (text.includes("agentbrew-hook") && text.includes(" run ")))),
+        (text.includes(DISPATCHER_SCRIPT) || (text.includes("agentbrew-hook") && / run(-group)? /.test(text)))),
   );
 }
 

@@ -6,9 +6,11 @@
 //! child process. So a hook that starts `bash` is timed with that start, and a
 //! hook whose native front answers is timed without it. The report says which
 //! hooks the binary answered.
+//! It also times each dispatcher group, with the command sync wrote.
 //! Contract: docs/hook-protocol.md "Benchmark".
 
 use crate::native::{EXIT_UNDECIDED, MODE_ENV};
+use crate::registered::Group;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -264,17 +266,36 @@ struct Env<'a> {
     log: &'a Path,
 }
 
+/// What one timed run starts.
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    /// `<this binary> run <script>`.
+    Hook(&'a str),
+    /// A group command, through a shell as an agent runs it.
+    Group(&'a str),
+}
+
 /// One timed run: from spawn to exit, so binary start and bash start count.
 /// `mode` is the `AGENTBREW_HOOK_NATIVE` value of the run.
-fn time_once(env: &Env, script: &str, event: &[u8], mode: Option<&str>) -> std::io::Result<Sample> {
-    let mut command = Command::new(env.exe);
+fn time_once(env: &Env, target: Target, event: &[u8], mode: Option<&str>) -> std::io::Result<Sample> {
+    let mut command = match target {
+        Target::Hook(script) => {
+            let mut command = Command::new(env.exe);
+            command.args(["run", script]);
+            command
+        }
+        Target::Group(text) => {
+            let mut command = Command::new("sh");
+            command.args(["-c", text]);
+            command
+        }
+    };
     match mode {
         Some(mode) => command.env(MODE_ENV, mode),
         None => command.env_remove(MODE_ENV),
     };
     let start = Instant::now();
     let mut child = command
-        .args(["run", script])
         .current_dir(env.work)
         .env("AGENTBREW_HOOK_SCRIPTS_DIR", env.scripts_dir)
         .env("HOME", env.home)
@@ -314,11 +335,48 @@ pub struct HookResult {
     pub native: bool,
 }
 
+/// `timed` runs after one untimed run that warms the file cache.
+struct Timing {
+    median_ms: f64,
+    min_ms: f64,
+    max_ms: f64,
+    exit: Option<i32>,
+    timed_out: bool,
+}
+
+fn time_runs(env: &Env, target: Target, event: &[u8], runs: u32, mode: Option<&str>) -> std::io::Result<Timing> {
+    let mut samples = Vec::with_capacity(runs as usize);
+    for _ in 0..runs {
+        samples.push(time_once(env, target, event, mode)?);
+    }
+    let ms: Vec<f64> = samples.iter().map(|s| s.ms).collect();
+    Ok(Timing {
+        median_ms: median(&ms),
+        min_ms: ms.iter().copied().fold(f64::INFINITY, f64::min),
+        max_ms: ms.iter().copied().fold(0.0, f64::max),
+        exit: samples.last().and_then(|s| s.exit),
+        timed_out: samples.iter().any(|s| s.timed_out),
+    })
+}
+
+pub struct GroupResult {
+    pub group: Group,
+    pub median_ms: f64,
+    pub min_ms: f64,
+    pub max_ms: f64,
+    pub exit: Option<i32>,
+    pub timed_out: bool,
+    /// True when the binary answered every check of the group: no bash started.
+    pub native: bool,
+}
+
 pub struct Report {
     pub scripts_dir: PathBuf,
     pub runs: u32,
     pub timed: Vec<HookResult>,
     pub skipped: Vec<(Hook, String)>,
+    /// Each dispatcher group of the settings file, slowest first.
+    pub groups: Vec<GroupResult>,
     /// The 1-minute load average when the bench started and when it ended.
     pub load_before: Option<f64>,
     pub load_after: Option<f64>,
@@ -340,6 +398,7 @@ pub fn run_bench(
     exe: &Path,
     scripts_dir: &Path,
     hooks: Vec<Hook>,
+    registered: Vec<Group>,
     runs: u32,
     load_before: Option<f64>,
 ) -> std::io::Result<Report> {
@@ -370,32 +429,62 @@ pub fn run_bench(
             continue;
         };
         // One untimed run warms the file cache, as an agent's second call is.
-        time_once(&env, &hook.script, event.as_bytes(), mode)?;
+        let target = Target::Hook(&hook.script);
+        time_once(&env, target, event.as_bytes(), mode)?;
         // One more untimed run asks if the front answers this event by itself.
         let native = !fronts_off
-            && time_once(&env, &hook.script, event.as_bytes(), Some("only"))?.exit != Some(i32::from(EXIT_UNDECIDED));
-        let mut samples = Vec::with_capacity(runs as usize);
-        for _ in 0..runs {
-            samples.push(time_once(&env, &hook.script, event.as_bytes(), mode)?);
-        }
-        let ms: Vec<f64> = samples.iter().map(|s| s.ms).collect();
-        let last = samples.last();
+            && time_once(&env, target, event.as_bytes(), Some("only"))?.exit != Some(i32::from(EXIT_UNDECIDED));
+        let time = time_runs(&env, target, event.as_bytes(), runs, mode)?;
         let tool = matches!(hook.event.as_str(), "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionDenied")
             .then(|| fixture_tool(hook.matcher.as_deref()));
         timed.push(HookResult {
-            median_ms: median(&ms),
-            min_ms: ms.iter().copied().fold(f64::INFINITY, f64::min),
-            max_ms: ms.iter().copied().fold(0.0, f64::max),
-            exit: last.and_then(|s| s.exit),
-            timed_out: samples.iter().any(|s| s.timed_out),
+            median_ms: time.median_ms,
+            min_ms: time.min_ms,
+            max_ms: time.max_ms,
+            exit: time.exit,
+            timed_out: time.timed_out,
             native,
             tool,
             hook,
         });
     }
     timed.sort_by(|a, b| b.median_ms.total_cmp(&a.median_ms));
+    let mut groups = Vec::new();
+    for group in registered {
+        // A group is timed like a hook: its event, its matcher, one fixture.
+        let as_hook = Hook {
+            id: group.checks.join(" "),
+            event: group.event.clone(),
+            matcher: group.matcher.clone(),
+            script: String::new(),
+        };
+        let fixture = (!SESSION_EVENTS.contains(&group.event.as_str()))
+            .then(|| fixture_event(&as_hook, &work, &transcript))
+            .flatten();
+        let Some(event) = fixture else {
+            skipped.push((as_hook, format!("a group on {} is not timed", group.event)));
+            continue;
+        };
+        let target = Target::Group(&group.command);
+        time_once(&env, target, event.as_bytes(), mode)?;
+        // Only `run-group` can answer a whole group without bash.
+        let native = !fronts_off
+            && !group.command.starts_with("bash ")
+            && time_once(&env, target, event.as_bytes(), Some("only"))?.exit == Some(0);
+        let time = time_runs(&env, target, event.as_bytes(), runs, mode)?;
+        groups.push(GroupResult {
+            median_ms: time.median_ms,
+            min_ms: time.min_ms,
+            max_ms: time.max_ms,
+            exit: time.exit,
+            timed_out: time.timed_out,
+            native,
+            group,
+        });
+    }
+    groups.sort_by(|a, b| b.median_ms.total_cmp(&a.median_ms));
     let load_after = load_average();
-    Ok(Report { scripts_dir: scripts_dir.to_path_buf(), runs, timed, skipped, load_before, load_after })
+    Ok(Report { scripts_dir: scripts_dir.to_path_buf(), runs, timed, skipped, groups, load_before, load_after })
 }
 
 fn ms(value: f64) -> String {
@@ -435,8 +524,27 @@ pub fn to_json(report: &Report) -> String {
         .iter()
         .map(|(h, reason)| format!(r#"{{"id":{},"reason":{}}}"#, json_str(&h.id), json_str(reason)))
         .collect();
+    let groups: Vec<String> = report
+        .groups
+        .iter()
+        .map(|r| {
+            let checks: Vec<String> = r.group.checks.iter().map(|id| json_str(id)).collect();
+            format!(
+                r#"{{"event":{},"matcher":{},"checks":[{}],"median_ms":{},"min_ms":{},"max_ms":{},"exit":{},"timed_out":{},"native":{}}}"#,
+                json_str(&r.group.event),
+                r.group.matcher.as_deref().map_or("null".to_string(), json_str),
+                checks.join(","),
+                ms(r.median_ms),
+                ms(r.min_ms),
+                ms(r.max_ms),
+                r.exit.map_or("null".to_string(), |c| c.to_string()),
+                r.timed_out,
+                r.native,
+            )
+        })
+        .collect();
     format!(
-        "{{\"median_ms\":{},\"hooks_timed\":{},\"hooks_native\":{},\"runs_per_fixture\":{},\"load_1m_before\":{},\"load_1m_after\":{},\"scripts_dir\":{},\"hooks\":[{}],\"skipped\":[{}]}}\n",
+        "{{\"median_ms\":{},\"hooks_timed\":{},\"hooks_native\":{},\"runs_per_fixture\":{},\"load_1m_before\":{},\"load_1m_after\":{},\"scripts_dir\":{},\"hooks\":[{}],\"groups\":[{}],\"skipped\":[{}]}}\n",
         ms(report.median_ms()),
         report.timed.len(),
         report.native_count(),
@@ -445,6 +553,7 @@ pub fn to_json(report: &Report) -> String {
         load_json(report.load_after),
         json_str(&report.scripts_dir.display().to_string()),
         hooks.join(","),
+        groups.join(","),
         skipped.join(","),
     )
 }
@@ -467,6 +576,20 @@ pub fn to_text(report: &Report) -> String {
             let note = if r.timed_out { " (timed out)" } else { "" };
             let how = if r.native { "native" } else { "bash" };
             out.push_str(&format!("  {:>8} ms  {how:<6}  {} ({}){note}\n", ms(r.median_ms), r.hook.id, r.hook.event));
+        }
+    }
+    if !report.groups.is_empty() {
+        out.push_str("dispatcher groups, as sync wrote them, slowest first:\n");
+        for r in &report.groups {
+            let note = if r.timed_out { " (timed out)" } else { "" };
+            let how = if r.native { "native" } else { "bash" };
+            out.push_str(&format!(
+                "  {:>8} ms  {how:<6}  {} {} ({} checks){note}\n",
+                ms(r.median_ms),
+                r.group.event,
+                r.group.matcher.as_deref().unwrap_or("*"),
+                r.group.checks.len(),
+            ));
         }
     }
     if !report.skipped.is_empty() {

@@ -40,7 +40,7 @@ With `.worktrees/` or active orchestration, only the orchestrator may commit sou
 
 ### Browser work
 
-Explicit choice first. Leave the user's browser alone unless told.
+Explicit choice first. Leave the user's browser alone unless told. When told, raise one "Allow remote debugging?" prompt per job: shared-rules **## Browser and web UI work**.
 
 - In an Orca session (ORCA_* set), `orca-cli`.
 - Outside Orca, `agent-browser`.

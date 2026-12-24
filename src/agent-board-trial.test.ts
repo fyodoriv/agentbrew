@@ -109,25 +109,29 @@ describe("agent board trial", () => {
     expect(existsSync(join(home, ".agent-board"))).toBe(false);
   });
 
-  it("installs only viewer files that match their pins", async () => {
-    const source = join(home, "source");
-    mkdirSync(join(source, "web"), { recursive: true });
-    writeFileSync(join(source, "agent-board"), readFileSync(pinned));
-    const base = `https://raw.githubusercontent.com/fstandhartinger/agent-message-board/${pin("PIN_COMMIT")}/web/public`;
-    const page = await fetch(`${base}/index.html`, { signal: AbortSignal.timeout(30_000) });
-    writeFileSync(join(source, "web/index.html"), Buffer.from(await page.arrayBuffer()));
-    writeFileSync(join(source, "web/app.js"), "changed");
-    mkdirSync(join(home, "bin"), { recursive: true });
-    writeFileSync(join(home, "bin/agentbrew"), "#!/bin/sh\n", { mode: 0o755 });
+  it(
+    "installs only viewer files that match their pins",
+    async () => {
+      const source = join(home, "source");
+      mkdirSync(join(source, "web"), { recursive: true });
+      writeFileSync(join(source, "agent-board"), readFileSync(pinned));
+      const base = `https://raw.githubusercontent.com/fstandhartinger/agent-message-board/${pin("PIN_COMMIT")}/web/public`;
+      const page = await fetch(`${base}/index.html`, { signal: AbortSignal.timeout(30_000) });
+      writeFileSync(join(source, "web/index.html"), Buffer.from(await page.arrayBuffer()));
+      writeFileSync(join(source, "web/app.js"), "changed");
+      mkdirSync(join(home, "bin"), { recursive: true });
+      writeFileSync(join(home, "bin/agentbrew"), "#!/bin/sh\n", { mode: 0o755 });
 
-    const result = trial("on", "--source", join(source, "agent-board"));
+      const result = trial("on", "--source", join(source, "agent-board"));
 
-    expect(result.status).toBe(0);
-    expect(result.stderr).toContain("app.js does not match its pinned hash");
-    expect(existsSync(join(home, ".config/agentbrew/agent-board/web/index.html"))).toBe(true);
-    expect(existsSync(join(home, ".config/agentbrew/agent-board/web/app.js"))).toBe(false);
-    expect(JSON.parse(board("reader", "status", "--json").stdout)).toMatchObject({ status: "on" });
-  }, DOWNLOAD_AND_INSTALL_LIMIT_MS);
+      expect(result.status).toBe(0);
+      expect(result.stderr).toContain("app.js does not match its pinned hash");
+      expect(existsSync(join(home, ".config/agentbrew/agent-board/web/index.html"))).toBe(true);
+      expect(existsSync(join(home, ".config/agentbrew/agent-board/web/app.js"))).toBe(false);
+      expect(JSON.parse(board("reader", "status", "--json").stdout)).toMatchObject({ status: "on" });
+    },
+    DOWNLOAD_AND_INSTALL_LIMIT_MS,
+  );
 
   it("turns on for a work machine too, and keeps the plain tool off PATH", () => {
     mkdirSync(join(home, ".config/agentbrew"), { recursive: true });

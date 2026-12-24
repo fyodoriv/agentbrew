@@ -138,7 +138,7 @@ describe("task-claim", () => {
       expect((await claim(1, "release", "7", "--session", "b")).code).toBe(HELD);
       expect((await claim(1, "release", "7", "--session", "person", "--force")).code).toBe(0);
       expect((await claim(1, "status", "7")).out).toBe("7: free");
-      expect((await claim(0, "status")).out).not.toContain("7:");
+      expect((await claim(0, "status")).out).not.toMatch(/^7:/m);
       expect((await claim(1, "claim", "7", "--session", "b")).code).toBe(0);
       expect((await claim(0, "status")).out).toContain("7: held by b");
     },

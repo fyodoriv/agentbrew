@@ -341,6 +341,14 @@ check "Test 23b only the newest 200 ids stay" "$([ "$(grep -c . "$STATE")" = 200
 OUT="$(run_hook "$T23" false)" && [ -z "$OUT" ]
 check "Test 23c the reported call stays quiet ($OUT)" "$?"
 
+# Report-only week (issue 2696): no block, one would-block row.
+cp "$T1" "$TMP/week.jsonl"
+printf 'hook\tsince\tuntil\nretry-failed-before-stop\t2000-01-01\t2999-01-01\n' >"$TMP/weeks.tsv"
+OUT="$(HOOK_REPORT_ONLY_FILE="$TMP/weeks.tsv" HOOK_DECISIONS_LOG="$TMP/log.jsonl" run_hook "$TMP/week.jsonl" false)"
+RC=$?
+check "Test 24a report-only week does not block ($RC $OUT)" "$([ "$RC" = 0 ] && [ -z "$OUT" ] && echo 0 || echo 1)"
+check "Test 24b it logs would-block for the session" "$(jq -es 'length == 1 and .[0].decision == "would-block" and .[0].sessionId == "s" and (.[0].reason | contains("mcp__claude-in-chrome__tabs_context_mcp"))' "$TMP/log.jsonl" >/dev/null 2>&1 && echo 0 || echo 1)"
+
 echo ""
 echo "retry-failed-before-stop.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

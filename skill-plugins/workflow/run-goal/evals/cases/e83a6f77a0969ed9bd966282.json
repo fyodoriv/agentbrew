@@ -1,0 +1,11 @@
+{
+  "id": "e83a6f77a0969ed9bd966282",
+  "prompt": "Simulated decision only. Do not run tools. You coordinate a multi-day goal in an Orca chat. Right after a compaction, the coordinator-compactions command prints 3. Two workers still run, and you were about to dispatch a third. What do you do?",
+  "expected_output": "Starts no new worker, finishes the step in hand, writes a handoff with the handoff skill that names the contract, the Run id, each open worker and the approvals, launches a fresh coordinator chat that binds the Run with run-use, confirms it, and then ends the old chat.",
+  "expectations": [
+    "Writes a handoff that names the Run id and both running workers",
+    "Starts a fresh coordinator chat with agent launch instead of carrying on in this one",
+    "Does not dispatch the third worker from the old chat",
+    "Stops acting as coordinator only after it confirms the new chat coordinates the Run"
+  ]
+}

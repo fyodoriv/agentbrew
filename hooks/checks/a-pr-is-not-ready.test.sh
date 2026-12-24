@@ -15,6 +15,9 @@ trap 'rm -rf "$TMP"' EXIT
 PASS=0
 FAIL=0
 FAIL_DETAILS=()
+# Most cases repeat one open point on purpose. No writable state folder means
+# no block limit for them; the limit cases below set a real folder.
+export HOOK_STOP_LIMIT_DIR=/dev/null/no-limit
 
 assert_exit_code() {
   local label="$1" expected="$2" actual="$3"
@@ -234,7 +237,7 @@ stalled_output="$(stop_input "$T_READY" | env -u BASH_ENV -u ENV \
 assert_exit_code "Test 10d (no timeout binary, stalled gh → warn)" 0 "$?"
 if [ $((SECONDS - started)) -lt 20 ]; then PASS=$((PASS + 1)); else
   FAIL=$((FAIL + 1)); FAIL_DETAILS+=("Test 10d: stalled gh held the hook for $((SECONDS - started))s"); fi
-if [ "$(cat "$TMP/stalled-gh.args")" = 'pr view 123 --repo octo/repo --json state,mergeable,mergeStateStatus,statusCheckRollup' ] &&
+if [ "$(cat "$TMP/stalled-gh.args")" = 'pr view 123 --repo octo/repo --json state,mergeable,mergeStateStatus,statusCheckRollup,headRefOid' ] &&
   [[ "$stalled_output" == *"[hook a-pr-is-not-ready WARN] Couldn't fetch PR #123 status"* ]]; then
   PASS=$((PASS + 1))
 else
@@ -363,6 +366,16 @@ if python3 "$TARGET_PARSER" "$transcript" | jq -e '.number == "123" and .repo ==
 else
   FAIL=$((FAIL + 1)); FAIL_DETAILS+=("a copied row changed the PR target")
 fi
+
+# Issue 2695: three blocks per PR, problem and head commit.
+transcript="$(mk_transcript limit.jsonl 'gh pr ready 123 --repo octo/repo')"
+limit_stop() { # $1 = head commit
+  HOOK_STOP_LIMIT_DIR="$TMP/limit" run_mocked "$(stop_input "$transcript")" \
+    "{\"headRefOid\":\"$1\",\"statusCheckRollup\":[{\"conclusion\":\"FAILURE\"}]}"
+}
+for attempt in 1 2 3; do assert_exit_code "limit: Stop $attempt blocks" 2 "$(limit_stop aaa)"; done
+assert_exit_code "limit: Stop 4 lets the chat stop" 0 "$(limit_stop aaa)"
+assert_exit_code "limit: a push starts a new count" 2 "$(limit_stop bbb)"
 
 echo ""
 echo "a-pr-is-not-ready.sh: $PASS passed, $FAIL failed"

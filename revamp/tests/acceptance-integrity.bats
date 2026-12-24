@@ -6056,22 +6056,75 @@ net_upkeep_pct_of_baseline|S04|pct|down|25' run_metrics --dry-run
   gauge net_upkeep_pct_of_baseline | jq -e '.value == 60.0 and .pivot_met == false'
 }
 
-@test "rounding preserves threshold decisions: 5 reverts in 99 merged PRs reads 5.0% but fires the >5% stop" {
-  metrics_fixture; stub_gh_files
-  jq -n '[range(20) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]
-    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
-  echo x >"$T/apps/tooling/agentbrew/r1"; git -C "$T/apps/tooling/agentbrew" add -A; git -C "$T/apps/tooling/agentbrew" commit -qm "Revert first"
-  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
+# gh for the change-fail-rate gauges: the default branch; the push runs of the
+# --created day from $T/gh-runs.json ($T/gh-quiet.json for fixture/quiet).
+stub_gh_main() {
+  stub gh <<'SH'
+[ -z "$GH_FAIL" ] || exit 1
+day=""; prev=""; for a in "$@"; do [ "$prev" = --created ] && day="$a"; prev="$a"; done
+printf '%s\n' "$*" >>"$FIX/gh.args"
+case "$1 $2" in
+  "repo view") echo trunk ;;
+  "run list") f="$FIX/gh-runs.json"; [ "$4" != fixture/quiet ] || f="$FIX/gh-quiet.json"
+    jq --arg d "$day" '[.[] | select(.createdAt | startswith($d))]' "$f" ;;
+  *) exit 1 ;;
+esac
+SH
+}
+# jq program -> runs; run(n; conclusion; title) is one run of commit n, n minutes
+# into the fixture's day.
+main_runs() {
+  jq -n --argjson now "$REVAMP_NOW_EPOCH" '
+    def run($n; $c; $t): {headSha: "sha\($n)", status: "completed", conclusion: $c,
+      createdAt: ($now - ($now % 86400) + $n * 60 | todate), displayTitle: $t};
+    def run($n; $c): run($n; $c; "feat: change \($n) (#\($n))");'"$1" >"$T/gh-runs.json"
+}
+change_fail_gauges() {
+  REVAMP_GAUGES="$(shipped_gauge change_fail_rate_7d_pct)
+$(shipped_gauge main_breaks_7d)" run_metrics --dry-run
   [ "$status" -eq 0 ]
-  # 1 of 20 is exactly 5.0%: the pivot fires strictly past 5
-  gauge reverted_merges_14d_pct | jq -e '.value == 5.0 and .success_met == false and .pivot_met == false'
-  jq -n '[range(99) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]
-    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
-  local f
-  for f in 2 3 4 5; do echo "$f" >"$T/apps/tooling/agentbrew/r$f"; git -C "$T/apps/tooling/agentbrew" add -A; git -C "$T/apps/tooling/agentbrew" commit -qm "Revert more $f"; done
-  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
-  # 5 of 99 is 5.05%: reads 5.0, hides its trigger only without the pivot field
-  gauge reverted_merges_14d_pct | jq -e '.value == 5.0 and .pivot_met == true'
+}
+
+@test "change fail rate: a failed or reverted commit counts once, and one break counts once" {
+  metrics_fixture; stub_gh_main
+  # 1 ok, 2+3 one break, 4 ok, 5 a second break, 6 reverted by 7 and 8 reverted by 9;
+  # 10 has only cancelled and skipped runs, so it has no result.
+  main_runs '[run(1; "success"), run(1; "skipped"), run(2; "failure"), run(2; "failure"), run(2; "success"),
+    run(3; "timed_out"), run(4; "success"), run(5; "startup_failure"), run(6; "success"),
+    run(7; "success"; "Revert \"feat: change 6 (#6)\" (#7)"), run(8; "success"),
+    run(9; "success"; "revert(sync): feat: change 8 (#9)"), run(10; "cancelled"), run(10; "skipped")]'
+  change_fail_gauges
+  # failed: 2, 3, 5, 6, 8 of 9
+  gauge change_fail_rate_7d_pct | jq -e '.value == 55.5 and .success_met == false and .pivot_met == true'
+  gauge main_breaks_7d | jq -e '.value == 2 and .success_met == true and .pivot_met == false'
+  # both gauges share one read of the default branch
+  [ "$(grep -c '^repo view' "$FIX/gh.args")" -eq 1 ]
+  [ "$(grep -c -- '--branch trunk --event push' "$FIX/gh.args")" -eq 8 ]
+}
+
+@test "change fail rate: a revert of an older commit counts itself, and 1 of 19 reads 5.2 past the target" {
+  metrics_fixture; stub_gh_main
+  main_runs '[range(18) | run(.; "success")] + [run(18; "success"; "revert: something before the window")]'
+  change_fail_gauges
+  gauge change_fail_rate_7d_pct | jq -e '.value == 5.2 and .success_met == false and .pivot_met == false'
+  gauge main_breaks_7d | jq -e '.value == 0'
+  # exactly 5% meets the target
+  main_runs '[range(19) | run(.; "success")] + [run(19; "failure")]'
+  change_fail_gauges
+  gauge change_fail_rate_7d_pct | jq -e '.value == 5.0 and .success_met == true'
+}
+
+@test "change fail rate: a repo with no runs on its default branch is unreadable, never 0" {
+  metrics_fixture; stub_gh_main
+  main_runs '[run(1; "success")]'
+  echo '[]' >"$T/gh-quiet.json"
+  REVAMP_GH_REPOS="fixture/one fixture/quiet" change_fail_gauges
+  gauge change_fail_rate_7d_pct | jq -e '.readable == false and (has("value") | not)'
+  gauge main_breaks_7d | jq -e '.readable == false and (has("value") | not)'
+  GH_FAIL=1 change_fail_gauges
+  gauge change_fail_rate_7d_pct | jq -e '.readable == false'
+  REVAMP_GH_LIMIT=1 change_fail_gauges
+  gauge change_fail_rate_7d_pct | jq -e '.readable == false'
 }
 
 @test "rounding preserves threshold decisions: a report 16 h 1 s old reads 16.0 but fails the S20 line" {
@@ -6199,41 +6252,6 @@ daily_report_age_h|S20|hours|down|16' run_metrics --dry-run
   twice_daily
   REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
   gauge daily_report_late_7d | jq -e '.readable == true and .value == 0'
-}
-
-@test "tripwires compare unrounded valid evidence: 6 reverts in 119 merges is 5.042%, past the 5 percent pivot" {
-  metrics_fixture; stub_gh_files
-  jq -n '[range(119) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]
-    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
-  local f
-  for f in 1 2 3 4 5 6; do echo "$f" >"$T/apps/tooling/agentbrew/r$f"; git -C "$T/apps/tooling/agentbrew" add -A; git -C "$T/apps/tooling/agentbrew" commit -qm "Revert something $f"; done
-  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
-  [ "$status" -eq 0 ]
-  # 5.042% reads 5.0, on neither documented side when rounded; unrounded it breaches the pivot
-  gauge reverted_merges_14d_pct | jq -e '.value == 5.0 and .pivot_met == true'
-}
-
-@test "tripwires compare unrounded valid evidence: a conventional revert subject counts one revert" {
-  metrics_fixture; stub_gh_files
-  jq -n '[range(40) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]
-    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
-  echo x >"$T/apps/tooling/agentbrew/x"; git -C "$T/apps/tooling/agentbrew" add -A; git -C "$T/apps/tooling/agentbrew" commit -qm "revert: accidental scaffold removal"
-  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
-  [ "$status" -eq 0 ]
-  # 1 of 40 is 2.5%: counted once, past the 2% success line, short of the 5% pivot
-  gauge reverted_merges_14d_pct | jq -e '.value == 2.5 and .success_met == false and .pivot_met == false'
-}
-
-@test "gauge regression: revert subjects with scope and bang contribute to the rate" {
-  metrics_fixture; stub_gh_files
-  jq -n '[range(10) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]' >"$T/gh-prs.json"
-  local subject
-  for subject in 'Revert a merge' 'revert(sync): undo a change' 'revert!: remove it' 'fix: explain a revert'; do
-    git -C "$T/apps/tooling/agentbrew" commit -q --allow-empty -m "$subject"
-  done
-  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
-  [ "$status" -eq 0 ]
-  gauge reverted_merges_14d_pct | jq -e '.readable and .value == 30 and .pivot_met'
 }
 
 stub_posthog() { # curl stub: run query -> ph-run.json, tile queries -> ph-tile.json, dashboards -> ph-dash*.json
@@ -6457,15 +6475,6 @@ owner_decisions_open|health|decisions|down|count_only'
   local n; n="$(grep -cE '^\| S[0-9]+ \|' "$REAL_DIR/STORIES.md")"
   jq -e --argjson n "$n" '.tiles[0].query.chartSettings.goalLines[0].value == $n' <<<"$output"
   diff <(jq -S . <<<"$output") <(jq -S . "$REAL_DIR/posthog-tiles.json")
-}
-
-@test "metrics: reverted merges are unreadable when a repo has no readable default ref" {
-  metrics_fixture
-  stub gh <<<'echo "[{\"number\":1,\"body\":\"\",\"createdAt\":\"2026-12-06T00:00:00Z\",\"mergedAt\":\"2026-12-06T01:00:00Z\",\"closingIssuesReferences\":[]}]"'
-  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2' run_metrics --dry-run
-  jq -e -s '[.[] | select(.properties.name == "reverted_merges_14d_pct")][0].properties | .readable == true and .value == 0' "$M/events.jsonl"
-  REVAMP_REF=no-such-ref REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2' run_metrics --dry-run
-  jq -e -s '[.[] | select(.properties.name == "reverted_merges_14d_pct")][0].properties | .readable == false' "$M/events.jsonl"
 }
 
 @test "metrics: apps on issues counts only apps with no TASKS.md and the issues backend" {

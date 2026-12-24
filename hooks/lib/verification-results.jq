@@ -80,6 +80,8 @@ def passed($gate):
 if ($ARGS.named.mode // "") == "edited-paths" then
   transcript_rows | blocks | code_edit_path
 else
+# `last` names the latest counted edit: it tells one open point from the next.
+# A count cannot: it drops when the folder of an edit is removed.
 reduce transcript_rows as $row
   ({edits: 0, checks: {}};
     if $row | starts_turn then {edits: 0, checks: {}}
@@ -87,7 +89,7 @@ reduce transcript_rows as $row
       ($entry | code_edit_path // null) as $path |
       # The hook excludes scratch paths outside any Git working tree.
       if $path != null and (($ARGS.named.outside // []) | index($path) == null) then
-        .edits += 1 | .paths[$path] = true
+        .edits += 1 | .last = ($entry.id // "\(.edits)") | .paths[$path] = true
       elif $entry.type == "tool_use" and $entry.name == "Bash" and
            ($entry.id | type) == "string" and $entry.id != "" then
         ($entry.input.command | without_leading_cd) as $command |
@@ -112,6 +114,6 @@ reduce transcript_rows as $row
     end)
 | .edits as $edits
 # Keep the current turn's paths for the pending watch check.
-| ([$edits, ([.checks[] | select(.passed and .after_edit == $edits)] | length)] | @tsv),
+| ([$edits, ([.checks[] | select(.passed and .after_edit == $edits)] | length), .last] | @tsv),
   ((.paths // {}) | keys[])
 end

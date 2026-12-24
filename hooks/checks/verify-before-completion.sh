@@ -33,6 +33,8 @@
 #   - A live ci-watch-fail-fast.sh watch of this worktree's pending HEAD.
 #     This allows waiting only. The next Stop checks again.
 #
+# **Limit**: three blocks until the next code edit, then a warning.
+#
 # **Bypass**: `HOOK_BYPASS_VERIFY_BEFORE_COMPLETION=1` for the genuinely
 # read-only sessions that the heuristic miscategorizes (rare). Or
 # explicitly skip with `MINSKY_PIPELINE=1` for orchestrator-driven runs
@@ -105,7 +107,7 @@ fi
 # The parser counts this turn's edits and matches checks to successful results.
 COUNTS="$(hook_jq -L "$__HOOK_LIB_DIR" -Rnr --argjson outside "$OUTSIDE" -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null)" ||
   verdict_bypass "$HOOK_ID" "could not read the transcript"
-IFS=$'\t' read -r CODE_EDITS VERIFY_CMDS <<< "$COUNTS"
+IFS=$'\t' read -r CODE_EDITS VERIFY_CMDS LAST_EDIT <<< "$COUNTS"
 
 if [ "$CODE_EDITS" = "0" ]; then
   verdict_bypass "$HOOK_ID" "no code-file edits this turn"
@@ -140,7 +142,8 @@ if [ "$VERIFY_CMDS" = "0" ]; then
   if watching_head; then
     verdict_allow "$HOOK_ID" "not verified yet: a background ci-watch-fail-fast.sh watch is pending for HEAD"
   fi
-  verdict_block "$HOOK_ID" "Verify Before Completion: found $CODE_EDITS code edit(s) and no successful check result. Use the gate in the project guide. For a hosted gate, read the exact run once it ends with bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id>."
+  CHAT="$(json_get "$INPUT" '.session_id')"
+  verdict_stop_block "$HOOK_ID" "${CHAT:-$TRANSCRIPT_PATH}" "edit $LAST_EDIT" "Verify Before Completion: found $CODE_EDITS code edit(s) and no successful check result. Use the gate in the project guide. For a hosted gate, read the exact run once it ends with bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id>."
 fi
 
 verdict_allow "$HOOK_ID" "verified ($VERIFY_CMDS verify cmd(s) for $CODE_EDITS code edit(s))"

@@ -337,6 +337,7 @@ Do the built-in skills help, and does a change make them worse? When the rows th
 block hold, this track comes before every other improvement.
 
 - **Number:** pass rate on written eval cases with a skill, minus without it, in points.
+- **Passed case:** a try passes only when every expectation passes; tries are averaged per case, then cases.
 - **Baseline:** not measured. Eval cases are checked for form, not run for a score.
 - **Target, by 2027-06-30:** 60 cases scored; the grader agrees with a person at
   85% or more; no skill change lands with a lower score unnoticed.

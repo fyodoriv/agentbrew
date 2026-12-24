@@ -11,6 +11,7 @@ import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 import { fixDeprecatedMemoryServerArgs } from "./mcp/mcpm-hygiene.js";
 import { MEMORY_MANAGED_SERVER_NAME, MEMORY_MANAGED_SOURCE } from "./memory/constants.js";
 import { SHARED_RULES_PATH } from "./paths.js";
+import { parseSkillsOff, serializeSkillsOff } from "./skills-off.js";
 import { loadState, requireState } from "./state.js";
 import type { AgentBrewState, McpServer, Source } from "./types.js";
 import { expandHome } from "./utils.js";
@@ -56,6 +57,8 @@ interface AgentfileWarning {
 export interface Agentfile {
   mcp?: AgentfileMcpEntry[];
   skills?: string[];
+  /** Skills sync deploys nowhere: folder name to the reason it is off. See src/skills-off.ts. */
+  skillsOff?: Record<string, string>;
   /** Local folders whose scanned skills, including future additions, all deploy. */
   skillDirectories?: string[];
   sources?: string[];
@@ -237,6 +240,7 @@ export function parseAgentfile(content: string): Agentfile {
         ) as AgentfileMcpEntry[])
       : undefined,
     skills: Array.isArray(raw.skills) ? raw.skills.map(String) : undefined,
+    skillsOff: parseSkillsOff(raw),
     skillDirectories: parseStringList(raw.skillDirectories),
     sources: Array.isArray(raw.sources) ? raw.sources.map(String) : undefined,
     commands: Array.isArray(raw.commands) ? raw.commands.map(String) : undefined,
@@ -480,6 +484,7 @@ function serializableAgentfile(agentfile: Agentfile): Record<string, unknown> {
   if (agentfile.excludeAgents?.length) output.excludeAgents = agentfile.excludeAgents;
   if (agentfile.mcp?.length) output.mcp = agentfile.mcp;
   if (agentfile.skills?.length) output.skills = agentfile.skills;
+  serializeSkillsOff(agentfile.skillsOff, output);
   serializeSkillDirectories(agentfile, output);
   if (agentfile.sources?.length) output.sources = agentfile.sources;
   if (agentfile.commands?.length) output.commands = agentfile.commands;
@@ -513,6 +518,7 @@ export function mergeAgentfiles(filePaths: string[]): string {
     const { agentfile, baseDir } = readAgentfileForMerge(filePath);
     merged.mcp = mergeMcpEntries(merged.mcp, agentfile.mcp);
     merged.skills = mergeStringEntries(merged.skills, agentfile.skills);
+    if (agentfile.skillsOff) merged.skillsOff = { ...merged.skillsOff, ...agentfile.skillsOff };
     merged.skillDirectories = mergeStringEntries(merged.skillDirectories, agentfile.skillDirectories, (value) =>
       normalizeSourceDirEntry(value, baseDir),
     );
@@ -711,6 +717,7 @@ export function generateAgentfile(): string | undefined {
     ),
   ];
   serializeSkillDirectories({ skillDirectories }, agentfile);
+  serializeSkillsOff(state.skillsOff, agentfile);
 
   // Check if all recommended items are installed — emit shorthand if so
   const recommendedSkills = catalog.skills.filter((s) => s.recommended).map((s) => s.name);

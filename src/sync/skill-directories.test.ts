@@ -362,3 +362,72 @@ describe("Agentfile skillDirectories", () => {
     for (const host of hosts) expect(readlinkSync(linked(host, "first-local-fixture"))).toBe(f.first);
   });
 });
+
+describe("Agentfile skillsOff", () => {
+  function apply(owner: string, root: string, off: string, authoritative = true): void {
+    writeFileSync(join(owner, "Agentfile.yaml"), `skillDirectories: ${JSON.stringify([root])}\n${off}`);
+    applyAgentfile(owner, { quiet: true, authoritative });
+  }
+  const offLine = "skillsOff:\n  first-local-fixture: no use in 28 days\n";
+  const present = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
+  it("removes the deployed links and restores them when the line is deleted", async () => {
+    const f = fixture();
+    skill(f.root, "second-local-fixture");
+    apply(f.owner, f.root, "");
+    await syncSkills({ quiet: true });
+    // A link another installer made through ~/.agents/skills.
+    const chained = linked(".claude", "first-local-fixture");
+    unlinkSync(chained);
+    symlinkSync("../../.agents/skills/first-local-fixture", chained);
+    // That installer wrote no agentbrew receipt.
+    rmSync(join(homedir(), ".config/agentbrew/manifest.json"));
+
+    apply(f.owner, f.root, offLine);
+    await syncSkills({ quiet: true });
+    for (const host of [".claude", ".codex", ".agents"]) {
+      expect(present(linked(host, "first-local-fixture"))).toBe(false);
+      expect(present(linked(host, "second-local-fixture"))).toBe(true);
+    }
+
+    apply(f.owner, f.root, "skillsOff:\n");
+    await syncSkills({ quiet: true });
+    expect(readlinkSync(linked(".claude", "first-local-fixture"))).toBe(f.first);
+    expect(loadState()?.skillsOff).toBeUndefined();
+  });
+
+  it("removes a link that has no receipt and keeps a folder it did not make", async () => {
+    const f = fixture();
+    apply(f.owner, f.root, "");
+    await syncSkills({ quiet: true });
+    rmSync(join(homedir(), ".config/agentbrew/manifest.json"), { force: true });
+    const own = linked(".codex", "first-local-fixture");
+    unlinkSync(own);
+    skill(join(homedir(), ".codex", "skills"), "first-local-fixture");
+
+    apply(f.owner, f.root, offLine);
+    await syncSkills({ quiet: true });
+    expect(present(linked(".claude", "first-local-fixture"))).toBe(false);
+    expect(lstatSync(own).isDirectory()).toBe(true);
+  });
+
+  it("keeps the list when an additive project Agentfile has none", () => {
+    const f = fixture();
+    apply(f.owner, f.root, offLine);
+    apply(f.owner, f.root, "", false);
+    expect(loadState()?.skillsOff).toEqual({ "first-local-fixture": "no use in 28 days" });
+  });
+
+  it("survives an Agentfile merge and generate", () => {
+    const f = fixture();
+    const base = join(f.owner, "base.yaml");
+    const overlay = join(f.owner, "overlay.yaml");
+    writeFileSync(base, "skillsOff:\n  one: old\n  two: kept\n");
+    writeFileSync(overlay, "skillsOff:\n  one: new\n");
+    expect(parseAgentfile(mergeAgentfiles([base, overlay])).skillsOff).toEqual({ one: "new", two: "kept" });
+    apply(f.owner, f.root, offLine);
+    expect(parseAgentfile(generateAgentfile() ?? "").skillsOff).toEqual({
+      "first-local-fixture": "no use in 28 days",
+    });
+  });
+});

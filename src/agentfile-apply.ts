@@ -554,6 +554,20 @@ function mergeAgentfileAiderReadSkills(agentfile: { aiderReadSkills?: string[] }
   return true;
 }
 
+/** `skillsOff` is a machine choice: only the authoritative Agentfile sets it,
+ *  and that file replaces the whole list, so a deleted line turns a skill on. */
+function mergeAgentfileSkillsOff(
+  agentfile: Agentfile,
+  state: AgentBrewState,
+  options: ApplyAgentfileOptions | undefined,
+): boolean {
+  if (!options?.authoritative || !preparesAgentfileContent(options, "skills")) return false;
+  const next = Object.keys(agentfile.skillsOff ?? {}).length ? agentfile.skillsOff : undefined;
+  if (JSON.stringify(state.skillsOff) === JSON.stringify(next)) return false;
+  state.skillsOff = next;
+  return true;
+}
+
 /** Merge optional memory runtime toggle and discovered pack paths into state. */
 function mergeAgentfileMemory(
   agentfile: { memory?: { enabled?: boolean }; memoryPacks?: string[] },
@@ -829,6 +843,7 @@ export function applyAgentfile(
     preparesAgentfileContent(options, "instructions") && mergeAgentfileAiderReadSkills(agentfile, state);
   const memoryUpdated = mergeAgentfileMemory(agentfile, state, baseDir, preparesAgentfileContent(options, "mcp"));
   const agentfileSkillsChanged = pruneAgentfileSkills(agentfile, state, dryRun, quiet, options);
+  const skillsOffChanged = mergeAgentfileSkillsOff(agentfile, state, options);
 
   const result: ApplyAgentfileResult = {
     serversAdded: mcp.added,
@@ -862,7 +877,8 @@ export function applyAgentfile(
     defaultModelUpdated ||
     aiderReadSkillsUpdated ||
     memoryUpdated ||
-    agentfileSkillsChanged;
+    agentfileSkillsChanged ||
+    skillsOffChanged;
 
   saveAndReportAgentfileResult(result, state, stateChanged, quiet, dryRun);
 

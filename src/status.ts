@@ -29,7 +29,8 @@ import {
 import { findOrcaMcpDuplicates, orcaMcpWarningLines } from "./mcp/orca-ownership.js";
 import { COMMANDS_DIR } from "./paths.js";
 import { inspectNativePublicationStatus, type NativePublicationStatus } from "./plugins/native-publication-lock.js";
-import { getStatePath, requireState } from "./state.js";
+import { offSkillKeys } from "./skills-off.js";
+import { getStatePath, loadState, requireState } from "./state.js";
 import { type AutoRepairDescription, describeAutoRepair, probeAutoRepairHealth } from "./sync/auto-repair-health.js";
 import {
   getCanonicalInstructionsPath,
@@ -188,9 +189,10 @@ function collectCommandsInfo(): StatusData["commands"] {
 function countDeployedSkills(): { unique: number; sources: number; localCount: number } {
   try {
     const skillSources = getSkillSources();
+    const off = offSkillKeys(loadState());
     const scannedSources = skillSources.map((s) => ({
       label: s.label,
-      skillPaths: s.scanner(s.path),
+      skillPaths: s.scanner(s.path).filter((path) => !off.has(basename(path).toLowerCase())),
     }));
     const { skills, bySource } = collectSkills(scannedSources);
     const unique = skills.size;
@@ -513,6 +515,15 @@ function printVerboseSkillsSection(): void {
     const names = skills.map((s) => basename(s)).sort();
     console.log(`  ${source.label}: ${chalk.dim(formatPreview(names))}`);
   }
+  printSkillsOff();
+}
+
+/** Every off skill with its reason, so a person or agent can turn one on. */
+function printSkillsOff(): void {
+  const off = Object.entries(loadState()?.skillsOff ?? {});
+  if (off.length === 0) return;
+  console.log(`\n  Off (${off.length}): ${chalk.dim("delete the line under skillsOff: in your Agentfile, then sync")}`);
+  for (const [name, reason] of off) console.log(`    ${name} ${chalk.dim(`— ${reason}`)}`);
 }
 
 function printVerboseCommandsSection(): void {

@@ -35,6 +35,7 @@ const STATE_KEYS_ON_INIT: Record<keyof AgentBrewState, "rebuild" | "keep"> = {
   sources: "keep",
   declinedMcpServers: "keep",
   agentfileSkills: "keep",
+  skillsOff: "keep",
   agentfileRuleOwners: "keep",
   agentfileRuleHashes: "keep",
   skillSourceDirs: "keep",

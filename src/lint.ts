@@ -59,6 +59,7 @@ import { expandHome } from "./utils.js";
 const AGENTFILE_KNOWN_KEYS = new Set([
   "mcp",
   "skills",
+  "skillsOff",
   "sources",
   "commands",
   "agents",

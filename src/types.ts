@@ -305,6 +305,8 @@ export interface AgentBrewState {
   declinedMcpServers?: string[];
   /** Skills the last authoritative Agentfile listed; a skill that leaves this list is pruned from sources. */
   agentfileSkills?: string[];
+  /** From the authoritative Agentfile's `skillsOff:`: skill name to reason. */
+  skillsOff?: Record<string, string>;
   skillSourceDirs?: SkillSourceDir[];
   /** `agentfile` is the directory of the owning Agentfile for `origin: "agentfile"` entries; absent on pre-ownership entries, which are never pruned. */
   agentSourceDirs?: Array<{ label: string; path: string; origin?: string; agentfile?: string }>;

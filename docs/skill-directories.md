@@ -30,6 +30,40 @@ deployment. An all-folder declaration takes effect before path deduplication,
 so an older source with no selected names cannot hide it. Removing the last
 all-folder declaration restores the older source's selection unchanged.
 
+## Turn a skill off
+
+Every installed skill adds its description to every chat. List the skills you
+do not use under `skillsOff:` in your machine's Agentfile, each with the reason:
+
+```yaml
+skillsOff:
+  # Turn a skill on: delete its line, then run `agentbrew sync`.
+  some-unused-skill: no use in 28 days
+```
+
+Sync then deploys no link for that name to any agent, from any source. It also
+removes the links it made before. The skill stays installed and listed in
+`skills:`, so nothing is downloaded again. `agentbrew status --verbose` shows
+each off skill with its reason.
+
+- Only the authoritative Agentfile (the global one, or `--agentfile`) sets the
+  list. It replaces the list, and a project Agentfile cannot change it.
+  `agentbrew agentfile merge` joins the lists of its inputs.
+- sync removes only links. A real skill folder that another tool or a person
+  made stays, and sync names its path. Move it out of the skills folder.
+- Keep skills that guard rare but serious work, even with no recent use.
+
+To draft the list from 28 days of [AgentsView](https://github.com/wesm/agentsview)
+history, run this and remove the lines you want to keep:
+
+```bash
+db="file:$HOME/.agentsview/sessions.db?mode=ro"
+comm -23 <(ls ~/.claude/skills | sort) <(sqlite3 -readonly -cmd ".timeout 20000" "$db" \
+  "select distinct skill_name from tool_calls where skill_name is not null and session_id in
+   (select id from sessions where started_at>=strftime('%Y-%m-%dT%H:%M:%SZ','now','-28 days'))" |
+  sort) | sed 's/.*/  &: no use in 28 days/'
+```
+
 ## Ownership and removal
 
 Each declaration belongs to its Agentfile directory. The same folder can have

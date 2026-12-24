@@ -126,7 +126,7 @@ ghq_patient() {
 # that both numbers match the gauge's METRICS.md row.
 # Pass/pivot decisions are computed from the unrounded reading, never the display
 # value, and sent as success_met / pivot_met.
-GAUGES='stories_green|all|stories|up|25|1
+GAUGES='stories_green|all|stories|up|28|1
 undo_tags_on_origin|S01|repos|up|4|4
 eval_only_commits_28d|S02|commits|down|1|3
 goals_zero_skill_edits_28d|S02|goals|up|1|1
@@ -162,6 +162,9 @@ agent_envs_passing|S22|agents|up|6|6
 restore_rehearsal_age_days|S23|days|down|30|30
 career_ops_pin_ok|S24|bool|up|1|1
 worker_hosts_active|S25|hosts|up|3|2
+dashboard_gauges|S26|lines|up|5|3
+usage_gaps_open|S27|gaps|down|0|9
+skill_gain_points|S28|points|up|10|5
 prs_merged_7d|health|prs|up|135|111
 pr_lead_time_median_h|health|hours|down|24|48
 main_ci_success_pct|health|pct|up|95|90
@@ -176,6 +179,14 @@ owner_decisions_overdue|health|decisions|down|0|0
 hook_false_blocks_7d|health|blocks|down|0|0'
 
 g_stories_green() { [ -r "$RESULTS" ] && awk -F'\t' 'NR > 1 && $2 == "green"' "$RESULTS" | count_lines; }
+# S26 to S28 use the story helpers. S27's script counts an unreadable gap as open.
+g_dashboard_gauges() { dashboard_gauge_lines; }
+g_usage_gaps_open() {
+  local out
+  out="$(bash "$GAPS_SCRIPT" 2>/dev/null)" || return 1
+  awk '$1 == "open_gaps" { print $2; found = 1 } END { exit !found }' <<<"$out"
+}
+g_skill_gain_points() { skill_gain_points; }
 g_undo_tags_on_origin() {
   local r n=0 ok=0
   for r in "${TOOL_REPOS[@]}"; do

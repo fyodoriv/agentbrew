@@ -59,6 +59,9 @@ agent_envs_passing|Agents with a recent pass
 restore_rehearsal_age_days|Days since restore rehearsal
 career_ops_pin_ok|career-ops pin includes the location fix (1 = yes)
 worker_hosts_active|Hosts with a worker on plan tasks (of 3)
+dashboard_gauges|Plan lines that read a dashboard or the board
+usage_gaps_open|Open usage gaps (of 25)
+skill_gain_points|Skill gain, points (whole cases)
 prs_merged_7d|PRs merged per week
 pr_lead_time_median_h|PR lead time, median hours
 main_ci_success_pct|Main-branch CI pass rate, %

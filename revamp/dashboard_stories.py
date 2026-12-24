@@ -19,6 +19,7 @@ MILESTONE = {
     'S08': 'M4', 'S09': 'M9 (after M4)', 'S10': 'M5, M6', 'S11': 'M8', 'S12': 'M12', 'S13': 'M8, M14',
     'S14': 'M7', 'S15': 'M11', 'S16': 'M11', 'S17': 'M14', 'S18': 'M15', 'S19': 'M8',
     'S20': 'M3', 'S21': 'M3, M15', 'S22': 'M8', 'S23': 'M8', 'S24': 'M11', 'S25': 'M1 (prep, then every stream)',
+    'S26': 'M3', 'S27': 'M15', 'S28': 'M15',
 }
 PILL = {'green': ('pass', 'green'), 'red': ('fail', 'red'), 'incomplete': ('todo', 'incomplete')}
 

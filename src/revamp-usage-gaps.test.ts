@@ -1,0 +1,297 @@
+/**
+ * `revamp/usage-gaps.sh` (story S27): every row of the real table runs against a
+ * synthetic home, so a gap closes only on readable data inside its limit.
+ */
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+const REVAMP = join(__dirname, "..", "revamp");
+const HEADER = "id\top\tlimit\tmin_volume\tgap\tcommand";
+
+const which = (name: string): string =>
+  spawnSync("bash", ["-c", `command -v ${name}`], { encoding: "utf-8" }).stdout.trim();
+const hasSqlite = which("sqlite3") !== "";
+
+const scratch = mkdtempSync(join(tmpdir(), "usage-gaps-test-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+function put(path: string, text: string, mode?: number): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+  if (mode) chmodSync(path, mode);
+}
+
+/** A bin folder with the few real tools the commands need, plus stubs. */
+function toolBin(root: string, stubs: Record<string, string>): string {
+  const bin = join(root, "bin");
+  mkdirSync(bin, { recursive: true });
+  for (const tool of ["jq", "sqlite3", "python3"]) if (which(tool)) symlinkSync(which(tool), join(bin, tool));
+  symlinkSync(process.execPath, join(bin, "node"));
+  for (const [name, body] of Object.entries(stubs)) put(join(bin, name), `#!/bin/bash\n${body}\n`, 0o755);
+  return bin;
+}
+
+function run(root: string, home: string, bin: string, extra: Record<string, string> = {}) {
+  const result = spawnSync("bash", [join(root, "revamp", "usage-gaps.sh")], {
+    encoding: "utf-8",
+    env: { HOME: home, PATH: [bin, "/usr/bin", "/bin"].join(delimiter), TMPDIR: scratch, ...extra },
+  });
+  const rows = new Map(
+    result.stdout
+      .split("\n")
+      .filter((line) => line.startsWith("G"))
+      .map((line) => [line.split("\t")[0], line.split("\t")]),
+  );
+  const total = result.stdout.match(/^open_gaps (\d+)$/m)?.[1];
+  return { ...result, rows, total: total === undefined ? undefined : Number(total) };
+}
+
+const table = readFileSync(join(REVAMP, "data", "usage-gaps.tsv"), "utf-8")
+  .trimEnd()
+  .split("\n");
+
+describe("the gap table", () => {
+  it("holds the 25 limits and minimum volumes that were set before the first fix", () => {
+    const limits = table.slice(1).map((line) => line.split("\t").slice(0, 4).join(" "));
+    expect(table[0]).toBe(HEADER);
+    expect(limits).toEqual([
+      "G01 <= 300 2000",
+      "G02 <= 10 300",
+      "G03 <= 15 200",
+      "G04 <= 0 1",
+      "G05 <= 3 200",
+      "G06 <= 15 15000",
+      "G07 >= 3 20",
+      "G08 >= 5 1",
+      "G09 <= 7 1",
+      "G10 >= 3 50",
+      "G11 <= 2 1",
+      "G12 <= 0 1",
+      "G13 <= 3 20000",
+      "G14 <= 0 1",
+      "G15 <= 1 20000",
+      "G16 >= 80 100",
+      "G17 <= 40 1000",
+      "G18 <= 12 7",
+      "G19 <= 10 5000",
+      "G20 <= 1 1",
+      "G21 <= 15 1",
+      "G22 <= 100 1",
+      "G23 <= 10 20",
+      "G24 >= 10 14",
+      "G25 >= 5 1",
+    ]);
+  });
+});
+
+describe("usage-gaps.sh with a synthetic table", () => {
+  const root = join(scratch, "synthetic");
+  const rows = (list: string[][]) => [HEADER, ...list.map((row) => row.join("\t"))].join("\n") + "\n";
+  let bin = "";
+  beforeAll(() => {
+    cpSync(join(REVAMP, "usage-gaps.sh"), join(root, "revamp", "usage-gaps.sh"));
+    bin = toolBin(root, {});
+  });
+  const count = (list: string[][]) => {
+    put(join(root, "table.tsv"), rows(list));
+    return run(root, root, bin, { REVAMP_GAPS_TABLE: join(root, "table.tsv") });
+  };
+
+  it("closes a gap only on a readable number, enough data and a met limit", () => {
+    const result = count([
+      ["G01", "<=", "3", "10", "at the limit", "echo 3 10"],
+      ["G02", "<=", "3", "10", "over", "echo 3.1 10"],
+      ["G03", ">=", "3", "10", "under", "echo 2 10"],
+      ["G04", "<=", "3", "10", "quiet week", "echo 0 9"],
+      ["G05", "<=", "3", "1", "broken", "echo 0 5; exit 1"],
+      ["G06", "<=", "3", "1", "broken pipe", "false | echo 0 5"],
+      ["G07", "<=", "3", "1", "not a number", "echo /private/session-text 5"],
+      ["G08", "<=", "3", "1", "no volume", "echo 0"],
+    ]);
+    expect(result.status).toBe(0);
+    expect(result.total).toBe(7);
+    expect(result.rows.get("G01")?.[1]).toBe("closed");
+    expect(result.rows.get("G04")?.[5]).toBe("too little data");
+    for (const id of ["G05", "G06", "G07", "G08"]) expect(result.rows.get(id)?.[5]).toBe("not readable");
+    expect(result.stdout).not.toContain("session-text");
+  });
+
+  it("tries a failed command once more", () => {
+    const marker = join(root, "tried");
+    const result = count([["G01", "<=", "0", "1", "flaky", `[ -e ${marker} ] || { : >${marker}; exit 1; }; echo 0 1`]]);
+    expect(result.total).toBe(0);
+  });
+
+  it.each([
+    ["no rows", []],
+    [
+      "a repeated id",
+      [
+        ["G01", "<=", "0", "1", "a", "echo 0 1"],
+        ["G01", "<=", "0", "1", "b", "echo 0 1"],
+      ],
+    ],
+    ["a limit that is not a number", [["G01", "<=", "soon", "1", "a", "echo 0 1"]]],
+    ["a zero minimum volume", [["G01", "<=", "0", "0", "a", "echo 0 0"]]],
+  ])("prints no total for %s", (_name, list) => {
+    const result = count(list);
+    expect(result.status).toBe(2);
+    expect(result.total).toBeUndefined();
+  });
+});
+
+const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+const allow = (days: number) =>
+  `${JSON.stringify({ timestamp: daysAgo(days), hookId: "h", decision: "allow", sessionId: "s" })}\n`;
+const skillRecord = (summary: object | null) =>
+  JSON.stringify({ summary, answers: Array.from({ length: 21 }, (_, i) => ({ skill: `s${i % 3}`, id: i })) });
+
+describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_000 }, () => {
+  const root = join(scratch, "real");
+  const home = join(root, "home");
+  const hookLog = join(home, ".cache/agentbrew/hook-decisions.jsonl");
+  let bin = "";
+
+  beforeAll(() => {
+    for (const file of ["usage-gaps.sh", "data/usage-gaps.tsv"]) cpSync(join(REVAMP, file), join(root, "revamp", file));
+    const now = new Date().toISOString();
+    const gauges = "agentsview\nagentsview\nmac-dashboard\nagent-board\nagent-board\n";
+    put(join(root, "revamp/metrics.sh"), gauges);
+    put(join(root, "scripts/metrics.sh"), "true\n");
+    put(
+      join(root, "revamp/hook-false-blocks.sh"),
+      "printf 'hook\\tsince\\tuntil\\tstate\\twould_blocks\\tright\\twrong\\tunmarked\\n'\n" +
+        "for h in a b c; do printf '%s\\tx\\ty\\tended\\t50\\t49\\t1\\t0\\n' $h; done\n",
+    );
+    put(join(home, ".local/state/dotfiles/heavy-run-waits.log"), `${now} waited=10\n`.repeat(2000));
+    put(
+      join(home, ".config/agentbrew/scripts/agent-perf.mjs"),
+      "console.log(JSON.stringify({sleepLoops:{groups:[]},toolMs:400*3600000,blocked:100,attempts:30000}))\n",
+    );
+    put(hookLog, allow(15) + allow(0));
+    put(join(home, ".codex/sessions/a.jsonl"), '{"used_percent":40.0,"window_minutes":10080}\n');
+    put(join(home, ".cache/agentbrew/skill-eval/a.json"), skillRecord({}));
+    put(join(home, ".local/state/revamp/metrics-last-sync"), `${Math.floor(Date.now() / 1000)}\n`);
+    put(join(home, ".claude/skills/used/SKILL.md"), "x\n");
+    put(join(home, ".claude/projects/p.jsonl"), "x\n");
+    put(
+      join(home, ".config/agentbrew/agent-board/trial.py"),
+      "print('Agent board, started 2026-01-01')\nprint('  Real uses: 2  [x]')\nprint('  Real uses: 12  [x]')\n",
+    );
+    mkdirSync(join(home, ".agentsview"), { recursive: true });
+    const ago = (i: string) => `strftime('%Y-%m-%dT%H:%M:%SZ','now','-'||(${i})||' days','-1 minutes')`;
+    const series = (n: number) => `with recursive n(i) as (select 1 union all select i+1 from n where i<${n})`;
+    execFileSync("sqlite3", [join(home, ".agentsview/sessions.db")], {
+      input: `
+        create table sessions(id text primary key, agent, started_at, compaction_count, outcome, project,
+          parent_session_id, message_count);
+        create table messages(session_id, role, ordinal, content);
+        create table tool_calls(session_id, tool_name, skill_name, observed_outcome);
+        create table tool_result_events(session_id, status, content);
+        create table friction_digests(date);
+        ${series(1000)} insert into sessions select 'c'||i, 'claude', ${ago("i%7")}, 0, 'completed', 'p', '', 40 from n;
+        insert into sessions values ('x', 'codex', ${ago("1")}, 0, 'completed', 'p', '', 1);
+        insert into tool_calls select id, 'mcp__memory__get_bootstrap_profile', 'used', 'ok' from sessions where agent='claude';
+        ${series(20000)} insert into tool_calls select 'c1', 'Bash', null, 'ok' from n;
+        ${series(5000)} insert into tool_calls select 'x', 'exec', null, 'ok' from n;
+        insert into tool_result_events values ('x', 'completed', 'ok');
+        ${series(5)} insert into friction_digests select date('now') from n;
+      `,
+    });
+    bin = toolBin(root, {
+      ...(which("rg") ? {} : { rg: 'exec grep -E "$@"' }),
+      "dotfiles-load-sampler": "echo 'last 336h: 16000 rows'; echo 'overload rows (load1 > 20): 100'",
+      agentsview: `echo '{"findings":null}'`,
+      orca: `echo '{"result":{"worktrees":[{"agents":[]}]}}'`,
+      gh: "for i in $(seq 20); do echo 1; done",
+    });
+    if (which("rg")) symlinkSync(which("rg"), join(bin, "rg"));
+  });
+
+  it("counts 0 open gaps when every source is readable and inside its limit", () => {
+    const result = run(root, home, bin);
+    expect([...result.rows.values()].filter((row) => row[1] === "open")).toEqual([]);
+    expect(result.total).toBe(0);
+  });
+
+  it("counts one more open gap when one input changes", () => {
+    const before = readFileSync(hookLog, "utf-8");
+    writeFileSync(hookLog, `${before}${" ".repeat(101_000_000)}\n${before}`);
+    try {
+      const result = run(root, home, bin);
+      expect(result.total).toBe(1);
+      expect(result.rows.get("G22")?.slice(1, 3)).toEqual(["open", "101"]);
+    } finally {
+      writeFileSync(hookLog, before);
+    }
+  });
+
+  it("counts the hook blocks in rotated logs, and needs rows back to the window start", () => {
+    const before = readFileSync(hookLog, "utf-8");
+    const rotated = join(dirname(hookLog), "hook-decisions.2026-01-01.jsonl");
+    const blocks = Array.from({ length: 160 }, (_, i) =>
+      JSON.stringify({ timestamp: daysAgo(1), hookId: "h", decision: "block", sessionId: `s${i % 16}` }),
+    );
+    try {
+      writeFileSync(hookLog, allow(0));
+      put(rotated, allow(15) + blocks.join("\n") + "\n");
+      expect(run(root, home, bin).rows.get("G03")?.slice(1, 3)).toEqual(["open", "16"]);
+      rmSync(rotated);
+      expect(run(root, home, bin).rows.get("G03")?.[5]).toBe("not readable");
+    } finally {
+      rmSync(rotated, { force: true });
+      writeFileSync(hookLog, before);
+    }
+  });
+
+  it("keeps G07 open for a record with no score", () => {
+    const record = join(home, ".cache/agentbrew/skill-eval/a.json");
+    writeFileSync(record, skillRecord(null));
+    try {
+      expect(run(root, home, bin).rows.get("G07")?.[1]).toBe("open");
+    } finally {
+      writeFileSync(record, skillRecord({}));
+    }
+  });
+
+  it("closes no gap from a viewer that stopped 13 days ago", () => {
+    const db = join(home, ".agentsview/sessions.db");
+    cpSync(db, `${db}.saved`);
+    try {
+      execFileSync("sqlite3", [db], {
+        input: "update sessions set started_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-13 days');",
+      });
+      const result = run(root, home, bin);
+      for (const id of ["G03", "G05", "G11", "G12", "G13", "G16", "G17", "G18", "G19", "G20", "G25"])
+        expect(result.rows.get(id)?.[5], id).toBe("not readable");
+    } finally {
+      cpSync(`${db}.saved`, db);
+    }
+  });
+
+  it("keeps G14 open when the chat list is cut off", () => {
+    const stub = join(bin, "orca");
+    const before = readFileSync(stub, "utf-8");
+    writeFileSync(stub, `#!/bin/bash\necho '{"result":{"truncated":true,"worktrees":[{"agents":[]}]}}'\n`);
+    try {
+      expect(run(root, home, bin).rows.get("G14")?.[5]).toBe("not readable");
+    } finally {
+      writeFileSync(stub, before);
+    }
+  });
+
+  it("counts every gap as open, never closed, when no local source exists", () => {
+    const empty = join(scratch, "empty");
+    const emptyHome = join(empty, "home");
+    mkdirSync(emptyHome, { recursive: true });
+    for (const file of ["usage-gaps.sh", "data/usage-gaps.tsv"])
+      cpSync(join(REVAMP, file), join(empty, "revamp", file));
+    const result = run(empty, emptyHome, toolBin(empty, { gh: "exit 1" }));
+    expect(result.status).toBe(0);
+    expect(result.rows.size).toBe(25);
+    expect(result.total).toBe(25);
+  });
+});

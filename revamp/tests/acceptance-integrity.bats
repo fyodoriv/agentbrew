@@ -5295,6 +5295,83 @@ worker_hosts_active|S25|hosts|up|3|2'
   gauge worker_hosts_active | jq -e '.readable == false and (has("value") | not)'
 }
 
+# ----------------------------------------------- S26-S28 (dashboards, gaps, score)
+
+gap_script() { # open count: a stand-in for usage-gaps.sh
+  export REVAMP_GAPS_SCRIPT="$T/usage-gaps-fixture.sh"
+  printf "printf 'G01\\\\topen\\\\nG02\\\\tclosed\\\\nopen_gaps %s\\\\n'\n" "$1" >"$REVAMP_GAPS_SCRIPT"
+  GAPS_SCRIPT="$REVAMP_GAPS_SCRIPT"
+}
+
+s26_good() {
+  METRICS_SH="$T/gauges.sh"
+  printf 'agentsview\nagentsview\nmac-dashboard\nagent-board\nagent-board\n' >"$METRICS_SH"
+  stub dotfiles-mac-dashboard <<<'exit "${DASH_RC:-0}"'
+  stub agent-board <<<'echo "{\"status\":\"${BOARD:-on}\"}"'
+  export REVAMP_LAST_SYNC="$T/last-sync" REVAMP_NOW_EPOCH=$STORY_NOW
+  echo "$STORY_NOW" >"$REVAMP_LAST_SYNC"
+  jq -n '{dashboards: {open_gaps: 3, read_at: "2026-12-07T12:00:00Z"}}' >"$DAILY_REPORT"
+}
+
+@test "S26 positive: five gauge lines, both viewers, a fresh send, a fresh block and the board" {
+  s26_good
+  run story_S26; [ "$status" -eq 0 ]
+  printf 'board-removed\n' >>"$REVAMP_DECISIONS"
+  BOARD=off run story_S26; [ "$status" -eq 0 ]
+}
+
+@test "S26 false success: comments only, an old send, no or stale block, or the board off is red" {
+  s26_good
+  sed 's/^/# /' "$METRICS_SH" >"$T/c" && mv "$T/c" "$METRICS_SH"
+  run story_S26; [ "$status" -eq 1 ]; [[ "$output" == *"0 dashboard gauge lines"* ]]
+  s26_good; echo "$((STORY_NOW - 9 * 86400))" >"$REVAMP_LAST_SYNC"
+  run story_S26; [ "$status" -eq 1 ]; [[ "$output" == *"over 7 days old"* ]]
+  s26_good; echo '{}' >"$DAILY_REPORT"
+  run story_S26; [ "$status" -eq 1 ]; [[ "$output" == *"no dashboards block"* ]]
+  s26_good; jq -n '{dashboards: {open_gaps: 3, read_at: "2026-12-05T12:00:00Z"}}' >"$DAILY_REPORT"
+  run story_S26; [ "$status" -eq 1 ]
+  s26_good
+  BOARD=off run story_S26; [ "$status" -eq 1 ]; [[ "$output" == *"board is off"* ]]
+}
+
+@test "S26 unavailable evidence: a viewer that does not answer is incomplete" {
+  s26_good
+  DASH_RC=1 run story_S26; [ "$status" -eq 2 ]; [[ "$output" == *"viewer does not answer"* ]]
+}
+
+@test "S27 only a printed 0 is green; one more open gap is red; a failed script is incomplete" {
+  gap_script 0; run story_S27; [ "$status" -eq 0 ]
+  gap_script 1; run story_S27; [ "$status" -eq 1 ]; [[ "$output" == *"1 open gaps: G01"* ]]
+  echo 'exit 2' >"$REVAMP_GAPS_SCRIPT"; run story_S27; [ "$status" -eq 2 ]
+  : >"$REVAMP_GAPS_SCRIPT"; run story_S27; [ "$status" -eq 2 ]
+}
+
+skill_record() { # jq filter on a checked 60-case record
+  SKILL_EVAL_DIR="$T/skill-eval"; mkdir -p "$SKILL_EVAL_DIR"
+  jq -n '{ranAt: "2026-12-01T10:00:00.000Z", grader: {agreement_pct: 90, labels: 30, labels_by: "person"},
+      summary: {skills: [1, 2, 3], repeats_per_case: 3, gain_points: 12, interval: [2, 22], pass3: {}},
+      answers: [range(60) | {skill: "s", id: .}]}' | jq "${1:-.}" >"$SKILL_EVAL_DIR/a.json"
+}
+
+@test "S28 positive: a fresh checked record is green and gives the gain" {
+  skill_record; run story_S28; [ "$status" -eq 0 ]
+  run skill_gain_points; [ "$status" -eq 0 ]; [ "$output" = "12 12" ]
+  skill_record '.summary.interval = [-1, 22]'; run skill_gain_points; [ "$output" = "12 9.99" ]
+}
+
+@test "S28 false success: no record, an old one, two skills or one try is red; an unchecked grader is incomplete" {
+  SKILL_EVAL_DIR="$T/none"
+  run story_S28; [ "$status" -eq 1 ]
+  skill_record '.ranAt = "2026-10-01T10:00:00.000Z"'; run story_S28; [ "$status" -eq 1 ]
+  skill_record '.summary.skills = [1, 2]'; run story_S28; [ "$status" -eq 1 ]
+  skill_record '.summary.repeats_per_case = 1'; run story_S28; [ "$status" -eq 1 ]
+  skill_record '.grader = "a-model-name"'; run story_S28; [ "$status" -eq 2 ]
+  skill_record '.grader.labels_by = "agent"'; run story_S28; [ "$status" -eq 2 ]
+  run skill_gain_points; [ "$status" -ne 0 ]
+  skill_record '.answers |= .[:23]'; run skill_gain_points; [ "$status" -ne 0 ]
+  echo 'not json' >"$SKILL_EVAL_DIR/b.json"; run story_S28; [ "$status" -eq 2 ]
+}
+
 # ------------------------------------------------------------------ metrics.sh (PostHog events)
 
 metrics_fixture() { # results file with every story id from STORIES.md; consent yes; a key; a curl stub
@@ -5307,6 +5384,7 @@ metrics_fixture() { # results file with every story id from STORIES.md; consent 
   printf 'phc_%s\n' "abcdefghijklmnopqrstuvwxyz0123456789ABCD" >"$M/key.txt"
   export REVAMP_TELEMETRY_DIR="$M/logs" REVAMP_KEY_FILE="$M/key.txt" REVAMP_LAST_SYNC="$M/last-sync"
   export REVAMP_NOW_EPOCH=1796650000 REVAMP_POSTHOG_URL="https://example.invalid/batch/"
+  gap_script 25
   # Each run reads its gh fixture again; the "GitHub read store" tests turn the 10-minute reuse back on.
   export REVAMP_GH_CACHE_TTL=0
   unset DO_NOT_TRACK AGENTBREW_TELEMETRY AGENTBREW_TELEMETRY_STATE AGENTBREW_TELEMETRY_SINK_FILE
@@ -6853,6 +6931,16 @@ hfb_weeks() { # "hook since until"...
   { printf 'hook\tsince\tuntil\n'; [ $# -eq 0 ] || printf '%s\n' "$@" | tr ' ' '\t'; } >"$T/home/.config/agentbrew/hook-report-only.tsv"
 }
 hfb_id() { bash "$REAL_DIR/hook-false-blocks.sh" list | awk -F'\t' -v n="$1" 'NR == n { print $1 }'; }
+
+@test "hook false blocks: a week older than the log retention cannot be read" {
+  export REVAMP_HOME="$T/home" REVAMP_NOW_EPOCH=1796650000 # 2026-12-07; the oldest kept day is 2026-11-07
+  hfb_row 2026-12-06T12:00:00.000Z other-hook
+  hfb_weeks "hook-a 2026-11-06 2026-11-12"
+  hfb ready hook-a; [ "$status" -eq 2 ]; [[ "$output" == *"before 2026-11-07"* ]]
+  hfb report; [ "$status" -eq 0 ]; [[ "$output" == *"not readable: log deleted"* ]]
+  hfb_weeks "hook-a 2026-11-07 2026-11-13"
+  hfb ready hook-a; [ "$status" -eq 0 ]; [[ "$output" == "hook-a: 0 false blocks in 0 would-blocks"* ]]
+}
 
 @test "hook false blocks: a report-only week turns a block into a logged would-block, then ends" {
   local lib="$REAL_DIR/../hooks/lib/verdict.sh" log="$T/home/.cache/agentbrew/hook-decisions.jsonl" id

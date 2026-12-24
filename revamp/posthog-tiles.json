@@ -3,9 +3,9 @@
   "tag": "revamp",
   "tiles": [
     {
-      "name": "Revamp: stories green (of 25)",
+      "name": "Revamp: stories green (of 28)",
       "order": 0,
-      "description": "How many of the 25 end-state stories pass, per day (max of the day's runs). Target 25. Source: revamp.gauge stories_green from revamp/metrics.sh.",
+      "description": "How many of the 28 end-state stories pass, per day (max of the day's runs). Target 28. Source: revamp.gauge stories_green from revamp/metrics.sh.",
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -33,8 +33,8 @@
           ],
           "goalLines": [
             {
-              "label": "Target: 25",
-              "value": 25
+              "label": "Target: 28",
+              "value": 28
             }
           ]
         }
@@ -60,7 +60,7 @@
         "kind": "DataTableNode",
         "source": {
           "kind": "HogQLQuery",
-          "query": "SELECT properties.story AS story, transform(properties.name, ['stories_green', 'undo_tags_on_origin', 'eval_only_commits_28d', 'goals_zero_skill_edits_28d', 'upkeep_weeks_reported', 'net_upkeep_pct_of_baseline', 'prs_merged_14d', 'prs_14d_closing_issue_pct', 'prs_14d_reviewed_pct', 'tasks_md_files_in_tooling', 'open_task_issues', 'task_issues_missing_fields', 'apps_with_npm_tasks_md', 'apps_on_issues', 'agentbrew_hook_brew_installed', 'npm_packages_deprecated', 'claude_hook_commands', 'claude_hook_commands_native', 'skills_missing_outside_claude', 'sync_delegates_left', 'launchagents_installed', 'ollama_launchagents_ours', 'careerbrew_py_files', 'job_search_parity_pass', 'upstream_contributions_merged', 'core_rows_old_path_left', 'plan_files_in_repos', 'plan_issues', 'daily_report_age_h', 'owner_minutes_week_4w', 'agent_envs_passing', 'restore_rehearsal_age_days', 'career_ops_pin_ok', 'worker_hosts_active', 'prs_merged_7d', 'pr_lead_time_median_h', 'main_ci_success_pct', 'change_fail_rate_7d_pct', 'main_breaks_7d', 'commits_7d_human', 'open_prs_older_7d', 'ci_runner_min_per_merge_7d', 'agent_hours_per_merge_7d', 'owner_decisions_open', 'owner_decisions_overdue', 'upkeep_baseline_weeks', 'daily_report_late_7d', 'hook_false_blocks_7d'], ['Stories green', 'Repos with an undo tag on GitHub', 'Eval-only commits, worst skill-week', 'Goals with no skill edit, 28 days', 'Weeks with an upkeep report', 'Upkeep, % of the start level', 'PRs merged, 14 days', 'PRs that close an issue, %', 'PRs with the saved reviews, %', 'TASKS.md files left in tooling', 'Open task issues', 'Task issues missing a field', 'Apps still on the npm tasks.md', 'Apps with tasks in GitHub Issues', 'Hook tool installed by brew (1 = yes)', 'Old npm packages marked deprecated', 'Claude hooks run by our scripts', 'Claude hooks run natively', 'Skills missing in other agents', 'Sync delegate files left', 'Background jobs (LaunchAgents) installed', 'Our Ollama background jobs', 'careerbrew Python files left', 'Job-search features at parity', 'Fixes merged upstream', 'Core rows left to move off the old path', 'Plan files kept in repos', 'Plans kept as issues', 'Daily report age, hours', 'Your minutes a week, 4-week mean', 'Agents with a recent pass', 'Days since restore rehearsal', 'career-ops pin includes the location fix (1 = yes)', 'Hosts with a worker on plan tasks (of 3)', 'PRs merged per week', 'PR lead time, median hours', 'Main-branch CI pass rate, %', 'DORA change fail rate, % (7 days)', 'Separate main-branch breaks, 7 days', 'Commits per week', 'Open PRs older than a week', 'CI runner minutes per merged PR', 'Agent hours per merged PR', 'Decisions waiting on you', 'Decisions past their due date', 'Baseline weeks before the first rule (of 8)', 'Missed daily report slots, 7 days', 'Hook false blocks, 7 days'], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY story, properties.name ORDER BY story, gauge"
+          "query": "SELECT properties.story AS story, transform(properties.name, ['stories_green', 'undo_tags_on_origin', 'eval_only_commits_28d', 'goals_zero_skill_edits_28d', 'upkeep_weeks_reported', 'net_upkeep_pct_of_baseline', 'prs_merged_14d', 'prs_14d_closing_issue_pct', 'prs_14d_reviewed_pct', 'tasks_md_files_in_tooling', 'open_task_issues', 'task_issues_missing_fields', 'apps_with_npm_tasks_md', 'apps_on_issues', 'agentbrew_hook_brew_installed', 'npm_packages_deprecated', 'claude_hook_commands', 'claude_hook_commands_native', 'skills_missing_outside_claude', 'sync_delegates_left', 'launchagents_installed', 'ollama_launchagents_ours', 'careerbrew_py_files', 'job_search_parity_pass', 'upstream_contributions_merged', 'core_rows_old_path_left', 'plan_files_in_repos', 'plan_issues', 'daily_report_age_h', 'owner_minutes_week_4w', 'agent_envs_passing', 'restore_rehearsal_age_days', 'career_ops_pin_ok', 'worker_hosts_active', 'dashboard_gauges', 'usage_gaps_open', 'skill_gain_points', 'prs_merged_7d', 'pr_lead_time_median_h', 'main_ci_success_pct', 'change_fail_rate_7d_pct', 'main_breaks_7d', 'commits_7d_human', 'open_prs_older_7d', 'ci_runner_min_per_merge_7d', 'agent_hours_per_merge_7d', 'owner_decisions_open', 'owner_decisions_overdue', 'upkeep_baseline_weeks', 'daily_report_late_7d', 'hook_false_blocks_7d'], ['Stories green', 'Repos with an undo tag on GitHub', 'Eval-only commits, worst skill-week', 'Goals with no skill edit, 28 days', 'Weeks with an upkeep report', 'Upkeep, % of the start level', 'PRs merged, 14 days', 'PRs that close an issue, %', 'PRs with the saved reviews, %', 'TASKS.md files left in tooling', 'Open task issues', 'Task issues missing a field', 'Apps still on the npm tasks.md', 'Apps with tasks in GitHub Issues', 'Hook tool installed by brew (1 = yes)', 'Old npm packages marked deprecated', 'Claude hooks run by our scripts', 'Claude hooks run natively', 'Skills missing in other agents', 'Sync delegate files left', 'Background jobs (LaunchAgents) installed', 'Our Ollama background jobs', 'careerbrew Python files left', 'Job-search features at parity', 'Fixes merged upstream', 'Core rows left to move off the old path', 'Plan files kept in repos', 'Plans kept as issues', 'Daily report age, hours', 'Your minutes a week, 4-week mean', 'Agents with a recent pass', 'Days since restore rehearsal', 'career-ops pin includes the location fix (1 = yes)', 'Hosts with a worker on plan tasks (of 3)', 'Plan lines that read a dashboard or the board', 'Open usage gaps (of 25)', 'Skill gain, points (whole cases)', 'PRs merged per week', 'PR lead time, median hours', 'Main-branch CI pass rate, %', 'DORA change fail rate, % (7 days)', 'Separate main-branch breaks, 7 days', 'Commits per week', 'Open PRs older than a week', 'CI runner minutes per merged PR', 'Agent hours per merged PR', 'Decisions waiting on you', 'Decisions past their due date', 'Baseline weeks before the first rule (of 8)', 'Missed daily report slots, 7 days', 'Hook false blocks, 7 days'], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY story, properties.name ORDER BY story, gauge"
         }
       }
     },
@@ -985,8 +985,104 @@
       "description": "Theory: we believe one worker per host (Claude, Codex, Kimi) keeps plan tasks moving without the owner starting each one (decisions H1, H2). Success: ≥ 3 (of 3). Pivot: < 2: the worker setup is not paying off, so drop to the hosts that work, record it in decisions.tsv, and fix the launch before adding hosts back. See revamp/METRICS.md."
     },
     {
-      "name": "Revamp health: PRs merged per week",
+      "name": "Revamp S26: see the plan run on my two dashboards and the board",
       "order": 28,
+      "query": {
+        "kind": "DataVisualizationNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'dashboard_gauges') AS dashboard_gauges FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
+        },
+        "display": "ActionsLineGraph",
+        "chartSettings": {
+          "xAxis": {
+            "column": "day"
+          },
+          "yAxis": [
+            {
+              "column": "dashboard_gauges",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "Plan lines that read a dashboard or the board"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "description": "Theory: we believe numbers from real sessions move the plan faster than pull-request counts. Success: ≥ 5. Pivot: < 3 on 22 January 2027: read the dashboards by hand on the daily page and drop the gauges. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S27: have 0 open usage gaps",
+      "order": 29,
+      "query": {
+        "kind": "DataVisualizationNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'usage_gaps_open') AS usage_gaps_open FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
+        },
+        "display": "ActionsLineGraph",
+        "chartSettings": {
+          "xAxis": {
+            "column": "day"
+          },
+          "yAxis": [
+            {
+              "column": "usage_gaps_open",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "Open usage gaps (of 25)"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "description": "Theory: we believe a written limit for each gap turns a dashboard into work. Success: ≤ 0. Pivot: > 9 on 8 February 2027: keep the top 5 gaps and close the rest as not worth it. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S28: know if agentbrew makes my agents better",
+      "order": 30,
+      "query": {
+        "kind": "DataVisualizationNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'skill_gain_points') AS skill_gain_points FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
+        },
+        "display": "ActionsLineGraph",
+        "chartSettings": {
+          "xAxis": {
+            "column": "day"
+          },
+          "yAxis": [
+            {
+              "column": "skill_gain_points",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "Skill gain, points (whole cases)"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "description": "Theory: we believe agentbrew's skills make an agent pass more cases. Success: ≥ 10 on 60 cases, low end of the 95% interval above 0, by 30 June 2027 (the owner still has to confirm this line). Pivot: < 5 on 60 cases: rewrite or remove each skill that gains nothing (the owner still has to confirm this line). See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp health: PRs merged per week",
+      "order": 31,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1018,7 +1114,7 @@
     },
     {
       "name": "Revamp health: PR lead time, median hours",
-      "order": 29,
+      "order": 32,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1050,7 +1146,7 @@
     },
     {
       "name": "Revamp health: Main-branch CI pass rate, %",
-      "order": 30,
+      "order": 33,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1082,7 +1178,7 @@
     },
     {
       "name": "Revamp health: DORA change fail rate, % (7 days)",
-      "order": 31,
+      "order": 34,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1114,7 +1210,7 @@
     },
     {
       "name": "Revamp health: Separate main-branch breaks, 7 days",
-      "order": 32,
+      "order": 35,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1146,7 +1242,7 @@
     },
     {
       "name": "Revamp health: Commits per week",
-      "order": 33,
+      "order": 36,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1178,7 +1274,7 @@
     },
     {
       "name": "Revamp health: Open PRs older than a week",
-      "order": 34,
+      "order": 37,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1210,7 +1306,7 @@
     },
     {
       "name": "Revamp health: CI runner minutes per merged PR",
-      "order": 35,
+      "order": 38,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1242,7 +1338,7 @@
     },
     {
       "name": "Revamp health: Agent hours per merged PR",
-      "order": 36,
+      "order": 39,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1274,7 +1370,7 @@
     },
     {
       "name": "Revamp health: Decisions waiting on you",
-      "order": 37,
+      "order": 40,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1306,7 +1402,7 @@
     },
     {
       "name": "Revamp health: Decisions past their due date",
-      "order": 38,
+      "order": 41,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1338,7 +1434,7 @@
     },
     {
       "name": "Revamp health: Hook false blocks, 7 days",
-      "order": 39,
+      "order": 42,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {

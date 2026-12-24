@@ -43,6 +43,8 @@ function fakeHome(): string {
       decision("selectors-pure", "block", "2026-10-15T10:00:00.000Z", ""),
     ].join("\n"),
   );
+  // A rotated log counts too; its rows still pass the window filter.
+  writeFileSync(join(cache, "hook-decisions.2026-10-15.jsonl"), decision("rotated-hook", "warn"));
   writeFileSync(
     join(cache, "mcp-health.json"),
     JSON.stringify({
@@ -82,7 +84,7 @@ describe("agentbrew metrics", () => {
       perfScript: join(import.meta.dirname, "..", "..", "templates", "scripts", "agent-perf.mjs"),
     });
     expect(metrics.agentTime).toMatchObject({ available: true, toolMs: 152_000, calls: 3, failures: 1 });
-    expect(metrics.hooks).toMatchObject({ available: true, decisions: 3, blocks: 2 });
+    expect(metrics.hooks).toMatchObject({ available: true, decisions: 4, blocks: 2, warns: 1 });
     expect(metrics.mcp).toEqual({ available: true, ok: 1, failing: 1, failingNames: ["corp-internal-mcp"] });
     expect(renderUsageText(metrics)).toContain("nothing is uploaded");
   });

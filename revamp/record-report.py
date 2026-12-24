@@ -1,4 +1,9 @@
-"""Record a verified publication of the private daily report."""
+"""Record a verified publication of the private daily report.
+
+record-report.py < report.json  writes the publication receipt.
+record-report.py --friction     prints how many tool failure groups came back
+                                since the last count (once a day, numbers only).
+"""
 import datetime
 import fcntl
 import json
@@ -10,7 +15,56 @@ import tempfile
 from pathlib import Path
 
 
+def friction_state_path():
+    return Path(os.getenv("REVAMP_FRICTION_STATE", "~/.local/state/revamp/friction-groups.json")).expanduser()
+
+
+def agentsview(*args):
+    # Its output holds failure text: read it here and never pass it on.
+    return subprocess.run(["agentsview", "friction", *args], capture_output=True, text=True,
+                          check=True, timeout=600).stdout
+
+
+def repeated_failures():
+    """Fingerprints (hashes) of the failure groups seen in two or more sessions."""
+    agentsview("run", "--json")  # builds the digests of the complete days that have none
+    found, cursor = set(), ""
+    while True:
+        page = json.loads(agentsview("patterns", "--json", "--kind", "error", "--limit", "1000",
+                                     *(["--cursor", cursor] if cursor else [])))
+        found.update(p["fingerprint"] for p in page["patterns"] or [] if p["session_count"] >= 2)
+        cursor = page.get("next_cursor")
+        if not cursor:
+            return found
+
+
+def friction():
+    path = friction_state_path()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = json.loads(path.read_text()) if path.exists() else {"date": "", "new_groups": 0, "seen": []}
+        today = datetime.date.today().isoformat()
+        if state["date"] != today:
+            found = repeated_failures()
+            state = dict(date=today, new_groups=len(found - set(state["seen"])),
+                         seen=sorted(found | set(state["seen"])))
+            with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
+                json.dump(state, out)
+            os.replace(out.name, path)
+    print(f"New repeated failure groups: {state['new_groups']}")
+
+
 def main():
+    if sys.argv[1:] == ["--friction"]:
+        try:
+            friction()
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+            sys.exit("New repeated failure groups: not available "
+                     "(run `agentsview friction run`; it offers to turn the Friction Log on)")
+        return
+    if sys.argv[1:]:
+        sys.exit("usage: record-report.py [--friction] (without it, pipe report.json)")
     try:
         url = subprocess.check_output(["bash", "-p", Path(__file__).with_name("report-url.bash")], text=True)
     except subprocess.CalledProcessError:

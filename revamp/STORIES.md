@@ -353,6 +353,9 @@ the last 7 days from `bash revamp/split-fixes.sh` (rule N10; see
 [`METRICS.md`](METRICS.md#daily-report-checks)). Include the output of
 `node revamp/actions-minutes.mjs`, warnings first
 ([Actions minutes](METRICS.md#actions-minutes)).
+Include the one line of `python3 revamp/record-report.py --friction`: the count
+of new repeated tool failure groups, and no failure text
+([Daily failure count](../docs/observability.md#daily-failure-count-owner-mac)).
 
 Set `REVAMP_DAILY_REPORT_URL` once in the settings file below. Before saving,
 prepare a private `report.json` from the planned report. Include every merged

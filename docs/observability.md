@@ -514,6 +514,30 @@ machine.
   from real installs will be on the performance dashboard (link: to be added
   with the telemetry timing events).
 
+## Daily failure count (owner Mac)
+
+The revamp daily report shows how many tool failure groups came back. The
+[publish steps](../revamp/STORIES.md#publish-the-s20-report) run it:
+
+```sh
+python3 revamp/record-report.py --friction
+# New repeated failure groups: 3
+```
+
+- **What it runs:** `agentsview friction run --json`, which builds the digest of
+  each complete day that has none, then `agentsview friction patterns --kind error`.
+- **A group** is one error pattern seen in two or more sessions. It is new the
+  first time it is counted, so the first count is the whole backlog.
+- **Once a day:** a second run on the same day prints the same count.
+- **Stays local:** the output is one number. `~/.local/state/revamp/friction-groups.json`
+  keeps the date, the count and pattern hashes, never failure text.
+- **Turn it on once:** the Friction Log is off by default in the viewer. Run
+  `agentsview friction run` in a terminal and answer yes. Until then the line
+  says `not available`.
+- **Read a group:** `agentsview friction patterns --kind error`, on this Mac only.
+- **Stop:** if most groups are noise after 14 days, drop the publish step and
+  set `[friction] enabled = false` in `~/.agentsview/config.toml`.
+
 ## Weekly metrics share (opt-in)
 
 The only data that can leave the machine. It is off by default, and it

@@ -172,4 +172,18 @@ describe("syncAiderRead with skillsOff", () => {
     }
     expect(readFileSync(config(), "utf-8")).not.toContain("handoff");
   });
+
+  it("warns about an off skill that read: already lists, and leaves the entry", () => {
+    saveState({ catalogVersion: "fixture", agents: [], skillsOff: { Handoff: "no use in 28 days" } });
+    const before = "read:\n  - ~/.agents/skills/handoff/SKILL.md\n";
+    writeFileSync(config(), before);
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      syncAiderRead({ dryRun: false, quiet: false, log: createLogger(false) });
+      expect(warn.mock.calls.join("\n")).toContain("~/.agents/skills/handoff/SKILL.md is still under read:");
+    } finally {
+      warn.mockRestore();
+    }
+    expect(readFileSync(config(), "utf-8").startsWith(before)).toBe(true);
+  });
 });

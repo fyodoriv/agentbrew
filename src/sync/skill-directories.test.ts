@@ -407,9 +407,23 @@ describe("Agentfile skillsOff", () => {
     skill(join(homedir(), ".codex", "skills"), "first-local-fixture");
 
     apply(f.owner, f.root, offLine);
-    await syncSkills({ quiet: true });
+    const output = await syncOutput();
+    expect(output).toContain(`skillsOff: first-local-fixture is still at ${own}`);
     expect(present(linked(".claude", "first-local-fixture"))).toBe(false);
     expect(lstatSync(own).isDirectory()).toBe(true);
+  });
+
+  it("names the skills an Agentfile turns on again", () => {
+    const f = fixture();
+    apply(f.owner, f.root, offLine);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // Entries that are not indented leave `skillsOff:` empty.
+      apply(f.owner, f.root, "skillsOff:\nfirst-local-fixture: no use in 28 days\n");
+      expect(warn.mock.calls.join("\n")).toContain("skillsOff: turning on again: first-local-fixture");
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("keeps the list when an additive project Agentfile has none", () => {

@@ -205,7 +205,7 @@ A false block is a call that a hook stopped and should not have. Each hook gets 
 1. Start the week: `bash revamp/hook-false-blocks.sh start <hook>`. For 7 days (UTC) the hook does not block. It logs each call it would have blocked as a `would-block` row in the hook decision log. The day after, it blocks again by itself.
 2. Mark each row. `bash revamp/hook-false-blocks.sh list` prints the rows with no mark: id, time, hook, session and the hook's message. The owner or a judge runs `bash revamp/hook-false-blocks.sh mark <id> right` (the block was correct) or `mark <id> wrong` (a false block). A judge adds `--by judge:<name>`.
 3. Read the result. `bash revamp/hook-false-blocks.sh report` prints one line per hook: its week, would-blocks, right, wrong, no mark, and its false-block count.
-4. Before a hook's M6 port starts, `bash revamp/hook-false-blocks.sh ready <hook>` must exit 0. It does when the week has ended and every row of it has a mark.
+4. Before a hook's M6 port starts, `bash revamp/hook-false-blocks.sh ready <hook>` must exit 0. It does when the week has ended and every row of it has a mark. It exits 2 for a week that starts over 30 days ago: log rotation may have deleted its rows, so start a new week.
 
 - The gauge `hook_false_blocks_7d` is the number of rows marked `wrong` in the last 7 days, over all hooks. Only this number is sent.
 - It is not readable before the first week starts, while a row of the last 7 days has no mark, or when a file is malformed. It is never sent as 0 then.

@@ -429,6 +429,15 @@ fn rotate_log(path: &Path, line: &str) {
     prune_rotated(path, stem);
 }
 
+/// `YYYY-MM-DD`, the only names that rotation makes and may delete.
+fn is_day(text: &str) -> bool {
+    text.len() == 10
+        && text
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() })
+}
+
 fn prune_rotated(path: &Path, stem: &str) {
     let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let Ok(entries) = fs::read_dir(dir) else { return };
@@ -444,7 +453,7 @@ fn prune_rotated(path: &Path, stem: &str) {
             .ok()
             .and_then(|at| at.elapsed().ok())
             .is_some_and(|age| age.as_secs() / 86_400 > ROTATED_DAYS);
-        if day.is_some_and(|day| day.len() == 10) && old {
+        if day.is_some_and(is_day) && old {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -484,6 +493,26 @@ mod tests {
         append_log(&log, new);
         assert_eq!(fs::read_to_string(&rotated).unwrap(), old);
         assert_eq!(fs::read_to_string(&log).unwrap(), format!("{new}{new}"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rotation_deletes_only_old_dated_logs() {
+        let dir = std::env::temp_dir().join(format!("agentbrew-prune-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let old = |name: &str| {
+            let file = fs::File::create(dir.join(name)).unwrap();
+            file.set_modified(UNIX_EPOCH).unwrap();
+            dir.join(name)
+        };
+        let dated = old("hook-decisions.2000-01-01.jsonl");
+        let backup = old("hook-decisions.backup-old.jsonl");
+        let fresh = dir.join("hook-decisions.2000-01-02.jsonl");
+        fs::write(&fresh, "x").unwrap();
+        prune_rotated(&dir.join("hook-decisions.jsonl"), "hook-decisions");
+        assert!(!dated.exists());
+        assert!(backup.exists());
+        assert!(fresh.exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 

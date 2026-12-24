@@ -71,3 +71,17 @@ for writer in jq printf; do
   cmp "$scratch/rotated.before" "$dir/hook-decisions.$today.jsonl"
   printf 'PASS (%s): a file from yesterday rotates once\n' "$writer"
 done
+
+# Only dated files are deleted, also when the log folder is a symlink.
+mkdir "$scratch/real-dir"
+ln -s "$scratch/real-dir" "$scratch/linked-dir"
+log="$scratch/linked-dir/hook-decisions.jsonl"
+printf '{"timestamp":"2000-01-01T10:00:00.000Z","hookId":"old"}\n' >"$log"
+for name in 1999-12-01 backup-old; do
+  echo old >"$scratch/real-dir/hook-decisions.$name.jsonl"
+  touch -t 199912010000 "$scratch/real-dir/hook-decisions.$name.jsonl"
+done
+run_verdict "$log" jq allow
+test ! -e "$scratch/real-dir/hook-decisions.1999-12-01.jsonl"
+test -e "$scratch/real-dir/hook-decisions.backup-old.jsonl"
+printf 'PASS: a symlinked log folder is pruned, an undated file stays\n'

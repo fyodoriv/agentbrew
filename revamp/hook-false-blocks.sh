@@ -102,6 +102,11 @@ for raw in sys.stdin.buffer:
 '
 }
 
+# The first UTC day whose rows are all still there: rotation deletes a log
+# file with no write for over 30 days (hooks/lib/log-decision.sh). An earlier
+# week cannot be read, so it is never reported as 0.
+oldest_kept() { day_of "$((NOW - 30 * 86400))"; }
+
 # rows() with the mark of each row: id, epoch, timestamp, hook, session, mark, reason.
 # mark is right, wrong or unmarked.
 joined() {
@@ -141,21 +146,24 @@ cmd_count() {
 }
 
 cmd_report() {
-  local s
+  local s oldest
   [ -e "$WEEKS" ] || { echo "no report-only week yet; start one: bash revamp/hook-false-blocks.sh start <hook>"; return 1; }
   s="$(summary)" || die "cannot read the report-only weeks, the hook log or the marks"
+  oldest="$(oldest_kept)" || die "cannot read the date"
   printf 'hook\tsince\tuntil\tstate\twould_blocks\tright\twrong\tunmarked\tfalse_blocks\n'
-  awk -F'\t' -v OFS='\t' 'NF { print $0, (($4 == "ended" && $8 == 0) ? $7 : "not readable yet") }' <<<"$s"
+  awk -F'\t' -v OFS='\t' -v oldest="$oldest" 'NF { print $0, (($2 < oldest) ? "not readable: log deleted" : ($4 == "ended" && $8 == 0) ? $7 : "not readable yet") }' <<<"$s"
 }
 
 cmd_ready() {
-  local hook="${1:-}" s line state total wrong unmarked since till
+  local hook="${1:-}" s line state total wrong unmarked since till oldest
   [ -n "$hook" ] || die "ready needs a hook id" 64
   [ -e "$WEEKS" ] || { echo "$hook: no report-only week yet"; return 1; }
   s="$(summary)" || die "cannot read the report-only weeks, the hook log or the marks"
   line="$(awk -F'\t' -v h="$hook" '$1 == h' <<<"$s")"
   [ -n "$line" ] || { echo "$hook: no report-only week yet"; return 1; }
   IFS=$'\t' read -r _ since till state total _ wrong unmarked <<<"$line"
+  oldest="$(oldest_kept)" || die "cannot read the date"
+  [[ ! "$since" < "$oldest" ]] || die "$hook: its report-only week starts $since, before $oldest, so rotation may have deleted its rows; start a new week"
   [ "$state" = ended ] || { echo "$hook: its report-only week ($since to $till) has not ended"; return 1; }
   [ "$unmarked" = 0 ] || { echo "$hook: $unmarked of $total would-blocks have no mark; see: bash revamp/hook-false-blocks.sh list --hook $hook"; return 1; }
   echo "$hook: $wrong false blocks in $total would-blocks ($since to $till)"

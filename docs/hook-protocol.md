@@ -451,7 +451,9 @@ appends one JSON line to `~/.cache/agentbrew/hook-decisions.jsonl`.
 
 - The first write of a UTC day moves a log that starts on an earlier day to
   `hook-decisions.<today>.jsonl`. It also deletes rotated files with no write
-  for over 30 days. Readers must read `hook-decisions*.jsonl`.
+  for over 30 days. Readers must read `hook-decisions*.jsonl`. So
+  `hook-false-blocks.sh ready` exits `2` for a week that starts over 30 days
+  ago.
 - `HOOK_DECISIONS_LOG` overrides the log path.
   `scripts/run-hook-fixtures.sh` and `scripts/verify-changed.sh` point it
   at a temp file, so fixture runs never touch the real log.

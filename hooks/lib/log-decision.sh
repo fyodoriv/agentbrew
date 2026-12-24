@@ -69,7 +69,7 @@ __rotate_log() {
   [ ! -e "$rotated" ] && ln "$__LOG_FILE" "$rotated" 2>/dev/null || return 0
   rm -f "$__LOG_FILE" 2>/dev/null || true
   name="${__LOG_FILE##*/}"
-  find "$__LOG_DIR" -maxdepth 1 -name "${name%.jsonl}.????-??-??.jsonl" -mtime +30 -delete 2>/dev/null || true
+  find "$__LOG_DIR/" -maxdepth 1 -name "${name%.jsonl}.[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].jsonl" -mtime +30 -delete 2>/dev/null || true
 }
 
 # Append a decision to the log. All fields except hookId, decision, and

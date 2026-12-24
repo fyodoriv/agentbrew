@@ -84,7 +84,7 @@ describe("agentbrew metrics", () => {
       perfScript: join(import.meta.dirname, "..", "..", "templates", "scripts", "agent-perf.mjs"),
     });
     expect(metrics.agentTime).toMatchObject({ available: true, toolMs: 152_000, calls: 3, failures: 1 });
-    expect(metrics.hooks).toMatchObject({ available: true, decisions: 3, blocks: 2 });
+    expect(metrics.hooks).toMatchObject({ available: true, decisions: 4, blocks: 2, warns: 1 });
     expect(metrics.mcp).toEqual({ available: true, ok: 1, failing: 1, failingNames: ["corp-internal-mcp"] });
     expect(renderUsageText(metrics)).toContain("nothing is uploaded");
   });

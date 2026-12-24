@@ -75,7 +75,7 @@ counts = collections.defaultdict(collections.Counter)
 total = 0
 # The live log and the rotated <name>.<date>.jsonl files beside it.
 stem = log_path[: -len(".jsonl")] if log_path.endswith(".jsonl") else log_path
-rotated = glob.glob(glob.escape(stem) + ".????-??-??.jsonl")
+rotated = glob.glob(glob.escape(stem) + ".[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].jsonl")
 for path in sorted(rotated) + [log_path]:
   with open(path) as f:
     for line in f:

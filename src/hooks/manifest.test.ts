@@ -39,7 +39,7 @@ function writeCanonical(root: string, body: string): void {
 // with `{"decision":"block"}` on stdout; a UserPromptSubmit or SessionStart
 // warn hook may add context instead of a stderr line (docs/hook-protocol.md).
 const VERDICT_EMITTERS: Record<string, RegExp> = {
-  block: /\bverdict_block\b|"decision"\s*:\s*"block"|decision:\s*"block"/u,
+  block: /\bverdict_(?:stop_)?block\b|"decision"\s*:\s*"block"|decision:\s*"block"/u,
   warn: /\bverdict_warn\b|additionalContext|systemMessage/u,
   mutate: /\bverdict_mutate\b/u,
 };

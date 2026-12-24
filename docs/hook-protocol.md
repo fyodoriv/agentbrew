@@ -444,6 +444,33 @@ to the host. Keep stdout empty on `Stop` because
 For missing or unsupported events, or if JSON encoding fails, the warning
 still reaches stderr and the helper attempts to log the decision.
 
+## Stop block limit
+
+A Stop block starts another turn. A hook that cannot be satisfied would do
+that without end, so three of them stop at three blocks for one open point.
+The fourth Stop goes through. The person sees a `Stop limit reached`
+warning (`systemMessage`), and the decision log gets a `warn` row that
+starts with `gave up`. The hosted gate still stops a bad merge.
+
+| Hook | One open point | What starts a new count |
+|---|---|---|
+| `verify-before-completion` | code edits with no passed check | a new code edit |
+| `a-pr-is-not-ready` | one PR, one problem (failing, behind, conflicts), one head commit | a push, another problem or another PR |
+| `goal-retro-before-stop` | an unfinished retro | a retro that passes, or another goal |
+
+A passed retro clears the `goal-retro-before-stop` count. A skill used after
+that opens a new point, so one long goal can see more than three blocks.
+
+`verdict_stop_block` in `hooks/lib/verdict.sh` counts the blocks of the
+first two hooks. It keeps one small file per chat and hook under
+`~/.local/state/agentbrew/stop-limit` (`HOOK_STOP_LIMIT_DIR` overrides it)
+and removes files older than 14 days. When it cannot write the file, it
+blocks only the first Stop of a continuation (`stop_hook_active`). In these
+two hooks, a [report-only week](#report-only-week) does not use up the
+limit. `goal-retro-before-stop` keeps its own counter in the goal state
+folder, and that counter also runs in a report-only week. A new Stop hook
+that can block more than once should use the helper.
+
 ## Decision log
 
 Each verdict helper calls `log_decision` in `hooks/lib/log-decision.sh`. It

@@ -75,6 +75,54 @@ verdict_block() {
   exit 2
 }
 
+# Most Stop blocks one chat gets for one open point (docs/hook-protocol.md
+# "Stop block limit").
+__VERDICT_STOP_MAX=3
+
+# End a Stop loop: show the warning to the person, log it and let the chat
+# stop. `systemMessage` does not start another turn.
+# Usage: verdict_stop_give_up "hookId" "what is still open"
+verdict_stop_give_up() {
+  local hook_id="$1"
+  local message="$2"
+  "${DOTFILES_JQ:-jq}" -nc --arg text "[hook $hook_id] Stop limit reached, so this chat may stop. The point is still open: $message" \
+    '{systemMessage: $text}' || true
+  verdict_warn "$hook_id" "$message"
+}
+
+# Block a Stop at most __VERDICT_STOP_MAX times for one open point, then give
+# up. A different `point` starts a new count. State: one small file per chat
+# and hook under HOOK_STOP_LIMIT_DIR, removed after 14 days. When that file
+# cannot be written, only the first Stop of a continuation blocks.
+# Usage: verdict_stop_block "hookId" "chat key" "point" "message"
+verdict_stop_block() {
+  local hook_id="$1" key="$2" point="$3" message="$4"
+  local dir="${HOOK_STOP_LIMIT_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agentbrew/stop-limit}"
+  local file sum saved="" count=0
+  # A report-only week never blocks, so it must not use up the limit.
+  __verdict_report_only "$hook_id" && verdict_block "$hook_id" "$message"
+  file="$dir/$hook_id.$(printf '%s' "$key" | cksum | tr ' ' '-')"
+  sum="$(printf '%s' "$point" | cksum | tr ' ' '-')"
+  if [ -f "$file" ]; then
+    read -r saved count <"$file" || true
+  else
+    find "$dir" -type f -mtime +14 -delete 2>/dev/null || true
+  fi
+  [ "$saved" = "$sum" ] || count=0
+  case "$count" in "" | *[!0-9]*) count=0 ;; esac
+  if [ "$count" -ge "$__VERDICT_STOP_MAX" ]; then
+    verdict_stop_give_up "$hook_id" "gave up after $__VERDICT_STOP_MAX blocks. $message"
+  fi
+  if ! { mkdir -p "$dir" && printf '%s %s\n' "$sum" $((count + 1)) >"$file"; } 2>/dev/null; then
+    case "${INPUT:-}" in
+      *'"stop_hook_active":true'*)
+        verdict_stop_give_up "$hook_id" "cannot count blocks in $dir. $message"
+        ;;
+    esac
+  fi
+  verdict_block "$hook_id" "$message"
+}
+
 # Keep stderr for diagnostics. Stop context would start another turn.
 # Usage: verdict_warn "hookId" "warning message"
 verdict_warn() {

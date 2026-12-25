@@ -16,6 +16,7 @@ mod json;
 mod native;
 mod pins;
 mod registered;
+mod scan;
 
 use std::env;
 use std::ffi::{OsStr, OsString};

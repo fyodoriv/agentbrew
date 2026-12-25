@@ -506,15 +506,12 @@ const STOP_HOOKS: [&str; 9] = [
     "verify-before-completion",
 ];
 
-fn stop_cases(id: &str, scratch: &Scratch) -> Vec<Case> {
+fn stop_cases(_: &str, scratch: &Scratch) -> Vec<Case> {
     let empty = scratch.path("work/transcript.jsonl");
     let empty = js(empty.to_str().unwrap());
-    // With an empty transcript, these four hooks need no scan of it.
-    let quick = ["goal-judges-before-stop", "goal-retro-before-stop", "goal-wait-needs-background", "perf-task-review"];
-    let with_file = if quick.contains(&id) || id == "always-on-watch-stop" { Front::Answers } else { Front::May };
     let mut cases = vec![
         case(
-            with_file,
+            Front::Answers,
             format!(r#"{{"session_id":"s-1","transcript_path":{empty},"cwd":"/w","hook_event_name":"Stop","stop_hook_active":false}}"#),
         ),
         case(
@@ -546,6 +543,105 @@ fn stop_cases(id: &str, scratch: &Scratch) -> Vec<Case> {
 #[test]
 fn stop_hooks_answer_as_their_scripts() {
     check_all(&STOP_HOOKS, &stop_cases, &|scratch| fs::write(scratch.path("work/transcript.jsonl"), "").unwrap());
+}
+
+const SCAN_HOOKS: [&str; 4] =
+    ["a-pr-is-not-ready", "owner-review-pr-needs-ask", "retry-failed-before-stop", "verify-before-completion"];
+
+fn said(role: &str, content: &str) -> String {
+    format!(r#"{{"type":"{role}","message":{{"role":"{role}","content":{content}}}}}"#)
+}
+
+fn tool_use(name: &str, input: &str) -> String {
+    said("assistant", &format!(r#"[{{"type":"tool_use","id":"t1","name":"{name}","input":{input}}}]"#))
+}
+
+fn tool_result(extra: &str, text: &str) -> String {
+    said("user", &format!(r#"[{{"type":"tool_result","tool_use_id":"t1"{extra},"content":{}}}]"#, js(text)))
+}
+
+/// A Stop event on a transcript with these rows, written to `name`.
+fn stop_on(scratch: &Scratch, name: &str, rows: &[String]) -> String {
+    let file = scratch.path("work").join(name);
+    fs::write(&file, rows.iter().map(|row| format!("{row}\n")).collect::<String>()).unwrap();
+    format!(
+        r#"{{"session_id":"s-1","transcript_path":{},"cwd":"/w","hook_event_name":"Stop","stop_hook_active":false}}"#,
+        js(file.to_str().unwrap())
+    )
+}
+
+#[test]
+fn a_transcript_with_nothing_to_check_is_answered_as_the_script_does() {
+    let files = Scratch::new();
+    let go = said("user", r#""go""#);
+    let done = said("assistant", r#"[{"type":"text","text":"Done."}]"#);
+    let read = tool_use("Read", r#"{"file_path":"/w/a.ts"}"#);
+    let note = tool_use("Write", r#"{"file_path":"/w/README.md","content":"x"}"#);
+    let sessions: [Vec<String>; 4] = [
+        vec![go.clone(), done.clone()],
+        vec![go.clone(), tool_use("Bash", r#"{"command":"git status"}"#), tool_result("", "clean"), done.clone()],
+        vec![go.clone(), read, tool_result(r#","is_error":false"#, "a"), done.clone()],
+        vec![go, note, tool_result("", "ok"), done],
+    ];
+    let events: Vec<String> =
+        sessions.iter().enumerate().map(|(n, rows)| stop_on(&files, &format!("clear-{n}.jsonl"), rows)).collect();
+    check_all(&SCAN_HOOKS, &|_, _| events.iter().map(|event| case(Front::Answers, event.clone())).collect(), &nothing);
+}
+
+#[test]
+fn a_transcript_with_a_possible_finding_reaches_the_script() {
+    let files = Scratch::new();
+    let go = said("user", r#""go""#);
+    let edit = tool_use("Edit", r#"{"file_path":"/w/a.ts","old_string":"1","new_string":"2"}"#);
+    let pr = tool_use("Bash", r#"{"command":"gh pr create --title x --body 'needs owner review'"}"#);
+    let failed = vec![go.clone(), tool_use("Bash", r#"{"command":"false"}"#), tool_result(r#","is_error":true"#, "boom")];
+    let waiting = vec![go.clone(), said("assistant", r#"[{"type":"text","text":"Ready for review."}]"#)];
+    let numbered = tool_use("Bash", r#"{"command":"ls"}"#).replace(r#""id":"t1""#, r#""id":5"#);
+    let escaped = go.replace("\"message\"", "\"mess\\u0061ge\"");
+    let mut hidden = failed.clone();
+    hidden.extend([escaped, said("assistant", r#"[{"type":"text","text":"Done."}]"#)]);
+    let plain = r#"{"type":"user","message":"hi"}"#.to_string();
+    let cases: [(&str, Vec<String>); 8] = [
+        ("retry-failed-before-stop", hidden),
+        ("owner-review-pr-needs-ask", vec![go.clone(), numbered]),
+        ("verify-before-completion", vec![plain]),
+        ("verify-before-completion", vec![go.clone(), edit]),
+        ("a-pr-is-not-ready", vec![go.clone(), pr.clone()]),
+        ("owner-review-pr-needs-ask", vec![go, pr]),
+        ("owner-review-pr-needs-ask", waiting),
+        ("retry-failed-before-stop", failed),
+    ];
+    for (n, (id, rows)) in cases.iter().enumerate() {
+        let event = stop_on(&files, &format!("finding-{n}.jsonl"), rows);
+        let scratch = Scratch::new();
+        let answer = native_in(&checks_dir(), id, &scratch, &[], event.as_bytes());
+        assert_eq!(answer.code, Some(UNDECIDED), "{id} {n}: {answer:?}");
+        assert!(answer.rows.is_empty(), "{id} {n}: {answer:?}");
+    }
+}
+
+/// Blank rows do not change a scan, so only the size sends this one to the script.
+#[test]
+fn a_transcript_over_the_size_limit_reaches_the_script() {
+    let scratch = Scratch::new();
+    let event = stop_on(&scratch, "big.jsonl", &[]);
+    fs::write(scratch.path("work/big.jsonl"), vec![b'\n'; 64 * 1024 * 1024 + 1]).unwrap();
+    for id in SCAN_HOOKS {
+        let answer = native_in(&checks_dir(), id, &scratch, &[], event.as_bytes());
+        assert_eq!(answer.code, Some(UNDECIDED), "{id}: {answer:?}");
+    }
+}
+
+#[test]
+fn an_answer_on_owner_review_clears_the_block_count() {
+    let scratch = Scratch::new();
+    let counter = scratch.path("home/.local/state/agentbrew/owner-review-pr-needs-ask/s-1.blocks");
+    fs::create_dir_all(counter.parent().unwrap()).unwrap();
+    fs::write(&counter, "2 #5\n").unwrap();
+    let event = stop_on(&scratch, "t.jsonl", &[]);
+    let answer = native_in(&checks_dir(), "owner-review-pr-needs-ask", &scratch, &[], event.as_bytes());
+    assert_eq!(answer.code, Some(0), "{answer:?}");
+    assert!(!counter.exists());
 }
 
 #[test]

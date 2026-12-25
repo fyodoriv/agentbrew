@@ -23,6 +23,7 @@ import {
   checkProjectMemorySync,
   claudeProjectDirToSlug,
   discoverClaudeProjectMemoryStores,
+  forgetAllMissingProjectMemoryStores,
   forgetMissingProjectMemoryStore,
   projectMemorySourceTag,
   resolveClaudeProjectsDir,
@@ -1032,6 +1033,37 @@ describe("stale file versions", () => {
 
     expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
     expect(second.result.results[1]).toMatchObject({ detail: "directory-missing" });
+  });
+
+  it("forgets every missing folder and other roots at once, after listing them", async () => {
+    const root = fixtureRoot();
+    const projects = join(root, "projects");
+    const otherRoot = join(root, "other-projects");
+    writeStore(projects, "-proj-alpha", { "fact.md": long("alpha") });
+    writeStore(projects, "-proj-beta", { "fact.md": long("beta") });
+    writeStore(projects, "-proj-gamma", { "fact.md": long("gamma") });
+    writeStore(otherRoot, "-tmp-delta", { "fact.md": long("delta") });
+    const { memoryClient } = fakeService();
+    await syncClaudeProjectMemories({ projectsDir: projects, client: memoryClient });
+    await syncClaudeProjectMemories({ projectsDir: otherRoot, client: memoryClient });
+    rmSync(join(projects, "-proj-beta"), { recursive: true });
+    rmSync(join(projects, "-proj-gamma", "memory"), { recursive: true });
+    rmSync(otherRoot, { recursive: true });
+    const before = readProjectMemorySyncLedger()!;
+    const listed = { missing: ["-proj-gamma", "-proj-beta"], otherRoots: ["-tmp-delta"], busy: [] };
+
+    expect(() => forgetAllMissingProjectMemoryStores({ projectsDir: join(root, "nowhere") })).toThrow(/not there/u);
+    mkdirSync(join(root, "wrong"));
+    expect(() => forgetAllMissingProjectMemoryStores({ projectsDir: join(root, "wrong") })).toThrow(/belongs/u);
+    expect(forgetAllMissingProjectMemoryStores({ projectsDir: projects, dryRun: true })).toEqual(listed);
+    expect(readProjectMemorySyncLedger()).toEqual(before);
+
+    expect(forgetAllMissingProjectMemoryStores({ projectsDir: projects })).toEqual(listed);
+
+    expect(Object.values(readProjectMemorySyncLedger()!.stores).map((store) => store.projectFolder)).toEqual([
+      "-proj-alpha",
+    ]);
+    expect(checkProjectMemorySync({ projectsDir: projects }).missingFolders).toBeUndefined();
   });
 
   it("does not let a missing project from another projects root block cleanup", async () => {

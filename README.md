@@ -746,7 +746,14 @@ Sync prints it.
 This removes the store's ledger entry and leaves its saved rows in recall.
 The next sync can clean up old rows in other projects, including rows whose
 text was also in the missing folder. If the folder returns, sync discovers it
-again. Sync skips project folders that are symbolic links. A known project
+again.
+
+To forget all missing folders at once, run
+`agentbrew memory sync-projects --forget-all-missing`. It lists what it forgets,
+including the entries of other projects roots. Add `--dry-run` to list them
+first. `agentbrew memory doctor` shows this command while cleanup is paused.
+
+Sync skips project folders that are symbolic links. A known project
 replaced by a link pauses cleanup too, whether the link works or not.
 
 `--check`, a `--quiet` run and `agentbrew memory doctor` count the missing

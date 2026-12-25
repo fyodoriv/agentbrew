@@ -42,6 +42,7 @@ import {
 import { memoryMaintainMarkerPath, resolveMemoryBackupsDir, resolveMemoryDbPath } from "../memory/paths.js";
 import {
   checkProjectMemorySync,
+  forgetAllMissingProjectMemoryStores,
   forgetMissingProjectMemoryStore,
   type ProjectMemorySyncCheck,
   type ProjectMemorySyncResult,
@@ -115,6 +116,7 @@ interface ProjectMemorySyncCommandOptions {
   json?: boolean;
   check?: boolean;
   forgetMissing?: string;
+  forgetAllMissing?: boolean;
 }
 
 function presentProjectMemoryCheck(result: ProjectMemorySyncCheck, options: ProjectMemorySyncCommandOptions): void {
@@ -224,7 +226,28 @@ function presentProjectMemorySync(result: ProjectMemorySyncResult, options: Proj
   }
 }
 
+function runForgetAllMissing(options: ProjectMemorySyncCommandOptions): void {
+  const result = forgetAllMissingProjectMemoryStores({ dryRun: options.dryRun });
+  if (options.json) {
+    printJson({ ...result, dryRun: options.dryRun ?? false });
+    return;
+  }
+  const verb = options.dryRun ? "would forget" : "forgot";
+  console.log(`memory-sync: ${verb} ${result.missing.length} missing project folders`);
+  for (const folder of result.missing) console.log(`memory-sync:   ${folder}`);
+  if (result.otherRoots.length > 0) {
+    console.log(`memory-sync: ${verb} ${result.otherRoots.length} entries of other projects roots`);
+    for (const folder of result.otherRoots) console.log(`memory-sync:   ${folder}`);
+  }
+  for (const folder of result.busy) console.log(`memory-sync:   busy, kept: ${folder}`);
+  if (result.missing.length > 0) console.log(`memory-sync: ${FORGET_MISSING_WARNING}`);
+}
+
 async function runProjectMemorySyncCommand(options: ProjectMemorySyncCommandOptions): Promise<void> {
+  if (options.forgetAllMissing) {
+    runForgetAllMissing(options);
+    return;
+  }
   if (options.forgetMissing !== undefined) {
     forgetMissingProjectMemoryStore(options.forgetMissing);
     if (options.json) printJson({ forgotten: true });
@@ -654,7 +677,13 @@ export function registerMemoryCommands(program: Command): void {
       new Option(
         "--forget-missing <project-folder>",
         `Remove a missing store from the sync ledger. ${FORGET_MISSING_WARNING}`,
-      ).conflicts(["check", "dryRun", "force"]),
+      ).conflicts(["check", "dryRun", "force", "forgetAllMissing"]),
+    )
+    .addOption(
+      new Option(
+        "--forget-all-missing",
+        `Forget every missing store and other projects roots' entries; list them. ${FORGET_MISSING_WARNING}`,
+      ).conflicts(["check", "force"]),
     )
     .action(runProjectMemorySyncCommand);
 

@@ -81,11 +81,17 @@ check "Test 5a (subshell cd → make check)" "$(last_row | jq -e '.key=="make ch
 run_hook "$(bash_payload "node $REPO/scripts/agent-perf.mjs report --all")" >/dev/null
 check "Test 5b (script path → file name)" "$(last_row | jq -e '.key=="node agent-perf.mjs"' >/dev/null && echo 0 || echo 1)"
 
-# Test 6: Agent and Skill keys; a subagent row carries agent_type.
-run_hook "$(jq -nc --arg cwd "$REPO" '{hook_event_name:"PostToolUse",session_id:"s1",cwd:$cwd,tool_name:"Agent",agent_type:"Explore",tool_input:{subagent_type:"Explore",prompt:"find the secret"},duration_ms:9}')" >/dev/null
+# Test 6: Agent and Skill keys; a subagent row (it has agent_id) carries agent_type.
+run_hook "$(jq -nc --arg cwd "$REPO" '{hook_event_name:"PostToolUse",session_id:"s1",cwd:$cwd,tool_name:"Agent",agent_id:"a1",agent_type:"Explore",tool_input:{subagent_type:"Explore",prompt:"find the secret"},duration_ms:9}')" >/dev/null
 check "Test 6a (agent key)" "$(last_row | jq -e '.key=="agent:Explore" and .agent=="Explore"' >/dev/null && echo 0 || echo 1)"
 run_hook "$(jq -nc --arg cwd "$REPO" '{hook_event_name:"PostToolUse",session_id:"s1",cwd:$cwd,tool_name:"Skill",tool_input:{skill:"ship-it",args:"x"},duration_ms:9}')" >/dev/null
 check "Test 6b (skill key)" "$(last_row | jq -e '.key=="skill:ship-it"' >/dev/null && echo 0 || echo 1)"
+
+run_hook "$(jq -nc --arg cwd "$REPO" '{hook_event_name:"PostToolUse",session_id:"s1",cwd:$cwd,tool_name:"Skill",agent_id:"a-private-id",tool_input:{skill:"ship-it"},duration_ms:9}')" >/dev/null
+check "Test 6c (only agent_id → a fixed word, no id)" "$(last_row | jq -e '.agent=="subagent" and (tostring|contains("a-private-id")|not)' >/dev/null && echo 0 || echo 1)"
+
+run_hook "$(jq -nc --arg cwd "$REPO" '{hook_event_name:"PreToolUse",session_id:"s1",cwd:$cwd,tool_name:"Skill",agent_type:"reviewer",tool_input:{skill:"ship-it"}}')" >/dev/null
+check "Test 6d (--agent main chat: agent_type without agent_id → main)" "$(last_row | jq -e '.agent==null' >/dev/null && echo 0 || echo 1)"
 
 # Test 7: other events and broken input → exit 0 and no new row.
 BEFORE=$(wc -l <"$(log_file)")

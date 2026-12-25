@@ -97,6 +97,7 @@ vi.mock("../memory/pack-reconcile.js", () => ({
 
 vi.mock("../memory/project-sync.js", () => ({
   checkProjectMemorySync: vi.fn(() => ({ stores: 1, stale: 0, status: "ok" })),
+  forgetAllMissingProjectMemoryStores: vi.fn(() => ({ missing: ["-proj-beta"], otherRoots: ["-tmp-x"], busy: [] })),
   forgetMissingProjectMemoryStore: vi.fn(),
   syncClaudeProjectMemories: vi.fn(async () => ({
     stores: 1,
@@ -677,6 +678,14 @@ describe("registerMemoryCommands", () => {
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("and 1 more"));
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("--forget-missing='-proj-beta'"));
     takeFinding();
+  });
+
+  it("forgets all missing folders with one command and lists them", async () => {
+    await buildProgram().parseAsync(["node", "test", "memory", "sync-projects", "--forget-all-missing", "--dry-run"]);
+
+    expect(console.log).toHaveBeenCalledWith("memory-sync: would forget 1 missing project folders");
+    expect(console.log).toHaveBeenCalledWith("memory-sync:   -proj-beta");
+    expect(console.log).toHaveBeenCalledWith("memory-sync:   -tmp-x");
   });
 
   it("names the missing folder and the command in a quiet run", async () => {

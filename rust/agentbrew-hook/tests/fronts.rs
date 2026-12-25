@@ -824,3 +824,73 @@ fn a_hook_with_no_front_is_undecided_in_only_mode() {
     assert_eq!(aside.code, Some(UNDECIDED));
     assert!(aside.stdout.is_empty() && aside.stderr.is_empty() && aside.rows.is_empty());
 }
+
+/// Commands that skill-scoped-limits reads only after it rebuilds them.
+#[test]
+fn a_rebuilt_command_reaches_the_skill_limits_script() {
+    let cases_for = |_: &str, _: &Scratch| -> Vec<Case> {
+        let mut cases: Vec<Case> = [
+            "en>&1v",
+            "print>&2env",
+            "env\\x",
+            "tsc --wa>&1tch",
+            "tsc -->&1-watch",
+            "e<&->&1nv",
+            "np>&1m i",
+        ]
+        .iter()
+        .map(|command| case(Front::StepsAside, bash_call(command)))
+        .collect();
+        cases.push(case(Front::Answers, bash_call("git status 2>&1")));
+        cases.push(case(
+            Front::May,
+            r#"{"session_id":"s-1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":true}}"#,
+        ));
+        cases
+    };
+    check_all(&["skill-scoped-limits"], &cases_for, &nothing);
+}
+
+#[test]
+fn a_skill_call_in_the_transcript_reaches_the_skill_limits_script() {
+    let files = Scratch::new();
+    let plain = tool_use("Skill", r#"{"skill":"review"}"#);
+    let escaped = plain.replace(r#""Skill""#, r#""\u0053kill""#);
+    for (name, row) in [("plain.jsonl", plain), ("escaped.jsonl", escaped)] {
+        let file = files.path("work").join(name);
+        fs::write(&file, format!("{row}\n")).unwrap();
+        let transcript = js(file.to_str().unwrap());
+        let call = |tool: &str| {
+            format!(
+                r#"{{"session_id":"s-1","transcript_path":{transcript},"hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{{"file_path":"/w/a.ts","content":"x"}}}}"#
+            )
+        };
+        let mut question = case(Front::StepsAside, call("AskUserQuestion"));
+        question.env.push(("AGENTBREW_UNATTENDED", "1".to_string()));
+        let cases = [case(Front::StepsAside, call("Edit")), case(Front::StepsAside, call("Write")), question];
+        let failures = check_hook("skill-scoped-limits", &cases, &nothing);
+        assert!(failures.is_empty(), "{name}: {}", failures.join("\n"));
+    }
+}
+
+/// A transcript with rows, or a reply that is not short: the script must decide.
+#[test]
+fn a_stop_with_text_to_read_reaches_the_later_stop_scripts() {
+    let files = Scratch::new();
+    let rows = [said("user", r#""go""#), said("assistant", r#"[{"type":"text","text":"Done."}]"#)];
+    let with_rows = stop_on(&files, "rows.jsonl", &rows);
+    let long = format!(
+        r#"{{"session_id":"s-1","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":{}}}"#,
+        js(&"word ".repeat(30))
+    );
+    for (id, event) in [
+        ("closeout-before-stop", with_rows.clone()),
+        ("judge-plain-language-stop", with_rows),
+        ("judge-plain-language-stop", long),
+    ] {
+        let scratch = Scratch::new();
+        let answer = native_in(&checks_dir(), id, &scratch, &[], event.as_bytes());
+        assert_eq!(answer.code, Some(UNDECIDED), "{id}: {answer:?}");
+        assert!(answer.rows.is_empty(), "{id}: {answer:?}");
+    }
+}

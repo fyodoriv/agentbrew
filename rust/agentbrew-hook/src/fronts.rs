@@ -1148,20 +1148,52 @@ fn has_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|window| window == needle)
 }
 
-/// Words that a shell limit of skill-scoped-limits needs in the command.
-fn may_hit_a_shell_limit(command: &str) -> bool {
-    let text = unquoted(command);
+/// `text` without each `>&1` or `<&-`, as the script's `[<>]&[0-9-]+` removes
+/// them. The text on the two sides then joins.
+fn without_fd_redirects(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(['<', '>']) {
+        let (head, tail) = rest.split_at(at);
+        out.push_str(head);
+        let target = tail[1..].strip_prefix('&');
+        let after = target.map(|target| target.trim_start_matches(|c: char| c.is_ascii_digit() || c == '-'));
+        match (target, after) {
+            (Some(target), Some(after)) if after.len() < target.len() => rest = after,
+            _ => {
+                out.push_str(&tail[..1]);
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn has_a_limit_word(text: &str) -> bool {
     // `--watch`, the installers and `npm run dev`, then the credential reads.
-    any_in(&text, &["--watch", "npm", "yarn", "bun", "pip", "brew", "printenv", "security"])
+    any_in(text, &["--watch", "npm", "yarn", "bun", "pip", "brew", "printenv", "security"])
         || (text.contains("auth") && text.contains("token"))
-        || (text.contains('$') && any_in(&text, &["echo", "printf"]))
+        || (text.contains('$') && any_in(text, &["echo", "printf"]))
         || text.split(|c: char| c.is_ascii_whitespace() || ";&|()<>{}".contains(c)).any(|word| word == "env")
+}
+
+/// Words that a shell limit of skill-scoped-limits needs in the command. The
+/// script turns each backslash pair into a space, so such a command goes to it.
+/// It then removes the descriptor redirects, so the words are tested both ways.
+fn may_hit_a_shell_limit(command: &str) -> bool {
+    if command.contains('\\') {
+        return true;
+    }
+    let text = without(command, &QUOTES);
+    has_a_limit_word(&text) || has_a_limit_word(&without_fd_redirects(&text))
 }
 
 /// A skill limit comes from a `Skill` call in the transcript.
 fn no_skill_call(cx: &Cx) -> Step<()> {
     let Some(path) = transcript_file(cx)? else { return Ok(()) };
-    scan_transcript(&path, |bytes| !has_bytes(bytes, b"\"Skill\""))
+    // A `\u00` escape can spell the name in other bytes.
+    scan_transcript(&path, |bytes| !has_bytes(bytes, b"\"Skill\"") && !has_bytes(bytes, b"\\u00"))
 }
 
 fn skill_scoped_limits(cx: &Cx) -> Step<Decision> {
@@ -1170,7 +1202,10 @@ fn skill_scoped_limits(cx: &Cx) -> Step<Decision> {
     if cx.s(&["hook_event_name"])? == "PreToolUse" {
         match cx.s(&["tool_name"])?.as_str() {
             "Bash" => {
-                if may_hit_a_shell_limit(&cx.s(&["tool_input", "command"])?) {
+                // The script fails on a command that is `true`.
+                if matches!(cx.value(&["tool_input", "command"])?, Value::Bool(true))
+                    || may_hit_a_shell_limit(&cx.s(&["tool_input", "command"])?)
+                {
                     return fallback();
                 }
             }

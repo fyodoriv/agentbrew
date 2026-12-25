@@ -100,7 +100,8 @@ claims with the git ref `refs/claims/<task>` on `origin`:
 The assignee (`gh issue edit N --add-assignee @me`) stays as a hint for people.
 The `next-task` and `task-ops` skills come from `tasksmd/tasks.md` and claim
 with that assignee command. The hook `issue-assignee-claim` runs the claim
-first ([details](hook-protocol.md#claim-before-an-assignee-claim)).
+first ([details](hook-protocol.md#claim-before-an-assignee-claim)). The hook is
+off by default and works in Claude Code only.
 
 ## API
 

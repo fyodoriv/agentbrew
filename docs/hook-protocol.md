@@ -627,15 +627,30 @@ Claude Code) runs the [`task-claim`](task-backend-contract.md#claim-a-task)
 skill's claim before that command:
 
 - A won claim lets the command run, and tells the agent its claim session.
-- It blocks the command when another session holds the issue, when the claim
-  cannot run, or when the issue number is not a literal.
+- It blocks the command when another session holds the issue or the claim
+  cannot run. It then releases the claims that the same command had taken.
+- It also blocks when it would have to guess: a variable issue number (as in a
+  loop), repository, assignee or `cd` folder, a folder that does not exist yet,
+  or `gh` behind a command such as `sudo` or `xargs`. Run `gh issue edit` on
+  its own, with literal values.
 - `--remove-assignee @me` releases the session's claim.
 - A subagent claims as `<session>.<agent>`, so sibling subagents do not share
   one claim.
 - It acts only in a repo whose task backend is `github-issues`, and only when
-  `task-claim` is installed. With `--repo`, the claim goes to that repo.
+  `task-claim` is installed. The claim goes to the repo of the issue URL,
+  `-R`/`--repo` or `GH_REPO`, else to `origin`. It needs push access there:
+  where you can assign but not push, the command is blocked.
 - If you claimed with `--session <id>`, prefix the command with
   `TASK_CLAIM_SESSION=<id>`.
+
+The hook writes or releases the claim before the permission system approves
+the `gh` command. So the claim stays for 240 minutes after a denial or a failed
+`gh` call, and a denied `--remove-assignee` still releases it. End a claim that
+you do not need from a checkout of that repo:
+
+```sh
+node ~/.claude/skills/task-claim/scripts/task-claim.mjs release <N> --session <id>
+```
 
 It does not see a `gh api` assignment. Turn it on with
 `- issue-assignee-claim` under `enabled:` in

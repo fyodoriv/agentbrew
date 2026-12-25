@@ -67,7 +67,7 @@ Calibrate your audit depth to the project size:
 
 ## Task Backend
 
-Detect the repo's task backend by checking for `.tasksmd.json` at the git root. If it declares `backend: github-issues`, file findings as GitHub Issues via `tasks create` instead of appending to TASKS.md. Otherwise, append to TASKS.md as usual.
+Find the task backend as the `detect-task-backend` skill's `references/declaration-order.md` says (`Agentfile.yaml` comes first). File findings there; write `TASKS.md` only for `tasks-md`.
 
 ## Steps 1–6 — Gather, health, sweeps, write tasks
 

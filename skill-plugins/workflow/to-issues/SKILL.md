@@ -18,7 +18,7 @@ A dependency-ordered list of tasks where each task is:
 
 ## Task Backend
 
-Detect the repo's task backend by checking for `.tasksmd.json` at the git root. If it declares `backend: github-issues`, file tasks as GitHub Issues via `tasks create`. Otherwise, append to TASKS.md as usual.
+Find the task backend as the `detect-task-backend` skill's `references/declaration-order.md` says (`Agentfile.yaml` comes first). File tasks there; write `TASKS.md` only for `tasks-md`.
 
 ## Step 1: Read the source
 

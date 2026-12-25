@@ -441,6 +441,18 @@ hooks:
     sourceRule: shared-rules.md "Task queues" (one task source per repo)
     agents: ["claude-code", "codex"]
 
+  - id: issue-assignee-claim
+    description: Claim an issue with task-claim before gh issue edit --add-assignee @me, and block it when another session holds it
+    event: PreToolUse
+    matcher: Bash
+    script: checks/issue-assignee-claim.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: 'docs/task-backend-contract.md "Claim a task"'
+    agents: ["claude-code"]
+    defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
+    isolate: true  # it reaches the remote and has its own deadline
+
   - id: generated-targets
     description: Block Write/Edit to files agentbrew sync generates (rules files, generated hook entries) and name the source file
     event: PreToolUse

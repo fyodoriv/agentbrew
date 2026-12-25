@@ -624,6 +624,47 @@ the context with the order to continue it first, from a draft PR's
 turns it back on). It stays silent for other prompts, for a repo with no open
 work, and on machines without `wrap-up`. Installing `wrap-up` is the opt-in.
 
+## Claim before an assignee claim
+
+`next-task` and `task-ops` claim an issue with
+`gh issue edit <N> --add-assignee @me`. All agents share one login, so that
+does not stop a second session. `issue-assignee-claim` (PreToolUse on Bash,
+Claude Code) runs the [`task-claim`](task-backend-contract.md#claim-a-task)
+skill's claim before that command:
+
+- A won claim lets the command run, and tells the agent its claim session.
+- It blocks the command when another session holds the issue or the claim
+  cannot run. It then releases the claims that the same command had taken.
+- It reads only one plain command:
+  `[cd <literal folder> &&] gh issue edit <numbers> --add-assignee @me`, then
+  an optional pipe or redirect. It refuses a real assignee edit in any other
+  shape (a chain, loop, subshell, substitution, `sh -c`, `sudo`, `xargs`).
+  Quoted text, comments and here-document bodies are not edits.
+  A prefix of `GH_REPO=` or `TASK_CLAIM_SESSION=` is plain.
+- `--remove-assignee @me` releases the session's claim.
+- A subagent claims as `<session>.<agent>`, so sibling subagents do not share
+  one claim.
+- It acts only in a repo whose task backend is `github-issues`, and only when
+  `task-claim` is installed. The claim goes to the repo of the issue URL,
+  `-R`/`--repo` or `GH_REPO`, else to `origin`. It needs push access there:
+  where you can assign but not push, the command is blocked.
+- If you claimed with `--session <id>`, prefix the command with
+  `TASK_CLAIM_SESSION=<id>`.
+
+The hook writes or releases the claim before the permission system approves
+the `gh` command. So the claim stays for 240 minutes after a denial or a failed
+`gh` call, and a denied `--remove-assignee` still releases it. End a claim that
+you do not need from a checkout of that repo:
+
+```sh
+node ~/.claude/skills/task-claim/scripts/task-claim.mjs release <N> --session <id>
+```
+
+It does not see a `gh api` assignment. Turn it on with
+`- issue-assignee-claim` under `enabled:` in
+`~/.config/agentbrew/hooks-overlay/manifest.yaml`. Bypass once with
+`HOOK_BYPASS_ISSUE_ASSIGNEE_CLAIM=1`.
+
 ## Goal setting
 
 Claude Code's built-in `/goal <condition>` fires `UserPromptSubmit`, and the

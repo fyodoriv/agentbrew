@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentBrewState } from "../types.js";
-import { probeMemoryToolsList } from "./mcp-client.js";
+import { probeMemoryConnection, probeMemoryToolsList } from "./mcp-client.js";
 import { prepareMemoryForMcpSync } from "./sync-hooks.js";
 
 function state(enabled: boolean): AgentBrewState {
@@ -43,6 +43,7 @@ describe("prepareMemoryForMcpSync", () => {
       installLaunchAgents: () => ({ installed: true, changed: false }),
       initializeHealthy: vi.fn(async () => false),
       waitUntilHealthy,
+      recheck: async () => "refused",
       kickstart,
     });
 
@@ -113,6 +114,7 @@ describe("prepareMemoryForMcpSync", () => {
       initializeHealthy: vi.fn(async () => true),
       toolsListHealthy,
       waitUntilHealthy,
+      recheck: async () => "refused",
       kickstart,
     });
 
@@ -218,7 +220,7 @@ describe("prepareMemoryForMcpSync", () => {
     }
 
     const refused: typeof fetch = async () => {
-      throw new Error("ECONNREFUSED");
+      throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } });
     };
     const silent: typeof fetch = (_input, init) =>
       new Promise<Response>((_resolve, reject) => {
@@ -279,6 +281,7 @@ describe("prepareMemoryForMcpSync", () => {
         installLaunchAgents: () => ({ installed: true, changed: false }),
         initializeHealthy: vi.fn(async () => false),
         waitUntilHealthy: vi.fn(async () => false),
+        recheck: async () => "refused",
         kickstart: vi.fn(),
       }),
     ).rejects.toThrow("shared memory MCP unavailable");
@@ -302,22 +305,24 @@ describe("prepareMemoryForMcpSync", () => {
     expect(kickstart).toHaveBeenCalledTimes(0);
   });
 
-  it("still kickstarts once when tools/list never answers", async () => {
+  it("does not kickstart a daemon whose tools/list never answers", async () => {
     const daemon = slowToolsListFetch(Number.POSITIVE_INFINITY);
     const kickstart = vi.fn();
 
-    await prepareMemoryForMcpSync(state(true), {
+    const outcome = prepareMemoryForMcpSync(state(true), {
       launchAgentSupported: () => true,
       installLaunchAgents: () => ({ installed: true, changed: false }),
       initializeHealthy: vi.fn(async () => true),
       toolsListHealthy: async () =>
         (await probeMemoryToolsList({ fetchImpl: daemon.fetchImpl, timeoutMs: 20, sleep: async () => {} })).ok,
       waitUntilHealthy: vi.fn(async () => true),
+      recheck: () => probeMemoryConnection({ fetchImpl: daemon.fetchImpl, timeoutMs: 20 }),
       kickstart,
     });
+    await expect(outcome).rejects.toThrow("shared memory MCP unavailable");
 
-    expect(daemon.toolsListCalls()).toBe(3);
-    expect(kickstart).toHaveBeenCalledTimes(1);
+    expect(daemon.toolsListCalls()).toBe(4);
+    expect(kickstart).toHaveBeenCalledTimes(0);
   });
 });
 

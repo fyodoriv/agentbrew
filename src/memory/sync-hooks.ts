@@ -10,8 +10,10 @@ import {
 import {
   createFetchMemoryMcpClient,
   type MemoryBootstrapProbe,
+  type MemoryConnection,
   mcpInitializeHealthy,
   probeMemoryBootstrapProfile,
+  probeMemoryConnection,
   probeMemoryToolsList,
   waitForMemoryMcpHealthy,
 } from "./mcp-client.js";
@@ -22,7 +24,7 @@ import { type MemoryRoundTrip, probeMemoryRoundTrip } from "./round-trip.js";
 const BOOTSTRAP_PROBE_TIMEOUT_MS = 15_000;
 /** With the probes around it, keeps an unreachable daemon under 15 s of sync. */
 const SYNC_HEALTH_WAIT_MS = 8_000;
-const SYNC_INITIALIZE_TIMEOUT_MS = 5_000;
+const SYNC_PROBE_TIMEOUT_MS = 5_000;
 
 export interface PrepareMemoryDeps {
   launchAgentSupported?: () => boolean;
@@ -39,6 +41,8 @@ export interface PrepareMemoryDeps {
   toolsListHealthy?: () => Promise<boolean>;
   readinessHealthy?: () => Promise<boolean>;
   waitUntilHealthy?: () => Promise<boolean>;
+  /** Asked before a restart: is the connection refused, or only slow? */
+  recheck?: () => Promise<MemoryConnection>;
   kickstart?: () => boolean | undefined;
   /** Run after an upgrade restart: store, recall and delete one synthetic record. */
   roundTrip?: () => Promise<MemoryRoundTrip>;
@@ -110,7 +114,11 @@ async function blockedUpgradeWarning(
 /**
  * Sync waits a few seconds only. An upgraded job keeps the full wait, because
  * a failure there rolls the job back. A job that sync has just started is not
- * restarted: that drops the start in progress.
+ * restarted (that drops the start in progress), even when launchd failed to
+ * load it: the next sync sees an unchanged job and tries again.
+ *
+ * Any other job is restarted only when it refuses the connection. A timeout can
+ * be a busy daemon, and `kickstart -k` would cut off its write.
  */
 async function reachDaemon(
   job: { changed?: boolean; daemonRestarted?: boolean; upgradeBackup?: string },
@@ -124,6 +132,11 @@ async function reachDaemon(
   const justStarted = job.daemonRestarted ?? job.changed ?? false;
   if (await (justStarted ? waitUntilHealthy() : readinessHealthy())) return true;
   if (!supported || (justStarted && !upgraded)) return false;
+  if (!upgraded) {
+    const recheck = deps.recheck ?? (() => probeMemoryConnection({ timeoutMs: SYNC_PROBE_TIMEOUT_MS }));
+    const connection = await recheck();
+    if (connection !== "refused") return connection === "ok";
+  }
   // `false` means no restart happened, so there is nothing to wait for.
   if ((deps.kickstart ?? kickstartMemoryDaemon)() === false && !upgraded) return false;
   return waitUntilHealthy();
@@ -142,8 +155,8 @@ export async function prepareMemoryForMcpSync(
   const supported = (deps.launchAgentSupported ?? memoryLaunchAgentSupported)();
   const install = deps.installLaunchAgents ?? (() => installMemoryLaunchAgents({ upgradeOlderShape: true }));
   const initializeHealthy =
-    deps.initializeHealthy ?? (() => mcpInitializeHealthy({ timeoutMs: SYNC_INITIALIZE_TIMEOUT_MS }));
-  // Retries before the kickstart below: `kickstart -k` kills a busy but healthy daemon.
+    deps.initializeHealthy ?? (() => mcpInitializeHealthy({ timeoutMs: SYNC_PROBE_TIMEOUT_MS }));
+  // Retries, so one slow tools/list does not fail a busy but healthy daemon.
   const toolsListHealthy = deps.toolsListHealthy ?? (async () => (await probeMemoryToolsList()).ok);
   const readinessHealthy =
     deps.readinessHealthy ??

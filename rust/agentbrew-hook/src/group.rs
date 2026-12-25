@@ -71,7 +71,7 @@ pub fn run(ids: &[String]) -> ExitCode {
         }
     }
     args.extend(rest.iter().map(OsString::from));
-    crate::start_bash(&args, Some(event))
+    crate::start_bash(&args, Some(event), rest)
 }
 
 #[cfg(test)]

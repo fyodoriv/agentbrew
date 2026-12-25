@@ -100,15 +100,17 @@ pub struct Hook {
     pub matcher: Option<String>,
     /// The deployed script name without `.sh`: the `run <id>` argument.
     pub script: String,
+    /// `block`, `warn`, `mutate` or `allow`.
+    pub verdict: String,
 }
 
-/// Reads the `- id:` entries and their `event`, `matcher` and `script` fields.
+/// Reads the `- id:` entries and their `event`, `matcher`, `script` and `verdict` fields.
 pub fn parse_manifest(text: &str) -> Vec<Hook> {
-    let mut hooks = Vec::new();
-    let mut current: Option<(String, Option<String>, Option<String>, Option<String>)> = None;
-    let mut flush = |entry: Option<(String, Option<String>, Option<String>, Option<String>)>| {
-        if let Some((id, Some(event), matcher, Some(script))) = entry {
-            hooks.push(Hook { id, event, matcher, script });
+    let mut hooks: Vec<Hook> = Vec::new();
+    let mut current: Option<Hook> = None;
+    let mut flush = |entry: Option<Hook>| {
+        if let Some(hook) = entry.filter(|hook| !hook.event.is_empty() && !hook.script.is_empty()) {
+            hooks.push(hook);
         }
     };
     for line in text.lines() {
@@ -118,18 +120,26 @@ pub fn parse_manifest(text: &str) -> Vec<Hook> {
         }
         if let Some(id) = trimmed.strip_prefix("- id:") {
             flush(current.take());
-            current = Some((value(id), None, None, None));
+            current = Some(Hook {
+                id: value(id),
+                event: String::new(),
+                matcher: None,
+                script: String::new(),
+                verdict: String::new(),
+            });
             continue;
         }
         let Some(entry) = current.as_mut() else { continue };
         if let Some(v) = trimmed.strip_prefix("event:") {
-            entry.1 = Some(value(v));
+            entry.event = value(v);
         } else if let Some(v) = trimmed.strip_prefix("matcher:") {
-            entry.2 = Some(value(v));
+            entry.matcher = Some(value(v));
+        } else if let Some(v) = trimmed.strip_prefix("verdict:") {
+            entry.verdict = value(v);
         } else if let Some(v) = trimmed.strip_prefix("script:") {
             let path = value(v);
             let name = path.rsplit('/').next().unwrap_or(&path);
-            entry.3 = Some(name.strip_suffix(".sh").unwrap_or(name).to_string());
+            entry.script = name.strip_suffix(".sh").unwrap_or(name).to_string();
         }
     }
     flush(current);
@@ -457,6 +467,7 @@ pub fn run_bench(
             event: group.event.clone(),
             matcher: group.matcher.clone(),
             script: String::new(),
+            verdict: String::new(),
         };
         let fixture = (!SESSION_EVENTS.contains(&group.event.as_str()))
             .then(|| fixture_event(&as_hook, &work, &transcript))
@@ -636,6 +647,7 @@ hooks:
                 event: "PreToolUse".into(),
                 matcher: Some("Bash".into()),
                 script: "no-git-add-all".into(),
+                verdict: String::new(),
             }
         );
         assert_eq!(hooks[1].script, "perf-record");
@@ -676,6 +688,7 @@ hooks:
             event: event.into(),
             matcher: matcher.map(Into::into),
             script: "x".into(),
+            verdict: String::new(),
         };
         let work = Path::new("/scratch/work \"q\"");
         let t = Path::new("/scratch/t.jsonl");
@@ -694,11 +707,11 @@ hooks:
     #[test]
     fn session_hooks_and_missing_scripts_are_skipped() {
         let dir = Path::new("/no/such/dir");
-        let session = Hook { id: "s".into(), event: "SessionStart".into(), matcher: None, script: "s".into() };
+        let session = Hook { id: "s".into(), event: "SessionStart".into(), matcher: None, script: "s".into(), verdict: String::new() };
         assert!(skip_reason(&session, dir).unwrap().contains("once per session"));
-        let missing = Hook { id: "m".into(), event: "Stop".into(), matcher: None, script: "m".into() };
+        let missing = Hook { id: "m".into(), event: "Stop".into(), matcher: None, script: "m".into(), verdict: String::new() };
         assert_eq!(skip_reason(&missing, dir).as_deref(), Some("script not deployed"));
-        let future = Hook { id: "f".into(), event: "Elicitation".into(), matcher: None, script: "f".into() };
+        let future = Hook { id: "f".into(), event: "Elicitation".into(), matcher: None, script: "f".into(), verdict: String::new() };
         assert!(skip_reason(&future, dir).unwrap().contains("no fixture"));
     }
 

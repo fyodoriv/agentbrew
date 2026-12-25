@@ -9,6 +9,7 @@
 //! Contract: docs/hook-protocol.md "Native entry point" and "Native fronts".
 
 mod bench;
+mod deadline;
 mod fronts;
 mod group;
 mod json;
@@ -24,6 +25,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::time::Instant;
 
 /// The release job sets AGENTBREW_HOOK_VERSION to the release tag's version.
 const VERSION: &str = match option_env!("AGENTBREW_HOOK_VERSION") {
@@ -67,6 +69,9 @@ Usage:
                              1-minute load average is above <n>.
   agentbrew-hook --version   Print the version.
   agentbrew-hook --help      Print this help.
+
+A hook that passes the time limit of its command in ~/.claude/settings.json is
+stopped before the agent gives up on it. A guard on PreToolUse then exits 2.
 
 Scripts folder: $AGENTBREW_HOOK_SCRIPTS_DIR, else ~/.claude/codeassist/hooks-scripts.
 AGENTBREW_HOOK_NATIVE=0 always runs the script. AGENTBREW_HOOK_NATIVE=only never
@@ -180,6 +185,13 @@ fn run_dotfiles(id: &str) -> ExitCode {
         return fail(EXIT_NOT_FOUND, "run-dotfiles needs an absolute HOME");
     };
     let script = script_path(&home.join(".config/dotfiles/hooks"), id);
+    if let Some(limit) = deadline::limit() {
+        if script.is_file() {
+            let started = Instant::now();
+            let event = deadline::read_event(None);
+            return deadline::run(Command::new(&script), event, &[id.to_string()], &limit, started);
+        }
+    }
     let error = Command::new(&script).exec();
     fail(EXIT_NOT_FOUND, &format!("cannot start {}: {error}", script.display()))
 }
@@ -209,7 +221,7 @@ fn run(id: &str) -> ExitCode {
             return ExitCode::from(native::EXIT_UNDECIDED);
         }
     }
-    start_bash(&[script.into_os_string()], read)
+    start_bash(&[script.into_os_string()], read, &[id.to_string()])
 }
 
 fn native_mode() -> String {
@@ -218,10 +230,15 @@ fn native_mode() -> String {
 
 /// Replaces this process with `bash <args>`: a hook script, or the dispatcher.
 /// `args` starts with that script. `read` is the stdin that a front has taken;
-/// bash gets it again.
-fn start_bash(args: &[OsString], read: Option<Vec<u8>>) -> ExitCode {
+/// bash gets it again. `ids` are the hooks that bash runs. A command with a
+/// known time limit keeps this process as the parent ([`deadline`]).
+fn start_bash(args: &[OsString], read: Option<Vec<u8>>, ids: &[String]) -> ExitCode {
     let mut bash = Command::new("bash");
     bash.args(args);
+    if let Some(limit) = deadline::limit() {
+        let started = Instant::now();
+        return deadline::run(bash, deadline::read_event(read), ids, &limit, started);
+    }
     let script = Path::new(&args[0]);
     match read {
         None => {}

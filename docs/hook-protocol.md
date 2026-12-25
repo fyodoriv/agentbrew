@@ -1922,10 +1922,12 @@ run-group <id>...` runs the group itself:
    own process. A front only allows or bypasses, prints nothing and exits 0,
    so an answered check needs nothing else. Its log row is the script's row.
 2. When every check has an answer, it exits 0. No `bash` starts.
-3. At the first check with no answer, it replaces itself with
+3. At the first check with no answer, it starts
    `bash <scripts folder>/dispatch.sh --front <itself> <the rest>` and passes
-   the event on. So the order, the first block, the merged output and rewritten
-   input stay the dispatcher's own.
+   the event on. It replaces itself with that `bash`, or stays as its parent
+   when the command has a time limit ([Late hooks](#late-hooks)). So the
+   order, the first block, the merged output and rewritten input stay the
+   dispatcher's own.
 
 A check after the first unanswered one is asked by the dispatcher, one process
 each. `AGENTBREW_HOOK_NATIVE=0` and `=only` work as for `run`: `only` exits 75
@@ -1935,6 +1937,32 @@ a group that needs a script exits 127.
 The code is `rust/agentbrew-hook/src/group.rs`, and
 `rust/agentbrew-hook/tests/group.rs` compares it with `dispatch.sh`.
 
+## Late hooks
+
+An agent ignores a hook that passes its time limit, and the tool call runs with
+no check. So `run`, `run-group` and `run-dotfiles` end before that limit.
+
+- **Limit:** the `timeout` of the same command in Claude Code's
+  `settings.json` (`CLAUDE_CONFIG_DIR`, else `~/.claude`). A command with no
+  `timeout` has 600 s. A command that the settings do not hold, or an `async`
+  one, has no deadline and runs as before.
+- **Deadline:** the limit minus 10 s, or minus a fifth of a shorter limit
+  (50 s for 60 s, 12 s for 15 s).
+- **At the deadline:** the runner stops the hook's process group.
+- **Guard on `PreToolUse`:** exit 2. The message names the late check and says
+  what to do. A group is a guard when one of its checks has `verdict: block`.
+  A hook that the built-in manifest does not know, such as a dotfiles or
+  overlay hook, counts as a guard.
+- **Other hooks and events:** exit 0 and one line that names the late check.
+  Exit 2 on `Stop` would loop the agent, and on `UserPromptSubmit` it would
+  drop the prompt.
+- **Log:** one row with `decision` `block` or `warn` and a `reason` that starts
+  with `late: `. `agentbrew metrics` counts these rows.
+
+With a deadline the runner stays as the parent of the script. `dispatch.sh`
+writes the check it runs to the file in `AGENTBREW_HOOK_PROGRESS`. The code is
+`rust/agentbrew-hook/src/deadline.rs`.
+
 ## Native entry point
 
 `agentbrew-hook` is one native binary that runs a hook. Its source is
@@ -1942,13 +1970,14 @@ The code is `rust/agentbrew-hook/src/group.rs`, and
 
 `agentbrew-hook run <id>` first asks the hook's [native front](#native-fronts)
 for a verdict. A front gives only the cheap allow and bypass verdicts. For
-every other event the binary replaces itself with
-`bash <scripts folder>/<id>.sh`. The script gets the same stdin, stdout,
+every other event the binary runs
+`bash <scripts folder>/<id>.sh` in its own place, or as its parent when the
+command has a time limit ([Late hooks](#late-hooks)). The script gets the same stdin, stdout,
 stderr and environment as a direct `bash` call. So it reads the same hook
 event and gives the same verdict.
 
-`agentbrew-hook run-dotfiles <id>` replaces itself with the executable
-`~/.config/dotfiles/hooks/<id>.sh`. Its shebang selects the interpreter.
+`agentbrew-hook run-dotfiles <id>` runs the executable
+`~/.config/dotfiles/hooks/<id>.sh`, in its own place or under a deadline. Its shebang selects the interpreter.
 There is no shell wrapper. The script keeps its own path for helper lookups.
 This command ignores the deploy folder and any native front with the same ID.
 It requires an absolute `HOME` and the same ID format as `run`.

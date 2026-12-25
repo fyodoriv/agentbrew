@@ -42,14 +42,19 @@ describe("browser rules — three-browser model (#322)", () => {
     expect(browserTasks).toMatch(/never raise or focus a window/i);
   });
 
+  it("gives an Orca session without the orca-cli skill a browser route", () => {
+    expect(instructions).toContain("- Outside Orca, or without `orca-cli`, `agent-browser`.");
+  });
+
   it.each([
-    { context: "In an Orca session", skill: "orca-cli" },
-    { context: "Outside Orca", skill: "agent-browser" },
-  ])("routes ordinary browser requests $context to $skill only", ({ context, skill }) => {
+    { context: "In an Orca session", skills: ["`orca-cli`"] },
+    // The fallback line names `orca-cli` as the missing skill, then the route.
+    { context: "Outside Orca", skills: ["`orca-cli`", "`agent-browser`"] },
+  ])("routes ordinary browser requests $context with one line", ({ context, skills }) => {
     const routes = instructions.split("\n").filter((line) => line.startsWith(`- ${context}`));
     expect(routes).toHaveLength(1);
     const browserSkills = routes[0].match(/`(?:orca-cli|agent-browser)`/gu);
-    expect(browserSkills).toEqual([`\`${skill}\``]);
+    expect(browserSkills).toEqual(skills);
     expect(browserTasks).toContain("For ordinary browser work, follow **Browser work** in the agent instructions.");
   });
 });

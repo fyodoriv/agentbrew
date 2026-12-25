@@ -267,12 +267,16 @@ skills you want. Use `--local` for the current project's `.agents/skills`.
 Orca writes the shared copies and links for the agents it detects.
 Outside Orca on Linux, put `orca-ide` on your `PATH`.
 `agentbrew sync --only skills` asks Orca to refresh existing bundled copies
-for your user and current project. Orca keeps customized copies and reports
+for your user and current project. This includes a guide installed only for Claude.
+Orca keeps customized copies and reports
 skips. If Orca cannot refresh its skills, Agentbrew warns and continues syncing.
 To inspect a skip or verify the match, run
 `orca skills update --all --dry-run`. Add `--local` for project copies.
 See the [browser routing rule](templates/AGENTS.md#browser-work) for which
 skill to use in each session.
+
+`agentbrew catalog show <name>` previews a skill. The preview skips a
+`SKILL.md` that links outside its skill folder.
 
 To verify handoff in OpenHands, install it with `agentbrew install handoff`
 and run `bash revamp/agent-check.sh openhands` from an agentbrew checkout.

@@ -231,11 +231,7 @@ function behavioralCoverage(repoRoot: string, draft: ArtifactDraft): string[] {
 function isPromptfooCoveredArtifact(draft: ArtifactDraft): boolean {
   return (
     (draft.kind === "instruction-template" && draft.sourcePath === "templates/AGENTS.md") ||
-    (draft.kind === "command" &&
-      [
-        "src/cli-commands/storybook-screenshot/storybook-screenshot.md",
-        "src/cli-commands/jenkins-cli/jenkins-status.md",
-      ].includes(draft.sourcePath))
+    (draft.kind === "command" && ["src/cli-commands/jenkins-cli/jenkins-status.md"].includes(draft.sourcePath))
   );
 }
 

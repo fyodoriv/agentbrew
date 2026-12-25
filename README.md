@@ -237,7 +237,6 @@ agentbrew install modern-web-guidance     # browser compatibility, modernization
 agentbrew install orca-cli                # guide bundled with your installed Orca CLI
 agentbrew install context7                # live library docs MCP (recommended, all agents)
 agentbrew install sourcegraph             # enterprise code search MCP (token + instance URL)
-agentbrew install storybook-screenshot    # catalog CLI command + package binary
 agentbrew install --recommended           # recommended skills + MCP + rules, in one shot
 agentbrew install agent-usage-guard       # a Claude Code plugin from the catalog, pinned to a commit
 agentbrew install verify-everything       # a bundle: a named group of catalog items, installed together

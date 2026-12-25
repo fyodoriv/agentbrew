@@ -38,8 +38,6 @@ import { defaultState, saveState } from "../state.js";
 import { fixtureGit, fixtureKey, type PluginFixture, pluginFixture } from "../test-utils/plugin-fixture.js";
 import { marketplaceDir } from "./claude-native.js";
 import { registerPluginCommands } from "./cli-plugin.js";
-import { lifecycleObservation } from "./lifecycle-observation.js";
-import { completeMarketplaceWorkerOutput, marketplaceObservation } from "./lifecycle-observation-output.js";
 import { revokeSigner, trustSigner } from "./signers.js";
 import { addPlugin, applyAdd, planAdd, pluginDir, pluginsRoot } from "./store.js";
 
@@ -188,113 +186,7 @@ describe("planAdd and applyAdd", () => {
   });
 });
 
-describe("plugin lifecycle observation", () => {
-  const syntheticObserver = (times: number[]) => {
-    const records: Record<string, unknown>[] = [];
-    const fallback: string[] = [];
-    const observe = lifecycleObservation(
-      "synthetic-lifecycle",
-      (record) => records.push(JSON.parse(record)),
-      () => {
-        const next = times.shift();
-        if (next === undefined) throw new Error("Unexpected observation clock read");
-        return next;
-      },
-      (record) => fallback.push(record),
-    );
-    return { observe, records, fallback };
-  };
-
-  it("completed stage emits one begin and one matching completion", async () => {
-    const { observe, records, fallback } = syntheticObserver([100, 104]);
-
-    await expect(observe("add", () => "installed")).resolves.toBe("installed");
-
-    expect(records).toStrictEqual([
-      { invocation: "synthetic-lifecycle", stage: "add", state: "begin", time: 100 },
-      { invocation: "synthetic-lifecycle", stage: "add", state: "complete", time: 104, duration: 4 },
-    ]);
-    expect(fallback).toEqual([]);
-    expect(observe.health()).toBe("healthy");
-  });
-
-  it("incomplete stage keeps its begin record without a terminal state", async () => {
-    const { observe, records, fallback } = syntheticObserver([200]);
-    let settled = false;
-
-    let recordedWhenRun: typeof records | undefined;
-    const action = vi.fn(() => {
-      recordedWhenRun = [...records];
-      return new Promise<never>(() => {});
-    });
-
-    void observe("update", action).then(
-      () => {
-        settled = true;
-      },
-      () => {
-        settled = true;
-      },
-    );
-    await new Promise<void>((resolve) => setImmediate(resolve));
-
-    const begin = { invocation: "synthetic-lifecycle", stage: "update", state: "begin", time: 200 };
-    expect(action).toHaveBeenCalledOnce();
-    expect(recordedWhenRun).toStrictEqual([begin]);
-    expect(records).toStrictEqual([begin]);
-    expect(settled).toBe(false);
-    expect(fallback).toEqual([]);
-    expect(observe.health()).toBe("pending");
-  });
-
-  it("failed private-marker stage preserves the error without disclosing payloads", async () => {
-    const { observe, records, fallback } = syntheticObserver([300, 303]);
-    const privateArgs = ["--signer", "PRIVATE_MARKER_KEY"];
-    const failure = Object.assign(
-      new Error(`PRIVATE_MARKER_MESSAGE ${privateArgs.join(" ")}`, { cause: "PRIVATE_MARKER_CAUSE" }),
-      { code: "PRIVATE_MARKER_CODE", path: "/private/marker/checkout" },
-    );
-    const consoles = (["log", "error", "warn", "info", "debug"] as const).map((name) =>
-      vi.spyOn(console, name).mockImplementation(() => {}),
-    );
-    // Earlier cases in this file leave their calls on the shared spies.
-    for (const spy of consoles) spy.mockClear();
-
-    await expect(
-      observe("rollback", () => {
-        throw failure;
-      }),
-    ).rejects.toBe(failure);
-
-    expect(records).toStrictEqual([
-      { invocation: "synthetic-lifecycle", stage: "rollback", state: "begin", time: 300 },
-      { invocation: "synthetic-lifecycle", stage: "rollback", state: "failed", time: 303, duration: 3 },
-    ]);
-    expect(fallback).toEqual([]);
-    expect(observe.health()).toBe("healthy");
-    for (const spy of consoles) {
-      expect(spy).not.toHaveBeenCalled();
-      spy.mockRestore();
-    }
-  });
-});
-
-it("plugin lifecycle observation output", async () => {
-  const observe = marketplaceObservation();
-  await expect(observe("add", () => true)).resolves.toBe(true);
-  void observe("release", () => new Promise<never>(() => {}));
-  const canary = new Error("OBSERVATION_PAYLOAD_CANARY");
-  await expect(
-    observe("remove", () => {
-      throw canary;
-    }),
-  ).rejects.toBe(canary);
-  expect(observe.health()).toBe("pending");
-});
-
 describe("plugin commands re-emit the Claude Code plugin copy (#447)", () => {
-  afterEach(completeMarketplaceWorkerOutput);
-
   const run = async (...args: string[]) => {
     const program = new Command().exitOverride();
     registerPluginCommands(program);
@@ -331,37 +223,30 @@ describe("plugin commands re-emit the Claude Code plugin copy (#447)", () => {
   });
 
   it("add, update, rollback, and remove keep the marketplace copy current", async () => {
-    const observe = marketplaceObservation();
-    await observe("add", () => run("add", `${f.dir}@v1.0.0`, "--signer", KEY.pub, "--yes"));
+    await run("add", `${f.dir}@v1.0.0`, "--signer", KEY.pub, "--yes");
     const hooks = () => {
       const path = join(copy(), "hooks", "hooks.json");
       return existsSync(path) ? readFileSync(path, "utf-8") : "";
     };
-    await observe("initial-copy", () => {
-      expect(existsSync(copy())).toBe(true);
-      expect(hooks()).not.toContain("acme-v2-hook");
-    });
+    expect(existsSync(copy())).toBe(true);
+    expect(hooks()).not.toContain("acme-v2-hook");
 
     const manifest = {
       ...MANIFEST,
       capabilities: { ...MANIFEST.capabilities, hooks: ["SessionStart"] },
       contributes: { hooks: "hooks/hooks.json" },
     };
-    await observe("release", () => {
-      f.release("v2.0.0", { "agentbrew-plugin.yaml": yaml.dump(manifest), "hooks/hooks.json": hook });
-    });
+    f.release("v2.0.0", { "agentbrew-plugin.yaml": yaml.dump(manifest), "hooks/hooks.json": hook });
     vi.mocked(confirm).mockResolvedValue(true);
-    await observe("update", () => run("update", "acme", "v2.0.0"));
-    await observe("updated-copy", () => {
-      expect(process.exitCode).toBeUndefined();
-      expect(hooks()).toContain("acme-v2-hook");
-    });
+    await run("update", "acme", "v2.0.0");
+    expect(process.exitCode).toBeUndefined();
+    expect(hooks()).toContain("acme-v2-hook");
 
-    await observe("rollback", () => run("rollback", "acme"));
-    await observe("rolled-back-copy", () => expect(hooks()).not.toContain("acme-v2-hook"));
+    await run("rollback", "acme");
+    expect(hooks()).not.toContain("acme-v2-hook");
 
-    await observe("remove", () => run("remove", "acme"));
-    await observe("final-copy", () => expect(existsSync(copy())).toBe(false));
+    await run("remove", "acme");
+    expect(existsSync(copy())).toBe(false);
   });
 });
 

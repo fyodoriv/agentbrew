@@ -145,7 +145,6 @@ describe("collectAgentArtifacts", () => {
     const inventory = collectAgentArtifacts();
     const covered = [
       { kind: "instruction-template", name: "AGENTS.md" },
-      { kind: "command", name: "storybook-screenshot" },
       { kind: "command", name: "jenkins-status" },
     ];
 

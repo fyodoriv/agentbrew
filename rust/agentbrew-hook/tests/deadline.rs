@@ -18,15 +18,22 @@ impl Drop for Scratch {
     }
 }
 
+/// A limit that a loaded test runner can meet: the deadline is 8 s.
+const LIMIT: u32 = 10;
+
 /// A home with the command in Claude's settings under a limit of `timeout` seconds.
 fn scratch(name: &str, args: &[&str], timeout: u32) -> Scratch {
+    scratch_on("PreToolUse", name, args, timeout)
+}
+
+fn scratch_on(event: &str, name: &str, args: &[&str], timeout: u32) -> Scratch {
     let root = std::env::temp_dir().join(format!("agentbrew-hook-late-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join(".claude")).unwrap();
     fs::create_dir_all(root.join(".config/dotfiles/hooks")).unwrap();
     let command = format!("{BIN} {}", args.join(" "));
     let settings = format!(
-        r#"{{"hooks":{{"PreToolUse":[{{"matcher":"Bash","hooks":[{{"type":"command","command":"{command}","timeout":{timeout}}}]}}]}}}}"#
+        r#"{{"hooks":{{"{event}":[{{"matcher":"Bash","hooks":[{{"type":"command","command":"{command}","timeout":{timeout}}}]}}]}}}}"#
     );
     fs::write(root.join(".claude/settings.json"), settings).unwrap();
     Scratch(root)
@@ -38,7 +45,7 @@ fn script(path: PathBuf, body: &str) {
 }
 
 /// A hook that hangs with a child of its own, and records both pids.
-const HANG: &str = r#"sleep 30 & echo "$$ $!" >"$HOME/pids"; wait"#;
+const HANG: &str = r#"sleep 60 & echo "$$ $!" >"$HOME/pids"; wait"#;
 
 fn run(scratch: &Scratch, args: &[&str], event: &str) -> (Output, Duration) {
     let started = Instant::now();
@@ -86,14 +93,14 @@ fn log(scratch: &Scratch) -> String {
 #[test]
 fn a_late_block_guard_refuses_and_leaves_no_process() {
     let args = ["run", "no-git-add-all"];
-    let scratch = scratch("block", &args, 2);
+    let scratch = scratch("block", &args, LIMIT);
     script(scratch.0.join("no-git-add-all.sh"), HANG);
     let (out, took) = run(&scratch, &args, EVENT);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{stderr}");
-    assert!(stderr.contains("'no-git-add-all' did not answer in 1.6 s"), "{stderr}");
+    assert!(stderr.contains("'no-git-add-all' did not answer in 8 s"), "{stderr}");
     assert!(stderr.contains("Write tool"), "{stderr}");
-    assert!(took < Duration::from_secs(10), "{took:?}");
+    assert!(took < Duration::from_secs(40), "{took:?}");
     assert_no_process_left(&scratch);
     let row = log(&scratch);
     assert!(row.contains(r#""hookId":"no-git-add-all","decision":"block","reason":"late: "#), "{row}");
@@ -103,7 +110,7 @@ fn a_late_block_guard_refuses_and_leaves_no_process() {
 #[test]
 fn a_late_dotfiles_hook_refuses() {
     let args = ["run-dotfiles", "bash-hooks"];
-    let scratch = scratch("dotfiles", &args, 2);
+    let scratch = scratch("dotfiles", &args, LIMIT);
     script(scratch.0.join(".config/dotfiles/hooks/bash-hooks.sh"), HANG);
     let (out, _) = run(&scratch, &args, EVENT);
     assert_eq!(out.status.code(), Some(2), "{}", String::from_utf8_lossy(&out.stderr));
@@ -113,7 +120,7 @@ fn a_late_dotfiles_hook_refuses() {
 #[test]
 fn a_late_group_names_the_check_that_hung() {
     let args = ["run-group", "no-shell-xtrace", "no-git-add-all"];
-    let scratch = scratch("group", &args, 3);
+    let scratch = scratch("group", &args, LIMIT);
     let hooks = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../hooks");
     fs::copy(hooks.join("dispatch.sh"), scratch.0.join("dispatch.sh")).unwrap();
     script(scratch.0.join("no-shell-xtrace.sh"), "exit 0");
@@ -121,14 +128,14 @@ fn a_late_group_names_the_check_that_hung() {
     let (out, _) = run(&scratch, &args, EVENT);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{stderr}");
-    assert!(stderr.contains("safety hook 'no-git-add-all'"), "{stderr}");
+    assert!(stderr.contains("check 'no-git-add-all'"), "{stderr}");
     assert_no_process_left(&scratch);
 }
 
 #[test]
 fn a_late_advice_hook_only_says_so() {
     let args = ["run", "gh-pr-body-attribution"];
-    let scratch = scratch("advice", &args, 2);
+    let scratch = scratch("advice", &args, LIMIT);
     script(scratch.0.join("gh-pr-body-attribution.sh"), HANG);
     let (out, _) = run(&scratch, &args, EVENT);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -140,12 +147,27 @@ fn a_late_advice_hook_only_says_so() {
 }
 
 #[test]
-fn a_late_guard_on_stop_does_not_refuse() {
+fn a_stop_guard_keeps_its_verdict_up_to_the_agents_limit() {
     let args = ["run", "no-git-add-all"];
-    let scratch = scratch("stop", &args, 2);
-    script(scratch.0.join("no-git-add-all.sh"), HANG);
+    let scratch = scratch_on("Stop", "stop", &args, LIMIT);
+    script(scratch.0.join("no-git-add-all.sh"), "sleep 9; echo no >&2; exit 2");
     let (out, _) = run(&scratch, &args, r#"{"hook_event_name":"Stop"}"#);
-    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.status.code(), Some(2), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.stderr, b"no\n");
+}
+
+#[test]
+fn a_child_in_its_own_group_does_not_hold_the_output_open() {
+    let args = ["run", "no-git-add-all"];
+    let scratch = scratch("escaped", &args, LIMIT);
+    // `set -m` gives the background job its own process group, as `timeout` does.
+    script(scratch.0.join("no-git-add-all.sh"), r#"set -m; sleep 60 & echo "$!" >"$HOME/escaped"; wait"#);
+    // `run` returns when both outputs are closed.
+    let (out, took) = run(&scratch, &args, EVENT);
+    let pid = fs::read_to_string(scratch.0.join("escaped")).unwrap();
+    let _ = Command::new("kill").arg(pid.trim()).status();
+    assert_eq!(out.status.code(), Some(2), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(took < Duration::from_secs(40), "{took:?}");
 }
 
 #[test]

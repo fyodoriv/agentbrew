@@ -70,8 +70,9 @@ Usage:
   agentbrew-hook --version   Print the version.
   agentbrew-hook --help      Print this help.
 
-A hook that passes the time limit of its command in ~/.claude/settings.json is
-stopped before the agent gives up on it. A guard on PreToolUse then exits 2.
+A PreToolUse hook that nears the time limit of its command in
+~/.claude/settings.json is stopped before Claude Code gives up on it. A guard
+then exits 2.
 
 Scripts folder: $AGENTBREW_HOOK_SCRIPTS_DIR, else ~/.claude/codeassist/hooks-scripts.
 AGENTBREW_HOOK_NATIVE=0 always runs the script. AGENTBREW_HOOK_NATIVE=only never

@@ -1939,25 +1939,34 @@ The code is `rust/agentbrew-hook/src/group.rs`, and
 
 ## Late hooks
 
-An agent ignores a hook that passes its time limit, and the tool call runs with
-no check. So `run`, `run-group` and `run-dotfiles` end before that limit.
+Claude Code ignores a hook that passes its time limit, and the tool call runs
+with no check. So on `PreToolUse`, `run`, `run-group` and `run-dotfiles` end
+before that limit.
 
-- **Limit:** the `timeout` of the same command in Claude Code's
+- **Limit:** the `timeout` of the same command under `PreToolUse` in the user's
   `settings.json` (`CLAUDE_CONFIG_DIR`, else `~/.claude`). A command with no
-  `timeout` has 600 s. A command that the settings do not hold, or an `async`
-  one, has no deadline and runs as before.
+  `timeout` has 600 s.
 - **Deadline:** the limit minus 10 s, or minus a fifth of a shorter limit
   (50 s for 60 s, 12 s for 15 s).
-- **At the deadline:** the runner stops the hook's process group.
-- **Guard on `PreToolUse`:** exit 2. The message names the late check and says
-  what to do. A group is a guard when one of its checks has `verdict: block`.
-  A hook that the built-in manifest does not know, such as a dotfiles or
-  overlay hook, counts as a guard.
-- **Other hooks and events:** exit 0 and one line that names the late check.
-  Exit 2 on `Stop` would loop the agent, and on `UserPromptSubmit` it would
-  drop the prompt.
+- **At the deadline:** the runner stops the hook's process group. It copies the
+  hook's output through itself, so a child that left the group cannot hold the
+  agent's pipes open.
+- **Guard:** exit 2. The message names the late check and says what to do. A
+  group is a guard when one of its checks has `verdict: block`. A hook that the
+  built-in manifest does not know, such as a dotfiles or overlay hook, counts
+  as a guard.
+- **Other hooks:** exit 0 and one line that names the late check.
 - **Log:** one row with `decision` `block` or `warn` and a `reason` that starts
   with `late: `. `agentbrew metrics` counts these rows.
+
+**No deadline**, so these run as before:
+
+- Other events, such as `Stop`: a verdict that arrives before the agent's limit
+  still counts there.
+- `bash dispatch.sh` and `bash <script>.sh` without the native runner.
+- Other agent hosts, such as Codex.
+- A command in project or local settings, or an `async` one.
+- A binary path that needs shell quotes.
 
 With a deadline the runner stays as the parent of the script. `dispatch.sh`
 writes the check it runs to the file in `AGENTBREW_HOOK_PROGRESS`. The code is

@@ -127,14 +127,14 @@ fn a_late_group_names_the_check_that_hung() {
 
 #[test]
 fn a_late_advice_hook_only_says_so() {
-    let args = ["run", "poll-loop-hint"];
+    let args = ["run", "gh-pr-body-attribution"];
     let scratch = scratch("advice", &args, 2);
-    script(scratch.0.join("poll-loop-hint.sh"), HANG);
+    script(scratch.0.join("gh-pr-body-attribution.sh"), HANG);
     let (out, _) = run(&scratch, &args, EVENT);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     assert_eq!(stderr.lines().count(), 1, "{stderr}");
-    assert!(stderr.contains("'poll-loop-hint'"), "{stderr}");
+    assert!(stderr.contains("'gh-pr-body-attribution'"), "{stderr}");
     assert!(log(&scratch).contains(r#""decision":"warn","reason":"late: "#));
     assert_no_process_left(&scratch);
 }

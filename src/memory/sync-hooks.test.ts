@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentBrewState } from "../types.js";
 import { probeMemoryToolsList } from "./mcp-client.js";
 import { prepareMemoryForMcpSync } from "./sync-hooks.js";
@@ -187,6 +187,70 @@ describe("prepareMemoryForMcpSync", () => {
         }),
       ).resolves.toBeUndefined();
       expect(bootstrapProbe).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("with an unreachable daemon, on the real probes and a fake clock", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    async function syncAgainst(
+      fetchImpl: typeof fetch,
+      job: { changed: boolean; upgradeBackup?: string },
+      kickstarted = true,
+    ) {
+      vi.useFakeTimers();
+      vi.stubGlobal("fetch", fetchImpl);
+      const kickstart = vi.fn(() => kickstarted);
+      const startedAt = Date.now();
+      const outcome = prepareMemoryForMcpSync(state(true), {
+        launchAgentSupported: () => true,
+        installLaunchAgents: () => ({ installed: true, ...job }),
+        kickstart,
+      }).then(
+        () => ({ error: "", elapsedMs: Date.now() - startedAt }),
+        (error: Error) => ({ error: error.message, elapsedMs: Date.now() - startedAt }),
+      );
+      await vi.advanceTimersByTimeAsync(600_000);
+      return { ...(await outcome), kickstart };
+    }
+
+    const refused: typeof fetch = async () => {
+      throw new Error("ECONNREFUSED");
+    };
+    const silent: typeof fetch = (_input, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+
+    it.each([
+      { daemon: "refuses connections", fetchImpl: refused, changed: false },
+      { daemon: "refuses connections", fetchImpl: refused, changed: true },
+      { daemon: "never answers", fetchImpl: silent, changed: false },
+      { daemon: "never answers", fetchImpl: silent, changed: true },
+    ])("reports the error within 15 s when it $daemon (job changed: $changed)", async ({ fetchImpl, changed }) => {
+      const result = await syncAgainst(fetchImpl, { changed });
+      expect(result.error).toContain("shared memory MCP unavailable");
+      expect(result.error).toContain("agentbrew memory doctor");
+      expect(result.elapsedMs).toBeLessThanOrEqual(15_000);
+    });
+
+    it("does not restart a job that sync has just started", async () => {
+      const result = await syncAgainst(refused, { changed: true });
+      expect(result.kickstart).not.toHaveBeenCalled();
+    });
+
+    it("does not wait when the restart did not happen", async () => {
+      const result = await syncAgainst(refused, { changed: false }, false);
+      expect(result.kickstart).toHaveBeenCalledTimes(1);
+      expect(result.elapsedMs).toBe(0);
+    });
+
+    it("waits the full 120 s for an upgraded job before it gives up on it", async () => {
+      const result = await syncAgainst(refused, { changed: true, upgradeBackup: "/backups/missing.plist" }, false);
+      expect(result.elapsedMs).toBeGreaterThanOrEqual(120_000);
     });
   });
 

@@ -20,12 +20,16 @@ import { type MemoryRoundTrip, probeMemoryRoundTrip } from "./round-trip.js";
 
 /** One bounded ask: the client default is 120 s per request, which would stall sync. */
 const BOOTSTRAP_PROBE_TIMEOUT_MS = 15_000;
+/** With the probes around it, keeps an unreachable daemon under 15 s of sync. */
+const SYNC_HEALTH_WAIT_MS = 8_000;
+const SYNC_INITIALIZE_TIMEOUT_MS = 5_000;
 
 export interface PrepareMemoryDeps {
   launchAgentSupported?: () => boolean;
   installLaunchAgents?: () => {
     installed: boolean;
     changed?: boolean;
+    daemonRestarted?: boolean;
     upgradeBlocked?: boolean;
     upgradeBackup?: string;
     upgradeDbBackup?: string;
@@ -47,7 +51,9 @@ type UpgradeBackups = { upgradeBackup?: string; upgradeDbBackup?: string };
 
 /** After an upgrade the old plist is restored first; the message says what happened. */
 function unhealthyMessage({ upgradeBackup, upgradeDbBackup }: UpgradeBackups): string {
-  if (!upgradeBackup) return "shared memory MCP unavailable after LaunchAgent reconciliation";
+  if (!upgradeBackup) {
+    return "shared memory MCP unavailable after LaunchAgent reconciliation. A starting job can need longer. Next: run `agentbrew memory doctor`.";
+  }
   const failure = "the upgraded memory job did not answer tools/list";
   return rollbackMemoryDaemonUpgrade(upgradeBackup, failure, upgradeDbBackup);
 }
@@ -102,6 +108,28 @@ async function blockedUpgradeWarning(
 }
 
 /**
+ * Sync waits a few seconds only. An upgraded job keeps the full wait, because
+ * a failure there rolls the job back. A job that sync has just started is not
+ * restarted: that drops the start in progress.
+ */
+async function reachDaemon(
+  job: { changed?: boolean; daemonRestarted?: boolean; upgradeBackup?: string },
+  supported: boolean,
+  readinessHealthy: () => Promise<boolean>,
+  deps: PrepareMemoryDeps,
+): Promise<boolean> {
+  const upgraded = job.upgradeBackup !== undefined;
+  const waitUntilHealthy =
+    deps.waitUntilHealthy ?? (() => waitForMemoryMcpHealthy(upgraded ? {} : { timeoutMs: SYNC_HEALTH_WAIT_MS }));
+  const justStarted = job.daemonRestarted ?? job.changed ?? false;
+  if (await (justStarted ? waitUntilHealthy() : readinessHealthy())) return true;
+  if (!supported || (justStarted && !upgraded)) return false;
+  // `false` means no restart happened, so there is nothing to wait for.
+  if ((deps.kickstart ?? kickstartMemoryDaemon)() === false && !upgraded) return false;
+  return waitUntilHealthy();
+}
+
+/**
  * Ensure loopback memory daemon is reachable before MCP fanout when memory is enabled.
  * Returns a warning when the job was not upgraded (blocked, but still answering)
  * or when the upgraded job serves no bootstrap profile.
@@ -113,7 +141,8 @@ export async function prepareMemoryForMcpSync(
   if (!isMemoryEnabled(state)) return undefined;
   const supported = (deps.launchAgentSupported ?? memoryLaunchAgentSupported)();
   const install = deps.installLaunchAgents ?? (() => installMemoryLaunchAgents({ upgradeOlderShape: true }));
-  const initializeHealthy = deps.initializeHealthy ?? (() => mcpInitializeHealthy());
+  const initializeHealthy =
+    deps.initializeHealthy ?? (() => mcpInitializeHealthy({ timeoutMs: SYNC_INITIALIZE_TIMEOUT_MS }));
   // Retries before the kickstart below: `kickstart -k` kills a busy but healthy daemon.
   const toolsListHealthy = deps.toolsListHealthy ?? (async () => (await probeMemoryToolsList()).ok);
   const readinessHealthy =
@@ -122,18 +151,12 @@ export async function prepareMemoryForMcpSync(
       const initialized = await initializeHealthy();
       return initialized && (await toolsListHealthy());
     });
-  const waitUntilHealthy = deps.waitUntilHealthy ?? (() => waitForMemoryMcpHealthy());
-  const kickstart = deps.kickstart ?? kickstartMemoryDaemon;
 
   const launchAgent: ReturnType<typeof install> = supported
     ? install()
     : { installed: false, changed: false, upgradeBlocked: false };
   if (launchAgent.upgradeBlocked) return blockedUpgradeWarning(launchAgent.reason, readinessHealthy);
-  let healthy = launchAgent.changed ? await waitUntilHealthy() : await readinessHealthy();
-  if (!healthy && supported) {
-    kickstart();
-    healthy = await waitUntilHealthy();
-  }
+  const healthy = await reachDaemon(launchAgent, supported, readinessHealthy, deps);
   if (!healthy) throw new Error(unhealthyMessage(launchAgent));
   await verifyUpgradedJob(launchAgent, deps);
   return bootstrapProfileWarning(launchAgent.upgradeBackup, deps);

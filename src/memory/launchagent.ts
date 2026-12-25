@@ -26,16 +26,17 @@ import {
 import {
   MEMORY_AGENT_LABEL,
   MEMORY_BACKUP_MAX_AGE_SEC,
-  MEMORY_DAEMON_ENVIRONMENT,
   MEMORY_DAEMON_ENVIRONMENT_ADDED_LATER,
   MEMORY_MAINTAIN_LABEL,
   MEMORY_MAINTENANCE_TRACE_ENV,
   MEMORY_OLDER_PINNED_SPECS,
   MEMORY_PINNED_SPEC,
   MEMORY_UVX_ARGS,
+  memoryDaemonEnvironment,
+  memoryUvCacheDir,
 } from "./constants.js";
 import { acquireMemoryDbLock, memoryPlistPath, processExists, readMemoryJobPin } from "./db-guard.js";
-import { resolveUvxBin } from "./invoke.js";
+import { fillMemoryUvCache, resolveUvxBin } from "./invoke.js";
 import { launchdMemoryEnvironmentBlock } from "./memory-environment.js";
 import {
   defaultMemoryBackupsDir,
@@ -78,7 +79,7 @@ export function memoryDaemonPath(home: string, uvxBin: string): string {
 
 export function buildMemoryDaemonPlist(home: string, logDir: string, uvxBin: string, savedPath?: string): string {
   const pathValue = savedPath ?? memoryDaemonPath(home, uvxBin);
-  const daemonEnvironmentXml = Object.entries(MEMORY_DAEMON_ENVIRONMENT)
+  const daemonEnvironmentXml = Object.entries(memoryDaemonEnvironment(home))
     .map(([key, value]) => `    <key>${escapeXml(key)}</key>\n    <string>${escapeXml(value)}</string>`)
     .join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -364,7 +365,7 @@ function loadedEnvironmentMismatch(output: string, home: string, savedEnvironmen
   for (const key of ["PATH", "LANG"]) {
     if (env[key] !== savedEnv[key]) return `environment ${key} differs from the saved plist`;
   }
-  const expected: Record<string, string> = { HOME: home, ...MEMORY_DAEMON_ENVIRONMENT };
+  const expected: Record<string, string> = { HOME: home, ...memoryDaemonEnvironment(home) };
   // A key agentbrew added later, missing from both the job and the saved plist, is an older
   // agentbrew shape; classifyMemoryDaemonPlist decides whether it may be upgraded.
   const olderMissing = (key: string) =>
@@ -557,7 +558,7 @@ function memoryEnvironmentShape(environment: unknown, home: string): "current" |
   if (typeof installed.PATH !== "string" || !installed.PATH || installed.PATH.includes("\0")) {
     return { foreign: "environment PATH is missing or unreadable" };
   }
-  const expected: Record<string, string> = { HOME: home, LANG: LAUNCHAGENT_LANG, ...MEMORY_DAEMON_ENVIRONMENT };
+  const expected: Record<string, string> = { HOME: home, LANG: LAUNCHAGENT_LANG, ...memoryDaemonEnvironment(home) };
   for (const [key, value] of Object.entries(installed)) {
     if (key === "PATH") continue;
     if (!(key in expected)) return { foreign: `environment ${key} is not set by agentbrew` };
@@ -1019,13 +1020,25 @@ type DaemonReconcile =
   | { blocked: MemoryLaunchAgentInstallResult };
 
 /**
- * Replace an older job: save its plist, quiet the database, then load the new
- * plist. A job that does not load is rolled back at once.
+ * Replace an older job: fill the new uv cache, save the old plist, quiet the
+ * database, then load the new plist. A job that does not load is rolled back.
  */
-function upgradeDaemonJob(daemonPlist: string, home: string, content: string, wait: ProcessWait): DaemonReconcile {
+function upgradeDaemonJob(input: {
+  daemonPlist: string;
+  home: string;
+  uvxBin: string;
+  content: string;
+  wait: ProcessWait;
+}): DaemonReconcile {
+  const { daemonPlist, home, uvxBin, content, wait } = input;
   const blocked = (reason: string): DaemonReconcile => ({
     blocked: { installed: false, upgradeBlocked: true, reason },
   });
+  if (!fillMemoryUvCache(uvxBin, memoryUvCacheDir(home))) {
+    return blocked(
+      `memory upgrade did not start: the memory service did not download into its new uv cache in time, so the old job keeps running. It needs the network once. Next: run \`agentbrew sync\` again`,
+    );
+  }
   const upgradeBackup = join(defaultMemoryBackupsDir(home), PRE_UPGRADE_PLIST);
   writeFileAtomicSync(upgradeBackup, readFileSync(daemonPlist, "utf-8"), { mode: 0o600 });
   const quiet = quietDatabaseForUpgrade(home, daemonPlist, wait);
@@ -1073,7 +1086,9 @@ function reconcileDaemonJob(input: {
     return { daemon: { changed: false, loaded: true, disabled: false, reloaded: false } };
   }
   const content = buildMemoryDaemonPlist(home, logDir, uvxBin, savedPath);
-  if (shape === "older") return upgradeDaemonJob(daemonPlist, home, content, input.processWait);
+  if (shape === "older") {
+    return upgradeDaemonJob({ daemonPlist, home, uvxBin, content, wait: input.processWait });
+  }
   return { daemon: reconcilePlist(daemonPlist, MEMORY_AGENT_LABEL, content, { required: true }) };
 }
 

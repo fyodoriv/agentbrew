@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LAUNCHAGENT_LANG } from "../sync/scheduler-paths.js";
-import { MEMORY_DAEMON_ENVIRONMENT, MEMORY_PINNED_SPEC, MEMORY_UVX_ARGS } from "./constants.js";
+import { MEMORY_PINNED_SPEC, MEMORY_UVX_ARGS, memoryDaemonEnvironment } from "./constants.js";
 import { classifyMemoryDaemonPlist, MEMORY_AGENT_LABEL, type MemoryDaemonPlist } from "./launchagent.js";
 
 // Pure shape tests on fixture objects. They run on every platform, unlike the
@@ -19,7 +19,7 @@ function plist(overrides: Partial<MemoryDaemonPlist> = {}): MemoryDaemonPlist {
     KeepAlive: true,
     ThrottleInterval: 10,
     WorkingDirectory: HOME,
-    EnvironmentVariables: { HOME, PATH: "/fixture/bin", LANG: LAUNCHAGENT_LANG, ...MEMORY_DAEMON_ENVIRONMENT },
+    EnvironmentVariables: { HOME, PATH: "/fixture/bin", LANG: LAUNCHAGENT_LANG, ...memoryDaemonEnvironment(HOME) },
     StandardOutPath: `${LOG_DIR}/mcp-memory.out.log`,
     StandardErrorPath: `${LOG_DIR}/mcp-memory.err.log`,
     ...overrides,
@@ -50,6 +50,10 @@ describe("classifyMemoryDaemonPlist", () => {
 
   it("accepts a plist that only lacks an MCP environment key", () => {
     expect(shape(withoutEnvKey("MCP_BOOTSTRAP_MAX_TOKENS"))).toBe("older");
+  });
+
+  it("upgrades a plist whose job still uses the shared uv cache", () => {
+    expect(shape(withoutEnvKey("UV_CACHE_DIR"))).toBe("older");
   });
 
   it("blocks a plist that lacks a key agentbrew did not add later", () => {

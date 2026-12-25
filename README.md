@@ -593,6 +593,15 @@ agentbrew sync                # keeps the daemon definition and every agent's MC
 
 The managed endpoint is `http://127.0.0.1:18765/mcp`.
 
+The daemon keeps its own uv cache in `~/.local/share/agentbrew/uv-cache`
+(`UV_CACHE_DIR`). A running `uvx` locks its cache, so in `~/.cache/uv` it would
+block every `uv cache clean` and `prune`.
+
+Before `agentbrew sync` moves an existing daemon to this cache, it downloads the
+service into it while the old daemon still runs. That needs the network once. If
+the download does not finish in 20 s, nothing changes; run `agentbrew sync`
+again. Nothing prunes or removes this folder: it grows with each version upgrade.
+
 `memory enable` exits 1 when launchd does not load the daemon job. It prints
 launchctl's error text and the command that clears a disabled label
 (`launchctl enable gui/<uid>/com.agentbrew.mcp-memory`). State stays enabled,

@@ -143,6 +143,10 @@ if [ -z "$REPO" ]; then
   }
 fi
 
+# gh api takes the host of a HOST/OWNER/REPO name apart from the path.
+API_HOST="" API_REPO="$REPO"
+[[ "$REPO" != */*/* ]] || { API_HOST="${REPO%%/*}"; API_REPO="${REPO#*/}"; }
+
 # A TLS or network error will not heal on retry: stop at once and name it.
 die_if_unreachable() { # gh-output
   local message cause
@@ -155,7 +159,8 @@ die_if_unreachable() { # gh-output
 
 # One snapshot as TSV lines: name <TAB> state <TAB> job-id <TAB> link.
 # Job states are pass | fail | pending | skip. Run mode adds a status row.
-# Use a placeholder for a missing SHA so read keeps the conclusion in column 5.
+# The last column is the raw state, so a queued job that starts is a change.
+# Use "-" for an empty column: read joins two tabs and shifts the next one.
 snapshot() {
   if [ "$MODE" = run ]; then
     gh run view "$TARGET" --repo "$REPO" --json jobs,status,headSha,conclusion -q '
@@ -168,11 +173,12 @@ snapshot() {
         else "fail" end),
        (.databaseId|tostring), .url, .status] | @tsv)'
   else
-    gh pr checks "$TARGET" --repo "$REPO" --json name,bucket,link -q '.[] |
+    gh pr checks "$TARGET" --repo "$REPO" --json name,bucket,link,state -q '.[] |
       [.name,
        (if .bucket == "pass" then "pass" elif .bucket == "pending" then "pending"
         elif .bucket == "skipping" then "skip" else "fail" end),
-       ((.link // "") | capture("/job/(?<id>[0-9]+)").id // ""), (.link // "")] | @tsv'
+       ((.link // "") | capture("/job/(?<id>[0-9]+)").id // "-"),
+       ((.link | select(. != "")) // "-"), .state] | @tsv'
   fi
 }
 
@@ -182,12 +188,12 @@ snapshot() {
 CAPACITY=0
 runner_capacity() { # name job link
   local info conclusion steps run notes
-  info="$(gh api "repos/$REPO/actions/jobs/$2" -q '[.conclusion, (.steps // [] | length), .run_id] | @tsv' 2>/dev/null)" || return 1
+  info="$(gh api "repos/$API_REPO/actions/jobs/$2" ${API_HOST:+--hostname "$API_HOST"} -q '[.conclusion, (.steps // [] | length), .run_id] | @tsv' 2>/dev/null)" || return 1
   IFS=$'\t' read -r conclusion steps run <<<"$info"
   [ "$conclusion" = cancelled ] && [ "$steps" = 0 ] || return 1
   # An empty list (a concurrency or manual cancel) stays FAILED; only an
   # unreadable list falls back to "cancelled with 0 steps" as the signal.
-  if ! notes="$(gh api "repos/$REPO/check-runs/$2/annotations" -q '.[].message' 2>/dev/null)"; then
+  if ! notes="$(gh api "repos/$API_REPO/check-runs/$2/annotations" ${API_HOST:+--hostname "$API_HOST"} -q '.[].message' 2>/dev/null)"; then
     echo "RUNNER CAPACITY (likely): cancelled with 0 steps, annotations unreadable; rerun with gh run rerun ${run:-<run-id>} --failed --repo $REPO"
   elif grep -qi 'not acquired by runner' <<<"$notes"; then
     echo "RUNNER CAPACITY: not a code failure; rerun with gh run rerun ${run:-<run-id>} --failed --repo $REPO"
@@ -203,12 +209,14 @@ runner_capacity() { # name job link
 # Print the failed log lines of one job, trimmed to the errors.
 print_failure() {
   local name="$1" job="$2" link="$3" log hits
+  [ "$job" != - ] || job=""
+  [ "$link" != - ] || link=""
   [ -n "$job" ] && runner_capacity "$name" "$job" "$link" && return
   echo "FAILED: $name"
   [ -n "$link" ] && echo "  $link"
   if [ -z "$job" ]; then echo "  (no job log: open the link)"; return; fi
   # The jobs log endpoint works while the rest of the run goes on.
-  log="$(gh api --allow-escape-sequences "repos/$REPO/actions/jobs/$job/logs" 2>/dev/null | tr -d '\033\r' |
+  log="$(gh api --allow-escape-sequences "repos/$API_REPO/actions/jobs/$job/logs" ${API_HOST:+--hostname "$API_HOST"} 2>/dev/null | tr -d '\033\r' |
     sed -E 's/\[[0-9;]*m//g; s/^[^0-9]*[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z //')" || log=""
   if [ -z "$log" ]; then echo "  (log not ready: gh run view --job $job --repo $REPO --log-failed)"; return; fi
   # Keep a bounded set of fallback lines while looking for strict errors.
@@ -259,11 +267,9 @@ START=$SECONDS
 # Seconds until the used-up hourly limit resets; fails when quota is left.
 # The limit read itself costs no quota.
 seconds_to_reset() {
-  local resource=core reset host=""
+  local resource=core reset
   [ "$MODE" = run ] || resource=graphql
-  # HOST/OWNER/REPO: ask that host, not the default one.
-  [[ "$REPO" != */*/* ]] || host="${REPO%%/*}"
-  reset="$(gh api rate_limit -q ".resources.$resource | select(.remaining == 0) | .reset" ${host:+--hostname "$host"} 2>/dev/null)" || return 1
+  reset="$(gh api rate_limit -q ".resources.$resource | select(.remaining == 0) | .reset" ${API_HOST:+--hostname "$API_HOST"} 2>/dev/null)" || return 1
   [[ "$reset" =~ ^[0-9]+$ ]] || return 1
   # One second more: a read at the reset second can still be refused.
   reset=$((reset - $(date +%s) + 1))

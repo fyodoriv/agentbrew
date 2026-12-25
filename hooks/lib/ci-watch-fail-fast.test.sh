@@ -533,6 +533,35 @@ cp "$ROOT/green/jobs-1.json" "$FIX/"
 REPO_ARGS="--repo github.example.com/o/r" run_case "limit of an enterprise host" 0 "until the reset" -- 1234567
 grep -q '^api rate_limit .*--hostname github.example.com$' "$FIX/calls" ||
   { echo "FAIL enterprise limit: no --hostname in the limit read"; FAIL=1; }
+# An external status has no Actions job: its link stays the link (#2771).
+fresh external
+echo '[{"name":"ext","bucket":"fail","state":"FAILURE","link":"https://ci.example.com/build/7"}]' >"$FIX/checks-1.json"
+for rest in "" --rest; do
+  run_case "external check $rest" 1 "FAILED: ext" "  https://ci.example.com/build/7" "(no job log: open the link)" \
+    "!log not ready" -- $rest 1373
+done
+grep -q '/actions/jobs/' "$FIX/calls" && { echo "FAIL external check: asked for a job"; FAIL=1; }
+
+# A HOST/OWNER/REPO name reads a failed job from its own host (#2771).
+fresh hostlog
+echo "{\"status\":\"completed\",\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
+echo '{"conclusion":"cancelled","steps":[],"run_id":1234567}' >"$FIX/job-11.json"
+REPO_ARGS="--repo github.example.com/o/r" run_case "log of an enterprise job" 1 "FAILED: A" "AssertionError" -- 1234567
+for path in jobs/11 check-runs/11/annotations jobs/11/logs; do
+  grep -q -- '--hostname github.example.com' <<<"$(grep -E "^api .*repos/o/r/(actions/)?$path( |\$)" "$FIX/calls")" ||
+    { echo "FAIL enterprise job: $path not read from its host"; FAIL=1; }
+done
+
+# A queued check that starts is a change, though it is still pending (#2771).
+fresh prstarted
+for n in 1 2 3; do echo '[{"name":"A","bucket":"pending","state":"QUEUED","link":""}]' >"$FIX/checks-$n.json"; done
+echo '[{"name":"A","bucket":"pending","state":"IN_PROGRESS","link":""}]' >"$FIX/checks-4.json"
+echo '[{"name":"A","bucket":"pass","state":"SUCCESS","link":""}]' >"$FIX/checks-5.json"
+CLOCK_ENV="$ROOT/clock.sh"
+run_case "a started check resets the pause" 0 "All 1 checks on PR 1373 passed." -- --interval 20 1373
+[ "$(slept)" = 20,40,80,20,20 ] || { echo "FAIL started check pauses: $(slept)"; FAIL=1; }
+CLOCK_ENV=
+
 # 21. `gh event listen` wakes the next read (#2768); the slow poll stays.
 # A tick of this clock takes a little real time, so the listener can run.
 cat >"$ROOT/clock-real.sh" <<'CLOCK'

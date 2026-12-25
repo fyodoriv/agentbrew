@@ -15,6 +15,8 @@
 #   metrics.sh due [--days N]
 #       Prints when metrics were last sent and exits 1 when that is N days ago or
 #       more (default 7), or never. Agents use it to suggest a new run.
+#   metrics.sh can-send
+#       Exits 1 and prints why when a send is refused here (see "Sending needs").
 #
 # Events: one `revamp.story` per story (story, status) and one `revamp.gauge` per
 # gauge (story, name, value, unit, direction, target, and success_met / pivot_met
@@ -749,11 +751,18 @@ cmd_due() {
   [ "$age" -lt "$days" ] || { echo "due: run heavy-run bash revamp/run.sh && bash revamp/metrics.sh, then read the dashboard"; return 1; }
 }
 
+cmd_can_send() {
+  local why
+  why="$(consent_reason)"
+  [ -z "$why" ] || { echo "revamp metrics: not sent: $why"; return 1; }
+}
+
 main() {
   local dry=0 results="$here/last-run.tsv" out=""
   while [ $# -gt 0 ]; do
     case "$1" in
       due) shift; cmd_due "$@"; return ;;
+      can-send) cmd_can_send; return ;;
       --dry-run) dry=1 ;;
       --results) results="$2"; shift ;;
       --out) out="$2"; shift ;;

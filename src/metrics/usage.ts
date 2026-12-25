@@ -5,7 +5,9 @@
  *   - the agent perf log (perf-record hooks) through agent-perf.mjs,
  *   - the hook decision log (~/.cache/agentbrew/hook-decisions*.jsonl),
  *   - the MCP health snapshot (~/.cache/agentbrew/mcp-health.json),
- *   - the content-free event log, for the estimated time saved (core/gains.ts).
+ *   - the content-free event log, for the estimated time saved (core/gains.ts),
+ *   - the AgentsView session archive, for the causes of failed tool calls
+ *     (failures.ts).
  *
  * `--share` renders a Markdown snapshot that a user can paste into an issue
  * or PR. It holds only aggregates: no project names, paths, session ids,
@@ -19,6 +21,7 @@ import { type GainSummary, gainLine, summarizeGains } from "../core/gains.js";
 import { logSkipped } from "../core/logger.js";
 import { HELPER_SCRIPTS_DIR } from "../paths.js";
 import { expandHome } from "../utils.js";
+import { collectFailureCauses, type FailureCauses, failureLines } from "./failures.js";
 
 const DAY_MS = 86_400_000;
 /** Read at most this much of the end of the hook log; it grows to tens of MB. */
@@ -58,6 +61,7 @@ export interface UsageMetrics {
   mcp: { available: boolean; ok: number; failing: number; failingNames: string[] };
   /** Estimated time saved in the window (sync and repair events). An estimate, not a measurement. */
   gains: GainSummary;
+  failures: FailureCauses;
 }
 
 export interface CollectOptions {
@@ -68,6 +72,8 @@ export interface CollectOptions {
   version?: string;
   /** Override where agent-perf.mjs is loaded from (tests). */
   perfScript?: string;
+  /** AgentsView project names to leave out of the failure causes. */
+  excludeProjects?: string[];
 }
 
 interface PerfModule {
@@ -249,6 +255,7 @@ export async function collectUsageMetrics(options: CollectOptions = {}): Promise
     hooks: collectHookStats(join(cacheDir, "hook-decisions.jsonl"), nowMs - days * DAY_MS),
     mcp: collectMcpHealth(join(cacheDir, "mcp-health.json")),
     gains: collectGains(home, env, nowMs - days * DAY_MS),
+    failures: collectFailureCauses({ home, env, days, nowMs, excludeProjects: options.excludeProjects }),
   };
 }
 
@@ -293,6 +300,7 @@ export function renderUsageText(m: UsageMetrics): string {
   } else {
     lines.push("MCP servers: no health snapshot yet (`agentbrew status` writes one).");
   }
+  lines.push("", ...failureLines(m.failures, m.days));
   lines.push("", gainLine(m.gains, m.days));
   lines.push("", "Share a privacy-safe snapshot: agentbrew metrics --share metrics.md");
   return lines.join("\n");

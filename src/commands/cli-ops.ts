@@ -96,12 +96,14 @@ export function registerOpsCommands(program: Command, version = "unknown"): void
 
   const metrics = program.command("metrics");
   metrics
-    .description("Show local agent time, hook, and MCP metrics; --share writes a privacy-safe Markdown snapshot")
+    .description("Show local agent time, hook, MCP, and failure-cause metrics; --share writes a privacy-safe snapshot")
     .option("--days <n>", "Days to cover", "7")
     .option("--json", "Print the metrics as JSON")
+    .option("--exclude-project <name...>", "Leave these AgentsView projects out of the failure causes")
     .option("--share [file]", "Write an aggregate-only Markdown snapshot to <file> (default: stdout)")
-    .action(async (options: { days: string; json?: boolean; share?: string | boolean }) => {
-      const usage = await collectUsageMetrics({ days: Number(options.days), version });
+    .action(async (options: { days: string; json?: boolean; share?: string | boolean; excludeProject?: string[] }) => {
+      const { days, excludeProject: excludeProjects } = options;
+      const usage = await collectUsageMetrics({ days: Number(days), version, excludeProjects });
       if (options.json) {
         console.log(JSON.stringify(usage, null, 2));
       } else if (options.share) {

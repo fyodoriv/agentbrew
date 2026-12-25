@@ -53,6 +53,15 @@ reviews/`), and the `**Last-fired**:` line is bumped.
 
 ## P2
 
+- [ ] Weekly failure causes: name what failed most in agent sessions, and fix or file each new top cause
+  - **ID**: weekly-failure-causes
+  - **Tags**: metrics, agent-sessions
+  - **Cadence**: weekly
+  - **Next**: 2027-01-01
+  - **Output**: docs
+  - **Details**: Run `agentbrew metrics`. Read "Failed tool calls" and "Top causes". For each of the top three causes, find its open issue or merged fix. When there is none, make a small fix (a rule, a hook message, a skill line with an eval) or file an issue with Hypothesis, Measurement, Success, Pivot and Anchor. Do not use the session viewer's A-F grade as a target: it grows with session length.
+  - **Acceptance**: the report ran, each of the top three causes has a fix or an issue, and `**Last-fired**:` is bumped.
+
 - [ ] Monthly checkup: health, cached gate, metrics, gate speed review, open P0s, and the requirements audit
   - **ID**: monthly-checkup
   - **Tags**: checkup, metrics, speed-review, requirements

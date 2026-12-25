@@ -970,6 +970,8 @@ whole calls; they do not prove polling or identify timeout causes.
 
 `agentbrew metrics` puts agent tool time, hook blocks and warnings, MCP health, and the [estimated time saved](#telemetry) from the last 7 days in one report. It reads only local logs and uploads nothing. `--days N` changes the window, and `--json` prints raw numbers.
 
+When the [AgentsView](https://github.com/kenn-io/agentsview) archive and `sqlite3` are there, the report also counts failed tool calls per 1,000 and names the top five causes, against the window before. It prints cause names and counts, never session text. `--exclude-project <name...>` leaves projects out. It counts only calls that the viewer marks failed ([viewer limits](docs/observability.md#viewer-outcome-limits-owner-mac)).
+
 `agentbrew metrics --share metrics.md` writes an aggregate-only Markdown snapshot to attach to an issue or PR. The snapshot has no project names, paths, session ids, prompts, hook reasons, MCP server names, or hook ids from private overlays.
 
 `agentbrew metrics share` is an opt-in weekly share of aggregate numbers only. The first run is a dry run that prints the exact payload. Pick a sink with `--sink dir:<path>`, `--sink git:<path>`, or `--sink none`; the base install has no default sink (an org overlay can set `AGENTBREW_METRICS_SINK`).
@@ -1264,7 +1266,7 @@ agentbrew completions                  Shell completions (bash, zsh, fish)
 agentbrew telemetry status|on|off|ask|send [--dry-run]
                                        Anonymous performance numbers, only after you say yes;
                                        send --dry-run prints the exact body
-agentbrew metrics [--days N] [--json] [--share [file]]
+agentbrew metrics [--days N] [--json] [--share [file]] [--exclude-project <name...>]
 agentbrew metrics share [--dry-run] [--send] [--sink dir:<path>|git:<path>|none] [--schedule weekly|off]
                                        Local agent time, hook, and MCP metrics;
                                        --share writes a privacy-safe snapshot

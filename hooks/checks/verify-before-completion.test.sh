@@ -408,6 +408,117 @@ assert_exit_code "limit: no writable state blocks once per continuation" 0 \
   "$(HOOK_STOP_LIMIT_DIR=/dev/null/x; jq -cn --arg p "$LIMIT" '{hook_event_name:"Stop",transcript_path:$p,stop_hook_active:true}' |
     HOOK_STOP_LIMIT_DIR="$HOOK_STOP_LIMIT_DIR" bash "$SCRIPT" >/dev/null 2>&1; echo $?)"
 
+# Issue 1542: a Python check behind a path, and uv run flags before the tool.
+for command in "/opt/venv/bin/python -m unittest discover -s tests" ".venv/bin/python3 -m pytest -q" \
+  "~/venv/bin/python -m pytest" "cd $REPO && heavy-run /opt/venv/bin/python -m unittest discover -s tests" \
+  "uv run --project sub pytest tests/test_a.py" "uv run --project=sub ruff check ." \
+  "uv run --frozen --with pytest pytest" "uv run -p 3.12 --group dev pyright" \
+  "uv run --directory sub python -m unittest" "cd $REPO && uv run --project sub pytest"; do
+  check_result "$command passed" 0 "$command" test false "ok"
+  check_result "$command failed" 2 "$command" test true "Exit code 1"
+done
+for command in "/opt/venv/bin/python -m unittest; true" "/opt/venv/bin/python -m unittest | tail -4" \
+  "/opt/venv/bin/python -m unittest || true" "/opt/venv/bin/python -m unittest && echo done" \
+  $'/opt/venv/bin/python -m unittest\necho done' "echo /opt/venv/bin/python -m unittest" \
+  "/opt/venv/bin/python -m unittest.mock" "/opt/venv/bin/mypython -m unittest" \
+  "uv run --project sub echo pytest" "uv run --with pytest echo ok" "uv run --project pytest" \
+  "uv run --unknown-flag sub pytest" "uv run --project sub pytest; true" \
+  "uv run --project sub pytest | tail -4" "uv run --project sub pytest --help" \
+  "uv run --project sub ruff format ." "uv run --project sub python -c pass"; do
+  check_result "$command gives no verification" 2 "$command" test false "ok"
+done
+
+# Issue 1489: in a repository with no hosted CI, its own gate counts too.
+new_repo() { # $1 = folder
+  git init -q "$1"
+  mkdir -p "$1/scripts" "$1/src"
+  echo 'exit 0' >"$1/scripts/gate.sh"
+  echo '{"scripts":{"gate":"x","test:all":"x","ci":"x","check":"x"}}' >"$1/package.json"
+  printf 'gate:\n\ttrue\n' >"$1/Makefile"
+  echo x >"$1/src/foo.ts"
+}
+commit_repo() { # $1 = folder
+  GIT_CONFIG_GLOBAL=/dev/null git -C "$1" add -A
+  GIT_CONFIG_GLOBAL=/dev/null git -C "$1" -c user.name=Fixture -c user.email=test@example.com commit -qm fixture
+}
+GH_BIN="$TMP/gh-bin"
+mkdir -p "$GH_BIN"
+cat >"$GH_BIN/gh" <<'FAKE'
+#!/bin/bash
+echo "$*" >>"$GH_LOG"
+case "$GH_ACTIONS" in
+  true | false) echo "$GH_ACTIONS" ;;
+  *) echo "HTTP 404: Not Found" >&2; exit 1 ;;
+esac
+FAKE
+chmod +x "$GH_BIN/gh"
+export GH_LOG="$TMP/gh.log"
+gate_rows() { # $1 = repo, $2 = command, $3 = is_error; prints an edit, a call and its result
+  jq -cn --arg path "$1/src/foo.ts" '{message:{content:[{type:"tool_use",name:"Edit",id:"e",input:{file_path:$path}}]}}'
+  jq -cn --arg cwd "$1" --arg cmd "$2" '{cwd:$cwd,message:{content:[{type:"tool_use",name:"Bash",id:"g",input:{command:$cmd}}]}}'
+  jq -cn --argjson error "${3:-false}" '{message:{content:[{type:"tool_result",tool_use_id:"g",is_error:$error,content:"ok"}]}}'
+}
+gate_stop() { # $1 label, $2 expected exit, $3 = transcript, $4 = Actions state the fake gh gives
+  local input
+  input="$(jq -cn --arg t "$3" '{hook_event_name:"Stop",transcript_path:$t}')"
+  : >"$GH_LOG"
+  printf '%s' "$input" | env -u BASH_ENV -u ENV GH_ACTIONS="${4:-unreadable}" PATH="$GH_BIN:$PATH" \
+    bash "$SCRIPT" >/dev/null 2>"$TMP/gate.err"
+  assert_exit_code "$1" "$2" "$?"
+}
+NOCI="$TMP/no-ci"
+new_repo "$NOCI"
+commit_repo "$NOCI"
+GATE="$TMP/gate.jsonl"
+for command in "bash scripts/gate.sh" "scripts/gate.sh" "heavy-run scripts/gate.sh" "npm run gate" \
+  "pnpm gate" "pnpm check" "yarn gate" "npm run ci" "pnpm test:all" "make gate" "cd $NOCI && pnpm gate"; do
+  gate_rows "$NOCI" "$command" >"$GATE"
+  gate_stop "no hosted CI: $command passed" 0 "$GATE"
+  gate_rows "$NOCI" "$command" true >"$GATE"
+  gate_stop "no hosted CI: $command failed" 2 "$GATE"
+done
+for command in "pnpm gate | tail -4" "pnpm gate; true" "pnpm gate || true" "pnpm gate && echo ok" \
+  "echo pnpm gate" "pnpm gate --help" "pnpm gatekeeper" "pnpm lint:none" "yarn check" "pnpm ci" \
+  "make gate -n" "bash scripts/other.sh" "npm run test:none" "bash scripts/ci.sh"; do
+  gate_rows "$NOCI" "$command" >"$GATE"
+  gate_stop "no hosted CI: $command gives no verification" 2 "$GATE"
+done
+gate_rows "$NOCI" "pnpm gate" >"$GATE"
+gate_stop "no hosted CI needs no GitHub call" 0 "$GATE"
+assert_exit_code "no workflow files: gh is not called" 0 "$([ ! -s "$GH_LOG" ]; echo $?)"
+head -1 "$GATE" >>"$GATE"
+gate_stop "a repo gate run before the last edit gives no verification" 2 "$GATE"
+# An edit in another repository is not proven by this gate.
+{ gate_rows "$NOCI" "pnpm gate" | head -1 | sed "s|$NOCI|$REPO|"; gate_rows "$NOCI" "pnpm gate"; } >"$GATE"
+gate_stop "a repo gate does not cover an edit in another repository" 2 "$GATE"
+
+HOSTED="$TMP/hosted"
+new_repo "$HOSTED"
+mkdir -p "$HOSTED/.github/workflows"
+echo 'on: pull_request' >"$HOSTED/.github/workflows/ci.yml"
+commit_repo "$HOSTED"
+gate_rows "$HOSTED" "pnpm gate" >"$GATE"
+gate_stop "workflows and no remote: the state is unread" 2 "$GATE" false
+git -C "$HOSTED" remote add origin https://github.com/o/r.git
+gate_stop "workflows with Actions on: block" 2 "$GATE" true
+assert_exit_code "the block says that the repository has hosted CI" 0 \
+  "$(grep -q 'has hosted CI' "$TMP/gate.err"; echo $?)"
+gate_stop "workflows with Actions off: the gate counts" 0 "$GATE" false
+assert_exit_code "gh reads the Actions setting of origin" 0 \
+  "$(grep -q 'repos/o/r/actions/permissions' "$GH_LOG"; echo $?)"
+gate_stop "workflows with an unreadable state: block" 2 "$GATE"
+assert_exit_code "the block says what is missing" 0 \
+  "$(grep -q 'cannot read whether GitHub Actions is on for o/r' "$TMP/gate.err"; echo $?)"
+# Removing the workflow files does not remove them from HEAD.
+rm -rf "$HOSTED/.github"
+gate_stop "deleted workflow files still count" 2 "$GATE" true
+OTHER_CI="$TMP/other-ci"
+new_repo "$OTHER_CI"
+echo 'test: {}' >"$OTHER_CI/.gitlab-ci.yml"
+commit_repo "$OTHER_CI"
+gate_rows "$OTHER_CI" "pnpm gate" >"$GATE"
+gate_stop "another hosted CI config blocks" 2 "$GATE" false
+
 echo ""
 echo "verify-before-completion.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

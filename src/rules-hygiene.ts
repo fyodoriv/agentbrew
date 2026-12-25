@@ -1,4 +1,7 @@
-/** What agentbrew ships by default: the template plus the recommended rules. */
+/**
+ * What agentbrew ships by default: the template plus the recommended rules.
+ * Also the long-term goal for a deployed file: lint warns above it.
+ */
 export const GLOBAL_INSTRUCTIONS_BYTE_BUDGET = 8 * 1024;
 /**
  * What agentbrew wrote into one deployed file: the template block and the
@@ -6,6 +9,8 @@ export const GLOBAL_INSTRUCTIONS_BYTE_BUDGET = 8 * 1024;
  * The owner's and the overlay's text do not count.
  */
 export const AGENTBREW_WRITTEN_BYTE_BUDGET = 12 * 1024;
+/** Lint fails above this size for a whole deployed file, whoever wrote it (#2646). */
+export const DEPLOYED_RULES_FILE_BYTE_LIMIT = 28_000;
 export const DEPLOYED_RULES_FILE_CHAR_BUDGET = 40_000;
 
 export const SHARED_RULES_SECTION_TOKEN_BUDGET = 5000;

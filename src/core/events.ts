@@ -47,6 +47,8 @@ export interface AgentbrewEvent {
   code?: string;
   /** Sync module that failed, such as "mcp". */
   module?: string;
+  /** A `command` event of a check that ran and found something: it exits 1 and still counts as `ok`. */
+  finding?: boolean;
 }
 
 const STORY = /^US\d{2}$/;
@@ -199,6 +201,26 @@ export const ERROR_CODES: ReadonlySet<string> = new Set([
 
 const MODULE_NAMES: ReadonlySet<string> = new Set(Object.keys(MODULE_STORY));
 
+/** CLI-process scope: one command per process. The command event takes it (cli.ts). */
+let findingReported = false;
+
+/**
+ * Exit 1 because a check found something (drift, a lint error, an unhealthy
+ * memory check), not because the command failed. Call it only where the check
+ * ran to its end; a failed action sets `process.exitCode` alone.
+ */
+export function reportFinding(): void {
+  findingReported = true;
+  process.exitCode = 1;
+}
+
+/** Whether the running command reported a finding; clears the mark. */
+export function takeFinding(): boolean {
+  const reported = findingReported;
+  findingReported = false;
+  return reported;
+}
+
 export function storyForCommand(command: string): string | undefined {
   return COMMAND_STORY[command];
 }
@@ -235,6 +257,16 @@ function safeNumber(key: (typeof NUMBER_FIELDS)[number], value: unknown): value 
   return value <= (NUMBER_MAX[key] ?? Number.POSITIVE_INFINITY);
 }
 
+/** The allow-listed number fields that hold a safe value, rounded. */
+function safeNumbers(input: AgentbrewEvent): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const key of NUMBER_FIELDS) {
+    const value = input[key];
+    if (safeNumber(key, value)) out[key] = Math.round(value);
+  }
+  return out;
+}
+
 /** Keep only allow-listed fields with safe values. Exported for tests. */
 export function sanitizeEvent(input: AgentbrewEvent): Record<string, unknown> {
   const out: Record<string, unknown> = { ts: new Date().toISOString(), event: input.event };
@@ -244,16 +276,14 @@ export function sanitizeEvent(input: AgentbrewEvent): Record<string, unknown> {
   if (story || input.event !== "command") out.story = story ?? (input.event === "install" ? "US01" : "US08");
   out.ok = input.ok === true;
   if (typeof input.command === "string" && COMMAND_NAMES.has(input.command)) out.command = input.command;
-  for (const key of NUMBER_FIELDS) {
-    const value = input[key];
-    if (safeNumber(key, value)) out[key] = Math.round(value);
-  }
+  Object.assign(out, safeNumbers(input));
   // Names come from fixed lists, never from a pattern: an edited log line cannot send a word of its own.
   const known = (v: unknown, names: { has(name: string): boolean }): v is string =>
     typeof v === "string" && names.has(v);
   if (Array.isArray(input.types)) out.types = [...new Set(input.types.filter((t) => known(t, DRIFT_TYPES)))].sort();
   if (known(input.code, ERROR_CODES)) out.code = input.code;
   if (known(input.module, MODULE_NAMES)) out.module = input.module;
+  if (input.finding === true) out.finding = true;
   return out;
 }
 

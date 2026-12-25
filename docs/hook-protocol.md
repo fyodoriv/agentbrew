@@ -1440,9 +1440,16 @@ edits before such a row still need a check. A later success or explicit
 user denial resolves an attempt when both calls have the same valid tool name and
 structured input. Each failure needs a unique call and result ID. A
 service or file permission error stays unresolved.
-A call that a guard refused never ran, so it is not a failure. A guard
-refusal is an error that starts with `PreToolUse:<tool> hook error:` or
-`Subagent spawn denied by a plugin:`. It also resolves no earlier failure.
+A refused call never ran, so it is not a failure. It also resolves no earlier
+failure. A refusal is an error that starts with one of these texts:
+
+- `PreToolUse:<tool> hook error:` (a hook)
+- `Subagent spawn denied by a plugin:` (a plugin)
+- `Permission for this action`, `this command` or `this tool use`, then
+  `was denied` or `has been denied` (auto mode or a built-in check)
+- `Permission to use <tool> has been denied`, also with `with command <command>`
+  after the tool name (a permission rule)
+
 Without a
 known user turn, the hook allows the stop. It shows validated tool names
 and prompts the agent to

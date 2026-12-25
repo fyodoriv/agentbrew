@@ -166,19 +166,23 @@ function minutes(key, fallback) {
 
 const age = (since, now) => Math.floor((now - since) / 60_000);
 
-// The last message is private. It is only matched here, never printed.
+// Orca gives the last message as one line, at most 200 characters. It is
+// private: it is only matched here, never printed.
 function agentReasons(agent, pr, now, limit) {
   const said = typeof agent.lastAssistantMessage === "string" ? agent.lastAssistantMessage : "";
   const reasons = [];
   if (agent.state === "working" && !(now - agent.updatedAt < limit * 60_000)) {
     const quiet = Number.isFinite(agent.updatedAt) ? `${age(agent.updatedAt, now)} min` : "an unknown time";
-    reasons.push(`working, no new output for ${quiet}`);
+    // A hung command stays visible; the row only says that something runs.
+    const runs = agent.children?.some((child) => child.state === "working");
+    reasons.push(`working, no new output for ${quiet}${runs ? " (a background task still runs)" : ""}`);
   }
-  const waits = QUIET.has(agent.state) || /\bwaiting (?:for|on)\b/i.test(said);
+  const saysWaiting = /\bwaiting (?:for|on) (?:the )?(?:(?:PR|CI|checks?|review|merge)\b|#\d)/i.test(said);
+  const waits = QUIET.has(agent.state) || (agent.state !== "working" && saysWaiting);
   if (waits && (pr?.state === "merged" || pr?.state === "closed")) {
     reasons.push(`waits on PR #${pr.number}, which is ${pr.state}`);
   }
-  if (/^[\s>*`_-]*BLOCKED\b/m.test(said)) reasons.push("shows a BLOCKED line");
+  if (/\bBLOCKED [\w./-]*#\d+/.test(said)) reasons.push("shows a BLOCKED line");
   return reasons;
 }
 

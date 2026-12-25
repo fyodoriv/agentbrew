@@ -15,13 +15,16 @@ It prints what is stuck now. It reads only, and writes nothing.
 
 | Stuck | Rule |
 |---|---|
-| Quiet | An agent says `working` and had no new output for 30 minutes. |
-| Finished PR | An agent waits, and the PR of its workspace is merged or closed. |
-| Blocked | The agent's last message has a line that starts with `BLOCKED`. |
+| Quiet | An agent says `working` and had no new output for 30 minutes. The row says when a background task still runs. |
+| Finished PR | The PR of the workspace is merged or closed, and the agent is `waiting` or `blocked`, or is not `working` and says that it waits for a PR, CI, checks, review or merge. |
+| Blocked | The agent's last message names `BLOCKED <repo>#<number>`. |
 | Queued | A check waited in the `heavy-run` queue for 60 minutes or more. |
 
 Change a threshold with `agentbrew config set stuckWorkingMinutes <minutes>` or
 `agentbrew config set stuckQueuedMinutes <minutes>`.
+
+Orca gives only the first 200 characters of the last message. A `BLOCKED` or
+waiting text after them is not seen.
 
 The list never prints message text, titles, or commands. Without Orca it says
 `runner not found` and still checks the queue. It covers this machine only.

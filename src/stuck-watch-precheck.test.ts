@@ -235,13 +235,28 @@ describe("stuck watch precheck", () => {
       expect(listed().out).toBe("stuck: 1\n- claude in app/fix-1: working, no new output for 31 min");
     });
 
+    it.each([
+      ["done", "Merged and done. Nothing is waiting on you."],
+      ["working", "Tests are waiting on a slot; I am waiting for CI."],
+    ])("does not list a %s agent that only mentions waiting", (state, message) => {
+      seed([said(state, 1, message)], []);
+      expect(listed("merged").out).toBe("nothing is stuck");
+    });
+
+    it("says that a background task still runs under a quiet agent", () => {
+      seed([{ ...said("working", 49, ""), children: [{ kind: "command", state: "working" }] }], []);
+      expect(listed().out).toBe(
+        "stuck: 1\n- claude in app/fix-1: working, no new output for 49 min (a background task still runs)",
+      );
+    });
+
     it.each(["merged", "closed"])("flags an agent that waits on a %s PR", (prState) => {
       seed([said("done", 1, "I am waiting for CI.")], []);
       expect(listed(prState).out).toContain(`waits on PR #7, which is ${prState}`);
     });
 
     it("flags a BLOCKED line and does not quote it", () => {
-      seed([said("done", 1, "Summary\nBLOCKED app#1 private reason")], []);
+      seed([said("done", 1, "I stopped here. BLOCKED app#1 private reason")], []);
       expect(listed().out).toBe("stuck: 1\n- claude in app/fix-1: shows a BLOCKED line");
     });
 

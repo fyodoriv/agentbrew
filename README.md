@@ -314,6 +314,8 @@ sync. Agents save judged drafts for you and suggest edits to sent messages.
 The optional `chat-merge-recent-message` rule keeps already acted-on messages
 in place. It uses a new draft for later-day nudges, even within 24 hours.
 
+**A listed skill that stays missing gets a warning.** After a sync that includes skills, agentbrew checks the agent skill folders for each name under `skills:`. One agent folder with the skill is enough. A skill in the project's `.claude/skills`, or one that an installed Claude plugin replaces, also counts. A name that no folder has gets one warning with the reason. A skill under `skillsOff:` gets none.
+
 **Built-in skills stay built-in.** A name that ships in agentbrew's own `skill-plugins/dev/` and has no catalog entry (in `agentbrew install` or an Agentfile `skills:` list) always resolves to agentbrew's copy. agentbrew never searches the registry or your sources for it, and `sync --pull` never installs a team source's `recommended` skill with that name. To replace a built-in on purpose, name the source: `agentbrew install <name> --from <source>`. An Agentfile `skills:` entry always resolves as a skill, never as a catalog rule, MCP server, or CLI tool with the same name. `agentbrew install load-project-context` installs the catalog rule and says that a built-in skill shares the name (agentbrew always deploys that skill).
 
 Catalog entries marked built-in must ship a `SKILL.md` under `skill-plugins/`. The install test checks each entry so agentbrew only lists built-in catalog skills it ships.

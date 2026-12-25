@@ -930,25 +930,34 @@ function writeSyncEvidence(
   }
 }
 
+/** An entry that does not protect its project yet: new, marked empty, or without a folder name. */
+function gainsProtection(
+  known: ProjectMemorySyncLedger["stores"][string] | undefined,
+  next: ProjectMemorySyncLedger["stores"][string],
+): boolean {
+  if (!known) return true;
+  return (known.empty === true && !next.empty) || (!known.projectFolder && Boolean(next.projectFolder));
+}
+
 /**
- * Record stores the ledger does not know yet, before the first service call.
- * A run stopped later still leaves their project known, so a move pauses cleanup.
+ * Before the first service call, record what protects a project from now on.
+ * A run stopped later still leaves it known, so a move pauses cleanup.
  */
-function recordNewStores(
+function recordProtectedStores(
   previous: ProjectMemorySyncLedger | undefined,
   nextStores: ProjectMemorySyncLedger["stores"],
   now: () => Date,
   writeLedger: (ledger: ProjectMemorySyncLedger) => void,
 ): void {
-  const added = Object.entries(nextStores).filter(([id]) => !previous?.stores[id]);
-  if (added.length === 0) return;
+  const changed = Object.entries(nextStores).filter(([id, next]) => gainsProtection(previous?.stores[id], next));
+  if (changed.length === 0) return;
   try {
     writeLedger({
       version: 1,
       status: "degraded",
       ...previous,
       lastAttemptedAt: now().toISOString(),
-      stores: { ...previous?.stores, ...Object.fromEntries(added) },
+      stores: { ...previous?.stores, ...Object.fromEntries(changed) },
     });
   } catch {
     // Advisory, like the final write: a disk failure must not stop the sync.
@@ -1038,7 +1047,7 @@ export async function syncClaudeProjectMemories(
     const writeLedger =
       options.writeLedger ??
       ((ledger: ProjectMemorySyncLedger) => writeProjectMemorySyncLedger(ledger, undefined, { base: previous }));
-    recordNewStores(previous, nextStores, now, writeLedger);
+    recordProtectedStores(previous, nextStores, now, writeLedger);
     const synced =
       locked.length > 0
         ? await syncStoreResults(options, env, locked, { nextStores, now, inventory, projectsDir, force })

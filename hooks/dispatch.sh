@@ -169,6 +169,8 @@ for __id in "$@"; do
     printf '[hook dispatch] no script for check %s in %s\n' "$__id" "$__DISPATCH_DIR" >&2
     continue
   fi
+  # The native runner names this check if it has to stop the group at its deadline.
+  [ -z "${AGENTBREW_HOOK_PROGRESS:-}" ] || printf '%s' "$__id" >"$AGENTBREW_HOOK_PROGRESS"
   if ! __dispatch_front "$__id" "$__script"; then
     [ "$__DISPATCH_READY" = 1 ] || __dispatch_init
     __dispatch_run "$__script"

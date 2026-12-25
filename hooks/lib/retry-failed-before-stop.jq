@@ -51,7 +51,7 @@ def unique_by_id: group_by(.id) | map(select(length == 1) | .[0]) | INDEX(.id);
     | select(any($done[];
         .i > $f.i and .name == $f.name and (.name | valid_tool_name)
         and ($f.input | type == "object") and (.input | type == "object")
-        and .input == $f.input and (.denied or ((.failed or .refused) | not))) | not) ]
+        and .input == $f.input and (.denied or (.failed | not))) | not) ]
 | if length == 0 then empty else
     { ids: map(.id),
       reason: ("Unresolved tool failures this turn: "

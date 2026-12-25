@@ -1120,6 +1120,52 @@ describe("stale file versions", () => {
     ]);
   });
 
+  it("keeps root A's entry after the link to the projects root moves to root B", async () => {
+    const root = fixtureRoot();
+    const rootA = join(root, "a-projects");
+    const rootB = join(root, "b-projects");
+    writeStore(rootA, "-proj-alpha", { "fact.md": long("alpha") });
+    writeStore(rootB, "-proj-beta", { "fact.md": long("beta") });
+    const link = join(root, "projects");
+    const { memoryClient } = fakeService();
+    symlinkSync(rootA, link);
+    await syncClaudeProjectMemories({ projectsDir: link, client: memoryClient });
+    rmSync(link);
+    symlinkSync(rootB, link);
+    await syncClaudeProjectMemories({ projectsDir: link, client: memoryClient });
+
+    expect(forgetAllMissingProjectMemoryStores({ projectsDir: link })).toEqual({
+      missing: [],
+      otherRoots: [],
+      busy: [],
+    });
+    expect(
+      Object.values(readProjectMemorySyncLedger()!.stores)
+        .map((store) => store.projectFolder)
+        .sort(),
+    ).toEqual(["-proj-alpha", "-proj-beta"]);
+  });
+
+  it("gives the exact list before it removes anything", async () => {
+    const root = fixtureRoot();
+    const projects = join(root, "projects");
+    writeStore(projects, "-proj-alpha", { "fact.md": long("alpha") });
+    writeStore(projects, "-proj-beta", { "fact.md": long("beta") });
+    await syncClaudeProjectMemories({ projectsDir: projects, client: fakeService().memoryClient });
+    rmSync(join(projects, "-proj-beta"), { recursive: true });
+    const seen: Array<{ missing: string[]; entries: number }> = [];
+
+    forgetAllMissingProjectMemoryStores({
+      projectsDir: projects,
+      beforeRemove: ({ missing }) => {
+        seen.push({ missing, entries: Object.keys(readProjectMemorySyncLedger()!.stores).length });
+      },
+    });
+
+    expect(seen).toEqual([{ missing: ["-proj-beta"], entries: 2 }]);
+    expect(Object.keys(readProjectMemorySyncLedger()!.stores)).toHaveLength(1);
+  });
+
   it("lists what it forgot by store, not by folder name", async () => {
     const root = fixtureRoot();
     const projects = join(root, "projects");

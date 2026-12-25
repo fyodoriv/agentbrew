@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Command, Option } from "commander";
+import { reportFinding } from "../core/events.js";
 import { newestBackupInDir, rotateMemoryBackup, verifySqliteBackup, writeMemoryBackup } from "../memory/backup.js";
 import { type ConfidenceRepairResult, repairTextConfidence } from "../memory/confidence-repair.js";
 import { MEMORY_BACKUP_KEEP, MEMORY_MAINTENANCE_TRACE_ENV, MEMORY_MCP_URL } from "../memory/constants.js";
@@ -116,7 +117,7 @@ interface ProjectMemorySyncCommandOptions {
 }
 
 function presentProjectMemoryCheck(result: ProjectMemorySyncCheck, options: ProjectMemorySyncCommandOptions): void {
-  if (result.status === "drifted") process.exitCode = 1;
+  if (result.status === "drifted") reportFinding();
   if (options.json) {
     printJson({ ...result, daemonHealth: "unchecked" });
     return;
@@ -389,7 +390,7 @@ function presentMemoryDoctorReport(
       console.log(`${marker} ${check.name}${check.detail ? `: ${check.detail}` : ""}`);
     }
   }
-  if (!report.ok) process.exitCode = 1;
+  if (!report.ok) reportFinding();
 }
 
 function presentMemoryTransportReport(

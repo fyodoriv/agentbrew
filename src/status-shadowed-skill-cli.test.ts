@@ -73,7 +73,10 @@ function makeRemote(names: string[]): void {
     });
   }
   const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd: remote, env: { HOME: home, PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null" } });
+    execFileSync("git", args, {
+      cwd: remote,
+      env: { HOME: home, PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null" },
+    });
   git("init", "-q", "-b", "main");
   git("add", "--", "skill-plugins");
   git("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qm", "fixture");

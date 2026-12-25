@@ -5627,7 +5627,7 @@ shipped_gauge() { # name -> its row in the GAUGES list metrics.sh ships
 
 stub_gh_files() { # gh pr list / run list read $T/gh-prs.json and $T/gh-runs.json
   stub_gh_prs <<'SH'
-case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; *) exit 1 ;; esac
+case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; "repo view") echo main ;; *) exit 1 ;; esac
 SH
 }
 
@@ -5636,6 +5636,29 @@ SH
   jq -n '[{conclusion: "success"}] + [range(17) | {conclusion: "failure"}] + [{conclusion: "timed_out"}, {conclusion: "skipped"}, {conclusion: "cancelled"}] | map(. + {status: "completed"})' >"$T/gh-runs.json"
   REVAMP_GAUGES='main_ci_success_pct|health|pct|up|95' run_metrics --dry-run
   gauge main_ci_success_pct | jq -e '.readable == true and .value == 5.2'
+}
+
+@test "main CI pass rate: each repo is read on its own default branch, and one with no counted run is unreadable" {
+  metrics_fixture
+  stub gh <<'SH'
+case "$1 $2" in
+  "repo view") case "$3" in fixture/one) echo main ;; *) echo feat/trunk ;; esac ;;
+  "run list") case "$4 $6" in
+      "fixture/one main") echo '[{"conclusion":"success","status":"completed"}]' ;;
+      "fixture/two feat/trunk") echo '[{"conclusion":"failure","status":"completed"}]' ;;
+      "fixture/quiet feat/trunk") echo '[{"conclusion":"skipped","status":"completed"}]' ;;
+      *) echo '[]' ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+SH
+  local row
+  row="$(shipped_gauge main_ci_success_pct)"
+  REVAMP_GH_REPOS="fixture/one fixture/two" REVAMP_GAUGES="$row" run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge main_ci_success_pct | jq -e '.readable == true and .value == 50'
+  REVAMP_GH_REPOS="fixture/one fixture/quiet" REVAMP_GAUGES="$row" run_metrics --dry-run
+  gauge main_ci_success_pct | jq -e '.readable == false and (has("value") | not)'
 }
 
 # gh for the CI runner-minute gauge: merged PRs; the runs of the --created day (each run's
@@ -5847,7 +5870,7 @@ gh_store_fixture() { # n merged PRs in $T/gh-prs.json; gh logs each call to $T/g
   unset REVAMP_GH_CACHE_TTL
   stub_gh_prs <<'SH'
 echo "$1 $2" >>"$FIX/gh-calls"
-case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; *) exit 1 ;; esac
+case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; "repo view") echo main ;; *) exit 1 ;; esac
 SH
   set_prs "${1:-2}"
   jq -n '[{conclusion: "success", status: "completed"}]' >"$T/gh-runs.json"
@@ -5868,7 +5891,7 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   gh_store_fixture 2
   run_metrics --dry-run
   [ "$status" -eq 0 ]; [[ "$output" != *"GitHub reads reuse an answer"* ]]
-  [ "$(gh_reads)" -eq 3 ] # merged PRs for 14 and 7 days, and the CI runs, one repo
+  [ "$(gh_reads)" -eq 4 ] # merged PRs for 14 and 7 days, the default branch and its CI runs, one repo
   local first; first="$(gauge_values)"
   gauge prs_merged_14d | jq -e '.readable == true and .value == 2'
   gauge main_ci_success_pct | jq -e '.readable == true and .value == 100'
@@ -5876,13 +5899,13 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   set_prs 3
   jq -n '[{conclusion: "failure", status: "completed"}]' >"$T/gh-runs.json"
   REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 599)) run_metrics --dry-run
-  [ "$status" -eq 0 ]; [[ "$output" == *"3 GitHub reads reuse an answer under 600 s old"* ]]
-  [ "$(gh_reads)" -eq 3 ]
+  [ "$status" -eq 0 ]; [[ "$output" == *"4 GitHub reads reuse an answer under 600 s old"* ]]
+  [ "$(gh_reads)" -eq 4 ]
   [ "$(gauge_values)" = "$first" ]
   # at 10 minutes the reads are too old: GitHub is read again
   REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 600)) run_metrics --dry-run
   [ "$status" -eq 0 ]; [[ "$output" != *"GitHub reads reuse an answer"* ]]
-  [ "$(gh_reads)" -eq 6 ]
+  [ "$(gh_reads)" -eq 8 ]
   gauge prs_merged_14d | jq -e '.readable == true and .value == 3'
   gauge pr_lead_time_median_h | jq -e '.readable == true and .value == 3'
   gauge main_ci_success_pct | jq -e '.readable == true and .value == 0'
@@ -5891,15 +5914,15 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
 @test "GitHub read store: a send always reads GitHub again, and the next dry run reuses what the send read" {
   gh_store_fixture 2
   run_metrics --dry-run
-  [ "$(gh_reads)" -eq 3 ]
+  [ "$(gh_reads)" -eq 4 ]
   set_prs 3
   run_metrics
   [ "$status" -eq 0 ]; [[ "$output" == *"sent "*" events (HTTP 200)"* ]]; [[ "$output" != *"GitHub reads reuse an answer"* ]]
-  [ "$(gh_reads)" -eq 6 ]
+  [ "$(gh_reads)" -eq 8 ]
   jq -e '[.batch[] | select(.properties.name == "prs_merged_14d")][0].properties.value == 3' "$FIX/curl.body"
   set_prs 4
   run_metrics --dry-run
-  [ "$(gh_reads)" -eq 6 ]
+  [ "$(gh_reads)" -eq 8 ]
   gauge prs_merged_14d | jq -e '.readable == true and .value == 3'
 }
 

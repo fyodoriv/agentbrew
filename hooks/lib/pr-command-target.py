@@ -270,48 +270,81 @@ def read_merge_readiness(argv, slug, expected_url, number, head):
     return "ready" if live_base.lower() == tested_base.lower() else "changed-base"
 
 
-# These can run text that is only data to the shell around them.
-RUNS_TEXT = ("bash", "sh", "zsh", "dash", "ksh", "eval", "ssh", "xargs", "parallel", "su", "at")
+# Only these may stand beside a merge mention. Anything else keeps the refusal.
+DATA_COMMANDS = ("cat", "echo", "printf", "ls", "cd", "true", "mkdir", "grep", "rg", "head", "tail", "wc")
+GIT_ACTIONS = ("add", "commit", "status", "diff", "log", "show", "push")
+GH_ACTIONS = ("create", "view", "list", "comment", "checks")
+# Shell syntax that merge-guard.py can read differently from the shell.
+UNSURE = re.compile(r"""\\\n|\$['\[{]|\(\(|\[\[|\$\{|\)#|\\[ \t;&|()<>]#""")
+# A here-document with a plain end word. Its line may not close a substitution.
+PLAIN_HEREDOC = re.compile(r"""<<(-?)[ \t]*(\\?|'|")([A-Za-z_]\w*)(['"]?)(?=[ \t\n;&|<>]|$)([^\n()`]*)(?=\n|$)""")
+
+
+def plain_heredocs(command):
+    """True when every `<<` starts a here-document that ends where the scanner says."""
+    for found in re.finditer(r"(?<!<)<<(?!<)", command):
+        doc = PLAIN_HEREDOC.match(command, found.start())
+        if doc is None or doc[4] != (doc[2] if doc[2] in ("'", '"') else ""):
+            return False
+        # The first line that starts with the end word must be the end word alone.
+        tabs = r"\t*" if doc[1] else ""
+        end = re.compile(rf"^{tabs}{doc[3]}", re.M).search(command, doc.end())
+        if end is None or command[end.end():end.end() + 1] not in ("", "\n"):
+            return False
+        # The shell runs substitutions in the body of an unquoted here-document.
+        body = command[doc.end():end.start()]
+        if not doc[2] and ("$(" in body or "`" in body):
+            return False
+    return True
+
+
+def data_part(text):
+    """True when one simple command cannot run its text or write a script."""
+    lexer = shlex.shlex(text, posix=True, punctuation_chars="<>&|")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    words = list(lexer)
+    if not words:
+        return True
+    for index, word in enumerate(words):
+        if ">" not in word or not set(word) <= set("<>&|"):
+            continue
+        written = "".join(words[index + 1:index + 2])
+        if not (written.endswith((".md", ".txt", ".json")) or (word == ">&" and written.isdigit())):
+            return False
+    name, args = words[0], words[1:]
+    if name == "git":
+        # No option before the action, so no -c or alias. These options run or write.
+        return bool(args) and args[0] in GIT_ACTIONS and not any(
+            "::" in arg or arg.startswith(("--exec", "--rec", "--ex=", "--output")) for arg in args
+        )
+    if name == "gh":
+        return len(args) > 1 and args[0] in ("pr", "issue") and args[1] in GH_ACTIONS
+    if name == "rg":
+        return not any(arg.startswith(("--pre", "--hostname-bin")) for arg in args)
+    if name == "printf":
+        return not any(arg.startswith("-v") for arg in args)
+    return name in DATA_COMMANDS
 
 
 def only_mentions_merge(command):
     """True when the merge words are only quoted text, comments or here-document data."""
-    if len(command) > 65536 or "\0" in command or "$'" in command:
+    # Many open substitutions make the scan slow, and a slow hook may not block.
+    if len(command) > 65536 or "\0" in command or command.count("$(") > 8:
+        return False
+    if UNSURE.search(command) or not plain_heredocs(command):
         return False
     # merge-guard.py knows which parts of a command the shell runs.
     shell = runpy.run_path(str(Path(__file__).resolve().parent / "merge-guard.py"))
-    for found in shell["HEREDOC"].finditer(command):
-        tabs, delimiter = found[1], found[2]
-        prefix = r"^\t*" if tabs else "^"
-        end = re.compile(prefix + re.escape(delimiter.strip("\\'\"")) + "$", re.M).search(command, found.end())
-        # No end line can mean that `<<` is a bit shift, and the next lines run.
-        if end is None:
-            return False
-        # The shell runs substitutions in the body of an unquoted here-document.
-        body = command[found.end():end.start()]
-        if delimiter[0] not in "\\'\"" and ("$(" in body or "`" in body):
-            return False
-    scripts = [command.replace("\\\n", " ")]
+    scripts = [command]
     while scripts:
         for kind, text in shell["scan"](scripts.pop()):
             if kind == "sub":
                 scripts.append(text)
-            if kind != "run":
-                continue
             try:
-                words = shlex.split(text)
+                if kind == "run" and not data_part(text):
+                    return False
             except ValueError:
-                return False
-            while words and words[0] in shell["LEADING"]:
-                words = words[1:]
-            if not words:
-                continue
-            if words[0] in (".", "source") or words[0].startswith(("$", "./")):
-                return False
-            if any(os.path.basename(word) in RUNS_TEXT for word in words):
-                return False
-            rest = iter(words)
-            if all(any(os.path.basename(word) == part for word in rest) for part in ("gh", "pr", "merge")):
                 return False
     return True
 

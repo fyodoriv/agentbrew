@@ -72,6 +72,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$TARGET" ] || usage
 case "$INTERVAL$TIMEOUT$NO_CHECKS_GRACE$CHECKS_SETTLE" in *[!0-9]*) echo "ci-watch-fail-fast: --interval, --timeout, --no-checks-grace and --checks-settle take whole seconds" >&2; exit 3 ;; esac
+# A leading zero is decimal: bash arithmetic would read 08 as a bad octal number.
+INTERVAL=$((10#0$INTERVAL)) TIMEOUT=$((10#0$TIMEOUT))
 
 MODE="pr"
 if [[ "$TARGET" =~ ^[0-9]{6,}$ ]]; then MODE=run
@@ -160,7 +162,7 @@ snapshot() {
         elif (.conclusion == "success") then "pass"
         elif (.conclusion == "skipped" or .conclusion == "neutral") then "skip"
         else "fail" end),
-       (.databaseId|tostring), .url] | @tsv)'
+       (.databaseId|tostring), .url, .status] | @tsv)'
   else
     gh pr checks "$TARGET" --repo "$REPO" --json name,bucket,link -q '.[] |
       [.name,
@@ -243,9 +245,11 @@ START=$SECONDS
 # Seconds until the used-up hourly limit resets; fails when quota is left.
 # The limit read itself costs no quota.
 seconds_to_reset() {
-  local resource=core reset
+  local resource=core reset host=""
   [ "$MODE" = run ] || resource=graphql
-  reset="$(gh api rate_limit -q ".resources.$resource | select(.remaining == 0) | .reset" 2>/dev/null)" || return 1
+  # HOST/OWNER/REPO: ask that host, not the default one.
+  [[ "$REPO" != */*/* ]] || host="${REPO%%/*}"
+  reset="$(gh api rate_limit -q ".resources.$resource | select(.remaining == 0) | .reset" ${host:+--hostname "$host"} 2>/dev/null)" || return 1
   [[ "$reset" =~ ^[0-9]+$ ]] || return 1
   # One second more: a read at the reset second can still be refused.
   reset=$((reset - $(date +%s) + 1))

@@ -177,6 +177,9 @@ OUT="$(HOOK_REPORT_ONLY_FILE="$TMP/weeks.tsv" HOOK_DECISIONS_LOG="$TMP/week-log.
 check "Test 11a (report-only week does not block: $OUT)" "$([ -z "$OUT" ] && [ "$(cat "$TMP/rc")" = 0 ] && echo 0 || echo 1)"
 check "Test 11b (one would-block row for the session)" "$(jq -es 'length == 1 and .[0].decision == "would-block" and .[0].sessionId == "long" and (.[0].reason | contains("Time review needed"))' "$TMP/week-log.jsonl" >/dev/null 2>&1 && echo 0 || echo 1)"
 
+OUT="$(HOOK_REPORT_ONLY_FILE="$TMP/weeks.tsv" HOOK_DECISIONS_LOG="$TMP/week-never.jsonl" run_hook '{"hook_event_name":"Stop","session_id":"young","stop_hook_active":false}')"
+check "Test 11c (a would-block row also says never ran)" "$([ -z "$OUT" ] && jq -es '.[0].decision == "would-block" and (.[0].reason | contains("asked for a time review (never ran)"))' "$TMP/week-never.jsonl" >/dev/null 2>&1 && echo 0 || echo 1)"
+
 echo ""
 echo "perf-task-review.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

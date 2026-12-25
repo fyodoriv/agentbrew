@@ -84,7 +84,7 @@ Turn row:
 | `ev` | `attempt`, `denied`, or `turn`. Absent on tool (completion) rows. |
 | `key` | The step key (below). |
 | `id` | Claude Code `tool_use_id`, kept only as an opaque pairing key (`[A-Za-z0-9_-]`). Rows written before this field existed have none. |
-| `agent` | `agent_type` when a subagent ran the call. `subagent` when the payload has only `agent_id`. Else `null`. |
+| `agent` | Set only when the payload has `agent_id` (a subagent ran the call): its `agent_type`, or `subagent` without one. Else `null`, also for the main chat of an `--agent` session, which sends `agent_type`. |
 | `bg` | `true` on the attempt and tool rows of an `Agent` or `Task` call with `run_in_background`. Absent otherwise. The tool row comes when the worker ends, often in a later turn; its `ms` is the worker's run time, so it stays out of tool time, the step ranking, and human wait. |
 
 ### Step key and privacy
@@ -217,6 +217,14 @@ per-project `blocked` count is never above the `--all` count.
 | `callsWithId` | Calls with any row that has an `id`. |
 | `captureRate` | Calls with an attempt row ÷ `callsWithId`. `1` means every call that reached the log has its attempt recorded. `null` without `id` rows. |
 
+**Old values differ.** Before 2026-12-25, `attempts`, `blocked` and
+`blockedKeys` counted subagent calls too. Do not compare a number saved
+before the day a machine synced this change with a later one. This holds for
+row G15 of `revamp/usage-gaps.sh` (`.blocked` ÷ `.attempts`), for
+`blockedCalls` of `agentbrew metrics` and for the session brief. Rows that an
+older recorder wrote for the main chat of an `--agent` session carry
+`agent`, so they count as subagent rows.
+
 `captureRate` checks the hooks against each other. The outside check
 compares the log with the session transcript: attempt rows for a session ÷
 `tool_use` blocks in `~/.claude/projects/*/<sid>.jsonl`. Only an
@@ -269,7 +277,8 @@ Both hooks are on by default for Claude Code and need `node` on the hook
   concrete speedup, and whether it recurs. Fix unblocked in-scope speedups;
   follow user and repository task policy for remaining work. The next stop has `stop_hook_active: true`, so the hook stays
   silent and cannot loop. When the review names calls that never ran, its row
-  in the hook decision log says `(never ran)`, so you can count such reviews.
+  in the hook decision log says `(never ran)`, in a report-only week too, so
+  you can count such reviews.
   Bypass: `HOOK_BYPASS_PERF_TASK_REVIEW=1`;
   `MINSKY_PIPELINE=1` also skips it.
 

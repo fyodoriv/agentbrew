@@ -50,7 +50,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/no-shell-xtrace.sh", 0x438baef4d764ca92),
     ("checks/owner-review-pr-needs-ask.sh", 0xb0a3ebb6ef2d714e),
     ("checks/pending-internal-work-needs-ticket.sh", 0xf83ff80d975ee130),
-    ("checks/perf-task-review.sh", 0x07bfd7275dab9a96),
+    ("checks/perf-task-review.sh", 0xf7aa2db69c451a10),
     ("checks/poll-loop-hint.sh", 0xb2c3c3f0caf6990c),
     ("checks/pr-merge-preflight.sh", 0x0230aff5a0bee0f1),
     ("checks/retry-failed-before-stop.sh", 0xfdff59db1df22635),

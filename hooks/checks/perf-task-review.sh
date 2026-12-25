@@ -67,11 +67,12 @@ REASON="$(hook_jq -r --argjson min "$MIN_SECS" --argjson minBlocked "$MIN_BLOCKE
 ' <<<"$TURN" 2>/dev/null)"
 [ -n "$REASON" ] || verdict_allow "$HOOK_ID" "turn below review threshold"
 
-# This block is JSON, not verdict_block, so ask for the report-only week here.
-__verdict_report_only "$HOOK_ID" && verdict_block "$HOOK_ID" "$REASON"
-
-hook_jq -nc --arg reason "$REASON" '{decision: "block", reason: $reason}' || exit 0
 NOTE="asked for a time review"
 case "$REASON" in *"tool calls never ran"*) NOTE="$NOTE (never ran)" ;; esac
+
+# This block is JSON, not verdict_block, so ask for the report-only week here.
+__verdict_report_only "$HOOK_ID" && verdict_block "$HOOK_ID" "$NOTE. $REASON"
+
+hook_jq -nc --arg reason "$REASON" '{decision: "block", reason: $reason}' || exit 0
 log_decision "$HOOK_ID" "block" "$NOTE"
 exit 0

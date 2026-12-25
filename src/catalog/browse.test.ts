@@ -423,14 +423,14 @@ describe("showCatalog — No results line", () => {
       skills: [],
       mcp_servers: [],
       rules: [],
-      cli_tools: [makeCliTool({ name: "storybook-screenshot", description: "Capture Storybook screenshots" })],
+      cli_tools: [makeCliTool({ name: "fixture-cli", description: "Fixture CLI tool" })],
     });
 
-    await showCatalog({ search: "storybook-screenshot" });
+    await showCatalog({ search: "fixture-cli" });
 
     const output = printed();
-    expect(output).toContain("storybook-screenshot");
-    expect(output).not.toContain('No results for "storybook-screenshot".');
+    expect(output).toContain("fixture-cli");
+    expect(output).not.toContain('No results for "fixture-cli".');
     expect(output).toContain("Install: agentbrew install <name>");
   });
 

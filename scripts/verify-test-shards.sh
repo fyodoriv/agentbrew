@@ -2,7 +2,7 @@
 # Only suites with reviewed inputs are listed here. Everything else runs in
 # the remainder, including newly added tests and tests that use live state.
 
-test_shards() { echo "runtime skill-tools supervisor"; }
+test_shards() { echo "runtime skill-tools"; }
 
 test_shard_files() {
   case "$1" in
@@ -12,7 +12,6 @@ test_shard_files() {
     skill-tools)
       echo "src/skills/pre-register-checker.test.ts src/skills/watch-issues.test.ts src/skills/wrap-up-open-work.test.ts"
       ;;
-    supervisor) echo "src/plugins/lifecycle-observation-supervisor.test.ts" ;;
   esac
 }
 
@@ -21,7 +20,6 @@ test_shard_inputs() {
     # CLI imports cross src/ areas. Include the runtime assets and build helpers.
     runtime) echo "src scripts hooks templates agents commands skill-plugins .agents" ;;
     skill-tools) echo "skill-plugins/workflow/pre-register skill-plugins/workflow/watch-issues skill-plugins/workflow/wrap-up" ;;
-    supervisor) echo "src/plugins/lifecycle-observation-supervisor-fixture.mjs" ;;
   esac
 }
 

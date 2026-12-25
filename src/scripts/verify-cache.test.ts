@@ -134,12 +134,6 @@ describe("scripts/verify.sh cache", () => {
       "skill-plugins/workflow/watch-issues/scripts/watch-pass.sh",
       "src/mcp/outside.ts",
     ],
-    [
-      "supervisor",
-      "src/plugins/lifecycle-observation-supervisor.test.ts",
-      "src/plugins/lifecycle-observation-supervisor-fixture.mjs",
-      "src/plugins/outside.ts",
-    ],
   ])(
     "only reuses the %s shard for the same qualified inputs",
     (shard, test, input, outside) => {

@@ -2010,15 +2010,6 @@ mcp_servers:
 # agents — anything richer (streaming / structured tool calls /
 # persistent connection) belongs under `mcp_servers:` instead.
 cli_tools:
-  - name: storybook-screenshot
-    description: "Slash command and binary for capturing Storybook stories with Playwright."
-    category: dev-tooling
-    recommended: false
-    rationale: "Restores a cross-agent visual-iteration workflow without reviving the deleted command paths."
-    note: "Requires Storybook to be running and Playwright to be installed in the target repo."
-    commands:
-      - storybook-screenshot
-
   - name: jenkins-cli
     description: "Slash commands that wrap the Jenkins REST API — `/jenkins-status` and `/jenkins-log`."
     category: cicd

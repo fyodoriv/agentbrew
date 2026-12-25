@@ -2113,11 +2113,15 @@ answers such a call itself and starts no `bash`, `jq`, `perl` or `python`.
 - **`AGENTBREW_HOOK_NATIVE=0`** turns every front off. `=only` never starts a
   script: an event that needs the script exits 75. The parity checks and the
   bench use `only`.
+- **Some quiet paths are narrow.** `closeout-before-stop`,
+  `judge-plain-language-stop` and `owner-text-warnings` read a transcript or
+  prose. Their fronts answer only a plain case: a repeated or subagent Stop,
+  an empty transcript, a short reply, or a reply with no number. Any other
+  Stop goes to the script.
 - **No front:** the `perf-record` hooks and the hooks that run once per
-  session. Some other hooks have none yet; the
-  [benchmark](#benchmark) lists them as `bash`. `perf-record` stays in bash
-  because it matches redaction rules as POSIX regular expressions, and the
-  crate has no dependency that can.
+  session. The [benchmark](#benchmark) lists a hook without a front as `bash`.
+  `perf-record` stays in bash because it matches redaction rules as POSIX
+  regular expressions, and the crate has no dependency that can.
 - **Blocks stay in bash.** A native block would need a
   [report-only week](#report-only-week) for each hook first. A block is rare,
   so its script start costs little.

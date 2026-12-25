@@ -125,6 +125,8 @@ describe("status with a skill copy that hides a built-in skill", () => {
     // The general line must not give other advice for the same folder.
     expect(output).toMatch(/claude-code has unmanaged skill folders: my-own-skill —/);
     expect(output).not.toContain("agentbrew install my-own-skill");
+    // Sync can link another source's skill of this name, so the line must not promise the built-in one.
+    expect(output).toContain("a skill source of yours with the same name can win over the built-in one");
     expect([shipped, builtIn].map((file) => readFileSync(file, "utf8"))).toEqual(before);
     expect(JSON.parse(await cli("status", "--json")).shadowingSkills).toContainEqual({
       name: "review-pr",
@@ -141,7 +143,11 @@ describe("status with a skill copy that hides a built-in skill", () => {
       `${readFileSync(state, "utf8")}skillSourceDirs:\n  - label: mine\n    path: ~/.agents/skills\n`,
     );
 
-    expect(await cli("status")).not.toContain("hides the built-in skill");
+    const output = await cli("status");
+
+    // A crash prints nothing, so show that status ran to its report.
+    expect(output).toContain("Agents:");
+    expect(output).not.toContain("hides the built-in skill");
   });
 
   it("gives advice that works after agentbrew has linked the skill once", {

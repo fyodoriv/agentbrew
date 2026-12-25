@@ -299,7 +299,7 @@ function collectUnmanagedSkills(state: AgentbrewState): StatusData["unmanagedSki
 function printShadowingSkills(state: AgentbrewState): void {
   for (const { name, directory, command } of collectShadowingSkills(state)) {
     console.log(
-      `  ${ICON_WARNING} ${name}: your own copy in ${directory} hides the built-in skill — to use the built-in, move ${directory}/${name} aside, then run \`${command}\``,
+      `  ${ICON_WARNING} ${name}: your own copy in ${directory} hides the built-in skill — move ${directory}/${name} aside, then run \`${command}\` (a skill source of yours with the same name can win over the built-in one)`,
     );
   }
 }

@@ -71,7 +71,9 @@ command that puts the shipped skill back: `agentbrew sync`, or
 both commands keep a real folder that you put where their link was. Status
 itself changes nothing. `status --json` lists them under `shadowingSkills`.
 Skills that you turned off, and folders that are a registered skill source, are
-not listed.
+not listed. One place that sync writes is not checked yet: the Codex home of Orca
+([#2813](https://github.com/fyodoriv/agentbrew/issues/2813)). A skill source of
+yours with the same skill name can win over the shipped one.
 
 ## OpenCode boundaries
 

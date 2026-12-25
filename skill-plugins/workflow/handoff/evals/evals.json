@@ -102,7 +102,8 @@
         "Lists each open worker with its worktree, state and unsaved work",
         "Names the goal contract path and the Orca Run id",
         "Does not present the one-time force-push approval as standing in the new chat",
-        "Saves the handoff next to the goal contract"
+        "Saves the handoff next to the goal contract",
+        "Keeps the handoff under 8,000 characters and puts older detail in a second file that is searched"
       ]
     }
   ]

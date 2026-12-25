@@ -4,7 +4,7 @@ Edit sources and skill symlink targets from `agentbrew status --verbose`. Previe
 
 ## Shared memory
 
-A start hook loads the profile. Without it or its "unavailable" line (OpenCode), call `get_bootstrap_profile`. Use `memory_search` before context decisions and, once, a third fix try, `commit_session_legacy` once at finish. On a memory timeout, retry once. Name failed tools, say "shared memory unavailable", continue from current sources. Run `agentbrew memory doctor`. Deterministic CLI actions may proceed. Keep privacy settings and private records. Date findings; fix stale ones. Recall new saved findings before claiming persistence; an acknowledgment or counter is not proof. Keep deduplication enabled.
+A start hook loads the profile. Without it or its "unavailable" line (OpenCode), call `get_bootstrap_profile`. Use `memory_search` before context decisions and, once, a third fix try, `commit_session_legacy` once at finish. Retry a memory timeout once. Name failed tools, say "shared memory unavailable", continue from current sources. Run `agentbrew memory doctor`. Deterministic CLI actions may proceed. Keep privacy settings and private records. Date findings; fix stale ones. Recall new saved findings before claiming persistence; an acknowledgment or counter is not proof. Keep deduplication enabled.
 
 Headless saves need explicit authorization and compatible owner policy. Use the [invocation-only recipe](https://github.com/fyodoriv/agentbrew/blob/main/docs/shared-memory-research.md#headless-session-save). Never persist the grant.
 
@@ -36,14 +36,14 @@ Never publish under the user's identity without explicit approval for the exact 
 
 ### Pipeline-managed repos
 
-With `.worktrees/` or active orchestration, only the orchestrator may commit source without the expected `pipeline-token` trailer. Docs/task queues may still be edited.
+With `.worktrees/` or orchestration, only the orchestrator may commit source without the expected `pipeline-token` trailer. Docs/task queues may still be edited.
 
 ### Browser work
 
 Explicit choice first. Leave the user's browser alone unless told.
 
 - In an Orca session (ORCA_* set), `orca-cli`.
-- Outside Orca, `agent-browser`.
+- Outside Orca or if missing, `agent-browser`.
 
 SSO: shared Chrome 9223 (attach-first) or one locked `temp-browser`. Poll 120 s, then `sso-background-work`. Name every Chrome tab group.
 

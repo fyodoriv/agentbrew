@@ -42,6 +42,10 @@ describe("browser rules — three-browser model (#322)", () => {
     expect(browserTasks).toMatch(/never raise or focus a window/i);
   });
 
+  it("gives an Orca session without the orca-cli skill a browser route", () => {
+    expect(instructions).toContain("- Outside Orca or if missing, `agent-browser`.");
+  });
+
   it.each([
     { context: "In an Orca session", skill: "orca-cli" },
     { context: "Outside Orca", skill: "agent-browser" },

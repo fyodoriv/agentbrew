@@ -78,21 +78,30 @@ export async function installOrcaSkill(name: string, localDir?: string): Promise
   return runOrcaSkills(executable, "install", ["--skill", name], localDir);
 }
 
-function hasNativeSkillFolders(root: string): boolean {
-  // Orca writes real folders in the shared directory. Agentbrew deploys symlinks.
-  return existsSync(root) && readdirSync(root, { withFileTypes: true }).some((entry) => entry.isDirectory());
+// Guide names that the Orca CLI bundles.
+const ORCA_GUIDE_NAME = /^(orca-.+|orchestration|jira-tickets|linear-tickets)$/;
+
+function hasNativeSkillFolders(base: string): boolean {
+  // Orca writes real folders. Agentbrew deploys symlinks.
+  const folders = (agentDir: string) => {
+    const root = join(base, agentDir, "skills");
+    return existsSync(root) ? readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()) : [];
+  };
+  // A guide installed for Claude alone has no shared copy. The Claude directory also
+  // holds the user's own skills, so only Orca guide names count there.
+  return folders(".agents").length > 0 || folders(".claude").some(({ name }) => ORCA_GUIDE_NAME.test(name));
 }
 
 export async function refreshOrcaSkills(projectDir = process.cwd()): Promise<OrcaSkillRefresh[]> {
   const scopes = [
-    { scope: "global", root: expandHome(VENDOR_NEUTRAL_SKILLS_DIR), localDir: undefined },
-    { scope: "project", root: join(projectDir, ".agents", "skills"), localDir: projectDir },
+    { scope: "global", base: expandHome("~"), localDir: undefined },
+    { scope: "project", base: projectDir, localDir: projectDir },
   ] as const;
   let executable: string | undefined;
   const results: OrcaSkillRefresh[] = [];
-  for (const { scope, root, localDir } of scopes) {
+  for (const { scope, base, localDir } of scopes) {
     try {
-      if (!hasNativeSkillFolders(root)) continue;
+      if (!hasNativeSkillFolders(base)) continue;
       executable ??= findOrca();
       if (!executable) break;
       // Update touches existing copies and preserves edits without --force.

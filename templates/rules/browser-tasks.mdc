@@ -25,7 +25,7 @@ Anti-pattern (do NOT do this): sit in a tight poll loop waiting for SSO. Anti-pa
 
 ## Available Tools (pick one)
 
-- **Session browser skill** — follow the user's explicit browser choice first. For ordinary work in an Orca session (`ORCA_APP_VERSION` or `ORCA_USER_DATA_PATH` is set), `orca-cli` drives the embedded browser. Follow the agent instructions for the default route in other sessions.
+- **Session browser skill** — follow the user's explicit browser choice first. For ordinary work in an Orca session (`ORCA_APP_VERSION` or `ORCA_USER_DATA_PATH` is set), `orca-cli` drives the embedded browser. Follow the agent instructions for the default route in other sessions, or when that skill is missing.
 - **Org overlay browser skills** — when your team overlay ships SSO login skills, read those first for org-specific hosts; otherwise use attach-first (Mode 1) or a stable headed session (Mode 2).
 
 ## Browser Mode Selection (CRITICAL)

@@ -74,13 +74,42 @@ If the backlog read fails, the check launches no workers. It still checks projec
 
 A deadline requests a checkpoint five minutes before reset. A checkpoint is asynchronous. The table limits projected usage over the next interval. The coordinator must keep subscription billing controls in place during an in-flight turn. Inspect uncertain receipts before retrying or resuming. Review green PRs centrally. After each merge, let the active watcher reap the worker or run `reap` with that worker’s saved run directory as `SPRINT_DIR`.
 
+## Stop lines outside a sprint
+
+A sprint paces itself. Every other worker start uses `scripts/stop_lines.py`,
+which reads the same meters. It applies to weekly and monthly windows, not the
+Fable weekly one.
+
+```bash
+lines="$HOME/.config/agentbrew/installed-skills/quota-sprint/scripts/stop_lines.py"
+python3 -B "$lines" --agent codex --brief "$brief"  # before a start
+python3 -B "$lines" --agent codex --running         # during a job
+```
+
+- Codex and Kimi take no new job at 90%, or with an unreadable meter. At 95% a
+  running job saves a handoff and ends.
+- A running Codex or Kimi job with an unreadable meter goes on (exit 0). The
+  check asks it to commit, push, and check again outside the sandbox.
+- Codex and Kimi also take no new job while extra usage is reported.
+- Claude has no line for new jobs, because its limit is reset by hand. At 95% it
+  saves a handoff and goes on.
+- Exit 3 means: do not start (the output names another agent), or, with
+  `--running`, save a handoff now.
+- A start sets `## Stop line` in the brief, with the `--running` command. It
+  replaces only the text between its `stop-line` comment markers. Run that
+  check outside the agent sandbox. `--reviewer` asks for a report as the
+  handoff, with no commit or push.
+- After a reset by hand, add `--after-reset` if the check still refuses on an
+  old or missing reading. A current reading over the line still refuses.
+
 ## Work-machine pickup
 
 `scripts/pickup.py` starts one worker for each new
 [`from-work-machine`](https://github.com/fyodoriv/agentbrew/blob/main/CONTRIBUTING.md#from-work-machine)
 issue. The scheduled repair runs it when `agentbrew config set
 workMachinePickup on` is set. It uses this skill's usage readers and starts no
-worker at 95% of a window or with an unreadable meter.
+worker at 95% of a window or with an unreadable meter. Codex and Kimi also get
+no worker at their [stop line](#stop-lines-outside-a-sprint).
 
 ## Manual weekly sprint
 

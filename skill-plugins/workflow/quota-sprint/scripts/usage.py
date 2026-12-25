@@ -155,15 +155,16 @@ def parse_kimi(output, now):
 def orca_accounts():
     try:
         result = subprocess.run(
-            ["orca", "account", "list", "--json"],
+            [os.environ.get("ORCA_CLI_COMMAND") or "orca", "account", "list", "--json"],
             capture_output=True,
             text=True,
             timeout=30,
             check=True,
         )
         data = json.loads(result.stdout)
-        return data["result"]["rateLimits"] if data.get("ok") else {}
-    except (KeyError, ValueError, OSError, subprocess.SubprocessError):
+        limits = data["result"]["rateLimits"] if data.get("ok") else None
+        return limits if isinstance(limits, dict) else {}
+    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
         return {}
 
 

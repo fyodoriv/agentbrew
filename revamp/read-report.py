@@ -8,7 +8,8 @@ the save's version id and fields extracted from the reopened page text.
 
   read-report.py --dashboards
       Run it before each save. Prints the page's Dashboards block: a read time,
-      then numbers, yes, no or unknown only. It never prints a command's own
+      then numbers, yes, no or unknown only, plus the rule and agent names of
+      new secret findings. It never prints a command's own
       output, so no chat text, id or path can reach the page. First, when the
       plan's numbers were last sent over 7 days ago, it runs run.sh and
       metrics.sh to send them.
@@ -34,6 +35,7 @@ REVAMP_REPORT_VERSIONS (default ~/.local/state/revamp/report-versions.jsonl).
 secret-findings-seen.json, next to the receipt, holds one digest and first-seen
 time per secret finding, so the block can count the new ones.
 """
+import collections
 import datetime
 import fcntl
 import hashlib
@@ -58,6 +60,10 @@ DASHBOARD_ROWS = (
     ("stale_finished_chats", "Finished chats open over 24 h"),
 )
 VIEWERS = {1: "yes", 0: "no"}
+# A rule or agent name that can go on the page: a short slug, never free text.
+NAME = r"[a-z0-9][a-z0-9_-]{0,39}"
+SOURCE = f"{NAME} from {NAME} [0-9]{{1,9}}"
+SOURCES = f"{SOURCE}(?:, {SOURCE})*"
 # A finding is new for one day after a report first counts it (#2688).
 NEW_FINDING_S = 86400
 # The window of usage gap G12, which also says whether the session archive is fresh.
@@ -123,7 +129,9 @@ def usage_gaps():
 
 
 def new_secret_findings(now):
-    """Count the findings first seen in the last day. None when the list cannot be read in full."""
+    """The findings first seen in the last day, as (count, "RULE from AGENT N, ..."), with no value.
+
+    None when the list cannot be read in full."""
     since = (now - datetime.timedelta(days=FINDING_DAYS)).strftime("%Y-%m-%d")
     result = quiet(["agentsview", "secrets", "list", "--json", "--limit", "500", "--date-from", since], timeout=120)
     if result.returncode != 0:
@@ -134,7 +142,9 @@ def new_secret_findings(now):
         listing = json.loads(result.stdout)
         if listing.get("next_cursor"):
             return None
-        current = {hashlib.sha256(json.dumps([row.get(key) for key in keys]).encode()).hexdigest()
+        current = {hashlib.sha256(json.dumps([row.get(key) for key in keys]).encode()).hexdigest():
+                   " from ".join(value if re.fullmatch(NAME, value) else "other"
+                                 for value in (str(row.get("rule_name")), str(row.get("agent"))))
                    for row in listing["findings"] or []}
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
@@ -149,7 +159,9 @@ def new_secret_findings(now):
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
         json.dump(kept, out)
     os.replace(out.name, path)
-    return sum(now.timestamp() - utc(kept[digest]) < NEW_FINDING_S for digest in current)
+    new = collections.Counter(source for digest, source in current.items()
+                              if now.timestamp() - utc(kept[digest]) < NEW_FINDING_S)
+    return sum(new.values()), ", ".join(f"{source} {count}" for source, count in sorted(new.items()))
 
 
 def dashboards():
@@ -157,19 +169,21 @@ def dashboards():
     viewers = {0: 1, 1: 0}.get(quiet(["dotfiles-mac-dashboard", "check"], timeout=60).returncode)
     total, values = usage_gaps()
     now = datetime.datetime.now(datetime.timezone.utc)
+    # G12 cannot be read from a stale archive; a count from it would read low.
+    count, sources = (new_secret_findings(now) if "G12" in values else None) or (None, "")
     block = dict(
         viewers_answer=viewers,
         # usage-gaps.sh counts an unreadable row as open, so a silent source would raise the total.
         open_gaps=total if viewers == 1 and "G12" in values else None,
-        # G12 cannot be read from a stale archive; a count from it would read low.
-        new_secret_findings=new_secret_findings(now) if "G12" in values else None,
+        new_secret_findings=count,
         stale_finished_chats=values.get("G14"),
     )
     print("Dashboards")
     print(f"Read {now.strftime(TIME_FORMAT)}")
     for key, label in DASHBOARD_ROWS:
         value = VIEWERS.get(block[key]) if key == "viewers_answer" else block[key]
-        print(f"{label}: {'unknown' if value is None else value}")
+        detail = f" ({sources})" if key == "new_secret_findings" and sources else ""
+        print(f"{label}: {'unknown' if value is None else value}{detail}")
 
 
 def dashboard_fields(rows):
@@ -186,7 +200,8 @@ def dashboard_fields(rows):
     block = dict(read_at=stamp[1])
     for (key, label), row in zip(DASHBOARD_ROWS, rows[1:]):
         value = r"yes|no" if key == "viewers_answer" else r"[0-9]{1,9}"
-        match = re.fullmatch(f"{re.escape(label)}: ({value}|unknown)", row)
+        detail = f"(?: \\(({SOURCES})\\))?" if key == "new_secret_findings" else "()"
+        match = re.fullmatch(f"{re.escape(label)}: ({value}|unknown){detail}", row)
         if not match:
             raise ValueError(shape)
         if match[1] == "unknown":
@@ -195,6 +210,8 @@ def dashboard_fields(rows):
             block[key] = 1 if match[1] == "yes" else 0
         else:
             block[key] = int(match[1])
+        if match[2]:
+            block["new_secret_sources"] = match[2]
     return block
 
 

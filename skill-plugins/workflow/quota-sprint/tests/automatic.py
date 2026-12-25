@@ -379,7 +379,7 @@ class ForegroundWatch(unittest.TestCase):
         env = {
             key: value
             for key, value in os.environ.items()
-            if key not in {"BASH_ENV", "ENV", "SPRINT_DIR"}
+            if key not in {"BASH_ENV", "ENV", "SPRINT_DIR", "ORCA_CLI_COMMAND"}
         }
         env.update(
             HOME=str(home),
@@ -1059,7 +1059,7 @@ class TimedOutSprintCall(unittest.TestCase):
             (run / "reset").write_text(str(NOW + 9999))
             env = dict(os.environ, PATH=f"{temp / 'bin'}:{os.environ['PATH']}")
             # The host BASH_ENV can shim timeout and hide the stub's delay.
-            env = {k: v for k, v in env.items() if k not in ("BASH_ENV", "ENV")}
+            env = {k: v for k, v in env.items() if k not in ("BASH_ENV", "ENV", "ORCA_CLI_COMMAND")}
             with patch.dict(os.environ, env, clear=True):
                 with self.assertRaises(pace.subprocess.TimeoutExpired):
                     pace.lifecycle(run, "pause", timeout=1, grace=1)

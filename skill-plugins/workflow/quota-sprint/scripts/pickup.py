@@ -17,6 +17,7 @@ from pathlib import Path
 
 from capacity import NEAR_LIMIT, command, hard_stop
 from models import read_settings
+from stop_lines import CAPPED, LONG, NO_NEW_JOBS, brief_section
 from usage import WINDOWS, orca_accounts, read
 
 LABEL = "from-work-machine"
@@ -127,7 +128,7 @@ def usable(rows, now):
     return bool(rows) and all(
         row["used"] is not None
         and not row["reason"]
-        and row["used"] < NEAR_LIMIT
+        and row["used"] < (NO_NEW_JOBS if row["host"] in CAPPED and row["window"] in LONG else NEAR_LIMIT)
         and 0 <= now - row["stamp"] <= 900
         and not hard_stop(row, 0, now)
         for row in rows
@@ -188,7 +189,7 @@ def launch(repo, number, receipt, selector, host, options):
             host,
             *options,
             "--prompt",
-            prompt(repo, number),
+            f"{prompt(repo, number)}\n\n{brief_section(host)}",
         )
     except subprocess.CalledProcessError as error:
         # Orca answered and refused: nothing started, so a later run may retry.

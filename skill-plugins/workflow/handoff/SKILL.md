@@ -31,8 +31,9 @@ If the user passed an argument, treat it as a description of what the next sessi
 ## Coordinator chats
 
 A coordinator (a chat that runs workers) hands off after **3 compactions**, but
-**never before it is 12 hours old**. It does not wait for a full context. Read
-both numbers with the command in `run-goal` `references/orca-workers.md`
+**never before it is 12 hours old**, unless the owner asks. It hands off earlier
+when it cannot continue, or cannot rebuild its state from the goal contract and
+its state file. It does not wait for a full context. Read both numbers with the command in `run-goal` `references/orca-workers.md`
 (Coordinator handoff), and follow the launch steps there.
 
 Keep the handoff under 8,000 characters. The fresh chat reads all of it. Put

@@ -255,7 +255,8 @@ A chat that runs for days compacts many times, and each compaction drops
 detail. **Hand off after 3 compactions, but never before the chat is 12 hours
 old.** Then start a fresh chat. This holds for every coordinator, on either
 route. The age limit allows at most 2 handoffs a day. An owner who asks for a
-handoff gets one at any age.
+handoff gets one at any age. Hand off earlier when the chat cannot continue, or
+cannot rebuild its state from the contract and the state file.
 
 The count alone was too eager. In two coordinator chats on 2026-12-24, one
 compaction came about every 23 minutes, so a handoff came about every 80
@@ -282,7 +283,8 @@ else echo unknown; fi
 ```
 
 On `unknown`, add one line to the goal log after each compaction and count
-those lines. Take the age from the time the chat started or took over.
+those lines. When the age is `unknown`, alone or with the count, take it from
+the time the chat started or took over.
 
 ### Keep the context small
 
@@ -290,8 +292,10 @@ A full context was about 316,000 tokens. The fixed start took about a quarter
 of it. Output of `git diff`, `git show` and `git log` took about a sixth, and
 other command output about as much. So a coordinator:
 
-- **Reads no patches.** Use `git diff --stat` and `git log --oneline -n 20`.
-  A reviewer worker reads the diff and reports the findings.
+- **Reads no large worker patches.** Use `git diff --stat` and
+  `git log --oneline -n 20`. A reviewer worker reads the diff and reports the
+  findings. Still read the diff of your own edits and of small fix rounds, and
+  run the leak check before a push.
 - **Caps every command.** Ask for the fields you need (`gh ... --json` with
   `--jq`). Send long output to a file, then search it or read its last lines.
 - **Searches long files.** Do not read a handoff detail file or a log whole.
@@ -300,10 +304,11 @@ other command output about as much. So a coordinator:
 
 ### Hand off
 
-With fewer than 3 compactions, or under 12 hours, carry on. With 3 or more
-compactions at 12 hours or more, start no new worker. Finish the step in hand.
-On the native route, subagents belong to this chat: wait for every running
-subagent to report before you end. Then:
+With fewer than 3 compactions, or under 12 hours, carry on, unless the owner
+asks or the chat meets the earlier-handoff case above. When a handoff is due,
+start no new worker. Finish the step in hand. On the native route, subagents
+belong to this chat: wait for every running subagent to report before you end.
+Then:
 
 1. Write the handoff with the `handoff` skill, and follow its coordinator
    list.

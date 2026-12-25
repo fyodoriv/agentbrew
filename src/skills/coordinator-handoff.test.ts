@@ -75,9 +75,8 @@ describe("coordinator handoff after 3 compactions (#2697)", () => {
   it("keeps an eval for the handoff and one for closing workers", () => {
     const cases = loadEvals(join(skills, "run-goal")) as Array<{ prompt: string }>;
     const prompts = cases.map((entry) => entry.prompt);
-    expect(
-      prompts.filter((prompt) => prompt.includes("coordinator-compactions command prints compactions=3 age_hours=14")),
-    ).toHaveLength(1);
+    expect(prompts.filter((prompt) => prompt.includes("coordinator-compactions command prints 3"))).toHaveLength(1);
+    expect(prompts.filter((prompt) => prompt.includes("compactions=3 age_hours=14"))).toHaveLength(1);
     expect(prompts.filter((prompt) => prompt.includes("compactions=5 age_hours=2"))).toHaveLength(1);
     expect(prompts.filter((prompt) => prompt.includes("Worker B: its worktree holds uncommitted"))).toHaveLength(1);
   });

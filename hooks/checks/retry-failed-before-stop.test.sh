@@ -374,7 +374,9 @@ for text in \
   "Permission for this tool use was denied. It requires approval, and this session has no approval surface" \
   "Permission to use Bash has been denied." \
   "Permission to use Bash with command make check has been denied." \
-  "Permission to use mcp__example__status has been denied."; do
+  "Permission to use mcp__example__status has been denied." \
+  "File is in a directory that is denied by your permission settings." \
+  "<tool_use_error>File is in a directory that is denied by your permission settings.</tool_use_error>"; do
   n=$((n + 1))
   {
     user "run it"

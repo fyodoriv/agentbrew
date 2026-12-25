@@ -1794,7 +1794,8 @@ story_S05() {
   need_cmd node || return
   local repo json since active rows num probs total=0 bad=0 old=0 bots=0 days
   active="$(rollout_date judge_gate_active 2>&1)" || { incomplete "the review rule is not on yet: $active"; return; }
-  since="$(date -v-14d +%F)"
+  since="$(date -j -v-14d -f %F "$TODAY" +%F 2>/dev/null || date -d "$TODAY - 14 days" +%F 2>/dev/null)" \
+    || { incomplete "could not work out the day 14 days before $TODAY"; return; }
   for repo in "${GH_REPOS[@]}"; do
     json="$(gh pr list -R "$repo" --state merged --limit "$GH_LIMIT" --search "merged:>=$since" --json "$MERGED_PR_FIELDS" 2>&1)" \
       || { incomplete "gh could not list merged PRs in $repo: $(last_line "$json")"; return; }

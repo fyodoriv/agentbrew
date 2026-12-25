@@ -23,7 +23,8 @@ def refusal:
   test("\\A(?:PreToolUse:[A-Za-z0-9_.-]+ hook error:"
     + "|Subagent spawn denied by a plugin:"
     + "|Permission for this (?:action|command|tool use) (?:was|has been) denied"
-    + "|Permission to use [A-Za-z_][A-Za-z0-9_.:-]*(?: with command [\\s\\S]*?)? has been denied)");
+    + "|Permission to use [A-Za-z_][A-Za-z0-9_.:-]*(?: with command [\\s\\S]*?)? has been denied"
+    + "|(?:<tool_use_error>)?File is in a directory that is denied by your permission settings\\.)");
 def unique_by_id: group_by(.id) | map(select(length == 1) | .[0]) | INDEX(.id);
 
 # Input runs newest first. A true marker proves we found a real prompt.

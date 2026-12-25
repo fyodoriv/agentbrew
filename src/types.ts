@@ -281,7 +281,7 @@ export interface ManagedHook {
   isolate?: boolean;
   /** Source of this hook. Can be "agentfile", "user", "catalog", or "team:<label>". */
   source: string;
-  /** Folders whose Agentfile declares this hook. Sync keeps it while one of them does (#2782). */
+  /** Paths of the Agentfiles that declare this hook. Sync keeps it while one of them does (#2782). */
   declaredBy?: string[];
 }
 

@@ -725,8 +725,9 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
 /** One line per declared hook an agent does not have, with the folder that declares it (#2782). */
 function printMissingHooks(indent: string): void {
   for (const hook of missingDeclaredHooks()) {
+    const where = `${hook.synced ? "declared in" : "not synced yet, declared in"} ${hook.folder}; not in ${hook.agents.join(", ")}`;
     console.log(
-      `${indent}Missing hook: ${chalk.yellow(`${hook.event}:${hook.matcher} ${hook.command}`)} ${chalk.dim(`(declared in ${hook.folder}; not in ${hook.agents.join(", ")}) — run \`agentbrew sync\` there`)}`,
+      `${indent}Missing hook: ${chalk.yellow(`${hook.event}:${hook.matcher} runs \`${hook.command}\``)} ${chalk.dim(`(${where}). Read it first: \`agentbrew sync\` there installs it for every folder.`)}`,
     );
   }
 }

@@ -1,11 +1,13 @@
 /**
- * Which folder's Agentfile declares each hook in state (#2782). A sync applies
- * only the global and the current folder's Agentfile, so a hook stays in state
- * until the folder that declares it drops it, or that folder is gone. Pure,
- * apart from the folder check.
+ * Which Agentfile declares each hook in state (#2782). A sync applies only the
+ * global and the current folder's Agentfile, so a hook stays in state until the
+ * file that declares it drops it, or its folder is gone. Pure, apart from the
+ * file and folder checks.
  */
 
 import { existsSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 import type { ManagedHook } from "./types.js";
 
 /** Everything that makes two declarations the same hook. An absent matcher means "*". */
@@ -26,50 +28,83 @@ function declarationId(hook: ManagedHook): string {
   ]);
 }
 
-/** The state hooks without folders that are gone. A hook with no folder left goes too. */
+/** The Agentfiles that declare a hook. `state.yaml` is hand-editable, so a single path as text counts too. */
+export function hookOwners(hook: ManagedHook): string[] | undefined {
+  const value: unknown = hook.declaredBy;
+  const list = Array.isArray(value) ? value : [value];
+  const owners = list.filter((owner): owner is string => typeof owner === "string" && owner !== "");
+  return owners.length > 0 ? owners : undefined;
+}
+
+/**
+ * The state hooks without owners whose folder is gone. A hook with no owner left
+ * goes too. A folder on an unmounted disk counts as gone: the next sync there
+ * brings its hooks back.
+ */
 export function liveStateHooks(hooks: ManagedHook[]): ManagedHook[] {
   return hooks.flatMap((hook) => {
-    if (!hook.declaredBy) return [hook];
-    const declaredBy = hook.declaredBy.filter((folder) => existsSync(folder));
-    if (declaredBy.length === hook.declaredBy.length) return [hook];
-    return declaredBy.length > 0 ? [{ ...hook, declaredBy }] : [];
+    if (hook.declaredBy === undefined) return [hook];
+    const owners = hookOwners(hook);
+    if (!owners) {
+      const { declaredBy: _unusable, ...rest } = hook;
+      return [rest];
+    }
+    const declaredBy = owners.filter((owner) => existsSync(dirname(owner)));
+    if (declaredBy.length === 0) return [];
+    return [{ ...hook, declaredBy }];
   });
+}
+
+/** The Agentfile sync reads in `folder`: the one that exists, else the default name. */
+export function standardAgentfilePath(folder: string): string {
+  const paths = AGENTFILE_NAMES.map((name) => join(resolve(folder), name));
+  return paths.find((path) => existsSync(path)) ?? paths[0];
+}
+
+/** True for a standard Agentfile name in `folder` that is not there any more. */
+export function isDeletedAgentfile(owner: string, folder: string): boolean {
+  return dirname(owner) === resolve(folder) && AGENTFILE_NAMES.includes(basename(owner)) && !existsSync(owner);
 }
 
 interface Declaration {
   wanted: Set<string>;
-  folder: string;
+  /** The Agentfile that declares `wanted`, or undefined when none is applied. */
+  file: string | undefined;
+  /** True for an owner whose old declarations no longer count. */
+  releases: (owner: string) => boolean;
   release: boolean;
 }
 
 /** One state hook after the declaration: unchanged, with other owners, or `undefined` when dropped. */
-function nextHook(hook: ManagedHook, { wanted, folder, release }: Declaration): ManagedHook | undefined {
+function nextHook(hook: ManagedHook, { wanted, file, releases, release }: Declaration): ManagedHook | undefined {
   if (hook.source !== "agentfile") return hook;
   const owners = hook.declaredBy;
-  if (wanted.has(declarationId(hook))) {
-    return owners?.includes(folder) ? hook : { ...hook, declaredBy: [...(owners ?? []), folder] };
+  if (file !== undefined && wanted.has(declarationId(hook))) {
+    return owners?.includes(file) ? hook : { ...hook, declaredBy: [...(owners ?? []), file] };
   }
   if (!release) return hook;
   if (!owners) return wanted.size === 0 ? hook : undefined;
-  if (!owners.includes(folder)) return hook;
-  const others = owners.filter((owner) => owner !== folder);
+  const others = owners.filter((owner) => !releases(owner));
+  if (others.length === owners.length) return hook;
   return others.length > 0 ? { ...hook, declaredBy: others } : undefined;
 }
 
 /**
- * The state hooks after `folder`'s Agentfile declares `declared`. Hooks of other
- * folders and hooks no Agentfile wrote stay. With `release`, the folder gives up
- * what it no longer declares. A hook from an older agentbrew names no folder: a
- * file that declares hooks replaces those, and the next sync in their folder
- * brings them back with an owner.
+ * The state hooks after the Agentfile at `file` declares `declared`. Hooks of
+ * other Agentfiles and hooks no Agentfile wrote stay. With `release`, `file`
+ * gives up what it no longer declares, and so does a deleted standard Agentfile
+ * of its folder. A hook from an older agentbrew names no owner: a file that
+ * declares hooks replaces those, and the next sync of their Agentfile brings
+ * them back with an owner.
  */
 export function mergeDeclaredHooks(
   existing: ManagedHook[],
   declared: ManagedHook[],
-  folder: string,
+  file: string,
   release: boolean,
 ): ManagedHook[] {
-  const declaration = { wanted: new Set(declared.map(declarationId)), folder, release };
+  const releases = (owner: string) => owner === file || isDeletedAgentfile(owner, dirname(file));
+  const declaration = { wanted: new Set(declared.map(declarationId)), file, releases, release };
   const seen = new Set<string>();
   const result: ManagedHook[] = [];
   for (const hook of liveStateHooks(existing)) {
@@ -84,7 +119,14 @@ export function mergeDeclaredHooks(
     const id = declarationId(hook);
     if (seen.has(id)) continue;
     seen.add(id);
-    result.push({ ...hook, declaredBy: [folder] });
+    result.push({ ...hook, declaredBy: [file] });
   }
   return result;
+}
+
+/** The state hooks after the standard Agentfiles of `folder` were deleted. */
+export function releaseDeletedAgentfiles(existing: ManagedHook[], folder: string): ManagedHook[] {
+  const releases = (owner: string) => isDeletedAgentfile(owner, folder);
+  const declaration = { wanted: new Set<string>(), file: undefined, releases, release: true };
+  return liveStateHooks(existing).flatMap((hook) => nextHook(hook, declaration) ?? []);
 }

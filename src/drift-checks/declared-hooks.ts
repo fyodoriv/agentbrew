@@ -1,13 +1,13 @@
 /**
  * The hooks a project or global Agentfile declares that are not installed, with
- * the folder that declares each (#2782). `agentbrew status` names them: a
+ * the folder of the Agentfile that declares each (#2782). `agentbrew status` names them: a
  * missing safety hook must not be silent. Read-only.
  */
 
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname } from "node:path";
 import { loadAgentfile } from "../agentfile.js";
-import { liveStateHooks } from "../agentfile-hooks.js";
+import { liveStateHooks, standardAgentfilePath } from "../agentfile-hooks.js";
 import { logSkipped } from "../core/logger.js";
 import { defaultDeployDir } from "../hooks/deploy.js";
 import { dispatchedIds } from "../hooks/dispatch.js";
@@ -23,24 +23,27 @@ export interface MissingDeclaredHook {
   matcher: string;
   command: string;
   folder: string;
+  /** False for a hook only the Agentfile in the current folder names: no sync has recorded it. */
+  synced: boolean;
   /** The detected agents whose hooks file lacks it. */
   agents: string[];
 }
 
 /** State hooks with a folder, plus what the Agentfile in `cwd` declares before its first sync. */
-function declaredHooks(cwd: string): ManagedHook[] {
+function declaredHooks(cwd: string): Array<ManagedHook & { synced: boolean }> {
   const state = loadState();
-  const known = liveStateHooks(state?.hooks ?? []).filter((hook) => hook.declaredBy);
+  const known = liveStateHooks(state?.hooks ?? [])
+    .filter((hook) => hook.declaredBy)
+    .map((hook) => ({ ...hook, synced: true }));
   if (linkedWorktreeToSkip(cwd, () => state)) return known;
-  const folder = resolve(cwd);
-  const local = (loadAgentfile(cwd)?.hooks ?? []).map(
-    (entry): ManagedHook => ({
-      ...entry,
-      type: entry.type ?? (entry.prompt ? "prompt" : "command"),
-      source: "agentfile",
-      declaredBy: [folder],
-    }),
-  );
+  const file = standardAgentfilePath(cwd);
+  const local = (loadAgentfile(cwd)?.hooks ?? []).map((entry): ManagedHook & { synced: boolean } => ({
+    synced: false,
+    ...entry,
+    type: entry.type ?? (entry.prompt ? "prompt" : "command"),
+    source: "agentfile",
+    declaredBy: [file],
+  }));
   return [...known, ...local];
 }
 
@@ -69,14 +72,13 @@ export function missingDeclaredHooks(cwd = process.cwd()): MissingDeclaredHook[]
       if (names.length === 0) continue;
       const matcher = hook.matcher ?? "*";
       const command = hook.command ?? hook.prompt ?? "";
-      for (const folder of hook.declaredBy ?? []) {
-        missing.set(JSON.stringify([folder, hook.event, matcher, command]), {
-          event: hook.event,
-          matcher,
-          command,
-          folder,
-          agents: names,
-        });
+      for (const owner of hook.declaredBy ?? []) {
+        const folder = dirname(owner);
+        const key = JSON.stringify([folder, hook.event, matcher, command]);
+        // State hooks come first, so a recorded one keeps `synced`.
+        if (missing.has(key)) continue;
+        const synced = hook.synced;
+        missing.set(key, { event: hook.event, matcher, command, folder, synced, agents: names });
       }
     }
     return [...missing.values()];

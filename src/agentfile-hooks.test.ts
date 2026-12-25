@@ -191,13 +191,20 @@ describe("hooks that project Agentfiles declare", () => {
   it("are named with their folder while they are not installed", async () => {
     declare(folderA, [bashHook("bash a.sh")]);
     expect(missingDeclaredHooks(folderA)).toEqual([
-      { event: "PreToolUse", matcher: "Bash", command: "bash a.sh", folder: folderA, agents: ["claude-code"] },
+      {
+        event: "PreToolUse",
+        matcher: "Bash",
+        command: "bash a.sh",
+        folder: folderA,
+        synced: false,
+        agents: ["claude-code"],
+      },
     ]);
     await syncIn(folderA);
     expect(missingDeclaredHooks(folderB)).toEqual([]);
 
     writeFileSync(settingsPath, "{}");
-    expect(missingDeclaredHooks(folderB)).toEqual([expect.objectContaining({ folder: folderA })]);
+    expect(missingDeclaredHooks(folderB)).toEqual([expect.objectContaining({ folder: folderA, synced: true })]);
   });
 
   it("make sync skip a linked worktree of their folder", async () => {

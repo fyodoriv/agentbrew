@@ -43,7 +43,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DAY_MS = 86_400_000;
@@ -563,26 +563,38 @@ export function formatReport(report) {
 
 /** True in an agentbrew checkout, where the block-local-tests hook refuses local test runs. */
 function testsRunOnHostedCi(cwd) {
-  for (let dir = cwd; dir && dir !== "/" && dir !== "."; dir = dirname(dir)) {
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
     if (existsSync(join(dir, "hooks", "manifest.yaml")) && existsSync(join(dir, "src", "hooks", "manifest.ts"))) {
       return true;
     }
+    if (dirname(dir) === dir) return false;
   }
-  return false;
 }
 
-/** The forms the guards accept, for the refusals agents hit most. Named up front so the first try passes. */
-function allowedForms(cwd, path = "") {
-  let tests = "";
-  if (testsRunOnHostedCi(cwd)) tests = "tests run on hosted CI here, so push instead of npm test or vitest; ";
-  else if (path.split(delimiter).some((dir) => dir && existsSync(join(dir, "heavy-run")))) {
-    tests = "full test suite or build: heavy-run <command>; ";
+const CI_WATCHER = ".claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh";
+
+/** The accepted forms of the installed guards, so the first try passes. Empty when no guard is installed. */
+function allowedForms(cwd, path = "", home = homedir()) {
+  const settings = readSettings(join(home, ".claude", "settings.json"));
+  const hooks = settings.disableAllHooks ? "" : JSON.stringify(settings.hooks ?? {});
+  const has = (id) => hooks.includes(id);
+  const forms = [];
+  if (has("block-local-tests") && testsRunOnHostedCi(cwd)) forms.push("push for CI tests, no npm test/vitest");
+  const heavy =
+    (has("require-heavy-run") || has("bash-hooks")) &&
+    path.split(delimiter).some((dir) => dir && existsSync(join(dir, "heavy-run")));
+  if (heavy) forms.push("heavy-run <cmd> for cargo test, builds");
+  if (has("detached-start-needs-watch")) forms.push("run_in_background, not nohup/&");
+  if (has("background-suite-fail-fast")) {
+    forms.push("background tests add --bail=50/--maxfail=50");
+    if (existsSync(join(home, CI_WATCHER))) {
+      forms.push(
+        `CI wait, background with timeout 2700000, not gh run watch/--watch: bash ~/${CI_WATCHER} <run|pr> --repo OWNER/REPO`,
+      );
+    }
   }
-  return (
-    `One refused part drops the whole command. Use: ${tests}` +
-    "background work: run_in_background, not nohup or &; background tests: add a fail-fast limit (--bail=50, --maxfail=50); " +
-    "CI wait: ci-watch-fail-fast.sh, not --watch; staging: git add <files>."
-  );
+  if (has("no-git-add-all")) forms.push("git add <files>");
+  return forms.length ? ` A refusal drops the whole command. Use: ${forms.join("; ")}.` : "";
 }
 
 /** At most five lines for an agent at session start. Empty when there is no data. */
@@ -601,7 +613,7 @@ export function buildBrief(opts, ctx = {}) {
   if (report.blocked > 0) {
     const top = report.blockedKeys[0];
     lines.push(
-      `Blocked calls: ${report.blocked} never ran (top: ${top.key} ${top.count}x). ${allowedForms(opts.cwd || ctx.cwd || process.cwd(), ctx.path ?? process.env.PATH)}`,
+      `Blocked calls: ${report.blocked} never ran (top: ${top.key} ${top.count}x).${allowedForms(opts.cwd || ctx.cwd || process.cwd(), ctx.path ?? process.env.PATH, ctx.home)}`,
     );
   }
   // Keys are sorted by total time, so the first repeat that costs a minute is the best target.

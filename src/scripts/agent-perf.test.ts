@@ -174,28 +174,48 @@ describe("attempts and blocked calls", () => {
     expect(brief).toContain("Blocked calls: 3 never ran (top: cd <path> 2x)");
   });
 
-  it("names the allowed forms next to the blocked calls", () => {
+  it("names the allowed forms of the installed guards only", () => {
     writeRows([attempt("npx vitest", "b1")]);
+    const home = join(base, "home");
     const bin = join(base, "bin");
-    mkdirSync(bin);
+    const lib = join(home, ".claude", "codeassist", "hooks-scripts", "lib");
+    for (const made of [bin, lib]) mkdirSync(made, { recursive: true });
     appendFileSync(join(bin, "heavy-run"), "");
-
-    const plain = buildBrief({}, { ...ctx(), path: "" });
-    expect(plain).toContain("run_in_background, not nohup or &");
-    expect(plain).toContain("git add <files>");
-    expect(plain).not.toContain("heavy-run");
-    expect(plain).not.toContain("hosted CI");
-
-    expect(buildBrief({}, { ...ctx(), path: bin })).toContain("heavy-run <command>");
-
     const checkout = join(base, "alpha");
-    mkdirSync(join(checkout, "hooks"), { recursive: true });
-    mkdirSync(join(checkout, "src", "hooks"), { recursive: true });
+    for (const made of ["hooks", join("src", "hooks")]) mkdirSync(join(checkout, made), { recursive: true });
     appendFileSync(join(checkout, "hooks", "manifest.yaml"), "");
     appendFileSync(join(checkout, "src", "hooks", "manifest.ts"), "");
-    const inside = buildBrief({ project: "alpha" }, { ...ctx(), cwd: join(checkout, "src"), path: bin });
-    expect(inside).toContain("tests run on hosted CI here");
-    expect(inside).not.toContain("heavy-run");
+    const brief = (cwd = "/nowhere/alpha") => buildBrief({ project: "alpha" }, { ...ctx(), cwd, home, path: bin });
+
+    expect(brief()).toContain("Blocked calls: 1 never ran (top: npx vitest 1x).");
+    expect(brief()).not.toContain("A refusal drops");
+
+    const guards = [
+      "block-local-tests",
+      "require-heavy-run",
+      "detached-start-needs-watch",
+      "background-suite-fail-fast",
+      "no-git-add-all",
+    ];
+    appendFileSync(
+      join(home, ".claude", "settings.json"),
+      JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ command: guards.join(" ") }] }] } }),
+    );
+    const plain = brief();
+    expect(plain).toContain("heavy-run <cmd> for cargo test");
+    expect(plain).toContain("run_in_background, not nohup/&");
+    expect(plain).toContain("--bail=50/--maxfail=50");
+    expect(plain).toContain("git add <files>");
+    expect(plain).not.toContain("push for CI tests");
+    expect(plain).not.toContain("CI wait");
+
+    appendFileSync(join(lib, "ci-watch-fail-fast.sh"), "");
+    expect(brief()).toContain(
+      "background with timeout 2700000, not gh run watch/--watch: bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh <run|pr> --repo OWNER/REPO",
+    );
+
+    const inside = brief(join(checkout, "src"));
+    expect(inside).toContain("push for CI tests");
     expect(inside.split("\n").length).toBeLessThanOrEqual(5);
   });
 

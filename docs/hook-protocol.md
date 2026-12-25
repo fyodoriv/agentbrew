@@ -618,6 +618,30 @@ the context with the order to continue it first, from a draft PR's
 turns it back on). It stays silent for other prompts, for a repo with no open
 work, and on machines without `wrap-up`. Installing `wrap-up` is the opt-in.
 
+## Claim before an assignee claim
+
+`next-task` and `task-ops` claim an issue with
+`gh issue edit <N> --add-assignee @me`. All agents share one login, so that
+does not stop a second session. `issue-assignee-claim` (PreToolUse on Bash,
+Claude Code) runs the [`task-claim`](task-backend-contract.md#claim-a-task)
+skill's claim before that command:
+
+- A won claim lets the command run, and tells the agent its claim session.
+- It blocks the command when another session holds the issue, when the claim
+  cannot run, or when the issue number is not a literal.
+- `--remove-assignee @me` releases the session's claim.
+- A subagent claims as `<session>.<agent>`, so sibling subagents do not share
+  one claim.
+- It acts only in a repo whose task backend is `github-issues`, and only when
+  `task-claim` is installed. With `--repo`, the claim goes to that repo.
+- If you claimed with `--session <id>`, prefix the command with
+  `TASK_CLAIM_SESSION=<id>`.
+
+It does not see a `gh api` assignment. Turn it on with
+`- issue-assignee-claim` under `enabled:` in
+`~/.config/agentbrew/hooks-overlay/manifest.yaml`. Bypass once with
+`HOOK_BYPASS_ISSUE_ASSIGNEE_CLAIM=1`.
+
 ## Goal setting
 
 Claude Code's built-in `/goal <condition>` fires `UserPromptSubmit`, and the

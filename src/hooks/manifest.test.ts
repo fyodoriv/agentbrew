@@ -590,7 +590,7 @@ describe("canonical hook manifest", () => {
       .filter((hook) => hook.event === "PreToolUse" && hook.matcher === "Bash")
       .map((hook) => hook.id);
 
-    expect(bashHookIds).toHaveLength(27);
+    expect(bashHookIds).toHaveLength(28);
     expect(bashHookIds).not.toContain("git-commit-conventional");
     expect(bashHookIds).toContain("no-destructive-commands");
     expect(bashHookIds).toContain("no-shell-xtrace");

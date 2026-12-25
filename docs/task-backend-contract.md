@@ -98,8 +98,9 @@ claims with the git ref `refs/claims/<task>` on `origin`:
 - A person can list claims with `status` and end one with `release <task> --force`.
 
 The assignee (`gh issue edit N --add-assignee @me`) stays as a hint for people.
-The `next-task` and `task-ops` skills come from `tasksmd/tasks.md` and do not
-run this claim yet.
+The `next-task` and `task-ops` skills come from `tasksmd/tasks.md` and claim
+with that assignee command. The hook `issue-assignee-claim` runs the claim
+first ([details](hook-protocol.md#claim-before-an-assignee-claim)).
 
 ## API
 

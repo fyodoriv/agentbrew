@@ -15,7 +15,7 @@ agents can see which steps are slow and which slow steps repeat.
 | `~/.config/agentbrew/scripts/agent-perf.mjs` | Reads the log: `report`, `brief`, `statusline`, `turn`. |
 | Hook `perf-brief` (SessionStart) | Gives the agent the project's 7-day brief and a safe iteration hint when data exists. |
 | Hook `perf-task-review` (Stop, opt-in) | Asks for a "Time review" after a long turn. Enable it in the hooks overlay `enabled:` list. |
-| Hook `poll-loop-hint` (PreToolUse Bash, opt-in) | Refuses a foreground `sleep` loop that can run over 60 seconds, and names a background wait. Enable it in the hooks overlay `enabled:` list. |
+| Hook `poll-loop-hint` (PreToolUse Bash, opt-in) | Refuses a foreground command that can `sleep` over 60 seconds, and names a background wait. Enable it in the hooks overlay `enabled:` list. |
 | Claude Code `statusLine` | Shows session time, tool time, and the slowest step. |
 | Skill `perf-review` | Tells an agent how to read the report and when to file a speedup task. |
 
@@ -310,9 +310,9 @@ most expensive recurring step: an agent that polls with `sleep` waits until
 the loop ends or the call times out. The opt-in hook `poll-loop-hint`
 (PreToolUse, Bash) does not read the log. It fires before such a call.
 
-- It refuses a loop whose `sleep` calls can add up to more than 60 seconds:
-  any `until` or `while` loop, or a `for` loop whose count times sleep is
-  over 60. A `for` list that the command text does not show (a variable or a
+- It refuses a command whose `sleep` calls can add up to more than 60
+  seconds, in a loop or not. Any `until` or `while` sleep loop is refused,
+  and a `for` loop counts its count times sleep. A `for` list that the command text does not show (a variable or a
   glob) counts as one item. `while read` counts as one item too.
 - The refusal names the background wait: the same command with
   `run_in_background: true`, or
@@ -325,8 +325,9 @@ the loop ends or the call times out. The opt-in hook `poll-loop-hint`
   or less.
 - A command that the parser cannot read within 2 seconds passes.
 - It never refuses `run_in_background: true` calls or commands that detach
-  with `&`. A single `sleep` outside a loop is allowed, and so is a `sleep`
-  after the loop's `done`.
+  with `&`. Sleeps of 60 seconds or less in total outside loops pass.
+  Long single sleeps were added after waits moved to them: they took about
+  7 tool hours in the 10 hours after loops were refused (issue 2719).
 - Words inside quotes, comments, or heredoc bodies do not count.
   `hooks/lib/shell-code-only.pl` strips those parts first. A loop inside
   `bash -c '...'` is quoted text, so the hook misses it.

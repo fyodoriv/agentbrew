@@ -2,8 +2,6 @@
 # Test fixture for checks/memory-sync-projects-session-end.sh.
 
 set -uo pipefail
-# This test reads the decision log under its temp HOME.
-unset HOOK_DECISIONS_LOG
 
 SCRIPT="$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0")")/memory-sync-projects-session-end.sh"
 TMP="$(mktemp -d)"
@@ -13,6 +11,8 @@ DOTFILES_ROOT="$TMP/dotfiles"
 STUB_DIR="$DOTFILES_ROOT/bin"
 LOG="$TMP/agentbrew.log"
 mkdir -p "$FAKE_HOME" "$STUB_DIR"
+# This test reads the decision log under its temp HOME.
+export HOOK_DECISIONS_LOG="$FAKE_HOME/.cache/agentbrew/hook-decisions.jsonl"
 
 cat >"$STUB_DIR/agentbrew" <<'STUB'
 #!/bin/bash

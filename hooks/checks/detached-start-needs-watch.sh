@@ -60,4 +60,4 @@ case "$RESULT" in
   detached) WHY="this starts a detached process with no watch, so a refused or dead start looks like success" ;;
   *) WHY="cannot tell whether a quoted \`&\` or \`nohup\` here runs as code. If it is only text, write it to a file with the Write tool and pass the file. If it is a start" ;;
 esac
-verdict_block "$HOOK_ID" "$WHY. Do one of: (1) drop nohup/& and run the command with run_in_background: true, so the harness tells you when it exits; or (2) keep the detach and check it in the same call, e.g. \`cmd >\"\$LOG\" 2>&1 & pid=\$!; sleep 3; kill -0 \$pid && tail -5 \"\$LOG\"\`. Then confirm a pid, lock or log line before you report it as started."
+verdict_block "$HOOK_ID" "$WHY. Allowed forms: (1) one long job: remove nohup, setsid, disown and the final &, and set run_in_background: true; (2) parallel jobs: \`a & b & wait\`; (3) a server that this call uses: \`cmd >log 2>&1 & pid=\$!; sleep 3; kill -0 \$pid && tail -5 log\`. Then confirm a pid, lock or log line before you report it as started."

@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
 import { findExecutable } from "../core/agent-runtime.js";
 import { errorMessage } from "../core/errors.js";
-import type { Logger } from "../core/logger.js";
+import { type Logger, logSkipped } from "../core/logger.js";
 import { CANONICAL_INSTRUCTIONS_PATH } from "../paths.js";
 import { offSkillKeys } from "../skills-off.js";
 import { loadState } from "../state.js";
@@ -163,12 +163,42 @@ function entryLabel(path: string, rulesPath: string): string {
   return path === rulesPath ? "AGENTS.md" : basename(dirname(path));
 }
 
+/** `read:` entries, as written, that point at a skill `skillsOff:` turns off.
+ *  Sync only adds entries and cannot tell who wrote one, so it never removes them. */
+function listedOffSkills(configPath: string, off: ReadonlySet<string>): { name: string; entry: string }[] {
+  if (off.size === 0 || !existsSync(configPath)) return [];
+  let entries: Entries;
+  try {
+    entries = readEntries(readFileSync(configPath, "utf-8"));
+  } catch (error) {
+    logSkipped("sync/aider-read/listedOffSkills", error);
+    return [];
+  }
+  if (!Array.isArray(entries)) return [];
+  const root = expandHome(VENDOR_NEUTRAL_SKILLS_DIR);
+  return entries.flatMap((entry) => {
+    const path = expandHome(entry.trim());
+    const name = basename(dirname(path)).toLowerCase();
+    return dirname(dirname(path)) === root && off.has(name) ? [{ name, entry }] : [];
+  });
+}
+
 /** `aiderReadSkills` without the ones `skillsOff:` turns off, each one named. */
 function aiderSkillsOn(state: AgentBrewState | undefined, quiet: boolean, log: Logger): string[] {
   const off = offSkillKeys(state);
+  const configPath = expandHome(AIDER_CONFIG_PATH);
+  const listed = listedOffSkills(configPath, off);
+  for (const { entry } of quiet ? [] : listed) {
+    log.warn(
+      `  ! aider: ${entry} is still under read: in ${configPath}; skillsOff does not remove it. Delete the line.`,
+    );
+  }
+  const reported = new Set(listed.map(({ name }) => name));
   return (state?.aiderReadSkills ?? []).filter((name) => {
     if (!off.has(name.toLowerCase())) return true;
-    if (!quiet) log.warn(`  ! aider: skill ${name} is off (skillsOff); not added to read:`);
+    if (!quiet && !reported.has(name.toLowerCase())) {
+      log.warn(`  ! aider: skill ${name} is off (skillsOff); not added to read:`);
+    }
     return false;
   });
 }

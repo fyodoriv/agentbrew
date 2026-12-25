@@ -20,6 +20,7 @@ import { ensureMemoryMcpServer, mergeMemoryPackPaths } from "./memory/enable.js"
 import { resolveMemoryPackPaths } from "./memory/pack-paths.js";
 import { SHARED_RULES_PATH } from "./paths.js";
 import { stripRulesDuplicatingExisting } from "./rules-hygiene.js";
+import { offSkillKeys } from "./skills-off.js";
 import {
   backsHandInstalledSkill,
   pruneDroppedAgentfileSkills,
@@ -554,6 +555,16 @@ function mergeAgentfileAiderReadSkills(agentfile: { aiderReadSkills?: string[] }
   return true;
 }
 
+/** An emptied or mistyped list turns skills on: say which, so it is seen. */
+function warnSkillsTurnedOn(
+  before: Record<string, string> | undefined,
+  after: Record<string, string> | undefined,
+): void {
+  const stillOff = offSkillKeys({ skillsOff: after });
+  const on = Object.keys(before ?? {}).filter((name) => !stillOff.has(name.toLowerCase()));
+  if (on.length > 0) console.warn(chalk.yellow(`  ! skillsOff: turning on again: ${on.join(", ")}`));
+}
+
 /** `skillsOff` is a machine choice: only the authoritative Agentfile sets it,
  *  and that file replaces the whole list, so a deleted line turns a skill on. */
 function mergeAgentfileSkillsOff(
@@ -564,6 +575,7 @@ function mergeAgentfileSkillsOff(
   if (!options?.authoritative || !preparesAgentfileContent(options, "skills")) return false;
   const next = Object.keys(agentfile.skillsOff ?? {}).length ? agentfile.skillsOff : undefined;
   if (JSON.stringify(state.skillsOff) === JSON.stringify(next)) return false;
+  if (!options.dryRun) warnSkillsTurnedOn(state.skillsOff, next);
   state.skillsOff = next;
   return true;
 }

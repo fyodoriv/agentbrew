@@ -50,7 +50,11 @@ undetected agents keep what they have. Sync warns about a name that matches no
 skill, and `sync --dry-run` names the skills it would turn off. Delete a line that sync reports as matching no
 skill. The skill stays installed and listed in
 `skills:`, so nothing is downloaded again. `agentbrew status --verbose` shows
-each off skill with its reason.
+each off skill with its reason. A sync that turns a skill on again names it.
+
+Aider is the exception. Sync only adds lines to `read:` in `~/.aider.conf.yml`,
+so a skill listed there before you turned it off stays listed. Sync warns with
+the line to delete by hand.
 
 - Only the authoritative Agentfile (the global one, or `--agentfile`) sets the
   list. It replaces the list, and a project Agentfile cannot change it.

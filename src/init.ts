@@ -1,5 +1,6 @@
 import chalk from "chalk";
-import { generateAgentfile, globalAgentfileDir, loadAgentfile, writeAgentfile } from "./agentfile.js";
+import { generateAgentfile, globalAgentfileDir, writeAgentfile } from "./agentfile.js";
+import { findAgentfilePath } from "./agentfile-mutate.js";
 import { detectAgents, discoverAllSkills } from "./agents.js";
 import { install } from "./catalog/install.js";
 import { fetchSources } from "./fetch-sources.js";
@@ -150,7 +151,8 @@ function printInitSummary(result: InitResult, options?: { skipInstall?: boolean;
   console.log(`  ${ICON_SUCCESS} State saved to ${getStatePath()}`);
 
   const globalDir = globalAgentfileDir();
-  if (!loadAgentfile(globalDir)) {
+  // A file that does not parse is still the person's file: never write over it.
+  if (!findAgentfilePath(globalDir)) {
     const content = generateAgentfile();
     if (content) {
       const agentfilePath = writeAgentfile(globalDir, content);

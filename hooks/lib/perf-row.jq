@@ -138,7 +138,12 @@ def step_key:
 # tool_use_id pairs an attempt row with its completion row. It is opaque.
 def call_id: (.tool_use_id // "") | tostring | gsub("[^A-Za-z0-9_-]"; "") | .[0:64];
 
-def agent_name: if .agent_type == null then null else (.agent_type | safe_name) end;
+# A subagent's payload carries agent_type, or only agent_id: keep the type, or
+# one fixed word, never the id.
+def agent_name:
+  if .agent_type != null then (.agent_type | safe_name)
+  elif .agent_id != null then "subagent"
+  else null end;
 
 # A background agent launch returns at once; its completion row (if any)
 # arrives when the worker ends, often in a later turn, with the worker's whole

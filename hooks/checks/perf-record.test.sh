@@ -87,6 +87,9 @@ check "Test 6a (agent key)" "$(last_row | jq -e '.key=="agent:Explore" and .agen
 run_hook "$(jq -nc --arg cwd "$REPO" '{hook_event_name:"PostToolUse",session_id:"s1",cwd:$cwd,tool_name:"Skill",tool_input:{skill:"ship-it",args:"x"},duration_ms:9}')" >/dev/null
 check "Test 6b (skill key)" "$(last_row | jq -e '.key=="skill:ship-it"' >/dev/null && echo 0 || echo 1)"
 
+run_hook "$(jq -nc --arg cwd "$REPO" '{hook_event_name:"PostToolUse",session_id:"s1",cwd:$cwd,tool_name:"Skill",agent_id:"a-private-id",tool_input:{skill:"ship-it"},duration_ms:9}')" >/dev/null
+check "Test 6c (only agent_id → a fixed word, no id)" "$(last_row | jq -e '.agent=="subagent" and (tostring|contains("a-private-id")|not)' >/dev/null && echo 0 || echo 1)"
+
 # Test 7: other events and broken input → exit 0 and no new row.
 BEFORE=$(wc -l <"$(log_file)")
 RC1=$(run_hook '{"hook_event_name":"Stop","session_id":"s1"}')

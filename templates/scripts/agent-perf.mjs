@@ -13,7 +13,8 @@
 // Turn row: {"project","ts","sid","ev":"turn"}
 // "id" (tool_use_id) pairs an attempt with its completion. An attempt with
 // no completion is a blocked call: it never ran (permission prompt, hook
-// block, denial), or it is still running.
+// block, denial), or it is still running. "agent" marks a subagent's row.
+// Blocked counts hold main-thread calls; subagent ones are one total apart.
 //
 // Commands:
 //   report [--project NAME | --all] [--days N] [--session ID|latest] [--json]
@@ -21,7 +22,8 @@
 //   report --print-guards-hash
 //   brief [--project NAME]
 //   statusline            (reads Claude Code status-line JSON on stdin)
-//   turn --session ID [--json]
+//   turn --session ID [--stopped] [--json]
+//     (--stopped: the Stop hook says no main-thread call can still run)
 //
 // Totals count main-thread rows only (agent is null). A subagent's own tool
 // calls run inside its Agent call, so adding them would count time twice.
@@ -249,9 +251,10 @@ export function humanWaits(rows) {
 
 /**
  * Pair attempt rows with completion rows by session and id.
- * attempts: calls with an attempt or denied row. callsWithId: calls with any
- * row that has an id. blocked: attempts with no
- * completion row. captureRate: share of calls with an id (any row) that have
+ * attempts: main-thread calls with an attempt or denied row. callsWithId: calls
+ * with any row that has an id. blocked: those attempts with no completion row;
+ * subagentBlocked: the same for subagent calls. An attempt after
+ * `runningSince` (ms) with no denied row may still run, so it is not blocked. captureRate: share of calls with an id (any row) that have
  * an attempt row; null when no row has an id. Rows without an id (written
  * before ids existed) take no part.
  * `pairRows` (default `rows`) is where the other half of a call is looked
@@ -259,7 +262,7 @@ export function humanWaits(rows) {
  * and its completion row under another, so a per-project view passes every
  * loaded row here; each call still counts under the project of its own row.
  */
-export function pairCalls(rows, pairRows = rows) {
+export function pairCalls(rows, pairRows = rows, { runningSince = Infinity } = {}) {
   const tried = new Map();
   const seen = new Set();
   for (const row of rows) {
@@ -303,18 +306,27 @@ export function pairCalls(rows, pairRows = rows) {
   let blocked = 0;
   let recorded = 0;
   for (const call of seen) if (attempted.has(call)) recorded += 1;
+  let attempts = 0;
+  let subagentBlocked = 0;
   const mainBlockedTs = [];
   for (const [call, { key, main, ts }] of tried) {
+    if (main) attempts += 1;
     if (done.has(call)) continue;
+    if (!main) {
+      subagentBlocked += 1;
+      continue;
+    }
+    if (!denied.has(call) && Date.parse(ts) > runningSince) continue;
     blocked += 1;
-    if (main) mainBlockedTs.push(Date.parse(ts));
+    mainBlockedTs.push(Date.parse(ts));
     byKey.set(key, (byKey.get(key) ?? 0) + 1);
   }
   const blockedKeys = [...byKey.entries()]
     .map(([key, count]) => ({ key, count }))
     .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
   return {
-    attempts: tried.size,
+    attempts,
+    subagentBlocked,
     callsWithId: seen.size,
     blocked,
     blockedKeys,
@@ -345,7 +357,7 @@ export function formatMs(ms) {
  * Aggregate rows: totals (main thread), per-key stats, slowest calls,
  * failures, human wait. `pairRows` goes to pairCalls.
  */
-export function summarize(rows, pairRows = rows) {
+export function summarize(rows, pairRows = rows, pairOpts = {}) {
   // A call over 30 min is human wait, not tool time (see humanWaits).
   const tools = rows.filter((row) => isToolRow(row) && !isLongCall(row) && !isBackground(row));
   const main = tools.filter(isMainThread);
@@ -388,7 +400,7 @@ export function summarize(rows, pairRows = rows) {
       .filter((k) => k.failures > 0)
       .map((k) => ({ key: k.key, failures: k.failures, count: k.count })),
     humanWait: humanWaits(rows),
-    ...pairCalls(rows, pairRows),
+    ...pairCalls(rows, pairRows, pairOpts),
   };
 }
 
@@ -426,7 +438,7 @@ export function parseArgs(argv) {
   const opts = { _: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--json" || arg === "--all") opts[arg.slice(2)] = true;
+    if (arg === "--json" || arg === "--all" || arg === "--stopped") opts[arg.slice(2)] = true;
     else if (arg === "--blocked-pct") opts.blockedPct = true;
     else if (arg === "--print-guards-hash") opts.printGuardsHash = true;
     else if (arg === "--guards-hash") opts.guardsHash = argv[++i];
@@ -514,11 +526,12 @@ export function formatReport(report) {
       `Previous ${scope.days}d: ${formatMs(report.previous.toolMs)} over ${report.previous.calls} calls (time ${signed(report.previous.toolMsChangePct)}).`,
     );
   }
-  if (report.attempts > 0) {
+  if (report.attempts > 0 || report.subagentBlocked > 0) {
     const capture = report.captureRate === null ? "n/a" : `${Math.round(report.captureRate * 1000) / 10}%`;
     lines.push(
       `Blocked: ${report.blocked} of ${report.attempts} attempted calls never ran (capture ${capture} of ${report.callsWithId} calls with an id).`,
     );
+    if (report.subagentBlocked > 0) lines.push(`Subagent calls that never ran or still run: ${report.subagentBlocked}.`);
   }
   if (wait.calls > 0) {
     lines.push(
@@ -626,15 +639,20 @@ export function buildBrief(opts, ctx = {}) {
   return lines.slice(0, 5).join("\n");
 }
 
-/** Tool time and slowest steps since the last turn row of one session. */
-export function buildTurn(sid, { dir = perfDir(), nowMs = Date.now() } = {}) {
+/**
+ * Tool time and slowest steps since the last turn row of one session.
+ * `stopped` (the Stop hook) means every main-thread call has ended. Without
+ * it, a young attempt may still run (this very command does).
+ */
+export function buildTurn(sid, { dir = perfDir(), nowMs = Date.now(), stopped = false } = {}) {
   const rows = sessionRows(dir, sid, nowMs);
   let lastTurn = -1;
   rows.forEach((row, index) => {
     if (row.ev === "turn") lastTurn = index;
   });
   const turnRows = rows.slice(lastTurn + 1);
-  const summary = summarize(turnRows);
+  const runningSince = stopped ? Infinity : nowMs - IN_FLIGHT_MS;
+  const summary = summarize(turnRows, turnRows, { runningSince });
   return {
     session: sid,
     since: lastTurn >= 0 ? rows[lastTurn].ts : null,
@@ -875,7 +893,7 @@ const USAGE = `Usage: agent-perf.mjs <command> [options]
   report --print-guards-hash
   brief [--project NAME]
   statusline              (reads Claude Code status-line JSON on stdin)
-  turn --session ID [--json]`;
+  turn --session ID [--stopped] [--json]`;
 
 export function main(argv = process.argv.slice(2)) {
   const opts = parseArgs(argv);
@@ -922,7 +940,7 @@ export function main(argv = process.argv.slice(2)) {
       process.stderr.write("turn needs --session ID\n");
       return 2;
     }
-    const turn = buildTurn(opts.session);
+    const turn = buildTurn(opts.session, { stopped: opts.stopped === true });
     if (opts.json) {
       process.stdout.write(`${JSON.stringify(turn)}\n`);
     } else {

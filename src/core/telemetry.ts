@@ -758,28 +758,23 @@ function readOrUndefined(file: string): string | undefined {
 }
 
 /**
- * Remove a guard that a dead takeover left. A check of its age and then a
- * delete would be two steps: between them another process can remove the old
- * guard and a third one can make a new one, which the delete would then
- * remove. So the guard is moved away in one step (a rename; only one process
- * gets the file), and the age of what was moved is checked. A fresh one
- * belongs to a live takeover and goes back.
+ * The guard of a takeover: \`<lock>.steal\`, or, when dead takeovers left
+ * guards behind, the next free \`<lock>.steal.<n>\`. Returns those files, this
+ * process's own one last, or undefined when a live takeover holds one.
+ *
+ * A dead guard is never removed or moved while the lock is dead. That takes
+ * two steps (look, then act), and between them another process can put a live
+ * guard under the same name. Moving that one away let a second takeover start,
+ * which then moved the first one's new lock, and both sent the same events.
  */
-function removeStaleGuard(guard: string, token: string): void {
-  const moved = `${guard}.${token.replace(" ", ".")}`;
-  try {
-    renameSync(guard, moved);
-  } catch {
-    return;
+function claimGuard(file: string, token: string, seam?: LockSeam): string[] | undefined {
+  const guards = [`${file}.steal`];
+  while (!createOnce(guards[guards.length - 1], token)) {
+    if (!staleFile(guards[guards.length - 1])) return undefined;
+    seam?.("stale-guard");
+    guards.push(`${file}.steal.${guards.length}`);
   }
-  try {
-    // A hard link puts a live guard back; it fails when a newer guard is there, and that one stays.
-    if (!staleFile(moved)) linkSync(moved, guard);
-  } catch {
-    // The newer guard stays.
-  } finally {
-    rmSync(moved, { force: true });
-  }
+  return guards;
 }
 
 /** How long an owner reads a lock that is gone again before the lock counts as lost, and the step. */
@@ -791,31 +786,27 @@ type LockSeam = (at: "stale-guard" | "guard-held" | "lock-moved") => void;
 
 /**
  * Replace a stale lock. Only one process at a time may do this: the one that
- * makes the guard file. Under the guard it checks again that the lock is the
+ * makes the guard file (claimGuard). Under the guard it checks again that the lock is the
  * same dead one, so it never replaces a lock that another process took over a
  * moment before. The swap itself checks that too: the lock is moved away (one
  * step), compared with the dead one, and the new lock is made with a hard
  * link, which fails when another lock is there. `seam` is for tests: it runs
- * between the sight of a stale guard and its removal ("stale-guard"), and
+ * after the sight of a stale guard ("stale-guard"),
  * right after this process made the guard ("guard-held"), and right after it
  * moved the lock away ("lock-moved").
  */
 function takeOverStale(file: string, token: string, staleMs: number, seam?: LockSeam): boolean {
   if (!staleFile(file, staleMs)) return false;
   const dead = readFileSync(file, "utf-8");
-  const guard = `${file}.steal`;
-  if (!createOnce(guard, token)) {
-    // A guard left by a dead process is removed. This send stops; the next one tries again.
-    if (staleFile(guard)) {
-      seam?.("stale-guard");
-      removeStaleGuard(guard, token);
-    }
-    return false;
-  }
+  const guards = claimGuard(file, token, seam);
+  if (!guards) return false;
+  const [own, ...left] = [...guards].reverse();
   const mine = `${file}.${token.replace(" ", ".")}`;
   const moved = `${mine}.old`;
   try {
     seam?.("guard-held");
+    // A lower guard that is live now belongs to a takeover that this one must not join.
+    if (!left.every((guard) => staleFile(guard))) return false;
     if (!staleFile(file, staleMs) || readOrUndefined(file) !== dead) return false;
     writeFileSync(mine, token, { mode: 0o600 });
     renameSync(file, moved);
@@ -826,11 +817,13 @@ function takeOverStale(file: string, token: string, staleMs: number, seam?: Lock
       return false;
     }
     linkSync(mine, file);
+    // The lock is live again, so no takeover needs what the dead ones left.
+    for (const guard of left) rmSync(guard, { force: true });
     return true;
   } finally {
     rmSync(mine, { force: true });
     rmSync(moved, { force: true });
-    if (readOrUndefined(guard) === token) rmSync(guard, { force: true });
+    if (readOrUndefined(own) === token) rmSync(own, { force: true });
   }
 }
 

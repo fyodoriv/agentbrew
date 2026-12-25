@@ -1,7 +1,7 @@
 #!/bin/bash
 # Test fixture for checks/poll-loop-hint.sh
 #
-# A loop that can sleep over 60 seconds in the foreground exits 2 (refused).
+# A command that can sleep over 60 seconds in the foreground exits 2 (refused).
 # A shorter until/while sleep loop exits 0 with the hint as PreToolUse
 # additionalContext; every other case exits 0 and prints nothing.
 
@@ -101,15 +101,27 @@ if [ "$rc" = 0 ] && [ -z "$out" ]; then PASS=$((PASS + 1)); else
 
 # A command that never ends on stdin stands in for one that is slow to parse.
 started=$SECONDS
-{ (sleep 4; echo x) 2>/dev/null | perl "$HOOKS_DIR/lib/shell-code-only.pl" --sleep-loop-seconds >/dev/null; } 2>/dev/null
+{ (sleep 4; echo x) 2>/dev/null | perl "$HOOKS_DIR/lib/shell-code-only.pl" --sleep-seconds >/dev/null; } 2>/dev/null
 rc=$?
 if [ "$rc" != 0 ] && [ $((SECONDS - started)) -le 6 ]; then PASS=$((PASS + 1)); else
   FAIL=$((FAIL + 1)); FAIL_DETAILS+=("parser time limit: rc=$rc"); fi
 
-# Short loops and single sleeps → allowed.
+# A long sleep outside a loop costs the same time (issue 2719).
+run_block "single long sleep" 'sleep 600; gh pr checks 1'
+run_block "long sleep after cd" 'cd ~/x && sleep 2m && tail log'
+run_block "short sleeps that add up" 'sleep 45; gh pr checks 1; sleep 45'
+run_block "sleep infinity without a loop" 'sleep infinity'
+run_block "long sleep after a loop ends" 'while read -r f; do echo "$f"; done < list.txt; sleep 90'
+run_block "long sleep with a tool timeout over 60 seconds" 'sleep 90' 600000
+run_case "long sleep capped by the tool timeout" silent 'timeout 30 sleep 600'
+run_case "long sleep detached with &" silent 'sleep 600 &'
+run_case "long sleep in the background" silent 'sleep 600; gh pr checks 1' true
+run_case "long sleep as text" silent 'echo "sleep 600"'
+
+# Short loops and short sleeps → allowed.
 run_case "short for loop" silent 'for i in 1 2 3; do curl -sf localhost:3000 && break; sleep 5; done'
 run_case "for loop at the limit" silent 'for i in $(seq 12); do sleep 5; done'
-run_case "single long sleep" silent 'sleep 90; echo wake'
+run_case "single short sleep" silent 'sleep 60; echo wake'
 run_case "rate-limited for over a variable" silent 'for f in $FILES; do upload "$f"; sleep 2; done'
 run_case "rate-limited while read" hint 'while IFS= read -r f; do echo "$f"; sleep 1; done < list.txt'
 

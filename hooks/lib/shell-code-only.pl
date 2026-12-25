@@ -12,7 +12,7 @@ use warnings;
 
 # The refusal check has a time limit: SIGALRM ends it, and the hook then
 # lets the call pass.
-alarm 2 if @ARGV && $ARGV[0] eq '--sleep-loop-seconds';
+alarm 2 if @ARGV && $ARGV[0] eq '--sleep-seconds';
 
 local $/;
 my $s = <STDIN>;
@@ -264,10 +264,11 @@ sub watcher_limit {
   return sprintf '%.0f', $longest > 9_000_000_000_000 ? 9_000_000_000_000 : $longest;
 }
 
-# The longest time the command can spend in `sleep` inside its loops:
-# whole seconds, or `unbounded` for a polling `until`/`while` loop. A lone
+# The longest time the command can spend in `sleep`, in loops and outside
+# them: whole seconds, or `unbounded` for a polling `until`/`while` loop or
+# `sleep infinity`. A lone
 # `&` prints `background`, so a detached watcher is never counted.
-sub sleep_loop_seconds {
+sub sleep_seconds {
   my $code = $out;
   $code =~ s/\n/;/g;
   return 'background' if ($code =~ s/&&|>&|<&|&>|\|&//gr) =~ /&/;
@@ -288,7 +289,6 @@ sub sleep_loop_seconds {
         : 'unbounded';
       next;
     }
-    next unless @open;
     return 'unbounded' if $pause eq 'infinity' || grep { $_ eq 'unbounded' } @open;
     next unless $pause =~ /\A(\d*\.?\d+)([smhd]?)\z/;
     my $seconds = $1 * $scale{$2};
@@ -339,8 +339,8 @@ if ($gh) {
   }
 } elsif ($watcher) {
   print watcher_limit($ARGV[1]);
-} elsif (@ARGV && $ARGV[0] eq '--sleep-loop-seconds') {
-  print sleep_loop_seconds();
+} elsif (@ARGV && $ARGV[0] eq '--sleep-seconds') {
+  print sleep_seconds();
 } elsif (@ARGV && $ARGV[0] eq '--sleep-loop-signal') {
   # Same command-position heuristic as poll-loop-hint, not a shell grammar.
   # A `sleep` counts only while a loop is open: each loop keyword opens one

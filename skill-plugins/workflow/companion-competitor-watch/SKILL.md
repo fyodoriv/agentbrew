@@ -86,7 +86,7 @@ Read in priority order:
 4. `--competitors` flag — manual override / addition.
 
 If you find zero competitors, file a P3 task: "Project has no
-documented competitors — strategic-review should run" (if installed). Exit the lane.
+documented competitors: do a strategic review". Exit the lane.
 
 For each competitor, also gather:
 - Their GitHub repo (if any)

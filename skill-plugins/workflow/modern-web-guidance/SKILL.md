@@ -54,7 +54,7 @@ search for a separate HTML, CSS, or JavaScript capability in an extension page.
 
 ## Route adjacent work
 
-- Use Hallmark for visual direction and shadcn for its components.
+- Use Hallmark, if installed, for visual direction and shadcn for its components.
 - Use the established framework guidance for framework architecture.
 - Use web-quality-audit for a single running-page audit and ui-ux-rankings
   for a broader quality review. Apply the relevant platform guide when

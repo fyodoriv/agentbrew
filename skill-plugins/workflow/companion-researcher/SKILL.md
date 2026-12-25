@@ -58,7 +58,7 @@ debugging time, branch resets, and trust. Obey these rules without exception.
    behavior. If you find a bug, file a `TASKS.md` entry — never patch it.
 2. **Allow-list for writes.** You may write to:
    - `TASKS.md` — atomic per-section appends only (see Append Discipline)
-   - `TASKS-AUDIT.md` — per-session staging buffer if `sweep` (if installed) semantics apply
+   - `TASKS-AUDIT.md` — per-session staging buffer when the `sweep` skill is installed
    - `<COMPETITOR_DIR>/<NAME>.md` — new file or whole-file rewrite of an
      existing competitor doc (`companion-competitor-watch` detects the dir)
    - `docs/research/<topic>.md` — new file under research

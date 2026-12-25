@@ -1,18 +1,18 @@
 /**
  * Shipped text may name a skill that a person can turn off (#2701) only with a
- * fallback: "if installed" or "when it is installed" on the same line or on the
- * line that continues it.
+ * fallback in the same sentence: "if installed" or "when it is installed".
+ * Wrapped lines are joined first. A paragraph that depends on the repo using
+ * the skill has its own condition.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 /** Names that are also plain words. They count only when written as a skill. */
-const WORDS = ["migrate", "prototype", "sweep"];
+const WORDS = ["hallmark", "migrate", "prototype", "sweep"];
 const NAMES = [
   "amex-travel",
   "chase-travel",
   "cli-design",
-  "hallmark",
   "markdown-for-gdoc",
   "playwright-best-practices",
   "project-audit",
@@ -26,20 +26,46 @@ const NAMES = [
 ];
 export const OPTIONAL_SKILLS = [...NAMES, ...WORDS].sort();
 
-const word = WORDS.join("|");
+const word = `(?:${WORDS.join("|")})`;
 const MENTION = new RegExp(
-  `(?<![\\w-])(?:${NAMES.join("|")})(?![\\w-])|\`/?(?:${word})\`|\\b(?:${word}) skill\\b|\\(use (?:${word})\\b`,
+  [
+    `(?<![\\w-])(?:${NAMES.join("|")})(?![\\w-])`,
+    `\`/?${word}\``,
+    `(?<![\\w./~-])/${word}(?![\\w/-])`,
+    `\\b(?:use|run|load|read|invoke)\\s+(?:[\\w-]+\\s+(?:or|and)\\s+)?${word}(?![\\w-])`,
+    `\\b${word}\\s+skill\\b`,
+  ].join("|"),
+  "i",
 );
 const FALLBACK = /\b(?:if|when)\b[^.|]{0,60}\binstalled\b/i;
-const NEW_BLOCK = /^\s*(?:$|[-*+|#>]|\d+\.)/;
+const REPO_CONDITION = /\b(?:if the project\b[^.]{0,20}\buses|is not used in this repo)\b/i;
+const NEW_BLOCK = /^\s*(?:$|[-*+]\s|\d+\.\s|[|#>]|```)/;
+
+/** Paragraphs, list items and table rows, each with its wrapped lines. */
+function blocks(text: string): { line: number; text: string }[] {
+  const found: { line: number; text: string }[] = [];
+  let fenced = false;
+  let open = false;
+  text.split("\n").forEach((line, index) => {
+    const fence = line.trimStart().startsWith("```");
+    if (fence) fenced = !fenced;
+    if (open && !fenced && !NEW_BLOCK.test(line)) {
+      found[found.length - 1].text += ` ${line.trim()}`;
+      return;
+    }
+    found.push({ line: index + 1, text: line.trim() });
+    open = !fenced && !fence && line.trim() !== "" && !/^\s*[|#]/.test(line);
+  });
+  return found;
+}
 
 export function bareMentions(text: string): { line: number; text: string }[] {
-  const lines = text.split("\n");
-  return lines.flatMap((line, index) => {
-    if (!MENTION.test(line)) return [];
-    const next = lines[index + 1] ?? "";
-    const phrase = NEW_BLOCK.test(next) ? line : `${line} ${next.trim()}`;
-    return FALLBACK.test(phrase) ? [] : [{ line: index + 1, text: line.trim() }];
+  return blocks(text).flatMap((block) => {
+    if (REPO_CONDITION.test(block.text)) return [];
+    return block.text
+      .split(/(?<=[.!?;])\s+/)
+      .filter((sentence) => MENTION.test(sentence) && !FALLBACK.test(sentence))
+      .map((sentence) => ({ line: block.line, text: sentence }));
   });
 }
 

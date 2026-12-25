@@ -7,7 +7,7 @@ alwaysApply: true
 
 Applies to **every project and every Google Doc** you touch — runbooks, PRDs, RFCs, mirrored design docs, not just one repo.
 
-Before the first GDoc edit in a session, read the **`markdown-for-gdoc`** skill (agentbrew built-in), if installed. Without it, follow this rule.
+Before the first GDoc edit in a session, read the **`markdown-for-gdoc`** skill, if installed.
 
 ## Surgical edits only
 
@@ -25,4 +25,4 @@ spacing, clipping, and pagination. After each batch:
 
 SSO-blocked browser: background auth per `sso-background-work`; keep fixing from structured reads; return to visual check when the doc loads.
 
-Full toolkit and comment protocol: **`markdown-for-gdoc`** skill, if installed.
+Toolkit and comments: **`markdown-for-gdoc`** skill, if installed.

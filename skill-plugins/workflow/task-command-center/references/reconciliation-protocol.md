@@ -25,7 +25,7 @@ Before writing:
 5. Update `LINKS.md` and record the read set in `SYNC-STATUS.md`.
 
 Do not treat a markdown export as proof of Google Docs formatting. Delegate all
-GDoc edits and verification to `markdown-for-gdoc`, if installed (else surgical edits, never a full-tab replace).
+GDoc edits and verification to `markdown-for-gdoc`, if installed (else use surgical edits, never a full-tab replace, and check the live document in the browser).
 
 ## 2. Build a source ledger
 
@@ -155,7 +155,7 @@ project state.
 3. Update `SYNC-STATUS.md` with source drift and unresolved conflicts.
 4. Update the docs PR files and body. Its requirement checklist covers that PR
    only; Jira owns epic-wide tracking.
-5. Apply surgical Google Doc edits using `markdown-for-gdoc`, if installed, or other surgical edit tools.
+5. Apply surgical Google Doc edits using `markdown-for-gdoc`, if installed, or other surgical edit tools, and check the live document in the browser.
 6. Update the Jira epic, then each direct child using the two-section contract.
 
 Do not post or resolve GDoc comments. Do not add Jira comments unless the user

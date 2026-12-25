@@ -190,15 +190,15 @@ multi-line appends.
 
 ### Step 6: Write the audit detail to disk (optional)
 
-This step ONLY applies if the project also uses the `sweep` skill, if installed —
+This step ONLY applies if the project also uses the `sweep` skill —
 i.e. `TASKS-AUDIT.md` exists in the repo root, or `README.md` /
-`AGENTS.md` references the file. The `sweep` skill, if installed, treats
+`AGENTS.md` references the file. The `sweep` skill treats
 `TASKS-AUDIT.md` as a per-session staging buffer that gets drained
 into `TASKS.md` P3 at session end. When both skills are in play,
 companion-task-groom feeds findings into that same buffer instead
 of inlining them in the grooming task's Details.
 
-If `sweep` (if installed) is not used in this repo (no `TASKS-AUDIT.md`, no README
+If `sweep` is not used in this repo (no `TASKS-AUDIT.md`, no README
 mention), put all findings inline in the grooming task per Step 5
 and skip this step entirely.
 

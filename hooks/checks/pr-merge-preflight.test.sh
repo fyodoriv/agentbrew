@@ -104,6 +104,20 @@ check 'unlisted shell reads the heredoc' 2 0 $'tcsh <<\'EOF\'\ngh pr merge 5\nEO
 check 'written script runs' 2 0 $'cat > x.sh <<\'EOF\'\ngh pr merge 5\nEOF\nchmod +x x.sh; env ./x.sh' "$ready"
 check 'joined line hides a merge' 2 0 $'cat <<\'EOF\'\nfoo \\\nEOF\ngh pr merge 5' "$ready"
 check 'comment lookalike before a merge' 2 0 'echo ${x:- #}; gh pr merge 5' "$ready"
+check 'second here-document on the opener line' 2 0 $'cat <<\'A\' <<B\nB\nA\n$(gh pr merge 5)\nB' "$ready"
+check 'comment inside backticks' 2 0 'echo `true #`; gh pr merge 5' "$ready"
+check 'short form of push --exec' 2 0 $'cat > x.md <<\'EOF\'\ngh pr merge 5\nEOF\ngit push --exe=\'sh x.md\' ../r.git main' "$ready"
+check 'mention with output to /dev/null' 0 0 'ls >/dev/null # gh pr merge 5' "$ready"
+python3 -B - "${script%/checks/*}/lib/pr-command-target.py" <<'PYTHON'
+import runpy, sys, time
+mentions = runpy.run_path(sys.argv[1])["only_mentions_merge"]
+for unit in ("`", "( ", "$(", "cat <<a\n"):
+    command = (unit * 65536)[:65000] + "\n# gh pr merge 5"
+    start = time.monotonic()
+    assert mentions(command) is False
+    assert time.monotonic() - start < 1, repr(unit)
+PYTHON
+printf '%s\n' 'ok - 64 KB of nesting is refused in under a second'
 check 'missing head precondition' 2 0 'gh pr merge 42 -R github.com/fixture/repo --squash' "$ready"
 check 'missing explicit repository' 2 0 "gh pr merge 42 --match-head-commit $head_sha" "$ready"
 check 'unconfigured status host' 2 0 "gh pr merge https://github.example.com/fixture/repo/pull/42 --match-head-commit $head_sha" "$ready"

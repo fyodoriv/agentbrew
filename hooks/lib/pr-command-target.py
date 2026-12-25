@@ -275,7 +275,7 @@ DATA_COMMANDS = ("cat", "echo", "printf", "ls", "cd", "true", "mkdir", "grep", "
 GIT_ACTIONS = ("add", "commit", "status", "diff", "log", "show", "push")
 GH_ACTIONS = ("create", "view", "list", "comment", "checks")
 # Shell syntax that merge-guard.py can read differently from the shell.
-UNSURE = re.compile(r"""\\\n|\$['\[{]|\(\(|\[\[|\$\{|\)#|\\[ \t;&|()<>]#""")
+UNSURE = re.compile(r"""\\\n|\$['\[{]|\(\(|\[\[|\$\{|\)#|\\[ \t;&|()<>]#|`[^`]*[ \t\n;&|()<>]#[^`\n]*`""")
 # A here-document with a plain end word. Its line may not close a substitution.
 PLAIN_HEREDOC = re.compile(r"""<<(-?)[ \t]*(\\?|'|")([A-Za-z_]\w*)(['"]?)(?=[ \t\n;&|<>]|$)([^\n()`]*)(?=\n|$)""")
 
@@ -285,6 +285,9 @@ def plain_heredocs(command):
     for found in re.finditer(r"(?<!<)<<(?!<)", command):
         doc = PLAIN_HEREDOC.match(command, found.start())
         if doc is None or doc[4] != (doc[2] if doc[2] in ("'", '"') else ""):
+            return False
+        # A second here-document or an open quote moves where this body starts.
+        if "<<" in doc[5] or "'" in doc[5] or '"' in doc[5]:
             return False
         # The first line that starts with the end word must be the end word alone.
         tabs = r"\t*" if doc[1] else ""
@@ -310,13 +313,13 @@ def data_part(text):
         if ">" not in word or not set(word) <= set("<>&|"):
             continue
         written = "".join(words[index + 1:index + 2])
-        if not (written.endswith((".md", ".txt", ".json")) or (word == ">&" and written.isdigit())):
+        if not (written.endswith((".md", ".txt", ".json")) or written == "/dev/null" or (word == ">&" and written.isdigit())):
             return False
     name, args = words[0], words[1:]
     if name == "git":
         # No option before the action, so no -c or alias. These options run or write.
         return bool(args) and args[0] in GIT_ACTIONS and not any(
-            "::" in arg or arg.startswith(("--exec", "--rec", "--ex=", "--output")) for arg in args
+            "::" in arg or arg.startswith(("--e", "--rec", "--output")) for arg in args
         )
     if name == "gh":
         return len(args) > 1 and args[0] in ("pr", "issue") and args[1] in GH_ACTIONS
@@ -329,8 +332,9 @@ def data_part(text):
 
 def only_mentions_merge(command):
     """True when the merge words are only quoted text, comments or here-document data."""
-    # Many open substitutions make the scan slow, and a slow hook may not block.
-    if len(command) > 65536 or "\0" in command or command.count("$(") > 8:
+    # Deep nesting makes the scan slow, and a slow hook may not block.
+    nesting = sum(command.count(mark) for mark in ("(", "`", "<<"))
+    if len(command) > 65536 or "\0" in command or nesting > 200 or command.count("$(") > 8:
         return False
     if UNSURE.search(command) or not plain_heredocs(command):
         return False

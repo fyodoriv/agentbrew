@@ -21,14 +21,15 @@ import { resolveSchedulerNode } from "./scheduler-paths.js";
 
 /**
  * Deployed script name → source path relative to the agentbrew project root.
- * The CI gate `check-pr-vision-trace.mjs` keeps its repo path, so links to it
- * keep working; tsup copies it to `dist/scripts/` for the built CLI.
+ * Scripts under `scripts/` keep their repo path, so links to them keep working;
+ * tsup copies them to `dist/scripts/` for the built CLI.
  */
 export const HELPER_SCRIPT_SOURCES: Readonly<Record<string, string>> = {
   "agent-perf.mjs": join("templates", "scripts", "agent-perf.mjs"),
   "check-pr-vision-trace.mjs": join("scripts", "check-pr-vision-trace.mjs"),
   "competitor-spot-check.sh": join("templates", "scripts", "competitor-spot-check.sh"),
   "load-project-context.sh": join("templates", "scripts", "load-project-context.sh"),
+  "stuck-watch-precheck.mjs": join("scripts", "stuck-watch-precheck.mjs"),
   "verify-vision-trace.sh": join("templates", "scripts", "verify-vision-trace.sh"),
 };
 

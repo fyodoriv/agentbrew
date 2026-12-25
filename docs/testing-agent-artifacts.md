@@ -123,10 +123,12 @@ npm run eval:skills -- --skill-dir ../other-repo/skills/my-skill --list
   The default grader is a local Ollama model, `qwen3:14b` (`--grader` changes it). Answers
   come from `claude -p` (`--model`, default `sonnet`), one call at a time.
 - **Grader context.** An Ollama grader loads with 8,192 tokens, not the
-  model's default, to hold less memory. Ollama refuses a longer judge prompt
-  and does not cut it. The run then prints no score and lists each such prompt.
+  model's default, to hold less memory. Ollama refuses a longer judge prompt.
+  It does not cut the prompt, and it does not drop its start while it answers.
+  The run then prints no score and lists each such prompt. `graderContext` in
+  the run record holds the size.
 - **Progress.** One line per graded answer goes to stderr: its count, case,
-  side and checks met.
+  side, checks met and checks not graded.
 - **Not reused.** The skill-creator benchmark starts subagents inside an agent
   session, which load the person's own skills and rules.
   `eval:orca-trace` checks tool calls, not answers.

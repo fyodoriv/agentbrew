@@ -26,8 +26,8 @@ const PROVIDER = join(ROOT, "scripts", "skill-eval-provider.mjs");
 const PROGRESS = join(ROOT, "scripts", "skill-eval-progress.mjs");
 /** A judge prompt is about 2,000 tokens at most; the model's default of 32,768 holds several GB for nothing. */
 const GRADER_CONTEXT = 8192;
-/** How Ollama says, with `truncate: false`, that a prompt is longer than the context. */
-const TOO_LONG = /exceeds the (available context size|context length)/;
+/** The texts Ollama refuses a long prompt with, when it may not cut or shift it. */
+const TOO_LONG = /exceeds the (available context size|context length)|longer than the context length/;
 export const ARMS = ["with", "without"];
 
 /** Both arms get this text, so the skill is the only difference. */
@@ -232,10 +232,20 @@ export function answer({ arm, skillDir, prompt, model, allowedSkills, bin }) {
   return { output: run.text };
 }
 
+/** Only an Ollama grader takes a context size from here. */
+const graderContext = (grader) => (grader.startsWith("ollama:") ? GRADER_CONTEXT : null);
+
 export function promptfooConfig(cases, { model, grader, allowedSkills, repeat = 1 }) {
-  const local = grader.startsWith("ollama:");
-  // Without `truncate: false` Ollama cuts a long prompt and grades the rest.
-  const config = { temperature: 0, think: false, format: VERDICT_SCHEMA, num_ctx: GRADER_CONTEXT, truncate: false };
+  // Ollama cuts a long prompt unless `truncate` is false, and drops its start
+  // while it answers unless `shift` is false.
+  const config = {
+    temperature: 0,
+    think: false,
+    format: VERDICT_SCHEMA,
+    num_ctx: GRADER_CONTEXT,
+    truncate: false,
+    passthrough: { shift: false },
+  };
   const total = cases.length * ARMS.length * repeat;
   return {
     description: "Skill evals with and without the skill",
@@ -246,7 +256,7 @@ export function promptfooConfig(cases, { model, grader, allowedSkills, repeat = 
       config: { arm, model, allowedSkills },
     })),
     extensions: [`file://${PROGRESS}:afterEach`],
-    defaultTest: { options: { provider: local ? { id: grader, config } : grader } },
+    defaultTest: { options: { provider: graderContext(grader) ? { id: grader, config } : grader } },
     tests: cases.map((item) => ({
       description: `${item.skill.name}#${item.id}`,
       vars: { task: item.prompt, skill: item.skill.name, skill_dir: item.skill.dir, case_id: item.id, total },
@@ -590,7 +600,8 @@ export function main(argv, { promptfoo = runPromptfoo } = {}) {
     const tooLong = misfits(answers);
     const noScore = noScoreReasons(gaps, summary.total, tooLong);
     const { model, grader, repeat } = options;
-    const record = { ranAt: new Date().toISOString(), model, grader, repeat, skipped, noScore, gaps };
+    const ranAt = new Date().toISOString();
+    const record = { ranAt, model, grader, graderContext: graderContext(grader), repeat, skipped, noScore, gaps };
     writeRecord(options.out, {
       ...record,
       summary: noScore.length ? null : summary,

@@ -17,7 +17,7 @@ import { linkedWorktreeToSkip, linkedWorktreeWarning } from "./sync/linked-workt
 import { syncMcpServers } from "./sync/mcp-sync.js";
 import { syncModels } from "./sync/model-sync.js";
 import { syncRules } from "./sync/rules-sync.js";
-import { syncSkillsOrThrow } from "./sync/skills-sync.js";
+import { findRequestedSkillsNotDeployed, syncSkillsOrThrow } from "./sync/skills-sync.js";
 import {
   formatSoftUpdateSummary,
   isAgentbrewProvidedSkillSource,
@@ -43,6 +43,7 @@ interface SyncRunnerOptions {
 
 interface PreparedSync {
   virtualState?: AgentBrewState;
+  requestedSkills: string[];
 }
 
 /** Install skills and recommended items requested by one or more Agentfile apply results. */
@@ -62,6 +63,15 @@ async function handleAgentfileInstalls(...results: Array<ApplyAgentfileResult | 
   }
   await installSkills([...skillsToInstall]);
   flushInstallSummary();
+}
+
+/** A live sync that installs Agentfile items also checks that they arrived. */
+function checksSkillsAfterSync(options: SyncRunnerOptions | undefined): boolean {
+  return (options?.installAgentfileItems ?? true) && !options?.dryRun;
+}
+
+function requestedSkillsOf(checks: boolean, ...results: Array<ApplyAgentfileResult | undefined>): string[] {
+  return checks ? results.flatMap((result) => result?.requestedSkills ?? []) : [];
 }
 
 function snapshotBeforeSync(dryRun: boolean): void {
@@ -145,6 +155,7 @@ function applyProjectAgentfile(
       includeSkillInstallReport: installAgentfileItems,
       dryRun,
       stateOverride: virtualState,
+      checksSkillsAfterSync: checksSkillsAfterSync(options),
       ...(options?.syncModules && { syncModules: options.syncModules, scopeAgentfileContent: true }),
     });
   } catch (e) {
@@ -158,6 +169,7 @@ function applyProjectAgentfile(
 async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
   const installAgentfileItems = options?.installAgentfileItems ?? true;
   const dryRun = options?.dryRun ?? false;
+  const checksSkills = checksSkillsAfterSync(options);
   const virtualState = dryRun ? cloneStateForDryRun(loadState()) : undefined;
   const selection = options?.syncModules && { syncModules: options.syncModules, scopeAgentfileContent: true };
   // Apply global Agentfile (~/.config/agentbrew/Agentfile) — authoritative
@@ -187,6 +199,7 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
         includeSkillInstallReport: installAgentfileItems,
         dryRun,
         stateOverride: virtualState,
+        checksSkillsAfterSync: checksSkills,
         ...selection,
       });
     } catch (e) {
@@ -212,12 +225,27 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
 
   prepareSkillContentBeforeSync(options?.syncModules, dryRun);
 
-  return { virtualState };
+  return { virtualState, requestedSkills: requestedSkillsOf(checksSkills, globalResult, projectResult) };
 }
 
 async function runWithPreparedState<T>(options: SyncRunnerOptions | undefined, fn: () => Promise<T>): Promise<T> {
-  const { virtualState } = await prepareSync(options);
-  return withStateOverride(virtualState, fn);
+  const { virtualState, requestedSkills } = await prepareSync(options);
+  const result = await withStateOverride(virtualState, fn);
+  warnMissingSkills(requestedSkills);
+  return result;
+}
+
+/** One warning for each skill an Agentfile lists that no agent has after sync (#2776). */
+function warnMissingSkills(requestedSkills: readonly string[]): void {
+  if (requestedSkills.length === 0) return;
+  try {
+    for (const { name, reason } of findRequestedSkillsNotDeployed(loadState(), requestedSkills)) {
+      console.warn(chalk.yellow(`  ⚠ Skill '${name}' is in an Agentfile but is not installed: ${reason}.`));
+    }
+  } catch (e) {
+    logSkipped("sync-runner/warnMissingSkills", e);
+    /* non-fatal — the check must never fail a sync */
+  }
 }
 
 async function collectParallelResults(modules: SyncModule[], sharedManifest: Manifest): Promise<SyncErrorCollector> {

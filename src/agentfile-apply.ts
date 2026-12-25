@@ -50,6 +50,8 @@ export interface ApplyAgentfileResult {
   commandDirsAdded: string[];
   agentDirsAdded: string[];
   skillsToInstall: string[];
+  /** Every name under `skills:`, known or not, for the check after sync. */
+  requestedSkills?: string[];
   rulesUpdated: boolean;
   hooksUpdated: boolean;
   recommendedRequested: boolean;
@@ -79,6 +81,8 @@ interface ApplyAgentfileOptions {
   agentfileBaseDir?: string;
   dryRun?: boolean;
   stateOverride?: AgentBrewState;
+  /** The caller checks `requestedSkills` after sync, so give no unknown-skill warning now. */
+  checksSkillsAfterSync?: boolean;
 }
 
 function cloneStateForDryRun(state: AgentBrewState): AgentBrewState {
@@ -801,7 +805,10 @@ function prepareSelectedAgentfileDirectories(
     agentDirs: preparesAgentfileContent(options, "agents")
       ? mergeAgentfileAgentDirs(agentfile, state, baseDir, prune)
       : { added: [], changed: false },
-    skillsToInstall: skillsSelected ? collectAgentfileSkills(agentfile, options?.quiet ?? false) : [],
+    skillsToInstall: skillsSelected
+      ? collectAgentfileSkills(agentfile, Boolean(options?.quiet || options?.checksSkillsAfterSync))
+      : [],
+    requestedSkills: skillsSelected ? (agentfile.skills ?? []) : [],
   };
 }
 
@@ -852,13 +859,8 @@ export function applyAgentfile(
   const sourcesAdded = preparesAgentfileContent(options, "skills")
     ? mergeAgentfileSources(agentfile, state, authoritative, baseDir)
     : [];
-  const { skillDirsChanged, commandDirs, agentDirs, skillsToInstall } = prepareSelectedAgentfileDirectories(
-    agentfile,
-    state,
-    baseDir,
-    pruneOwnedDirs,
-    options,
-  );
+  const { skillDirsChanged, commandDirs, agentDirs, skillsToInstall, requestedSkills } =
+    prepareSelectedAgentfileDirectories(agentfile, state, baseDir, pruneOwnedDirs, options);
   const previousRuleOwners = JSON.stringify([state.agentfileRuleOwners, state.agentfileRuleHashes]);
   const rulesUpdated = rulesSelected && mergeAgentfileRules(agentfile, baseDir, dryRun, state);
   const ruleOwnersChanged =
@@ -879,6 +881,7 @@ export function applyAgentfile(
     commandDirsAdded: commandDirs.added,
     agentDirsAdded: agentDirs.added,
     skillsToInstall,
+    requestedSkills,
     rulesUpdated,
     hooksUpdated,
     recommendedRequested: agentfile.recommended ?? false,

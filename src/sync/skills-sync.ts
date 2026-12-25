@@ -17,7 +17,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import yaml from "js-yaml";
 import { LOCAL_SKILL_DIRECTORY_ORIGIN } from "../agentfile-skill-directories.js";
 import { getSourceCacheDir } from "../catalog/index-source.js";
-import { refreshOrcaSkills } from "../catalog/orca-skills.js";
+import { ORCA_SKILL_SOURCE, orcaSkillPath, refreshOrcaSkills } from "../catalog/orca-skills.js";
 import { recordedSkillConversion } from "../catalog/skill-conversions.js";
 import { sourceCheckoutKey } from "../catalog/source-checkout-lease.js";
 import { loadCatalog } from "../catalog/types.js";
@@ -27,6 +27,7 @@ import { createContext } from "../core/context.js";
 import { errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import { createLogger, logSkipped } from "../core/logger.js";
+import { redactUrlCredentials } from "../core/redact-url.js";
 import { findAgentbrewRepoRoot } from "../core/repo-root.js";
 import { loadManifest, type Manifest, saveManifest } from "../manifest.js";
 import { BACKUPS_DIR, INSTALLED_SKILLS_DIR } from "../paths.js";
@@ -989,6 +990,45 @@ export function findRuleSkillsNotDeployed(state: AgentBrewState | undefined, kno
   return [...ruleSkillNames(root)]
     .filter((name) => known.has(name) && !plan.allSkills.has(name) && !off.has(name))
     .sort();
+}
+
+export interface MissingSkill {
+  name: string;
+  reason: string;
+}
+
+/** Why a requested skill is in no agent's skill folder. */
+function missingSkillReason(state: AgentBrewState | undefined, plan: SkillsPlan, name: string): string {
+  if (plan.allSkills.has(name)) {
+    const skipped = plan.diffs.flatMap((diff) => diff.skipped).find((skill) => skill.name === name);
+    return skipped?.reason ?? "sync could not link it into any agent";
+  }
+  const listed = (state?.sources ?? []).find((source) => source.skillsInstalled.includes(name));
+  if (listed) return `its source ${redactUrlCredentials(listed.url)} has no copy of it`;
+  const entry = loadCatalog().skills.find((skill) => skill.name === name);
+  if (entry) return `the install from ${redactUrlCredentials(entry.source)} did not finish`;
+  return "no catalog entry or built-in skill has this name, and no source installed it";
+}
+
+/**
+ * Requested skills that are in no agent's skill folder after sync (#2776).
+ * It reads the disk, so a skill that did deploy is never named. Skills the
+ * person turned off do not count.
+ */
+export function findRequestedSkillsNotDeployed(
+  state: AgentBrewState | undefined,
+  requested: readonly string[],
+): MissingSkill[] {
+  const plan = planSkillsSync(state, requested);
+  if (!plan) return [];
+  const off = offSkillKeys(state);
+  const isDeployed = (name: string): boolean =>
+    plan.deployTargets.some((target) => existsSync(join(target.skillsDir, name, "SKILL.md"))) ||
+    (loadCatalog().skills.some((skill) => skill.name === name && skill.source === ORCA_SKILL_SOURCE) &&
+      existsSync(orcaSkillPath(name)));
+  return [...new Set(requested)]
+    .filter((name) => !off.has(name.toLowerCase()) && !isDeployed(name))
+    .map((name) => ({ name, reason: missingSkillReason(state, plan, name) }));
 }
 
 /** Carve-out: shared (every skill copy in the plan's deploy targets). */

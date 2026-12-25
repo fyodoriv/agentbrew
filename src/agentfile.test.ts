@@ -1356,7 +1356,15 @@ describe("applyAgentfile — hooks", () => {
       sources: [],
       mcpServers: [],
       catalogVersion: "0.1.0",
-      hooks: [{ event: "PreToolUse", type: "command" as const, command: "echo x", source: "agentfile" as const }],
+      hooks: [
+        {
+          event: "PreToolUse",
+          type: "command" as const,
+          command: "echo x",
+          source: "agentfile" as const,
+          declaredBy: [tmpDir],
+        },
+      ],
     };
     mockLoadState.mockReturnValue(state);
     const result = applyAgentfile(tmpDir, { quiet: true });

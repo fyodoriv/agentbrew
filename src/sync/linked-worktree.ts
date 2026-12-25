@@ -52,7 +52,8 @@ export function linkedWorktreeToSkip(dir: string, getState: () => AgentBrewState
     ...(state.commandSourceDirs ?? []),
     ...(state.agentSourceDirs ?? []),
   ];
-  return entries.some((e) => isUnder(e.path, main)) ? main : undefined;
+  const paths = [...entries.map((e) => e.path), ...(state.hooks ?? []).flatMap((hook) => hook.declaredBy ?? [])];
+  return paths.some((path) => isUnder(path, main)) ? main : undefined;
 }
 
 /** The one warning line sync prints when it skips the project Agentfile. */

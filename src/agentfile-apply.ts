@@ -13,8 +13,10 @@ import {
   resolveAgentfileMcp,
   validateAgentfileMcp,
 } from "./agentfile.js";
+import { mergeDeclaredHooks } from "./agentfile-hooks.js";
 import { mergeStateSkillDirectories } from "./agentfile-skill-directories.js";
 import { loadCatalog } from "./catalog/types.js";
+import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 import { MEMORY_MANAGED_SERVER_NAME } from "./memory/constants.js";
 import { ensureMemoryMcpServer, mergeMemoryPackPaths } from "./memory/enable.js";
 import { resolveMemoryPackPaths } from "./memory/pack-paths.js";
@@ -503,7 +505,6 @@ function toManagedHook(entry: AgentfileHookEntry): ManagedHook {
   return hook;
 }
 
-/** Merge hooks from Agentfile into state. Returns true if state changed. */
 /** Flip `detected: false` on any state.agents entry whose name is in
  *  `agentfile.excludeAgents`. Returns the list of names actually flipped
  *  (i.e., previously detected and now excluded) so the caller can report it. */
@@ -609,41 +610,30 @@ function mergeAgentfileMemory(
   return changed;
 }
 
-function mergeAgentfileHooks(agentfile: { hooks?: AgentfileHookEntry[] }, state: AgentBrewState): boolean {
-  if (!agentfile.hooks?.length) return false;
-
-  const desired = agentfile.hooks.map(toManagedHook);
+/** Record the hooks `baseDir` declares, next to the hooks of other folders. Returns true if state changed. */
+function mergeAgentfileHooks(
+  agentfile: { hooks?: AgentfileHookEntry[] },
+  state: AgentBrewState,
+  baseDir: string,
+  release: boolean,
+): boolean {
   const existing = state.hooks ?? [];
-
-  // Compare whole hook entries; only the matcher is normalized (absent means "*").
-  const hookKey = (h: ManagedHook): string =>
-    JSON.stringify([
-      h.event,
-      h.matcher ?? "*",
-      h.type,
-      h.command,
-      h.prompt,
-      h.timeout,
-      h.agents,
-      h.async,
-      h.asyncRewake,
-      h.once,
-      h.if,
-      h.statusMessage,
-    ]);
-  const existingKeys = new Set(existing.map(hookKey));
-  const desiredKeys = new Set(desired.map(hookKey));
-
-  // Check if anything changed
-  const same =
-    existing.length === desired.length &&
-    desired.every((d) => existingKeys.has(hookKey(d))) &&
-    existing.every((e) => desiredKeys.has(hookKey(e)));
-
-  if (same) return false;
-
-  state.hooks = desired;
+  const desired = (agentfile.hooks ?? []).map(toManagedHook);
+  const next = mergeDeclaredHooks(existing, desired, resolve(baseDir), release);
+  if (JSON.stringify(next) === JSON.stringify(existing)) return false;
+  state.hooks = next;
   return true;
+}
+
+/** A folder whose Agentfile was deleted declares no hooks any more. */
+function releaseHooksOfDeletedAgentfile(directory: string, options: ApplyAgentfileOptions | undefined): void {
+  if (options?.dryRun || options?.pruneOwnedDirs === false || !preparesAgentfileContent(options ?? {}, "hooks")) return;
+  if (AGENTFILE_NAMES.some((name) => existsSync(join(directory, name)))) return;
+  const state = options?.stateOverride ?? loadState();
+  const folder = resolve(directory);
+  if (!state?.hooks?.some((hook) => hook.declaredBy?.includes(folder))) return;
+  state.hooks = mergeDeclaredHooks(state.hooks, [], folder, true);
+  saveState(state);
 }
 
 /** Log the summary of Agentfile application to console. */
@@ -760,8 +750,10 @@ function prepareSelectedAgentfileState(
   agentfile: Agentfile,
   state: AgentBrewState,
   options: ApplyAgentfileOptions | undefined,
+  baseDir: string,
 ) {
   const quiet = options?.quiet ?? false;
+  const release = options?.pruneOwnedDirs !== false;
   const mcpSelected = preparesAgentfileContent(options, "mcp");
   if (mcpSelected && !quiet) {
     for (const warning of validateAgentfileMcp(agentfile)) {
@@ -774,7 +766,7 @@ function prepareSelectedAgentfileState(
   if (!quiet) printDeclinedMcp(mcp.declined);
   return {
     mcp,
-    hooksUpdated: preparesAgentfileContent(options, "hooks") && mergeAgentfileHooks(agentfile, state),
+    hooksUpdated: preparesAgentfileContent(options, "hooks") && mergeAgentfileHooks(agentfile, state, baseDir, release),
     defaultModelUpdated: preparesAgentfileContent(options, "models") && mergeAgentfileDefaultModel(agentfile, state),
   };
 }
@@ -829,12 +821,15 @@ export function applyAgentfile(
   const rulesSelected = selectedSyncModule(options, "rules");
 
   const loaded = loadAgentfileAndState(directoryOrPath, options);
-  if (!loaded) return undefined;
+  if (!loaded) {
+    releaseHooksOfDeletedAgentfile(directoryOrPath, options);
+    return undefined;
+  }
 
   const { agentfile, baseDir } = loaded;
   const state = options?.stateOverride ?? (dryRun ? cloneStateForDryRun(loaded.state) : loaded.state);
 
-  const { mcp, hooksUpdated, defaultModelUpdated } = prepareSelectedAgentfileState(agentfile, state, options);
+  const { mcp, hooksUpdated, defaultModelUpdated } = prepareSelectedAgentfileState(agentfile, state, options, baseDir);
   const sourcesAdded = preparesAgentfileContent(options, "skills")
     ? mergeAgentfileSources(agentfile, state, authoritative, baseDir)
     : [];

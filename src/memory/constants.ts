@@ -41,6 +41,8 @@ export const MEMORY_DAEMON_ENVIRONMENT = {
   MCP_MEMORY_STORAGE_BACKEND: "sqlite_vec",
   MCP_HYBRID_FUSION_METHOD: "rrf",
   MCP_EMBEDDING_MODEL: "all-MiniLM-L6-v2",
+  // Upstream picks CoreML first on a Mac. It keeps GBs of heap as input shapes vary (#2671).
+  MCP_MEMORY_ONNX_PROVIDERS: "CPUExecutionProvider",
   MCP_BOOTSTRAP_ENABLED: "true",
   MCP_BOOTSTRAP_MAX_TOKENS: "1536",
   MCP_CONSOLIDATION_ENABLED: "true",
@@ -61,6 +63,7 @@ export const MEMORY_DAEMON_ENVIRONMENT = {
 export const MEMORY_DAEMON_ENVIRONMENT_ADDED_LATER: readonly string[] = [
   "MCP_BOOTSTRAP_ENABLED",
   "MCP_BOOTSTRAP_MAX_TOKENS",
+  "MCP_MEMORY_ONNX_PROVIDERS",
   "UV_CACHE_DIR",
 ];
 

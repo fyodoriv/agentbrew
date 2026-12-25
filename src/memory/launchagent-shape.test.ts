@@ -52,6 +52,11 @@ describe("classifyMemoryDaemonPlist", () => {
     expect(shape(withoutEnvKey("MCP_BOOTSTRAP_MAX_TOKENS"))).toBe("older");
   });
 
+  it("pins embeddings to the CPU and upgrades a plist without that pin (#2671)", () => {
+    expect(plist().EnvironmentVariables).toHaveProperty("MCP_MEMORY_ONNX_PROVIDERS", "CPUExecutionProvider");
+    expect(shape(withoutEnvKey("MCP_MEMORY_ONNX_PROVIDERS"))).toBe("older");
+  });
+
   it("upgrades a plist whose job still uses the shared uv cache", () => {
     expect(shape(withoutEnvKey("UV_CACHE_DIR"))).toBe("older");
   });

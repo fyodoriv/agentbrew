@@ -211,7 +211,7 @@ describe("stuck watch precheck", () => {
       writeFileSync(ticket, "pid=4242 secret-command\n");
       const since = new Date(minutesAgo(waitedMinutes));
       utimesSync(ticket, since, since);
-      fake("heavy-run", "echo 'queue 1: pid=4242 secret-command (waiting: load)'");
+      fake("heavy-run", "echo 'busy: 1/1 slots'; echo 'queue 1: pid=4242 secret-command (waiting: load)'");
     }
 
     const said = (state: string, updatedMinutesAgo: number, message: string) => ({
@@ -275,6 +275,49 @@ describe("stuck watch precheck", () => {
       seed([said("working", 11, "")], []);
       queue(6);
       expect(listed().out).toMatch(/^stuck: 2\n/);
+    });
+
+    const daysOld = (days: number) => said("done", days * 24 * 60, "BLOCKED app#1");
+
+    it("leaves out a session older than 7 days and says how many", () => {
+      seed([daysOld(8)], []);
+      expect(listed().out).toBe(
+        "nothing stuck in what was checked\nnote: agents with no update for more than 7 days are not listed: 1",
+      );
+    });
+
+    it("takes the age limit from the settings", () => {
+      mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
+      writeFileSync(join(dir, ".config", "agentbrew", "state.yaml"), "stuckMaxAgeDays: '30'\n");
+      seed([daysOld(8)], []);
+      expect(listed().out).toBe("stuck: 1\n- claude in app/fix-1: shows a BLOCKED line");
+    });
+
+    it("keeps a stuck session with no update time", () => {
+      seed([{ ...daysOld(8), updatedAt: undefined }], []);
+      expect(listed().out).toContain("shows a BLOCKED line");
+    });
+
+    it.each([
+      ["an unknown first line", "echo 'slots 0 of 40 in use'"],
+      ["no output", "true"],
+      ["an unknown queue row", "echo 'busy: 1/1 slots'; echo 'queue 1: private words'"],
+    ])("notes %s from heavy-run and does not say nothing is stuck", (_name, body) => {
+      seed([], []);
+      fake("heavy-run", body);
+      expect(listed()).toEqual({
+        status: 1,
+        out: "nothing stuck in what was checked\nnote: heavy checks were not checked: heavy-run --status has an unknown format",
+      });
+    });
+
+    it.each([
+      "busy: 1/40 slots",
+      "exclusive: pid=1 cmd=x (running: 5s)",
+    ])("reads the status that starts %s", (first) => {
+      seed([], []);
+      fake("heavy-run", `echo '${first}'`);
+      expect(listed().out).toBe("nothing is stuck");
     });
 
     it("still shows heavy checks when the runner is absent", () => {

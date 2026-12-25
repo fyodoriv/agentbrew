@@ -84,6 +84,7 @@ describe("settings table", () => {
       ["hookDispatcher", "on", "default"],
       ["stuckWorkingMinutes", "30", "default"],
       ["stuckQueuedMinutes", "60", "default"],
+      ["stuckMaxAgeDays", "7", "default"],
       ["plannerModel", "claude-opus-5-6", "default"],
       ["plannerEffort", "xhigh", "default"],
       ["implementerModel", "claude-sonnet-5-6", "default"],

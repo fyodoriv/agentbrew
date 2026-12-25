@@ -8,9 +8,10 @@ cheap question first: is there anything to look at?
 ## List the stuck agents
 
 ```bash
-node ~/apps/tooling/agentbrew/scripts/stuck-watch-precheck.mjs --list
+node ~/.config/agentbrew/scripts/stuck-watch-precheck.mjs --list
 ```
 
+`agentbrew sync` installs the script there, so the command needs no git clone.
 It prints what is stuck now. It reads only, and writes nothing.
 
 | Stuck | Rule |
@@ -22,6 +23,12 @@ It prints what is stuck now. It reads only, and writes nothing.
 
 Change a threshold with `agentbrew config set stuckWorkingMinutes <minutes>` or
 `agentbrew config set stuckQueuedMinutes <minutes>`.
+
+An agent with no update for more than 7 days is left out, and a note says how
+many. Change the limit with `agentbrew config set stuckMaxAgeDays <days>`.
+
+If `heavy-run --status` has a format that the script does not know, a note says
+that heavy checks were not checked, and the list exits 1.
 
 Orca gives only the first 200 characters of the last message. A `BLOCKED` or
 waiting text after them is not seen.
@@ -37,7 +44,7 @@ marker. `agentsview session list` has `--active` (seen in the last 15 minutes) a
 
 ```bash
 orca automations edit <automation-id> \
-  --precheck 'node ~/apps/tooling/agentbrew/scripts/stuck-watch-precheck.mjs; test $? -ne 10'
+  --precheck 'node ~/.config/agentbrew/scripts/stuck-watch-precheck.mjs; test $? -ne 10'
 ```
 
 The script exits 10 to skip. `test $? -ne 10` turns every other result into a
@@ -60,7 +67,7 @@ session that recovers and then stalls again is a new signal, so it runs at once.
 
 ## Check it
 
-- `node scripts/stuck-watch-precheck.mjs --dry-run` prints the decision and its
+- `node ~/.config/agentbrew/scripts/stuck-watch-precheck.mjs --dry-run` prints the decision and its
   reason. It does not record the signals.
 - State is in `~/.config/agentbrew/stuck-watch.json`. Delete it to run at the
   next time.

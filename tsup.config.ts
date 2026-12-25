@@ -91,9 +91,11 @@ export default defineConfig({
     cpSync("templates", join(outDir, "templates"), { recursive: true });
     // Built-in agent commands (/agentbrew); `agentbrew sync` deploys them (src/sync/command-sync.ts).
     cpSync("commands", join(outDir, "commands"), { recursive: true });
-    // `agentbrew sync` installs this CI gate as a helper script (src/sync/helper-scripts.ts).
+    // `agentbrew sync` installs these as helper scripts (src/sync/helper-scripts.ts).
     mkdirSync(join(outDir, "scripts"), { recursive: true });
-    copyFileSync("scripts/check-pr-vision-trace.mjs", join(outDir, "scripts/check-pr-vision-trace.mjs"));
+    for (const script of ["check-pr-vision-trace.mjs", "stuck-watch-precheck.mjs"]) {
+      copyFileSync(join("scripts", script), join(outDir, "scripts", script));
+    }
     // `agentbrew status` compares this with the checkout HEAD to catch a
     // `git checkout` that was never followed by a rebuild.
     let commit: string | null = null;

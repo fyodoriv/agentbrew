@@ -154,7 +154,7 @@ async function decide(dryRun) {
 
 // A setting from `agentbrew config set`, read without the CLI so the script has
 // no dependencies. An absent or odd value gives the default.
-function minutes(key, fallback) {
+function setting(key, fallback) {
   try {
     const text = readFileSync(join(home, ".config", "agentbrew", "state.yaml"), "utf8");
     const found = text.match(new RegExp(`^${key}:[ \\t]*["']?([1-9][0-9]*)["']?[ \\t]*$`, "m"));
@@ -188,25 +188,44 @@ function agentReasons(agent, pr, now, limit) {
 
 async function stuckAgents(now) {
   const ps = await orcaResult(["worktree", "ps", "--limit", "500"]);
-  const limit = minutes("stuckWorkingMinutes", 30);
+  const limit = setting("stuckWorkingMinutes", 30);
+  const maxDays = setting("stuckMaxAgeDays", 7);
+  let old = 0;
   const rows = ps.worktrees.flatMap((tree) =>
     tree.agents.flatMap((agent) => {
       const reasons = agentReasons(agent, tree.linkedPR, now, limit);
+      if (reasons.length === 0) return [];
+      // A missing time is not old: that agent stays listed.
+      if (now - agent.updatedAt > maxDays * 24 * 60 * 60_000) {
+        old++;
+        return [];
+      }
       const where = [tree.repo, basename(tree.path ?? "")].filter(Boolean).join("/");
-      return reasons.length ? [`${agent.agentType ?? "agent"} in ${where}: ${reasons.join("; ")}`] : [];
+      return [`${agent.agentType ?? "agent"} in ${where}: ${reasons.join("; ")}`];
     }),
   );
-  return { rows, note: ps.truncated ? "the runner list is cut: some agents were not checked" : undefined };
+  const notes = [];
+  if (old) notes.push(`agents with no update for more than ${maxDays} days are not listed: ${old}`);
+  if (ps.truncated) notes.push("the runner list is cut: some agents were not checked");
+  return { rows, notes };
 }
+
+const QUEUE_ROW = /^queue \d+: pid=(\d+) .*\(waiting: (.*)\)$/;
 
 // `--status` says what is queued. A ticket file is named <number>-<pid>, and its
 // age is how long that run has waited.
 async function stuckChecks(now) {
   const { error, stdout } = await run(heavyRun, ["--status"]);
   if (error) throw new CheckError("heavy-run --status failed");
-  const limit = minutes("stuckQueuedMinutes", 60);
+  // A format this script does not know must not read as "nothing is queued".
+  const lines = stdout.split("\n");
+  const known =
+    /^(?:free: \d+\/\d+ slots|busy: \d+\/\d+ slots|exclusive: )/.test(stdout) &&
+    lines.every((line) => !line.startsWith("queue ") || QUEUE_ROW.test(line));
+  if (!known) throw new CheckError("heavy-run --status has an unknown format");
+  const limit = setting("stuckQueuedMinutes", 60);
   const queue = join(heavyRunDir, "queue");
-  const queued = [...stdout.matchAll(/^queue \d+: pid=(\d+) .*\(waiting: (.*)\)$/gm)];
+  const queued = lines.map((line) => QUEUE_ROW.exec(line)).filter(Boolean);
   const tickets = queued.length ? readdirSync(queue) : [];
   const rows = queued.flatMap(([, pid, why]) => {
     const ticket = tickets.find((name) => /^\d+-\d+$/.test(name) && name.endsWith(`-${pid}`));
@@ -215,7 +234,7 @@ async function stuckChecks(now) {
     if (!since || now - since < limit * 60_000) return [];
     return [`heavy-run pid ${pid}: queued for ${age(since, now)} min (${why})`];
   });
-  return { rows };
+  return { rows, notes: [] };
 }
 
 async function list() {
@@ -235,7 +254,7 @@ async function list() {
     try {
       const found = await check(now);
       rows.push(...found.rows);
-      if (found.note) notes.push(found.note);
+      notes.push(...found.notes);
     } catch (error) {
       failed = true;
       notes.push(`${name} were not checked: ${error instanceof CheckError ? error.message : "the check failed"}`);

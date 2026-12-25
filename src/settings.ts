@@ -29,7 +29,11 @@ function isAgentList(value: string): boolean {
   return new Set(ids).size === ids.length && ids.every((id) => known.has(id));
 }
 
-function minutesSetting(key: "stuckWorkingMinutes" | "stuckQueuedMinutes", value: string, help: string): Setting {
+function stuckSetting(
+  key: "stuckWorkingMinutes" | "stuckQueuedMinutes" | "stuckMaxAgeDays",
+  value: string,
+  help: string,
+): Setting {
   const accepts = (input: string) => /^[1-9][0-9]{0,3}$/.test(input);
   return { key, default: value, allowed: [], accepts, example: value, help, appliesOn: "the next stuck list" };
 }
@@ -119,8 +123,9 @@ export const SETTINGS: readonly Setting[] = [
     help: "on: sync writes one Claude Code hook command per event and matcher; it runs all that group's checks in one process. off: one command per check.",
     appliesOn: "the next `agentbrew sync`",
   },
-  minutesSetting("stuckWorkingMinutes", "30", "Stuck list: minutes with no new output before a working agent shows."),
-  minutesSetting("stuckQueuedMinutes", "60", "Stuck list: minutes in the heavy-run queue before a check shows."),
+  stuckSetting("stuckWorkingMinutes", "30", "Stuck list: minutes with no new output before a working agent shows."),
+  stuckSetting("stuckQueuedMinutes", "60", "Stuck list: minutes in the heavy-run queue before a check shows."),
+  stuckSetting("stuckMaxAgeDays", "7", "Stuck list: days with no update before an agent is left out."),
   modelSetting("plannerModel", "claude-opus-5-6", "Claude model for workers that plan, review and merge."),
   {
     key: "plannerEffort",

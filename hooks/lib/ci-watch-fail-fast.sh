@@ -18,6 +18,9 @@
 #   pending for --no-checks-grace seconds (default 600), then as a gh error.
 #   After such a wait, green also needs --checks-settle seconds (default 60)
 #   with no new check, because the first check can register before CI.
+#   While GitHub gives the same answer, the pause doubles from --interval
+#   (default 20) up to 120 seconds, or stays at a larger --interval (#2765).
+#   At a used-up hourly limit the watcher waits for the reset.
 #
 # Exit codes: 0 passed; 1 failed; 2 missing flag value; 3 usage or gh error; 124 timeout.
 # A TLS or network error (as in an agent sandbox) exits 3 at once, with the cause.
@@ -236,14 +239,29 @@ clear_watch() {
 trap 'clear_watch; rm -f "$GH_ERR"' EXIT
 
 START=$SECONDS
+
+# Seconds until the used-up hourly limit resets; fails when quota is left.
+# The limit read itself costs no quota.
+seconds_to_reset() {
+  local resource=core reset
+  [ "$MODE" = run ] || resource=graphql
+  reset="$(gh api rate_limit -q ".resources.$resource | select(.remaining == 0) | .reset" 2>/dev/null)" || return 1
+  [[ "$reset" =~ ^[0-9]+$ ]] || return 1
+  # One second more: a read at the reset second can still be refused.
+  reset=$((reset - $(date +%s) + 1))
+  [ "$reset" -gt 0 ] && echo "$reset"
+}
+
 # Keep throttled reads out of the ordinary error count. Each successful
 # read starts the next one at GitHub's one-minute fallback again.
 read_with_backoff() {
-  local delay=60 wait_for remaining error retry_after
+  local delay=60 wait_for remaining error retry_after reset_in note
   until GH_OUTPUT="$("$@" 2>"$GH_ERR")"; do
     error="$(cat "$GH_ERR")${GH_OUTPUT:+$'\n'$GH_OUTPUT}"
     die_if_unreachable "$error"
-    if ! grep -qiE 'HTTP(/[0-9.]+)?[[:space:]]+429([^0-9]|$)' <<<"$error" &&
+    # GraphQL (gh pr checks) names the hourly limit without an HTTP status.
+    if ! grep -qiE 'API rate limit (already )?exceeded' <<<"$error" &&
+       ! grep -qiE 'HTTP(/[0-9.]+)?[[:space:]]+429([^0-9]|$)' <<<"$error" &&
        ! { grep -qiE 'HTTP(/[0-9.]+)?[[:space:]]+403([^0-9]|$)' <<<"$error" &&
            grep -qiE 'rate[ -]?limit|retry-after:' <<<"$error"; }; then
       GH_OUTPUT="$error"
@@ -251,6 +269,11 @@ read_with_backoff() {
     fi
 
     wait_for=$delay
+    note=""
+    if reset_in="$(seconds_to_reset)"; then
+      wait_for=$reset_in
+      note=" until the reset of the hourly limit"
+    fi
     retry_after="$(awk 'match(tolower($0), /retry-after:[[:space:]]*[0-9]+/) {
       value = substr($0, RSTART, RLENGTH); sub(/.*:/, "", value); print value + 0; exit
     }' <<<"$error")"
@@ -258,14 +281,14 @@ read_with_backoff() {
     remaining=$((TIMEOUT - (SECONDS - START)))
     if [ "$remaining" -gt 0 ]; then
       [ "$wait_for" -le "$remaining" ] || wait_for=$remaining
-      echo "ci-watch-fail-fast: GitHub rate limit, waiting ${wait_for}s" >&2
+      echo "ci-watch-fail-fast: GitHub rate limit, waiting ${wait_for}s$note" >&2
       sleep "$wait_for"
     fi
     if [ "$wait_for" -ge "$remaining" ] || [ $((SECONDS - START)) -ge "$TIMEOUT" ]; then
       echo "ci-watch-fail-fast: timed out after ${TIMEOUT}s waiting for GitHub rate limit" >&2
       exit 124
     fi
-    delay=$((delay * 2))
+    [ -n "$note" ] || delay=$((delay * 2))
     [ "$delay" -le 300 ] || delay=300
   done
 }
@@ -290,6 +313,9 @@ LAST_ALL_PASS=""
 WAITED=0 # 1 once a read found no checks at all
 SEEN=$'\n'
 GREW=0 # when the PR last listed a new check
+PAUSE=$INTERVAL
+MAX_PAUSE=$((INTERVAL > 120 ? INTERVAL : 120))
+PREVIOUS=""
 while :; do
   read_ok=1
   read_with_backoff snapshot || read_ok=0
@@ -381,9 +407,18 @@ while :; do
       LAST_ALL_PASS=""
     fi
   fi
-  if [ $((SECONDS - START)) -ge "$TIMEOUT" ]; then
+  remaining=$((TIMEOUT - (SECONDS - START)))
+  if [ "$remaining" -le 0 ]; then
     echo "ci-watch-fail-fast: timed out after ${TIMEOUT}s; the run is still going. Re-read it, then start a new watch." >&2
     exit 124
   fi
-  sleep "$INTERVAL"
+  # Back off while the answer stays the same. A change or an error resets.
+  if [ "$ERRORS" = 0 ] && [ "$GH_OUTPUT" = "$PREVIOUS" ]; then
+    PAUSE=$((PAUSE * 2))
+    [ "$PAUSE" -le "$MAX_PAUSE" ] || PAUSE=$MAX_PAUSE
+  else
+    PAUSE=$INTERVAL
+    PREVIOUS="$GH_OUTPUT"
+  fi
+  sleep "$((PAUSE < remaining ? PAUSE : remaining))"
 done

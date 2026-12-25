@@ -533,6 +533,13 @@ The first check can register before `CI` does. So after such a wait the watcher
 reports green only when the PR listed no new check for 60 seconds
 (`--checks-settle S` changes this).
 
+Many watchers share one GitHub limit, so a watcher reads less while nothing
+changes. The pause starts at `--interval` (20 seconds) and doubles up to 120
+seconds while the answer stays the same. A changed answer sets it back. A
+larger `--interval` stays as it is, and the last pause ends at `--timeout`.
+When the hourly limit is used up, the watcher reads the reset time from
+`gh api rate_limit` and waits for it. This wait is not a `gh` error.
+
 If the command ends with `--repo`, `--interval`, `--timeout`,
 `--no-checks-grace` or
 `--checks-settle` without a

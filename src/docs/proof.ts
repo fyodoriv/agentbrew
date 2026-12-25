@@ -356,6 +356,11 @@ function fieldAndHealth(file: ProofFile): string[] {
   return lines;
 }
 
+function honestGap(repaired: number, remaining: number): string {
+  if (remaining === 0) return "";
+  return ` Honest gap: ${remaining > repaired ? "most" : "some"} were not fixed by the repair run that saw them.`;
+}
+
 /** Render the Proof section body (between the markers) from a metrics file. */
 export function render(file: ProofFile): string {
   const lines = [
@@ -391,7 +396,7 @@ export function render(file: ProofFile): string {
   if (repaired + remaining > 0) {
     lines.push(
       "",
-      "Drift items the scheduled repair saw (real use). One item can count in more than one run. Honest gap: most were not fixed by the repair run that saw them.",
+      `Drift items the scheduled repair saw (real use). One item can count in more than one run.${honestGap(repaired, remaining)}`,
       "",
       "```mermaid",
       "pie title Drift items found by scheduled repair",

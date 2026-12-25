@@ -1,10 +1,10 @@
 {
   "metrics": {
     "full_sync_agents": {
-      "value": 14,
+      "value": 16,
       "unit": "agents",
-      "date": "2026-10-27",
-      "kind": "local run, 2026-10-27, m-c525f1fce3 (darwin arm64)",
+      "date": "2026-12-25",
+      "kind": "local run, 2026-12-25, m-c525f1fce3 (darwin arm64)",
       "command": "npm run docs:proof",
       "detail": "agents with more than a skills folder in agents.yaml",
       "history": [
@@ -15,14 +15,18 @@
         {
           "date": "2026-10-27",
           "value": 14
+        },
+        {
+          "date": "2026-12-25",
+          "value": 16
         }
       ]
     },
     "catalog_items": {
-      "value": 253,
+      "value": 282,
       "unit": "items",
-      "date": "2026-10-27",
-      "kind": "local run, 2026-10-27, m-c525f1fce3 (darwin arm64)",
+      "date": "2026-12-25",
+      "kind": "local run, 2026-12-25, m-c525f1fce3 (darwin arm64)",
       "command": "npm run docs:proof",
       "detail": "skills, MCP servers, CLI tools, plugins, rules in src/catalog.yaml",
       "history": [
@@ -33,16 +37,20 @@
         {
           "date": "2026-10-27",
           "value": 253
+        },
+        {
+          "date": "2026-12-25",
+          "value": 282
         }
       ]
     },
     "sync_ms": {
-      "value": 933,
+      "value": 3952,
       "unit": "ms",
-      "date": "2026-10-27",
+      "date": "2026-12-25",
       "kind": "real use",
       "command": "npm run docs:proof",
-      "detail": "median of the last 20 of 349 syncs over 9 days",
+      "detail": "median of the last 20 of 982 syncs over 63 days",
       "history": [
         {
           "date": "2026-10-26",
@@ -51,16 +59,20 @@
         {
           "date": "2026-10-27",
           "value": 933
+        },
+        {
+          "date": "2026-12-25",
+          "value": 3952
         }
       ]
     },
     "sync_fail_rate": {
-      "value": 0,
+      "value": 0.4,
       "unit": "%",
-      "date": "2026-10-27",
+      "date": "2026-12-25",
       "kind": "real use",
       "command": "npm run docs:proof",
-      "detail": "349 syncs, 2026-10-18 to 2026-10-27",
+      "detail": "982 syncs, 2026-10-18 to 2026-12-25",
       "history": [
         {
           "date": "2026-10-26",
@@ -69,16 +81,20 @@
         {
           "date": "2026-10-27",
           "value": 0
+        },
+        {
+          "date": "2026-12-25",
+          "value": 0.4
         }
       ]
     },
     "repair_fail_rate": {
-      "value": 3.6,
+      "value": 1.7,
       "unit": "%",
-      "date": "2026-10-27",
+      "date": "2026-12-25",
       "kind": "real use",
       "command": "npm run docs:proof",
-      "detail": "307 scheduled repairs, 2026-10-18 to 2026-10-27",
+      "detail": "780 scheduled repairs, 2026-10-18 to 2026-12-24",
       "history": [
         {
           "date": "2026-10-26",
@@ -87,16 +103,20 @@
         {
           "date": "2026-10-27",
           "value": 3.6
+        },
+        {
+          "date": "2026-12-25",
+          "value": 1.7
         }
       ]
     },
     "drift_repaired_share": {
-      "value": 38.9,
+      "value": 63.1,
       "unit": "%",
-      "date": "2026-10-27",
+      "date": "2026-12-25",
       "kind": "real use",
       "command": "npm run docs:proof",
-      "detail": "14 of 36 drift items seen by 307 repairs",
+      "detail": "41 of 65 drift items seen by 780 repairs",
       "history": [
         {
           "date": "2026-10-26",
@@ -105,31 +125,44 @@
         {
           "date": "2026-10-27",
           "value": 38.9
+        },
+        {
+          "date": "2026-12-25",
+          "value": 63.1
         }
       ]
     },
     "gate_pass_rate": {
-      "value": null,
+      "value": 66.7,
       "unit": "%",
-      "date": "2026-10-27",
-      "kind": "local run, 2026-10-27, m-c525f1fce3 (darwin arm64)",
+      "date": "2026-12-25",
+      "kind": "local run, 2026-10-19, m-c525f1fce3 (darwin arm64)",
       "command": "npm run docs:proof",
-      "detail": "0 full npm run verify runs, no runs",
+      "detail": "3 full npm run verify runs, 2026-10-18 to 2026-10-19",
       "history": [
         {
           "date": "2026-10-26",
+          "value": 66.7
+        },
+        {
+          "date": "2026-12-25",
           "value": 66.7
         }
       ]
     },
     "user_files_changed": {
-      "value": null,
+      "value": 0,
       "unit": "files",
-      "date": "2026-10-27",
-      "kind": "local run, 2026-10-27, m-c525f1fce3 (darwin arm64)",
+      "date": "2026-12-25",
+      "kind": "local run, 2026-12-25, m-c525f1fce3 (darwin arm64)",
       "command": "npm run docs:proof",
-      "detail": "most user items changed in one of the last 0 seeded-home runs (3 syncs each); npm run proof:user-files",
-      "history": []
+      "detail": "most user items changed in one of the last 3 seeded-home runs (3 syncs each); npm run proof:user-files",
+      "history": [
+        {
+          "date": "2026-12-25",
+          "value": 0
+        }
+      ]
     },
     "zero_to_configured_s": {
       "value": 10,
@@ -142,19 +175,27 @@
         {
           "date": "2026-10-27",
           "value": 10
+        },
+        {
+          "date": "2026-12-25",
+          "value": 10
         }
       ]
     },
     "gate_ms": {
-      "value": null,
+      "value": 408466,
       "unit": "ms",
-      "date": "2026-10-27",
-      "kind": "local run, 2026-10-27, m-c525f1fce3 (darwin arm64)",
+      "date": "2026-12-25",
+      "kind": "local run, 2026-10-19, m-c525f1fce3 (darwin arm64)",
       "command": "npm run docs:proof",
-      "detail": "median of 0 passing uncached runs",
+      "detail": "median of 2 passing uncached runs",
       "history": [
         {
           "date": "2026-10-26",
+          "value": 408466
+        },
+        {
+          "date": "2026-12-25",
           "value": 408466
         }
       ]
@@ -163,56 +204,76 @@
   "charts": {
     "syncMsByDay": [
       {
-        "date": "2026-10-18",
-        "value": 1201
+        "date": "2026-12-09",
+        "value": 1497
       },
       {
-        "date": "2026-10-19",
-        "value": 951
+        "date": "2026-12-10",
+        "value": 1367
       },
       {
-        "date": "2026-10-20",
-        "value": 923
+        "date": "2026-12-11",
+        "value": 4378
       },
       {
-        "date": "2026-10-21",
-        "value": 780
+        "date": "2026-12-12",
+        "value": 6035
       },
       {
-        "date": "2026-10-22",
-        "value": 1184
+        "date": "2026-12-13",
+        "value": 20094
       },
       {
-        "date": "2026-10-23",
-        "value": 6108
+        "date": "2026-12-14",
+        "value": 23342
       },
       {
-        "date": "2026-10-25",
-        "value": 9229
+        "date": "2026-12-15",
+        "value": 12653
       },
       {
-        "date": "2026-10-26",
-        "value": 1012
+        "date": "2026-12-16",
+        "value": 80265
       },
       {
-        "date": "2026-10-27",
-        "value": 954
+        "date": "2026-12-20",
+        "value": 1392
+      },
+      {
+        "date": "2026-12-21",
+        "value": 7290
+      },
+      {
+        "date": "2026-12-22",
+        "value": 16293
+      },
+      {
+        "date": "2026-12-23",
+        "value": 1772
+      },
+      {
+        "date": "2026-12-24",
+        "value": 3952
+      },
+      {
+        "date": "2026-12-25",
+        "value": 1261
       }
     ],
     "repair": {
-      "repaired": 14,
-      "remaining": 22
+      "repaired": 41,
+      "remaining": 24
     }
   },
   "machines": {
     "m-c525f1fce3": {
-      "date": "2026-10-27",
-      "syncs": 349,
-      "syncFailed": 0,
-      "repairs": 307,
-      "repairFailed": 11,
-      "driftSeen": 36,
-      "driftRepaired": 14
+      "date": "2026-12-25",
+      "syncs": 982,
+      "syncFailed": 4,
+      "repairs": 780,
+      "repairFailed": 13,
+      "driftSeen": 65,
+      "driftRepaired": 41
     }
   }
 }

@@ -78,6 +78,14 @@ describe("README Proof section", () => {
     expect(b.metrics.sync_ms?.history).toEqual([{ date: "2026-01-02", value: 10 }]);
   });
 
+  it("says most drift was not fixed only when that is true", () => {
+    const at = (repaired: number, remaining: number) =>
+      render({ ...file, charts: { ...file.charts, repair: { repaired, remaining } } });
+    expect(at(1, 2)).toContain("most were not fixed");
+    expect(at(2, 1)).toContain("some were not fixed");
+    expect(at(2, 0)).not.toContain("Honest gap");
+  });
+
   it("keeps test and gate numbers out of the headline table", () => {
     const ev = [{ ts: "2026-01-02T00:00:00Z", event: "sync", ok: true, ms: 10 }];
     const timings = [{ ts: "2026-01-02T00:00:00Z", event: "gate", mode: "full", ok: true, cached_steps: 0, ms: 5 }];

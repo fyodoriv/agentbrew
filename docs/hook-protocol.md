@@ -191,6 +191,8 @@ entries can be pruned without deleting user-authored hooks in another agent's
 format.
 
 Sync copies each hook script to `~/.claude/codeassist/hooks-scripts/<id>.sh`.
+It runs `bash -n` on a script only when the deployed copy would change, so a
+repeat sync starts no syntax-check process.
 It lists the IDs it deployed in `.agentbrew-deployed-hooks.json`.
 Pruning can remove a stale, listed script or a known retired verifier only
 after sync reads the known settings files and finds no reference to it.

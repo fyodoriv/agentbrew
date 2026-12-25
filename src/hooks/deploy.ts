@@ -21,7 +21,8 @@
  *
  * Also: deploying via copy gives us a chance to verify each script is
  * executable + syntactically valid (`bash -n`) before Claude Code tries
- * to fire it. Caught-at-deploy is cheaper than caught-at-fire.
+ * to fire it. Caught-at-deploy is cheaper than caught-at-fire. A script whose
+ * deployed copy already matches is not checked again.
  */
 
 import { execFileSync } from "node:child_process";
@@ -32,6 +33,7 @@ import {
   existsSync,
   fchmodSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -220,6 +222,15 @@ function deployScriptFile(source: string, target: string): boolean {
   return true;
 }
 
+/** True when the deployed copy holds the source's bytes: it passed `bash -n` when it was deployed. */
+function isDeployed(source: string, target: string): boolean {
+  try {
+    return lstatSync(target).isFile() && readFileSync(source).equals(readFileSync(target));
+  } catch {
+    return false;
+  }
+}
+
 function deployOneHook(
   entry: ManifestHookEntry,
   repoRoot: string,
@@ -230,14 +241,15 @@ function deployOneHook(
   if (!existsSync(sourcePath)) {
     return { deployed: false, error: `source not found: ${sourcePath}` };
   }
-  if (!skipSyntaxCheck) {
+  const targetPath = join(deployDir, `${entry.id}.sh`);
+  // One `bash -n` process per script made each sync pay for every hook (#2748).
+  if (!skipSyntaxCheck && !isDeployed(sourcePath, targetPath)) {
     try {
       execFileSync("bash", ["-n", sourcePath], { stdio: "pipe" });
     } catch (err) {
       return { deployed: false, error: `syntax check failed: ${err instanceof Error ? err.message : String(err)}` };
     }
   }
-  const targetPath = join(deployDir, `${entry.id}.sh`);
   try {
     return { deployed: deployScriptFile(sourcePath, targetPath) };
   } catch (err) {
@@ -298,7 +310,8 @@ function deployDispatcher(opts: DeployOptions, deployDir: string, result: Deploy
     opts.log?.warn(`hooks: dispatcher not found at ${source}; dispatcher commands won't run`);
     return;
   }
-  if (!(opts.skipSyntaxCheck ?? false)) {
+  const target = join(deployDir, DISPATCHER_SCRIPT);
+  if (!(opts.skipSyntaxCheck ?? false) && !isDeployed(source, target)) {
     try {
       execFileSync("bash", ["-n", source], { stdio: "pipe" });
     } catch (err) {
@@ -309,7 +322,6 @@ function deployDispatcher(opts: DeployOptions, deployDir: string, result: Deploy
       return;
     }
   }
-  const target = join(deployDir, DISPATCHER_SCRIPT);
   deployScriptFile(source, target);
 }
 

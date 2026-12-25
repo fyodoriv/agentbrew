@@ -287,9 +287,8 @@ export function getSkillSources(): SkillSource[] {
   // v2 plugin skill dirs come from the lock on every sync, never from state (#208).
   const pluginSources: SkillSource[] = pluginSkillDirs().map((d) => ({ ...d, scanner: scanSkillDirs }));
   // A source entry for the built-in folder (this repo's Agentfile adds one) must
-  // not hide the built-in skills that the rules or an Agentfile name (#2770).
+  // not filter it: a project Agentfile may add skills, never remove them (#2770).
   const builtInPath = resolve(builtIn.path);
-  const needed = [...ruleSkillNames(agentBrewDir), ...(state?.agentfileSkills ?? [])];
   // User sources first (higher priority), then plugins, then built-in
   const allFolders = new Set(
     (state?.skillSourceDirs ?? [])
@@ -305,11 +304,7 @@ export function getSkillSources(): SkillSource[] {
       {
         ...source,
         scanner: allFolders.has(path) ? scanSkillDirs : source.scanner,
-        installedSkillNames: allFolders.has(path)
-          ? undefined
-          : path === builtInPath && source.installedSkillNames
-            ? new Set([...source.installedSkillNames, ...needed])
-            : source.installedSkillNames,
+        installedSkillNames: allFolders.has(path) || path === builtInPath ? undefined : source.installedSkillNames,
       },
     ];
   });

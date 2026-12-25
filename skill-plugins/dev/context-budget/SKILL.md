@@ -1,8 +1,11 @@
 ---
 name: context-budget
 description: >
-  Measure agentbrew's context budget. Use for context size, "token audit",
-  rules trims, or "why is context full".
+  Investigate agentbrew context budget using automated metrics.
+  Use when the user asks about context size, token budget, trimming shared rules,
+  ccusage, session-report, or optimizing always-on agent config. Triggers on
+  "context budget", "token audit", "measure context", "why is context full",
+  or before claiming a TASKS.md trim/token task.
 ---
 
 # context-budget

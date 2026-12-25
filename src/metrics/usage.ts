@@ -61,7 +61,8 @@ export interface UsageMetrics {
   mcp: { available: boolean; ok: number; failing: number; failingNames: string[] };
   /** Estimated time saved in the window (sync and repair events). An estimate, not a measurement. */
   gains: GainSummary;
-  failures: FailureCauses;
+  /** Absent when the caller skipped them. */
+  failures?: FailureCauses;
 }
 
 export interface CollectOptions {
@@ -74,6 +75,8 @@ export interface CollectOptions {
   perfScript?: string;
   /** AgentsView project names to leave out of the failure causes. */
   excludeProjects?: string[];
+  /** The share snapshot has no failure causes, so it does not pay for the query. */
+  skipFailures?: boolean;
 }
 
 interface PerfModule {
@@ -255,7 +258,16 @@ export async function collectUsageMetrics(options: CollectOptions = {}): Promise
     hooks: collectHookStats(join(cacheDir, "hook-decisions.jsonl"), nowMs - days * DAY_MS),
     mcp: collectMcpHealth(join(cacheDir, "mcp-health.json")),
     gains: collectGains(home, env, nowMs - days * DAY_MS),
-    failures: collectFailureCauses({ home, env, days, nowMs, excludeProjects: options.excludeProjects }),
+    failures: options.skipFailures
+      ? undefined
+      : collectFailureCauses({
+          home,
+          env,
+          days,
+          nowMs,
+          excludeProjects: options.excludeProjects,
+          publicHookIds: loadPublicHookIds(),
+        }),
   };
 }
 
@@ -300,7 +312,7 @@ export function renderUsageText(m: UsageMetrics): string {
   } else {
     lines.push("MCP servers: no health snapshot yet (`agentbrew status` writes one).");
   }
-  lines.push("", ...failureLines(m.failures, m.days));
+  if (m.failures) lines.push("", ...failureLines(m.failures, m.days));
   lines.push("", gainLine(m.gains, m.days));
   lines.push("", "Share a privacy-safe snapshot: agentbrew metrics --share metrics.md");
   return lines.join("\n");

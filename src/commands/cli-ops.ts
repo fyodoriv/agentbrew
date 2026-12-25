@@ -103,7 +103,8 @@ export function registerOpsCommands(program: Command, version = "unknown"): void
     .option("--share [file]", "Write an aggregate-only Markdown snapshot to <file> (default: stdout)")
     .action(async (options: { days: string; json?: boolean; share?: string | boolean; excludeProject?: string[] }) => {
       const { days, excludeProject: excludeProjects } = options;
-      const usage = await collectUsageMetrics({ days: Number(days), version, excludeProjects });
+      const skipFailures = Boolean(options.share) && !options.json;
+      const usage = await collectUsageMetrics({ days: Number(days), version, excludeProjects, skipFailures });
       if (options.json) {
         console.log(JSON.stringify(usage, null, 2));
       } else if (options.share) {

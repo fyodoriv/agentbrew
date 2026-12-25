@@ -30,43 +30,71 @@ export interface FailureWindow {
 
 export interface FailureCauses {
   available: boolean;
+  /** The archive is there but the read failed. */
+  readFailed: boolean;
   now: FailureWindow;
   before: FailureWindow;
   /** Every cause, most frequent in the current window first. */
   causes: FailureCause[];
-  /** Current window: `gh pr checks` that were still running (exit 8). Not a failure. */
+  /** Current window: `gh pr checks` still running (exit 8). Not a failure, so not in `failed`. */
   pendingChecks: number;
   /** Current window: failed calls that match no cause. */
   unclassified: number;
 }
 
-/** First match wins. `head` is the start of the error text, `tail` its end. */
-const RULES: { cause: string; label: string; head: RegExp; tail?: RegExp }[] = [
-  { cause: "hook-timeout", label: "a hook ran past its time limit", head: /did not answer in \d+ s/ },
+/** How a hook's refusal starts. Text inside a command's output never matches here. */
+const REFUSAL = /^(PreToolUse:\S+ hook error:|Command blocked by PreToolUse hook:)/;
+
+interface Rule {
+  cause: string;
+  label: string;
+  head: RegExp;
+  tail?: RegExp;
+}
+
+/** Only for text that starts as a refusal. First match wins; a hook id of the public manifest comes next. */
+const REFUSAL_RULES: Rule[] = [
+  {
+    cause: "hook-timeout",
+    label: "a hook ran past its time limit",
+    head: /agentbrew-hook: the check '[^'\n]*' did not answer in \d+ s/,
+  },
+  {
+    cause: "heavy-run-guard",
+    label: "guard: a heavy command run outside heavy-run",
+    head: /BLOCKED: a full test suite or build must queue/,
+  },
   {
     cause: "local-test-guard",
-    label: "guard: a test or build run on this machine",
-    head: /\[hook block-local-tests\]|full test suite or build|tests run on (hosted )?CI/,
+    label: "guard: a test run on this machine",
+    head: /\[hook block-local-tests\]|BLOCKED: [^\n]*tests run on (hosted )?CI/,
   },
   {
     cause: "git-guard",
     label: "guard: a git command that can lose work",
     head: /BLOCKED: 'git |is not permitted\. Ask the user/,
   },
-  { cause: "hook", label: "", head: /\[hook ([a-z0-9-]+)\]/ },
-  { cause: "other-hook", label: "another hook or guard refused the call", head: /PreToolUse:\S+ hook error/ },
+];
+
+/** For every other failed call. First match wins. `head` is the start of the error text, `tail` its end. */
+const RULES: Rule[] = [
   {
     cause: "stale-edit",
     label: "edit of a file that was not read, or changed since",
-    head: /has not been read yet|modified since read|String to replace not found/,
+    head: /^<tool_use_error>(File has not been read yet|File has been modified since read|String to replace not found)/,
   },
   {
     cause: "bad-call",
     label: "wrong tool name or input",
-    head: /No such tool|InputValidationError|Input validation error/,
+    head: /^(<tool_use_error>(Error: No such tool|InputValidationError)|Input validation error)/,
   },
-  { cause: "pending-checks", label: "", head: /^Exit code 8\b/ },
-  { cause: "timeout", label: "command ran out of time", head: /^Exit code (124|143)\b|timed out after/ },
+  { cause: "pending-checks", label: "", head: /^Exit code 8\n[\s\S]*?\bpending\b/ },
+  {
+    cause: "github-rate-limit",
+    label: "GitHub refused the call: rate limit",
+    head: /^Exit code \d+\n[\s\S]*?(API rate limit (already )?exceeded|exceeded a secondary rate limit)/,
+  },
+  { cause: "timeout", label: "command ran out of time", head: /^(Exit code (124|143)\b|Command timed out)/ },
   { cause: "zero-count", label: "a count of 0 exits 1 (grep -c)", head: /^Exit code 1\n/, tail: /(^|\n)0\s*$/ },
   { cause: "sandbox", label: "the sandbox refused an operation", head: /Operation not permitted/ },
   {
@@ -79,14 +107,23 @@ const RULES: { cause: string; label: string; head: RegExp; tail?: RegExp }[] = [
   { cause: "python-error", label: "a Python script raised", head: /Traceback \(most recent call/ },
 ];
 
-export function classifyFailure(head: string, tail = head): { cause: string; label: string } {
-  for (const rule of RULES) {
-    const match = rule.head.exec(head);
-    if (!match || (rule.tail && !rule.tail.test(tail))) continue;
-    if (rule.cause === "hook") return { cause: `hook:${match[1]}`, label: `hook ${match[1]} refused the call` };
-    return { cause: rule.cause, label: rule.label };
-  }
-  return { cause: "unclassified", label: "" };
+/** The harness adds this line after some outputs; it is not part of the command's result. */
+const CWD_NOTE = /\n?Shell cwd was reset to [^\n]*\s*$/;
+
+/** A fixed label for one failed call. A hook is named only when its id is in `publicHookIds`. */
+export function classifyFailure(
+  head: string,
+  tail = head,
+  publicHookIds: ReadonlySet<string> = new Set(),
+): { cause: string; label: string } {
+  const refused = REFUSAL.test(head);
+  const end = tail.replace(CWD_NOTE, "");
+  const rule = (refused ? REFUSAL_RULES : RULES).find((r) => r.head.test(head) && (!r.tail || r.tail.test(end)));
+  if (rule) return { cause: rule.cause, label: rule.label };
+  if (!refused) return { cause: "unclassified", label: "" };
+  const id = /\[hook ([a-z0-9-]+)\]/.exec(head)?.[1];
+  if (id && publicHookIds.has(id)) return { cause: `hook:${id}`, label: `hook ${id} refused the call` };
+  return { cause: "other-hook", label: "another hook or guard refused the call" };
 }
 
 interface ErrorRow {
@@ -106,7 +143,7 @@ function query<T>(db: string, sql: string): T[] {
     encoding: "utf-8",
     maxBuffer: 256 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
-    timeout: 120_000,
+    timeout: 60_000,
   });
   return out.trim() ? (JSON.parse(out) as T[]) : [];
 }
@@ -119,11 +156,14 @@ export interface FailureOptions {
   days: number;
   nowMs: number;
   excludeProjects?: string[];
+  /** The hook ids that may be printed. */
+  publicHookIds?: ReadonlySet<string>;
 }
 
 function emptyCauses(): FailureCauses {
   return {
     available: false,
+    readFailed: false,
     now: { calls: 0, failed: 0 },
     before: { calls: 0, failed: 0 },
     causes: [],
@@ -132,15 +172,18 @@ function emptyCauses(): FailureCauses {
   };
 }
 
-function tally(rows: ErrorRow[], result: FailureCauses): void {
+function tally(rows: ErrorRow[], result: FailureCauses, publicHookIds?: ReadonlySet<string>): void {
   const causes = new Map<string, FailureCause>();
   const sessions = new Map<string, Set<string>>();
   for (const row of rows) {
     const window = row.current ? result.now : result.before;
+    const { cause, label } = classifyFailure(row.head, row.tail, publicHookIds);
+    if (cause === "pending-checks") {
+      result.pendingChecks += row.current;
+      continue;
+    }
     window.failed += 1;
-    const { cause, label } = classifyFailure(row.head, row.tail);
-    if (cause === "pending-checks") result.pendingChecks += row.current;
-    else if (cause === "unclassified") result.unclassified += row.current;
+    if (cause === "unclassified") result.unclassified += row.current;
     else {
       const entry = causes.get(cause) ?? { cause, label, now: 0, before: 0, sessions: 0 };
       if (row.current) {
@@ -166,28 +209,31 @@ export function collectFailureCauses(options: FailureOptions): FailureCauses {
   const where = `s.deleted_at IS NULL AND (s.ended_at IS NULL OR s.ended_at >= ${start})${excluded}
     AND m.timestamp >= ${start} AND m.timestamp < ${end}`;
   try {
+    // CROSS JOIN keeps `sessions` outermost: only the two windows are read, not all history.
     const calls = query<CallRow>(
       db,
       `SELECT m.timestamp >= ${middle} AS current, count(*) AS calls
-       FROM sessions s JOIN tool_calls t ON t.session_id = s.id JOIN messages m ON m.id = t.message_id
+       FROM sessions s CROSS JOIN tool_calls t ON t.session_id = s.id CROSS JOIN messages m ON m.id = t.message_id
        WHERE ${where} GROUP BY 1`,
     );
     const errors = query<ErrorRow>(
       db,
       `SELECT s.id AS session, m.timestamp >= ${middle} AS current,
-         substr(e.content, 1, 1000) AS head, substr(e.content, -40) AS tail
-       FROM sessions s JOIN tool_result_events e ON e.session_id = s.id
-       JOIN messages m ON m.session_id = s.id AND m.ordinal = e.tool_call_message_ordinal
+         substr(e.content, 1, 1000) AS head, substr(e.content, -400) AS tail
+       FROM sessions s CROSS JOIN tool_result_events e ON e.session_id = s.id
+       CROSS JOIN messages m ON m.session_id = s.id AND m.ordinal = e.tool_call_message_ordinal
        WHERE ${where} AND e.status = 'errored'
        GROUP BY e.session_id, e.tool_call_message_ordinal, e.call_index`,
     );
     const result = { ...emptyCauses(), available: true };
     for (const row of calls) (row.current ? result.now : result.before).calls = row.calls;
-    tally(errors, result);
+    tally(errors, result, options.publicHookIds);
     return result;
   } catch (error) {
-    logSkipped("metrics/failures/collectFailureCauses", error);
-    return emptyCauses();
+    // Not error.message: it repeats the SQL, which holds the excluded project names.
+    const { code, status } = error as { code?: string; status?: number };
+    logSkipped("metrics/failures/collectFailureCauses", `sqlite3 failed (${code ?? status ?? "bad output"})`);
+    return { ...emptyCauses(), readFailed: true };
   }
 }
 
@@ -198,11 +244,14 @@ function rate(window: FailureWindow): string {
 
 /** The lines `agentbrew metrics` prints: the rate, then the top five causes. */
 export function failureLines(f: FailureCauses, days: number): string[] {
-  if (!f.available) return ["Failed tool calls: no data (needs the AgentsView archive and sqlite3)."];
+  if (f.readFailed) {
+    return ["Failed tool calls: the read failed (sqlite3 missing, the archive busy, or a new archive format)."];
+  }
+  if (!f.available) return ["Failed tool calls: no data (no AgentsView archive)."];
   return [
     `Failed tool calls: ${rate(f.now)}; the ${days} days before: ${rate(f.before)}`,
     `Top causes (last ${days} days vs the ${days} before):`,
     ...f.causes.slice(0, 5).map((c) => `  ${c.now} vs ${c.before}: ${c.label} (${c.sessions} sessions)`),
-    `  Left out: ${f.pendingChecks} pending gh checks, ${f.unclassified} with no known cause`,
+    `  No known cause: ${f.unclassified}. Not counted as failed: ${f.pendingChecks} pending gh checks`,
   ];
 }

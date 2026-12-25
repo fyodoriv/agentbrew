@@ -970,7 +970,7 @@ whole calls; they do not prove polling or identify timeout causes.
 
 `agentbrew metrics` puts agent tool time, hook blocks and warnings, MCP health, and the [estimated time saved](#telemetry) from the last 7 days in one report. It reads only local logs and uploads nothing. `--days N` changes the window, and `--json` prints raw numbers.
 
-When the [AgentsView](https://github.com/kenn-io/agentsview) archive and `sqlite3` are there, the report also counts failed tool calls per 1,000 and names the top five causes, against the window before. It prints cause names and counts, never session text. `--exclude-project <name...>` leaves projects out. It counts only calls that the viewer marks failed ([viewer limits](docs/observability.md#viewer-outcome-limits-owner-mac)).
+When the [AgentsView](https://github.com/kenn-io/agentsview) archive and `sqlite3` are there, the report also counts failed tool calls per 1,000 and names the top five causes, against the window before. It prints fixed cause names, hook ids from agentbrew's own manifest and counts, never session text. `--exclude-project <name...>` leaves projects out. It counts only calls that the viewer marks failed ([viewer limits](docs/observability.md#viewer-outcome-limits-owner-mac)).
 
 `agentbrew metrics --share metrics.md` writes an aggregate-only Markdown snapshot to attach to an issue or PR. The snapshot has no project names, paths, session ids, prompts, hook reasons, MCP server names, or hook ids from private overlays.
 

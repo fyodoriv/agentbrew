@@ -1,9 +1,15 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deployHookScripts } from "./deploy.js";
 import type { ManifestHookEntry } from "./manifest.js";
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:child_process")>();
+  return { ...real, execFileSync: vi.fn(real.execFileSync) };
+});
 
 function entry(id: string): ManifestHookEntry {
   return {
@@ -35,6 +41,23 @@ describe("deployHookScripts pruning", () => {
 
   afterEach(() => {
     rmSync(root, { recursive: true, force: true });
+  });
+
+  it("syntax-checks a script only when its deployed copy would change (#2748)", () => {
+    const options = { repoRoot, deployDir, entries: [entry("keep-me")], referenceTexts: [] };
+    writeFileSync(join(repoRoot, "hooks", "dispatch.sh"), "#!/bin/bash\nexit 0\n");
+    const checks = () => vi.mocked(execFileSync).mock.calls.filter(([, args]) => args?.[0] === "-n").length;
+    deployHookScripts(options);
+
+    vi.mocked(execFileSync).mockClear();
+    deployHookScripts(options);
+    expect(checks()).toBe(0);
+
+    writeFileSync(join(repoRoot, "hooks", "checks", "keep-me.sh"), "#!/bin/bash\nif then\n");
+    const result = deployHookScripts(options);
+    expect(checks()).toBe(1);
+    expect(result.errors.map((error) => error.id)).toEqual(["keep-me"]);
+    expect(readFileSync(join(deployDir, "keep-me.sh"), "utf-8")).toBe("#!/bin/bash\nexit 0\n");
   });
 
   it("removes a script it deployed earlier once no manifest entry references it", () => {

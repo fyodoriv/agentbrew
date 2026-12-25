@@ -85,6 +85,8 @@ export interface ProjectMemorySyncCheck {
   stale: number;
   status: "none" | "ok" | "drifted";
   lastSuccessfulAt?: string;
+  /** Project folder names whose memory is missing; cleanup waits for them. */
+  missingFolders?: string[];
 }
 
 export interface ProjectMemorySyncOptions {
@@ -130,8 +132,9 @@ function missingProjectStores(
   projectsDir: string,
   prior: ProjectMemorySyncLedger["stores"] = {},
 ): ClaudeProjectMemoryStore[] {
-  return Object.entries(prior).flatMap(([id, { projectFolder }]) => {
-    if (!projectFolder) return [];
+  return Object.entries(prior).flatMap(([id, { projectFolder, fileCount }]) => {
+    // A store that had no files relies on no row, so it never pauses cleanup.
+    if (!projectFolder || fileCount === 0) return [];
     const directory = join(projectsDir, projectFolder, "memory");
     if (storeId(directory) !== id || !isMissingSource(dirname(directory))) return [];
     return [
@@ -355,7 +358,9 @@ function projectMemorySyncStatus(
   const { stores } = inventory;
   if (stores.length === 0) return { stores: 0, stale: 0, status: "none" };
   const stale = storesToSync(inventory, ledger, force).length;
+  const missingFolders = stores.filter((store) => store.directoryMissing).map(projectFolderName);
   return {
+    ...(missingFolders.length > 0 ? { missingFolders } : {}),
     stores: stores.length,
     stale,
     status: stale === 0 ? "ok" : "drifted",

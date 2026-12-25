@@ -26,6 +26,7 @@ import {
 import { memoryMaintainMarkerPath, resolveMemoryBackupsDir, resolveMemoryDbPath } from "./paths.js";
 import { checkProjectMemorySync, type ProjectMemorySyncCheck } from "./project-sync.js";
 import { readProjectMemorySyncLedger } from "./project-sync-ledger.js";
+import { missingFoldersAdvice } from "./project-sync-rows.js";
 import { readProjectMemorySyncSchedulerReceipt } from "./project-sync-scheduler-receipt.js";
 import type { MemoryRoundTrip } from "./round-trip.js";
 
@@ -78,7 +79,10 @@ function projectMemorySyncDoctorCheck(check: ProjectMemorySyncCheck, now: Date):
       name: "project_memory_sync",
       ok: false,
       severity: "advisory",
-      detail: `${check.stale}/${check.stores} stores need sync`,
+      detail: [
+        `${check.stale}/${check.stores} stores need sync`,
+        ...(check.missingFolders ? [missingFoldersAdvice(check.missingFolders)] : []),
+      ].join("; "),
     };
   }
   const lastSuccessful = check.lastSuccessfulAt ? Date.parse(check.lastSuccessfulAt) : Number.NaN;

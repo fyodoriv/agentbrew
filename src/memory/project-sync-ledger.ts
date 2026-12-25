@@ -61,7 +61,8 @@ function parseLedger(value: unknown): ProjectMemorySyncLedger | undefined {
 /**
  * Read only non-content project-memory sync evidence. The ledger deliberately
  * contains hashes, counts, timestamps, and project folder names, never project-memory
- * text or full paths.
+ * text. A folder name spells the project's full path with dashes, so the file is
+ * readable by its owner only.
  */
 export function readProjectMemorySyncLedger(path = memoryProjectSyncLedgerPath()): ProjectMemorySyncLedger | undefined {
   if (!existsSync(path)) return undefined;
@@ -255,6 +256,6 @@ export function writeProjectMemorySyncLedger(
   const merge = "base" in options;
   withLedgerLock(path, () => {
     const next = merge ? mergeLedger(ledger, readProjectMemorySyncLedger(path), options.base) : ledger;
-    writeFileAtomicSync(path, `${JSON.stringify(next, null, 2)}\n`, "utf-8");
+    writeFileAtomicSync(path, `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf-8", mode: 0o600 });
   });
 }

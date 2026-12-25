@@ -48,6 +48,7 @@ import {
   type ProjectMemorySyncStoreResult,
   syncClaudeProjectMemories,
 } from "../memory/project-sync.js";
+import { FORGET_MISSING_WARNING, forgetMissingCommand, missingFoldersAdvice } from "../memory/project-sync-rows.js";
 import {
   writeProjectMemorySyncErrorReceipt,
   writeProjectMemorySyncResultReceipt,
@@ -129,6 +130,7 @@ function presentProjectMemoryCheck(result: ProjectMemorySyncCheck, options: Proj
   } else {
     console.log(`memory-sync: ${result.stores} stores up to date`);
   }
+  if (result.missingFolders) console.log(`memory-sync: ${missingFoldersAdvice(result.missingFolders)}`);
   console.log("memory-sync: offline freshness check (daemon health unchecked)");
 }
 
@@ -138,13 +140,10 @@ function presentProjectMemoryPreview(store: ProjectMemorySyncStoreResult): void 
   for (const row of store.wouldDelete ?? []) console.log(`memory-sync:   likely delete ${row}`);
 }
 
-const FORGET_MISSING_WARNING = "The next sync can delete text that was also in the missing folder.";
-
 function projectMemoryForgetHint(store: ProjectMemorySyncStoreResult) {
   if (store.missingProjectFolder === undefined) return undefined;
-  const folder = store.missingProjectFolder.replaceAll("'", `'\\''`);
   return {
-    forgetCommand: `agentbrew memory sync-projects --forget-missing='${folder}'`,
+    forgetCommand: forgetMissingCommand(store.missingProjectFolder),
     forgetWarning: FORGET_MISSING_WARNING,
   };
 }

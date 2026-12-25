@@ -748,6 +748,9 @@ The next sync can clean up old rows in other projects, including rows whose
 text was also in the missing folder. If the folder returns, sync discovers it
 again. Sync skips project folders that are symbolic links.
 
+`--check` and `agentbrew memory doctor` count the missing folders and print the
+command for each. A project that had no memory files never pauses cleanup.
+
 Sync detects a missing project folder only for stores under the current projects
 root. A folder removed before the first sync with this check is not detected.
 
@@ -765,8 +768,9 @@ The command is safe for the daily Dotfiles job and delivery automation.
 
 Daemon failures are reported as skipped stores and still exit zero. It stores
 only hashed file-tree fingerprints, project folder names, counts, timestamps,
-and bounded scheduler outcomes in local AgentBrew state; memory text and full
-source paths stay out of that evidence.
+and bounded scheduler outcomes in local AgentBrew state. Memory text stays out.
+A project folder name is the project's full path with dashes, your user name
+included, so the ledger file is readable by you only (mode 0600).
 
 `--check` exits 1 for stale stores and reports daemon health as unchecked.
 Run `agentbrew memory doctor --ready` to check the daemon.

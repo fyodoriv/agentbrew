@@ -5,6 +5,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -889,7 +890,12 @@ describe("stale file versions", () => {
     writeFileSync(join(beta, "copy.md"), shared);
     renameSync(join(projectsDir, "-proj-beta"), join(root, "moved-beta"));
     writeFileSync(join(alpha, "fact.md"), updated);
-    expect(checkProjectMemorySync({ projectsDir })).toMatchObject({ stores: 2, status: "drifted" });
+    expect(checkProjectMemorySync({ projectsDir })).toMatchObject({
+      stores: 2,
+      status: "drifted",
+      missingFolders: ["-proj-beta"],
+    });
+    expect(statSync(join(root, "state", "agentbrew", "memory-project-sync.json")).mode & 0o777).toBe(0o600);
     const deferred = await syncClaudeProjectMemories(options);
 
     expect(deferred.results).toMatchObject([
@@ -905,6 +911,21 @@ describe("stale file versions", () => {
 
     await syncClaudeProjectMemories(options);
     expect(contents(rows)).toEqual([own, updated].sort());
+  });
+
+  it("does not pause cleanup for a deleted project that had no memory files", async () => {
+    const projects = join(fixtureRoot(), "projects");
+    const alpha = writeStore(projects, "-proj-alpha", { "fact.md": long("alpha v1") });
+    writeStore(projects, "-proj-beta", {});
+    const service = fakeService();
+    const first = await sync(projects, service.memoryClient);
+    rmSync(join(projects, "-proj-beta"), { recursive: true });
+    writeFileSync(join(alpha, "fact.md"), long("alpha v2"), "utf-8");
+
+    const second = await sync(projects, service.memoryClient, first.ledger);
+
+    expect(contents(service.rows)).toEqual([long("alpha v2")]);
+    expect(second.result).toMatchObject({ stores: 1, status: "ok" });
   });
 
   it("does not let a missing project from another projects root block cleanup", async () => {

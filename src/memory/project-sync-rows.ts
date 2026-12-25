@@ -17,10 +17,14 @@ export function forgetMissingCommand(projectFolder: string): string {
   return `agentbrew memory sync-projects --forget-missing='${projectFolder.replaceAll("'", `'\\''`)}'`;
 }
 
-/** What `--check` and the doctor say while missing folders pause cleanup. */
+const SHOWN_MISSING_FOLDERS = 3;
+
+/** What `--check`, a quiet run and the doctor say while missing folders pause cleanup. */
 export function missingFoldersAdvice(projectFolders: string[]): string {
-  const commands = projectFolders.map(forgetMissingCommand).join(" ; ");
-  return `missing project folders: ${projectFolders.length}, cleanup is paused. Restore them, or if gone for good run ${commands} (${FORGET_MISSING_WARNING})`;
+  const commands = projectFolders.slice(0, SHOWN_MISSING_FOLDERS).map(forgetMissingCommand).join(" ; ");
+  const hidden = projectFolders.length - SHOWN_MISSING_FOLDERS;
+  const rest = hidden > 0 ? ` ; and ${hidden} more (list all: agentbrew memory sync-projects --check --json)` : "";
+  return `missing project folders: ${projectFolders.length}, cleanup is paused. Restore them, or if gone for good run ${commands}${rest} (${FORGET_MISSING_WARNING})`;
 }
 
 export interface FileRow {

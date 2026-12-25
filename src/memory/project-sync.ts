@@ -145,9 +145,9 @@ function missingProjectStores(
   projectsDir: string,
   prior: ProjectMemorySyncLedger["stores"] = {},
 ): ClaudeProjectMemoryStore[] {
-  return Object.entries(prior).flatMap(([id, { projectFolder, fileCount }]) => {
-    // A store that had no files relies on no row, so it never pauses cleanup.
-    if (!projectFolder || fileCount === 0 || !isStoreOfRoot(projectsDir, id, projectFolder)) return [];
+  return Object.entries(prior).flatMap(([id, { projectFolder, empty }]) => {
+    // A store with no `.md` entry relies on no row, so it never pauses cleanup.
+    if (!projectFolder || empty || !isStoreOfRoot(projectsDir, id, projectFolder)) return [];
     const directory = join(projectsDir, projectFolder, "memory");
     if (!isGoneProjectFolder(dirname(directory))) return [];
     return [
@@ -164,6 +164,15 @@ function missingProjectStores(
       },
     ];
   });
+}
+
+/** What the ledger records about a store that this scan read. */
+function ledgerIdentity(store: ClaudeProjectMemoryStore) {
+  return {
+    projectFolder: projectFolderName(store),
+    // A missing memory folder says nothing about what it held.
+    ...(store.directoryMissing ? {} : { empty: store.ingestFileLimit === 0 ? (true as const) : undefined }),
+  };
 }
 
 function storeFingerprints(
@@ -413,9 +422,9 @@ function nextLedgerStores(
   const stores = Object.fromEntries(kept);
   for (const store of inventory.stores) {
     const prior = stores[store.id];
-    const projectFolder = projectFolderName(store);
-    if (prior) stores[store.id] = { ...prior, fileCount: prior.fileCount || store.fileCount, projectFolder };
-    else if (store.fileCount > 0) stores[store.id] = seenStore(store.fileCount, projectFolder);
+    // Named even when unchanged, so entries from before this check are covered too.
+    if (prior) stores[store.id] = { ...prior, ...ledgerIdentity(store) };
+    else if (store.ingestFileLimit > 0) stores[store.id] = seenStore(store.fileCount, projectFolderName(store));
   }
   return stores;
 }
@@ -698,7 +707,7 @@ async function syncStore(
     fileCount: store.fileCount,
     files: store.files,
     reconciled: true,
-    projectFolder: projectFolderName(store),
+    ...ledgerIdentity(store),
     ...(retainedRemoval ? { retainedRemovalFingerprint: inventory.fingerprint } : {}),
     lastSyncedAt: now().toISOString(),
     chunksStored: outcome.chunksStored ?? 0,

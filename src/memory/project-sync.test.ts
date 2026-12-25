@@ -1010,6 +1010,30 @@ describe("stale file versions", () => {
     expect(second.result).toMatchObject({ stores: 1, status: "ok" });
   });
 
+  it.each(["links-only", "empty-then-shared"])("keeps the shared row of a moved %s project", async (kind) => {
+    const root = fixtureRoot();
+    const projects = join(root, "projects");
+    const shared = long("shared by both projects");
+    const alpha = writeStore(projects, "-proj-alpha", { "fact.md": shared });
+    const beta = writeStore(projects, "-proj-beta", {});
+    const outside = join(root, "outside.md");
+    writeFileSync(outside, shared, "utf-8");
+    if (kind === "links-only") symlinkSync(outside, join(beta, "copy.md"));
+    const service = fakeService();
+    let { ledger } = await sync(projects, service.memoryClient);
+    if (kind === "empty-then-shared") {
+      writeFileSync(join(beta, "copy.md"), shared, "utf-8");
+      ({ ledger } = await sync(projects, service.memoryClient, ledger));
+    }
+    renameSync(join(projects, "-proj-beta"), join(root, "moved-beta"));
+    writeFileSync(join(alpha, "fact.md"), long("updated in alpha"), "utf-8");
+
+    const second = await sync(projects, service.memoryClient, ledger);
+
+    expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(second.result.results[1]).toMatchObject({ detail: "directory-missing" });
+  });
+
   it("does not let a missing project from another projects root block cleanup", async () => {
     const root = fixtureRoot();
     const oldRoot = join(root, "old-projects");

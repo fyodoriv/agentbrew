@@ -182,6 +182,16 @@ function presentOldRowCounts(result: ProjectMemorySyncResult, dryRun: boolean | 
   console.log(`memory-sync: ${removed} old rows, skipped ${total((store) => store.notSure)} rows or files (not sure)`);
 }
 
+/** A quiet run skips the per-store lines, but must still say why cleanup is paused. */
+function presentProjectMemoryStores(result: ProjectMemorySyncResult, quiet: boolean | undefined): void {
+  if (!quiet) {
+    for (const store of result.results) presentProjectMemoryStore(store);
+    return;
+  }
+  const folders = result.results.flatMap((store) => store.missingProjectFolder ?? []);
+  if (folders.length > 0) console.log(`memory-sync: ${missingFoldersAdvice(folders)}`);
+}
+
 function presentProjectMemorySync(result: ProjectMemorySyncResult, options: ProjectMemorySyncCommandOptions): void {
   // An unavailable daemon exits zero (best effort); a tool that answered with
   // an error is a real failure and must not look like a sync.
@@ -191,9 +201,7 @@ function presentProjectMemorySync(result: ProjectMemorySyncResult, options: Proj
     printJson({ ...result, results: result.results.map((store) => ({ ...store, ...projectMemoryForgetHint(store) })) });
     return;
   }
-  if (!options.quiet) {
-    for (const store of result.results) presentProjectMemoryStore(store);
-  }
+  presentProjectMemoryStores(result, options.quiet);
   if (result.status === "none") {
     console.log("memory-sync: no project memory stores with content");
     return;

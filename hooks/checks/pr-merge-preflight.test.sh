@@ -93,7 +93,11 @@ check 'issue search with global repo flag' 0 0 'gh -R fixture/repo issue list --
 check 'heredoc mention with an apostrophe' 0 0 $'cat > notes.md <<\'EOF\'\nit\'s later: gh pr merge 5\nEOF\ngit add notes.md' "$ready"
 check 'unquoted heredoc mention' 0 0 $'cat > notes.md <<EOF\nrun gh pr merge 5 later\nEOF' "$ready"
 check 'commit message from stdin' 0 0 $'git commit -F - <<\'EOF\'\ndocs: gh pr merge 5\nEOF' "$ready"
-check 'heredoc inside a quoted substitution' 0 0 $'git commit -m "$(cat <<\'EOF\'\nsay `gh pr merge 5` "later\nEOF\n)" && git push' "$ready"
+check 'commit message from a cat heredoc' 0 0 $'git commit -m "$(cat <<\'EOF\'\ndocs: gh pr merge 5\nEOF\n)" && git push' "$ready"
+check 'apostrophe in a cat heredoc body' 2 0 $'echo "$(cat <<\'A\'\nit\'s\nA\n)"\ncat <<\'Z\'\n\'\n)"\ngh pr merge 5\nZ' "$ready"
+check 'zsh reads no comment after a parenthesis' 2 0 'cd . (#x > x.md | gh pr merge 5' "$ready"
+check 'heredoc inside backticks' 2 0 $'echo `cat <<\'A\'\n`\ngh pr merge 5\nA' "$ready"
+check 'heredoc inside a substitution' 2 0 $'echo $(cat <<\'A\'\n)\ngh pr merge 5\nA' "$ready"
 check 'comment mention' 0 0 'ls # gh pr merge 5' "$ready"
 check 'real merge after a heredoc mention' 2 0 $'cat <<\'EOF\'\ngh pr merge 5\nEOF\ngh pr merge 5' "$ready"
 check 'shell reads the heredoc' 2 0 $'bash <<\'EOF\'\ngh pr merge 5\nEOF' "$ready"
@@ -111,13 +115,14 @@ check 'mention with output to /dev/null' 0 0 'ls >/dev/null # gh pr merge 5' "$r
 python3 -B - "${script%/checks/*}/lib/pr-command-target.py" <<'PYTHON'
 import runpy, sys, time
 mentions = runpy.run_path(sys.argv[1])["only_mentions_merge"]
-for unit in ("`", "( ", "$(", "cat <<a\n"):
-    command = (unit * 65536)[:65000] + "\n# gh pr merge 5"
+commands = [(unit * 65536)[:65000] for unit in ("`", "( ", "$(", "cat <<a\n")]
+for command in [*commands, "`" + " #" * 32500]:
+    command += "\n# gh pr merge 5"
     start = time.monotonic()
     assert mentions(command) is False
-    assert time.monotonic() - start < 1, repr(unit)
+    assert time.monotonic() - start < 1, repr(command[:20])
 PYTHON
-printf '%s\n' 'ok - 64 KB of nesting is refused in under a second'
+printf '%s\n' 'ok - 64 KB of hard input is refused in under a second'
 check 'missing head precondition' 2 0 'gh pr merge 42 -R github.com/fixture/repo --squash' "$ready"
 check 'missing explicit repository' 2 0 "gh pr merge 42 --match-head-commit $head_sha" "$ready"
 check 'unconfigured status host' 2 0 "gh pr merge https://github.example.com/fixture/repo/pull/42 --match-head-commit $head_sha" "$ready"

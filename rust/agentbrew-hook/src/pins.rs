@@ -88,7 +88,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/log-decision.sh", 0xd909b32770ebf84f),
     ("lib/merge-guard.py", 0xfff97dd821242800),
     ("lib/no-home-crawl.py", 0x70a7bb7d8840eab6),
-    ("lib/pr-command-target.py", 0xc3fdac9524168ae4),
+    ("lib/pr-command-target.py", 0x8742c07f8b136ef0),
     ("lib/pr-merge-guard.py", 0x0bd0b97475d6d4e2),
     ("lib/pr-review.mjs", 0x0d40889692f59eb0),
     ("lib/retry-failed-before-stop.jq", 0xd42ef5c20264124f),

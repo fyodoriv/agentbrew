@@ -275,30 +275,42 @@ DATA_COMMANDS = ("cat", "echo", "printf", "ls", "cd", "true", "mkdir", "grep", "
 GIT_ACTIONS = ("add", "commit", "status", "diff", "log", "show", "push")
 GH_ACTIONS = ("create", "view", "list", "comment", "checks")
 # Shell syntax that merge-guard.py can read differently from the shell.
-UNSURE = re.compile(r"""\\\n|\$['\[{]|\(\(|\[\[|\$\{|\)#|\\[ \t;&|()<>]#|`[^`]*[ \t\n;&|()<>]#[^`\n]*`""")
+UNSURE = re.compile(r"""\\\n|\$['\[{]|\(\(|\[\[|\$\{|\)#|\\[ \t;&|()<>]#""")
+# The one substitution allowed: "$(cat <<'WORD'", a plain body, WORD, then `)"`.
+# Bash 3.2 reads quotes and parentheses in that body to find where `$(` ends, so
+# the body holds none. Nothing before it can open a quote or a comment.
+CAT_MESSAGE = re.compile(
+    r"""\A([^'"#\\<`$]*)"\$\(cat <<'([A-Za-z_]\w*)'\n(?:(?!\2\n)[^\n()`'\x22\\$]*\n)*\2\n\)\""""
+)
+# Substitutions, subshells and zsh glob code all need one of these.
+BRACKETS = re.compile(r"[`()]")
 # A here-document with a plain end word. Its line may not close a substitution.
 PLAIN_HEREDOC = re.compile(r"""<<(-?)[ \t]*(\\?|'|")([A-Za-z_]\w*)(['"]?)(?=[ \t\n;&|<>]|$)([^\n()`]*)(?=\n|$)""")
 
 
-def plain_heredocs(command):
-    """True when every `<<` starts a here-document that ends where the scanner says."""
+def outside_heredocs(command):
+    """The text outside here-document bodies, or None when a body end is unsure."""
+    outside, start = [], 0
     for found in re.finditer(r"(?<!<)<<(?!<)", command):
         doc = PLAIN_HEREDOC.match(command, found.start())
         if doc is None or doc[4] != (doc[2] if doc[2] in ("'", '"') else ""):
-            return False
+            return None
         # A second here-document or an open quote moves where this body starts.
         if "<<" in doc[5] or "'" in doc[5] or '"' in doc[5]:
-            return False
+            return None
         # The first line that starts with the end word must be the end word alone.
         tabs = r"\t*" if doc[1] else ""
         end = re.compile(rf"^{tabs}{doc[3]}", re.M).search(command, doc.end())
         if end is None or command[end.end():end.end() + 1] not in ("", "\n"):
-            return False
+            return None
         # The shell runs substitutions in the body of an unquoted here-document.
         body = command[doc.end():end.start()]
         if not doc[2] and ("$(" in body or "`" in body):
-            return False
-    return True
+            return None
+        if found.start() >= start:
+            outside.append(command[start:doc.end()])
+            start = end.end()
+    return "".join(outside) + command[start:]
 
 
 def data_part(text):
@@ -334,22 +346,21 @@ def only_mentions_merge(command):
     """True when the merge words are only quoted text, comments or here-document data."""
     # Deep nesting makes the scan slow, and a slow hook may not block.
     nesting = sum(command.count(mark) for mark in ("(", "`", "<<"))
-    if len(command) > 65536 or "\0" in command or nesting > 200 or command.count("$(") > 8:
+    if len(command) > 65536 or "\0" in command or nesting > 200:
         return False
-    if UNSURE.search(command) or not plain_heredocs(command):
+    command = CAT_MESSAGE.sub(r'\1"message"', command)
+    outside = None if UNSURE.search(command) else outside_heredocs(command)
+    # Shells and the scanner disagree on where these end, so none may be left.
+    if outside is None or BRACKETS.search(outside):
         return False
     # merge-guard.py knows which parts of a command the shell runs.
     shell = runpy.run_path(str(Path(__file__).resolve().parent / "merge-guard.py"))
-    scripts = [command]
-    while scripts:
-        for kind, text in shell["scan"](scripts.pop()):
-            if kind == "sub":
-                scripts.append(text)
-            try:
-                if kind == "run" and not data_part(text):
-                    return False
-            except ValueError:
+    for kind, text in shell["scan"](command):
+        try:
+            if kind != "run" or not data_part(text):
                 return False
+        except ValueError:
+            return False
     return True
 
 

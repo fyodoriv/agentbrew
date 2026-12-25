@@ -311,7 +311,10 @@ when the head changed, the PR is unready, or the checks are incomplete.
 A command that only mentions a merge passes when every part of it starts with
 a listed data command (such as `cat`, `echo`, `grep`, some `git` actions, or a
 `gh` call that does not merge) and it writes only `.md`, `.txt` or `.json`
-files. Every other form keeps the refusal, so some harmless mentions stay
+files, or `/dev/null`. Outside here-document bodies, a backtick or a
+parenthesis keeps the refusal. The one exception is `"$(cat <<'WORD'` … `WORD` `)"`
+whose body holds no quote,
+parenthesis, backtick, backslash or `$`. Every other form keeps the refusal, so some harmless mentions stay
 blocked. The list is in `hooks/lib/pr-command-target.py`.
 The PR hooks recognize a repository flag before `pr` as well as after the
 action. Merge preflight still requires an explicit `github.com` target and

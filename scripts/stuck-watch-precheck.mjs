@@ -196,7 +196,7 @@ async function stuckAgents(now) {
       const reasons = agentReasons(agent, tree.linkedPR, now, limit);
       if (reasons.length === 0) return [];
       // A missing time is not old: that agent stays listed.
-      if (now - agent.updatedAt > maxDays * 24 * 60 * 60_000) {
+      if (agent.updatedAt > 0 && now - agent.updatedAt > maxDays * 24 * 60 * 60_000) {
         old++;
         return [];
       }

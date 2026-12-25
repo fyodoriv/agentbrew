@@ -16,6 +16,7 @@ export const BUILD_INPUTS = [
   "commands",
   "templates",
   "scripts/check-pr-vision-trace.mjs",
+  "scripts/stuck-watch-precheck.mjs",
   "package.json",
   "package-lock.json",
   "tsup.config.ts",

@@ -293,8 +293,8 @@ describe("stuck watch precheck", () => {
       expect(listed().out).toBe("stuck: 1\n- claude in app/fix-1: shows a BLOCKED line");
     });
 
-    it("keeps a stuck session with no update time", () => {
-      seed([{ ...daysOld(8), updatedAt: undefined }], []);
+    it.each([undefined, null, 0])("keeps a stuck session with the update time %s", (updatedAt) => {
+      seed([{ ...daysOld(8), updatedAt }], []);
       expect(listed().out).toContain("shows a BLOCKED line");
     });
 

@@ -1,5 +1,6 @@
 import type { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { takeFinding } from "../core/events.js";
 
 vi.mock("node:fs", async () => {
   const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
@@ -657,5 +658,6 @@ describe("registerMemoryCommands", () => {
 
     expect(console.log).toHaveBeenCalledWith("memory-sync: 1/2 stores need sync");
     expect(process.exitCode).toBe(1);
+    expect(takeFinding()).toBe(true);
   });
 });

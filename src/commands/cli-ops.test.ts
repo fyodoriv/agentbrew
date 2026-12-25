@@ -17,6 +17,7 @@ vi.mock("../metrics/weekly.js", () => ({
   runShare: vi.fn().mockReturnValue({ dryRun: true, payload: [], invalid: [], sent: 0, message: "Dry run" }),
 }));
 
+import { takeFinding } from "../core/events.js";
 import { fix } from "../health.js";
 import { lint } from "../lint.js";
 import { measureContextBudget } from "../measure/context-budget.js";
@@ -60,6 +61,7 @@ describe("registerOpsCommands", () => {
       await program.parseAsync(["node", "test", "lint"]);
       expect(mockLint).toHaveBeenCalledOnce();
       expect(process.exitCode).toBe(1);
+      expect(takeFinding()).toBe(true);
       process.exitCode = undefined;
     });
   });

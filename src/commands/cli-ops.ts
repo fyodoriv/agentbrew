@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import type { Command } from "commander";
 import { contribute } from "../contribute.js";
+import { reportFinding } from "../core/events.js";
 import { fix } from "../health.js";
 import { lint, lintRuleOwnership } from "../lint.js";
 import { measureContextBudget } from "../measure/context-budget.js";
@@ -50,7 +51,7 @@ export function registerOpsCommands(program: Command, version = "unknown"): void
     .option("--rules-only", "Only check rule ownership: duplicates, conflicts, missing paths, byte budgets")
     .action((options: { rulesOnly?: boolean }) => {
       const valid = options.rulesOnly ? lintRuleOwnership().errors === 0 : lint();
-      if (!valid) process.exitCode = 1;
+      if (!valid) reportFinding();
     });
 
   const measure = program.command("measure").description("Capture context-budget metrics for agent investigation");

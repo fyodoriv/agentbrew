@@ -64,6 +64,14 @@ agentbrew, adopt its source with `agentbrew install <source-directory>`. Review 
 outside a generated agent directory before adoption. Sync never moves or
 removes these folders during this check.
 
+A folder that carries the name of a skill agentbrew ships hides that skill. This
+includes a folder in `~/.agents/skills`. Status names each one and prints the
+command that puts the shipped skill back: `agentbrew sync`, or
+`agentbrew install <name>` for a catalog skill. Both move your folder to
+`~/.config/agentbrew/backups/skill-copies`; `sync` moves every such copy. Status
+itself changes nothing. `status --json` lists them under `shadowingSkills`.
+Skills that you turned off are not listed.
+
 ## OpenCode boundaries
 
 OpenCode (CLI and Desktop) gets skills, commands, MCP servers (memory

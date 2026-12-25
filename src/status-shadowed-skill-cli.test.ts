@@ -67,7 +67,7 @@ describe("status with a skill copy that hides a built-in skill", () => {
     const shipped = plantCopy(".agents/skills", "review-pr");
     mkdirSync(join(home, ".claude/skills"), { recursive: true });
     symlinkSync(dirname(shipped), join(home, ".claude/skills/review-pr"));
-    // wrap-up's twin from skill-plugins/dev, plus a folder that hides nothing.
+    // A skill from skill-plugins/dev, plus a folder that hides nothing.
     const builtIn = plantCopy(".claude/skills", "load-project-context");
     plantCopy(".claude/skills", "my-own-skill");
     const before = [shipped, builtIn].map((file) => readFileSync(file, "utf8"));
@@ -75,9 +75,11 @@ describe("status with a skill copy that hides a built-in skill", () => {
     const output = await statusOutput();
 
     expect(output).toContain("review-pr: your own copy in ~/.agents/skills hides the built-in skill");
-    expect(output).toContain("agentbrew install review-pr");
+    expect(output).toMatch(/review-pr: your own copy .* run `agentbrew install review-pr` /);
     expect(output).toContain("load-project-context: your own copy in ~/.claude/skills hides the built-in skill");
-    expect(output).toContain("agentbrew install load-project-context");
+    // A rule set has this name too, so `install` would not replace the folder.
+    expect(output).toMatch(/load-project-context: your own copy .* run `agentbrew sync` /);
+    expect(output).not.toContain("agentbrew install load-project-context");
     // The general line must not give other advice for the same folder.
     expect(output).toMatch(/claude-code has unmanaged skill folders: my-own-skill —/);
     expect(output).not.toContain("agentbrew install my-own-skill");

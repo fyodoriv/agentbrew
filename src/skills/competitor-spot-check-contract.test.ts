@@ -33,7 +33,7 @@ describe("competitor-spot-check skill contract", () => {
       "when filling a PR's `## Vision trace` block",
       "when reviewing a PR that lacks a citation",
       'when a user mentions "have competitors shipped this."',
-      "Don't use for general competitive analysis (that's `strategic-review`)",
+      "Don't use for general competitive analysis (that's `strategic-review`, if installed)",
       "adding a new competitor to the corpus (that's `companion-competitor-watch`).",
       "# competitor-spot-check",
       "The companion to the `pr-vision-trace` CI gate.",

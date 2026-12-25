@@ -48,11 +48,11 @@ describe("stuck watch precheck", () => {
   function precheck(load = 1, args: string[] = [], extra: NodeJS.ProcessEnv = {}) {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      ...extra,
       HOME: dir,
       STUCK_WATCH_ORCA: join(dir, "orca"),
       STUCK_WATCH_DASHBOARD: join(dir, "dashboard"),
       STUCK_WATCH_LOAD: String(load),
+      ...extra,
     };
     delete env.BASH_ENV;
     delete env.ENV;

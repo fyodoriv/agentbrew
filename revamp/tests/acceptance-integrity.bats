@@ -1185,6 +1185,32 @@ upkeep_repos() {
   done
 }
 
+# A clock fixed at 2026-12-14 00:30 UTC: Monday in UTC, still Sunday in Toronto.
+pin_clock() {
+  local real; real="$(command -v date)"
+  stub date <<EOF
+case "\$*" in
+  "+%F" | "-u +%F")
+    if "$real" -r 0 >/dev/null 2>&1; then exec "$real" -r 1797208200 "\$@"; else exec "$real" -d @1797208200 "\$@"; fi ;;
+esac
+exec "$real" "\$@"
+EOF
+}
+
+@test "upkeep calendar: the default day is the UTC day in Toronto and in UTC" {
+  upkeep_repos
+  pin_clock
+  unset REVAMP_TODAY
+  export PATH="$PATH:$REAL_DIR/bin"
+  [ "$(TZ=America/Toronto date +%F)" = 2026-12-13 ]
+  local zone
+  for zone in America/Toronto UTC; do
+    TZ="$zone" run upkeep-report --json
+    [ "$status" -eq 0 ]
+    jq -e '.today == "2026-12-14" and .weeks[-1].start == "2026-12-07"' <<<"$output"
+  done
+}
+
 @test "upkeep calendar: upkeep-report rejects an impossible REVAMP_TODAY" {
   REVAMP_TODAY=2026-02-30 run "$REAL_DIR/bin/upkeep-report" --json
   [ "$status" -eq 64 ]

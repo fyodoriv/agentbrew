@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import yaml from "js-yaml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./state.js", () => ({
@@ -47,9 +48,12 @@ vi.mock("./catalog/types.js", () => ({
 }));
 
 import {
+  AGENTFILE_MERGE_KEEPS,
+  type Agentfile,
   addSkillToAgentfile,
   addSourceToAgentfile,
   addToAgentfile,
+  agentfileMergeKeys,
   applyAgentfile,
   ensureAgentfile,
   generateAgentfile,
@@ -290,6 +294,43 @@ hooks:
 });
 
 describe("mergeAgentfiles", () => {
+  it("keeps exactly the keys that the printed list names", () => {
+    // One value for every Agentfile key, so a key the merge keeps cannot hide.
+    const everyKey: Record<keyof Agentfile, unknown> = {
+      mcp: ["context7"],
+      skills: ["debug"],
+      skillsOff: { debug: "off for the test" },
+      skillDirectories: ["./skills"],
+      sources: ["acme/skills"],
+      commands: ["./commands"],
+      agents: ["./agents"],
+      rules: "rule",
+      hooks: [{ event: "Stop", command: "true" }],
+      recommended: true,
+      excludeAgents: ["augment"],
+      workSteps: ["/x"],
+      workCheckouts: ["~/apps/x"],
+      defaultModel: "model",
+      modelOverrides: { codex: null },
+      defaultEffort: "high",
+      task_backend: "jira",
+      repo: "acme/project",
+      project: 42,
+      jira_project: "PROJ",
+      memory: { enabled: true },
+      memoryPacks: ["./packs"],
+      workspaceRoots: ["~/apps"],
+      aiderReadSkills: ["debug"],
+    };
+    expect(Object.keys(everyKey).sort()).toEqual(Object.keys(AGENTFILE_MERGE_KEEPS).sort());
+    const path = join(tmpDir, "every-key.yaml");
+    writeFileSync(path, yaml.dump(everyKey), "utf-8");
+
+    const merged = yaml.load(mergeAgentfiles([path])) as Record<string, unknown>;
+
+    expect(Object.keys(merged).sort()).toEqual(agentfileMergeKeys().sort());
+  });
+
   it("unions additive fields in file order and uses later scalar fields", () => {
     const basePath = join(tmpDir, "base.Agentfile.yaml");
     const overlayPath = join(tmpDir, "overlay.Agentfile.yaml");

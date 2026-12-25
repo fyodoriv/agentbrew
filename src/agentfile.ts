@@ -463,6 +463,42 @@ function readAgentfileForMerge(filePath: string): { agentfile: Agentfile; baseDi
   };
 }
 
+/**
+ * Every Agentfile key, and whether `mergeAgentfiles` keeps it. The type makes a
+ * new key a compile error until it is listed here.
+ */
+export const AGENTFILE_MERGE_KEEPS: Record<keyof Agentfile, boolean> = {
+  excludeAgents: true,
+  mcp: true,
+  skills: true,
+  skillsOff: true,
+  skillDirectories: true,
+  sources: true,
+  commands: true,
+  agents: true,
+  hooks: true,
+  rules: true,
+  recommended: true,
+  defaultModel: true,
+  defaultEffort: true,
+  modelOverrides: true,
+  aiderReadSkills: true,
+  task_backend: true,
+  repo: true,
+  project: true,
+  jira_project: true,
+  memory: true,
+  memoryPacks: true,
+  workSteps: true,
+  workCheckouts: false,
+  workspaceRoots: false,
+};
+
+/** The keys a merged Agentfile can hold, so other tools can check their copy. */
+export function agentfileMergeKeys(): string[] {
+  return Object.entries(AGENTFILE_MERGE_KEEPS).flatMap(([key, keeps]) => (keeps ? [key] : []));
+}
+
 function serializeAgentfileMemoryFields(agentfile: Agentfile, output: Record<string, unknown>): void {
   if (agentfile.memory?.enabled) output.memory = { enabled: true };
   if (agentfile.memoryPacks?.length) output.memoryPacks = agentfile.memoryPacks;

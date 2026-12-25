@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // ── Mocks ───────────────────────────────────────────────────────────────────
 
 vi.mock("../agentfile.js", () => ({
+  agentfileMergeKeys: vi.fn(() => ["mcp", "skills"]),
   generateAgentfile: vi.fn(),
   writeAgentfile: vi.fn(() => "/fake/Agentfile.yaml"),
   writeMergedAgentfile: vi.fn(() => "/fake/merged/Agentfile.yaml"),
@@ -127,6 +128,15 @@ beforeEach(() => {
 
 describe("registerCoreCommands", () => {
   describe("agentfile command", () => {
+    it("prints one merge key per line", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+      await buildProgram().parseAsync(["node", "test", "agentfile", "merge-keys"]);
+
+      expect(log.mock.calls).toEqual([["mcp"], ["skills"]]);
+      log.mockRestore();
+    });
+
     it("merges Agentfiles into the requested output path", async () => {
       const program = buildProgram();
       await program.parseAsync([

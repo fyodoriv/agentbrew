@@ -31,6 +31,14 @@ export function registerCoreCommands(program: Command): void {
       console.log(`  ${ICON_SUCCESS} Agentfile written to ${outputPath}`);
     });
 
+  agentfile
+    .command("merge-keys")
+    .description("Print the Agentfile keys that `agentfile merge` keeps, one per line")
+    .action(async () => {
+      const { agentfileMergeKeys } = await import("../agentfile.js");
+      for (const key of agentfileMergeKeys()) console.log(key);
+    });
+
   program
     .command("init")
     .description(

@@ -153,6 +153,12 @@ check "Test 9c (no agent launch flagged)" "$(case "$REASON" in (*"agent:"*) echo
 OUT="$(AGENTBREW_PERF_REVIEW_MIN_BLOCKED=1 run_hook '{"hook_event_name":"Stop","session_id":"bgdenied","stop_hook_active":false}')"
 check "Test 10 (denied background launch flagged: $OUT)" "$(printf '%s' "$OUT" | jq -e '.reason|contains("agent:general-purpose 1x")' >/dev/null 2>&1 && echo 0 || echo 1)"
 
+# Report-only week (issue 2724): no block, one would-block row.
+printf 'hook\tsince\tuntil\nperf-task-review\t2000-01-01\t2999-01-01\n' >"$TMP/weeks.tsv"
+OUT="$(HOOK_REPORT_ONLY_FILE="$TMP/weeks.tsv" HOOK_DECISIONS_LOG="$TMP/week-log.jsonl" run_hook '{"hook_event_name":"Stop","session_id":"long","stop_hook_active":false}')"
+check "Test 11a (report-only week does not block: $OUT)" "$([ -z "$OUT" ] && [ "$(cat "$TMP/rc")" = 0 ] && echo 0 || echo 1)"
+check "Test 11b (one would-block row for the session)" "$(jq -es 'length == 1 and .[0].decision == "would-block" and .[0].sessionId == "long" and (.[0].reason | contains("Time review needed"))' "$TMP/week-log.jsonl" >/dev/null 2>&1 && echo 0 || echo 1)"
+
 echo ""
 echo "perf-task-review.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

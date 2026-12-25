@@ -152,6 +152,16 @@ describe("Orca skills catalog source", () => {
     expect(await refreshOrcaSkills(project)).toEqual([]);
   });
 
+  it("finds no guides when .claude/skills is not a directory", async () => {
+    bundle("release-1");
+    const project = join(home, "file-project");
+    mkdirSync(join(project, ".claude"), { recursive: true });
+    writeFileSync(join(project, ".claude", "skills"), "not a directory");
+    rmSync(join(home, ".agents"), { recursive: true, force: true });
+
+    expect(await refreshOrcaSkills(project)).toEqual([]);
+  });
+
   it.skipIf(process.platform !== "linux")("uses orca-ide outside an Orca session on Linux", async () => {
     vi.stubEnv("ORCA_CLI_COMMAND", undefined);
     vi.stubEnv("ORCA_DEV_REPO_ROOT", undefined);

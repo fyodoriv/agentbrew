@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { findExecutable } from "../core/agent-runtime.js";
 import { detectOrcaHost } from "../core/hosts.js";
+import { logSkipped } from "../core/logger.js";
 import { VENDOR_NEUTRAL_SKILLS_DIR } from "../types.js";
 import { expandHome } from "../utils.js";
 
@@ -89,7 +90,14 @@ function hasNativeSkillFolders(base: string): boolean {
   };
   // A guide installed for Claude alone has no shared copy. The Claude directory also
   // holds the user's own skills, so only Orca guide names count there.
-  return folders(".agents").length > 0 || folders(".claude").some(({ name }) => ORCA_GUIDE_NAME.test(name));
+  if (folders(".agents").length > 0) return true;
+  try {
+    return folders(".claude").some(({ name }) => ORCA_GUIDE_NAME.test(name));
+  } catch (e) {
+    // A file or an unreadable directory holds no guides. An Orca update cannot fix it.
+    logSkipped("catalog/orca-skills/readdirSync", e);
+    return false;
+  }
 }
 
 export async function refreshOrcaSkills(projectDir = process.cwd()): Promise<OrcaSkillRefresh[]> {

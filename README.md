@@ -267,13 +267,16 @@ skills you want. Use `--local` for the current project's `.agents/skills`.
 Orca writes the shared copies and links for the agents it detects.
 Outside Orca on Linux, put `orca-ide` on your `PATH`.
 `agentbrew sync --only skills` asks Orca to refresh existing bundled copies
-for your user and current project, also a guide installed only for Claude.
+for your user and current project. This includes a guide installed only for Claude.
 Orca keeps customized copies and reports
 skips. If Orca cannot refresh its skills, Agentbrew warns and continues syncing.
 To inspect a skip or verify the match, run
 `orca skills update --all --dry-run`. Add `--local` for project copies.
 See the [browser routing rule](templates/AGENTS.md#browser-work) for which
 skill to use in each session.
+
+`agentbrew catalog show <name>` previews a skill. The preview skips a
+`SKILL.md` that links outside its skill folder.
 
 To verify handoff in OpenHands, install it with `agentbrew install handoff`
 and run `bash revamp/agent-check.sh openhands` from an agentbrew checkout.
@@ -303,8 +306,7 @@ registration with `agentbrew remove skillclaw`. [SkillClaw install guide](https:
 `judge-operator-audience`, or `status-footer` with `agentbrew install <name>`,
 then sync. These rules cover draft checks, feature proof, clear evidence labels,
 manual UI review, approval before sharing results, and live status. They are
-off until selected. Read their text with `agentbrew catalog show <name>`. The preview skips a
-`SKILL.md` that links outside its skill folder.
+off until selected. Read their text with `agentbrew catalog show <name>`.
 
 To send your own chat messages, run `agentbrew install chat-drafts-only`, then
 sync. Agents save judged drafts for you and suggest edits to sent messages.

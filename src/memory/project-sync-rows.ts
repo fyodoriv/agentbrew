@@ -13,8 +13,18 @@ const SECTION_START = /^(#{1,6}\s+|Chapter\s+\d+|Section\s+\d+|Part\s+\d+|\d+\.\
 
 export const FORGET_MISSING_WARNING = "The next sync can delete text that was also in the missing folder.";
 
+export const FORGET_ALL_MISSING_COMMAND = "agentbrew memory sync-projects --forget-all-missing";
+
+export const FORGET_OTHER_ROOTS_WARNING =
+  "Moved projects of those roots lose protection: the next sync of such a root can delete text they relied on.";
+
 export function forgetMissingCommand(projectFolder: string): string {
   return `agentbrew memory sync-projects --forget-missing='${projectFolder.replaceAll("'", `'\\''`)}'`;
+}
+
+/** The doctor's one line while missing folders pause cleanup. */
+export function pausedCleanupLine(count: number): string {
+  return `cleanup paused, missing project folders: ${count}. Restore them, or if gone for good run ${FORGET_ALL_MISSING_COMMAND} (add --dry-run to list them; ${FORGET_MISSING_WARNING})`;
 }
 
 const SHOWN_MISSING_FOLDERS = 3;
@@ -23,8 +33,8 @@ const SHOWN_MISSING_FOLDERS = 3;
 export function missingFoldersAdvice(projectFolders: string[]): string {
   const commands = projectFolders.slice(0, SHOWN_MISSING_FOLDERS).map(forgetMissingCommand).join(" ; ");
   const hidden = projectFolders.length - SHOWN_MISSING_FOLDERS;
-  const rest = hidden > 0 ? ` ; and ${hidden} more (list all: agentbrew memory sync-projects --check --json)` : "";
-  return `missing project folders: ${projectFolders.length}, cleanup is paused. Restore them, or if gone for good run ${commands}${rest} (${FORGET_MISSING_WARNING})`;
+  const rest = hidden > 0 ? ` ; and ${hidden} more` : "";
+  return `missing project folders: ${projectFolders.length}, cleanup is paused. Restore them, or if gone for good run ${commands}${rest}, or all at once ${FORGET_ALL_MISSING_COMMAND} (add --dry-run to list them; ${FORGET_MISSING_WARNING})`;
 }
 
 export interface FileRow {

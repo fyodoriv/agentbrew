@@ -746,16 +746,34 @@ Sync prints it.
 This removes the store's ledger entry and leaves its saved rows in recall.
 The next sync can clean up old rows in other projects, including rows whose
 text was also in the missing folder. If the folder returns, sync discovers it
-again. Sync skips project folders that are symbolic links.
+again.
 
-`--check`, a `--quiet` run and `agentbrew memory doctor` count the missing
-folders and print the command for up to three. The `SessionEnd` hook discards
-its output, so use one of those to see them. A deleted project folder whose
-`memory` folder held no `.md` file or link does not pause cleanup. Removing only
-an empty `memory` folder still does.
+To forget all missing folders at once, run
+`agentbrew memory sync-projects --forget-all-missing`. It covers the current
+projects root only, and a link to that root counts as the same root. The ledger
+keeps the resolved root of each entry, so moving a link to another root does not
+take the first root's entries. The command prints the list before it removes
+anything. Add `--dry-run` to remove nothing.
+
+`--include-other-roots` also forgets the entries of other projects roots, and
+names the root of each. Use it only for roots you no longer need: a moved project
+of such a root loses its protection.
+
+Sync skips project folders that are symbolic links. A known project
+replaced by a link pauses cleanup too, whether the link works or not.
+
+`--check` and a `--quiet` run count the missing folders, print the command for up
+to three, and name the command for all. `agentbrew memory doctor` prints the count
+and the command for all. The `SessionEnd` hook
+discards its output, so use one of those to see them. A deleted project folder
+whose `memory` folder held no `.md` file or link does not pause cleanup.
+Removing only an empty `memory` folder still does.
 
 Sync detects a missing project folder only for stores under the current projects
-root. A folder removed before the first sync with this check is not detected.
+root. The ledger keeps the entries of other roots, so switching roots loses
+nothing unless you forget them with `--include-other-roots`. A project is known
+from the first sync that sees its files, even when that sync cannot save them. A
+folder removed before that is not detected.
 
 Normal syncs use ledger fingerprints to skip unchanged stores. The first sync
 after an upgrade rechecks each store. It can ingest large stores and recover
@@ -770,7 +788,8 @@ memory services.
 The command is safe for the daily Dotfiles job and delivery automation.
 
 Daemon failures are reported as skipped stores and still exit zero. It stores
-only hashed file-tree fingerprints, project folder names, counts, timestamps,
+only hashed file-tree fingerprints, project folder names, projects root paths,
+counts, timestamps,
 and bounded scheduler outcomes in local AgentBrew state. Memory text stays out.
 A project folder name is the project's full path with dashes, your user name
 included, so the ledger file is readable by you only (mode 0600).

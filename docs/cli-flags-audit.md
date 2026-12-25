@@ -53,6 +53,7 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--headers` | knob | Supplies HTTP headers; input, not behavior. |
 | `--if-stale` | knob | Skips a fresh snapshot after a given age; the value is the knob. |
 | `--ignore-session-env` | opt-out | Agent callers are already detected by default (CLAUDECODE set, no tty); the flag forces the same warning-not-drift handling for a caller with a tty. |
+| `--include-other-roots` | disruptive | Also forgets ledger entries of other projects roots; their moved projects then lose protection, so the next sync there can delete rows. |
 | `--include-deprecated` | debug | Shows deprecated catalog entries that are hidden by default. |
 | `--dir` | knob | Names the folder for `setup --all` repo clones; the default `~/apps` is used without it. |
 | `--into` | knob | Names the repo `audit-skills` proposes to adopt local items into; input, not behavior. |

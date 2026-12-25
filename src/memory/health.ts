@@ -26,7 +26,7 @@ import {
 import { memoryMaintainMarkerPath, resolveMemoryBackupsDir, resolveMemoryDbPath } from "./paths.js";
 import { checkProjectMemorySync, type ProjectMemorySyncCheck } from "./project-sync.js";
 import { readProjectMemorySyncLedger } from "./project-sync-ledger.js";
-import { missingFoldersAdvice } from "./project-sync-rows.js";
+import { pausedCleanupLine } from "./project-sync-rows.js";
 import { readProjectMemorySyncSchedulerReceipt } from "./project-sync-scheduler-receipt.js";
 import type { MemoryRoundTrip } from "./round-trip.js";
 
@@ -79,10 +79,7 @@ function projectMemorySyncDoctorCheck(check: ProjectMemorySyncCheck, now: Date):
       name: "project_memory_sync",
       ok: false,
       severity: "advisory",
-      detail: [
-        `${check.stale}/${check.stores} stores need sync`,
-        ...(check.missingFolders ? [missingFoldersAdvice(check.missingFolders)] : []),
-      ].join("; "),
+      detail: `${check.stale}/${check.stores} stores need sync`,
     };
   }
   const lastSuccessful = check.lastSuccessfulAt ? Date.parse(check.lastSuccessfulAt) : Number.NaN;
@@ -201,6 +198,10 @@ function addProjectMemorySyncAdvisory(checks: MemoryDoctorCheck[], deps: MemoryD
   const projectSync = (deps.projectSyncCheck ?? (() => checkProjectMemorySync()))();
   const now = (deps.now ?? (() => new Date()))();
   checks.push(projectMemorySyncDoctorCheck(projectSync, now));
+  if (projectSync.missingFolders) {
+    const detail = pausedCleanupLine(projectSync.missingFolders.length);
+    checks.push({ name: "project_memory_cleanup", ok: false, severity: "advisory", detail });
+  }
 }
 
 function toolsListFailureDetail(probe: boolean | MemoryToolsListProbe): string {

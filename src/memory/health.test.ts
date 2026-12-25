@@ -175,9 +175,13 @@ describe("memory doctor", () => {
       name: "project_memory_sync",
       ok: false,
       severity: "advisory",
-      detail: expect.stringMatching(
-        /1\/2 stores need sync; missing project folders: 1,.*--forget-missing='-proj-beta'/u,
-      ),
+      detail: "1/2 stores need sync",
+    });
+    expect(report.checks).toContainEqual({
+      name: "project_memory_cleanup",
+      ok: false,
+      severity: "advisory",
+      detail: expect.stringMatching(/missing project folders: 1\..*sync-projects --forget-all-missing/u),
     });
     expect(report.checks.filter((check) => check.severity !== "advisory").every((check) => check.ok)).toBe(true);
   });

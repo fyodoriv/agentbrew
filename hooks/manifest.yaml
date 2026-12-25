@@ -364,6 +364,18 @@ hooks:
     defaultEnabled: false
     isolate: true  # its own 15 s limit; a dispatcher group shares one, and a cancelled hook does not block
 
+  - id: pr-merge-guard
+    description: Refuse gh pr merge without green checks and a fresh review, and a repeat PR comment within 24 hours
+    event: PreToolUse
+    matcher: Bash
+    script: checks/pr-merge-guard.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: 'docs/hook-protocol.md "Pull request merge guard"'
+    agents: ["claude-code"]
+    defaultEnabled: false
+    isolate: true  # reads GitHub for up to 5 s; a cancelled dispatcher group does not block
+
   - id: manual-test-steps-start-at-app-url
     description: Require an app URL in the first PR test-plan instruction
     event: PreToolUse

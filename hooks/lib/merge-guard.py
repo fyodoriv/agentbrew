@@ -220,7 +220,7 @@ def view(selector, repo, cwd, deadline):
 
 def merge_options(words):
     """The selector and the flags of the words after `gh pr merge`."""
-    found = {"selector": None, "repo": None, "head": None, "auto": False, "skip": False}
+    found = {"selector": None, "repo": None, "head": None, "auto": False, "admin": False, "skip": False}
     words = iter(words)
     for word in words:
         flag, equals, value = word.partition("=")
@@ -236,6 +236,8 @@ def merge_options(words):
                 found["skip"] |= enabled
             elif flag == "--auto":
                 found["auto"] = enabled
+            elif flag == "--admin":
+                found["admin"] = enabled
         elif word.startswith("-") and len(word) > 1:
             for index, short in enumerate(word[1:], start=1):
                 if short in SHORT_VALUES:
@@ -385,8 +387,11 @@ def nested_command(name, words):
     return ""
 
 
-def check(script, cwd, env_repo, deadline, command, depth=0):
-    """Judge each merge in `script`, a part of the whole `command`."""
+def check(script, cwd, env_repo, deadline, command, depth=0, visit=check_words, skip=TEXT_COMMANDS):
+    """Judge each merge in `script`, a part of the whole `command`.
+
+    pr-merge-guard.py passes its own `visit` to read the same commands.
+    """
     outer = []
     for kind, text in scan(script.replace("\\\n", " ")):
         if kind == "(":
@@ -396,7 +401,7 @@ def check(script, cwd, env_repo, deadline, command, depth=0):
             cwd, env_repo = outer.pop()
             continue
         if kind == "sub":
-            check(text, cwd, env_repo, deadline, command, depth)
+            check(text, cwd, env_repo, deadline, command, depth, visit, skip)
             continue
         try:
             words = shlex.split(text)
@@ -417,14 +422,14 @@ def check(script, cwd, env_repo, deadline, command, depth=0):
             cwd = os.path.join(cwd or "", folder) if literal(folder) and folder != "-" else None
         elif words[0] == "export":
             env_repo = assigned_repo(words, env_repo)
-        elif name not in TEXT_COMMANDS:
-            check_words(words, cwd, env_repo, deadline, command)
+        elif name not in skip:
+            visit(words, cwd, env_repo, deadline, command)
             # A wrapper such as timeout or nohup can stand before the shell.
             for index, word in enumerate(words):
                 shell = os.path.basename(word)
                 if shell in SHELLS and depth < 3:
                     nested = nested_command(shell, words[index:])
-                    check(nested, cwd, env_repo, deadline, command, depth + 1)
+                    check(nested, cwd, env_repo, deadline, command, depth + 1, visit, skip)
 
 
 def main():

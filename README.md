@@ -636,9 +636,15 @@ Streamable HTTP discovery contract in order — `initialize`,
 `notifications/initialized`, then `tools/list` — and requires a non-empty tool
 set. The probe preserves `MCP-Session-Id` and accepts JSON or SSE responses.
 A busy daemon can miss one 5 s probe, so readiness tries `tools/list` up to
-3 times, with 1 s and 2 s waits between tries. Sync and `memory fix` restart
-the daemon only after every try fails. `memory doctor` says whether the last
+3 times, with 1 s and 2 s waits between tries. `memory fix` restarts the daemon
+only after every try fails. Sync also asks once more, and restarts it only when
+the connection is refused. A daemon that is slow or hung is not restarted by
+sync: run `agentbrew memory fix`. `memory doctor` says whether the last
 try timed out, got an empty tool set, or could not connect.
+When the daemon does not answer, sync waits about 15 s at most, then reports a
+sync error. A job that sync has just started is not restarted. A slow first
+start can outlast the wait: run `agentbrew sync` again. After a job upgrade,
+sync waits 120 s before it restores the old job.
 Behavioral bootstrap is enabled with a 1,536-token cap so a fresh agent session
 can load relevant durable context. LaunchAgent reconciliation is idempotent: a
 normal sync does not restart a healthy unchanged daemon, but configuration

@@ -541,11 +541,15 @@ When the hourly limit is used up, the watcher reads the reset time from
 `gh api rate_limit` and waits for it. This wait is not a `gh` error.
 
 In PR mode on github.com the watcher also runs `gh event listen` (gh 2.108.0 or
-newer). A finished check suite starts the next read at once. While checks are
-pending and the answer stays the same, it reads every 5 minutes, so a red job in
+newer). While checks are pending, a finished check suite starts the next read
+at once. No event shortens the pause between the two all-pass reads. While
+checks are pending and the answer stays the same, it reads every 5 minutes, so a
+red job in
 a suite that still runs can show up to 5 minutes late. Events can be lost, so
 the slow poll stays. Without the command, for a run ID, on another host, or when
 the listener ends, the watcher only polls. The listener ends with the watcher.
+After `kill -9` of the watcher it lives on until its own time-out, `--timeout`
+plus 60 seconds.
 
 If the command ends with `--repo`, `--interval`, `--timeout`,
 `--no-checks-grace` or

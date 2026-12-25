@@ -22,8 +22,9 @@
 #   (default 20) up to 120 seconds, or stays at a larger --interval (#2765).
 #   At a used-up hourly limit the watcher waits for the reset.
 #   PR mode on github.com also listens for check suite events (gh event
-#   listen): an event starts the next read at once, and while checks are
-#   pending with the same answer the pause is 300 seconds (#2768).
+#   listen): while checks are pending, an event starts the next read at once,
+#   and with the same answer the pause is 300 seconds (#2768). No event
+#   shortens another pause.
 #
 # Exit codes: 0 passed; 1 failed; 2 missing flag value; 3 usage or gh error; 124 timeout.
 # A TLS or network error (as in an agent sandbox) exits 3 at once, with the cause.
@@ -328,10 +329,11 @@ start_listener() {
   LISTENER=$!
 }
 
-# Sleep up to $1 seconds. With a listener, an event ends the pause early.
+# The pause of a pending read: up to $1 seconds, ended early by an event. If
+# the listener dies, sleep on to the pause without events ($2 seconds).
 WOKEN=0
 pause_for() {
-  local left="$1" step
+  local left="$1" normal="$2" slept=0 step
   WOKEN=0
   while [ -n "$LISTENER" ] && [ "$left" -gt 0 ]; do
     if [ -s "$EVENTS" ]; then
@@ -342,12 +344,13 @@ pause_for() {
     if ! kill -0 "$LISTENER" 2>/dev/null; then
       echo "ci-watch-fail-fast: the event listener ended; polling only" >&2
       LISTENER=""
-      # The long pause counted on events: read now.
-      return
+      left=$((normal - slept))
+      break
     fi
     step=$((left < 2 ? left : 2))
     sleep "$step"
     left=$((left - step))
+    slept=$((slept + step))
   done
   [ "$left" -le 0 ] || sleep "$left"
 }
@@ -485,14 +488,15 @@ while :; do
     PREVIOUS="$GH_OUTPUT"
   fi
   wait_for=$PAUSE
-  if [ -n "$LISTENER" ] && [ "$read_ok" = 1 ]; then
-    if [ "$pending" -gt 0 ]; then
-      [ "$UNCHANGED" = 0 ] || wait_for=$EVENT_PAUSE
-    elif [ "$LAST_ALL_PASS" != "" ] && [ $((SECONDS - GREW)) -ge "$CHECKS_SETTLE" ] && [ "$wait_for" -gt 5 ]; then
-      wait_for=5 # No check joined for a while: confirm green at once.
-    fi
+  WOKEN=0
+  # Only a pending state listens. The two all-pass reads of a green keep their
+  # full pause: a check can register late.
+  if [ -n "$LISTENER" ] && [ "$read_ok" = 1 ] && [ "$pending" -gt 0 ]; then
+    [ "$UNCHANGED" = 0 ] || wait_for=$EVENT_PAUSE
+    pause_for "$((wait_for < remaining ? wait_for : remaining))" "$((PAUSE < remaining ? PAUSE : remaining))"
+  else
+    sleep "$((wait_for < remaining ? wait_for : remaining))"
   fi
-  pause_for "$((wait_for < remaining ? wait_for : remaining))"
   # The read after an event can lag behind it: do not take it as unchanged.
   [ "$WOKEN" = 0 ] || PREVIOUS=""
 done

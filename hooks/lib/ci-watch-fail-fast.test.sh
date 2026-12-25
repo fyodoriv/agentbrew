@@ -77,6 +77,7 @@ case "$*" in
     echo '{"workflowName":"CI","headSha":"abc123","attempt":1}' | jq -r "$q" ;;
   "pr checks"*)
     if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
+    [ -f "$FIX/slow-reads" ] && /bin/sleep 0.5
     next checks | jq -r "$q" ;;
   "repo view github.com/fork/project "*|"repo view github.example.com/fork/project "*)
     [ -f "$FIX/origin-repo-url" ] || exit 1
@@ -429,7 +430,12 @@ run_case "settle timeout" 124 "timed out" "!checks on PR" -- --checks-settle=600
 # 20. Backoff and the hourly limit (#2765). This sleep advances the watcher's
 #     SECONDS, so 30 unchanged minutes need no real waiting.
 cat >"$ROOT/clock.sh" <<'CLOCK'
-sleep() { echo "$1" >>"$FIX/sleeps"; SECONDS=$((SECONDS + $1)); }
+listener_up() {
+  local i=0
+  [ -f "$FIX/listen" ] || return 0
+  while [ ! -s "$FIX/listener.pid" ] && [ "$i" -lt 100 ]; do command /bin/sleep 0.05; i=$((i + 1)); done
+}
+sleep() { listener_up; echo "$1" >>"$FIX/sleeps"; SECONDS=$((SECONDS + $1)); }
 CLOCK
 CLOCK_ENV="$ROOT/clock.sh"
 slept() { paste -sd, "$FIX/sleeps"; }
@@ -518,7 +524,8 @@ grep -q '^api rate_limit .*--hostname github.example.com$' "$FIX/calls" ||
 # 21. `gh event listen` wakes the next read (#2768); the slow poll stays.
 # A tick of this clock takes a little real time, so the listener can run.
 cat >"$ROOT/clock-real.sh" <<'CLOCK'
-sleep() { echo "$1" >>"$FIX/sleeps"; SECONDS=$((SECONDS + $1)); command /bin/sleep 0.05; }
+. "${BASH_SOURCE[0]%-real.sh}.sh"
+sleep() { listener_up; echo "$1" >>"$FIX/sleeps"; SECONDS=$((SECONDS + $1)); command /bin/sleep 0.05; }
 CLOCK
 listener_gone() { # label
   [ -s "$FIX/listener.pid" ] || { echo "FAIL $1: no listener started"; FAIL=1; return; }
@@ -554,15 +561,32 @@ echo "[$(chk verify fail 22)]" >"$FIX/checks-3.json"
 run_case "a listener that fails" 1 "FAILED: verify" "polling only" -- --interval 20 1373
 [ "$(total_slept)" -le 60 ] || { echo "FAIL listener failure: waited $(total_slept)s, want the usual pauses"; FAIL=1; }
 
-# Green: a set of checks that is stable for a minute is confirmed at once.
+# Green: an event never shortens the pause between the two all-pass reads.
 fresh listengreen
 echo quiet >"$FIX/listen"
 for n in 1 2; do echo "[$(chk verify pending 22)]" >"$FIX/checks-$n.json"; done
 echo "[$(chk verify pass 22)]" >"$FIX/checks-3.json"
 CLOCK_ENV="$ROOT/clock.sh"
 run_case "green with events" 0 "All 1 checks on PR 1373 passed." -- --interval 120 1373
-[ "$(total_slept)" = 425 ] || { echo "FAIL green: slept $(total_slept)s, want 120 + 300 + 5"; FAIL=1; }
+[ "$(total_slept)" = 540 ] || { echo "FAIL green: slept $(total_slept)s, want 120 + 300 + 120"; FAIL=1; }
 listener_gone "green"
+
+CLOCK_ENV="$ROOT/clock-real.sh"
+fresh listendiesgreen
+echo fail >"$FIX/listen"
+touch "$FIX/slow-reads"
+echo "[$(chk lint pass 21)]" >"$FIX/checks-1.json"
+run_case "a dead listener during the green confirm" 0 "All 1 checks on PR 1373 passed." -- --interval 20 1373
+[ "$(total_slept)" = 20 ] || { echo "FAIL dead listener: $(total_slept)s between the all-pass reads, want 20"; FAIL=1; }
+
+fresh listennoisygreen
+echo event >"$FIX/listen"
+touch "$FIX/slow-reads"
+echo "[$(chk lint pass 21)]" >"$FIX/checks-1.json"
+run_case "an event during the green confirm" 0 "All 1 checks on PR 1373 passed." -- --interval 8 1373
+[ "$(total_slept)" = 8 ] || { echo "FAIL noisy listener: $(total_slept)s between the all-pass reads, want 8"; FAIL=1; }
+listener_gone "noisy green"
+CLOCK_ENV="$ROOT/clock.sh"
 
 # No listener for another host, and none for a run number.
 fresh listenenterprise

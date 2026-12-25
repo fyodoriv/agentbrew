@@ -61,6 +61,33 @@ describe("README Proof section", () => {
     expect(collect({ ...base, userFiles: [run(0), run(0, 1)] }).metrics.user_files_changed?.value).toBeNull();
   });
 
+  it("dates a number and its history point by the measurement, not by today", () => {
+    const base = { date: "2026-03-01", events: [], catalogYaml: "skills: []", fullSyncAgents: 0, machine: "t" };
+    const timings = [{ ts: "2026-01-02T00:00:00Z", event: "gate", mode: "full", ok: true, cached_steps: 0, ms: 5 }];
+    const userFiles = [{ ts: "2026-01-03T00:00:00Z", event: "user_files", changed: 0, failedRuns: 0 }];
+    const installRun = { ok: true, seconds: 4, finished_at: "2026-01-04T00:00:00Z" };
+    const first = collect({ ...base, timings, userFiles, installRun });
+    const later = collect({ ...base, date: "2026-03-02", timings, userFiles }, first);
+    for (const [name, day] of [
+      ["gate_pass_rate", "2026-01-02"],
+      ["gate_ms", "2026-01-02"],
+      ["user_files_changed", "2026-01-03"],
+      ["zero_to_configured_s", "2026-01-04"],
+    ] as const) {
+      expect(later.metrics[name]?.date, name).toBe(day);
+      expect(
+        later.metrics[name]?.history.map((point) => point.date),
+        name,
+      ).toEqual([day]);
+    }
+  });
+
+  it("user_files_changed is void when sync deployed nothing", () => {
+    const userFiles = [{ event: "user_files", changed: 0, failedRuns: 0, deployed: 0 }];
+    const base = { date: "2026-01-02", events: [], timings: [], catalogYaml: "skills: []", fullSyncAgents: 0 };
+    expect(collect({ ...base, machine: "t", userFiles }).metrics.user_files_changed?.value).toBeNull();
+  });
+
   it("keeps one history point per day", () => {
     const ev = [{ ts: "2026-01-02T00:00:00Z", event: "sync", ok: true, ms: 10 }];
     const a = collect({
@@ -76,6 +103,14 @@ describe("README Proof section", () => {
       a,
     );
     expect(b.metrics.sync_ms?.history).toEqual([{ date: "2026-01-02", value: 10 }]);
+  });
+
+  it("says most drift was not fixed only when that is true", () => {
+    const at = (repaired: number, remaining: number) =>
+      render({ ...file, charts: { ...file.charts, repair: { repaired, remaining } } });
+    expect(at(1, 2)).toContain("most were not fixed");
+    expect(at(2, 1)).toContain("some were not fixed");
+    expect(at(2, 0)).not.toContain("Honest gap");
   });
 
   it("keeps test and gate numbers out of the headline table", () => {

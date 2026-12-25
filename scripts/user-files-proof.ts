@@ -7,7 +7,16 @@
 // Then it runs `agentbrew fix` once; its MCP follow-ups must not write any
 // TASKS.md outside the scratch cwd (task fix-followups-write-repo-tasks).
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -39,7 +48,13 @@ function mcpEntry(home: string): string | undefined {
   }
 }
 
-export async function measure(): Promise<{ checked: number; changed: number; failedRuns: number }> {
+/** Skills that sync put into the scratch HOME. Zero means the run proves nothing. */
+function deployedSkills(home: string): number {
+  const dir = join(home, ".agents", "skills");
+  return existsSync(dir) ? readdirSync(dir).filter((name) => !name.startsWith(".")).length : 0;
+}
+
+export async function measure(): Promise<{ checked: number; changed: number; failedRuns: number; deployed: number }> {
   const root = mkdtempSync(join(tmpdir(), "agentbrew-user-files-"));
   const home = join(root, "home");
   try {
@@ -67,7 +82,7 @@ export async function measure(): Promise<{ checked: number; changed: number; fai
     }
     let changed = Object.keys(USER_FILES).filter((rel) => sha(join(home, rel)) !== before[rel]).length;
     if (mcpEntry(home) !== mcpBefore) changed++;
-    return { checked: Object.keys(USER_FILES).length + 1, changed, failedRuns };
+    return { checked: Object.keys(USER_FILES).length + 1, changed, failedRuns, deployed: deployedSkills(home) };
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -80,7 +95,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
   const line = { ts: new Date().toISOString(), event: "user_files", runs: SYNC_RUNS, ...result };
   appendFileSync(join(metricsDir, "user-files.jsonl"), `${JSON.stringify(line)}\n`);
   console.log(
-    `user files changed: ${result.changed} of ${result.checked} (${line.runs} runs, ${result.failedRuns} failed)`,
+    `user files changed: ${result.changed} of ${result.checked} (${line.runs} runs, ${result.failedRuns} failed, ${result.deployed} skills deployed)`,
   );
-  if (result.changed > 0 || result.failedRuns > 0) process.exitCode = 1;
+  if (result.changed > 0 || result.failedRuns > 0 || result.deployed === 0) process.exitCode = 1;
 }

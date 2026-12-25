@@ -1029,7 +1029,9 @@ describe("applyAgentfile", () => {
 
       applyAgentfile("/project", { quiet: true });
 
-      expect(state.hooks).toEqual([{ ...entry, type: "command", source: "agentfile" }]);
+      expect(state.hooks).toEqual([
+        { ...entry, type: "command", source: "agentfile", declaredBy: ["/project/Agentfile.yaml"] },
+      ]);
     });
 
     it("updates state when only a hook control field changes", () => {
@@ -1078,9 +1080,17 @@ describe("applyAgentfile", () => {
 
     it("detects no change when hooks match", () => {
       const existingHooks = [
-        { event: "pre-commit", matcher: "*", type: "command" as const, command: "lint", source: "agentfile" as const },
+        {
+          event: "pre-commit",
+          matcher: "*",
+          type: "command" as const,
+          command: "lint",
+          source: "agentfile" as const,
+          declaredBy: ["/project/Agentfile.yaml"],
+        },
       ];
       const state = makeState({ hooks: existingHooks });
+      mockExistsSync.mockReturnValue(true);
       mockLoadAgentfile.mockReturnValue({
         hooks: [{ event: "pre-commit", command: "lint" }],
       });

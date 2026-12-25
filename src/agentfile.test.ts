@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1356,7 +1356,15 @@ describe("applyAgentfile — hooks", () => {
       sources: [],
       mcpServers: [],
       catalogVersion: "0.1.0",
-      hooks: [{ event: "PreToolUse", type: "command" as const, command: "echo x", source: "agentfile" as const }],
+      hooks: [
+        {
+          event: "PreToolUse",
+          type: "command" as const,
+          command: "echo x",
+          source: "agentfile" as const,
+          declaredBy: [join(realpathSync(tmpDir), "Agentfile.yaml")],
+        },
+      ],
     };
     mockLoadState.mockReturnValue(state);
     const result = applyAgentfile(tmpDir, { quiet: true });

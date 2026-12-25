@@ -224,10 +224,10 @@ function reportByteBudget(file: MeasuredInstructions): "error" | "warning" | und
 function lintGlobalInstructionBytes(): { errors: number; warnings: number } {
   const counts = { errors: 0, warnings: 0 };
   const state = loadState();
-  if (state && !Array.isArray(state.agents)) return counts; // lintStateYaml reports malformed state.
   const targets = [
     { agentName: undefined, expandedPath: getCanonicalInstructionsPath() },
-    ...getRulesFileTargets(state),
+    // lintStateYaml reports malformed state; the canonical file is still measured.
+    ...(state && !Array.isArray(state.agents) ? [] : getRulesFileTargets(state)),
   ];
   const measured = new Map<string, MeasuredInstructions>();
   for (const { agentName, expandedPath } of targets) {

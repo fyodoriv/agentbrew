@@ -248,6 +248,24 @@ describe("prepareMemoryForMcpSync", () => {
       expect(result.elapsedMs).toBe(0);
     });
 
+    it("does not restart a live daemon after one slow initialize", async () => {
+      const daemon = slowToolsListFetch(0);
+      let stalled = false;
+      const oneSlowInitialize: typeof fetch = (input, init) => {
+        if (stalled) return daemon.fetchImpl(input, init);
+        stalled = true;
+        return silent(input, init);
+      };
+      const result = await syncAgainst(oneSlowInitialize, { changed: false });
+      expect(result.kickstart).not.toHaveBeenCalled();
+      expect(result.error).toBe("");
+    });
+
+    it("does not restart a daemon that never answers", async () => {
+      const result = await syncAgainst(silent, { changed: false });
+      expect(result.kickstart).not.toHaveBeenCalled();
+    });
+
     it("waits the full 120 s for an upgraded job before it gives up on it", async () => {
       const result = await syncAgainst(refused, { changed: true, upgradeBackup: "/backups/missing.plist" }, false);
       expect(result.elapsedMs).toBeGreaterThanOrEqual(120_000);

@@ -41,12 +41,12 @@ INPUT="$(read_hook_stdin)"
 CMD="$(json_get "$INPUT" '.tool_input.command')"
 
 # Most calls hold no start at all: skip Python then. The native front
-# (rust/agentbrew-hook/src/fronts.rs) makes the same test.
-UNQUOTED="${CMD//[\'\"\\]/}"
+# (rust/agentbrew-hook/src/fronts.rs) makes the same test. `tr` removes the
+# quotes: bash 3.2 needs far longer than the timeout for ${CMD//...} on 20 KB.
 case "$CMD" in
   *'&'* | *'<<'*) ;;
   *)
-    case "$UNQUOTED" in
+    case "$(LC_ALL=C tr -d "'\"\\\\" <<<"$CMD")" in
       *nohup* | *setsid* | *disown* | *coproc*) ;;
       *) verdict_allow "$HOOK_ID" "no detach" ;;
     esac

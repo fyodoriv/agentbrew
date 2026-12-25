@@ -366,10 +366,12 @@ Run `--dashboards` outside an agent sandbox before each save. It prints the
 `Dashboards` block: a read time, whether both viewers answer
 (`dotfiles-mac-dashboard check`), the open usage gaps
 ([`usage-gaps.sh`](usage-gaps.sh)), the secret findings first counted in the
-last 24 hours, and the finished chats open for over 24 hours. A value it cannot
+last 24 hours with their rule and agent names (never a value), and the finished chats open for over 24 hours. A value it cannot
 read is `unknown`, never 0. The open gap total is also `unknown` when a viewer
 does not answer or the session archive cannot be read, because `usage-gaps.sh`
-counts an unreadable gap as open. The block holds no chat text, id or path. When the
+counts an unreadable gap as open. The block holds no chat text, id or path.
+For a new finding, read `agentsview secrets list` on this Mac (values stay
+masked), revoke a real key, and put the finding under `Pivots`. When the
 last send of the plan's numbers is over 7 days old, the command first runs
 `run.sh` and `metrics.sh`, so it can wait in the heavy-run queue.
 
@@ -398,7 +400,7 @@ Dashboards
 Read 2026-01-31T09:00:00Z
 Viewers answer: yes
 Open usage gaps: 12
-New secret findings: 0
+New secret findings: 2 (github-pat from codex 2)
 Finished chats open over 24 h: 3
 Upkeep
 Current metrics and split fixes

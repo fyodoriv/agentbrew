@@ -1171,14 +1171,27 @@ describe("stale file versions", () => {
   it.each([
     "no ledger yet",
     "an earlier ledger",
+    "an empty memory folder",
+    "a ledger without folder names",
   ])("keeps the shared row after a stopped first sync with %s", async (kind) => {
     const root = fixtureRoot();
     const projects = join(root, "projects");
     const shared = long("shared by both projects");
     const alpha = writeStore(projects, "-proj-alpha", { "fact.md": shared });
     const service = fakeService();
-    if (kind === "an earlier ledger") {
+    if (kind === "an empty memory folder") writeStore(projects, "-proj-beta", {});
+    if (kind === "a ledger without folder names") writeStore(projects, "-proj-beta", { "own.md": long("beta") });
+    if (kind !== "no ledger yet") {
       await syncClaudeProjectMemories({ projectsDir: projects, client: service.memoryClient });
+    }
+    if (kind === "a ledger without folder names") {
+      // The shape written before folder names were saved.
+      const old = readProjectMemorySyncLedger()!;
+      for (const entry of Object.values(old.stores)) {
+        delete entry.projectFolder;
+        delete entry.projectsRoot;
+      }
+      writeProjectMemorySyncLedger(old);
     }
     const beta = writeStore(projects, "-proj-beta", { "copy.md": shared });
     // What is on disk at the first ingest is all that a killed run leaves.

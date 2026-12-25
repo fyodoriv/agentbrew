@@ -767,6 +767,15 @@ root. The ledger keeps the entries of other roots, so switching roots loses
 nothing. A project is known from the first sync that sees its files, even when
 that sync cannot save them. A folder removed before that is not detected.
 
+`--check`, a `--quiet` run and `agentbrew memory doctor` count the missing
+folders and print the command for up to three. The `SessionEnd` hook discards
+its output, so use one of those to see them. A deleted project folder whose
+`memory` folder held no `.md` file or link does not pause cleanup. Removing only
+an empty `memory` folder still does.
+
+Sync detects a missing project folder only for stores under the current projects
+root. A folder removed before the first sync with this check is not detected.
+
 Normal syncs use ledger fingerprints to skip unchanged stores. The first sync
 after an upgrade rechecks each store. It can ingest large stores and recover
 files that older syncs missed. Use `--force` for a full

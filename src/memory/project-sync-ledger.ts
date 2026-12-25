@@ -16,6 +16,11 @@ export interface ProjectMemorySyncStoreLedger {
   reconciled?: true;
   /** File-tree hash from the last check of removed files whose rows another file still uses. */
   retainedRemovalFingerprint?: string;
+  /**
+   * Claude project folder name, so a moved project stays known. With the projects
+   * root it rebuilds the store ID. Absent in entries written before this check.
+   */
+  projectFolder?: string;
 }
 
 export interface ProjectMemorySyncLedger {
@@ -39,6 +44,7 @@ function isStoreLedger(value: unknown): value is ProjectMemorySyncStoreLedger {
     typeof value.chunksStored === "number" &&
     (value.reconciled === undefined || value.reconciled === true) &&
     (value.retainedRemovalFingerprint === undefined || typeof value.retainedRemovalFingerprint === "string") &&
+    (value.projectFolder === undefined || typeof value.projectFolder === "string") &&
     (value.files === undefined ||
       (isRecord(value.files) && Object.values(value.files).every((file) => typeof file === "string")))
   );
@@ -54,7 +60,8 @@ function parseLedger(value: unknown): ProjectMemorySyncLedger | undefined {
 
 /**
  * Read only non-content project-memory sync evidence. The ledger deliberately
- * contains hashes, counts, and timestamps, never project-memory text or paths.
+ * contains hashes, counts, timestamps, and project folder names, never project-memory
+ * text or full paths.
  */
 export function readProjectMemorySyncLedger(path = memoryProjectSyncLedgerPath()): ProjectMemorySyncLedger | undefined {
   if (!existsSync(path)) return undefined;
@@ -205,7 +212,8 @@ function sameStore(a: ProjectMemorySyncStoreLedger | undefined, b: ProjectMemory
     a.lastSyncedAt === b.lastSyncedAt &&
     a.chunksStored === b.chunksStored &&
     a.reconciled === b.reconciled &&
-    a.retainedRemovalFingerprint === b.retainedRemovalFingerprint
+    a.retainedRemovalFingerprint === b.retainedRemovalFingerprint &&
+    a.projectFolder === b.projectFolder
   );
 }
 

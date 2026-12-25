@@ -473,17 +473,26 @@ g_plan_issues() {
   done
   echo "$n"
 }
+# The repo's own default branch: not every repo calls it main. Fails when unknown.
+default_branch() {
+  local head
+  head="$(ghq repo view "$1" --json defaultBranchRef --jq .defaultBranchRef.name)" || return 1
+  [ -n "$head" ] && printf '%s\n' "$head"
+}
+# Fails (unreadable) when a repo has no counted run there, so none is left out unseen.
 g_main_ci_success_pct() {
-  local r out='[]' page
+  local r head out='[]' page
   for r in "${GH_REPOS[@]}"; do
-    page="$(ghq run list -R "$r" --branch main --limit 20 --json conclusion,status)" || return 1
+    head="$(default_branch "$r")" || return 1
+    page="$(ghq run list -R "$r" --branch "$head" --limit 20 --json conclusion,status)" || return 1
+    page="$(jq -c 'map(select(.status == "completed" and ((.conclusion // "") | IN("skipped", "cancelled", "neutral") | not)))' <<<"$page")" || return 1
+    [ "$page" != '[]' ] || return 1
     out="$(json_concat "$out" "$page")" || return 1
   done
   # Every finished run counts, timed_out and startup_failure included; only skipped,
-  # cancelled (a newer push replaced it) and neutral runs are left out.
+  # cancelled (a newer push replaced it) and neutral runs are left out (above).
   local v
-  v="$(jq -e '[.[] | select(.status == "completed" and ((.conclusion // "") | IN("skipped", "cancelled", "neutral") | not))]
-    | if length == 0 then error("none") else (map(select(.conclusion == "success")) | length) * 100 / length end' <<<"$out")" || return 1
+  v="$(jq -e '(map(select(.conclusion == "success")) | length) * 100 / length' <<<"$out")" || return 1
   dec1 "$v"
 }
 g_commits_7d_human() {
@@ -580,8 +589,7 @@ main_commits() {
   local r d head page runs rows all='[]'
   [ -z "${RUN_TMP:-}" ] || [ ! -s "$RUN_TMP/main-commits.json" ] || { cat "$RUN_TMP/main-commits.json"; return; }
   for r in "${GH_REPOS[@]}"; do
-    head="$(ghq repo view "$r" --json defaultBranchRef --jq .defaultBranchRef.name)" || return 1
-    [ -n "$head" ] || return 1
+    head="$(default_branch "$r")" || return 1
     runs='[]'
     for d in 7 6 5 4 3 2 1 0; do
       page="$(ghq run list -R "$r" --branch "$head" --event push --created "$(days_ago "$d")" --limit "$GH_LIMIT" \

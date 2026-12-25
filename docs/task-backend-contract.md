@@ -61,6 +61,29 @@ The resolver (`resolveTaskBackend(repoPath)` follows this priority:
 
 When both files declare a backend and the values differ, the resolver throws. Fix or remove one declaration.
 
+### Legacy `.tasksmd.json`
+
+Some repositories declare their backend only in the tasks CLI file:
+
+```json
+{ "backend": "github-issues" }
+```
+
+`resolveTaskBackend` does not read `.tasksmd.json`, so it returns `tasks-md` for
+such a repository. The project-context helper reports the same.
+
+The `tasks-md-backend-guard` hook and the `watch-issues` and `wrap-up` skills do
+read its `backend` key. They use this order, and the first declaration wins:
+
+1. `Agentfile.yaml`
+2. `.agents/tasks.config.yaml`
+3. `.tasksmd.json`
+4. `tasks-md`
+
+Follow their order: when only `.tasksmd.json` names a backend, do not edit
+`TASKS.md`. To make the resolver agree, declare the same `task_backend` in
+`Agentfile.yaml`.
+
 ## Validation
 
 The resolver validates all inputs and throws actionable errors:

@@ -1033,6 +1033,41 @@ here-document fed to a shell, `ssh`, `curl`, a command held in a variable, a
 GraphQL mutation or a web click. It runs as its own process (`isolate: true`),
 so the 10 second limit ends before the 15 second hook timeout.
 
+## Pull request merge guard
+
+`pr-merge-guard` is an opt-in Claude Code check. It runs before a Bash call
+with `gh pr merge` or `gh pr comment`, in any repository.
+
+It refuses a merge when one of these is true:
+
+- it has `--admin` or `--auto`, or it is a `gh api -X PUT` merge, also with a variable in the path;
+- `gh pr checks` does not report every check as passed or skipped, with at least one pass;
+- no Agent tool call that started after the last `git commit` has finished without an error;
+- the same command commits or pushes before it merges, or changes the branch
+  before a merge without a number or URL;
+- the command sets `GH_HOST`;
+- the pull request is not literal text, or GitHub does not answer in 5 seconds;
+- the transcript cannot be read in 6 seconds.
+
+A merge fails closed. In a repository with no checks, the owner merges. A
+background review counts when its completion notice is in the transcript.
+A GraphQL merge is out of reach of this check.
+
+It also refuses `gh pr comment` when your comment is the last one on the pull
+request and is less than 24 hours old. Use `--edit-last` instead. It refuses a
+second comment on the same pull request in one command. This check fails open:
+when GitHub cannot be read, the comment runs. It does not read review threads.
+
+The check sees an Agent call, not what the agent did. It does not read commits
+made by a subagent. It reads command text only, like the
+[review record merge guard](#review-record-merge-guard).
+`pr-merge-preflight` and `pr-merge-review-record` add their own rules; each is
+enabled on its own.
+
+Add `pr-merge-guard` to `enabled:` in the hooks overlay, then run
+`agentbrew sync`. `HOOK_BYPASS_PR_MERGE_GUARD=1` in the agent's environment
+skips it.
+
 ## Stage files by name
 
 Enable `no-git-add-all` to avoid staging another agent's edits in a shared
@@ -1479,9 +1514,16 @@ edits before such a row still need a check. A later success or explicit
 user denial resolves an attempt when both calls have the same valid tool name and
 structured input. Each failure needs a unique call and result ID. A
 service or file permission error stays unresolved.
-A call that a guard refused never ran, so it is not a failure. A guard
-refusal is an error that starts with `PreToolUse:<tool> hook error:` or
-`Subagent spawn denied by a plugin:`. It also resolves no earlier failure.
+A refused call never ran, so it is not a failure. It also resolves no earlier
+failure. A refusal is an error that starts with one of these texts:
+
+- `PreToolUse:<tool> hook error:` (a hook)
+- `Subagent spawn denied by a plugin:` (a plugin)
+- `Permission for this action`, `this command` or `this tool use`, then
+  `was denied` or `has been denied` (auto mode or a built-in check)
+- `Permission to use <tool> has been denied`, also with `with command <command>`
+  after the tool name (a permission rule)
+
 Without a
 known user turn, the hook allows the stop. It shows validated tool names
 and prompts the agent to

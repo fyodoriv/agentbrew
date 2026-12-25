@@ -115,6 +115,26 @@ describe("docs name current rule places", () => {
     }
   });
 
+  const rule = (lead: string) =>
+    read("docs/shared-rules.md")
+      .split("\n")
+      .find((line) => line.startsWith(`- **${lead}:**`)) ?? "";
+
+  it("gives agents without a scratchpad a body-file fallback (#2614)", () => {
+    const body = rule("GitHub post files");
+    expect(body).toContain("(hook `gh-pr-body-file-shared-tmp`)");
+    expect(body).toMatch(/no scratchpad.*`mktemp -d`.*same shell call as `gh`/);
+  });
+
+  it("links the task source rule to the legacy backend section (#2614)", () => {
+    const [, file = "", anchor = ""] = rule("One task source per repo").match(/blob\/main\/([\w./-]+)#([\w-]+)/) ?? [];
+    expect(file).toBe("docs/task-backend-contract.md");
+    const section = read(file)
+      .split(/^(?=#{1,6} )/m)
+      .find((part) => slug(part.split("\n")[0].replace(/^#+/, "")) === anchor);
+    expect(section).toContain(".tasksmd.json");
+  });
+
   it("routes new rules as rule ownership does (#2410)", () => {
     const policy = read("docs/skill-routing-policy.md");
     expect(policy).not.toMatch(/always loaded|skill-plugins\/dev\/|~\/apps\/agentbrew/);

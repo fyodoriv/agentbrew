@@ -53,7 +53,7 @@ These apply to skills, chains, and wizards that perform work (real edits), not r
 
 - **Clarify first:** before coding a task, list each open question as `[NEEDS CLARIFICATION: <question>]` in the task or plan. Answer it from the repo or ask; never guess silently.
 
-- **One task source per repo:** Use the declared backend. Edit `TASKS.md` only for file-backed queues. See the [backend contract](https://github.com/fyodoriv/agentbrew/blob/main/docs/task-backend-contract.md) and hook `tasks-md-backend-guard`.
+- **One task source per repo:** Use the declared backend. Edit `TASKS.md` only for file-backed queues. See the [backend contract](https://github.com/fyodoriv/agentbrew/blob/main/docs/task-backend-contract.md), its [legacy `.tasksmd.json` section](https://github.com/fyodoriv/agentbrew/blob/main/docs/task-backend-contract.md#legacy-tasksmdjson) and hook `tasks-md-backend-guard`.
 - Default task file format is tasks.md: `# Tasks`, `## P0`..`## P3`, checkbox tasks, metadata labels (`ID`, `Tags`, `Details`, `Files`, `Acceptance`).
 - Completed tasks are removed, not checked off.
 - Across task queues, work on the highest-priority runnable item. Compare P0,
@@ -92,7 +92,7 @@ A long task or a user-requested deadline remains valid.
 - **Git hygiene (salvage-first):** Inventory before any cut. Never `reset --hard`, `checkout .`, `clean -fd`, or stash first. Stage named paths (hook `no-git-add-all`). With explicit approval, preserve the remote head before guarded `--force-with-lease` (hook `no-force-push-protected`).
 - **Scope:** Never bypass a required review outside approved repo families. Never bypass someone else's PR.
 - **Pushes:** agents push approved feature branches; on git-push guard retry with explicit repo path + `/bin/bash -lc`.
-- **GitHub post files:** Keep body files in a session-owned scratchpad (hook `gh-pr-body-file-shared-tmp`).
+- **GitHub post files:** Keep body files in a session-owned scratchpad (hook `gh-pr-body-file-shared-tmp`). With no scratchpad, make a fresh folder with `mktemp -d`, then write the body there in the same shell call as `gh`.
 - **PRs, stacks, Jira:** use `gh` for PRs and the Jira MCP server (or a team overlay's Jira skill) for tickets. No `Status:` lines or file inventories in PR bodies. Vision trace: **## Session entry**. E2E/automation non-blocking. Report **`Merged N/M PRs`**.
 - **PR review recipients.** Request only named reviewers. Use the approved delivery workflow to check automatic review assignments before opening a non-draft PR or marking one ready. Keep the PR in draft if a team could receive a request or the rules are unclear. Preserve existing review requests and requirements. A review ask has two parts: the reviewers on the PR and a chat message that asks them. After you add reviewers, draft that message for the user; send nothing without approval. Hook: `review-ask-reminder` (opt-in).
 - **PR opener (IRON LAW):** Open with `## Summary` and two or three plain-language sentences on what changed and why. Then add a `## Details` bullet list, `## Docs`, validation, and agent attribution. Hooks `gh-pr-body-requires-rationale`, `gh-pr-body-requires-docs`, `gh-pr-body-requires-validation`, `gh-pr-body-attribution` check parts of the body when enabled. Update the body from verified facts before merge. For test or prototype changes, use `## Real vs mocked` to list changed test groups and what each mock replaces. Date one-off observations. Label screenshot captions as real or simulated.

@@ -99,6 +99,8 @@ describe("detect-task-backend skill contract", () => {
       "1. **Agentfile.yaml** - if present, read `task_backend`, `repo`, `project`, and `jira_project` fields.",
       "2. **.agents/tasks.config.yaml** - fallback if the Agentfile is missing or declares no backend.",
       "When both files declare a backend and the values differ, the resolver throws.",
+      "### Legacy `.tasksmd.json`",
+      "`resolveTaskBackend` does not read `.tasksmd.json`",
       '3. **Default** - if neither file exists or the field is not set, return `"tasks-md"`.',
       "## Validation",
       "validates all inputs and throws actionable errors",
@@ -116,7 +118,6 @@ describe("detect-task-backend skill contract", () => {
       "**Adapters**: `tasks-md`, `github-issues`, and `jira` are adapters that implement the same port.",
       "Skills and agents depend on the port (the contract), not the adapters.",
     ]);
-    rejectTerms(contractDocs, [".tasksmd.json"]);
   });
 
   it("pins resolver source contract and validation behavior", () => {

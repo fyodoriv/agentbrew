@@ -220,7 +220,7 @@ def view(selector, repo, cwd, deadline):
 
 def merge_options(words):
     """The selector and the flags of the words after `gh pr merge`."""
-    found = {"selector": None, "repo": None, "head": None, "auto": False, "skip": False}
+    found = {"selector": None, "repo": None, "head": None, "auto": False, "admin": False, "skip": False}
     words = iter(words)
     for word in words:
         flag, equals, value = word.partition("=")
@@ -236,6 +236,8 @@ def merge_options(words):
                 found["skip"] |= enabled
             elif flag == "--auto":
                 found["auto"] = enabled
+            elif flag == "--admin":
+                found["admin"] = enabled
         elif word.startswith("-") and len(word) > 1:
             for index, short in enumerate(word[1:], start=1):
                 if short in SHORT_VALUES:
@@ -299,8 +301,8 @@ def judge(slug, number, head, deadline):
         )
 
 
-def check_api(words, cwd, deadline):
-    """`gh api -X PUT .../pulls/N/merge` merges too, and names no head."""
+def api_method(words):
+    """The method flag of the words after `gh api`, in capitals."""
     method = ""
     for index, word in enumerate(words):
         if word in ("-X", "--method"):
@@ -309,12 +311,21 @@ def check_api(words, cwd, deadline):
             method = word[9:]
         elif word.startswith("-X"):
             method = word[2:].lstrip("=")
-    if method.upper() != "PUT":
+    return method.upper()
+
+
+def variable_merge_path(word):
+    # A variable can hold the whole OWNER/REPO, so such a path is never judged by its text.
+    return "$" in word and re.search(r"repos/.*/pulls/.*/merge", word)
+
+
+def check_api(words, cwd, deadline):
+    """`gh api -X PUT .../pulls/N/merge` merges too, and names no head."""
+    if api_method(words) != "PUT":
         return
     refusal = f"A merge through the API skips the review record check. {DIRECT}"
     for word in words:
-        # A variable can hold the whole OWNER/REPO, so such a path is never judged by its text.
-        if "$" in word and re.search(r"repos/.*/pulls/.*/merge", word):
+        if variable_merge_path(word):
             raise Refusal(refusal)
         path = API_MERGE.fullmatch(word)
         if not path:
@@ -385,8 +396,11 @@ def nested_command(name, words):
     return ""
 
 
-def check(script, cwd, env_repo, deadline, command, depth=0):
-    """Judge each merge in `script`, a part of the whole `command`."""
+def check(script, cwd, env_repo, deadline, command, depth=0, visit=check_words, skip=TEXT_COMMANDS):
+    """Judge each merge in `script`, a part of the whole `command`.
+
+    pr-merge-guard.py passes its own `visit` to read the same commands.
+    """
     outer = []
     for kind, text in scan(script.replace("\\\n", " ")):
         if kind == "(":
@@ -396,7 +410,7 @@ def check(script, cwd, env_repo, deadline, command, depth=0):
             cwd, env_repo = outer.pop()
             continue
         if kind == "sub":
-            check(text, cwd, env_repo, deadline, command, depth)
+            check(text, cwd, env_repo, deadline, command, depth, visit, skip)
             continue
         try:
             words = shlex.split(text)
@@ -417,14 +431,14 @@ def check(script, cwd, env_repo, deadline, command, depth=0):
             cwd = os.path.join(cwd or "", folder) if literal(folder) and folder != "-" else None
         elif words[0] == "export":
             env_repo = assigned_repo(words, env_repo)
-        elif name not in TEXT_COMMANDS:
-            check_words(words, cwd, env_repo, deadline, command)
+        elif name not in skip:
+            visit(words, cwd, env_repo, deadline, command)
             # A wrapper such as timeout or nohup can stand before the shell.
             for index, word in enumerate(words):
                 shell = os.path.basename(word)
                 if shell in SHELLS and depth < 3:
                     nested = nested_command(shell, words[index:])
-                    check(nested, cwd, env_repo, deadline, command, depth + 1)
+                    check(nested, cwd, env_repo, deadline, command, depth + 1, visit, skip)
 
 
 def main():

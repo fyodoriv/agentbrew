@@ -50,10 +50,10 @@ vi.mock("./catalog/types.js", () => ({
 import {
   AGENTFILE_MERGE_KEEPS,
   type Agentfile,
-  agentfileMergeKeys,
   addSkillToAgentfile,
   addSourceToAgentfile,
   addToAgentfile,
+  agentfileMergeKeys,
   applyAgentfile,
   ensureAgentfile,
   generateAgentfile,

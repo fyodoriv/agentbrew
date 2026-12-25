@@ -30,6 +30,27 @@ const WRAPPER = readFileSync(join(SKILL, "board.py"), "utf-8");
 const TRIAL = readFileSync(join(SKILL, "trial.py"), "utf-8");
 const pin = (name: string) => WRAPPER.match(new RegExp(`^${name} = "([0-9a-f]+)"$`, "m"))?.[1] ?? "";
 
+/**
+ * The body of a 200 answer from `url`. A network error or another status is
+ * tried again, so an error page is never hashed as the file.
+ */
+async function download(url: string, { fetcher = fetch, delayMs = 1000 } = {}): Promise<Buffer> {
+  const tries = 3;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      // Three tries and their waits fit in the 60 s limit of the caller.
+      const response = await fetcher(url, { signal: AbortSignal.timeout(15_000) });
+      if (response.status === 200) return Buffer.from(await response.arrayBuffer());
+      await response.body?.cancel();
+      throw new Error(`HTTP ${response.status}`);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      if (attempt === tries) throw new Error(`download failed after ${tries} tries: ${reason} from ${url}`);
+      await new Promise((resolve) => setTimeout(resolve, attempt * delayMs));
+    }
+  }
+}
+
 let shared: string;
 let pinned: string;
 let home: string;
@@ -39,8 +60,7 @@ beforeAll(async () => {
   pinned = process.env.AGENT_BOARD_PINNED_FILE ?? "";
   if (pinned) return;
   const url = `https://raw.githubusercontent.com/fstandhartinger/agent-message-board/${pin("PIN_COMMIT")}/bin/agent-board`;
-  const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const bytes = await download(url);
   expect(createHash("sha256").update(bytes).digest("hex")).toBe(pin("PIN_SHA256"));
   pinned = join(shared, "agent-board");
   writeFileSync(pinned, bytes);
@@ -116,8 +136,7 @@ describe("agent board trial", () => {
       mkdirSync(join(source, "web"), { recursive: true });
       writeFileSync(join(source, "agent-board"), readFileSync(pinned));
       const base = `https://raw.githubusercontent.com/fstandhartinger/agent-message-board/${pin("PIN_COMMIT")}/web/public`;
-      const page = await fetch(`${base}/index.html`, { signal: AbortSignal.timeout(30_000) });
-      writeFileSync(join(source, "web/index.html"), Buffer.from(await page.arrayBuffer()));
+      writeFileSync(join(source, "web/index.html"), await download(`${base}/index.html`));
       writeFileSync(join(source, "web/app.js"), "changed");
       mkdirSync(join(home, "bin"), { recursive: true });
       writeFileSync(join(home, "bin/agentbrew"), "#!/bin/sh\n", { mode: 0o755 });
@@ -551,6 +570,37 @@ describe("agent-board command", () => {
       `import sqlite3; print(sqlite3.connect(${JSON.stringify(join(home, ".agent-board/board.db"))}).execute("SELECT count(*) FROM entries").fetchone()[0])`,
     ]).stdout.trim();
     expect(count).toBe("16");
+  });
+});
+
+describe("pinned file download", () => {
+  /** A fetch that gives one answer per call and counts the calls. */
+  function answers(...list: (Response | Error)[]) {
+    const calls = { count: 0 };
+    const fetcher = async () => {
+      const next = list[calls.count++] ?? new Error("no more answers");
+      if (next instanceof Error) throw next;
+      return next;
+    };
+    return { calls, options: { fetcher, delayMs: 0 } };
+  }
+
+  it("retries a non-200 answer and a network error", async () => {
+    const { calls, options } = answers(
+      new Response("slow down", { status: 429 }),
+      new TypeError("fetch failed"),
+      new Response("the file"),
+    );
+    expect(String(await download("https://example.invalid/f", options))).toBe("the file");
+    expect(calls.count).toBe(3);
+  });
+
+  it("names the HTTP status when every try fails", async () => {
+    const { calls, options } = answers(...[503, 503, 503].map((status) => new Response("error page", { status })));
+    await expect(download("https://example.invalid/f", options)).rejects.toThrow(
+      "download failed after 3 tries: HTTP 503 from https://example.invalid/f",
+    );
+    expect(calls.count).toBe(3);
   });
 });
 

@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { type Command, CommanderError } from "commander";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildProgram, HELP_COMMAND_GROUPS, isCliEntrypoint, recordCommandEventAtExit } from "./cli.js";
+import { reportFinding } from "./core/events.js";
 
 const run = promisify(execFile);
 const CLI_SPAWN_TIMEOUT_MS = 60_000;
@@ -322,6 +323,43 @@ describe("HELP_COMMAND_GROUPS", () => {
 });
 
 describe("command events", () => {
+  it("does not count a reported finding as a failed command, but counts a crash", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ab-finding-event-"));
+    const file = join(dir, "events.jsonl");
+    vi.stubEnv("AGENTBREW_EVENTS", "1");
+    vi.stubEnv("AGENTBREW_EVENTS_FILE", file);
+    const runStatus = async (action: () => void): Promise<void> => {
+      process.exitCode = undefined;
+      const program = buildProgram();
+      program.commands.find((command) => command.name() === "status")?.action(action);
+      await program.parseAsync(["node", "agentbrew", "status"]).catch(() => recordCommandEventAtExit(1));
+    };
+    try {
+      await runStatus(() => reportFinding());
+      expect(process.exitCode).toBe(1);
+      await runStatus(() => {
+        reportFinding();
+        throw new Error("crashed after the report");
+      });
+      await runStatus(() => {
+        process.exitCode = 1;
+      });
+      const rows = readFileSync(file, "utf-8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as { ok: boolean; finding?: boolean });
+      expect(rows.map((row) => [row.ok, row.finding ?? false])).toEqual([
+        [true, true],
+        [false, false],
+        [false, false],
+      ]);
+    } finally {
+      process.exitCode = undefined;
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("records a command event when the command throws or exits early", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ab-command-event-"));
     const file = join(dir, "events.jsonl");

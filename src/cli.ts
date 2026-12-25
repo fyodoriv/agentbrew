@@ -45,7 +45,7 @@ import { registerOpsCommands } from "./commands/cli-ops.js";
 import { registerSkillsCommands } from "./commands/cli-skills.js";
 import { registerSyncSubcommands } from "./commands/cli-sync-subcommands.js";
 import { ConfigError, errorMessage } from "./core/errors.js";
-import { recordEvent, storyForCommand } from "./core/events.js";
+import { recordEvent, storyForCommand, takeFinding } from "./core/events.js";
 import { syncGain, targetedAgentCount } from "./core/gains.js";
 import { installOutputRedaction } from "./core/redact-output.js";
 import { printMotd } from "./motd.js";
@@ -599,7 +599,7 @@ let openCommand: { command: string; leaf: string; started: number } | undefined;
 let exitGuardSet = false;
 
 /** Write the open command's event, at most once per run. */
-function closeCommandEvent(ok: boolean): void {
+function closeCommandEvent(ok: boolean, finding = false): void {
   const open = openCommand;
   if (!open) return;
   openCommand = undefined;
@@ -607,8 +607,9 @@ function closeCommandEvent(ok: boolean): void {
     event: "command",
     command: open.command,
     story: storyForCommand(open.command),
-    ok,
+    ok: ok || finding,
     ms: Date.now() - open.started,
+    finding,
   });
 }
 
@@ -653,13 +654,15 @@ function recordCommandEvents(program: Command): void {
       exitGuardSet = true;
       process.on("exit", recordCommandEventAtExit);
     }
+    takeFinding();
     openCommand = { command: top.name(), leaf: action.name(), started: Date.now() };
   });
   program.hook("postAction", async (_root, action) => {
     let top = action;
     while (top.parent && top.parent !== program) top = top.parent;
     const command = top.name();
-    closeCommandEvent(!process.exitCode);
+    // Only the finding's own exit code 1 counts as ok; the exit listener never does, so a crash stays a failure.
+    closeCommandEvent(!process.exitCode, takeFinding() && process.exitCode === 1);
     // The daily send runs in a process of its own; the command does not wait for it.
     (await import("./core/telemetry-auto.js")).startDailySend({ command, argv: process.argv.slice(2) });
     // A person at a terminal who has not answered may get the telemetry question (never with --json, help, or completion).

@@ -370,6 +370,13 @@ last 24 hours with their rule and agent names (never a value), and the finished 
 read is `unknown`, never 0. The open gap total is also `unknown` when a viewer
 does not answer or the session archive cannot be read, because `usage-gaps.sh`
 counts an unreadable gap as open. The block holds no chat text, id or path.
+A finding holds no time, so the first report on a Mac takes its findings as old
+and prints `unknown`. A report sends overdue plan numbers first. It does not run
+the suite for that when `bash revamp/metrics.sh can-send` refuses the send, for
+example without telemetry consent. It then prints the reason on stderr and still
+runs `revamp/bin/owner-time snapshot`, because macOS keeps about 28 days of app
+time. When new secret findings are `unknown`, check `agentsview secrets list`
+once.
 For a new finding, read `agentsview secrets list` on this Mac (values stay
 masked), revoke a real key, and put the finding under `Pivots`. When the
 last send of the plan's numbers is over 7 days old, the command first runs

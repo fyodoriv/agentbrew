@@ -3,6 +3,7 @@ import { getConfigServers, getStateSources } from "./agentfile.js";
 import { checkRetiredModsDrift } from "./catalog/claude-plugin.js";
 import { installedSkillClashes } from "./catalog/skill-owners.js";
 import { builtCliRoot, checkCliBuildDrift, rebuildCli } from "./cli-build-health.js";
+import { reportFinding } from "./core/events.js";
 import { detectHosts, orcaHostCiLines, orcaHostLines } from "./core/hosts.js";
 import type { DriftItem } from "./drift.js";
 import {
@@ -72,7 +73,8 @@ function outputHealthJson(state: AgentBrewState, allDrift: DriftItem[], userAddi
     ),
   };
   console.log(JSON.stringify(data, null, 2));
-  process.exitCode = allDrift.length > 0 ? 1 : 0;
+  if (allDrift.length > 0) reportFinding();
+  else process.exitCode = 0;
 }
 
 function printOrcaMcpCi(duplicates: string[] | null): void {
@@ -116,7 +118,7 @@ function outputHealthCi(
         ? "fix: run `agentbrew sync` to repair drift"
         : "fix: inspect drift items above for repair commands";
     console.log(repairHint);
-    process.exitCode = 1;
+    reportFinding();
   }
 }
 
@@ -313,7 +315,7 @@ async function displayInteractiveDrift(sections: DriftSections, autoFix: boolean
     console.log(chalk.dim(`\n  Run ${chalk.white(repairCommand)} to repair.\n`));
   }
 
-  process.exitCode = 1;
+  reportFinding();
 }
 
 /**

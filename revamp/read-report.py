@@ -12,7 +12,9 @@ the save's version id and fields extracted from the reopened page text.
       new secret findings. It never prints a command's own
       output, so no chat text, id or path can reach the page. First, when the
       plan's numbers were last sent over 7 days ago, it runs run.sh and
-      metrics.sh to send them.
+      metrics.sh to send them. When metrics.sh can-send says they cannot be
+      sent, for example without telemetry consent, it runs neither: it prints
+      the reason on stderr and runs only bin/owner-time snapshot.
 
   read-report.py --saved [URL] VERSION
       Omit URL to use REVAMP_DAILY_REPORT_URL from the environment or settings file.
@@ -33,7 +35,9 @@ Files: the receipt is REVAMP_DAILY_REPORT (default
 ~/.local/state/revamp/daily-report.json). The version log is
 REVAMP_REPORT_VERSIONS (default ~/.local/state/revamp/report-versions.jsonl).
 secret-findings-seen.json, next to the receipt, holds one digest and first-seen
-time per secret finding, so the block can count the new ones.
+time per secret finding, so the block can count the new ones. A finding holds no
+time, so the run that creates the file takes its findings as old and prints
+unknown.
 """
 import collections
 import datetime
@@ -100,8 +104,20 @@ def quiet(command, timeout=None):
 
 
 def send_overdue_numbers():
-    """Send the plan's numbers when the last send is over 7 days old. Never stops the report."""
+    """Send the plan's numbers when the last send is over 7 days old. Never stops the report.
+
+    A send that consent refuses writes no last-send time, so ask first: the
+    numbers would stay overdue and every report would run the suite again.
+    metrics.sh also saves the owner-time rows, which macOS keeps for about 28
+    days, so a refused send still saves them."""
     metrics = str(Path(__file__).with_name("metrics.sh"))
+    refused = quiet(["bash", metrics, "can-send"])
+    if refused.returncode:
+        print(f"read-report: {refused.stdout.strip()}", file=sys.stderr)
+        status = quiet([str(Path(__file__).with_name("bin") / "owner-time"), "snapshot"]).returncode
+        if status:
+            print(f"read-report: the owner-time rows were not all saved: exit {status}", file=sys.stderr)
+        return
     if quiet(["bash", metrics, "due", "--days", "8"]).returncode != 1:
         return
     queue = ["heavy-run"] if shutil.which("heavy-run") else []
@@ -131,7 +147,8 @@ def usage_gaps():
 def new_secret_findings(now):
     """The findings first seen in the last day, as (count, "RULE from AGENT N, ..."), with no value.
 
-    None when the list cannot be read in full."""
+    None when the list cannot be read in full, or when the first report has
+    findings and so nothing to compare them with."""
     since = (now - datetime.timedelta(days=FINDING_DAYS)).strftime("%Y-%m-%d")
     result = quiet(["agentsview", "secrets", "list", "--json", "--limit", "500", "--date-from", since], timeout=120)
     if result.returncode != 0:
@@ -150,8 +167,10 @@ def new_secret_findings(now):
         return None
     path = receipt_path().with_name("secret-findings-seen.json")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    seen = json.loads(path.read_text()) if path.exists() else {}
-    stamp = now.strftime(TIME_FORMAT)
+    first_report = not path.exists()
+    seen = {} if first_report else json.loads(path.read_text())
+    # The first report's findings are already a day old, so none of them is new.
+    stamp = (now - datetime.timedelta(seconds=NEW_FINDING_S if first_report else 0)).strftime(TIME_FORMAT)
     for digest in current:
         seen.setdefault(digest, stamp)
     kept = {digest: first for digest, first in seen.items()
@@ -159,6 +178,8 @@ def new_secret_findings(now):
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
         json.dump(kept, out)
     os.replace(out.name, path)
+    if first_report and current:
+        return None
     new = collections.Counter(source for digest, source in current.items()
                               if now.timestamp() - utc(kept[digest]) < NEW_FINDING_S)
     return sum(new.values()), ", ".join(f"{source} {count}" for source, count in sorted(new.items()))
@@ -178,6 +199,8 @@ def dashboards():
         new_secret_findings=count,
         stale_finished_chats=values.get("G14"),
     )
+    if count is None:
+        print("read-report: new secret findings are unknown; check `agentsview secrets list` once", file=sys.stderr)
     print("Dashboards")
     print(f"Read {now.strftime(TIME_FORMAT)}")
     for key, label in DASHBOARD_ROWS:

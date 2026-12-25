@@ -506,7 +506,7 @@ export function consentText(version: string, deps: TelemetryDeps = {}): string {
     "  Help make agentbrew faster: share anonymous performance numbers?",
     bar,
     "",
-    "What is sent: the command name, its duration, ok or error, counts,",
+    "What is sent: the command name, its duration, ok, error or finding, counts,",
     "the agentbrew version, your OS and CPU type, and a random install id.",
     "A sync or repair also sends an estimate of the seconds it saved you.",
     "A finished install also sends how long it took to reach a clean check.",

@@ -170,7 +170,7 @@ describe("field telemetry", () => {
       expect(text.startsWith("\n====")).toBe(true);
       expect(text).toContain("Help make agentbrew faster: share anonymous performance numbers?");
       expect(text).toMatch(
-        /command name, its duration, ok or error, counts,\nthe agentbrew version, your OS and CPU type, and a random install id/,
+        /command name, its duration, ok, error or finding, counts,\nthe agentbrew version, your OS and CPU type, and a random install id/,
       );
       expect(text).toMatch(
         /never a path, file name, host name, user name,\nargument, message, or content\. No IP-based location\. No person profile\./,

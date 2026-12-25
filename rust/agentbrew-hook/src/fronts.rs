@@ -415,9 +415,6 @@ fn poll_loop_hint(cx: &Cx) -> Step<Decision> {
         return Ok(vars.bypass("already run in the background"));
     }
     let command = cx.s(&["tool_input", "command"])?;
-    if !any_in(&command, &["until", "while", "for"]) {
-        return Ok(vars.bypass("no loop keyword"));
-    }
     if !command.contains("sleep") {
         return Ok(vars.bypass("no sleep"));
     }
@@ -1648,7 +1645,7 @@ mod tests {
             ("gh-pr-body-attribution", "not gh pr/issue body command"),
             ("cross-team-code-batch", "not gh pr create"),
             ("no-binary-screenshots", "not git add"),
-            ("poll-loop-hint", "no loop keyword"),
+            ("poll-loop-hint", "no sleep"),
             ("pr-merge-preflight", "no pull request merge to check"),
             ("no-destructive-commands", "no guarded command to check"),
             ("no-home-crawl", "no search command"),
@@ -1695,6 +1692,7 @@ mod tests {
             ("no-binary-screenshots", "git add shot.png"),
             ("poll-loop-hint", "until gh run view; do sleep 5; done"),
             ("poll-loop-hint", "for i in 1 2; do sleep 60; done"),
+            ("poll-loop-hint", "sleep 600; gh pr checks 1"),
             ("pr-merge-preflight", "gh pr merge 5"),
             ("pr-merge-preflight", "gh -R github.com/o/r pr merge 5"),
             ("pr-merge-preflight", "g\\h p'r' merge"),

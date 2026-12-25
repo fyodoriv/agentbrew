@@ -1434,7 +1434,11 @@ not start a new turn; `verify-before-completion` uses the same rule, so
 edits before such a row still need a check. A later success or explicit
 user denial resolves an attempt when both calls have the same valid tool name and
 structured input. Each failure needs a unique call and result ID. A
-service or file permission error stays unresolved. Without a
+service or file permission error stays unresolved.
+A call that a guard refused never ran, so it is not a failure. A guard
+refusal is an error that starts with `PreToolUse:<tool> hook error:` or
+`Subagent spawn denied by a plugin:`. It also resolves no earlier failure.
+Without a
 known user turn, the hook allows the stop. It shows validated tool names
 and prompts the agent to
 verify uncertain outcomes before repeating an authorized, safe action.

@@ -223,7 +223,7 @@ check "non-loopback refused" "fail-open: non-loopback-url" "$LOCAL_JUDGE_REASON"
 # Many fences that never close must not slow the runner: its time limit starts later.
 OPEN_FENCES="$(awk 'BEGIN { for (i = 0; i < 20000; i++) print "~~~x" }')"
 AGENTBREW_JUDGE_OLLAMA_URL="http://127.0.0.1:9" local_judge_run "ask-full-context" "r" "$OPEN_FENCES"
-check "20000 open fences reach the request" "fail-open: request-failed" "$LOCAL_JUDGE_REASON"
+check "20000 open fences reach the request" "fail-open: model-check-failed" "$LOCAL_JUDGE_REASON"
 [ "$LOCAL_JUDGE_MS" -lt 3000 ]
 check "20000 open fences take under 3s (${LOCAL_JUDGE_MS}ms)" "0" "$?"
 

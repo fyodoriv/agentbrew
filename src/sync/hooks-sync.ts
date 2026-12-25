@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { sync as writeFileSync } from "write-file-atomic";
+import { liveStateHooks } from "../agentfile-hooks.js";
 import { keepsClaudePermissions } from "../core/claude-permissions.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
@@ -20,6 +21,8 @@ import { loadState } from "../state.js";
 import type { AgentBrewState, AgentConfig, HooksFormat, ManagedHook, SyncOptions } from "../types.js";
 import { AGENT_DEFINITIONS } from "../types.js";
 import { expandHome } from "../utils.js";
+import { boardSandboxTargets, syncBoardSandbox } from "./board-sandbox.js";
+import { syncAgentBoard } from "./board-sync.js";
 import { findOrcaHookIssues, isOrcaHookItem } from "./orca-hooks.js";
 import { migrateLegacyShellPermissionSettings } from "./permission-patterns.js";
 import { syncSandboxSockets } from "./sandbox-sync.js";
@@ -674,6 +677,7 @@ function logOrcaNotes(notes: OrcaNotes, sctx: SyncHooksContext): void {
 }
 
 interface SyncHooksContext {
+  state: AgentBrewState;
   quiet: boolean;
   verbose: boolean;
   dryRun: boolean;
@@ -724,7 +728,10 @@ function processHooksTargets(targets: HooksTarget[], hooks: ManagedHook[], sctx:
   }
   logOrcaNotes(orcaNotes, sctx);
   if (!sctx.claudeSettingsFailed) {
+    // Before the sandbox folder: it follows the board's on or off state.
+    syncAgentBoard({ state: sctx.state, dryRun: sctx.dryRun, log: sctx.log });
     total += syncClaudeStatusLine(targets, sctx) + syncClaudeSandboxSockets(targets, sctx);
+    total += syncBoardSandboxFolder(targets, sctx);
   }
   return total;
 }
@@ -773,6 +780,27 @@ function syncClaudeSandboxSockets(targets: HooksTarget[], sctx: SyncHooksContext
     sctx.log.log(`  ${sctx.log.dim("-")} claude-code — Orca sandbox socket kept off (removed by the user)`);
   }
   return 0;
+}
+
+/** While the agent board is on, sandboxed agents may write its folder. Returns the files changed. */
+function syncBoardSandboxFolder(targets: HooksTarget[], sctx: SyncHooksContext): number {
+  const claude = targets.find((target) => target.agentName === "claude-code" && target.format === "claude-settings");
+  const results = syncBoardSandbox({
+    targets: boardSandboxTargets(claude ? resolveHooksFilePath(claude) : undefined),
+    manifest: sctx.manifest,
+    dryRun: sctx.dryRun,
+  });
+  const changed = results.filter((result) => result.action === "added" || result.action === "removed");
+  for (const { path, action } of sctx.quiet ? [] : changed) {
+    const icon = sctx.dryRun ? sctx.log.blue("~") : sctx.log.green("✓");
+    sctx.log.log(`  ${icon} agent board folder ${action} in the sandbox setting of ${path}`);
+  }
+  for (const { path, action } of results) {
+    if (action === "not-removed") {
+      sctx.log.warn(`  agent board folder is still in ${path}: remove ~/.agent-board from it by hand`);
+    }
+  }
+  return changed.length;
 }
 
 /** Finalize the sync: update manifest and save if needed. */
@@ -828,6 +856,7 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
 
   const { manifest, previousManagedKeys } = prepareSyncContext(ctx);
   const sctx: SyncHooksContext = {
+    state,
     quiet,
     verbose,
     dryRun,
@@ -982,9 +1011,10 @@ function hookIdentity(hook: ManagedHook): string {
 /** State hooks come first, so they lead each event:matcher group. A manifest
  *  hook is dropped only when a state hook has the same identity. */
 function mergeHooks(state: AgentBrewState, manifestHooks: ManagedHook[]): ManagedHook[] {
-  const stateHookIdentities = new Set((state.hooks ?? []).map(hookIdentity));
+  const stateHooks = liveStateHooks(state.hooks ?? []);
+  const stateHookIdentities = new Set(stateHooks.map(hookIdentity));
   const dedupedManifestHooks = manifestHooks.filter((h) => !stateHookIdentities.has(hookIdentity(h)));
-  return [...(state.hooks ?? []), ...dedupedManifestHooks];
+  return [...stateHooks, ...dedupedManifestHooks];
 }
 
 function prepareSyncContext(ctx: Partial<Context> | undefined): {

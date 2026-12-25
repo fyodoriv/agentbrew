@@ -1015,6 +1015,26 @@ export async function mcpToolsListHealthy(options: FetchMemoryMcpClientOptions =
   }
 }
 
+export type MemoryConnection = "ok" | "refused" | "failed";
+
+/** One handshake that tells a refused connection from a slow or broken answer. */
+export async function probeMemoryConnection(options: FetchMemoryMcpClientOptions = {}): Promise<MemoryConnection> {
+  try {
+    await performStreamableHttpHandshake({
+      url: options.url,
+      fetchImpl: options.fetchImpl,
+      timeoutMs: options.timeoutMs,
+      protocolVersion: "2025-06-18",
+      clientName: "agentbrew-memory",
+      clientVersion: "1",
+    });
+    return "ok";
+  } catch (error) {
+    const refused = error instanceof StreamableHttpError && error.networkCode === "ECONNREFUSED";
+    return refused ? "refused" : "failed";
+  }
+}
+
 export interface MemoryToolsListProbe {
   ok: boolean;
   /** Tries made, the passing one included. */

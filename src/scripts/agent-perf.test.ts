@@ -174,6 +174,51 @@ describe("attempts and blocked calls", () => {
     expect(brief).toContain("Blocked calls: 3 never ran (top: cd <path> 2x)");
   });
 
+  it("names the allowed forms of the installed guards only", () => {
+    writeRows([attempt("npx vitest", "b1")]);
+    const home = join(base, "home");
+    const bin = join(base, "bin");
+    const lib = join(home, ".claude", "codeassist", "hooks-scripts", "lib");
+    for (const made of [bin, lib]) mkdirSync(made, { recursive: true });
+    appendFileSync(join(bin, "heavy-run"), "");
+    const checkout = join(base, "alpha");
+    for (const made of ["hooks", join("src", "hooks")]) mkdirSync(join(checkout, made), { recursive: true });
+    appendFileSync(join(checkout, "hooks", "manifest.yaml"), "");
+    appendFileSync(join(checkout, "src", "hooks", "manifest.ts"), "");
+    const brief = (cwd = "/nowhere/alpha") => buildBrief({ project: "alpha" }, { ...ctx(), cwd, home, path: bin });
+
+    expect(brief()).toContain("Blocked calls: 1 never ran (top: npx vitest 1x).");
+    expect(brief()).not.toContain("A refusal drops");
+
+    const guards = [
+      "block-local-tests",
+      "require-heavy-run",
+      "detached-start-needs-watch",
+      "background-suite-fail-fast",
+      "no-git-add-all",
+    ];
+    appendFileSync(
+      join(home, ".claude", "settings.json"),
+      JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ command: guards.join(" ") }] }] } }),
+    );
+    const plain = brief();
+    expect(plain).toContain("heavy-run <cmd> for cargo test");
+    expect(plain).toContain("run_in_background, not nohup/&");
+    expect(plain).toContain("--bail=50/--maxfail=50");
+    expect(plain).toContain("git add <files>");
+    expect(plain).not.toContain("push for CI tests");
+    expect(plain).not.toContain("CI wait");
+
+    appendFileSync(join(lib, "ci-watch-fail-fast.sh"), "");
+    expect(brief()).toContain(
+      "background with timeout 2700000, not gh run watch/--watch: bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh <run|pr> --repo OWNER/REPO",
+    );
+
+    const inside = brief(join(checkout, "src"));
+    expect(inside).toContain("push for CI tests");
+    expect(inside.split("\n").length).toBeLessThanOrEqual(5);
+  });
+
   it("pairs a call whose completion row landed in another project (a cd into another repo)", () => {
     writeRows([
       // `cd ~/beta && rg …` starts in alpha; the completion row is written under beta.
@@ -444,6 +489,29 @@ describe("turn", () => {
     const turn = buildTurn("s1", { dir, nowMs: NOW });
 
     expect(turn).toMatchObject({ attempts: 3, blocked: 2, blockedKeys: [{ key: "cd <path>", count: 2 }] });
+  });
+
+  it("counts only refused main-chat calls, never one that can still run (issue 2802)", () => {
+    const now = { ts: at(1000) };
+    const helper = { ...now, agent: "general-purpose" };
+    writeRows([
+      ...["r1", "r2", "r3"].map((id) => attempt("npm test", id, helper)),
+      attempt("node agent-perf.mjs", "m1", now),
+      ...["d1", "d2", "d3"].flatMap((id) => [
+        attempt("git push", id, now),
+        { ...attempt("git push", id, now), ev: "denied" as const },
+      ]),
+    ]);
+
+    const turn = buildTurn("s1", { dir, nowMs: NOW });
+    expect(turn).toMatchObject({ attempts: 4, blocked: 3, blockedKeys: [{ key: "git push", count: 3 }] });
+
+    // At Stop the main chat has no running call, so an unfinished one was refused.
+    expect(buildTurn("s1", { dir, nowMs: NOW, stopped: true }).blocked).toBe(4);
+
+    const report = buildReport({ session: "s1" }, ctx());
+    expect(report).toMatchObject({ blocked: 4, subagentBlocked: 3 });
+    expect(formatReport(report)).toContain("Subagent calls that never ran or still run: 3.");
   });
 });
 

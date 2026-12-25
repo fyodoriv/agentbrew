@@ -45,7 +45,7 @@ import { registerOpsCommands } from "./commands/cli-ops.js";
 import { registerSkillsCommands } from "./commands/cli-skills.js";
 import { registerSyncSubcommands } from "./commands/cli-sync-subcommands.js";
 import { ConfigError, errorMessage } from "./core/errors.js";
-import { recordEvent, storyForCommand } from "./core/events.js";
+import { recordEvent, storyForCommand, takeFinding } from "./core/events.js";
 import { syncGain, targetedAgentCount } from "./core/gains.js";
 import { installOutputRedaction } from "./core/redact-output.js";
 import { printMotd } from "./motd.js";
@@ -145,7 +145,7 @@ function configureProgramRoot(program: Command): void {
         (command) => command.name() === childToken || command.aliases().includes(childToken),
       );
       const route = `${subcommandName} ${nestedCommand?.name() ?? ""}`;
-      const dataOnStdout = route === "env sanitize" || route === "plugin migrate";
+      const dataOnStdout = ["env sanitize", "plugin migrate", "agentfile merge-keys"].includes(route);
       if (!isJson && subcommandName !== "sync") {
         printMotd(subcommandName, dataOnStdout ? console.error : console.log);
       }
@@ -305,7 +305,7 @@ async function runPreparedSync(options: SyncCommandOptions, agentfileBaseDir?: s
   await handleSyncFirstRun(options);
 
   const installAgentfileItems = shouldInstallAgentfileItems(options.only);
-  await handleSyncAgentfile(options, installAgentfileItems, syncModules, agentfileBaseDir);
+  const requestedSkills = await handleSyncAgentfile(options, installAgentfileItems, syncModules, agentfileBaseDir);
   await handleSyncRecommended(options);
 
   const runnerOpts = {
@@ -317,6 +317,7 @@ async function runPreparedSync(options: SyncCommandOptions, agentfileBaseDir?: s
     ...(agentfileBaseDir && { agentfileBaseDir }),
     authoritative: options.prune !== false,
     ...(syncModules && { syncModules }),
+    ...(requestedSkills?.length && { requestedSkills }),
   };
 
   if (options.sequential) {
@@ -361,6 +362,7 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deplo
       ...(options.only ? { only: options.only } : {}),
       ...(applied?.skillsToInstall.length ? { requestedSkills: applied.skillsToInstall } : {}),
     });
+    await warnMissingSkillsAfterPull(applied, options);
     return "deployed";
   }
   return undefined;
@@ -400,6 +402,13 @@ async function installAgentfileItemsBeforePull(applied: AppliedAgentfile, option
     await catalogInstall(skillName, { skillOnly: true });
   }
   if (applied.recommendedRequested && !options.only) await catalogInstall(undefined, { recommended: true });
+}
+
+/** `--pull` does not reach the sync runner, so it checks the listed skills itself (#2776). */
+async function warnMissingSkillsAfterPull(applied: AppliedAgentfile, options: SyncCommandOptions): Promise<void> {
+  if (options.dryRun || !shouldInstallAgentfileItems(options.only)) return;
+  const { warnMissingSkills } = await import("./sync/missing-skills.js");
+  warnMissingSkills(applied?.requestedSkills ?? []);
 }
 
 /** Fail closed when a locked source or plugin drifted (issue #208, S1/S2). */
@@ -448,10 +457,10 @@ async function handleSyncAgentfile(
   installAgentfileItems: boolean,
   syncModules?: readonly string[],
   agentfileBaseDir?: string,
-): Promise<void> {
-  if (!options.agentfile) return;
+): Promise<string[] | undefined> {
+  if (!options.agentfile) return undefined;
   if (agentfileBaseDir && !options.dryRun) mkdirSync(agentfileBaseDir, { recursive: true, mode: 0o700 });
-  await applyAgentfileAndInstall(options.agentfile, {
+  return applyAgentfileAndInstall(options.agentfile, {
     installRequestedItems: installAgentfileItems,
     dryRun: options.dryRun,
     // `--no-prune` must also stop the Agentfile apply from pruning state-backed lists.
@@ -599,7 +608,7 @@ let openCommand: { command: string; leaf: string; started: number } | undefined;
 let exitGuardSet = false;
 
 /** Write the open command's event, at most once per run. */
-function closeCommandEvent(ok: boolean): void {
+function closeCommandEvent(ok: boolean, finding = false): void {
   const open = openCommand;
   if (!open) return;
   openCommand = undefined;
@@ -607,8 +616,9 @@ function closeCommandEvent(ok: boolean): void {
     event: "command",
     command: open.command,
     story: storyForCommand(open.command),
-    ok,
+    ok: ok || finding,
     ms: Date.now() - open.started,
+    finding,
   });
 }
 
@@ -653,13 +663,15 @@ function recordCommandEvents(program: Command): void {
       exitGuardSet = true;
       process.on("exit", recordCommandEventAtExit);
     }
+    takeFinding();
     openCommand = { command: top.name(), leaf: action.name(), started: Date.now() };
   });
   program.hook("postAction", async (_root, action) => {
     let top = action;
     while (top.parent && top.parent !== program) top = top.parent;
     const command = top.name();
-    closeCommandEvent(!process.exitCode);
+    // Only the finding's own exit code 1 counts as ok; the exit listener never does, so a crash stays a failure.
+    closeCommandEvent(!process.exitCode, takeFinding() && process.exitCode === 1);
     // The daily send runs in a process of its own; the command does not wait for it.
     (await import("./core/telemetry-auto.js")).startDailySend({ command, argv: process.argv.slice(2) });
     // A person at a terminal who has not answered may get the telemetry question (never with --json, help, or completion).

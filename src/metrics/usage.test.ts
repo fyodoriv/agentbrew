@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { collectUsageMetrics, renderUsageShare, renderUsageText, shareStepKey } from "./usage.js";
+import { collectHookStats, collectUsageMetrics, renderUsageShare, renderUsageText, shareStepKey } from "./usage.js";
 
 const NOW = Date.parse("2026-10-16T12:00:00.000Z");
 const roots: string[] = [];
@@ -43,6 +43,8 @@ function fakeHome(): string {
       decision("selectors-pure", "block", "2026-10-15T10:00:00.000Z", ""),
     ].join("\n"),
   );
+  // A rotated log counts too; its rows still pass the window filter.
+  writeFileSync(join(cache, "hook-decisions.2026-10-15.jsonl"), decision("rotated-hook", "warn"));
   writeFileSync(
     join(cache, "mcp-health.json"),
     JSON.stringify({
@@ -72,6 +74,22 @@ describe("agentbrew metrics", () => {
     expect(metrics.hooks.top.map((s) => s.hookId)).not.toContain("selectors-pure");
   });
 
+  it("counts the hooks that the native runner stopped as late", () => {
+    const home = mkdtempSync(join(tmpdir(), "usage-late-"));
+    roots.push(home);
+    const log = join(home, "hook-decisions.jsonl");
+    const row = (reason: string) =>
+      JSON.stringify({
+        timestamp: new Date(NOW).toISOString(),
+        hookId: "no-git-add-all",
+        decision: "block",
+        reason,
+        sessionId: "s-1",
+      });
+    writeFileSync(log, `${row("late: no answer in 50 s (limit 60 s)")}\n${row("git add -A")}\n`);
+    expect(collectHookStats(log, NOW - 1000)).toMatchObject({ decisions: 2, blocks: 2, late: 1 });
+  });
+
   it("collects agent time, hook decisions in the window, and MCP health from local logs", async () => {
     const metrics = await collectUsageMetrics({
       home: fakeHome(),
@@ -82,7 +100,7 @@ describe("agentbrew metrics", () => {
       perfScript: join(import.meta.dirname, "..", "..", "templates", "scripts", "agent-perf.mjs"),
     });
     expect(metrics.agentTime).toMatchObject({ available: true, toolMs: 152_000, calls: 3, failures: 1 });
-    expect(metrics.hooks).toMatchObject({ available: true, decisions: 3, blocks: 2 });
+    expect(metrics.hooks).toMatchObject({ available: true, decisions: 4, blocks: 2, warns: 1 });
     expect(metrics.mcp).toEqual({ available: true, ok: 1, failing: 1, failingNames: ["corp-internal-mcp"] });
     expect(renderUsageText(metrics)).toContain("nothing is uploaded");
   });

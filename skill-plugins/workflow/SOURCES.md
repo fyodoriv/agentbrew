@@ -34,8 +34,8 @@ third-party equivalent in the current source inventory:
 `analyze`, `browser-forms`, `caveman`, `cli-design`, `companion-competitor-watch`,
 `companion-docs-sync`, `companion-researcher`, `companion-skill-curate`,
 `companion-task-groom`, `companion-test-gaps`, `confirm-setup-works`, `failure-modes`, `git-diagnose-codebase`,
-`grind`, `handoff`, `karpathy-disciplines`, `local-llm-warmup`, `markdown-for-gdoc`, `perf-review`, `pre-register`, `project-audit`, `quota-sprint`, `readme`,
-`report-upstream`, `rfc`, `rule-to-lint`, `run-goal`, `sourced-calculations`, `split-roles`, `strategic-review`, `sweep`, `task-command-center`,
+`agent-board`, `grind`, `handoff`, `karpathy-disciplines`, `local-llm-warmup`, `markdown-for-gdoc`, `perf-review`, `pre-register`, `project-audit`, `quota-sprint`, `readme`,
+`report-upstream`, `rfc`, `rule-to-lint`, `run-goal`, `sourced-calculations`, `split-roles`, `strategic-review`, `sweep`, `task-claim`, `task-command-center`,
 `to-issues`, `ubiquitous-language`, `watch-issues`, and `wrap-up`.
 
 `pre-register`, `split-roles`, `failure-modes`, and `rule-to-lint` adapt rules that the

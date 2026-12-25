@@ -13,6 +13,14 @@ import {
   resolveAgentfileMcp,
   validateAgentfileMcp,
 } from "./agentfile.js";
+import {
+  agentfileOwner,
+  hookOwners,
+  isDeletedAgentfile,
+  mergeDeclaredHooks,
+  releaseDeletedAgentfiles,
+  standardAgentfilePath,
+} from "./agentfile-hooks.js";
 import { mergeStateSkillDirectories } from "./agentfile-skill-directories.js";
 import { loadCatalog } from "./catalog/types.js";
 import { MEMORY_MANAGED_SERVER_NAME } from "./memory/constants.js";
@@ -20,6 +28,7 @@ import { ensureMemoryMcpServer, mergeMemoryPackPaths } from "./memory/enable.js"
 import { resolveMemoryPackPaths } from "./memory/pack-paths.js";
 import { SHARED_RULES_PATH } from "./paths.js";
 import { stripRulesDuplicatingExisting } from "./rules-hygiene.js";
+import { offSkillKeys } from "./skills-off.js";
 import {
   backsHandInstalledSkill,
   pruneDroppedAgentfileSkills,
@@ -41,6 +50,8 @@ export interface ApplyAgentfileResult {
   commandDirsAdded: string[];
   agentDirsAdded: string[];
   skillsToInstall: string[];
+  /** Every name under `skills:`, known or not, for the check after sync. */
+  requestedSkills?: string[];
   rulesUpdated: boolean;
   hooksUpdated: boolean;
   recommendedRequested: boolean;
@@ -70,6 +81,8 @@ interface ApplyAgentfileOptions {
   agentfileBaseDir?: string;
   dryRun?: boolean;
   stateOverride?: AgentBrewState;
+  /** The caller checks `requestedSkills` after sync, so give no unknown-skill warning now. */
+  checksSkillsAfterSync?: boolean;
 }
 
 function cloneStateForDryRun(state: AgentBrewState): AgentBrewState {
@@ -256,20 +269,21 @@ function normalizeAgentfileSourceUrl(sourceUrl: string, baseDir: string): string
   return sourceUrl;
 }
 
+/** True when a `skills:` name is a catalog skill or a built-in one. */
+export function isKnownAgentfileSkill(name: string): boolean {
+  const agentBrewDir = process.env.AGENTBREW_DIR ?? resolve(join(fileURLToPath(import.meta.url), "..", ".."));
+  return (
+    loadCatalog().skills.some((skill) => skill.name === name) ||
+    existsSync(join(agentBrewDir, "skill-plugins", "dev", name, "SKILL.md"))
+  );
+}
+
 /** Collect catalog skills from Agentfile that need installing. */
 function collectAgentfileSkills(agentfile: { skills?: string[] }, quiet: boolean): string[] {
-  if (!agentfile.skills) return [];
-
-  const catalog = loadCatalog();
-  const catalogSkillNames = new Set(catalog.skills.map((s) => s.name));
-  const agentBrewDir = process.env.AGENTBREW_DIR ?? resolve(join(fileURLToPath(import.meta.url), "..", ".."));
-  const builtinSkillRoot = join(agentBrewDir, "skill-plugins", "dev");
   const result: string[] = [];
 
-  for (const skillName of agentfile.skills) {
-    if (catalogSkillNames.has(skillName)) {
-      result.push(skillName);
-    } else if (existsSync(join(builtinSkillRoot, skillName, "SKILL.md"))) {
+  for (const skillName of agentfile.skills ?? []) {
+    if (isKnownAgentfileSkill(skillName)) {
       result.push(skillName);
     } else if (!quiet) {
       console.warn(chalk.yellow(`  ⚠ Unknown skill in Agentfile: ${skillName}`));
@@ -502,7 +516,6 @@ function toManagedHook(entry: AgentfileHookEntry): ManagedHook {
   return hook;
 }
 
-/** Merge hooks from Agentfile into state. Returns true if state changed. */
 /** Flip `detected: false` on any state.agents entry whose name is in
  *  `agentfile.excludeAgents`. Returns the list of names actually flipped
  *  (i.e., previously detected and now excluded) so the caller can report it. */
@@ -554,6 +567,31 @@ function mergeAgentfileAiderReadSkills(agentfile: { aiderReadSkills?: string[] }
   return true;
 }
 
+/** An emptied or mistyped list turns skills on: say which, so it is seen. */
+function warnSkillsTurnedOn(
+  before: Record<string, string> | undefined,
+  after: Record<string, string> | undefined,
+): void {
+  const stillOff = offSkillKeys({ skillsOff: after });
+  const on = Object.keys(before ?? {}).filter((name) => !stillOff.has(name.toLowerCase()));
+  if (on.length > 0) console.warn(chalk.yellow(`  ! skillsOff: turning on again: ${on.join(", ")}`));
+}
+
+/** `skillsOff` is a machine choice: only the authoritative Agentfile sets it,
+ *  and that file replaces the whole list, so a deleted line turns a skill on. */
+function mergeAgentfileSkillsOff(
+  agentfile: Agentfile,
+  state: AgentBrewState,
+  options: ApplyAgentfileOptions | undefined,
+): boolean {
+  if (!options?.authoritative || !preparesAgentfileContent(options, "skills")) return false;
+  const next = Object.keys(agentfile.skillsOff ?? {}).length ? agentfile.skillsOff : undefined;
+  if (JSON.stringify(state.skillsOff) === JSON.stringify(next)) return false;
+  if (!options.dryRun) warnSkillsTurnedOn(state.skillsOff, next);
+  state.skillsOff = next;
+  return true;
+}
+
 /** Merge optional memory runtime toggle and discovered pack paths into state. */
 function mergeAgentfileMemory(
   agentfile: { memory?: { enabled?: boolean }; memoryPacks?: string[] },
@@ -583,41 +621,37 @@ function mergeAgentfileMemory(
   return changed;
 }
 
-function mergeAgentfileHooks(agentfile: { hooks?: AgentfileHookEntry[] }, state: AgentBrewState): boolean {
-  if (!agentfile.hooks?.length) return false;
-
-  const desired = agentfile.hooks.map(toManagedHook);
+/** Record the hooks the Agentfile at `file` declares, next to the hooks of others. Returns true if state changed. */
+function mergeAgentfileHooks(
+  agentfile: { hooks?: AgentfileHookEntry[] },
+  state: AgentBrewState,
+  file: string,
+  release: boolean,
+): boolean {
   const existing = state.hooks ?? [];
-
-  // Compare whole hook entries; only the matcher is normalized (absent means "*").
-  const hookKey = (h: ManagedHook): string =>
-    JSON.stringify([
-      h.event,
-      h.matcher ?? "*",
-      h.type,
-      h.command,
-      h.prompt,
-      h.timeout,
-      h.agents,
-      h.async,
-      h.asyncRewake,
-      h.once,
-      h.if,
-      h.statusMessage,
-    ]);
-  const existingKeys = new Set(existing.map(hookKey));
-  const desiredKeys = new Set(desired.map(hookKey));
-
-  // Check if anything changed
-  const same =
-    existing.length === desired.length &&
-    desired.every((d) => existingKeys.has(hookKey(d))) &&
-    existing.every((e) => desiredKeys.has(hookKey(e)));
-
-  if (same) return false;
-
-  state.hooks = desired;
+  const desired = (agentfile.hooks ?? []).map(toManagedHook);
+  const next = mergeDeclaredHooks(existing, desired, file, release);
+  if (JSON.stringify(next) === JSON.stringify(existing)) return false;
+  state.hooks = next;
   return true;
+}
+
+/** The file that owns the applied hooks. */
+function hookOwnerFile(directoryOrPath: string, options: ApplyAgentfileOptions | undefined): string {
+  const isFile = directoryOrPath.endsWith(".yaml") || directoryOrPath.endsWith(".yml");
+  if (!isFile) return standardAgentfilePath(directoryOrPath);
+  // A workspace `--only` run reads a temporary copy: name it as the full sync names the merged file.
+  const base = options?.agentfileBaseDir;
+  return agentfileOwner(base ? join(base, basename(directoryOrPath)) : directoryOrPath);
+}
+
+/** A deleted Agentfile declares no hooks any more. */
+function releaseHooksOfDeletedAgentfile(directory: string, options: ApplyAgentfileOptions | undefined): void {
+  if (options?.dryRun || options?.pruneOwnedDirs === false || !preparesAgentfileContent(options ?? {}, "hooks")) return;
+  const state = options?.stateOverride ?? loadState();
+  if (!state?.hooks?.some((hook) => hookOwners(hook)?.some((owner) => isDeletedAgentfile(owner, directory)))) return;
+  state.hooks = releaseDeletedAgentfiles(state.hooks, directory);
+  saveState(state);
 }
 
 /** Log the summary of Agentfile application to console. */
@@ -734,8 +768,10 @@ function prepareSelectedAgentfileState(
   agentfile: Agentfile,
   state: AgentBrewState,
   options: ApplyAgentfileOptions | undefined,
+  hookFile: string,
 ) {
   const quiet = options?.quiet ?? false;
+  const release = options?.pruneOwnedDirs !== false;
   const mcpSelected = preparesAgentfileContent(options, "mcp");
   if (mcpSelected && !quiet) {
     for (const warning of validateAgentfileMcp(agentfile)) {
@@ -748,7 +784,8 @@ function prepareSelectedAgentfileState(
   if (!quiet) printDeclinedMcp(mcp.declined);
   return {
     mcp,
-    hooksUpdated: preparesAgentfileContent(options, "hooks") && mergeAgentfileHooks(agentfile, state),
+    hooksUpdated:
+      preparesAgentfileContent(options, "hooks") && mergeAgentfileHooks(agentfile, state, hookFile, release),
     defaultModelUpdated: preparesAgentfileContent(options, "models") && mergeAgentfileDefaultModel(agentfile, state),
   };
 }
@@ -769,7 +806,10 @@ function prepareSelectedAgentfileDirectories(
     agentDirs: preparesAgentfileContent(options, "agents")
       ? mergeAgentfileAgentDirs(agentfile, state, baseDir, prune)
       : { added: [], changed: false },
-    skillsToInstall: skillsSelected ? collectAgentfileSkills(agentfile, options?.quiet ?? false) : [],
+    skillsToInstall: skillsSelected
+      ? collectAgentfileSkills(agentfile, Boolean(options?.quiet || options?.checksSkillsAfterSync))
+      : [],
+    requestedSkills: skillsSelected ? (agentfile.skills ?? []) : [],
   };
 }
 
@@ -803,22 +843,25 @@ export function applyAgentfile(
   const rulesSelected = selectedSyncModule(options, "rules");
 
   const loaded = loadAgentfileAndState(directoryOrPath, options);
-  if (!loaded) return undefined;
+  if (!loaded) {
+    releaseHooksOfDeletedAgentfile(directoryOrPath, options);
+    return undefined;
+  }
 
   const { agentfile, baseDir } = loaded;
   const state = options?.stateOverride ?? (dryRun ? cloneStateForDryRun(loaded.state) : loaded.state);
 
-  const { mcp, hooksUpdated, defaultModelUpdated } = prepareSelectedAgentfileState(agentfile, state, options);
+  const { mcp, hooksUpdated, defaultModelUpdated } = prepareSelectedAgentfileState(
+    agentfile,
+    state,
+    options,
+    hookOwnerFile(directoryOrPath, options),
+  );
   const sourcesAdded = preparesAgentfileContent(options, "skills")
     ? mergeAgentfileSources(agentfile, state, authoritative, baseDir)
     : [];
-  const { skillDirsChanged, commandDirs, agentDirs, skillsToInstall } = prepareSelectedAgentfileDirectories(
-    agentfile,
-    state,
-    baseDir,
-    pruneOwnedDirs,
-    options,
-  );
+  const { skillDirsChanged, commandDirs, agentDirs, skillsToInstall, requestedSkills } =
+    prepareSelectedAgentfileDirectories(agentfile, state, baseDir, pruneOwnedDirs, options);
   const previousRuleOwners = JSON.stringify([state.agentfileRuleOwners, state.agentfileRuleHashes]);
   const rulesUpdated = rulesSelected && mergeAgentfileRules(agentfile, baseDir, dryRun, state);
   const ruleOwnersChanged =
@@ -829,6 +872,7 @@ export function applyAgentfile(
     preparesAgentfileContent(options, "instructions") && mergeAgentfileAiderReadSkills(agentfile, state);
   const memoryUpdated = mergeAgentfileMemory(agentfile, state, baseDir, preparesAgentfileContent(options, "mcp"));
   const agentfileSkillsChanged = pruneAgentfileSkills(agentfile, state, dryRun, quiet, options);
+  const skillsOffChanged = mergeAgentfileSkillsOff(agentfile, state, options);
 
   const result: ApplyAgentfileResult = {
     serversAdded: mcp.added,
@@ -838,6 +882,7 @@ export function applyAgentfile(
     commandDirsAdded: commandDirs.added,
     agentDirsAdded: agentDirs.added,
     skillsToInstall,
+    requestedSkills,
     rulesUpdated,
     hooksUpdated,
     recommendedRequested: agentfile.recommended ?? false,
@@ -862,7 +907,8 @@ export function applyAgentfile(
     defaultModelUpdated ||
     aiderReadSkillsUpdated ||
     memoryUpdated ||
-    agentfileSkillsChanged;
+    agentfileSkillsChanged ||
+    skillsOffChanged;
 
   saveAndReportAgentfileResult(result, state, stateChanged, quiet, dryRun);
 

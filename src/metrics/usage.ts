@@ -3,7 +3,7 @@
  * machine. It reads local logs that agentbrew already writes and
  * uploads nothing:
  *   - the agent perf log (perf-record hooks) through agent-perf.mjs,
- *   - the hook decision log (~/.cache/agentbrew/hook-decisions.jsonl),
+ *   - the hook decision log (~/.cache/agentbrew/hook-decisions*.jsonl),
  *   - the MCP health snapshot (~/.cache/agentbrew/mcp-health.json),
  *   - the content-free event log, for the estimated time saved (core/gains.ts).
  *
@@ -11,9 +11,9 @@
  * or PR. It holds only aggregates: no project names, paths, session ids,
  * prompts, or hook reasons.
  */
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir, platform, release } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { type GainSummary, gainLine, summarizeGains } from "../core/gains.js";
 import { logSkipped } from "../core/logger.js";
@@ -53,7 +53,8 @@ export interface UsageMetrics {
     blockedCalls: number;
     topSteps: StepStat[];
   };
-  hooks: { available: boolean; decisions: number; blocks: number; warns: number; top: HookStat[] };
+  /** `late`: hooks that the native runner stopped at its deadline. */
+  hooks: { available: boolean; decisions: number; blocks: number; warns: number; late: number; top: HookStat[] };
   mcp: { available: boolean; ok: number; failing: number; failingNames: string[] };
   /** Estimated time saved in the window (sync and repair events). An estimate, not a measurement. */
   gains: GainSummary;
@@ -131,6 +132,7 @@ function readTail(path: string, maxBytes: number): string {
 interface HookRow {
   hookId: string;
   decision?: string;
+  late: boolean;
 }
 
 /**
@@ -141,23 +143,45 @@ interface HookRow {
 function parseHookRow(line: string, sinceMs: number): HookRow | undefined {
   if (!line) return undefined;
   try {
-    const row = JSON.parse(line) as { timestamp?: string; hookId?: string; decision?: string; sessionId?: string };
+    const row = JSON.parse(line) as {
+      timestamp?: string;
+      hookId?: string;
+      decision?: string;
+      reason?: string;
+      sessionId?: string;
+    };
     const ts = Date.parse(row.timestamp ?? "");
     if (!row.hookId || !row.sessionId || Number.isNaN(ts) || ts < sinceMs) return undefined;
-    return { hookId: row.hookId, decision: row.decision };
+    return { hookId: row.hookId, decision: row.decision, late: row.reason?.startsWith("late: ") ?? false };
   } catch {
     return undefined;
   }
 }
 
+/** The live hook log and each rotated `<name>.<date>.jsonl` with a write inside the window. */
+function hookLogFiles(path: string, sinceMs: number): string[] {
+  const dir = dirname(path);
+  if (!existsSync(dir)) return [];
+  const live = basename(path);
+  const stem = `${basename(path, ".jsonl")}.`;
+  return readdirSync(dir)
+    .filter((name) => name.startsWith(stem) && /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name.slice(stem.length)))
+    .filter((name) => (statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0) >= sinceMs)
+    .concat(existsSync(path) ? [live] : [])
+    .map((name) => join(dir, name));
+}
+
 export function collectHookStats(path: string, sinceMs: number): UsageMetrics["hooks"] {
-  if (!existsSync(path)) return { available: false, decisions: 0, blocks: 0, warns: 0, top: [] };
+  const files = hookLogFiles(path, sinceMs);
+  if (!files.length) return { available: false, decisions: 0, blocks: 0, warns: 0, late: 0, top: [] };
   const byHook = new Map<string, HookStat>();
   let decisions = 0;
-  for (const line of readTail(path, HOOK_LOG_TAIL_BYTES).split("\n")) {
+  let late = 0;
+  for (const line of files.flatMap((file) => readTail(file, HOOK_LOG_TAIL_BYTES).split("\n"))) {
     const row = parseHookRow(line, sinceMs);
     if (!row) continue;
     decisions += 1;
+    if (row.late) late += 1;
     const stat = byHook.get(row.hookId) ?? { hookId: row.hookId, block: 0, warn: 0, other: 0 };
     if (row.decision === "block") stat.block += 1;
     else if (row.decision === "warn") stat.warn += 1;
@@ -174,6 +198,7 @@ export function collectHookStats(path: string, sinceMs: number): UsageMetrics["h
     decisions,
     blocks: stats.reduce((n, s) => n + s.block, 0),
     warns: stats.reduce((n, s) => n + s.warn, 0),
+    late,
     top,
   };
 }
@@ -252,6 +277,7 @@ export function renderUsageText(m: UsageMetrics): string {
   lines.push("");
   if (m.hooks.available) {
     lines.push(`Hook decisions: ${m.hooks.decisions} (${m.hooks.blocks} blocked, ${m.hooks.warns} warned)`);
+    if (m.hooks.late) lines.push(`  ${m.hooks.late} stopped for passing the time limit`);
     for (const hook of m.hooks.top.slice(0, 5)) {
       lines.push(`  ${hook.hookId}: ${hook.block} blocked, ${hook.warn} warned`);
     }
@@ -344,7 +370,7 @@ export function renderUsageShare(
   lines.push("", "### Hooks", "");
   if (m.hooks.available) {
     lines.push(
-      `${m.hooks.decisions} decisions; ${m.hooks.blocks} blocked; ${m.hooks.warns} warned.`,
+      `${m.hooks.decisions} decisions; ${m.hooks.blocks} blocked; ${m.hooks.warns} warned; ${m.hooks.late} late.`,
       "",
       "| Hook | Blocked | Warned |",
       "|---|---|---|",

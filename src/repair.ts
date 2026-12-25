@@ -47,6 +47,7 @@ import { syncModels } from "./sync/model-sync.js";
 import { syncRules } from "./sync/rules-sync.js";
 import { cleanBrokenSymlinksGlobally, syncSkills } from "./sync/skills-sync.js";
 import { ICON_ERROR, ICON_SUCCESS } from "./ui/output.js";
+import { maybeWorkMachinePickup } from "./work-machine-pickup.js";
 
 /** Drift types whose only remediation is user action (sync can't help). */
 const USER_ACTION_TYPES: ReadonlySet<DriftItem["type"]> = new Set(["mcp-env-vars", "skill-validity"]);
@@ -298,4 +299,7 @@ async function runFix(started: number): Promise<void> {
 
   // Opt-in weekly metrics share (#346). Off unless `metrics share --schedule weekly`.
   maybeScheduledShare();
+
+  // Opt-in (#2682): off unless `config set workMachinePickup on`.
+  maybeWorkMachinePickup(state);
 }

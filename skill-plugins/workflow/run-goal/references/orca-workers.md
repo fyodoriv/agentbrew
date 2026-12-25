@@ -3,8 +3,9 @@
 Read this when a goal or a task runs inside Orca, a multi-agent IDE. Orca
 workers are agents in their own worktrees that report back to you.
 
-Contents: Pick the route first · Goals on the Orca route · Worker models · Start recipes ·
-Fan-out lessons · Disagreement · Quota limits · Ledger · Finished worktrees ·
+Contents: Pick the route first · Goals on the Orca route · Worker models · Stop lines · Start recipes ·
+Fan-out lessons · Disagreement · Quota limits · Coordinator handoff ·
+Finished worker chats · Ledger · Finished worktrees ·
 Liveness, restarts, and other repos · Tasks (grind, watch-issues)
 
 ## Pick the route first
@@ -103,6 +104,42 @@ effort apply to `claude` only. For `kimi` or `codex`, drop `--model` and
 workers: they stay on cheap model families
 ([goal judges](goal-judges.md)).
 
+## Stop lines
+
+A job that hits a weekly limit is cut in the middle. So each worker start reads
+the meter first, with the `quota-sprint` skill's readers. Define `stop_line` in
+the same shell, and run it outside the agent sandbox, like the Orca calls.
+
+```sh
+# orca-stop-line
+stop_lines="${stop_lines:-$HOME/.config/agentbrew/installed-skills/quota-sprint/scripts/stop_lines.py}"
+stop_line() { # agent brief [--reviewer] [--after-reset]
+  if [ -r "$stop_lines" ]; then
+    agent=$1 file=$2; shift 2
+    python3 -B "$stop_lines" --agent "$agent" --brief "$file" "$@"
+  else echo "quota-sprint is not installed: no stop line check"; fi
+}
+```
+
+| Agent | No new worker | Running worker at 95% |
+| --- | --- | --- |
+| Codex, Kimi | at 90%, or with an unreadable meter | saves a handoff and ends |
+| Claude | never | saves a handoff and goes on, up to 100% |
+
+The lines apply to the weekly and monthly windows, not the Fable weekly one.
+
+- Exit 3 means: start nothing for that agent. The output names another agent.
+  Use it, or park the task when no agent has room.
+- A running Codex or Kimi worker with an unreadable meter goes on, and the
+  check tells it to save its work and check again outside the sandbox.
+- A start sets `## Stop line` in the brief, and replaces an earlier one. It
+  tells the worker to check its meter with `--running` and what a handoff is.
+- For a review brief, add `--reviewer`: its handoff is a report, with no
+  commit or push. Add it in the planner recipe too when that worker reviews.
+- You reset a limit by hand and the check still refuses on an old or missing
+  reading: add `--after-reset`. A current reading over the line still refuses.
+- A sprint keeps its own [pacing](../../quota-sprint/SKILL.md#ai-distribution-of-work).
+
 ## Start recipes
 
 Write each brief to a file outside every worktree a worker may remove.
@@ -110,12 +147,14 @@ A writer brief holds the task, the base commit, and the delivery rules.
 It also says: start a test server on a free port, never on the app's own
 port, and stop it before you report. One worker's server held the owner's
 app port with made-up data for 5 hours.
+Every recipe needs the `orca-stop-line` block ([Stop lines](#stop-lines)).
 Every recipe with a model or effort needs the `orca-models` block
 ([Worker models](#worker-models)) in the same shell first. Without it, the
 recipe stops with `no worker model`.
 
 ```sh
 # orca-start-writer (run orca-models first)
+stop_line claude "$brief" &&
 "$orca" orchestration worker-start --environment local --worktree new-child \
   --agent claude --model "${implementerModel:?no worker model}" --effort "${implementerEffort:?no worker effort}" \
   --spec-file "$brief" --json
@@ -127,6 +166,7 @@ to diff (`git diff <base>..<head>`).
 
 ```sh
 # orca-start-reviewer
+stop_line codex "$review_brief" --reviewer &&
 "$orca" orchestration worker-start --environment local \
   --worktree "path:$writer_worktree" \
   --agent codex --spec-file "$review_brief" --json
@@ -137,6 +177,7 @@ planner pair:
 
 ```sh
 # orca-start-planner (run orca-models first)
+stop_line claude "$plan_brief" &&
 "$orca" orchestration worker-start --environment local --worktree new-child \
   --agent claude --model "${plannerModel:?no worker model}" --effort "${plannerEffort:?no worker effort}" \
   --spec-file "$plan_brief" --json
@@ -146,11 +187,13 @@ An implementer in a worktree of its own, outside a Run:
 
 ```sh
 # orca-create-implementer (run orca-models first)
+stop_line claude "$brief" &&
 "$orca" worktree create --name "$worker_name" --agent claude \
   --model "${implementerModel:?no worker model}" --effort "${implementerEffort:?no worker effort}" \
   --prompt "$(cat "$brief")" --json
 ```
 
+For another `--agent`, pass the same agent to `stop_line`.
 Use the `orchestration` skill's placement rules for folders and other repos.
 
 ## Fan-out lessons
@@ -205,6 +248,107 @@ When an agent reports a usage limit:
    [--reset-at <ISO time>]`, and each restart with `orca-ledger.py resume
    --task <id>`. While parked, the other agent and local models keep the
    unblocked work moving.
+
+## Coordinator handoff
+
+A chat that runs for days compacts many times, and each compaction drops
+detail. **Hand off after 3 compactions, but never before the chat is 12 hours
+old.** Then start a fresh chat. This holds for every coordinator, on either
+route. The age limit allows at most 2 handoffs a day. An owner who asks for a
+handoff gets one at any age. Hand off earlier when the chat cannot continue, or
+cannot rebuild its state from the contract and the state file.
+
+The count alone was too eager. In two coordinator chats on 2026-12-24, one
+compaction came about every 23 minutes, so a handoff came about every 80
+minutes. Each one also makes the owner set the `/goal` again.
+
+After each compaction, read the count and the age:
+
+```sh
+# coordinator-compactions: prints this chat's compactions and its age in hours
+log=""
+if [ -n "${CODEX_THREAD_ID:-}" ]; then
+  log="$(find "${CODEX_HOME:-$HOME/.codex}/sessions" -name "rollout-*$CODEX_THREAD_ID.jsonl" 2>/dev/null | head -n 1)"
+  mark='"type":"compacted"'
+elif [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
+  log="$(find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" -name "$CLAUDE_CODE_SESSION_ID.jsonl" 2>/dev/null | head -n 1)"
+  mark='"subtype":"compact_boundary"'
+fi
+if [ -n "$log" ]; then
+  count="$(grep -cF -- "$mark" "$log" || true)"
+  age="$(grep -m 1 -oE '"timestamp":"[^"]+"' "$log" | head -n 1 | cut -d '"' -f 4 |
+    jq -rR 'sub("\\.[0-9]+"; "") | (now - fromdateiso8601) / 3600 | floor' 2>/dev/null)"
+  echo "compactions=$count age_hours=${age:-unknown}"
+else echo unknown; fi
+```
+
+On `unknown`, add one line to the goal log after each compaction and count
+those lines. When the age is `unknown`, alone or with the count, take it from
+the time the chat started or took over.
+
+### Keep the context small
+
+A full context was about 316,000 tokens. The fixed start took about a quarter
+of it. Output of `git diff`, `git show` and `git log` took about a sixth, and
+other command output about as much. So a coordinator:
+
+- **Reads no large worker patches.** Use `git diff --stat` and
+  `git log --oneline -n 20`. A reviewer worker reads the diff and reports the
+  findings. Still read the diff of your own edits and of small fix rounds, and
+  run the leak check before a push.
+- **Caps every command.** Ask for the fields you need (`gh ... --json` with
+  `--jq`). Send long output to a file, then search it or read its last lines.
+- **Searches long files.** Do not read a handoff detail file or a log whole.
+- **Keeps a short state file** next to the goal contract. After a compaction,
+  read that file and the contract, not the old handoffs.
+
+### Hand off
+
+With fewer than 3 compactions, or under 12 hours, carry on, unless the owner
+asks or the chat meets the earlier-handoff case above. When a handoff is due,
+start no new worker. Finish the step in hand. On the native route, subagents
+belong to this chat: wait for every running subagent to report before you end.
+Then:
+
+1. Write the handoff with the `handoff` skill, and follow its coordinator
+   list.
+2. Start the fresh chat, outside the agent sandbox. Run the `orca-models`
+   block first; for a Claude coordinator:
+   `"$orca" agent launch --agent claude --model "${plannerModel:?no worker model}" --effort "${plannerEffort:?no worker effort}" --prompt "First run $orca orchestration run-use --id <run id>. Then read <handoff path> and continue as coordinator" --json`.
+   A Codex coordinator passes `--agent codex` and no model or effort.
+3. The fresh chat's first step, `run-use`, binds the Run to it.
+4. Confirm with `"$orca" orchestration run-show --id <run id>` that the new
+   chat coordinates the Run. Then stop your own watchers and schedules, and
+   end: no dispatch, merge, or release from the old chat.
+
+An active `/goal` stays with the old chat: ask the owner to set it again in
+the new one.
+
+With no Orca route, or when the launch fails, save the handoff and give the
+owner its path and the one-line prompt for the fresh chat.
+
+## Finished worker chats
+
+Close each worker chat once it has reported **and** its work is saved. Saved
+means: `git status --porcelain` in its worktree prints nothing, every commit
+is on origin (`git log origin/<branch>..HEAD` prints nothing), and you have
+read its report. A research or review worker is saved once you have read and
+copied its report. Never commit or push a report only to close a chat. A
+worker you still owe a fix round is not finished.
+
+- **Saved:** a supervised worker:
+  `"$orca" orchestration worker-release --dispatch <dispatch id>`. A worker
+  started with `worktree create` or `agent launch`:
+  `"$orca" terminal close --terminal <handle> --tab`.
+- **Not saved, or owed a fix round:** keep it open. Orca releases a supervised worker by itself
+  about 2 minutes after `worker_done`, so run
+  `"$orca" orchestration worker-keep-open --dispatch <dispatch id>` as soon as
+  you see either one. Ask a worker with unsaved code to commit and push, check
+  again, then release it.
+- Close only the chats of workers you started, never the owner's.
+
+Closing a chat keeps its worktree; [Finished worktrees](#finished-worktrees)
+removes that.
 
 ## Ledger
 

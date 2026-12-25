@@ -13,6 +13,25 @@ mkdir -p "$ROOT/bin"
 cat >"$ROOT/bin/gh" <<'FAKE'
 #!/bin/bash
 echo "$*" >>"$FIX/calls"
+# `gh event listen`: $FIX/listen holds "fail", "event" or "quiet". Without the
+# file this gh has no such command.
+case "$*" in
+  "event listen --help") [ -f "$FIX/listen" ] && echo "      --follow"; exit ;;
+  "event listen "*)
+    echo $$ >"$FIX/listener.pid"
+    case "$(cat "$FIX/listen")" in
+      fail) echo "subscription limit reached" >&2; exit 1 ;;
+      event) echo '{"type":"com.github.pull_request.check_suite.status.changed.v1"}' ;;
+    esac
+    exec /bin/sleep 20 ;;
+esac
+# The limit read costs no quota: it never consumes a numbered error.
+# $FIX/limits.json gives each reset as seconds from now.
+case "$*" in "api rate_limit"*)
+  [ -f "$FIX/limits.json" ] || exit 1
+  jq --argjson now "$(date +%s)" '.resources |= map_values(.reset += $now)' "$FIX/limits.json" | jq -r "$4"
+  exit ;;
+esac
 if [ -f "$FIX/error-1" ]; then
   n=$(($(cat "$FIX/attempt" 2>/dev/null || echo 0) + 1))
   echo "$n" >"$FIX/attempt"
@@ -58,6 +77,8 @@ case "$*" in
     echo '{"workflowName":"CI","headSha":"abc123","attempt":1}' | jq -r "$q" ;;
   "pr checks"*)
     if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
+    [ -f "$FIX/slow-reads" ] && /bin/sleep 0.5
+    [ -f "$FIX/slow-once" ] && { rm "$FIX/slow-once"; /bin/sleep 2; }
     next checks | jq -r "$q" ;;
   "repo view github.com/fork/project "*|"repo view github.example.com/fork/project "*)
     [ -f "$FIX/origin-repo-url" ] || exit 1
@@ -95,13 +116,14 @@ chk() { # name bucket id
 REPO_ARGS="--repo o/r"
 CWD="$ROOT"
 BASH_MODE=()
+CLOCK_ENV=
 run_case() { # label expected-exit want-text... -- args...
   local label="$1" want_exit="$2"; shift 2
   local wants=()
   while [ "$1" != "--" ]; do wants+=("$1"); shift; done; shift
   local out got
   # shellcheck disable=SC2086 # REPO_ARGS is empty or two words.
-  out="$(cd "$CWD" && env -u BASH_ENV -u ENV -u GH_REPO -u GH_HOST GIT_CONFIG_GLOBAL=/dev/null GH_CONFIG_DIR="$FIX/gh-config" FIX="$FIX" PATH="$ROOT/bin:$PATH" \
+  out="$(cd "$CWD" && env -u BASH_ENV -u ENV -u GH_REPO -u GH_HOST ${CLOCK_ENV:+BASH_ENV="$CLOCK_ENV"} GIT_CONFIG_GLOBAL=/dev/null GH_CONFIG_DIR="$FIX/gh-config" FIX="$FIX" PATH="$ROOT/bin:$PATH" \
     bash ${BASH_MODE[@]+"${BASH_MODE[@]}"} "$SCRIPT" $REPO_ARGS --interval 0 "$@" 2>&1)"; got=$?
   [ "$got" = "$want_exit" ] || { echo "FAIL $label: expected exit $want_exit, got $got"; echo "$out"; FAIL=1; }
   # A want that starts with "!" is text the output must not contain.
@@ -405,6 +427,236 @@ fresh settletimeout
 echo 1 >"$FIX/no-checks"
 echo "[$(chk 'OSS Readiness' pass 21)]" >"$FIX/checks-1.json"
 run_case "settle timeout" 124 "timed out" "!checks on PR" -- --checks-settle=600 --timeout 1 1373
+
+# 20. Backoff and the hourly limit (#2765). This sleep advances the watcher's
+#     SECONDS, so 30 unchanged minutes need no real waiting.
+cat >"$ROOT/clock.sh" <<'CLOCK'
+listener_up() {
+  local i=0
+  [ -f "$FIX/listen" ] || return 0
+  while [ ! -s "$FIX/listener.pid" ] && [ "$i" -lt 100 ]; do command /bin/sleep 0.05; i=$((i + 1)); done
+}
+sleep() { listener_up; echo "$1" >>"$FIX/sleeps"; SECONDS=$((SECONDS + $1)); }
+CLOCK
+CLOCK_ENV="$ROOT/clock.sh"
+slept() { paste -sd, "$FIX/sleeps"; }
+total_slept() { awk '{ s += $1 } END { print s + 0 }' "$FIX/sleeps" 2>/dev/null || echo 0; }
+# The watcher's SECONDS also counts real time, and it takes that off its pauses
+# (#2786). So the total may be short by the real seconds of the run, 10 at most.
+# It may never be long.
+check_total() { # label want real-seconds-of-the-run
+  local total short="$3"
+  total="$(total_slept)"
+  [ "$short" -le 10 ] || short=10
+  [ "$total" -le "$2" ] && [ "$total" -ge $(($2 - short)) ] ||
+    { echo "FAIL $1: slept ${total}s, want $(($2 - short)) to $2"; FAIL=1; }
+}
+
+fresh unchanged
+echo "{\"status\":\"queued\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-1.json"
+begin=$SECONDS
+run_case "30 unchanged minutes" 124 "timed out after 1800s" -- --interval 20 --timeout 1800 1234567
+reads="$(grep -c -- '--json jobs' "$FIX/calls")"
+[ "$reads" -le 25 ] || { echo "FAIL unchanged: $reads reads, want at most 25"; FAIL=1; }
+[[ "$(slept)" == 20,40,80,120,120,* ]] || { echo "FAIL unchanged pauses: $(slept)"; FAIL=1; }
+check_total unchanged 1800 $((SECONDS - begin))
+
+fresh changed
+for n in 1 2 3; do echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-$n.json"; done
+for n in 4 5; do echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed success 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-$n.json"; done
+echo "{\"status\":\"completed\",\"jobs\":[$(job A completed success 11),$(job B completed success 12)]}" >"$FIX/jobs-6.json"
+run_case "a job change resets the pause" 0 "completed with 'success'" -- --interval 20 1234567
+[ "$(slept)" = 20,40,80,20,40 ] || { echo "FAIL reset pauses: $(slept)"; FAIL=1; }
+
+fresh wide
+echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11)]}" >"$FIX/jobs-1.json"
+run_case "a larger interval stays" 124 "timed out" -- --interval 300 --timeout 700 1234567
+[ "$(slept)" = 300,300,100 ] || { echo "FAIL large interval pauses: $(slept)"; FAIL=1; }
+
+# The error text of REST (run mode) and of GraphQL (PR mode). Four in a row
+# are more than the three errors that stop a watch.
+for mode in run pr; do
+  fresh "hourly-$mode"
+  echo '{"resources":{"core":{"remaining":0,"reset":900},"graphql":{"remaining":0,"reset":600}}}' >"$FIX/limits.json"
+  touch "$FIX/error-1"
+  if [ "$mode" = run ]; then
+    target=1234567 want=900 done_text="completed with 'success'"
+    message='failed to get run: HTTP 403: API rate limit exceeded for user ID 1. (https://api.github.com/repos/o/r)'
+    cp "$ROOT/green/jobs-1.json" "$FIX/"
+  else
+    target=1373 want=600 done_text="All 1 checks on PR 1373 passed."
+    message='GraphQL: API rate limit already exceeded for user ID 1.'
+    echo "[$(chk lint pass 21)]" >"$FIX/checks-1.json"
+  fi
+  for n in 2 3 4 5; do echo "$message" >"$FIX/error-$n"; done
+  run_case "hourly limit ($mode)" 0 "$done_text" "until the reset" "!gh failed" -- --timeout 6000 "$target"
+  awk -v want="$want" 'NR <= 4 && ($1 < want - 5 || $1 > want + 1) { bad = 1 } END { exit bad || NR < 4 }' "$FIX/sleeps" ||
+    { echo "FAIL hourly ($mode): waits $(slept), want about ${want}s"; FAIL=1; }
+done
+
+# A limit that resets after --timeout ends the watch on time.
+fresh hourlylate
+echo '{"resources":{"core":{"remaining":0,"reset":900},"graphql":{"remaining":9,"reset":600}}}' >"$FIX/limits.json"
+echo 'HTTP 403: API rate limit exceeded' >"$FIX/snap-fail"
+run_case "hourly limit past the time-out" 124 "timed out" -- --timeout 100 1234567
+[ "$(slept)" = 100 ] || { echo "FAIL hourly past time-out: $(slept)"; FAIL=1; }
+
+# A limit with quota left is a secondary limit: keep the short backoff.
+fresh secondary
+echo '{"resources":{"core":{"remaining":4000,"reset":900},"graphql":{"remaining":4000,"reset":600}}}' >"$FIX/limits.json"
+touch "$FIX/error-1"
+echo 'HTTP 403: You have exceeded a secondary rate limit' >"$FIX/error-2"
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+run_case "secondary limit" 0 "completed with 'success'" -- 1234567
+[ "$(slept)" = 60 ] || { echo "FAIL secondary limit: $(slept)"; FAIL=1; }
+# A queued job that starts is a change, though it is still pending (#2766).
+fresh started
+for n in 1 2 3; do echo "{\"status\":\"in_progress\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-$n.json"; done
+echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11)]}" >"$FIX/jobs-4.json"
+echo "{\"status\":\"completed\",\"jobs\":[$(job A completed success 11)]}" >"$FIX/jobs-5.json"
+run_case "a started job resets the pause" 0 "completed with 'success'" -- --interval 20 1234567
+[ "$(slept)" = 20,40,80,20 ] || { echo "FAIL started job pauses: $(slept)"; FAIL=1; }
+
+# A leading zero is decimal, not octal.
+fresh leadingzero
+echo "{\"status\":\"queued\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-1.json"
+cp "$ROOT/green/jobs-1.json" "$FIX/jobs-2.json"
+run_case "leading zeros" 0 "completed with 'success'" "!value too great" -- --interval 08 --timeout 09 1234567
+[ "$(slept)" = 8 ] || { echo "FAIL leading zero pauses: $(slept)"; FAIL=1; }
+
+# A HOST/OWNER/REPO name reads the limit of its own host.
+fresh hostlimit
+echo '{"resources":{"core":{"remaining":0,"reset":900}}}' >"$FIX/limits.json"
+touch "$FIX/error-1"
+echo 'HTTP 403: API rate limit exceeded' >"$FIX/error-2"
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+REPO_ARGS="--repo github.example.com/o/r" run_case "limit of an enterprise host" 0 "until the reset" -- 1234567
+grep -q '^api rate_limit .*--hostname github.example.com$' "$FIX/calls" ||
+  { echo "FAIL enterprise limit: no --hostname in the limit read"; FAIL=1; }
+# An external status has no Actions job: its link stays the link (#2771).
+fresh external
+echo '[{"name":"ext","bucket":"fail","state":"FAILURE","link":"https://ci.example.com/build/7"}]' >"$FIX/checks-1.json"
+for rest in "" --rest; do
+  run_case "external check $rest" 1 "FAILED: ext" "  https://ci.example.com/build/7" "(no job log: open the link)" \
+    "!log not ready" -- $rest 1373
+done
+grep -q '/actions/jobs/' "$FIX/calls" && { echo "FAIL external check: asked for a job"; FAIL=1; }
+
+# A HOST/OWNER/REPO name reads a failed job from its own host (#2771).
+fresh hostlog
+echo "{\"status\":\"completed\",\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
+echo '{"conclusion":"cancelled","steps":[],"run_id":1234567}' >"$FIX/job-11.json"
+REPO_ARGS="--repo github.example.com/o/r" run_case "log of an enterprise job" 1 "FAILED: A" "AssertionError" -- 1234567
+for path in jobs/11 check-runs/11/annotations jobs/11/logs; do
+  grep -q -- '--hostname github.example.com' <<<"$(grep -E "^api .*repos/o/r/(actions/)?$path( |\$)" "$FIX/calls")" ||
+    { echo "FAIL enterprise job: $path not read from its host"; FAIL=1; }
+done
+
+# A queued check that starts is a change, though it is still pending (#2771).
+fresh prstarted
+for n in 1 2 3; do echo '[{"name":"A","bucket":"pending","state":"QUEUED","link":""}]' >"$FIX/checks-$n.json"; done
+echo '[{"name":"A","bucket":"pending","state":"IN_PROGRESS","link":""}]' >"$FIX/checks-4.json"
+echo '[{"name":"A","bucket":"pass","state":"SUCCESS","link":""}]' >"$FIX/checks-5.json"
+CLOCK_ENV="$ROOT/clock.sh"
+run_case "a started check resets the pause" 0 "All 1 checks on PR 1373 passed." -- --interval 20 1373
+[ "$(slept)" = 20,40,80,20,20 ] || { echo "FAIL started check pauses: $(slept)"; FAIL=1; }
+CLOCK_ENV=
+
+# 21. `gh event listen` wakes the next read (#2768); the slow poll stays.
+# A tick of this clock takes a little real time, so the listener can run.
+cat >"$ROOT/clock-real.sh" <<'CLOCK'
+. "${BASH_SOURCE[0]%-real.sh}.sh"
+sleep() { listener_up; echo "$1" >>"$FIX/sleeps"; SECONDS=$((SECONDS + $1)); command /bin/sleep 0.05; }
+CLOCK
+listener_gone() { # label
+  [ -s "$FIX/listener.pid" ] || { echo "FAIL $1: no listener started"; FAIL=1; return; }
+  ! kill -0 "$(cat "$FIX/listener.pid")" 2>/dev/null || { echo "FAIL $1: the listener outlived the watcher"; FAIL=1; }
+}
+
+CLOCK_ENV="$ROOT/clock.sh"
+fresh listenquiet
+echo quiet >"$FIX/listen"
+touch "$FIX/slow-once" # one read takes 2 real seconds
+echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+begin=$SECONDS
+run_case "30 unchanged minutes with events" 124 "timed out after 1800s" -- --interval 20 --timeout 1800 1373
+reads="$(grep -c '^pr checks ' "$FIX/calls")"
+[ "$reads" -le 8 ] || { echo "FAIL events: $reads reads in 30 unchanged minutes, want at most 8"; FAIL=1; }
+check_total events 1800 $((SECONDS - begin))
+grep -Fq 'event listen --resource https://github.com/o/r/pull/1373 --event com.github.pull_request.check_suite.status.changed.v1 --follow' "$FIX/calls" ||
+  { echo "FAIL events: wrong listener call"; FAIL=1; }
+listener_gone "time-out"
+
+CLOCK_ENV="$ROOT/clock-real.sh"
+fresh listenwake
+echo event >"$FIX/listen"
+echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+echo "[$(chk verify fail 22)]" >"$FIX/checks-2.json"
+run_case "an event wakes the read" 1 "FAILED: verify" -- --interval 200 1373
+[ "$(total_slept)" -lt 200 ] || { echo "FAIL wake: waited $(total_slept)s for the second read"; FAIL=1; }
+listener_gone "red"
+
+fresh listenfail
+echo fail >"$FIX/listen"
+for n in 1 2; do echo "[$(chk verify pending 22)]" >"$FIX/checks-$n.json"; done
+echo "[$(chk verify fail 22)]" >"$FIX/checks-3.json"
+run_case "a listener that fails" 1 "FAILED: verify" "polling only" -- --interval 20 1373
+[ "$(total_slept)" -le 60 ] || { echo "FAIL listener failure: waited $(total_slept)s, want the usual pauses"; FAIL=1; }
+
+# Green: an event never shortens the pause between the two all-pass reads.
+fresh listengreen
+echo quiet >"$FIX/listen"
+for n in 1 2; do echo "[$(chk verify pending 22)]" >"$FIX/checks-$n.json"; done
+echo "[$(chk verify pass 22)]" >"$FIX/checks-3.json"
+CLOCK_ENV="$ROOT/clock.sh"
+begin=$SECONDS
+run_case "green with events" 0 "All 1 checks on PR 1373 passed." -- --interval 120 1373
+check_total green 540 $((SECONDS - begin)) # 120 + 300 + 120
+listener_gone "green"
+
+CLOCK_ENV="$ROOT/clock-real.sh"
+fresh listendiesgreen
+echo fail >"$FIX/listen"
+touch "$FIX/slow-reads"
+echo "[$(chk lint pass 21)]" >"$FIX/checks-1.json"
+run_case "a dead listener during the green confirm" 0 "All 1 checks on PR 1373 passed." -- --interval 20 1373
+[ "$(total_slept)" = 20 ] || { echo "FAIL dead listener: $(total_slept)s between the all-pass reads, want 20"; FAIL=1; }
+
+fresh listennoisygreen
+echo event >"$FIX/listen"
+touch "$FIX/slow-reads"
+echo "[$(chk lint pass 21)]" >"$FIX/checks-1.json"
+run_case "an event during the green confirm" 0 "All 1 checks on PR 1373 passed." -- --interval 8 1373
+[ "$(total_slept)" = 8 ] || { echo "FAIL noisy listener: $(total_slept)s between the all-pass reads, want 8"; FAIL=1; }
+listener_gone "noisy green"
+CLOCK_ENV="$ROOT/clock.sh"
+
+# No listener for another host, and none for a run number.
+fresh listenenterprise
+echo quiet >"$FIX/listen"
+echo "[$(chk verify fail 22)]" >"$FIX/checks-1.json"
+REPO_ARGS="--repo github.example.com/o/r" run_case "no events on another host" 1 "FAILED: verify" -- 1373
+grep -q '^event ' "$FIX/calls" && { echo "FAIL other host: asked for events"; FAIL=1; }
+fresh listenrun
+echo quiet >"$FIX/listen"
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+run_case "no events for a run" 0 "completed with 'success'" -- 1234567
+grep -q '^event ' "$FIX/calls" && { echo "FAIL run mode: asked for events"; FAIL=1; }
+CLOCK_ENV=
+
+# A killed watcher takes its listener with it.
+fresh listenkill
+echo quiet >"$FIX/listen"
+echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+env -u BASH_ENV -u ENV -u GH_REPO -u GH_HOST FIX="$FIX" PATH="$ROOT/bin:$PATH" BASH_ENV="$ROOT/clock-real.sh" \
+  bash "$SCRIPT" --repo o/r --interval 20 1373 >"$FIX/out" 2>&1 &
+watcher=$!
+for _ in $(seq 100); do [ -s "$FIX/listener.pid" ] && break; /bin/sleep 0.1; done
+kill "$watcher"
+wait "$watcher" 2>/dev/null
+for _ in $(seq 20); do kill -0 "$(cat "$FIX/listener.pid")" 2>/dev/null || break; /bin/sleep 0.1; done
+listener_gone "kill"
+CLOCK_ENV=
 
 [ "$FAIL" = 0 ] && echo "ci-watch-fail-fast: all passed"
 exit $FAIL

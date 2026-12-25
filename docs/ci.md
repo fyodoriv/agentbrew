@@ -32,6 +32,7 @@ The full and changed-file lint commands include shipped skill scripts in
 | Check | Hosted runner | Your machine |
 |---|---|---|
 | Full gate, `npm run verify` | Linux on pull requests, main pushes, nightly and manual runs. Hook fixtures run alongside the remaining steps, in their own job without the gate step cache, so every PR runs every hook `.test.sh` (`src/docs/ci-workflows.test.ts` pins this). Both jobs, `Linux verification` and `Linux hook fixtures`, must pass. macOS runs the full gate only in `macos-nightly.yml`, nightly and by hand | Optional: `bash scripts/local-gate.sh <pr>` posts the `local-gate` status. Iterate with `npm run verify:changed` |
+| User-files proof (`ci.yml`, `Linux hook fixtures` job): `sync` on a seeded scratch home changes no user file | Nightly and manual runs. Fails on a changed file, a failed `sync` or `fix`, or when `sync` deployed no skill. Keeps the content-free record as the `user-files-proof-attempt-N` artifact for 90 days | `npm run proof:user-files`, then `npm run docs:proof` to update the README |
 | PR lint (`pr-lint.yml`: `npm run lint`, `npx tsc --noEmit`) | Every pull request | `npm run lint:changed`, `npx tsc --noEmit` |
 | Rust inventory core | Pull requests changing the shared core or its workflow | Runs focused offline Rust controls |
 | Rust agentbrew-hook (`rust-agentbrew-hook.yml`) | Pull requests changing `rust/agentbrew-hook/`, its build script, `hooks/checks/`, `hooks/lib/`, `hooks/manifest.yaml` (the bench builds it in) or the fixture runner. Runs the unit and parity tests, runs the hook fixtures against the binary's [native fronts](hook-protocol.md#native-fronts), then builds the static Linux release archive | `heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml` ([details](hook-protocol.md#native-entry-point)) |
@@ -531,6 +532,24 @@ and exits 3 after three in a row. `--timeout` still ends the wait.
 The first check can register before `CI` does. So after such a wait the watcher
 reports green only when the PR listed no new check for 60 seconds
 (`--checks-settle S` changes this).
+
+Many watchers share one GitHub limit, so a watcher reads less while nothing
+changes. The pause starts at `--interval` (20 seconds) and doubles up to 120
+seconds while the answer stays the same. A changed answer sets it back. A
+larger `--interval` stays as it is, and the last pause ends at `--timeout`.
+When the hourly limit is used up, the watcher reads the reset time from
+`gh api rate_limit` and waits for it. This wait is not a `gh` error.
+
+In PR mode on github.com the watcher also runs `gh event listen` (gh 2.108.0 or
+newer). While checks are pending, a finished check suite starts the next read
+at once. No event shortens the pause between the two all-pass reads. While
+checks are pending and the answer stays the same, it reads every 5 minutes, so a
+red job in
+a suite that still runs can show up to 5 minutes late. Events can be lost, so
+the slow poll stays. Without the command, for a run ID, on another host, or when
+the listener ends, the watcher only polls. The listener ends with the watcher.
+After `kill -9` of the watcher it lives on until its own time-out, `--timeout`
+plus 60 seconds.
 
 If the command ends with `--repo`, `--interval`, `--timeout`,
 `--no-checks-grace` or

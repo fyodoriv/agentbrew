@@ -28,3 +28,8 @@ export function recordedSkillConversion(source: Source, skill: string) {
     .replace(/\.git$/, "");
   return SKILL_CONVERSIONS.find((entry) => entry.source === repository && entry.skill === skill);
 }
+
+/** The plugin that replaced a skill of this name, for a name with no source left. */
+export function conversionPluginFor(skill: string): string | undefined {
+  return SKILL_CONVERSIONS.find((entry) => entry.skill === skill)?.plugin;
+}

@@ -88,8 +88,8 @@ npm run eval:agent-artifacts -- --filter-pattern Jenkins
 
 `npm run eval:skills` asks whether a skill helps. It runs each case of the
 skill's `evals/evals.json` twice: with `SKILL.md` in the system prompt, and
-without it. It prints the share of expectations met in each arm and the
-difference in points.
+without it. It prints the share of cases passed in each arm and the gain in
+points.
 
 ```bash
 heavy-run npm run eval:skills -- --skill report-upstream --skill pre-register --skill readme
@@ -98,9 +98,37 @@ npm run eval:skills -- --skill-dir ../other-repo/skills/my-skill --list
 
 `heavy-run` is optional: it queues the run on a busy machine.
 
+- **The score.** A try passes only when every expectation passes. The tries of
+  a case are averaged first, then the cases. The gain is the difference of the
+  two arms in points.
+- **95% interval.** A bootstrap that resamples cases, not tries, because the
+  tries of one case are not independent. It needs 2 cases. The seed is fixed.
+- **pass^3.** The chance that 3 tries of a case all pass, as in
+  [tau-bench](https://arxiv.org/abs/2406.12045). It needs `--repeat 3` or more.
+  A case with under 3 whole tries is not covered; the printed line and
+  `pass3Cases` say how many cases are.
+- **Second line.** The share of expectations met is always shown. A case with
+  many checks can fail in both arms and hide a real gain.
+- **`unchecked`.** A new run has no labels from a person, so each printed
+  score says `unchecked` and `summary` holds `grader_checked: false`. See
+  [Check the grader against a person](#check-the-grader-against-a-person).
+- **Few cases.** Under 60 cases, the output says that the cases cannot tell +10
+  from +5, and that no keep-or-remove decision uses them.
+- **Run record.** It is saved outside the repository, in
+  `~/.cache/agentbrew/skill-eval/` unless `--out` names a file. `summary` holds `gain_points`, `interval` and `pass3`.
+  `events` holds each verdict in the shape of the OpenTelemetry event
+  [`gen_ai.evaluation.result`](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/registry/events/gen_ai.evaluation.result.md);
+  `skill_eval.*` attributes say which skill, case, try and arm it is.
 - **Wrapped tools.** promptfoo runs the matrix and grades each expectation.
   The default grader is a local Ollama model, `qwen3:14b` (`--grader` changes it). Answers
   come from `claude -p` (`--model`, default `sonnet`), one call at a time.
+- **Grader context.** An Ollama grader loads with 8,192 tokens, not the
+  model's default, to hold less memory. Ollama refuses a longer judge prompt.
+  It does not cut the prompt, and it does not drop its start while it answers.
+  The run then prints no score and lists each such prompt. `graderContext` in
+  the run record holds the size.
+- **Progress.** One line per graded answer goes to stderr: its count, case,
+  side, checks met and checks not graded.
 - **Not reused.** The skill-creator benchmark starts subagents inside an agent
   session, which load the person's own skills and rules.
   `eval:orca-trace` checks tool calls, not answers.
@@ -124,13 +152,43 @@ npm run eval:skills -- --skill-dir ../other-repo/skills/my-skill --list
   and on a `--repeat` that is not a whole number of 1 or more.
 - **No score.** The command exits 1 and prints no score when an answer is
   missing or failed, and lists which. It does the same when the grader could not
-  judge more than 10 expectations. An unjudged expectation is dropped from both
-  arms. A verdict scores as met only with a score of at least 0.5.
+  judge more than 10 expectations, or when a judge
+  prompt does not fit the grader context. A try with an unjudged expectation is left
+  out of both arms. A verdict scores as met only with a score of at least 0.5.
 - **Limits.** The skill text is injected, so this does not test whether the
   skill triggers. There are no tools and no linked files, so expectations about
   real actions judge what the answer says it would do. Cases that need input
-  files are skipped and listed. The grader is not yet checked against a person:
-  do not quote a score as a result.
+  files are skipped and listed. Do not quote an `unchecked` score as a result.
+
+### Check the grader against a person
+
+A score is a result only after the owner has compared the grader with their own
+verdicts. Use the record of a run with `--repeat 3`.
+
+```bash
+npm run eval:skills:check -- sheet <record.json>   # writes <record>.labels.md
+npm run eval:skills:check -- score <record.json>   # after the owner filled it
+```
+
+- **The sheet.** 30 graded answers, with an equal share per skill and arm. It
+  holds no grader verdict and no arm name. The owner types `y` or `n` after each
+  `label` line. **An agent never writes a label.** A second `sheet` run does not
+  overwrite the file.
+- **Agreement.** The share of the 30 answers where the person and the grader
+  agree that the try passed (every check met). The share of agreeing checks is
+  printed beside it.
+- **What `score` prints.** The agreement next to each score, the skipped cases,
+  and the gain spread between the runs. It saves `summary.agreement` and `check`
+  in the record.
+
+| Agreement and runs | Result |
+|---|---|
+| 85% or more | The score is checked. |
+| 75% to under 85% | The score stays `unchecked`. |
+| Under 75% | No score. Rewrite the rubric once and run again. |
+| Gain differs by over 10 points between runs | No score. |
+
+The success line also needs 3 runs that stay within 5 points.
 
 ## Plain-language output evals
 

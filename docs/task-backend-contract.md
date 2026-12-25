@@ -61,6 +61,31 @@ The resolver (`resolveTaskBackend(repoPath)` follows this priority:
 
 When both files declare a backend and the values differ, the resolver throws. Fix or remove one declaration.
 
+### Legacy `.tasksmd.json`
+
+Some repositories declare their backend only in the tasks CLI file:
+
+```json
+{ "backend": "github-issues" }
+```
+
+`resolveTaskBackend` does not read `.tasksmd.json`, so it returns `tasks-md` for
+such a repository. The project-context helper reports the same.
+
+The `tasks-md-backend-guard` hook and the workflow skills that handle tasks do
+read its `backend` key. The skills share one
+[declaration order](../skill-plugins/dev/detect-task-backend/references/declaration-order.md).
+The first declaration wins:
+
+1. `Agentfile.yaml`
+2. `.agents/tasks.config.yaml`
+3. `.tasksmd.json`
+4. `tasks-md`
+
+Follow their order: when only `.tasksmd.json` names a backend, do not edit
+`TASKS.md`. To make the resolver agree, declare the same `task_backend` in
+`Agentfile.yaml`.
+
 ## Validation
 
 The resolver validates all inputs and throws actionable errors:
@@ -80,10 +105,28 @@ One issue is one task:
 - Labels: `tasks.md` and one of `priority/P0` … `priority/P3`.
 - List: `gh issue list --label tasks.md --state open`.
 - Add: use `scripts/add-task.sh`. For direct `gh issue create --label tasks.md`, include all five measurement fields in `--body` or `--body-file`.
-- Claim: `gh issue edit N --add-assignee @me`.
+- Claim: see [Claim a task](#claim-a-task).
 - Close: the PR body says `Closes #N`, or `gh issue close N`.
 
 Under `github-issues` or `jira`, the repo keeps no tasks in `TASKS.md`. `tasks-lint` fails when declarations disagree or when such a repo still has `TASKS.md` tasks. The `tasks-md-backend-guard` hook blocks agent edits to `TASKS.md` in those repos and stops direct GitHub task creation when a measurement field is missing or blank.
+
+## Claim a task
+
+Agents can share one GitHub login, so an assignee does not say which agent has
+a task. The [`task-claim`](../skill-plugins/workflow/task-claim/SKILL.md) skill
+claims with the git ref `refs/claims/<task>` on `origin`:
+
+- The claim names the session. The push is never forced, so only one of many
+  concurrent claims wins.
+- A claim expires after 240 minutes without `renew`. Then another session can
+  take it over.
+- A person can list claims with `status` and end one with `release <task> --force`.
+
+The assignee (`gh issue edit N --add-assignee @me`) stays as a hint for people.
+The `next-task` and `task-ops` skills come from `tasksmd/tasks.md` and claim
+with that assignee command. The hook `issue-assignee-claim` runs the claim
+first ([details](hook-protocol.md#claim-before-an-assignee-claim)). The hook is
+off by default and works in Claude Code only.
 
 ## API
 

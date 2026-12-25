@@ -148,8 +148,12 @@ case "$BACKEND" in
       build_issue_body | sed 's/^/  /'
       exit 0
     fi
-    gh "${GH_ARGS[@]}"
-    echo "✓ filed a GitHub issue: $TITLE (id=$ID). Claim it: gh issue edit <N> --add-assignee @me"
+    url="$(gh "${GH_ARGS[@]}")"
+    printf '%s\n' "$url"
+    # Work machine only; always exits 0, so a label never fails the filing.
+    labeller="$(dirname "$0")/../hooks/lib/work-machine-label.sh"
+    if [ -f "$labeller" ]; then bash "$labeller" label "${url##*$'\n'}"; fi
+    echo "✓ filed a GitHub issue: $TITLE (id=$ID). Claim it: task-claim skill (task-claim.mjs claim <N>), then gh issue edit <N> --add-assignee @me"
     exit 0
     ;;
   tasks-md) ;;

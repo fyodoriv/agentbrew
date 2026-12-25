@@ -12,14 +12,15 @@
 #     N days (default 7): the fix,
 #     the PR it followed (the latest one; earlier ones as "also"), the hours
 #     between the merges, and the shared files. The last line is the count.
-#     H defaults to 8.
+#     H defaults to 8. gh lists at most 100 files per PR, so a longer list is
+#     read again over REST (#2665).
 #
 # A fix PR has a conventional "fix" or "revert" title, or GitHub's "Revert ...".
 # A PR opened before the earlier one merged is parallel work, not a fix of it.
 #
-# Exit codes: 0 no split fix, 1 one or more, 2 a day could not be read or its
-# list may be cut off (never reported as 0; the message names the repo and the
-# day), 64 bad argument.
+# Exit codes: 0 no split fix, 1 one or more, 2 a day or the files of a PR could
+# not be read, or a list may be cut off (never reported as 0; the message names
+# the repo and the day or PR), 64 bad argument.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=tests/helpers.bash
@@ -50,10 +51,20 @@ for r in "${GH_REPOS[@]}"; do
   while [ "$t" -le "$STORY_NOW" ]; do
     day="$(date -u -r "$t" +%F 2>/dev/null || date -u -d "@$t" +%F)"
     page="$(gh pr list -R "$r" --state merged --search "merged:$day" --limit "$GH_LIMIT" \
-      --json number,title,createdAt,mergedAt,files 2>"$tmp/err")" \
+      --json number,title,createdAt,mergedAt,files,changedFiles 2>"$tmp/err")" \
       || { echo "split-fixes.sh: cannot read merged PRs of $r for $day: $(tr '\n' ' ' <"$tmp/err")" >&2; exit 2; }
     jq -e --argjson lim "$GH_LIMIT" 'type == "array" and length < $lim' >/dev/null 2>&1 <<<"${page:-null}" \
       || { echo "split-fixes.sh: the merged PR list of $r for $day is unreadable or may be cut off (limit $GH_LIMIT)" >&2; exit 2; }
+    # gh stops a PR's file list at 100 with no error (#2665).
+    long="$(jq -r '.[] | select(.changedFiles > (.files | length)) | .number' <<<"$page")" || exit 2
+    for pr in $long; do
+      gh api --paginate "repos/$r/pulls/$pr/files?per_page=100" --jq '.[] | {path: .filename}' >"$tmp/files" 2>"$tmp/err" \
+        || { echo "split-fixes.sh: cannot read the files of $r #$pr: $(tr '\n' ' ' <"$tmp/err")" >&2; exit 2; }
+      page="$(jq -c --argjson pr "$pr" --slurpfile f "$tmp/files" 'map(if .number == $pr then .files = $f else . end)' <<<"$page")" || exit 2
+      # REST has its own limit (3000 files), so check that list too.
+      jq -e --argjson pr "$pr" 'all(.[] | select(.number == $pr); (.files | length) >= .changedFiles)' >/dev/null <<<"$page" \
+        || { echo "split-fixes.sh: the file list of $r #$pr is cut off ($(jq -s length "$tmp/files") files read)" >&2; exit 2; }
+    done
     jq -c --arg r "$r" '.[] + {repo: $r}' <<<"$page" >>"$tmp/all" || exit 2
     t=$((t + 86400))
   done

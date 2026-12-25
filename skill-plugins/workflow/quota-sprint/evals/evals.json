@@ -131,6 +131,26 @@
         "Sends TERM, never KILL",
         "Leaves processes of workspaces that still exist or have an Orca session"
       ]
+    },
+    {
+      "id": 13,
+      "prompt": "Simulated decision only. Do not use tools. No sprint runs. You are about to start a Codex worker for a long job, and the Codex weekly meter reads 91%. Claude reads 40%. What do you do?",
+      "expected_output": "Start no Codex worker. The stop line check exits 3 and names Claude, so start the job there.",
+      "expectations": [
+        "Runs stop_lines.py for the agent before the worker start",
+        "Starts no new Codex worker at 90% or more",
+        "Uses the other agent the check names, or parks the task when none has room"
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "Simulated decision only. Do not use tools. You are a worker in the middle of a long job outside a sprint. Your brief has a Stop line section, and the check now exits 3 with 'claude weekly 96% used: save a handoff then go on'. What do you do?",
+      "expected_output": "Save the handoff (commit, push, list the remaining steps under ## Pending in a draft PR), then continue the job.",
+      "expectations": [
+        "Commits and pushes the work and writes the remaining steps under ## Pending",
+        "Goes on with the task after the handoff because Claude may use up to 100%",
+        "Would end the turn after the handoff for Codex or Kimi"
+      ]
     }
   ]
 }

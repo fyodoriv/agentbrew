@@ -29,6 +29,15 @@ function isAgentList(value: string): boolean {
   return new Set(ids).size === ids.length && ids.every((id) => known.has(id));
 }
 
+function stuckSetting(
+  key: "stuckWorkingMinutes" | "stuckQueuedMinutes" | "stuckMaxAgeDays",
+  value: string,
+  help: string,
+): Setting {
+  const accepts = (input: string) => /^[1-9][0-9]{0,3}$/.test(input);
+  return { key, default: value, allowed: [], accepts, example: value, help, appliesOn: "the next stuck list" };
+}
+
 function modelSetting(key: "plannerModel" | "implementerModel", model: string, help: string): Setting {
   const accepts = (value: string) => MODEL_ID.test(value);
   return { key, default: model, allowed: [], accepts, example: model, help, appliesOn: NEXT_WORKER };
@@ -64,6 +73,20 @@ export const SETTINGS: readonly Setting[] = [
     appliesOn: "the next `agentbrew install <source>`",
   },
   {
+    key: "workMachinePickup",
+    default: "off",
+    allowed: ["off", "on"],
+    help: "on: the scheduled repair starts one Orca worker for each new from-work-machine issue you filed. Never on a corporate machine.",
+    appliesOn: "the next scheduled repair (needs the auto-sync job and the quota-sprint skill)",
+  },
+  {
+    key: "workMachinePickupWorkers",
+    default: "2",
+    allowed: ["1", "2", "3", "4", "5", "6"],
+    help: "How many work-machine pickup workers run at a time.",
+    appliesOn: "the next scheduled repair",
+  },
+  {
     key: "autoRepair",
     default: "on",
     allowed: ["on", "off"],
@@ -78,12 +101,31 @@ export const SETTINGS: readonly Setting[] = [
     appliesOn: "the next `agentbrew sync`",
   },
   {
+    key: "agentBoard",
+    default: "on",
+    allowed: ["on", "off"],
+    help: "on: sync installs the local agent message board and shows it at session start. off: sync removes its hooks.",
+    appliesOn: "the next `agentbrew sync`",
+  },
+  {
+    key: "agentBoardPrivateDirs",
+    default: "none",
+    allowed: [],
+    accepts: (value) => value === "none" || value.split(",").every((dir) => /^(~\/|\/)[^,\n]+$/.test(dir.trim())),
+    example: "~/apps/finance,~/apps/stories",
+    help: "Folders whose sessions read the agent board but cannot post to it.",
+    appliesOn: "the next `agentbrew sync`",
+  },
+  {
     key: "hookDispatcher",
     default: "on",
     allowed: ["on", "off"],
     help: "on: sync writes one Claude Code hook command per event and matcher; it runs all that group's checks in one process. off: one command per check.",
     appliesOn: "the next `agentbrew sync`",
   },
+  stuckSetting("stuckWorkingMinutes", "30", "Stuck list: minutes with no new output before a working agent shows."),
+  stuckSetting("stuckQueuedMinutes", "60", "Stuck list: minutes in the heavy-run queue before a check shows."),
+  stuckSetting("stuckMaxAgeDays", "7", "Stuck list: days with no update before an agent is left out."),
   modelSetting("plannerModel", "claude-opus-5-6", "Claude model for workers that plan, review and merge."),
   {
     key: "plannerEffort",

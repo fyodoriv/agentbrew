@@ -50,8 +50,8 @@ Two events, both content-free:
 
 | Event | Properties | One per |
 |---|---|---|
-| `revamp.story` | `story` (S01…S25), `status` (green, red, incomplete), `green` (true/false) | story, per run |
-| `revamp.gauge` | `story` (S01…S25 or `health`), `name`, `value`, `unit`, `direction` (up = higher is better), `target` (a number or a rule label), `readable`, `success_met` (true/false, numeric targets only), `pivot_met` (true/false, gauges with a documented pivot only) | gauge, per run |
+| `revamp.story` | `story` (S01…S28), `status` (green, red, incomplete), `green` (true/false) | story, per run |
+| `revamp.gauge` | `story` (S01…S28 or `health`), `name`, `value`, `unit`, `direction` (up = higher is better), `target` (a number or a rule label), `readable`, `success_met` (true/false, numeric targets only), `pivot_met` (true/false, gauges with a documented pivot only) | gauge, per run |
 
 Both carry `run_id` (one per run), `suite_rev` (the suite's commit) and agentbrew's random install id.
 They never carry names, paths, titles or the reasons from `run.sh`. Every property must be a number, a boolean or a short token (`[A-Za-z0-9_.:$-]`, at most 64 characters). An event with any other value is dropped, nothing is sent and the run exits 5.
@@ -144,6 +144,13 @@ PostHog holds only those five sends (read on 2026-12-13). So the four weeks befo
 | S23 | a rehearsed restore makes the deletions in M6, M7 and M8 safe | `restore_rehearsal_age_days` (newest row per target decides, and the LaunchAgent restore rehearsal counts too) | none | ≤ 30 before each deletion batch | > 30, or unreadable, when a deletion PR is ready: hold it; 1 or more newest rows not identical: no deletion until a full rerun passes |
 | S24 | a careerbrew job search on a pinned career-ops commit with the US-only location fix does not drift with upstream releases (E1, E2) | `career_ops_pin_ok` (1 when the S24 check passes, 0 when red, unreadable when GitHub cannot be read) | 1 (DOC: pin `cd3a80d7`, green) | ≥ 1 at every check | < 1 when job search prep starts (January 2027): hold the search and re-pin to a full SHA with the fix |
 | S25 | one worker per host (Claude, Codex, Kimi) keeps plan tasks moving without the owner starting each one (decisions H1, H2) | `worker_hosts_active` (hosts whose newest `workers.tsv` row is working or done within 2 days; no receipt reads 0) | 3 (DOC: all three hosts have a working row) | ≥ 3 (of 3) | < 2: the worker setup is not paying off, so drop to the hosts that work, record it in `decisions.tsv`, and fix the launch before adding hosts back |
+| S26 | numbers from real sessions move the plan faster than pull-request counts | `dashboard_gauges` (lines of `metrics.sh` that read the viewer, the Mac dashboard or the board) | 0 (2026-12-24) | ≥ 5 | < 3 on 22 January 2027: read the dashboards by hand on the daily page and drop the gauges |
+| S26 | | `refused_calls_pct` (gap G15: tool calls a hook refused, 7 days) | none | ≤ 1 | > 2: fix the hook with the most avoidable refusals before any new hook |
+| S26 | | `queue_wait_p95_s` (gap G01: 95th percentile `heavy-run` wait, 14 days; unreadable when the Mac dashboard does not answer) | none | ≤ 300 | > 600: move more checks to hosted CI |
+| S26 | | `overload_samples_pct` (gap G06: load samples over the limit, 14 days; unreadable when the Mac dashboard does not answer) | none | ≤ 15 | > 30: lower the `heavy-run` slot count |
+| S26 | | `board_uses` (gap G24: real uses in the board trial; unreadable before day 14 or when the board does not answer) | none | ≥ 10 | < 3: remove the board |
+| S27 | a written limit for each gap turns a dashboard into work | `usage_gaps_open` (`usage-gaps.sh`; a gap that cannot be read counts as open; unreadable when a dashboard or the board does not answer; a removed board, `board-removed` in `decisions.tsv`, is not asked) | 25 of 25 (2026-12-24) | ≤ 0 | > 9 on 8 February 2027: keep the top 5 gaps and close the rest as not worth it |
+| S28 | agentbrew's skills make an agent pass more cases | `skill_gain_points` (whole cases; unreadable until a checked score has 60 cases) | none | ≥ 10 on 60 cases, low end of the 95% interval above 0, by 30 June 2027 (the owner still has to confirm this line) | < 5 on 60 cases: rewrite or remove each skill that gains nothing (the owner still has to confirm this line) |
 
 ## Repo health
 
@@ -151,18 +158,31 @@ These answer "are our repos going well?" outside any one story.
 
 | Gauge | Theory | Baseline | Success | Pivot |
 |---|---|---|---|---|
-| `stories_green` | the revamp lands story by story | 0 (P1) | ≥ 25 (every story in `STORIES.md`) | < 1 when M3 ends: no story is green, so re-plan before M4 |
+| `stories_green` | the revamp lands story by story | 0 (P1) | ≥ 28 (every story in `STORIES.md`) | < 1 when M3 ends: no story is green, so re-plan before M4 |
 | `prs_merged_7d` | output stays steady while upkeep drops | 154 (P1); 135 (GH) | ≥ 135 (the lowest of the 4 weeks before the baseline) | < 111 (half the 4-week median of 222) at 2 weekly reads in a row: output halved, so find what blocks merges |
 | `pr_lead_time_median_h` | smaller PRs merge faster (median over 14 days; the mean of the two middle PRs for an even count) | 1.0 (P1) | ≤ 24 h | > 48 at 2 weekly reads in a row: PRs wait two days, so find what holds them |
-| `main_ci_success_pct` | the main branch stays green; timed-out and failed runs count, skipped and cancelled do not | 96.0 (P1) | ≥ 95 over the last 20 runs per repo | < 90 at 2 weekly reads in a row: stop merging features and fix main first |
+| `main_ci_success_pct` | each repo's default branch stays green; timed-out and failed runs count, skipped, cancelled and neutral do not; a repo with no counted run makes the gauge unreadable; readings before #2741 leave dotfiles out, so do not compare them with later ones | 96.0 (P1) | ≥ 95 over the last 20 runs per repo | < 90 at 2 weekly reads in a row: stop merging features and fix main first |
 | `commits_7d_human` | gross change volume falls as upkeep falls | 133 (P1) | ≤ 133 while `prs_merged_7d` holds | > 223 (the 4-week median) at 2 weekly reads in a row: churn is back, so look for upkeep commits |
 | `open_prs_older_7d` | work in progress stays small, so nothing rots (Little's law: fewer open items, shorter waits) | 16 (P4) | ≤ 0 | > 16 at 2 weekly reads in a row: stop starting and finish open PRs |
-| `reverted_merges_14d_pct` | judge-gated merges stay safe without owner review (DORA change failure rate; one decimal, so 1 in 19 reads 5.2) | 0.0 (P4) | ≤ 2 | > 5: add a third judge and a second passing round for that area (the owner does not review code) |
+| `change_fail_rate_7d_pct` | judge-gated merges stay safe without owner review (DORA change fail rate; a merge to the default branch stands for a deployment; [how it counts](#change-fail-rate)) | 12.8 (first read, #2699: agentbrew and careerbrew) | ≤ 5 over 7 days, two weekly reads in a row | > 10 at 2 weekly reads in a row: stop feature merges and fix main first |
+| `main_breaks_7d` | the rate has a few causes, not many: one break also marks each later commit until the fix lands | 16 (first read, #2699) | ≤ 6 separate breaks in 7 days | > 12 at 2 weekly reads in a row: main breaks most days, so find which check lets the breaks in |
 | `ci_runner_min_per_merge_7d` | the revamp does not buy speed with CI time ([runner minutes](#ci-runner-minutes) per merged PR) | 738.6 (GH: 99,709 runner minutes, 135 PRs) | ≤ 739 (flat or down) | > 923 (25% over the baseline) at 2 weekly reads in a row: find the slow job first |
 | `agent_hours_per_merge_7d` | agent tool time per merged PR stays flat or falls as upkeep falls ([agent effort](#agent-effort-per-merge)) | 8-week ratio from `upkeep-report --json` | ≤ baseline | ≥ 125% of baseline for 2 consecutive weeks. Pause new automation in the stream and find the slow step. |
 | `owner_decisions_open` | execution never waits on the owner by surprise; every wait has a due date (`decisions.tsv`) | 3 (P4) | ≤ 3, and each pending row closes by its due date | > 6 (double the baseline): put the waits in one owner session, first in the daily report |
 | `owner_decisions_overdue` | the same, past the due date | 0 (P5) | ≤ 0 | > 0: the daily report puts it first and the blocked stream stops |
 | `hook_false_blocks_7d` | false blocks guide the M6 port order ([below](#hook-false-blocks)) | none | ≤ 0 marked wrong in 7 days | > 0: review the hooks with false blocks before porting them |
+
+### Change fail rate
+
+`change_fail_rate_7d_pct` follows the [DORA change fail rate](https://dora.dev/guides/dora-metrics/). These repos have no other deployment, so **a merge to the default branch stands for a deployment**.
+
+- **Commits:** every commit pushed to a repo's default branch in the last 7 days with a finished push run. Skipped, cancelled and neutral runs say nothing.
+- **Failed:** a run on the commit did not succeed, or a later commit reverts it. The revert is matched by title. When no earlier commit of the window has that title, the revert counts instead. Each commit counts once.
+- **Rate:** failed commits divided by all commits, over all repos.
+- **Breaks:** `main_breaks_7d` counts failed commits in a row, in one repo, as one break. A reverted commit with green checks is not a break.
+- **Unreadable:** a repo that cannot be read, or has no finished push run in the window, makes both gauges unreadable. They are never sent as 0 then.
+
+It replaced `reverted_merges_14d_pct` (#2699). That gauge counted only reverts. The tooling repos fix forward, so it read 0 after more than 1,500 merges. Its old PostHog values are kept under the old name.
 
 ### Agent effort per merge
 
@@ -174,6 +194,8 @@ Use `revamp/bin/upkeep-report --json` to compare complete ISO weeks with `.basel
 
 Weekly reads of the same gauges from GitHub history (key GH), each window ending at 14:20 UTC. They give the four weeks before the baseline and the latest week.
 PostHog windows start at a UTC midnight (`merged:>=date`), so their counts differ a little from these: 154 merged PRs at P1, against 135 here.
+
+`reverted_merges_14d_pct` is retired ([change fail rate](#change-fail-rate)); its column stays as history.
 
 | Week ending | `prs_merged_7d` | `pr_lead_time_median_h` | `main_ci_success_pct` | `commits_7d_human` | `open_prs_older_7d` | `reverted_merges_14d_pct` | `ci_runner_min_per_merge_7d` |
 |---|---|---|---|---|---|---|---|
@@ -205,7 +227,24 @@ A false block is a call that a hook stopped and should not have. Each hook gets 
 1. Start the week: `bash revamp/hook-false-blocks.sh start <hook>`. For 7 days (UTC) the hook does not block. It logs each call it would have blocked as a `would-block` row in the hook decision log. The day after, it blocks again by itself.
 2. Mark each row. `bash revamp/hook-false-blocks.sh list` prints the rows with no mark: id, time, hook, session and the hook's message. The owner or a judge runs `bash revamp/hook-false-blocks.sh mark <id> right` (the block was correct) or `mark <id> wrong` (a false block). A judge adds `--by judge:<name>`.
 3. Read the result. `bash revamp/hook-false-blocks.sh report` prints one line per hook: its week, would-blocks, right, wrong, no mark, and its false-block count.
-4. Before a hook's M6 port starts, `bash revamp/hook-false-blocks.sh ready <hook>` must exit 0. It does when the week has ended and every row of it has a mark.
+4. Before a hook's M6 port starts, `bash revamp/hook-false-blocks.sh ready <hook>` must exit 0. It does when the week has ended and every row of it has a mark. It exits 2 for a week that starts over 30 days ago: log rotation may have deleted its rows, so start a new week.
+
+**The three busiest Stop and Bash hooks (#2696, done by 2027-01-22).** Run one week each, in this order: `verify-before-completion`, then `retry-failed-before-stop`, then `detached-start-needs-watch`. Each needs 50 marks or more.
+
+1. Start the week after `agentbrew sync` has deployed the current hooks: `bash revamp/hook-false-blocks.sh start <hook>`. Under 50 rows at its end? Start a new week with `--days 14`: only the newest week of a hook counts.
+2. After the week, take a random sample of 50 rows of that week only. `list` also prints unmarked rows of older weeks, and `report` does not count those. So filter by the week's start date:
+
+   ```bash
+   hook=verify-before-completion
+   since="$(bash revamp/hook-false-blocks.sh report | awk -F'\t' -v h="$hook" '$1 == h { print $2 }')"
+   bash revamp/hook-false-blocks.sh list --hook "$hook" | awk -F'\t' -v since="${since:?no week for this hook}" '$2 >= since' |
+     python3 -I -c 'import random,sys; r=sys.stdin.readlines(); sys.stdout.writelines(random.sample(r, min(50, len(r))))'
+   ```
+
+3. A second model, not the one that ran the session, reads each row's session transcript at that time. It marks the row with `mark <id> right|wrong --by judge:<model id>`.
+4. The owner checks 10 of the 50 and runs `mark` again for each. The last mark of a row decides.
+5. The share of wrong blocks is `wrong / (right + wrong)` in `report`. Write the three shares here, with the sample size. The `false_blocks` column and `ready` need every row marked, so they stay open after a sample. So does the gauge, for 7 days.
+6. Act on each share: under 5% wrong, leave the hook as it is. Over 30%, make it a warning until it is fixed.
 
 - The gauge `hook_false_blocks_7d` is the number of rows marked `wrong` in the last 7 days, over all hooks. Only this number is sent.
 - It is not readable before the first week starts, while a row of the last 7 days has no mark, or when a file is malformed. It is never sent as 0 then.
@@ -219,7 +258,7 @@ These rule checks go in the daily report, not to PostHog.
 
 | Rule | Theory | Check | Success | Pivot |
 |---|---|---|---|---|
-| N10 (#1700) | a fix within 8 hours on the same files belongs in the original PR, so a daily list of split fixes cuts them | `bash revamp/split-fixes.sh` lists each split fix of the last 7 days: a `fix` or `revert` PR, opened after an earlier PR in the same repo merged, merged at most 8 hours after it, on one of its files. It reads one UTC day per request. Exit 1 when it finds one; exit 2 when GitHub cannot be read (never 0), with the failed day and the GitHub error | 0 a week by week 2 (baseline 2026-12-12: 6 in 7 days) | more than 2 a week after week 2: make it a merge-gate check |
+| N10 (#1700) | a fix within 8 hours on the same files belongs in the original PR, so a daily list of split fixes cuts them | `bash revamp/split-fixes.sh` lists each split fix of the last 7 days: a `fix` or `revert` PR, opened after an earlier PR in the same repo merged, merged at most 8 hours after it, on one of its files. It reads one UTC day per request, and over REST the file list of each PR with more than 100 files (#2665). Exit 1 when it finds one; exit 2 when GitHub cannot be read (never 0), with the failed day or PR and the GitHub error | 0 a week by week 2 (baseline 2026-12-12: 6 in 7 days) | more than 2 a week after week 2: make it a merge-gate check |
 | #2531 | a daily forecast warns before the free Actions minutes run out, so no mail from GitHub is the first signal | `node revamp/actions-minutes.mjs` ([Actions minutes](#actions-minutes)). Exit 1 on a warning; exit 2 when GitHub cannot be read (never 0) | first warning on the December data within 24 h of the workflow change; a daily run under 60 s and 300 API calls | over 1,000 API calls or 180 s for a daily run: read only the billing summary and drop the per-job view |
 
 ### Actions minutes

@@ -80,6 +80,36 @@ machine. `agentbrew report --on` turns them back on.
   before all other work, above P0. It does not wait for the `triaged` label.
 - **Who removes it:** the worker, when the fix is on `main`.
 
+### `from-work-machine`
+
+- **Meaning:** the issue was filed from the work Mac. The label shows only that
+  machine role: no host or company name.
+- **Who adds it:** agentbrew, by itself, on a corporate machine (the dotfiles
+  check: `is_enterprise: true` in the chezmoi data), and only in a repo that the
+  signed-in GitHub account owns. It covers `agentbrew report` (which posts to
+  your own repo there), `scripts/add-task.sh`, and a `gh issue create` that
+  Claude Code or Codex runs, task skills included (hook
+  `issue-work-machine-label`, which `agentbrew sync` turns on by itself on a
+  corporate machine only). The label is added after the issue exists, so it
+  never stops a filing. A missing label is created. The hook labels only an
+  issue created in the last 10 minutes and tells the agent about each one it
+  skipped. `agentbrew report` posts nothing from a corporate machine without the
+  private-name pattern in `~/.config/oss-readiness/oss-readiness.env`. Other agents and a command
+  you type yourself get no label.
+- **What it does:** `/watch-issues` lists these issues after `work-blocker` and
+  above P0, without waiting for `triaged`. It ranks only an issue whose author
+  owns the repo, and leaves out one with an assignee or a `blocked` label.
+- **Automatic pickup (home Mac, off by default):**
+  `agentbrew config set workMachinePickup on`. Each scheduled repair then starts
+  one Orca worker per new issue, up to `workMachinePickupWorkers` (default 2),
+  only while an agent's subscription window has room. It needs the auto-sync
+  job, `agentbrew install quota-sprint`, and a local Orca checkout of the repo.
+  Receipts are in `~/.local/state/agentbrew/work-machine-pickup/`: an issue gets
+  one worker; delete its folder to start another. It never runs on a corporate
+  machine.
+- **Get it on the work Mac:** the usual `dotfiles update` (or
+  `git pull` in the agentbrew checkout, `npm run build`, `agentbrew sync`).
+
 ## Open a PR from your own machine
 
 You do not need push access. From a clone of agentbrew (or any repo agentbrew helps you work on, such as dotfiles or a skill source):

@@ -75,9 +75,16 @@ describe("settings table", () => {
       ["scheduledRepairQueue", "direct", "default"],
       ["claudePermissions", "manage", "default"],
       ["skillInstallMode", "auto", "default"],
+      ["workMachinePickup", "off", "default"],
+      ["workMachinePickupWorkers", "2", "default"],
       ["autoRepair", "on", "default"],
       ["builtinCommands", "on", "default"],
+      ["agentBoard", "on", "default"],
+      ["agentBoardPrivateDirs", "none", "default"],
       ["hookDispatcher", "on", "default"],
+      ["stuckWorkingMinutes", "30", "default"],
+      ["stuckQueuedMinutes", "60", "default"],
+      ["stuckMaxAgeDays", "7", "default"],
       ["plannerModel", "claude-opus-5-6", "default"],
       ["plannerEffort", "xhigh", "default"],
       ["implementerModel", "claude-sonnet-5-6", "default"],
@@ -129,7 +136,7 @@ describe("settings table", () => {
   it("refuses an unknown key and names the real keys", () => {
     const result = setSetting("claudePermission", "keep");
     expect(result).toMatchObject({ ok: false, error: "Unknown setting: claudePermission" });
-    expect(result.ok ? "" : result.hint).toContain("claudePermissions, skillInstallMode, autoRepair");
+    expect(result.ok ? "" : result.hint).toContain("claudePermissions, skillInstallMode, workMachinePickup");
   });
 
   it("refuses a value outside the allowed list and writes nothing", () => {

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * Vitest spec for `scripts/add-task.sh` — the agentbrew TASKS.md task-insertion
@@ -315,6 +315,27 @@ describe("add-task.sh with task_backend: github-issues", () => {
     expect(args).toContain("- **Hypothesis**: One source stops conflicts");
     expect(args.join(" ")).toContain("--label tasks.md --label priority/P1 --repo owner/repo");
     expect(readFileSync(tasksPath, "utf-8")).toBe(before);
+  });
+
+  it("adds from-work-machine on the work machine only (issue 2682)", () => {
+    const lib = join(tmpRoot, "hooks", "lib");
+    mkdirSync(lib, { recursive: true });
+    copyFileSync(resolve("hooks/lib/work-machine-label.sh"), join(lib, "work-machine-label.sh"));
+    writeFileSync(
+      join(tmpRoot, "bin", "gh"),
+      `#!/bin/sh\necho "$@" >> "${ghLog}"\n[ "$1" = api ] && echo owner\n[ "$2" = create ] && echo https://github.com/owner/repo/issues/7\nexit 0\n`,
+    );
+    mkdirSync(join(tmpRoot, "cfg", "chezmoi"), { recursive: true });
+    vi.stubEnv("XDG_CONFIG_HOME", join(tmpRoot, "cfg"));
+    for (const corporate of [false, true]) {
+      writeFileSync(join(tmpRoot, "cfg", "chezmoi", "chezmoi.yaml"), `data:\n  is_enterprise: ${corporate}\n`);
+      expect(runWithFakeGh(["--title", "From work", ...fields]).exitCode).toBe(0);
+      const labelled = readFileSync(ghLog, "utf-8").includes(
+        "issue edit https://github.com/owner/repo/issues/7 --add-label from-work-machine",
+      );
+      expect(labelled).toBe(corporate);
+    }
+    vi.unstubAllEnvs();
   });
 
   it("--dry-run prints the gh command and calls nothing", () => {

@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Command, Option } from "commander";
+import { reportFinding } from "../core/events.js";
 import { newestBackupInDir, rotateMemoryBackup, verifySqliteBackup, writeMemoryBackup } from "../memory/backup.js";
 import { type ConfidenceRepairResult, repairTextConfidence } from "../memory/confidence-repair.js";
 import { MEMORY_BACKUP_KEEP, MEMORY_MAINTENANCE_TRACE_ENV, MEMORY_MCP_URL } from "../memory/constants.js";
@@ -41,12 +42,20 @@ import {
 import { memoryMaintainMarkerPath, resolveMemoryBackupsDir, resolveMemoryDbPath } from "../memory/paths.js";
 import {
   checkProjectMemorySync,
+  type ForgottenProjectMemoryStores,
+  forgetAllMissingProjectMemoryStores,
   forgetMissingProjectMemoryStore,
   type ProjectMemorySyncCheck,
   type ProjectMemorySyncResult,
   type ProjectMemorySyncStoreResult,
   syncClaudeProjectMemories,
 } from "../memory/project-sync.js";
+import {
+  FORGET_MISSING_WARNING,
+  FORGET_OTHER_ROOTS_WARNING,
+  forgetMissingCommand,
+  missingFoldersAdvice,
+} from "../memory/project-sync-rows.js";
 import {
   writeProjectMemorySyncErrorReceipt,
   writeProjectMemorySyncResultReceipt,
@@ -113,10 +122,12 @@ interface ProjectMemorySyncCommandOptions {
   json?: boolean;
   check?: boolean;
   forgetMissing?: string;
+  forgetAllMissing?: boolean;
+  includeOtherRoots?: boolean;
 }
 
 function presentProjectMemoryCheck(result: ProjectMemorySyncCheck, options: ProjectMemorySyncCommandOptions): void {
-  if (result.status === "drifted") process.exitCode = 1;
+  if (result.status === "drifted") reportFinding();
   if (options.json) {
     printJson({ ...result, daemonHealth: "unchecked" });
     return;
@@ -128,6 +139,7 @@ function presentProjectMemoryCheck(result: ProjectMemorySyncCheck, options: Proj
   } else {
     console.log(`memory-sync: ${result.stores} stores up to date`);
   }
+  if (result.missingFolders) console.log(`memory-sync: ${missingFoldersAdvice(result.missingFolders)}`);
   console.log("memory-sync: offline freshness check (daemon health unchecked)");
 }
 
@@ -137,13 +149,10 @@ function presentProjectMemoryPreview(store: ProjectMemorySyncStoreResult): void 
   for (const row of store.wouldDelete ?? []) console.log(`memory-sync:   likely delete ${row}`);
 }
 
-const FORGET_MISSING_WARNING = "The next sync can delete text that was also in the missing folder.";
-
 function projectMemoryForgetHint(store: ProjectMemorySyncStoreResult) {
   if (store.missingProjectFolder === undefined) return undefined;
-  const folder = store.missingProjectFolder.replaceAll("'", `'\\''`);
   return {
-    forgetCommand: `agentbrew memory sync-projects --forget-missing='${folder}'`,
+    forgetCommand: forgetMissingCommand(store.missingProjectFolder),
     forgetWarning: FORGET_MISSING_WARNING,
   };
 }
@@ -182,6 +191,16 @@ function presentOldRowCounts(result: ProjectMemorySyncResult, dryRun: boolean | 
   console.log(`memory-sync: ${removed} old rows, skipped ${total((store) => store.notSure)} rows or files (not sure)`);
 }
 
+/** A quiet run skips the per-store lines, but must still say why cleanup is paused. */
+function presentProjectMemoryStores(result: ProjectMemorySyncResult, quiet: boolean | undefined): void {
+  if (!quiet) {
+    for (const store of result.results) presentProjectMemoryStore(store);
+    return;
+  }
+  const folders = result.results.flatMap((store) => store.missingProjectFolder ?? []);
+  if (folders.length > 0) console.log(`memory-sync: ${missingFoldersAdvice(folders)}`);
+}
+
 function presentProjectMemorySync(result: ProjectMemorySyncResult, options: ProjectMemorySyncCommandOptions): void {
   // An unavailable daemon exits zero (best effort); a tool that answered with
   // an error is a real failure and must not look like a sync.
@@ -191,9 +210,7 @@ function presentProjectMemorySync(result: ProjectMemorySyncResult, options: Proj
     printJson({ ...result, results: result.results.map((store) => ({ ...store, ...projectMemoryForgetHint(store) })) });
     return;
   }
-  if (!options.quiet) {
-    for (const store of result.results) presentProjectMemoryStore(store);
-  }
+  presentProjectMemoryStores(result, options.quiet);
   if (result.status === "none") {
     console.log("memory-sync: no project memory stores with content");
     return;
@@ -216,13 +233,49 @@ function presentProjectMemorySync(result: ProjectMemorySyncResult, options: Proj
   }
 }
 
-async function runProjectMemorySyncCommand(options: ProjectMemorySyncCommandOptions): Promise<void> {
-  if (options.forgetMissing !== undefined) {
-    forgetMissingProjectMemoryStore(options.forgetMissing);
-    if (options.json) printJson({ forgotten: true });
-    else console.log("memory-sync: removed the missing store from the ledger. Run sync-projects to resume cleanup.");
-    return;
+/** Printed before the removal, so the list is on screen while the ledger is still whole. */
+function printForgetList(result: ForgottenProjectMemoryStores, verb: string): void {
+  console.log(`memory-sync: ${verb} ${result.missing.length} missing project folders`);
+  for (const folder of result.missing) console.log(`memory-sync:   ${folder}`);
+  if (result.otherRoots.length > 0) {
+    console.log(`memory-sync: ${verb} ${result.otherRoots.length} entries of other projects roots`);
+    for (const { folder, root } of result.otherRoots) {
+      console.log(`memory-sync:   ${folder} (root: ${root ?? "unknown"})`);
+    }
+    console.log(`memory-sync: ${FORGET_OTHER_ROOTS_WARNING}`);
   }
+  for (const folder of result.busy) console.log(`memory-sync:   busy, kept: ${folder}`);
+  if (result.missing.length > 0) console.log(`memory-sync: ${FORGET_MISSING_WARNING}`);
+}
+
+function runForgetAllMissing(options: ProjectMemorySyncCommandOptions): void {
+  const { dryRun, includeOtherRoots, forgetAllMissing, json } = options;
+  if (!forgetAllMissing) throw new Error("--include-other-roots works only with --forget-all-missing.");
+  forgetAllMissingProjectMemoryStores({
+    dryRun,
+    includeOtherRoots,
+    beforeRemove: (list) => {
+      if (json) printJson({ ...list, dryRun: dryRun ?? false });
+      else printForgetList(list, dryRun ? "would forget" : "forgetting");
+    },
+  });
+}
+
+/** The options that only edit the sync ledger. Returns false when none was asked for. */
+function runLedgerEdit(options: ProjectMemorySyncCommandOptions): boolean {
+  if (options.forgetAllMissing || options.includeOtherRoots) {
+    runForgetAllMissing(options);
+    return true;
+  }
+  if (options.forgetMissing === undefined) return false;
+  forgetMissingProjectMemoryStore(options.forgetMissing);
+  if (options.json) printJson({ forgotten: true });
+  else console.log("memory-sync: removed the missing store from the ledger. Run sync-projects to resume cleanup.");
+  return true;
+}
+
+async function runProjectMemorySyncCommand(options: ProjectMemorySyncCommandOptions): Promise<void> {
+  if (runLedgerEdit(options)) return;
   if (options.check) {
     presentProjectMemoryCheck(checkProjectMemorySync({ force: options.force }), options);
     return;
@@ -389,7 +442,7 @@ function presentMemoryDoctorReport(
       console.log(`${marker} ${check.name}${check.detail ? `: ${check.detail}` : ""}`);
     }
   }
-  if (!report.ok) process.exitCode = 1;
+  if (!report.ok) reportFinding();
 }
 
 function presentMemoryTransportReport(
@@ -646,7 +699,17 @@ export function registerMemoryCommands(program: Command): void {
       new Option(
         "--forget-missing <project-folder>",
         `Remove a missing store from the sync ledger. ${FORGET_MISSING_WARNING}`,
-      ).conflicts(["check", "dryRun", "force"]),
+      ).conflicts(["check", "dryRun", "force", "forgetAllMissing"]),
+    )
+    .addOption(
+      new Option(
+        "--forget-all-missing",
+        `Forget every missing store of this projects root and list them. ${FORGET_MISSING_WARNING}`,
+      ).conflicts(["check", "force"]),
+    )
+    .option(
+      "--include-other-roots",
+      `With --forget-all-missing: also forget other projects roots' entries. ${FORGET_OTHER_ROOTS_WARNING}`,
     )
     .action(runProjectMemorySyncCommand);
 

@@ -43,7 +43,7 @@ vi.mock("../core/launchctl.js", async (importOriginal) => ({
 
 import { ProbeTimeoutError, probeLaunchctl, runLaunchctl } from "../core/launchctl.js";
 import { fakePlutil, parsePlistXml } from "../test-utils/fake-plutil.js";
-import { MEMORY_PINNED_SPEC, MEMORY_UVX_ARGS } from "./constants.js";
+import { MEMORY_PINNED_SPEC, MEMORY_UVX_ARGS, memoryUvCacheDir } from "./constants.js";
 import * as guard from "./db-guard.js";
 import * as invoke from "./invoke.js";
 import {
@@ -831,6 +831,7 @@ describe("memory daemon upgrade guard", () => {
 
     function installOlderJob(withBackup: boolean): string {
       vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+      vi.spyOn(invoke, "fillMemoryUvCache").mockReturnValue(true);
       mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
       const old = older();
       expect(old).not.toBe(current());
@@ -867,6 +868,20 @@ describe("memory daemon upgrade guard", () => {
       expect(readFileSync(plist, "utf-8")).toBe(current());
       expect(readFileSync(result.upgradeBackup as string, "utf-8")).toBe(old);
       expect(vi.mocked(runLaunchctl).mock.calls.some(([args]) => args[0] === "load")).toBe(true);
+    });
+
+    it("keeps the old service when the new uv cache cannot be filled", () => {
+      const old = installOlderJob(true);
+      vi.mocked(invoke.fillMemoryUvCache).mockReturnValue(false);
+
+      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+
+      expect(invoke.fillMemoryUvCache).toHaveBeenCalledWith("/fixture/uvx", memoryUvCacheDir(homedir()));
+      expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
+      expect(result.reason).toContain("needs the network once");
+      expect(result.reason).toContain("agentbrew sync");
+      expect(readFileSync(plist, "utf-8")).toBe(old);
+      expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
     });
 
     it("blocks without a fresh verified backup and names the next step", () => {

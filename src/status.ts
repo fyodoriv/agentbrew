@@ -16,6 +16,7 @@ import { logSkipped } from "./core/logger.js";
 import { redactUrlCredentials } from "./core/redact-url.js";
 import { checkMcpEnvVarsDrift } from "./drift.js";
 import { readDesktopMcpFailures } from "./drift-checks/claude-desktop-mcp.js";
+import { type MissingDeclaredHook, missingDeclaredHooks } from "./drift-checks/declared-hooks.js";
 import { silentLintCounts } from "./lint.js";
 import { formatUnmanagedPinLines, outdatedPinsInUnmanagedAgents } from "./mcp/catalog-pin-sweep.js";
 import { knownGitCheckoutLag } from "./mcp/git-checkout-lag.js";
@@ -29,7 +30,9 @@ import {
 import { findOrcaMcpDuplicates, orcaMcpWarningLines } from "./mcp/orca-ownership.js";
 import { COMMANDS_DIR } from "./paths.js";
 import { inspectNativePublicationStatus, type NativePublicationStatus } from "./plugins/native-publication-lock.js";
-import { getStatePath, requireState } from "./state.js";
+import { collectShadowingSkills, skillAgents } from "./shadowing-skills.js";
+import { matchOffNames, offSkillKeys } from "./skills-off.js";
+import { getStatePath, loadState, requireState } from "./state.js";
 import { type AutoRepairDescription, describeAutoRepair, probeAutoRepairHealth } from "./sync/auto-repair-health.js";
 import {
   getCanonicalInstructionsPath,
@@ -84,6 +87,7 @@ interface StatusData {
   agentNameClashes: NameClash[];
   statePath: string;
   nativePublication?: NativePublicationStatus;
+  missingHooks?: MissingDeclaredHook[];
 }
 
 // ── Shared helpers (private) ─────────────────────────────────────────────────
@@ -134,12 +138,18 @@ function computeInstructionsStatus(): StatusData["instructions"] {
   return { targets: targets.length, upToDate, outOfDate, notDeployed, kept };
 }
 
+/** Skill paths without the ones `skillsOff:` turns off. */
+function onSkillPaths(paths: string[], off: ReadonlySet<string>): string[] {
+  return paths.filter((path) => !off.has(basename(path).toLowerCase()));
+}
+
 function collectSkillsData(): StatusData["skills"] {
   const skills: StatusData["skills"] = [];
   try {
     const skillSources = getSkillSources();
+    const off = offSkillKeys(loadState());
     for (const source of skillSources) {
-      const found = source.scanner(source.path);
+      const found = onSkillPaths(source.scanner(source.path), off);
       if (found.length > 0) {
         skills.push({ source: source.label, names: found.map((s) => basename(s)).sort() });
       }
@@ -188,9 +198,10 @@ function collectCommandsInfo(): StatusData["commands"] {
 function countDeployedSkills(): { unique: number; sources: number; localCount: number } {
   try {
     const skillSources = getSkillSources();
+    const off = offSkillKeys(loadState());
     const scannedSources = skillSources.map((s) => ({
       label: s.label,
-      skillPaths: s.scanner(s.path),
+      skillPaths: onSkillPaths(s.scanner(s.path), off),
     }));
     const { skills, bySource } = collectSkills(scannedSources);
     const unique = skills.size;
@@ -274,12 +285,23 @@ function collectAgentRuntime(state: AgentbrewState, details = false): AgentRunti
 }
 
 function collectUnmanagedSkills(state: AgentbrewState): StatusData["unmanagedSkills"] {
-  return state.agents
-    .filter((agent) => agent.detected && !agent.readsFrom?.length)
-    .flatMap((agent) => {
-      const names = unmanagedAgentSkills(expandHome(agent.skillsDir));
-      return names.length ? [{ agent: agent.name, directory: agent.skillsDir, names }] : [];
-    });
+  const shadowing = collectShadowingSkills(state);
+  return skillAgents(state).flatMap((agent) => {
+    // A copy that hides a built-in skill has its own line, with its own command.
+    const names = unmanagedAgentSkills(expandHome(agent.skillsDir)).filter(
+      (name) => !shadowing.some((skill) => skill.name === name && skill.directory === agent.skillsDir),
+    );
+    return names.length ? [{ agent: agent.name, directory: agent.skillsDir, names }] : [];
+  });
+}
+
+/** Report only. `status` never moves or changes a copy. */
+function printShadowingSkills(state: AgentbrewState): void {
+  for (const { name, directory, command } of collectShadowingSkills(state)) {
+    console.log(
+      `  ${ICON_WARNING} ${name}: your own copy in ${directory} hides the built-in skill — move ${directory}/${name} aside, then run \`${command}\` (a skill source of yours with the same name can win over the built-in one)`,
+    );
+  }
 }
 
 function printAgentRuntime(state: AgentbrewState, details = false): void {
@@ -298,6 +320,7 @@ function printAgentRuntime(state: AgentbrewState, details = false): void {
         `  ${ICON_WARNING} ChatGPT.app missing — install the Codex desktop host with \`brew install --cask chatgpt\``,
       );
   }
+  printShadowingSkills(state);
   for (const item of collectUnmanagedSkills(state)) {
     console.log(
       `  ${ICON_WARNING} ${item.agent} has unmanaged skill folders: ${formatPreview(item.names)} — adopt these folders into a source outside agent directories to share them`,
@@ -491,27 +514,38 @@ function printVerboseSkillsSection(): void {
     logSkipped("status/getSkillSources", e);
     return;
   }
+  const off = offSkillKeys(loadState());
+  const scanned = skillSources.map((source) => ({ label: source.label, paths: source.scanner(source.path) }));
+  const listed = scanned.map((source) => ({ label: source.label, paths: onSkillPaths(source.paths, off) }));
   let totalSkills = 0;
   const sourceBreakdown: string[] = [];
-  for (const source of skillSources) {
-    const skills = source.scanner(source.path);
-    if (skills.length > 0) {
-      totalSkills += skills.length;
-      sourceBreakdown.push(`${skills.length} from ${source.label}`);
+  for (const source of listed) {
+    if (source.paths.length > 0) {
+      totalSkills += source.paths.length;
+      sourceBreakdown.push(`${source.paths.length} from ${source.label}`);
     }
   }
   console.log(
     `${chalk.bold("\nSkills")} (${totalSkills})${sourceBreakdown.length > 0 ? chalk.dim(` — ${sourceBreakdown.join(", ")}`) : ""}\n`,
   );
-  if (totalSkills === 0) {
-    console.log("  (none)");
-    return;
-  }
-  for (const source of skillSources) {
-    const skills = source.scanner(source.path);
-    if (skills.length === 0) continue;
-    const names = skills.map((s) => basename(s)).sort();
+  if (totalSkills === 0) console.log("  (none)");
+  for (const source of listed) {
+    if (source.paths.length === 0) continue;
+    const names = source.paths.map((s) => basename(s)).sort();
     console.log(`  ${source.label}: ${chalk.dim(formatPreview(names))}`);
+  }
+  printSkillsOff(scanned.flatMap((source) => source.paths.map((path) => basename(path))));
+}
+
+/** Every off skill with its reason, so a person or agent can turn one on. */
+function printSkillsOff(skillNames: string[]): void {
+  const off = Object.entries(loadState()?.skillsOff ?? {});
+  if (off.length === 0) return;
+  console.log(`\n  Off (${off.length}): ${chalk.dim("delete the line under skillsOff: in your Agentfile, then sync")}`);
+  const unmatched = new Set(matchOffNames(loadState(), skillNames).unmatched);
+  for (const [name, reason] of off) {
+    const note = unmatched.has(name) ? " (matches no skill)" : "";
+    console.log(`    ${name} ${chalk.dim(`— ${reason}${note}`)}`);
   }
 }
 
@@ -678,6 +712,7 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
   const snapshot = loadMcpHealthSnapshot();
   const unhealthy = unhealthyMcpEntries(snapshot);
   const sourceWarnings = sourceCheckoutWarnings(state);
+  const missingHooks = missingDeclaredHooks();
 
   return {
     agents,
@@ -690,6 +725,7 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
     instructions,
     syncErrors,
     ...(sourceWarnings.length ? { sourceWarnings } : {}),
+    ...(missingHooks.length ? { missingHooks } : {}),
     mcpHealth: snapshot ? { failing: unhealthy.length, generatedAt: snapshot.generatedAt } : undefined,
     skillNameClashes: installedSkillClashes(getStateSources(state)),
     commandNameClashes: commandNameClashes(state),
@@ -697,6 +733,16 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
     statePath: getStatePath(),
     nativePublication: inspectNativePublicationStatus(),
   };
+}
+
+/** One line per declared hook an agent does not have, with the folder that declares it (#2782). */
+function printMissingHooks(indent: string): void {
+  for (const hook of missingDeclaredHooks()) {
+    const where = `${hook.synced ? "declared in" : "not synced yet, declared in"} ${hook.folder}; not in ${hook.agents.join(", ")}`;
+    console.log(
+      `${indent}Missing hook: ${chalk.yellow(`${hook.event}:${hook.matcher} runs \`${hook.command}\``)} ${chalk.dim(`(${where}). Read it first: \`agentbrew sync\` there installs it for every folder.`)}`,
+    );
+  }
 }
 
 /** One line per outdated catalog pin in an agent agentbrew does not manage. */
@@ -828,6 +874,7 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
 
   // Config validation summary
   printCompactConfigLine();
+  printMissingHooks("  ");
 
   const autoRepair = describeAutoRepair(probeAutoRepairHealth());
   const autoRepairDetail = autoRepair.tone === "ok" ? `(${autoRepair.detail})` : `— ${autoRepair.detail}`;
@@ -866,6 +913,7 @@ async function statusVerbose(state: NonNullable<ReturnType<typeof requireState>>
   printSkillNameClashes(state, "  ");
   printUnmanagedOutdatedPins(state, "  ");
   printSourceCheckoutWarnings(state);
+  printMissingHooks("  ");
   printVerboseSkillsSection();
   printVerboseCommandsSection();
   printVerboseInstructionsSection();

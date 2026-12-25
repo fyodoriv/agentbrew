@@ -3,7 +3,7 @@
 
 ### Step 0: Detect task backend and project type
 
-**Task backend:** Check for `.tasksmd.json` at the git root. If it declares `backend: github-issues`, use the GitHub Issues backend (file findings as issues via `tasks create`). Otherwise, use TASKS.md backend (stage findings in TASKS-AUDIT.md, then drain to TASKS.md P3).
+Task backend: `Agentfile.yaml`, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, else `TASKS.md`; if two differ, stop. For `github-issues`, follow [task-backend.md](task-backend.md). For `tasks-md`, stage findings in TASKS-AUDIT.md, then drain to TASKS.md P3.
 
 **Project type:** Identify what kind of repo this is. Check for these markers:
 

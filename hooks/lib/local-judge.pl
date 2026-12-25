@@ -58,6 +58,43 @@ my $port = $1 // 11434;
 fail_open('bad-port') if $port < 1 || $port > 65535;
 fail_open('bad-model') if $MODEL !~ /^[A-Za-z0-9._:-]{1,120}\z/ || $MODEL =~ /(?:[:.-]cloud)(?:[:.-]|\z)/;
 
+# A closed code fence holds tool output. It is data, and text in it must not steer
+# the verdict, so the model never gets it. An unclosed fence stays as written.
+# One pass over the lines. A single pattern would search to the end from every open
+# fence, which takes seconds on a large text of unclosed fences.
+sub strip_fences {
+    my @lines = split /\n/, shift, -1;
+    # longest{c}[i]: the longest closing fence of character c on line i or below.
+    my (@closer, %longest);
+    for my $i (reverse 0 .. $#lines) {
+        my ($run) = $lines[$i] =~ /^[ \t]*(`{3,}|~{3,})[`~]*[ \t\r]*$/;
+        $closer[$i] = $run // '';
+        for my $c ('`', '~') {
+            my $below = $longest{$c}[ $i + 1 ] // 0;
+            my $here = index($closer[$i], $c) == 0 ? length($closer[$i]) : 0;
+            $longest{$c}[$i] = $here > $below ? $here : $below;
+        }
+    }
+    my @kept;
+    for (my $i = 0; $i <= $#lines; $i++) {
+        my $want = 0;
+        my $c = '';
+        if ($lines[$i] =~ /^[ \t]*(`{3,}(?=[^`]*$)|~{3,})/) {
+            $c = substr($1, 0, 1);
+            my ($open, $max) = (length($1), $longest{$c}[ $i + 1 ] // 0);
+            # A long tilde fence may close with a shorter one; a backtick fence may not.
+            $want = $max >= $open ? $open : $c eq '~' ? $max : 0;
+        }
+        if (!$want) {
+            push @kept, $lines[$i];
+            next;
+        }
+        do { $i++ } until index($closer[$i], $c) == 0 && length($closer[$i]) >= $want;
+        push @kept, '[quoted output omitted]';
+    }
+    return join "\n", @kept;
+}
+$text = strip_fences($text);
 $text = substr($text, 0, $max_chars);
 
 my $system = join("\n",

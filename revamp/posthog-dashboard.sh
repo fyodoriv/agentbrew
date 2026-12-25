@@ -59,12 +59,20 @@ agent_envs_passing|Agents with a recent pass
 restore_rehearsal_age_days|Days since restore rehearsal
 career_ops_pin_ok|career-ops pin includes the location fix (1 = yes)
 worker_hosts_active|Hosts with a worker on plan tasks (of 3)
+dashboard_gauges|Plan lines that read a dashboard or the board
+usage_gaps_open|Open usage gaps (of 25)
+refused_calls_pct|Tool calls refused by a hook, %
+queue_wait_p95_s|Heavy-run queue wait, 95th percentile, seconds
+overload_samples_pct|Samples with the Mac overloaded, %
+board_uses|Real uses of the message board
+skill_gain_points|Skill gain, points (whole cases)
 prs_merged_7d|PRs merged per week
 pr_lead_time_median_h|PR lead time, median hours
 main_ci_success_pct|Main-branch CI pass rate, %
+change_fail_rate_7d_pct|DORA change fail rate, % (7 days)
+main_breaks_7d|Separate main-branch breaks, 7 days
 commits_7d_human|Commits per week
 open_prs_older_7d|Open PRs older than a week
-reverted_merges_14d_pct|Reverted merges, % (14 days)
 ci_runner_min_per_merge_7d|CI runner minutes per merged PR
 agent_hours_per_merge_7d|Agent hours per merged PR
 owner_decisions_open|Decisions waiting on you
@@ -245,15 +253,17 @@ cmd_check() {
   fi
   # The run itself: PostHog must hold exactly what metrics.sh sent in that run, from a clean revision.
   local sent="${REVAMP_LAST_SENT:-$(dirname "$last_sync")/metrics-last-sent.jsonl}" local_rows ph_rows rev miss
-  local_rows="$(jq -c --arg r "$run" 'select(.properties.run_id == $r) | .properties
-    | if has("name") then [.name, (if .readable then (.value | tostring) else "unreadable" end)] else [.story, .status] end' "$sent" 2>/dev/null | sort)"
+  # One text form for both sides: PostHog returns 6.0 for a sent 6, and jq 1.7+ keeps a number's text.
+  local num='def num: tostring as $s | ($s | tonumber? | . + 0 | tostring) // $s;'
+  local_rows="$(jq -c --arg r "$run" "$num"'select(.properties.run_id == $r) | .properties
+    | if has("name") then [.name, (if .readable then (.value | num) else "unreadable" end)] else [.story, .status] end' "$sent" 2>/dev/null | sort)"
   if [ -z "$local_rows" ]; then echo "run $run: no local record of this send in $sent"; fail=$((fail + 1))
   else
     rev="$(jq -r --arg r "$run" 'select(.properties.run_id == $r) | .properties.suite_rev' "$sent" | sort -u)"
     [[ "$rev" =~ ^[0-9a-f]{7,12}$ ]] || { echo "run $run: suite revision '$(printf '%s' "$rev" | paste -sd, -)' is dirty or unknown; a run counts only from a clean commit"; fail=$((fail + 1)); }
     resp="$(api POST /query/ --data-binary "$(jq -nc --arg r "$run" '{query: {kind: "HogQLQuery", query: ("SELECT if(event = '"'"'revamp.gauge'"'"', properties.name, properties.story), properties.value, properties.readable, properties.status, properties.suite_rev FROM events WHERE event IN ('"'"'revamp.gauge'"'"', '"'"'revamp.story'"'"') AND properties.run_id = '"'"'" + $r + "'"'"' AND timestamp > now() - INTERVAL 30 DAY")}}')")"
-    ph_rows="$(jq -c '.results[]? | if (.[3] // "") != "" then [.[0], .[3]]
-      elif ((.[2] | tostring) == "true" or (.[2] | tostring) == "1") then [.[0], (if .[1] == null then "null" else (.[1] | tostring | tonumber? // . | tostring) end)]
+    ph_rows="$(jq -c "$num"'.results[]? | if (.[3] // "") != "" then [.[0], .[3]]
+      elif ((.[2] | tostring) == "true" or (.[2] | tostring) == "1") then [.[0], (if .[1] == null then "null" else (.[1] | num) end)]
       else [.[0], "unreadable"] end' <<<"$resp" 2>/dev/null | sort)"
     if grep -Fxq '["agent_hours_per_merge_7d","unreadable"]' <<<"$ph_rows"; then
       echo "run $run: agent_hours_per_merge_7d is unreadable"

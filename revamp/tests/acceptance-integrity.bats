@@ -114,7 +114,13 @@ case "$1 $2" in
       [ "$day" != "${GH_FAIL_DAY:-none}" ] || { echo "HTTP 504: 504 Gateway Timeout" >&2; exit 1; }
       jq -c --arg d "$day" 'map(select(.mergedAt | startswith($d)))' "$FIX/gh-prs.json" 2>/dev/null || cat "$FIX/gh-prs.json"
     fi ;;
-  "api --paginate") cat "$FIX/gh-rest-files" 2>/dev/null || : ;;
+  "api --paginate") case "$3" in
+      */pulls/*/files*) n="${3#*/pulls/}"; n="${n%%/*}"
+        # $FIX/rest-<number>.json is the REST answer; the caller's --jq runs on it
+        [ -r "$FIX/rest-$n.json" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
+        jq -c "$5" "$FIX/rest-$n.json" ;;
+      *) cat "$FIX/gh-rest-files" 2>/dev/null || : ;;
+    esac ;;
   "issue list") case " $* " in
       *" --label plan "*) cat "$FIX/gh-plan.json" 2>/dev/null || echo '[{"number":1}]' ;;
       *" --label tasks.md --state all "*) cat "$FIX/gh-task-issues.json" 2>/dev/null || echo '[{"number":12,"comments":[{"author":{"login":"fixture"},"body":"Requested: https://github.com/fixture/one/pull/7"}]}]' ;;
@@ -1179,6 +1185,32 @@ upkeep_repos() {
   done
 }
 
+# A clock fixed at 2026-12-14 00:30 UTC: Monday in UTC, still Sunday in Toronto.
+pin_clock() {
+  local real; real="$(command -v date)"
+  stub date <<EOF
+case "\$*" in
+  "+%F" | "-u +%F")
+    if "$real" -r 0 >/dev/null 2>&1; then exec "$real" -r 1797208200 "\$@"; else exec "$real" -d @1797208200 "\$@"; fi ;;
+esac
+exec "$real" "\$@"
+EOF
+}
+
+@test "upkeep calendar: the default day is the UTC day in Toronto and in UTC" {
+  upkeep_repos
+  pin_clock
+  unset REVAMP_TODAY
+  export PATH="$PATH:$REAL_DIR/bin"
+  [ "$(TZ=America/Toronto date +%F)" = 2026-12-13 ]
+  local zone
+  for zone in America/Toronto UTC; do
+    TZ="$zone" run upkeep-report --json
+    [ "$status" -eq 0 ]
+    jq -e '.today == "2026-12-14" and .weeks[-1].start == "2026-12-07"' <<<"$output"
+  done
+}
+
 @test "upkeep calendar: upkeep-report rejects an impossible REVAMP_TODAY" {
   REVAMP_TODAY=2026-02-30 run "$REAL_DIR/bin/upkeep-report" --json
   [ "$status" -eq 64 ]
@@ -1499,6 +1531,15 @@ reviewed_pr() { # [jq edit]: one merged PR that passes the S05 rule, in $T/gh-pr
   reviewed_pr; stub_gh
   run story_S05
   [ "$status" -eq 0 ]
+}
+
+@test "S05 window: the 14 days count back from the UTC day of the story checks" {
+  reviewed_pr; stub_gh
+  gh() { printf '%s\n' "$*" >>"$T/gh-calls"; command gh "$@"; }
+  TODAY=2026-11-04
+  run story_S05
+  [ "$status" -eq 0 ]
+  grep -q -- '--search merged:>=2026-10-21 ' "$T/gh-calls"
 }
 
 @test "S05 red: the first PR that breaks the rule is named with the missing part" {
@@ -5295,6 +5336,133 @@ worker_hosts_active|S25|hosts|up|3|2'
   gauge worker_hosts_active | jq -e '.readable == false and (has("value") | not)'
 }
 
+# ----------------------------------------------- S26-S28 (dashboards, gaps, score)
+
+gap_script() { # open count: a stand-in for usage-gaps.sh
+  export REVAMP_GAPS_SCRIPT="$T/usage-gaps-fixture.sh"
+  printf "printf 'G01\\\\topen\\\\nG02\\\\tclosed\\\\nopen_gaps %s\\\\n'\n" "$1" >"$REVAMP_GAPS_SCRIPT"
+  GAPS_SCRIPT="$REVAMP_GAPS_SCRIPT"
+}
+
+s26_good() {
+  METRICS_SH="$T/gauges.sh"
+  printf 'agentsview\nagentsview\nmac-dashboard\nagent-board\nagent-board\n' >"$METRICS_SH"
+  stub dotfiles-mac-dashboard <<<'exit "${DASH_RC:-0}"'
+  stub agent-board <<<'echo "{\"status\":\"${BOARD:-on}\"}"'
+  export REVAMP_LAST_SYNC="$T/last-sync" REVAMP_NOW_EPOCH=$STORY_NOW
+  echo "$STORY_NOW" >"$REVAMP_LAST_SYNC"
+  jq -n '{dashboards: {open_gaps: 3, read_at: "2026-12-07T12:00:00Z"}}' >"$DAILY_REPORT"
+}
+
+@test "S26 positive: five gauge lines, both viewers, a fresh send, a fresh block and the board" {
+  s26_good
+  run story_S26; [ "$status" -eq 0 ]
+  printf 'board-removed\n' >>"$REVAMP_DECISIONS"
+  BOARD=off run story_S26; [ "$status" -eq 0 ]
+}
+
+@test "S26 false success: comments only, an old send, no or stale block, or the board off is red" {
+  s26_good
+  sed 's/^/# /' "$METRICS_SH" >"$T/c" && mv "$T/c" "$METRICS_SH"
+  run story_S26; [ "$status" -eq 1 ]; [[ "$output" == *"0 dashboard gauge lines"* ]]
+  s26_good; echo "$((STORY_NOW - 9 * 86400))" >"$REVAMP_LAST_SYNC"
+  run story_S26; [ "$status" -eq 1 ]; [[ "$output" == *"over 7 days old"* ]]
+  s26_good; echo '{}' >"$DAILY_REPORT"
+  run story_S26; [ "$status" -eq 1 ]; [[ "$output" == *"no dashboards block"* ]]
+  s26_good; jq -n '{dashboards: {open_gaps: 3, read_at: "2026-12-05T12:00:00Z"}}' >"$DAILY_REPORT"
+  run story_S26; [ "$status" -eq 1 ]
+  s26_good
+  BOARD=off run story_S26; [ "$status" -eq 1 ]; [[ "$output" == *"board is off"* ]]
+}
+
+@test "S26 unavailable evidence: a viewer that does not answer is incomplete" {
+  s26_good
+  DASH_RC=1 run story_S26; [ "$status" -eq 2 ]; [[ "$output" == *"viewer does not answer"* ]]
+}
+
+@test "S27 only a printed 0 is green; one more open gap is red; a failed script is incomplete" {
+  gap_script 0; run story_S27; [ "$status" -eq 0 ]
+  gap_script 1; run story_S27; [ "$status" -eq 1 ]; [[ "$output" == *"1 open gaps: G01"* ]]
+  echo 'exit 2' >"$REVAMP_GAPS_SCRIPT"; run story_S27; [ "$status" -eq 2 ]
+  : >"$REVAMP_GAPS_SCRIPT"; run story_S27; [ "$status" -eq 2 ]
+}
+
+gap_fixture() { # one reading per gap the S26 gauges read, and the viewers and board they need
+  export REVAMP_GAPS_TABLE="$T/gaps.tsv"
+  unset BASH_ENV ENV # a host BASH_ENV would put real tools before the stubs
+  { printf 'id\top\tlimit\tmin_volume\tgap\tcommand\n'
+    printf '%s\t<=\t1\t%s\tt\techo %s\n' G01 200 '240 900' G06 15000 '12.5 20000' G15 20000 '0.8 30000' G24 14 '11 20'
+  } >"$REVAMP_GAPS_TABLE"
+  stub dotfiles-mac-dashboard <<<'exit "${DASH_RC:-0}"'
+  stub agent-board <<<'echo "{\"status\":\"${BOARD:-on}\"}"'
+  stub sqlite3 <<<'echo "${FRESH:-1}"'
+}
+s26_gauges() {
+  local n rows=""
+  for n in usage_gaps_open refused_calls_pct queue_wait_p95_s overload_samples_pct board_uses; do
+    rows+="$(shipped_gauge "$n")"$'\n'
+  done
+  REVAMP_GAUGES="${rows%$'\n'}" run_metrics --dry-run
+  [ "$status" -eq 0 ]
+}
+
+@test "S26 gauges send the gap readings as numbers, and metrics.sh has 5 lines that read a dashboard or the board" {
+  metrics_fixture; gap_fixture
+  s26_gauges
+  gauge usage_gaps_open | jq -e '.value == 25'
+  gauge refused_calls_pct | jq -e '.value == 0.8 and .success_met == true'
+  gauge queue_wait_p95_s | jq -e '.value == 240 and .success_met == true'
+  gauge overload_samples_pct | jq -e '.value == 12.5 and .pivot_met == false'
+  gauge board_uses | jq -e '.value == 11'
+  METRICS_SH="$REAL_DIR/metrics.sh"
+  [ "$(dashboard_gauge_lines)" -ge 5 ]
+}
+
+@test "S26 gauges: a viewer or board that does not answer, or too little data, is readable=false, never 0" {
+  local n
+  metrics_fixture; gap_fixture
+  DASH_RC=1 s26_gauges
+  for n in usage_gaps_open queue_wait_p95_s overload_samples_pct; do
+    gauge "$n" | jq -e '.readable == false and (has("value") | not)'
+  done
+  FRESH=0 s26_gauges
+  gauge usage_gaps_open | jq -e '.readable == false and (has("value") | not)'
+  BOARD=off s26_gauges
+  for n in usage_gaps_open board_uses; do gauge "$n" | jq -e '.readable == false and (has("value") | not)'; done
+  printf 'board-removed\n' >>"$REVAMP_DECISIONS"
+  BOARD=off s26_gauges
+  gauge usage_gaps_open | jq -e '.value == 25'
+  sed 's/echo 240 900/echo 240 199/; s/echo 0.8 30000/exit 1/' "$REVAMP_GAPS_TABLE" >"$T/g" && mv "$T/g" "$REVAMP_GAPS_TABLE"
+  s26_gauges
+  for n in queue_wait_p95_s refused_calls_pct; do gauge "$n" | jq -e '.readable == false and (has("value") | not)'; done
+}
+
+skill_record() { # jq filter on a checked 60-case record
+  SKILL_EVAL_DIR="$T/skill-eval"; mkdir -p "$SKILL_EVAL_DIR"
+  jq -n '{ranAt: "2026-12-01T10:00:00.000Z", grader: {agreement_pct: 90, labels: 30, labels_by: "person"},
+      summary: {skills: [1, 2, 3], repeats_per_case: 3, gain_points: 12, interval: [2, 22], pass3: {}},
+      answers: [range(60) | {skill: "s", id: .}]}' | jq "${1:-.}" >"$SKILL_EVAL_DIR/a.json"
+}
+
+@test "S28 positive: a fresh checked record is green and gives the gain" {
+  skill_record; run story_S28; [ "$status" -eq 0 ]
+  run skill_gain_points; [ "$status" -eq 0 ]; [ "$output" = "12 12" ]
+  skill_record '.summary.interval = [-1, 22]'; run skill_gain_points; [ "$output" = "12 9.99" ]
+}
+
+@test "S28 false success: no record, an old one, two skills or one try is red; an unchecked grader is incomplete" {
+  SKILL_EVAL_DIR="$T/none"
+  run story_S28; [ "$status" -eq 1 ]
+  skill_record '.ranAt = "2026-10-01T10:00:00.000Z"'; run story_S28; [ "$status" -eq 1 ]
+  skill_record '.summary.skills = [1, 2]'; run story_S28; [ "$status" -eq 1 ]
+  skill_record '.summary.repeats_per_case = 1'; run story_S28; [ "$status" -eq 1 ]
+  skill_record '.grader = "a-model-name"'; run story_S28; [ "$status" -eq 2 ]
+  skill_record '.grader.labels_by = "agent"'; run story_S28; [ "$status" -eq 2 ]
+  run skill_gain_points; [ "$status" -ne 0 ]
+  skill_record '.answers |= .[:23]'; run skill_gain_points; [ "$status" -ne 0 ]
+  echo 'not json' >"$SKILL_EVAL_DIR/b.json"; run story_S28; [ "$status" -eq 2 ]
+}
+
 # ------------------------------------------------------------------ metrics.sh (PostHog events)
 
 metrics_fixture() { # results file with every story id from STORIES.md; consent yes; a key; a curl stub
@@ -5307,6 +5475,7 @@ metrics_fixture() { # results file with every story id from STORIES.md; consent 
   printf 'phc_%s\n' "abcdefghijklmnopqrstuvwxyz0123456789ABCD" >"$M/key.txt"
   export REVAMP_TELEMETRY_DIR="$M/logs" REVAMP_KEY_FILE="$M/key.txt" REVAMP_LAST_SYNC="$M/last-sync"
   export REVAMP_NOW_EPOCH=1796650000 REVAMP_POSTHOG_URL="https://example.invalid/batch/"
+  gap_script 25
   # Each run reads its gh fixture again; the "GitHub read store" tests turn the 10-minute reuse back on.
   export REVAMP_GH_CACHE_TTL=0
   unset DO_NOT_TRACK AGENTBREW_TELEMETRY AGENTBREW_TELEMETRY_STATE AGENTBREW_TELEMETRY_SINK_FILE
@@ -5493,7 +5662,7 @@ shipped_gauge() { # name -> its row in the GAUGES list metrics.sh ships
 
 stub_gh_files() { # gh pr list / run list read $T/gh-prs.json and $T/gh-runs.json
   stub_gh_prs <<'SH'
-case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; *) exit 1 ;; esac
+case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; "repo view") echo main ;; *) exit 1 ;; esac
 SH
 }
 
@@ -5502,6 +5671,29 @@ SH
   jq -n '[{conclusion: "success"}] + [range(17) | {conclusion: "failure"}] + [{conclusion: "timed_out"}, {conclusion: "skipped"}, {conclusion: "cancelled"}] | map(. + {status: "completed"})' >"$T/gh-runs.json"
   REVAMP_GAUGES='main_ci_success_pct|health|pct|up|95' run_metrics --dry-run
   gauge main_ci_success_pct | jq -e '.readable == true and .value == 5.2'
+}
+
+@test "main CI pass rate: each repo is read on its own default branch, and one with no counted run is unreadable" {
+  metrics_fixture
+  stub gh <<'SH'
+case "$1 $2" in
+  "repo view") case "$3" in fixture/one) echo main ;; *) echo feat/trunk ;; esac ;;
+  "run list") case "$4 $6" in
+      "fixture/one main") echo '[{"conclusion":"success","status":"completed"}]' ;;
+      "fixture/two feat/trunk") echo '[{"conclusion":"failure","status":"completed"}]' ;;
+      "fixture/quiet feat/trunk") echo '[{"conclusion":"skipped","status":"completed"}]' ;;
+      *) echo '[]' ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+SH
+  local row
+  row="$(shipped_gauge main_ci_success_pct)"
+  REVAMP_GH_REPOS="fixture/one fixture/two" REVAMP_GAUGES="$row" run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge main_ci_success_pct | jq -e '.readable == true and .value == 50'
+  REVAMP_GH_REPOS="fixture/one fixture/quiet" REVAMP_GAUGES="$row" run_metrics --dry-run
+  gauge main_ci_success_pct | jq -e '.readable == false and (has("value") | not)'
 }
 
 # gh for the CI runner-minute gauge: merged PRs; the runs of the --created day (each run's
@@ -5713,7 +5905,7 @@ gh_store_fixture() { # n merged PRs in $T/gh-prs.json; gh logs each call to $T/g
   unset REVAMP_GH_CACHE_TTL
   stub_gh_prs <<'SH'
 echo "$1 $2" >>"$FIX/gh-calls"
-case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; *) exit 1 ;; esac
+case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; "repo view") echo main ;; *) exit 1 ;; esac
 SH
   set_prs "${1:-2}"
   jq -n '[{conclusion: "success", status: "completed"}]' >"$T/gh-runs.json"
@@ -5734,7 +5926,7 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   gh_store_fixture 2
   run_metrics --dry-run
   [ "$status" -eq 0 ]; [[ "$output" != *"GitHub reads reuse an answer"* ]]
-  [ "$(gh_reads)" -eq 3 ] # merged PRs for 14 and 7 days, and the CI runs, one repo
+  [ "$(gh_reads)" -eq 4 ] # merged PRs for 14 and 7 days, the default branch and its CI runs, one repo
   local first; first="$(gauge_values)"
   gauge prs_merged_14d | jq -e '.readable == true and .value == 2'
   gauge main_ci_success_pct | jq -e '.readable == true and .value == 100'
@@ -5742,13 +5934,13 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   set_prs 3
   jq -n '[{conclusion: "failure", status: "completed"}]' >"$T/gh-runs.json"
   REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 599)) run_metrics --dry-run
-  [ "$status" -eq 0 ]; [[ "$output" == *"3 GitHub reads reuse an answer under 600 s old"* ]]
-  [ "$(gh_reads)" -eq 3 ]
+  [ "$status" -eq 0 ]; [[ "$output" == *"4 GitHub reads reuse an answer under 600 s old"* ]]
+  [ "$(gh_reads)" -eq 4 ]
   [ "$(gauge_values)" = "$first" ]
   # at 10 minutes the reads are too old: GitHub is read again
   REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 600)) run_metrics --dry-run
   [ "$status" -eq 0 ]; [[ "$output" != *"GitHub reads reuse an answer"* ]]
-  [ "$(gh_reads)" -eq 6 ]
+  [ "$(gh_reads)" -eq 8 ]
   gauge prs_merged_14d | jq -e '.readable == true and .value == 3'
   gauge pr_lead_time_median_h | jq -e '.readable == true and .value == 3'
   gauge main_ci_success_pct | jq -e '.readable == true and .value == 0'
@@ -5757,15 +5949,15 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
 @test "GitHub read store: a send always reads GitHub again, and the next dry run reuses what the send read" {
   gh_store_fixture 2
   run_metrics --dry-run
-  [ "$(gh_reads)" -eq 3 ]
+  [ "$(gh_reads)" -eq 4 ]
   set_prs 3
   run_metrics
   [ "$status" -eq 0 ]; [[ "$output" == *"sent "*" events (HTTP 200)"* ]]; [[ "$output" != *"GitHub reads reuse an answer"* ]]
-  [ "$(gh_reads)" -eq 6 ]
+  [ "$(gh_reads)" -eq 8 ]
   jq -e '[.batch[] | select(.properties.name == "prs_merged_14d")][0].properties.value == 3' "$FIX/curl.body"
   set_prs 4
   run_metrics --dry-run
-  [ "$(gh_reads)" -eq 6 ]
+  [ "$(gh_reads)" -eq 8 ]
   gauge prs_merged_14d | jq -e '.readable == true and .value == 3'
 }
 
@@ -5978,22 +6170,75 @@ net_upkeep_pct_of_baseline|S04|pct|down|25' run_metrics --dry-run
   gauge net_upkeep_pct_of_baseline | jq -e '.value == 60.0 and .pivot_met == false'
 }
 
-@test "rounding preserves threshold decisions: 5 reverts in 99 merged PRs reads 5.0% but fires the >5% stop" {
-  metrics_fixture; stub_gh_files
-  jq -n '[range(20) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]
-    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
-  echo x >"$T/apps/tooling/agentbrew/r1"; git -C "$T/apps/tooling/agentbrew" add -A; git -C "$T/apps/tooling/agentbrew" commit -qm "Revert first"
-  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
+# gh for the change-fail-rate gauges: the default branch; the push runs of the
+# --created day from $T/gh-runs.json ($T/gh-quiet.json for fixture/quiet).
+stub_gh_main() {
+  stub gh <<'SH'
+[ -z "$GH_FAIL" ] || exit 1
+day=""; prev=""; for a in "$@"; do [ "$prev" = --created ] && day="$a"; prev="$a"; done
+printf '%s\n' "$*" >>"$FIX/gh.args"
+case "$1 $2" in
+  "repo view") echo trunk ;;
+  "run list") f="$FIX/gh-runs.json"; [ "$4" != fixture/quiet ] || f="$FIX/gh-quiet.json"
+    jq --arg d "$day" '[.[] | select(.createdAt | startswith($d))]' "$f" ;;
+  *) exit 1 ;;
+esac
+SH
+}
+# jq program -> runs; run(n; conclusion; title) is one run of commit n, n minutes
+# into the fixture's day.
+main_runs() {
+  jq -n --argjson now "$REVAMP_NOW_EPOCH" '
+    def run($n; $c; $t): {headSha: "sha\($n)", status: "completed", conclusion: $c,
+      createdAt: ($now - ($now % 86400) + $n * 60 | todate), displayTitle: $t};
+    def run($n; $c): run($n; $c; "feat: change \($n) (#\($n))");'"$1" >"$T/gh-runs.json"
+}
+change_fail_gauges() {
+  REVAMP_GAUGES="$(shipped_gauge change_fail_rate_7d_pct)
+$(shipped_gauge main_breaks_7d)" run_metrics --dry-run
   [ "$status" -eq 0 ]
-  # 1 of 20 is exactly 5.0%: the pivot fires strictly past 5
-  gauge reverted_merges_14d_pct | jq -e '.value == 5.0 and .success_met == false and .pivot_met == false'
-  jq -n '[range(99) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]
-    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
-  local f
-  for f in 2 3 4 5; do echo "$f" >"$T/apps/tooling/agentbrew/r$f"; git -C "$T/apps/tooling/agentbrew" add -A; git -C "$T/apps/tooling/agentbrew" commit -qm "Revert more $f"; done
-  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
-  # 5 of 99 is 5.05%: reads 5.0, hides its trigger only without the pivot field
-  gauge reverted_merges_14d_pct | jq -e '.value == 5.0 and .pivot_met == true'
+}
+
+@test "change fail rate: a failed or reverted commit counts once, and one break counts once" {
+  metrics_fixture; stub_gh_main
+  # 1 ok, 2+3 one break, 4 ok, 5 a second break, 6 reverted by 7 and 8 reverted by 9;
+  # 10 has only cancelled and skipped runs, so it has no result.
+  main_runs '[run(1; "success"), run(1; "skipped"), run(2; "failure"), run(2; "failure"), run(2; "success"),
+    run(3; "timed_out"), run(4; "success"), run(5; "startup_failure"), run(6; "success"),
+    run(7; "success"; "Revert \"feat: change 6 (#6)\" (#7)"), run(8; "success"),
+    run(9; "success"; "revert(sync): feat: change 8 (#9)"), run(10; "cancelled"), run(10; "skipped")]'
+  change_fail_gauges
+  # failed: 2, 3, 5, 6, 8 of 9
+  gauge change_fail_rate_7d_pct | jq -e '.value == 55.5 and .success_met == false and .pivot_met == true'
+  gauge main_breaks_7d | jq -e '.value == 2 and .success_met == true and .pivot_met == false'
+  # both gauges share one read of the default branch
+  [ "$(grep -c '^repo view' "$FIX/gh.args")" -eq 1 ]
+  [ "$(grep -c -- '--branch trunk --event push' "$FIX/gh.args")" -eq 8 ]
+}
+
+@test "change fail rate: a revert of an older commit counts itself, and 1 of 19 reads 5.2 past the target" {
+  metrics_fixture; stub_gh_main
+  main_runs '[range(18) | run(.; "success")] + [run(18; "success"; "revert: something before the window")]'
+  change_fail_gauges
+  gauge change_fail_rate_7d_pct | jq -e '.value == 5.2 and .success_met == false and .pivot_met == false'
+  gauge main_breaks_7d | jq -e '.value == 0'
+  # exactly 5% meets the target
+  main_runs '[range(19) | run(.; "success")] + [run(19; "failure")]'
+  change_fail_gauges
+  gauge change_fail_rate_7d_pct | jq -e '.value == 5.0 and .success_met == true'
+}
+
+@test "change fail rate: a repo with no runs on its default branch is unreadable, never 0" {
+  metrics_fixture; stub_gh_main
+  main_runs '[run(1; "success")]'
+  echo '[]' >"$T/gh-quiet.json"
+  REVAMP_GH_REPOS="fixture/one fixture/quiet" change_fail_gauges
+  gauge change_fail_rate_7d_pct | jq -e '.readable == false and (has("value") | not)'
+  gauge main_breaks_7d | jq -e '.readable == false and (has("value") | not)'
+  GH_FAIL=1 change_fail_gauges
+  gauge change_fail_rate_7d_pct | jq -e '.readable == false'
+  REVAMP_GH_LIMIT=1 change_fail_gauges
+  gauge change_fail_rate_7d_pct | jq -e '.readable == false'
 }
 
 @test "rounding preserves threshold decisions: a report 16 h 1 s old reads 16.0 but fails the S20 line" {
@@ -6123,41 +6368,6 @@ daily_report_age_h|S20|hours|down|16' run_metrics --dry-run
   gauge daily_report_late_7d | jq -e '.readable == true and .value == 0'
 }
 
-@test "tripwires compare unrounded valid evidence: 6 reverts in 119 merges is 5.042%, past the 5 percent pivot" {
-  metrics_fixture; stub_gh_files
-  jq -n '[range(119) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]
-    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
-  local f
-  for f in 1 2 3 4 5 6; do echo "$f" >"$T/apps/tooling/agentbrew/r$f"; git -C "$T/apps/tooling/agentbrew" add -A; git -C "$T/apps/tooling/agentbrew" commit -qm "Revert something $f"; done
-  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
-  [ "$status" -eq 0 ]
-  # 5.042% reads 5.0, on neither documented side when rounded; unrounded it breaches the pivot
-  gauge reverted_merges_14d_pct | jq -e '.value == 5.0 and .pivot_met == true'
-}
-
-@test "tripwires compare unrounded valid evidence: a conventional revert subject counts one revert" {
-  metrics_fixture; stub_gh_files
-  jq -n '[range(40) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]
-    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
-  echo x >"$T/apps/tooling/agentbrew/x"; git -C "$T/apps/tooling/agentbrew" add -A; git -C "$T/apps/tooling/agentbrew" commit -qm "revert: accidental scaffold removal"
-  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
-  [ "$status" -eq 0 ]
-  # 1 of 40 is 2.5%: counted once, past the 2% success line, short of the 5% pivot
-  gauge reverted_merges_14d_pct | jq -e '.value == 2.5 and .success_met == false and .pivot_met == false'
-}
-
-@test "gauge regression: revert subjects with scope and bang contribute to the rate" {
-  metrics_fixture; stub_gh_files
-  jq -n '[range(10) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]' >"$T/gh-prs.json"
-  local subject
-  for subject in 'Revert a merge' 'revert(sync): undo a change' 'revert!: remove it' 'fix: explain a revert'; do
-    git -C "$T/apps/tooling/agentbrew" commit -q --allow-empty -m "$subject"
-  done
-  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
-  [ "$status" -eq 0 ]
-  gauge reverted_merges_14d_pct | jq -e '.readable and .value == 30 and .pivot_met'
-}
-
 stub_posthog() { # curl stub: run query -> ph-run.json, tile queries -> ph-tile.json, dashboards -> ph-dash*.json
   stub curl <<'SH'
 cat >/dev/null; body=""; m=GET; url=""
@@ -6253,6 +6463,12 @@ posthog_run() { # suite revision: a local send record for r123 and the same rows
   posthog_run abc1234
   run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
   [ "$status" -eq 0 ]; [[ "$output" == *"tiles match"* ]]
+  # PostHog returns a whole number as 6.0 for a gauge that was sent as 6
+  jq -c 'if .properties.name == "stories_green" then .properties.value = 6 else . end' "$T/sent.jsonl" >"$T/s2" && mv "$T/s2" "$T/sent.jsonl"
+  jq '.results |= map(if .[0] == "stories_green" then .[1] = "6.0" else . end)' "$T/ph-run.json" >"$T/r2" && mv "$T/r2" "$T/ph-run.json"
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+  [ "$status" -eq 0 ]
+  posthog_run abc1234
   # a value in PostHog that differs from what was sent
   jq '.results |= map(if .[0] == "stories_green" then .[1] = "9" else . end)' "$T/ph-run.json" >"$T/r2" && mv "$T/r2" "$T/ph-run.json"
   run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
@@ -6379,15 +6595,6 @@ owner_decisions_open|health|decisions|down|count_only'
   local n; n="$(grep -cE '^\| S[0-9]+ \|' "$REAL_DIR/STORIES.md")"
   jq -e --argjson n "$n" '.tiles[0].query.chartSettings.goalLines[0].value == $n' <<<"$output"
   diff <(jq -S . <<<"$output") <(jq -S . "$REAL_DIR/posthog-tiles.json")
-}
-
-@test "metrics: reverted merges are unreadable when a repo has no readable default ref" {
-  metrics_fixture
-  stub gh <<<'echo "[{\"number\":1,\"body\":\"\",\"createdAt\":\"2026-12-06T00:00:00Z\",\"mergedAt\":\"2026-12-06T01:00:00Z\",\"closingIssuesReferences\":[]}]"'
-  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2' run_metrics --dry-run
-  jq -e -s '[.[] | select(.properties.name == "reverted_merges_14d_pct")][0].properties | .readable == true and .value == 0' "$M/events.jsonl"
-  REVAMP_REF=no-such-ref REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2' run_metrics --dry-run
-  jq -e -s '[.[] | select(.properties.name == "reverted_merges_14d_pct")][0].properties | .readable == false' "$M/events.jsonl"
 }
 
 @test "metrics: apps on issues counts only apps with no TASKS.md and the issues backend" {
@@ -6831,6 +7038,37 @@ JSON
   [ "$status" -eq 64 ]
 }
 
+# PR 1 changed 101 files and the PR list holds the first 100; the fix shares only file 101.
+split_long_pr() {
+  stub_gh
+  export REVAMP_NOW_EPOCH=1796650000
+  jq -n '[{number: 1, title: "feat: a big change", createdAt: "2026-12-07T01:00:00Z", mergedAt: "2026-12-07T02:00:00Z",
+      changedFiles: 101, files: [range(1; 101) | {path: "f\(.).sh"}]},
+    {number: 2, title: "fix: the last file", createdAt: "2026-12-07T03:00:00Z", mergedAt: "2026-12-07T04:00:00Z",
+      changedFiles: 1, files: [{path: "f101.sh"}]}]' >"$FIX/gh-prs.json"
+}
+
+@test "split fixes: a fix that shares only file 101 of an earlier PR is listed" {
+  split_long_pr
+  jq -n '[range(1; 102) | {filename: "f\(.).sh"}]' >"$FIX/rest-1.json"
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fixture/one #2 followed #1 by 2 h: f101.sh"* ]]
+}
+
+@test "split fixes: a failed or short REST file read exits 2, never 0" {
+  split_long_pr
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"cannot read the files of fixture/one #1: HTTP 502: Bad Gateway"* ]]
+  [[ "$output" != *"split fixes:"* ]]
+  jq -n '[range(1; 101) | {filename: "f\(.).sh"}]' >"$FIX/rest-1.json"
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"the file list of fixture/one #1 is cut off (100 files read)"* ]]
+  [[ "$output" != *"split fixes:"* ]]
+}
+
 # -- hook false blocks before each M6 port (#1675) ----------------------------
 hfb() { run bash "$REAL_DIR/hook-false-blocks.sh" "$@"; }
 hfb_row() { # timestamp hook [session] [decision]: one decision-log row
@@ -6844,6 +7082,16 @@ hfb_weeks() { # "hook since until"...
   { printf 'hook\tsince\tuntil\n'; [ $# -eq 0 ] || printf '%s\n' "$@" | tr ' ' '\t'; } >"$T/home/.config/agentbrew/hook-report-only.tsv"
 }
 hfb_id() { bash "$REAL_DIR/hook-false-blocks.sh" list | awk -F'\t' -v n="$1" 'NR == n { print $1 }'; }
+
+@test "hook false blocks: a week older than the log retention cannot be read" {
+  export REVAMP_HOME="$T/home" REVAMP_NOW_EPOCH=1796650000 # 2026-12-07; the oldest kept day is 2026-11-07
+  hfb_row 2026-12-06T12:00:00.000Z other-hook
+  hfb_weeks "hook-a 2026-11-06 2026-11-12"
+  hfb ready hook-a; [ "$status" -eq 2 ]; [[ "$output" == *"before 2026-11-07"* ]]
+  hfb report; [ "$status" -eq 0 ]; [[ "$output" == *"not readable: log deleted"* ]]
+  hfb_weeks "hook-a 2026-11-07 2026-11-13"
+  hfb ready hook-a; [ "$status" -eq 0 ]; [[ "$output" == "hook-a: 0 false blocks in 0 would-blocks"* ]]
+}
 
 @test "hook false blocks: a report-only week turns a block into a logged would-block, then ends" {
   local lib="$REAL_DIR/../hooks/lib/verdict.sh" log="$T/home/.cache/agentbrew/hook-decisions.jsonl" id

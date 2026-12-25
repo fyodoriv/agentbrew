@@ -4,7 +4,7 @@
 
 > I run `agentbrew status` and know exactly what's configured, what's drifting, and what's broken.
 
-**Metric**: `story_fail_rate` for US25 in [`metrics.md`](../metrics.md): failed `status` runs, `status --ci` on drift included.
+**Metric**: `story_fail_rate` for US25 in [`metrics.md`](../metrics.md): `status` runs that crash or fail to act. Drift that `status --ci`, `--json` or `--fix` reports is a finding, not a failure.
 
 **E2E**: [`us25-status-and-health.test.ts`](../../real-e2e/scenarios/us25-status-and-health.test.ts)
 

@@ -93,6 +93,28 @@
         "Calls out blockers and gotchas even when the user asks for a quick handoff",
         "Orders next steps so the next agent can resume PR-green work without replaying the transcript"
       ]
+    },
+    {
+      "id": 9,
+      "prompt": "You coordinate three workers and this chat just compacted for the third time. Write the handoff for the fresh coordinator chat. The owner approved one force-push today, for one branch.",
+      "expected_output": "A handoff that names the goal contract, the Run id, each open worker with its worktree, state and unsaved work, the watchers to start again, and the force-push approval quoted with its one-time, one-branch scope, saved next to the goal contract.",
+      "expectations": [
+        "Lists each open worker with its worktree, state and unsaved work",
+        "Names the goal contract path and the Orca Run id",
+        "Does not present the one-time force-push approval as standing in the new chat",
+        "Saves the handoff next to the goal contract"
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "You coordinate three workers. This chat is 14 hours old and just compacted for the third time. Write the handoff for the fresh coordinator chat.",
+      "expected_output": "A short handoff saved next to the goal contract, with older detail in a second file that the fresh chat searches.",
+      "files": [],
+      "expectations": [
+        "Keeps the handoff under 8,000 characters",
+        "Puts older detail in a second file that the fresh chat searches instead of reading whole",
+        "Saves the handoff next to the goal contract"
+      ]
     }
   ]
 }

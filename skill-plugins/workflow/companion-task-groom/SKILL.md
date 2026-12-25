@@ -42,7 +42,7 @@ Highlights:
 
 ### Step 0: Detect task backend
 
-Check for `.tasksmd.json` at the git root. If it declares `backend: github-issues`, the repo uses GitHub Issues for tasks — skip this skill (grooming is not applicable to GitHub Issues). Otherwise, proceed with TASKS.md grooming.
+Task backend: `Agentfile.yaml`, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, else `TASKS.md`; if two differ, stop. Unless it is `TASKS.md`, skip this skill.
 
 ### Step 1: Pre-flight
 

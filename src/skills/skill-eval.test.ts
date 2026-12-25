@@ -1,3 +1,4 @@
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,12 +8,14 @@ import {
   answer,
   childEnv,
   claudeArgs,
+  evaluationEvents,
   FRAME,
   findGaps,
   foreignEmails,
   formatSummary,
   loadCases,
   main,
+  misfits,
   noScoreReasons,
   preflight,
   resolveSkill,
@@ -179,25 +182,115 @@ describe("cases and summary", () => {
     expect(() => loadCases(resolveSkill(dir))).toThrow(/refused/);
   });
 
-  it("scores both arms on the same expectations and counts ungraded ones per arm", () => {
-    const summary = summarize(
-      toAnswers([
-        resultRow("with", 1, [true, true, null]),
-        resultRow("without", 1, [true, false, false]),
-        resultRow("with", 2, [true]),
-        resultRow("without", 2, [false]),
-      ]),
+  /** A case lists its tries per arm; a try lists the verdicts of its expectations. */
+  type Tries = (boolean | null)[][];
+  function rowsOf(cases: { with: Tries; without: Tries }[]) {
+    return cases.flatMap((item, i) =>
+      (["with", "without"] as const).flatMap((arm) => item[arm].map((passes) => resultRow(arm, i + 1, passes))),
     );
-    expect(summary.total.with).toMatchObject({ met: 3, graded: 3, ungraded: 1, casesPassed: 1, cases: 1 });
-    expect(summary.total.without).toMatchObject({ met: 1, graded: 3, ungraded: 0, casesPassed: 0, cases: 1 });
-    expect(summary.total.delta).toBe(66.7);
+  }
+  const yes = [true, true];
+  const no = [true, false];
+  /** Case 1: 3 of 3 tries against 1 of 3. Case 2: 2 of 3 on both sides. */
+  const fixture = [
+    { with: [yes, yes, yes], without: [yes, no, no] },
+    { with: [[true], [true], [false]], without: [[true], [false], [true]] },
+  ];
+
+  it("counts whole cases: the known gain, interval and pass^3 of 2 cases and 3 repeats", () => {
+    const { total } = summarize(toAnswers(rowsOf(fixture)));
+    expect(total.with).toMatchObject({ passRate: 83.3, pass3: 50, cases: 2, met: 8, graded: 9 });
+    expect(total.without).toMatchObject({ passRate: 50, pass3: 0, cases: 2, met: 6, graded: 9 });
+    expect(total.gain_points).toBe(33.3);
+    expect(total.interval).toEqual([0, 66.7]);
+    expect(total.expectation_points).toBe(22.2);
+  });
+
+  it("resamples cases, so more tries of the same cases do not narrow the interval", () => {
+    const twice = fixture.map((c) => ({ with: [...c.with, ...c.with], without: [...c.without, ...c.without] }));
+    expect(summarize(toAnswers(rowsOf(twice))).total.interval).toEqual([0, 66.7]);
+  });
+
+  it("gives the exact seeded interval of 5 cases, whatever Math.random does", () => {
+    /** Tries passed out of 3: the differences are 1, 2/3, 1/3, 0 and -1/3. */
+    const passed = [
+      [3, 0],
+      [2, 0],
+      [1, 0],
+      [0, 0],
+      [0, 1],
+    ];
+    const tries = (n: number) => [0, 1, 2].map((i) => [i < n]);
+    const rows = rowsOf(passed.map(([a, b]) => ({ with: tries(a), without: tries(b) })));
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      expect(summarize(toAnswers(rows)).total.interval).toEqual([-6.7, 73.3]);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it("gives no pass^3 for a case with exactly 2 whole tries, and says what it covers", () => {
+    const cases = [
+      { with: [[true], [true], [true]], without: [[true], [true], [true]] },
+      { with: [[true], [false], [null]], without: [[false], [false], [false]] },
+    ];
+    const summary = summarize(toAnswers(rowsOf(cases)));
+    expect(summary.total.with).toMatchObject({ pass3: 100, pass3Cases: 1 });
+    expect(formatSummary(summary)).toContain("(covers 1 of 2 case(s))");
+    const alone = summarize(toAnswers(rowsOf(cases.slice(1))));
+    expect(alone.total.with).toMatchObject({ passRate: 50, pass3: null, pass3Cases: 0 });
+    expect(alone.grader_checked).toBe(false);
+  });
+
+  it("takes the difference of expectations from the exact shares", () => {
+    const rows = rowsOf([
+      { with: [[true, true, true, true, true, false]], without: [[true, true, true, true, false, false]] },
+    ]);
+    expect(summarize(toAnswers(rows)).total.expectation_points).toBe(16.7);
+  });
+
+  it("leaves a try with an unjudged expectation out of both sides", () => {
+    const cases = [
+      { with: [yes, [true, null]], without: [no, [false, false]] },
+      { with: [yes], without: [no] },
+    ];
+    const summary = summarize(toAnswers(rowsOf(cases)));
+    expect(summary.total.with).toMatchObject({ met: 4, graded: 4, ungraded: 1, passRate: 100, pass3: null });
+    expect(summary.total.without).toMatchObject({ met: 2, graded: 4, ungraded: 0, passRate: 0 });
+    expect(summary.total).toMatchObject({ gain_points: 100, unjudgedCases: 1, allCases: 2 });
     expect(formatSummary(summary)).toContain("ungraded expectations: with 1, without 0");
+  });
+
+  it("marks every printed score unchecked", () => {
+    const printed = formatSummary(summarize(toAnswers(rowsOf(fixture))));
+    expect(printed).toContain("gain 33.3 points unchecked (95% interval 0 to 66.7; 2 case(s))");
+    expect(printed).toContain("pass^3 (3 tries all pass): with 50% unchecked, without 0% unchecked");
+    expect(printed).toContain("expectations met: with 88.9% unchecked (8/9), without 66.7% unchecked (6/9)");
+    // "95% interval" is the only number with a unit that is not a score.
+    expect(printed.replaceAll("95% interval", "").match(/\d(%| points)(?! unchecked)/g)).toBeNull();
+  });
+
+  it("writes each grade as a gen_ai.evaluation.result event", () => {
+    const [met, failed, ungraded] = evaluationEvents(toAnswers([resultRow("with", 1, [true, false, null])]));
+    expect(met.name).toBe("gen_ai.evaluation.result");
+    expect(met.attributes).toMatchObject({
+      "gen_ai.evaluation.name": "skill_expectation",
+      "gen_ai.evaluation.score.value": 1,
+      "gen_ai.evaluation.score.label": "pass",
+      "skill_eval.arm": "with",
+    });
+    expect(failed.attributes).toMatchObject({ "gen_ai.evaluation.score.value": 0 });
+    expect(ungraded.attributes).toMatchObject({ "error.type": "grader_error" });
+    expect(Object.keys(ungraded.attributes)).not.toContain("gen_ai.evaluation.score.value");
   });
 
   it("gives no score above ten ungraded expectations", () => {
     const rows = (failures: number) => [
       resultRow("with", 1, [true, ...Array(failures).fill(null)]),
       resultRow("without", 1, [false, ...Array(failures).fill(true)]),
+      resultRow("with", 2, [true]),
+      resultRow("without", 2, [false]),
     ];
     expect(noScoreReasons([], summarize(toAnswers(rows(10))).total)).toEqual([]);
     expect(noScoreReasons([], summarize(toAnswers(rows(11))).total)[0]).toMatch(/11 ungraded/);
@@ -252,15 +345,93 @@ describe("the command", () => {
     }
   }
 
+  /** A stand-in for the Ollama server: it logs each request and refuses a prompt that holds GARBAGE. */
+  async function fakeOllama() {
+    const log = join(scratch, "ollama.log");
+    const file = join(scratch, "ollama.mjs");
+    writeFileSync(
+      file,
+      `import { appendFileSync } from "node:fs";
+import { createServer } from "node:http";
+const server = createServer((request, response) => {
+  let body = "";
+  request.on("data", (part) => (body += part));
+  request.on("end", () => {
+    appendFileSync(${JSON.stringify(log)}, body + "\\n");
+    if (body.includes("GARBAGE")) {
+      response.writeHead(400);
+      response.end(JSON.stringify({ error: "request (9000 tokens) exceeds the available context size (8192 tokens)" }));
+      return;
+    }
+    const content = JSON.stringify({ reason: "ok", pass: true, score: 1 });
+    response.end(JSON.stringify({ message: { content }, done: true }));
+  });
+});
+server.listen(0, "127.0.0.1", () => console.log(server.address().port));
+`,
+    );
+    const server = spawn(process.execPath, [file], { stdio: ["ignore", "pipe", "inherit"] });
+    const port = await new Promise((done) => server.stdout.once("data", (data) => done(String(data).trim())));
+    const requests = () =>
+      readFileSync(log, "utf-8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    return { url: `http://127.0.0.1:${port}`, requests, stop: () => server.kill() };
+  }
+
+  it.each([
+    "request (9000 tokens) exceeds the available context size (8192 tokens)",
+    "the input length exceeds the context length",
+    "the prompt is longer than the context length currently available to the model",
+  ])("knows that a judge prompt did not fit from: %s", (reason) => {
+    const answers = toAnswers([resultRow("with", 1, [null])]);
+    answers[0].grades[0].reason = `Ollama API error: 400 Bad Request: ${reason}`;
+    expect(misfits(answers)).toHaveLength(1);
+  });
+
+  it(
+    "gives an Ollama grader a small context, prints progress, and gives no score for a prompt that does not fit",
+    async () => {
+      const ollama = await fakeOllama();
+      const script = join(__dirname, "../../scripts/skill-eval.mjs");
+      const out = join(scratch, "ollama.json");
+      const argv = [script, "--skill-dir", dir, "--grader", "ollama:chat:fake", "--out", out];
+      try {
+        const env = { ...process.env, OLLAMA_BASE_URL: ollama.url, SKILL_EVAL_CLAUDE: fakeClaude("ollama-claude").bin };
+        const child = spawnSync(process.execPath, argv, { env, encoding: "utf-8", timeout: 150_000 });
+        expect(child.status).toBe(1);
+        for (const request of ollama.requests()) {
+          expect(request).toMatchObject({ truncate: false, shift: false, options: { num_ctx: 8192 } });
+        }
+        expect(child.stdout).toContain("no score: 2 judge prompt(s) do not fit the grader context of 8192 tokens");
+        expect(child.stdout).toMatch(/too long: with command#2 repeat 1: .*9000 tokens/);
+        const progress = child.stderr.split("\n").filter((line) => /^\d+\/4 /.test(line));
+        expect(progress[0]).toBe("1/4 command#1 with: 1 of 1 checks met");
+        expect(progress[2]).toBe("3/4 command#2 with: 1 of 2 checks met, 1 not graded");
+        expect(JSON.parse(readFileSync(out, "utf-8")).graderContext).toBe(8192);
+        expect(progress.map((line) => line.split(" ")[0])).toEqual(["1/4", "2/4", "3/4", "4/4"]);
+      } finally {
+        ollama.stop();
+      }
+    },
+    PROMPTFOO_RUN_LIMIT_MS,
+  );
+
   it(
     "runs promptfoo and keeps a grader failure and a score without pass apart",
     () => {
       const out = join(scratch, "full.json");
       const { code, printed } = run(["--skill-dir", dir, "--grader", `file://${grader}`, "--out", out]);
       expect(code).toBe(0);
-      expect(printed).toContain("total: with 50% (1/2, 1/1 cases), without 50% (1/2, 1/1 cases)");
+      expect(printed).toContain("total: cases passed with 100% unchecked, without 100% unchecked, gain 0 points");
+      expect(printed).toContain("cases with an unjudged check: 1 of 2");
       expect(printed).toContain("ungraded expectations: with 1, without 1");
-      expect(JSON.parse(readFileSync(out, "utf-8")).noScore).toEqual([]);
+      const record = JSON.parse(readFileSync(out, "utf-8"));
+      expect(record.noScore).toEqual([]);
+      expect(record.summary.grader_checked).toBe(false);
+      expect(record.summary.total).toMatchObject({ gain_points: 0, interval: null, with: { pass3: null } });
+      expect(record.events).toHaveLength(6);
     },
     PROMPTFOO_RUN_LIMIT_MS,
   );
@@ -273,7 +444,7 @@ describe("the command", () => {
     expect(code).toBe(1);
     expect(printed).toContain("no score: 2 answer(s) missing or failed");
     expect(printed).toContain("missing: with command#2 repeat 1: no result");
-    expect(printed).not.toContain("difference");
+    expect(printed).not.toMatch(/\b(gain|difference)\b/);
     expect(JSON.parse(readFileSync(out, "utf-8")).summary).toBeNull();
   });
 

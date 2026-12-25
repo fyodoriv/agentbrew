@@ -9,7 +9,10 @@
 # Reads the transcript and finds tool calls in this turn (since the last real
 # user message; a task notice or a compaction summary is not one) that failed:
 # `is_error: true` for any tool, or connection failure text for MCP calls.
-# A later success or denial resolves the same tool and input.
+# A later success or denial by the user resolves the same tool and input.
+# A call that was refused (by a PreToolUse hook, a plugin, auto mode or a
+# permission rule) never ran: it is not a failure, and it resolves no earlier
+# failure (issues 2656 and 2746).
 # The reminder names only the tools and asks the agent to check
 # the outcome before retrying safe, authorized actions. `stop_hook_active`
 # allows the stop after the one reminder. A later Stop does not report the
@@ -84,6 +87,9 @@ mkdir -p "$STATE_DIR" 2>/dev/null &&
     printf '%s' "$FOUND" | hook_jq -r '.ids[] | select(contains("\n") | not)'
   } 2>/dev/null | grep . | tail -n "$KEEP_IDS" >"$STATE_FILE.$$" &&
   mv -f "$STATE_FILE.$$" "$STATE_FILE"
+
+# This block is JSON, not verdict_block, so ask for the report-only week here.
+__verdict_report_only "$HOOK_ID" && verdict_block "$HOOK_ID" "$REASON"
 
 # shellcheck disable=SC2016
 hook_jq -nc --arg reason "$REASON" '{decision: "block", reason: $reason}' || exit 0

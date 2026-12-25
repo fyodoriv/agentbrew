@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
 import chalk from "chalk";
 import { getStateSources } from "../agentfile.js";
 import { logSkipped } from "../core/logger.js";
@@ -10,10 +10,14 @@ import { ORCA_SKILL_SOURCE, orcaSkillPath } from "./orca-skills.js";
 import type { CatalogSkill, DisplaySkill } from "./types.js";
 import { getSourceSkills, loadCatalog } from "./types.js";
 
-function readLocalSkillContent(path: string, sourceLabel: string) {
+function readLocalSkillContent(skillDir: string, sourceLabel: string) {
+  const path = join(skillDir, "SKILL.md");
   if (!existsSync(path)) return undefined;
   try {
-    return { content: readFileSync(path, "utf-8"), sourceLabel };
+    // The folder may be a link. Its SKILL.md must not lead out of it.
+    const target = realpathSync(path);
+    if (!target.startsWith(realpathSync(skillDir) + sep)) return undefined;
+    return { content: readFileSync(target, "utf-8"), sourceLabel };
   } catch (e) {
     logSkipped("catalog/show/readFileSync", e);
     return undefined;
@@ -22,14 +26,14 @@ function readLocalSkillContent(path: string, sourceLabel: string) {
 
 /** Find a skill's SKILL.md content from local sources. */
 function findLocalSkillContent(name: string, catalogSource: string) {
-  if (catalogSource === ORCA_SKILL_SOURCE) return readLocalSkillContent(orcaSkillPath(name), "Orca");
+  if (catalogSource === ORCA_SKILL_SOURCE) return readLocalSkillContent(dirname(orcaSkillPath(name)), "Orca");
   const sources = getSkillSources();
   for (const source of sources) {
     const skillPaths = source.scanner(source.path);
     for (const skillPath of skillPaths) {
       const skillName = skillPath.split("/").pop();
       if (skillName !== name) continue;
-      const content = readLocalSkillContent(join(skillPath, "SKILL.md"), source.label);
+      const content = readLocalSkillContent(skillPath, source.label);
       if (content) return content;
     }
   }

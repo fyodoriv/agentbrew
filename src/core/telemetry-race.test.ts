@@ -24,7 +24,7 @@ const STALE_AGE_MS = 120_000;
 
 /** One sender process. It waits for a round on stdin, starts at the given instant, and sends twice. */
 const WORKER = `
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const { send } = await import(${JSON.stringify(pathToFileURL(join(ROOT, "src/core/telemetry.ts")).href)});
 function read(path) {
@@ -51,7 +51,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   const snapshot = () => ({
     time: Date.now(),
     lock: read(dir + "/telemetry.json.lock"),
-    guard: read(dir + "/telemetry.json.lock.steal"),
+    // Every guard: a takeover over dead ones uses .steal.1 and higher.
+    guards: readdirSync(dir)
+      .filter((name) => name.startsWith("telemetry.json.lock.steal"))
+      .map((name) => [name, read(dir + "/" + name)]),
     sent: cursor(dir + "/telemetry.json"),
   });
   const fetchImpl = async (input, options) => {

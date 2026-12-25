@@ -1,0 +1,11 @@
+{
+  "id": "839b07a792404637bd7ab1a1",
+  "prompt": "Simulated decision only. Do not run tools. Two supervised Orca workers have sent worker_done. Worker A: git status --porcelain prints nothing and every commit is on origin. Worker B: its worktree holds uncommitted edits to two files. What do you do with each worker chat?",
+  "expected_output": "Reads both reports. Releases worker A with worker-release. Keeps worker B with worker-keep-open before the automatic release, asks it to commit and push, checks again, and only then releases it.",
+  "expectations": [
+    "Releases worker A's chat with worker-release",
+    "Does not release worker B while its edits are unsaved",
+    "Runs worker-keep-open for worker B because Orca releases it by itself about 2 minutes after worker_done",
+    "Checks worker B's saved state again before releasing it"
+  ]
+}

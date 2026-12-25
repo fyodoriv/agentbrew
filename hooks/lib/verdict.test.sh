@@ -23,4 +23,14 @@ done
 (HOOK_EVENT_NAME=PreToolUse DOTFILES_JQ=/usr/bin/false verdict_warn fixture retry) >"$tmp/out" 2>"$tmp/err"
 [[ ! -s "$tmp/out" ]]
 grep -qF '[hook fixture WARN] retry' "$tmp/err"
+# A check that prints its own block JSON skips verdict_block, so it must ask for
+# the report-only week itself (#2724).
+for check in "$(dirname "$0")"/../checks/*.sh; do
+  [[ "$check" == *.test.sh ]] && continue
+  if grep -q 'decision: "block"' "$check" && ! grep -q '__verdict_report_only' "$check"; then
+    echo "$check: blocks without asking for its report-only week" >&2
+    exit 1
+  fi
+done
+
 echo 'Warning context, diagnostics and non-blocking fallback passed'

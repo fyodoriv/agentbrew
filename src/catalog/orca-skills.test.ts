@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,9 +14,12 @@ const bin = join(home, "fixture-bin");
 const cwd = join(home, "fixture-project");
 const globalSkill = join(home, ".agents", "skills", "orca-cli", "SKILL.md");
 const localSkill = join(cwd, ".agents", "skills", "orca-cli", "SKILL.md");
+const claudeSkill = join(home, ".claude", "skills", "orca-cli", "SKILL.md");
+const localClaudeSkill = join(cwd, ".claude", "skills", "orca-cli", "SKILL.md");
 
 beforeEach(() => {
-  for (const path of [globalSkill, localSkill]) rmSync(dirname(path), { recursive: true, force: true });
+  for (const path of [globalSkill, localSkill, claudeSkill, localClaudeSkill])
+    rmSync(dirname(path), { recursive: true, force: true });
   mkdirSync(bin, { recursive: true });
   mkdirSync(cwd, { recursive: true });
   vi.stubEnv("PATH", bin);
@@ -51,7 +54,9 @@ assert.equal(process.env.ORCA_PAIRING_CODE, undefined);
 assert.equal(process.env.ORCA_ENVIRONMENT, undefined);
 const root = args.includes("--local") ? process.cwd() : process.env.HOME;
 if (action === "update" && !args.includes("--local") && process.env.FIXTURE_ORCA_FAIL_GLOBAL) process.exit(1);
-const skill = path.join(root, ".agents", "skills", "orca-cli", "SKILL.md");
+const shared = path.join(root, ".agents", "skills", "orca-cli", "SKILL.md");
+const claude = path.join(root, ".claude", "skills", "orca-cli", "SKILL.md");
+const skill = action === "update" && !fs.existsSync(shared) ? claude : shared;
 let changedCount = 0;
 let leftAloneCount = 0;
 if (action === "install" || fs.existsSync(skill)) {
@@ -122,6 +127,39 @@ describe("Orca skills catalog source", () => {
     const empty = join(home, "unconfigured-project");
     mkdirSync(empty, { recursive: true });
     expect(await refreshOrcaSkills(empty)).toEqual([]);
+  });
+
+  it("refreshes a guide installed only for Claude", async () => {
+    for (const path of [claudeSkill, localClaudeSkill]) {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, "release-1");
+    }
+    bundle("release-2");
+
+    expect(await refreshOrcaSkills(cwd)).toHaveLength(2);
+    expect(readFileSync(claudeSkill, "utf-8")).toBe("release-2");
+    expect(readFileSync(localClaudeSkill, "utf-8")).toBe("release-2");
+  });
+
+  it("leaves Claude's own skills and linked guides to their owners", async () => {
+    bundle("release-1");
+    const project = join(home, "claude-project");
+    const skills = join(project, ".claude", "skills");
+    mkdirSync(join(skills, "my-own-skill"), { recursive: true });
+    symlinkSync(join(home, "missing-guide"), join(skills, "orca-cli"));
+    rmSync(join(home, ".agents"), { recursive: true, force: true });
+
+    expect(await refreshOrcaSkills(project)).toEqual([]);
+  });
+
+  it("finds no guides when .claude/skills is not a directory", async () => {
+    bundle("release-1");
+    const project = join(home, "file-project");
+    mkdirSync(join(project, ".claude"), { recursive: true });
+    writeFileSync(join(project, ".claude", "skills"), "not a directory");
+    rmSync(join(home, ".agents"), { recursive: true, force: true });
+
+    expect(await refreshOrcaSkills(project)).toEqual([]);
   });
 
   it.skipIf(process.platform !== "linux")("uses orca-ide outside an Orca session on Linux", async () => {

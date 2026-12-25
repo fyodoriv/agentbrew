@@ -3,8 +3,9 @@ import { join } from "node:path";
 import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
-import { AGENTFILE_NAMES, loadAgentfile } from "./agentfile.js";
+import { loadAgentfile } from "./agentfile.js";
 import { loadCatalog } from "./catalog/types.js";
+import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 import { logSkipped } from "./core/logger.js";
 import { copySkillDirectory, projectSkillRelativePath } from "./skills/copy-skill-directory.js";
 import type { McpServer } from "./types.js";
@@ -27,7 +28,7 @@ export function globalAgentfileDir(): string {
 }
 
 /** Find the path to the Agentfile in a directory, or undefined if none exists. */
-function findAgentfilePath(directory: string): string | undefined {
+export function findAgentfilePath(directory: string): string | undefined {
   for (const name of AGENTFILE_NAMES) {
     const path = join(directory, name);
     if (existsSync(path)) return path;

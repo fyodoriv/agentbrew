@@ -31,6 +31,14 @@ describe("memory LaunchAgent", () => {
     expect(plist).toContain("<key>LANG</key>\n    <string>C.UTF-8</string>");
   });
 
+  it("gives the daemon its own uv cache, so it does not lock the shared one", () => {
+    const plist = buildMemoryDaemonPlist("/Users/test", "/Users/test/logs", "/opt/homebrew/bin/uvx");
+
+    expect(plist).toContain(
+      "<key>UV_CACHE_DIR</key>\n    <string>/Users/test/.local/share/agentbrew/uv-cache</string>",
+    );
+  });
+
   it("keeps the daemon plist identical whatever Node or DOTFILES_DIR runs agentbrew", () => {
     const build = () => buildMemoryDaemonPlist("/Users/test", "/Users/test/logs", "/opt/homebrew/bin/uvx");
     const baseline = build();

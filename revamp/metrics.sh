@@ -15,6 +15,8 @@
 #   metrics.sh due [--days N]
 #       Prints when metrics were last sent and exits 1 when that is N days ago or
 #       more (default 7), or never. Agents use it to suggest a new run.
+#   metrics.sh can-send
+#       Exits 1 and prints why when a send is refused here (see "Sending needs").
 #
 # Events: one `revamp.story` per story (story, status) and one `revamp.gauge` per
 # gauge (story, name, value, unit, direction, target, and success_met / pivot_met
@@ -126,7 +128,7 @@ ghq_patient() {
 # that both numbers match the gauge's METRICS.md row.
 # Pass/pivot decisions are computed from the unrounded reading, never the display
 # value, and sent as success_met / pivot_met.
-GAUGES='stories_green|all|stories|up|25|1
+GAUGES='stories_green|all|stories|up|28|1
 undo_tags_on_origin|S01|repos|up|4|4
 eval_only_commits_28d|S02|commits|down|1|3
 goals_zero_skill_edits_28d|S02|goals|up|1|1
@@ -162,12 +164,20 @@ agent_envs_passing|S22|agents|up|6|6
 restore_rehearsal_age_days|S23|days|down|30|30
 career_ops_pin_ok|S24|bool|up|1|1
 worker_hosts_active|S25|hosts|up|3|2
+dashboard_gauges|S26|lines|up|5|3
+refused_calls_pct|S26|pct|down|1|2
+queue_wait_p95_s|S26|seconds|down|300|600
+overload_samples_pct|S26|pct|down|15|30
+board_uses|S26|uses|up|10|3
+usage_gaps_open|S27|gaps|down|0|9
+skill_gain_points|S28|points|up|10|5
 prs_merged_7d|health|prs|up|135|111
 pr_lead_time_median_h|health|hours|down|24|48
 main_ci_success_pct|health|pct|up|95|90
+change_fail_rate_7d_pct|health|pct|down|5|10
+main_breaks_7d|health|breaks|down|6|12
 commits_7d_human|health|commits|down|133|223
 open_prs_older_7d|health|prs|down|0|16
-reverted_merges_14d_pct|health|pct|down|2|5
 ci_runner_min_per_merge_7d|health|minutes|down|739|923
 agent_hours_per_merge_7d|health|hours|down|baseline
 owner_decisions_open|health|decisions|down|3|6
@@ -175,6 +185,41 @@ owner_decisions_overdue|health|decisions|down|0|0
 hook_false_blocks_7d|health|blocks|down|0|0'
 
 g_stories_green() { [ -r "$RESULTS" ] && awk -F'\t' 'NR > 1 && $2 == "green"' "$RESULTS" | count_lines; }
+# S26 to S28 use the story helpers.
+g_dashboard_gauges() { dashboard_gauge_lines; }
+# One gap row's reading, by the same command and least volume as usage-gaps.sh, so
+# the gauge and the gap agree. A failed command or too little data is unreadable.
+gap_value() { # gap id
+  local table="${REVAMP_GAPS_TABLE:-$here/data/usage-gaps.tsv}" min cmd out
+  IFS=$'\t' read -r min cmd < <(awk -F'\t' -v id="$1" '$1 == id { print $4 "\t" $6 }' "$table" 2>/dev/null)
+  [ -n "$cmd" ] || return 1
+  out="$(cd "$here/.." && HOME="$HOME_DIR" to bash -c "set -o pipefail; $cmd" 2>/dev/null </dev/null)" || return 1
+  [[ "$out" =~ ^\ *([0-9]+(\.[0-9]+)?)\ +([0-9]+)\ *$ ]] && [ "${BASH_REMATCH[3]}" -ge "$min" ] || return 1
+  echo "${BASH_REMATCH[1]}"
+}
+g_refused_calls_pct() { gap_value G15; }
+# A dashboard or board that does not answer leaves its gauge unreadable.
+g_queue_wait_p95_s() { to dotfiles-mac-dashboard check >/dev/null 2>&1 && gap_value G01; }
+g_overload_samples_pct() { to dotfiles-mac-dashboard check >/dev/null 2>&1 && gap_value G06; }
+# `agent-board status` exits 0 when the board is off, so read the word.
+board_on() { to agent-board status --json 2>/dev/null | jq -e '.status == "on"' >/dev/null 2>&1; }
+g_board_uses() { board_on && gap_value G24; }
+# usage-gaps.sh counts an unreadable gap as open, so a viewer or board that is
+# down or stale would raise the count: the gauge is unreadable then.
+viewer_fresh() { # the newest session in the viewer's archive is at most a day old, as the gap rows require
+  [ "$(to sqlite3 -readonly -cmd '.timeout 20000' "file:$HOME_DIR/.agentsview/sessions.db?mode=ro" \
+    "select julianday('now')-julianday(max(started_at))<=1 from sessions" 2>/dev/null)" = 1 ]
+}
+g_usage_gaps_open() {
+  local out
+  to dotfiles-mac-dashboard check >/dev/null 2>&1 || return 1 # the Mac dashboard and agentsview
+  # A removed board (the S26 rule: a board-removed row) is not a board that is down.
+  grep -q 'board-removed' "$DECISIONS" 2>/dev/null || board_on || return 1
+  viewer_fresh || return 1
+  out="$(bash "$GAPS_SCRIPT" 2>/dev/null)" || return 1
+  awk '$1 == "open_gaps" { print $2; found = 1 } END { exit !found }' <<<"$out"
+}
+g_skill_gain_points() { skill_gain_points; }
 g_undo_tags_on_origin() {
   local r n=0 ok=0
   for r in "${TOOL_REPOS[@]}"; do
@@ -430,17 +475,26 @@ g_plan_issues() {
   done
   echo "$n"
 }
+# The repo's own default branch: not every repo calls it main. Fails when unknown.
+default_branch() {
+  local head
+  head="$(ghq repo view "$1" --json defaultBranchRef --jq .defaultBranchRef.name)" || return 1
+  [ -n "$head" ] && printf '%s\n' "$head"
+}
+# Fails (unreadable) when a repo has no counted run there, so none is left out unseen.
 g_main_ci_success_pct() {
-  local r out='[]' page
+  local r head out='[]' page
   for r in "${GH_REPOS[@]}"; do
-    page="$(ghq run list -R "$r" --branch main --limit 20 --json conclusion,status)" || return 1
+    head="$(default_branch "$r")" || return 1
+    page="$(ghq run list -R "$r" --branch "$head" --limit 20 --json conclusion,status)" || return 1
+    page="$(jq -c 'map(select(.status == "completed" and ((.conclusion // "") | IN("skipped", "cancelled", "neutral") | not)))' <<<"$page")" || return 1
+    [ "$page" != '[]' ] || return 1
     out="$(json_concat "$out" "$page")" || return 1
   done
   # Every finished run counts, timed_out and startup_failure included; only skipped,
-  # cancelled (a newer push replaced it) and neutral runs are left out.
+  # cancelled (a newer push replaced it) and neutral runs are left out (above).
   local v
-  v="$(jq -e '[.[] | select(.status == "completed" and ((.conclusion // "") | IN("skipped", "cancelled", "neutral") | not))]
-    | if length == 0 then error("none") else (map(select(.conclusion == "success")) | length) * 100 / length end' <<<"$out")" || return 1
+  v="$(jq -e '(map(select(.conclusion == "success")) | length) * 100 / length' <<<"$out")" || return 1
   dec1 "$v"
 }
 g_commits_7d_human() {
@@ -513,19 +567,58 @@ g_open_prs_older_7d() {
   done
   echo "$n"
 }
-g_reverted_merges_14d_pct() {
-  # Revert commits on the default branch per merged PR, 14 days (DORA change failure proxy).
-  # GitHub's revert button says "Revert ..."; our own commits use the conventional
-  # revert headers, including optional scopes and breaking-change markers.
-  local r n=0 m log
-  for r in "${TOOL_REPOS[@]}"; do
-    need_repo "$r" 2>/dev/null || return 1
-    log="$(git -C "$r" log "$GIT_REF" --since="$(days_ago 14)" --format='%s' 2>/dev/null)" || return 1
-    n=$((n + $(grep -cE '^Revert |^revert(\([^)]+\))?!?:' <<<"$log" || true)))
+# The DORA change fail rate. A merge to a default branch stands for a deployment
+# (these repos deploy nothing else), so each commit pushed there in 7 days is one.
+# It failed when a check on it did, or when a later commit reverts it.
+# Input: one repo's push runs. Output: one row per commit with a finished run
+# (skipped, cancelled and neutral say nothing). A revert names its target only by
+# title; when no earlier commit of the window has it, the revert counts instead.
+MAIN_ROWS_JQ='def plain: sub(" \\(#[0-9]+\\)$"; "");
+  def is_revert: test("^(Revert |revert(\\([^)]+\\))?!?:)");
+  def target: plain
+    | if startswith("Revert ") then ltrimstr("Revert ") | ltrimstr("\"") | rtrimstr("\"")
+      else sub("^revert(\\([^)]+\\))?!?: *"; "") end | plain;
+  [group_by(.headSha)[] | {sha: .[0].headSha, at: (map(.createdAt) | min), title: (.[0].displayTitle | plain),
+      done: map(select(.status == "completed" and ((.conclusion // "") | IN("skipped", "cancelled", "neutral") | not)))}] as $commits
+  | [$commits[] | . as $c | select($c.title | is_revert) | ($c.title | target) as $t
+      | [$commits[] | select(.title == $t and .at < $c.at and (.done | length) > 0)] | sort_by(.at) | (last // $c) | .sha] as $reverted
+  | $commits | map(select(.done | length > 0)
+      | {repo: $r, at, broke: any(.done[]; .conclusion != "success"), reverted: (.sha | IN($reverted[]))})'
+# The rows of every repo, kept for this run so both gauges read GitHub once.
+# Fails (unreadable, never 0) when a repo cannot be read or has no finished push
+# run on its default branch. One UTC day per read: GitHub lists at most 1,000.
+main_commits() {
+  local r d head page runs rows all='[]'
+  [ -z "${RUN_TMP:-}" ] || [ ! -s "$RUN_TMP/main-commits.json" ] || { cat "$RUN_TMP/main-commits.json"; return; }
+  for r in "${GH_REPOS[@]}"; do
+    head="$(default_branch "$r")" || return 1
+    runs='[]'
+    for d in 7 6 5 4 3 2 1 0; do
+      page="$(ghq run list -R "$r" --branch "$head" --event push --created "$(days_ago "$d")" --limit "$GH_LIMIT" \
+        --json headSha,status,conclusion,createdAt,displayTitle)" || return 1
+      not_full "$page" || return 1
+      runs="$(json_concat "$runs" "$page")" || return 1
+    done
+    rows="$(jq -c --arg r "$r" "$MAIN_ROWS_JQ" <<<"$runs")" || return 1
+    [ "$rows" != '[]' ] || return 1
+    all="$(json_concat "$all" "$rows")" || return 1
   done
-  m="$(g_prs_merged_14d)" || return 1
-  [ "${m:-0}" -gt 0 ] || return 1
-  dec1 "$(awk -v n="$n" -v m="$m" 'BEGIN { print n * 100 / m }')"
+  [ -z "${RUN_TMP:-}" ] || printf '%s\n' "$all" >"$RUN_TMP/main-commits.json"
+  printf '%s\n' "$all"
+}
+g_change_fail_rate_7d_pct() {
+  local rows v
+  rows="$(main_commits)" || return 1
+  v="$(jq -e '(map(select(.broke or .reverted)) | length) * 100 / length' <<<"$rows")" || return 1
+  dec1 "$v"
+}
+# Separate breaks: one break also marks each later commit until the fix lands, so
+# count only the failed commits whose previous commit (same repo) passed.
+g_main_breaks_7d() {
+  local rows
+  rows="$(main_commits)" || return 1
+  jq -e 'group_by(.repo) | map(sort_by(.at) | map(.broke) as $b
+    | [range($b | length) | select($b[.] and (. == 0 or ($b[. - 1] | not)))] | length) | add' <<<"$rows"
 }
 # CI runner minutes: the run time of every job (completed_at - started_at), every
 # attempt, so parallel jobs each count. A run's wall time is not this: it hides
@@ -666,11 +759,18 @@ cmd_due() {
   [ "$age" -lt "$days" ] || { echo "due: run heavy-run bash revamp/run.sh && bash revamp/metrics.sh, then read the dashboard"; return 1; }
 }
 
+cmd_can_send() {
+  local why
+  why="$(consent_reason)"
+  [ -z "$why" ] || { echo "revamp metrics: not sent: $why"; return 1; }
+}
+
 main() {
   local dry=0 results="$here/last-run.tsv" out=""
   while [ $# -gt 0 ]; do
     case "$1" in
       due) shift; cmd_due "$@"; return ;;
+      can-send) cmd_can_send; return ;;
       --dry-run) dry=1 ;;
       --results) results="$2"; shift ;;
       --out) out="$2"; shift ;;

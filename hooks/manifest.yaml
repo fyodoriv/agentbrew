@@ -41,6 +41,8 @@
 #                   itself, or must not share an environment with other checks.
 #   defaultEnabled  optional; false makes the hook opt-in. Its script still deploys, but sync wires it into
 #                   agent hooks files only when the overlay lists its id under `enabled:`. Omit to keep it on.
+#   enableOnCorporate  optional; true turns a `defaultEnabled: false` hook on when the machine is corporate
+#                   (lib/work-machine-label.sh corporate).
 #
 # **Adding a hook**: copy an existing entry below, change the id, write
 # the script under checks/, ship a .test.sh fixture, add
@@ -116,6 +118,18 @@ hooks:
     sourceRule: 'templates/AGENTS.md "Fast, safe iterations" — confirm a start is alive before you report it'
     agents: ["claude-code"]
     defaultEnabled: false  # Bash hooks are opt-in; enable via the overlay `enabled:`
+
+  - id: issue-work-machine-label
+    description: On a corporate machine, add the from-work-machine label to each issue an agent opens in the owner's own repos
+    event: PostToolUse
+    matcher: Bash
+    script: checks/issue-work-machine-label.sh
+    tier: deterministic
+    verdict: warn
+    sourceRule: 'CONTRIBUTING.md "from-work-machine" (issue 2682)'
+    agents: ["claude-code", "codex"]
+    defaultEnabled: false  # Bash hooks are opt-in
+    enableOnCorporate: true  # on by itself on the work machine only
 
   - id: block-local-tests
     description: Block ad hoc local test runs (vitest, npm test, npm run verify*) in an agentbrew checkout; tests run on hosted CI (the merge check) or scripts/local-gate.sh
@@ -338,6 +352,30 @@ hooks:
     agents: ["claude-code"]
     defaultEnabled: false
 
+  - id: pr-merge-review-record
+    description: Refuse a merge in the owner's repos that misses its S05 review record
+    event: PreToolUse
+    matcher: Bash
+    script: checks/pr-merge-review-record.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: 'revamp/STORIES.md "The S05 review rule"'
+    agents: ["claude-code", "codex"]
+    defaultEnabled: false
+    isolate: true  # its own 15 s limit; a dispatcher group shares one, and a cancelled hook does not block
+
+  - id: pr-merge-guard
+    description: Refuse gh pr merge without green checks and a fresh review, and a repeat PR comment within 24 hours
+    event: PreToolUse
+    matcher: Bash
+    script: checks/pr-merge-guard.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: 'docs/hook-protocol.md "Pull request merge guard"'
+    agents: ["claude-code"]
+    defaultEnabled: false
+    isolate: true  # reads GitHub for up to 5 s; a cancelled dispatcher group does not block
+
   - id: manual-test-steps-start-at-app-url
     description: Require an app URL in the first PR test-plan instruction
     event: PreToolUse
@@ -402,6 +440,18 @@ hooks:
     bypassEnvVar: HOOK_BYPASS_TASKS_MD_BACKEND_GUARD
     sourceRule: shared-rules.md "Task queues" (one task source per repo)
     agents: ["claude-code", "codex"]
+
+  - id: issue-assignee-claim
+    description: Claim an issue with task-claim before gh issue edit --add-assignee @me, and block it when another session holds it
+    event: PreToolUse
+    matcher: Bash
+    script: checks/issue-assignee-claim.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: 'docs/task-backend-contract.md "Claim a task"'
+    agents: ["claude-code"]
+    defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
+    isolate: true  # it reaches the remote and has its own deadline
 
   - id: generated-targets
     description: Block Write/Edit to files agentbrew sync generates (rules files, generated hook entries) and name the source file
@@ -741,6 +791,17 @@ hooks:
     agents: ["claude-code", "codex"]
     isolate: true
 
+  - id: session-memory-profile
+    description: At session start, load a short shared memory profile into the chat (silent unless memory is enabled; one line when the server is down)
+    event: SessionStart
+    script: checks/session-memory-profile.sh
+    tier: deterministic
+    verdict: allow
+    bypassEnvVar: HOOK_BYPASS_SESSION_MEMORY_PROFILE
+    sourceRule: 'templates/AGENTS.md "Shared memory"'
+    agents: ["claude-code", "codex"]
+    isolate: true
+
   - id: perf-brief
     description: At session start, give the agent the 7-day agent time brief for the project (silent without data)
     event: SessionStart
@@ -818,14 +879,14 @@ hooks:
     defaultEnabled: false  # opt in via the overlay `enabled:`
 
   - id: poll-loop-hint
-    description: Hint, never block, when a Bash call polls with an until/while loop that sleeps; name background runs and blocking waits instead
+    description: Refuse a foreground Bash command that can sleep over 60 seconds and name the background wait; hint when a tool timeout of 60 seconds or a detached job bounds it
     event: PreToolUse
     matcher: Bash
     script: checks/poll-loop-hint.sh
     tier: deterministic
-    verdict: warn
+    verdict: block
     bypassEnvVar: HOOK_BYPASS_POLL_LOOP_HINT
-    sourceRule: 'docs/agent-perf.md "Hooks that use the log" (2026-10-18 agent time review: until loops were the top recurring step)'
+    sourceRule: 'docs/agent-perf.md "Hooks that use the log" (2026-10-18 agent time review: until loops were the top recurring step; issue 1424: refuse long foreground sleep loops; issue 2719: and long single sleeps)'
     agents: ["claude-code"]
     defaultEnabled: false
 

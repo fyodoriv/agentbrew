@@ -5,20 +5,29 @@
  * Runs the cases of a skill's evals/evals.json twice: once with SKILL.md in
  * the system prompt and once without it. promptfoo runs the matrix and grades
  * each expectation with a local model. This file adds only what promptfoo does
- * not have: an isolated `claude -p` provider and a with/without summary.
+ * not have: an isolated `claude -p` provider and a with/without summary. The
+ * score is the share of cases passed: a try passes only when every expectation
+ * passes, tries are averaged per case first, and then the cases.
  *
  * Usage: node scripts/skill-eval.mjs [--skill <name>]... [--skill-dir <path>]...
  *        [--case <id>] [--repeat <n>] [--model <id>] [--grader <provider>]
  *        [--out <file>] [--list]
+ *
+ * scripts/skill-eval-check.mjs compares the grader of a saved run with a person.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PROVIDER = join(ROOT, "scripts", "skill-eval-provider.mjs");
+const PROGRESS = join(ROOT, "scripts", "skill-eval-progress.mjs");
+/** A judge prompt is about 2,000 tokens at most; the model's default of 32,768 holds several GB for nothing. */
+const GRADER_CONTEXT = 8192;
+/** The texts Ollama refuses a long prompt with, when it may not cut or shift it. */
+const TOO_LONG = /exceeds the (available context size|context length)|longer than the context length/;
 export const ARMS = ["with", "without"];
 
 /** Both arms get this text, so the skill is the only difference. */
@@ -37,6 +46,11 @@ const ROLE_ADDRESS = /^(?:git|noreply)@/i;
 const EXECUTABLE_INPUT = /file:\/\/|^\s*package:|\{\{|\{%|\{#/;
 /** The pivot line of the pre-registration: more ungraded expectations than this means no score. */
 const MAX_UNGRADED = 10;
+/** No person has compared the grader with their own verdicts, so every score says so. */
+const UNCHECKED = "unchecked";
+/** The case count of the VISION.md target. Under it, a score says what it cannot show. */
+const TARGET_CASES = 60;
+const RESAMPLES = 10_000;
 /** Ollama holds its reply to this shape, so a verdict always has `pass`. */
 const VERDICT_SCHEMA = {
   type: "object",
@@ -218,8 +232,21 @@ export function answer({ arm, skillDir, prompt, model, allowedSkills, bin }) {
   return { output: run.text };
 }
 
-export function promptfooConfig(cases, { model, grader, allowedSkills }) {
-  const local = grader.startsWith("ollama:");
+/** Only an Ollama grader takes a context size from here. */
+const graderContext = (grader) => (grader.startsWith("ollama:") ? GRADER_CONTEXT : null);
+
+export function promptfooConfig(cases, { model, grader, allowedSkills, repeat = 1 }) {
+  // Ollama cuts a long prompt unless `truncate` is false, and drops its start
+  // while it answers unless `shift` is false.
+  const config = {
+    temperature: 0,
+    think: false,
+    format: VERDICT_SCHEMA,
+    num_ctx: GRADER_CONTEXT,
+    truncate: false,
+    passthrough: { shift: false },
+  };
+  const total = cases.length * ARMS.length * repeat;
   return {
     description: "Skill evals with and without the skill",
     prompts: ["{{task}}"],
@@ -228,21 +255,21 @@ export function promptfooConfig(cases, { model, grader, allowedSkills }) {
       label: arm,
       config: { arm, model, allowedSkills },
     })),
-    defaultTest: {
-      options: {
-        provider: local ? { id: grader, config: { temperature: 0, think: false, format: VERDICT_SCHEMA } } : grader,
-      },
-    },
+    extensions: [`file://${PROGRESS}:afterEach`],
+    defaultTest: { options: { provider: graderContext(grader) ? { id: grader, config } : grader } },
     tests: cases.map((item) => ({
       description: `${item.skill.name}#${item.id}`,
-      vars: { task: item.prompt, skill: item.skill.name, skill_dir: item.skill.dir, case_id: item.id },
+      vars: { task: item.prompt, skill: item.skill.name, skill_dir: item.skill.dir, case_id: item.id, total },
       // Without a threshold promptfoo counts {"score":0} with no `pass` as met.
       assert: item.expectations.map((value) => ({ type: "llm-rubric", value, threshold: 0.5 })),
     })),
   };
 }
 
-const percent = (met, graded) => (graded ? Math.round((1000 * met) / graded) / 10 : null);
+const mean = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
+/** A share from 0 to 1 as a percent with one decimal; no values give no score. */
+const points = (share) => Math.round(share * 1000) / 10;
+const percent = (values) => (values.length ? points(mean(values)) : null);
 
 /** Fold promptfoo result rows into one record per answer. A grader failure is "ungraded", never "failed". */
 export function toAnswers(rows) {
@@ -261,7 +288,8 @@ export function toAnswers(rows) {
           pass: grade.metadata?.graderError ? null : Boolean(grade.pass),
           reason: foreignEmails(grade.reason).length ? "(removed: held an email address)" : grade.reason,
         }));
-    return { arm, skill, id, repeat: seen.get(key), answer: error ? null : row.response?.output, error, grades };
+    const answer = error ? null : row.response?.output;
+    return { arm, skill, id, repeat: seen.get(key), prompt: row.vars?.task, answer, error, grades };
   });
 }
 
@@ -286,72 +314,194 @@ export function findGaps(cases, answers, repeat) {
   });
 }
 
-function score(answers, dropped) {
-  const kept = answers.map((a) => a.grades.filter((_, i) => !dropped.has(`${caseKey(a)}/${i}`)));
-  const grades = kept.flat();
-  const met = grades.filter((g) => g.pass).length;
-  // A case with a dropped expectation was not fully checked: it is neither passed nor failed.
-  const whole = answers.filter((a, i) => a.grades.length && kept[i].length === a.grades.length);
+/** Tries grouped by case. A try passes only when every one of its expectations passes. */
+function byCase(answers) {
+  const cases = new Map();
+  for (const a of answers) {
+    const key = `${a.skill}/${a.id}`;
+    const found = cases.get(key) ?? { tries: 0, passed: 0 };
+    found.tries += 1;
+    if (a.grades.every((g) => g.pass)) found.passed += 1;
+    cases.set(key, found);
+  }
+  return cases;
+}
+
+/** pass^3 of tau-bench: the chance that 3 tries of a case all pass. A case needs 3 tries to count. */
+const allThree = ({ tries, passed }) => (passed * (passed - 1) * (passed - 2)) / (tries * (tries - 1) * (tries - 2));
+
+function score(answers) {
+  const cases = [...byCase(answers).values()];
+  const grades = answers.flatMap((a) => a.grades);
+  const repeated = cases.filter((c) => c.tries >= 3);
   return {
-    met,
+    passRate: percent(cases.map((c) => c.passed / c.tries)),
+    pass3: percent(repeated.map(allThree)),
+    pass3Cases: repeated.length,
+    cases: cases.length,
+    met: grades.filter((g) => g.pass).length,
     graded: grades.length,
-    percent: percent(met, grades.length),
-    casesPassed: whole.filter((a) => a.grades.every((g) => g.pass)).length,
-    cases: whole.length,
-    ungraded: answers.flatMap((a) => a.grades).filter((g) => g.pass === null).length,
+    percent: percent(grades.map((g) => Number(g.pass))),
+  };
+}
+
+/** mulberry32 with a fixed seed: the same answers always give the same interval. */
+export function seededRandom(seed) {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
 /**
- * Per skill and in total. Both arms are scored on the same expectations: one
- * that the grader could not judge in either arm is dropped from both.
+ * 95% percentile bootstrap of the gain. It resamples cases, not tries: the tries
+ * of one case are not independent. One case says nothing about the spread.
+ */
+function interval(differences) {
+  if (differences.length < 2) return null;
+  const random = seededRandom(1);
+  const pick = () => differences[Math.floor(random() * differences.length)];
+  const means = Array.from({ length: RESAMPLES }, () => mean(differences.map(pick))).sort((a, b) => a - b);
+  return [means[Math.floor(RESAMPLES * 0.025)], means[Math.ceil(RESAMPLES * 0.975) - 1]].map(points);
+}
+
+const judged = (a) => a.grades.length > 0 && a.grades.every((g) => g.pass !== null);
+
+/** The answers whose try passes `keep` in both arms. */
+function inBothArms(answers, keep) {
+  const [withSet, withoutSet] = ARMS.map(
+    (arm) => new Set(answers.filter((a) => a.arm === arm && keep(a)).map(caseKey)),
+  );
+  return answers.filter((a) => withSet.has(caseKey(a)) && withoutSet.has(caseKey(a)));
+}
+
+/** Subtracts the exact shares: two rounded percents can be 0.1 off. */
+const difference = (a, b) => (a.graded && b.graded ? points(a.met / a.graded - b.met / b.graded) : null);
+
+function summaryRow(skill, paired) {
+  // A try with an unjudged expectation is neither passed nor failed: it leaves both arms.
+  const whole = inBothArms(paired, judged);
+  const arms = Object.fromEntries(
+    ARMS.map((arm) => {
+      const grades = paired.filter((a) => a.arm === arm).flatMap((a) => a.grades);
+      const ungraded = grades.filter((g) => g.pass === null).length;
+      return [arm, { ...score(whole.filter((a) => a.arm === arm)), ungraded }];
+    }),
+  );
+  const [withCases, withoutCases] = ARMS.map((arm) => byCase(whole.filter((a) => a.arm === arm)));
+  const differences = [...withCases].map(([key, c]) => {
+    const other = withoutCases.get(key);
+    return c.passed / c.tries - other.passed / other.tries;
+  });
+  return {
+    skill,
+    ...arms,
+    gain_points: percent(differences),
+    interval: interval(differences),
+    expectation_points: difference(arms.with, arms.without),
+    unjudgedCases: byCase(paired.filter((a) => a.grades.some((g) => g.pass === null))).size,
+    allCases: byCase(paired).size,
+  };
+}
+
+/**
+ * Per skill, in total and per repeat. Both arms are scored on the same tries:
+ * one that is missing or unjudged in either arm is left out of both.
  */
 export function summarize(answers) {
-  const answered = (arm) => new Set(answers.filter((a) => a.arm === arm && !a.error).map(caseKey));
-  const [withSet, withoutSet] = ARMS.map(answered);
-  const paired = answers.filter((a) => withSet.has(caseKey(a)) && withoutSet.has(caseKey(a)));
-  const dropped = new Set(
-    paired.flatMap((a) => a.grades.flatMap((g, i) => (g.pass === null ? [`${caseKey(a)}/${i}`] : []))),
-  );
-  const row = (label, keep) => {
-    const arms = Object.fromEntries(
-      ARMS.map((arm) => [
-        arm,
-        score(
-          paired.filter((a) => a.arm === arm && keep(a)),
-          dropped,
-        ),
-      ]),
-    );
-    const delta =
-      arms.with.percent === null || arms.without.percent === null
-        ? null
-        : Math.round((arms.with.percent - arms.without.percent) * 10) / 10;
-    return { skill: label, ...arms, delta };
-  };
+  const paired = inBothArms(answers, (a) => !a.error);
+  const row = (label, keep) => summaryRow(label, paired.filter(keep));
   const skills = [...new Set(answers.map((a) => a.skill))].map((name) => row(name, (a) => a.skill === name));
   const repeats = [...new Set(answers.map((a) => a.repeat))].map((n) => row(`repeat ${n}`, (a) => a.repeat === n));
-  return { skills, total: row("total", () => true), repeats };
+  // `jq .summary` must say what the printed `unchecked` says.
+  return { grader_checked: false, skills, total: row("total", () => true), repeats };
+}
+
+/** Each grade as an OpenTelemetry `gen_ai.evaluation.result` event; `skill_eval.*` says which grade it is. */
+export function evaluationEvents(answers) {
+  return answers.flatMap((a) =>
+    a.grades.map((grade) => ({
+      name: "gen_ai.evaluation.result",
+      attributes: {
+        "gen_ai.evaluation.name": "skill_expectation",
+        ...(grade.pass === null
+          ? { "error.type": "grader_error" }
+          : {
+              "gen_ai.evaluation.score.value": Number(grade.pass),
+              "gen_ai.evaluation.score.label": grade.pass ? "pass" : "fail",
+            }),
+        "gen_ai.evaluation.explanation": grade.reason,
+        "skill_eval.skill": a.skill,
+        "skill_eval.case_id": a.id,
+        "skill_eval.repeat": a.repeat,
+        "skill_eval.arm": a.arm,
+        "skill_eval.expectation": grade.expectation,
+        "skill_eval.grader_checked": false,
+      },
+    })),
+  );
 }
 
 const ungradedLine = (total) => `ungraded expectations: with ${total.with.ungraded}, without ${total.without.ungraded}`;
 
-export function formatSummary({ skills, total, repeats }) {
-  const line = (r) => {
-    const cell = (s) => `${s.percent ?? "n/a"}% (${s.met}/${s.graded}, ${s.casesPassed}/${s.cases} cases)`;
-    return `${r.skill}: with ${cell(r.with)}, without ${cell(r.without)}, difference ${r.delta ?? "n/a"} points`;
-  };
-  const rows = [...skills, total, ...(repeats.length > 1 ? repeats : [])].map(line);
-  return [...rows, `${ungradedLine(total)} (each is dropped from both arms)`].join("\n");
+const scored = (value, mark, unit = "%") => (value === null ? "n/a" : `${value}${unit} ${mark}`);
+
+/** The main line: the share of cases passed on each side, the gain, and how sure it is. */
+function gainLine(r, mark) {
+  const spread = r.interval ? `${r.interval[0]} to ${r.interval[1]}` : "n/a, needs 2 cases";
+  return (
+    `${r.skill}: cases passed with ${scored(r.with.passRate, mark)}, without ${scored(r.without.passRate, mark)}, ` +
+    `gain ${scored(r.gain_points, mark, " points")} (95% interval ${spread}; ${r.with.cases} case(s))`
+  );
+}
+
+/** pass^3 and the share of expectations, which is always shown beside the main line. */
+function detailLines(r, mark) {
+  const met = (s) => `${scored(s.percent, mark)} (${s.met}/${s.graded})`;
+  const gap = scored(r.expectation_points, mark, " points");
+  return [
+    `  pass^3 (3 tries all pass): with ${scored(r.with.pass3, mark)}, without ${scored(r.without.pass3, mark)} ` +
+      `(covers ${r.with.pass3Cases} of ${r.allCases} case(s))`,
+    `  expectations met: with ${met(r.with)}, without ${met(r.without)}, difference ${gap}`,
+  ];
+}
+
+export function formatSummary({ skills, total, repeats }, mark = UNCHECKED) {
+  const n = total.allCases;
+  const limit =
+    `${n} cases can prove the tool and give a baseline, but cannot tell +10 from +5. ` +
+    `No keep-or-remove decision uses ${n} cases.`;
+  return [
+    ...[...skills, total].flatMap((r) => [gainLine(r, mark), ...detailLines(r, mark)]),
+    ...(repeats.length > 1 ? repeats.map((r) => gainLine(r, mark)) : []),
+    ...(n < TARGET_CASES ? [limit] : []),
+    `cases with an unjudged check: ${total.unjudgedCases} of ${total.allCases}`,
+    `${ungradedLine(total)} (each drops its try from both arms)`,
+  ].join("\n");
+}
+
+/** The graded answers whose judge prompt did not fit the grader context. */
+export function misfits(answers) {
+  return answers.flatMap((a) =>
+    a.grades
+      .filter((g) => g.pass === null && TOO_LONG.test(g.reason))
+      .map((g) => `${a.arm} ${a.skill}#${a.id} repeat ${a.repeat}: ${g.reason}`),
+  );
 }
 
 /** Why the run has no score. An empty list means the score stands. */
-export function noScoreReasons(gaps, total) {
+export function noScoreReasons(gaps, total, tooLong = []) {
   const ungraded = total.with.ungraded + total.without.ungraded;
   return [
+    ...(tooLong.length
+      ? [`${tooLong.length} judge prompt(s) do not fit the grader context of ${GRADER_CONTEXT} tokens`]
+      : []),
     ...(gaps.length ? [`${gaps.length} answer(s) missing or failed`] : []),
     ...(ungraded > MAX_UNGRADED ? [`${ungraded} ungraded expectations, the limit is ${MAX_UNGRADED}`] : []),
-    ...(!gaps.length && total.delta === null ? ["no expectation was graded in both arms"] : []),
+    ...(!gaps.length && total.gain_points === null ? ["no try was graded whole in both arms"] : []),
   ];
 }
 
@@ -380,9 +530,10 @@ export function parseArgs(argv) {
     repeat: repeatCount(argv),
     model: one("--model", "sonnet"),
     grader: one("--grader", "ollama:chat:qwen3:14b"),
+    // Outside the repository: a record holds model answers and, later, a person's labels.
     out: one(
       "--out",
-      join(ROOT, "node_modules", ".cache", "skill-eval", `${new Date().toISOString().replace(/[:.]/g, "-")}.json`),
+      join(homedir(), ".cache", "agentbrew", "skill-eval", `${new Date().toISOString().replace(/[:.]/g, "-")}.json`),
     ),
     list: argv.includes("--list"),
   };
@@ -446,14 +597,22 @@ export function main(argv, { promptfoo = runPromptfoo } = {}) {
     const answers = toAnswers(rows);
     const summary = summarize(answers);
     const gaps = findGaps(cases, answers, options.repeat);
-    const noScore = noScoreReasons(gaps, summary.total);
+    const tooLong = misfits(answers);
+    const noScore = noScoreReasons(gaps, summary.total, tooLong);
     const { model, grader, repeat } = options;
-    const record = { ranAt: new Date().toISOString(), model, grader, repeat, skipped, noScore, gaps };
-    writeRecord(options.out, { ...record, summary: noScore.length ? null : summary, answers });
+    const ranAt = new Date().toISOString();
+    const record = { ranAt, model, grader, graderContext: graderContext(grader), repeat, skipped, noScore, gaps };
+    writeRecord(options.out, {
+      ...record,
+      summary: noScore.length ? null : summary,
+      answers: answers.map(({ grades, ...kept }) => kept),
+      events: evaluationEvents(answers),
+    });
     console.log(`model ${model}, grader ${grader} (not yet checked against a person), ${repeat} repeat(s)`);
     if (noScore.length) {
       console.log(`no score: ${noScore.join("; ")}`);
       for (const gap of gaps) console.log(`missing: ${gap}`);
+      for (const line of tooLong) console.log(`too long: ${line}`);
       console.log(ungradedLine(summary.total));
     } else console.log(formatSummary(summary));
     console.log(`run record: ${options.out}`);

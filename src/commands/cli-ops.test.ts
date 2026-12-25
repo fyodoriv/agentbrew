@@ -17,6 +17,7 @@ vi.mock("../metrics/weekly.js", () => ({
   runShare: vi.fn().mockReturnValue({ dryRun: true, payload: [], invalid: [], sent: 0, message: "Dry run" }),
 }));
 
+import { takeFinding } from "../core/events.js";
 import { fix } from "../health.js";
 import { lint } from "../lint.js";
 import { measureContextBudget } from "../measure/context-budget.js";
@@ -56,10 +57,12 @@ describe("registerOpsCommands", () => {
     it("sets exitCode to 1 when lint fails", async () => {
       process.exitCode = undefined;
       mockLint.mockReturnValueOnce(false);
+      takeFinding();
       const program = buildProgram();
       await program.parseAsync(["node", "test", "lint"]);
       expect(mockLint).toHaveBeenCalledOnce();
       expect(process.exitCode).toBe(1);
+      expect(takeFinding()).toBe(true);
       process.exitCode = undefined;
     });
   });

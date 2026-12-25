@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./utils.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./utils.js")>()),
@@ -63,6 +66,7 @@ vi.mock("./sync-runner.js", () => ({
   autoSync: vi.fn().mockResolvedValue(undefined),
 }));
 
+import { generateAgentfile, globalAgentfileDir, loadAgentfile, writeAgentfile } from "./agentfile.js";
 import { detectAgents, discoverAllSkills } from "./agents.js";
 import { install } from "./catalog/install.js";
 import { fetchSources } from "./fetch-sources.js";
@@ -656,5 +660,49 @@ describe("init — git missing", () => {
     expect(mockSaveState).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(1);
     process.exitCode = undefined;
+  });
+});
+
+describe("init with a global Agentfile it cannot read", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "init-broken-"));
+  });
+  afterEach(() => {
+    vi.mocked(globalAgentfileDir).mockReturnValue("/mock/.config/agentbrew");
+    vi.mocked(generateAgentfile).mockReturnValue(undefined);
+    vi.mocked(loadAgentfile).mockReset();
+    vi.mocked(writeAgentfile).mockReset();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["a wrong skillsOff shape", "# mine\nskillsOff: my-skill\n"],
+    ["a YAML syntax error", "# mine\nmcp: [broken\n"],
+  ])("leaves a file with %s byte for byte", async (_label, broken) => {
+    const path = join(dir, "Agentfile.yaml");
+    writeFileSync(path, broken);
+    vi.mocked(globalAgentfileDir).mockReturnValue(dir);
+    // As the real loader does for a file it cannot parse.
+    vi.mocked(loadAgentfile).mockReturnValue(undefined);
+    vi.mocked(writeAgentfile).mockImplementation((_directory, content) => {
+      writeFileSync(path, content);
+      return path;
+    });
+    vi.mocked(generateAgentfile).mockReturnValue("mcp: []\n");
+    mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    mockDetectAgents.mockReturnValue([
+      { name: "claude-code", detected: true, skillsDir: "~/.claude/skills", mcpConfig: "~/.claude.json" },
+    ]);
+    mockDiscoverAllSkills.mockReturnValue(new Map());
+    mockDiscoverMcpServers.mockReturnValue([]);
+    // An earlier test leaves git unavailable, which ends init before the write.
+    mockCheckGitAvailable.mockReturnValue(true);
+
+    await init();
+
+    // The summary ran, so init got as far as the Agentfile step.
+    expect(vi.mocked(console.log).mock.calls.flat().join(" ")).toContain("State saved to");
+    expect(readFileSync(path, "utf-8")).toBe(broken);
   });
 });

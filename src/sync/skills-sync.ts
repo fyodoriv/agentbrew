@@ -17,8 +17,8 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import yaml from "js-yaml";
 import { LOCAL_SKILL_DIRECTORY_ORIGIN } from "../agentfile-skill-directories.js";
 import { getSourceCacheDir } from "../catalog/index-source.js";
-import { refreshOrcaSkills } from "../catalog/orca-skills.js";
-import { recordedSkillConversion } from "../catalog/skill-conversions.js";
+import { ORCA_SKILL_SOURCE, orcaSkillPath, refreshOrcaSkills } from "../catalog/orca-skills.js";
+import { conversionPluginFor, recordedSkillConversion } from "../catalog/skill-conversions.js";
 import { sourceCheckoutKey } from "../catalog/source-checkout-lease.js";
 import { loadCatalog } from "../catalog/types.js";
 import { filterReadsFromAgents } from "../core/agents.js";
@@ -27,10 +27,12 @@ import { createContext } from "../core/context.js";
 import { errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import { createLogger, logSkipped } from "../core/logger.js";
+import { redactUrlCredentials } from "../core/redact-url.js";
 import { findAgentbrewRepoRoot } from "../core/repo-root.js";
 import { loadManifest, type Manifest, saveManifest } from "../manifest.js";
 import { BACKUPS_DIR, INSTALLED_SKILLS_DIR } from "../paths.js";
 import { pluginSkillDirs } from "../plugins/contributions.js";
+import { matchOffNames, offSkillKeys } from "../skills-off.js";
 import { loadState } from "../state.js";
 import type { AgentBrewState, AgentConfig, SkillFeature, SkillSourceDir, Source, SyncOptions } from "../types.js";
 import { AGENT_DEFINITIONS, DEFAULT_SUPPORTED_SKILL_FEATURES, VENDOR_NEUTRAL_SKILLS_DIR } from "../types.js";
@@ -39,6 +41,7 @@ import { expandHome } from "../utils.js";
 import { protectedLocalSkillPaths, reconcileLocalSkillLinks } from "./local-skill-links.js";
 import { type NameClash, warnNameClashes } from "./name-clashes.js";
 import { getOrcaCodexHomes } from "./orca-codex-homes.js";
+import { ruleSkillNames } from "./rule-skill-names.js";
 
 interface SkillSource {
   label: string;
@@ -284,6 +287,9 @@ export function getSkillSources(): SkillSource[] {
   };
   // v2 plugin skill dirs come from the lock on every sync, never from state (#208).
   const pluginSources: SkillSource[] = pluginSkillDirs().map((d) => ({ ...d, scanner: scanSkillDirs }));
+  // A source entry for the built-in folder (this repo's Agentfile adds one) must
+  // not filter it: a project Agentfile may add skills, never remove them (#2770).
+  const builtInPath = resolve(builtIn.path);
   // User sources first (higher priority), then plugins, then built-in
   const allFolders = new Set(
     (state?.skillSourceDirs ?? [])
@@ -299,7 +305,7 @@ export function getSkillSources(): SkillSource[] {
       {
         ...source,
         scanner: allFolders.has(path) ? scanSkillDirs : source.scanner,
-        installedSkillNames: allFolders.has(path) ? undefined : source.installedSkillNames,
+        installedSkillNames: allFolders.has(path) || path === builtInPath ? undefined : source.installedSkillNames,
       },
     ];
   });
@@ -931,9 +937,14 @@ function planSkillsSync(state: AgentBrewState | undefined, requestedSkills: read
     installedSkillNames: source.installedSkillNames,
   }));
 
+  // Off skills drop out here, but stay in `knownSourcePaths` below, so sync
+  // still recognizes and removes the links it made for them.
+  const off = offSkillKeys(state);
   const scannedSources = rawScannedSources.map((source) => ({
     label: source.label,
-    skillPaths: selectedSkillPaths(source.skillPaths, source.installedSkillNames),
+    skillPaths: selectedSkillPaths(source.skillPaths, source.installedSkillNames).filter(
+      (skillPath) => !off.has(basename(skillPath).toLowerCase()),
+    ),
   }));
 
   // Read SKILL.md feature declarations (allowed-tools / context-fork / hooks)
@@ -960,6 +971,108 @@ function planSkillsSync(state: AgentBrewState | undefined, requestedSkills: read
   }
 
   return { detectedAgents, allSkills, bySource, clashes, deployTargets, vendorNeutralEnabled, diffs, knownSourcePaths };
+}
+
+/**
+ * Skills that the rules name, that agentbrew knows, and that sync would not
+ * deploy. Skills the person turned off do not count.
+ */
+export function findRuleSkillsNotDeployed(state: AgentBrewState | undefined, knownNames: Iterable<string>): string[] {
+  const plan = planSkillsSync(state);
+  if (!plan) return [];
+  const root = process.env.AGENTBREW_DIR ?? findAgentbrewRepoRoot("skill-plugins/dev");
+  if (!root) return [];
+  const known = new Set([
+    ...knownNames,
+    ...getSkillSources().flatMap((source) => source.scanner(source.path).map((path) => basename(path))),
+  ]);
+  const off = offSkillKeys(state);
+  return [...ruleSkillNames(root)]
+    .filter((name) => known.has(name) && !plan.allSkills.has(name) && !off.has(name))
+    .sort();
+}
+
+export interface MissingSkill {
+  name: string;
+  reason: string;
+}
+
+/** Why a requested skill is in no agent's skill folder. */
+function missingSkillReason(state: AgentBrewState | undefined, plan: SkillsPlan, name: string): string {
+  if (plan.allSkills.has(name)) {
+    const skipped = plan.diffs.flatMap((diff) => diff.skipped).find((skill) => skill.name === name);
+    return skipped?.reason ?? "sync could not link it into any agent";
+  }
+  const listed = (state?.sources ?? []).find((source) => source.skillsInstalled.includes(name));
+  if (listed) return `sync did not deploy it from its source ${redactUrlCredentials(listed.url)}`;
+  const entry = loadCatalog().skills.find((skill) => skill.name === name);
+  if (entry) return `the install from ${redactUrlCredentials(entry.source)} did not finish`;
+  return "no catalog skill or built-in skill has this name, and no source installed it";
+}
+
+/** The `name:` in a skill folder's SKILL.md, when it has one. */
+function declaredSkillName(skillPath: string): string | undefined {
+  try {
+    const fmMatch = readFileSync(join(skillPath, "SKILL.md"), "utf-8").match(/^---\n([\s\S]*?)\n---\n/);
+    const parsed = fmMatch ? (yaml.load(fmMatch[1]) as { name?: unknown } | null) : undefined;
+    return typeof parsed?.name === "string" ? parsed.name : undefined;
+  } catch (e) {
+    logSkipped("sync/skills-sync/declaredSkillName", e);
+    return undefined;
+  }
+}
+
+/** Every name the skill folders in `directory` answer to: folder names and `name:` lines. */
+function skillNamesIn(directory: string): string[] {
+  if (!existsSync(directory)) return [];
+  try {
+    return readdirSync(directory).flatMap((entry) => {
+      const path = join(directory, entry);
+      if (!existsSync(join(path, "SKILL.md"))) return [];
+      return [entry, declaredSkillName(path) ?? entry];
+    });
+  } catch (e) {
+    logSkipped("sync/skills-sync/skillNamesIn", e);
+    return [];
+  }
+}
+
+/** True when the skill moved to a Claude plugin that is installed. */
+function providedByClaudePlugin(name: string): boolean {
+  const plugin = conversionPluginFor(name);
+  if (!plugin) return false;
+  try {
+    const path = expandHome("~/.claude/plugins/installed_plugins.json");
+    return Boolean(JSON.parse(readFileSync(path, "utf-8")).plugins?.[plugin]);
+  } catch (e) {
+    logSkipped("sync/skills-sync/providedByClaudePlugin", e);
+    return false;
+  }
+}
+
+/**
+ * Requested skills that are in no agent's skill folder, nor the project's
+ * `.claude/skills`, nor an installed Claude plugin (#2776). It reads the disk,
+ * so a skill that did deploy is never named. Skills the person turned off do
+ * not count. Null when no agent is detected, so nothing can be checked.
+ */
+export function findRequestedSkillsNotDeployed(
+  state: AgentBrewState | undefined,
+  requested: readonly string[],
+): MissingSkill[] | null {
+  const plan = planSkillsSync(state, requested);
+  if (!plan) return null;
+  const off = offSkillKeys(state);
+  const folders = [...plan.deployTargets.map((target) => target.skillsDir), join(process.cwd(), ".claude", "skills")];
+  const present = new Set(folders.flatMap(skillNamesIn));
+  const isDeployed = (name: string): boolean =>
+    present.has(name) ||
+    providedByClaudePlugin(name) ||
+    (loadCatalog().skills.some((skill) => skill.name === name && skill.source === ORCA_SKILL_SOURCE) &&
+      existsSync(orcaSkillPath(name)));
+  return [...new Set(requested)]
+    .filter((name) => !off.has(name.toLowerCase()) && !isDeployed(name))
+    .map((name) => ({ name, reason: missingSkillReason(state, plan, name) }));
 }
 
 /** Carve-out: shared (every skill copy in the plan's deploy targets). */
@@ -1155,6 +1268,8 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
 
   warnSkillClashes(plan.clashes, log, quiet, options?.warnOnSkillNameClashes === true);
   if (!quiet) {
+    warnOffSkillNames(_state, knownSourcePaths, dryRun, log);
+    warnOffSkillsStillPresent(_state, deployTargets, dryRun, log);
     logSkillCopies(plan, backups, dryRun, log);
     logSyncOutput({
       targetResults,
@@ -1175,6 +1290,42 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     skipped: skippedByTarget,
     replacedCopies: backups.replaced,
   };
+}
+
+/** Say what `skillsOff:` will not do (a name no source has) and, in a dry run,
+ *  what it would do. */
+function warnOffSkillNames(
+  state: AgentBrewState | undefined,
+  knownSourcePaths: ReadonlySet<string>,
+  dryRun: boolean,
+  log: Logger,
+): void {
+  const { matched, unmatched } = matchOffNames(
+    state,
+    [...knownSourcePaths].map((path) => basename(path)),
+  );
+  if (dryRun && matched.length > 0) log.warn(`  ~ skillsOff: would turn off ${matched.join(", ")}`);
+  for (const name of unmatched) {
+    log.warn(`  ! skillsOff: ${name} matches no skill in any source; check the spelling.`);
+  }
+}
+
+/** An off skill can stay visible: sync removes only links it can tell are its own. */
+function warnOffSkillsStillPresent(
+  state: AgentBrewState | undefined,
+  targets: DeployTarget[],
+  dryRun: boolean,
+  log: Logger,
+): void {
+  if (dryRun) return;
+  for (const name of Object.keys(state?.skillsOff ?? {})) {
+    const left = targets.map((target) => join(target.skillsDir, name)).filter((path) => existsSync(path));
+    if (left.length > 0) {
+      log.warn(
+        `  ! skillsOff: ${name} is still at ${left.join(", ")}. Sync kept it; move it away if it should be off.`,
+      );
+    }
+  }
 }
 
 function warnSkillClashes(clashes: NameClash[], log: Logger, quiet: boolean, warnWhenQuiet: boolean): void {

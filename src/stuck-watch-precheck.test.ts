@@ -1,0 +1,340 @@
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+const script = join(__dirname, "..", "scripts", "stuck-watch-precheck.mjs");
+const RUN = 0;
+const SKIP = 10;
+const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
+
+describe("stuck watch precheck", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "stuck-watch-"));
+    fake(
+      "orca",
+      `case "$2" in ps) cat "${dir}/ps.json" ;; *) case "$*" in *--cursor*) cat "${dir}/page2.json" ;; *) cat "${dir}/workers.json" ;; esac ;; esac`,
+    );
+    fake("dashboard", "echo 'all dashboards answer'");
+    seed([], []);
+  });
+
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  function fake(name: string, body: string): void {
+    writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(dir, name), 0o755);
+  }
+
+  function seed(agents: object[], workers: object[], nextCursor?: string): void {
+    const reply = (result: object) => JSON.stringify({ ok: true, result });
+    writeFileSync(join(dir, "ps.json"), reply({ worktrees: [{ worktreeId: "w1", agents }], truncated: false }));
+    writeFileSync(join(dir, "workers.json"), reply({ workers, page: { nextCursor } }));
+  }
+
+  function precheck(load = 1, args: string[] = [], extra: NodeJS.ProcessEnv = {}) {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: dir,
+      STUCK_WATCH_ORCA: join(dir, "orca"),
+      STUCK_WATCH_DASHBOARD: join(dir, "dashboard"),
+      STUCK_WATCH_LOAD: String(load),
+      ...extra,
+    };
+    delete env.BASH_ENV;
+    delete env.ENV;
+    const result = spawnSync(process.execPath, [script, ...args], { env, encoding: "utf8" });
+    return { status: result.status, out: result.stdout.trim() };
+  }
+
+  const agent = (state: string, updatedMinutesAgo: number, session = "s1") => ({
+    paneKey: session,
+    orcaSessionId: session,
+    state,
+    updatedAt: minutesAgo(updatedMinutesAgo),
+  });
+  const worker = (workerState: string, verdict: string, session = "s1") => ({
+    dispatchId: "ctx_1",
+    workerState,
+    resource: { endpointIncarnation: `structured:${session}` },
+    projection: { liveness: { verdict } },
+  });
+  const statePath = () => join(dir, ".config", "agentbrew", "stuck-watch.json");
+
+  function shiftState(minutes: number): void {
+    const state = JSON.parse(readFileSync(statePath(), "utf8")) as Record<string, number>;
+    for (const key of Object.keys(state)) state[key] = minutesAgo(minutes);
+    writeFileSync(statePath(), JSON.stringify(state));
+  }
+
+  it("skips when nothing is stuck", () => {
+    seed(
+      [agent("working", 1), agent("done", 90, "s2")],
+      [worker("succeeded", "unverifiable"), worker("ready", "live")],
+    );
+    expect(precheck()).toEqual({ status: SKIP, out: "skip: nothing to look at" });
+  });
+
+  it.each(["blocked", "waiting"])("stays quiet for a %s session, which waits for a person", (state) => {
+    seed([agent(state, 90)], [worker("ready", "live")]);
+    expect(precheck().status).toBe(SKIP);
+  });
+
+  it.each(["errored", undefined])("runs for the unknown state %s", (state) => {
+    seed([{ ...agent("working", 1), state }], []);
+    expect(precheck().out).toMatch(/^run: agent:s1:/);
+  });
+
+  it("runs for a session with no update time", () => {
+    seed([{ ...agent("working", 1), updatedAt: undefined }], []);
+    expect(precheck().status).toBe(RUN);
+  });
+
+  it("runs for a seeded stuck session, once until the repeat time", () => {
+    seed([agent("working", 16)], []);
+    expect(precheck().status).toBe(RUN);
+    shiftState(59);
+    expect(precheck().status).toBe(SKIP);
+    shiftState(61);
+    expect(precheck().status).toBe(RUN);
+  });
+
+  it("forgets a signal when the clock went back", () => {
+    seed([agent("working", 16)], []);
+    expect(precheck().status).toBe(RUN);
+    shiftState(-30);
+    expect(precheck().status).toBe(RUN);
+  });
+
+  it("runs again at once when the same session stalls a second time", () => {
+    seed([agent("working", 40)], []);
+    expect(precheck().status).toBe(RUN);
+    seed([agent("working", 20)], []);
+    expect(precheck().status).toBe(RUN);
+  });
+
+  it.each([
+    ["an unfinished worker that is not live", worker("ready", "unverifiable"), [agent("working", 1)]],
+    ["a silent worker beside a busy session", worker("ready", "live"), [agent("done", 20), agent("working", 1, "s2")]],
+    ["a worker with no matching session", worker("ready", "live", "gone"), [agent("working", 1)]],
+  ])("runs for %s", (_name, stuck, agents) => {
+    seed(agents, [stuck]);
+    expect(precheck().out).toMatch(/^run: worker:ctx_1:/);
+  });
+
+  it("reads later pages of the worker list", () => {
+    seed([], [], "next");
+    writeFileSync(
+      join(dir, "page2.json"),
+      JSON.stringify({ ok: true, result: { workers: [worker("ready", "exited")] } }),
+    );
+    expect(precheck().out).toMatch(/^run: worker:ctx_1:/);
+  });
+
+  it("runs for high load once, also when the load crosses the limit again", () => {
+    expect(precheck(41)).toEqual({ status: RUN, out: "run: load" });
+    expect(precheck(1).status).toBe(SKIP);
+    expect(precheck(41).status).toBe(SKIP);
+  });
+
+  it("runs when a dashboard is down", () => {
+    fake("dashboard", "echo 'down: agentsview'; exit 1");
+    expect(precheck()).toEqual({ status: RUN, out: "run: dashboard:down: agentsview" });
+  });
+
+  it("runs when Orca cannot answer", () => {
+    fake("orca", "exit 1");
+    const result = precheck();
+    expect(result.status).toBe(RUN);
+    expect(result.out).toContain("orca");
+  });
+
+  it.each([
+    ["a cut answer", `echo '{"ok":true,"result":{"worktrees":[{"title":"private words'`],
+    ["text that is not JSON", "echo private words"],
+  ])("runs on %s and does not quote it", (_name, body) => {
+    fake("orca", body);
+    const result = precheck();
+    expect(result.status).toBe(RUN);
+    expect(result.out).toContain("not JSON");
+    expect(result.out).not.toContain("private");
+  });
+
+  it("runs when the check takes too long", () => {
+    fake("orca", "exec sleep 5");
+    const result = precheck(1, [], { STUCK_WATCH_DEADLINE_MS: "200" });
+    expect(result).toEqual({ status: RUN, out: "run: the check took too long" });
+  });
+
+  it("changes no state on a dry run", () => {
+    seed([agent("working", 16)], []);
+    expect(precheck(1, ["--dry-run"]).status).toBe(RUN);
+    expect(existsSync(statePath())).toBe(false);
+  });
+
+  describe("--list", () => {
+    const queueDir = () => join(dir, "heavy", "queue");
+    const snapshot = () => readdirSync(dir, { recursive: true }).sort();
+
+    function listed(prState = "open", extra: NodeJS.ProcessEnv = {}) {
+      const file = join(dir, "ps.json");
+      const reply = JSON.parse(readFileSync(file, "utf8"));
+      Object.assign(reply.result.worktrees[0], {
+        repo: "app",
+        path: "/w/fix-1",
+        linkedPR: { number: 7, state: prState },
+      });
+      writeFileSync(file, JSON.stringify(reply));
+      return precheck(1, ["--list"], {
+        STUCK_WATCH_HEAVY_RUN: join(dir, "heavy-run"),
+        HEAVY_RUN_DIR: join(dir, "heavy"),
+        ...extra,
+      });
+    }
+
+    function queue(waitedMinutes: number): void {
+      mkdirSync(queueDir(), { recursive: true });
+      const ticket = join(queueDir(), "0000000003-4242");
+      writeFileSync(ticket, "pid=4242 secret-command\n");
+      const since = new Date(minutesAgo(waitedMinutes));
+      utimesSync(ticket, since, since);
+      fake("heavy-run", "echo 'busy: 1/1 slots'; echo 'queue 1: pid=4242 secret-command (waiting: load)'");
+    }
+
+    const said = (state: string, updatedMinutesAgo: number, message: string) => ({
+      ...agent(state, updatedMinutesAgo),
+      agentType: "claude",
+      lastAssistantMessage: message,
+    });
+
+    beforeEach(() => fake("heavy-run", "echo 'free: 0/1 slots busy'"));
+
+    it("says nothing is stuck for healthy agents and a short wait, and writes nothing", () => {
+      seed([said("working", 29, "private words"), said("done", 90, "Not BLOCKED.")], []);
+      queue(59);
+      const before = snapshot();
+      expect(listed("merged")).toEqual({ status: 0, out: "nothing is stuck" });
+      expect(snapshot()).toEqual(before);
+    });
+
+    it("flags a working agent with no new output", () => {
+      seed([said("working", 31, "private words")], []);
+      expect(listed().out).toBe("stuck: 1\n- claude in app/fix-1: working, no new output for 31 min");
+    });
+
+    it.each([
+      ["done", "Merged and done. Nothing is waiting on you."],
+      ["working", "Tests are waiting on a slot; I am waiting for CI."],
+    ])("does not list a %s agent that only mentions waiting", (state, message) => {
+      seed([said(state, 1, message)], []);
+      expect(listed("merged").out).toBe("nothing is stuck");
+    });
+
+    it("says that a background task still runs under a quiet agent", () => {
+      seed([{ ...said("working", 49, ""), children: [{ kind: "command", state: "working" }] }], []);
+      expect(listed().out).toBe(
+        "stuck: 1\n- claude in app/fix-1: working, no new output for 49 min (a background task still runs)",
+      );
+    });
+
+    it.each(["merged", "closed"])("flags an agent that waits on a %s PR", (prState) => {
+      seed([said("done", 1, "I am waiting for CI.")], []);
+      expect(listed(prState).out).toContain(`waits on PR #7, which is ${prState}`);
+    });
+
+    it("flags a BLOCKED line and does not quote it", () => {
+      seed([said("done", 1, "I stopped here. BLOCKED app#1 private reason")], []);
+      expect(listed().out).toBe("stuck: 1\n- claude in app/fix-1: shows a BLOCKED line");
+    });
+
+    it("flags a heavy check queued too long, without its command", () => {
+      seed([], []);
+      queue(61);
+      expect(listed().out).toBe("stuck: 1\n- heavy-run pid 4242: queued for 61 min (load)");
+    });
+
+    it("takes both thresholds from the settings", () => {
+      mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
+      writeFileSync(
+        join(dir, ".config", "agentbrew", "state.yaml"),
+        "stuckWorkingMinutes: '10'\nstuckQueuedMinutes: \"5\"\n",
+      );
+      seed([said("working", 11, "")], []);
+      queue(6);
+      expect(listed().out).toMatch(/^stuck: 2\n/);
+    });
+
+    const daysOld = (days: number) => said("done", days * 24 * 60, "BLOCKED app#1");
+
+    it("leaves out a session older than 7 days and says how many", () => {
+      seed([daysOld(8)], []);
+      expect(listed().out).toBe(
+        "nothing stuck in what was checked\nnote: agents with no update for more than 7 days are not listed: 1",
+      );
+    });
+
+    it("takes the age limit from the settings", () => {
+      mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
+      writeFileSync(join(dir, ".config", "agentbrew", "state.yaml"), "stuckMaxAgeDays: '30'\n");
+      seed([daysOld(8)], []);
+      expect(listed().out).toBe("stuck: 1\n- claude in app/fix-1: shows a BLOCKED line");
+    });
+
+    it.each([undefined, null, 0])("keeps a stuck session with the update time %s", (updatedAt) => {
+      seed([{ ...daysOld(8), updatedAt }], []);
+      expect(listed().out).toContain("shows a BLOCKED line");
+    });
+
+    it.each([
+      ["an unknown first line", "echo 'slots 0 of 40 in use'"],
+      ["no output", "true"],
+      ["an unknown queue row", "echo 'busy: 1/1 slots'; echo 'queue 1: private words'"],
+    ])("notes %s from heavy-run and does not say nothing is stuck", (_name, body) => {
+      seed([], []);
+      fake("heavy-run", body);
+      expect(listed()).toEqual({
+        status: 1,
+        out: "nothing stuck in what was checked\nnote: heavy checks were not checked: heavy-run --status has an unknown format",
+      });
+    });
+
+    it.each([
+      "busy: 1/40 slots",
+      "exclusive: pid=1 cmd=x (running: 5s)",
+    ])("reads the status that starts %s", (first) => {
+      seed([], []);
+      fake("heavy-run", `echo '${first}'`);
+      expect(listed().out).toBe("nothing is stuck");
+    });
+
+    it("still shows heavy checks when the runner is absent", () => {
+      seed([], []);
+      queue(61);
+      const result = listed("open", { STUCK_WATCH_ORCA: join(dir, "no-orca") });
+      expect(result.status).toBe(0);
+      expect(result.out).toContain("heavy-run pid 4242");
+      expect(result.out).toContain("runner not found");
+    });
+
+    it("never says nothing is stuck when the runner fails", () => {
+      fake("orca", "exit 1");
+      const result = precheck(1, ["--list"], { STUCK_WATCH_HEAVY_RUN: join(dir, "heavy-run") });
+      expect(result.status).toBe(1);
+      expect(result.out).toContain("agents were not checked");
+      expect(result.out).not.toContain("nothing is stuck");
+    });
+  });
+});

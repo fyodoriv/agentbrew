@@ -18,6 +18,13 @@
 #   pending for --no-checks-grace seconds (default 600), then as a gh error.
 #   After such a wait, green also needs --checks-settle seconds (default 60)
 #   with no new check, because the first check can register before CI.
+#   While GitHub gives the same answer, the pause doubles from --interval
+#   (default 20) up to 120 seconds, or stays at a larger --interval (#2765).
+#   At a used-up hourly limit the watcher waits for the reset.
+#   PR mode on github.com also listens for check suite events (gh event
+#   listen): while checks are pending, an event starts the next read at once,
+#   and with the same answer the pause is 300 seconds (#2768). No event
+#   shortens another pause.
 #
 # Exit codes: 0 passed; 1 failed; 2 missing flag value; 3 usage or gh error; 124 timeout.
 # A TLS or network error (as in an agent sandbox) exits 3 at once, with the cause.
@@ -69,6 +76,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$TARGET" ] || usage
 case "$INTERVAL$TIMEOUT$NO_CHECKS_GRACE$CHECKS_SETTLE" in *[!0-9]*) echo "ci-watch-fail-fast: --interval, --timeout, --no-checks-grace and --checks-settle take whole seconds" >&2; exit 3 ;; esac
+# A leading zero is decimal: bash arithmetic would read 08 as a bad octal number.
+INTERVAL=$((10#0$INTERVAL)) TIMEOUT=$((10#0$TIMEOUT))
 
 MODE="pr"
 if [[ "$TARGET" =~ ^[0-9]{6,}$ ]]; then MODE=run
@@ -134,6 +143,10 @@ if [ -z "$REPO" ]; then
   }
 fi
 
+# gh api takes the host of a HOST/OWNER/REPO name apart from the path.
+API_HOST="" API_REPO="$REPO"
+[[ "$REPO" != */*/* ]] || { API_HOST="${REPO%%/*}"; API_REPO="${REPO#*/}"; }
+
 # A TLS or network error will not heal on retry: stop at once and name it.
 die_if_unreachable() { # gh-output
   local message cause
@@ -146,7 +159,8 @@ die_if_unreachable() { # gh-output
 
 # One snapshot as TSV lines: name <TAB> state <TAB> job-id <TAB> link.
 # Job states are pass | fail | pending | skip. Run mode adds a status row.
-# Use a placeholder for a missing SHA so read keeps the conclusion in column 5.
+# The last column is the raw state, so a queued job that starts is a change.
+# Use "-" for an empty column: read joins two tabs and shifts the next one.
 snapshot() {
   if [ "$MODE" = run ]; then
     gh run view "$TARGET" --repo "$REPO" --json jobs,status,headSha,conclusion -q '
@@ -157,13 +171,14 @@ snapshot() {
         elif (.conclusion == "success") then "pass"
         elif (.conclusion == "skipped" or .conclusion == "neutral") then "skip"
         else "fail" end),
-       (.databaseId|tostring), .url] | @tsv)'
+       (.databaseId|tostring), .url, .status] | @tsv)'
   else
-    gh pr checks "$TARGET" --repo "$REPO" --json name,bucket,link -q '.[] |
+    gh pr checks "$TARGET" --repo "$REPO" --json name,bucket,link,state -q '.[] |
       [.name,
        (if .bucket == "pass" then "pass" elif .bucket == "pending" then "pending"
         elif .bucket == "skipping" then "skip" else "fail" end),
-       ((.link // "") | capture("/job/(?<id>[0-9]+)").id // ""), (.link // "")] | @tsv'
+       ((.link // "") | capture("/job/(?<id>[0-9]+)").id // "-"),
+       ((.link | select(. != "")) // "-"), .state] | @tsv'
   fi
 }
 
@@ -173,12 +188,12 @@ snapshot() {
 CAPACITY=0
 runner_capacity() { # name job link
   local info conclusion steps run notes
-  info="$(gh api "repos/$REPO/actions/jobs/$2" -q '[.conclusion, (.steps // [] | length), .run_id] | @tsv' 2>/dev/null)" || return 1
+  info="$(gh api "repos/$API_REPO/actions/jobs/$2" ${API_HOST:+--hostname "$API_HOST"} -q '[.conclusion, (.steps // [] | length), .run_id] | @tsv' 2>/dev/null)" || return 1
   IFS=$'\t' read -r conclusion steps run <<<"$info"
   [ "$conclusion" = cancelled ] && [ "$steps" = 0 ] || return 1
   # An empty list (a concurrency or manual cancel) stays FAILED; only an
   # unreadable list falls back to "cancelled with 0 steps" as the signal.
-  if ! notes="$(gh api "repos/$REPO/check-runs/$2/annotations" -q '.[].message' 2>/dev/null)"; then
+  if ! notes="$(gh api "repos/$API_REPO/check-runs/$2/annotations" ${API_HOST:+--hostname "$API_HOST"} -q '.[].message' 2>/dev/null)"; then
     echo "RUNNER CAPACITY (likely): cancelled with 0 steps, annotations unreadable; rerun with gh run rerun ${run:-<run-id>} --failed --repo $REPO"
   elif grep -qi 'not acquired by runner' <<<"$notes"; then
     echo "RUNNER CAPACITY: not a code failure; rerun with gh run rerun ${run:-<run-id>} --failed --repo $REPO"
@@ -194,12 +209,14 @@ runner_capacity() { # name job link
 # Print the failed log lines of one job, trimmed to the errors.
 print_failure() {
   local name="$1" job="$2" link="$3" log hits
+  [ "$job" != - ] || job=""
+  [ "$link" != - ] || link=""
   [ -n "$job" ] && runner_capacity "$name" "$job" "$link" && return
   echo "FAILED: $name"
   [ -n "$link" ] && echo "  $link"
   if [ -z "$job" ]; then echo "  (no job log: open the link)"; return; fi
   # The jobs log endpoint works while the rest of the run goes on.
-  log="$(gh api --allow-escape-sequences "repos/$REPO/actions/jobs/$job/logs" 2>/dev/null | tr -d '\033\r' |
+  log="$(gh api --allow-escape-sequences "repos/$API_REPO/actions/jobs/$job/logs" ${API_HOST:+--hostname "$API_HOST"} 2>/dev/null | tr -d '\033\r' |
     sed -E 's/\[[0-9;]*m//g; s/^[^0-9]*[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z //')" || log=""
   if [ -z "$log" ]; then echo "  (log not ready: gh run view --job $job --repo $REPO --log-failed)"; return; fi
   # Keep a bounded set of fallback lines while looking for strict errors.
@@ -233,17 +250,42 @@ clear_watch() {
     watch_file=""
   fi
 }
-trap 'clear_watch; rm -f "$GH_ERR"' EXIT
+# `gh event listen` writes one line to EVENTS for each event. It only wakes
+# the next read: events can be lost, so the slow poll stays.
+EVENTS=""
+LISTENER=""
+stop_listener() {
+  [ -n "$LISTENER" ] || return 0
+  kill "$LISTENER" 2>/dev/null
+  wait "$LISTENER" 2>/dev/null
+  LISTENER=""
+}
+trap 'stop_listener; clear_watch; rm -f "$GH_ERR" ${EVENTS:+"$EVENTS"}' EXIT
 
 START=$SECONDS
+
+# Seconds until the used-up hourly limit resets; fails when quota is left.
+# The limit read itself costs no quota.
+seconds_to_reset() {
+  local resource=core reset
+  [ "$MODE" = run ] || resource=graphql
+  reset="$(gh api rate_limit -q ".resources.$resource | select(.remaining == 0) | .reset" ${API_HOST:+--hostname "$API_HOST"} 2>/dev/null)" || return 1
+  [[ "$reset" =~ ^[0-9]+$ ]] || return 1
+  # One second more: a read at the reset second can still be refused.
+  reset=$((reset - $(date +%s) + 1))
+  [ "$reset" -gt 0 ] && echo "$reset"
+}
+
 # Keep throttled reads out of the ordinary error count. Each successful
 # read starts the next one at GitHub's one-minute fallback again.
 read_with_backoff() {
-  local delay=60 wait_for remaining error retry_after
+  local delay=60 wait_for remaining error retry_after reset_in note
   until GH_OUTPUT="$("$@" 2>"$GH_ERR")"; do
     error="$(cat "$GH_ERR")${GH_OUTPUT:+$'\n'$GH_OUTPUT}"
     die_if_unreachable "$error"
-    if ! grep -qiE 'HTTP(/[0-9.]+)?[[:space:]]+429([^0-9]|$)' <<<"$error" &&
+    # GraphQL (gh pr checks) names the hourly limit without an HTTP status.
+    if ! grep -qiE 'API rate limit (already )?exceeded' <<<"$error" &&
+       ! grep -qiE 'HTTP(/[0-9.]+)?[[:space:]]+429([^0-9]|$)' <<<"$error" &&
        ! { grep -qiE 'HTTP(/[0-9.]+)?[[:space:]]+403([^0-9]|$)' <<<"$error" &&
            grep -qiE 'rate[ -]?limit|retry-after:' <<<"$error"; }; then
       GH_OUTPUT="$error"
@@ -251,6 +293,11 @@ read_with_backoff() {
     fi
 
     wait_for=$delay
+    note=""
+    if reset_in="$(seconds_to_reset)"; then
+      wait_for=$reset_in
+      note=" until the reset of the hourly limit"
+    fi
     retry_after="$(awk 'match(tolower($0), /retry-after:[[:space:]]*[0-9]+/) {
       value = substr($0, RSTART, RLENGTH); sub(/.*:/, "", value); print value + 0; exit
     }' <<<"$error")"
@@ -258,16 +305,60 @@ read_with_backoff() {
     remaining=$((TIMEOUT - (SECONDS - START)))
     if [ "$remaining" -gt 0 ]; then
       [ "$wait_for" -le "$remaining" ] || wait_for=$remaining
-      echo "ci-watch-fail-fast: GitHub rate limit, waiting ${wait_for}s" >&2
+      echo "ci-watch-fail-fast: GitHub rate limit, waiting ${wait_for}s$note" >&2
       sleep "$wait_for"
     fi
     if [ "$wait_for" -ge "$remaining" ] || [ $((SECONDS - START)) -ge "$TIMEOUT" ]; then
       echo "ci-watch-fail-fast: timed out after ${TIMEOUT}s waiting for GitHub rate limit" >&2
       exit 124
     fi
-    delay=$((delay * 2))
+    [ -n "$note" ] || delay=$((delay * 2))
     [ "$delay" -le 300 ] || delay=300
   done
+}
+
+# Events exist only for a pull request on github.com, and only in a newer gh.
+start_listener() {
+  local slug="$REPO" help
+  [ "$MODE" = pr ] || return 0
+  case "$slug" in
+    github.com/*/*) slug="${slug#github.com/}" ;;
+    */*/*) return 0 ;;
+    *) [ "${GH_HOST:-github.com}" = github.com ] || return 0 ;;
+  esac
+  help="$(gh event listen --help 2>/dev/null)" && [[ "$help" == *--follow* ]] || return 0
+  EVENTS="$(mktemp "${TMPDIR:-/tmp}/ci-watch-events.XXXXXX")" || { EVENTS=""; return 0; }
+  # --timeout ends the listener also when the watcher is killed with no trap.
+  gh event listen --resource "https://github.com/$slug/pull/$TARGET" \
+    --event com.github.pull_request.check_suite.status.changed.v1 --follow \
+    --timeout "$((TIMEOUT + 60))s" </dev/null >>"$EVENTS" 2>/dev/null &
+  LISTENER=$!
+}
+
+# The pause of a pending read: up to $1 seconds, ended early by an event. If
+# the listener dies, sleep on to the pause without events ($2 seconds).
+WOKEN=0
+pause_for() {
+  local left="$1" normal="$2" slept=0 step
+  WOKEN=0
+  while [ -n "$LISTENER" ] && [ "$left" -gt 0 ]; do
+    if [ -s "$EVENTS" ]; then
+      : >"$EVENTS"
+      WOKEN=1
+      return
+    fi
+    if ! kill -0 "$LISTENER" 2>/dev/null; then
+      echo "ci-watch-fail-fast: the event listener ended; polling only" >&2
+      LISTENER=""
+      left=$((normal - slept))
+      break
+    fi
+    step=$((left < 2 ? left : 2))
+    sleep "$step"
+    left=$((left - step))
+    slept=$((slept + step))
+  done
+  [ "$left" -le 0 ] || sleep "$left"
 }
 
 # Receipt: the target this watcher actually resolved. It is also the
@@ -290,6 +381,12 @@ LAST_ALL_PASS=""
 WAITED=0 # 1 once a read found no checks at all
 SEEN=$'\n'
 GREW=0 # when the PR last listed a new check
+PAUSE=$INTERVAL
+MAX_PAUSE=$((INTERVAL > 120 ? INTERVAL : 120))
+PREVIOUS=""
+# With events, a slow poll every 5 minutes is enough while checks run.
+EVENT_PAUSE=$((INTERVAL > 300 ? INTERVAL : 300))
+start_listener
 while :; do
   read_ok=1
   read_with_backoff snapshot || read_ok=0
@@ -381,9 +478,31 @@ while :; do
       LAST_ALL_PASS=""
     fi
   fi
-  if [ $((SECONDS - START)) -ge "$TIMEOUT" ]; then
+  remaining=$((TIMEOUT - (SECONDS - START)))
+  if [ "$remaining" -le 0 ]; then
     echo "ci-watch-fail-fast: timed out after ${TIMEOUT}s; the run is still going. Re-read it, then start a new watch." >&2
     exit 124
   fi
-  sleep "$INTERVAL"
+  # Back off while the answer stays the same. A change or an error resets.
+  if [ "$ERRORS" = 0 ] && [ "$GH_OUTPUT" = "$PREVIOUS" ]; then
+    UNCHANGED=1
+    PAUSE=$((PAUSE * 2))
+    [ "$PAUSE" -le "$MAX_PAUSE" ] || PAUSE=$MAX_PAUSE
+  else
+    UNCHANGED=0
+    PAUSE=$INTERVAL
+    PREVIOUS="$GH_OUTPUT"
+  fi
+  wait_for=$PAUSE
+  WOKEN=0
+  # Only a pending state listens. The two all-pass reads of a green keep their
+  # full pause: a check can register late.
+  if [ -n "$LISTENER" ] && [ "$read_ok" = 1 ] && [ "$pending" -gt 0 ]; then
+    [ "$UNCHANGED" = 0 ] || wait_for=$EVENT_PAUSE
+    pause_for "$((wait_for < remaining ? wait_for : remaining))" "$((PAUSE < remaining ? PAUSE : remaining))"
+  else
+    sleep "$((wait_for < remaining ? wait_for : remaining))"
+  fi
+  # The read after an event can lag behind it: do not take it as unchanged.
+  [ "$WOKEN" = 0 ] || PREVIOUS=""
 done

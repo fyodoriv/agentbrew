@@ -6,7 +6,8 @@
 #   else it watches the current git repo.
 # It prints up to K (default 5) items not handled yet. Explicit priorities appear
 # first across all repos, from P0 to P3. Issues labelled "work-blocker" (filed from the work
-# Mac, and they stop /work there) come before every ranked item. Unranked work keeps the PR, owner issue,
+# Mac, and they stop /work there) come before every ranked item. Next come issues labelled
+# "from-work-machine" that the repo's owner filed, above P0. Unranked work keeps the PR, owner issue,
 # task, and outside issue order, with a slot for an outside issue when room remains.
 # Each line is
 #   new<TAB><kind> <key><TAB><text>
@@ -19,7 +20,8 @@
 # Issues assigned to someone else, or with a label that starts with "blocked", are left out.
 # Agent-filed issues (body holds "Written by an agent") wait for a "triaged" label from the
 # owner's weekly triage; a "hold" line counts them. A "work-blocker" issue is never held:
-# the owner's request for that label is the triage.
+# the owner's request for that label is the triage. A "from-work-machine" issue by the repo's
+# owner is never held, and it is left out when anyone is assigned to it.
 set -uo pipefail
 
 include_p3=0
@@ -100,13 +102,13 @@ fi
 
 new_count=0 open_count=0
 incomplete=0
-buckets=$'blocker\nP0\nP1\nP2\nP3\npr\nowner\ntask\noutside'
+buckets=$'blocker\nwork\nP0\nP1\nP2\nP3\npr\nowner\ntask\noutside'
 work="$(mktemp -d "${TMPDIR:-/tmp}/watch-pass.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 for b in $buckets; do : >"$work/$b"; done
 emit() { # emit <bucket> <kind> <key> <text> <priority>
   local bucket="$1"
-  case "${5:-}" in blocker|P0|P1|P2|P3) bucket="$5" ;; esac
+  case "${5:-}" in blocker|work|P0|P1|P2|P3) bucket="$5" ;; esac
   if grep -qxF "$2 $3" "$seen"; then
     open_count=$((open_count + 1))
   else
@@ -191,6 +193,9 @@ for repo in "${repos[@]}"; do
     incomplete=1
     continue
   fi
+  # Only the repo owner's own from-work-machine issues rank there: the text becomes a prompt.
+  owner="${slug%%/*}"
+  grep -qE '^[A-Za-z0-9-]+$' <<<"$owner" || owner=""
   # Left out: issues assigned to someone else, and issues with a "blocked..." label.
   # An agent-filed issue without a "triaged" label prints as priority "hold" (issue 1626),
   # unless it has a "work-blocker" label, which prints as priority "blocker" (issue 2469).
@@ -198,7 +203,12 @@ for repo in "${repos[@]}"; do
       --jq "$priority_query"'length, (.[]
         | select(((.assignees // []) | length) == 0 or ((.assignees // []) | any(.login == "'"$me_jq"'")))
         | select(((.labels // []) | any(.name | ascii_downcase | startswith("blocked"))) | not)
-        | [(if ((.labels // []) | any(.name | ascii_downcase == "work-blocker")) then "blocker"
+        | (((.labels // []) | any(.name | ascii_downcase == "from-work-machine"))
+            and ((.author.login // "") | ascii_downcase) == ("'"$owner"'" | ascii_downcase)) as $work
+        | (((.labels // []) | any(.name | ascii_downcase == "work-blocker"))) as $blocker
+        | select($blocker or ($work | not) or ((.assignees // []) | length) == 0)
+        | [(if $blocker then "blocker"
+            elif $work then "work"
             elif ((.body // "") | test("Written by an agent"))
                and (((.labels // []) | any(.name | ascii_downcase == "triaged")) | not)
             then "hold" else priority end), .number, (.author.login // "unknown"), .title] | @tsv)' 2>/dev/null)" &&
@@ -253,7 +263,7 @@ show() { # show <bucket> <max total>
     printf '%s\n' "$line"; shown=$((shown + 1))
   done <"$work/$1"
 }
-for b in blocker P0 P1 P2 P3; do show "$b" "$limit"; done
+for b in blocker work P0 P1 P2 P3; do show "$b" "$limit"; done
 # Keep a slot for an outside issue when two or more unranked slots remain.
 reserve=0
 [ -s "$work/outside" ] && [ $((limit - shown)) -ge 2 ] && reserve=1

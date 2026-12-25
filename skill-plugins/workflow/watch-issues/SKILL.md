@@ -30,7 +30,7 @@ or the user's words in this session).
 ## Step 0: Detect the task backend
 
 Before you add, claim, or close a task, detect each repo's backend
-([references/task-backend.md](references/task-backend.md)): Agentfile
+([references/task-backend.md](references/task-backend.md)): `Agentfile.yaml`
 `task_backend:`, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, else
 `TASKS.md`. For `github-issues`, never create or edit `TASKS.md`; use
 `gh issue list/create/edit --add-assignee @me` and `Closes #N`. Do not fall back to `TASKS.md`.
@@ -46,6 +46,11 @@ Before you add, claim, or close a task, detect each repo's backend
    push a fix itself. Remove the label when the fix is on the default branch.
    Many blockers can fill all `--limit` slots, so no ranked or unranked work
    shows until they are handled or marked `--done`.
+   Issues labelled `from-work-machine` come next, after `work-blocker` and
+   above P0: the work Mac filed them. Only an issue whose author is the repo's
+   owner ranks there, it needs no `triaged` label, and it is left out when it
+   has an assignee or a `blocked…` label. The same order holds when you pick
+   work from a queue by hand (next-task, grind).
    The pass reads priority headings in task files and P0–P3 GitHub labels,
    including labels such as "priority: P0". It orders unranked items as
    broken PRs, your issues, task-file entries, then other people's issues.

@@ -167,7 +167,7 @@ describe("memory doctor", () => {
       newestBackup: () => "/tmp/memory-backup.db",
       backupFresh: () => true,
       verifyBackup: () => true,
-      projectSyncCheck: () => ({ stores: 2, stale: 1, status: "drifted" }),
+      projectSyncCheck: () => ({ stores: 2, stale: 1, status: "drifted", missingFolders: ["-proj-beta"] }),
       maintainMarkerPath: () => "/tmp/no-memory-maintain-marker",
     });
 
@@ -176,6 +176,12 @@ describe("memory doctor", () => {
       ok: false,
       severity: "advisory",
       detail: "1/2 stores need sync",
+    });
+    expect(report.checks).toContainEqual({
+      name: "project_memory_cleanup",
+      ok: false,
+      severity: "advisory",
+      detail: expect.stringMatching(/missing project folders: 1\..*sync-projects --forget-all-missing/u),
     });
     expect(report.checks.filter((check) => check.severity !== "advisory").every((check) => check.ok)).toBe(true);
   });

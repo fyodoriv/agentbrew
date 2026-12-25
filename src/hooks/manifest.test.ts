@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { filterHooksForTarget, toClaudeHooksConfig } from "../sync/hooks-sync.js";
 import { withDispatcher } from "./dispatch.js";
 
@@ -39,7 +39,7 @@ function writeCanonical(root: string, body: string): void {
 // with `{"decision":"block"}` on stdout; a UserPromptSubmit or SessionStart
 // warn hook may add context instead of a stderr line (docs/hook-protocol.md).
 const VERDICT_EMITTERS: Record<string, RegExp> = {
-  block: /\bverdict_block\b|"decision"\s*:\s*"block"|decision:\s*"block"/u,
+  block: /\bverdict_(?:stop_)?block\b|"decision"\s*:\s*"block"|decision:\s*"block"/u,
   warn: /\bverdict_warn\b|additionalContext|systemMessage/u,
   mutate: /\bverdict_mutate\b/u,
 };
@@ -590,14 +590,24 @@ describe("canonical hook manifest", () => {
       .filter((hook) => hook.event === "PreToolUse" && hook.matcher === "Bash")
       .map((hook) => hook.id);
 
-    expect(bashHookIds).toHaveLength(26);
+    expect(bashHookIds).toHaveLength(29);
     expect(bashHookIds).not.toContain("git-commit-conventional");
     expect(bashHookIds).toContain("no-destructive-commands");
     expect(bashHookIds).toContain("no-shell-xtrace");
     expect(bashHookIds).toContain("gh-pr-body-file-shared-tmp");
     expect(bashHookIds).toContain("judge-draft-as-user");
+    // Its own process, so its 10 s deadline ends before the hook timeout.
+    expect(resolvedManifest.hooks.find((hook) => hook.id === "pr-merge-review-record")).toMatchObject({
+      isolate: true,
+    });
     expect([...resolvedManifest.offByDefault].sort()).toEqual(
-      [...bashHookIds, "context-budget-measure", "skill-scoped-limits", ...OWNER_WORKFLOW_HOOK_IDS].sort(),
+      [
+        ...bashHookIds,
+        "context-budget-measure",
+        "issue-work-machine-label",
+        "skill-scoped-limits",
+        ...OWNER_WORKFLOW_HOOK_IDS,
+      ].sort(),
     );
     expect(resolvedManifest.hooks.find((hook) => hook.id === "skill-scoped-limits")).toMatchObject({
       event: "PreToolUse",
@@ -741,6 +751,21 @@ describe("canonical hook manifest", () => {
         agents: ["claude-code"],
       });
     }
+  });
+
+  it("turns the work-machine label hook on by itself on a corporate machine only (issue 2682)", () => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const config = tempRoot();
+    mkdirSync(join(config, "chezmoi"), { recursive: true });
+    vi.stubEnv("XDG_CONFIG_HOME", config);
+    for (const corporate of [false, true]) {
+      writeFileSync(join(config, "chezmoi", "chezmoi.yaml"), `data:\n  is_enterprise: ${corporate}\n`);
+      const { resolved: manifest } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", {
+        overlayPath: join(config, "missing-overlay.yaml"),
+      });
+      expect(manifest.offByDefault.includes("issue-work-machine-label")).toBe(!corporate);
+    }
+    vi.unstubAllEnvs();
   });
 
   it("ships perf-brief on and perf-task-review opt-in, for Claude Code only", () => {

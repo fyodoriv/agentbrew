@@ -114,9 +114,11 @@ log_decision() {
     __dispatch_lib_log_decision "$@"
     return
   fi
+  ! __log_off || return 0
   __ensure_log_dir
   local timestamp row
   timestamp="$(date -u +"%Y-%m-%dT%H:%M:%S.000Z" 2>/dev/null || date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null)" || timestamp=""
+  __rotate_log "$timestamp"
   row="{\"timestamp\":\"$timestamp\",\"hookId\":\"$(__dispatch_escape "$hook_id")\",\"decision\":\"$(__dispatch_escape "$decision")\",\"reason\":\"$(__dispatch_escape "$reason")\""
   [ -z "${HOOK_TOOL_NAME:-}" ] || row="$row,\"toolName\":\"$(__dispatch_escape "$HOOK_TOOL_NAME")\""
   [ -z "${HOOK_EVENT_NAME:-}" ] || row="$row,\"event\":\"$(__dispatch_escape "$HOOK_EVENT_NAME")\""

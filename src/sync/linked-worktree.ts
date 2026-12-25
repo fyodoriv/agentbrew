@@ -7,6 +7,7 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
+import { hookOwners } from "../agentfile-hooks.js";
 import type { AgentBrewState } from "../types.js";
 import { expandHome } from "../utils.js";
 
@@ -52,7 +53,8 @@ export function linkedWorktreeToSkip(dir: string, getState: () => AgentBrewState
     ...(state.commandSourceDirs ?? []),
     ...(state.agentSourceDirs ?? []),
   ];
-  return entries.some((e) => isUnder(e.path, main)) ? main : undefined;
+  const paths = [...entries.map((e) => e.path), ...(state.hooks ?? []).flatMap((hook) => hookOwners(hook) ?? [])];
+  return paths.some((path) => isUnder(path, main)) ? main : undefined;
 }
 
 /** The one warning line sync prints when it skips the project Agentfile. */

@@ -281,6 +281,8 @@ export interface ManagedHook {
   isolate?: boolean;
   /** Source of this hook. Can be "agentfile", "user", "catalog", or "team:<label>". */
   source: string;
+  /** Paths of the Agentfiles that declare this hook. Sync keeps it while one of them does (#2782). */
+  declaredBy?: string[];
 }
 
 /** Local semantic memory runtime configuration (never includes DB contents). */
@@ -305,6 +307,8 @@ export interface AgentBrewState {
   declinedMcpServers?: string[];
   /** Skills the last authoritative Agentfile listed; a skill that leaves this list is pruned from sources. */
   agentfileSkills?: string[];
+  /** From the authoritative Agentfile's `skillsOff:`: skill name to reason. */
+  skillsOff?: Record<string, string>;
   skillSourceDirs?: SkillSourceDir[];
   /** `agentfile` is the directory of the owning Agentfile for `origin: "agentfile"` entries; absent on pre-ownership entries, which are never pruned. */
   agentSourceDirs?: Array<{ label: string; path: string; origin?: string; agentfile?: string }>;
@@ -366,6 +370,14 @@ export interface AgentBrewState {
    *     `--no-auto-repair` does this).
    */
   autoRepair?: "on" | "off";
+  /** Home machine only: the scheduled repair starts a worker per from-work-machine issue (#2682). */
+  workMachinePickup?: "on" | "off";
+  /** Pickup workers at a time, "1" to "6". */
+  workMachinePickupWorkers?: string;
+  /** Stuck list thresholds (scripts/stuck-watch-precheck.mjs --list). */
+  stuckWorkingMinutes?: string;
+  stuckQueuedMinutes?: string;
+  stuckMaxAgeDays?: string;
   /** Per-user macOS repair admission; selecting a queue does not rewrite an installed job. */
   scheduledRepairQueue?: "direct" | "heavy-run";
   /**
@@ -375,6 +387,10 @@ export interface AgentBrewState {
    *     `agentbrew config set builtinCommands off` or `agentbrew remove agentbrew`.
    */
   builtinCommands?: "on" | "off";
+  /** `agentbrew config set agentBoard off` removes the agent message board's hooks. Default on. */
+  agentBoard?: "on" | "off";
+  /** Comma-separated folders whose sessions may read the board but not post. `none` or unset: no folder. */
+  agentBoardPrivateDirs?: string;
   /**
    * Machine-local choice for how Claude Code hooks start.
    *   - `"on"` (default): sync writes one command per event and matcher; it runs

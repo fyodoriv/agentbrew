@@ -170,7 +170,7 @@ describe("field telemetry", () => {
       expect(text.startsWith("\n====")).toBe(true);
       expect(text).toContain("Help make agentbrew faster: share anonymous performance numbers?");
       expect(text).toMatch(
-        /command name, its duration, ok or error, counts,\nthe agentbrew version, your OS and CPU type, and a random install id/,
+        /command name, its duration, ok, error or finding, counts,\nthe agentbrew version, your OS and CPU type, and a random install id/,
       );
       expect(text).toMatch(
         /never a path, file name, host name, user name,\nargument, message, or content\. No IP-based location\. No person profile\./,
@@ -1166,9 +1166,8 @@ describe("field telemetry", () => {
       writeFileSync(`${lock}.steal`, `2 ${"d".repeat(32)}`);
       expect(acquireLock()).toBeUndefined();
       expect(readFileSync(lock, "utf-8")).toBe(other);
-      // A guard left by a dead process is removed; the try after that takes the lock.
+      // A guard left by a dead process does not stop the next try, and goes with the takeover.
       utimesSync(`${lock}.steal`, old, old);
-      expect(acquireLock()).toBeUndefined();
       const release = acquireLock();
       expect(release).toBeTypeOf("function");
       expect(readdirSync(dirname(lock)).sort()).toEqual(["events.jsonl", "telemetry.json", "telemetry.json.lock"]);

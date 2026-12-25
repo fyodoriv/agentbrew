@@ -13,7 +13,7 @@ A check turns green only when the story is true on this Mac and in the repos.
 - The prestart bytecode check runs the renderer in a scratch directory. Keep `decisions.tsv` beside the script there because the renderer reads it relative to its own path.
 - When a control forbids output, use `run grep` and require exit status 1. A match or a read error must fail the control. Bats can continue after a bare `! grep` fails.
 - Metrics: `bash revamp/metrics.sh` sends each story's status and its gauges to PostHog; `bash revamp/metrics.sh due` says when they were last sent. Theories, targets and pivots per story: [`METRICS.md`](METRICS.md).
-- The first run is kept as history in `baseline-2026-12-06.tsv` (0 of 19 green; S20–S23 and the new S07 were added on 2026-12-07 before execution started; S24 and S25 were added on 2026-12-09 for the career-ops move and the `/work` workers, and S20 moved from once a day to twice a day).
+- The first run is kept as history in `baseline-2026-12-06.tsv` (0 of 19 green; S20–S23 and the new S07 were added on 2026-12-07 before execution started; S24 and S25 were added on 2026-12-09 for the career-ops move and the `/work` workers, and S20 moved from once a day to twice a day; S26, S27 and S28 were added on 2026-12-24 for the dashboards, the usage gaps and the skill score).
 - The checks are read-only toward repos and this Mac. Behavior checks (our own rules and commands sync, restic round trip, chezmoi add/forget, verify and rollback) run only in scratch folders. Run `memory_maintain_survivor_ok` only at the separate retirement step. It runs the memory job and writes a backup (see [Memory maintenance survivor](#memory-maintenance-survivor)). The checks need `bats`, `jq`, `rg`, `gh` (signed in) and `npm`.
 
 Source: the 12 research reports merged on 2026-12-06 (`SYNTHESIS.md` in the plan's scratch folder).
@@ -46,6 +46,33 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S23 | restore all agent config from a backup rehearsed in the last 30 days | the receipt `~/.local/state/revamp/restore-rehearsal.tsv` has, as the newest row per target (latest date; on the same date the later line), `identical` = `yes` within 30 days and an archive that exists, matches the row's sha256 and holds the target, for each of `.claude`, `.claude.json`, `.codex`, `.config/opencode` and `.kiro` that exists on this Mac (a missing one, today `.kiro`, is checked on the first Mac that has it); and the last row of `~/.local/state/revamp/launchd-restore.tsv` (`date`, `snapshot_sha256`, `result`) is a `pass` within 30 days, rehearsed against the current before-M7 LaunchAgent snapshot (same sha256). The personal profile uses the new policy rehearsal receipt and checks that revoked labels are still off. Every receipt date must be a real calendar day: an impossible day such as `2026-02-30` is red ("has no valid date"), never rolled into the next month. Every M6, M7 and M8 deletion waits for it |
 | S24 | start a job search from careerbrew backed by career-ops | careerbrew's `config/career-ops.yaml` on GitHub `main` (read with `gh api`) pins career-ops to a full 40-character commit SHA (`commit:`, not a tag), and GitHub's compare API says that commit is identical to or ahead of `cd3a80d7`, the US-only location fix (decisions E1, E2). A gh or network failure is incomplete |
 | S25 | have one worker per host on plan tasks | careerbrew's `skills/careerbrew-work-plan/SKILL.md` on GitHub `main` names claude, codex and kimi and has a quota rule, and the receipt `~/.local/state/revamp/workers.tsv` (`date`, `host`, `task`, `state`) has, for each of claude, codex and kimi, a newest row (latest date; on the same date the later line) dated within 2 days whose state is `working` or `done` (decisions H1, H2). No receipt is red; an unreadable one, or one with another header, is incomplete |
+| S26 | see the plan run on my two dashboards and the board | at least 5 lines of `revamp/metrics.sh` (comments do not count) read the agent viewer, the Mac dashboard or the board; `dotfiles-mac-dashboard check` passes; `metrics.sh due --days 8` says the last send is 7 days old or less; the daily report receipt has a `dashboards` object with a number `open_gaps` and a `read_at` time under 24 hours old; the board is on, or `decisions.tsv` holds `board-removed`. Due 22 January 2027 |
+| S27 | have 0 open usage gaps | [`usage-gaps.sh`](usage-gaps.sh) reads every row of [`data/usage-gaps.tsv`](data/usage-gaps.tsv) and prints `open_gaps 0`. A row whose command fails, or whose window has too little data, is open. The limits in the table are the ones committed before the first fix, or a decision row explains each change. Due 28 February 2027 (at most 8 open on 8 February) |
+| S28 | know if agentbrew makes my agents better | the newest saved skill score scores at least 3 built-in skills with and without the skill, 3 tries for each case; it shows the gain in points, a 95% interval and pass^3; the grader agrees with a person on 30 answers at 85% or more; a person wrote the labels; the record is 35 days old or less. A score with an unchecked grader is `incomplete`, never green. Due 28 February 2027. See [the score record](#the-s28-score-record) |
+
+S26 ends inside the plan. S27 and S28 end after the plan's end date of 8 February 2027, on 28 February 2027.
+
+## The S27 gap table
+
+Each row has an id, a comparison (`<=` or `>=`), a limit, a minimum volume, a title and one command.
+The command runs from the repo root and prints `<value> <volume>`.
+
+- A command that fails is tried once more, then the gap is open. A missing source must fail the command, so it never reads as 0.
+- A window with less than the minimum volume is open. A quiet week does not close a gap.
+- A stopped source does not close a gap. A row that reads the viewer database fails when its newest session is over 1 day old. G03 reads the rotated hook logs too, and fails when its oldest row is newer than the window start.
+- A later change to a limit needs a row in `decisions.tsv` with the reason.
+- A closed gap stays in the table. A new gap needs a number, a command and a limit in the same change.
+- The viewer, the Mac dashboard and the board need localhost, so run S26 and S27 outside an agent sandbox. In hosted CI their rows are open.
+
+## The S28 score record
+
+The check reads the newest `*.json` by `ranAt` in `~/.cache/agentbrew/skill-eval/` (`REVAMP_SKILL_EVAL_DIR`).
+It needs `summary.skills` (3 or more), `summary.repeats_per_case` (3 or more), `summary.gain_points`, `summary.interval`, `summary.pass3`,
+and a `grader` object with `agreement_pct` (85 or more), `labels` (30 or more) and `labels_by: "person"`.
+Today's `npm run eval:skills` record has no such fields yet (#2706, #2707), so S28 is not green.
+
+The goal lines (a gain of 10 points or more on 60 cases, stop under 5) are a choice that the owner still has to confirm.
+The stop lines in [`docs/VISION.md`](../docs/VISION.md) stay as they are.
 
 ## The S05 review rule
 
@@ -56,18 +83,21 @@ Owner decision, 22 December 2026: one review, two for risky changes. The owner w
 2. Every check passed, at least one with success.
    For one workflow and check name, a success that started last sets the older runs aside. A newest run that is skipped or neutral sets only cancelled runs aside. Every run counts when a name or start time is missing, or two runs share the last start time.
 3. An agent that did not write the change saved a `PR-REVIEW v1` comment that approves the merged head. Only the owner's and the bot's comments count (`REVAMP_APP_GH_OWNER`, `REVAMP_REVIEW_BOT`).
-4. A PR that changes a path in [`data/risky-paths.tsv`](data/risky-paths.tsv) needs two such reviews with two review ids.
+4. A PR that changes a path in [`hooks/lib/risky-paths.tsv`](../hooks/lib/risky-paths.tsv) needs two such reviews with two review ids.
    A renamed file counts under both its old and its new path.
 
 Bot PRs are reported, not counted; `ready` still asks two reviews of one that changes a risky path. A `changes` verdict blocks until the same review id approves that head.
 Record from a checkout of main, with the findings in a file; then check before the merge:
 
 ```sh
-node revamp/pr-review.mjs record OWNER/REPO NUMBER --head SHA --verdict approve --reviewer MODEL --findings FILE
+node revamp/pr-review.mjs record OWNER/REPO NUMBER --head SHA --verdict approve --reviewer MODEL_ID --findings FILE
 node revamp/pr-review.mjs ready OWNER/REPO NUMBER
 ```
 
+`MODEL_ID` is the [model that reviewed](../docs/worker-models.md#review-records).
+
 `ready` prints the SHA for `gh pr merge --match-head-commit`, or the missing part.
+The opt-in [`pr-merge-review-record` hook](../docs/hook-protocol.md#review-record-merge-guard) runs `ready` before an agent merges.
 
 ## S10 hook ownership
 
@@ -254,7 +284,7 @@ A hand check: with a Claude-format `.mcp.json` added next to `mcp.json` (server 
 `revamp/bin/upkeep-report` is the weekly upkeep table that S03, S04 and S21 read (#1627). `run.sh` and `metrics.sh` add `revamp/bin` to the end of `PATH`, so an `upkeep-report` earlier on `PATH` still wins.
 
 - `upkeep-report` prints a table. `--json` prints the report the checks read. `--weeks N` sets how many recent complete weeks to show (default 12). The report always reaches back to the 8 baseline weeks before the `first_rule_change` locked in `data/rollout.tsv`.
-- Week starts and `REVAMP_TODAY` must be real calendar dates in `YYYY-MM-DD` format. The story checks reject impossible week starts. An invalid `REVAMP_TODAY` makes `upkeep-report` exit 64 before it calculates the reporting window.
+- Week starts and `REVAMP_TODAY` must be real calendar dates in `YYYY-MM-DD` format. The story checks reject impossible week starts. An invalid `REVAMP_TODAY` makes `upkeep-report` exit 64 before it calculates the reporting window. Without `REVAMP_TODAY`, the report and the story checks use the current UTC day, not the local day.
 - Each row is one complete ISO week (Monday to Sunday, UTC), for all four repos together and for each repo under `repos`.
 - `gross` counts upkeep commits on each repo's default branch (`origin/HEAD`). An upkeep commit has a conventional `fix` or `chore` subject.
 - `bot` is the part of `gross` that a `[bot]` author made. `revamp` is the part scoped `(revamp)`. `self_made` is `gross - bot - revamp`.
@@ -290,7 +320,7 @@ Small checked-in files in `data/`. A check that needs an empty file reports inco
 | `data/task-migration.tsv` | `app`, `count`, `sha256` only. Keep titles and issue numbers on the owner’s machine. | M9 migration (#1674) |
 | `data/agent-matrix.tsv` | `env`, `result`, `date`, `revision`, `evidence`: one row per check, appended in order | the agent who runs the S22 check (`bash revamp/agent-check.sh`), before each M8 batch (#1673) |
 | `data/agent-tools.txt` | the tools every agent must run for S22, one per line | the agent who runs the S22 check, when a tool is adopted or dropped (#1680). `bash scripts/agent-guard-check.sh` prints the `guard-hooks` lines (#1702) |
-| `data/risky-paths.tsv` | `repo` (`*` for every repo), `path_regex` (a JavaScript regular expression on a changed path), `why`: the paths that need two S05 reviews | the agent who adds such code, in the same PR |
+| `../hooks/lib/risky-paths.tsv` | `repo` (`*` for every repo), `path_regex` (a JavaScript regular expression on a changed path), `why`: the paths that need two S05 reviews | the agent who adds such code, in the same PR |
 | `data/rollout.tsv` | `change`, `date`: the locked `first_rule_change` and `judge_gate_active` dates (`-` until set) | the owner, in its own PR: `first_rule_change` before the first M3 rule PR (S03, S04 and S21 stay red while it is `-`, is not a real calendar day such as `2026-02-30`, or differs from the report, #1684); `judge_gate_active` records when the S05 review rule turned on, in YYYY-MM-DDTHH:MM:SSZ format (S05 is incomplete until 7 days after it) |
 | `data/prestart.tsv` | `id`, `kind` (submission, task, decision, gate, rule, question), `what`, `owner`, `task`, `status`, `blocks` (milestones), `day1`: every pre-start blocker, rule that starts now, and question not checked yet. Submission rows hold upstream submission while other work can start. Each milestone displays its own waits and exit criteria. M2 closes on research review. M10 and M13 close on the D7 and D8 pilot outcomes. R1 gates stream 0 (prep, M1); R4 gates each implementation stream, re-judged when its entry tasks close | the coordinating session, when a blocker, rule or question is added or closed (#1681, #1715) |
 | `~/.local/state/revamp/workers.tsv` | `date`, `host`, `task`, `state` (`working`, `done`, `blocked`, `stopped`): one row per worker event, appended in order (S25) | the coordinating session, each time `/work plan` starts, checks or stops a worker |
@@ -322,7 +352,35 @@ upkeep numbers from the current metrics dry run. Include the split fixes of
 the last 7 days from `bash revamp/split-fixes.sh` (rule N10; see
 [`METRICS.md`](METRICS.md#daily-report-checks)). Include the output of
 `node revamp/actions-minutes.mjs`, warnings first
-([Actions minutes](METRICS.md#actions-minutes)).
+([Actions minutes](METRICS.md#actions-minutes)). Add the output of
+`revamp/read-report.py --dashboards` as it is (see below).
+
+Under `Upkeep`, include the one line of
+`python3 revamp/record-report.py --friction`: the count of new repeated tool
+failure groups, and no failure text
+([Daily failure count](../docs/observability.md#daily-failure-count-owner-mac)).
+A `not available` line goes under `Upkeep` too; the `Dashboards` block refuses
+extra lines.
+
+Run `--dashboards` outside an agent sandbox before each save. It prints the
+`Dashboards` block: a read time, whether both viewers answer
+(`dotfiles-mac-dashboard check`), the open usage gaps
+([`usage-gaps.sh`](usage-gaps.sh)), the secret findings first counted in the
+last 24 hours with their rule and agent names (never a value), and the finished chats open for over 24 hours. A value it cannot
+read is `unknown`, never 0. The open gap total is also `unknown` when a viewer
+does not answer or the session archive cannot be read, because `usage-gaps.sh`
+counts an unreadable gap as open. The block holds no chat text, id or path.
+A finding holds no time, so the first report on a Mac takes its findings as old
+and prints `unknown`. A report sends overdue plan numbers first. It does not run
+the suite for that when `bash revamp/metrics.sh can-send` refuses the send, for
+example without telemetry consent. It then prints the reason on stderr and still
+runs `revamp/bin/owner-time snapshot`, because macOS keeps about 28 days of app
+time. When new secret findings are `unknown`, check `agentsview secrets list`
+once.
+For a new finding, read `agentsview secrets list` on this Mac (values stay
+masked), revoke a real key, and put the finding under `Pivots`. When the
+last send of the plan's numbers is over 7 days old, the command first runs
+`run.sh` and `metrics.sh`, so it can wait in the heavy-run queue.
 
 Set `REVAMP_DAILY_REPORT_URL` once in the settings file below. Before saving,
 prepare a private `report.json` from the planned report. Include every merged
@@ -345,13 +403,21 @@ Pivots
 None
 Merged PRs
 example/project#42 issue #41, scores unavailable
+Dashboards
+Read 2026-01-31T09:00:00Z
+Viewers answer: yes
+Open usage gaps: 12
+New secret findings: 2 (github-pat from codex 2)
+Finished chats open over 24 h: 3
 Upkeep
 Current metrics and split fixes
 ```
 
 Log the reopened text with the version id the save returned. To override
 the configured link, put the page link before the version id. Record the
-planned report within 30 minutes of the save. If publication fails, keep
+planned report within 30 minutes of the save. `--saved` refuses a changed
+`Dashboards` block or one over an hour old. The recorder copies its numbers
+from that save into the receipt's `dashboards` object. If publication fails, keep
 the prior receipt.
 
 ```sh

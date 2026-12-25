@@ -9,11 +9,19 @@ import {
   summarizeAgentBloat,
 } from "./agent-bloat-lint.js";
 import { AGENTFILE_NAMES, getStateServers, getStateSources, loadAgentfile, validateAgentfileMcp } from "./agentfile.js";
+import { isBuiltInSkill } from "./catalog/builtin-skill.js";
+import { renderDeployRules } from "./catalog/covered-rules.js";
+import { loadCatalog } from "./catalog/types.js";
 import { errorMessage } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
 import { MCP_INTERSECTION_AGENTS } from "./core/mcp-agent-map.js";
 import { detectSecretsInServers } from "./core/secret-detector.js";
-import { explainGlobalInstructionsSize, type InstructionsOwnerKind } from "./global-instructions-size.js";
+import {
+  explainGlobalInstructionsSize,
+  type InstructionsOwnerKind,
+  type InstructionsWriterBytes,
+  measureWriterBytes,
+} from "./global-instructions-size.js";
 import { getAdapter } from "./mcp/adapters.js";
 import { sweepCatalogPins } from "./mcp/catalog-pin-sweep.js";
 import { sweepPlaywrightIsolated } from "./mcp/playwright-isolated-sweep.js";
@@ -22,11 +30,14 @@ import { COMMANDS_DIR, SHARED_RULES_PATH } from "./paths.js";
 import {
   lintRuleConflicts,
   REPO_GUIDE_BYTE_BUDGET,
+  RULE_CONFLICT,
   type RuleSource,
   readRuleSource,
   unmanagedText,
 } from "./rules-conflict-lint.js";
 import {
+  AGENTBREW_WRITTEN_BYTE_BUDGET,
+  DEPLOYED_RULES_FILE_BYTE_LIMIT,
   DEPLOYED_RULES_FILE_CHAR_BUDGET,
   findSharedRulesBloat,
   GLOBAL_INSTRUCTIONS_BYTE_BUDGET,
@@ -37,19 +48,14 @@ import {
   stripManagedSharedRulesBlocks,
 } from "./rules-hygiene.js";
 import { getStatePath, loadState } from "./state.js";
-import {
-  compressSkillsListing,
-  DEFAULT_TOKEN_WARNING_THRESHOLD,
-  estimateTokens,
-  measureSections,
-} from "./sync/instructions-content.js";
+import { DEFAULT_TOKEN_WARNING_THRESHOLD, estimateTokens, measureSections } from "./sync/instructions-content.js";
 import {
   getCanonicalInstructionsPath,
   getInstructionsSourcePath,
   inspectInstructionsPath,
 } from "./sync/instructions-sync.js";
 import { getRulesFileTargets } from "./sync/rules-sync.js";
-import { getSkillSources } from "./sync/skills-sync.js";
+import { findRuleSkillsNotDeployed, getSkillSources } from "./sync/skills-sync.js";
 import { AGENT_DEFINITIONS } from "./types.js";
 import { ICON_ERROR, ICON_INFO, ICON_SUCCESS, ICON_WARNING } from "./ui/output.js";
 import { expandHome } from "./utils.js";
@@ -57,6 +63,7 @@ import { expandHome } from "./utils.js";
 const AGENTFILE_KNOWN_KEYS = new Set([
   "mcp",
   "skills",
+  "skillsOff",
   "sources",
   "commands",
   "agents",
@@ -137,7 +144,7 @@ function printGlobalInstructionsOwners(content: string, targetPath: string): voi
     console.error(`        ${String(part.bytes).padStart(6)} bytes  ${OWNER_LABELS[part.owner]}: ${part.path}`);
   }
   if (sections.length === 0) return;
-  console.error("      Largest sections (move these into on-demand skills first):");
+  console.error("      Largest sections. Move each rule into an on-demand file or a skill, leave a one-line pointer:");
   for (const section of sections) {
     console.error(
       `        ${String(section.bytes).padStart(6)} bytes  ## ${section.heading} (${OWNER_LABELS[section.owner]})`,
@@ -145,33 +152,99 @@ function printGlobalInstructionsOwners(content: string, targetPath: string): voi
   }
 }
 
-function lintGlobalInstructionBytes(): number {
-  let errors = 0;
-  const seen = new Set<string>();
-  const reported = new Map<string, string>();
-  const state = loadState();
-  if (state && !Array.isArray(state.agents)) return 0; // lintStateYaml reports malformed state.
-  for (const { agentName, expandedPath } of getRulesFileTargets(state)) {
-    if (seen.has(expandedPath)) continue;
-    seen.add(expandedPath);
-    try {
-      const file = statSync(expandedPath, { throwIfNoEntry: false });
-      if (!file || file.size <= GLOBAL_INSTRUCTIONS_BYTE_BUDGET) continue;
-      const content = readFileSync(expandedPath, "utf-8");
-      const sameAs = reported.get(content);
-      console.error(
-        `  ${ICON_ERROR} ${agentName} global instructions: ${file.size} bytes > ${GLOBAL_INSTRUCTIONS_BYTE_BUDGET} (${expandedPath})${sameAs ? `; same text as ${sameAs}` : ""}`,
-      );
-      if (!sameAs) {
-        reported.set(content, agentName);
-        printGlobalInstructionsOwners(content, expandedPath);
-      }
-    } catch {
-      console.error(`  ${ICON_ERROR} Cannot measure ${agentName} global instructions`);
-    }
-    errors++;
+/** Split a deployed file by writer; only agentbrew's own text has a budget. */
+function writerBytes(content: string): InstructionsWriterBytes & { written: number } {
+  const names = new Set(loadCatalog().rules.map((rule) => rule.name));
+  const bytes = measureWriterBytes(content, names);
+  return { ...bytes, written: bytes.instructions + bytes.catalogRules };
+}
+
+/** Where the bytes of a deployed file come from. Printed on pass and on failure. */
+function printWriterSizes(agentName: string, path: string, bytes: InstructionsWriterBytes): void {
+  const parts = [
+    `template ${bytes.instructions}`,
+    `catalog rules ${bytes.catalogRules}`,
+    `owner rules ${bytes.ownerShared}`,
+    ...bytes.overlayBlocks.map((block) => `overlay ${block.id} ${block.bytes}`),
+    `personal text ${bytes.ownerPersonal}`,
+  ];
+  console.log(`  ${ICON_INFO} ${agentName} instructions, bytes: ${parts.join(", ")} (${path})`);
+}
+
+interface MeasuredInstructions {
+  path: string;
+  content: string;
+  written: number;
+  agentNames: Set<string>;
+}
+
+/** Read one deployed file and print its sizes, once for each distinct text. */
+function measureInstructions(
+  agentName: string | undefined,
+  path: string,
+  measured: Map<string, MeasuredInstructions>,
+): void {
+  if (!statSync(path, { throwIfNoEntry: false })) return;
+  const content = readFileSync(path, "utf-8");
+  let file = measured.get(content);
+  if (!file) {
+    const bytes = writerBytes(content);
+    printWriterSizes(agentName ?? "canonical", path, bytes);
+    file = { path, content, written: bytes.written, agentNames: new Set() };
+    measured.set(content, file);
   }
-  return errors;
+  if (agentName) file.agentNames.add(agentName);
+}
+
+/** Print the one `rule-byte-budget` result of a distinct file, if it has one. */
+function reportByteBudget(file: MeasuredInstructions): "error" | "warning" | undefined {
+  const bytes = Buffer.byteLength(file.content);
+  const reasons: string[] = [];
+  if (bytes > DEPLOYED_RULES_FILE_BYTE_LIMIT) {
+    reasons.push(`${bytes} bytes > limit ${DEPLOYED_RULES_FILE_BYTE_LIMIT}`);
+  }
+  if (file.written > AGENTBREW_WRITTEN_BYTE_BUDGET) {
+    reasons.push(`agentbrew wrote ${file.written} bytes > ${AGENTBREW_WRITTEN_BYTE_BUDGET}`);
+  }
+  const level = reasons.length > 0 ? "error" : bytes > GLOBAL_INSTRUCTIONS_BYTE_BUDGET ? "warning" : undefined;
+  if (!level) return undefined;
+  if (level === "warning") reasons.push(`${bytes} bytes > goal ${GLOBAL_INSTRUCTIONS_BYTE_BUDGET}`);
+  const agents = [...file.agentNames].join(", ");
+  const icon = level === "error" ? ICON_ERROR : ICON_WARNING;
+  console.error(
+    `  ${icon} ${file.path} [${RULE_CONFLICT.BYTE_BUDGET}] ${reasons.join("; ")}${agents ? ` (read by ${agents})` : ""}`,
+  );
+  printGlobalInstructionsOwners(file.content, file.path);
+  return level;
+}
+
+/**
+ * Size of the deployed global instructions: one result for each distinct text,
+ * however many agents read it.
+ */
+function lintGlobalInstructionBytes(): { errors: number; warnings: number } {
+  const counts = { errors: 0, warnings: 0 };
+  const state = loadState();
+  const targets = [
+    { agentName: undefined, expandedPath: getCanonicalInstructionsPath() },
+    // lintStateYaml reports malformed state; the canonical file is still measured.
+    ...(state && !Array.isArray(state.agents) ? [] : getRulesFileTargets(state)),
+  ];
+  const measured = new Map<string, MeasuredInstructions>();
+  for (const { agentName, expandedPath } of targets) {
+    try {
+      measureInstructions(agentName, expandedPath, measured);
+    } catch {
+      console.error(`  ${ICON_ERROR} Cannot measure ${agentName ?? "canonical"} global instructions`);
+      counts.errors++;
+    }
+  }
+  for (const file of measured.values()) {
+    const level = reportByteBudget(file);
+    if (level === "error") counts.errors++;
+    if (level === "warning") counts.warnings++;
+  }
+  return counts;
 }
 
 /** Validate catalog.yaml is valid YAML. */
@@ -405,7 +478,7 @@ function lintDeployedSizeBudget(sharedRules: string): { errors: number; warnings
   } catch (e) {
     logSkipped("lint/deployed-size-instructions", e);
   }
-  const deployRules = compressSkillsListing(sharedRules);
+  const deployRules = renderDeployRules(sharedRules);
   const projected = projectedDeployedRulesSize(instructions, deployRules);
   if (projected <= DEFAULT_TOKEN_WARNING_THRESHOLD) return { errors: 0, warnings: 0 };
 
@@ -541,24 +614,39 @@ export function lintRuleOwnership(cwd = process.cwd()): { errors: number; warnin
   console.log("");
   console.log(chalk.bold("Rule conflicts\n"));
   const canonicalPath = getCanonicalInstructionsPath();
-  const canonical = readRuleSource(canonicalPath, { budgetBytes: GLOBAL_INSTRUCTIONS_BYTE_BUDGET, homePaths: true });
+  const bytes = lintGlobalInstructionBytes();
+  const canonical = readRuleSource(canonicalPath, { homePaths: true });
   const sources: RuleSource[] = canonical ? [canonical] : [];
   const repoGuide = readRuleSource(join(cwd, "AGENTS.md"), { budgetBytes: REPO_GUIDE_BYTE_BUDGET, repoRoot: cwd });
   if (repoGuide && resolve(repoGuide.path) !== canonicalPath) sources.push(repoGuide);
   const copies = canonical ? separateInstructionCopies(canonical, canonicalPath) : [];
   if (sources.length === 0) {
     console.log(`  ${chalk.dim("○")} no deployed instructions found`);
-    return { errors: 0, warnings: 0 };
+    return bytes;
   }
   const findings = lintRuleConflicts(sources, { copies });
   if (findings.length === 0) {
     console.log(`  ${ICON_SUCCESS} ${sources.length + copies.length} file(s): each rule has one owner`);
-    return { errors: 0, warnings: 0 };
+    return bytes;
   }
   for (const f of findings) {
     console.error(`  ${ICON_ERROR} ${f.path}${f.line ? `:${f.line}` : ""} [${f.ruleId}] ${f.message}`);
   }
-  return { errors: findings.length, warnings: 0 };
+  return { errors: bytes.errors + findings.length, warnings: bytes.warnings };
+}
+
+/** Fail when a rule names a built-in skill that sync would not deploy; warn for other skills. */
+function lintRuleSkillNames(): { errors: number; warnings: number } {
+  const catalogNames = loadCatalog().skills.map((skill) => skill.name);
+  const missing = findRuleSkillsNotDeployed(loadState() ?? undefined, catalogNames);
+  let errors = 0;
+  for (const name of missing) {
+    const builtIn = isBuiltInSkill(name);
+    if (builtIn) errors++;
+    const icon = builtIn ? ICON_ERROR : ICON_WARNING;
+    console.log(`  ${icon} rules name the skill \`${name}\`, but no source installs it — agentbrew install ${name}`);
+  }
+  return { errors, warnings: missing.length - errors };
 }
 
 /** Validate skill sources are accessible. */
@@ -762,7 +850,6 @@ export function lintCounts(): { errors: number; warnings: number } {
   console.log(chalk.bold("\nValidating agentbrew config...\n"));
 
   errors += lintAgentsMd().errors;
-  errors += lintGlobalInstructionBytes();
   errors += lintCatalogYaml().errors;
   errors += lintCatalogSmokeCalls().errors;
 
@@ -777,13 +864,19 @@ export function lintCounts(): { errors: number; warnings: number } {
   errors += rulesResult.errors;
   warnings += rulesResult.warnings;
 
-  errors += lintRuleOwnership().errors;
+  const ownershipResult = lintRuleOwnership();
+  errors += ownershipResult.errors;
+  warnings += ownershipResult.warnings;
 
   const commandsResult = lintCommands();
   errors += commandsResult.errors;
   warnings += commandsResult.warnings;
 
   lintSkillSources();
+
+  const ruleSkillResult = lintRuleSkillNames();
+  errors += ruleSkillResult.errors;
+  warnings += ruleSkillResult.warnings;
 
   const bloatResult = lintAgentBloat();
   errors += bloatResult.errors;

@@ -538,6 +538,21 @@ describe("hosted workflows", () => {
     expect(ci.concurrency.group).toContain("github.event_name == 'schedule' && 'nightly'");
   });
 
+  // The README claims sync never changes a user file (#2573). The nightly run
+  // re-proves it, goes red on a changed file and keeps the content-free record.
+  it("runs the user-files proof on the nightly schedule and keeps its record", () => {
+    const { jobs } = load(workflows.find((w) => w.name === "ci.yml")?.text ?? "") as {
+      jobs: { hooks: { steps: { run?: string; if?: string; with?: Record<string, unknown> }[] } };
+    };
+    const when = "${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}";
+    const proof = jobs.hooks.steps.find((step) => step.run === "npm run proof:user-files");
+    expect(proof?.if).toBe(when);
+    const upload = jobs.hooks.steps.find((step) => step.with?.path === ".metrics/user-files.jsonl");
+    expect(upload?.if).toBe(when);
+    // upload-artifact skips dot folders unless told otherwise.
+    expect(upload?.with?.["include-hidden-files"]).toBe(true);
+  });
+
   it("keeps scripts/local-gate.sh as the optional route that posts the local-gate status", () => {
     const text = readFileSync(join(workflowsDir, "..", "..", "scripts", "local-gate.sh"), "utf8");
     expect(text).toContain('context="local-gate"');

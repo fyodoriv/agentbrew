@@ -1,5 +1,6 @@
 import chalk from "chalk";
-import { generateAgentfile, globalAgentfileDir, loadAgentfile, writeAgentfile } from "./agentfile.js";
+import { generateAgentfile, globalAgentfileDir, writeAgentfile } from "./agentfile.js";
+import { findAgentfilePath } from "./agentfile-mutate.js";
 import { detectAgents, discoverAllSkills } from "./agents.js";
 import { install } from "./catalog/install.js";
 import { fetchSources } from "./fetch-sources.js";
@@ -35,6 +36,7 @@ const STATE_KEYS_ON_INIT: Record<keyof AgentBrewState, "rebuild" | "keep"> = {
   sources: "keep",
   declinedMcpServers: "keep",
   agentfileSkills: "keep",
+  skillsOff: "keep",
   agentfileRuleOwners: "keep",
   agentfileRuleHashes: "keep",
   skillSourceDirs: "keep",
@@ -49,7 +51,14 @@ const STATE_KEYS_ON_INIT: Record<keyof AgentBrewState, "rebuild" | "keep"> = {
   claudePermissions: "keep",
   autoRepair: "keep",
   scheduledRepairQueue: "keep",
+  workMachinePickup: "keep",
+  workMachinePickupWorkers: "keep",
+  stuckWorkingMinutes: "keep",
+  stuckQueuedMinutes: "keep",
+  stuckMaxAgeDays: "keep",
   builtinCommands: "keep",
+  agentBoard: "keep",
+  agentBoardPrivateDirs: "keep",
   hookDispatcher: "keep",
   plannerModel: "keep",
   plannerEffort: "keep",
@@ -145,7 +154,8 @@ function printInitSummary(result: InitResult, options?: { skipInstall?: boolean;
   console.log(`  ${ICON_SUCCESS} State saved to ${getStatePath()}`);
 
   const globalDir = globalAgentfileDir();
-  if (!loadAgentfile(globalDir)) {
+  // A file that does not parse is still the person's file: never write over it.
+  if (!findAgentfilePath(globalDir)) {
     const content = generateAgentfile();
     if (content) {
       const agentfilePath = writeAgentfile(globalDir, content);

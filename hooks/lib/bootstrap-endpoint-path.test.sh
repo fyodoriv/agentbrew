@@ -66,8 +66,11 @@ if [ -x "$VERIFY_SCRIPT" ] || [ -f "$VERIFY_SCRIPT" ]; then
   EDIT_TS='{"message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"'"$TMP"'/repo/src/foo.ts"}}]}}'
   TRANSCRIPT="$TMP/transcript.jsonl"
   printf '%s\n' "$EDIT_TS" > "$TRANSCRIPT"
+  # A direct run must not read this machine's report-only week, which turns the
+  # block into exit 0, or count the block in the real stop-limit folder.
   RC="$(
-    env -i HOME="$HOME" DOTFILES_DIR="$DOTFILES_DIR" PATH="/usr/bin:/bin" bash -c "
+    env -i HOME="$HOME" HOOK_DECISIONS_LOG="$TMP/decisions.jsonl" HOOK_REPORT_ONLY_FILE=/dev/null \
+      HOOK_STOP_LIMIT_DIR="$TMP/limit" DOTFILES_DIR="$DOTFILES_DIR" PATH="/usr/bin:/bin" bash -c "
       printf '%s' '{\"hook_event_name\":\"Stop\",\"transcript_path\":\"$TRANSCRIPT\"}' | bash '$VERIFY_SCRIPT' >/dev/null 2>&1; echo \$?
     " 2>/dev/null | tail -1
   )"
@@ -83,23 +86,18 @@ fi
 LOG_TMP="$(mktemp -d)"
 LOG_FILE="$LOG_TMP/hook-decisions.jsonl"
 RC_LOG="$(
-  env -i HOME="$HOME" DOTFILES_DIR="$DOTFILES_DIR" PATH="/usr/bin:/bin" bash -c "
+  env -i HOME="$HOME" HOOK_DECISIONS_LOG="$LOG_FILE" DOTFILES_DIR="$DOTFILES_DIR" PATH="/usr/bin:/bin" bash -c "
     source '$LIB_DIR/log-decision.sh'
     log_decision 'bootstrap-test' 'allow' 'sandbox-path'
     test -s '$LOG_FILE' && echo ok || echo fail
   " 2>/dev/null || echo fail
 )"
-# log-decision uses ~/.cache/agentbrew — check that path instead
-CACHE_LOG="${HOME}/.cache/agentbrew/hook-decisions.jsonl"
-if [ -f "$CACHE_LOG" ] && tail -1 "$CACHE_LOG" | grep -q 'bootstrap-test'; then
+# The scratch log keeps this run out of the real one, which a write can rotate.
+if [ "$RC_LOG" = "ok" ]; then
   PASS=$((PASS + 1))
 else
-  if [ "$RC_LOG" = "ok" ]; then
-    PASS=$((PASS + 1))
-  else
-    FAIL=$((FAIL + 1))
-    FAIL_DETAILS+=("Test 3 (log-decision on sandbox PATH): no log line written")
-  fi
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("Test 3 (log-decision on sandbox PATH): no log line written")
 fi
 
 echo ""

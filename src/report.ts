@@ -11,7 +11,8 @@
  *   5. post with `gh issue create` only when `--yes` is passed. An agent passes
  *      `--yes` only after the person read the draft and said yes in chat.
  * When the signed-in GitHub account owns the repo, it posts nothing: the owner
- * files a task in the repo's own task queue instead.
+ * files a task in the repo's own task queue instead. The work (corporate) machine
+ * is the exception: it posts there and labels the issue `from-work-machine`.
  * `agentbrew report --off` stops agents from offering reports on this machine;
  * `--on` turns offers back on.
  */
@@ -19,6 +20,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { defaultRunner, githubSlug, type Runner, readRemotes, resolveUpstream } from "./contribute.js";
+import { findAgentbrewRepoRoot } from "./core/repo-root.js";
 import { readOssReadinessEnv, requireOssPattern } from "./oss/oss-readiness-env.js";
 import { resolveStateHome } from "./utils.js";
 
@@ -310,6 +312,7 @@ interface Draft {
   body: string;
   label?: string;
   scrub: ScrubResult;
+  hasPrivatePattern: boolean;
 }
 
 /** Validates the input, resolves the repo, and scrubs the text. */
@@ -346,7 +349,31 @@ function buildDraft(options: ReportOptions, home: string, run: Runner, cwd: stri
     findings: body.findings.map((f, i) => ({ ...f, count: f.count + (title.findings[i]?.count ?? 0) })),
     remaining: body.remaining + title.remaining,
   };
-  return { repo, me, title: title.text, body: `${body.text.trimEnd()}${FOOTER}`, label: options.label, scrub };
+  return {
+    repo,
+    me,
+    title: title.text,
+    body: `${body.text.trimEnd()}${FOOTER}`,
+    label: options.label,
+    scrub,
+    hasPrivatePattern: Boolean(privatePattern),
+  };
+}
+
+/** The one owner of the corporate-role check and the from-work-machine label (issue 2682). */
+function workMachineScript(): string | undefined {
+  const marker = "hooks/lib/work-machine-label.sh";
+  const root = findAgentbrewRepoRoot(marker);
+  // Never a relative path: bash would run a file from the current folder.
+  return root ? join(root, marker) : undefined;
+}
+
+/** The machine role; undefined when the check cannot run. */
+function corporateRole(run: Runner, cwd: string): boolean | undefined {
+  const script = workMachineScript();
+  const status = script ? run("bash", [script, "corporate"], cwd).status : undefined;
+  if (status === 0) return true;
+  return status === 1 ? false : undefined;
 }
 
 function printDraft(draft: Draft, duplicates: string[], log: (line: string) => void): void {
@@ -364,7 +391,19 @@ function printDraft(draft: Draft, duplicates: string[], log: (line: string) => v
   log(welcomeLine(draft.repo));
 }
 
-function postIssue(draft: Draft, run: Runner, cwd: string): { url?: string; error?: string } {
+// Without the pattern nothing checks for company names, so only a known
+// personal machine may post.
+function postingBlocker(draft: { hasPrivatePattern: boolean }, run: Runner, cwd: string): string | undefined {
+  if (draft.hasPrivatePattern || corporateRole(run, cwd) === false) return undefined;
+  return (
+    "Not posted: this may be a work machine and the private-name pattern is missing " +
+    "(~/.config/oss-readiness/oss-readiness.env). Add it, then run again."
+  );
+}
+
+function postIssue(draft: Draft, run: Runner, cwd: string): { url?: string; note?: string; error?: string } {
+  const blocked = postingBlocker(draft, run, cwd);
+  if (blocked) return { error: blocked };
   if (!draft.me) return { error: "GitHub CLI is not signed in. Run: gh auth login" };
   const bodyPath = join(tmpdir(), `agentbrew-report-${process.pid}.md`);
   writeFileSync(bodyPath, draft.body);
@@ -385,7 +424,11 @@ function postIssue(draft: Draft, run: Runner, cwd: string): { url?: string; erro
   );
   rmSync(bodyPath, { force: true });
   if (posted.status !== 0) return { error: `gh issue create failed: ${posted.stderr}` };
-  return { url: posted.stdout.split("\n").pop() };
+  const url = posted.stdout.split("\n").pop() ?? "";
+  // Adds nothing off the work machine or in another owner's repo, and never fails.
+  const script = workMachineScript();
+  const note = script ? run("bash", [script, "label", url], cwd).stdout : "";
+  return { url, note: note || undefined };
 }
 
 export function report(options: ReportOptions = {}): ReportResult {
@@ -399,7 +442,9 @@ export function report(options: ReportOptions = {}): ReportResult {
   const draft = buildDraft(options, home, run, cwd);
   if ("ok" in draft) return draft;
   const { repo, scrub } = draft;
-  if (draft.me && repo.split("/")[0].toLowerCase() === draft.me.toLowerCase()) {
+  // The work machine cannot push a fix to the owner's repo, so there the issue is the task.
+  const owns = draft.me !== "" && repo.split("/")[0].toLowerCase() === draft.me.toLowerCase();
+  if (owns && corporateRole(run, cwd) !== true) {
     log(`agentbrew report: you own ${repo}. Nothing posted.`);
     log("File it as a task in the repo's own task queue (TASKS.md or its issue tracker) instead.");
     return { ok: true, mode: "owner", repo };
@@ -426,6 +471,7 @@ export function report(options: ReportOptions = {}): ReportResult {
   const posted = postIssue(draft, run, cwd);
   if (posted.error) return { ...base, ok: false, mode: "draft", error: posted.error };
   log(`Posted: ${posted.url}`);
+  if (posted.note) log(posted.note);
   log("Next: offer a fix PR. Only with a second yes: branch, fix, run the gate, then `agentbrew contribute`.");
   return { ...base, ok: true, mode: "posted", issueUrl: posted.url };
 }

@@ -1,6 +1,6 @@
 /** run-goal, grind, watch-issues: Orca workers are the default inside Orca (#1590). */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -43,6 +43,8 @@ interface Scenario {
   resolved?: "path" | "cli-command" | "none";
   /** Rows the fake agentbrew returns; unset means the defaults, `null` means no agentbrew. */
   settings?: { key: string; value: string }[] | null;
+  /** The stop line check refuses the start. */
+  atStopLine?: boolean;
   /** The quota-sprint skill is not installed, so there is no fallback file. */
   noDefaultsFile?: boolean;
 }
@@ -102,6 +104,14 @@ function runWithFakeOrca(script: string, scenario: Scenario) {
     cwd = join(repo, "src");
     mkdirSync(cwd);
   }
+  // A fake check: the real one reads the host's meters (quota-sprint/tests/stop_lines.py).
+  const stopLines = join(dir, "stop_lines.py");
+  const stopLog = join(dir, "stop.log");
+  writeFileSync(
+    stopLines,
+    `import sys\nopen(${JSON.stringify(stopLog)}, "a").write(" ".join([sys.argv[2], *sys.argv[4:]]) + "\\n")\n` +
+      `sys.exit(${scenario.atStopLine ? 3 : 0})\n`,
+  );
   const prelude = [
     resolvedBy === "path" ? `orca=${fake}` : "",
     `brief=${dir}/brief.md`,
@@ -112,6 +122,8 @@ function runWithFakeOrca(script: string, scenario: Scenario) {
     `model_defaults=${scenario.noDefaultsFile ? join(dir, "absent.json") : defaultsFile}`,
     // Only the start blocks read the model variables.
     /\$\{?(planner|implementer)/.test(script) ? blocks.get("orca-models") : "",
+    `stop_lines=${stopLines}`,
+    blocks.get("orca-stop-line"),
     "",
   ].join("\n");
   const result = spawnSync("bash", ["-c", prelude + script], { cwd, env, encoding: "utf-8" });
@@ -120,6 +132,7 @@ function runWithFakeOrca(script: string, scenario: Scenario) {
     status: result.status,
     calls: readCalls(log),
     decoyCalls: readCalls(decoyLog),
+    stopChecks: existsSync(stopLog) ? readFileSync(stopLog, "utf-8").trim().split("\n") : [],
     dir,
   };
 }
@@ -274,7 +287,37 @@ describe("Orca route and start recipes (fake orca on PATH)", () => {
       "orca-start-planner",
       "orca-start-reviewer",
       "orca-start-writer",
+      "orca-stop-line",
     ]);
+  });
+
+  it("checks the stop line before every start and starts nothing at the line (#2698)", () => {
+    const starts = ["orca-start-writer", "orca-start-reviewer", "orca-start-planner", "orca-create-implementer"];
+    for (const name of starts) {
+      const script = `echo brief > "$brief"\n${blocks.get(name)}`;
+      const open = runWithFakeOrca(script, {});
+      expect(open.stopChecks).toHaveLength(1);
+      expect(open.calls).toHaveLength(1);
+      const closed = runWithFakeOrca(script, { atStopLine: true });
+      expect(closed.status).toBe(3);
+      expect(closed.calls).toEqual([]);
+    }
+    const reviewer = runWithFakeOrca(blocks.get("orca-start-reviewer") ?? "", {});
+    expect(reviewer.stopChecks).toEqual([`codex ${reviewer.dir}/review.md --reviewer`]);
+  });
+
+  it("finds the installed stop line script when the block is copied as written (#2698)", () => {
+    const home = mkdtempSync(join(tmpdir(), "stop-line-home-"));
+    const scripts = join(home, ".config/agentbrew/installed-skills/quota-sprint/scripts");
+    mkdirSync(scripts, { recursive: true });
+    writeFileSync(join(scripts, "stop_lines.py"), "print('checked')\n");
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
+    delete env.BASH_ENV;
+    delete env.ENV;
+    delete env.stop_lines;
+    const script = `${blocks.get("orca-stop-line")}\nstop_line claude brief.md`;
+    const result = spawnSync("bash", ["-c", script], { env, encoding: "utf-8" });
+    expect(result.stdout.trim()).toBe("checked");
   });
 
   it("passes the configured planner and implementer pairs to the workers", () => {

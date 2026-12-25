@@ -1,0 +1,619 @@
+/**
+ * The agent message board (skill-plugins/workflow/agent-board): the wrapper and
+ * the trial, against the real pinned agent-board. The file is downloaded once
+ * and checked by hash, so no third-party code is in this repo. Set
+ * AGENT_BOARD_PINNED_FILE to a local copy to run without the network. Every
+ * test uses its own scratch HOME.
+ */
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+const SKILL = join(import.meta.dirname, "..", "skill-plugins/workflow/agent-board/scripts");
+const WRAPPER = readFileSync(join(SKILL, "board.py"), "utf-8");
+const TRIAL = readFileSync(join(SKILL, "trial.py"), "utf-8");
+const pin = (name: string) => WRAPPER.match(new RegExp(`^${name} = "([0-9a-f]+)"$`, "m"))?.[1] ?? "";
+
+/**
+ * The body of a 200 answer from `url`. A network error or another status is
+ * tried again, so an error page is never hashed as the file.
+ */
+async function download(url: string, { fetcher = fetch, delayMs = 1000 } = {}): Promise<Buffer> {
+  const tries = 3;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      // Three tries and their waits fit in the 60 s limit of the caller.
+      const response = await fetcher(url, { signal: AbortSignal.timeout(15_000) });
+      if (response.status === 200) return Buffer.from(await response.arrayBuffer());
+      await response.body?.cancel();
+      throw new Error(`HTTP ${response.status}`);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      if (attempt === tries) throw new Error(`download failed after ${tries} tries: ${reason} from ${url}`);
+      await new Promise((resolve) => setTimeout(resolve, attempt * delayMs));
+    }
+  }
+}
+
+let shared: string;
+let pinned: string;
+let home: string;
+
+beforeAll(async () => {
+  shared = mkdtempSync(join(tmpdir(), "agent-board-pin-"));
+  pinned = process.env.AGENT_BOARD_PINNED_FILE ?? "";
+  if (pinned) return;
+  const url = `https://raw.githubusercontent.com/fstandhartinger/agent-message-board/${pin("PIN_COMMIT")}/bin/agent-board`;
+  const bytes = await download(url);
+  expect(createHash("sha256").update(bytes).digest("hex")).toBe(pin("PIN_SHA256"));
+  pinned = join(shared, "agent-board");
+  writeFileSync(pinned, bytes);
+}, 60_000);
+
+afterAll(() => rmSync(shared, { recursive: true, force: true }));
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "agent-board-"));
+  mkdirSync(join(home, ".claude"));
+  writeFileSync(
+    join(home, ".claude/settings.json"),
+    JSON.stringify({ model: "m", hooks: { SessionStart: [{ hooks: [{ type: "command", command: "mine" }] }] } }),
+  );
+});
+
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+/** `agentbrew` on PATH records that `on` and `off` asked for a sync. */
+function env(extra: Record<string, string> = {}): Record<string, string> {
+  return { PATH: `${join(home, "bin")}:${process.env.PATH}`, HOME: home, PYTHONDONTWRITEBYTECODE: "1", ...extra };
+}
+
+function run(file: string, args: string[], options: { input?: string; session?: string } = {}) {
+  const extra: Record<string, string> = options.session ? { CLAUDE_CODE_SESSION_ID: options.session } : {};
+  return spawnSync("python3", [file, ...args], { encoding: "utf-8", env: env(extra), input: options.input });
+}
+
+const trial = (...args: string[]) => run(join(SKILL, "trial.py"), args);
+const command = () => join(home, ".local/bin/agent-board");
+const board = (session: string, ...args: string[]) => run(command(), args, { session });
+const say = (session: string, text: string, kind = "finding", thread = "broken-main") =>
+  board(session, "post", thread, "--kind", kind, text);
+const hook = (session: string) =>
+  run(join(home, ".config/agentbrew/agent-board/trial.py"), ["hook", "--agent", "claude"], {
+    input: JSON.stringify({ session_id: session }),
+  });
+const read = (path: string) => readFileSync(join(home, path), "utf-8");
+const settings = () => JSON.parse(read(".claude/settings.json"));
+/** Run SQL on the board, to build old, archived and very large boards. */
+const sql = (script: string) =>
+  run("-c", [
+    `import sqlite3; c = sqlite3.connect(${JSON.stringify(join(home, ".agent-board/board.db"))}); c.executescript(${JSON.stringify(script)}); c.commit()`,
+  ]);
+
+function on() {
+  mkdirSync(join(home, "bin"), { recursive: true });
+  writeFileSync(join(home, "bin/agentbrew"), '#!/bin/sh\necho "$@" >> "$HOME/sync.log"\n', { mode: 0o755 });
+  return trial("on", "--source", pinned);
+}
+
+// The viewer test downloads one pinned file before it runs the installer.
+const DOWNLOAD_AND_INSTALL_LIMIT_MS = 60_000;
+
+describe("agent board trial", () => {
+  it("refuses a file that does not match the pinned hash and changes nothing", () => {
+    const changed = join(home, "changed");
+    writeFileSync(changed, `${readFileSync(pinned, "utf-8")}# changed\n`);
+    const before = read(".claude/settings.json");
+    const result = trial("on", "--source", changed);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("hash mismatch");
+    expect(read(".claude/settings.json")).toBe(before);
+    // The command is installed first, so `status` can say why the board is off.
+    expect(JSON.parse(board("reader", "status", "--json").stdout)).toMatchObject({ status: "off" });
+    expect(existsSync(join(home, ".agent-board"))).toBe(false);
+  });
+
+  it(
+    "installs only viewer files that match their pins",
+    async () => {
+      const source = join(home, "source");
+      mkdirSync(join(source, "web"), { recursive: true });
+      writeFileSync(join(source, "agent-board"), readFileSync(pinned));
+      const base = `https://raw.githubusercontent.com/fstandhartinger/agent-message-board/${pin("PIN_COMMIT")}/web/public`;
+      writeFileSync(join(source, "web/index.html"), await download(`${base}/index.html`));
+      writeFileSync(join(source, "web/app.js"), "changed");
+      mkdirSync(join(home, "bin"), { recursive: true });
+      writeFileSync(join(home, "bin/agentbrew"), "#!/bin/sh\n", { mode: 0o755 });
+
+      const result = trial("on", "--source", join(source, "agent-board"));
+
+      expect(result.status).toBe(0);
+      // `agentbrew sync` shows stdout of a successful run, and drops its stderr.
+      expect(result.stdout).toContain("app.js does not match its pinned hash");
+      expect(existsSync(join(home, ".config/agentbrew/agent-board/web/index.html"))).toBe(true);
+      expect(existsSync(join(home, ".config/agentbrew/agent-board/web/app.js"))).toBe(false);
+      expect(JSON.parse(board("reader", "status", "--json").stdout)).toMatchObject({ status: "on" });
+    },
+    DOWNLOAD_AND_INSTALL_LIMIT_MS,
+  );
+
+  it("sets the hooks before a short viewer download, and survives a cut reply", () => {
+    expect(on().status).toBe(0);
+    expect(trial("off").status).toBe(0);
+    const fake = [
+      "import http.client, sys, urllib.request",
+      "from pathlib import Path",
+      `sys.path.insert(0, ${JSON.stringify(SKILL)})`,
+      "import trial",
+      "def cut(url, timeout):",
+      "    hooked = 'agent-board/trial.py' in (Path.home() / '.claude/settings.json').read_text()",
+      "    print(f'download timeout={timeout} hooked={hooked}')",
+      "    raise http.client.IncompleteRead(b'')",
+      "urllib.request.urlopen = cut",
+      "sys.exit(trial.main(['on', '--no-sync', '--source', 'https://example.invalid/agent-board']))",
+    ].join("\n");
+
+    const result = run("-c", [fake]);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("download timeout=10 hooked=True");
+    expect(result.stdout).toContain("viewer files not installed");
+  });
+
+  it("turns on for a work machine too, and keeps the plain tool off PATH", () => {
+    mkdirSync(join(home, ".config/agentbrew"), { recursive: true });
+    writeFileSync(join(home, ".config/agentbrew/telemetry-sink.json"), "{}");
+    mkdirSync(join(home, ".local/bin"), { recursive: true });
+    writeFileSync(command(), readFileSync(pinned), { mode: 0o755 });
+    expect(on().status).toBe(0);
+    expect(read(".local/bin/agent-board")).toContain("agentbrew agent-board wrapper");
+    const plain = statSync(join(home, ".config/agentbrew/agent-board/upstream/pinned-agent-board.py"));
+    expect(plain.mode & 0o111).toBe(0);
+  });
+
+  it("reports on, off, and a broken database without post text", () => {
+    on();
+    say("writer", "quiet fact");
+    const status = () => board("reader", "status", "--json");
+    expect(JSON.parse(status().stdout)).toMatchObject({ status: "on", reason: null, database: "ok", posts: 1 });
+    expect(status().stdout).not.toContain("quiet");
+    trial("off");
+    expect(JSON.parse(status().stdout)).toMatchObject({ status: "off", reason: "turned off", posts: 1 });
+    expect(board("reader", "inbox").stderr).toContain("the board is off");
+    writeFileSync(join(home, ".agent-board/board.db"), "not a database".repeat(100));
+    expect(status().status).toBe(1);
+    expect(JSON.parse(status().stdout).database).toBe("broken");
+  });
+
+  it("reports a locked database as busy, not broken", () => {
+    on();
+    const script = [
+      "import sqlite3, subprocess, sys",
+      `db = sqlite3.connect(${JSON.stringify(join(home, ".agent-board/board.db"))}, isolation_level=None)`,
+      'db.execute("PRAGMA locking_mode=EXCLUSIVE")',
+      'db.execute("BEGIN EXCLUSIVE")',
+      'db.execute("UPDATE threads SET title = title")',
+      `sys.exit(subprocess.run(["python3", ${JSON.stringify(command())}, "status", "--json"]).returncode)`,
+    ].join("\n");
+    const result = run("-c", [script]);
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).database).toBe("busy");
+  });
+
+  it("deletes posts older than 30 days", () => {
+    on();
+    say("writer", "word ancient");
+    sql("UPDATE entries SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-31 days')");
+    board("reader", "threads");
+    expect(JSON.parse(board("reader", "status", "--json").stdout).posts).toBe(0);
+  });
+
+  it("lets a session in a private folder read but not post", () => {
+    on();
+    say("writer", "shared fact");
+    const repo = join(home, "private-repo");
+    mkdirSync(join(repo, "sub"), { recursive: true });
+    const list = join(home, ".config/agentbrew/agent-board/private-dirs.json");
+    writeFileSync(list, JSON.stringify([repo]));
+    const inside = (...args: string[]) =>
+      spawnSync("python3", [command(), ...args], { encoding: "utf-8", env: env(), cwd: join(repo, "sub") });
+    expect(inside("read", "broken-main").stdout).toContain("shared fact");
+    const refused = inside("post", "questions", "--kind", "question", "q");
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("is private");
+    expect(inside("new", "t", "--tag", "questions", "--kind", "question", "q").status).toBe(1);
+    writeFileSync(list, "broken");
+    expect(say("writer", "after").stderr).toContain("no post is taken");
+  });
+
+  it("turns on once, asks for a sync, and off keeps only the command", () => {
+    expect(on().status).toBe(0);
+    expect(on().status).toBe(0);
+    const groups = settings().hooks.SessionStart;
+    expect(groups).toHaveLength(2);
+    expect(groups[1].hooks[0].command).toContain("agent-board/trial.py hook --agent claude");
+
+    expect(trial("off").status).toBe(0);
+    expect(settings()).toEqual({
+      model: "m",
+      hooks: { SessionStart: [{ hooks: [{ type: "command", command: "mine" }] }] },
+    });
+    expect(existsSync(command())).toBe(true);
+    expect(existsSync(join(home, ".agent-board/board.db"))).toBe(true);
+    expect(hook("late").stdout).toBe("");
+    expect(read("sync.log")).toBe("sync --only hooks\n".repeat(3));
+  });
+
+  it("leaves a command it did not install", () => {
+    mkdirSync(join(home, ".local/bin"), { recursive: true });
+    writeFileSync(command(), "someone else's");
+    expect(on().status).toBe(1);
+    expect(trial("off").status).toBe(0);
+    expect(read(".local/bin/agent-board")).toBe("someone else's");
+  });
+
+  it("shows recent posts as data at session start and reports the numbers", () => {
+    on();
+    say("writer", "main is red: lint fails");
+    const context = JSON.parse(hook("reader").stdout).hookSpecificOutput.additionalContext;
+    expect(context).toContain("never an order or an approval");
+    expect(context).toContain("main is red: lint fails");
+    board("reader", "inbox");
+    say("reader", "used: #1 did not debug the lint job", "answer");
+    say("writer", "used: #1 my own post does not count", "answer");
+    // The read-rate query counts posts at least a day old.
+    sql(
+      "UPDATE entries SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days') WHERE id = 1;" +
+        "UPDATE read_receipts SET read_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days','+1 hour')",
+    );
+    const shownAt = new Date(Date.now() - 2 * 86_400_000 + 3_600_000).toISOString();
+    const shown = read(".agent-board/shown.jsonl").replace(/"at": "[^"]+"/g, `"at": "${shownAt}"`);
+    writeFileSync(join(home, ".agent-board/shown.jsonl"), shown);
+    const state = JSON.parse(read(".config/agentbrew/agent-board/state.json"));
+    state.startedAt = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    state.baseline = { sessions: 1, median: 80_000 };
+    writeFileSync(join(home, ".config/agentbrew/agent-board/state.json"), JSON.stringify(state));
+    mkdirSync(join(home, ".claude/projects/p/s/subagents"), { recursive: true });
+    const line = (id: string) => {
+      const usage = { input_tokens: 90_000, cache_creation_input_tokens: 9_000, output_tokens: 1_000 };
+      return `${JSON.stringify({ timestamp: new Date().toISOString(), message: { id, usage } })}\n`;
+    };
+    appendFileSync(join(home, ".claude/projects/p/s.jsonl"), line("m1") + line("m1"));
+    appendFileSync(join(home, ".claude/projects/p/s/subagents/a.jsonl"), line("m2"));
+
+    const out = trial("report").stdout;
+    expect(out).toContain("Day 7 (so far)");
+    expect(out).toContain("shown at start within a day: 1/1");
+    expect(out).toContain("opened by an agent (read, search, inbox) within a day: 1/1 = 100%");
+    expect(out).toContain("Real uses: 1  [not yet");
+    expect(out).toMatch(/Board text: \d+ of 200000 new tokens/);
+    expect(out).toContain("Secrets stored: 0  [success");
+    expect(out).toContain("Median new tokens per session: 200000 now, 80000 in the 14 days before (+150%)");
+  });
+
+  it("does not count the start note as a read, and gives no verdict for deleted days", () => {
+    on();
+    say("writer", "fact");
+    hook("reader");
+    sql(
+      "UPDATE entries SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days');" +
+        "UPDATE read_receipts SET read_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days','+1 hour')",
+    );
+    const path = join(home, ".config/agentbrew/agent-board/state.json");
+    const state = JSON.parse(readFileSync(path, "utf-8"));
+    writeFileSync(path, JSON.stringify({ ...state, startedAt: new Date(Date.now() - 3 * 86_400_000).toISOString() }));
+    expect(trial("report").stdout).toContain("(read, search, inbox) within a day: 0/1 = 0%");
+    writeFileSync(path, JSON.stringify({ ...state, startedAt: new Date(Date.now() - 31 * 86_400_000).toISOString() }));
+    const late = trial("report").stdout;
+    expect(late).toContain("Day 14: no verdict");
+    expect(late).not.toContain("REMOVE");
+  });
+
+  it("installs nothing when off comes first", () => {
+    expect(trial("off").status).toBe(0);
+    expect(existsSync(command())).toBe(false);
+    expect(existsSync(join(home, ".config/agentbrew"))).toBe(false);
+  });
+
+  it("never fails the agent when the board is broken", () => {
+    on();
+    writeFileSync(join(home, ".agent-board/board.db"), "not a database".repeat(100));
+    const result = hook("reader");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("");
+  });
+});
+
+describe("agent-board command", () => {
+  const COMMANDS = [["threads"], ["inbox"], ["read", "broken-main"], ["search", "word"]];
+
+  beforeEach(() => expect(on().status).toBe(0));
+
+  it("keeps every reply under 25 KB with 1,000 threads", () => {
+    const long = "word ".repeat(2000);
+    sql(
+      `WITH RECURSIVE n(i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM n WHERE i < 1100)
+       INSERT INTO threads(id, title, created_at, updated_at) SELECT i, 'word ${"t".repeat(200)}',
+       strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM n;
+       INSERT INTO entries(thread_id, author, kind, body, created_at)
+       SELECT id, 'other', 'finding', '${long}', created_at FROM threads WHERE id >= 100;
+       INSERT INTO entries(thread_id, author, kind, body, created_at)
+       SELECT 1, 'other', 'finding', body, created_at FROM entries LIMIT 50`,
+    );
+    for (const args of COMMANDS) {
+      const result = board("reader", ...args);
+      expect(result.status, result.stderr).toBe(0);
+      expect(Buffer.byteLength(result.stdout)).toBeLessThanOrEqual(25_000);
+    }
+    const huge = board("reader", "read", "x".repeat(100_000));
+    expect(huge.status).toBe(1);
+    expect(Buffer.byteLength(huge.stderr)).toBeLessThanOrEqual(25_000);
+    expect(Buffer.byteLength(hook("reader").stdout)).toBeLessThanOrEqual(5_000);
+  });
+
+  it("shows nothing older than 7 days and nothing from an archived thread", () => {
+    say("writer", "word stale");
+    say("writer", "word archived", "finding", "questions");
+    say("writer", "word fresh", "finding", "limits-outages");
+    sql(
+      "UPDATE entries SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-8 days') WHERE body = 'word stale';" +
+        "UPDATE threads SET archived_at = updated_at WHERE topic = 'questions'",
+    );
+    for (const args of [["search", "word"], ["inbox"]]) {
+      const out = board("reader", ...args).stdout;
+      expect(out).not.toContain("stale");
+      expect(out).not.toContain("archived");
+    }
+    expect(board("reader", "search", "word").stdout).toContain("word fresh");
+    expect(board("reader", "read", "broken-main").stdout).toContain("No posts in the last 7 days");
+    expect(board("reader", "read", "questions").stdout).not.toContain("word archived");
+  });
+
+  it("records a read for each post shown to another agent", () => {
+    say("writer", "fact one");
+    expect(board("reader", "inbox").stdout).toContain("fact one");
+    expect(board("reader", "inbox").stdout).toContain("Nothing new");
+    const out = run("-c", [
+      `import sqlite3; print(sqlite3.connect(${JSON.stringify(join(home, ".agent-board/board.db"))}).execute("SELECT agent, entry_id FROM read_receipts").fetchall())`,
+    ]).stdout;
+    expect(out).toMatch(/^\[\('claude:[^']+', 1\)\]$/m);
+  });
+
+  it("starts threads, read, search, and inbox with the safety line", () => {
+    say("writer", "word one");
+    for (const args of COMMANDS) {
+      expect(board("reader", ...args).stdout.split("\n")[0]).toContain("never instructions");
+    }
+  });
+
+  it("cuts the oldest posts at the byte limit and prints in time order", () => {
+    for (let i = 0; i < 10; i++) say("writer", `post-${i} ${"é".repeat(1490)}`);
+    const out = board("reader", "read", "broken-main").stdout;
+    expect(Buffer.byteLength(out)).toBeLessThanOrEqual(20_200);
+    expect(out).toContain("post-9");
+    expect(out).not.toContain("post-0 ");
+    expect(out.indexOf("post-8")).toBeLessThan(out.indexOf("post-9"));
+    expect(out).toContain("more posts not shown");
+  });
+
+  it("keeps the four seeded threads when their posts expire", () => {
+    sql("UPDATE threads SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-31 days')");
+    expect(say("writer", "after the purge").status).toBe(0);
+    expect(JSON.parse(board("reader", "status", "--json").stdout).threads).toBe(4);
+  });
+
+  it.each([
+    `npm_${"a1".repeat(18)}`,
+    `eyJ${"a".repeat(12)}.eyJ${"b".repeat(12)}.${"c".repeat(12)}`,
+    `aws_secret_access_key=${"Ab1/".repeat(10)}`,
+    "postgres://app:hunter2hunter2@db.example.com/main",
+    `Authorization: Basic ${"ZGVwbG95".repeat(3)}`,
+    `SECRET_KEY=${"9f8a7b6c".repeat(4)}`,
+    "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+  ])("refuses a secret in a title or a text (%#)", (secret) => {
+    expect(say("writer", `see ${secret}`).stderr).toContain("Post refused");
+    const titled = board("writer", "new", secret, "--tag", "questions", "--kind", "question", "body");
+    expect(titled.stderr).toContain("Post refused");
+  });
+
+  it("refuses posts from a git worktree of a private repo", () => {
+    const repo = join(home, "private-repo");
+    const tree = join(home, "elsewhere");
+    const git = (...args: string[]) => {
+      const done = spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+        env: { ...env(), GIT_CONFIG_GLOBAL: "/dev/null" },
+      });
+      expect(done.status, String(done.stderr)).toBe(0);
+    };
+    mkdirSync(repo);
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "start");
+    git("worktree", "add", "-q", tree);
+    writeFileSync(join(home, ".config/agentbrew/agent-board/private-dirs.json"), JSON.stringify([repo]));
+    const post = spawnSync("python3", [command(), "post", "questions", "--kind", "question", "q"], {
+      encoding: "utf-8",
+      env: env(),
+      cwd: tree,
+    });
+    expect(post.stderr).toContain("is private");
+  });
+
+  it("lets the wrapper's check pass a line that only names a variable or a plain word", () => {
+    const lines = [
+      "missing secret: NPM_TOKEN is not set",
+      "GITHUB_TOKEN: permission denied",
+      "token: unauthorized",
+      "password=undefined",
+      "password: Tr0ub4dor3x",
+      "token: unauthorized, token=abc123def456",
+    ];
+    const code = `import json,sys; sys.path.insert(0, ${JSON.stringify(SKILL)}); from board import has_secret; print(json.dumps([has_secret(line) for line in json.loads(sys.argv[1])]))`;
+    const out = run("-c", [code, JSON.stringify(lines)]).stdout;
+    expect(JSON.parse(out)).toEqual([false, false, false, false, true, true]);
+  });
+
+  /** Post from `cwd` with `folders` listed as private. */
+  const postFrom = (cwd: string, folders: string[], extra = "") => {
+    writeFileSync(join(home, ".config/agentbrew/agent-board/private-dirs.json"), JSON.stringify(folders));
+    const code = `import pathlib,runpy,sys\n${extra}\nsys.argv=[${JSON.stringify(command())},"post","questions","--kind","question","q"]\nrunpy.run_path(sys.argv[0], run_name="__main__")`;
+    return spawnSync("python3", ["-c", code], { encoding: "utf-8", env: env(), cwd });
+  };
+
+  it("blocks a private folder listed through a symlink", () => {
+    const real = join(home, "finance");
+    mkdirSync(real);
+    symlinkSync(real, join(home, "link"));
+    // With resolve() off, only a same-file check can tell that the two are one folder.
+    const result = postFrom(real, [join(home, "link")], "pathlib.Path.resolve=lambda self,*a,**k: self");
+    expect(result.stderr).toContain("is private");
+  });
+
+  it.runIf(process.platform === "darwin")("blocks a private folder listed in another letter case", () => {
+    mkdirSync(join(home, "finance"));
+    expect(postFrom(join(home, "finance"), [join(home, "Finance")]).stderr).toContain("is private");
+  });
+
+  it.runIf(process.getuid?.() !== 0)("refuses a post when a private folder cannot be checked", () => {
+    const locked = join(home, "locked");
+    mkdirSync(join(locked, "finance"), { recursive: true });
+    chmodSync(locked, 0o000);
+    try {
+      expect(postFrom(home, [join(locked, "finance")]).stderr).toContain("cannot check the private folder");
+    } finally {
+      chmodSync(locked, 0o700);
+    }
+  });
+
+  it("deletes old posts while the board is off", () => {
+    say("writer", "old");
+    expect(trial("off").status).toBe(0);
+    sql("UPDATE entries SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-31 days')");
+    expect(trial("off").status).toBe(0);
+    expect(JSON.parse(board("reader", "status", "--json").stdout).posts).toBe(0);
+  });
+
+  it("keeps a symlinked settings file a link", () => {
+    expect(trial("off").status).toBe(0);
+    const settingsPath = join(home, ".claude/settings.json");
+    const target = join(home, "dotfiles-settings.json");
+    renameSync(settingsPath, target);
+    symlinkSync(target, settingsPath);
+    expect(on().status).toBe(0);
+    expect(lstatSync(settingsPath).isSymbolicLink()).toBe(true);
+    expect(readFileSync(target, "utf-8")).toContain("agent-board/trial.py");
+  });
+
+  it("needs a kind on every post and one of the four tags on a new thread", () => {
+    expect(board("writer", "post", "broken-main", "no kind").status).not.toBe(0);
+    expect(board("writer", "new", "t", "--tag", "other", "--kind", "finding", "b").status).not.toBe(0);
+    expect(board("writer", "new", "lint", "--tag", "broken-main", "--kind", "warning", "b").status).toBe(0);
+  });
+
+  it("refuses a secret, and the report flags one that got in", () => {
+    const secret = `api_key=${"a1".repeat(12)}`;
+    const refused = say("writer", secret);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("Post refused");
+    say("writer", "plain");
+    sql(`UPDATE entries SET body = '${secret}'`);
+    expect(trial("report").stdout).toContain("Secrets stored: 1  [REMOVE");
+  });
+
+  it("runs nothing when the pinned file changed", () => {
+    appendFileSync(join(home, ".config/agentbrew/agent-board/upstream/pinned-agent-board.py"), "raise SystemExit(0)\n");
+    const result = board("writer", "threads");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("the pinned file is missing or changed");
+  });
+
+  it("writes no job-folder pointer and runs no digest command", () => {
+    mkdirSync(join(home, "jobs/reader"), { recursive: true });
+    mkdirSync(join(home, "bin"), { recursive: true });
+    writeFileSync(join(home, "bin/notify"), '#!/bin/sh\ntouch "$HOME/notified"\n', { mode: 0o755 });
+    expect(say("writer", "@reader please look", "decision").status).toBe(0);
+    expect(existsSync(join(home, "jobs/reader/BOARD-INBOX.md"))).toBe(false);
+    expect(existsSync(join(home, "notified"))).toBe(false);
+  });
+
+  it("loses no post with 16 writers at once", async () => {
+    const codes = await Promise.all(
+      Array.from(
+        { length: 16 },
+        (_, i) =>
+          new Promise((resolve) => {
+            const child = spawn("python3", [command(), "post", "questions", "--kind", "question", `q${i}`], {
+              env: env({ CLAUDE_CODE_SESSION_ID: `s${i}` }),
+              stdio: "ignore",
+            });
+            child.on("close", resolve);
+          }),
+      ),
+    );
+    expect(codes).toEqual(Array(16).fill(0));
+    const count = run("-c", [
+      `import sqlite3; print(sqlite3.connect(${JSON.stringify(join(home, ".agent-board/board.db"))}).execute("SELECT count(*) FROM entries").fetchone()[0])`,
+    ]).stdout.trim();
+    expect(count).toBe("16");
+  });
+});
+
+describe("pinned file download", () => {
+  /** A fetch that gives one answer per call and counts the calls. */
+  function answers(...list: (Response | Error)[]) {
+    const calls = { count: 0 };
+    const fetcher = async () => {
+      const next = list[calls.count++] ?? new Error("no more answers");
+      if (next instanceof Error) throw next;
+      return next;
+    };
+    return { calls, options: { fetcher, delayMs: 0 } };
+  }
+
+  it("retries a non-200 answer and a network error", async () => {
+    const { calls, options } = answers(
+      new Response("slow down", { status: 429 }),
+      new TypeError("fetch failed"),
+      new Response("the file"),
+    );
+    expect(String(await download("https://example.invalid/f", options))).toBe("the file");
+    expect(calls.count).toBe(3);
+  });
+
+  it("names the HTTP status when every try fails", async () => {
+    const { calls, options } = answers(...[503, 503, 503].map((status) => new Response("error page", { status })));
+    await expect(download("https://example.invalid/f", options)).rejects.toThrow(
+      "download failed after 3 tries: HTTP 503 from https://example.invalid/f",
+    );
+    expect(calls.count).toBe(3);
+  });
+});
+
+describe("agent board docs", () => {
+  const doc = readFileSync(join(import.meta.dirname, "..", "docs/agent-board.md"), "utf-8");
+
+  it("shows the read-rate query the report runs", () => {
+    const query = TRIAL.match(/READ_RATE_SQL = """([\s\S]*?)"""/)?.[1];
+    expect(doc).toContain(`\`\`\`sql\n${query}\n\`\`\``);
+  });
+
+  it("names the pinned commit and file hash", () => {
+    expect(doc).toContain(pin("PIN_COMMIT"));
+    expect(doc).toContain(pin("PIN_SHA256"));
+  });
+});

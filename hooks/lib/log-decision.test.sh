@@ -7,7 +7,7 @@ trap 'rm -rf "$scratch"' EXIT
 export HOOK_REPORT_ONLY_FILE=/dev/null
 mkdir "$scratch/bin"
 ln -s "$(command -v date)" "$scratch/bin/date"
-ln -s "$(command -v mkdir)" "$scratch/bin/mkdir"
+for tool in mkdir ln rm find; do ln -s "$(command -v "$tool")" "$scratch/bin/$tool"; done
 # A regular file in place of a parent directory also fails when run as root.
 touch "$scratch/file"
 jq_bin="$(command -v jq)"
@@ -38,3 +38,50 @@ for writer in jq printf; do
   "$jq_bin" -es 'length == 1 and .[0].hookId == "fixture-verdict" and .[0].decision == "allow"' "$log" >/dev/null
   printf 'PASS (%s): failed append preserves block verdict, fresh directory records allow\n' "$writer"
 done
+
+# A file from yesterday moves once, also when two hooks write at the same time.
+today="$(date -u +%Y-%m-%d)"
+for writer in jq printf; do
+  dir="$scratch/rotate-$writer"
+  log="$dir/hook-decisions.jsonl"
+  mkdir "$dir"
+  for _ in 1 2 3 4 5; do
+    rm -f "${dir:?}"/*
+    printf '{"timestamp":"2000-01-01T10:00:00.000Z","hookId":"old"}\n' >"$log"
+    echo keep >"$dir/hook-decisions.2000-01-02.jsonl"
+    echo gone >"$dir/hook-decisions.1999-12-01.jsonl"
+    touch -t 199912010000 "$dir/hook-decisions.1999-12-01.jsonl"
+    run_verdict "$log" "$writer" allow 2>"$scratch/stderr.1" &
+    first_pid=$!
+    run_verdict "$log" "$writer" allow 2>"$scratch/stderr.2" &
+    second_pid=$!
+    wait "$first_pid"
+    wait "$second_pid"
+    test ! -s "$scratch/stderr.1"
+    test ! -s "$scratch/stderr.2"
+    test ! -e "$dir/hook-decisions.1999-12-01.jsonl"
+    test -e "$dir/hook-decisions.2000-01-02.jsonl"
+    # No row is lost, and the old row is in the rotated file only.
+    test "$(cat "$log" "$dir/hook-decisions.$today.jsonl" | wc -l | tr -d ' ')" = 3
+    grep -q '"old"' "$dir/hook-decisions.$today.jsonl"
+    if grep -q '"old"' "$log"; then exit 1; fi
+  done
+  cp "$dir/hook-decisions.$today.jsonl" "$scratch/rotated.before"
+  run_verdict "$log" "$writer" allow
+  cmp "$scratch/rotated.before" "$dir/hook-decisions.$today.jsonl"
+  printf 'PASS (%s): a file from yesterday rotates once\n' "$writer"
+done
+
+# Only dated files are deleted, also when the log folder is a symlink.
+mkdir "$scratch/real-dir"
+ln -s "$scratch/real-dir" "$scratch/linked-dir"
+log="$scratch/linked-dir/hook-decisions.jsonl"
+printf '{"timestamp":"2000-01-01T10:00:00.000Z","hookId":"old"}\n' >"$log"
+for name in 1999-12-01 backup-old; do
+  echo old >"$scratch/real-dir/hook-decisions.$name.jsonl"
+  touch -t 199912010000 "$scratch/real-dir/hook-decisions.$name.jsonl"
+done
+run_verdict "$log" jq allow
+test ! -e "$scratch/real-dir/hook-decisions.1999-12-01.jsonl"
+test -e "$scratch/real-dir/hook-decisions.backup-old.jsonl"
+printf 'PASS: a symlinked log folder is pruned, an undated file stays\n'

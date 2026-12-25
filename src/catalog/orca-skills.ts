@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { findExecutable } from "../core/agent-runtime.js";
 import { detectOrcaHost } from "../core/hosts.js";
+import { logSkipped } from "../core/logger.js";
 import { VENDOR_NEUTRAL_SKILLS_DIR } from "../types.js";
 import { expandHome } from "../utils.js";
 
@@ -78,21 +79,37 @@ export async function installOrcaSkill(name: string, localDir?: string): Promise
   return runOrcaSkills(executable, "install", ["--skill", name], localDir);
 }
 
-function hasNativeSkillFolders(root: string): boolean {
-  // Orca writes real folders in the shared directory. Agentbrew deploys symlinks.
-  return existsSync(root) && readdirSync(root, { withFileTypes: true }).some((entry) => entry.isDirectory());
+// Guide names that the Orca CLI bundles.
+const ORCA_GUIDE_NAME = /^(orca-.+|orchestration|jira-tickets|linear-tickets)$/;
+
+function hasNativeSkillFolders(base: string): boolean {
+  // Orca writes real folders. Agentbrew deploys symlinks.
+  const folders = (agentDir: string) => {
+    const root = join(base, agentDir, "skills");
+    return existsSync(root) ? readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()) : [];
+  };
+  // A guide installed for Claude alone has no shared copy. The Claude directory also
+  // holds the user's own skills, so only Orca guide names count there.
+  if (folders(".agents").length > 0) return true;
+  try {
+    return folders(".claude").some(({ name }) => ORCA_GUIDE_NAME.test(name));
+  } catch (e) {
+    // A file or an unreadable directory holds no guides. An Orca update cannot fix it.
+    logSkipped("catalog/orca-skills/readdirSync", e);
+    return false;
+  }
 }
 
 export async function refreshOrcaSkills(projectDir = process.cwd()): Promise<OrcaSkillRefresh[]> {
   const scopes = [
-    { scope: "global", root: expandHome(VENDOR_NEUTRAL_SKILLS_DIR), localDir: undefined },
-    { scope: "project", root: join(projectDir, ".agents", "skills"), localDir: projectDir },
+    { scope: "global", base: expandHome("~"), localDir: undefined },
+    { scope: "project", base: projectDir, localDir: projectDir },
   ] as const;
   let executable: string | undefined;
   const results: OrcaSkillRefresh[] = [];
-  for (const { scope, root, localDir } of scopes) {
+  for (const { scope, base, localDir } of scopes) {
     try {
-      if (!hasNativeSkillFolders(root)) continue;
+      if (!hasNativeSkillFolders(base)) continue;
       executable ??= findOrca();
       if (!executable) break;
       // Update touches existing copies and preserves edits without --force.

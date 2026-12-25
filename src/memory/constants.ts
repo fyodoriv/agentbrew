@@ -61,7 +61,22 @@ export const MEMORY_DAEMON_ENVIRONMENT = {
 export const MEMORY_DAEMON_ENVIRONMENT_ADDED_LATER: readonly string[] = [
   "MCP_BOOTSTRAP_ENABLED",
   "MCP_BOOTSTRAP_MAX_TOKENS",
+  "UV_CACHE_DIR",
 ];
+
+/**
+ * The memory service's own uv cache. A running `uvx` holds its cache lock, so
+ * in the shared `~/.cache/uv` the daemon would block every `uv cache clean`
+ * and `prune` for as long as it runs.
+ */
+export function memoryUvCacheDir(home: string): string {
+  return `${home}/.local/share/agentbrew/uv-cache`;
+}
+
+/** The variables the daemon job sets besides HOME, PATH and LANG. */
+export function memoryDaemonEnvironment(home: string): Record<string, string> {
+  return { ...MEMORY_DAEMON_ENVIRONMENT, UV_CACHE_DIR: memoryUvCacheDir(home) };
+}
 
 /** Default max backup age before doctor reports stale (26 hours). */
 export const MEMORY_BACKUP_MAX_AGE_SEC = 93_600;

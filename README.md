@@ -111,20 +111,20 @@ Each headline row is a field outcome: `real use` numbers come from the local, co
 
 | Claim | Theory | Metric | Result | Source |
 |---|---|---|---|---|
-| Sync is fast enough to run often | Under 2 s keeps a tool inside a user's flow (Nielsen 1993, response-time limits) | `sync` time, goal 2,000 ms or less | 933 ms (median of the last 20 of 349 syncs over 9 days) | `docs/proof/metrics.json`, real use |
-| Sync works reliably | A low failure share is what makes background sync safe | failed `sync` runs, goal 5% or less | 0% (349 syncs, 2026-10-18 to 2026-10-27) | `docs/proof/metrics.json`, real use |
-| Self-healing: the scheduled repair runs cleanly | A repair loop only helps when its own runs succeed | failed scheduled repairs, goal 5% or less | 3.6% (307 scheduled repairs, 2026-10-18 to 2026-10-27) | `docs/proof/metrics.json`, real use |
-| Self-healing: drift gets fixed | Drift found and fixed by the loop is the outcome the claim promises | drift items the repair fixed | 38.9% (14 of 36 drift items seen by 307 repairs) | `docs/proof/metrics.json`, real use |
+| Sync is fast enough to run often | Under 2 s keeps a tool inside a user's flow (Nielsen 1993, response-time limits) | `sync` time, goal 2,000 ms or less | 3,952 ms (median of the last 20 of 982 syncs over 63 days) | `docs/proof/metrics.json`, real use |
+| Sync works reliably | A low failure share is what makes background sync safe | failed `sync` runs, goal 5% or less | 0.4% (982 syncs, 2026-10-18 to 2026-12-25) | `docs/proof/metrics.json`, real use |
+| Self-healing: the scheduled repair runs cleanly | A repair loop only helps when its own runs succeed | failed scheduled repairs, goal 5% or less | 1.7% (780 scheduled repairs, 2026-10-18 to 2026-12-24) | `docs/proof/metrics.json`, real use |
+| Self-healing: drift gets fixed | Drift found and fixed by the loop is the outcome the claim promises | drift items the repair fixed | 63.1% (41 of 65 drift items seen by 780 repairs) | `docs/proof/metrics.json`, real use |
 
-Field data comes from 1 machine(s), each named by a salted hash: `m-c525f1fce3` (349 syncs, 307 repairs, as of 2026-10-27).
+Field data comes from 1 machine(s), each named by a salted hash: `m-c525f1fce3` (982 syncs, 780 repairs, as of 2026-12-25).
 
 Engineering health (from the code and the local gate, not field proof):
 
-- agents with a full sync surface: 14 agents (agents with more than a skills folder in agents.yaml); local run, 2026-10-27, m-c525f1fce3 (darwin arm64)
-- catalog entries: 253 items (skills, MCP servers, CLI tools, plugins, rules in src/catalog.yaml); local run, 2026-10-27, m-c525f1fce3 (darwin arm64)
-- passing `npm run verify` runs: not measured yet; local run, 2026-10-27, m-c525f1fce3 (darwin arm64)
-- uncached gate time, goal 300,000 ms or less: not measured yet; local run, 2026-10-27, m-c525f1fce3 (darwin arm64)
-- user files changed by a sync on a seeded home, goal 0: not measured yet; local run, 2026-10-27, m-c525f1fce3 (darwin arm64)
+- agents with a full sync surface: 16 agents (agents with more than a skills folder in agents.yaml); local run, 2026-12-25, m-c525f1fce3 (darwin arm64)
+- catalog entries: 282 items (skills, MCP servers, CLI tools, plugins, rules in src/catalog.yaml); local run, 2026-12-25, m-c525f1fce3 (darwin arm64)
+- passing `npm run verify` runs: 66.7% (3 full npm run verify runs, 2026-10-18 to 2026-10-19); local run, 2026-10-19, m-c525f1fce3 (darwin arm64)
+- uncached gate time, goal 300,000 ms or less: 408,466 ms (median of 2 passing uncached runs); local run, 2026-10-19, m-c525f1fce3 (darwin arm64)
+- user files changed by a sync on a seeded home, goal 0: 0 files (most user items changed in one of the last 3 seeded-home runs (3 syncs each); npm run proof:user-files); local run, 2026-12-25, m-c525f1fce3 (darwin arm64)
 - seconds from a cold install to a clean `agentbrew status --ci`, goal 120 or less: 10 s (scripts/install.sh run to a clean agentbrew status --ci); local run, 2026-10-27, m-c525f1fce3 (darwin arm64), scratch HOME
 
 Median `agentbrew sync` time per day (real use, ms):
@@ -132,17 +132,17 @@ Median `agentbrew sync` time per day (real use, ms):
 ```mermaid
 xychart-beta
   title "Median sync time per day (ms)"
-  x-axis ["10-18", "10-19", "10-20", "10-21", "10-22", "10-23", "10-25", "10-26", "10-27"]
+  x-axis ["12-09", "12-10", "12-11", "12-12", "12-13", "12-14", "12-15", "12-16", "12-20", "12-21", "12-22", "12-23", "12-24", "12-25"]
   y-axis "ms"
-  bar [1201, 951, 923, 780, 1184, 6108, 9229, 1012, 954]
+  bar [1497, 1367, 4378, 6035, 20094, 23342, 12653, 80265, 1392, 7290, 16293, 1772, 3952, 1261]
 ```
 
-Drift items the scheduled repair saw (real use). One item can count in more than one run. Honest gap: most were not fixed by the repair run that saw them.
+Drift items the scheduled repair saw (real use). One item can count in more than one run. Honest gap: some were not fixed by the repair run that saw them.
 
 ```mermaid
 pie title Drift items found by scheduled repair
-  "Repaired" : 14
-  "Not fixed by that run" : 22
+  "Repaired" : 41
+  "Not fixed by that run" : 24
 ```
 <!-- proof:end -->
 
@@ -592,6 +592,15 @@ agentbrew sync                # keeps the daemon definition and every agent's MC
 ```
 
 The managed endpoint is `http://127.0.0.1:18765/mcp`.
+
+The daemon keeps its own uv cache in `~/.local/share/agentbrew/uv-cache`
+(`UV_CACHE_DIR`). A running `uvx` locks its cache, so in `~/.cache/uv` it would
+block every `uv cache clean` and `prune`.
+
+Before `agentbrew sync` moves an existing daemon to this cache, it downloads the
+service into it while the old daemon still runs. That needs the network once. If
+the download does not finish in 20 s, nothing changes; run `agentbrew sync`
+again. Nothing prunes or removes this folder: it grows with each version upgrade.
 
 `memory enable` exits 1 when launchd does not load the daemon job. It prints
 launchctl's error text and the command that clears a disabled label

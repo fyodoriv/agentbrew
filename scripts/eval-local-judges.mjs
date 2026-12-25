@@ -136,7 +136,8 @@ async function startRecordedStub(cases) {
   const byText = new Map();
   for (const judge of JUDGES) {
     for (const item of cases[judge.id]) {
-      const needle = item.text ?? item.questions[0].question;
+      // The runner omits fenced output, so match on the text before the first fence.
+      const needle = item.text?.split("```")[0] ?? item.questions[0].question;
       byText.set(needle, item);
     }
   }

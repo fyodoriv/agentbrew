@@ -318,7 +318,7 @@ People can only trust AI output that is measured. Work runs in this order.
 |---|---|---|---|
 | Checks on `main` are green, nightly macOS included | blocks | `gh run list --branch main --workflow "macOS nightly" --limit 3` | Red. The latest run failed in revamp shell tests; #2539 and #2544 fixed them after it, not yet shown by a nightly. Earlier runs missed macOS tools: #2534. |
 | The privacy gate fails closed | blocks | `npx vitest run src/oss/no-internal-refs.test.ts` | Holds since #2562 closed #2560. |
-| A sync changes no file you wrote | blocks | `npm run proof:user-files` | Not measured: #2573. |
+| A sync changes no file you wrote | blocks | `npm run proof:user-files` | Holds on a seeded home: 0 changed in 3 runs on 2026-12-25 (UTC). The nightly CI run checks it again. |
 | Each user story fails in 20% of runs or less | watched | `bash scripts/metrics.sh`, row `story_fail_rate` | Over for some stories on one machine. Events recorded before #2569 also count findings, such as drift, as failures. |
 | Code with no user story is deleted | watched | `bash scripts/metrics.sh`, row `source_lines` | Over the [kill line](docs/metrics.md). First deletions: #2570. |
 

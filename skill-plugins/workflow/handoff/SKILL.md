@@ -31,22 +31,17 @@ If the user passed an argument, treat it as a description of what the next sessi
 ## Coordinator chats
 
 A coordinator (a chat that runs workers) hands off after **3 compactions**, but
-**never before it is 12 hours old**, unless the owner asks. It hands off earlier
-when it cannot continue, or cannot rebuild its state from the goal contract and
-its state file. It does not wait for a full context. Read both numbers with the command in `run-goal` `references/orca-workers.md`
-(Coordinator handoff), and follow the launch steps there.
+**never before it is 12 hours old**, unless the owner asks, or it cannot
+continue or rebuild its state from the goal contract and state file. A full
+context is not the trigger. Follow `run-goal` `references/orca-workers.md`
+(Coordinator handoff) to check and launch.
 
-Keep the handoff under 8,000 characters. The fresh chat reads all of it. Put
-older detail in a second file that the fresh chat searches, not reads.
+Keep the handoff under 8,000 characters. Put older detail in a second file that
+the fresh chat searches, not reads. Also list:
 
-Its handoff also lists:
+- the goal contract path, plan artifact, and Orca Run id;
+- each open worker: dispatch id or terminal handle, worktree, state, unsaved work;
+- watchers and schedules to restart;
+- each approval, quoted with its scope. One-time approvals do not carry over.
 
-- the goal contract path, the plan artifact, and the Orca Run id;
-- each open worker: dispatch id or terminal handle, worktree path, state, and
-  unsaved work;
-- the watchers and schedules to start again;
-- each approval, quoted with its scope. A one-time approval does not carry
-  over to the new chat.
-
-Save it next to the goal contract when one exists, so it outlives the temp
-folder.
+Save it next to the goal contract when one exists, to outlive the temp folder.

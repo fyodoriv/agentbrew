@@ -479,6 +479,30 @@ echo 'HTTP 403: You have exceeded a secondary rate limit' >"$FIX/error-2"
 cp "$ROOT/green/jobs-1.json" "$FIX/"
 run_case "secondary limit" 0 "completed with 'success'" -- 1234567
 [ "$(slept)" = 60 ] || { echo "FAIL secondary limit: $(slept)"; FAIL=1; }
+# A queued job that starts is a change, though it is still pending (#2766).
+fresh started
+for n in 1 2 3; do echo "{\"status\":\"in_progress\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-$n.json"; done
+echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11)]}" >"$FIX/jobs-4.json"
+echo "{\"status\":\"completed\",\"jobs\":[$(job A completed success 11)]}" >"$FIX/jobs-5.json"
+run_case "a started job resets the pause" 0 "completed with 'success'" -- --interval 20 1234567
+[ "$(slept)" = 20,40,80,20 ] || { echo "FAIL started job pauses: $(slept)"; FAIL=1; }
+
+# A leading zero is decimal, not octal.
+fresh leadingzero
+echo "{\"status\":\"queued\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-1.json"
+cp "$ROOT/green/jobs-1.json" "$FIX/jobs-2.json"
+run_case "leading zeros" 0 "completed with 'success'" "!value too great" -- --interval 08 --timeout 09 1234567
+[ "$(slept)" = 8 ] || { echo "FAIL leading zero pauses: $(slept)"; FAIL=1; }
+
+# A HOST/OWNER/REPO name reads the limit of its own host.
+fresh hostlimit
+echo '{"resources":{"core":{"remaining":0,"reset":900}}}' >"$FIX/limits.json"
+touch "$FIX/error-1"
+echo 'HTTP 403: API rate limit exceeded' >"$FIX/error-2"
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+REPO_ARGS="--repo github.example.com/o/r" run_case "limit of an enterprise host" 0 "until the reset" -- 1234567
+grep -q '^api rate_limit .*--hostname github.example.com$' "$FIX/calls" ||
+  { echo "FAIL enterprise limit: no --hostname in the limit read"; FAIL=1; }
 CLOCK_ENV=
 
 [ "$FAIL" = 0 ] && echo "ci-watch-fail-fast: all passed"

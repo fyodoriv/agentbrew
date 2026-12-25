@@ -135,6 +135,7 @@ describe("lint", () => {
     [8_193, 0, 1],
     [27_000, 0, 1],
     [28_000, 0, 1],
+    [28_001, 1, 0],
     [28_500, 1, 0],
   ])("rates a %i-byte instructions file as %i error(s), %i warning(s)", (bytes, errors, warnings) => {
     const canonical = join(testDir, "canonical.md");
@@ -156,6 +157,18 @@ describe("lint", () => {
       expect(printed).toContain("on-demand file or a skill");
     } finally {
       definitions.splice(-2);
+      vi.mocked(getCanonicalInstructionsPath).mockReturnValue("/nonexistent/agentbrew/AGENTS.md");
+    }
+  });
+
+  it("measures the canonical instructions file when the state agents are not a list", () => {
+    const canonical = join(testDir, "canonical.md");
+    writeFileSync(canonical, "x".repeat(28_001));
+    vi.mocked(getCanonicalInstructionsPath).mockReturnValue(canonical);
+    vi.mocked(loadState).mockReturnValue({ agents: "not-an-array" } as unknown as ReturnType<typeof loadState>);
+    try {
+      expect(lintRuleOwnership(testDir).errors).toBe(1);
+    } finally {
       vi.mocked(getCanonicalInstructionsPath).mockReturnValue("/nonexistent/agentbrew/AGENTS.md");
     }
   });

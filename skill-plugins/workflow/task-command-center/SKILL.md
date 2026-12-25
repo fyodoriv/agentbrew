@@ -39,7 +39,7 @@ Orchestrates **command center + dry-run + execute** for initiative-scale product
 1. **`load-project-context`** in every repo touched.
 2. Identify code repo(s), docs anchor, siblings from imports/Slack/Jira.
 3. Org-only MCPs → org overlay Agentfile; tickets → add the org ticket key only when the repo requires one; OSS TASKS use generic `PROJ-NNN`.
-4. Task backend: `.tasksmd.json` → GitHub Issues; else `TASKS.md`. Command-center **`TASKS.md` at worktree root is gitignored** — local queue only.
+4. Task backend: `Agentfile.yaml`, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, else `TASKS.md`; if two differ, stop. Add `--repo <repo>` or `jira_project:` if declared. Command-center **`TASKS.md` at worktree root is gitignored** — local queue only.
 
 ## Phase 1 — Intake
 

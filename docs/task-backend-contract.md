@@ -72,8 +72,10 @@ Some repositories declare their backend only in the tasks CLI file:
 `resolveTaskBackend` does not read `.tasksmd.json`, so it returns `tasks-md` for
 such a repository. The project-context helper reports the same.
 
-The `tasks-md-backend-guard` hook and the `watch-issues` and `wrap-up` skills do
-read its `backend` key. They use this order, and the first declaration wins:
+The `tasks-md-backend-guard` hook and the workflow skills that handle tasks do
+read its `backend` key. The skills share one
+[declaration order](../skill-plugins/dev/detect-task-backend/references/declaration-order.md).
+The first declaration wins:
 
 1. `Agentfile.yaml`
 2. `.agents/tasks.config.yaml`

@@ -1531,6 +1531,8 @@ failure. A refusal is an error that starts with one of these texts:
   `was denied` or `has been denied` (auto mode or a built-in check)
 - `Permission to use <tool> has been denied`, also with `with command <command>`
   after the tool name (a permission rule)
+- `File is in a directory that is denied by your permission settings.`, also
+  inside `<tool_use_error>` (a deny rule on a path)
 
 Without a
 known user turn, the hook allows the stop. It shows validated tool names

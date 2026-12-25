@@ -1533,6 +1533,15 @@ reviewed_pr() { # [jq edit]: one merged PR that passes the S05 rule, in $T/gh-pr
   [ "$status" -eq 0 ]
 }
 
+@test "S05 window: the 14 days count back from the UTC day of the story checks" {
+  reviewed_pr; stub_gh
+  gh() { printf '%s\n' "$*" >>"$T/gh-calls"; command gh "$@"; }
+  TODAY=2026-11-04
+  run story_S05
+  [ "$status" -eq 0 ]
+  grep -q -- '--search merged:>=2026-10-21 ' "$T/gh-calls"
+}
+
 @test "S05 red: the first PR that breaks the rule is named with the missing part" {
   stub_gh
   reviewed_pr '. + [.[0] + {number: 8, comments: []}]'

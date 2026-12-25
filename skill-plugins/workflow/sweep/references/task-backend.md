@@ -3,7 +3,8 @@
 Read this when `detect-task-backend` reports `github-issues`.
 
 Do this before you stage any finding. Use the `detect-task-backend` skill.
-It reads `task_backend` from `Agentfile.yaml`, then `.agents/tasks.config.yaml`.
+The order is `Agentfile.yaml`, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, else `TASKS.md`.
+The skill does not read `.tasksmd.json`: check it yourself. If two files differ, stop.
 
 - `tasks-md` (the default): use `TASKS.md` as written below.
 - `github-issues`: the open issues with the `tasks.md` label are the queue.

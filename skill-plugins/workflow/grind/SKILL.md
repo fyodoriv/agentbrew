@@ -31,11 +31,11 @@ lives in TASKS.md and git, never only in your context.
 
 ## Step 0: Detect the task backend
 
-Before you touch any task, run the `detect-task-backend` skill.
-- `tasks-md` (the default): use `TASKS.md` as written below.
-- `github-issues`: never create or edit `TASKS.md`. Use `gh issue` as
-  `references/task-backend.md` describes.
-- Invalid backend config: stop and report it. Do not fall back to `TASKS.md`.
+Before you touch any task, read `Agentfile.yaml`, then `.agents/tasks.config.yaml`, then
+`.tasksmd.json`, else `TASKS.md` (`detect-task-backend` skips the third).
+- `tasks-md`: use `TASKS.md` as below.
+- `github-issues`: never create or edit `TASKS.md`. Follow `references/task-backend.md`.
+- Invalid config: stop and report it. Do not fall back to `TASKS.md`.
 
 ## Execution Model
 

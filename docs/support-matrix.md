@@ -80,9 +80,11 @@ of date. `agentbrew sync --replace-old-copies` repairs them all. It asks first;
 `--yes` skips the question, and `--dry-run` previews. It moves each copy to
 `~/.config/agentbrew/backups/skill-copies/<time>/` and installs the current
 skill. It replaces a copy only when every file matches a released version in
-this clone's git history. A copy with your own edit stays. So does every copy
-when the clone has no git history; a shallow clone knows fewer versions. If the
-current skill does not install, your copy goes back.
+this clone's git history. A copy with your own edit stays, and so does a copy
+that cannot be read. With no git history, only a copy that equals the current
+files is replaced. A shallow clone knows fewer versions. An installed source
+can be older than this clone; `sync --pull` refreshes it. If the skill does not
+install, your copy goes back.
 
 ## OpenCode boundaries
 

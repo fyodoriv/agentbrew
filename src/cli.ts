@@ -244,8 +244,14 @@ async function handleSyncCommand(options: SyncCommandOptions): Promise<void> {
 async function reportOldSkillCopies(options: SyncCommandOptions): Promise<void> {
   const skills = !options.only || options.only.split(",").some((name) => name.trim() === "skills");
   if (!skills) return;
-  const { handleOldCopies } = await import("./old-skill-copies.js");
-  await handleOldCopies({ replace: options.replaceOldCopies, yes: options.yes, dryRun: options.dryRun });
+  try {
+    const { handleOldCopies } = await import("./old-skill-copies.js");
+    await handleOldCopies({ replace: options.replaceOldCopies, yes: options.yes, dryRun: options.dryRun });
+  } catch (error) {
+    // The deploy is done, so a plain sync stays a success. A repair that was asked for does not.
+    console.log(`  ! old skill copies: ${error instanceof Error ? error.message : String(error)}`);
+    if (options.replaceOldCopies) process.exitCode = 1;
+  }
 }
 
 /** Agents detected on this machine that the sync targets: all of them, or those of the `--only` modules. */

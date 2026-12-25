@@ -5,8 +5,8 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync } from "node:fs";
+import { basename, isAbsolute, join, posix } from "node:path";
 import { confirm } from "@inquirer/prompts";
 import chalk from "chalk";
 import { logSkipped } from "./core/logger.js";
@@ -32,21 +32,33 @@ export interface OldCopy extends ShadowingSkill {
 }
 
 /** Git's blob id, so a file compares with history without a git call per file. */
-function blobId(path: string): string {
-  const content = readFileSync(path);
+function blobId(content: Buffer): string {
   return createHash("sha1").update(`blob ${content.length}\0`).update(content).digest("hex");
 }
 
-/** Relative path to blob id. Null when the folder holds a link or another special entry. */
-function fileIds(dir: string): Map<string, string> | null {
+/**
+ * A link's id. An install can turn a relative link inside a skill into an
+ * absolute one, so a target inside a folder of this skill's name reads as relative.
+ */
+function linkId(path: string, relative: string, name: string): string {
+  let target = readlinkSync(path);
+  const marker = `/${name}/`;
+  const inside = isAbsolute(target) ? target.lastIndexOf(marker) : -1;
+  if (inside >= 0) target = posix.relative(posix.dirname(relative), target.slice(inside + marker.length));
+  return `link ${blobId(Buffer.from(target))}`;
+}
+
+/** Relative path to id. Null when the folder holds a special entry. */
+function fileIds(dir: string, name: string): Map<string, string> | null {
   const files = new Map<string, string>();
   const pending = readdirSync(dir);
   for (let relative = pending.pop(); relative !== undefined; relative = pending.pop()) {
     const path = join(dir, relative);
     if (GENERATED.has(basename(relative))) continue;
     const stat = lstatSync(path);
-    if (stat.isDirectory()) pending.push(...readdirSync(path).map((name) => `${relative}/${name}`));
-    else if (stat.isFile()) files.set(relative, blobId(path));
+    if (stat.isDirectory()) pending.push(...readdirSync(path).map((child) => `${relative}/${child}`));
+    else if (stat.isFile()) files.set(relative, blobId(readFileSync(path)));
+    else if (stat.isSymbolicLink()) files.set(relative, linkId(path, relative, name));
     else return null;
   }
   return files;
@@ -80,26 +92,36 @@ function releasedIds(root: string, name: string): Map<string, Set<string>> | nul
   }
   const released = new Map<string, Set<string>>();
   for (const line of log.split("\n")) {
-    const match = line.match(/^:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) \w+\t(.+)$/);
-    const shipped = match && paths.find((path) => match[2].startsWith(`${path}/`));
+    const match = line.match(/^:\d+ (\d+) [0-9a-f]+ ([0-9a-f]+) \w+\t(.+)$/);
+    const shipped = match && paths.find((path) => match[3].startsWith(`${path}/`));
     if (!match || !shipped) continue;
-    const relative = match[2].slice(shipped.length + 1);
+    const relative = match[3].slice(shipped.length + 1);
     const ids = released.get(relative) ?? new Set<string>();
-    released.set(relative, ids.add(match[1]));
+    released.set(relative, ids.add(match[1] === "120000" ? `link ${match[2]}` : match[2]));
   }
   return released.size > 0 ? released : null;
 }
 
-export function classifyCopy(copy: string, name: string, root: string | null): CopyKind {
-  if (!root) return "unverified";
-  const files = fileIds(copy);
+function compareCopy(copy: string, name: string, root: string): CopyKind {
+  const files = fileIds(copy, name);
   if (!files) return "edited";
   const shipped = SHIPPED_ROOTS.map((folder) => join(root, folder, name)).find((path) => existsSync(path));
-  const current = shipped ? fileIds(shipped) : null;
+  const current = shipped ? fileIds(shipped, name) : null;
   if (current?.size === files.size && [...files].every(([path, id]) => current.get(path) === id)) return "current";
   const released = releasedIds(root, name);
   if (!released) return "unverified";
   return [...files].every(([path, id]) => released.get(path)?.has(id)) ? "outdated" : "edited";
+}
+
+/** A copy that cannot be read or checked is `unverified`, so it stays. */
+export function classifyCopy(copy: string, name: string, root: string | null): CopyKind {
+  if (!root) return "unverified";
+  try {
+    return compareCopy(copy, name, root);
+  } catch (error) {
+    logSkipped("old-skill-copies/classifyCopy", error);
+    return "unverified";
+  }
 }
 
 /** Every folder that hides a built-in skill, with what its files are. Reads only. */
@@ -134,7 +156,7 @@ export function formatOldCopies(copies: OldCopy[], replacing = false): string {
   const counts = [
     `${outdated.length} out of date`,
     ...(edited.length > 0 ? [`${edited.length} edited by you`] : []),
-    ...(unverified.length > 0 ? [`${unverified.length} not checked (no git history)`] : []),
+    ...(unverified.length > 0 ? [`${unverified.length} not checked (unreadable, or no git history)`] : []),
   ];
   const repair = !replacing && replaceableNames(copies).length > 0 ? ` — repair: ${REPLACE_COPIES_COMMAND}` : "";
   return `${names.length} built-in skill(s) hidden by your own copies (${names.join(", ")}): ${counts.join(", ")}${repair}`;
@@ -155,6 +177,14 @@ function restoreIfMissing({ name, path, backupPath }: MovedCopy): boolean {
   return true;
 }
 
+/** One entry per real folder: two skills folders can be one folder behind a link. */
+function distinctFolders(copies: OldCopy[]): OldCopy[] {
+  const folders = new Map(
+    copies.map((copy) => [realpathSync(join(expandHome(copy.directory), copy.name)), copy] as const),
+  );
+  return [...folders.values()];
+}
+
 /** Move released copies into the backups folder, then install and link the current skills. */
 async function replaceCopies(copies: OldCopy[]): Promise<void> {
   const names = replaceableNames(copies);
@@ -162,12 +192,14 @@ async function replaceCopies(copies: OldCopy[]): Promise<void> {
   const moved: MovedCopy[] = [];
   let restored = 0;
   try {
-    for (const { name, directory } of copies.filter((copy) => names.includes(copy.name))) {
+    for (const { name, directory } of distinctFolders(copies.filter((copy) => names.includes(copy.name)))) {
       const path = join(expandHome(directory), name);
       const folder = directory.replace(/^[~/.]+/, "").replaceAll("/", "-");
       const backupPath = join(expandHome(BACKUPS_DIR), "skill-copies", stamp, folder, name);
       backUpSkillCopy(path, backupPath);
       moved.push({ name, path, backupPath });
+      // Printed at once: a stopped run never reaches the lines below.
+      console.log(`  ${name}: moved your copy to ${backupPath}`);
     }
     const { installSkills } = await import("./catalog/install.js");
     await installSkills(names);
@@ -204,6 +236,9 @@ export async function handleOldCopies(options: { replace?: boolean; yes?: boolea
   if (!options.replace) return;
   for (const name of namesOf(copies, "edited")) {
     console.log(`  ${name}: left as it is. A file in your copy matches no released version.`);
+  }
+  for (const name of namesOf(copies, "unverified")) {
+    console.log(`  ${name}: left as it is. Its files could not be checked.`);
   }
   const names = replaceableNames(copies);
   if (names.length === 0) return;

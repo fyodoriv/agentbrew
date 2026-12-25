@@ -33,7 +33,16 @@ const finding = (ordinal: number) => ({
 });
 
 // The real report scripts beside stub siblings, and stub tools first on PATH.
-function setup(fixture: { due?: number; viewers?: number; gaps?: string; findings?: object[]; cursor?: number } = {}) {
+function setup(
+  fixture: {
+    due?: number;
+    canSend?: number;
+    viewers?: number;
+    gaps?: string;
+    findings?: object[];
+    cursor?: number;
+  } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), "revamp-dashboards-"));
   roots.push(root);
   const bin = join(root, "bin");
@@ -51,8 +60,13 @@ function setup(fixture: { due?: number; viewers?: number; gaps?: string; finding
     chmodSync(path, 0o755);
   };
   const set = (next: typeof fixture) => {
-    const all = { due: 0, viewers: 0, gaps: GAPS, findings: [finding(1)], cursor: 0, ...next };
-    stub(join(revamp, "metrics.sh"), `[ "$1" = due ] && exit ${all.due}; echo metrics >>"${calls}"`);
+    const all = { due: 0, canSend: 0, viewers: 0, gaps: GAPS, findings: [finding(1)], cursor: 0, ...next };
+    stub(
+      join(revamp, "metrics.sh"),
+      `[ "$1" = due ] && exit ${all.due}; [ "$1" = can-send ] && { echo "not sent: fixture reason"; exit ${all.canSend}; }; echo metrics >>"${calls}"`,
+    );
+    mkdirSync(join(revamp, "bin"), { recursive: true });
+    stub(join(revamp, "bin", "owner-time"), `echo "owner-time $1" >>"${calls}"`);
     stub(join(revamp, "run.sh"), `echo run >>"${calls}"; echo "/private/path reason"`);
     stub(join(revamp, "usage-gaps.sh"), `printf '%s' '${all.gaps}'`);
     stub(join(bin, "heavy-run"), 'exec "$@"');
@@ -77,7 +91,9 @@ function setup(fixture: { due?: number; viewers?: number; gaps?: string; finding
   };
   const save = (text: string) =>
     run("read-report.py", ["--saved", URL, "v1"], `Pivots\nNone\nMerged PRs\nNone\n${text}Upkeep\nprose`);
-  return { root, set, run, block, save, calls };
+  // An earlier report that saw no finding, so the next one can count new ones.
+  const seed = () => writeFileSync(join(root, "secret-findings-seen.json"), "{}");
+  return { root, set, seed, run, block, save, calls };
 }
 
 const rows = (block: string) => block.trim().split("\n").slice(2);
@@ -85,6 +101,7 @@ const rows = (block: string) => block.trim().split("\n").slice(2);
 describe("daily report dashboards block", () => {
   it("prints numbers and finding sources only and copies them from the saved page into the receipt", () => {
     const t = setup();
+    t.seed();
     const block = t.block();
     expect(rows(block)).toEqual([
       "Viewers answer: yes",
@@ -136,6 +153,19 @@ describe("daily report dashboards block", () => {
     expect(rows(t.block())).toContain("New secret findings: 1 (fixture-rule from claude 1)");
   });
 
+  // Issue #2723: a finding holds no time, so the first report cannot tell old from new.
+  it("takes the first report's findings as old and says unknown, then counts later ones", () => {
+    const t = setup();
+    expect(rows(t.block())).toContain("New secret findings: unknown");
+    expect(rows(t.block())).toContain("New secret findings: 0");
+    t.set({ findings: [finding(1), finding(2)] });
+    expect(rows(t.block())).toContain("New secret findings: 1 (fixture-rule from claude 1)");
+  });
+
+  it("says 0 on a first report with no finding", () => {
+    expect(rows(setup({ findings: [] }).block())).toContain("New secret findings: 0");
+  });
+
   // Issue #2688: the owner learns which rule and agent, never the value.
   it("names each new finding's rule and agent, and nothing that is not a name", () => {
     const t = setup({
@@ -145,6 +175,7 @@ describe("daily report dashboards block", () => {
         { ...finding(3), rule_name: "PRIVATE value", agent: "/private/path" },
       ],
     });
+    t.seed();
     const block = t.block();
     expect(rows(block)).toContain("New secret findings: 3 (github-pat from codex 2, other from other 1)");
     expect(block).not.toMatch(/private/i);
@@ -161,6 +192,38 @@ describe("daily report dashboards block", () => {
     expect(block).not.toContain("reason");
   });
 
+  // Issue #2723: with nothing to send to, the last-send time is never written.
+  // macOS keeps about 28 days of app time, so a refused send still saves it.
+  it("only saves the owner-time rows, and says why, when the numbers cannot be sent", () => {
+    const t = setup({ due: 1, canSend: 1 });
+    t.block();
+    const result = t.run("read-report.py", ["--dashboards"]);
+    expect(result.stderr).toContain("not sent: fixture reason");
+    expect(readFileSync(t.calls, "utf8")).toBe("owner-time snapshot\nowner-time snapshot\n");
+  });
+
+  it.each([
+    ["yes", "", 0],
+    ["no", "not sent: agentbrew telemetry consent is not yes", 1],
+  ])("metrics.sh can-send follows telemetry consent %s", (consent, reason, status) => {
+    const root = mkdtempSync(join(tmpdir(), "revamp-consent-"));
+    roots.push(root);
+    writeFileSync(join(root, "state.json"), JSON.stringify({ consent }));
+    writeFileSync(join(root, "key"), `phc_${"a".repeat(24)}\n`);
+    const result = spawnSync("bash", [join(REVAMP, "metrics.sh"), "can-send"], {
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        HOME: root,
+        AGENTBREW_TELEMETRY_STATE: join(root, "state.json"),
+        AGENTBREW_TELEMETRY_SINK_FILE: join(root, "no-sink.json"),
+        REVAMP_KEY_FILE: join(root, "key"),
+      },
+    });
+    expect(result.status, result.stderr).toBe(status);
+    expect(result.stdout).toContain(reason);
+  });
+
   it.each([
     ["an added line", (block: string) => `${block}chat /private/path\n`],
     ["text in place of a number", (block: string) => block.replace("gaps: 12", "gaps: abc123")],
@@ -170,7 +233,11 @@ describe("daily report dashboards block", () => {
     ["no block", () => ""],
   ])("refuses a saved page with %s", (_name, change) => {
     const t = setup();
-    expect(t.save(change(t.block())).status).toBe(1);
+    t.seed();
+    const block = t.block();
+    const changed = change(block);
+    expect(changed).not.toBe(block);
+    expect(t.save(changed).status).toBe(1);
     expect(existsSync(join(t.root, "versions.jsonl"))).toBe(false);
   });
 });

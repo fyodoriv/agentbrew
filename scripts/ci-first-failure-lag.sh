@@ -3,7 +3,7 @@
 #
 # For each recent failed run, lag = (last job end) - (first failed job end).
 # A `gh run watch` wait sees the failure only at the last job end.
-# hooks/lib/ci-watch-fail-fast.sh sees it within one poll interval (20 s).
+# hooks/lib/ci-watch-fail-fast.sh sees it within one pause (20 s, up to 120 s after no change).
 #
 # Usage: bash scripts/ci-first-failure-lag.sh [--repo OWNER/REPO] [--workflow NAME] [--limit N]
 # Prints one TSV row per run, then median and p90 lag in seconds.

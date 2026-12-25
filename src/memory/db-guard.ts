@@ -26,6 +26,13 @@ export function readMemoryJobPin(plistPath: string): string | null | undefined {
   }
 }
 
+/** The uv cache of the installed daemon job; undefined while it still uses the shared one. */
+export function installedMemoryJobUvCacheDir(): string | undefined {
+  const path = memoryPlistPath();
+  if (!existsSync(path)) return undefined;
+  return /<key>UV_CACHE_DIR<\/key>\s*<string>([^<]*)<\/string>/u.exec(readFileSync(path, "utf-8"))?.[1];
+}
+
 /** The package pin of the installed daemon job. */
 export function installedMemoryJobPin(): string | null | undefined {
   return readMemoryJobPin(memoryPlistPath());

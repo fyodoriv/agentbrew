@@ -1,7 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { homedir } from "node:os";
-import { MEMORY_UVX_ARGS, memoryUvCacheDir } from "./constants.js";
-import { acquireMemoryDbLock, MEMORY_DB_BUSY, memoryDbBlockReason } from "./db-guard.js";
+import { MEMORY_UVX_ARGS } from "./constants.js";
+import { acquireMemoryDbLock, installedMemoryJobUvCacheDir, MEMORY_DB_BUSY, memoryDbBlockReason } from "./db-guard.js";
 import { memoryChildEnvironment } from "./memory-environment.js";
 
 export interface MemoryInvokeOptions {
@@ -76,9 +75,11 @@ function spawnMemory(args: string[], options?: MemoryInvokeOptions): MemoryInvok
   if (memoryBin) {
     result = spawnSync(memoryBin, args, { encoding: "utf-8", env });
   } else if (uvxBin) {
+    // The daemon's cache only after the daemon moved: before that it is empty.
+    const cacheDir = installedMemoryJobUvCacheDir();
     result = spawnSync(uvxBin, [...MEMORY_UVX_ARGS, ...args], {
       encoding: "utf-8",
-      env: { ...env, UV_CACHE_DIR: memoryUvCacheDir(homedir()) },
+      env: cacheDir ? { ...env, UV_CACHE_DIR: cacheDir } : env,
     });
   } else {
     return { ok: false, status: 127, stdout: "", stderr: "memory/uvx not found on PATH" };
@@ -91,6 +92,24 @@ function spawnMemory(args: string[], options?: MemoryInvokeOptions): MemoryInvok
     stdout: result.stdout ? String(result.stdout) : "",
     stderr: result.stderr ? String(result.stderr) : "",
   };
+}
+
+/** Under the 30 s limit that the file watcher gives `agentbrew sync`. */
+const CACHE_FILL_TIMEOUT_MS = 20_000;
+
+/**
+ * Download the pinned service into the daemon's uv cache, without opening the
+ * database. An upgrade does this while the old service still runs, because the
+ * new one cannot start from an empty cache offline. False when it did not finish.
+ */
+export function fillMemoryUvCache(uvxBin: string, cacheDir: string): boolean {
+  const result = spawnSync(uvxBin, [...MEMORY_UVX_ARGS, "--help"], {
+    env: { ...memoryChildEnvironment(process.env), UV_CACHE_DIR: cacheDir },
+    stdio: "ignore",
+    timeout: CACHE_FILL_TIMEOUT_MS,
+    killSignal: "SIGKILL",
+  });
+  return result.status === 0;
 }
 
 /** Upstream 11.7.0 dropped `maintain`; fall back to read-only schema check. */

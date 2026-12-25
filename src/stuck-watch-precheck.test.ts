@@ -1,5 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -38,11 +48,11 @@ describe("stuck watch precheck", () => {
   function precheck(load = 1, args: string[] = [], extra: NodeJS.ProcessEnv = {}) {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      ...extra,
       HOME: dir,
       STUCK_WATCH_ORCA: join(dir, "orca"),
       STUCK_WATCH_DASHBOARD: join(dir, "dashboard"),
       STUCK_WATCH_LOAD: String(load),
+      ...extra,
     };
     delete env.BASH_ENV;
     delete env.ENV;
@@ -173,5 +183,115 @@ describe("stuck watch precheck", () => {
     seed([agent("working", 16)], []);
     expect(precheck(1, ["--dry-run"]).status).toBe(RUN);
     expect(existsSync(statePath())).toBe(false);
+  });
+
+  describe("--list", () => {
+    const queueDir = () => join(dir, "heavy", "queue");
+    const snapshot = () => readdirSync(dir, { recursive: true }).sort();
+
+    function listed(prState = "open", extra: NodeJS.ProcessEnv = {}) {
+      const file = join(dir, "ps.json");
+      const reply = JSON.parse(readFileSync(file, "utf8"));
+      Object.assign(reply.result.worktrees[0], {
+        repo: "app",
+        path: "/w/fix-1",
+        linkedPR: { number: 7, state: prState },
+      });
+      writeFileSync(file, JSON.stringify(reply));
+      return precheck(1, ["--list"], {
+        STUCK_WATCH_HEAVY_RUN: join(dir, "heavy-run"),
+        HEAVY_RUN_DIR: join(dir, "heavy"),
+        ...extra,
+      });
+    }
+
+    function queue(waitedMinutes: number): void {
+      mkdirSync(queueDir(), { recursive: true });
+      const ticket = join(queueDir(), "0000000003-4242");
+      writeFileSync(ticket, "pid=4242 secret-command\n");
+      const since = new Date(minutesAgo(waitedMinutes));
+      utimesSync(ticket, since, since);
+      fake("heavy-run", "echo 'queue 1: pid=4242 secret-command (waiting: load)'");
+    }
+
+    const said = (state: string, updatedMinutesAgo: number, message: string) => ({
+      ...agent(state, updatedMinutesAgo),
+      agentType: "claude",
+      lastAssistantMessage: message,
+    });
+
+    beforeEach(() => fake("heavy-run", "echo 'free: 0/1 slots busy'"));
+
+    it("says nothing is stuck for healthy agents and a short wait, and writes nothing", () => {
+      seed([said("working", 29, "private words"), said("done", 90, "Not BLOCKED.")], []);
+      queue(59);
+      const before = snapshot();
+      expect(listed("merged")).toEqual({ status: 0, out: "nothing is stuck" });
+      expect(snapshot()).toEqual(before);
+    });
+
+    it("flags a working agent with no new output", () => {
+      seed([said("working", 31, "private words")], []);
+      expect(listed().out).toBe("stuck: 1\n- claude in app/fix-1: working, no new output for 31 min");
+    });
+
+    it.each([
+      ["done", "Merged and done. Nothing is waiting on you."],
+      ["working", "Tests are waiting on a slot; I am waiting for CI."],
+    ])("does not list a %s agent that only mentions waiting", (state, message) => {
+      seed([said(state, 1, message)], []);
+      expect(listed("merged").out).toBe("nothing is stuck");
+    });
+
+    it("says that a background task still runs under a quiet agent", () => {
+      seed([{ ...said("working", 49, ""), children: [{ kind: "command", state: "working" }] }], []);
+      expect(listed().out).toBe(
+        "stuck: 1\n- claude in app/fix-1: working, no new output for 49 min (a background task still runs)",
+      );
+    });
+
+    it.each(["merged", "closed"])("flags an agent that waits on a %s PR", (prState) => {
+      seed([said("done", 1, "I am waiting for CI.")], []);
+      expect(listed(prState).out).toContain(`waits on PR #7, which is ${prState}`);
+    });
+
+    it("flags a BLOCKED line and does not quote it", () => {
+      seed([said("done", 1, "I stopped here. BLOCKED app#1 private reason")], []);
+      expect(listed().out).toBe("stuck: 1\n- claude in app/fix-1: shows a BLOCKED line");
+    });
+
+    it("flags a heavy check queued too long, without its command", () => {
+      seed([], []);
+      queue(61);
+      expect(listed().out).toBe("stuck: 1\n- heavy-run pid 4242: queued for 61 min (load)");
+    });
+
+    it("takes both thresholds from the settings", () => {
+      mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
+      writeFileSync(
+        join(dir, ".config", "agentbrew", "state.yaml"),
+        "stuckWorkingMinutes: '10'\nstuckQueuedMinutes: \"5\"\n",
+      );
+      seed([said("working", 11, "")], []);
+      queue(6);
+      expect(listed().out).toMatch(/^stuck: 2\n/);
+    });
+
+    it("still shows heavy checks when the runner is absent", () => {
+      seed([], []);
+      queue(61);
+      const result = listed("open", { STUCK_WATCH_ORCA: join(dir, "no-orca") });
+      expect(result.status).toBe(0);
+      expect(result.out).toContain("heavy-run pid 4242");
+      expect(result.out).toContain("runner not found");
+    });
+
+    it("never says nothing is stuck when the runner fails", () => {
+      fake("orca", "exit 1");
+      const result = precheck(1, ["--list"], { STUCK_WATCH_HEAVY_RUN: join(dir, "heavy-run") });
+      expect(result.status).toBe(1);
+      expect(result.out).toContain("agents were not checked");
+      expect(result.out).not.toContain("nothing is stuck");
+    });
   });
 });

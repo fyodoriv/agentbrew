@@ -1,9 +1,37 @@
-# Stuck-session watch precheck
+# Stuck-session watch precheck and stuck list
 
 An Orca automation can watch for stuck agent sessions every 30 minutes. A model
 run for each of those times costs much, and most runs find nothing.
 [`scripts/stuck-watch-precheck.mjs`](../scripts/stuck-watch-precheck.mjs) asks a
 cheap question first: is there anything to look at?
+
+## List the stuck agents
+
+```bash
+node ~/apps/tooling/agentbrew/scripts/stuck-watch-precheck.mjs --list
+```
+
+It prints what is stuck now. It reads only, and writes nothing.
+
+| Stuck | Rule |
+|---|---|
+| Quiet | An agent says `working` and had no new output for 30 minutes. The row says when a background task still runs. |
+| Finished PR | The PR of the workspace is merged or closed, and the agent is `waiting` or `blocked`, or is not `working` and says that it waits for a PR, CI, checks, review or merge. |
+| Blocked | The agent's last message names `BLOCKED <repo>#<number>`. |
+| Queued | A check waited in the `heavy-run` queue for 60 minutes or more. |
+
+Change a threshold with `agentbrew config set stuckWorkingMinutes <minutes>` or
+`agentbrew config set stuckQueuedMinutes <minutes>`.
+
+Orca gives only the first 200 characters of the last message. A `BLOCKED` or
+waiting text after them is not seen.
+
+The list never prints message text, titles, or commands. Without Orca it says
+`runner not found` and still checks the queue. It covers this machine only.
+
+[AgentsView](https://github.com/wesm/agentsview) v0.52.0 has no "stale session"
+marker. `agentsview session list` has `--active` (seen in the last 15 minutes) and
+`--active-since`, but no flag for a session that stopped moving.
 
 ## Set it up
 

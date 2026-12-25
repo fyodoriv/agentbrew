@@ -82,6 +82,8 @@ describe("settings table", () => {
       ["agentBoard", "on", "default"],
       ["agentBoardPrivateDirs", "none", "default"],
       ["hookDispatcher", "on", "default"],
+      ["stuckWorkingMinutes", "30", "default"],
+      ["stuckQueuedMinutes", "60", "default"],
       ["plannerModel", "claude-opus-5-6", "default"],
       ["plannerEffort", "xhigh", "default"],
       ["implementerModel", "claude-sonnet-5-6", "default"],

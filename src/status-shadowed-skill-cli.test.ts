@@ -143,7 +143,11 @@ describe("status with a skill copy that hides a built-in skill", () => {
       `${readFileSync(state, "utf8")}skillSourceDirs:\n  - label: mine\n    path: ~/.agents/skills\n`,
     );
 
-    expect(await cli("status")).not.toContain("hides the built-in skill");
+    const output = await cli("status");
+
+    // A crash prints nothing, so show that status ran to its report.
+    expect(output).toContain("Agents:");
+    expect(output).not.toContain("hides the built-in skill");
   });
 
   it("gives advice that works after agentbrew has linked the skill once", {

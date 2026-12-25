@@ -930,6 +930,31 @@ function writeSyncEvidence(
   }
 }
 
+/**
+ * Record stores the ledger does not know yet, before the first service call.
+ * A run stopped later still leaves their project known, so a move pauses cleanup.
+ */
+function recordNewStores(
+  previous: ProjectMemorySyncLedger | undefined,
+  nextStores: ProjectMemorySyncLedger["stores"],
+  now: () => Date,
+  writeLedger: (ledger: ProjectMemorySyncLedger) => void,
+): void {
+  const added = Object.entries(nextStores).filter(([id]) => !previous?.stores[id]);
+  if (added.length === 0) return;
+  try {
+    writeLedger({
+      version: 1,
+      status: "degraded",
+      ...previous,
+      lastAttemptedAt: now().toISOString(),
+      stores: { ...previous?.stores, ...Object.fromEntries(added) },
+    });
+  } catch {
+    // Advisory, like the final write: a disk failure must not stop the sync.
+  }
+}
+
 function createProjectMemoryClient(options: ProjectMemorySyncOptions, env: NodeJS.ProcessEnv): MemoryMcpClient {
   if (options.client) return options.client;
   const createClient = options.createClient ?? ((clientOptions) => createFetchMemoryMcpClient(clientOptions));
@@ -1008,6 +1033,12 @@ export async function syncClaudeProjectMemories(
     const previous = readLedger();
     const nextStores = nextLedgerStores(inventory, previous, projectsDir);
     const { locked, busy } = locks;
+    // The default writer merges under a lock with what other runs wrote since
+    // `previous` was read, so concurrent runs keep each other's stores.
+    const writeLedger =
+      options.writeLedger ??
+      ((ledger: ProjectMemorySyncLedger) => writeProjectMemorySyncLedger(ledger, undefined, { base: previous }));
+    recordNewStores(previous, nextStores, now, writeLedger);
     const synced =
       locked.length > 0
         ? await syncStoreResults(options, env, locked, { nextStores, now, inventory, projectsDir, force })
@@ -1015,11 +1046,6 @@ export async function syncClaudeProjectMemories(
     const skippedAsBusy = targets.filter((store) => !locked.includes(store));
     const results = combineStoreResults(stores, [...locked, ...skippedAsBusy], [...synced, ...busy]);
     const result = resultFromStoreResults(stores, results);
-    // The default writer merges under a lock with what other runs wrote since
-    // `previous` was read, so concurrent runs keep each other's stores.
-    const writeLedger =
-      options.writeLedger ??
-      ((ledger: ProjectMemorySyncLedger) => writeProjectMemorySyncLedger(ledger, undefined, { base: previous }));
     writeSyncEvidence(result, previous, nextStores, now, writeLedger);
     return result;
   } finally {

@@ -1168,7 +1168,10 @@ describe("stale file versions", () => {
     expect(Object.keys(readProjectMemorySyncLedger()!.stores)).toHaveLength(1);
   });
 
-  it.each(["no ledger yet", "an earlier ledger"])("keeps the shared row after a stopped first sync with %s", async (kind) => {
+  it.each([
+    "no ledger yet",
+    "an earlier ledger",
+  ])("keeps the shared row after a stopped first sync with %s", async (kind) => {
     const root = fixtureRoot();
     const projects = join(root, "projects");
     const shared = long("shared by both projects");

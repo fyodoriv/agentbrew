@@ -366,6 +366,36 @@ for text in \
   check "Test 25a.$n only a guard refusal → allow ($OUT)" "$?"
 done
 
+# Issue 2746: auto mode or a permission rule refused the call. It never ran.
+for text in \
+  "Permission for this action was denied by the Claude Code auto mode classifier. Reason: fixture" \
+  "Permission for this action has been denied. Reason: fixture" \
+  "Permission for this command was denied by a built-in Claude Code safety check" \
+  "Permission for this tool use was denied. It requires approval, and this session has no approval surface" \
+  "Permission to use Bash has been denied." \
+  "Permission to use Bash with command make check has been denied." \
+  "Permission to use mcp__example__status has been denied."; do
+  n=$((n + 1))
+  {
+    user "run it"
+    call "u$n" Bash '{"command":"make check"}'
+    result "u$n" true "$text"
+  } >"$T25"
+  OUT="$(run_hook "$T25" false)" && [ -z "$OUT" ]
+  check "Test 25a.$n only a permission refusal → allow ($OUT)" "$?"
+done
+
+# Only the start counts, and a refused retry resolves no earlier failure.
+{
+  user "run the checks"
+  call w1 Bash '{"command":"make check"}'
+  result w1 true "Exit code 1: Permission to use Bash has been denied."
+  call w2 Bash '{"command":"make check"}'
+  result w2 true "Permission to use Bash has been denied."
+} >"$T25"
+OUT="$(run_hook "$T25" false)"
+check "Test 25c a real failure still blocks after a permission refusal ($OUT)" "$(printf '%s' "$OUT" | jq -e '.decision=="block" and (.reason|contains("Bash"))' >/dev/null 2>&1 && echo 0 || echo 1)"
+
 {
   user "run the checks"
   call v1 Bash '{"command":"make check"}'

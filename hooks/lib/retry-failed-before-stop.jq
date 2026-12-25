@@ -16,11 +16,14 @@ def starts_turn:
 def text: if type == "string" then . elif type == "array" then map(.text? // "") | join(" ") else "" end;
 def valid_tool_name: (strings | test("\\A[A-Za-z_][A-Za-z0-9_.:-]{0,127}\\z")) // false;
 def safe_name: if valid_tool_name then . else "unnamed tool" end;
-# A guard (a PreToolUse hook or a plugin) refused the call before it ran, so
-# there is nothing to retry (issue 2656). Only the start of the text counts:
-# output can quote these words.
-def guard_refusal:
-  test("\\A(?:PreToolUse:[A-Za-z0-9_.-]+ hook error:|Subagent spawn denied by a plugin:)");
+# A guard (a PreToolUse hook or a plugin), auto mode or a permission rule
+# refused the call before it ran, so there is nothing to retry (issues 2656 and
+# 2746). Only the start of the text counts: output can quote these words.
+def refusal:
+  test("\\A(?:PreToolUse:[A-Za-z0-9_.-]+ hook error:"
+    + "|Subagent spawn denied by a plugin:"
+    + "|Permission for this (?:action|command|tool use) (?:was|has been) denied"
+    + "|Permission to use [A-Za-z_][A-Za-z0-9_.:-]*(?: with command [\\s\\S]*?)? has been denied)");
 def unique_by_id: group_by(.id) | map(select(length == 1) | .[0]) | INDEX(.id);
 
 # Input runs newest first. A true marker proves we found a real prompt.
@@ -37,7 +40,7 @@ def unique_by_id: group_by(.id) | map(select(length == 1) | .[0]) | INDEX(.id);
     | . as $r | ($r.content | text) as $t
     | { id: $r.tool_use_id,
         denied: ($t | test("\\buser (?:doesn.t want to proceed|denied)\\b|\\btool use was rejected by the user\\b"; "i")),
-        refused: (($r.is_error // false) and ($t | guard_refusal)),
+        refused: (($r.is_error // false) and ($t | refusal)),
         failed: (($r.is_error // false) or
           (($unique_calls[$r.tool_use_id].name | type == "string" and startswith("mcp__"))
            and ($t | test("not connected|timed out|ECONNREFUSED|connection refused"; "i")))) } ] as $results

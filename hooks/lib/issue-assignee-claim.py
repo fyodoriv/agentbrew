@@ -7,14 +7,11 @@ Exit 0: nothing to do. 10: claimed; stdout is context for the agent.
 import json
 import os
 import re
-import runpy
-import shlex
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-LIB = Path(__file__).resolve().parent
 # Under the 15 s hook timeout: a hook that the host cancels does not block.
 DEADLINE_SECONDS = 12
 HELD = 3
@@ -22,60 +19,135 @@ FLAGS = {"--add-assignee", "--remove-assignee", "--add-label", "--remove-label",
          "--remove-project", "--add-sub-issue", "--remove-sub-issue", "--add-blocked-by",
          "--remove-blocked-by", "--add-blocking", "--remove-blocking", "--parent", "--type",
          "-b", "--body", "-F", "--body-file", "-m", "--milestone", "-t", "--title", "-R", "--repo"}
-# Quoted text stays; a redirect goes with its file descriptor and its target.
-REDIRECT = re.compile(
-    r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.)"""
-    r"""|(?:(?<![^\s])[0-9]+)?(?:&>>?|<<<|<<-?|>>|>\||[<>]&|<>|[<>])[ \t]*"""
-    r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s<>'"]+)?""")
+SHELLS = {"sh", "bash", "zsh", "dash"}
 ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z_0-9]*)=(.*)", re.S)
-KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "{", "!", "time",
-            "command", "exec", "env", "nohup"}
 SLUG = re.compile(r"(?:(?:https://)?([A-Za-z0-9.-]+\.[A-Za-z]+)/)?([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?")
-ISSUE_URL = re.compile(r"https://([^/]+)/([^/]+/[^/]+)/issues/([0-9]+)/?")
+ISSUE_URL = re.compile(r"https://([^/]+)/([^/]+/[^/]+)/issues/([0-9]+)/?(?:[?#].*)?")
+HEREDOC = re.compile(r"<<-?[ \t]*(\\?[\w.-]+|'[^'\n]*'|\"[^\"\n]*\")")
+PLAIN = ("run it as one plain command: [cd <literal folder> &&] gh issue edit <number> "
+         "--add-assignee @me [| or > ...], so it can be claimed first.")
 
 
 class Block(Exception):
     pass
 
 
-def expands(word):
-    return "$" in word or "`" in word
+class Command:
+    def __init__(self, before):
+        self.before = before  # the separator in front of it
+        self.words = []
+        self.expands = False  # an unquoted expansion can add words
 
 
-def command_lines(source, shell, depth=0):
-    """Yield (words, assignments) for each simple command, without redirects."""
-    source = source.replace("\\\n", "").replace("`", "\n")
-    for segment, _ in shell["simple_commands"](source):
-        text = REDIRECT.sub(lambda match: match[1] or " ", segment)
-        try:
-            words = shlex.split(text)
-        except ValueError:
-            if "assignee" in segment and "gh" in segment:
-                raise Block("cannot read this command. Run gh issue edit on its own line.")
-            continue
-        assigned = {}
-        while words:
-            assignment = ASSIGNMENT.fullmatch(words[0])
-            if assignment:
-                assigned[assignment[1]] = assignment[2]
-                if depth < 4 and assignment[2].startswith("$("):
-                    yield from command_lines(assignment[2][2:-1], shell, depth + 1)
-                words = words[1:]
-            elif words[0] in KEYWORDS:
-                words = words[1:]
-            elif os.path.basename(words[0]) in ("timeout", "gtimeout"):
-                words = words[1:]
-                while words and words[0].startswith("-"):
-                    words = words[2 if words[0] in ("-k", "-s", "--kill-after", "--signal") else 1:]
-                words = words[1:]  # the duration
+class Reader:
+    """Split shell text into commands. Comments, redirects and here-document
+    bodies are dropped. A substitution is read as its own commands."""
+
+    def __init__(self):
+        self.top, self.nested, self.plain = [], [], True
+
+    def read(self, text, i=0, closer=None, depth=0):
+        commands = self.top if depth == 0 else self.nested
+        command, word, redirected, heredocs = Command(""), None, False, []
+
+        def end_word():
+            nonlocal word, redirected
+            if word is not None and not redirected:
+                command.words.append(word)
+            if word is not None:
+                redirected = False
+            word = None
+
+        def end_command(separator):
+            nonlocal command
+            end_word()
+            if command.words:
+                commands.append(command)
+                command = Command(separator)
             else:
-                break
-        name = os.path.basename(words[0]) if words else ""
-        if depth < 4 and name in ("sh", "bash", "zsh", "dash", "eval"):
-            flag = next((i for i, w in enumerate(words) if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", w)), None)
-            inner = " ".join(words[1:]) if name == "eval" else (words[flag + 1:] or [""])[0] if flag else ""
-            yield from command_lines(inner, shell, depth + 1)
-        yield words, assigned
+                command.before += separator
+
+        def substitute(start, end):
+            nonlocal word
+            self.plain = False
+            word = (word or "") + "$()"
+            return self.read(text, start, end, depth + 1)
+
+        while i < len(text):
+            char = text[i]
+            if closer and char == closer:
+                end_command("")
+                return i + 1
+            if text.startswith("\\\n", i):
+                i += 2
+            elif char == "\\":
+                word, i = (word or "") + text[i + 1:i + 2], i + 2
+            elif char == "'":
+                end = text.find("'", i + 1)
+                if end < 0:
+                    raise Block(PLAIN)
+                word, i = (word or "") + text[i + 1:end], end + 1
+            elif char == '"':
+                i, word = i + 1, word or ""
+                while i < len(text) and text[i] != '"':
+                    if text[i] == "\\":
+                        word, i = word + text[i + 1:i + 2], i + 2
+                    elif text.startswith("$(", i):
+                        i = substitute(i + 2, ")")
+                    elif text[i] == "`":
+                        i = substitute(i + 1, "`")
+                    else:
+                        word, i = word + text[i], i + 1
+                if i >= len(text):
+                    raise Block(PLAIN)
+                i += 1
+            elif text.startswith(("$(", "<(", ">("), i):
+                command.expands = True
+                i = substitute(i + 2, ")")
+            elif char == "`":
+                command.expands = True
+                i = substitute(i + 1, "`")
+            elif char == "$":
+                command.expands, word, i = True, (word or "") + char, i + 1
+            elif char == "#" and word is None:
+                stop = re.compile(r"\n|`" if closer == "`" else r"\n").search(text, i)
+                i = stop.start() if stop else len(text)
+            elif text.startswith("<<", i) and not text.startswith("<<<", i) and HEREDOC.match(text, i):
+                end_word()
+                found = HEREDOC.match(text, i)
+                heredocs.append(found[1].strip("\\'\""))
+                self.plain, i = False, found.end()
+            elif char in "<>" or text.startswith("&>", i):
+                if word is not None and word.isdigit():
+                    word = None
+                end_word()
+                i = re.compile(r"&>>?|<<<|>>|>\||[<>]&|<>|[<>]").match(text, i).end()
+                redirected = True
+            elif char in " \t":
+                end_word()
+                i += 1
+            elif char == "\n":
+                shell = any(os.path.basename(w) in SHELLS for w in command.words + [word or ""])
+                end_command("\n")
+                i += 1
+                for delimiter in heredocs:
+                    stop = re.compile(rf"^\t*{re.escape(delimiter)}$", re.M).search(text, i)
+                    if shell:  # the body is code, not data
+                        self.read(text[i:stop.start() if stop else len(text)], depth=depth + 1)
+                    i = stop.end() + 1 if stop else len(text)
+                heredocs = []
+            elif char in ";&|()":
+                if char in "()":
+                    self.plain = False
+                operator = re.compile(r"&&|\|\||\|&|;;|[;&|()]").match(text, i)[0]
+                end_command(operator)
+                i += len(operator)
+            else:
+                word, i = (word or "") + char, i + 1
+        if closer:
+            raise Block(PLAIN)
+        end_command("")
+        return i
 
 
 def gh_edit(words):
@@ -97,9 +169,84 @@ def gh_edit(words):
     return positional[2:], values
 
 
+def edits_assignee(words):
+    """True when these words can change the caller's own assignment."""
+    start = next((i for i, w in enumerate(words) if os.path.basename(w) == "gh" or w.startswith("$")), None)
+    if start is None or os.path.basename(words[0]) in ("echo", "printf"):
+        return False
+    rest = words[start + 1:]
+    if "issue" not in rest or "edit" not in rest[rest.index("issue"):]:
+        return False
+    for index, word in enumerate(rest):
+        flag, equals, value = word.partition("=")
+        if flag in ("--add-assignee", "--remove-assignee"):
+            value = value if equals else "".join(rest[index + 1:index + 2])
+            if "@me" in value.split(",") or "$" in value:
+                return True
+    return False
+
+
+def real_edits(commands, depth=0):
+    """True when a command, or the text given to a shell, edits an assignee."""
+    for command in commands:
+        words = command.words
+        if edits_assignee(words):
+            return True
+        for index, word in enumerate(words):
+            name = os.path.basename(word)
+            if depth < 4 and (name in SHELLS or name == "eval"):
+                flag = next((i for i in range(index + 1, len(words))
+                             if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", words[i])), None)
+                inner = words[index + 1:] if name == "eval" else words[flag + 1:flag + 2] if flag else []
+                reader = Reader()
+                reader.read(" ".join(inner))
+                if real_edits(reader.top + reader.nested, depth + 1):
+                    return True
+    return False
+
+
+def folder(words, cwd):
+    """The folder of a literal `cd`, or None."""
+    if len(words) != 2 or words[1] == "-" or "$" in words[1]:
+        return None
+    target = os.path.join(cwd, os.path.expanduser(words[1]))
+    return os.path.normpath(target) if os.path.isdir(target) else None
+
+
+def plain_shape(reader, cwd):
+    """Return (cwd, assignments, issues, flag values) of the plain shape, or None."""
+    commands = list(reader.top)
+    if not reader.plain or not commands or commands[0].before.strip():
+        return None
+    if commands[0].words[:1] == ["cd"]:
+        cwd = folder(commands[0].words, cwd)
+        if cwd is None or len(commands) < 2 or commands[1].before != "&&" or commands[0].expands:
+            return None
+        commands = commands[1:]
+    edit, piped = commands[0], commands[1:]
+    words, assigned = edit.words, {}
+    while words and ASSIGNMENT.fullmatch(words[0]):
+        name, value = ASSIGNMENT.fullmatch(words[0]).groups()
+        assigned[name], words = value, words[1:]
+    found = gh_edit(words) if words[:1] == ["gh"] else None
+    if (found is None or edit.expands or set(assigned) - {"GH_REPO", "TASK_CLAIM_SESSION"}
+            or any(c.before not in ("|", "|&") or edits_assignee(c.words) for c in piped)):
+        return None
+    return cwd, assigned, *found
+
+
+def repo_root(cwd):
+    return next((p for p in (Path(cwd), *Path(cwd).parents) if (p / ".git").exists()), None)
+
+
+def github_issues(cwd):
+    root = repo_root(cwd)
+    return root is not None and backend(root) == "github-issues"
+
+
 def slug(value):
     """The (host, owner/repo) that a --repo or GH_REPO value names."""
-    match = None if expands(value) else SLUG.fullmatch(value)
+    match = None if "$" in value else SLUG.fullmatch(value)
     if not match:
         raise Block("write the repository as a literal owner/repo, so the claim goes to the right one.")
     return match[1], match[2]
@@ -114,63 +261,8 @@ def issue_target(word, repo):
         return url[1], url[2], url[3]
     number = re.fullmatch(r"#?([0-9]+)", word)
     if not number:
-        raise Block("write the issue number as a literal in gh issue edit (no variable or loop value), "
-                    "so it can be claimed first.")
+        raise Block("write the issue number as a literal in gh issue edit, so it can be claimed first.")
     return (*(repo or (None, None)), number[1])
-
-
-def change_directory(words, cwd):
-    """The folder after cd or pushd, or None when only the shell knows it."""
-    args = [w for w in words[1:] if w not in ("-L", "-P", "--")]
-    if words[0] == "popd" or args[:1] == ["-"]:
-        return None
-    target = os.path.expanduser(args[0] if args else "~")
-    if expands(target):
-        return None
-    if not os.path.isabs(target):
-        if cwd is None:
-            return None
-        target = os.path.join(cwd, target)
-    return os.path.normpath(target) if os.path.isdir(target) else None
-
-
-def self_edits(command, cwd):
-    """Yield (action, targets, cwd) for each assignee change of the caller."""
-    shell = runpy.run_path(str(LIB / "destructive-command.py"))
-    exported = os.environ.get("GH_REPO", "")
-    for words, assigned in command_lines(command, shell):
-        if not words:
-            continue
-        name = os.path.basename(words[0])
-        if name in ("cd", "pushd", "popd"):
-            cwd = change_directory(words, cwd)
-            continue
-        if name == "export":
-            exported = dict(w.split("=", 1) for w in words[1:] if "=" in w).get("GH_REPO", exported)
-            continue
-        edit = gh_edit(words) if name == "gh" else None
-        if edit is None:
-            text = " ".join(words)
-            hidden = name not in ("gh", "echo", "printf", "git", "rg", "grep") and re.search(
-                r"\bissue edit\b.*--(?:add|remove)-assignee[= ]@me\b", text)
-            if hidden and (expands(words[0]) or "gh" in map(os.path.basename, words)):
-                raise Block("cannot tell which issue this command assigns. Run gh issue edit on its own, "
-                            "with a literal number.")
-            continue
-        issues, values = edit
-        added = values.get("--add-assignee", [])
-        removed = values.get("--remove-assignee", [])
-        if any(map(expands, added)):
-            raise Block("write the assignee as a literal, so a claim of your own is not missed.")
-        action = "claim" if "@me" in added else "release" if "@me" in removed else None
-        if action is None:
-            continue
-        if cwd is None:
-            raise Block("cannot tell which folder this command runs in. Use a literal path of an "
-                        "existing folder in cd, or run gh issue edit in its own command.")
-        named = (values.get("--repo") or [assigned.get("GH_REPO", exported)])[-1]
-        repo = slug(named) if named else None
-        yield action, [issue_target(word, repo) for word in issues], cwd
 
 
 def backend(root):
@@ -197,13 +289,14 @@ def backend(root):
         return None
 
 
-def remote_for(root, host, repo):
+def remote_for(root, host, repo, deadline):
     """The claim lives on the repo that holds the issue."""
     if not repo:
         return "origin"
     try:
         result = subprocess.run(["git", "-C", str(root), "remote", "get-url", "origin"],
-                                capture_output=True, text=True, timeout=5)
+                                capture_output=True, text=True,
+                                timeout=max(deadline - time.monotonic(), 0.1))
     except (OSError, subprocess.TimeoutExpired) as error:
         raise Block(f"cannot read the origin remote ({type(error).__name__}), so the issue is not claimed.")
     origin = result.stdout.strip()
@@ -232,25 +325,50 @@ def main():
         return 0
     if not isinstance(command, str):
         return 0
+    deadline = time.monotonic() + DEADLINE_SECONDS
+    cwd = event.get("cwd") or os.getcwd()
+    reader = Reader()
+    try:
+        reader.read(command)
+        commands = reader.top + reader.nested
+        real = real_edits(commands)
+    except Block:
+        # Unreadable text: it matters only where claims apply.
+        if "-assignee" in command and "@me" in command and github_issues(cwd):
+            raise
+        return 0
+    if not real:
+        return 0
+    plain = plain_shape(reader, cwd)
+    if plain is None:
+        # Refuse only where claims apply: here, or in a folder the command enters.
+        folders = [folder(c.words, cwd) for c in commands if c.words[:1] in (["cd"], ["pushd"])]
+        if None in folders or any(map(github_issues, [cwd, *filter(None, folders)])):
+            raise Block(PLAIN)
+        return 0
+    cwd, assigned, issues, values = plain
+    if not github_issues(cwd):
+        return 0
+    added = values.get("--add-assignee", [])
+    if any("$" in value for value in added + values.get("--remove-assignee", [])):
+        raise Block("write the assignee as a literal, so a claim of your own is not missed.")
+    action = "claim" if "@me" in added else "release"
     base = str(event.get("session_id") or "")
-    override = re.search(r"(?:^|[\s;&|(])TASK_CLAIM_SESSION=['\"]?([A-Za-z0-9._:-]+)", command)
     agent = event.get("agent_id")
     # Parallel subagents share a session id, so each claims under its own name.
-    mine = (override[1] if override else os.environ.get("TASK_CLAIM_SESSION")) or (
+    mine = assigned.get("TASK_CLAIM_SESSION") or os.environ.get("TASK_CLAIM_SESSION") or (
         f"{base}.{agent}" if base and agent else base)
-    deadline = time.monotonic() + DEADLINE_SECONDS
-    edits = []
-    # Read the whole command before the first claim, so a refusal leaves no claim.
-    for action, targets, cwd in list(self_edits(command, event.get("cwd") or os.getcwd())):
-        root = next((p for p in (Path(cwd), *Path(cwd).parents) if (p / ".git").exists()), None)
-        if root is None or backend(root) != "github-issues":
-            continue
-        if not mine:
-            raise Block("no session id, so the issue cannot be claimed. Set TASK_CLAIM_SESSION.")
-        edits += [(action, cwd, remote_for(root, host, repo), issue) for host, repo, issue in targets]
+    if not mine:
+        raise Block("no session id, so the issue cannot be claimed. Set TASK_CLAIM_SESSION.")
+    named = (values.get("--repo") or [assigned.get("GH_REPO", os.environ.get("GH_REPO", ""))])[-1]
+    repo = slug(named) if named else None
+    root = repo_root(cwd)
+    # Read every argument before the first claim, so a refusal leaves no claim.
+    targets = [(remote_for(root, host, name, deadline), number)
+               for host, name, number in (issue_target(word, repo) for word in issues)]
     claimed = []
     try:
-        for action, cwd, remote, issue in edits:
+        for remote, issue in targets:
             if action == "release":
                 # Best effort: exit 3 (not ours) leaves the claim alone.
                 for session in dict.fromkeys((mine, base or mine)):
@@ -258,7 +376,7 @@ def main():
                 continue
             result = task_claim(script, cwd, remote, deadline, "claim", issue, "--session", mine)
             if result.returncode == 0:
-                claimed.append((cwd, remote, issue))
+                claimed.append((remote, issue))
                 continue
             holder = re.search(r": held by (\S+) until", result.stdout)
             if result.returncode == HELD and holder and holder[1] in (mine, base):
@@ -271,11 +389,11 @@ def main():
             raise Block(f"the claim failed, so do not treat the issue as yours: {detail}")
     except Block:
         # The command will not run, so give back what this run took.
-        for cwd, remote, issue in claimed:
-            task_claim(script, cwd, remote, time.monotonic() + 1, "release", issue, "--session", mine)
+        for remote, issue in claimed:
+            task_claim(script, cwd, remote, deadline, "release", issue, "--session", mine)
         raise
     if claimed:
-        numbers = ", ".join(f"#{issue}" for _, _, issue in claimed)
+        numbers = ", ".join(f"#{issue}" for _, issue in claimed)
         print(f"task-claim: you now hold {numbers} as session {mine}. First check that no open PR closes it "
               f"(if one does, release and pick another, unless you resume that PR). Pass --session {mine} "
               "to task-claim renew and release.")

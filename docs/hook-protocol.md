@@ -629,10 +629,12 @@ skill's claim before that command:
 - A won claim lets the command run, and tells the agent its claim session.
 - It blocks the command when another session holds the issue or the claim
   cannot run. It then releases the claims that the same command had taken.
-- It also blocks when it would have to guess: a variable issue number (as in a
-  loop), repository, assignee or `cd` folder, a folder that does not exist yet,
-  or `gh` behind a command such as `sudo` or `xargs`. Run `gh issue edit` on
-  its own, with literal values.
+- It reads only one plain command:
+  `[cd <literal folder> &&] gh issue edit <numbers> --add-assignee @me`, then
+  an optional pipe or redirect. It refuses a real assignee edit in any other
+  shape (a chain, loop, subshell, substitution, `sh -c`, `sudo`, `xargs`).
+  Quoted text, comments and here-document bodies are not edits.
+  A prefix of `GH_REPO=` or `TASK_CLAIM_SESSION=` is plain.
 - `--remove-assignee @me` releases the session's claim.
 - A subagent claims as `<session>.<agent>`, so sibling subagents do not share
   one claim.

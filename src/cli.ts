@@ -220,6 +220,8 @@ interface SyncCommandOptions {
   recommended?: boolean;
   workspaces?: string;
   workspaceName?: string;
+  replaceOldCopies?: boolean;
+  yes?: boolean;
 }
 
 async function handleSyncCommand(options: SyncCommandOptions): Promise<void> {
@@ -228,12 +230,27 @@ async function handleSyncCommand(options: SyncCommandOptions): Promise<void> {
   let deployed = false;
   try {
     deployed = await runSyncCommand(options);
+    if (deployed) await reportOldSkillCopies(options);
     ok = !process.exitCode;
   } finally {
     if (!options.dryRun) {
       const gain = syncGain(ok, deployed ? await syncedAgentCount(options.only) : 0);
       recordEvent({ event: "sync", story: syncStory(options), ok, ms: Date.now() - started, ...gain });
     }
+  }
+}
+
+/** After a skills sync, name the folders that still hide a built-in skill. */
+async function reportOldSkillCopies(options: SyncCommandOptions): Promise<void> {
+  const skills = !options.only || options.only.split(",").some((name) => name.trim() === "skills");
+  if (!skills) return;
+  try {
+    const { handleOldCopies } = await import("./old-skill-copies.js");
+    await handleOldCopies({ replace: options.replaceOldCopies, yes: options.yes, dryRun: options.dryRun });
+  } catch (error) {
+    // The deploy is done, so a plain sync stays a success. A repair that was asked for does not.
+    console.log(`  ! old skill copies: ${error instanceof Error ? error.message : String(error)}`);
+    if (options.replaceOldCopies) process.exitCode = 1;
   }
 }
 
@@ -501,6 +518,13 @@ function registerSyncCommand(program: Command): void {
     .option("--agentfile <path>", "Apply an Agentfile from a specific path before syncing")
     .option("--workspaces <paths>", "Also apply every per-repo Agentfile in these workspace folders (comma-separated)")
     .option("--workspace-name <name>", "Like --workspaces, for one workspace named in the tasks CLI config")
+    .addOption(
+      new Option(
+        "--replace-old-copies",
+        "Replace your unedited copies that hide a built-in skill (asks first; keeps a backup)",
+      ).conflicts("rollback"),
+    )
+    .option("-y, --yes", "With --replace-old-copies, do not ask")
     .action(handleSyncCommand)
     .addHelpText(
       "after",
@@ -512,6 +536,7 @@ Examples:
   agentbrew sync --pull               Fetch latest from all sources first
   agentbrew sync --only mcp,rules     Sync only MCP servers and rules (skips install)
   agentbrew sync --discover           Show user-added servers not in agentbrew
+  agentbrew sync --replace-old-copies Replace old copies that hide a built-in skill
   agentbrew sync --rollback           Restore configs from last snapshot
   agentbrew sync --agentfile ./Agentfile.yaml  Apply a specific Agentfile
   agentbrew sync --workspaces ~/apps/tooling,~/apps/acme  Apply every repo Agentfile in both workspaces`,

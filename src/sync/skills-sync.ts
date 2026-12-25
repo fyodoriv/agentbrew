@@ -639,7 +639,7 @@ function isSkillCopy(dest: string, sourcePath: string, knownSourcePaths: Set<str
 
 /** Carve-out: shared (moves a skill copy into the backups folder so sync can
  *  link the source in its place; nothing is deleted). */
-function backUpSkillCopy(dest: string, backupPath: string): void {
+export function backUpSkillCopy(dest: string, backupPath: string): void {
   mkdirSync(dirname(backupPath), { recursive: true });
   try {
     renameSync(dest, backupPath);

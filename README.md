@@ -772,8 +772,9 @@ Removing only an empty `memory` folder still does.
 Sync detects a missing project folder only for stores under the current projects
 root. The ledger keeps the entries of other roots, so switching roots loses
 nothing unless you forget them with `--include-other-roots`. A project is known
-from the first sync that sees its files, even when that sync cannot save them. A
-folder removed before that is not detected.
+from the first sync that sees its files, even when that sync cannot save them or
+is stopped partway: the ledger records it before the first service call. A folder
+removed before that is not detected.
 
 Normal syncs use ledger fingerprints to skip unchanged stores. The first sync
 after an upgrade rechecks each store. It can ingest large stores and recover

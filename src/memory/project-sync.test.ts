@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createFetchMemoryMcpClient,
@@ -1166,6 +1166,57 @@ describe("stale file versions", () => {
 
     expect(seen).toEqual([{ missing: ["-proj-beta"], entries: 2 }]);
     expect(Object.keys(readProjectMemorySyncLedger()!.stores)).toHaveLength(1);
+  });
+
+  it.each([
+    "no ledger yet",
+    "an earlier ledger",
+    "an empty memory folder",
+    "a ledger without folder names",
+  ])("keeps the shared row after a stopped first sync with %s", async (kind) => {
+    const root = fixtureRoot();
+    const projects = join(root, "projects");
+    const shared = long("shared by both projects");
+    const alpha = writeStore(projects, "-proj-alpha", { "fact.md": shared });
+    const service = fakeService();
+    if (kind === "an empty memory folder") writeStore(projects, "-proj-beta", {});
+    if (kind === "a ledger without folder names") writeStore(projects, "-proj-beta", { "own.md": long("beta") });
+    if (kind !== "no ledger yet") {
+      await syncClaudeProjectMemories({ projectsDir: projects, client: service.memoryClient });
+    }
+    if (kind === "a ledger without folder names") {
+      // The shape written before folder names were saved.
+      const old = readProjectMemorySyncLedger()!;
+      for (const entry of Object.values(old.stores)) {
+        delete entry.projectFolder;
+        delete entry.projectsRoot;
+      }
+      writeProjectMemorySyncLedger(old);
+    }
+    const beta = writeStore(projects, "-proj-beta", { "copy.md": shared });
+    // What is on disk at the first ingest is all that a killed run leaves.
+    let atStop: ProjectMemorySyncLedger | undefined;
+    const stopping: MemoryMcpClient = {
+      ...service.memoryClient,
+      memoryIngest: async (options) => {
+        atStop ??= readProjectMemorySyncLedger() ?? {
+          version: 1,
+          lastAttemptedAt: new Date(0).toISOString(),
+          status: "degraded",
+          stores: {},
+        };
+        return service.memoryClient.memoryIngest(options);
+      },
+    };
+    await syncClaudeProjectMemories({ projectsDir: projects, client: stopping, force: true });
+    writeProjectMemorySyncLedger(atStop!);
+    renameSync(dirname(beta), join(root, "moved-beta"));
+    writeFileSync(join(alpha, "fact.md"), long("updated in alpha"), "utf-8");
+
+    await syncClaudeProjectMemories({ projectsDir: projects, client: service.memoryClient });
+
+    expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(service.rows.has(shared)).toBe(true);
   });
 
   it("lists what it forgot by store, not by folder name", async () => {

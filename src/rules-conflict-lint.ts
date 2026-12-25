@@ -40,8 +40,6 @@ export interface RuleSource {
   content: string;
   /** Fail when the file is larger than this many bytes. */
   budgetBytes?: number;
-  /** Bytes that count against the budget. Default: the whole file. */
-  measureBytes?: (content: string) => number;
   /** Root for repo-relative paths (`docs/x.md`) and repo links. */
   repoRoot?: string;
   /**
@@ -359,12 +357,12 @@ export function lintRuleConflicts(sources: RuleSource[], options: RuleConflictOp
   for (const source of sources) {
     findings.push(...findMissingTargets(source, prefix));
     findings.push(...findRetiredNames(source, retired));
-    const bytes = source.measureBytes?.(source.content) ?? Buffer.byteLength(source.content);
+    const bytes = Buffer.byteLength(source.content);
     if (source.budgetBytes !== undefined && bytes > source.budgetBytes) {
       findings.push({
         ruleId: RULE_CONFLICT.BYTE_BUDGET,
         path: source.path,
-        message: `${bytes.toLocaleString("en-US")} counted bytes > budget ${source.budgetBytes.toLocaleString("en-US")}; move detail into a skill or an on-demand file`,
+        message: `${bytes.toLocaleString("en-US")} bytes > budget ${source.budgetBytes.toLocaleString("en-US")}; move detail into a skill or an on-demand file`,
       });
     }
   }

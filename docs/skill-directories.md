@@ -64,15 +64,21 @@ the line to delete by hand.
 - Keep skills that guard rare but serious work, even with no recent use.
 
 To draft the list from 28 days of [AgentsView](https://github.com/wesm/agentsview)
-history, run this and remove the lines you want to keep:
+history, run this in an agentbrew checkout:
 
 ```bash
-db="file:$HOME/.agentsview/sessions.db?mode=ro"
-comm -23 <(ls ~/.claude/skills | sort) <(sqlite3 -readonly -cmd ".timeout 20000" "$db" \
-  "select distinct skill_name from tool_calls where skill_name is not null and session_id in
-   (select id from sessions where started_at>=strftime('%Y-%m-%dT%H:%M:%SZ','now','-28 days'))" |
-  sort) | sed 's/.*/  &: no use in 28 days/'
+node scripts/skills-off-report.mjs --keep some-guard-skill,another-one
 ```
+
+It changes nothing. It prints:
+
+- the share of skills in `~/.claude/skills` with no use in 28 days (goal: 40% or less);
+- the requests in 14 days for a skill that is off: a Skill tool call, or a typed
+  `/name`. Two or more in one week mean you turn those groups on again;
+- a `skillsOff:` draft. It leaves out your `--keep` names and typed commands.
+  Delete more lines before you use it.
+
+It cannot see a request in plain words, such as "use the X skill".
 
 ## Ownership and removal
 

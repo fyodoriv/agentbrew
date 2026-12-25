@@ -78,6 +78,7 @@ case "$*" in
   "pr checks"*)
     if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
     [ -f "$FIX/slow-reads" ] && /bin/sleep 0.5
+    [ -f "$FIX/slow-once" ] && { rm "$FIX/slow-once"; /bin/sleep 2; }
     next checks | jq -r "$q" ;;
   "repo view github.com/fork/project "*|"repo view github.example.com/fork/project "*)
     [ -f "$FIX/origin-repo-url" ] || exit 1
@@ -439,15 +440,26 @@ sleep() { listener_up; echo "$1" >>"$FIX/sleeps"; SECONDS=$((SECONDS + $1)); }
 CLOCK
 CLOCK_ENV="$ROOT/clock.sh"
 slept() { paste -sd, "$FIX/sleeps"; }
+total_slept() { awk '{ s += $1 } END { print s + 0 }' "$FIX/sleeps" 2>/dev/null || echo 0; }
+# The watcher's SECONDS also counts real time, and it takes that off its pauses
+# (#2786). So the total may be short by the real seconds of the run, 10 at most.
+# It may never be long.
+check_total() { # label want real-seconds-of-the-run
+  local total short="$3"
+  total="$(total_slept)"
+  [ "$short" -le 10 ] || short=10
+  [ "$total" -le "$2" ] && [ "$total" -ge $(($2 - short)) ] ||
+    { echo "FAIL $1: slept ${total}s, want $(($2 - short)) to $2"; FAIL=1; }
+}
 
 fresh unchanged
 echo "{\"status\":\"queued\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-1.json"
+begin=$SECONDS
 run_case "30 unchanged minutes" 124 "timed out after 1800s" -- --interval 20 --timeout 1800 1234567
 reads="$(grep -c -- '--json jobs' "$FIX/calls")"
 [ "$reads" -le 25 ] || { echo "FAIL unchanged: $reads reads, want at most 25"; FAIL=1; }
 [[ "$(slept)" == 20,40,80,120,120,* ]] || { echo "FAIL unchanged pauses: $(slept)"; FAIL=1; }
-total="$(awk '{ s += $1 } END { print s }' "$FIX/sleeps")"
-[ "$total" -le 1800 ] || { echo "FAIL unchanged: slept ${total}s, past the time-out"; FAIL=1; }
+check_total unchanged 1800 $((SECONDS - begin))
 
 fresh changed
 for n in 1 2 3; do echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-$n.json"; done
@@ -531,16 +543,17 @@ listener_gone() { # label
   [ -s "$FIX/listener.pid" ] || { echo "FAIL $1: no listener started"; FAIL=1; return; }
   ! kill -0 "$(cat "$FIX/listener.pid")" 2>/dev/null || { echo "FAIL $1: the listener outlived the watcher"; FAIL=1; }
 }
-total_slept() { awk '{ s += $1 } END { print s + 0 }' "$FIX/sleeps" 2>/dev/null || echo 0; }
 
 CLOCK_ENV="$ROOT/clock.sh"
 fresh listenquiet
 echo quiet >"$FIX/listen"
+touch "$FIX/slow-once" # one read takes 2 real seconds
 echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+begin=$SECONDS
 run_case "30 unchanged minutes with events" 124 "timed out after 1800s" -- --interval 20 --timeout 1800 1373
 reads="$(grep -c '^pr checks ' "$FIX/calls")"
 [ "$reads" -le 8 ] || { echo "FAIL events: $reads reads in 30 unchanged minutes, want at most 8"; FAIL=1; }
-[ "$(total_slept)" = 1800 ] || { echo "FAIL events: slept $(total_slept)s, want 1800"; FAIL=1; }
+check_total events 1800 $((SECONDS - begin))
 grep -Fq 'event listen --resource https://github.com/o/r/pull/1373 --event com.github.pull_request.check_suite.status.changed.v1 --follow' "$FIX/calls" ||
   { echo "FAIL events: wrong listener call"; FAIL=1; }
 listener_gone "time-out"
@@ -567,8 +580,9 @@ echo quiet >"$FIX/listen"
 for n in 1 2; do echo "[$(chk verify pending 22)]" >"$FIX/checks-$n.json"; done
 echo "[$(chk verify pass 22)]" >"$FIX/checks-3.json"
 CLOCK_ENV="$ROOT/clock.sh"
+begin=$SECONDS
 run_case "green with events" 0 "All 1 checks on PR 1373 passed." -- --interval 120 1373
-[ "$(total_slept)" = 540 ] || { echo "FAIL green: slept $(total_slept)s, want 120 + 300 + 120"; FAIL=1; }
+check_total green 540 $((SECONDS - begin)) # 120 + 300 + 120
 listener_gone "green"
 
 CLOCK_ENV="$ROOT/clock-real.sh"

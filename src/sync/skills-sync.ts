@@ -18,7 +18,7 @@ import yaml from "js-yaml";
 import { LOCAL_SKILL_DIRECTORY_ORIGIN } from "../agentfile-skill-directories.js";
 import { getSourceCacheDir } from "../catalog/index-source.js";
 import { ORCA_SKILL_SOURCE, orcaSkillPath, refreshOrcaSkills } from "../catalog/orca-skills.js";
-import { recordedSkillConversion } from "../catalog/skill-conversions.js";
+import { conversionPluginFor, recordedSkillConversion } from "../catalog/skill-conversions.js";
 import { sourceCheckoutKey } from "../catalog/source-checkout-lease.js";
 import { loadCatalog } from "../catalog/types.js";
 import { filterReadsFromAgents } from "../core/agents.js";
@@ -1038,17 +1038,12 @@ function skillNamesIn(directory: string): string[] {
 }
 
 /** True when the skill moved to a Claude plugin that is installed. */
-function providedByClaudePlugin(state: AgentBrewState | undefined, name: string): boolean {
-  const catalogSources = loadCatalog()
-    .skills.filter((skill) => skill.name === name)
-    .map((skill) => ({ url: skill.source, type: "github" }) as Source);
-  const conversion = [...(state?.sources ?? []), ...catalogSources]
-    .map((source) => recordedSkillConversion(source, name))
-    .find((found) => found !== undefined);
-  if (!conversion) return false;
+function providedByClaudePlugin(name: string): boolean {
+  const plugin = conversionPluginFor(name);
+  if (!plugin) return false;
   try {
     const path = expandHome("~/.claude/plugins/installed_plugins.json");
-    return Boolean(JSON.parse(readFileSync(path, "utf-8")).plugins?.[conversion.plugin]);
+    return Boolean(JSON.parse(readFileSync(path, "utf-8")).plugins?.[plugin]);
   } catch (e) {
     logSkipped("sync/skills-sync/providedByClaudePlugin", e);
     return false;
@@ -1072,7 +1067,7 @@ export function findRequestedSkillsNotDeployed(
   const present = new Set(folders.flatMap(skillNamesIn));
   const isDeployed = (name: string): boolean =>
     present.has(name) ||
-    providedByClaudePlugin(state, name) ||
+    providedByClaudePlugin(name) ||
     (loadCatalog().skills.some((skill) => skill.name === name && skill.source === ORCA_SKILL_SOURCE) &&
       existsSync(orcaSkillPath(name)));
   return [...new Set(requested)]

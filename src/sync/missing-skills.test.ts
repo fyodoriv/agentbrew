@@ -7,8 +7,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../catalog/install.js", () => ({ install: vi.fn(), installSkills: vi.fn(), flushInstallSummary: vi.fn() }));
 vi.mock("../drift.js", () => ({ collectDrift: vi.fn(() => []), formatDriftSummary: vi.fn(() => "") }));
 vi.mock("../measure/context-budget.js", () => ({ maybeMeasureContextBudgetAfterSync: vi.fn() }));
+// A small catalog, so no test depends on what the shipped one lists.
+vi.mock("../catalog/types.js", async (original) => ({
+  ...(await original<typeof import("../catalog/types.js")>()),
+  loadCatalog: () => ({
+    skills: [{ name: "from-catalog", source: "https://example.com/skills.git" }],
+    mcp_servers: [],
+    rules: [],
+  }),
+}));
 
-import { loadCatalog } from "../catalog/types.js";
 import { applyAgentfileAndInstall } from "../commands/cli-install.js";
 import { defaultState, saveState } from "../state.js";
 import { runSyncParallel } from "../sync-runner.js";
@@ -18,7 +26,7 @@ import { syncSkillsOrThrow } from "./skills-sync.js";
 describe("a skill an Agentfile lists that sync cannot deploy", () => {
   let repo: string;
   const previous = process.env.AGENTBREW_DIR;
-  const fromCatalog = loadCatalog().skills.find((s) => s.source.startsWith("https://"))?.name as string;
+  const fromCatalog = "from-catalog";
   const claudeSkills = () => expandHome("~/.claude/skills");
 
   beforeEach(() => {

@@ -746,13 +746,16 @@ Sync prints it.
 This removes the store's ledger entry and leaves its saved rows in recall.
 The next sync can clean up old rows in other projects, including rows whose
 text was also in the missing folder. If the folder returns, sync discovers it
-again. Sync skips project folders that are symbolic links.
+again. Sync skips project folders that are symbolic links. A known project
+replaced by a link pauses cleanup too, whether the link works or not.
 
 `--check` and `agentbrew memory doctor` count the missing folders and print the
 command for each. A project that had no memory files never pauses cleanup.
 
 Sync detects a missing project folder only for stores under the current projects
-root. A folder removed before the first sync with this check is not detected.
+root. The ledger keeps the entries of other roots, so switching roots loses
+nothing. A project is known from the first sync that sees its files, even when
+that sync cannot save them. A folder removed before that is not detected.
 
 Normal syncs use ledger fingerprints to skip unchanged stores. The first sync
 after an upgrade rechecks each store. It can ingest large stores and recover

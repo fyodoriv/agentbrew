@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createFetchMemoryMcpClient,
   McpToolError,
@@ -78,6 +78,11 @@ function client(
     memoryDelete: vi.fn(async () => true),
   };
 }
+
+// The ledger keeps other roots' entries, so no test may see another test's ledger.
+beforeEach(() => {
+  vi.stubEnv("XDG_STATE_HOME", join(fixtureRoot(), "state"));
+});
 
 afterEach(() => {
   vi.unstubAllEnvs();

@@ -2080,6 +2080,13 @@ answers such a call itself and starts no `bash`, `jq`, `perl` or `python`.
   `HOOK_LATENCY_MS` or `HOOK_SESSION_ID` is set. Where a script tests a
   regular expression, the front tests a simpler condition that is true only
   when the expression cannot match.
+- **Transcript scans.** `a-pr-is-not-ready`, `owner-review-pr-needs-ask`,
+  `retry-failed-before-stop` and `verify-before-completion` read the session
+  transcript. Their fronts scan it (`rust/agentbrew-hook/src/scan.rs`) and
+  answer only when it holds nothing to check: no `pr` command in the session;
+  no `gh pr create` or `edit`, and a last message with no "review" or
+  "approval"; no failed tool call in this turn; no code edit in this turn.
+  A row that does not parse sends the event to the script.
 - **A front is bound to the files it was checked against.**
   `rust/agentbrew-hook/src/pins.rs` holds a hash of each fronted hook script
   and of each `hooks/lib` file the script names. The front answers only when
@@ -2096,8 +2103,14 @@ answers such a call itself and starts no `bash`, `jq`, `perl` or `python`.
 - **`AGENTBREW_HOOK_NATIVE=0`** turns every front off. `=only` never starts a
   script: an event that needs the script exits 75. The parity checks and the
   bench use `only`.
-- **No front:** the `perf-record` hooks (each call writes a timing row) and
-  the hooks that run once per session.
+- **No front:** the `perf-record` hooks and the hooks that run once per
+  session. Some other hooks have none yet; the
+  [benchmark](#benchmark) lists them as `bash`. `perf-record` stays in bash
+  because it matches redaction rules as POSIX regular expressions, and the
+  crate has no dependency that can.
+- **Blocks stay in bash.** A native block would need a
+  [report-only week](#report-only-week) for each hook first. A block is rare,
+  so its script start costs little.
 
 **When you change a hook script that has a front,** or a `hooks/lib` file
 that such a script names, the Rust test
@@ -2107,6 +2120,8 @@ gives the verdicts and reason texts of the script's early exits, and change
 it when it does not. Then put the new hash into `pins.rs`. Until then the
 front stays off for that hook; nothing breaks, the hook is only slower. To
 add a front, write its function, add it to `FRONTS` and add its hashes.
+The hash update stays a manual step on purpose: it is the moment when a person
+or an agent compares the front with the new script.
 
 These checks compare each front with its script:
 

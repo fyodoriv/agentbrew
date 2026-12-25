@@ -2,8 +2,9 @@
 //! child process.
 //!
 //! Each function follows its script in `hooks/checks/` line by line up to the
-//! first step that needs `perl`, `python`, `git` or a transcript scan. From
-//! there it returns `Stop::Fallback` and the script runs. Where a script
+//! first step that needs `perl`, `python`, `git` or a transcript. From there
+//! it returns `Stop::Fallback` and the script runs. The four Stop hooks that
+//! read a transcript also scan it (`scan.rs`), to rule out a finding. Where a script
 //! tests a regular expression, the front tests a simpler condition that is
 //! true only when the expression cannot match. So a front may send a harmless
 //! call to the script, but it never allows a call the script would stop.
@@ -14,6 +15,7 @@
 
 use crate::json::Value;
 use crate::native::{pin, silent, Cx, Decision, Front, Step, Stop, Vars};
+use crate::scan;
 use std::fs;
 
 fn done<T>(decision: Decision) -> Step<T> {
@@ -1037,29 +1039,47 @@ fn perf_task_review(cx: &Cx) -> Step<Decision> {
     Ok(vars.bypass("agent-perf.mjs not deployed"))
 }
 
+/// Steps aside unless `clear` rules out every finding in the transcript.
+fn scan_transcript(path: &str, clear: fn(&[u8]) -> bool) -> Step<()> {
+    if fs::read(path).is_ok_and(|bytes| clear(&bytes)) {
+        return Ok(());
+    }
+    fallback()
+}
+
 fn retry_failed_before_stop(cx: &Cx) -> Step<Decision> {
     cx.no_bypass("HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP")?;
     let vars = input_vars(cx)?;
     if cx.s(&["stop_hook_active"])? == "true" {
         return Ok(vars.bypass("stop_hook_active"));
     }
-    if transcript_file(cx)?.is_some() {
-        return fallback();
-    }
-    Ok(vars.bypass("no transcript"))
+    let Some(path) = transcript_file(cx)? else { return Ok(vars.bypass("no transcript")) };
+    scan_transcript(&path, scan::no_failed_call_this_turn)?;
+    Ok(vars.allow("no unreported failures"))
+}
+
+/// The count of blocks of owner-review-pr-needs-ask, which the script removes
+/// when nothing is left to ask.
+fn owner_review_counter(cx: &Cx, session: &str) -> Step<String> {
+    let session = if usable_session(session) { session } else { "unknown" };
+    let state = env_or_home(cx, "XDG_STATE_HOME", ".local/state")?;
+    Ok(format!("{state}/agentbrew/owner-review-pr-needs-ask/{session}.blocks"))
 }
 
 fn owner_review_pr_needs_ask(cx: &Cx) -> Step<Decision> {
     cx.no_bypass("HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK")?;
     let vars = input_vars(cx)?;
-    if transcript_file(cx)?.is_some() {
-        return fallback();
-    }
-    Ok(vars.bypass("no transcript"))
+    let Some(path) = transcript_file(cx)? else { return Ok(vars.bypass("no transcript")) };
+    let counter = owner_review_counter(cx, &vars.session)?;
+    scan_transcript(&path, scan::no_owner_review_open)?;
+    // As the script's `rm -f`: a missing counter is not an error.
+    let _ = fs::remove_file(counter);
+    Ok(vars.allow("every owner-review PR was put to the owner"))
 }
 
-/// The opening of a-pr-is-not-ready and verify-before-completion.
-fn stop_with_transcript(cx: &Cx, bypass_env: &str) -> Step<Decision> {
+/// The opening of a-pr-is-not-ready and verify-before-completion: both end in a
+/// bypass when the transcript holds nothing that they check.
+fn stop_with_transcript(cx: &Cx, bypass_env: &str, clear: fn(&[u8]) -> bool, nothing: &str) -> Step<Decision> {
     cx.no_bypass(bypass_env)?;
     if !cx.env("MINSKY_PIPELINE")?.is_empty() {
         return fallback();
@@ -1069,18 +1089,29 @@ fn stop_with_transcript(cx: &Cx, bypass_env: &str) -> Step<Decision> {
     if vars.event != "Stop" {
         return Ok(vars.bypass("not a Stop event"));
     }
-    if transcript_file(cx)?.is_some() {
-        return fallback();
-    }
-    Ok(vars.bypass("no transcript path (best-effort)"))
+    let Some(path) = transcript_file(cx)? else {
+        return Ok(vars.bypass("no transcript path (best-effort)"));
+    };
+    scan_transcript(&path, clear)?;
+    Ok(vars.bypass(nothing))
 }
 
 fn a_pr_is_not_ready(cx: &Cx) -> Step<Decision> {
-    stop_with_transcript(cx, "HOOK_BYPASS_A_PR_IS_NOT_READY")
+    stop_with_transcript(
+        cx,
+        "HOOK_BYPASS_A_PR_IS_NOT_READY",
+        scan::no_pr_command,
+        "no gh pr create/ready/merge/edit in this session",
+    )
 }
 
 fn verify_before_completion(cx: &Cx) -> Step<Decision> {
-    stop_with_transcript(cx, "HOOK_BYPASS_VERIFY_BEFORE_COMPLETION")
+    stop_with_transcript(
+        cx,
+        "HOOK_BYPASS_VERIFY_BEFORE_COMPLETION",
+        scan::no_code_edit_this_turn,
+        "no code-file edits this turn",
+    )
 }
 
 // ── Registry ────────────────────────────────────────────────────────────────

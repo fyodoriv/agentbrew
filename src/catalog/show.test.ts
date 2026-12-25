@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -322,5 +322,41 @@ describe("showCatalogItem", () => {
       .flat()
       .join(" ");
     expect(calls).toContain("Install the skill");
+  });
+});
+
+describe("showCatalogItem skill preview containment", () => {
+  async function previewOutput(link: (skillDir: string) => string): Promise<string> {
+    const skillDir = join(testDir, "linked-skill");
+    mkdirSync(skillDir, { recursive: true });
+    symlinkSync(link(skillDir), join(skillDir, "SKILL.md"));
+    vi.mocked(loadCatalog).mockReturnValue({
+      ...emptyCatalog,
+      skills: [{ name: "linked-skill", description: "d", source: "fixture", category: "c", recommended: false }],
+    });
+    vi.mocked(getSkillSources).mockReturnValue([{ label: "fixture", path: testDir, scanner: () => [skillDir] }]);
+
+    await showCatalogItem("linked-skill");
+
+    return vi.mocked(console.log).mock.calls.flat().join("\n");
+  }
+
+  it("does not preview a SKILL.md that links out of its skill folder", async () => {
+    const outside = join(testDir, "outside.md");
+    writeFileSync(outside, "outside-content");
+
+    const output = await previewOutput(() => outside);
+
+    expect(output).not.toContain("outside-content");
+    expect(output).toContain("No local SKILL.md found");
+  });
+
+  it("previews a SKILL.md that links to a file inside its skill folder", async () => {
+    const output = await previewOutput((skillDir) => {
+      writeFileSync(join(skillDir, "guide.md"), "inside-content");
+      return "guide.md";
+    });
+
+    expect(output).toContain("inside-content");
   });
 });

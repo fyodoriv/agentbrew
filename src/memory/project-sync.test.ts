@@ -33,6 +33,7 @@ import {
   acquireStoreSyncLock,
   type ProjectMemorySyncLedger,
   readProjectMemorySyncLedger,
+  writeProjectMemorySyncLedger,
 } from "./project-sync-ledger.js";
 
 const tempDirs: string[] = [];
@@ -297,7 +298,17 @@ describe("syncClaudeProjectMemories", () => {
       detail: "tool-error",
       error: "memory_ingest failed: embedding model failed to load",
     });
-    expect(ledger).toMatchObject({ status: "degraded", stores: {} });
+    expect(ledger).toMatchObject({ status: "degraded" });
+    // The store is remembered, but nothing is recorded as synced.
+    expect(Object.values(ledger!.stores)).toEqual([
+      {
+        fingerprint: "",
+        fileCount: 1,
+        chunksStored: 0,
+        projectFolder: expect.any(String),
+        lastSyncedAt: new Date(0).toISOString(),
+      },
+    ]);
     expect(ledger?.lastSuccessfulAt).toBeUndefined();
   });
 
@@ -911,6 +922,72 @@ describe("stale file versions", () => {
 
     await syncClaudeProjectMemories(options);
     expect(contents(rows)).toEqual([own, updated].sort());
+  });
+
+  it.each(["working", "dangling"])("a shared row survives a %s symlink where the project was", async (link) => {
+    const root = fixtureRoot();
+    const projects = join(root, "projects");
+    const shared = long("shared by both projects");
+    const updated = long("updated in alpha");
+    const alpha = writeStore(projects, "-proj-alpha", { "fact.md": shared });
+    const beta = writeStore(projects, "-proj-beta", { "own.md": long("owned by beta") });
+    const service = fakeService();
+    const first = await sync(projects, service.memoryClient);
+    writeFileSync(join(beta, "copy.md"), shared, "utf-8");
+    const moved = join(root, "moved-beta");
+    renameSync(join(projects, "-proj-beta"), moved);
+    symlinkSync(link === "working" ? moved : join(root, "nowhere"), join(projects, "-proj-beta"));
+    writeFileSync(join(alpha, "fact.md"), updated, "utf-8");
+
+    const second = await sync(projects, service.memoryClient, first.ledger);
+
+    expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(service.rows.has(shared)).toBe(true);
+    expect(second.result.results[1]).toMatchObject({ detail: "directory-missing" });
+
+    vi.stubEnv("XDG_STATE_HOME", join(root, "state"));
+    writeProjectMemorySyncLedger(second.ledger);
+    forgetMissingProjectMemoryStore("-proj-beta", { projectsDir: projects });
+    expect(Object.keys(readProjectMemorySyncLedger()!.stores)).toHaveLength(1);
+  });
+
+  it("a shared row survives a moved project whose texts all exist in another project", async () => {
+    const root = fixtureRoot();
+    const projects = join(root, "projects");
+    const shared = long("shared by both projects");
+    const alpha = writeStore(projects, "-proj-alpha", { "fact.md": shared });
+    writeStore(projects, "-proj-beta", { "copy.md": shared });
+    const service = fakeService();
+    const first = await sync(projects, service.memoryClient);
+    expect(first.result.results[1]).toMatchObject({ detail: "not-saved" });
+    renameSync(join(projects, "-proj-beta"), join(root, "moved-beta"));
+    writeFileSync(join(alpha, "fact.md"), long("updated in alpha"), "utf-8");
+
+    const second = await sync(projects, service.memoryClient, first.ledger);
+
+    expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(second.result.results[1]).toMatchObject({ detail: "directory-missing" });
+  });
+
+  it("a shared row survives a full sync with another projects root", async () => {
+    const root = fixtureRoot();
+    const projects = join(root, "projects");
+    const otherRoot = join(root, "other-projects");
+    const shared = long("shared by both projects");
+    const alpha = writeStore(projects, "-proj-alpha", { "fact.md": shared });
+    const beta = writeStore(projects, "-proj-beta", { "own.md": long("owned by beta") });
+    writeStore(otherRoot, "-proj-gamma", { "own.md": long("owned by gamma") });
+    const service = fakeService();
+    const first = await sync(projects, service.memoryClient);
+    const other = await sync(otherRoot, service.memoryClient, first.ledger);
+    writeFileSync(join(beta, "copy.md"), shared, "utf-8");
+    renameSync(join(projects, "-proj-beta"), join(root, "moved-beta"));
+    writeFileSync(join(alpha, "fact.md"), long("updated in alpha"), "utf-8");
+
+    const back = await sync(projects, service.memoryClient, other.ledger);
+
+    expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(back.result.results[1]).toMatchObject({ detail: "directory-missing" });
   });
 
   it("does not pause cleanup for a deleted project that had no memory files", async () => {

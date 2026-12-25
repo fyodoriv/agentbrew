@@ -31,7 +31,8 @@ lives in TASKS.md and git, never only in your context.
 
 ## Step 0: Detect the task backend
 
-Before you touch any task, run the `detect-task-backend` skill.
+Before you touch any task, read `Agentfile.yaml`, then `.agents/tasks.config.yaml`, then
+`.tasksmd.json`, else `TASKS.md` (the `detect-task-backend` skill reads the first two).
 - `tasks-md` (the default): use `TASKS.md` as written below.
 - `github-issues`: never create or edit `TASKS.md`. Use `gh issue` as
   `references/task-backend.md` describes.

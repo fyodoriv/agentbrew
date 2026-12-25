@@ -11,10 +11,13 @@ Read the declaration at the git root. The first one wins:
 `resolveTaskBackend` does steps 1, 2 and 4. It does not read `.tasksmd.json`.
 So when it reports `tasks-md`, check step 3 yourself.
 
-If steps 1 and 2 differ, or a value is invalid, stop and report it.
+If any two files differ, or a value is invalid, stop and report it.
 Do not guess, and do not fall back to `TASKS.md`.
 
 ## What each backend means
+
+When the declaration has `repo:`, add `--repo <repo>` to each `gh` command.
+Without it, you can file in the wrong repository, which can be public.
 
 - `tasks-md`: the queue is `TASKS.md`.
 - `github-issues`: the queue is the open issues with the `tasks.md` label.
@@ -25,5 +28,5 @@ Do not guess, and do not fall back to `TASKS.md`.
   (use the priority the calling skill names). The body carries `ID`,
   `Hypothesis`, `Measurement`, `Success`, `Pivot` and `Anchor` lines.
   `Closes #N` in the PR body closes it.
-- `jira`: the queue is the Jira project. Never create or edit `TASKS.md`.
+- `jira`: the queue is the Jira project in `jira_project:`. Never create or edit `TASKS.md`.
   With no Jira tool, report the task text.

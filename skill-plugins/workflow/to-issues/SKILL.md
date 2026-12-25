@@ -18,7 +18,7 @@ A dependency-ordered list of tasks where each task is:
 
 ## Task Backend
 
-Find the task backend as the `detect-task-backend` skill's `references/declaration-order.md` says (`Agentfile.yaml` comes first). File tasks there; write `TASKS.md` only for `tasks-md`.
+Task backend: `Agentfile.yaml`, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, else `TASKS.md`; if two differ, stop. For `github-issues`, file with `gh issue create --label tasks.md` (`--repo <repo>` if declared), not `TASKS.md`; for `jira`, use `jira_project:`.
 
 ## Step 1: Read the source
 
@@ -63,11 +63,8 @@ Emit in dependency order: blockers first, dependents after.
 
 ## Step 6: Publish
 
-If GitHub is available and the user confirms: create issues using the GitHub
-MCP server. Publish blockers first so real issue numbers can be referenced in
-dependent tasks' "Blocked by" fields.
-
-If no GitHub, write to TASKS.md or the project's task format.
+After the user confirms, publish to the backend found above. Publish blockers
+first so dependent tasks can name real IDs in their "Blocked by" fields.
 
 ---
 

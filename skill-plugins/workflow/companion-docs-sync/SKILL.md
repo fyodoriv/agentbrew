@@ -50,7 +50,7 @@ Highlights:
 
 ## Task Backend
 
-Find the task backend as the `detect-task-backend` skill's `references/declaration-order.md` says (`Agentfile.yaml` comes first). File findings there; write `TASKS.md` only for `tasks-md`.
+Task backend: `Agentfile.yaml`, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, else `TASKS.md`; if two differ, stop. For `github-issues`, file findings with `gh issue create --label tasks.md` (`--repo <repo>` if declared), not `TASKS.md`; for `jira`, use `jira_project:`.
 
 ## Process
 

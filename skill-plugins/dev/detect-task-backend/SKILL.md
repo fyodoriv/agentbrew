@@ -56,7 +56,7 @@ Validation is part of the contract:
 
 ## Declaration order
 
-Other skills follow [references/declaration-order.md](references/declaration-order.md). It also covers `.tasksmd.json`.
+Use `Agentfile.yaml`, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, else `tasks-md`. See [details](references/declaration-order.md).
 
 ## See also
 

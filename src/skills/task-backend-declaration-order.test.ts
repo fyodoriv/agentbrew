@@ -20,13 +20,32 @@ describe("skill texts read the task backend from Agentfile.yaml first", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("keeps the whole order in the owner text", () => {
-    const owner = read("dev/detect-task-backend/references/declaration-order.md");
-    const order = ["`Agentfile.yaml`", "`.agents/tasks.config.yaml`", "`.tasksmd.json`", "`tasks-md`"].map((term) =>
-      owner.indexOf(term),
+  // The `detect-task-backend` skill is not installed everywhere (#2770), so each text carries the order.
+  it.each([
+    "dev/detect-task-backend/SKILL.md",
+    "workflow/companion-competitor-watch/SKILL.md",
+    "workflow/companion-docs-sync/SKILL.md",
+    "workflow/companion-skill-curate/SKILL.md",
+    "workflow/companion-task-groom/SKILL.md",
+    "workflow/companion-test-gaps/SKILL.md",
+    "workflow/grind/SKILL.md",
+    "workflow/grind/references/task-backend.md",
+    "workflow/grind/references/the-loop.md",
+    "workflow/project-audit/SKILL.md",
+    "workflow/sweep/SKILL.md",
+    "workflow/sweep/references/process.md",
+    "workflow/sweep/references/task-backend.md",
+    "workflow/task-command-center/SKILL.md",
+    "workflow/to-issues/SKILL.md",
+  ])("%s gives the full order", (path) => {
+    expect(read(path)).toMatch(
+      /`Agentfile\.yaml`,\s+then\s+`\.agents\/tasks\.config\.yaml`,\s+then\s+`\.tasksmd\.json`,\s+else\s+`(TASKS\.md|tasks-md)`/,
     );
-    expect(order.every((index) => index > -1)).toBe(true);
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(read("dev/detect-task-backend/SKILL.md")).toContain("references/declaration-order.md");
+  });
+
+  it("tells the owner text to honor the declared repository and Jira project", () => {
+    const owner = read("dev/detect-task-backend/references/declaration-order.md");
+    expect(owner).toContain("`--repo <repo>`");
+    expect(owner).toContain("`jira_project:`");
   });
 });

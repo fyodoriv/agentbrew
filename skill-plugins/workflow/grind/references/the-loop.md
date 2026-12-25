@@ -119,7 +119,7 @@ Store: `dev_server_cmd`, `dev_server_port`, `production_url` (if any).
 
 ### Task Backend Detection
 
-Find the task backend as the `detect-task-backend` skill's `references/declaration-order.md` says (`Agentfile.yaml` comes first).
+Task backend: `Agentfile.yaml`, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, else `TASKS.md`; if two differ, stop.
 
 - `github-issues`: list, claim, file and close tasks as [task-backend.md](task-backend.md) says.
 - `tasks-md`: follow the standard TASKS.md format and the workflow in AGENTS.md.

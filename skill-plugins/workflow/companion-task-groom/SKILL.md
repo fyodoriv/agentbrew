@@ -42,7 +42,7 @@ Highlights:
 
 ### Step 0: Detect task backend
 
-Find the task backend as the `detect-task-backend` skill's `references/declaration-order.md` says (`Agentfile.yaml` comes first). Unless it is `tasks-md`, skip this skill: grooming applies to `TASKS.md` only.
+Task backend: `Agentfile.yaml`, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, else `TASKS.md`; if two differ, stop. Unless it is `TASKS.md`, skip this skill.
 
 ### Step 1: Pre-flight
 

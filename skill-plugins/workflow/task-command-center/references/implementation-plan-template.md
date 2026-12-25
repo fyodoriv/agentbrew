@@ -9,7 +9,7 @@ Contents:
 - [5. Numbered work breakdown](#5-numbered-work-breakdown)
 - [6. Rollout, security, and regression coverage](#6-rollout-security-and-regression-coverage)
 
-Use this reference after reading `writing-plans` for a command-center plan that
+Use this reference after reading `writing-plans` (if installed) for a command-center plan that
 spans hosts, repositories, state boundaries, or a shared product document.
 Keep product commitments in **Product contract (immutable)** and put this
 implementation detail in **Engineering guidance (dynamic)**.

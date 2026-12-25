@@ -20,7 +20,7 @@ describe("agentbrew-add-skill skill contract", () => {
       'Use when the user says "add a',
       'skill", "install skill", or "I want all agents to have X".',
       "Don't use for",
-      "creating skills from scratch (use Anthropic skill-creator or Superpowers writing-skills).",
+      "creating skills from scratch (use Anthropic skill-creator or Superpowers writing-skills, if installed).",
       "Add a skill source so agentbrew tracks and syncs it to every agent.",
       "One",
       "registration = all agents get the skill on next sync.",

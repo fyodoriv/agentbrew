@@ -11,7 +11,7 @@ description: >
   user stops it. Use when the user says "companion mode", "work in
   parallel", "help in the background while X works", or launches a second
   session on an active repo. Don't use for fixing bugs, implementing
-  features, or any work that edits source code (use writing-plans / systematic-debugging
+  features, or any work that edits source code (use writing-plans if installed / systematic-debugging
   instead).
 argument-hint: "[--workspace path] [--worker-repo name] [--lanes docs,tests,competitors,tasks,skills] [--exclude-repos name,...]"
 triggers:
@@ -43,8 +43,8 @@ right sub-skill via a subagent, and repeat until told to stop.
 | Just check competitors, no loop | `companion-competitor-watch` |
 | Just lint and groom TASKS.md | `companion-task-groom` |
 | Just audit the skill catalog | `companion-skill-curate` |
-| Audit a single repo deeply (writes to code allowed) | `project-audit` |
-| Find sweepable improvements in one repo | `sweep` |
+| Audit a single repo deeply (writes to code allowed) | `project-audit` (if installed) |
+| Find sweepable improvements in one repo | `sweep` (if installed) |
 | Autonomous implement loop (worker mode, NOT companion) | `grind` |
 
 ## Safety Rules — do not skip
@@ -58,7 +58,7 @@ debugging time, branch resets, and trust. Obey these rules without exception.
    behavior. If you find a bug, file a `TASKS.md` entry — never patch it.
 2. **Allow-list for writes.** You may write to:
    - `TASKS.md` — atomic per-section appends only (see Append Discipline)
-   - `TASKS-AUDIT.md` — per-session staging buffer if `sweep` semantics apply
+   - `TASKS-AUDIT.md` — per-session staging buffer when the `sweep` skill is installed
    - `<COMPETITOR_DIR>/<NAME>.md` — new file or whole-file rewrite of an
      existing competitor doc (`companion-competitor-watch` detects the dir)
    - `docs/research/<topic>.md` — new file under research

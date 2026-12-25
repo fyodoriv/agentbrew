@@ -5,7 +5,7 @@ description: >
   agentbrew user sees it. Use when the user says "add to the catalog", "add a
   company plugin entry", "ship this skill to every company-plugin user", or "PR a new source
   into agentbrew". Don't use for adding a skill to your own setup (use
-  agentbrew-add-skill) or creating a skill from scratch (use Anthropic skill-creator or Superpowers writing-skills).
+  agentbrew-add-skill) or creating a skill from scratch (use Anthropic skill-creator or Superpowers writing-skills, if installed).
 ---
 
 ## Preflight: duplicates, conflicts, pins

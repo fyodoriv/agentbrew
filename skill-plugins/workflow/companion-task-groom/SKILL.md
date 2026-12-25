@@ -34,7 +34,7 @@ Highlights:
 - **You may NOT reorder tasks.** Priority order matters to the worker.
 - **You may append** new P3 tasks via atomic `printf >>` style.
 - **You may overwrite `TASKS-AUDIT.md`** if the project uses it (e.g.
-  the `sweep` skill conventions).
+  the `sweep` skill conventions, if installed).
 - Skip the lane entirely if the worker's active list contains
   `TASKS.md` — the worker is editing it now and an append might race.
 
@@ -210,7 +210,7 @@ format:
 
 > Staging buffer from `companion-task-groom` on <YYYY-MM-DD>.
 > The companion-researcher umbrella drains this into TASKS.md P3 at
-> session end if the `sweep` convention is active here.
+> session end if the `sweep` convention (if installed) is active here.
 
 ## P3
 

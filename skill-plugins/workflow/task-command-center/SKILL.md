@@ -7,7 +7,7 @@ description: >
   plus a Jira epic and children while separating immutable product contracts from dynamic
   engineering guidance. Use when starting or refreshing non-trivial work that spans docs,
   tickets, and code. Don't use for a single-ticket ship with no shared docs hub, pure planning
-  without a docs hub (use writing-plans), throwaway design spikes without a command center (use
+  without a docs hub (use writing-plans, if installed), throwaway design spikes without a command center (use
   prototype), or session entry alone (load-project-context).
 ---
 
@@ -19,16 +19,16 @@ Orchestrates **command center + dry-run + execute** for initiative-scale product
 
 **Yes:** TASKS.md claim; Jira epic/tickets; Slack/Drive-driven multi-repo initiative; "command center" / "plan then dry run"; intake + docs + implementation.
 
-**No:** read-only Q&A; single-ticket ship with no shared docs hub; planning only (`plan`); throwaway spike (`prototype`); session entry only (`load-project-context`).
+**No:** read-only Q&A; single-ticket ship with no shared docs hub; planning only (`plan`); throwaway spike (`prototype`, if installed); session entry only (`load-project-context`).
 
 ## Related skills
 
 | Phase | Skill |
 |-------|-------|
 | 0 | `load-project-context` |
-| 1 | `markdown-for-gdoc`; Jira and Drive MCP tools |
-| 3 | `writing-plans` |
-| 4 | `prototype` |
+| 1 | `markdown-for-gdoc`, if installed; Jira and Drive MCP tools |
+| 3 | `writing-plans`, if installed |
+| 4 | `prototype`, if installed |
 | 5 | Repo delivery and verification skills |
 | Browser | `sso-background-work`, `browser-tasks` |
 
@@ -143,7 +143,7 @@ Gitignore worktree-root **`TASKS.md`**. Layout: `README.md`, `AGENTS.md`, `SYNC-
 
 ## Phase 3 — Plan
 
-Before authoring, read **`writing-plans`** and
+Before authoring, read **`writing-plans`**, if installed, and
 [`references/implementation-plan-template.md`](references/implementation-plan-template.md).
 Assigned tickets → **`plans/implementation-plan.md`**. Start with the overall
 goal, vision, and why the work matters; then record the decision and
@@ -164,7 +164,7 @@ versioned host-to-surface context, validation, and refresh behavior.
 | Path | `~/apps/{repo}-dry-run` |
 | Branch | `spike/{project}-dry-run` |
 
-Loop: spike (`prototype`) → verify → update `plans/dry-run-log.md` + plan. **Do not** merge spikes to `master` or ship product code from command-center branch. When the dry-run worktree needs the main checkout's dependencies: `ln -sf ../{repo}/node_modules node_modules`.
+Loop: spike (throwaway code; `prototype`, if installed) → verify → update `plans/dry-run-log.md` + plan. **Do not** merge spikes to `master` or ship product code from command-center branch. When the dry-run worktree needs the main checkout's dependencies: `ln -sf ../{repo}/node_modules node_modules`.
 
 ## Phase 5 — Execute
 

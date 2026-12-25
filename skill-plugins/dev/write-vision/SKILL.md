@@ -8,9 +8,9 @@ description: >
   feature PR and sharp enough to accept or reject that PR by reading only itself.
   Use for new projects that need a VISION.md, or to overhaul an existing one
   when the strategic picture has shifted (new competitor, user-count change,
-  ecosystem consolidation). Don't use for code-level bugs (use project-audit),
-  one-shot strategic analysis with no durable output (use strategic-review),
-  or single-feature breakdown (use writing-plans).
+  ecosystem consolidation). Don't use for code-level bugs (use project-audit, if installed),
+  one-shot strategic analysis with no durable output (use strategic-review, if installed),
+  or single-feature breakdown (use writing-plans, if installed).
 ---
 
 ## Role
@@ -74,7 +74,7 @@ Vision doc template (market scan table, delegate/contribute/absorb per competito
   contribute verdict must have a concrete task. A vision without execution
   is aspirational.
 - **Do NOT mix review and vision.** If the user wants a review of an existing
-  project's architecture, run `strategic-review` first. If they want a
+  project's architecture, run `strategic-review` first, if installed. If they want a
   durable, decision-framework vision, run this skill.
 - **Do NOT let the vision grow past ~500 lines for a large project or ~200
   lines for a small one.** Conciseness is a feature — the doc must be

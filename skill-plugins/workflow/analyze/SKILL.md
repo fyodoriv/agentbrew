@@ -7,7 +7,7 @@ description: >
   outputs a report and offers remediation suggestions only after user approval.
   Use when artifacts exist but their consistency is in doubt. Don't use for
   resolving ambiguities by asking the user (ask them directly), creating any of the
-  artifacts (use writing-plans or spec-driven-development), or reviewing code diffs (use requesting-code-review).
+  artifacts (use writing-plans or spec-driven-development, if installed), or reviewing code diffs (use requesting-code-review, if installed).
 ---
 
 # Analyze

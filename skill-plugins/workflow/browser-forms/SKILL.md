@@ -5,7 +5,7 @@ description: >
   the sensitive step, and hand off with numbered final steps per tab. Use when a
   task needs a web form, a settings page, a sign-up, an API token, or a secret
   entered on a site. Don't use for browser test automation (use
-  playwright-best-practices) or reading pages only.
+  playwright-best-practices, if installed) or reading pages only.
 ---
 
 # Browser forms

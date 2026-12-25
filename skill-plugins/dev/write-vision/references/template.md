@@ -13,10 +13,10 @@ reappears the day the user base grows past one — name that threshold.
 
 | This skill | Not this skill |
 |---|---|
-| Produces durable `docs/VISION.md` | One-time analysis document (use `strategic-review`) |
-| Articulates per-competitor delegate/contribute/absorb verdicts | Code-level task generation (use `project-audit`) |
-| Defines the permanent scope and the triggers that shrink it | Single-feature breakdown (use `writing-plans`) |
-| Works for new projects AND existing ones whose strategy shifted | PR-level review (use `requesting-code-review`) |
+| Produces durable `docs/VISION.md` | One-time analysis document (use `strategic-review`, if installed) |
+| Articulates per-competitor delegate/contribute/absorb verdicts | Code-level task generation (use `project-audit`, if installed) |
+| Defines the permanent scope and the triggers that shrink it | Single-feature breakdown (use `writing-plans`, if installed) |
+| Works for new projects AND existing ones whose strategy shifted | PR-level review (use `requesting-code-review`, if installed) |
 | Forces the 80%+ overlap test on every competitor | Pure architectural review of an in-house codebase |
 
 ## Phase 0 — Project identity
@@ -265,7 +265,7 @@ After producing `docs/VISION.md`:
    the repo convention requires one.
 2. **Commit TASKS.md additions separately**: `chore(tasks): add delegation +
    contribution tasks flowing from vision`.
-3. **Do NOT delete the vision doc.** Unlike `strategic-review`, this skill
+3. **Do NOT delete the vision doc.** Unlike `strategic-review` (if installed), this skill
    produces a durable artifact. The vision is the source of truth for
    every future feature decision.
 4. **Offer a PR**: if the repo uses PR workflows, create a draft PR and hand

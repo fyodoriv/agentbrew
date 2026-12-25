@@ -10,7 +10,7 @@ description: >
   usefulness", "make it look modern", "iterate on the UI until it
   scores N", before shipping a page, and before building or reshaping any UI (build to its comfort
   budget from the start). Don't use for one Lighthouse run alone (use web-quality-audit) or for
-  creative direction from scratch (use hallmark).
+  creative direction from scratch (use hallmark, if installed).
 ---
 
 # UI and UX rankings

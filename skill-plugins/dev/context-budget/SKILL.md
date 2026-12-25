@@ -3,14 +3,14 @@ name: context-budget
 description: >
   Investigate agentbrew context budget using automated metrics.
   Use when the user asks about context size, token budget, trimming shared rules,
-  ccusage, session-report, or optimizing always-on agent config. Triggers on
+  ccusage, session-report (if installed), or optimizing always-on agent config. Triggers on
   "context budget", "token audit", "measure context", "why is context full",
   or before claiming a TASKS.md trim/token task.
 ---
 
 # context-budget
 
-Automated measurement for **static config** (agentbrew lint, projected deployed rules) and **optional runtime** (ccusage, openusage, session-report). There is **no API** for an IDE context meter; cite `latest.json` instead of guessing.
+Automated measurement for **static config** (agentbrew lint, projected deployed rules) and **optional runtime** (ccusage, openusage, session-report if installed). There is **no API** for an IDE context meter; cite `latest.json` instead of guessing.
 
 ## Investigation workflow (run in order)
 
@@ -41,7 +41,7 @@ Automated measurement for **static config** (agentbrew lint, projected deployed 
    ```bash
    bunx ccusage weekly
    # multi-provider daily (OpenRouter, quotas): openusage daily --json
-   # or: session-report skill for HTML transcript analysis (~/.claude/projects)
+   # or, if installed, the session-report skill for HTML transcript analysis (~/.claude/projects)
    ```
 
 5. **Optional repo token tree (Repomix — no install required via npx)**
@@ -72,7 +72,7 @@ Automated measurement for **static config** (agentbrew lint, projected deployed 
 | MCP/skills/agents inventory | snapshot `inventory.*` | Yes |
 | Claude session usage | ccusage / openusage JSON | Optional (graceful skip) |
 | Repo file token tree | Repomix `--token-count-tree` | Optional (`scripts/audit-context-tree.sh`) |
-| Transcript deep-dive | session-report skill | Manual invoke |
+| Transcript deep-dive | session-report skill, if installed | Manual invoke |
 
 ## Recurring cadence
 
@@ -106,7 +106,7 @@ SessionStart hook warns automatically when headroom is low (even if measurement 
 
 ## Constraints
 
-- **GET, don't build** — use ccusage, openusage, session-report, and Repomix; do not write custom JSONL parsers or dashboards.
+- **GET, don't build** — use ccusage, openusage, session-report (if installed), and Repomix; do not write custom JSONL parsers or dashboards.
 - **Optional skill validation** — invoke the `skill-validator` skill before growing built-in skills; `agentbrew lint` remains the CI gate.
 - **Do not guess token counts** — cite `latest.json` or fresh `agentbrew measure context` output.
 - **Trim via TASKS.md** — large sections need explicit trim tasks (e.g. `trim-shared-rules-md-to-under-8k-tokens`), not drive-by deletes.

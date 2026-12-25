@@ -99,7 +99,7 @@ where context is not already loaded from this session.
 ## Relationship to other skills
 
 - `next-task` — picks a task from `TASKS.md`. Run this AFTER `load-project-context` so the picked task is evaluated against VISION + user-story context.
-- `project-audit` — audits the project for issues. The audit is more accurate when canonical docs are loaded.
+- `project-audit` (if installed) — audits the project for issues. The audit is more accurate when canonical docs are loaded.
 - `plan` — breaks features into spec + tasks. Loaded canonical context is the input to `plan`.
 - `companion-docs-sync` — checks doc drift against implementation. Uses the same canonical doc set.
-- `strategic-review` — deep strategic review of a project. Requires canonical docs to be loaded.
+- `strategic-review` (if installed) — deep strategic review of a project. Requires canonical docs to be loaded.

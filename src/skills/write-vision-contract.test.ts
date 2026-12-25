@@ -26,8 +26,8 @@ describe("write-vision skill contract", () => {
   it("pins decision-framework role, doctrines, and wrong-tool boundaries", () => {
     requireTerms(skillText, [
       "name: write-vision",
-      /Don't use for code-level bugs \(use project-audit\)/,
-      /one-shot strategic analysis with no durable output \(use strategic-review\)/,
+      /Don't use for code-level bugs \(use project-audit, if installed\)/,
+      /one-shot strategic analysis with no durable output \(use strategic-review, if installed\)/,
       "## The four non-negotiable doctrines",
       "Delegate → Contribute → Absorb",
       "Permanent scope = ecosystem gaps",

@@ -5,18 +5,18 @@ description: >
   five `git log` commands (churn, bus factor, bug clusters, velocity, firefighting), then
   cross-references the top-churn list with the bug-keyword list to surface the highest-risk
   files first. Use at the start of any audit, sweep, strategic review, or onboarding session.
-  Don't use for code review (use `requesting-code-review`), implementing fixes (use `writing-plans`), or a visual UX audit.
+  Don't use for code review (use `requesting-code-review`, if installed), implementing fixes (use `writing-plans`, if installed), or a visual UX audit.
 ---
 
 ## When to use this skill
 
 - **Onboarding to an unfamiliar repo** — produces a 5-minute high-signal map of where the bugs live, who owns the code, and whether the team is in firefighting mode.
-- **Before any audit / sweep / strategic review** — `project-audit`, `sweep`, and `strategic-review` invoke this skill as Step 0 so they spend their reading budget on the highest-risk files instead of arbitrary ones.
+- **Before any audit / sweep / strategic review** — `project-audit`, `sweep`, and `strategic-review`, if installed, invoke this skill as Step 0 so they spend their reading budget on the highest-risk files instead of arbitrary ones.
 - **When asked "where do we have the most pain?"** — the churn × bug-keyword cross-reference is the most actionable single artifact a 5-minute git read can produce.
 
 ## When NOT to use this skill
 
-- **You're reviewing one PR** — use `requesting-code-review`. The single-PR diff is the right surface; history is noise.
+- **You're reviewing one PR** — use `requesting-code-review`, if installed. The single-PR diff is the right surface; history is noise.
 - **You already know the file** — go read it. Don't run the diagnostic for a one-line change.
 - **You're tied to a flaky test or a specific exception** — use `debug`. History is the wrong tool for "why does THIS test fail right now?".
 - **The repo has < 50 commits** — the signal floor is too high. Just read the code.
@@ -29,7 +29,7 @@ The article's most-actionable claim, which the rest of this skill operationalize
 
 > Take the top 5 from churn and intersect with the top 20 from bug clusters. Files on **both** lists are the highest-risk code in the repo — they keep breaking and keep getting patched.
 
-That intersection is the single most useful output of a 5-minute git read. Every other audit / sweep / strategic-review skill in this repo references this skill's output as their starting point.
+That intersection is the single most useful output of a 5-minute git read. Every other audit / sweep / strategic-review skill in this repo (if installed) references this skill's output as their starting point.
 
 ## Step 0 — Determine the working directory
 
@@ -119,11 +119,11 @@ bug_top20=$(git log -i -E --grep="fix|bug|broken" --name-only --format='' --sinc
 comm -12 <(echo "$churn_top5" | sort) <(echo "$bug_top20" | sort)
 ```
 
-This output is the seed for `project-audit` Step 1, `sweep` Step 0.5, and `strategic-review` Phase 1.1.
+This output is the seed for `project-audit` Step 1, `sweep` Step 0.5, and `strategic-review` Phase 1.1, if installed.
 
 ## Caveats — read these before trusting the output
 
-The signal is high but not perfect. The article calls these out and they're easy to miss; address every one in your written output (or your `project-audit` / `sweep` / `strategic-review` deliverable):
+The signal is high but not perfect. The article calls these out and they're easy to miss; address every one in your written output (or your `project-audit` / `sweep` / `strategic-review` deliverable, if installed):
 
 1. **Squash-merge compresses authorship.** If the repo merges via squash, `git shortlog` reflects the **merger** of each PR, not the actual author. A 1-name shortlog could be 1 person OR 50 contributors all being squash-merged by one maintainer. **Ask before drawing conclusions.** Indicators: `.github/PULL_REQUEST_TEMPLATE.md` mentions squash; `gh pr list --state merged --limit 10 --json headRefName,mergeCommit` shows single-commit merges; `git log --oneline | head -20` shows messages of the form `fix: X (#123)` with no Co-Authored-By line.
 
@@ -183,7 +183,7 @@ Top 5 churn ∩ top 20 bug clusters: `src/cli.ts`, `src/catalog.yaml`, `src/heal
 
 (`src/types.ts` is in top-5 churn but only 16 bug-keyword commits — not in top 20 bug-clusters. Read this as: high churn is structural, not bug-driven; type evolution is healthy.)
 
-This intersection is exactly what `project-audit` Step 1, `sweep` Step 0.5, and `strategic-review` Phase 1.1 use as their starting context. See those skills' Step 0 / Phase 1.1 sections for how the output flows into the rest of an audit.
+This intersection is exactly what `project-audit` Step 1, `sweep` Step 0.5, and `strategic-review` Phase 1.1, if installed, use as their starting context. See those skills' Step 0 / Phase 1.1 sections for how the output flows into the rest of an audit.
 
 ## What to do with the output
 
@@ -199,8 +199,8 @@ This skill produces signal. It doesn't produce decisions — those are still the
 
 ## See also
 
-- [`project-audit`](../project-audit/SKILL.md) — the first step of that audit reads this skill's output.
-- [`sweep`](../sweep/SKILL.md) — Step 0.5 (Diagnostic snapshot) calls this skill.
-- [`strategic-review`](../strategic-review/SKILL.md) — Phase 1.1 (Project Identity) extends with the velocity + firefighting signals.
+- [`project-audit`](../project-audit/SKILL.md) (if installed) — the first step of that audit reads this skill's output.
+- [`sweep`](../sweep/SKILL.md) (if installed) — Step 0.5 (Diagnostic snapshot) calls this skill.
+- [`strategic-review`](../strategic-review/SKILL.md) (if installed) — Phase 1.1 (Project Identity) extends with the velocity + firefighting signals.
 - Source article: [The Git Commands I Run Before Reading Any Code](https://piechowski.io/post/git-commands-before-reading-code/) (Ally Piechowski, 2026-04-08).
 - Background research: [_Use of Relative Code Churn Measures to Predict System Defect Density_](https://www.microsoft.com/en-us/research/publication/use-of-relative-code-churn-measures-to-predict-system-defect-density/) (Microsoft Research, 2005); _Your Code as a Crime Scene_ (Adam Tornhill, 2015).

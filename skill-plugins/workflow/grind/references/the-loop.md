@@ -219,7 +219,7 @@ actionable — decompose it in Phase 4, don't sweep around it.
 
 ### Phase 3: SWEEP (only when queue has no actionable tasks)
 
-Run a read-only audit using the sweep skill's 8-tier structure. Launch parallel subagents:
+Run a read-only audit with the 8-tier structure below (the `sweep` skill, if installed, has more detail). Launch parallel subagents:
 
 | Tier | Name | Focus | Priority |
 |------|------|-------|----------|
@@ -232,7 +232,7 @@ Run a read-only audit using the sweep skill's 8-tier structure. Launch parallel 
 | 7 | DX & UX | Error messages, CLI help, output consistency, accessibility | P1 |
 | 8 | Vision alignment | User story gaps, competitive edge, feature completeness | P1 |
 
-**Tier-specific guidance** (commonly missed checks — see `sweep` and `project-audit` for full lists):
+**Tier-specific guidance** (commonly missed checks — see `sweep` and `project-audit` for full lists, if installed):
 
 - **T2 Stability**: Check for these production stability patterns — they apply to any codebase. Check: silent `catch {}` blocks (every catch must log or propagate), string-based error classification (use typed errors, not regex on messages), missing pre-condition checks before expensive operations, inconsistent error handling across parallel code paths (5 retry paths where just 2 verify health first = bug), fire-and-forget async (`void asyncFn()` without `.catch()`), resource leaks (unclosed handles, unreaped child processes, `buf += chunk` without cap, `on(` without `off(`), unbounded growth (log files, queues, caches without rotation/eviction), missing timeouts on ALL external calls (HTTP, exec, OS commands), crash-retry loops without health checks between attempts, missing validation gates between pipeline stages, shallow `isAvailable()` checks that don't test auth/connectivity, and graceful shutdown issues (double-shutdown race, no hard timeout, active work not stopped).
 - **T3 Tests**: Flag files with no test file, assertion density < 2/test, flaky indicators (`setTimeout` in tests, date-dependent assertions, order-dependent tests), and mock overuse (mocking so deep the test verifies nothing real).

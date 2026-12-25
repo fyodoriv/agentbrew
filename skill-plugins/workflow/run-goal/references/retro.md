@@ -117,9 +117,9 @@ the full suite, run `wc -l` on each edited SKILL.md and the skill's own test
 files (`npx vitest run src/skills/<skill>-*.test.ts`). Then run the full
 suite once.
 
-### Evals with skill-creator in a goal run
+### Evals with skill-creator in a goal run, if installed
 
-The third-party `skill-creator` skill (anthropics/skills) assumes a human in
+The third-party `skill-creator` skill (anthropics/skills, if installed) assumes a human in
 the loop. In a goal run:
 
 - Skip the review viewer wait. Its loop opens `generate_review.py` and waits

@@ -1004,26 +1004,75 @@ function missingSkillReason(state: AgentBrewState | undefined, plan: SkillsPlan,
     return skipped?.reason ?? "sync could not link it into any agent";
   }
   const listed = (state?.sources ?? []).find((source) => source.skillsInstalled.includes(name));
-  if (listed) return `its source ${redactUrlCredentials(listed.url)} has no copy of it`;
+  if (listed) return `sync did not deploy it from its source ${redactUrlCredentials(listed.url)}`;
   const entry = loadCatalog().skills.find((skill) => skill.name === name);
   if (entry) return `the install from ${redactUrlCredentials(entry.source)} did not finish`;
-  return "no catalog entry or built-in skill has this name, and no source installed it";
+  return "no catalog skill or built-in skill has this name, and no source installed it";
+}
+
+/** The `name:` in a skill folder's SKILL.md, when it has one. */
+function declaredSkillName(skillPath: string): string | undefined {
+  try {
+    const fmMatch = readFileSync(join(skillPath, "SKILL.md"), "utf-8").match(/^---\n([\s\S]*?)\n---\n/);
+    const parsed = fmMatch ? (yaml.load(fmMatch[1]) as { name?: unknown } | null) : undefined;
+    return typeof parsed?.name === "string" ? parsed.name : undefined;
+  } catch (e) {
+    logSkipped("sync/skills-sync/declaredSkillName", e);
+    return undefined;
+  }
+}
+
+/** Every name the skill folders in `directory` answer to: folder names and `name:` lines. */
+function skillNamesIn(directory: string): string[] {
+  if (!existsSync(directory)) return [];
+  try {
+    return readdirSync(directory).flatMap((entry) => {
+      const path = join(directory, entry);
+      if (!existsSync(join(path, "SKILL.md"))) return [];
+      return [entry, declaredSkillName(path) ?? entry];
+    });
+  } catch (e) {
+    logSkipped("sync/skills-sync/skillNamesIn", e);
+    return [];
+  }
+}
+
+/** True when the skill moved to a Claude plugin that is installed. */
+function providedByClaudePlugin(state: AgentBrewState | undefined, name: string): boolean {
+  const catalogSources = loadCatalog()
+    .skills.filter((skill) => skill.name === name)
+    .map((skill) => ({ url: skill.source, type: "github" }) as Source);
+  const conversion = [...(state?.sources ?? []), ...catalogSources]
+    .map((source) => recordedSkillConversion(source, name))
+    .find((found) => found !== undefined);
+  if (!conversion) return false;
+  try {
+    const path = expandHome("~/.claude/plugins/installed_plugins.json");
+    return Boolean(JSON.parse(readFileSync(path, "utf-8")).plugins?.[conversion.plugin]);
+  } catch (e) {
+    logSkipped("sync/skills-sync/providedByClaudePlugin", e);
+    return false;
+  }
 }
 
 /**
- * Requested skills that are in no agent's skill folder after sync (#2776).
- * It reads the disk, so a skill that did deploy is never named. Skills the
- * person turned off do not count.
+ * Requested skills that are in no agent's skill folder, nor the project's
+ * `.claude/skills`, nor an installed Claude plugin (#2776). It reads the disk,
+ * so a skill that did deploy is never named. Skills the person turned off do
+ * not count. Null when no agent is detected, so nothing can be checked.
  */
 export function findRequestedSkillsNotDeployed(
   state: AgentBrewState | undefined,
   requested: readonly string[],
-): MissingSkill[] {
+): MissingSkill[] | null {
   const plan = planSkillsSync(state, requested);
-  if (!plan) return [];
+  if (!plan) return null;
   const off = offSkillKeys(state);
+  const folders = [...plan.deployTargets.map((target) => target.skillsDir), join(process.cwd(), ".claude", "skills")];
+  const present = new Set(folders.flatMap(skillNamesIn));
   const isDeployed = (name: string): boolean =>
-    plan.deployTargets.some((target) => existsSync(join(target.skillsDir, name, "SKILL.md"))) ||
+    present.has(name) ||
+    providedByClaudePlugin(state, name) ||
     (loadCatalog().skills.some((skill) => skill.name === name && skill.source === ORCA_SKILL_SOURCE) &&
       existsSync(orcaSkillPath(name)));
   return [...new Set(requested)]

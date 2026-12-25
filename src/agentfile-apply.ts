@@ -269,20 +269,21 @@ function normalizeAgentfileSourceUrl(sourceUrl: string, baseDir: string): string
   return sourceUrl;
 }
 
+/** True when a `skills:` name is a catalog skill or a built-in one. */
+export function isKnownAgentfileSkill(name: string): boolean {
+  const agentBrewDir = process.env.AGENTBREW_DIR ?? resolve(join(fileURLToPath(import.meta.url), "..", ".."));
+  return (
+    loadCatalog().skills.some((skill) => skill.name === name) ||
+    existsSync(join(agentBrewDir, "skill-plugins", "dev", name, "SKILL.md"))
+  );
+}
+
 /** Collect catalog skills from Agentfile that need installing. */
 function collectAgentfileSkills(agentfile: { skills?: string[] }, quiet: boolean): string[] {
-  if (!agentfile.skills) return [];
-
-  const catalog = loadCatalog();
-  const catalogSkillNames = new Set(catalog.skills.map((s) => s.name));
-  const agentBrewDir = process.env.AGENTBREW_DIR ?? resolve(join(fileURLToPath(import.meta.url), "..", ".."));
-  const builtinSkillRoot = join(agentBrewDir, "skill-plugins", "dev");
   const result: string[] = [];
 
-  for (const skillName of agentfile.skills) {
-    if (catalogSkillNames.has(skillName)) {
-      result.push(skillName);
-    } else if (existsSync(join(builtinSkillRoot, skillName, "SKILL.md"))) {
+  for (const skillName of agentfile.skills ?? []) {
+    if (isKnownAgentfileSkill(skillName)) {
       result.push(skillName);
     } else if (!quiet) {
       console.warn(chalk.yellow(`  ⚠ Unknown skill in Agentfile: ${skillName}`));

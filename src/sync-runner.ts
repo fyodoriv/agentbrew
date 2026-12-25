@@ -15,9 +15,10 @@ import { syncHooks } from "./sync/hooks-sync.js";
 import { syncInstructions } from "./sync/instructions-sync.js";
 import { linkedWorktreeToSkip, linkedWorktreeWarning } from "./sync/linked-worktree.js";
 import { syncMcpServers } from "./sync/mcp-sync.js";
+import { warnMissingSkills } from "./sync/missing-skills.js";
 import { syncModels } from "./sync/model-sync.js";
 import { syncRules } from "./sync/rules-sync.js";
-import { findRequestedSkillsNotDeployed, syncSkillsOrThrow } from "./sync/skills-sync.js";
+import { syncSkillsOrThrow } from "./sync/skills-sync.js";
 import {
   formatSoftUpdateSummary,
   isAgentbrewProvidedSkillSource,
@@ -39,6 +40,8 @@ interface SyncRunnerOptions {
   /** False when `--no-prune` is set: the explicit Agentfile preview must not prune state. */
   authoritative?: boolean;
   syncModules?: readonly string[];
+  /** Skills listed by an Agentfile the caller applied, to check after sync. */
+  requestedSkills?: readonly string[];
 }
 
 interface PreparedSync {
@@ -70,7 +73,10 @@ function checksSkillsAfterSync(options: SyncRunnerOptions | undefined): boolean 
   return (options?.installAgentfileItems ?? true) && !options?.dryRun;
 }
 
-function requestedSkillsOf(checks: boolean, ...results: Array<ApplyAgentfileResult | undefined>): string[] {
+function requestedSkillsOf(
+  checks: boolean,
+  ...results: Array<{ requestedSkills?: readonly string[] } | undefined>
+): string[] {
   return checks ? results.flatMap((result) => result?.requestedSkills ?? []) : [];
 }
 
@@ -225,7 +231,8 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
 
   prepareSkillContentBeforeSync(options?.syncModules, dryRun);
 
-  return { virtualState, requestedSkills: requestedSkillsOf(checksSkills, globalResult, projectResult) };
+  const applied = [globalResult, projectResult, { requestedSkills: options?.requestedSkills }];
+  return { virtualState, requestedSkills: requestedSkillsOf(checksSkills, ...applied) };
 }
 
 async function runWithPreparedState<T>(options: SyncRunnerOptions | undefined, fn: () => Promise<T>): Promise<T> {
@@ -233,19 +240,6 @@ async function runWithPreparedState<T>(options: SyncRunnerOptions | undefined, f
   const result = await withStateOverride(virtualState, fn);
   warnMissingSkills(requestedSkills);
   return result;
-}
-
-/** One warning for each skill an Agentfile lists that no agent has after sync (#2776). */
-function warnMissingSkills(requestedSkills: readonly string[]): void {
-  if (requestedSkills.length === 0) return;
-  try {
-    for (const { name, reason } of findRequestedSkillsNotDeployed(loadState(), requestedSkills)) {
-      console.warn(chalk.yellow(`  ⚠ Skill '${name}' is in an Agentfile but is not installed: ${reason}.`));
-    }
-  } catch (e) {
-    logSkipped("sync-runner/warnMissingSkills", e);
-    /* non-fatal — the check must never fail a sync */
-  }
 }
 
 async function collectParallelResults(modules: SyncModule[], sharedManifest: Manifest): Promise<SyncErrorCollector> {

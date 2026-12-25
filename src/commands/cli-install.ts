@@ -21,7 +21,7 @@ export async function applyAgentfileAndInstall(
     syncModules?: readonly string[];
     agentfileBaseDir?: string;
   },
-): Promise<void> {
+): Promise<string[]> {
   const { resolve } = await import("node:path");
   const { applyAgentfile } = await import("../agentfile.js");
   const resolved = resolve(agentfilePath);
@@ -31,15 +31,16 @@ export async function applyAgentfileAndInstall(
     authoritative: options?.authoritative ?? true,
     includeSkillInstallReport: installRequestedItems,
     dryRun,
+    checksSkillsAfterSync: installRequestedItems && !dryRun,
     ...(options?.syncModules && { syncModules: options.syncModules, scopeAgentfileContent: true }),
     ...(options?.agentfileBaseDir && { agentfileBaseDir: options.agentfileBaseDir }),
   });
   if (!result) {
     console.error(chalk.yellow(`  Agentfile not found: ${resolved}`));
     process.exitCode = 1;
-    return;
+    return [];
   }
-  if (!installRequestedItems || dryRun) return;
+  if (!installRequestedItems || dryRun) return [];
   // Install skills declared in the Agentfile
   if (result.skillsToInstall.length > 0) {
     const { install: catalogInstall } = await import("../catalog/install.js");
@@ -52,6 +53,8 @@ export async function applyAgentfileAndInstall(
     const { install: catalogInstall } = await import("../catalog/install.js");
     await catalogInstall(undefined, { recommended: true });
   }
+  // The caller checks these after the sync (#2776).
+  return result.requestedSkills ?? [];
 }
 
 interface InstallOptions {

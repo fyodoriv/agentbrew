@@ -67,10 +67,11 @@ removes these folders during this check.
 A folder that carries the name of a skill agentbrew ships hides that skill. This
 includes a folder in `~/.agents/skills`. Status names each one and prints the
 command that puts the shipped skill back: `agentbrew sync`, or
-`agentbrew install <name>` for a catalog skill. Both move your folder to
-`~/.config/agentbrew/backups/skill-copies`; `sync` moves every such copy. Status
+`agentbrew install <name>` for a catalog skill. Move the folder aside first:
+both commands keep a real folder that you put where their link was. Status
 itself changes nothing. `status --json` lists them under `shadowingSkills`.
-Skills that you turned off are not listed.
+Skills that you turned off, and folders that are a registered skill source, are
+not listed.
 
 ## OpenCode boundaries
 

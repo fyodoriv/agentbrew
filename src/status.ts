@@ -2,7 +2,6 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import chalk from "chalk";
 import { AGENTFILE_NAMES, getConfigServers, getStateServers, getStateSources } from "./agentfile.js";
-import { isBuiltInSkill } from "./catalog/builtin-skill.js";
 import { checkRetiredModsDrift } from "./catalog/claude-plugin.js";
 import { catalogRuleDrift } from "./catalog/install-other.js";
 import { type InstalledSkillClash, installedSkillClashes } from "./catalog/skill-owners.js";
@@ -31,6 +30,7 @@ import {
 import { findOrcaMcpDuplicates, orcaMcpWarningLines } from "./mcp/orca-ownership.js";
 import { COMMANDS_DIR } from "./paths.js";
 import { inspectNativePublicationStatus, type NativePublicationStatus } from "./plugins/native-publication-lock.js";
+import { collectShadowingSkills, skillAgents } from "./shadowing-skills.js";
 import { matchOffNames, offSkillKeys } from "./skills-off.js";
 import { getStatePath, loadState, requireState } from "./state.js";
 import { type AutoRepairDescription, describeAutoRepair, probeAutoRepairHealth } from "./sync/auto-repair-health.js";
@@ -47,7 +47,7 @@ import { agentNameClashes, commandNameClashes, formatNameClash, type NameClash }
 import { collectSkills, getSkillSources } from "./sync/skills-sync.js";
 import { isAgentbrewProvidedSkillSource } from "./sync/soft-update.js";
 import type { Source } from "./types.js";
-import { AGENT_DEFINITIONS, VENDOR_NEUTRAL_SKILLS_DIR } from "./types.js";
+import { AGENT_DEFINITIONS } from "./types.js";
 import { ICON_ERROR, ICON_SUCCESS, ICON_WARNING } from "./ui/output.js";
 import { expandHome, formatAge } from "./utils.js";
 
@@ -73,7 +73,6 @@ export function getSourcesFreshness(sources: Source[]): string | undefined {
 interface StatusData {
   agentRuntime: AgentRuntime[];
   unmanagedSkills: Array<{ agent: string; directory: string; names: string[] }>;
-  shadowingSkills?: ShadowingSkill[];
   agents: Array<{ name: string; detected: boolean }>;
   mcpServers: Array<{ name: string; source: string }>;
   sources: Array<{ url: string; type: string; installed: number; available: number; origin?: string }>;
@@ -285,39 +284,6 @@ function collectAgentRuntime(state: AgentbrewState, details = false): AgentRunti
     });
 }
 
-/** A folder the person owns, where the skill agentbrew ships should be. */
-interface ShadowingSkill {
-  name: string;
-  directory: string;
-  /** The command that puts the shipped skill back. */
-  command: string;
-}
-
-function collectShadowingSkills(state: AgentbrewState): ShadowingSkill[] {
-  const directories = new Set(skillAgents(state).map((agent) => agent.skillsDir));
-  // Sync deploys here too, even when no detected agent lists this folder.
-  if (process.env.AGENTBREW_VENDOR_NEUTRAL !== "0") directories.add(VENDOR_NEUTRAL_SKILLS_DIR);
-  const catalog = new Set(
-    (loadCatalog().skills ?? []).filter((skill) => skill.source === "fyodoriv/agentbrew").map((skill) => skill.name),
-  );
-  const off = offSkillKeys(state);
-  return [...directories].flatMap((directory) =>
-    unmanagedAgentSkills(expandHome(directory))
-      .filter((name) => !off.has(name.toLowerCase()) && (catalog.has(name) || isBuiltInSkill(name)))
-      // Sync always links a `skill-plugins/dev` skill, and `install` of such a name
-      // can pick a rule set instead. A catalog skill may not be installed yet.
-      .map((name) => ({
-        name,
-        directory,
-        command: isBuiltInSkill(name) ? "agentbrew sync" : `agentbrew install ${name}`,
-      })),
-  );
-}
-
-function skillAgents(state: AgentbrewState): AgentbrewState["agents"] {
-  return state.agents.filter((agent) => agent.detected && !agent.readsFrom?.length);
-}
-
 function collectUnmanagedSkills(state: AgentbrewState): StatusData["unmanagedSkills"] {
   const shadowing = collectShadowingSkills(state);
   return skillAgents(state).flatMap((agent) => {
@@ -333,7 +299,7 @@ function collectUnmanagedSkills(state: AgentbrewState): StatusData["unmanagedSki
 function printShadowingSkills(state: AgentbrewState): void {
   for (const { name, directory, command } of collectShadowingSkills(state)) {
     console.log(
-      `  ${ICON_WARNING} ${name}: your own copy in ${directory} hides the built-in skill — to use the built-in, run \`${command}\` (your copy moves to ~/.config/agentbrew/backups/skill-copies)`,
+      `  ${ICON_WARNING} ${name}: your own copy in ${directory} hides the built-in skill — to use the built-in, move ${directory}/${name} aside, then run \`${command}\``,
     );
   }
 }
@@ -747,13 +713,11 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
   const unhealthy = unhealthyMcpEntries(snapshot);
   const sourceWarnings = sourceCheckoutWarnings(state);
   const missingHooks = missingDeclaredHooks();
-  const shadowingSkills = collectShadowingSkills(state);
 
   return {
     agents,
     agentRuntime: collectAgentRuntime(state),
     unmanagedSkills: collectUnmanagedSkills(state),
-    ...(shadowingSkills.length ? { shadowingSkills } : {}),
     mcpServers,
     sources,
     skills,

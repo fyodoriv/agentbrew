@@ -52,6 +52,7 @@ interface Event {
   changed?: number;
   checked?: number;
   failedRuns?: number;
+  deployed?: number;
   driftBefore?: number;
   repaired?: number;
   remaining?: number;
@@ -129,17 +130,22 @@ export function collect(inp: Inputs, previous?: ProofFile): ProofFile {
   const drift = repairs.reduce((a, e) => a + (e.driftBefore ?? 0), 0);
   const fixed = repairs.reduce((a, e) => a + (e.repaired ?? 0), 0);
   const days = (es: Event[]) => new Set(es.map((e) => (e.ts ?? "").slice(0, 10))).size;
-  const gateRun = `local run, ${(gates.at(-1)?.ts ?? inp.date).slice(0, 10)}, ${inp.machine}`;
+  // The day a number was measured, which can be long before the day it is collected.
+  const dayOf = (e: Event | undefined) => (e?.ts ?? inp.date).slice(0, 10);
+  const gateDay = dayOf(gates.at(-1));
+  const coldDay = dayOf(cold.at(-1));
   // The last 3 seeded-home runs: the worst count wins, and a failed sync run voids it.
   const userFiles = (inp.userFiles ?? []).filter((e) => e.event === "user_files").slice(-3);
   const userFilesMetric = (): Metric =>
     m(
-      userFiles.length && userFiles.every((e) => e.failedRuns === 0)
+      // A run where sync deployed nothing proves nothing about the user's files.
+      userFiles.length && userFiles.every((e) => e.failedRuns === 0 && e.deployed !== 0)
         ? Math.max(...userFiles.map((e) => e.changed ?? 0))
         : null,
       "files",
-      `local run, ${(userFiles.at(-1)?.ts ?? inp.date).slice(0, 10)}, ${inp.machine}`,
+      `local run, ${dayOf(userFiles.at(-1))}, ${inp.machine}`,
       `most user items changed in one of the last ${userFiles.length} seeded-home runs (3 syncs each); npm run proof:user-files`,
+      dayOf(userFiles.at(-1)),
     );
 
   // A finished install receipt wins; without one, keep the last measured value.
@@ -161,10 +167,10 @@ export function collect(inp: Inputs, previous?: ProofFile): ProofFile {
     }
     return previous?.metrics.zero_to_configured_s ?? m(null, "s", "no install receipt yet");
   };
-  const m = (value: number | null, unit: string, kind: string, detail?: string): Metric => ({
+  const m = (value: number | null, unit: string, kind: string, detail?: string, date = inp.date): Metric => ({
     value,
     unit,
-    date: inp.date,
+    date,
     kind,
     command: inp.command ?? COMMAND,
     ...(detail ? { detail } : {}),
@@ -205,23 +211,29 @@ export function collect(inp: Inputs, previous?: ProofFile): ProofFile {
     gate_pass_rate: m(
       pct(gates.filter((e) => e.ok).length, gates.length),
       "%",
-      gateRun,
+      `local run, ${gateDay}, ${inp.machine}`,
       `${gates.length} full npm run verify runs, ${span(gates)}`,
+      gateDay,
     ),
     user_files_changed: userFilesMetric(),
     zero_to_configured_s: zeroToConfigured(),
     gate_ms: m(
       median(cold.slice(-10).map((e) => e.ms as number)),
       "ms",
-      gateRun,
+      `local run, ${coldDay}, ${inp.machine}`,
       `median of ${Math.min(cold.length, 10)} passing uncached runs`,
+      coldDay,
     ),
   };
   for (const [name, metric] of Object.entries(metrics)) {
     const old = previous?.metrics[name]?.history ?? [];
-    const kept = old.filter((p) => p.date !== inp.date);
+    const kept = old.filter((p) => p.date !== metric.date);
     metric.history =
-      metric.value === null ? kept : [...kept, { date: inp.date, value: metric.value }].slice(-HISTORY_MAX);
+      metric.value === null
+        ? kept
+        : [...kept, { date: metric.date, value: metric.value }]
+            .sort((a, b) => a.date.localeCompare(b.date))
+            .slice(-HISTORY_MAX);
   }
   const byDay = new Map<string, number[]>();
   for (const e of syncs) {

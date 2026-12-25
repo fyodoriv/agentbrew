@@ -135,17 +135,13 @@
     "gate_pass_rate": {
       "value": 66.7,
       "unit": "%",
-      "date": "2026-12-25",
+      "date": "2026-10-19",
       "kind": "local run, 2026-10-19, m-c525f1fce3 (darwin arm64)",
       "command": "npm run docs:proof",
       "detail": "3 full npm run verify runs, 2026-10-18 to 2026-10-19",
       "history": [
         {
           "date": "2026-10-26",
-          "value": 66.7
-        },
-        {
-          "date": "2026-12-25",
           "value": 66.7
         }
       ]
@@ -175,27 +171,19 @@
         {
           "date": "2026-10-27",
           "value": 10
-        },
-        {
-          "date": "2026-12-25",
-          "value": 10
         }
       ]
     },
     "gate_ms": {
       "value": 408466,
       "unit": "ms",
-      "date": "2026-12-25",
+      "date": "2026-10-19",
       "kind": "local run, 2026-10-19, m-c525f1fce3 (darwin arm64)",
       "command": "npm run docs:proof",
       "detail": "median of 2 passing uncached runs",
       "history": [
         {
           "date": "2026-10-26",
-          "value": 408466
-        },
-        {
-          "date": "2026-12-25",
           "value": 408466
         }
       ]

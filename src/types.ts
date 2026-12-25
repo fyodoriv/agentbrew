@@ -281,6 +281,8 @@ export interface ManagedHook {
   isolate?: boolean;
   /** Source of this hook. Can be "agentfile", "user", "catalog", or "team:<label>". */
   source: string;
+  /** Paths of the Agentfiles that declare this hook. Sync keeps it while one of them does (#2782). */
+  declaredBy?: string[];
 }
 
 /** Local semantic memory runtime configuration (never includes DB contents). */
@@ -372,6 +374,9 @@ export interface AgentBrewState {
   workMachinePickup?: "on" | "off";
   /** Pickup workers at a time, "1" to "6". */
   workMachinePickupWorkers?: string;
+  /** Stuck list thresholds in minutes (scripts/stuck-watch-precheck.mjs --list). */
+  stuckWorkingMinutes?: string;
+  stuckQueuedMinutes?: string;
   /** Per-user macOS repair admission; selecting a queue does not rewrite an installed job. */
   scheduledRepairQueue?: "direct" | "heavy-run";
   /**

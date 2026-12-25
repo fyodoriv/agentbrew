@@ -16,6 +16,7 @@ import { logSkipped } from "./core/logger.js";
 import { redactUrlCredentials } from "./core/redact-url.js";
 import { checkMcpEnvVarsDrift } from "./drift.js";
 import { readDesktopMcpFailures } from "./drift-checks/claude-desktop-mcp.js";
+import { type MissingDeclaredHook, missingDeclaredHooks } from "./drift-checks/declared-hooks.js";
 import { silentLintCounts } from "./lint.js";
 import { formatUnmanagedPinLines, outdatedPinsInUnmanagedAgents } from "./mcp/catalog-pin-sweep.js";
 import { knownGitCheckoutLag } from "./mcp/git-checkout-lag.js";
@@ -85,6 +86,7 @@ interface StatusData {
   agentNameClashes: NameClash[];
   statePath: string;
   nativePublication?: NativePublicationStatus;
+  missingHooks?: MissingDeclaredHook[];
 }
 
 // ── Shared helpers (private) ─────────────────────────────────────────────────
@@ -697,6 +699,7 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
   const snapshot = loadMcpHealthSnapshot();
   const unhealthy = unhealthyMcpEntries(snapshot);
   const sourceWarnings = sourceCheckoutWarnings(state);
+  const missingHooks = missingDeclaredHooks();
 
   return {
     agents,
@@ -709,6 +712,7 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
     instructions,
     syncErrors,
     ...(sourceWarnings.length ? { sourceWarnings } : {}),
+    ...(missingHooks.length ? { missingHooks } : {}),
     mcpHealth: snapshot ? { failing: unhealthy.length, generatedAt: snapshot.generatedAt } : undefined,
     skillNameClashes: installedSkillClashes(getStateSources(state)),
     commandNameClashes: commandNameClashes(state),
@@ -716,6 +720,16 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
     statePath: getStatePath(),
     nativePublication: inspectNativePublicationStatus(),
   };
+}
+
+/** One line per declared hook an agent does not have, with the folder that declares it (#2782). */
+function printMissingHooks(indent: string): void {
+  for (const hook of missingDeclaredHooks()) {
+    const where = `${hook.synced ? "declared in" : "not synced yet, declared in"} ${hook.folder}; not in ${hook.agents.join(", ")}`;
+    console.log(
+      `${indent}Missing hook: ${chalk.yellow(`${hook.event}:${hook.matcher} runs \`${hook.command}\``)} ${chalk.dim(`(${where}). Read it first: \`agentbrew sync\` there installs it for every folder.`)}`,
+    );
+  }
 }
 
 /** One line per outdated catalog pin in an agent agentbrew does not manage. */
@@ -847,6 +861,7 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
 
   // Config validation summary
   printCompactConfigLine();
+  printMissingHooks("  ");
 
   const autoRepair = describeAutoRepair(probeAutoRepairHealth());
   const autoRepairDetail = autoRepair.tone === "ok" ? `(${autoRepair.detail})` : `— ${autoRepair.detail}`;
@@ -885,6 +900,7 @@ async function statusVerbose(state: NonNullable<ReturnType<typeof requireState>>
   printSkillNameClashes(state, "  ");
   printUnmanagedOutdatedPins(state, "  ");
   printSourceCheckoutWarnings(state);
+  printMissingHooks("  ");
   printVerboseSkillsSection();
   printVerboseCommandsSection();
   printVerboseInstructionsSection();

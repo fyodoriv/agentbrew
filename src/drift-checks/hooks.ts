@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { liveStateHooks } from "../agentfile-hooks.js";
 import { keepsClaudePermissions } from "../core/claude-permissions.js";
 import { logSkipped } from "../core/logger.js";
 import {
@@ -48,7 +49,7 @@ function isJsonObject(value: unknown): value is SettingsJson {
 }
 
 /** Read the full settings JSON file. */
-function readSettingsFromFile(filePath: string): SettingsJson {
+export function readSettingsFromFile(filePath: string): SettingsJson {
   try {
     const content = readFileSync(filePath, "utf-8");
     const parsed: unknown = JSON.parse(content);
@@ -96,7 +97,7 @@ function groupCommands(group: SettingsJson): string[] {
     .filter((text) => text !== undefined);
 }
 
-function readHooksForAgent(settings: SettingsJson, agent: HooksAgent): HooksByEvent {
+export function readHooksForAgent(settings: SettingsJson, agent: HooksAgent): HooksByEvent {
   if (agent.hooksFormat === "claude-direct") return eventGroupsFromObject(settings);
   return readHooksFromSettings(settings, agent.hooksKey ?? "hooks");
 }
@@ -191,7 +192,7 @@ function isSameCommand(deployed: string, expected: string): boolean {
 }
 
 /** Check if a specific hook command exists in its event:matcher group in deployed config. */
-function isHookPresent(eventGroups: HookGroup[] | undefined, hook: ManagedHook): boolean {
+export function isHookPresent(eventGroups: HookGroup[] | undefined, hook: ManagedHook): boolean {
   if (!eventGroups) return false;
   const expectedMatcher = hook.matcher ?? DEFAULT_HOOK_MATCHER;
   const expected = hookText(hook);
@@ -219,7 +220,7 @@ function managedOwnershipForAgent(manifest: ReturnType<typeof loadManifest>, age
   return { keys: new Set(keys), ids: ids && new Set(ids) };
 }
 
-function resolveHooksFilePath(agent: HooksAgent): string {
+export function resolveHooksFilePath(agent: HooksAgent): string {
   const hooksFile = agent.hooksFile ?? "";
   if (agent.hooksScope === "project" && !isAbsolute(hooksFile) && !hooksFile.startsWith("~")) {
     return join(process.cwd(), hooksFile);
@@ -412,7 +413,7 @@ export function checkHooksDrift(onDotfilesFallback?: NativeEntryOptions["onDotfi
   const repoRoot = process.env.AGENTBREW_REPO_ROOT ?? findAgentbrewRepoRoot() ?? process.cwd();
   const deployDir = defaultDeployDir();
   const manifestHooks = loadManifestManagedHooks(repoRoot, deployDir);
-  const managedHooks = mergeManagedHooks(state.hooks ?? [], manifestHooks?.managed ?? []);
+  const managedHooks = mergeManagedHooks(liveStateHooks(state.hooks ?? []), manifestHooks?.managed ?? []);
   const scripts = trackedHookScripts(repoRoot, deployDir, manifestHooks?.resolved);
 
   const native = { binary: findNativeHookBinary() ?? null, onDotfilesFallback };

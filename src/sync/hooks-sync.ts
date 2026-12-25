@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { sync as writeFileSync } from "write-file-atomic";
+import { liveStateHooks } from "../agentfile-hooks.js";
 import { keepsClaudePermissions } from "../core/claude-permissions.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
@@ -1010,9 +1011,10 @@ function hookIdentity(hook: ManagedHook): string {
 /** State hooks come first, so they lead each event:matcher group. A manifest
  *  hook is dropped only when a state hook has the same identity. */
 function mergeHooks(state: AgentBrewState, manifestHooks: ManagedHook[]): ManagedHook[] {
-  const stateHookIdentities = new Set((state.hooks ?? []).map(hookIdentity));
+  const stateHooks = liveStateHooks(state.hooks ?? []);
+  const stateHookIdentities = new Set(stateHooks.map(hookIdentity));
   const dedupedManifestHooks = manifestHooks.filter((h) => !stateHookIdentities.has(hookIdentity(h)));
-  return [...(state.hooks ?? []), ...dedupedManifestHooks];
+  return [...stateHooks, ...dedupedManifestHooks];
 }
 
 function prepareSyncContext(ctx: Partial<Context> | undefined): {

@@ -4,10 +4,12 @@
 //
 // Exit 10: skip the run. Any other exit: run it. Every error runs it too, so a
 // broken check can never hide a stuck session.
+//
+// With --list it prints the stuck agents for a person instead, and writes nothing.
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir, loadavg } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 const SKIP = 10;
 const LOAD_LIMIT = 40;
@@ -27,6 +29,9 @@ const home = homedir();
 const statePath = join(home, ".config", "agentbrew", "stuck-watch.json");
 const orca = env.STUCK_WATCH_ORCA || join(home, ".local", "bin", "orca");
 const dashboard = env.STUCK_WATCH_DASHBOARD || join(home, "apps/tooling/dotfiles/bin/dotfiles-mac-dashboard");
+
+const heavyRun = env.STUCK_WATCH_HEAVY_RUN || join(home, "apps/tooling/dotfiles/bin/heavy-run");
+const heavyRunDir = env.HEAVY_RUN_DIR || join(home, ".local", "state", "heavy-run");
 
 function run(command, args) {
   return new Promise((resolve) => {
@@ -147,13 +152,111 @@ async function decide(dryRun) {
   return 0;
 }
 
+// A setting from `agentbrew config set`, read without the CLI so the script has
+// no dependencies. An absent or odd value gives the default.
+function minutes(key, fallback) {
+  try {
+    const text = readFileSync(join(home, ".config", "agentbrew", "state.yaml"), "utf8");
+    const found = text.match(new RegExp(`^${key}:[ \\t]*["']?([1-9][0-9]*)["']?[ \\t]*$`, "m"));
+    return found ? Number(found[1]) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+const age = (since, now) => Math.floor((now - since) / 60_000);
+
+// Orca gives the last message as one line, at most 200 characters. It is
+// private: it is only matched here, never printed.
+function agentReasons(agent, pr, now, limit) {
+  const said = typeof agent.lastAssistantMessage === "string" ? agent.lastAssistantMessage : "";
+  const reasons = [];
+  if (agent.state === "working" && !(now - agent.updatedAt < limit * 60_000)) {
+    const quiet = Number.isFinite(agent.updatedAt) ? `${age(agent.updatedAt, now)} min` : "an unknown time";
+    // A hung command stays visible; the row only says that something runs.
+    const runs = agent.children?.some((child) => child.state === "working");
+    reasons.push(`working, no new output for ${quiet}${runs ? " (a background task still runs)" : ""}`);
+  }
+  const saysWaiting = /\bwaiting (?:for|on) (?:the )?(?:(?:PR|CI|checks?|review|merge)\b|#\d)/i.test(said);
+  const waits = QUIET.has(agent.state) || (agent.state !== "working" && saysWaiting);
+  if (waits && (pr?.state === "merged" || pr?.state === "closed")) {
+    reasons.push(`waits on PR #${pr.number}, which is ${pr.state}`);
+  }
+  if (/\bBLOCKED [\w./-]*#\d+/.test(said)) reasons.push("shows a BLOCKED line");
+  return reasons;
+}
+
+async function stuckAgents(now) {
+  const ps = await orcaResult(["worktree", "ps", "--limit", "500"]);
+  const limit = minutes("stuckWorkingMinutes", 30);
+  const rows = ps.worktrees.flatMap((tree) =>
+    tree.agents.flatMap((agent) => {
+      const reasons = agentReasons(agent, tree.linkedPR, now, limit);
+      const where = [tree.repo, basename(tree.path ?? "")].filter(Boolean).join("/");
+      return reasons.length ? [`${agent.agentType ?? "agent"} in ${where}: ${reasons.join("; ")}`] : [];
+    }),
+  );
+  return { rows, note: ps.truncated ? "the runner list is cut: some agents were not checked" : undefined };
+}
+
+// `--status` says what is queued. A ticket file is named <number>-<pid>, and its
+// age is how long that run has waited.
+async function stuckChecks(now) {
+  const { error, stdout } = await run(heavyRun, ["--status"]);
+  if (error) throw new CheckError("heavy-run --status failed");
+  const limit = minutes("stuckQueuedMinutes", 60);
+  const queue = join(heavyRunDir, "queue");
+  const queued = [...stdout.matchAll(/^queue \d+: pid=(\d+) .*\(waiting: (.*)\)$/gm)];
+  const tickets = queued.length ? readdirSync(queue) : [];
+  const rows = queued.flatMap(([, pid, why]) => {
+    const ticket = tickets.find((name) => /^\d+-\d+$/.test(name) && name.endsWith(`-${pid}`));
+    // A run that started since `--status` has no ticket left.
+    const since = ticket && statSync(join(queue, ticket), { throwIfNoEntry: false })?.mtimeMs;
+    if (!since || now - since < limit * 60_000) return [];
+    return [`heavy-run pid ${pid}: queued for ${age(since, now)} min (${why})`];
+  });
+  return { rows };
+}
+
+async function list() {
+  const now = Date.now();
+  const sources = [
+    ["agents", "runner not found: agents were not checked", orca, stuckAgents],
+    ["heavy checks", "heavy-run not found: heavy checks were not checked", heavyRun, stuckChecks],
+  ];
+  const rows = [];
+  const notes = [];
+  let failed = false;
+  for (const [name, missing, command, check] of sources) {
+    if (!existsSync(command)) {
+      notes.push(missing);
+      continue;
+    }
+    try {
+      const found = await check(now);
+      rows.push(...found.rows);
+      if (found.note) notes.push(found.note);
+    } catch (error) {
+      failed = true;
+      notes.push(`${name} were not checked: ${error instanceof CheckError ? error.message : "the check failed"}`);
+    }
+  }
+  // "Nothing is stuck" only when every source answered in full.
+  const none = notes.length ? "nothing stuck in what was checked" : "nothing is stuck";
+  console.log(rows.length ? `stuck: ${rows.length}\n${rows.map((row) => `- ${row}`).join("\n")}` : none);
+  for (const note of notes) console.log(`note: ${note}`);
+  return failed ? 1 : 0;
+}
+
+const listing = process.argv.includes("--list");
+
 setTimeout(() => {
-  console.log("run: the check took too long");
-  process.exit(0);
+  console.log(listing ? "the check took too long: nothing was checked in full" : "run: the check took too long");
+  process.exit(listing ? 1 : 0);
 }, DEADLINE_MS).unref();
 
 try {
-  process.exitCode = await decide(process.argv.includes("--dry-run"));
+  process.exitCode = listing ? await list() : await decide(process.argv.includes("--dry-run"));
 } catch (error) {
   console.log(`run: ${error instanceof CheckError ? error.message : "the check failed"}`);
   process.exitCode = 0;

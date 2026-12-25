@@ -25,7 +25,7 @@ New top-level `docs/*.md` file? Add a row here in the same PR.
 
 | Doc | Answers | Audience |
 |---|---|---|
-| [`stuck-watch-precheck.md`](stuck-watch-precheck.md) | How does the stuck-session watch start a model only when there is something to look at? | human, agent |
+| [`stuck-watch-precheck.md`](stuck-watch-precheck.md) | Which agents are stuck now, and how does the watch start a model only when needed? | human, agent |
 | [`agent-board.md`](agent-board.md) | How does the local agent message board work, how do I turn it off, and what does its report count? | human, agent |
 | [`install-details.md`](install-details.md) | How do git installs, install env vars, and the skills CLI fallback work? | both |
 | [`drift-detection.md`](drift-detection.md) | How does scheduled repair work, and what does each drift line mean? | both |

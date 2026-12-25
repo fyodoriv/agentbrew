@@ -20,7 +20,7 @@ vi.mock("./auto-upgrade.js", async (original) => ({
   ...(await original<typeof import("./auto-upgrade.js")>()),
   checkForAutoUpgrade: vi.fn(),
 }));
-vi.mock("./core/events.js", () => ({ recordEvent: vi.fn(), storyForCommand: vi.fn() }));
+vi.mock("./core/events.js", () => ({ recordEvent: vi.fn(), storyForCommand: vi.fn(), takeFinding: vi.fn() }));
 vi.mock("./core/telemetry.js", () => ({ sendDaily: vi.fn() }));
 vi.mock("./core/workspaces.js", () => ({ prepareWorkspaceAgentfile: vi.fn() }));
 vi.mock("./state.js", async (original) => ({

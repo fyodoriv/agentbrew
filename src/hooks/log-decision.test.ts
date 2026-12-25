@@ -1,14 +1,14 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 const LIB = join(import.meta.dirname, "..", "..", "hooks", "lib", "log-decision.sh");
 const roots: string[] = [];
 
-function run(env: Record<string, string>, input = ""): void {
-  execFileSync("bash", ["-c", `source "${LIB}"; INPUT="$1"; log_decision demo-hook block "why"`, "_", input], {
+function run(env: Record<string, string>, input = "", lib = LIB): void {
+  execFileSync("bash", ["-c", `source "${lib}"; INPUT="$1"; log_decision demo-hook block "why"`, "_", input], {
     env: { PATH: process.env.PATH ?? "", ...env },
   });
 }
@@ -30,6 +30,20 @@ describe("hooks/lib/log-decision.sh", () => {
     run({ HOME: home, HOOK_DECISIONS_LOG: log });
     expect(existsSync(join(home, ".cache", "agentbrew", "hook-decisions.jsonl"))).toBe(false);
     expect(JSON.parse(readFileSync(log, "utf8"))).toMatchObject({ hookId: "demo-hook", decision: "block" });
+  });
+
+  it("writes no row for a source checkout run with no HOOK_DECISIONS_LOG", () => {
+    const home = tempDir();
+    run({ HOME: home }, JSON.stringify({ session_id: "s1" }));
+    expect(existsSync(join(home, ".cache"))).toBe(false);
+  });
+
+  it("writes to HOME from a deployed tree, which has no checks folder", () => {
+    const home = tempDir();
+    const lib = join(tempDir(), "lib");
+    cpSync(dirname(LIB), lib, { recursive: true });
+    run({ HOME: home }, JSON.stringify({ session_id: "s1" }), join(lib, "log-decision.sh"));
+    expect(readFileSync(join(home, ".cache", "agentbrew", "hook-decisions.jsonl"), "utf8")).toContain('"s1"');
   });
 
   it("tags the row with session_id from the hook INPUT", () => {

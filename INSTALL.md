@@ -77,7 +77,7 @@ Ask these together, in one round:
    keep prompts.
 
 5. "Share anonymous performance numbers? agentbrew can send the command
-   name, its duration, ok or error, counts, its version, your OS and CPU
+   name, its duration, ok, error or finding, counts, its version, your OS and CPU
    type, a random install id, and an estimate of the seconds a sync or
    repair saved to PostHog EU. The maintainer reads the totals and averages.
    Never a path, file name, host name,

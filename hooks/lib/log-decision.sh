@@ -30,7 +30,9 @@
 # `agentbrew metrics` counts only rows with a sessionId.
 #
 # HOOK_DECISIONS_LOG overrides the log file path. The fixture runner and
-# hook tests point it at a temp file so they never touch the real log.
+# hook tests point it at a temp file. Without it, a check run from a source
+# checkout (hooks/checks sits beside this lib; a deployed tree has none) is a
+# test or a hand run, not a chat, so it writes no row.
 #
 # Daily rotation: the first write of a UTC day moves a file that starts on an
 # earlier day to hook-decisions.<today>.jsonl, and deletes rotated files that
@@ -72,12 +74,17 @@ __rotate_log() {
   find "$__LOG_DIR/" -maxdepth 1 -name "${name%.jsonl}.[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].jsonl" -mtime +30 -delete 2>/dev/null || true
 }
 
+__log_off() {
+  [ -z "${HOOK_DECISIONS_LOG:-}" ] && [ -d "$__LOG_LIB_DIR/../checks" ]
+}
+
 # Append a decision to the log. All fields except hookId, decision, and
 # reason are optional; populated from env vars set by the calling hook
 # script (HOOK_TOOL_NAME, HOOK_EVENT_NAME, HOOK_LATENCY_MS).
 #
 # Usage: log_decision "hookId" "decision" "reason"
 log_decision() {
+  ! __log_off || return 0
   __ensure_log_dir
   local hook_id="$1"
   local decision="$2"

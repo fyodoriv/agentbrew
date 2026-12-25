@@ -541,6 +541,62 @@ python3 revamp/record-report.py --friction
 - **Stop:** if most groups are noise after 14 days, drop the publish step and
   set `[friction] enabled = false` in `~/.agentsview/config.toml`.
 
+## Viewer outcome limits (owner Mac)
+
+The session viewer ([agentsview](https://github.com/kenn-io/agentsview)) has two
+mistakes that change our numbers. Both were measured on 25 December 2026 with
+viewer v0.52.0, over 14 days, with the private project folders left out. Both
+also happen with made-up sessions in an empty HOME. Run the checks with
+`DB="file:$HOME/.agentsview/sessions.db?mode=ro"`.
+
+### A chat that ends on `/compact` is marked abandoned
+
+- **Cause:** the viewer reads `/compact` as a prompt that got no answer. The
+  start hook's text that follows it is stored as a system row, which the outcome
+  ignores.
+- **On 25 December:** 76 chats marked wrong, out of 77 Claude chats marked
+  abandoned.
+- **Upstream:** fixed by [PR 4427](https://github.com/kenn-io/agentsview/pull/4427),
+  merged after v0.53.0. No release has it yet (checked 25 December, by reading
+  the code, not by running it). Update the viewer when the next release ships.
+  A chat whose transcript file is gone keeps the old outcome until it leaves the
+  14 days.
+- **Check:** 2 or fewer after the update. The query counts chats whose last
+  stored user row is the start hook's text.
+
+```sh
+sqlite3 -readonly -cmd ".timeout 20000" "$DB" "select count(*) from (select (select content from messages m where m.session_id=s.id and m.role='user' order by ordinal desc limit 1) c from sessions s where s.agent='claude' and s.outcome='abandoned' and s.started_at>=strftime('%Y-%m-%dT%H:%M:%SZ','now','-14 days')) where c like 'Hook name: SessionStart%'"
+```
+
+### A failed command inside Codex `exec` is not marked failed
+
+- **Cause:** a Codex script runs commands through `exec`. The exit code is in
+  the printed result, and the viewer marks the call completed.
+- **On 25 December:** 721 calls with a non-zero exit that are not marked failed.
+  A non-zero exit is not always a failure: a search with no match exits 1.
+- **Upstream:** [PR 4539](https://github.com/kenn-io/agentsview/pull/4539) counts
+  the exit code of direct Codex shell calls, and says it does not cover `exec`.
+  The report for that gap is a draft on
+  [issue 2704](https://github.com/fyodoriv/agentbrew/issues/2704).
+- **Until then:** do not use the viewer's success rate for Codex. Count with this
+  query. It sees an exit code only when the script printed the result.
+
+```sh
+sqlite3 -readonly -cmd ".timeout 20000" "$DB" "select count(distinct t.id)
+from sessions s
+join tool_calls t on t.session_id=s.id
+join messages m on m.id=t.message_id
+join tool_result_events e on e.session_id=s.id
+  and e.tool_call_message_ordinal=m.ordinal and e.call_index=coalesce(t.call_index,0),
+  json_each(case when json_valid(e.content) then e.content else '[]' end) j,
+  json_tree(case when j.type='object' and json_valid(json_extract(j.value,'\$.text'))
+    then json_extract(j.value,'\$.text') else '{}' end) k
+where s.agent='codex'
+  and s.started_at>=strftime('%Y-%m-%dT%H:%M:%SZ','now','-14 days')
+  and e.status not in ('errored','error','failed','cancelled')
+  and k.key='exit_code' and k.value<>0"
+```
+
 ## Weekly metrics share (opt-in)
 
 The only data that can leave the machine. It is off by default, and it

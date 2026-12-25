@@ -18,7 +18,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/comment-brevity-in-tests.sh", 0xf0fe15fad4b9c7ab),
     ("checks/comment-proportionality.sh", 0x1cdb181d809ad1a2),
     ("checks/cross-team-code-batch.sh", 0x770530c6838e504d),
-    ("checks/detached-start-needs-watch.sh", 0x46be37e2e84ea8d0),
+    ("checks/detached-start-needs-watch.sh", 0x913964df8b730227),
     ("checks/env-correct-urls.sh", 0xc5b5bd0ff62a7bb8),
     ("checks/gdoc-comment-preservation.sh", 0x439f1eae1e385634),
     ("checks/gdoc-surgical-edit-only.sh", 0x289e0d92b12f1797),

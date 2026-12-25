@@ -1799,11 +1799,14 @@ must finish well inside its timeout:
 - Start as few processes as possible. Read the input with one `jq` call, not
   one per field. Do the rest in bash (`${var##*/}`, `[[ ]]`), and leave early
   when the call is not relevant.
+- Keep the time in line with the size of the command. Never scan the whole
+  text again for each line or character. In bash 3.2, `${var//x/}` on a 20 KB
+  command takes far longer than the timeout; use `tr`.
 - End every folder walk on a relative path too. A walk that stops only at `/`
   loops forever on `.`.
 
 `src/hooks/guard-budget.test.ts` runs every `block` guard of the manifest with
-relative paths and a compound command. Only recording shims are on `PATH`. A
+relative paths, a compound command and a 20 KB command. Only recording shims are on `PATH`. A
 guard fails when it gives no decision before its timeout, or starts more
 processes than the budget. A few older guards have a higher number in
 `OVER_BUDGET`: lower it when you can, and never add one. When a guard needs a

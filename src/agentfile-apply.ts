@@ -14,6 +14,7 @@ import {
   validateAgentfileMcp,
 } from "./agentfile.js";
 import {
+  agentfileOwner,
   hookOwners,
   isDeletedAgentfile,
   mergeDeclaredHooks,
@@ -630,11 +631,13 @@ function mergeAgentfileHooks(
   return true;
 }
 
-/** The file that owns the applied hooks. A generated temporary file gets a stable name in its logical folder. */
+/** The file that owns the applied hooks. */
 function hookOwnerFile(directoryOrPath: string, options: ApplyAgentfileOptions | undefined): string {
-  if (options?.agentfileBaseDir) return join(resolve(options.agentfileBaseDir), "Agentfile.generated");
   const isFile = directoryOrPath.endsWith(".yaml") || directoryOrPath.endsWith(".yml");
-  return isFile ? resolve(directoryOrPath) : standardAgentfilePath(directoryOrPath);
+  if (!isFile) return standardAgentfilePath(directoryOrPath);
+  // A workspace `--only` run reads a temporary copy: name it as the full sync names the merged file.
+  const base = options?.agentfileBaseDir;
+  return agentfileOwner(base ? join(base, basename(directoryOrPath)) : directoryOrPath);
 }
 
 /** A deleted Agentfile declares no hooks any more. */

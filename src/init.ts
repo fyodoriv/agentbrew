@@ -53,6 +53,8 @@ const STATE_KEYS_ON_INIT: Record<keyof AgentBrewState, "rebuild" | "keep"> = {
   scheduledRepairQueue: "keep",
   workMachinePickup: "keep",
   workMachinePickupWorkers: "keep",
+  stuckWorkingMinutes: "keep",
+  stuckQueuedMinutes: "keep",
   builtinCommands: "keep",
   agentBoard: "keep",
   agentBoardPrivateDirs: "keep",

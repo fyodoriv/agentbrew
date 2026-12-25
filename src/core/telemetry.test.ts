@@ -1166,9 +1166,8 @@ describe("field telemetry", () => {
       writeFileSync(`${lock}.steal`, `2 ${"d".repeat(32)}`);
       expect(acquireLock()).toBeUndefined();
       expect(readFileSync(lock, "utf-8")).toBe(other);
-      // A guard left by a dead process is removed; the try after that takes the lock.
+      // A guard left by a dead process does not stop the next try, and goes with the takeover.
       utimesSync(`${lock}.steal`, old, old);
-      expect(acquireLock()).toBeUndefined();
       const release = acquireLock();
       expect(release).toBeTypeOf("function");
       expect(readdirSync(dirname(lock)).sort()).toEqual(["events.jsonl", "telemetry.json", "telemetry.json.lock"]);

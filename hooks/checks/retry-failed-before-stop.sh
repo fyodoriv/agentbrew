@@ -9,7 +9,9 @@
 # Reads the transcript and finds tool calls in this turn (since the last real
 # user message; a task notice or a compaction summary is not one) that failed:
 # `is_error: true` for any tool, or connection failure text for MCP calls.
-# A later success or denial resolves the same tool and input.
+# A later success or denial by the user resolves the same tool and input.
+# A call a guard refused (a PreToolUse hook or a plugin) never ran: it is not
+# a failure, and it resolves no earlier failure (issue 2656).
 # The reminder names only the tools and asks the agent to check
 # the outcome before retrying safe, authorized actions. `stop_hook_active`
 # allows the stop after the one reminder. A later Stop does not report the

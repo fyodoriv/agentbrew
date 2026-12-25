@@ -349,6 +349,35 @@ RC=$?
 check "Test 24a report-only week does not block ($RC $OUT)" "$([ "$RC" = 0 ] && [ -z "$OUT" ] && echo 0 || echo 1)"
 check "Test 24b it logs would-block for the session" "$(jq -es 'length == 1 and .[0].decision == "would-block" and .[0].sessionId == "s" and (.[0].reason | contains("mcp__claude-in-chrome__tabs_context_mcp"))' "$TMP/log.jsonl" >/dev/null 2>&1 && echo 0 || echo 1)"
 
+# Issue 2656: a guard refusal is not a failure to retry. No retry can succeed.
+T25="$TMP/guard-refusal.jsonl"
+n=0
+for text in \
+  "Subagent spawn denied by a plugin: This agent was not started: the weekly window is 95% used. Nobody can approve it in this session." \
+  "PreToolUse:Bash hook error: [command hook 1]: BLOCKED: a full local test run" \
+  "PreToolUse:mcp__example__wrap_up hook error: Not shown: you are a subagent"; do
+  n=$((n + 1))
+  {
+    user "start a helper"
+    call "u$n" Agent '{"prompt":"review"}'
+    result "u$n" true "$text"
+  } >"$T25"
+  OUT="$(run_hook "$T25" false)" && [ -z "$OUT" ]
+  check "Test 25a.$n only a guard refusal → allow ($OUT)" "$?"
+done
+
+{
+  user "run the checks"
+  call v1 Bash '{"command":"make check"}'
+  result v1 true "Exit code 2: PreToolUse:Bash hook error: quoted in a log"
+  call v2 Bash '{"command":"make check"}'
+  result v2 true "PreToolUse:Bash hook error: [command hook 1]: identical call failed"
+  call v3 Agent '{}'
+  result v3 true "Subagent spawn denied by a plugin: Nobody can approve it."
+} >"$T25"
+OUT="$(run_hook "$T25" false)"
+check "Test 25b a real failure still blocks after a refused retry ($OUT)" "$(printf '%s' "$OUT" | jq -e '.decision=="block" and (.reason|contains("Bash") and (contains("Agent")|not))' >/dev/null 2>&1 && echo 0 || echo 1)"
+
 echo ""
 echo "retry-failed-before-stop.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

@@ -106,7 +106,7 @@ describe("lint", () => {
       const target = expandHome(host.rulesFile);
       // The owner's text is over the budget on its own and does not count.
       const file = (text: string) =>
-        `<!-- agentbrew:instructions:start -->\n${text}\n<!-- agentbrew:instructions:end -->\n${"own ".repeat(5000)}\n`;
+        `<!-- agentbrew:instructions:start -->\n${text}\n<!-- agentbrew:instructions:end -->\n${"own ".repeat(2000)}\n`;
       writeFileSync(target, file("é".repeat(6144)));
       expect(lint()).toBe(true);
       expect(console.log).toHaveBeenCalledWith(
@@ -128,6 +128,36 @@ describe("lint", () => {
     vi.mocked(getCanonicalInstructionsPath).mockReturnValueOnce(canonical);
 
     expect(lintRuleOwnership(testDir).errors).toBe(0);
+  });
+
+  it.each([
+    [8_192, 0, 0],
+    [8_193, 0, 1],
+    [27_000, 0, 1],
+    [28_000, 0, 1],
+    [28_500, 1, 0],
+  ])("rates a %i-byte instructions file as %i error(s), %i warning(s)", (bytes, errors, warnings) => {
+    const canonical = join(testDir, "canonical.md");
+    const heading = "## My rules\n\n";
+    writeFileSync(canonical, heading + "x".repeat(bytes - heading.length));
+    vi.mocked(getCanonicalInstructionsPath).mockReturnValue(canonical);
+    // Two agents get the same text: still one result.
+    const definitions = AGENT_DEFINITIONS as AgentConfig[];
+    definitions.push(
+      { name: "claude-code", rulesFile: canonical, skillsDir: "", detected: true },
+      { name: "gemini-cli", rulesFile: canonical, skillsDir: "", detected: true },
+    );
+    try {
+      expect(lintRuleOwnership(testDir)).toEqual({ errors, warnings });
+      const printed = [...vi.mocked(console.log).mock.calls, ...vi.mocked(console.error).mock.calls].flat().join("\n");
+      expect(printed.match(/\[rule-byte-budget\]/g) ?? []).toHaveLength(errors + warnings);
+      if (errors + warnings === 0) return;
+      expect(printed).toContain("## My rules (your text outside the agentbrew markers)");
+      expect(printed).toContain("on-demand file or a skill");
+    } finally {
+      definitions.splice(-2);
+      vi.mocked(getCanonicalInstructionsPath).mockReturnValue("/nonexistent/agentbrew/AGENTS.md");
+    }
   });
 
   it("names the owner file and the largest sections of oversized global instructions", () => {
@@ -164,7 +194,7 @@ describe("lint", () => {
       expect(errors).toContain(`shared rules: ${join(mockHome, ".config/agentbrew/shared-rules.md")}`);
       expect(errors).toContain(`agentbrew template: ${template}`);
       expect(errors).toMatch(/\d+ bytes {2}## Git and delivery \(shared rules\)/);
-      expect(errors).toContain("same text as claude-code");
+      expect(errors).toContain("claude-code, gemini-cli");
       expect(errors.match(/Largest sections/g)).toHaveLength(1);
     } finally {
       definitions.splice(-hosts.length);

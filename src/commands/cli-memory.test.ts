@@ -97,11 +97,11 @@ vi.mock("../memory/pack-reconcile.js", () => ({
 
 vi.mock("../memory/project-sync.js", () => ({
   checkProjectMemorySync: vi.fn(() => ({ stores: 1, stale: 0, status: "ok" })),
-  forgetAllMissingProjectMemoryStores: vi.fn(() => ({
-    missing: ["-proj-beta"],
-    otherRoots: [{ folder: "-tmp-x", root: "/tmp/x" }],
-    busy: [],
-  })),
+  forgetAllMissingProjectMemoryStores: vi.fn((options: { beforeRemove?: (list: unknown) => void }) => {
+    const list = { missing: ["-proj-beta"], otherRoots: [{ folder: "-tmp-x", root: "/tmp/x" }], busy: [] };
+    options.beforeRemove?.(list);
+    return list;
+  }),
   forgetMissingProjectMemoryStore: vi.fn(),
   syncClaudeProjectMemories: vi.fn(async () => ({
     stores: 1,
@@ -130,6 +130,7 @@ import { probeMemoryToolsList } from "../memory/mcp-client.js";
 import { memoryMaintainMarkerPath } from "../memory/paths.js";
 import {
   checkProjectMemorySync,
+  forgetAllMissingProjectMemoryStores,
   forgetMissingProjectMemoryStore,
   syncClaudeProjectMemories,
 } from "../memory/project-sync.js";
@@ -690,6 +691,15 @@ describe("registerMemoryCommands", () => {
     expect(console.log).toHaveBeenCalledWith("memory-sync: would forget 1 missing project folders");
     expect(console.log).toHaveBeenCalledWith("memory-sync:   -proj-beta");
     expect(console.log).toHaveBeenCalledWith("memory-sync:   -tmp-x (root: /tmp/x)");
+  });
+
+  it.each([false, true])("passes --include-other-roots on only when given: %s", async (include) => {
+    const flags = include ? ["--include-other-roots"] : [];
+    await buildProgram().parseAsync(["node", "test", "memory", "sync-projects", "--forget-all-missing", ...flags]);
+
+    expect(forgetAllMissingProjectMemoryStores).toHaveBeenLastCalledWith(
+      expect.objectContaining({ includeOtherRoots: include ? true : undefined }),
+    );
   });
 
   it("names the missing folder and the command in a quiet run", async () => {

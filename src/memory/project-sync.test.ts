@@ -3,6 +3,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -312,7 +313,7 @@ describe("syncClaudeProjectMemories", () => {
         fileCount: 1,
         chunksStored: 0,
         projectFolder: expect.any(String),
-        projectsRoot: projects,
+        projectsRoot: realpathSync(projects),
         lastSyncedAt: new Date(0).toISOString(),
       },
     ]);
@@ -1051,9 +1052,10 @@ describe("stale file versions", () => {
     rmSync(join(projects, "-proj-gamma", "memory"), { recursive: true });
     rmSync(otherRoot, { recursive: true });
     const before = readProjectMemorySyncLedger()!;
+    const otherRootSaved = join(realpathSync(root), "other-projects");
     const listed = {
       missing: expect.arrayContaining(["-proj-gamma", "-proj-beta"]),
-      otherRoots: [{ folder: "-tmp-delta", root: otherRoot }],
+      otherRoots: [{ folder: "-tmp-delta", root: otherRootSaved }],
       busy: [],
     };
 
@@ -1182,7 +1184,7 @@ describe("stale file versions", () => {
     try {
       expect(forgetAllMissingProjectMemoryStores({ projectsDir: projects, includeOtherRoots: true })).toEqual({
         missing: [],
-        otherRoots: [{ folder: "-proj-beta", root: otherRoot }],
+        otherRoots: [{ folder: "-proj-beta", root: realpathSync(otherRoot) }],
         busy: ["-proj-beta"],
       });
     } finally {

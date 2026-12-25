@@ -750,8 +750,10 @@ again.
 
 To forget all missing folders at once, run
 `agentbrew memory sync-projects --forget-all-missing`. It covers the current
-projects root only, and a link to that root counts as the same root. It lists what
-it forgets. Add `--dry-run` to list first.
+projects root only, and a link to that root counts as the same root. The ledger
+keeps the resolved root of each entry, so moving a link to another root does not
+take the first root's entries. The command prints the list before it removes
+anything. Add `--dry-run` to remove nothing.
 
 `--include-other-roots` also forgets the entries of other projects roots, and
 names the root of each. Use it only for roots you no longer need: a moved project

@@ -42,6 +42,7 @@ import {
 import { memoryMaintainMarkerPath, resolveMemoryBackupsDir, resolveMemoryDbPath } from "../memory/paths.js";
 import {
   checkProjectMemorySync,
+  type ForgottenProjectMemoryStores,
   forgetAllMissingProjectMemoryStores,
   forgetMissingProjectMemoryStore,
   type ProjectMemorySyncCheck,
@@ -232,15 +233,8 @@ function presentProjectMemorySync(result: ProjectMemorySyncResult, options: Proj
   }
 }
 
-function runForgetAllMissing(options: ProjectMemorySyncCommandOptions): void {
-  const { dryRun, includeOtherRoots, forgetAllMissing } = options;
-  if (!forgetAllMissing) throw new Error("--include-other-roots works only with --forget-all-missing.");
-  const result = forgetAllMissingProjectMemoryStores({ dryRun, includeOtherRoots });
-  if (options.json) {
-    printJson({ ...result, dryRun: dryRun ?? false });
-    return;
-  }
-  const verb = dryRun ? "would forget" : "forgot";
+/** Printed before the removal, so the list is on screen while the ledger is still whole. */
+function printForgetList(result: ForgottenProjectMemoryStores, verb: string): void {
   console.log(`memory-sync: ${verb} ${result.missing.length} missing project folders`);
   for (const folder of result.missing) console.log(`memory-sync:   ${folder}`);
   if (result.otherRoots.length > 0) {
@@ -252,6 +246,19 @@ function runForgetAllMissing(options: ProjectMemorySyncCommandOptions): void {
   }
   for (const folder of result.busy) console.log(`memory-sync:   busy, kept: ${folder}`);
   if (result.missing.length > 0) console.log(`memory-sync: ${FORGET_MISSING_WARNING}`);
+}
+
+function runForgetAllMissing(options: ProjectMemorySyncCommandOptions): void {
+  const { dryRun, includeOtherRoots, forgetAllMissing, json } = options;
+  if (!forgetAllMissing) throw new Error("--include-other-roots works only with --forget-all-missing.");
+  forgetAllMissingProjectMemoryStores({
+    dryRun,
+    includeOtherRoots,
+    beforeRemove: (list) => {
+      if (json) printJson({ ...list, dryRun: dryRun ?? false });
+      else printForgetList(list, dryRun ? "would forget" : "forgetting");
+    },
+  });
 }
 
 /** The options that only edit the sync ledger. Returns false when none was asked for. */

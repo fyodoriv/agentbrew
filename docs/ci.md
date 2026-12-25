@@ -213,8 +213,8 @@ unrelated docs change. The artifact lint checks for a root artifact before
 using a cached pass. The task lint checks the queue and allowlist and declines
 cache reuse for untracked ignored inputs or unresolved file types.
 
-The Linux gate can reuse passing results for the runtime, skill-tool and
-supervisor test shards in `scripts/verify-test-shards.sh`. Their keys include
+The Linux gate can reuse passing results for the runtime and skill-tool
+test shards in `scripts/verify-test-shards.sh`. Their keys include
 the reviewed inputs, test configuration and setup, lockfile, tool versions
 and runner image. The workflow enables reuse after a fresh `npm ci`. Local
 and macOS gates run these shards fresh. The `test-all` step runs the remaining

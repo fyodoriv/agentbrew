@@ -112,17 +112,13 @@ describe("evaluateArtifactText", () => {
 
   it("accepts command artifacts that preserve executable and verification guidance", () => {
     const { output } = evaluateArtifactText({
-      artifactPath: "src/cli-commands/storybook-screenshot/storybook-screenshot.md",
-      text: [
-        "# Storybook Screenshot",
-        "```bash",
-        "storybook-screenshot --all --out-dir .tmp/screenshots",
-        "```",
-        "Report the output file paths and inspect the images before making visual claims.",
-      ].join("\n"),
+      artifactPath: "src/cli-commands/jenkins-cli/jenkins-log.md",
+      text: ['curl "$JENKINS_URL/job/demo/lastBuild/consoleText"', "Report the root cause of the first ERROR."].join(
+        "\n",
+      ),
     });
 
-    expect(output).toContain("PASS src/cli-commands/storybook-screenshot/storybook-screenshot.md");
+    expect(output).toContain("PASS src/cli-commands/jenkins-cli/jenkins-log.md");
     expect(output).toContain("diagnostic_count=0");
   });
 });

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0] — Unreleased
 
+### Removed
+
+- The `storybook-screenshot` command, its binary and its catalog entry. No user
+  story needed it. If you installed it, delete your copy:
+  `rm ~/.config/agentbrew/commands/storybook-screenshot.md`, then run
+  `agentbrew sync` (#2570).
+
 ### Added
 
 - A new Claude Code or Codex chat starts with the shared memory profile. The

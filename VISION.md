@@ -320,15 +320,15 @@ People can only trust AI output that is measured. Work runs in this order.
 | The privacy gate fails closed | blocks | `npx vitest run src/oss/no-internal-refs.test.ts` | Holds since #2562 closed #2560. |
 | A sync changes no file you wrote | blocks | `npm run proof:user-files` | Holds on a seeded home: 0 changed in 3 runs on 2026-12-25 (UTC). The nightly CI run checks it again. |
 | Each user story fails in 20% of runs or less | watched | `bash scripts/metrics.sh`, row `story_fail_rate` | Over for some stories on one machine. Events recorded before #2569 also count findings, such as drift, as failures. |
-| Code with no user story is deleted | watched | `bash scripts/metrics.sh`, row `source_lines` | Over the [kill line](docs/metrics.md). First deletions: #2570. |
+| Code with no user story is deleted | watched | `bash scripts/metrics.sh`, row `source_lines` | Over the [kill line](docs/metrics.md). #2570 made the first deletions. |
 
 A row that blocks must hold before the AI quality track starts; the tasks of a
 watched row come first in the queue but do not hold the track back.
 
-First deletions: the `storybook-screenshot` command and the plugin lifecycle
-observation code (after its open tasks close). #2570 gives their size. They
-close only a small part of the gap. The quarterly review sets the next size
-goal and decides on larger areas, starting with shared memory management,
+#2570 removed the `storybook-screenshot` command and the plugin lifecycle
+observation code. They close only a small part of the gap. The quarterly
+review sets the next size goal and decides on larger areas, starting with
+shared memory management,
 which is outside [the essential core](#the-essential-core).
 
 ### The AI quality track, next in line

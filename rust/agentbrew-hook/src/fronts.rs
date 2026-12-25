@@ -1121,6 +1121,339 @@ fn verify_before_completion(cx: &Cx) -> Step<Decision> {
     )
 }
 
+// ── Hooks added after the first fronts (#2794) ──────────────────────────────
+
+/// The command without quotes, backslashes and line continuations: the text a
+/// shell word is read from.
+fn unquoted(command: &str) -> String {
+    without(&command.replace("\\\n", ""), &QUOTES)
+}
+
+/// How Python reads a JSON value as a condition. Numbers, lists and objects go
+/// to the script.
+fn truthy(cx: &Cx, path: &[&str]) -> Step<bool> {
+    match cx.value(path)? {
+        Value::Null => Ok(false),
+        Value::Bool(value) => Ok(*value),
+        Value::Str(text) => Ok(!text.is_empty()),
+        _ => fallback(),
+    }
+}
+
+fn is_empty_file(path: &str) -> bool {
+    fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == 0)
+}
+
+fn has_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|window| window == needle)
+}
+
+/// Words that a shell limit of skill-scoped-limits needs in the command.
+fn may_hit_a_shell_limit(command: &str) -> bool {
+    let text = unquoted(command);
+    // `--watch`, the installers and `npm run dev`, then the credential reads.
+    any_in(&text, &["--watch", "npm", "yarn", "bun", "pip", "brew", "printenv", "security"])
+        || (text.contains("auth") && text.contains("token"))
+        || (text.contains('$') && any_in(&text, &["echo", "printf"]))
+        || text.split(|c: char| c.is_ascii_whitespace() || ";&|()<>{}".contains(c)).any(|word| word == "env")
+}
+
+/// A skill limit comes from a `Skill` call in the transcript.
+fn no_skill_call(cx: &Cx) -> Step<()> {
+    let Some(path) = transcript_file(cx)? else { return Ok(()) };
+    scan_transcript(&path, |bytes| !has_bytes(bytes, b"\"Skill\""))
+}
+
+fn skill_scoped_limits(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_SKILL_SCOPED_LIMITS")?;
+    let vars = input_vars(cx)?;
+    if cx.s(&["hook_event_name"])? == "PreToolUse" {
+        match cx.s(&["tool_name"])?.as_str() {
+            "Bash" => {
+                if may_hit_a_shell_limit(&cx.s(&["tool_input", "command"])?) {
+                    return fallback();
+                }
+            }
+            "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => no_skill_call(cx)?,
+            "AskUserQuestion"
+                if cx.env("AGENTBREW_UNATTENDED")? == "1" || cx.env("CLAUDE_CODE_ENTRYPOINT")?.starts_with("sdk") =>
+            {
+                no_skill_call(cx)?
+            }
+            _ => {}
+        }
+    }
+    Ok(vars.allow("no active limit matched"))
+}
+
+/// Words that a command rule of `banned-items.tsv` needs, in lower case. The
+/// last one is not a rule: the script reads a heredoc with more care.
+const BANNED_WORDS: [&str; 13] = [
+    "x.ai", "x.com", "twitter.com", "windsurf", "devin", "augment", "auggie", "lm-studio", "lmstudio", "mlx",
+    "chrom", "osascript", "<<",
+];
+
+/// The ends of the paths that a config rule of `banned-items.tsv` reads.
+const BANNED_CONFIGS: [&str; 7] =
+    ["Agentfile.yaml", "Agentfile.yml", "opencode.json", "opencode.jsonc", "config.toml", ".mcp.json", "agents.yaml"];
+
+fn banned_items(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_BANNED_ITEMS")?;
+    let vars = input_vars(cx)?;
+    if matches!(cx.value(&["tool_input"])?, Value::Object(_)) {
+        match cx.s(&["tool_name"])?.as_str() {
+            "Bash" => {
+                let text = unquoted(&cx.s(&["tool_input", "command"])?).to_ascii_lowercase();
+                let install = text.contains("agentbrew") && any_in(&text, &["add", "install"]);
+                if install || any_in(&text, &BANNED_WORDS) {
+                    return fallback();
+                }
+            }
+            "Write" | "Edit" if ends_in(&cx.s(&["tool_input", "file_path"])?, &BANNED_CONFIGS) => return fallback(),
+            _ => {}
+        }
+    }
+    Ok(vars.allow("no banned item matched"))
+}
+
+fn closeout_before_stop(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_CLOSEOUT_BEFORE_STOP")?;
+    let mut vars = input_vars(cx)?;
+    vars.event = "Stop".to_string();
+    let quiet = "no new closeout reminder";
+    if cx.s(&["hook_event_name"])? != "Stop"
+        || truthy(cx, &["stop_hook_active"])?
+        || truthy(cx, &["agent_id"])?
+        || truthy(cx, &["agent_transcript_path"])?
+        || !(usable_session(&vars.session) && vars.session.len() <= 128)
+    {
+        return Ok(vars.allow(quiet));
+    }
+    // With no path, or a `~` path, the script decides.
+    if !matches!(cx.value(&["transcript_path"])?, Value::Str(_)) {
+        return fallback();
+    }
+    let path = cx.s(&["transcript_path"])?;
+    if path.starts_with('~') {
+        return fallback();
+    }
+    if path.split('/').any(|part| part == "subagents") || !is_file(&path) {
+        return Ok(vars.allow(quiet));
+    }
+    // The script cannot map an empty file.
+    if is_empty_file(&path) {
+        return Ok(vars.bypass("closeout evidence unavailable"));
+    }
+    fallback()
+}
+
+/// Exits without a row for an event in which owner-text-warnings.py can find
+/// nothing: a reply with no number holds no bare reference, and an edit with
+/// none of these words adds no scope and no registry owner.
+fn owner_text_warnings(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_OWNER_TEXT_WARNINGS")?;
+    match cx.s(&["hook_event_name"])?.as_str() {
+        "Stop" => match cx.value(&["last_assistant_message"])? {
+            Value::Str(reply) if reply.chars().any(char::is_numeric) => fallback(),
+            Value::Str(_) => Ok(silent()),
+            _ => {
+                let path = cx.s(&["transcript_path"])?;
+                if path.is_empty() || is_empty_file(&path) {
+                    return Ok(silent());
+                }
+                fallback()
+            }
+        },
+        "PostToolUse" => {
+            let key = match cx.s(&["tool_name"])?.as_str() {
+                "Write" => "content",
+                "Edit" => "new_string",
+                _ => return Ok(silent()),
+            };
+            if !matches!(cx.value(&["tool_input"])?, Value::Object(_)) {
+                return Ok(silent());
+            }
+            let new = cx.s(&["tool_input", key])?.to_ascii_lowercase();
+            if any_in(&new, &["global", "singleton", "symbol"]) {
+                return fallback();
+            }
+            Ok(silent())
+        }
+        _ => Ok(silent()),
+    }
+}
+
+fn issue_work_machine_label(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_ISSUE_WORK_MACHINE_LABEL")?;
+    let mut vars = input_vars(cx)?;
+    vars.event = "PostToolUse".to_string();
+    if cx.s(&["tool_name"])? != "Bash" {
+        return Ok(vars.bypass("not Bash"));
+    }
+    let command = cx.s(&["tool_input", "command"])?;
+    if command.contains("gh") && command.contains("issue") && any_in(&command, &["create", "new"]) {
+        return fallback();
+    }
+    Ok(vars.allow("no issue create"))
+}
+
+fn gh_pr_body_file_shared_tmp(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_GH_PR_BODY_FILE_SHARED_TMP")?;
+    let mut vars = input_vars(cx)?;
+    let command = bash_command(cx, &mut vars, TOOL, "tool {} is not Bash", Some("no command"))?;
+    if any_in(&command.replace("\\\n", ""), &["gh ", "gh\t"]) {
+        return fallback();
+    }
+    Ok(vars.bypass("no gh command"))
+}
+
+fn judge_plain_language_stop(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_JUDGE_PLAIN_LANGUAGE_STOP")?;
+    let mut vars = input_vars(cx)?;
+    vars.event = cx.s(&["hook_event_name"])?;
+    if cx.s(&["stop_hook_active"])? == "true" {
+        return Ok(vars.bypass("stop_hook_active"));
+    }
+    let reply = cx.s(&["last_assistant_message"])?;
+    if reply.is_empty() {
+        let Some(path) = transcript_file(cx)? else { return Ok(vars.bypass("no transcript")) };
+        if is_empty_file(&path) {
+            return Ok(vars.bypass("no assistant text"));
+        }
+        return fallback();
+    }
+    // At most 25 words and three sentence ends give no sentence over 25 words
+    // and no paragraph over four sentences.
+    if reply.split_ascii_whitespace().count() <= 25 && reply.matches(['.', '!', '?']).count() <= 3 {
+        return Ok(vars.bypass("sentence-length prefilter passed"));
+    }
+    fallback()
+}
+
+fn judge_ask_full_context(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_JUDGE_ASK_FULL_CONTEXT")?;
+    let mut vars = input_vars(cx)?;
+    vars.event = cx.s(&["hook_event_name"])?;
+    vars.tool = cx.s(&["tool_name"])?;
+    if vars.tool != "AskUserQuestion" {
+        return Ok(vars.bypass("not AskUserQuestion"));
+    }
+    match cx.value(&["tool_input", "questions"])? {
+        Value::Null => {}
+        Value::Array(questions) if questions.is_empty() => {}
+        _ => return fallback(),
+    }
+    Ok(vars.bypass("no questions"))
+}
+
+/// The `rules_targets` and `hook_targets` lists of generated-targets.sh.
+const GENERATED_TARGETS: [&str; 14] = [
+    ".claude/CLAUDE.md",
+    ".augment/guidelines.md",
+    ".codex/AGENTS.md",
+    ".gemini/GEMINI.md",
+    ".copilot/AGENTS.md",
+    ".config/opencode/AGENTS.md",
+    ".config/amp/AGENTS.md",
+    ".config/goose/AGENTS.md",
+    ".cline/AGENTS.md",
+    ".roo/AGENTS.md",
+    ".kilocode/AGENTS.md",
+    ".firebender/AGENTS.md",
+    ".claude/settings.json",
+    ".codex/hooks.json",
+];
+
+fn generated_targets(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_GENERATED_TARGETS")?;
+    let mut vars = input_vars(cx)?;
+    vars.event = cx.s(&["hook_event_name"])?;
+    vars.tool = cx.s(&["tool_name"])?;
+    if !WRITE_EDIT.contains(&vars.tool.as_str()) {
+        return Ok(vars.bypass(format!("tool {} is not Write|Edit", vars.tool)));
+    }
+    let mut path = cx.s(&["tool_input", "file_path"])?;
+    if path.is_empty() {
+        return Ok(vars.bypass("no file path"));
+    }
+    let home = cx.home()?;
+    if let Some(rest) = path.strip_prefix("~/") {
+        path = format!("{home}/{rest}");
+    } else if !path.starts_with('/') {
+        return Ok(vars.bypass("relative path is not a user-level target"));
+    }
+    if GENERATED_TARGETS.iter().any(|target| path == format!("{home}/{target}")) {
+        return fallback();
+    }
+    Ok(vars.bypass(format!("{path} is not a generated target")))
+}
+
+fn pr_merge_review_record(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_PR_MERGE_REVIEW_RECORD")?;
+    let vars = lowercase_input_vars(cx)?;
+    if vars.event != "PreToolUse" || vars.tool != "Bash" {
+        return Ok(vars.bypass("not a Bash pre-tool event"));
+    }
+    let screen = without(&cx.s(&["tool_input", "command"])?, &QUOTES);
+    if seq(&screen, &["gh", "pr", "merge"]) || seq(&screen, &["gh", "api", "pulls/", "/merge"]) {
+        return fallback();
+    }
+    Ok(vars.allow("no pull request merge to check"))
+}
+
+fn doc_hygiene(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_DOC_HYGIENE")?;
+    let mut vars = input_vars(cx)?;
+    vars.event = cx.s(&["hook_event_name"])?;
+    vars.tool = cx.s(&["tool_name"])?;
+    if !WRITE_EDIT.contains(&vars.tool.as_str()) {
+        return Ok(vars.bypass(format!("tool {} is not Write|Edit", vars.tool)));
+    }
+    if cx.s(&["tool_input", "file_path"])?.ends_with(".md") {
+        return fallback();
+    }
+    Ok(vars.bypass("not a markdown file"))
+}
+
+fn issue_assignee_claim(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_ISSUE_ASSIGNEE_CLAIM")?;
+    let vars = input_vars(cx)?;
+    if has_bytes(cx.raw, b"-assignee") {
+        return fallback();
+    }
+    Ok(vars.allow("no assignee change"))
+}
+
+fn review_ask_reminder(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_REVIEW_ASK_REMINDER")?;
+    let vars = input_vars(cx)?;
+    if has_bytes(cx.raw, b"--add-reviewer") {
+        return fallback();
+    }
+    Ok(vars.bypass("no reviewer flag"))
+}
+
+fn pr_merge_guard(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_PR_MERGE_GUARD")?;
+    let mut vars = input_vars(cx)?;
+    let event: Vec<u8> = cx.raw.iter().copied().filter(|b| !matches!(b, b'\'' | b'"' | b'\\')).collect();
+    if !has_bytes(&event, b"gh") {
+        return Ok(vars.allow("no gh command to check"));
+    }
+    vars.event = cx.s(&["hook_event_name"])?;
+    vars.tool = cx.s(&["tool_name"])?;
+    if vars.event != "PreToolUse" || vars.tool != "Bash" {
+        return Ok(vars.bypass("not a Bash pre-tool event"));
+    }
+    let screen = without(&cx.s(&["tool_input", "command"])?, &QUOTES);
+    let checked: [&[&str]; 4] =
+        [&["gh", "pr", "merge"], &["gh", "api", "merge"], &["merge", "gh", "api"], &["gh", "pr", "comment"]];
+    if checked.iter().any(|parts| seq(&screen, parts)) {
+        return fallback();
+    }
+    Ok(vars.allow("no pull request merge or comment to check"))
+}
+
 // ── Registry ────────────────────────────────────────────────────────────────
 
 macro_rules! front {
@@ -1148,18 +1481,23 @@ pub const FRONTS: &[Front] = &[
     front!("always-on-watch-stop", always_on_watch_stop, ["always-on-watch-stop.py"], false),
     front!("async-human-comms-blocks", async_human_comms_blocks),
     front!("background-suite-fail-fast", background_suite_fail_fast, ["ci-watch-fail-fast.sh", "gh-pr-body-from-command.sh", "shell-code-only.pl", "test-suite.sh"]),
+    front!("banned-items", banned_items, ["banned-items.py", "banned-items.tsv", "destructive-command.py"]),
     front!("block-local-tests", block_local_tests, ["ci-watch-fail-fast.sh", "test-suite.sh"]),
+    front!("closeout-before-stop", closeout_before_stop, ["closeout-before-stop.py"]),
     front!("code-no-timestamps", code_no_timestamps),
     front!("comment-adjacency", comment_adjacency),
     front!("comment-brevity-in-tests", comment_brevity_in_tests),
     front!("comment-proportionality", comment_proportionality),
     front!("cross-team-code-batch", cross_team_code_batch, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("detached-start-needs-watch", detached_start_needs_watch, ["detached-start.py"]),
+    front!("doc-hygiene", doc_hygiene),
     front!("env-correct-urls", env_correct_urls, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("gdoc-comment-preservation", gdoc_comment_preservation),
     front!("gdoc-surgical-edit-only", gdoc_surgical_edit_only),
+    front!("generated-targets", generated_targets),
     front!("gh-pr-agent-artifacts-require-tests", gh_pr_agent_artifacts_require_tests, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("gh-pr-body-attribution", gh_pr_body_attribution, ["gh-pr-body-from-command.sh", "shell-code-only.pl", "strip-agent-attribution.sh"]),
+    front!("gh-pr-body-file-shared-tmp", gh_pr_body_file_shared_tmp, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("gh-pr-body-no-review-response", gh_pr_body_no_review_response, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("gh-pr-body-related-prs-not-first", gh_pr_body_related_prs_not_first, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("gh-pr-body-requires-docs", gh_pr_body_requires_docs, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
@@ -1172,8 +1510,12 @@ pub const FRONTS: &[Front] = &[
     front!("goal-retro-before-stop", goal_retro_before_stop, ["background-launches.jq", "goal-command.jq"]),
     front!("goal-set-loads-run-goal", goal_set_loads_run_goal, ["goal-bash-scope.pl", "goal-command.jq", "goal-judge-hosted.py", "goal-judge-hosted.sh", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh", "goal-transcript-state.pl"]),
     front!("goal-wait-needs-background", goal_wait_needs_background, ["background-launches.jq"]),
+    front!("issue-assignee-claim", issue_assignee_claim, ["issue-assignee-claim.py"]),
+    front!("issue-work-machine-label", issue_work_machine_label, ["work-machine-label.sh"]),
     front!("jira-no-grandchildren", jira_no_grandchildren),
+    front!("judge-ask-full-context", judge_ask_full_context, ["local-judge.sh", "local-judge.pl"]),
     front!("judge-draft-as-user", judge_draft_as_user, ["draft-post-command.py", "local-judge.sh", "local-judge.pl"]),
+    front!("judge-plain-language-stop", judge_plain_language_stop, ["local-judge.sh", "local-judge.pl", "plain-language-prefilter.pl"]),
     front!("manual-test-steps-start-at-app-url", manual_test_steps_start_at_app_url, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("next-task-open-work-first", next_task_open_work_first),
     front!("no-binary-screenshots", no_binary_screenshots, ["git-staging.py"]),
@@ -1185,13 +1527,18 @@ pub const FRONTS: &[Front] = &[
     front!("no-home-crawl", no_home_crawl, ["no-home-crawl.py"]),
     front!("no-shell-xtrace", no_shell_xtrace),
     front!("owner-review-pr-needs-ask", owner_review_pr_needs_ask, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
+    front!("owner-text-warnings", owner_text_warnings, ["owner-text-warnings.py"]),
     front!("pending-internal-work-needs-ticket", pending_internal_work_needs_ticket),
     front!("perf-task-review", perf_task_review),
     front!("poll-loop-hint", poll_loop_hint, ["ci-watch-fail-fast.sh", "shell-code-only.pl"]),
+    front!("pr-merge-guard", pr_merge_guard, ["pr-merge-guard.py", "merge-guard.py", "destructive-command.py", "pr-review.mjs", "risky-paths.tsv"]),
     front!("pr-merge-preflight", pr_merge_preflight, ["pr-command-target.py"]),
+    front!("pr-merge-review-record", pr_merge_review_record, ["merge-guard.py", "destructive-command.py", "pr-review.mjs", "pr-merge-guard.py", "risky-paths.tsv"]),
     front!("retry-failed-before-stop", retry_failed_before_stop, ["retry-failed-before-stop.jq", "transcript-rows.jq"]),
+    front!("review-ask-reminder", review_ask_reminder, ["review_ask_event.py", "pr-command-target.py"]),
     front!("selectors-pure", selectors_pure),
     front!("skill-names-user-facing-verbs", skill_names_user_facing_verbs),
+    front!("skill-scoped-limits", skill_scoped_limits, ["skill-scoped-limits.py", "shell-code-only.pl"]),
     front!("start-refused-caught", start_refused_caught),
     front!("tasks-md-backend-guard", tasks_md_backend_guard, ["banned-items.py", "banned-items.tsv", "destructive-command.py"]),
     front!("tasks-md-lint-on-edit", tasks_md_lint_on_edit),
@@ -1603,6 +1950,73 @@ mod tests {
         );
         let mcp_post = r#"{"session_id":"s-1","hook_event_name":"PreToolUse","tool_name":"mcp__slack__send_message","tool_input":{"text":"hi"}}"#;
         assert_eq!(decide("judge-draft-as-user", &[], mcp_post), Err(Stop::Fallback));
+    }
+
+    #[test]
+    fn a_quiet_event_of_a_later_hook_is_decided() {
+        let event = bash("git status");
+        for (id, want) in [
+            ("banned-items", "no banned item matched"),
+            ("gh-pr-body-file-shared-tmp", "no gh command"),
+            ("issue-assignee-claim", "no assignee change"),
+            ("issue-work-machine-label", "no issue create"),
+            ("pr-merge-guard", "no gh command to check"),
+            ("pr-merge-review-record", "no pull request merge to check"),
+            ("review-ask-reminder", "no reviewer flag"),
+            ("skill-scoped-limits", "no active limit matched"),
+        ] {
+            assert_eq!(reason(id, &event).as_deref(), Some(want), "{id}");
+        }
+        let code = write("/w/src/example.ts", "export const example = 1;\n");
+        assert_eq!(reason("generated-targets", &code).as_deref(), Some("/w/src/example.ts is not a generated target"));
+        assert_eq!(reason("doc-hygiene", &code).as_deref(), Some("not a markdown file"));
+        assert_eq!(reason("skill-scoped-limits", &code).as_deref(), Some("no active limit matched"));
+        assert_eq!(reason("banned-items", &code).as_deref(), Some("no banned item matched"));
+        let ask = r#"{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{}}"#;
+        assert_eq!(reason("judge-ask-full-context", ask).as_deref(), Some("no questions"));
+        let short = r#"{"hook_event_name":"Stop","last_assistant_message":"Done. All is green."}"#;
+        assert_eq!(reason("judge-plain-language-stop", short).as_deref(), Some("sentence-length prefilter passed"));
+        assert!(!decide("owner-text-warnings", &[], short).unwrap().log);
+        let subagent = r#"{"session_id":"s-1","hook_event_name":"Stop","agent_id":"a"}"#;
+        assert_eq!(reason("closeout-before-stop", subagent).as_deref(), Some("no new closeout reminder"));
+    }
+
+    #[test]
+    fn an_event_a_later_hook_may_act_on_reaches_the_script() {
+        for (id, command) in [
+            ("banned-items", "curl https://api.x.ai/v1"),
+            ("banned-items", "osa''script -e 'activate'"),
+            ("banned-items", "open -a 'Google Chrome'"),
+            ("banned-items", "agentbrew add skill --git x"),
+            ("gh-pr-body-file-shared-tmp", "gh pr create -F /tmp/body"),
+            ("issue-assignee-claim", "gh issue edit 5 --add-assignee @me"),
+            ("issue-work-machine-label", "gh issue create -t x"),
+            ("pr-merge-guard", "gh pr merge 5"),
+            ("pr-merge-guard", "g\\h pr comment 5 -b x"),
+            ("pr-merge-guard", "gh api -X PUT repos/o/r/pulls/5/merge"),
+            ("pr-merge-review-record", "gh api repos/o/r/pulls/5/merge"),
+            ("review-ask-reminder", "gh pr edit 5 --add-reviewer x"),
+            ("skill-scoped-limits", "tsc --wat\\\nch"),
+            ("skill-scoped-limits", "env 2>&1"),
+            ("skill-scoped-limits", "echo \"$API_KEY\""),
+            ("skill-scoped-limits", "gh auth  token"),
+            ("skill-scoped-limits", "uv pip install x"),
+        ] {
+            assert_eq!(decide(id, &[], &bash(command)), Err(Stop::Fallback), "{id}: {command}");
+        }
+        for (id, path) in [
+            ("banned-items", "/w/.mcp.json"),
+            ("doc-hygiene", "/w/README.md"),
+            ("generated-targets", "~/.claude/CLAUDE.md"),
+        ] {
+            assert_eq!(decide(id, &[], &write(path, "x")), Err(Stop::Fallback), "{id}: {path}");
+        }
+        let post = write("/w/a.ts", "const singleton = 1;").replace("PreToolUse", "PostToolUse");
+        assert_eq!(decide("owner-text-warnings", &[], &post), Err(Stop::Fallback));
+        let numbered = r#"{"hook_event_name":"Stop","last_assistant_message":"Fixed 12."}"#;
+        assert_eq!(decide("owner-text-warnings", &[], numbered), Err(Stop::Fallback));
+        let ask = r#"{"tool_name":"AskUserQuestion","tool_input":{"questions":[{}]}}"#;
+        assert_eq!(decide("judge-ask-full-context", &[], ask), Err(Stop::Fallback));
     }
 
     #[test]

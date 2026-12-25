@@ -118,6 +118,7 @@ import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { rotateMemoryBackup, verifySqliteBackup, writeMemoryBackup } from "../memory/backup.js";
 import { enableMemory } from "../memory/enable.js";
+import { runMemoryDoctor } from "../memory/health.js";
 import { invokeMemoryMaintenance } from "../memory/invoke.js";
 import { installMemoryLaunchAgents, kickstartMemoryDaemon, memoryLaunchAgentSupported } from "../memory/launchagent.js";
 import { probeMemoryToolsList } from "../memory/mcp-client.js";
@@ -496,6 +497,17 @@ describe("registerMemoryCommands", () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it("reports an unhealthy memory doctor run as a finding", async () => {
+    vi.mocked(runMemoryDoctor).mockResolvedValueOnce({ ok: false, checks: [] });
+    takeFinding();
+    const program = buildProgram();
+
+    await program.parseAsync(["node", "test", "memory", "doctor", "--json"]);
+
+    expect(process.exitCode).toBe(1);
+    expect(takeFinding()).toBe(true);
+  });
+
   it("supports the bounded startup readiness gate", async () => {
     const program = buildProgram();
     await program.parseAsync(["node", "test", "memory", "doctor", "--ready", "--json"]);
@@ -652,6 +664,7 @@ describe("registerMemoryCommands", () => {
 
   it("returns a nonzero exit code when project-memory freshness has drifted", async () => {
     vi.mocked(checkProjectMemorySync).mockReturnValueOnce({ stores: 2, stale: 1, status: "drifted" });
+    takeFinding();
 
     const program = buildProgram();
     await program.parseAsync(["node", "test", "memory", "sync-projects", "--check"]);

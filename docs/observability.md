@@ -38,7 +38,7 @@ you the question and run `agentbrew telemetry on` or pass `--no-telemetry`.
 
 ### What is sent
 
-The command name, its duration, ok or error, counts, the agentbrew version,
+The command name, its duration, ok, error or finding, counts, the agentbrew version,
 your OS and CPU type, and a random install id. A sync or repair also sends
 an estimate of the seconds it saved ([How much it helps](#how-much-it-helps)).
 The first finished install of a machine also sends how long it took, and whether
@@ -343,7 +343,7 @@ Turn it off with `AGENTBREW_EVENTS=0`. Every test runs with it off
 | Event | When | Fields | Story |
 |---|---|---|---|
 | `sync` | each `agentbrew sync` that is not `--dry-run` | `ms`, `ok` (no error and exit code 0), `agents` (agents detected on this machine; 0 when the sync stopped before a deploy step), `secondsSaved` ([estimate](#how-much-it-helps)) | US08; `--rollback` US26, `--pull` US13, `--agentfile` US23, `--discover` US11 |
-| `command` | each command run, `sync` and `fix` too. A run that throws, or whose action ends the process, still leaves one event, and its `ok` follows the exit code (a process `exit` listener writes it; the long-running `auto-sync watch` is left out); no run leaves two | `command` (the top-level name from `COMMAND_NAMES`, never an argument), `ms`, `ok` (exit code 0, or a finding), `finding` (only when true: `status`, `lint`, `memory doctor` or `memory sync-projects --check` ran to its end, found something and exited 1) | `storyForCommand` in `src/core/events.ts`; none for a command that serves no story |
+| `command` | each command run, `sync` and `fix` too. A run that throws, or whose action ends the process, still leaves one event, and its `ok` follows the exit code (a process `exit` listener writes it; the long-running `auto-sync watch` is left out); no run leaves two | `command` (the top-level name from `COMMAND_NAMES`, never an argument), `ms`, `ok` (exit code 0, or a finding), `finding` (only when true: `status --ci`, `--json` or `--fix`, `lint`, `memory doctor` or `memory sync-projects --check` ran to its end, found something and exited 1. For `memory doctor` this includes a dead daemon or a failed `--ready` or `--round-trip` check) | `storyForCommand` in `src/core/events.ts`; none for a command that serves no story |
 | `repair` | each scheduled or manual `agentbrew fix` | `ms`, `ok` (no drift left), `driftBefore`, `repaired`, `remaining`, `types` (drift types left), `secondsSaved` ([estimate](#how-much-it-helps)) | US06 |
 | `error` | each sync module error, and a repair that throws | `ok: false`, `code`, `module` | from the map below |
 | `install` | once per machine: the first `scripts/install.sh run` that reaches its end (a re-run records none; an install that fails and rolls back records none) | `ms` (from the installer's start to the end of its `agentbrew status --ci` check; counted in whole seconds, so a multiple of 1000), `ok` (that check was clean; false when it found drift). The installer writes it after the question, so a yes given later (for example `agentbrew telemetry on` by an agent) does not send it | US01 |

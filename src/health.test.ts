@@ -1036,6 +1036,21 @@ describe("combined MCP drift + skill-validity drift", () => {
     });
   }
 
+  it.each([
+    ["ci", { ci: true }],
+    ["json", { json: true }],
+    ["fix, with drift that fix cannot repair", { autoFix: true }],
+  ])("reports drift as a finding (%s)", async (_mode, options) => {
+    mockLoadState.mockReturnValue(makeState());
+    mockExistsSync.mockReturnValue(false);
+    mockOneInvalidSkill();
+    takeFinding();
+
+    await healthCheck(options);
+    expect(process.exitCode).toBe(1);
+    expect(takeFinding()).toBe(true);
+  });
+
   it("sets exit code 1 when both MCP drift and skill-validity errors exist", async () => {
     mockLoadState.mockReturnValue(stateWithMcpDrift());
     mockExistsSync.mockReturnValue(true);

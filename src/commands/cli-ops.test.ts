@@ -57,6 +57,7 @@ describe("registerOpsCommands", () => {
     it("sets exitCode to 1 when lint fails", async () => {
       process.exitCode = undefined;
       mockLint.mockReturnValueOnce(false);
+      takeFinding();
       const program = buildProgram();
       await program.parseAsync(["node", "test", "lint"]);
       expect(mockLint).toHaveBeenCalledOnce();

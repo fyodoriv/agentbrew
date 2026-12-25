@@ -40,6 +40,7 @@ import { expandHome } from "../utils.js";
 import { protectedLocalSkillPaths, reconcileLocalSkillLinks } from "./local-skill-links.js";
 import { type NameClash, warnNameClashes } from "./name-clashes.js";
 import { getOrcaCodexHomes } from "./orca-codex-homes.js";
+import { ruleSkillNames } from "./rule-skill-names.js";
 
 interface SkillSource {
   label: string;
@@ -285,6 +286,9 @@ export function getSkillSources(): SkillSource[] {
   };
   // v2 plugin skill dirs come from the lock on every sync, never from state (#208).
   const pluginSources: SkillSource[] = pluginSkillDirs().map((d) => ({ ...d, scanner: scanSkillDirs }));
+  // A source entry for the built-in folder (this repo's Agentfile adds one) must
+  // not filter it: a project Agentfile may add skills, never remove them (#2770).
+  const builtInPath = resolve(builtIn.path);
   // User sources first (higher priority), then plugins, then built-in
   const allFolders = new Set(
     (state?.skillSourceDirs ?? [])
@@ -300,7 +304,7 @@ export function getSkillSources(): SkillSource[] {
       {
         ...source,
         scanner: allFolders.has(path) ? scanSkillDirs : source.scanner,
-        installedSkillNames: allFolders.has(path) ? undefined : source.installedSkillNames,
+        installedSkillNames: allFolders.has(path) || path === builtInPath ? undefined : source.installedSkillNames,
       },
     ];
   });
@@ -966,6 +970,25 @@ function planSkillsSync(state: AgentBrewState | undefined, requestedSkills: read
   }
 
   return { detectedAgents, allSkills, bySource, clashes, deployTargets, vendorNeutralEnabled, diffs, knownSourcePaths };
+}
+
+/**
+ * Skills that the rules name, that agentbrew knows, and that sync would not
+ * deploy. Skills the person turned off do not count.
+ */
+export function findRuleSkillsNotDeployed(state: AgentBrewState | undefined, knownNames: Iterable<string>): string[] {
+  const plan = planSkillsSync(state);
+  if (!plan) return [];
+  const root = process.env.AGENTBREW_DIR ?? findAgentbrewRepoRoot("skill-plugins/dev");
+  if (!root) return [];
+  const known = new Set([
+    ...knownNames,
+    ...getSkillSources().flatMap((source) => source.scanner(source.path).map((path) => basename(path))),
+  ]);
+  const off = offSkillKeys(state);
+  return [...ruleSkillNames(root)]
+    .filter((name) => known.has(name) && !plan.allSkills.has(name) && !off.has(name))
+    .sort();
 }
 
 /** Carve-out: shared (every skill copy in the plan's deploy targets). */

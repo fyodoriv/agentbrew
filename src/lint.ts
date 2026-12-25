@@ -9,6 +9,7 @@ import {
   summarizeAgentBloat,
 } from "./agent-bloat-lint.js";
 import { AGENTFILE_NAMES, getStateServers, getStateSources, loadAgentfile, validateAgentfileMcp } from "./agentfile.js";
+import { isBuiltInSkill } from "./catalog/builtin-skill.js";
 import { renderDeployRules } from "./catalog/covered-rules.js";
 import { loadCatalog } from "./catalog/types.js";
 import { errorMessage } from "./core/errors.js";
@@ -54,7 +55,7 @@ import {
   inspectInstructionsPath,
 } from "./sync/instructions-sync.js";
 import { getRulesFileTargets } from "./sync/rules-sync.js";
-import { getSkillSources } from "./sync/skills-sync.js";
+import { findRuleSkillsNotDeployed, getSkillSources } from "./sync/skills-sync.js";
 import { AGENT_DEFINITIONS } from "./types.js";
 import { ICON_ERROR, ICON_INFO, ICON_SUCCESS, ICON_WARNING } from "./ui/output.js";
 import { expandHome } from "./utils.js";
@@ -634,6 +635,20 @@ export function lintRuleOwnership(cwd = process.cwd()): { errors: number; warnin
   return { errors: bytes.errors + findings.length, warnings: bytes.warnings };
 }
 
+/** Fail when a rule names a built-in skill that sync would not deploy; warn for other skills. */
+function lintRuleSkillNames(): { errors: number; warnings: number } {
+  const catalogNames = loadCatalog().skills.map((skill) => skill.name);
+  const missing = findRuleSkillsNotDeployed(loadState() ?? undefined, catalogNames);
+  let errors = 0;
+  for (const name of missing) {
+    const builtIn = isBuiltInSkill(name);
+    if (builtIn) errors++;
+    const icon = builtIn ? ICON_ERROR : ICON_WARNING;
+    console.log(`  ${icon} rules name the skill \`${name}\`, but no source installs it — agentbrew install ${name}`);
+  }
+  return { errors, warnings: missing.length - errors };
+}
+
 /** Validate skill sources are accessible. */
 function lintSkillSources(): void {
   console.log("");
@@ -858,6 +873,10 @@ export function lintCounts(): { errors: number; warnings: number } {
   warnings += commandsResult.warnings;
 
   lintSkillSources();
+
+  const ruleSkillResult = lintRuleSkillNames();
+  errors += ruleSkillResult.errors;
+  warnings += ruleSkillResult.warnings;
 
   const bloatResult = lintAgentBloat();
   errors += bloatResult.errors;

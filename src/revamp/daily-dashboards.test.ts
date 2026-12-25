@@ -233,7 +233,11 @@ describe("daily report dashboards block", () => {
     ["no block", () => ""],
   ])("refuses a saved page with %s", (_name, change) => {
     const t = setup();
-    expect(t.save(change(t.block())).status).toBe(1);
+    t.seed();
+    const block = t.block();
+    const changed = change(block);
+    expect(changed).not.toBe(block);
+    expect(t.save(changed).status).toBe(1);
     expect(existsSync(join(t.root, "versions.jsonl"))).toBe(false);
   });
 });

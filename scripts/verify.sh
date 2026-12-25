@@ -293,7 +293,6 @@ rule-16 node scripts/check-rule-16-defaults.mjs
 knip npx knip --no-progress
 eval-agent-artifacts npm run --silent eval:agent-artifacts
 skills-coverage npm run --silent skills:coverage
-playwright-install npm run --silent playwright:install
 chat-rule-controls bash scripts/run-chat-rule-controls.sh
 chat-rule-schema-controls bash scripts/run-chat-rule-schema-controls.sh
 PLAN

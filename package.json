@@ -28,7 +28,6 @@
     "test:real-e2e": "vitest run --config vitest.real-e2e.config.ts",
     "test:real-e2e:selected": "tsx src/real-e2e/selected-runs.ts",
     "test:install-e2e": "bash scripts/install-e2e-if-needed.sh",
-    "playwright:install": "playwright install chromium",
     "docs:competition": "tsx scripts/sync-competition-docs.ts",
     "docs:agent-matrix": "tsx scripts/sync-agent-matrix.ts",
     "docs:proof": "tsx scripts/sync-proof.ts",

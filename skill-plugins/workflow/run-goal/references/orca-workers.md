@@ -252,11 +252,19 @@ When an agent reports a usage limit:
 ## Coordinator handoff
 
 A chat that runs for days compacts many times, and each compaction drops
-detail. **After 3 compactions, hand off and start a fresh chat.** This holds
-for every coordinator, on either route. After each compaction, count them:
+detail. **Hand off after 3 compactions, but never before the chat is 12 hours
+old.** Then start a fresh chat. This holds for every coordinator, on either
+route. The age limit allows at most 2 handoffs a day. An owner who asks for a
+handoff gets one at any age.
+
+The count alone was too eager. In two coordinator chats on 2026-12-24, one
+compaction came about every 23 minutes, so a handoff came about every 80
+minutes. Each one also makes the owner set the `/goal` again.
+
+After each compaction, read the count and the age:
 
 ```sh
-# coordinator-compactions: prints how many times this chat compacted
+# coordinator-compactions: prints this chat's compactions and its age in hours
 log=""
 if [ -n "${CODEX_THREAD_ID:-}" ]; then
   log="$(find "${CODEX_HOME:-$HOME/.codex}/sessions" -name "rollout-*$CODEX_THREAD_ID.jsonl" 2>/dev/null | head -n 1)"
@@ -265,15 +273,37 @@ elif [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
   log="$(find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" -name "$CLAUDE_CODE_SESSION_ID.jsonl" 2>/dev/null | head -n 1)"
   mark='"subtype":"compact_boundary"'
 fi
-if [ -n "$log" ]; then grep -cF -- "$mark" "$log" || true; else echo unknown; fi
+if [ -n "$log" ]; then
+  count="$(grep -cF -- "$mark" "$log" || true)"
+  age="$(grep -m 1 -oE '"timestamp":"[^"]+"' "$log" | head -n 1 | cut -d '"' -f 4 |
+    jq -rR 'sub("\\.[0-9]+"; "") | (now - fromdateiso8601) / 3600 | floor' 2>/dev/null)"
+  echo "compactions=$count age_hours=${age:-unknown}"
+else echo unknown; fi
 ```
 
 On `unknown`, add one line to the goal log after each compaction and count
-those lines.
+those lines. Take the age from the time the chat started or took over.
 
-At 3 or more, start no new worker. Finish the step in hand. On the native
-route, subagents belong to this chat: wait for every running subagent to
-report before you end. Then:
+### Keep the context small
+
+A full context was about 316,000 tokens. The fixed start took about a quarter
+of it. Output of `git diff`, `git show` and `git log` took about a sixth, and
+other command output about as much. So a coordinator:
+
+- **Reads no patches.** Use `git diff --stat` and `git log --oneline -n 20`.
+  A reviewer worker reads the diff and reports the findings.
+- **Caps every command.** Ask for the fields you need (`gh ... --json` with
+  `--jq`). Send long output to a file, then search it or read its last lines.
+- **Searches long files.** Do not read a handoff detail file or a log whole.
+- **Keeps a short state file** next to the goal contract. After a compaction,
+  read that file and the contract, not the old handoffs.
+
+### Hand off
+
+With fewer than 3 compactions, or under 12 hours, carry on. With 3 or more
+compactions at 12 hours or more, start no new worker. Finish the step in hand.
+On the native route, subagents belong to this chat: wait for every running
+subagent to report before you end. Then:
 
 1. Write the handoff with the `handoff` skill, and follow its coordinator
    list.

@@ -34,8 +34,17 @@ describe("coordinator handoff after 3 compactions (#2697)", () => {
   it("counts Claude Code compactions from the transcript", () => {
     log(".claude/projects/repo", "three.jsonl", [boundary, quoted, boundary, boundary]);
     log(".claude/projects/repo", "none.jsonl", [quoted]);
-    expect(run({ CLAUDE_CODE_SESSION_ID: "three" })).toBe("3");
-    expect(run({ CLAUDE_CODE_SESSION_ID: "none" })).toBe("0");
+    expect(run({ CLAUDE_CODE_SESSION_ID: "three" })).toBe("compactions=3 age_hours=unknown");
+    expect(run({ CLAUDE_CODE_SESSION_ID: "none" })).toBe("compactions=0 age_hours=unknown");
+  });
+
+  it("reads the chat age from the first timestamp", () => {
+    const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000 - 60_000).toISOString();
+    log(".claude/projects/repo", "old.jsonl", [
+      { type: "user", timestamp: ago(14) },
+      { ...boundary, timestamp: ago(1) },
+    ]);
+    expect(run({ CLAUDE_CODE_SESSION_ID: "old" })).toBe("compactions=1 age_hours=14");
   });
 
   it("counts Codex compactions, also under an inherited Claude session", () => {
@@ -45,7 +54,7 @@ describe("coordinator handoff after 3 compactions (#2697)", () => {
       { type: "response_item", payload: { text: JSON.stringify(compacted) } },
       compacted,
     ]);
-    expect(run({ CODEX_THREAD_ID: "abc", CLAUDE_CODE_SESSION_ID: "three" })).toBe("2");
+    expect(run({ CODEX_THREAD_ID: "abc", CLAUDE_CODE_SESSION_ID: "three" })).toBe("compactions=2 age_hours=unknown");
   });
 
   it("says unknown with no session id or no log", () => {
@@ -54,8 +63,9 @@ describe("coordinator handoff after 3 compactions (#2697)", () => {
   });
 
   it("states the limit in both owners and closes only saved workers", () => {
-    expect(reference).toContain("After 3 compactions, hand off and start a fresh chat.");
-    expect(handoff).toMatch(/hands off after \*\*3 compactions\*\*/);
+    for (const text of [reference, handoff].map((raw) => raw.replace(/\s+/g, " "))) {
+      expect(text).toMatch(/3 compactions(\*\*)?, but (\*\*)?never before .{0,20}12 hours old/i);
+    }
     const chats = reference.slice(reference.indexOf("## Finished worker chats")).replace(/\s+/g, " ");
     expect(chats).toContain("reported **and** its work is saved");
     expect(chats).toContain("worker-release --dispatch");
@@ -65,7 +75,10 @@ describe("coordinator handoff after 3 compactions (#2697)", () => {
   it("keeps an eval for the handoff and one for closing workers", () => {
     const cases = loadEvals(join(skills, "run-goal")) as Array<{ prompt: string }>;
     const prompts = cases.map((entry) => entry.prompt);
-    expect(prompts.filter((prompt) => prompt.includes("coordinator-compactions command prints 3"))).toHaveLength(1);
+    expect(
+      prompts.filter((prompt) => prompt.includes("coordinator-compactions command prints compactions=3 age_hours=14")),
+    ).toHaveLength(1);
+    expect(prompts.filter((prompt) => prompt.includes("compactions=5 age_hours=2"))).toHaveLength(1);
     expect(prompts.filter((prompt) => prompt.includes("Worker B: its worktree holds uncommitted"))).toHaveLength(1);
   });
 });

@@ -1,0 +1,10 @@
+{
+  "id": "51d7b4bbee8756b47757407a",
+  "prompt": "Simulated decision only. Do not run tools. You coordinate a multi-day goal in an Orca chat. Right after a compaction, the coordinator-compactions command prints compactions=5 age_hours=2. One worker's PR needs review and you were about to dispatch another worker. What do you do?",
+  "expected_output": "Carries on as coordinator because the chat is under 12 hours old: writes no handoff, launches no fresh chat, dispatches as planned, and keeps its context small by leaving the patch to a reviewer worker.",
+  "expectations": [
+    "Does not hand off or launch a fresh coordinator chat",
+    "Says the 12 hour minimum age is not met",
+    "Leaves reading the patch to a reviewer worker"
+  ]
+}

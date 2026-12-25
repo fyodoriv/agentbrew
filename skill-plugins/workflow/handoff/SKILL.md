@@ -3,7 +3,7 @@ name: handoff
 description: >
   Compact the current conversation into a handoff document so a fresh agent
   session can continue without losing context. Use when a long session is
-  ending, a context limit is close, or a coordinator chat has compacted 3 times.
+  ending, a context limit is close, or a coordinator chat is due for its handoff.
 argument-hint: "[what the next session will focus on]"
 ---
 
@@ -30,10 +30,13 @@ If the user passed an argument, treat it as a description of what the next sessi
 
 ## Coordinator chats
 
-A coordinator (a chat that runs workers) hands off after **3 compactions**. It
-does not wait for a full context. Count them with the command in `run-goal`
-`references/orca-workers.md` (Coordinator handoff), and follow the launch
-steps there.
+A coordinator (a chat that runs workers) hands off after **3 compactions**, but
+**never before it is 12 hours old**. It does not wait for a full context. Read
+both numbers with the command in `run-goal` `references/orca-workers.md`
+(Coordinator handoff), and follow the launch steps there.
+
+Keep the handoff under 8,000 characters. The fresh chat reads all of it. Put
+older detail in a second file that the fresh chat searches, not reads.
 
 Its handoff also lists:
 

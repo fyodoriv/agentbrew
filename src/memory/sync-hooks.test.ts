@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentBrewState } from "../types.js";
-import { probeMemoryToolsList } from "./mcp-client.js";
+import { probeMemoryConnection, probeMemoryToolsList } from "./mcp-client.js";
 import { prepareMemoryForMcpSync } from "./sync-hooks.js";
 
 function state(enabled: boolean): AgentBrewState {
@@ -43,6 +43,7 @@ describe("prepareMemoryForMcpSync", () => {
       installLaunchAgents: () => ({ installed: true, changed: false }),
       initializeHealthy: vi.fn(async () => false),
       waitUntilHealthy,
+      recheck: async () => "refused",
       kickstart,
     });
 
@@ -113,6 +114,7 @@ describe("prepareMemoryForMcpSync", () => {
       initializeHealthy: vi.fn(async () => true),
       toolsListHealthy,
       waitUntilHealthy,
+      recheck: async () => "refused",
       kickstart,
     });
 
@@ -190,6 +192,88 @@ describe("prepareMemoryForMcpSync", () => {
     });
   });
 
+  describe("with an unreachable daemon, on the real probes and a fake clock", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    async function syncAgainst(
+      fetchImpl: typeof fetch,
+      job: { changed: boolean; upgradeBackup?: string },
+      kickstarted = true,
+    ) {
+      vi.useFakeTimers();
+      vi.stubGlobal("fetch", fetchImpl);
+      const kickstart = vi.fn(() => kickstarted);
+      const startedAt = Date.now();
+      const outcome = prepareMemoryForMcpSync(state(true), {
+        launchAgentSupported: () => true,
+        installLaunchAgents: () => ({ installed: true, ...job }),
+        kickstart,
+      }).then(
+        () => ({ error: "", elapsedMs: Date.now() - startedAt }),
+        (error: Error) => ({ error: error.message, elapsedMs: Date.now() - startedAt }),
+      );
+      await vi.advanceTimersByTimeAsync(600_000);
+      return { ...(await outcome), kickstart };
+    }
+
+    const refused: typeof fetch = async () => {
+      throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } });
+    };
+    const silent: typeof fetch = (_input, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+
+    it.each([
+      { daemon: "refuses connections", fetchImpl: refused, changed: false },
+      { daemon: "refuses connections", fetchImpl: refused, changed: true },
+      { daemon: "never answers", fetchImpl: silent, changed: false },
+      { daemon: "never answers", fetchImpl: silent, changed: true },
+    ])("reports the error within 15 s when it $daemon (job changed: $changed)", async ({ fetchImpl, changed }) => {
+      const result = await syncAgainst(fetchImpl, { changed });
+      expect(result.error).toContain("shared memory MCP unavailable");
+      expect(result.error).toContain("agentbrew memory doctor");
+      expect(result.elapsedMs).toBeLessThanOrEqual(15_000);
+    });
+
+    it("does not restart a job that sync has just started", async () => {
+      const result = await syncAgainst(refused, { changed: true });
+      expect(result.kickstart).not.toHaveBeenCalled();
+    });
+
+    it("does not wait when the restart did not happen", async () => {
+      const result = await syncAgainst(refused, { changed: false }, false);
+      expect(result.kickstart).toHaveBeenCalledTimes(1);
+      expect(result.elapsedMs).toBe(0);
+    });
+
+    it("does not restart a live daemon after one slow initialize", async () => {
+      const daemon = slowToolsListFetch(0);
+      let stalled = false;
+      const oneSlowInitialize: typeof fetch = (input, init) => {
+        if (stalled) return daemon.fetchImpl(input, init);
+        stalled = true;
+        return silent(input, init);
+      };
+      const result = await syncAgainst(oneSlowInitialize, { changed: false });
+      expect(result.kickstart).not.toHaveBeenCalled();
+      expect(result.error).toBe("");
+    });
+
+    it("does not restart a daemon that never answers", async () => {
+      const result = await syncAgainst(silent, { changed: false });
+      expect(result.kickstart).not.toHaveBeenCalled();
+    });
+
+    it("waits the full 120 s for an upgraded job before it gives up on it", async () => {
+      const result = await syncAgainst(refused, { changed: true, upgradeBackup: "/backups/missing.plist" }, false);
+      expect(result.elapsedMs).toBeGreaterThanOrEqual(120_000);
+    });
+  });
+
   it("fails when the shared endpoint remains unavailable", async () => {
     await expect(
       prepareMemoryForMcpSync(state(true), {
@@ -197,6 +281,7 @@ describe("prepareMemoryForMcpSync", () => {
         installLaunchAgents: () => ({ installed: true, changed: false }),
         initializeHealthy: vi.fn(async () => false),
         waitUntilHealthy: vi.fn(async () => false),
+        recheck: async () => "refused",
         kickstart: vi.fn(),
       }),
     ).rejects.toThrow("shared memory MCP unavailable");
@@ -220,22 +305,24 @@ describe("prepareMemoryForMcpSync", () => {
     expect(kickstart).toHaveBeenCalledTimes(0);
   });
 
-  it("still kickstarts once when tools/list never answers", async () => {
+  it("does not kickstart a daemon whose tools/list never answers", async () => {
     const daemon = slowToolsListFetch(Number.POSITIVE_INFINITY);
     const kickstart = vi.fn();
 
-    await prepareMemoryForMcpSync(state(true), {
+    const outcome = prepareMemoryForMcpSync(state(true), {
       launchAgentSupported: () => true,
       installLaunchAgents: () => ({ installed: true, changed: false }),
       initializeHealthy: vi.fn(async () => true),
       toolsListHealthy: async () =>
         (await probeMemoryToolsList({ fetchImpl: daemon.fetchImpl, timeoutMs: 20, sleep: async () => {} })).ok,
       waitUntilHealthy: vi.fn(async () => true),
+      recheck: () => probeMemoryConnection({ fetchImpl: daemon.fetchImpl, timeoutMs: 20 }),
       kickstart,
     });
+    await expect(outcome).rejects.toThrow("shared memory MCP unavailable");
 
-    expect(daemon.toolsListCalls()).toBe(3);
-    expect(kickstart).toHaveBeenCalledTimes(1);
+    expect(daemon.toolsListCalls()).toBe(4);
+    expect(kickstart).toHaveBeenCalledTimes(0);
   });
 });
 

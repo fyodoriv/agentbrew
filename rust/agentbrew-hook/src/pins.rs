@@ -87,7 +87,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/local-judge.sh", 0xba87459483023e1c),
     ("lib/log-decision.sh", 0xd909b32770ebf84f),
     ("lib/no-home-crawl.py", 0x70a7bb7d8840eab6),
-    ("lib/pr-command-target.py", 0xd26c39e608a8d485),
+    ("lib/pr-command-target.py", 0xbcf74b5d386e291f),
     ("lib/retry-failed-before-stop.jq", 0xd42ef5c20264124f),
     ("lib/shell-code-only.pl", 0xbe55a1f82eaf3b84),
     ("lib/stdin-json.sh", 0x0c3a3a2aae2742a7),

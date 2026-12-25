@@ -308,6 +308,9 @@ merge on github.com. Put the PR number first and use
 Supply the full head commit with
 `--match-head-commit`. The check reads GitHub once and stops the merge
 when the head changed, the PR is unready, or the checks are incomplete.
+Merge text that is only quoted text, a comment or here-document data runs
+nothing, so the command passes. It stays blocked when a shell can read that
+text, or when an unquoted here-document holds a `$(...)` or backtick.
 The PR hooks recognize a repository flag before `pr` as well as after the
 action. Merge preflight still requires an explicit `github.com` target and
 the expected head SHA. CI polling with `pr checks --watch` remains blocked

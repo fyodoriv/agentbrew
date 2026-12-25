@@ -7,10 +7,12 @@ it; the helper prints no command text and writes no persistent state.
 import json
 import os
 import re
+import runpy
 import shlex
 import subprocess
 import sys
 import time
+from pathlib import Path
 from urllib.parse import quote
 
 
@@ -268,7 +270,60 @@ def read_merge_readiness(argv, slug, expected_url, number, head):
     return "ready" if live_base.lower() == tested_base.lower() else "changed-base"
 
 
+# These can run text that is only data to the shell around them.
+RUNS_TEXT = ("bash", "sh", "zsh", "dash", "ksh", "eval", "ssh", "xargs", "parallel", "su", "at")
+
+
+def only_mentions_merge(command):
+    """True when the merge words are only quoted text, comments or here-document data."""
+    if len(command) > 65536 or "\0" in command or "$'" in command:
+        return False
+    # merge-guard.py knows which parts of a command the shell runs.
+    shell = runpy.run_path(str(Path(__file__).resolve().parent / "merge-guard.py"))
+    for found in shell["HEREDOC"].finditer(command):
+        tabs, delimiter = found[1], found[2]
+        prefix = r"^\t*" if tabs else "^"
+        end = re.compile(prefix + re.escape(delimiter.strip("\\'\"")) + "$", re.M).search(command, found.end())
+        # No end line can mean that `<<` is a bit shift, and the next lines run.
+        if end is None:
+            return False
+        # The shell runs substitutions in the body of an unquoted here-document.
+        body = command[found.end():end.start()]
+        if delimiter[0] not in "\\'\"" and ("$(" in body or "`" in body):
+            return False
+    scripts = [command.replace("\\\n", " ")]
+    while scripts:
+        for kind, text in shell["scan"](scripts.pop()):
+            if kind == "sub":
+                scripts.append(text)
+            if kind != "run":
+                continue
+            try:
+                words = shlex.split(text)
+            except ValueError:
+                return False
+            while words and words[0] in shell["LEADING"]:
+                words = words[1:]
+            if not words:
+                continue
+            if words[0] in (".", "source") or words[0].startswith(("$", "./")):
+                return False
+            if any(os.path.basename(word) in RUNS_TEXT for word in words):
+                return False
+            rest = iter(words)
+            if all(any(os.path.basename(word) == part for word in rest) for part in ("gh", "pr", "merge")):
+                return False
+    return True
+
+
 def merge_preflight(command):
+    decision = read_merge(command)
+    if decision == "unsupported" and only_mentions_merge(command):
+        return "irrelevant"
+    return decision
+
+
+def read_merge(command):
     if len(command) > 65536 or "\0" in command:
         return "unsupported"
     if is_literal_note(command):

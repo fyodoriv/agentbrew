@@ -680,12 +680,15 @@ describe("init with a global Agentfile it cannot read", () => {
     ["a wrong skillsOff shape", "# mine\nskillsOff: my-skill\n"],
     ["a YAML syntax error", "# mine\nmcp: [broken\n"],
   ])("leaves a file with %s byte for byte", async (_label, broken) => {
-    const actual = await vi.importActual<typeof import("./agentfile.js")>("./agentfile.js");
     const path = join(dir, "Agentfile.yaml");
     writeFileSync(path, broken);
     vi.mocked(globalAgentfileDir).mockReturnValue(dir);
-    vi.mocked(loadAgentfile).mockImplementation(actual.loadAgentfile);
-    vi.mocked(writeAgentfile).mockImplementation(actual.writeAgentfile);
+    // As the real loader does for a file it cannot parse.
+    vi.mocked(loadAgentfile).mockReturnValue(undefined);
+    vi.mocked(writeAgentfile).mockImplementation((_directory, content) => {
+      writeFileSync(path, content);
+      return path;
+    });
     vi.mocked(generateAgentfile).mockReturnValue("mcp: []\n");
     mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
     mockDetectAgents.mockReturnValue([

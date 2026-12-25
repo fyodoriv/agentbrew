@@ -100,7 +100,8 @@ installed skills + opt-in dirs  →  skills-sync.ts               →  ~/.*/skil
 templates/AGENTS.md              →  instructions-sync.ts         →  ~/.claude/CLAUDE.md, ~/.augment/guidelines.md, etc.
   (aider: aider-read.ts)                                             ~/.aider.conf.yml read: (adds AGENTS.md + aiderReadSkills)
 templates/scripts/* +            →  helper-scripts.ts            →  ~/.config/agentbrew/scripts/* (only missing or
-  scripts/check-pr-vision-trace.mjs                                   agentbrew-written files)
+  scripts/check-pr-vision-trace.mjs +                                 agentbrew-written files)
+  scripts/stuck-watch-precheck.mjs
 Agentfile hooks                  →  hooks-sync.ts                →  ~/.claude/settings.json (hooks key)
   (hooks/native-entry.ts)                                             deployed scripts and direct dotfiles hooks use agentbrew-hook when supported
                                                                       when the binary is on PATH (Claude Code only)

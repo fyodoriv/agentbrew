@@ -374,9 +374,10 @@ export interface AgentBrewState {
   workMachinePickup?: "on" | "off";
   /** Pickup workers at a time, "1" to "6". */
   workMachinePickupWorkers?: string;
-  /** Stuck list thresholds in minutes (scripts/stuck-watch-precheck.mjs --list). */
+  /** Stuck list thresholds (scripts/stuck-watch-precheck.mjs --list). */
   stuckWorkingMinutes?: string;
   stuckQueuedMinutes?: string;
+  stuckMaxAgeDays?: string;
   /** Per-user macOS repair admission; selecting a queue does not rewrite an installed job. */
   scheduledRepairQueue?: "direct" | "heavy-run";
   /**

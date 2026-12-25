@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `storybook-screenshot` command, its binary and its catalog entry. No user
   story needed it. If you installed it, delete your copy:
   `rm ~/.config/agentbrew/commands/storybook-screenshot.md`, then run
-  `agentbrew sync` (#2570).
+  `agentbrew sync` (#2570). A source checkout that used `npm link`
+  may keep a dead `storybook-screenshot` link; delete it.
 
 ### Added
 

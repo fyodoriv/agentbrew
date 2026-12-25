@@ -114,7 +114,13 @@ case "$1 $2" in
       [ "$day" != "${GH_FAIL_DAY:-none}" ] || { echo "HTTP 504: 504 Gateway Timeout" >&2; exit 1; }
       jq -c --arg d "$day" 'map(select(.mergedAt | startswith($d)))' "$FIX/gh-prs.json" 2>/dev/null || cat "$FIX/gh-prs.json"
     fi ;;
-  "api --paginate") cat "$FIX/gh-rest-files" 2>/dev/null || : ;;
+  "api --paginate") case "$3" in
+      */pulls/*/files*) n="${3#*/pulls/}"; n="${n%%/*}"
+        # $FIX/rest-<number>.json is the REST answer; the caller's --jq runs on it
+        [ -r "$FIX/rest-$n.json" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
+        jq -c "$5" "$FIX/rest-$n.json" ;;
+      *) cat "$FIX/gh-rest-files" 2>/dev/null || : ;;
+    esac ;;
   "issue list") case " $* " in
       *" --label plan "*) cat "$FIX/gh-plan.json" 2>/dev/null || echo '[{"number":1}]' ;;
       *" --label tasks.md --state all "*) cat "$FIX/gh-task-issues.json" 2>/dev/null || echo '[{"number":12,"comments":[{"author":{"login":"fixture"},"body":"Requested: https://github.com/fixture/one/pull/7"}]}]' ;;
@@ -6972,6 +6978,37 @@ JSON
   [ "$status" -eq 64 ]
   run bash "$REAL_DIR/split-fixes.sh" --weeks 1
   [ "$status" -eq 64 ]
+}
+
+# PR 1 changed 101 files and the PR list holds the first 100; the fix shares only file 101.
+split_long_pr() {
+  stub_gh
+  export REVAMP_NOW_EPOCH=1796650000
+  jq -n '[{number: 1, title: "feat: a big change", createdAt: "2026-12-07T01:00:00Z", mergedAt: "2026-12-07T02:00:00Z",
+      changedFiles: 101, files: [range(1; 101) | {path: "f\(.).sh"}]},
+    {number: 2, title: "fix: the last file", createdAt: "2026-12-07T03:00:00Z", mergedAt: "2026-12-07T04:00:00Z",
+      changedFiles: 1, files: [{path: "f101.sh"}]}]' >"$FIX/gh-prs.json"
+}
+
+@test "split fixes: a fix that shares only file 101 of an earlier PR is listed" {
+  split_long_pr
+  jq -n '[range(1; 102) | {filename: "f\(.).sh"}]' >"$FIX/rest-1.json"
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fixture/one #2 followed #1 by 2 h: f101.sh"* ]]
+}
+
+@test "split fixes: a failed or short REST file read exits 2, never 0" {
+  split_long_pr
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"cannot read the files of fixture/one #1: HTTP 502: Bad Gateway"* ]]
+  [[ "$output" != *"split fixes:"* ]]
+  jq -n '[range(1; 101) | {filename: "f\(.).sh"}]' >"$FIX/rest-1.json"
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"the file list of fixture/one #1 is cut off (100 files read)"* ]]
+  [[ "$output" != *"split fixes:"* ]]
 }
 
 # -- hook false blocks before each M6 port (#1675) ----------------------------

@@ -32,12 +32,13 @@ describe("stuck watch precheck", () => {
   function seed(agents: object[], workers: object[], nextCursor?: string): void {
     const reply = (result: object) => JSON.stringify({ ok: true, result });
     writeFileSync(join(dir, "ps.json"), reply({ worktrees: [{ worktreeId: "w1", agents }], truncated: false }));
-    writeFileSync(join(dir, "workers.json"), reply({ workers, nextCursor }));
+    writeFileSync(join(dir, "workers.json"), reply({ workers, page: { nextCursor } }));
   }
 
-  function precheck(load = 1, args: string[] = []) {
+  function precheck(load = 1, args: string[] = [], extra: NodeJS.ProcessEnv = {}) {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
+      ...extra,
       HOME: dir,
       STUCK_WATCH_ORCA: join(dir, "orca"),
       STUCK_WATCH_DASHBOARD: join(dir, "dashboard"),
@@ -49,40 +50,62 @@ describe("stuck watch precheck", () => {
     return { status: result.status, out: result.stdout.trim() };
   }
 
-  const agent = (state: string, updatedMinutesAgo: number) => ({
-    paneKey: "p1",
+  const agent = (state: string, updatedMinutesAgo: number, session = "s1") => ({
+    paneKey: session,
+    orcaSessionId: session,
     state,
     updatedAt: minutesAgo(updatedMinutesAgo),
   });
-  const worker = (state: string, liveness: string) => ({
+  const worker = (workerState: string, verdict: string, session = "s1") => ({
     dispatchId: "ctx_1",
-    state,
-    liveness,
-    workspace: "w1",
+    workerState,
+    resource: { endpointIncarnation: `structured:${session}` },
+    projection: { liveness: { verdict } },
   });
+  const statePath = () => join(dir, ".config", "agentbrew", "stuck-watch.json");
+
+  function shiftState(minutes: number): void {
+    const state = JSON.parse(readFileSync(statePath(), "utf8")) as Record<string, number>;
+    for (const key of Object.keys(state)) state[key] = minutesAgo(minutes);
+    writeFileSync(statePath(), JSON.stringify(state));
+  }
 
   it("skips when nothing is stuck", () => {
-    seed([agent("working", 1), agent("done", 90)], [worker("succeeded", "unverifiable"), worker("ready", "live")]);
+    seed(
+      [agent("working", 1), agent("done", 90, "s2")],
+      [worker("succeeded", "unverifiable"), worker("ready", "live")],
+    );
     expect(precheck()).toEqual({ status: SKIP, out: "skip: nothing to look at" });
+  });
+
+  it.each(["blocked", "waiting"])("stays quiet for a %s session, which waits for a person", (state) => {
+    seed([agent(state, 90)], [worker("ready", "live")]);
+    expect(precheck().status).toBe(SKIP);
+  });
+
+  it.each(["errored", undefined])("runs for the unknown state %s", (state) => {
+    seed([{ ...agent("working", 1), state }], []);
+    expect(precheck().out).toMatch(/^run: agent:s1:/);
+  });
+
+  it("runs for a session with no update time", () => {
+    seed([{ ...agent("working", 1), updatedAt: undefined }], []);
+    expect(precheck().status).toBe(RUN);
   });
 
   it("runs for a seeded stuck session, once until the repeat time", () => {
     seed([agent("working", 16)], []);
     expect(precheck().status).toBe(RUN);
+    shiftState(59);
     expect(precheck().status).toBe(SKIP);
-
-    const statePath = join(dir, ".config", "agentbrew", "stuck-watch.json");
-    const state = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, number>;
-    for (const key of Object.keys(state)) state[key] = minutesAgo(121);
-    writeFileSync(statePath, JSON.stringify(state));
+    shiftState(61);
     expect(precheck().status).toBe(RUN);
   });
 
-  it("gives a session that waits for its background work one hour", () => {
-    const waiting = (minutes: number) => ({ ...agent("working", minutes), mainAgent: { state: "done" } });
-    seed([waiting(59)], [worker("ready", "live")]);
-    expect(precheck().status).toBe(SKIP);
-    seed([waiting(61)], []);
+  it("forgets a signal when the clock went back", () => {
+    seed([agent("working", 16)], []);
+    expect(precheck().status).toBe(RUN);
+    shiftState(-30);
     expect(precheck().status).toBe(RUN);
   });
 
@@ -95,7 +118,8 @@ describe("stuck watch precheck", () => {
 
   it.each([
     ["an unfinished worker that is not live", worker("ready", "unverifiable"), [agent("working", 1)]],
-    ["a live worker whose session stopped working", worker("ready", "live"), [agent("done", 1)]],
+    ["a silent worker beside a busy session", worker("ready", "live"), [agent("done", 20), agent("working", 1, "s2")]],
+    ["a worker with no matching session", worker("ready", "live", "gone"), [agent("working", 1)]],
   ])("runs for %s", (_name, stuck, agents) => {
     seed(agents, [stuck]);
     expect(precheck().out).toMatch(/^run: worker:ctx_1:/);
@@ -128,9 +152,26 @@ describe("stuck watch precheck", () => {
     expect(result.out).toContain("orca");
   });
 
+  it.each([
+    ["a cut answer", `echo '{"ok":true,"result":{"worktrees":[{"title":"private words'`],
+    ["text that is not JSON", "echo private words"],
+  ])("runs on %s and does not quote it", (_name, body) => {
+    fake("orca", body);
+    const result = precheck();
+    expect(result.status).toBe(RUN);
+    expect(result.out).toContain("not JSON");
+    expect(result.out).not.toContain("private");
+  });
+
+  it("runs when the check takes too long", () => {
+    fake("orca", "exec sleep 5");
+    const result = precheck(1, [], { STUCK_WATCH_DEADLINE_MS: "200" });
+    expect(result).toEqual({ status: RUN, out: "run: the check took too long" });
+  });
+
   it("changes no state on a dry run", () => {
     seed([agent("working", 16)], []);
     expect(precheck(1, ["--dry-run"]).status).toBe(RUN);
-    expect(existsSync(join(dir, ".config", "agentbrew", "stuck-watch.json"))).toBe(false);
+    expect(existsSync(statePath())).toBe(false);
   });
 });

@@ -20,11 +20,14 @@ run. A missing `node`, a crash, or an Orca error therefore runs the model.
 | Signal | Rule |
 |---|---|
 | Load | The 5-minute load is above 40. |
-| Session | An agent says `working` and had no update for 15 minutes. If its own turn ended and it waits for background work, the limit is 60 minutes. |
-| Worker | An unfinished worker is not live, or its workspace has no session with recent work. |
+| Session | An agent says `working` and had no update for 15 minutes. Its state is missing or new to the script. |
+| Worker | An unfinished worker is not live, has no session that the script can match, or its own session had no update for 15 minutes. |
 | Dashboard | `dotfiles-mac-dashboard check` fails. A machine without it skips this signal. |
 
-A signal that did not change starts the model again only after 120 minutes. A
+A session or worker that is `blocked` or `waiting` stays quiet on purpose: it
+waits for a person, so a nudge cannot help.
+
+A signal that did not change starts the model again only after 60 minutes. A
 session that recovers and then stalls again is a new signal, so it runs at once.
 
 ## Check it
@@ -37,15 +40,16 @@ session that recovers and then stalls again is a new signal, so it runs at once.
 
 ## Measure it
 
-Count the runs of the last week, and the skipped ones (`skipped_precheck`):
+`orca automations runs` returns only the last 100 runs, about 2 days at one run
+each 30 minutes. Count the skipped ones (`skipped_precheck`) among them:
 
 ```bash
-orca automations runs --id <automation-id> --json | jq '[.result.runs[]
-  | select(.scheduledFor > (now - 7 * 86400) * 1000) | .status]
-  | group_by(.) | map({(.[0]): length}) | add'
+orca automations runs --id <automation-id> --json | jq '[.result.runs[].status]
+  | {runs: length, skipped: (map(select(. == "skipped_precheck")) | length)}'
 ```
 
-The goal is 70% fewer model runs, with a stuck session still nudged. If the
+The goal is that 70% or more of the last 100 runs are skipped, with a stuck
+session still nudged. If the
 precheck misses a stuck session twice, remove it
 (`orca automations edit <automation-id> --precheck ""`) and set the watch to run
 each hour.

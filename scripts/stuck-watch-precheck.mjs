@@ -12,12 +12,14 @@ import { dirname, join } from "node:path";
 const SKIP = 10;
 const LOAD_LIMIT = 40;
 const STALE_MS = 15 * 60_000;
-const MONITOR_STALE_MS = 60 * 60_000;
 // The same unchanged signal starts the model again only after this long.
-const REPEAT_MS = 120 * 60_000;
+const REPEAT_MS = 60 * 60_000;
 const FINISHED = new Set(["succeeded", "failed", "stopped"]);
+// These sessions wait for a person, so a nudge cannot help them.
+const QUIET = new Set(["blocked", "waiting"]);
+const KNOWN = new Set([...QUIET, "working", "done"]);
 // Orca skips the run when a precheck times out (60 s), so give up before that.
-const DEADLINE_MS = 50_000;
+const DEADLINE_MS = Number(process.env.STUCK_WATCH_DEADLINE_MS ?? 50_000);
 const WORKER_PAGES = 20;
 
 const env = process.env;
@@ -34,25 +36,37 @@ function run(command, args) {
   });
 }
 
+// Messages are fixed text: an answer from Orca can hold a session title.
+class CheckError extends Error {}
+
 async function orcaResult(args) {
   const { error, stdout } = await run(orca, [...args, "--json"]);
-  if (error) throw new Error(`orca ${args[0]} ${args[1]} failed: ${error.message}`);
-  const reply = JSON.parse(stdout);
-  if (!reply.ok || !reply.result) throw new Error(`orca ${args[0]} ${args[1]} returned no result`);
+  const step = `orca ${args[0]} ${args[1]}`;
+  if (error) throw new CheckError(`${step} failed`);
+  let reply;
+  try {
+    reply = JSON.parse(stdout);
+  } catch {
+    throw new CheckError(`${step} gave an answer that is not JSON`);
+  }
+  if (!reply?.ok || !reply.result) throw new CheckError(`${step} returned no result`);
   return reply.result;
 }
 
+// Only the full record names the session of each worker.
 async function listWorkers() {
   const workers = [];
   let cursor;
   for (let page = 0; page < WORKER_PAGES; page++) {
-    const args = ["orchestration", "worker-list", "--limit", "100"];
+    const args = ["orchestration", "worker-list", "--full", "--limit", "100"];
     const result = await orcaResult(cursor ? [...args, "--cursor", cursor] : args);
     workers.push(...result.workers);
-    cursor = result.nextCursor;
+    cursor = result.page?.nextCursor;
     if (!cursor) return workers;
   }
-  throw new Error("too many worker pages");
+  // The newest dispatches come first. A session this old is still checked as a session.
+  console.log(`note: only the newest ${workers.length} dispatches were checked`);
+  return workers;
 }
 
 async function dashboardSignals() {
@@ -62,21 +76,17 @@ async function dashboardSignals() {
   return error ? [`dashboard:${stdout.trim() || "check failed"}`] : [];
 }
 
-// A session whose own turn ended waits for its background work, which calls it
-// back. It gets more time before it counts as stuck.
-function isStalled(agent, now) {
-  const limit = agent.mainAgent?.state === "done" ? MONITOR_STALE_MS : STALE_MS;
-  // `!(… < …)` so a missing time counts as stale.
-  return !(now - agent.updatedAt < limit);
+// `!(… < …)` so a missing time counts as old.
+const isOld = (agent, now) => !(now - agent.updatedAt < STALE_MS);
+
+function needsLook(agent, now) {
+  if (!KNOWN.has(agent.state)) return true;
+  return agent.state === "working" && isOld(agent, now);
 }
 
-function readTree(tree, now) {
-  const working = tree.agents.filter((agent) => agent.state === "working");
-  return {
-    stalled: working.filter((agent) => isStalled(agent, now)),
-    busy: working.some((agent) => !isStalled(agent, now)),
-    lastUpdate: Math.max(0, ...tree.agents.map((agent) => agent.updatedAt ?? 0)),
-  };
+function workerNeedsLook(worker, agent, now) {
+  if (worker.projection?.liveness?.verdict !== "live" || !agent) return true;
+  return !QUIET.has(agent.state) && isOld(agent, now);
 }
 
 async function sessionSignals(now) {
@@ -84,17 +94,18 @@ async function sessionSignals(now) {
     orcaResult(["worktree", "ps", "--since", "1d", "--limit", "500"]),
     listWorkers(),
   ]);
-  if (ps.truncated) throw new Error("worktree list is truncated");
+  if (ps.truncated) throw new CheckError("the worktree list is truncated");
 
-  const trees = new Map(ps.worktrees.map((tree) => [tree.worktreeId, readTree(tree, now)]));
-  const signals = [...trees.values()].flatMap((tree) =>
-    tree.stalled.map((agent) => `agent:${agent.paneKey}:${agent.updatedAt}`),
-  );
+  const agents = ps.worktrees.flatMap((tree) => tree.agents);
+  const signals = agents
+    .filter((agent) => needsLook(agent, now))
+    .map((agent) => `agent:${agent.paneKey}:${agent.updatedAt}`);
+  const sessions = new Map(agents.map((agent) => [`structured:${agent.orcaSessionId}`, agent]));
   for (const worker of workers) {
-    const tree = trees.get(worker.workspace);
-    if (FINISHED.has(worker.state) || (worker.liveness === "live" && tree?.busy)) continue;
+    if (FINISHED.has(worker.workerState)) continue;
+    const agent = sessions.get(worker.resource?.endpointIncarnation);
     // The time of the last progress: a worker that recovers and stalls again is new.
-    signals.push(`worker:${worker.dispatchId}:${tree?.lastUpdate ?? 0}`);
+    if (workerNeedsLook(worker, agent, now)) signals.push(`worker:${worker.dispatchId}:${agent?.updatedAt ?? 0}`);
   }
   return signals;
 }
@@ -116,7 +127,10 @@ async function decide(dryRun) {
 
   // Entries leave by age only, so load that moves around the limit does not
   // start a run at every crossing.
-  const state = Object.fromEntries(Object.entries(readState()).filter(([, at]) => now - at < REPEAT_MS));
+  const state = Object.fromEntries(
+    // A time in the future means the clock went back: drop it.
+    Object.entries(readState()).filter(([, at]) => now - at >= 0 && now - at < REPEAT_MS),
+  );
   const due = signals.filter((signal) => !(signal in state));
   if (due.length === 0) {
     const why = signals.length ? `already looked at: ${signals.join(", ")}` : "nothing to look at";
@@ -141,6 +155,6 @@ setTimeout(() => {
 try {
   process.exitCode = await decide(process.argv.includes("--dry-run"));
 } catch (error) {
-  console.log(`run: ${error instanceof Error ? error.message : String(error)}`);
+  console.log(`run: ${error instanceof CheckError ? error.message : "the check failed"}`);
   process.exitCode = 0;
 }

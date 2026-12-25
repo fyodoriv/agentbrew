@@ -1,3 +1,4 @@
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -342,6 +343,67 @@ describe("the command", () => {
       log.mockRestore();
     }
   }
+
+  /** A stand-in for the Ollama server: it logs each request and refuses a prompt that holds GARBAGE. */
+  async function fakeOllama() {
+    const log = join(scratch, "ollama.log");
+    const file = join(scratch, "ollama.mjs");
+    writeFileSync(
+      file,
+      `import { appendFileSync } from "node:fs";
+import { createServer } from "node:http";
+const server = createServer((request, response) => {
+  let body = "";
+  request.on("data", (part) => (body += part));
+  request.on("end", () => {
+    appendFileSync(${JSON.stringify(log)}, body + "\\n");
+    if (body.includes("GARBAGE")) {
+      response.writeHead(400);
+      response.end(JSON.stringify({ error: "request (9000 tokens) exceeds the available context size (8192 tokens)" }));
+      return;
+    }
+    const content = JSON.stringify({ reason: "ok", pass: true, score: 1 });
+    response.end(JSON.stringify({ message: { content }, done: true }));
+  });
+});
+server.listen(0, "127.0.0.1", () => console.log(server.address().port));
+`,
+    );
+    const server = spawn(process.execPath, [file], { stdio: ["ignore", "pipe", "inherit"] });
+    const port = await new Promise((done) => server.stdout.once("data", (data) => done(String(data).trim())));
+    const requests = () =>
+      readFileSync(log, "utf-8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    return { url: `http://127.0.0.1:${port}`, requests, stop: () => server.kill() };
+  }
+
+  it(
+    "gives an Ollama grader a small context, prints progress, and gives no score for a prompt that does not fit",
+    async () => {
+      const ollama = await fakeOllama();
+      const script = join(__dirname, "../../scripts/skill-eval.mjs");
+      const out = join(scratch, "ollama.json");
+      const argv = [script, "--skill-dir", dir, "--grader", "ollama:chat:fake", "--out", out];
+      try {
+        const env = { ...process.env, OLLAMA_BASE_URL: ollama.url, SKILL_EVAL_CLAUDE: fakeClaude("ollama-claude").bin };
+        const child = spawnSync(process.execPath, argv, { env, encoding: "utf-8" });
+        expect(child.status).toBe(1);
+        for (const request of ollama.requests()) {
+          expect(request).toMatchObject({ truncate: false, options: { num_ctx: 8192 } });
+        }
+        expect(child.stdout).toContain("no score: 2 judge prompt(s) do not fit the grader context of 8192 tokens");
+        expect(child.stdout).toMatch(/too long: with command#2 repeat 1: .*9000 tokens/);
+        const progress = child.stderr.split("\n").filter((line) => /^\d+\/4 /.test(line));
+        expect(progress[0]).toBe("1/4 command#1 with: 1 of 1 checks met");
+        expect(progress.map((line) => line.split(" ")[0])).toEqual(["1/4", "2/4", "3/4", "4/4"]);
+      } finally {
+        ollama.stop();
+      }
+    },
+    PROMPTFOO_RUN_LIMIT_MS,
+  );
 
   it(
     "runs promptfoo and keeps a grader failure and a score without pass apart",

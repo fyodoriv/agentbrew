@@ -23,6 +23,11 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PROVIDER = join(ROOT, "scripts", "skill-eval-provider.mjs");
+const PROGRESS = join(ROOT, "scripts", "skill-eval-progress.mjs");
+/** A judge prompt is about 2,000 tokens at most; the model's default of 32,768 holds several GB for nothing. */
+const GRADER_CONTEXT = 8192;
+/** How Ollama says, with `truncate: false`, that a prompt is longer than the context. */
+const TOO_LONG = /exceeds the (available context size|context length)/;
 export const ARMS = ["with", "without"];
 
 /** Both arms get this text, so the skill is the only difference. */
@@ -227,8 +232,11 @@ export function answer({ arm, skillDir, prompt, model, allowedSkills, bin }) {
   return { output: run.text };
 }
 
-export function promptfooConfig(cases, { model, grader, allowedSkills }) {
+export function promptfooConfig(cases, { model, grader, allowedSkills, repeat = 1 }) {
   const local = grader.startsWith("ollama:");
+  // Without `truncate: false` Ollama cuts a long prompt and grades the rest.
+  const config = { temperature: 0, think: false, format: VERDICT_SCHEMA, num_ctx: GRADER_CONTEXT, truncate: false };
+  const total = cases.length * ARMS.length * repeat;
   return {
     description: "Skill evals with and without the skill",
     prompts: ["{{task}}"],
@@ -237,14 +245,11 @@ export function promptfooConfig(cases, { model, grader, allowedSkills }) {
       label: arm,
       config: { arm, model, allowedSkills },
     })),
-    defaultTest: {
-      options: {
-        provider: local ? { id: grader, config: { temperature: 0, think: false, format: VERDICT_SCHEMA } } : grader,
-      },
-    },
+    extensions: [`file://${PROGRESS}:afterEach`],
+    defaultTest: { options: { provider: local ? { id: grader, config } : grader } },
     tests: cases.map((item) => ({
       description: `${item.skill.name}#${item.id}`,
-      vars: { task: item.prompt, skill: item.skill.name, skill_dir: item.skill.dir, case_id: item.id },
+      vars: { task: item.prompt, skill: item.skill.name, skill_dir: item.skill.dir, case_id: item.id, total },
       // Without a threshold promptfoo counts {"score":0} with no `pass` as met.
       assert: item.expectations.map((value) => ({ type: "llm-rubric", value, threshold: 0.5 })),
     })),
@@ -468,10 +473,22 @@ export function formatSummary({ skills, total, repeats }, mark = UNCHECKED) {
   ].join("\n");
 }
 
+/** The graded answers whose judge prompt did not fit the grader context. */
+export function misfits(answers) {
+  return answers.flatMap((a) =>
+    a.grades
+      .filter((g) => g.pass === null && TOO_LONG.test(g.reason))
+      .map((g) => `${a.arm} ${a.skill}#${a.id} repeat ${a.repeat}: ${g.reason}`),
+  );
+}
+
 /** Why the run has no score. An empty list means the score stands. */
-export function noScoreReasons(gaps, total) {
+export function noScoreReasons(gaps, total, tooLong = []) {
   const ungraded = total.with.ungraded + total.without.ungraded;
   return [
+    ...(tooLong.length
+      ? [`${tooLong.length} judge prompt(s) do not fit the grader context of ${GRADER_CONTEXT} tokens`]
+      : []),
     ...(gaps.length ? [`${gaps.length} answer(s) missing or failed`] : []),
     ...(ungraded > MAX_UNGRADED ? [`${ungraded} ungraded expectations, the limit is ${MAX_UNGRADED}`] : []),
     ...(!gaps.length && total.gain_points === null ? ["no try was graded whole in both arms"] : []),
@@ -570,7 +587,8 @@ export function main(argv, { promptfoo = runPromptfoo } = {}) {
     const answers = toAnswers(rows);
     const summary = summarize(answers);
     const gaps = findGaps(cases, answers, options.repeat);
-    const noScore = noScoreReasons(gaps, summary.total);
+    const tooLong = misfits(answers);
+    const noScore = noScoreReasons(gaps, summary.total, tooLong);
     const { model, grader, repeat } = options;
     const record = { ranAt: new Date().toISOString(), model, grader, repeat, skipped, noScore, gaps };
     writeRecord(options.out, {
@@ -583,6 +601,7 @@ export function main(argv, { promptfoo = runPromptfoo } = {}) {
     if (noScore.length) {
       console.log(`no score: ${noScore.join("; ")}`);
       for (const gap of gaps) console.log(`missing: ${gap}`);
+      for (const line of tooLong) console.log(`too long: ${line}`);
       console.log(ungradedLine(summary.total));
     } else console.log(formatSummary(summary));
     console.log(`run record: ${options.out}`);

@@ -122,6 +122,13 @@ npm run eval:skills -- --skill-dir ../other-repo/skills/my-skill --list
 - **Wrapped tools.** promptfoo runs the matrix and grades each expectation.
   The default grader is a local Ollama model, `qwen3:14b` (`--grader` changes it). Answers
   come from `claude -p` (`--model`, default `sonnet`), one call at a time.
+- **Grader context.** An Ollama grader loads with 8,192 tokens, not the
+  model's default, to hold less memory. Ollama refuses a longer judge prompt.
+  It does not cut the prompt, and it does not drop its start while it answers.
+  The run then prints no score and lists each such prompt. `graderContext` in
+  the run record holds the size.
+- **Progress.** One line per graded answer goes to stderr: its count, case,
+  side, checks met and checks not graded.
 - **Not reused.** The skill-creator benchmark starts subagents inside an agent
   session, which load the person's own skills and rules.
   `eval:orca-trace` checks tool calls, not answers.
@@ -145,7 +152,8 @@ npm run eval:skills -- --skill-dir ../other-repo/skills/my-skill --list
   and on a `--repeat` that is not a whole number of 1 or more.
 - **No score.** The command exits 1 and prints no score when an answer is
   missing or failed, and lists which. It does the same when the grader could not
-  judge more than 10 expectations. A try with an unjudged expectation is left
+  judge more than 10 expectations, or when a judge
+  prompt does not fit the grader context. A try with an unjudged expectation is left
   out of both arms. A verdict scores as met only with a score of at least 0.5.
 - **Limits.** The skill text is injected, so this does not test whether the
   skill triggers. There are no tools and no linked files, so expectations about

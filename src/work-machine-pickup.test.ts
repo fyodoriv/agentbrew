@@ -57,9 +57,11 @@ else say(${JSON.stringify(ISSUES)}[a[2]]);`,
     `const fs = require("fs");
 const ok = (result) => console.log(JSON.stringify({ ok: true, result }));
 const verb = a[0] + " " + a[1];
-if (verb === "account list") ok({ rateLimits: { claude: { status: "ok", updatedAt: Date.now(),
-  extraUsage: process.env.STUB_EXTRA ? {} : undefined,
-  weekly: { usedPercent: Number(process.env.STUB_USED || 10), resetsAt: Date.now() + 86400000 } } } });
+const meter = (used) => ({ status: "ok", updatedAt: Date.now(),
+  weekly: { usedPercent: Number(used), resetsAt: Date.now() + 86400000 } });
+if (verb === "account list") ok({ rateLimits: {
+  claude: { ...meter(process.env.STUB_USED || 10), extraUsage: process.env.STUB_EXTRA ? {} : undefined },
+  codex: meter(process.env.STUB_CODEX_USED || 10) } });
 else if (verb === "agent models") ok({ models: [{ id: "claude-sonnet-5-6" }] });
 else if (verb === "agent list") ok({ agents: [{ state: process.env.STUB_AGENT_STATE || "working" }] });
 else if (verb === "repo list") ok({ repos: ["me/demo", "someone/tool"].map((repo, i) =>
@@ -69,10 +71,11 @@ else { fs.appendFileSync(${JSON.stringify(started)}, a.join(" ") + "\\n");
   fs.mkdirSync(tree); ok({ worktree: { path: tree } }); }`,
   );
   stub(bin, "claude", "");
+  stub(bin, "codex", "");
   stub(
     bin,
     "agentbrew",
-    `console.log(JSON.stringify({ settings: [{ key: "implementerAgents", value: "claude" },
+    `console.log(JSON.stringify({ settings: [{ key: "implementerAgents", value: process.env.STUB_HOSTS || "claude" },
   { key: "implementerModel", value: "claude-sonnet-5-6" }, { key: "implementerEffort", value: "medium" }] }));`,
   );
   vi.stubEnv("HOME", home);
@@ -80,6 +83,8 @@ else { fs.appendFileSync(${JSON.stringify(started)}, a.join(" ") + "\\n");
   vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
   vi.stubEnv("BASH_ENV", undefined);
   vi.stubEnv("ENV", undefined);
+  // Inside Orca it names the real CLI, which would read the person's meters.
+  vi.stubEnv("ORCA_CLI_COMMAND", undefined);
   const lines: string[] = [];
   const run = (state: Partial<AgentBrewState> = { workMachinePickup: "on" }) =>
     maybeWorkMachinePickup(state as AgentBrewState, { home, log: (line) => lines.push(line) });
@@ -88,7 +93,8 @@ else { fs.appendFileSync(${JSON.stringify(started)}, a.join(" ") + "\\n");
       .split("\n")
       .filter((l) => l.startsWith("worktree create"))
       .map((l) => Number(/--issue (\d+)/.exec(l)?.[1]));
-  return { home, run, lines, launched };
+  const calls = () => readFileSync(started, "utf-8");
+  return { home, run, lines, launched, calls };
 }
 
 afterEach(() => {
@@ -121,6 +127,22 @@ describe("work-machine pickup", () => {
     expect(run()).toBe("ran");
     expect(launched()).toEqual([]);
     expect(lines).toContain("No agent has usage room; no worker started");
+  });
+
+  it("starts no Codex worker at 91% of the weekly limit", { timeout: stubbedPickupTimeoutMs }, () => {
+    const { run, launched, lines } = fixture();
+    vi.stubEnv("STUB_HOSTS", "codex");
+    vi.stubEnv("STUB_CODEX_USED", "91");
+    expect(run()).toBe("ran");
+    expect(launched()).toEqual([]);
+    expect(lines).toContain("No agent has usage room; no worker started");
+  });
+
+  it("puts the stop line in the worker prompt", { timeout: stubbedPickupTimeoutMs }, () => {
+    const { run, calls } = fixture();
+    run();
+    expect(calls()).toContain("## Stop line");
+    expect(calls()).toContain("--agent claude --running");
   });
 
   it.each(["done", "idle"])("frees the slot of a %s worker", { timeout: stubbedPickupTimeoutMs }, (state) => {

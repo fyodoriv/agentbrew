@@ -478,5 +478,14 @@ EOF
 bash \"\$SCRIPT\"" false
 # A command the parser cannot read is blocked.
 check "unclosed quote with an ampersand blocked" 2 "echo 'a & b" false
+# Every form that the block message shows passes, so one block is enough (#2713).
+msg="$(jq -nc '{tool_name:"Bash",tool_input:{command:"nohup job &"}}' | bash "$SCRIPT" 2>&1 >/dev/null)" || true
+forms=0
+while IFS= read -r form; do
+  forms=$((forms + 1))
+  check "form in the block message: $form" 0 "$form" false
+done < <(printf '%s\n' "$msg" | awk -F'`' '{for (i = 2; i <= NF; i += 2) if ($i ~ / /) print $i}')
+[ "$forms" = 2 ] || { echo "FAIL the block message shows $forms command forms, expected 2"; FAIL=1; }
+check "the background form in the block message" 0 "job" true
 [ "$FAIL" = 0 ] && echo "detached-start-needs-watch: all passed"
 exit $FAIL

@@ -483,13 +483,15 @@ appends one JSON line to `~/.cache/agentbrew/hook-decisions.jsonl`.
   ago.
 - `HOOK_DECISIONS_LOG` overrides the log path.
   `scripts/run-hook-fixtures.sh` and `scripts/verify-changed.sh` point it
-  at a temp file, so fixture runs never touch the real log.
+  at a temp file.
+- Without it, a check run from a source checkout writes no row. So a fixture
+  that you run directly cannot add fake chats. The logger knows a checkout by
+  the `checks` folder beside `lib`; a deployed tree has none.
 - A row gets `sessionId` from `HOOK_SESSION_ID`, or from `.session_id` in
   the hook's `INPUT` variable. Name the stdin variable `INPUT` in new hooks.
 - `agentbrew metrics` counts only rows with a `sessionId`. Rows from older
   hooks or fixture runs without one are skipped.
-- A hook test that runs a check script directly should export
-  `HOOK_DECISIONS_LOG` to a temp file too.
+- A hook test that reads its rows must set `HOOK_DECISIONS_LOG`.
 - The log is best effort. A verdict helper prints its message before it
   writes the row. The logger creates missing parent directories on demand.
   If the path is unusable, the verdict keeps its original message and exit
@@ -1253,6 +1255,8 @@ option, or check the child in the same call after starting it. The hook
 recognizes `wait`, `pgrep`, and `kill -0` after `&&` and in shell conditions
 and loop bodies. For example, `worker & pid=$!; sleep 3 && kill -0 "$pid"`
 checks that the child is still running. A condition can skip the watch.
+The block message shows these forms, so an agent can use one at once. The
+hook's test runs each command form that the message shows.
 Confirm a PID, lock, or log line before reporting that the child started.
 
 In Bash and zsh, `|&` pipes both standard output and standard error to the

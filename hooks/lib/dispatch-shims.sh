@@ -114,6 +114,7 @@ log_decision() {
     __dispatch_lib_log_decision "$@"
     return
   fi
+  ! __log_off || return 0
   __ensure_log_dir
   local timestamp row
   timestamp="$(date -u +"%Y-%m-%dT%H:%M:%S.000Z" 2>/dev/null || date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null)" || timestamp=""

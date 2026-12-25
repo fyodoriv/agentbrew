@@ -132,9 +132,9 @@ function missingProjectStores(
   projectsDir: string,
   prior: ProjectMemorySyncLedger["stores"] = {},
 ): ClaudeProjectMemoryStore[] {
-  return Object.entries(prior).flatMap(([id, { projectFolder, fileCount }]) => {
-    // A store that had no files relies on no row, so it never pauses cleanup.
-    if (!projectFolder || fileCount === 0) return [];
+  return Object.entries(prior).flatMap(([id, { projectFolder, empty }]) => {
+    // A store with no `.md` entry relies on no row, so it never pauses cleanup.
+    if (!projectFolder || empty) return [];
     const directory = join(projectsDir, projectFolder, "memory");
     if (storeId(directory) !== id || !isMissingSource(dirname(directory))) return [];
     return [
@@ -151,6 +151,15 @@ function missingProjectStores(
       },
     ];
   });
+}
+
+/** What the ledger records about a store that this scan read. */
+function ledgerIdentity(store: ClaudeProjectMemoryStore) {
+  return {
+    projectFolder: projectFolderName(store),
+    // A missing memory folder says nothing about what it held.
+    ...(store.directoryMissing ? {} : { empty: store.ingestFileLimit === 0 ? (true as const) : undefined }),
+  };
 }
 
 function storeFingerprints(
@@ -385,7 +394,7 @@ function nextLedgerStores(
   const known = Object.fromEntries(
     inventory.stores.flatMap((store) => {
       const prior = previous?.stores[store.id];
-      return prior ? [[store.id, { ...prior, projectFolder: projectFolderName(store) }] as const] : [];
+      return prior ? [[store.id, { ...prior, ...ledgerIdentity(store) }] as const] : [];
     }),
   );
   return inventory.complete ? known : { ...previous?.stores, ...known };
@@ -669,7 +678,7 @@ async function syncStore(
     fileCount: store.fileCount,
     files: store.files,
     reconciled: true,
-    projectFolder: projectFolderName(store),
+    ...ledgerIdentity(store),
     ...(retainedRemoval ? { retainedRemovalFingerprint: inventory.fingerprint } : {}),
     lastSyncedAt: now().toISOString(),
     chunksStored: outcome.chunksStored ?? 0,

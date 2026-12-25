@@ -748,8 +748,11 @@ The next sync can clean up old rows in other projects, including rows whose
 text was also in the missing folder. If the folder returns, sync discovers it
 again. Sync skips project folders that are symbolic links.
 
-`--check` and `agentbrew memory doctor` count the missing folders and print the
-command for each. A project that had no memory files never pauses cleanup.
+`--check`, a `--quiet` run and `agentbrew memory doctor` count the missing
+folders and print the command for up to three. The `SessionEnd` hook discards
+its output, so use one of those to see them. A deleted project folder whose
+`memory` folder held no `.md` file or link does not pause cleanup. Removing only
+an empty `memory` folder still does.
 
 Sync detects a missing project folder only for stores under the current projects
 root. A folder removed before the first sync with this check is not detected.

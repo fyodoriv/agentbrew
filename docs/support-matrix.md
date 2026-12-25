@@ -75,6 +75,15 @@ not listed. One place that sync writes is not checked yet: the Codex home of Orc
 ([#2813](https://github.com/fyodoriv/agentbrew/issues/2813)). A skill source of
 yours with the same skill name can win over the shipped one.
 
+`agentbrew sync` prints one line that counts these folders and how many are out
+of date. `agentbrew sync --replace-old-copies` repairs them all. It asks first;
+`--yes` skips the question, and `--dry-run` previews. It moves each copy to
+`~/.config/agentbrew/backups/skill-copies/<time>/` and installs the current
+skill. It replaces a copy only when every file matches a released version in
+this clone's git history. A copy with your own edit stays. So does every copy
+when the clone has no git history; a shallow clone knows fewer versions. If the
+current skill does not install, your copy goes back.
+
 ## OpenCode boundaries
 
 OpenCode (CLI and Desktop) gets skills, commands, MCP servers (memory

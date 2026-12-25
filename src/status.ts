@@ -297,10 +297,14 @@ function collectUnmanagedSkills(state: AgentbrewState): StatusData["unmanagedSki
 
 /** Report only. `status` never moves or changes a copy. */
 function printShadowingSkills(state: AgentbrewState): void {
-  for (const { name, directory, command } of collectShadowingSkills(state)) {
+  const shadowing = collectShadowingSkills(state);
+  for (const { name, directory, command } of shadowing) {
     console.log(
       `  ${ICON_WARNING} ${name}: your own copy in ${directory} hides the built-in skill — move ${directory}/${name} aside, then run \`${command}\` (a skill source of yours with the same name can win over the built-in one)`,
     );
+  }
+  if (shadowing.length > 0) {
+    console.log("    Or replace all unedited copies at once: `agentbrew sync --replace-old-copies`");
   }
 }
 

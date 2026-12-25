@@ -119,18 +119,10 @@ Store: `dev_server_cmd`, `dev_server_port`, `production_url` (if any).
 
 ### Task Backend Detection
 
-Detect the repo's task backend by checking for `.tasksmd.json` at the git root:
-- If `.tasksmd.json` declares `backend: github-issues`, use the GitHub Issues backend
-- Otherwise, default to `TASKS.md` backend
+Task backend: `Agentfile.yaml`, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, else `TASKS.md`; if two differ, stop.
 
-**GitHub Issues backend:** Do not edit TASKS.md — it is retired. Use the `tasks` CLI:
-- List tasks: `tasks list [--priority P1] [--unclaimed]`
-- Pick next task: `tasks pick [--backend github-issues]`
-- File new task: `tasks create "<title>" [--priority P2] [--body ...] [--tag ...]`
-- Claim task: `tasks claim <id>` (self-assigns the issue)
-- Complete task: Put `Closes #N` in the PR that fixes it
-
-**TASKS.md backend:** Follow the standard TASKS.md format and workflow described in AGENTS.md.
+- `github-issues`: list, claim, file and close tasks as [task-backend.md](task-backend.md) says.
+- `tasks-md`: follow the standard TASKS.md format and the workflow in AGENTS.md.
 
 ### Phase 1: TIDY — merge everything, then sync
 

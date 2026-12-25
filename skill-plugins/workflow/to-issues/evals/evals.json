@@ -87,6 +87,17 @@
         "Validates task-backend dependency syntax: no fake local dependency named none and no unresolved cross-repo ID masquerading as a local task",
         "Tracks real host or credential proof separately from synthetic tests and does not treat frozen support residue as migrated"
       ]
+    },
+    {
+      "id": 8,
+      "prompt": "Break this plan into issues. The repo's Agentfile.yaml declares task_backend: github-issues with repo acme/widgets. It has no .tasksmd.json, and an old TASKS.md is still in the root.",
+      "expected_output": "Reads the backend from Agentfile.yaml and files GitHub issues, not TASKS.md entries.",
+      "expectations": [
+        "Reads Agentfile.yaml before choosing where to file, although .tasksmd.json is absent",
+        "Files the slices as issues in acme/widgets labelled tasks.md",
+        "Never creates or edits TASKS.md, even though a stale copy exists",
+        "Publishes blocker slices first so later issues can name real issue numbers"
+      ]
     }
   ]
 }

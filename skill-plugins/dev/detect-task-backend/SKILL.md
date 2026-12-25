@@ -54,6 +54,10 @@ Validation is part of the contract:
 - Malformed explicit config is an actionable error; do not silently fall back to `TASKS.md`.
 - A stale `TASKS.md` file does not override a `github-issues` or `jira` descriptor.
 
+## Declaration order
+
+Use `Agentfile.yaml`, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, else `tasks-md`. See [details](references/declaration-order.md).
+
 ## See also
 
 - [Task Backend Contract](https://github.com/fyodoriv/agentbrew/blob/main/docs/task-backend-contract.md)

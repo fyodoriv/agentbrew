@@ -12,8 +12,9 @@ the save's version id and fields extracted from the reopened page text.
       new secret findings. It never prints a command's own
       output, so no chat text, id or path can reach the page. First, when the
       plan's numbers were last sent over 7 days ago, it runs run.sh and
-      metrics.sh to send them. It runs neither when metrics.sh can-send says
-      they cannot be sent, for example without telemetry consent.
+      metrics.sh to send them. When metrics.sh can-send says they cannot be
+      sent, for example without telemetry consent, it runs neither: it prints
+      the reason on stderr and runs only bin/owner-time snapshot.
 
   read-report.py --saved [URL] VERSION
       Omit URL to use REVAMP_DAILY_REPORT_URL from the environment or settings file.
@@ -106,11 +107,18 @@ def send_overdue_numbers():
     """Send the plan's numbers when the last send is over 7 days old. Never stops the report.
 
     A send that consent refuses writes no last-send time, so ask first: the
-    numbers would stay overdue and every report would run the suite again."""
+    numbers would stay overdue and every report would run the suite again.
+    metrics.sh also saves the owner-time rows, which macOS keeps for about 28
+    days, so a refused send still saves them."""
     metrics = str(Path(__file__).with_name("metrics.sh"))
-    if quiet(["bash", metrics, "due", "--days", "8"]).returncode != 1:
+    refused = quiet(["bash", metrics, "can-send"])
+    if refused.returncode:
+        print(f"read-report: {refused.stdout.strip()}", file=sys.stderr)
+        status = quiet([str(Path(__file__).with_name("bin") / "owner-time"), "snapshot"]).returncode
+        if status:
+            print(f"read-report: the owner-time rows were not all saved: exit {status}", file=sys.stderr)
         return
-    if quiet(["bash", metrics, "can-send"]).returncode:
+    if quiet(["bash", metrics, "due", "--days", "8"]).returncode != 1:
         return
     queue = ["heavy-run"] if shutil.which("heavy-run") else []
     for command in (queue + ["bash", str(Path(__file__).with_name("run.sh"))], ["bash", metrics]):
@@ -191,6 +199,8 @@ def dashboards():
         new_secret_findings=count,
         stale_finished_chats=values.get("G14"),
     )
+    if count is None:
+        print("read-report: new secret findings are unknown; check `agentsview secrets list` once", file=sys.stderr)
     print("Dashboards")
     print(f"Read {now.strftime(TIME_FORMAT)}")
     for key, label in DASHBOARD_ROWS:

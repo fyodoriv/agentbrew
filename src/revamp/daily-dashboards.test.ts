@@ -63,8 +63,10 @@ function setup(
     const all = { due: 0, canSend: 0, viewers: 0, gaps: GAPS, findings: [finding(1)], cursor: 0, ...next };
     stub(
       join(revamp, "metrics.sh"),
-      `[ "$1" = due ] && exit ${all.due}; [ "$1" = can-send ] && exit ${all.canSend}; echo metrics >>"${calls}"`,
+      `[ "$1" = due ] && exit ${all.due}; [ "$1" = can-send ] && { echo "not sent: fixture reason"; exit ${all.canSend}; }; echo metrics >>"${calls}"`,
     );
+    mkdirSync(join(revamp, "bin"), { recursive: true });
+    stub(join(revamp, "bin", "owner-time"), `echo "owner-time $1" >>"${calls}"`);
     stub(join(revamp, "run.sh"), `echo run >>"${calls}"; echo "/private/path reason"`);
     stub(join(revamp, "usage-gaps.sh"), `printf '%s' '${all.gaps}'`);
     stub(join(bin, "heavy-run"), 'exec "$@"');
@@ -191,11 +193,13 @@ describe("daily report dashboards block", () => {
   });
 
   // Issue #2723: with nothing to send to, the last-send time is never written.
-  it("does not rerun the suite when the numbers cannot be sent", () => {
+  // macOS keeps about 28 days of app time, so a refused send still saves it.
+  it("only saves the owner-time rows, and says why, when the numbers cannot be sent", () => {
     const t = setup({ due: 1, canSend: 1 });
     t.block();
-    t.block();
-    expect(existsSync(t.calls)).toBe(false);
+    const result = t.run("read-report.py", ["--dashboards"]);
+    expect(result.stderr).toContain("not sent: fixture reason");
+    expect(readFileSync(t.calls, "utf8")).toBe("owner-time snapshot\nowner-time snapshot\n");
   });
 
   it.each([

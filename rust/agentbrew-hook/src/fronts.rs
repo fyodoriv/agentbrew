@@ -1106,7 +1106,14 @@ macro_rules! front {
 /// Every hook with a native front, sorted by id. A hook that is not here
 /// always runs its script.
 pub const FRONTS: &[Front] = &[
-    front!("a-pr-is-not-ready", a_pr_is_not_ready, ["pr-command-target.py"]),
+    front!("a-pr-is-not-ready", a_pr_is_not_ready, [
+        "pr-command-target.py",
+        "destructive-command.py",
+        "merge-guard.py",
+        "pr-merge-guard.py",
+        "pr-review.mjs",
+        "risky-paths.tsv"
+    ]),
     front!("always-on-watch-stop", always_on_watch_stop, ["always-on-watch-stop.py"], false),
     front!("async-human-comms-blocks", async_human_comms_blocks),
     front!("background-suite-fail-fast", background_suite_fail_fast, ["ci-watch-fail-fast.sh", "gh-pr-body-from-command.sh", "shell-code-only.pl", "test-suite.sh"]),
@@ -1150,7 +1157,14 @@ pub const FRONTS: &[Front] = &[
     front!("pending-internal-work-needs-ticket", pending_internal_work_needs_ticket),
     front!("perf-task-review", perf_task_review),
     front!("poll-loop-hint", poll_loop_hint, ["ci-watch-fail-fast.sh", "shell-code-only.pl"]),
-    front!("pr-merge-preflight", pr_merge_preflight, ["pr-command-target.py"]),
+    front!("pr-merge-preflight", pr_merge_preflight, [
+        "pr-command-target.py",
+        "destructive-command.py",
+        "merge-guard.py",
+        "pr-merge-guard.py",
+        "pr-review.mjs",
+        "risky-paths.tsv"
+    ]),
     front!("retry-failed-before-stop", retry_failed_before_stop, ["retry-failed-before-stop.jq", "transcript-rows.jq"]),
     front!("selectors-pure", selectors_pure),
     front!("skill-names-user-facing-verbs", skill_names_user_facing_verbs),

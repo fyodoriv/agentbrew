@@ -98,7 +98,8 @@ MAINTAIN_POLL="${REVAMP_MAINTAIN_POLL:-5}"
 GIT_SCHED_LABEL=org.git-scm.git.hourly
 # shellcheck source=../schedule-policy.bash
 . "$REVAMP_DIR/schedule-policy.bash"
-TODAY="${REVAMP_TODAY:-$(date +%F)}"
+# The UTC day: report weeks and their records are UTC.
+TODAY="${REVAMP_TODAY:-$(date -u +%F)}"
 GH_LIMIT="${REVAMP_GH_LIMIT:-1000}"
 GOAL_LOG="${REVAMP_GOAL_LOG:-$HOME_DIR/.local/state/agentbrew/goal-retros.jsonl}"
 # Readiness stories (S20-S23, added 2026-12-07). Receipts on this Mac, data in the repo.

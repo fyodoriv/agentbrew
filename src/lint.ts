@@ -29,14 +29,17 @@ import { COMMANDS_DIR, SHARED_RULES_PATH } from "./paths.js";
 import {
   lintRuleConflicts,
   REPO_GUIDE_BYTE_BUDGET,
+  RULE_CONFLICT,
   type RuleSource,
   readRuleSource,
   unmanagedText,
 } from "./rules-conflict-lint.js";
 import {
   AGENTBREW_WRITTEN_BYTE_BUDGET,
+  DEPLOYED_RULES_FILE_BYTE_LIMIT,
   DEPLOYED_RULES_FILE_CHAR_BUDGET,
   findSharedRulesBloat,
+  GLOBAL_INSTRUCTIONS_BYTE_BUDGET,
   projectedDeployedRulesSize,
   SHARED_RULES_GROWTH_CHAR_THRESHOLD,
   type SharedRulesBloatFinding,
@@ -140,7 +143,7 @@ function printGlobalInstructionsOwners(content: string, targetPath: string): voi
     console.error(`        ${String(part.bytes).padStart(6)} bytes  ${OWNER_LABELS[part.owner]}: ${part.path}`);
   }
   if (sections.length === 0) return;
-  console.error("      Largest sections (move these into on-demand skills first):");
+  console.error("      Largest sections. Move each rule into an on-demand file or a skill, leave a one-line pointer:");
   for (const section of sections) {
     console.error(
       `        ${String(section.bytes).padStart(6)} bytes  ## ${section.heading} (${OWNER_LABELS[section.owner]})`,
@@ -168,55 +171,79 @@ function printWriterSizes(agentName: string, path: string, bytes: InstructionsWr
 }
 
 interface MeasuredInstructions {
-  agentName: string;
+  path: string;
   content: string;
   written: number;
+  agentNames: Set<string>;
 }
 
 /** Read one deployed file and print its sizes, once for each distinct text. */
 function measureInstructions(
-  agentName: string,
+  agentName: string | undefined,
   path: string,
   measured: Map<string, MeasuredInstructions>,
-): MeasuredInstructions | undefined {
-  if (!statSync(path, { throwIfNoEntry: false })) return undefined;
+): void {
+  if (!statSync(path, { throwIfNoEntry: false })) return;
   const content = readFileSync(path, "utf-8");
-  const seen = measured.get(content);
-  if (seen) return seen;
-  const bytes = writerBytes(content);
-  printWriterSizes(agentName, path, bytes);
-  const entry = { agentName, content, written: bytes.written };
-  measured.set(content, entry);
-  return entry;
-}
-
-function reportOverBudget(agentName: string, path: string, file: MeasuredInstructions): void {
-  const sameAs = file.agentName === agentName ? undefined : file.agentName;
-  console.error(
-    `  ${ICON_ERROR} ${agentName} global instructions: agentbrew wrote ${file.written} bytes > ${AGENTBREW_WRITTEN_BYTE_BUDGET} (${path})${sameAs ? `; same text as ${sameAs}` : ""}`,
-  );
-  if (!sameAs) printGlobalInstructionsOwners(file.content, path);
-}
-
-function lintGlobalInstructionBytes(): number {
-  let errors = 0;
-  const seen = new Set<string>();
-  const measured = new Map<string, MeasuredInstructions>();
-  const state = loadState();
-  if (state && !Array.isArray(state.agents)) return 0; // lintStateYaml reports malformed state.
-  for (const { agentName, expandedPath } of getRulesFileTargets(state)) {
-    if (seen.has(expandedPath)) continue;
-    seen.add(expandedPath);
-    try {
-      const file = measureInstructions(agentName, expandedPath, measured);
-      if (!file || file.written <= AGENTBREW_WRITTEN_BYTE_BUDGET) continue;
-      reportOverBudget(agentName, expandedPath, file);
-    } catch {
-      console.error(`  ${ICON_ERROR} Cannot measure ${agentName} global instructions`);
-    }
-    errors++;
+  let file = measured.get(content);
+  if (!file) {
+    const bytes = writerBytes(content);
+    printWriterSizes(agentName ?? "canonical", path, bytes);
+    file = { path, content, written: bytes.written, agentNames: new Set() };
+    measured.set(content, file);
   }
-  return errors;
+  if (agentName) file.agentNames.add(agentName);
+}
+
+/** Print the one `rule-byte-budget` result of a distinct file, if it has one. */
+function reportByteBudget(file: MeasuredInstructions): "error" | "warning" | undefined {
+  const bytes = Buffer.byteLength(file.content);
+  const reasons: string[] = [];
+  if (bytes > DEPLOYED_RULES_FILE_BYTE_LIMIT) {
+    reasons.push(`${bytes} bytes > limit ${DEPLOYED_RULES_FILE_BYTE_LIMIT}`);
+  }
+  if (file.written > AGENTBREW_WRITTEN_BYTE_BUDGET) {
+    reasons.push(`agentbrew wrote ${file.written} bytes > ${AGENTBREW_WRITTEN_BYTE_BUDGET}`);
+  }
+  const level = reasons.length > 0 ? "error" : bytes > GLOBAL_INSTRUCTIONS_BYTE_BUDGET ? "warning" : undefined;
+  if (!level) return undefined;
+  if (level === "warning") reasons.push(`${bytes} bytes > goal ${GLOBAL_INSTRUCTIONS_BYTE_BUDGET}`);
+  const agents = [...file.agentNames].join(", ");
+  const icon = level === "error" ? ICON_ERROR : ICON_WARNING;
+  console.error(
+    `  ${icon} ${file.path} [${RULE_CONFLICT.BYTE_BUDGET}] ${reasons.join("; ")}${agents ? ` (read by ${agents})` : ""}`,
+  );
+  printGlobalInstructionsOwners(file.content, file.path);
+  return level;
+}
+
+/**
+ * Size of the deployed global instructions: one result for each distinct text,
+ * however many agents read it.
+ */
+function lintGlobalInstructionBytes(): { errors: number; warnings: number } {
+  const counts = { errors: 0, warnings: 0 };
+  const state = loadState();
+  if (state && !Array.isArray(state.agents)) return counts; // lintStateYaml reports malformed state.
+  const targets = [
+    { agentName: undefined, expandedPath: getCanonicalInstructionsPath() },
+    ...getRulesFileTargets(state),
+  ];
+  const measured = new Map<string, MeasuredInstructions>();
+  for (const { agentName, expandedPath } of targets) {
+    try {
+      measureInstructions(agentName, expandedPath, measured);
+    } catch {
+      console.error(`  ${ICON_ERROR} Cannot measure ${agentName ?? "canonical"} global instructions`);
+      counts.errors++;
+    }
+  }
+  for (const file of measured.values()) {
+    const level = reportByteBudget(file);
+    if (level === "error") counts.errors++;
+    if (level === "warning") counts.warnings++;
+  }
+  return counts;
 }
 
 /** Validate catalog.yaml is valid YAML. */
@@ -586,28 +613,25 @@ export function lintRuleOwnership(cwd = process.cwd()): { errors: number; warnin
   console.log("");
   console.log(chalk.bold("Rule conflicts\n"));
   const canonicalPath = getCanonicalInstructionsPath();
-  const canonical = readRuleSource(canonicalPath, {
-    budgetBytes: AGENTBREW_WRITTEN_BYTE_BUDGET,
-    measureBytes: (content) => writerBytes(content).written,
-    homePaths: true,
-  });
+  const bytes = lintGlobalInstructionBytes();
+  const canonical = readRuleSource(canonicalPath, { homePaths: true });
   const sources: RuleSource[] = canonical ? [canonical] : [];
   const repoGuide = readRuleSource(join(cwd, "AGENTS.md"), { budgetBytes: REPO_GUIDE_BYTE_BUDGET, repoRoot: cwd });
   if (repoGuide && resolve(repoGuide.path) !== canonicalPath) sources.push(repoGuide);
   const copies = canonical ? separateInstructionCopies(canonical, canonicalPath) : [];
   if (sources.length === 0) {
     console.log(`  ${chalk.dim("○")} no deployed instructions found`);
-    return { errors: 0, warnings: 0 };
+    return bytes;
   }
   const findings = lintRuleConflicts(sources, { copies });
   if (findings.length === 0) {
     console.log(`  ${ICON_SUCCESS} ${sources.length + copies.length} file(s): each rule has one owner`);
-    return { errors: 0, warnings: 0 };
+    return bytes;
   }
   for (const f of findings) {
     console.error(`  ${ICON_ERROR} ${f.path}${f.line ? `:${f.line}` : ""} [${f.ruleId}] ${f.message}`);
   }
-  return { errors: findings.length, warnings: 0 };
+  return { errors: bytes.errors + findings.length, warnings: bytes.warnings };
 }
 
 /** Validate skill sources are accessible. */
@@ -811,7 +835,6 @@ export function lintCounts(): { errors: number; warnings: number } {
   console.log(chalk.bold("\nValidating agentbrew config...\n"));
 
   errors += lintAgentsMd().errors;
-  errors += lintGlobalInstructionBytes();
   errors += lintCatalogYaml().errors;
   errors += lintCatalogSmokeCalls().errors;
 
@@ -826,7 +849,9 @@ export function lintCounts(): { errors: number; warnings: number } {
   errors += rulesResult.errors;
   warnings += rulesResult.warnings;
 
-  errors += lintRuleOwnership().errors;
+  const ownershipResult = lintRuleOwnership();
+  errors += ownershipResult.errors;
+  warnings += ownershipResult.warnings;
 
   const commandsResult = lintCommands();
   errors += commandsResult.errors;

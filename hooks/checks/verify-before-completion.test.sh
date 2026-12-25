@@ -412,9 +412,7 @@ assert_exit_code "limit: no writable state blocks once per continuation" 0 \
 # shellcheck disable=SC2088 # the literal tilde is the command under test
 for command in "/opt/venv/bin/python -m unittest discover -s tests" ".venv/bin/python3 -m pytest -q" \
   "~/venv/bin/python -m pytest" "cd $REPO && heavy-run /opt/venv/bin/python -m unittest discover -s tests" \
-  "uv run --project sub pytest tests/test_a.py" "uv run --project=sub ruff check ." \
-  "uv run --frozen --with pytest pytest" "uv run -p 3.12 --group dev pyright" \
-  "uv run --directory sub python -m unittest" "cd $REPO && uv run --project sub pytest"; do
+  "uv run --frozen --with pytest pytest" "uv run -p 3.12 --group dev pyright"; do
   check_result "$command passed" 0 "$command" test false "ok"
   check_result "$command failed" 2 "$command" test true "Exit code 1"
 done
@@ -425,7 +423,9 @@ for command in "/opt/venv/bin/python -m unittest; true" "/opt/venv/bin/python -m
   "uv run --project sub echo pytest" "uv run --with pytest echo ok" "uv run --project pytest" \
   "uv run --unknown-flag sub pytest" "uv run --project sub pytest; true" \
   "uv run --project sub pytest | tail -4" "uv run --project sub pytest --help" \
-  "uv run --project sub ruff format ." "uv run --project sub python -c pass"; do
+  "uv run --project sub ruff format ." "uv run --project sub python -c pass" \
+  ".venv/bin/python -m pytest --collect-only" "pytest --co" "pytest --fixtures" "pytest --setup-plan" \
+  "pytest -V" "uv run ruff check --show-files" "uv run ruff check --exit-zero ."; do
   check_result "$command gives no verification" 2 "$command" test false "ok"
 done
 
@@ -434,7 +434,7 @@ new_repo() { # $1 = folder
   git init -q "$1"
   mkdir -p "$1/scripts" "$1/src"
   echo 'exit 0' >"$1/scripts/gate.sh"
-  echo '{"scripts":{"gate":"x","test:all":"x","ci":"x","check":"x"}}' >"$1/package.json"
+  echo '{"scripts":{"gate":"x","ci":"x","check":"x","verify":"x"}}' >"$1/package.json"
   printf 'gate:\n\ttrue\n' >"$1/Makefile"
   echo x >"$1/src/foo.ts"
 }
@@ -449,6 +449,13 @@ cat >"$GH_BIN/gh" <<'FAKE'
 echo "$*" >>"$GH_LOG"
 case "$GH_ACTIONS" in
   true | false) echo "$GH_ACTIONS" ;;
+  missing) exit 127 ;;
+  by-repo) case "$*" in *repos/o/on/*) echo true ;; *) echo false ;; esac ;;
+  stall)
+    trap '' ALRM
+    sleep 30
+    echo false
+    ;;
   *) echo "HTTP 404: Not Found" >&2; exit 1 ;;
 esac
 FAKE
@@ -472,7 +479,9 @@ new_repo "$NOCI"
 commit_repo "$NOCI"
 GATE="$TMP/gate.jsonl"
 for command in "bash scripts/gate.sh" "scripts/gate.sh" "heavy-run scripts/gate.sh" "npm run gate" \
-  "pnpm gate" "pnpm check" "yarn gate" "npm run ci" "pnpm test:all" "make gate" "cd $NOCI && pnpm gate"; do
+  "pnpm gate" "pnpm check" "yarn gate" "yarn verify" "npm run ci" "make gate" "cd $NOCI && pnpm gate" \
+  "scripts/gate.sh fast" "uv run --project sub pytest tests/test_a.py" "uv run --project=sub ruff check ." \
+  "uv run --directory sub python -m unittest" "cd $NOCI && uv run --project $NOCI pytest"; do
   gate_rows "$NOCI" "$command" >"$GATE"
   gate_stop "no hosted CI: $command passed" 0 "$GATE"
   gate_rows "$NOCI" "$command" true >"$GATE"
@@ -480,7 +489,9 @@ for command in "bash scripts/gate.sh" "scripts/gate.sh" "heavy-run scripts/gate.
 done
 for command in "pnpm gate | tail -4" "pnpm gate; true" "pnpm gate || true" "pnpm gate && echo ok" \
   "echo pnpm gate" "pnpm gate --help" "pnpm gatekeeper" "pnpm lint:none" "yarn check" "pnpm ci" \
-  "make gate -n" "bash scripts/other.sh" "npm run test:none" "bash scripts/ci.sh"; do
+  "make gate -n" "bash scripts/other.sh" "bash scripts/ci.sh" "bash scripts/gate.sh -n" \
+  "bash scripts/test.sh --list-only" "pnpm gate -V" "uv run --directory $REPO pytest" \
+  "uv run --project=$REPO pytest" "uv run --project sub --directory $REPO pytest"; do
   gate_rows "$NOCI" "$command" >"$GATE"
   gate_stop "no hosted CI: $command gives no verification" 2 "$GATE"
 done
@@ -520,6 +531,57 @@ echo 'test: {}' >"$OTHER_CI/.gitlab-ci.yml"
 commit_repo "$OTHER_CI"
 gate_rows "$OTHER_CI" "pnpm gate" >"$GATE"
 gate_stop "another hosted CI config blocks" 2 "$GATE" false
+for file in .cirrus.yml appveyor.yml cloudbuild.yaml buildspec.yml .buildkite/pipeline.yaml \
+  .gitea/workflows/ci.yml .forgejo/workflows/ci.yml; do
+  repo="$TMP/ci-${file//\//-}"
+  new_repo "$repo"
+  mkdir -p "$repo/$(dirname "$file")"
+  echo x >"$repo/$file"
+  commit_repo "$repo"
+  gate_rows "$repo" "pnpm gate" >"$GATE"
+  gate_stop "$file blocks" 2 "$GATE" false
+done
+
+# A gate that the repository does not define.
+EMPTY="$TMP/empty-gates"
+new_repo "$EMPTY"
+echo '{}' >"$EMPTY/package.json"
+printf 'test:\n\ttrue\n' >"$EMPTY/Makefile"
+rm "$EMPTY/scripts/gate.sh"
+commit_repo "$EMPTY"
+echo 'exit 0' >"$EMPTY/scripts/gate.sh"
+for command in "bash scripts/gate.sh" "pnpm gate" "make gate"; do
+  gate_rows "$EMPTY" "$command" >"$GATE"
+  gate_stop "undefined or untracked: $command" 2 "$GATE"
+done
+
+# Workflows that exist only on origin/main still count.
+REMOTE_ONLY="$TMP/remote-only"
+new_repo "$REMOTE_ONLY"
+mkdir -p "$REMOTE_ONLY/.github/workflows"
+echo 'on: push' >"$REMOTE_ONLY/.github/workflows/ci.yml"
+commit_repo "$REMOTE_ONLY"
+git -C "$REMOTE_ONLY" update-ref refs/remotes/origin/main HEAD
+git -C "$REMOTE_ONLY" remote add origin https://github.com/o/r.git
+rm -rf "$REMOTE_ONLY/.github"
+commit_repo "$REMOTE_ONLY"
+gate_rows "$REMOTE_ONLY" "pnpm gate" >"$GATE"
+gate_stop "workflows only on origin/main block" 2 "$GATE" true
+gate_stop "a gh that cannot run blocks" 2 "$GATE" missing
+
+# Every remote must have Actions off.
+git -C "$REMOTE_ONLY" remote add upstream git@github.com:o/on.git
+gate_stop "one of two remotes has Actions on" 2 "$GATE" by-repo
+
+# A stalled gh that ignores the alarm signal must not use up the hook's 15 s.
+gate_rows "$REMOTE_ONLY" "pnpm gate" >"$GATE"
+for id in g2 g3; do
+  gate_rows "$REMOTE_ONLY" "pnpm gate" | tail -2 | sed "s/\"g\"/\"$id\"/g" >>"$GATE"
+done
+started=$SECONDS
+gate_stop "a stalled gh blocks" 2 "$GATE" stall
+assert_exit_code "a stalled gh ends within the hook limit" 0 "$((SECONDS - started < 12 ? 0 : 1))"
+assert_exit_code "one gh call for one stalled repository" 1 "$(wc -l <"$GH_LOG" | tr -d ' ')"
 
 echo ""
 echo "verify-before-completion.sh: $PASS passed, $FAIL failed"

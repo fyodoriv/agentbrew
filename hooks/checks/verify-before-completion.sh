@@ -160,11 +160,23 @@ defines_gate() { # $1 = folder, $2 = kind, $3 = name
   esac
 }
 
-# A stalled gh must not freeze Stop. A Mac without coreutils has no `timeout`;
-# perl's alarm survives exec there.
+# Claude Code gives this hook 15 seconds, and a Stop hook that runs out of time
+# lets the stop through. So all gh calls share one deadline. The whole process
+# group is killed: gh can ignore an alarm signal, and a child can hold the pipe.
+CI_BUDGET_SECONDS=6
+CI_DEADLINE=0
 actions_enabled() { # $1 = host, $2 = owner/repo; prints true or false
-  perl -e 'alarm 5; exec { $ARGV[0] } @ARGV or exit 127' \
-    gh api --hostname "$1" "repos/$2/actions/permissions" --jq .enabled 2>/dev/null
+  local left=$((CI_DEADLINE - SECONDS))
+  [ "$left" -gt 0 ] || return 1
+  perl -e '
+    my $limit = shift;
+    my $pid = fork() // exit 1;
+    if (!$pid) { setpgrp(0, 0); exec { $ARGV[0] } @ARGV; exit 127 }
+    $SIG{ALRM} = sub { kill "KILL", -$pid, $pid; waitpid $pid, 0; exit 124 };
+    alarm $limit;
+    waitpid $pid, 0;
+    exit($? ? 1 : 0);
+  ' "$left" gh api --hostname "$1" "repos/$2/actions/permissions" --jq .enabled 2>/dev/null
 }
 
 # Sets CI_STATE to none, hosted or unread. CI_UNREAD says what was not read.
@@ -174,7 +186,9 @@ read_hosted_ci() { # $1 = repository root
   CI_STATE=hosted
   # Deleting a CI file in this turn does not remove it from these commits.
   for file in .gitlab-ci.yml .circleci/config.yml Jenkinsfile azure-pipelines.yml bitbucket-pipelines.yml \
-    .travis.yml .buildkite/pipeline.yml .drone.yml .woodpecker.yml .woodpecker; do
+    .travis.yml .buildkite/pipeline.yml .buildkite/pipeline.yaml .drone.yml .woodpecker.yml .woodpecker \
+    .cirrus.yml appveyor.yml .appveyor.yml cloudbuild.yaml cloudbuild.yml buildspec.yml azure-pipelines.yaml \
+    .gitea/workflows .forgejo/workflows; do
     [ ! -e "$1/$file" ] || return 0
     for ref in HEAD origin/HEAD origin/main origin/master; do
       [ -z "$(repo_git "$1" ls-tree --name-only "$ref" -- "$file")" ] || return 0
@@ -216,30 +230,51 @@ read_hosted_ci() { # $1 = repository root
   CI_STATE=none
 }
 
-# Succeeds when a passed repository gate proves the edits. Else GATE_NOTE can
-# hold one sentence that says why a passed gate did not count.
+resolve_folder() { # $1 = base folder, $2 = path
+  case "$2" in
+    '') printf '%s' "$1" ;;
+    /*) printf '%s' "$2" ;;
+    \~ | \~/*) printf '%s' "$HOME${2#\~}" ;;
+    *) [ -n "$1" ] && printf '%s' "$1/$2" ;;
+  esac
+}
+
+# A check in one repository proves nothing about an edit in another.
+covers_edits() { # $1 = repository root
+  local path
+  while IFS= read -r path; do
+    [ "$(top_of "$path")" = "$1" ] || return 1
+  done <<< "${COUNTS#*$'\n'}"
+}
+
+# Succeeds when a passed check that needs facts proves the edits: `uv run` with
+# a folder flag, or a repository gate with no hosted CI. Else GATE_NOTE can hold
+# one sentence that says why a passed gate did not count.
 GATE_NOTE=''
-repo_gate_proves() {
-  local rows cwd cd kind name dir top path outside
-  rows="$(hook_jq -L "$__HOOK_LIB_DIR" -Rnr --arg mode repo-gates --argjson outside "$OUTSIDE" \
+folder_check_proves() {
+  local rows cwd cd kind name dir top folder ok seen='|'
+  local folders=()
+  rows="$(hook_jq -L "$__HOOK_LIB_DIR" -Rnr --arg mode folder-checks --argjson outside "$OUTSIDE" \
     -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null)" || return 1
+  CI_DEADLINE=$((SECONDS + CI_BUDGET_SECONDS))
   while IFS=$'\x1f' read -r cwd cd kind name; do
     [ -n "$name" ] || continue
-    dir="${cwd:-$(json_get "$INPUT" '.cwd')}"
-    case "$cd" in
-      '') ;;
-      /*) dir="$cd" ;;
-      \~ | \~/*) dir="$HOME${cd#\~}" ;;
-      *) dir="$dir/$cd" ;;
-    esac
+    dir="$(resolve_folder "${cwd:-$(json_get "$INPUT" '.cwd')}" "$cd")" || continue
     top="$(top_of "$dir")" || continue
-    # The gate of one repository proves nothing about another.
-    outside=''
-    while IFS= read -r path; do
-      [ "$(top_of "$path")" = "$top" ] || outside=1
-    done <<< "${COUNTS#*$'\n'}"
-    [ -z "$outside" ] || continue
+    covers_edits "$top" || continue
+    if [ "$kind" = uv ]; then
+      ok=1
+      read -r -a folders <<< "$name"
+      for folder in "${folders[@]}"; do
+        folder="$(resolve_folder "$dir" "$folder")" && [ "$(top_of "$folder")" = "$top" ] || ok=''
+      done
+      [ -z "$ok" ] || return 0
+      continue
+    fi
     defines_gate "$dir" "$kind" "$name" || continue
+    # One read for each repository.
+    case "$seen" in *"|$top|"*) continue ;; esac
+    seen="$seen$top|"
     read_hosted_ci "$top"
     case "$CI_STATE" in
       none) return 0 ;;
@@ -254,8 +289,8 @@ if [ "$VERIFY_CMDS" = "0" ]; then
   if watching_head; then
     verdict_allow "$HOOK_ID" "not verified yet: a background ci-watch-fail-fast.sh watch is pending for HEAD"
   fi
-  if repo_gate_proves; then
-    verdict_allow "$HOOK_ID" "verified by the repository's own gate (no hosted CI) for $CODE_EDITS code edit(s)"
+  if folder_check_proves; then
+    verdict_allow "$HOOK_ID" "verified by a check of the edited repository for $CODE_EDITS code edit(s)"
   fi
   CHAT="$(json_get "$INPUT" '.session_id')"
   verdict_stop_block "$HOOK_ID" "${CHAT:-$TRANSCRIPT_PATH}" "edit $LAST_EDIT" "Verify Before Completion: found $CODE_EDITS code edit(s) and no successful check result. Use the gate in the project guide. For a hosted gate, read the exact run once it ends with bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id>.$GATE_NOTE"

@@ -1490,7 +1490,10 @@ tool, such as `uv run --project sub pytest`. A flag that the
 [parser](../hooks/lib/verification-results.jq) does not know gives no proof,
 because it could hide what runs. A check can follow one `cd <folder> &&`
 and `heavy-run`. A `;`, `||`, `&&` after it, pipe or second line gives no
-proof, because it hides the exit code.
+proof, because it hides the exit code. A `--directory` or `--project`
+folder of `uv run` must be in the repository of the edits. Options that only
+list or cannot fail, such as `--collect-only`, `--show-files` and
+`--exit-zero`, give no proof.
 
 ## Repository gates with no hosted CI
 
@@ -1498,19 +1501,26 @@ A repository with no hosted CI has no hosted run to show. There, its own
 gate also counts:
 
 - `scripts/gate.sh`, `scripts/ci.sh` or `scripts/test.sh`, tracked by Git.
-- A `package.json` script named `gate`, `check`, `ci`, `verify` or
-  `test:<name>`, run with `npm run`, `pnpm run` or `yarn run`.
-  `pnpm gate`, `pnpm check` and `yarn gate` work too.
+- A `package.json` script named `gate` or `ci`, run with `npm run`,
+  `pnpm run` or `yarn run`.
+- `pnpm gate`, `pnpm verify`, `pnpm check`, `yarn gate` and `yarn verify`,
+  when `package.json` has that script.
 - `make gate`, with no arguments.
+
+The other gates can have plain words as arguments, but no options. Names
+such as `npm run check` or `pnpm test:all` count in every repository, so
+they are not in this list.
 
 The hook reads these facts, not the chat:
 
 - Each counted edit is in the same repository as the gate.
-- No GitHub workflow or other CI config is in the folder, in `HEAD` or in the
-  `origin` default branch. So deleting a workflow does not help.
-- When workflow files exist, `gh` reads the
+- No config of another CI system is in the folder, in `HEAD` or in the
+  `origin` default branch.
+- GitHub workflows are in none of these places either. So deleting a
+  workflow does not help. When they do exist, `gh` reads the
   [Actions permissions](https://docs.github.com/en/rest/actions/permissions)
-  of each remote. All must report Actions as off.
+  of each remote. All must report Actions as off. All these calls share a few
+  seconds, well inside the hook's time limit.
 
 When the hook cannot read that state, it blocks and says what it could not
 read.

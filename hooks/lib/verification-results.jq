@@ -46,12 +46,21 @@ def local_gate:
     "uv\\s+run" + uv_flags + "\\s+(?:pytest|ruff\\s+check|pyright|" + python_check + "(?=\\s|$))" +
     ")\\b");
 
+# The folders that `uv run` flags point to. The hook checks that they are in
+# the repository of the edits.
+def uv_folders:
+  [capture("^uv\\s+run(?<flags>" + uv_flags + ")\\s+").flags |
+   scan("(?:^|\\s)--(?:directory|project)(?:\\s+|=)(\\S+)") | .[0]];
+
+# Arguments of a repository gate. An option could turn the run into a listing.
+def plain_words: "(?:\\s+[A-Za-z0-9_][A-Za-z0-9_.:=/-]*)*\\s*$";
+
 # Issue 1489: a gate that only the repository itself defines. It counts only
 # when the hook reads that the repository defines it and has no hosted CI.
 def repo_gate:
-  (capture("^(?:bash\\s+)?(?:\\./)?(?<name>scripts/(?:gate|ci|test)\\.sh)(?:\\s|$)") | .kind = "script"),
-  (capture("^(?:(?:npm|pnpm|yarn)\\s+run\\s+(?<name>gate|check|ci|verify|test:[A-Za-z0-9_:-]+)|" +
-           "(?:pnpm|yarn)\\s+(?<bare>gate|verify|test:[A-Za-z0-9_:-]+)|pnpm\\s+(?<pnpm>check))(?=\\s|$)") |
+  (capture("^(?:bash\\s+)?(?:\\./)?(?<name>scripts/(?:gate|ci|test)\\.sh)" + plain_words) | .kind = "script"),
+  (capture("^(?:(?:npm|pnpm|yarn)\\s+run\\s+(?<name>gate|ci)|" +
+           "(?:pnpm|yarn)\\s+(?<bare>gate|verify)|pnpm\\s+(?<pnpm>check))" + plain_words) |
      {kind: "package", name: (.name // .bare // .pnpm)}),
   (select(test("^make\\s+gate\\s*$")) | {kind: "make", name: "gate"});
 
@@ -70,7 +79,7 @@ def cd_folder:
 def gate:
   (type == "string" and test(trailing_cut)) as $cut |
   if $cut then sub(trailing_cut; "") else . end |
-  if type != "string" or test("[;&|\\n\\r]|\\s(?:--help|-h|--version|--dry-run|--list|--list-tests)(?:\\s|$)") then null
+  if type != "string" or test("[;&|\\n\\r]|\\s(?:--help|-h|--version|-V|--dry-run|--list|--list-tests|--list-only|--collect-only|--co|--fixtures|--fixtures-per-test|--setup-plan|--markers|--show-files|--show-settings|--exit-zero)(?:[=\\s]|$)") then null
   else
     sub("^\\s*(?:[A-Za-z_][A-Za-z0-9_]*=\\S+\\s+)*"; "") |
     sub("^(?:timeout\\s+\\S+\\s+|heavy-run\\s+(?:--(?:exclusive|no-pause)\\s+)?)+";
@@ -82,7 +91,7 @@ def gate:
     elif test("^(?:bash\\s+)?\\S*ci-watch-fail-fast\\.sh\\s") and test("\\s[0-9]{6,}(?:\\s|$)") then
       {run: capture("\\s(?<id>[0-9]{6,})(?:\\s|$)").id}
     elif local_gate then
-      {}
+      uv_folders as $folders | if $folders == [] then {} else {at: $folders} end
     else first({repo: repo_gate}) // null end
   end |
   if $cut and (.run? == null) then null else . end;
@@ -137,12 +146,14 @@ reduce transcript_rows as $row
     end)
 | .edits as $edits
 | [.checks[] | select(.passed and .after_edit == $edits)] as $passed
-# One line for each passed repository gate; the hook checks its facts.
-| if ($ARGS.named.mode // "") == "repo-gates" then
-    $passed[] | select(.gate.repo) | [.cwd, .cd, .gate.repo.kind, .gate.repo.name] | join("\u001f")
+# One line for each passed check that needs facts: the hook reads them.
+| if ($ARGS.named.mode // "") == "folder-checks" then
+    $passed[] | select(.gate.repo or .gate.at) |
+    [.cwd, .cd] + (if .gate.at then ["uv", (.gate.at | join(" "))] else [.gate.repo.kind, .gate.repo.name] end) |
+    join("\u001f")
   else
     # Keep the current turn's paths for the pending watch check.
-    ([$edits, ([$passed[] | select(.gate.repo | not)] | length), .last] | @tsv),
+    ([$edits, ([$passed[] | select((.gate.repo or .gate.at) | not)] | length), .last] | @tsv),
     ((.paths // {}) | keys[])
   end
 end

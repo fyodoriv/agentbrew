@@ -32,6 +32,7 @@ import { driftFix } from "./drift-fixes.js";
 import { outdatedPinsInUnmanagedAgents } from "./mcp/catalog-pin-sweep.js";
 import { findOrcaMcpDuplicates, orcaMcpWarningLines } from "./mcp/orca-ownership.js";
 import { fix } from "./repair.js";
+import { collectShadowingSkills } from "./shadowing-skills.js";
 import { requireState } from "./state.js";
 import { probeAutoRepairHealth } from "./sync/auto-repair-health.js";
 import type { AgentBrewState } from "./types.js";
@@ -59,6 +60,8 @@ function outputHealthJson(state: AgentBrewState, allDrift: DriftItem[], userAddi
     // separate field so JSON consumers can see them without inflating the
     // drift count. See `user-additions-not-drift` in git log for rationale.
     userAdditions,
+    // Informational, not drift: the person's own folders that hide a shipped skill.
+    shadowingSkills: collectShadowingSkills(state),
     // Informational, not drift: the later source's copy is installed on purpose.
     skillNameClashes: installedSkillClashes(getStateSources(state)),
     // Informational, not drift: agentbrew does not manage these agents' files.

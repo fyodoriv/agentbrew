@@ -30,6 +30,7 @@ import {
 import { findOrcaMcpDuplicates, orcaMcpWarningLines } from "./mcp/orca-ownership.js";
 import { COMMANDS_DIR } from "./paths.js";
 import { inspectNativePublicationStatus, type NativePublicationStatus } from "./plugins/native-publication-lock.js";
+import { collectShadowingSkills, skillAgents } from "./shadowing-skills.js";
 import { matchOffNames, offSkillKeys } from "./skills-off.js";
 import { getStatePath, loadState, requireState } from "./state.js";
 import { type AutoRepairDescription, describeAutoRepair, probeAutoRepairHealth } from "./sync/auto-repair-health.js";
@@ -284,12 +285,23 @@ function collectAgentRuntime(state: AgentbrewState, details = false): AgentRunti
 }
 
 function collectUnmanagedSkills(state: AgentbrewState): StatusData["unmanagedSkills"] {
-  return state.agents
-    .filter((agent) => agent.detected && !agent.readsFrom?.length)
-    .flatMap((agent) => {
-      const names = unmanagedAgentSkills(expandHome(agent.skillsDir));
-      return names.length ? [{ agent: agent.name, directory: agent.skillsDir, names }] : [];
-    });
+  const shadowing = collectShadowingSkills(state);
+  return skillAgents(state).flatMap((agent) => {
+    // A copy that hides a built-in skill has its own line, with its own command.
+    const names = unmanagedAgentSkills(expandHome(agent.skillsDir)).filter(
+      (name) => !shadowing.some((skill) => skill.name === name && skill.directory === agent.skillsDir),
+    );
+    return names.length ? [{ agent: agent.name, directory: agent.skillsDir, names }] : [];
+  });
+}
+
+/** Report only. `status` never moves or changes a copy. */
+function printShadowingSkills(state: AgentbrewState): void {
+  for (const { name, directory, command } of collectShadowingSkills(state)) {
+    console.log(
+      `  ${ICON_WARNING} ${name}: your own copy in ${directory} hides the built-in skill — to use the built-in, move ${directory}/${name} aside, then run \`${command}\``,
+    );
+  }
 }
 
 function printAgentRuntime(state: AgentbrewState, details = false): void {
@@ -308,6 +320,7 @@ function printAgentRuntime(state: AgentbrewState, details = false): void {
         `  ${ICON_WARNING} ChatGPT.app missing — install the Codex desktop host with \`brew install --cask chatgpt\``,
       );
   }
+  printShadowingSkills(state);
   for (const item of collectUnmanagedSkills(state)) {
     console.log(
       `  ${ICON_WARNING} ${item.agent} has unmanaged skill folders: ${formatPreview(item.names)} — adopt these folders into a source outside agent directories to share them`,

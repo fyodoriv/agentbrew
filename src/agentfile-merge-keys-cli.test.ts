@@ -11,6 +11,9 @@ const run = promisify(execFile);
 const repo = join(import.meta.dirname, "..");
 const loader = pathToFileURL(join(repo, "node_modules/tsx/dist/loader.mjs")).href;
 const { version } = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
+// A real spawn transpiles the whole import graph with tsx, which is slow under load.
+const CLI_SPAWN_TIMEOUT_MS = 60_000;
+const CLI_TEST_TIMEOUT_MS = CLI_SPAWN_TIMEOUT_MS + 5_000;
 let home: string;
 
 // A home with a state file, so the CLI has a status banner to print.
@@ -32,7 +35,7 @@ afterEach(() => {
 });
 
 describe("real agentfile merge-keys CLI", () => {
-  it("prints only the keys on stdout and keeps the banner on stderr", { timeout: 65_000 }, async () => {
+  it("prints only the keys on stdout and keeps the banner on stderr", { timeout: CLI_TEST_TIMEOUT_MS }, async () => {
     const result = await run(
       process.execPath,
       ["--import", loader, join(repo, "src/cli.ts"), "agentfile", "merge-keys"],
@@ -46,7 +49,7 @@ describe("real agentfile merge-keys CLI", () => {
           AGENTBREW_EVENTS: "0",
           NO_COLOR: "1",
         },
-        timeout: 60_000,
+        timeout: CLI_SPAWN_TIMEOUT_MS,
       },
     );
 

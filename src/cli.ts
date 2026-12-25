@@ -305,7 +305,7 @@ async function runPreparedSync(options: SyncCommandOptions, agentfileBaseDir?: s
   await handleSyncFirstRun(options);
 
   const installAgentfileItems = shouldInstallAgentfileItems(options.only);
-  await handleSyncAgentfile(options, installAgentfileItems, syncModules, agentfileBaseDir);
+  const requestedSkills = await handleSyncAgentfile(options, installAgentfileItems, syncModules, agentfileBaseDir);
   await handleSyncRecommended(options);
 
   const runnerOpts = {
@@ -317,6 +317,7 @@ async function runPreparedSync(options: SyncCommandOptions, agentfileBaseDir?: s
     ...(agentfileBaseDir && { agentfileBaseDir }),
     authoritative: options.prune !== false,
     ...(syncModules && { syncModules }),
+    ...(requestedSkills?.length && { requestedSkills }),
   };
 
   if (options.sequential) {
@@ -361,6 +362,7 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deplo
       ...(options.only ? { only: options.only } : {}),
       ...(applied?.skillsToInstall.length ? { requestedSkills: applied.skillsToInstall } : {}),
     });
+    await warnMissingSkillsAfterPull(applied, options);
     return "deployed";
   }
   return undefined;
@@ -400,6 +402,13 @@ async function installAgentfileItemsBeforePull(applied: AppliedAgentfile, option
     await catalogInstall(skillName, { skillOnly: true });
   }
   if (applied.recommendedRequested && !options.only) await catalogInstall(undefined, { recommended: true });
+}
+
+/** `--pull` does not reach the sync runner, so it checks the listed skills itself (#2776). */
+async function warnMissingSkillsAfterPull(applied: AppliedAgentfile, options: SyncCommandOptions): Promise<void> {
+  if (options.dryRun || !shouldInstallAgentfileItems(options.only)) return;
+  const { warnMissingSkills } = await import("./sync/missing-skills.js");
+  warnMissingSkills(applied?.requestedSkills ?? []);
 }
 
 /** Fail closed when a locked source or plugin drifted (issue #208, S1/S2). */
@@ -448,10 +457,10 @@ async function handleSyncAgentfile(
   installAgentfileItems: boolean,
   syncModules?: readonly string[],
   agentfileBaseDir?: string,
-): Promise<void> {
-  if (!options.agentfile) return;
+): Promise<string[] | undefined> {
+  if (!options.agentfile) return undefined;
   if (agentfileBaseDir && !options.dryRun) mkdirSync(agentfileBaseDir, { recursive: true, mode: 0o700 });
-  await applyAgentfileAndInstall(options.agentfile, {
+  return applyAgentfileAndInstall(options.agentfile, {
     installRequestedItems: installAgentfileItems,
     dryRun: options.dryRun,
     // `--no-prune` must also stop the Agentfile apply from pruning state-backed lists.

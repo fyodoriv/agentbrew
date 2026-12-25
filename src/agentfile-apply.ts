@@ -50,6 +50,8 @@ export interface ApplyAgentfileResult {
   commandDirsAdded: string[];
   agentDirsAdded: string[];
   skillsToInstall: string[];
+  /** Every name under `skills:`, known or not, for the check after sync. */
+  requestedSkills?: string[];
   rulesUpdated: boolean;
   hooksUpdated: boolean;
   recommendedRequested: boolean;
@@ -79,6 +81,8 @@ interface ApplyAgentfileOptions {
   agentfileBaseDir?: string;
   dryRun?: boolean;
   stateOverride?: AgentBrewState;
+  /** The caller checks `requestedSkills` after sync, so give no unknown-skill warning now. */
+  checksSkillsAfterSync?: boolean;
 }
 
 function cloneStateForDryRun(state: AgentBrewState): AgentBrewState {
@@ -265,20 +269,21 @@ function normalizeAgentfileSourceUrl(sourceUrl: string, baseDir: string): string
   return sourceUrl;
 }
 
+/** True when a `skills:` name is a catalog skill or a built-in one. */
+export function isKnownAgentfileSkill(name: string): boolean {
+  const agentBrewDir = process.env.AGENTBREW_DIR ?? resolve(join(fileURLToPath(import.meta.url), "..", ".."));
+  return (
+    loadCatalog().skills.some((skill) => skill.name === name) ||
+    existsSync(join(agentBrewDir, "skill-plugins", "dev", name, "SKILL.md"))
+  );
+}
+
 /** Collect catalog skills from Agentfile that need installing. */
 function collectAgentfileSkills(agentfile: { skills?: string[] }, quiet: boolean): string[] {
-  if (!agentfile.skills) return [];
-
-  const catalog = loadCatalog();
-  const catalogSkillNames = new Set(catalog.skills.map((s) => s.name));
-  const agentBrewDir = process.env.AGENTBREW_DIR ?? resolve(join(fileURLToPath(import.meta.url), "..", ".."));
-  const builtinSkillRoot = join(agentBrewDir, "skill-plugins", "dev");
   const result: string[] = [];
 
-  for (const skillName of agentfile.skills) {
-    if (catalogSkillNames.has(skillName)) {
-      result.push(skillName);
-    } else if (existsSync(join(builtinSkillRoot, skillName, "SKILL.md"))) {
+  for (const skillName of agentfile.skills ?? []) {
+    if (isKnownAgentfileSkill(skillName)) {
       result.push(skillName);
     } else if (!quiet) {
       console.warn(chalk.yellow(`  ⚠ Unknown skill in Agentfile: ${skillName}`));
@@ -801,7 +806,10 @@ function prepareSelectedAgentfileDirectories(
     agentDirs: preparesAgentfileContent(options, "agents")
       ? mergeAgentfileAgentDirs(agentfile, state, baseDir, prune)
       : { added: [], changed: false },
-    skillsToInstall: skillsSelected ? collectAgentfileSkills(agentfile, options?.quiet ?? false) : [],
+    skillsToInstall: skillsSelected
+      ? collectAgentfileSkills(agentfile, Boolean(options?.quiet || options?.checksSkillsAfterSync))
+      : [],
+    requestedSkills: skillsSelected ? (agentfile.skills ?? []) : [],
   };
 }
 
@@ -852,13 +860,8 @@ export function applyAgentfile(
   const sourcesAdded = preparesAgentfileContent(options, "skills")
     ? mergeAgentfileSources(agentfile, state, authoritative, baseDir)
     : [];
-  const { skillDirsChanged, commandDirs, agentDirs, skillsToInstall } = prepareSelectedAgentfileDirectories(
-    agentfile,
-    state,
-    baseDir,
-    pruneOwnedDirs,
-    options,
-  );
+  const { skillDirsChanged, commandDirs, agentDirs, skillsToInstall, requestedSkills } =
+    prepareSelectedAgentfileDirectories(agentfile, state, baseDir, pruneOwnedDirs, options);
   const previousRuleOwners = JSON.stringify([state.agentfileRuleOwners, state.agentfileRuleHashes]);
   const rulesUpdated = rulesSelected && mergeAgentfileRules(agentfile, baseDir, dryRun, state);
   const ruleOwnersChanged =
@@ -879,6 +882,7 @@ export function applyAgentfile(
     commandDirsAdded: commandDirs.added,
     agentDirsAdded: agentDirs.added,
     skillsToInstall,
+    requestedSkills,
     rulesUpdated,
     hooksUpdated,
     recommendedRequested: agentfile.recommended ?? false,

@@ -548,7 +548,7 @@ echo "{\"status\":\"completed\",\"jobs\":[$(job A completed cancelled 11)]}" >"$
 echo '{"conclusion":"cancelled","steps":[],"run_id":1234567}' >"$FIX/job-11.json"
 REPO_ARGS="--repo github.example.com/o/r" run_case "log of an enterprise job" 1 "FAILED: A" "AssertionError" -- 1234567
 for path in jobs/11 check-runs/11/annotations jobs/11/logs; do
-  grep -E "^api .*repos/o/r/(actions/)?$path( |\$)" "$FIX/calls" | grep -q -- '--hostname github.example.com' ||
+  grep -q -- '--hostname github.example.com' <<<"$(grep -E "^api .*repos/o/r/(actions/)?$path( |\$)" "$FIX/calls")" ||
     { echo "FAIL enterprise job: $path not read from its host"; FAIL=1; }
 done
 

@@ -6,7 +6,7 @@
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import yaml from "js-yaml";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyAgentfile } from "./agentfile.js";
@@ -97,6 +97,44 @@ describe("hooks that project Agentfiles declare", () => {
     ).toEqual(["bash a.sh", "bash b.sh"]);
   });
 
+  /** The hook steps of `agentbrew sync --agentfile <file>` run in the folder of the file. */
+  async function syncExplicit(file: string): Promise<void> {
+    applyAgentfile(file, { quiet: true, authoritative: true });
+    applyAgentfile(dirname(file), { quiet: true, pruneOwnedDirs: true });
+    await syncHooks({ quiet: true });
+  }
+
+  function declareTeam(folder: string): string {
+    mkdirSync(folder, { recursive: true });
+    const file = join(folder, "team.yaml");
+    writeFileSync(file, yaml.dump({ hooks: [bashHook("bash team.sh")] }));
+    return file;
+  }
+
+  it("of an explicitly applied Agentfile stay in the same run", async () => {
+    await syncExplicit(declareTeam(folderA));
+
+    expect(installed()).toContain("bash team.sh");
+  });
+
+  it("of an explicitly applied Agentfile stay next to the folder's own Agentfile", async () => {
+    declare(folderA, [bashHook("bash a.sh")]);
+    await syncExplicit(declareTeam(folderA));
+    expect(installed()).toEqual(expect.arrayContaining(["bash a.sh", "bash team.sh"]));
+  });
+
+  it("do not break the sync when state holds a folder owner as text", async () => {
+    const state = loadState();
+    if (!state) throw new Error("no state");
+    const declaredBy = join(folderA, "Agentfile.yaml") as unknown as string[];
+    state.hooks = [{ ...bashHook("bash a.sh"), type: "command", source: "agentfile", declaredBy }];
+    saveState(state);
+    mkdirSync(folderA, { recursive: true });
+    await syncIn(folderB);
+
+    expect(installed()).toContain("bash a.sh");
+  });
+
   it("go when their folder stops declaring them", async () => {
     declare(folderA, [bashHook("bash a.sh")]);
     declare(folderB, [bashHook("bash b.sh")]);
@@ -145,7 +183,9 @@ describe("hooks that project Agentfiles declare", () => {
     declare(folderA, [bashHook("bash a.sh")]);
     await syncIn(folderA);
 
-    expect(loadState()?.hooks).toEqual([expect.objectContaining({ command: "bash a.sh", declaredBy: [folderA] })]);
+    expect(loadState()?.hooks).toEqual([
+      expect.objectContaining({ command: "bash a.sh", declaredBy: [join(folderA, "Agentfile.yaml")] }),
+    ]);
   });
 
   it("are named with their folder while they are not installed", async () => {

@@ -1362,7 +1362,7 @@ describe("applyAgentfile — hooks", () => {
           type: "command" as const,
           command: "echo x",
           source: "agentfile" as const,
-          declaredBy: [tmpDir],
+          declaredBy: [join(tmpDir, "Agentfile.yaml")],
         },
       ],
     };

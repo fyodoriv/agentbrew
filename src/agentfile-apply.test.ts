@@ -1029,7 +1029,9 @@ describe("applyAgentfile", () => {
 
       applyAgentfile("/project", { quiet: true });
 
-      expect(state.hooks).toEqual([{ ...entry, type: "command", source: "agentfile", declaredBy: ["/project"] }]);
+      expect(state.hooks).toEqual([
+        { ...entry, type: "command", source: "agentfile", declaredBy: ["/project/Agentfile.yaml"] },
+      ]);
     });
 
     it("updates state when only a hook control field changes", () => {
@@ -1084,7 +1086,7 @@ describe("applyAgentfile", () => {
           type: "command" as const,
           command: "lint",
           source: "agentfile" as const,
-          declaredBy: ["/project"],
+          declaredBy: ["/project/Agentfile.yaml"],
         },
       ];
       const state = makeState({ hooks: existingHooks });

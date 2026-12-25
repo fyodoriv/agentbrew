@@ -13,6 +13,13 @@ mkdir -p "$ROOT/bin"
 cat >"$ROOT/bin/gh" <<'FAKE'
 #!/bin/bash
 echo "$*" >>"$FIX/calls"
+# The limit read costs no quota: it never consumes a numbered error.
+# $FIX/limits.json gives each reset as seconds from now.
+case "$*" in "api rate_limit"*)
+  [ -f "$FIX/limits.json" ] || exit 1
+  jq --argjson now "$(date +%s)" '.resources |= map_values(.reset += $now)' "$FIX/limits.json" | jq -r "$4"
+  exit ;;
+esac
 if [ -f "$FIX/error-1" ]; then
   n=$(($(cat "$FIX/attempt" 2>/dev/null || echo 0) + 1))
   echo "$n" >"$FIX/attempt"
@@ -95,13 +102,14 @@ chk() { # name bucket id
 REPO_ARGS="--repo o/r"
 CWD="$ROOT"
 BASH_MODE=()
+CLOCK_ENV=
 run_case() { # label expected-exit want-text... -- args...
   local label="$1" want_exit="$2"; shift 2
   local wants=()
   while [ "$1" != "--" ]; do wants+=("$1"); shift; done; shift
   local out got
   # shellcheck disable=SC2086 # REPO_ARGS is empty or two words.
-  out="$(cd "$CWD" && env -u BASH_ENV -u ENV -u GH_REPO -u GH_HOST GIT_CONFIG_GLOBAL=/dev/null GH_CONFIG_DIR="$FIX/gh-config" FIX="$FIX" PATH="$ROOT/bin:$PATH" \
+  out="$(cd "$CWD" && env -u BASH_ENV -u ENV -u GH_REPO -u GH_HOST ${CLOCK_ENV:+BASH_ENV="$CLOCK_ENV"} GIT_CONFIG_GLOBAL=/dev/null GH_CONFIG_DIR="$FIX/gh-config" FIX="$FIX" PATH="$ROOT/bin:$PATH" \
     bash ${BASH_MODE[@]+"${BASH_MODE[@]}"} "$SCRIPT" $REPO_ARGS --interval 0 "$@" 2>&1)"; got=$?
   [ "$got" = "$want_exit" ] || { echo "FAIL $label: expected exit $want_exit, got $got"; echo "$out"; FAIL=1; }
   # A want that starts with "!" is text the output must not contain.
@@ -405,6 +413,73 @@ fresh settletimeout
 echo 1 >"$FIX/no-checks"
 echo "[$(chk 'OSS Readiness' pass 21)]" >"$FIX/checks-1.json"
 run_case "settle timeout" 124 "timed out" "!checks on PR" -- --checks-settle=600 --timeout 1 1373
+
+# 20. Backoff and the hourly limit (#2765). This sleep advances the watcher's
+#     SECONDS, so 30 unchanged minutes need no real waiting.
+cat >"$ROOT/clock.sh" <<'CLOCK'
+sleep() { echo "$1" >>"$FIX/sleeps"; SECONDS=$((SECONDS + $1)); }
+CLOCK
+CLOCK_ENV="$ROOT/clock.sh"
+slept() { paste -sd, "$FIX/sleeps"; }
+
+fresh unchanged
+echo "{\"status\":\"queued\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-1.json"
+run_case "30 unchanged minutes" 124 "timed out after 1800s" -- --interval 20 --timeout 1800 1234567
+reads="$(grep -c -- '--json jobs' "$FIX/calls")"
+[ "$reads" -le 25 ] || { echo "FAIL unchanged: $reads reads, want at most 25"; FAIL=1; }
+[[ "$(slept)" == 20,40,80,120,120,* ]] || { echo "FAIL unchanged pauses: $(slept)"; FAIL=1; }
+total="$(awk '{ s += $1 } END { print s }' "$FIX/sleeps")"
+[ "$total" -le 1800 ] || { echo "FAIL unchanged: slept ${total}s, past the time-out"; FAIL=1; }
+
+fresh changed
+for n in 1 2 3; do echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-$n.json"; done
+for n in 4 5; do echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed success 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-$n.json"; done
+echo "{\"status\":\"completed\",\"jobs\":[$(job A completed success 11),$(job B completed success 12)]}" >"$FIX/jobs-6.json"
+run_case "a job change resets the pause" 0 "completed with 'success'" -- --interval 20 1234567
+[ "$(slept)" = 20,40,80,20,40 ] || { echo "FAIL reset pauses: $(slept)"; FAIL=1; }
+
+fresh wide
+echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11)]}" >"$FIX/jobs-1.json"
+run_case "a larger interval stays" 124 "timed out" -- --interval 300 --timeout 700 1234567
+[ "$(slept)" = 300,300,100 ] || { echo "FAIL large interval pauses: $(slept)"; FAIL=1; }
+
+# The error text of REST (run mode) and of GraphQL (PR mode). Four in a row
+# are more than the three errors that stop a watch.
+for mode in run pr; do
+  fresh "hourly-$mode"
+  echo '{"resources":{"core":{"remaining":0,"reset":900},"graphql":{"remaining":0,"reset":600}}}' >"$FIX/limits.json"
+  touch "$FIX/error-1"
+  if [ "$mode" = run ]; then
+    target=1234567 want=900 done_text="completed with 'success'"
+    message='failed to get run: HTTP 403: API rate limit exceeded for user ID 1. (https://api.github.com/repos/o/r)'
+    cp "$ROOT/green/jobs-1.json" "$FIX/"
+  else
+    target=1373 want=600 done_text="All 1 checks on PR 1373 passed."
+    message='GraphQL: API rate limit already exceeded for user ID 1.'
+    echo "[$(chk lint pass 21)]" >"$FIX/checks-1.json"
+  fi
+  for n in 2 3 4 5; do echo "$message" >"$FIX/error-$n"; done
+  run_case "hourly limit ($mode)" 0 "$done_text" "until the reset" "!gh failed" -- --timeout 6000 "$target"
+  awk -v want="$want" 'NR <= 4 && ($1 < want - 5 || $1 > want + 1) { bad = 1 } END { exit bad || NR < 4 }' "$FIX/sleeps" ||
+    { echo "FAIL hourly ($mode): waits $(slept), want about ${want}s"; FAIL=1; }
+done
+
+# A limit that resets after --timeout ends the watch on time.
+fresh hourlylate
+echo '{"resources":{"core":{"remaining":0,"reset":900},"graphql":{"remaining":9,"reset":600}}}' >"$FIX/limits.json"
+echo 'HTTP 403: API rate limit exceeded' >"$FIX/snap-fail"
+run_case "hourly limit past the time-out" 124 "timed out" -- --timeout 100 1234567
+[ "$(slept)" = 100 ] || { echo "FAIL hourly past time-out: $(slept)"; FAIL=1; }
+
+# A limit with quota left is a secondary limit: keep the short backoff.
+fresh secondary
+echo '{"resources":{"core":{"remaining":4000,"reset":900},"graphql":{"remaining":4000,"reset":600}}}' >"$FIX/limits.json"
+touch "$FIX/error-1"
+echo 'HTTP 403: You have exceeded a secondary rate limit' >"$FIX/error-2"
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+run_case "secondary limit" 0 "completed with 'success'" -- 1234567
+[ "$(slept)" = 60 ] || { echo "FAIL secondary limit: $(slept)"; FAIL=1; }
+CLOCK_ENV=
 
 [ "$FAIL" = 0 ] && echo "ci-watch-fail-fast: all passed"
 exit $FAIL

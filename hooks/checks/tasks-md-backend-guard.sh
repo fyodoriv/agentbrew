@@ -116,7 +116,7 @@ case "$status" in
     if [ "$backend" = jira ]; then
       verdict_block "$HOOK_ID" "This repo's task backend is jira, not TASKS.md. A repo has one task source. File or update the task in Jira instead; do not create or edit TASKS.md."
     fi
-    verdict_block "$HOOK_ID" "This repo's task backend is github-issues, not TASKS.md. File it with scripts/add-task.sh or gh issue create with all five fields and --label tasks.md. Claim with gh issue edit <N> --add-assignee @me. Close with Closes #N in the PR."
+    verdict_block "$HOOK_ID" "This repo's task backend is github-issues, not TASKS.md. File it with scripts/add-task.sh or gh issue create with all five fields and --label tasks.md. Claim with the task-claim skill, then gh issue edit <N> --add-assignee @me. Close with Closes #N in the PR."
     ;;
   12) verdict_block "$HOOK_ID" "Missing or blank GitHub task fields: $backend. Pass --body-file with the absolute path of an existing file containing Hypothesis, Measurement, Success, Pivot and Anchor." ;;
   10) verdict_bypass "$HOOK_ID" "TASKS.md is not inside a git repo" ;;

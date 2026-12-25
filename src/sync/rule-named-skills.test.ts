@@ -47,6 +47,17 @@ describe("built-in skills behind a source entry", () => {
     expect(findRuleSkillsNotDeployed(loadState() ?? undefined, ["ghost"])).toEqual(["ghost"]);
   });
 
+  it("does not report a skill that the person turned off", () => {
+    const state = { ...loadState(), skillsOff: { ghost: "2026-12-24" } } as never;
+    expect(findRuleSkillsNotDeployed(state, ["ghost"])).toEqual([]);
+  });
+
+  it("drops a skill when the rules no longer name it", () => {
+    writeFileSync(join(repo, "templates", "AGENTS.md"), "No names here.\n");
+    const builtIn = getSkillSources().find((source) => source.path === dev);
+    expect([...(builtIn?.installedSkillNames ?? [])].sort()).toEqual(["in-agentfile", "installed"]);
+  });
+
   it("deploys the named, listed and installed skills, and no other", () => {
     const scanned = getSkillSources().map((source) => ({
       label: source.label,

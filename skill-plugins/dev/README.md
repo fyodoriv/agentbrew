@@ -22,7 +22,9 @@ missing or invalid eval file for these in-repo custom skills.
 
 A `sources:` entry for this folder (this repo's `Agentfile.yaml` has one)
 selects skills by name. Sync then deploys only the skills that you installed,
-that an Agentfile lists, or that the rules name in backticks. No rule leaves
+that an Agentfile lists, or that the rules name in backticks. Sync reads only
+`templates/AGENTS.md` and `shared-rules.md` for those names, not personal or
+project rules. No rule leaves
 the other skills out on purpose: before #2770, such an entry hid all of them.
 `agentbrew lint` fails when a rule names a built-in skill that sync does not
 deploy.

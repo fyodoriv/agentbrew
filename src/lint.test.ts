@@ -38,7 +38,7 @@ import { lint, lintRuleOwnership, validateConfig } from "./lint.js";
 import { getAdapter } from "./mcp/adapters.js";
 import { getStatePath, loadState } from "./state.js";
 import { getCanonicalInstructionsPath, getInstructionsSourcePath } from "./sync/instructions-sync.js";
-import { getSkillSources } from "./sync/skills-sync.js";
+import { findRuleSkillsNotDeployed, getSkillSources } from "./sync/skills-sync.js";
 import type { AgentConfig, McpFormatAdapter } from "./types.js";
 import { AGENT_DEFINITIONS } from "./types.js";
 import { expandHome } from "./utils.js";
@@ -77,6 +77,20 @@ afterEach(() => {
 });
 
 describe("lint", () => {
+  it("fails for a built-in skill that the rules name and warns for another skill", () => {
+    const agentsMdPath = join(testDir, "AGENTS.md");
+    writeFileSync(agentsMdPath, "# Instructions");
+    vi.mocked(getInstructionsSourcePath).mockReturnValue(agentsMdPath);
+    const builtIn = join(testDir, "agentbrew-repo", "skill-plugins", "dev", "demo-built-in");
+    mkdirSync(builtIn, { recursive: true });
+    writeFileSync(join(builtIn, "SKILL.md"), "---\nname: demo-built-in\n---\n");
+
+    vi.mocked(findRuleSkillsNotDeployed).mockReturnValueOnce(["other-skill"]);
+    expect(lint()).toBe(true);
+    vi.mocked(findRuleSkillsNotDeployed).mockReturnValueOnce(["demo-built-in"]);
+    expect(lint()).toBe(false);
+  });
+
   it("returns true when all config is valid", () => {
     const agentsMdPath = join(testDir, "AGENTS.md");
     writeFileSync(agentsMdPath, "# Instructions");

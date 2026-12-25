@@ -3551,6 +3551,38 @@ describe("install — a built-in skill name with no catalog entry", () => {
   });
 });
 
+// ── A wanted built-in skill behind a source entry for the built-in folder (#2770) ──
+
+describe("install — a source entry for skill-plugins/dev", () => {
+  const entry = async () => {
+    const { builtInSkillsDir } = await import("./builtin-skill.js");
+    const source = makeSource({ url: builtInSkillsDir()!, type: "local", skillsInstalled: [] });
+    mockLoadState.mockReturnValue(makeState({ sources: [source] }));
+    return source;
+  };
+
+  it.each([
+    "sync-agent-config",
+    "agentbrew-status",
+  ])("an Agentfile skills: entry records %s in the source entry", async (name) => {
+    const source = await entry();
+    const { installSkills } = await import("./install.js");
+
+    await installSkills([name]);
+
+    expect(source.skillsInstalled).toEqual([name]);
+    expect(mockSaveState).toHaveBeenCalled();
+  });
+
+  it("agentbrew install <name> records a catalog built-in in the source entry", async () => {
+    const source = await entry();
+
+    await install("context-budget");
+
+    expect(source.skillsInstalled).toEqual(["context-budget"]);
+  });
+});
+
 // ── A name that is both a catalog rule and a built-in skill ─────────────────
 
 describe("install — a rule and a built-in skill share a name", () => {

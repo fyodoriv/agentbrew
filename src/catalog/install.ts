@@ -394,8 +394,7 @@ async function installFromCatalog(
 
   const skill = catalog.skills.find((s) => s.name === name);
   if (skill) {
-    warnIfDeprecated(name, "skill", skill);
-    await installSkill(skill, installSummary, local);
+    await installCatalogSkill(state, skill, local);
     return;
   }
   const mcpServer = catalog.mcp_servers.find((s) => s.name === name);
@@ -436,7 +435,6 @@ async function installFromCatalog(
   await installSkillByName(state, catalog, name, { dryRun, local, checkCatalog: false });
 }
 
-/** Resolve `name` as a skill: catalog skill, then built-in, then registry, then sources. */
 /** Record a wanted built-in skill in each source entry for the built-in folder, or that entry hides it. */
 function keepBuiltInSkill(state: AgentBrewState, name: string): void {
   const builtInDir = builtInSkillsDir();
@@ -450,6 +448,14 @@ function keepBuiltInSkill(state: AgentBrewState, name: string): void {
   if (entries.length > 0) saveState(state);
 }
 
+/** Install one catalog skill. A built-in one has no files to copy, but a source entry must keep it. */
+async function installCatalogSkill(state: AgentBrewState, skill: CatalogSkill, local?: string): Promise<void> {
+  warnIfDeprecated(skill.name, "skill", skill);
+  if (skill.source === "built-in" && !local) keepBuiltInSkill(state, skill.name);
+  await installSkill(skill, installSummary, local);
+}
+
+/** Resolve `name` as a skill: catalog skill, then built-in, then registry, then sources. */
 async function installSkillByName(
   state: NonNullable<ReturnType<typeof requireState>>,
   catalog: ReturnType<typeof loadCatalog>,
@@ -463,8 +469,7 @@ async function installSkillByName(
       showSimpleDryRun("skill", skill.name, `from ${skill.source}${local ? " (local)" : ""}`);
       return;
     }
-    warnIfDeprecated(name, "skill", skill);
-    await installSkill(skill, installSummary, local);
+    await installCatalogSkill(state, skill, local);
     return;
   }
   // A built-in skill resolves to its built-in copy only: a registry or a

@@ -409,6 +409,7 @@ assert_exit_code "limit: no writable state blocks once per continuation" 0 \
     HOOK_STOP_LIMIT_DIR="$HOOK_STOP_LIMIT_DIR" bash "$SCRIPT" >/dev/null 2>&1; echo $?)"
 
 # Issue 1542: a Python check behind a path, and uv run flags before the tool.
+# shellcheck disable=SC2088 # the literal tilde is the command under test
 for command in "/opt/venv/bin/python -m unittest discover -s tests" ".venv/bin/python3 -m pytest -q" \
   "~/venv/bin/python -m pytest" "cd $REPO && heavy-run /opt/venv/bin/python -m unittest discover -s tests" \
   "uv run --project sub pytest tests/test_a.py" "uv run --project=sub ruff check ." \
@@ -485,8 +486,9 @@ for command in "pnpm gate | tail -4" "pnpm gate; true" "pnpm gate || true" "pnpm
 done
 gate_rows "$NOCI" "pnpm gate" >"$GATE"
 gate_stop "no hosted CI needs no GitHub call" 0 "$GATE"
-assert_exit_code "no workflow files: gh is not called" 0 "$([ ! -s "$GH_LOG" ]; echo $?)"
-head -1 "$GATE" >>"$GATE"
+assert_exit_code "no workflow files: gh is not called" 0 "$(wc -c <"$GH_LOG" | tr -d ' ')"
+EDIT_ROW="$(head -1 "$GATE")"
+printf '%s\n' "$EDIT_ROW" >>"$GATE"
 gate_stop "a repo gate run before the last edit gives no verification" 2 "$GATE"
 # An edit in another repository is not proven by this gate.
 { gate_rows "$NOCI" "pnpm gate" | head -1 | sed "s|$NOCI|$REPO|"; gate_rows "$NOCI" "pnpm gate"; } >"$GATE"

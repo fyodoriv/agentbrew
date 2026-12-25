@@ -23,6 +23,16 @@ def code_edit_path:
   else empty end |
   strings | select(test("\\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|sh|go|rs|java|rb|cpp|c|h|swift|kt|kts|scala|php|cs|m|mm|ipynb)$"));
 
+# Issue 1542: `python` can have a path, such as a virtual environment's.
+def python_check: "(?:[A-Za-z0-9_./~+@%-]*/)?python3?\\s+-m\\s+(?:pytest|unittest)";
+
+# Only known `uv run` flags can stand before the tool. An unknown flag could
+# take the next word as its value and hide what really runs.
+def uv_flags:
+  "(?:\\s+(?:--(?:frozen|locked|no-sync|all-extras|all-groups|all-packages|isolated|no-project|offline|no-dev|exact|no-cache|quiet)|-q|" +
+  "(?:--(?:project|directory|python|extra|group|only-group|no-group|package|with|with-editable|with-requirements|env-file)|-p)" +
+  "(?:\\s+|=)(?!-)[A-Za-z0-9_./~+@:,=%\\[\\]-]+))*";
+
 def local_gate:
   # Accept plain Clippy arguments so quoting or expansion cannot hide --fix.
   (test("^cargo\\s+clippy(?:\\s+[A-Za-z0-9_./~+@:,=%-]+)*\\s*$") and
@@ -31,10 +41,19 @@ def local_gate:
     "(?:npm|yarn|pnpm)\\s+(?:test|run\\s+(?:test|verify|build|check|lint|typecheck|checkup(?=\\s|$)))|" +
     "npx\\s+(?:vitest|jest|tsc|biome)|tsc\\s+--noEmit|pytest|shellcheck|bats|" +
     "go\\s+test|cargo\\s+(?:test|check)|(?:bash\\s+)?(?:\\./)?scripts/check\\.sh|" +
-    "(?:make\\s+(?:test|check|lint|lint-full|test-all|test-changed|verify|ci)|node\\s+--test|python3?\\s+-m\\s+(?:pytest|unittest)|" +
+    "(?:make\\s+(?:test|check|lint|lint-full|test-all|test-changed|verify|ci)|node\\s+--test|" + python_check + "|" +
     "bash\\s+(?:(?:\\./)?scripts/(?:run-hook-fixtures|verify|verify-changed|local-gate|checkup)\\.sh|[A-Za-z0-9_./~+@%-]+\\.test\\.sh))(?=\\s|$)|" +
-    "uv\\s+run\\s+(?:pytest|ruff\\s+check|pyright)" +
+    "uv\\s+run" + uv_flags + "\\s+(?:pytest|ruff\\s+check|pyright|" + python_check + "(?=\\s|$))" +
     ")\\b");
+
+# Issue 1489: a gate that only the repository itself defines. It counts only
+# when the hook reads that the repository defines it and has no hosted CI.
+def repo_gate:
+  (capture("^(?:bash\\s+)?(?:\\./)?(?<name>scripts/(?:gate|ci|test)\\.sh)(?:\\s|$)") | .kind = "script"),
+  (capture("^(?:(?:npm|pnpm|yarn)\\s+run\\s+(?<name>gate|check|ci|verify|test:[A-Za-z0-9_:-]+)|" +
+           "(?:pnpm|yarn)\\s+(?<bare>gate|verify|test:[A-Za-z0-9_:-]+)|pnpm\\s+(?<pnpm>check))(?=\\s|$)") |
+     {kind: "package", name: (.name // .bare // .pnpm)}),
+  (select(test("^make\\s+gate\\s*$")) | {kind: "make", name: "gate"});
 
 # One leading `cd <plain path> &&` is allowed; any other compound is not.
 # One trailing `| tail -N` or `| head -N` (with an optional `2>&1`) is allowed
@@ -42,8 +61,11 @@ def local_gate:
 # success line that the watch must print can prove the run passed.
 def trailing_cut: "\\s+(?:2>&1\\s*)?\\|\\s*(?:tail|head)\\s+-(?:n\\s*)?[0-9]+\\s*$";
 
+def leading_cd: "^\\s*cd\\s+(?<dir>[A-Za-z0-9_./~+@:,%=-]+)\\s+&&\\s+";
 def without_leading_cd:
-  if type == "string" then sub("^\\s*cd\\s+[A-Za-z0-9_./~+@:,%=-]+\\s+&&\\s+"; "") else . end;
+  if type == "string" then sub(leading_cd; "") else . end;
+def cd_folder:
+  if type == "string" then first(capture(leading_cd).dir) // "" else "" end;
 
 def gate:
   (type == "string" and test(trailing_cut)) as $cut |
@@ -61,7 +83,7 @@ def gate:
       {run: capture("\\s(?<id>[0-9]{6,})(?:\\s|$)").id}
     elif local_gate then
       {}
-    else null end
+    else first({repo: repo_gate}) // null end
   end |
   if $cut and (.run? == null) then null else . end;
 
@@ -96,11 +118,12 @@ reduce transcript_rows as $row
         (if $entry.input.run_in_background == true then null else $command | gate end) as $gate |
         .checks[$entry.id] as $attempt |
         if $attempt == null then
-          .checks[$entry.id] = {command: (if $gate == null then null else $command end), gate: $gate, after_edit: .edits}
+          .checks[$entry.id] = {command: (if $gate == null then null else $command end), gate: $gate, after_edit: .edits,
+            cwd: ($row.cwd // ""), cd: ($entry.input.command | cd_folder)}
         elif $gate == null or $attempt.gate != $gate or $attempt.command != $command or
              $attempt.after_edit != .edits then
           .checks[$entry.id] = {duplicate: true}
-        else .
+        else .checks[$entry.id].cd |= (if . == "" then $entry.input.command | cd_folder else . end)
         end
       elif $entry.type == "tool_result" and ($entry.tool_use_id | type) == "string" and
            .checks[$entry.tool_use_id] != null then
@@ -113,7 +136,13 @@ reduce transcript_rows as $row
       else . end)
     end)
 | .edits as $edits
-# Keep the current turn's paths for the pending watch check.
-| ([$edits, ([.checks[] | select(.passed and .after_edit == $edits)] | length), .last] | @tsv),
-  ((.paths // {}) | keys[])
+| [.checks[] | select(.passed and .after_edit == $edits)] as $passed
+# One line for each passed repository gate; the hook checks its facts.
+| if ($ARGS.named.mode // "") == "repo-gates" then
+    $passed[] | select(.gate.repo) | [.cwd, .cd, .gate.repo.kind, .gate.repo.name] | join("\u001f")
+  else
+    # Keep the current turn's paths for the pending watch check.
+    ([$edits, ([$passed[] | select(.gate.repo | not)] | length), .last] | @tsv),
+    ((.paths // {}) | keys[])
+  end
 end

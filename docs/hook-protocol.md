@@ -1484,6 +1484,37 @@ work with `python3`. Checks run through `heavy-run` count when their
 results pass. `cargo clippy` counts with plain arguments and without
 `--fix`. A failed check or a local check piped to `tail` does not count.
 
+Both Python commands can have a path, such as
+`.venv/bin/python -m pytest`. `uv run` can have its common flags before the
+tool, such as `uv run --project sub pytest`. A flag that the
+[parser](../hooks/lib/verification-results.jq) does not know gives no proof,
+because it could hide what runs. A check can follow one `cd <folder> &&`
+and `heavy-run`. A `;`, `||`, `&&` after it, pipe or second line gives no
+proof, because it hides the exit code.
+
+## Repository gates with no hosted CI
+
+A repository with no hosted CI has no hosted run to show. There, its own
+gate also counts:
+
+- `scripts/gate.sh`, `scripts/ci.sh` or `scripts/test.sh`, tracked by Git.
+- A `package.json` script named `gate`, `check`, `ci`, `verify` or
+  `test:<name>`, run with `npm run`, `pnpm run` or `yarn run`.
+  `pnpm gate`, `pnpm check` and `yarn gate` work too.
+- `make gate`, with no arguments.
+
+The hook reads these facts, not the chat:
+
+- Each counted edit is in the same repository as the gate.
+- No GitHub workflow or other CI config is in the folder, in `HEAD` or in the
+  `origin` default branch. So deleting a workflow does not help.
+- When workflow files exist, `gh` reads the
+  [Actions permissions](https://docs.github.com/en/rest/actions/permissions)
+  of each remote. All must report Actions as off.
+
+When the hook cannot read that state, it blocks and says what it could not
+read.
+
 When the transcript repeats a Bash call ID, the hook strips one leading
 `cd <path> &&` from each copy and counts it as one call if each copy names
 the same foreground check and no code edit separates the copies. Conflicting

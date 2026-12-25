@@ -696,9 +696,13 @@ describe("init with a global Agentfile it cannot read", () => {
     ]);
     mockDiscoverAllSkills.mockReturnValue(new Map());
     mockDiscoverMcpServers.mockReturnValue([]);
+    // An earlier test leaves git unavailable, which ends init before the write.
+    mockCheckGitAvailable.mockReturnValue(true);
 
     await init();
 
+    // The summary ran, so init got as far as the Agentfile step.
+    expect(vi.mocked(console.log).mock.calls.flat().join(" ")).toContain("State saved to");
     expect(readFileSync(path, "utf-8")).toBe(broken);
   });
 });

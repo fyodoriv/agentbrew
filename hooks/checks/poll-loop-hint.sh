@@ -3,15 +3,17 @@
 #
 # **Hook**: poll-loop-hint
 # **Event**: PreToolUse on Bash
-# **Verdict**: block a long foreground sleep loop; warn on a short one
+# **Verdict**: block a long foreground sleep; warn on a short sleep loop
 #
-# A foreground loop that polls with `sleep` holds the agent until the loop
-# ends or the tool call times out. Such loops are the most expensive recurring
-# step in the agent time log (issue 1424).
+# A foreground `sleep` holds the agent until it ends or the tool call times
+# out. Poll loops were the most expensive recurring step in the agent time
+# log (issue 1424). After loops were refused, the waits moved to long single
+# sleeps (issue 2719).
 #
-# **Refuses**: a loop whose `sleep` calls can add up to more than 60 seconds:
-# an `until`/`while` loop (no fixed end), or a `for` loop whose count times
-# sleep is over 60, for example
+# **Refuses**: a command whose `sleep` calls can add up to more than 60
+# seconds, in a loop or not. An `until`/`while` loop has no fixed end, and a
+# `for` loop counts its count times sleep, for example
+#   sleep 600; gh pr checks 1
 #   until test -f build.done; do sleep 10; done
 # A Bash `timeout` of 60000 ms or less caps the call, so it is not refused.
 #
@@ -23,9 +25,9 @@
 # **Never refuses**: calls with `run_in_background: true`, and commands that
 # detach with `&`, so a background watcher always runs.
 #
-# **Silent on**: loops without `sleep`, a single `sleep`, a `sleep` after the
-# loop's `done`, and the words inside quoted strings, comments, or heredoc
-# bodies (stripped by lib/shell-code-only.pl).
+# **Silent on**: 60 seconds of `sleep` or less outside a loop, and the words
+# inside quoted strings, comments, or heredoc bodies (stripped by
+# lib/shell-code-only.pl).
 #
 # **Bypass**: `HOOK_BYPASS_POLL_LOOP_HINT=1`
 
@@ -59,17 +61,13 @@ fi
 
 COMMAND="$(json_get "$INPUT" '.tool_input.command')"
 case "$COMMAND" in
-  *until* | *while* | *for*) ;;
-  *) verdict_bypass "$HOOK_ID" "no loop keyword" ;;
-esac
-case "$COMMAND" in
   *sleep*) ;;
   *) verdict_bypass "$HOOK_ID" "no sleep" ;;
 esac
 
 # A parser that fails or runs out of time must not refuse: perl exits 2 for a
 # missing script, and the host reads exit 2 as a refusal.
-if ! SECONDS_ASLEEP="$(printf '%s' "$COMMAND" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" --sleep-loop-seconds)"; then
+if ! SECONDS_ASLEEP="$(printf '%s' "$COMMAND" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" --sleep-seconds)"; then
   verdict_allow "$HOOK_ID" "cannot read the command"
 fi
 LONG=0
@@ -86,7 +84,7 @@ if [ "$LONG" = 1 ]; then
   esac
 fi
 if [ "$LONG" = 1 ]; then
-  verdict_block "$HOOK_ID" "This foreground sleep loop can run over $MAX_SECONDS seconds. Run the same command with run_in_background: true; you get a notice when it ends. For CI, run bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id> with run_in_background: true. A single short sleep is fine. To wait a short time for a local server, set the tool timeout to $((MAX_SECONDS * 1000)) ms or less."
+  verdict_block "$HOOK_ID" "This foreground call can sleep over $MAX_SECONDS seconds. Run the same command with run_in_background: true; you get a notice when it ends. For CI, run bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id> with run_in_background: true. A short sleep is fine. To wait a short time for a local server, set the tool timeout to $((MAX_SECONDS * 1000)) ms or less."
 fi
 
 SIGNAL="$(printf '%s' "$COMMAND" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" --sleep-loop-signal)" || SIGNAL=""

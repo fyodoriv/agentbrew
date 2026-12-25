@@ -15,6 +15,8 @@ const repo = resolve(import.meta.dirname, "../..");
 
 /** Process starts one guard may use for one of the inputs below. */
 const LAUNCH_BUDGET = 8;
+/** Room for every input of one guard; each run has its own deadline. */
+const GUARD_TEST_TIMEOUT_MS = 90_000;
 /** Guards that were over the budget when it was added. Lower these; never raise or add one. */
 const OVER_BUDGET: Record<string, number> = {
   "async-human-comms-blocks": 12,
@@ -190,15 +192,19 @@ describe("PreToolUse guard hooks", () => {
     expect(Object.keys(OVER_BUDGET).filter((id) => !ids.includes(id))).toEqual([]);
   });
 
-  it.each(guards)("$id decides in time and within its process budget", async (guard) => {
-    for (const input of guard.inputs) {
-      const event = { ...input, hook_event_name: "PreToolUse", cwd: ".", session_id: "guard-budget" };
-      await runGuard(
-        [join(repo, "hooks", guard.script)],
-        event,
-        guard.timeoutMs,
-        OVER_BUDGET[guard.id] ?? LAUNCH_BUDGET,
-      );
-    }
-  }, 90_000);
+  it.each(guards)(
+    "$id decides in time and within its process budget",
+    async (guard) => {
+      for (const input of guard.inputs) {
+        const event = { ...input, hook_event_name: "PreToolUse", cwd: ".", session_id: "guard-budget" };
+        await runGuard(
+          [join(repo, "hooks", guard.script)],
+          event,
+          guard.timeoutMs,
+          OVER_BUDGET[guard.id] ?? LAUNCH_BUDGET,
+        );
+      }
+    },
+    GUARD_TEST_TIMEOUT_MS,
+  );
 });

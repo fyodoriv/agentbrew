@@ -101,7 +101,7 @@ step_inputs() {
   # open-work script, and the goal-judge claims test greps the run-goal judge
   # guide (src/scripts/verify-cache.test.ts checks this list).
   hook-fixtures) echo "hooks src/core/agents.yaml templates/scripts skill-plugins/workflow/wrap-up skill-plugins/workflow/task-claim skill-plugins/workflow/run-goal/references/goal-judges.md scripts/assert-warning-context.jq scripts/run-hook-fixtures.sh" ;;
-    test-runtime|test-skill-tools|test-supervisor)
+    test-runtime|test-skill-tools)
       local shard="${1#test-}"
       echo "$(test_shard_files "$shard") $(test_shard_inputs "$shard") package.json package-lock.json .npmrc .node-version .gitignore tsconfig.json vitest.config.ts vitest.isolated-home.ts vitest.tasks-guard.ts scripts/stubs scripts/verify.sh scripts/verify-test-shards.sh .github/workflows/ci.yml"
       ;;
@@ -185,7 +185,7 @@ cache_scope() {
   local qualification=0
   [ -z "$startup_env${NODE_OPTIONS:-}${NODE_PATH:-}" ] || return 0
   case "$*" in
-    "test-runtime bash scripts/verify-test-shards.sh runtime"|"test-skill-tools bash scripts/verify-test-shards.sh skill-tools"|"test-supervisor bash scripts/verify-test-shards.sh supervisor")
+    "test-runtime bash scripts/verify-test-shards.sh runtime"|"test-skill-tools bash scripts/verify-test-shards.sh skill-tools")
       if test_shard_ci; then printf '%s\n' hosted-test; fi
       return 0
       ;;
@@ -293,7 +293,6 @@ rule-16 node scripts/check-rule-16-defaults.mjs
 knip npx knip --no-progress
 eval-agent-artifacts npm run --silent eval:agent-artifacts
 skills-coverage npm run --silent skills:coverage
-playwright-install npm run --silent playwright:install
 chat-rule-controls bash scripts/run-chat-rule-controls.sh
 chat-rule-schema-controls bash scripts/run-chat-rule-schema-controls.sh
 PLAN

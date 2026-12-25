@@ -579,8 +579,6 @@ describe("hosted workflows", () => {
     expect(save?.if).toContain("steps.gate-snapshot.outputs.digest != ''");
     expect(save?.if).toContain("steps.gate-cache.outputs.cache-matched-key !=");
     expect(save?.with?.key).toBe("${{ steps.gate-image.outputs.scope }}-${{ steps.gate-snapshot.outputs.digest }}");
-    expect(steps.filter((step) => step.uses?.startsWith("actions/cache@")).map((step) => step.name)).toEqual([
-      "Cache Playwright browsers",
-    ]);
+    expect(steps.filter((step) => step.uses?.startsWith("actions/cache@")).map((step) => step.name)).toEqual([]);
   });
 });

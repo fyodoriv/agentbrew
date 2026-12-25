@@ -61,18 +61,6 @@ const COMMAND_RULES = {
       patterns: [/heavy-run --status/, /child process start time/i, /real exit status/i],
     },
   ],
-  "src/cli-commands/storybook-screenshot/storybook-screenshot.md": [
-    {
-      id: "storybook-command",
-      message: "missing storybook-screenshot command invocation",
-      patterns: [/storybook-screenshot/i, /```bash/i],
-    },
-    {
-      id: "storybook-verify",
-      message: "missing visual verification guidance",
-      patterns: [/inspect the images/i, /before making visual claims/i],
-    },
-  ],
   "src/cli-commands/jenkins-cli/jenkins-status.md": [
     {
       id: "jenkins-credentials",

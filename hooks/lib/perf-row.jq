@@ -138,7 +138,10 @@ def step_key:
 # tool_use_id pairs an attempt row with its completion row. It is opaque.
 def call_id: (.tool_use_id // "") | tostring | gsub("[^A-Za-z0-9_-]"; "") | .[0:64];
 
-def agent_name: if .agent_type == null then null else (.agent_type | safe_name) end;
+# Only agent_id marks a subagent: the main chat of an `--agent` session also
+# sends agent_type. Keep the type, or one fixed word, never the id.
+def agent_name:
+  if .agent_id == null then null else (.agent_type // "subagent" | safe_name) end;
 
 # A background agent launch returns at once; its completion row (if any)
 # arrives when the worker ends, often in a later turn, with the worker's whole

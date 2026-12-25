@@ -84,7 +84,7 @@ Turn row:
 | `ev` | `attempt`, `denied`, or `turn`. Absent on tool (completion) rows. |
 | `key` | The step key (below). |
 | `id` | Claude Code `tool_use_id`, kept only as an opaque pairing key (`[A-Za-z0-9_-]`). Rows written before this field existed have none. |
-| `agent` | `agent_type` when a subagent ran the call, else `null`. |
+| `agent` | Set only when the payload has `agent_id` (a subagent ran the call): its `agent_type`, or `subagent` without one. Else `null`, also for the main chat of an `--agent` session, which sends `agent_type`. |
 | `bg` | `true` on the attempt and tool rows of an `Agent` or `Task` call with `run_in_background`. Absent otherwise. The tool row comes when the worker ends, often in a later turn; its `ms` is the worker's run time, so it stays out of tool time, the step ranking, and human wait. |
 
 ### Step key and privacy
@@ -166,7 +166,7 @@ Run every command with `node ~/.config/agentbrew/scripts/agent-perf.mjs`.
 | `report --print-guards-hash` | Prints today's guard list hash. The guard list is every `PreToolUse` and `PermissionRequest` hook entry in `~/.claude/settings.json` (event, matcher, command, and a sha256 of each script it names), plus every field of each hook entry (`if`, `type`, `async`, `prompt`, `url`, `timeout`), the permission `deny`, `ask`, and `allow` rules, `disableAllHooks`, and `permissions.defaultMode`, sorted. Script paths may be quoted or start with `~` or `$HOME`. Not covered: files a script sources, script paths built from other variables (such as `$CLAUDE_PROJECT_DIR`), and project, local, or managed settings files. A settings file that does not parse hashes by its raw bytes. |
 | `brief [--project NAME]` | At most 5 lines: 7-day tool time, the top 3 steps with p50, the slowest single step, the blocked calls (when there are any) with the forms the guards accept, and one speedup candidate (a step that ran 3 or more times and cost at least a minute). Empty when there is no data. A form shows only when its guard hook is in `~/.claude/settings.json`. `heavy-run` also needs to be on `PATH`, the CI watcher needs its deployed script, and the hosted CI form needs an agentbrew checkout. |
 | `statusline` | Reads Claude Code status-line JSON on stdin and prints one performance line, for example `Opus 5.5 · 42m (api 18m · tools 15m) · slowest: npm run verify 6m12s · ctx 38%`. It does not read or replay retired usage tips. |
-| `turn --session ID [--json]` | Tool time, call count, the 3 slowest calls, the top 3 steps, and `attempts`, `blocked`, and `blockedKeys` (top 5) since the last turn row of that session. |
+| `turn --session ID [--stopped] [--json]` | Tool time, call count, the 3 slowest calls, the top 3 steps, and `attempts`, `blocked`, and `blockedKeys` (top 5) since the last turn row of that session. Blocked calls are main-thread only. A call with no end row may still run: without `--stopped`, it counts only when a denied row names it or it is over 10 minutes old. `--stopped` says the main chat has stopped, so every unfinished call counts, hook refusals too. |
 
 `--cwd DIR` picks the project for `report` and `brief` when you run them from
 another folder.
@@ -210,11 +210,20 @@ per-project `blocked` count is never above the `--all` count.
 
 | Field | Meaning |
 |---|---|
-| `attempts` | Calls with an attempt or denied row. |
-| `blocked` | Attempts with no completion row (PostToolUse or PostToolUseFailure) of the same `sid` and `id`. The call never ran: a permission prompt, a hook block, or a denial. A call that is still running also counts until it ends. A background agent launch (`bg`) returns at once and its completion row comes when the worker ends, so it counts as ran unless a denied row names it. A hook-blocked background launch therefore does not count. |
+| `attempts` | Main-thread calls with an attempt or denied row. |
+| `blocked` | Main-thread attempts with no completion row (PostToolUse or PostToolUseFailure) of the same `sid` and `id`. The call never ran: a permission prompt, a hook block, or a denial. A call that is still running also counts until it ends. A background agent launch (`bg`) returns at once and its completion row comes when the worker ends, so it counts as ran unless a denied row names it. A hook-blocked background launch therefore does not count. |
+| `subagentBlocked` | The same count for subagent calls, as one number. The time review never counts them. |
 | `blockedKeys` | `blocked` by step key, most first: `[{ "key", "count" }]`. |
 | `callsWithId` | Calls with any row that has an `id`. |
 | `captureRate` | Calls with an attempt row ÷ `callsWithId`. `1` means every call that reached the log has its attempt recorded. `null` without `id` rows. |
+
+**Old values differ.** Before 2026-12-25, `attempts`, `blocked` and
+`blockedKeys` counted subagent calls too. Do not compare a number saved
+before the day a machine synced this change with a later one. This holds for
+row G15 of `revamp/usage-gaps.sh` (`.blocked` ÷ `.attempts`), for
+`blockedCalls` of `agentbrew metrics` and for the session brief. Rows that an
+older recorder wrote for the main chat of an `--agent` session carry
+`agent`, so they count as subagent rows.
 
 `captureRate` checks the hooks against each other. The outside check
 compares the log with the session transcript: attempt rows for a session ÷
@@ -235,7 +244,7 @@ input-validation error (above) can make that ratio miss.
     "calls": 0, "ms": 0, "promptCalls": 0, "longCalls": 0,
     "longest": [{ "ts": "…", "key": "…", "ms": 0, "reason": "prompt | over 30 min", "project": "…", "sid": "…", "agent": null }]
   },
-  "attempts": 0, "callsWithId": 0, "blocked": 0, "captureRate": null,
+  "attempts": 0, "callsWithId": 0, "blocked": 0, "subagentBlocked": 0, "captureRate": null,
   "blockedKeys": [{ "key": "…", "count": 0 }],
   "previous": { "toolMs": 0, "calls": 0, "toolMsChangePct": null, "callsChangePct": null }
 }
@@ -257,7 +266,7 @@ Both hooks are on by default for Claude Code and need `node` on the hook
 - `perf-brief` (SessionStart) runs `agent-perf.mjs brief --cwd <session cwd>`
   and adds its output (at most 5 lines) as `additionalContext`. It prints
   nothing when the project has no rows. Bypass: `HOOK_BYPASS_PERF_BRIEF=1`.
-- `perf-task-review` (Stop) runs `agent-perf.mjs turn --session <id>`. When
+- `perf-task-review` (Stop) runs `agent-perf.mjs turn --session <id> --stopped`. When
   the turn spent at least `AGENTBREW_PERF_REVIEW_MIN_SECS` seconds (default
   300) in tools, or had at least `AGENTBREW_PERF_REVIEW_MIN_BLOCKED` blocked
   calls (default 3), it blocks the stop once with
@@ -267,7 +276,10 @@ Both hooks are on by default for Claude Code and need `node` on the hook
   compound Bash commands and meeting hook gates first. It asks for a Time review of at most 5 lines: what took longest, one
   concrete speedup, and whether it recurs. Fix unblocked in-scope speedups;
   follow user and repository task policy for remaining work. The next stop has `stop_hook_active: true`, so the hook stays
-  silent and cannot loop. Bypass: `HOOK_BYPASS_PERF_TASK_REVIEW=1`;
+  silent and cannot loop. When the review names calls that never ran, its row
+  in the hook decision log says `(never ran)`, in a report-only week too, so
+  you can count such reviews.
+  Bypass: `HOOK_BYPASS_PERF_TASK_REVIEW=1`;
   `MINSKY_PIPELINE=1` also skips it.
 
 ## Poll-loop hint

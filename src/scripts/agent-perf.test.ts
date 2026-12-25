@@ -490,6 +490,29 @@ describe("turn", () => {
 
     expect(turn).toMatchObject({ attempts: 3, blocked: 2, blockedKeys: [{ key: "cd <path>", count: 2 }] });
   });
+
+  it("counts only refused main-chat calls, never one that can still run (issue 2802)", () => {
+    const now = { ts: at(1000) };
+    const helper = { ...now, agent: "general-purpose" };
+    writeRows([
+      ...["r1", "r2", "r3"].map((id) => attempt("npm test", id, helper)),
+      attempt("node agent-perf.mjs", "m1", now),
+      ...["d1", "d2", "d3"].flatMap((id) => [
+        attempt("git push", id, now),
+        { ...attempt("git push", id, now), ev: "denied" as const },
+      ]),
+    ]);
+
+    const turn = buildTurn("s1", { dir, nowMs: NOW });
+    expect(turn).toMatchObject({ attempts: 4, blocked: 3, blockedKeys: [{ key: "git push", count: 3 }] });
+
+    // At Stop the main chat has no running call, so an unfinished one was refused.
+    expect(buildTurn("s1", { dir, nowMs: NOW, stopped: true }).blocked).toBe(4);
+
+    const report = buildReport({ session: "s1" }, ctx());
+    expect(report).toMatchObject({ blocked: 4, subagentBlocked: 3 });
+    expect(formatReport(report)).toContain("Subagent calls that never ran or still run: 3.");
+  });
 });
 
 describe("statusline", () => {

@@ -153,11 +153,32 @@ check "Test 9c (no agent launch flagged)" "$(case "$REASON" in (*"agent:"*) echo
 OUT="$(AGENTBREW_PERF_REVIEW_MIN_BLOCKED=1 run_hook '{"hook_event_name":"Stop","session_id":"bgdenied","stop_hook_active":false}')"
 check "Test 10 (denied background launch flagged: $OUT)" "$(printf '%s' "$OUT" | jq -e '.reason|contains("agent:general-purpose 1x")' >/dev/null 2>&1 && echo 0 || echo 1)"
 
+# Session "helpers": sub-agent calls with no end row never ask the main chat.
+turn helpers
+for n in 1 2 3; do
+  printf '{"project":"p","ts":"2026-10-15T12:00:00Z","sid":"helpers","ev":"attempt","tool":"Bash","key":"npm test","id":"h%s","agent":"general-purpose"}\n' "$n" >>"$LOG"
+done
+OUT="$(run_hook '{"hook_event_name":"Stop","session_id":"helpers","stop_hook_active":false}')"
+check "Test 12 (running sub-agent calls → no output: $OUT)" "$([ -z "$OUT" ] && echo 0 || echo 1)"
+
+# A young unfinished main-chat call counts at Stop, and the decision log says so.
+turn young
+NOW_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+for n in 1 2 3; do
+  printf '{"project":"p","ts":"%s","sid":"young","ev":"attempt","tool":"Bash","key":"git push","id":"y%s","agent":null}\n' "$NOW_TS" "$n" >>"$LOG"
+done
+OUT="$(HOOK_DECISIONS_LOG="$TMP/young-log.jsonl" run_hook '{"hook_event_name":"Stop","session_id":"young","stop_hook_active":false}')"
+check "Test 13a (refused at Stop → block: $OUT)" "$(printf '%s' "$OUT" | jq -e '.reason|contains("3 tool calls never ran")' >/dev/null 2>&1 && echo 0 || echo 1)"
+check "Test 13b (log marks a never-ran review)" "$(jq -es '.[0].reason == "asked for a time review (never ran)"' "$TMP/young-log.jsonl" >/dev/null 2>&1 && echo 0 || echo 1)"
+
 # Report-only week (issue 2724): no block, one would-block row.
 printf 'hook\tsince\tuntil\nperf-task-review\t2000-01-01\t2999-01-01\n' >"$TMP/weeks.tsv"
 OUT="$(HOOK_REPORT_ONLY_FILE="$TMP/weeks.tsv" HOOK_DECISIONS_LOG="$TMP/week-log.jsonl" run_hook '{"hook_event_name":"Stop","session_id":"long","stop_hook_active":false}')"
 check "Test 11a (report-only week does not block: $OUT)" "$([ -z "$OUT" ] && [ "$(cat "$TMP/rc")" = 0 ] && echo 0 || echo 1)"
 check "Test 11b (one would-block row for the session)" "$(jq -es 'length == 1 and .[0].decision == "would-block" and .[0].sessionId == "long" and (.[0].reason | contains("Time review needed"))' "$TMP/week-log.jsonl" >/dev/null 2>&1 && echo 0 || echo 1)"
+
+OUT="$(HOOK_REPORT_ONLY_FILE="$TMP/weeks.tsv" HOOK_DECISIONS_LOG="$TMP/week-never.jsonl" run_hook '{"hook_event_name":"Stop","session_id":"young","stop_hook_active":false}')"
+check "Test 11c (a would-block row also says never ran)" "$([ -z "$OUT" ] && jq -es '.[0].decision == "would-block" and (.[0].reason | contains("asked for a time review (never ran)"))' "$TMP/week-never.jsonl" >/dev/null 2>&1 && echo 0 || echo 1)"
 
 echo ""
 echo "perf-task-review.sh: $PASS passed, $FAIL failed"

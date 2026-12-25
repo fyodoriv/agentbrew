@@ -312,6 +312,7 @@ describe("syncClaudeProjectMemories", () => {
         fileCount: 1,
         chunksStored: 0,
         projectFolder: expect.any(String),
+        projectsRoot: projects,
         lastSyncedAt: new Date(0).toISOString(),
       },
     ]);
@@ -1035,7 +1036,7 @@ describe("stale file versions", () => {
     expect(second.result.results[1]).toMatchObject({ detail: "directory-missing" });
   });
 
-  it("forgets every missing folder and other roots at once, after listing them", async () => {
+  it("forgets every missing folder at once, and other roots when asked", async () => {
     const root = fixtureRoot();
     const projects = join(root, "projects");
     const otherRoot = join(root, "other-projects");
@@ -1050,20 +1051,98 @@ describe("stale file versions", () => {
     rmSync(join(projects, "-proj-gamma", "memory"), { recursive: true });
     rmSync(otherRoot, { recursive: true });
     const before = readProjectMemorySyncLedger()!;
-    const listed = { missing: ["-proj-gamma", "-proj-beta"], otherRoots: ["-tmp-delta"], busy: [] };
+    const listed = {
+      missing: expect.arrayContaining(["-proj-gamma", "-proj-beta"]),
+      otherRoots: [{ folder: "-tmp-delta", root: otherRoot }],
+      busy: [],
+    };
 
     expect(() => forgetAllMissingProjectMemoryStores({ projectsDir: join(root, "nowhere") })).toThrow(/not there/u);
     mkdirSync(join(root, "wrong"));
     expect(() => forgetAllMissingProjectMemoryStores({ projectsDir: join(root, "wrong") })).toThrow(/belongs/u);
-    expect(forgetAllMissingProjectMemoryStores({ projectsDir: projects, dryRun: true })).toEqual(listed);
+    expect(
+      forgetAllMissingProjectMemoryStores({ projectsDir: projects, dryRun: true, includeOtherRoots: true }),
+    ).toEqual(listed);
     expect(readProjectMemorySyncLedger()).toEqual(before);
 
-    expect(forgetAllMissingProjectMemoryStores({ projectsDir: projects })).toEqual(listed);
+    expect(forgetAllMissingProjectMemoryStores({ projectsDir: projects, includeOtherRoots: true })).toEqual(listed);
 
     expect(Object.values(readProjectMemorySyncLedger()!.stores).map((store) => store.projectFolder)).toEqual([
       "-proj-alpha",
     ]);
     expect(checkProjectMemorySync({ projectsDir: projects }).missingFolders).toBeUndefined();
+  });
+
+  it.each(["main", "temporary"])("keeps another root's moved project when forget-all runs from %s", async (from) => {
+    const root = fixtureRoot();
+    const main = join(root, "projects");
+    const temporary = join(root, "temporary");
+    const [here, there] = from === "main" ? [main, temporary] : [temporary, main];
+    const shared = long("shared by both projects");
+    writeStore(here, "-proj-here", { "fact.md": long("owned here") });
+    const alpha = writeStore(there, "-proj-alpha", { "fact.md": shared });
+    const beta = writeStore(there, "-proj-beta", { "own.md": long("owned by beta") });
+    const service = fakeService();
+    await syncClaudeProjectMemories({ projectsDir: there, client: service.memoryClient });
+    await syncClaudeProjectMemories({ projectsDir: here, client: service.memoryClient });
+    writeFileSync(join(beta, "copy.md"), shared, "utf-8");
+    renameSync(join(there, "-proj-beta"), join(root, "moved-beta"));
+    writeFileSync(join(alpha, "fact.md"), long("updated in alpha"), "utf-8");
+
+    expect(forgetAllMissingProjectMemoryStores({ projectsDir: here })).toEqual({
+      missing: [],
+      otherRoots: [],
+      busy: [],
+    });
+    await syncClaudeProjectMemories({ projectsDir: there, client: service.memoryClient });
+
+    expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(service.rows.has(shared)).toBe(true);
+  });
+
+  it("treats a link to the projects root as the same root", async () => {
+    const root = fixtureRoot();
+    const projects = join(root, "projects");
+    writeStore(projects, "-proj-alpha", { "fact.md": long("alpha") });
+    writeStore(projects, "-proj-beta", { "fact.md": long("beta") });
+    const linked = join(root, "linked-projects");
+    symlinkSync(projects, linked);
+    await syncClaudeProjectMemories({ projectsDir: projects, client: fakeService().memoryClient });
+    rmSync(join(projects, "-proj-beta"), { recursive: true });
+
+    expect(forgetAllMissingProjectMemoryStores({ projectsDir: linked, includeOtherRoots: true })).toEqual({
+      missing: ["-proj-beta"],
+      otherRoots: [],
+      busy: [],
+    });
+    expect(Object.values(readProjectMemorySyncLedger()!.stores).map((store) => store.projectFolder)).toEqual([
+      "-proj-alpha",
+    ]);
+  });
+
+  it("lists what it forgot by store, not by folder name", async () => {
+    const root = fixtureRoot();
+    const projects = join(root, "projects");
+    const otherRoot = join(root, "other-projects");
+    writeStore(projects, "-proj-beta", { "fact.md": long("beta here") });
+    writeStore(otherRoot, "-proj-beta", { "fact.md": long("beta there") });
+    const [{ id }] = discoverClaudeProjectMemoryStores(projects);
+    const { memoryClient } = fakeService();
+    await syncClaudeProjectMemories({ projectsDir: projects, client: memoryClient });
+    await syncClaudeProjectMemories({ projectsDir: otherRoot, client: memoryClient });
+    rmSync(join(projects, "-proj-beta"), { recursive: true });
+    const release = acquireStoreSyncLock(id)!;
+
+    try {
+      expect(forgetAllMissingProjectMemoryStores({ projectsDir: projects, includeOtherRoots: true })).toEqual({
+        missing: [],
+        otherRoots: [{ folder: "-proj-beta", root: otherRoot }],
+        busy: ["-proj-beta"],
+      });
+    } finally {
+      release();
+    }
+    expect(Object.keys(readProjectMemorySyncLedger()!.stores)).toEqual([id]);
   });
 
   it("does not let a missing project from another projects root block cleanup", async () => {

@@ -49,7 +49,12 @@ import {
   type ProjectMemorySyncStoreResult,
   syncClaudeProjectMemories,
 } from "../memory/project-sync.js";
-import { FORGET_MISSING_WARNING, forgetMissingCommand, missingFoldersAdvice } from "../memory/project-sync-rows.js";
+import {
+  FORGET_MISSING_WARNING,
+  FORGET_OTHER_ROOTS_WARNING,
+  forgetMissingCommand,
+  missingFoldersAdvice,
+} from "../memory/project-sync-rows.js";
 import {
   writeProjectMemorySyncErrorReceipt,
   writeProjectMemorySyncResultReceipt,
@@ -117,6 +122,7 @@ interface ProjectMemorySyncCommandOptions {
   check?: boolean;
   forgetMissing?: string;
   forgetAllMissing?: boolean;
+  includeOtherRoots?: boolean;
 }
 
 function presentProjectMemoryCheck(result: ProjectMemorySyncCheck, options: ProjectMemorySyncCommandOptions): void {
@@ -227,33 +233,42 @@ function presentProjectMemorySync(result: ProjectMemorySyncResult, options: Proj
 }
 
 function runForgetAllMissing(options: ProjectMemorySyncCommandOptions): void {
-  const result = forgetAllMissingProjectMemoryStores({ dryRun: options.dryRun });
+  const { dryRun, includeOtherRoots, forgetAllMissing } = options;
+  if (!forgetAllMissing) throw new Error("--include-other-roots works only with --forget-all-missing.");
+  const result = forgetAllMissingProjectMemoryStores({ dryRun, includeOtherRoots });
   if (options.json) {
-    printJson({ ...result, dryRun: options.dryRun ?? false });
+    printJson({ ...result, dryRun: dryRun ?? false });
     return;
   }
-  const verb = options.dryRun ? "would forget" : "forgot";
+  const verb = dryRun ? "would forget" : "forgot";
   console.log(`memory-sync: ${verb} ${result.missing.length} missing project folders`);
   for (const folder of result.missing) console.log(`memory-sync:   ${folder}`);
   if (result.otherRoots.length > 0) {
     console.log(`memory-sync: ${verb} ${result.otherRoots.length} entries of other projects roots`);
-    for (const folder of result.otherRoots) console.log(`memory-sync:   ${folder}`);
+    for (const { folder, root } of result.otherRoots) {
+      console.log(`memory-sync:   ${folder} (root: ${root ?? "unknown"})`);
+    }
+    console.log(`memory-sync: ${FORGET_OTHER_ROOTS_WARNING}`);
   }
   for (const folder of result.busy) console.log(`memory-sync:   busy, kept: ${folder}`);
   if (result.missing.length > 0) console.log(`memory-sync: ${FORGET_MISSING_WARNING}`);
 }
 
-async function runProjectMemorySyncCommand(options: ProjectMemorySyncCommandOptions): Promise<void> {
-  if (options.forgetAllMissing) {
+/** The options that only edit the sync ledger. Returns false when none was asked for. */
+function runLedgerEdit(options: ProjectMemorySyncCommandOptions): boolean {
+  if (options.forgetAllMissing || options.includeOtherRoots) {
     runForgetAllMissing(options);
-    return;
+    return true;
   }
-  if (options.forgetMissing !== undefined) {
-    forgetMissingProjectMemoryStore(options.forgetMissing);
-    if (options.json) printJson({ forgotten: true });
-    else console.log("memory-sync: removed the missing store from the ledger. Run sync-projects to resume cleanup.");
-    return;
-  }
+  if (options.forgetMissing === undefined) return false;
+  forgetMissingProjectMemoryStore(options.forgetMissing);
+  if (options.json) printJson({ forgotten: true });
+  else console.log("memory-sync: removed the missing store from the ledger. Run sync-projects to resume cleanup.");
+  return true;
+}
+
+async function runProjectMemorySyncCommand(options: ProjectMemorySyncCommandOptions): Promise<void> {
+  if (runLedgerEdit(options)) return;
   if (options.check) {
     presentProjectMemoryCheck(checkProjectMemorySync({ force: options.force }), options);
     return;
@@ -682,8 +697,12 @@ export function registerMemoryCommands(program: Command): void {
     .addOption(
       new Option(
         "--forget-all-missing",
-        `Forget every missing store and other projects roots' entries; list them. ${FORGET_MISSING_WARNING}`,
+        `Forget every missing store of this projects root and list them. ${FORGET_MISSING_WARNING}`,
       ).conflicts(["check", "force"]),
+    )
+    .option(
+      "--include-other-roots",
+      `With --forget-all-missing: also forget other projects roots' entries. ${FORGET_OTHER_ROOTS_WARNING}`,
     )
     .action(runProjectMemorySyncCommand);
 

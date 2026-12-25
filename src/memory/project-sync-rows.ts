@@ -15,6 +15,9 @@ export const FORGET_MISSING_WARNING = "The next sync can delete text that was al
 
 export const FORGET_ALL_MISSING_COMMAND = "agentbrew memory sync-projects --forget-all-missing";
 
+export const FORGET_OTHER_ROOTS_WARNING =
+  "Moved projects of those roots lose protection: the next sync of such a root can delete text they relied on.";
+
 export function forgetMissingCommand(projectFolder: string): string {
   return `agentbrew memory sync-projects --forget-missing='${projectFolder.replaceAll("'", `'\\''`)}'`;
 }

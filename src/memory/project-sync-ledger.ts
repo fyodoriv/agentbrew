@@ -21,6 +21,8 @@ export interface ProjectMemorySyncStoreLedger {
    * root it rebuilds the store ID. Absent in entries written before this check.
    */
   projectFolder?: string;
+  /** The projects root this entry was read under, so forget-all can tell roots apart. */
+  projectsRoot?: string;
   /** The memory folder held no `.md` entry, links included, so this store relies on no row. */
   empty?: true;
 }
@@ -47,6 +49,7 @@ function isStoreLedger(value: unknown): value is ProjectMemorySyncStoreLedger {
     (value.reconciled === undefined || value.reconciled === true) &&
     (value.retainedRemovalFingerprint === undefined || typeof value.retainedRemovalFingerprint === "string") &&
     (value.projectFolder === undefined || typeof value.projectFolder === "string") &&
+    (value.projectsRoot === undefined || typeof value.projectsRoot === "string") &&
     (value.empty === undefined || value.empty === true) &&
     (value.files === undefined ||
       (isRecord(value.files) && Object.values(value.files).every((file) => typeof file === "string")))
@@ -63,8 +66,8 @@ function parseLedger(value: unknown): ProjectMemorySyncLedger | undefined {
 
 /**
  * Read only non-content project-memory sync evidence. The ledger deliberately
- * contains hashes, counts, timestamps, and project folder names, never project-memory
- * text. A folder name spells the project's full path with dashes, so the file is
+ * contains hashes, counts, timestamps, project folder names and projects root paths,
+ * never project-memory text. A folder name spells the project's full path with dashes, so the file is
  * readable by its owner only.
  */
 export function readProjectMemorySyncLedger(path = memoryProjectSyncLedgerPath()): ProjectMemorySyncLedger | undefined {
@@ -218,7 +221,8 @@ function sameStore(a: ProjectMemorySyncStoreLedger | undefined, b: ProjectMemory
     a.reconciled === b.reconciled &&
     a.retainedRemovalFingerprint === b.retainedRemovalFingerprint &&
     a.projectFolder === b.projectFolder &&
-    a.empty === b.empty
+    a.empty === b.empty &&
+    a.projectsRoot === b.projectsRoot
   );
 }
 

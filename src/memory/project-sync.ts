@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type Dirent, existsSync, lstatSync, readdirSync, statSync } from "node:fs";
+import { type Dirent, existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { MEMORY_MCP_URL } from "./constants.js";
@@ -123,6 +123,10 @@ function projectFolderName(store: Pick<ClaudeProjectMemoryStore, "directory">): 
   return basename(dirname(store.directory));
 }
 
+function projectsRootOf(store: Pick<ClaudeProjectMemoryStore, "directory">): string {
+  return resolve(dirname(dirname(store.directory)));
+}
+
 /** A known store is this root's only when its folder name rebuilds its ID here. */
 function isStoreOfRoot(projectsDir: string, id: string, projectFolder: string | undefined): boolean {
   return projectFolder !== undefined && storeId(join(projectsDir, projectFolder, "memory")) === id;
@@ -174,6 +178,7 @@ function ledgerIdentity(store: ClaudeProjectMemoryStore, fingerprint: string) {
   const empty = store.ingestFileLimit === 0 && fingerprint === store.fingerprint;
   return {
     projectFolder: projectFolderName(store),
+    projectsRoot: projectsRootOf(store),
     // A missing memory folder says nothing about what it held.
     ...(store.directoryMissing ? {} : { empty: empty ? (true as const) : undefined }),
   };
@@ -322,43 +327,67 @@ export function forgetMissingProjectMemoryStore(
 export interface ForgottenProjectMemoryStores {
   /** Current root: folders whose absence pauses cleanup. */
   missing: string[];
-  /** Entries of other projects roots. Forgetting them never deletes a row by itself. */
-  otherRoots: string[];
+  /** Entries of other projects roots, only when asked for. */
+  otherRoots: Array<{ folder: string; root?: string }>;
   /** Skipped because another sync holds them. */
   busy: string[];
 }
 
-type NamedStore = { id: string; name: string };
+type LedgerStore = ProjectMemorySyncLedger["stores"][string];
+type ForgetTarget = { id: string; folder: string; root?: string };
+
+function realRoot(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/** A link to a projects root and its target are one root. */
+function isEntryOfRoot(projectsDir: string, id: string, { projectFolder, projectsRoot }: LedgerStore): boolean {
+  if (projectsRoot !== undefined && realRoot(projectsRoot) === realRoot(projectsDir)) return true;
+  return [projectsDir, realRoot(projectsDir)].some((root) => isStoreOfRoot(root, id, projectFolder));
+}
+
+/** Gone folder or gone `memory`, for an entry this scan did not list (one saved through a link). */
+function isMissingEntry(projectsDir: string, folder: string, { empty }: LedgerStore): boolean {
+  const directory = join(projectsDir, folder, "memory");
+  return !empty && (isGoneProjectFolder(dirname(directory)) || isRemovedSource(directory));
+}
 
 /** What a forget-all would drop, checked against the disk now. */
-function forgettableStores(projectsDir: string, ledger: ProjectMemorySyncLedger) {
+function forgettableStores(projectsDir: string, ledger: ProjectMemorySyncLedger, includeOtherRoots: boolean) {
   const inventory = scanProjectMemoryStores(projectsDir, ledger.stores);
-  const present = new Set(inventory.stores.map((store) => store.id));
+  const scanned = new Map(inventory.stores.map((store) => [store.id, store]));
   const entries = Object.entries(ledger.stores);
-  // A wrong projects root would make every entry look like another root's.
-  if (!entries.some(([id, { projectFolder }]) => present.has(id) || isStoreOfRoot(projectsDir, id, projectFolder))) {
-    throw new Error("No ledger entry belongs to this projects folder. Nothing was forgotten.");
-  }
-  const missing: NamedStore[] = inventory.stores
-    .filter((store) => store.directoryMissing)
-    .map((store) => ({ id: store.id, name: projectFolderName(store) }));
-  const otherRoots: NamedStore[] = entries.flatMap(([id, { projectFolder }]) =>
-    projectFolder && !present.has(id) && !isStoreOfRoot(projectsDir, id, projectFolder)
-      ? [{ id, name: projectFolder }]
-      : [],
+  const isOwn = ([id, entry]: [string, LedgerStore]) => scanned.has(id) || isEntryOfRoot(projectsDir, id, entry);
+  // A wrong projects root must not pass as a root with nothing to forget.
+  if (!entries.some(isOwn)) throw new Error("No ledger entry belongs to this projects folder. Nothing was forgotten.");
+  const missing: ForgetTarget[] = entries.filter(isOwn).flatMap(([id, entry]) => {
+    const store = scanned.get(id);
+    const folder = entry.projectFolder ?? (store && projectFolderName(store));
+    if (!folder) return [];
+    const gone = store ? store.directoryMissing : isMissingEntry(projectsDir, folder, entry);
+    return gone ? [{ id, folder }] : [];
+  });
+  const others = includeOtherRoots ? entries.filter((item) => !isOwn(item)) : [];
+  const otherRoots: ForgetTarget[] = others.flatMap(([id, { projectFolder, projectsRoot }]) =>
+    projectFolder ? [{ id, folder: projectFolder, root: projectsRoot }] : [],
   );
   return { missing, otherRoots };
 }
 
-function removeLedgerStores(base: ProjectMemorySyncLedger, targets: NamedStore[]): string[] {
+/** Returns the IDs that another sync holds; they stay in the ledger. */
+function removeLedgerStores(base: ProjectMemorySyncLedger, targets: ForgetTarget[]): Set<string> {
   const stores = { ...base.stores };
   const releases: Array<() => void> = [];
-  const busy: string[] = [];
+  const busy = new Set<string>();
   try {
-    for (const { id, name } of targets) {
+    for (const { id } of targets) {
       const release = acquireStoreSyncLock(id);
       if (!release) {
-        busy.push(name);
+        busy.add(id);
         continue;
       }
       releases.push(release);
@@ -371,18 +400,26 @@ function removeLedgerStores(base: ProjectMemorySyncLedger, targets: NamedStore[]
   return busy;
 }
 
-/** Forget every missing store at once, and the entries of other projects roots. */
+/** Forget every missing store of this projects root at once; other roots only on request. */
 export function forgetAllMissingProjectMemoryStores({
   projectsDir = resolveClaudeProjectsDir(),
   dryRun = false,
-}: Pick<ProjectMemorySyncOptions, "projectsDir" | "dryRun"> = {}): ForgottenProjectMemoryStores {
+  includeOtherRoots = false,
+}: Pick<ProjectMemorySyncOptions, "projectsDir" | "dryRun"> & {
+  includeOtherRoots?: boolean;
+} = {}): ForgottenProjectMemoryStores {
   if (!existsSync(projectsDir)) throw new Error("The projects folder is not there. Nothing was forgotten.");
   const base = readProjectMemorySyncLedger();
   if (!base || Object.keys(base.stores).length === 0) return { missing: [], otherRoots: [], busy: [] };
-  const { missing, otherRoots } = forgettableStores(projectsDir, base);
-  const busy = dryRun ? [] : removeLedgerStores(base, [...missing, ...otherRoots]);
-  const names = (stores: NamedStore[]) => stores.map((store) => store.name).filter((name) => !busy.includes(name));
-  return { missing: names(missing), otherRoots: names(otherRoots), busy };
+  const { missing, otherRoots } = forgettableStores(projectsDir, base, includeOtherRoots);
+  const targets = [...missing, ...otherRoots];
+  const held = dryRun ? new Set<string>() : removeLedgerStores(base, targets);
+  const free = ({ id }: ForgetTarget) => !held.has(id);
+  return {
+    missing: missing.filter(free).map(({ folder }) => folder),
+    otherRoots: otherRoots.filter(free).map(({ folder, root }) => ({ folder, root })),
+    busy: targets.filter(({ id }) => held.has(id)).map(({ folder }) => folder),
+  };
 }
 
 function resolveMcpUrl(env: NodeJS.ProcessEnv): string {
@@ -471,8 +508,15 @@ export function checkProjectMemorySync(
 }
 
 /** A store seen but never confirmed. It stays stale, and a later move of it is noticed. */
-function seenStore(fileCount: number, projectFolder: string): ProjectMemorySyncLedger["stores"][string] {
-  return { fingerprint: "", fileCount, lastSyncedAt: new Date(0).toISOString(), chunksStored: 0, projectFolder };
+function seenStore(store: ClaudeProjectMemoryStore): ProjectMemorySyncLedger["stores"][string] {
+  return {
+    fingerprint: "",
+    fileCount: store.fileCount,
+    lastSyncedAt: new Date(0).toISOString(),
+    chunksStored: 0,
+    projectFolder: projectFolderName(store),
+    projectsRoot: projectsRootOf(store),
+  };
 }
 
 /**
@@ -494,7 +538,7 @@ function nextLedgerStores(
     const prior = stores[store.id];
     // Named even when unchanged, so entries from before this check are covered too.
     if (prior) stores[store.id] = { ...prior, ...ledgerIdentity(store, prior.fingerprint) };
-    else if (store.ingestFileLimit > 0) stores[store.id] = seenStore(store.fileCount, projectFolderName(store));
+    else if (store.ingestFileLimit > 0) stores[store.id] = seenStore(store);
   }
   return stores;
 }

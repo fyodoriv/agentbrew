@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1362,7 +1362,7 @@ describe("applyAgentfile — hooks", () => {
           type: "command" as const,
           command: "echo x",
           source: "agentfile" as const,
-          declaredBy: [join(tmpDir, "Agentfile.yaml")],
+          declaredBy: [join(realpathSync(tmpDir), "Agentfile.yaml")],
         },
       ],
     };

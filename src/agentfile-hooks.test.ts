@@ -4,7 +4,16 @@
  * the folder's Agentfile as `agentbrew sync` does, then sync the hooks.
  */
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import yaml from "js-yaml";
@@ -16,7 +25,7 @@ import { syncHooks } from "./sync/hooks-sync.js";
 import { linkedWorktreeToSkip } from "./sync/linked-worktree.js";
 import { expandHome } from "./utils.js";
 
-const root = mkdtempSync(join(tmpdir(), "agentfile-hooks-"));
+const root = realpathSync(mkdtempSync(join(tmpdir(), "agentfile-hooks-")));
 const repo = join(root, "repo");
 const folderA = join(root, "a");
 const folderB = join(root, "b");
@@ -133,6 +142,68 @@ describe("hooks that project Agentfiles declare", () => {
     await syncIn(folderB);
 
     expect(installed()).toContain("bash a.sh");
+  });
+
+  const generatedDir = join(globalDir, "generated");
+
+  function writeHooks(file: string, hooks: object[]): string {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, yaml.dump({ hooks }));
+    return file;
+  }
+
+  /** A `sync --only` run in workspace mode: the merged file is temporary, the owner folder is not. */
+  function applySelectedWorkspace(hooks: object[]): void {
+    const file = writeHooks(join(root, "tmp", "workspace-Agentfile.yaml"), hooks);
+    applyAgentfile(file, { quiet: true, authoritative: true, agentfileBaseDir: generatedDir });
+  }
+
+  it("of a workspace get one owner from a full sync and a selected sync", async () => {
+    const generated = join(generatedDir, "workspace-Agentfile.yaml");
+    applyAgentfile(writeHooks(generated, [bashHook("bash w.sh")]), { quiet: true, authoritative: true });
+    applySelectedWorkspace([bashHook("bash w.sh")]);
+    applyAgentfile(writeHooks(generated, []), { quiet: true, authoritative: true });
+    await syncHooks({ quiet: true });
+
+    expect(installed()).not.toContain("bash w.sh");
+  });
+
+  it("of a workspace stay after a selected sync that ran before any full sync", async () => {
+    applySelectedWorkspace([bashHook("bash w.sh")]);
+    await syncHooks({ quiet: true });
+
+    expect(installed()).toContain("bash w.sh");
+  });
+
+  it("go when their Agentfile with its own name is deleted", async () => {
+    const file = declareTeam(folderA);
+    await syncExplicit(file);
+    rmSync(file);
+    await syncIn(folderA);
+
+    expect(installed()).not.toContain("bash team.sh");
+  });
+
+  it("stay while the global Agentfile is a dangling link", async () => {
+    const target = writeHooks(join(root, "dotfiles", "Agentfile.yaml"), [bashHook("bash global.sh")]);
+    symlinkSync(target, join(globalDir, "Agentfile.yaml"));
+    await syncIn(folderB);
+    rmSync(target);
+    await syncIn(folderB);
+
+    expect(installed()).toContain("bash global.sh");
+  });
+
+  it("have one owner for a folder and a link to it", async () => {
+    const link = join(root, "link-to-a");
+    rmSync(link, { force: true });
+    declare(folderA, [bashHook("bash a.sh")]);
+    symlinkSync(folderA, link);
+    await syncIn(link);
+    declare(folderA, []);
+    await syncIn(folderA);
+
+    expect(installed()).not.toContain("bash a.sh");
   });
 
   it("go when their folder stops declaring them", async () => {

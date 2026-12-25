@@ -13,6 +13,18 @@ mkdir -p "$ROOT/bin"
 cat >"$ROOT/bin/gh" <<'FAKE'
 #!/bin/bash
 echo "$*" >>"$FIX/calls"
+# `gh event listen`: $FIX/listen holds "fail", "event" or "quiet". Without the
+# file this gh has no such command.
+case "$*" in
+  "event listen --help") [ -f "$FIX/listen" ] && echo "      --follow"; exit ;;
+  "event listen "*)
+    echo $$ >"$FIX/listener.pid"
+    case "$(cat "$FIX/listen")" in
+      fail) echo "subscription limit reached" >&2; exit 1 ;;
+      event) echo '{"type":"com.github.pull_request.check_suite.status.changed.v1"}' ;;
+    esac
+    exec /bin/sleep 20 ;;
+esac
 # The limit read costs no quota: it never consumes a numbered error.
 # $FIX/limits.json gives each reset as seconds from now.
 case "$*" in "api rate_limit"*)
@@ -503,6 +515,80 @@ cp "$ROOT/green/jobs-1.json" "$FIX/"
 REPO_ARGS="--repo github.example.com/o/r" run_case "limit of an enterprise host" 0 "until the reset" -- 1234567
 grep -q '^api rate_limit .*--hostname github.example.com$' "$FIX/calls" ||
   { echo "FAIL enterprise limit: no --hostname in the limit read"; FAIL=1; }
+# 21. `gh event listen` wakes the next read (#2768); the slow poll stays.
+# A tick of this clock takes a little real time, so the listener can run.
+cat >"$ROOT/clock-real.sh" <<'CLOCK'
+sleep() { echo "$1" >>"$FIX/sleeps"; SECONDS=$((SECONDS + $1)); command /bin/sleep 0.05; }
+CLOCK
+listener_gone() { # label
+  [ -s "$FIX/listener.pid" ] || { echo "FAIL $1: no listener started"; FAIL=1; return; }
+  ! kill -0 "$(cat "$FIX/listener.pid")" 2>/dev/null || { echo "FAIL $1: the listener outlived the watcher"; FAIL=1; }
+}
+total_slept() { awk '{ s += $1 } END { print s + 0 }' "$FIX/sleeps" 2>/dev/null || echo 0; }
+
+CLOCK_ENV="$ROOT/clock.sh"
+fresh listenquiet
+echo quiet >"$FIX/listen"
+echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+run_case "30 unchanged minutes with events" 124 "timed out after 1800s" -- --interval 20 --timeout 1800 1373
+reads="$(grep -c '^pr checks ' "$FIX/calls")"
+[ "$reads" -le 8 ] || { echo "FAIL events: $reads reads in 30 unchanged minutes, want at most 8"; FAIL=1; }
+[ "$(total_slept)" = 1800 ] || { echo "FAIL events: slept $(total_slept)s, want 1800"; FAIL=1; }
+grep -Fq 'event listen --resource https://github.com/o/r/pull/1373 --event com.github.pull_request.check_suite.status.changed.v1 --follow' "$FIX/calls" ||
+  { echo "FAIL events: wrong listener call"; FAIL=1; }
+listener_gone "time-out"
+
+CLOCK_ENV="$ROOT/clock-real.sh"
+fresh listenwake
+echo event >"$FIX/listen"
+echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+echo "[$(chk verify fail 22)]" >"$FIX/checks-2.json"
+run_case "an event wakes the read" 1 "FAILED: verify" -- --interval 200 1373
+[ "$(total_slept)" -lt 200 ] || { echo "FAIL wake: waited $(total_slept)s for the second read"; FAIL=1; }
+listener_gone "red"
+
+fresh listenfail
+echo fail >"$FIX/listen"
+for n in 1 2; do echo "[$(chk verify pending 22)]" >"$FIX/checks-$n.json"; done
+echo "[$(chk verify fail 22)]" >"$FIX/checks-3.json"
+run_case "a listener that fails" 1 "FAILED: verify" "polling only" -- --interval 20 1373
+[ "$(total_slept)" -le 60 ] || { echo "FAIL listener failure: waited $(total_slept)s, want the usual pauses"; FAIL=1; }
+
+# Green: a set of checks that is stable for a minute is confirmed at once.
+fresh listengreen
+echo quiet >"$FIX/listen"
+for n in 1 2; do echo "[$(chk verify pending 22)]" >"$FIX/checks-$n.json"; done
+echo "[$(chk verify pass 22)]" >"$FIX/checks-3.json"
+CLOCK_ENV="$ROOT/clock.sh"
+run_case "green with events" 0 "All 1 checks on PR 1373 passed." -- --interval 120 1373
+[ "$(total_slept)" = 425 ] || { echo "FAIL green: slept $(total_slept)s, want 120 + 300 + 5"; FAIL=1; }
+listener_gone "green"
+
+# No listener for another host, and none for a run number.
+fresh listenenterprise
+echo quiet >"$FIX/listen"
+echo "[$(chk verify fail 22)]" >"$FIX/checks-1.json"
+REPO_ARGS="--repo github.example.com/o/r" run_case "no events on another host" 1 "FAILED: verify" -- 1373
+grep -q '^event ' "$FIX/calls" && { echo "FAIL other host: asked for events"; FAIL=1; }
+fresh listenrun
+echo quiet >"$FIX/listen"
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+run_case "no events for a run" 0 "completed with 'success'" -- 1234567
+grep -q '^event ' "$FIX/calls" && { echo "FAIL run mode: asked for events"; FAIL=1; }
+CLOCK_ENV=
+
+# A killed watcher takes its listener with it.
+fresh listenkill
+echo quiet >"$FIX/listen"
+echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+env -u BASH_ENV -u ENV -u GH_REPO -u GH_HOST FIX="$FIX" PATH="$ROOT/bin:$PATH" BASH_ENV="$ROOT/clock-real.sh" \
+  bash "$SCRIPT" --repo o/r --interval 20 1373 >"$FIX/out" 2>&1 &
+watcher=$!
+for _ in $(seq 100); do [ -s "$FIX/listener.pid" ] && break; /bin/sleep 0.1; done
+kill "$watcher"
+wait "$watcher" 2>/dev/null
+for _ in $(seq 20); do kill -0 "$(cat "$FIX/listener.pid")" 2>/dev/null || break; /bin/sleep 0.1; done
+listener_gone "kill"
 CLOCK_ENV=
 
 [ "$FAIL" = 0 ] && echo "ci-watch-fail-fast: all passed"

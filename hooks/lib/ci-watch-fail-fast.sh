@@ -21,6 +21,9 @@
 #   While GitHub gives the same answer, the pause doubles from --interval
 #   (default 20) up to 120 seconds, or stays at a larger --interval (#2765).
 #   At a used-up hourly limit the watcher waits for the reset.
+#   PR mode on github.com also listens for check suite events (gh event
+#   listen): an event starts the next read at once, and while checks are
+#   pending with the same answer the pause is 300 seconds (#2768).
 #
 # Exit codes: 0 passed; 1 failed; 2 missing flag value; 3 usage or gh error; 124 timeout.
 # A TLS or network error (as in an agent sandbox) exits 3 at once, with the cause.
@@ -238,7 +241,17 @@ clear_watch() {
     watch_file=""
   fi
 }
-trap 'clear_watch; rm -f "$GH_ERR"' EXIT
+# `gh event listen` writes one line to EVENTS for each event. It only wakes
+# the next read: events can be lost, so the slow poll stays.
+EVENTS=""
+LISTENER=""
+stop_listener() {
+  [ -n "$LISTENER" ] || return 0
+  kill "$LISTENER" 2>/dev/null
+  wait "$LISTENER" 2>/dev/null
+  LISTENER=""
+}
+trap 'stop_listener; clear_watch; rm -f "$GH_ERR" ${EVENTS:+"$EVENTS"}' EXIT
 
 START=$SECONDS
 
@@ -297,6 +310,48 @@ read_with_backoff() {
   done
 }
 
+# Events exist only for a pull request on github.com, and only in a newer gh.
+start_listener() {
+  local slug="$REPO" help
+  [ "$MODE" = pr ] || return 0
+  case "$slug" in
+    github.com/*/*) slug="${slug#github.com/}" ;;
+    */*/*) return 0 ;;
+    *) [ "${GH_HOST:-github.com}" = github.com ] || return 0 ;;
+  esac
+  help="$(gh event listen --help 2>/dev/null)" && [[ "$help" == *--follow* ]] || return 0
+  EVENTS="$(mktemp "${TMPDIR:-/tmp}/ci-watch-events.XXXXXX")" || { EVENTS=""; return 0; }
+  # --timeout ends the listener also when the watcher is killed with no trap.
+  gh event listen --resource "https://github.com/$slug/pull/$TARGET" \
+    --event com.github.pull_request.check_suite.status.changed.v1 --follow \
+    --timeout "$((TIMEOUT + 60))s" </dev/null >>"$EVENTS" 2>/dev/null &
+  LISTENER=$!
+}
+
+# Sleep up to $1 seconds. With a listener, an event ends the pause early.
+WOKEN=0
+pause_for() {
+  local left="$1" step
+  WOKEN=0
+  while [ -n "$LISTENER" ] && [ "$left" -gt 0 ]; do
+    if [ -s "$EVENTS" ]; then
+      : >"$EVENTS"
+      WOKEN=1
+      return
+    fi
+    if ! kill -0 "$LISTENER" 2>/dev/null; then
+      echo "ci-watch-fail-fast: the event listener ended; polling only" >&2
+      LISTENER=""
+      # The long pause counted on events: read now.
+      return
+    fi
+    step=$((left < 2 ? left : 2))
+    sleep "$step"
+    left=$((left - step))
+  done
+  [ "$left" -le 0 ] || sleep "$left"
+}
+
 # Receipt: the target this watcher actually resolved. It is also the
 # preflight: a TLS or network error stops here, before the start line.
 if [ "$MODE" = run ]; then
@@ -320,6 +375,9 @@ GREW=0 # when the PR last listed a new check
 PAUSE=$INTERVAL
 MAX_PAUSE=$((INTERVAL > 120 ? INTERVAL : 120))
 PREVIOUS=""
+# With events, a slow poll every 5 minutes is enough while checks run.
+EVENT_PAUSE=$((INTERVAL > 300 ? INTERVAL : 300))
+start_listener
 while :; do
   read_ok=1
   read_with_backoff snapshot || read_ok=0
@@ -418,11 +476,23 @@ while :; do
   fi
   # Back off while the answer stays the same. A change or an error resets.
   if [ "$ERRORS" = 0 ] && [ "$GH_OUTPUT" = "$PREVIOUS" ]; then
+    UNCHANGED=1
     PAUSE=$((PAUSE * 2))
     [ "$PAUSE" -le "$MAX_PAUSE" ] || PAUSE=$MAX_PAUSE
   else
+    UNCHANGED=0
     PAUSE=$INTERVAL
     PREVIOUS="$GH_OUTPUT"
   fi
-  sleep "$((PAUSE < remaining ? PAUSE : remaining))"
+  wait_for=$PAUSE
+  if [ -n "$LISTENER" ] && [ "$read_ok" = 1 ]; then
+    if [ "$pending" -gt 0 ]; then
+      [ "$UNCHANGED" = 0 ] || wait_for=$EVENT_PAUSE
+    elif [ "$LAST_ALL_PASS" != "" ] && [ $((SECONDS - GREW)) -ge "$CHECKS_SETTLE" ] && [ "$wait_for" -gt 5 ]; then
+      wait_for=5 # No check joined for a while: confirm green at once.
+    fi
+  fi
+  pause_for "$((wait_for < remaining ? wait_for : remaining))"
+  # The read after an event can lag behind it: do not take it as unchanged.
+  [ "$WOKEN" = 0 ] || PREVIOUS=""
 done

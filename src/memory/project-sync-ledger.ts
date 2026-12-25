@@ -16,6 +16,13 @@ export interface ProjectMemorySyncStoreLedger {
   reconciled?: true;
   /** File-tree hash from the last check of removed files whose rows another file still uses. */
   retainedRemovalFingerprint?: string;
+  /**
+   * Claude project folder name, so a moved project stays known. With the projects
+   * root it rebuilds the store ID. Absent in entries written before this check.
+   */
+  projectFolder?: string;
+  /** The memory folder held no `.md` entry, links included, so this store relies on no row. */
+  empty?: true;
 }
 
 export interface ProjectMemorySyncLedger {
@@ -39,6 +46,8 @@ function isStoreLedger(value: unknown): value is ProjectMemorySyncStoreLedger {
     typeof value.chunksStored === "number" &&
     (value.reconciled === undefined || value.reconciled === true) &&
     (value.retainedRemovalFingerprint === undefined || typeof value.retainedRemovalFingerprint === "string") &&
+    (value.projectFolder === undefined || typeof value.projectFolder === "string") &&
+    (value.empty === undefined || value.empty === true) &&
     (value.files === undefined ||
       (isRecord(value.files) && Object.values(value.files).every((file) => typeof file === "string")))
   );
@@ -54,7 +63,9 @@ function parseLedger(value: unknown): ProjectMemorySyncLedger | undefined {
 
 /**
  * Read only non-content project-memory sync evidence. The ledger deliberately
- * contains hashes, counts, and timestamps, never project-memory text or paths.
+ * contains hashes, counts, timestamps, and project folder names, never project-memory
+ * text. A folder name spells the project's full path with dashes, so the file is
+ * readable by its owner only.
  */
 export function readProjectMemorySyncLedger(path = memoryProjectSyncLedgerPath()): ProjectMemorySyncLedger | undefined {
   if (!existsSync(path)) return undefined;
@@ -205,7 +216,9 @@ function sameStore(a: ProjectMemorySyncStoreLedger | undefined, b: ProjectMemory
     a.lastSyncedAt === b.lastSyncedAt &&
     a.chunksStored === b.chunksStored &&
     a.reconciled === b.reconciled &&
-    a.retainedRemovalFingerprint === b.retainedRemovalFingerprint
+    a.retainedRemovalFingerprint === b.retainedRemovalFingerprint &&
+    a.projectFolder === b.projectFolder &&
+    a.empty === b.empty
   );
 }
 
@@ -247,6 +260,6 @@ export function writeProjectMemorySyncLedger(
   const merge = "base" in options;
   withLedgerLock(path, () => {
     const next = merge ? mergeLedger(ledger, readProjectMemorySyncLedger(path), options.base) : ledger;
-    writeFileAtomicSync(path, `${JSON.stringify(next, null, 2)}\n`, "utf-8");
+    writeFileAtomicSync(path, `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf-8", mode: 0o600 });
   });
 }

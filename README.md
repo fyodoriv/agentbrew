@@ -737,14 +737,25 @@ next run. Sync also rechecks rows it kept from removed files when the project
 file tree changes.
 `sync-projects --dry-run` shows the likely deletes without writing the ledger.
 
-A known missing memory folder pauses cleanup in all projects. Restore the
-folder if it may still hold text you need. If it is gone for good, run
+A known missing memory folder pauses cleanup in all projects. The same applies
+when the whole project folder is moved or deleted. Restore the folder if it may
+still hold text you need. If it is gone for good, run
 `agentbrew memory sync-projects --forget-missing=<project-folder>`. Use the
 exact folder name under `~/.claude/projects` that used to contain `memory`.
+Sync prints it.
 This removes the store's ledger entry and leaves its saved rows in recall.
 The next sync can clean up old rows in other projects, including rows whose
 text was also in the missing folder. If the folder returns, sync discovers it
 again. Sync skips project folders that are symbolic links.
+
+`--check`, a `--quiet` run and `agentbrew memory doctor` count the missing
+folders and print the command for up to three. The `SessionEnd` hook discards
+its output, so use one of those to see them. A deleted project folder whose
+`memory` folder held no `.md` file or link does not pause cleanup. Removing only
+an empty `memory` folder still does.
+
+Sync detects a missing project folder only for stores under the current projects
+root. A folder removed before the first sync with this check is not detected.
 
 Normal syncs use ledger fingerprints to skip unchanged stores. The first sync
 after an upgrade rechecks each store. It can ingest large stores and recover
@@ -759,9 +770,10 @@ memory services.
 The command is safe for the daily Dotfiles job and delivery automation.
 
 Daemon failures are reported as skipped stores and still exit zero. It stores
-only hashed file-tree fingerprints, counts, timestamps, and bounded scheduler
-outcomes in local AgentBrew state; memory text and source paths stay out of
-that evidence.
+only hashed file-tree fingerprints, project folder names, counts, timestamps,
+and bounded scheduler outcomes in local AgentBrew state. Memory text stays out.
+A project folder name is the project's full path with dashes, your user name
+included, so the ledger file is readable by you only (mode 0600).
 
 `--check` exits 1 for stale stores and reports daemon health as unchecked.
 Run `agentbrew memory doctor --ready` to check the daemon.

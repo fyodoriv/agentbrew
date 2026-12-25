@@ -11,6 +11,22 @@ const MIN_CHUNK_CHARS = 100;
 /** The section starts the service's Markdown chunker splits at. */
 const SECTION_START = /^(#{1,6}\s+|Chapter\s+\d+|Section\s+\d+|Part\s+\d+|\d+\.\s+)/gim;
 
+export const FORGET_MISSING_WARNING = "The next sync can delete text that was also in the missing folder.";
+
+export function forgetMissingCommand(projectFolder: string): string {
+  return `agentbrew memory sync-projects --forget-missing='${projectFolder.replaceAll("'", `'\\''`)}'`;
+}
+
+const SHOWN_MISSING_FOLDERS = 3;
+
+/** What `--check`, a quiet run and the doctor say while missing folders pause cleanup. */
+export function missingFoldersAdvice(projectFolders: string[]): string {
+  const commands = projectFolders.slice(0, SHOWN_MISSING_FOLDERS).map(forgetMissingCommand).join(" ; ");
+  const hidden = projectFolders.length - SHOWN_MISSING_FOLDERS;
+  const rest = hidden > 0 ? ` ; and ${hidden} more (list all: agentbrew memory sync-projects --check --json)` : "";
+  return `missing project folders: ${projectFolders.length}, cleanup is paused. Restore them, or if gone for good run ${commands}${rest} (${FORGET_MISSING_WARNING})`;
+}
+
 export interface FileRow {
   id: string;
   content: string;

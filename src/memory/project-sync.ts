@@ -85,6 +85,8 @@ export interface ProjectMemorySyncCheck {
   stale: number;
   status: "none" | "ok" | "drifted";
   lastSuccessfulAt?: string;
+  /** Project folder names whose memory is missing; cleanup waits for them. */
+  missingFolders?: string[];
 }
 
 export interface ProjectMemorySyncOptions {
@@ -115,6 +117,53 @@ function fingerprint(parts: string[]): string {
 
 function storeId(directory: string): string {
   return fingerprint([resolve(directory)]);
+}
+
+function projectFolderName(store: Pick<ClaudeProjectMemoryStore, "directory">): string {
+  return basename(dirname(store.directory));
+}
+
+/**
+ * Known stores whose whole project folder is gone. An entry counts only when its
+ * folder name under this projects root rebuilds its ID, so another root's stores
+ * never block cleanup here.
+ */
+function missingProjectStores(
+  projectsDir: string,
+  prior: ProjectMemorySyncLedger["stores"] = {},
+): ClaudeProjectMemoryStore[] {
+  return Object.entries(prior).flatMap(([id, { projectFolder, empty }]) => {
+    // A store with no `.md` entry relies on no row, so it never pauses cleanup.
+    if (!projectFolder || empty) return [];
+    const directory = join(projectsDir, projectFolder, "memory");
+    if (storeId(directory) !== id || !isMissingSource(dirname(directory))) return [];
+    return [
+      {
+        directory,
+        id,
+        slug: claudeProjectDirToSlug(projectFolder),
+        fileCount: 0,
+        ingestFileLimit: 0,
+        filenames: [],
+        linkedFilenames: [],
+        directoryMissing: true as const,
+        ...storeFingerprints(directory, []),
+      },
+    ];
+  });
+}
+
+/**
+ * What the ledger records about a store that this scan read. `fingerprint` is the
+ * one the entry holds: an entry that still describes older files is never `empty`.
+ */
+function ledgerIdentity(store: ClaudeProjectMemoryStore, fingerprint: string) {
+  const empty = store.ingestFileLimit === 0 && fingerprint === store.fingerprint;
+  return {
+    projectFolder: projectFolderName(store),
+    // A missing memory folder says nothing about what it held.
+    ...(store.directoryMissing ? {} : { empty: empty ? (true as const) : undefined }),
+  };
 }
 
 function storeFingerprints(
@@ -206,6 +255,9 @@ function scanProjectMemoryStores(projectsDir: string, prior?: ProjectMemorySyncL
         complete = false;
       }
     }
+    const missing = missingProjectStores(projectsDir, prior);
+    if (missing.length > 0) complete = false;
+    stores.push(...missing);
   } catch {
     complete = false;
   }
@@ -241,7 +293,8 @@ export function forgetMissingProjectMemoryStore(
   try {
     const base = readProjectMemorySyncLedger();
     if (!base?.stores[id]) throw new Error("This project has no memory sync ledger entry.");
-    if (!isRemovedSource(directory)) {
+    // The whole project folder may be gone, while the projects root still exists.
+    if (!isRemovedSource(directory) && !isRemovedSource(dirname(directory))) {
       throw new Error("The memory folder still exists or its absence could not be confirmed.");
     }
     const stores = { ...base.stores };
@@ -318,7 +371,9 @@ function projectMemorySyncStatus(
   const { stores } = inventory;
   if (stores.length === 0) return { stores: 0, stale: 0, status: "none" };
   const stale = storesToSync(inventory, ledger, force).length;
+  const missingFolders = stores.filter((store) => store.directoryMissing).map(projectFolderName);
   return {
+    ...(missingFolders.length > 0 ? { missingFolders } : {}),
     stores: stores.length,
     stale,
     status: stale === 0 ? "ok" : "drifted",
@@ -339,13 +394,14 @@ function nextLedgerStores(
   inventory: StoreInventory,
   previous: ProjectMemorySyncLedger | undefined,
 ): ProjectMemorySyncLedger["stores"] {
-  if (!inventory.complete) return { ...previous?.stores };
-  return Object.fromEntries(
+  // Name entries written before the whole-folder check, even when they stay unchanged.
+  const known = Object.fromEntries(
     inventory.stores.flatMap((store) => {
       const prior = previous?.stores[store.id];
-      return prior ? [[store.id, prior] as const] : [];
+      return prior ? [[store.id, { ...prior, ...ledgerIdentity(store, prior.fingerprint) }] as const] : [];
     }),
   );
+  return inventory.complete ? known : { ...previous?.stores, ...known };
 }
 
 function noProjectStoresResult(): ProjectMemorySyncResult {
@@ -353,7 +409,7 @@ function noProjectStoresResult(): ProjectMemorySyncResult {
 }
 
 function missingProjectDetails(store: ClaudeProjectMemoryStore) {
-  return { detail: "directory-missing" as const, missingProjectFolder: basename(dirname(store.directory)) };
+  return { detail: "directory-missing" as const, missingProjectFolder: projectFolderName(store) };
 }
 
 /** What a real run would delete from one store. Reads rows; writes nothing. */
@@ -626,6 +682,7 @@ async function syncStore(
     fileCount: store.fileCount,
     files: store.files,
     reconciled: true,
+    ...ledgerIdentity(store, store.fingerprint),
     ...(retainedRemoval ? { retainedRemovalFingerprint: inventory.fingerprint } : {}),
     lastSyncedAt: now().toISOString(),
     chunksStored: outcome.chunksStored ?? 0,

@@ -1,4 +1,14 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -860,6 +870,115 @@ describe("stale file versions", () => {
     await syncClaudeProjectMemories(options);
     expect(readProjectMemorySyncLedger()?.stores[betaId]).toBeDefined();
     expect(rows.has(missingText)).toBe(true);
+  });
+
+  it("keeps shared rows while a missing project parent is unacknowledged", async () => {
+    const root = fixtureRoot();
+    const projectsDir = join(root, "projects");
+    vi.stubEnv("XDG_STATE_HOME", join(root, "state"));
+    const shared = long("shared by both projects");
+    const updated = long("updated in alpha");
+    const own = long("owned by beta");
+    const alpha = writeStore(projectsDir, "-proj-alpha", { "fact.md": shared });
+    const beta = writeStore(projectsDir, "-proj-beta", { "own.md": own });
+    const [{ id: alphaId }, { id: betaId }] = discoverClaudeProjectMemoryStores(projectsDir);
+    const { rows, memoryClient } = fakeService();
+    const options = { projectsDir, client: memoryClient };
+    await syncClaudeProjectMemories(options);
+    const saved = readProjectMemorySyncLedger()!.stores[betaId];
+
+    writeFileSync(join(beta, "copy.md"), shared);
+    renameSync(join(projectsDir, "-proj-beta"), join(root, "moved-beta"));
+    writeFileSync(join(alpha, "fact.md"), updated);
+    expect(checkProjectMemorySync({ projectsDir })).toMatchObject({
+      stores: 2,
+      status: "drifted",
+      missingFolders: ["-proj-beta"],
+    });
+    expect(statSync(join(root, "state", "agentbrew", "memory-project-sync.json")).mode & 0o777).toBe(0o600);
+    const deferred = await syncClaudeProjectMemories(options);
+
+    expect(deferred.results).toMatchObject([
+      { status: "skipped", detail: "not-saved" },
+      { status: "skipped", detail: "directory-missing", missingProjectFolder: "-proj-beta" },
+    ]);
+    expect(memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(readProjectMemorySyncLedger()?.stores[betaId]).toEqual(saved);
+
+    forgetMissingProjectMemoryStore("-proj-beta", { projectsDir });
+    expect(Object.keys(readProjectMemorySyncLedger()!.stores)).toEqual([alphaId]);
+    expect(contents(rows)).toEqual([own, shared, updated].sort());
+
+    await syncClaudeProjectMemories(options);
+    expect(contents(rows)).toEqual([own, updated].sort());
+  });
+
+  it("does not pause cleanup for a deleted project that had no memory files", async () => {
+    const projects = join(fixtureRoot(), "projects");
+    const alpha = writeStore(projects, "-proj-alpha", { "fact.md": long("alpha v1") });
+    writeStore(projects, "-proj-beta", {});
+    const service = fakeService();
+    const first = await sync(projects, service.memoryClient);
+    rmSync(join(projects, "-proj-beta"), { recursive: true });
+    writeFileSync(join(alpha, "fact.md"), long("alpha v2"), "utf-8");
+
+    const second = await sync(projects, service.memoryClient, first.ledger);
+
+    expect(contents(service.rows)).toEqual([long("alpha v2")]);
+    expect(second.result).toMatchObject({ stores: 1, status: "ok" });
+  });
+
+  it.each(["links-only", "empty-then-shared"])("keeps the shared row of a moved %s project", async (kind) => {
+    const root = fixtureRoot();
+    const projects = join(root, "projects");
+    const shared = long("shared by both projects");
+    const alpha = writeStore(projects, "-proj-alpha", { "fact.md": shared });
+    const beta = writeStore(projects, "-proj-beta", {});
+    const outside = join(root, "outside.md");
+    writeFileSync(outside, shared, "utf-8");
+    if (kind === "links-only") symlinkSync(outside, join(beta, "copy.md"));
+    const service = fakeService();
+    let { ledger } = await sync(projects, service.memoryClient);
+    if (kind === "empty-then-shared") {
+      writeFileSync(join(beta, "copy.md"), shared, "utf-8");
+      ({ ledger } = await sync(projects, service.memoryClient, ledger));
+    }
+    renameSync(join(projects, "-proj-beta"), join(root, "moved-beta"));
+    writeFileSync(join(alpha, "fact.md"), long("updated in alpha"), "utf-8");
+
+    const second = await sync(projects, service.memoryClient, ledger);
+
+    expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(second.result.results[1]).toMatchObject({ detail: "directory-missing" });
+  });
+
+  it("does not let a missing project from another projects root block cleanup", async () => {
+    const root = fixtureRoot();
+    const oldRoot = join(root, "old-projects");
+    const projects = join(root, "projects");
+    writeStore(oldRoot, "-proj-beta", { "own.md": long("owned by beta") });
+    writeStore(projects, "-proj-alpha", { "fact.md": long("alpha v1") });
+    const service = fakeService();
+    const first = await sync(oldRoot, service.memoryClient);
+    rmSync(oldRoot, { recursive: true });
+
+    const second = await sync(projects, service.memoryClient, first.ledger);
+
+    expect(second.result).toMatchObject({ stores: 1, status: "ok" });
+  });
+
+  it("names an unchanged store that was saved without its project folder", async () => {
+    const projects = join(fixtureRoot(), "projects");
+    writeStore(projects, "-proj-alpha", { "fact.md": long("alpha v1") });
+    const service = fakeService();
+    const first = await sync(projects, service.memoryClient);
+    const [[id, { projectFolder, ...legacy }]] = Object.entries(first.ledger.stores);
+
+    const second = await sync(projects, service.memoryClient, { ...first.ledger, stores: { [id]: legacy } });
+
+    expect(projectFolder).toBe("-proj-alpha");
+    expect(second.result.results[0]).toMatchObject({ status: "unchanged" });
+    expect(second.ledger.stores[id]).toEqual({ ...legacy, projectFolder });
   });
 
   it("refuses to forget a missing project while it is locked", async () => {

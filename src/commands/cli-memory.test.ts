@@ -662,6 +662,46 @@ describe("registerMemoryCommands", () => {
     expect(forgetMissingProjectMemoryStore).not.toHaveBeenCalled();
   });
 
+  it("names the missing folder count and the command in --check", async () => {
+    vi.mocked(checkProjectMemorySync).mockReturnValueOnce({
+      stores: 2,
+      stale: 1,
+      status: "drifted",
+      missingFolders: ["-proj-beta", "-proj-c", "-proj-d", "-proj-e"],
+    });
+    takeFinding();
+
+    await buildProgram().parseAsync(["node", "test", "memory", "sync-projects", "--check"]);
+
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("missing project folders: 4"));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("and 1 more"));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("--forget-missing='-proj-beta'"));
+    takeFinding();
+  });
+
+  it("names the missing folder and the command in a quiet run", async () => {
+    vi.mocked(syncClaudeProjectMemories).mockResolvedValueOnce({
+      stores: 1,
+      synced: 0,
+      skipped: 1,
+      unchanged: 0,
+      status: "degraded",
+      results: [
+        {
+          slug: "proj-beta",
+          files: 0,
+          status: "skipped",
+          detail: "directory-missing",
+          missingProjectFolder: "-proj-beta",
+        },
+      ],
+    });
+
+    await buildProgram().parseAsync(["node", "test", "memory", "sync-projects", "--quiet"]);
+
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("--forget-missing='-proj-beta'"));
+  });
+
   it("returns a nonzero exit code when project-memory freshness has drifted", async () => {
     vi.mocked(checkProjectMemorySync).mockReturnValueOnce({ stores: 2, stale: 1, status: "drifted" });
     takeFinding();

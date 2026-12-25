@@ -7,6 +7,7 @@ A comment fails open: only a comment that GitHub shows as a repeat is refused.
 
 import json
 import os
+import re
 import runpy
 import sys
 import time
@@ -19,6 +20,11 @@ Refusal = SHELL["Refusal"]
 literal = SHELL["literal"]
 # One limit for every GitHub read of one Bash call.
 SECONDS = 5
+# The hook has 15 seconds in all, and a cancelled hook does not block.
+READ_SECONDS = 6
+API_VALUES = ("-f", "-F", "-H", "-X", "-q", "-t", "--field", "--raw-field", "--header", "--input",
+              "--method", "--jq", "--template")
+NOTICE = "<task-notification>"
 DAY = 24 * 60 * 60
 # Wrappers that only print their words.
 SKIP = ("echo", "printf", "grep", "rg")
@@ -53,8 +59,22 @@ def gh_pr(words):
             yield "api", None, words[first + 1:], start
 
 
+def notice(row):
+    """The text of a background task notice that Claude Code wrote, else ""."""
+    kind, text = row.get("type"), None
+    if kind == "queue-operation":
+        text = row.get("content")
+    elif kind == "attachment":
+        attachment = row.get("attachment")
+        if isinstance(attachment, dict) and attachment.get("commandMode") == "task-notification":
+            text = attachment.get("prompt")
+    elif kind == "user" and (row.get("origin") or {}).get("kind") == "task-notification":
+        text = (row.get("message") or {}).get("content")
+    return text if isinstance(text, str) and text.startswith(NOTICE) else ""
+
+
 def reviewed_since_commit(path):
-    """True when an Agent call that did not fail follows the last `git commit`."""
+    """True when an Agent call that started after the last `git commit` has finished well."""
     commits = []
 
     def visit(words, *_):
@@ -62,23 +82,37 @@ def reviewed_since_commit(path):
             commits.append(True)
 
     agents, reviewed = set(), False
+    deadline = time.monotonic() + READ_SECONDS
     try:
         with open(path, encoding="utf-8", errors="replace") as transcript:
             for line in transcript:
-                if '"tool_' not in line:
+                if time.monotonic() > deadline:
+                    raise Refusal("The session transcript is too long to read in time. Ask the owner to merge it.")
+                if '"tool_' not in line and "task-notification" not in line:
                     continue
                 try:
                     row = json.loads(line)
-                    content = row["message"]["content"]
-                except (ValueError, KeyError, TypeError):
+                    if row.get("isSidechain"):
+                        continue
+                    text = notice(row)
+                    content = [] if text else row["message"]["content"]
+                except (ValueError, KeyError, TypeError, AttributeError):
                     continue
-                if row.get("isSidechain") or not isinstance(content, list):
+                if text:
+                    call = re.search(r"<tool-use-id>([^<]+)</tool-use-id>", text)
+                    if call and call[1] in agents and "<status>completed</status>" in text:
+                        reviewed = True
+                    continue
+                if not isinstance(content, list):
                     continue
                 for item in content:
                     if not isinstance(item, dict):
                         continue
                     if item.get("type") == "tool_result":
-                        if item.get("tool_use_id") in agents and not item.get("is_error"):
+                        # A background call gets a result at once; its notice comes later.
+                        result = row.get("toolUseResult")
+                        state = result.get("status") if isinstance(result, dict) else None
+                        if item.get("tool_use_id") in agents and not item.get("is_error") and state in (None, "completed"):
                             reviewed = True
                         continue
                     if item.get("type") != "tool_use":
@@ -86,12 +120,12 @@ def reviewed_since_commit(path):
                     if item.get("name") in ("Agent", "Task"):
                         agents.add(item.get("id"))
                         continue
-                    text = (item.get("input") or {}).get("command")
-                    if item.get("name") != "Bash" or not isinstance(text, str) or "commit" not in text:
+                    command = (item.get("input") or {}).get("command")
+                    if item.get("name") != "Bash" or not isinstance(command, str) or "commit" not in command:
                         continue
                     commits.clear()
                     try:
-                        SHELL["check"](text, None, None, 0, text, visit=visit, skip=SKIP)
+                        SHELL["check"](command, None, None, 0, command, visit=visit, skip=SKIP)
                     except Refusal:
                         commits.append(True)  # An unreadable command may have committed.
                     if commits:
@@ -126,7 +160,8 @@ def check_merge(options, repo, cwd, transcript, deadline):
     if not isinstance(checks, list) or not checks:
         raise Refusal(
             f"`gh pr checks` gave no result within {SECONDS} seconds, or the PR has no checks. "
-            "Run it, and merge only when every check passed.",
+            "Run it, and merge only when every check passed. "
+            "No checks in this repo? Ask the owner to merge it.",
         )
     buckets = [check.get("bucket") if isinstance(check, dict) else None for check in checks]
     bad = [str(check.get("name")) for check, bucket in zip(checks, buckets) if bucket not in ("pass", "skipping")]
@@ -187,16 +222,33 @@ def check_comment(selector, repo, cwd, deadline, posted):
         raise refusal
 
 
+def merges_through_api(words):
+    """True for `gh api -X PUT` on a merge path, or on an endpoint held in a variable."""
+    if SHELL["api_method"](words) != "PUT":
+        return False
+    for before, word in zip(["", *words], words):
+        if SHELL["API_MERGE"].fullmatch(word) or SHELL["variable_merge_path"](word):
+            return True
+        if "$" in word and word.endswith("/merge"):
+            return True
+        if before not in API_VALUES and re.fullmatch(r"\$\{?\w+\}?", word):
+            return True
+    return False
+
+
 def check_command(command, cwd, env_repo, transcript):
     deadline = time.monotonic() + SECONDS
     earlier, posted = set(), set()
 
     def visit(words, cwd, env_repo, deadline, _command):
-        earlier.add(git_subcommand(words))
+        if git_subcommand(words):
+            earlier.add(git_subcommand(words))
         for action, repo, rest, start in gh_pr(words):
             repo = repo or SHELL["assigned_repo"](words[:start], env_repo)
-            if action == "api":
-                if any(SHELL["API_MERGE"].fullmatch(word) for word in rest) and "PUT" in " ".join(rest).upper():
+            if action == "checkout":
+                earlier.add("checkout")
+            elif action == "api":
+                if merges_through_api(rest):
                     raise Refusal(f"A merge through the API skips this check. {DIRECT}")
             elif action == "merge":
                 options = SHELL["merge_options"](rest)
@@ -206,6 +258,12 @@ def check_command(command, cwd, env_repo, transcript):
                     raise Refusal(f"xargs hides the pull request of this merge. {DIRECT}")
                 if earlier & {"commit", "push"}:
                     raise Refusal("This command commits or pushes before it merges. Merge in a later call.")
+                selector = options["selector"] or ""
+                named = selector.isdigit() or SHELL["PR_URL"].fullmatch(selector)
+                if earlier & {"checkout", "switch"} and not named:
+                    raise Refusal(f"This command changes the branch before it merges. {DIRECT}")
+                if re.search(r"\bGH_HOST=", command):
+                    raise Refusal("GH_HOST makes the checks come from another host. Merge without it.")
                 check_merge(options, options["repo"] or repo, cwd, transcript, deadline)
             elif action == "comment":
                 selector, repo, edit = comment_target(rest, repo)

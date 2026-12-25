@@ -1001,13 +1001,18 @@ with `gh pr merge` or `gh pr comment`, in any repository.
 
 It refuses a merge when one of these is true:
 
-- it has `--admin` or `--auto`, or it goes through `gh api`;
+- it has `--admin` or `--auto`, or it is a `gh api -X PUT` merge, also with a variable in the path;
 - `gh pr checks` does not report every check as passed or skipped, with at least one pass;
-- no Agent tool call without an error follows the last `git commit` in the session transcript;
-- the same command commits or pushes before it merges;
-- the pull request is not literal text, or GitHub does not answer in 5 seconds.
+- no Agent tool call that started after the last `git commit` has finished without an error;
+- the same command commits or pushes before it merges, or changes the branch
+  before a merge without a number or URL;
+- the command sets `GH_HOST`;
+- the pull request is not literal text, or GitHub does not answer in 5 seconds;
+- the transcript cannot be read in 6 seconds.
 
-A merge fails closed. A repository with no checks needs the bypass.
+A merge fails closed. In a repository with no checks, the owner merges. A
+background review counts when its completion notice is in the transcript.
+A GraphQL merge is out of reach of this check.
 
 It also refuses `gh pr comment` when your comment is the last one on the pull
 request and is less than 24 hours old. Use `--edit-last` instead. It refuses a

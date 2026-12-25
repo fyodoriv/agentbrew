@@ -301,8 +301,8 @@ def judge(slug, number, head, deadline):
         )
 
 
-def check_api(words, cwd, deadline):
-    """`gh api -X PUT .../pulls/N/merge` merges too, and names no head."""
+def api_method(words):
+    """The method flag of the words after `gh api`, in capitals."""
     method = ""
     for index, word in enumerate(words):
         if word in ("-X", "--method"):
@@ -311,12 +311,21 @@ def check_api(words, cwd, deadline):
             method = word[9:]
         elif word.startswith("-X"):
             method = word[2:].lstrip("=")
-    if method.upper() != "PUT":
+    return method.upper()
+
+
+def variable_merge_path(word):
+    # A variable can hold the whole OWNER/REPO, so such a path is never judged by its text.
+    return "$" in word and re.search(r"repos/.*/pulls/.*/merge", word)
+
+
+def check_api(words, cwd, deadline):
+    """`gh api -X PUT .../pulls/N/merge` merges too, and names no head."""
+    if api_method(words) != "PUT":
         return
     refusal = f"A merge through the API skips the review record check. {DIRECT}"
     for word in words:
-        # A variable can hold the whole OWNER/REPO, so such a path is never judged by its text.
-        if "$" in word and re.search(r"repos/.*/pulls/.*/merge", word):
+        if variable_merge_path(word):
             raise Refusal(refusal)
         path = API_MERGE.fullmatch(word)
         if not path:

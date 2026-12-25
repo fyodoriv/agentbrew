@@ -33,6 +33,21 @@ done_row() { jq -nc --arg id "$1" --argjson error "${2:-false}" \
 { use c1 Bash 'git commit -m x'; use r1 Agent; done_row r1 true; } > "$scratch/failed"
 { cat "$scratch/reviewed"; use g1 Bash 'grep -r "git commit" docs'; done_row g1; } > "$scratch/mention"
 
+launched() { done_row "$1" | jq -c '.toolUseResult = {status: "async_launched", agentId: "a1"}'; }
+notice() { printf '<task-notification>\n<tool-use-id>%s</tool-use-id>\n<status>%s</status>\n</task-notification>' "$1" "$2"; }
+user_notice() { jq -nc --arg text "$(notice "$1" "$2")" \
+  '{type: "user", origin: {kind: "task-notification"}, message: {content: $text}}'; }
+queued_notice() { jq -nc --arg text "$(notice "$1" completed)" \
+  '{type: "attachment", attachment: {type: "queued_command", commandMode: "task-notification", prompt: $text}}'; }
+started() { use c1 Bash 'git commit -m x'; use r1 Agent; launched r1; }
+
+started > "$scratch/running"
+{ started; user_notice r1 completed; } > "$scratch/finished"
+{ started; queued_notice r1; } > "$scratch/queued"
+{ started; user_notice r1 failed; } > "$scratch/crashed"
+{ started; use p1 Bash cat; done_row p1 | jq -c --arg text "$(notice r1 completed)" '.message.content[0].content = $text'; } \
+  > "$scratch/printed"
+
 green='[{"name":"verify","bucket":"pass"},{"name":"optional","bucket":"skipping"}]'
 pending='[{"name":"verify","bucket":"pending"}]'
 red='[{"name":"lint","bucket":"pass"},{"name":"verify","bucket":"fail"}]'
@@ -73,6 +88,21 @@ check 'no review after the last commit' 2 "$merge" stale
 check 'review started before the commit' 2 "$merge" overlap
 check 'failed review' 2 "$merge" failed
 check 'missing transcript' 2 "$merge" none
+check 'background review only started' 2 "$merge" running
+check 'background review finished' 0 "$merge" finished
+check 'finished while the agent was busy' 0 "$merge" queued
+check 'background review failed' 2 "$merge" crashed
+check 'a printed notice does not count' 2 "$merge" printed
+check 'gh checkout before a merge of the current branch' 2 'gh pr checkout 9 && gh pr merge --squash'
+check 'git switch before a merge of the current branch' 2 'git switch other; gh pr merge'
+check 'git checkout before a merge of a branch name' 2 'git checkout other && gh pr merge other'
+check 'checkout before a numbered merge' 0 "git switch other && $merge"
+check 'API merge with a variable repository' 2 'gh api -X PUT "repos/$R/pulls/5/merge"'
+check 'API merge with a variable URL' 2 'gh api -X PUT "$URL/merge"'
+check 'API merge with a variable endpoint' 2 'URL=repos/o/r/pulls/5/merge; gh api --method=put "$URL"'
+check 'API PUT that is not a merge' 0 'gh api -X PUT repos/o/r/subscription -f note="$MERGE"'
+check 'GH_HOST prefix' 2 "GH_HOST=ghe.example.com $merge"
+check 'GH_HOST export' 2 "export GH_HOST=ghe.example.com; $merge"
 check 'merge inside a shell' 2 "bash -c '$merge --admin'"
 GH_FIXTURE_CHECKS="$pending" check 'pending checks' 2 "$merge"
 GH_FIXTURE_CHECKS="$pending" check 'checks read and merge chained' 2 "gh pr checks 42; $merge"
@@ -96,5 +126,23 @@ GH_FIXTURE_COMMENTS='{"comments":[]}' check 'first comment' 0 "$note"
 GH_FIXTURE_COMMENTS='{"comments":[]}' check 'two comments in one command' 2 "$note && $note"
 GH_FIXTURE_COMMENTS='' check 'unreadable comments allow' 0 "$note"
 GH_FIXTURE_SLOW=1 check 'slow GitHub allows a comment' 0 "$note"
+
+# A clock that runs fast stands in for a transcript too long to read in time.
+python3 -B - "$script" "$scratch/reviewed" <<'PYTHON'
+import itertools
+from pathlib import Path
+import runpy
+import sys
+from unittest.mock import patch
+
+guard = runpy.run_path(str(Path(sys.argv[1]).parent.parent / "lib" / "pr-merge-guard.py"))
+with patch.object(guard["time"], "monotonic", side_effect=itertools.count(0, 100)):
+    try:
+        guard["reviewed_since_commit"](sys.argv[2])
+    except guard["Refusal"]:
+        print("ok - a slow transcript read refuses")
+    else:
+        sys.exit("a slow transcript read must refuse")
+PYTHON
 
 HOOK_BYPASS_PR_MERGE_GUARD=1 check 'bypass' 0 "$merge --admin"

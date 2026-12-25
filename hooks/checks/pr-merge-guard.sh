@@ -28,25 +28,33 @@ if [ "${HOOK_BYPASS_PR_MERGE_GUARD:-0}" = "1" ]; then
   verdict_bypass "$HOOK_ID" "HOOK_BYPASS_PR_MERGE_GUARD=1"
 fi
 
-input="$(read_hook_stdin)"
+INPUT="$(read_hook_stdin)"
+# Most Bash calls name no gh: end them before the jq calls below.
+screen="${INPUT//\'/}"
+screen="${screen//\"/}"
+screen="${screen//\\/}"
+case "$screen" in
+  *gh*) ;;
+  *) verdict_allow "$HOOK_ID" "no gh command to check" ;;
+esac
 export HOOK_EVENT_NAME HOOK_TOOL_NAME
-HOOK_EVENT_NAME="$(json_get "$input" '.hook_event_name')"
-HOOK_TOOL_NAME="$(json_get "$input" '.tool_name')"
+HOOK_EVENT_NAME="$(json_get "$INPUT" '.hook_event_name')"
+HOOK_TOOL_NAME="$(json_get "$INPUT" '.tool_name')"
 [ "$HOOK_EVENT_NAME" = PreToolUse ] && [ "$HOOK_TOOL_NAME" = Bash ] ||
   verdict_bypass "$HOOK_ID" "not a Bash pre-tool event"
 
-screen="$(json_get "$input" '.tool_input.command')"
+screen="$(json_get "$INPUT" '.tool_input.command')"
 screen="${screen//\'/}"
 screen="${screen//\"/}"
 screen="${screen//\\/}"
 merge=0
 case "$screen" in
-  *gh*pr*merge* | *gh*api*pulls/*/merge*) merge=1 ;;
+  *gh*pr*merge* | *gh*api*merge* | *merge*gh*api*) merge=1 ;;
   *gh*pr*comment*) ;;
   *) verdict_allow "$HOOK_ID" "no pull request merge or comment to check" ;;
 esac
 
-if ! decision="$(printf '%s' "$input" | hook_python -S "$lib/pr-merge-guard.py" 2>/dev/null)"; then
+if ! decision="$(printf '%s' "$INPUT" | hook_python -S "$lib/pr-merge-guard.py" 2>/dev/null)"; then
   decision=""
 fi
 

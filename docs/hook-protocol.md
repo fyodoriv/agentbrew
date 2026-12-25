@@ -1788,6 +1788,35 @@ that follows the commit as a separate command still needs its own check.
   `evals/evals.json` in the same PR. Edits to existing skills without
   eval changes trigger a warning.
 
+## Guard hook budget
+
+Claude Code ignores a `PreToolUse` hook that passes its `timeout`, so the
+guarded action runs. A unit test with no time limit does not show this. One
+process start can cost 1 second or more on a busy managed Mac. A deny hook
+must finish well inside its timeout:
+
+- Keep the timeout at 15 seconds or more. Sync writes 15.
+- Start as few processes as possible. Read the input with one `jq` call, not
+  one per field. Do the rest in bash (`${var##*/}`, `[[ ]]`), and leave early
+  when the call is not relevant.
+- Keep the time in line with the size of the command. Never scan the whole
+  text again for each line or character. In bash 3.2, `${var//x/}` on a 20 KB
+  command takes far longer than the timeout; use `tr`.
+- End every folder walk on a relative path too. A walk that stops only at `/`
+  loops forever on `.`.
+
+`src/hooks/guard-budget.test.ts` runs every `block` guard of the manifest with
+relative paths, a compound command and a 20 KB command. Only recording shims are on `PATH`. A
+guard fails when it gives no decision before its timeout, or starts more
+processes than the budget. A few older guards have a higher number in
+`OVER_BUDGET`: lower it when you can, and never add one. When a guard needs a
+program that has no shim, add the program to `TOOLS`. The count leaves out a
+program that a script calls by absolute path, or after it sets its own `PATH`.
+
+A guard change counts as live only after `agentbrew sync` and a fresh
+`claude -p --debug hooks` run show `finished with status 0` for the hook, not
+`timed out`. In a [dispatcher](#hook-dispatcher) group, check the group's line.
+
 ## Check deployed hook scripts
 
 Run `agentbrew hooks verify --agent claude-code --json` to check the
@@ -2195,7 +2224,8 @@ See the README "Releases" section.
 1. Add or update the script under `hooks/checks/`.
 2. Add an adjacent `.test.sh` fixture that proves the intended verdict.
 3. Add the manifest entry with explicit `agents:` if the hook is not portable to
-   every hook-capable target.
+   every hook-capable target. A guard hook (`verdict: block` on `PreToolUse`) also meets the
+   [guard hook budget](#guard-hook-budget).
 4. Run:
 
    ```bash

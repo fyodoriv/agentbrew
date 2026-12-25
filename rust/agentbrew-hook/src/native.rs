@@ -329,6 +329,13 @@ pub fn answer(front: &Front, raw: &[u8], env: EnvFn, log: &Path) -> bool {
     }
 }
 
+/// Appends the runner's own row about `hook_id` to the decision log.
+pub fn record(hook_id: &str, decision: &Decision) {
+    if let Some(log) = log_path(&|name| std::env::var_os(name)) {
+        append_log(&log, &log_line(hook_id, decision, now_secs()));
+    }
+}
+
 /// `${HOOK_DECISIONS_LOG:-$HOME/.cache/agentbrew/hook-decisions.jsonl}`.
 fn log_path(env: EnvFn) -> Option<PathBuf> {
     let set = |name: &str| env(name).filter(|value| !value.is_empty());

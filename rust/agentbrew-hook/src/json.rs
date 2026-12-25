@@ -1,7 +1,7 @@
 //! A strict JSON reader for hook events.
 //!
 //! It keeps object keys and string values, which is all a native front reads.
-//! Numbers are checked but not kept. Any input that `jq` and Python
+//! A number is kept for the deadline's `timeout`. Any input that `jq` and Python
 //! could read in different ways (invalid UTF-8, a lone surrogate, text after
 //! the value) is an error, so the caller starts the hook script instead.
 
@@ -9,7 +9,7 @@
 pub enum Value {
     Null,
     Bool(bool),
-    Number,
+    Number(f64),
     Str(String),
     Array(Vec<Value>),
     Object(Vec<(String, Value)>),
@@ -142,6 +142,7 @@ impl Reader<'_> {
     }
 
     fn number(&mut self) -> Option<Value> {
+        let start = self.at;
         if self.peek() == Some(b'-') {
             self.at += 1;
         }
@@ -167,7 +168,8 @@ impl Reader<'_> {
                 return None;
             }
         }
-        Some(Value::Number)
+        let text = std::str::from_utf8(&self.bytes[start..self.at]).ok()?;
+        text.parse().ok().map(Value::Number)
     }
 
     fn hex4(&mut self) -> Option<u32> {
@@ -252,7 +254,7 @@ mod tests {
         let input = event.get("tool_input").unwrap();
         assert_eq!(text(input.get("command")), Some("git status"));
         assert_eq!(input.get("run_in_background"), Some(&Value::Bool(false)));
-        assert_eq!(input.get("timeout"), Some(&Value::Number));
+        assert_eq!(input.get("timeout"), Some(&Value::Number(5000.0)));
         assert!(matches!(event.get("list"), Some(Value::Array(items)) if items.len() == 3));
         assert_eq!(event.get("missing"), None);
     }

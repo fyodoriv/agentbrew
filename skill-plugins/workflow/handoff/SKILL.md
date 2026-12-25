@@ -3,7 +3,7 @@ name: handoff
 description: >
   Compact the current conversation into a handoff document so a fresh agent
   session can continue without losing context. Use when a long session is
-  ending, a context limit is close, or a coordinator chat has compacted 3 times.
+  ending, a context limit is close, or a coordinator chat is due for its handoff.
 argument-hint: "[what the next session will focus on]"
 ---
 
@@ -30,19 +30,18 @@ If the user passed an argument, treat it as a description of what the next sessi
 
 ## Coordinator chats
 
-A coordinator (a chat that runs workers) hands off after **3 compactions**. It
-does not wait for a full context. Count them with the command in `run-goal`
-`references/orca-workers.md` (Coordinator handoff), and follow the launch
-steps there.
+A coordinator (a chat that runs workers) hands off after **3 compactions**, but
+**never before it is 12 hours old**, unless the owner asks, or it cannot
+continue or rebuild its state from the goal contract and state file. A full
+context is not the trigger. Follow `run-goal` `references/orca-workers.md`
+(Coordinator handoff) to check and launch.
 
-Its handoff also lists:
+Keep the handoff under 8,000 characters. Put older detail in a second file that
+the fresh chat searches, not reads. Also list:
 
-- the goal contract path, the plan artifact, and the Orca Run id;
-- each open worker: dispatch id or terminal handle, worktree path, state, and
-  unsaved work;
-- the watchers and schedules to start again;
-- each approval, quoted with its scope. A one-time approval does not carry
-  over to the new chat.
+- the goal contract path, plan artifact, and Orca Run id;
+- each open worker: dispatch id or terminal handle, worktree, state, unsaved work;
+- watchers and schedules to restart;
+- each approval, quoted with its scope. One-time approvals do not carry over.
 
-Save it next to the goal contract when one exists, so it outlives the temp
-folder.
+Save it next to the goal contract when one exists, to outlive the temp folder.

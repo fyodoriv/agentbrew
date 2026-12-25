@@ -172,7 +172,7 @@ def gh_edit(words):
 def edits_assignee(words):
     """True when these words can change the caller's own assignment."""
     start = next((i for i, w in enumerate(words) if os.path.basename(w) == "gh" or w.startswith("$")), None)
-    if start is None or os.path.basename(words[0]) in ("echo", "printf"):
+    if start is None or os.path.basename(words[0]) in ("echo", "printf", "man"):
         return False
     rest = words[start + 1:]
     if "issue" not in rest or "edit" not in rest[rest.index("issue"):]:
@@ -192,7 +192,7 @@ def real_edits(commands, depth=0):
         words = command.words
         if edits_assignee(words):
             return True
-        for index, word in enumerate(words):
+        for index, word in enumerate(words[:200]):  # capped: repeated `eval` scans grow fast
             name = os.path.basename(word)
             if depth < 4 and (name in SHELLS or name == "eval"):
                 flag = next((i for i in range(index + 1, len(words))
@@ -202,6 +202,8 @@ def real_edits(commands, depth=0):
                 reader.read(" ".join(inner))
                 if real_edits(reader.top + reader.nested, depth + 1):
                     return True
+                if name == "eval":
+                    break  # its text already holds the later words
     return False
 
 
@@ -248,7 +250,7 @@ def slug(value):
     """The (host, owner/repo) that a --repo or GH_REPO value names."""
     match = None if "$" in value else SLUG.fullmatch(value)
     if not match:
-        raise Block("write the repository as a literal owner/repo, so the claim goes to the right one.")
+        raise Block(f"write the repository as a literal owner/repo and {PLAIN}")
     return match[1], match[2]
 
 
@@ -258,11 +260,11 @@ def issue_target(word, repo):
     if url:
         if repo and repo[1].lower() != url[2].lower():
             raise Block("the issue URL and --repo or GH_REPO name different repositories. Keep one.")
-        return url[1], url[2], url[3]
+        return url[1], url[2], str(int(url[3]))
     number = re.fullmatch(r"#?([0-9]+)", word)
     if not number:
-        raise Block("write the issue number as a literal in gh issue edit, so it can be claimed first.")
-    return (*(repo or (None, None)), number[1])
+        raise Block(f"write the issue number as a literal and {PLAIN}")
+    return (*(repo or (None, None)), str(int(number[1])))
 
 
 def backend(root):
@@ -351,7 +353,7 @@ def main():
         return 0
     added = values.get("--add-assignee", [])
     if any("$" in value for value in added + values.get("--remove-assignee", [])):
-        raise Block("write the assignee as a literal, so a claim of your own is not missed.")
+        raise Block(f"write the assignee as a literal and {PLAIN}")
     action = "claim" if "@me" in added else "release"
     base = str(event.get("session_id") or "")
     agent = event.get("agent_id")

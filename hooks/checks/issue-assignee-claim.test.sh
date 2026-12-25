@@ -181,6 +181,21 @@ free 86
 check "URL with a comment fragment" r \
   'gh issue edit https://github.com/o/r/issues/87#issuecomment-1 --add-assignee @me' 0 'you now hold #87'
 
+# Third review.
+check "a leading zero names the same issue" r 'gh issue edit 002 --add-assignee @me' 2 'another session holds this issue \(2:'
+check "claim by a for the zero case" a 'gh issue edit 0090 --add-assignee @me' 0 'you now hold #90 as'
+for command in 'gh issue edit "$n" --add-assignee @me' 'gh issue edit 91 --add-assignee "$who"' \
+  'gh -R "$R" issue edit 91 --add-assignee @me'; do
+  check "the refusal names the plain form: $command" r "$command" 2 'one plain command: \[cd'
+done
+check "man is no edit" r 'man gh issue edit 92 --add-assignee @me' 0 ''
+free 91 92
+long="$(printf 'eval %.0s' {1..5000})"
+start=$SECONDS
+check "a long eval chain ends in time" r "$long gh issue list --assignee @me" 0 ''
+if [ $((SECONDS - start)) -lt 8 ]; then PASS=$((PASS + 1)); else
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("eval chain took $((SECONDS - start))s"); fi
+
 out="$(printf '{"tool_input":{"command":"gh issue edit 8 --add-assignee @me"},"session_id":"b","cwd":"%s"}' "$REPO" |
   HOOK_BYPASS_ISSUE_ASSIGNEE_CLAIM=1 TASK_CLAIM_SKILL_DIR="$SKILL" bash "$SCRIPT" 2>&1)"
 if [ "$?" = 0 ] && ! grep -q additionalContext <<<"$out"; then PASS=$((PASS + 1)); else

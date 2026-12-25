@@ -9,7 +9,7 @@ description: >
   loop so a single run catches your own regressions before the human (or CI)
   does. Use whenever writing or modifying code in a TS/React repo. Don't use
   for non-JS/TS repos (graceful skip), pure styling work (use ui-ux-rankings or
-  hallmark), or PR review of someone else's code (use requesting-code-review).
+  hallmark, if installed), or PR review of someone else's code (use requesting-code-review, if installed).
 ---
 
 ## Role
@@ -416,9 +416,9 @@ audits for legitimate reasons.
 
 - **`ui-ux-rankings`** — measure and fix a page's UI and UX after this skill
   flags a styling-shaped issue.
-- **`hallmark`** — design direction for new pages.
+- **`hallmark`** (if installed) — design direction for new pages.
 - **`systematic-debugging`** — when an audit fires and you can't tell why.
-- **`requesting-code-review`** — review before merge.
+- **`requesting-code-review`** (if installed) — review before merge.
 
 ## Quick reference
 

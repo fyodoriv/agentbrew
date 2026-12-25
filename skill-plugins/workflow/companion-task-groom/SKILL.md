@@ -34,7 +34,7 @@ Highlights:
 - **You may NOT reorder tasks.** Priority order matters to the worker.
 - **You may append** new P3 tasks via atomic `printf >>` style.
 - **You may overwrite `TASKS-AUDIT.md`** if the project uses it (e.g.
-  the `sweep` skill conventions).
+  the `sweep` skill conventions, if installed).
 - Skip the lane entirely if the worker's active list contains
   `TASKS.md` — the worker is editing it now and an append might race.
 
@@ -190,15 +190,15 @@ multi-line appends.
 
 ### Step 6: Write the audit detail to disk (optional)
 
-This step ONLY applies if the project also uses the `sweep` skill —
+This step ONLY applies if the project also uses the `sweep` skill, if installed —
 i.e. `TASKS-AUDIT.md` exists in the repo root, or `README.md` /
-`AGENTS.md` references the file. The `sweep` skill treats
+`AGENTS.md` references the file. The `sweep` skill, if installed, treats
 `TASKS-AUDIT.md` as a per-session staging buffer that gets drained
 into `TASKS.md` P3 at session end. When both skills are in play,
 companion-task-groom feeds findings into that same buffer instead
 of inlining them in the grooming task's Details.
 
-If `sweep` is not used in this repo (no `TASKS-AUDIT.md`, no README
+If `sweep` (if installed) is not used in this repo (no `TASKS-AUDIT.md`, no README
 mention), put all findings inline in the grooming task per Step 5
 and skip this step entirely.
 
@@ -210,7 +210,7 @@ format:
 
 > Staging buffer from `companion-task-groom` on <YYYY-MM-DD>.
 > The companion-researcher umbrella drains this into TASKS.md P3 at
-> session end if the `sweep` convention is active here.
+> session end if the `sweep` convention (if installed) is active here.
 
 ## P3
 

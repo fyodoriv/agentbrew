@@ -118,4 +118,4 @@ in the report.
 - Prompting best practices: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices
 - Claude Code changelog: https://code.claude.com/docs/en/changelog
 - Community: `obra/superpowers` (`writing-skills`), `anthropics/skills`
-  (`skill-creator`), and curated awesome-claude-code lists.
+  (`skill-creator`) if installed, and curated awesome-claude-code lists.

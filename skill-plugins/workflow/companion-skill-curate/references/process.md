@@ -52,7 +52,7 @@ extract_frontmatter() {
 declare -A CLUSTERS=(
   [fuzzing]='(libfuzz|afl|cargo-fuzz|atheris|ruzzy|libafl|ossfuzz|harness-writing|fuzzing-dictionary)'
   [security-scan]='(codeql|semgrep|trailmark|substrate-vuln|solana-vuln|cosmos-vuln|cairo-vuln|algorand-vuln|ton-vuln)'
-  [skill-authoring]='(skill-improver|designing-workflow-skills|skill-creator|writing-skills)'
+  [skill-authoring]='(skill-improver|designing-workflow-skills|skill-creator|writing-skills)'  # matched only when installed
   [git-and-pr]='(gh-cli|git-workflow|git-diagnose-codebase|pr-comments|second-opinion)'
   [orchestration]='(orchestrator-|minsky|pipeline-ops|run-healthy-pipelines)'
   [crypto-protocol]='(crypto-protocol-diagram|mermaid-to-proverif|constant-time|wycheproof|zeroize-audit)'
@@ -76,7 +76,7 @@ done
 
 For clusters larger than 3, list them and judge whether the cluster
 has a clear "primary" skill the others should defer to (e.g.
-Anthropic `skill-creator` (from `anthropics/skills`) and Superpowers `writing-skills` are the upstream lifecycle skills).
+Anthropic `skill-creator` (from `anthropics/skills`) and Superpowers `writing-skills`, if installed, are the upstream lifecycle skills).
 File TASKS.md entries proposing one of:
 
 - **Merge**: two skills that should be one (e.g. `agentbrew-add-skill`

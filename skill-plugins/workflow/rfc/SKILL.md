@@ -4,7 +4,7 @@ description: >
   Writes RFC documents following the 9-section structure with POC branch workflow.
   Covers authoring, code listings, Google Docs compatibility, and final
   verification. Don't use for iterating on existing RFCs or processing
-  reviewer feedback (use receiving-code-review).
+  reviewer feedback (use receiving-code-review, if installed).
 ---
 
 ## When to invoke

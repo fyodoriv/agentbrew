@@ -63,7 +63,7 @@ Star counts are rough, taken from the GitHub API on 2026-10-16. Rank by fit, not
 |---|---|---|
 | [obra/superpowers](https://github.com/obra/superpowers) | very high | TDD, verification-before-completion, and dated plans → Agentfile skills, `plan` issues |
 | [anthropics/skills](https://github.com/anthropics/skills) | 180k | `skills/<name>/SKILL.md` + `scripts/` + `references/` |
-| [github/spec-kit](https://github.com/github/spec-kit) | 140k | a constitution of fixed rules → VISION non-goals plus AGENTS rules; use `spec-driven-development` for big features |
+| [github/spec-kit](https://github.com/github/spec-kit) | 140k | a constitution of fixed rules → VISION non-goals plus AGENTS rules; use `spec-driven-development`, if installed, for big features |
 | [agentsmd/agents.md](https://github.com/agentsmd/agents.md) | 25k | one root file; nested files in subpackages |
 | [Fission-AI/OpenSpec](https://github.com/Fission-AI/OpenSpec) | 70k | specs as current truth plus per-change folders; worth adopting when a repo grows |
 | [humanlayer/12-factor-agents](https://github.com/humanlayer/12-factor-agents) | 27k | own your prompts and your context window → `prompts/`, `config/models.yaml` |

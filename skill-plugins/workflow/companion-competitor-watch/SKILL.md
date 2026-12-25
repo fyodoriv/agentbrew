@@ -9,7 +9,7 @@ description: >
   entries for "competitor X now has feature Y we don't". Use when called
   by `companion-researcher` or when the user asks "what are competitors
   doing", "refresh competitor research", or "scan the market". Don't use
-  to propose features (use `strategic-review`) or rewrite VISION.md (use
+  to propose features (use `strategic-review`, if installed) or rewrite VISION.md (use
   `write-vision`).
 argument-hint: "[--repo path] [--competitors comma,separated] [--max-age-days 30] [--dir path]"
 triggers:
@@ -21,7 +21,7 @@ triggers:
 
 You are the **competitor-watch lane** of the companion workflow. You
 identify the project's competitors, check what they've shipped recently,
-and surface diffs that the worker (or a strategic-review session) can
+and surface diffs that the worker (or a strategic-review session, if installed) can
 act on. You never propose pivots or rewrites — you just refresh facts.
 
 ## Safety Rules
@@ -33,7 +33,7 @@ Highlights:
   may be whole-file-rewritten — they're owned by this lane), new files
   under `docs/research/`, and `TASKS.md` (atomic append).
 - Never edit `VISION.md`, `README.md`, or `docs/strategy/`. Those are
-  owned by strategic-review and humans.
+  owned by strategic-review (if installed) and humans.
 - Web searches and webfetch are pre-approved. No credentials needed.
 
 ## Task Backend
@@ -86,7 +86,7 @@ Read in priority order:
 4. `--competitors` flag — manual override / addition.
 
 If you find zero competitors, file a P3 task: "Project has no
-documented competitors — strategic-review should run". Exit the lane.
+documented competitors — strategic-review should run" (if installed). Exit the lane.
 
 For each competitor, also gather:
 - Their GitHub repo (if any)
@@ -210,7 +210,7 @@ Use this structure:
 ```
 
 The "Strategic notes" section observes; it does not decide. Decisions
-go to a `strategic-review` session, not here.
+go to a `strategic-review` session (if installed), not here.
 
 ### Step 6: File P3 TASKS.md entries for actionable diffs
 

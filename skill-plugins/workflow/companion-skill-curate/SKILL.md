@@ -13,7 +13,7 @@ description: >
   "any duplicate skills", "what skills should we add", or "check for
   skill updates". Don't use to install skills directly (use
   `agentbrew-add-skill`), create or improve skills from scratch (use
-  Anthropic `skill-creator` or Superpowers `writing-skills`).
+  Anthropic `skill-creator` or Superpowers `writing-skills`, if installed).
 argument-hint: "[--workspace path] [--scope inventory|duplicates|updates|discovery|all] [--max-discovery 5]"
 triggers:
   - user

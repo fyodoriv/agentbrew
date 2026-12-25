@@ -8,8 +8,8 @@ description: >
   before anything is posted. Use when the user says "review PR 123", "review
   this pull request", "re-review", "/review-pr", or "why is this PR red". Don't
   use for checking your own work before you merge it (use
-  requesting-code-review) or for answering review feedback on your own PR (use
-  receiving-code-review).
+  requesting-code-review, if installed) or for answering review feedback on your own PR (use
+  receiving-code-review, if installed).
 argument-hint: "<PR URL or number> [owner/repo]"
 ---
 
@@ -189,5 +189,5 @@ file.
 
 - [references/draft-judge.md](references/draft-judge.md): the same judge for
   every message an agent drafts as the user (chat, DM, thread reply, comment).
-- `requesting-code-review`: send a reviewer over your own work before merge.
-- `receiving-code-review`: answer review feedback on your own PR.
+- `requesting-code-review` (if installed): send a reviewer over your own work before merge.
+- `receiving-code-review` (if installed): answer review feedback on your own PR.

@@ -1,6 +1,6 @@
 ---
 name: competitor-spot-check
-description: Search the current repo's `competitors/` and `docs/competition/` directories for prior art on a proposed feature, before filling the `Competitor prior art` field in a PR body or before proposing the feature at all. Use when about to propose a feature, when filling a PR's `## Vision trace` block, when reviewing a PR that lacks a citation, or when a user mentions "have competitors shipped this." Don't use for general competitive analysis (that's `strategic-review`) or for adding a new competitor to the corpus (that's `companion-competitor-watch`).
+description: Search the current repo's `competitors/` and `docs/competition/` directories for prior art on a proposed feature, before filling the `Competitor prior art` field in a PR body or before proposing the feature at all. Use when about to propose a feature, when filling a PR's `## Vision trace` block, when reviewing a PR that lacks a citation, or when a user mentions "have competitors shipped this." Don't use for general competitive analysis (that's `strategic-review`, if installed) or for adding a new competitor to the corpus (that's `companion-competitor-watch`).
 ---
 
 # competitor-spot-check
@@ -22,7 +22,7 @@ It pairs with `companion-competitor-watch` (which authors new competitor entries
 - User asks "have competitors shipped X" / "is there prior art for Y"
 
 **No:**
-- General "what do competitors do" questions — use `strategic-review` for that
+- General "what do competitors do" questions — use `strategic-review` for that, if installed
 - Adding a new competitor doc — use `companion-competitor-watch`
 - Reading the existing corpus end-to-end — just `cat docs/competition/*.md`
 

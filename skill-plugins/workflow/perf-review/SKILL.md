@@ -3,10 +3,10 @@ name: perf-review
 description: >
   Find the slowest recurring agent steps and turn real speedups into tasks.
   Reads the agentbrew perf log (`agent-perf.mjs report`) and, for tokens and
-  hours, the session-report analyzer. Use when the perf-task-review Stop hook
+  hours, the session-report analyzer (when installed). Use when the perf-task-review Stop hook
   asks for a "Time review", at the end of a long task, in /tooling-checkup,
   or when the user asks "what took longest" or "what can we speed up".
-  Don't use for token or cost questions alone (use session-report) or for
+  Don't use for token or cost questions alone (use session-report, if installed) or for
   context size (use context-budget).
 ---
 
@@ -46,7 +46,7 @@ For tokens, cache hits, cost, and active hours per project, use the
 `session-report` skill's analyzer when it is installed:
 
 ```bash
-node ~/.claude/skills/session-report/analyze-sessions.mjs --json --since 7d
+node ~/.claude/skills/session-report/analyze-sessions.mjs --json --since 7d  # only when installed
 ```
 
 Field meanings and counting rules: agentbrew `docs/agent-perf.md`.

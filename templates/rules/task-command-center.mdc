@@ -15,7 +15,7 @@ Minimum sequence:
 1. **`load-project-context`** in each repo you will touch.
 2. **Intake** → `SYNC-STATUS.md`, `LINKS.md`, Slack/Jira/Drive mirrors.
 3. **Command-center worktree** → `~/apps/{repo}-command-center` on `docs/{project}-command-center`; draft **DO NOT MERGE** PR.
-4. **Plan** → `plans/implementation-plan.md` per assigned ticket. Read `writing-plans` and `task-command-center` → `references/implementation-plan-template.md`; lead with overall goal/vision and alternatives, distinguish facts from proposals, and give every numbered task a Why, dependencies/parallelism, acceptance evidence, and verification.
+4. **Plan** → `plans/implementation-plan.md` per assigned ticket. Read `writing-plans` (if installed) and `task-command-center` → `references/implementation-plan-template.md`; lead with overall goal/vision and alternatives, distinguish facts from proposals, and give every numbered task a Why, dependencies/parallelism, acceptance evidence, and verification.
 5. **Dry run** → separate `~/apps/{repo}-dry-run` worktree; log in `plans/dry-run-log.md`.
 6. **Execute** → main checkout feature branches with repo delivery and verification skills.
 

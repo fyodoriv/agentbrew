@@ -11,6 +11,7 @@ import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 import { fixDeprecatedMemoryServerArgs } from "./mcp/mcpm-hygiene.js";
 import { MEMORY_MANAGED_SERVER_NAME, MEMORY_MANAGED_SOURCE } from "./memory/constants.js";
 import { SHARED_RULES_PATH } from "./paths.js";
+import { parseSkillsOff, SkillsOffShapeError, serializeSkillsOff } from "./skills-off.js";
 import { loadState, requireState } from "./state.js";
 import type { AgentBrewState, McpServer, Source } from "./types.js";
 import { expandHome } from "./utils.js";
@@ -56,6 +57,8 @@ interface AgentfileWarning {
 export interface Agentfile {
   mcp?: AgentfileMcpEntry[];
   skills?: string[];
+  /** Skills sync deploys nowhere: folder name to the reason it is off. See src/skills-off.ts. */
+  skillsOff?: Record<string, string>;
   /** Local folders whose scanned skills, including future additions, all deploy. */
   skillDirectories?: string[];
   sources?: string[];
@@ -141,6 +144,14 @@ function parseAgentfileHooks(raw: unknown[]): AgentfileHookEntry[] {
   return hooks;
 }
 
+/** YAML parser messages can quote file content, so only our own are printed. */
+function printParseFailure(path: string, error: unknown): void {
+  console.error(chalk.red("\n✗ Failed to parse Agentfile: invalid or unreadable policy"));
+  console.error(chalk.dim(`  File: ${path}`));
+  const hint = error instanceof SkillsOffShapeError ? error.message : "Fix the YAML syntax and try again.";
+  console.error(chalk.dim(`  ${hint}\n`));
+}
+
 /** Find and load an Agentfile from a directory. Returns undefined if none found or malformed. */
 export function loadAgentfile(directory: string): Agentfile | undefined {
   for (const name of AGENTFILE_NAMES) {
@@ -149,10 +160,8 @@ export function loadAgentfile(directory: string): Agentfile | undefined {
       try {
         const content = readFileSync(path, "utf-8");
         return parseAgentfile(content);
-      } catch {
-        console.error(chalk.red("\n✗ Failed to parse Agentfile: invalid or unreadable policy"));
-        console.error(chalk.dim(`  File: ${path}`));
-        console.error(chalk.dim(`  Fix the YAML syntax and try again.\n`));
+      } catch (error) {
+        printParseFailure(path, error);
         return undefined;
       }
     }
@@ -237,6 +246,7 @@ export function parseAgentfile(content: string): Agentfile {
         ) as AgentfileMcpEntry[])
       : undefined,
     skills: Array.isArray(raw.skills) ? raw.skills.map(String) : undefined,
+    skillsOff: parseSkillsOff(raw),
     skillDirectories: parseStringList(raw.skillDirectories),
     sources: Array.isArray(raw.sources) ? raw.sources.map(String) : undefined,
     commands: Array.isArray(raw.commands) ? raw.commands.map(String) : undefined,
@@ -309,10 +319,8 @@ export function loadAgentfileFromPath(filePath: string): Agentfile | undefined {
   try {
     const content = readFileSync(filePath, "utf-8");
     return parseAgentfile(content);
-  } catch {
-    console.error(chalk.red("\n✗ Failed to parse Agentfile: invalid or unreadable policy"));
-    console.error(chalk.dim(`  File: ${filePath}`));
-    console.error(chalk.dim(`  Fix the YAML syntax and try again.\n`));
+  } catch (error) {
+    printParseFailure(filePath, error);
     return undefined;
   }
 }
@@ -480,6 +488,7 @@ function serializableAgentfile(agentfile: Agentfile): Record<string, unknown> {
   if (agentfile.excludeAgents?.length) output.excludeAgents = agentfile.excludeAgents;
   if (agentfile.mcp?.length) output.mcp = agentfile.mcp;
   if (agentfile.skills?.length) output.skills = agentfile.skills;
+  serializeSkillsOff(agentfile.skillsOff, output);
   serializeSkillDirectories(agentfile, output);
   if (agentfile.sources?.length) output.sources = agentfile.sources;
   if (agentfile.commands?.length) output.commands = agentfile.commands;
@@ -513,6 +522,7 @@ export function mergeAgentfiles(filePaths: string[]): string {
     const { agentfile, baseDir } = readAgentfileForMerge(filePath);
     merged.mcp = mergeMcpEntries(merged.mcp, agentfile.mcp);
     merged.skills = mergeStringEntries(merged.skills, agentfile.skills);
+    if (agentfile.skillsOff) merged.skillsOff = { ...merged.skillsOff, ...agentfile.skillsOff };
     merged.skillDirectories = mergeStringEntries(merged.skillDirectories, agentfile.skillDirectories, (value) =>
       normalizeSourceDirEntry(value, baseDir),
     );
@@ -711,6 +721,7 @@ export function generateAgentfile(): string | undefined {
     ),
   ];
   serializeSkillDirectories({ skillDirectories }, agentfile);
+  serializeSkillsOff(state.skillsOff, agentfile);
 
   // Check if all recommended items are installed — emit shorthand if so
   const recommendedSkills = catalog.skills.filter((s) => s.recommended).map((s) => s.name);

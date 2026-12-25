@@ -12,7 +12,8 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { stripVTControlCharacters } from "node:util";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { generateAgentfile, mergeAgentfiles, parseAgentfile } from "../agentfile.js";
 import { applyAgentfile } from "../agentfile-apply.js";
 import { loadManifest } from "../manifest.js";
@@ -360,5 +361,144 @@ describe("Agentfile skillDirectories", () => {
     skill(f.root, "first-local-fixture");
     await syncSkills({ quiet: true });
     for (const host of hosts) expect(readlinkSync(linked(host, "first-local-fixture"))).toBe(f.first);
+  });
+});
+
+describe("Agentfile skillsOff", () => {
+  function apply(owner: string, root: string, off: string, authoritative = true): void {
+    writeFileSync(join(owner, "Agentfile.yaml"), `skillDirectories: ${JSON.stringify([root])}\n${off}`);
+    applyAgentfile(owner, { quiet: true, authoritative });
+  }
+  const offLine = "skillsOff:\n  first-local-fixture: no use in 28 days\n";
+  const present = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
+  it("removes the deployed links and restores them when the line is deleted", async () => {
+    const f = fixture();
+    skill(f.root, "second-local-fixture");
+    apply(f.owner, f.root, "");
+    await syncSkills({ quiet: true });
+    // A link another installer made through ~/.agents/skills.
+    const chained = linked(".claude", "first-local-fixture");
+    unlinkSync(chained);
+    symlinkSync("../../.agents/skills/first-local-fixture", chained);
+    // That installer wrote no agentbrew receipt.
+    rmSync(join(homedir(), ".config/agentbrew/manifest.json"));
+
+    apply(f.owner, f.root, offLine);
+    await syncSkills({ quiet: true });
+    for (const host of [".claude", ".codex", ".agents"]) {
+      expect(present(linked(host, "first-local-fixture"))).toBe(false);
+      expect(present(linked(host, "second-local-fixture"))).toBe(true);
+    }
+
+    apply(f.owner, f.root, "skillsOff:\n");
+    await syncSkills({ quiet: true });
+    expect(readlinkSync(linked(".claude", "first-local-fixture"))).toBe(f.first);
+    expect(loadState()?.skillsOff).toBeUndefined();
+  });
+
+  it("removes a link that has no receipt and keeps a folder it did not make", async () => {
+    const f = fixture();
+    apply(f.owner, f.root, "");
+    await syncSkills({ quiet: true });
+    rmSync(join(homedir(), ".config/agentbrew/manifest.json"), { force: true });
+    const own = linked(".codex", "first-local-fixture");
+    unlinkSync(own);
+    skill(join(homedir(), ".codex", "skills"), "first-local-fixture");
+
+    apply(f.owner, f.root, offLine);
+    const output = await syncOutput();
+    expect(output).toContain(`skillsOff: first-local-fixture is still at ${own}`);
+    expect(present(linked(".claude", "first-local-fixture"))).toBe(false);
+    expect(lstatSync(own).isDirectory()).toBe(true);
+  });
+
+  it("names the skills an Agentfile turns on again", () => {
+    const f = fixture();
+    apply(f.owner, f.root, offLine);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // Entries that are not indented leave `skillsOff:` empty.
+      apply(f.owner, f.root, "skillsOff:\nfirst-local-fixture: no use in 28 days\n");
+      expect(warn.mock.calls.join("\n")).toContain("skillsOff: turning on again: first-local-fixture");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps the list when an additive project Agentfile has none", () => {
+    const f = fixture();
+    apply(f.owner, f.root, offLine);
+    apply(f.owner, f.root, "", false);
+    expect(loadState()?.skillsOff).toEqual({ "first-local-fixture": "no use in 28 days" });
+  });
+
+  /** Everything one sync prints, on any console stream. */
+  async function syncOutput(options: { dryRun?: boolean } = {}): Promise<string> {
+    const lines: string[] = [];
+    const spies = (["log", "warn", "error"] as const).map((stream) =>
+      vi.spyOn(console, stream).mockImplementation((...args: unknown[]) => {
+        lines.push(args.join(" "));
+      }),
+    );
+    try {
+      await syncSkills(options);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    return stripVTControlCharacters(lines.join("\n"));
+  }
+
+  it("accepts a list of names", async () => {
+    const f = fixture();
+    apply(f.owner, f.root, "skillsOff:\n  - first-local-fixture\n");
+    await syncSkills({ quiet: true });
+    expect(loadState()?.skillsOff).toEqual({ "first-local-fixture": "no reason given" });
+    expect(present(linked(".claude", "first-local-fixture"))).toBe(false);
+  });
+
+  it.each([
+    "skillsOff: first-local-fixture\n",
+    "skillsOff:\n  - first-local-fixture: why\n",
+    "skillsOff: 3\n",
+  ])("keeps the previous list and reports another shape: %j", (bad) => {
+    const f = fixture();
+    apply(f.owner, f.root, offLine);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      apply(f.owner, f.root, bad);
+      expect(errors.mock.calls.join("\n")).toContain("skillsOff");
+    } finally {
+      errors.mockRestore();
+    }
+    expect(loadState()?.skillsOff).toEqual({ "first-local-fixture": "no use in 28 days" });
+    expect(() => mergeAgentfiles([join(f.owner, "Agentfile.yaml")])).toThrow("skillsOff");
+  });
+
+  it("warns about an off name that matches no skill", async () => {
+    const f = fixture();
+    apply(f.owner, f.root, "skillsOff:\n  First-Local-Fixture: why\n  frist-typo: why\n");
+    const output = await syncOutput();
+    expect(output).toContain("skillsOff: frist-typo matches no skill");
+    expect(output).not.toContain("First-Local-Fixture matches no skill");
+  });
+
+  it("names the skills a dry run would turn off", async () => {
+    const f = fixture();
+    apply(f.owner, f.root, offLine);
+    expect(await syncOutput({ dryRun: true })).toContain("skillsOff: would turn off first-local-fixture");
+  });
+
+  it("survives an Agentfile merge and generate", () => {
+    const f = fixture();
+    const base = join(f.owner, "base.yaml");
+    const overlay = join(f.owner, "overlay.yaml");
+    writeFileSync(base, "skillsOff:\n  one: old\n  two: kept\n");
+    writeFileSync(overlay, "skillsOff:\n  one: new\n");
+    expect(parseAgentfile(mergeAgentfiles([base, overlay])).skillsOff).toEqual({ one: "new", two: "kept" });
+    apply(f.owner, f.root, offLine);
+    expect(parseAgentfile(generateAgentfile() ?? "").skillsOff).toEqual({
+      "first-local-fixture": "no use in 28 days",
+    });
   });
 });

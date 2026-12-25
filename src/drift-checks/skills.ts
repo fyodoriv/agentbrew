@@ -5,6 +5,7 @@ import { filterReadsFromAgents } from "../core/agents.js";
 import { logSkipped } from "../core/logger.js";
 import { isUserModified, loadManifest, type Manifest } from "../manifest.js";
 import { validateAllSkills } from "../skills/validate.js";
+import { offSkillKeys } from "../skills-off.js";
 import { loadState } from "../state.js";
 import { findSkillCopies, type SkillCopy } from "../sync/skills-sync.js";
 import { AGENT_DEFINITIONS, VENDOR_NEUTRAL_SKILLS_DIR } from "../types.js";
@@ -47,7 +48,8 @@ function checkMissingSkills(): DriftItem[] {
   // Only check local sources — remote (github/url) sources are managed by the skills CLI
   // and are always-fresh; there is no local snapshot to drift-check against.
   const localSources = getStateSources(state).filter((s) => s.type === "local");
-  const installedSkills = localSources.flatMap((s) => s.skillsInstalled);
+  const off = offSkillKeys(state);
+  const installedSkills = localSources.flatMap((s) => s.skillsInstalled).filter((n) => !off.has(n.toLowerCase()));
   if (installedSkills.length === 0) return drift;
 
   const detectedAgents = state.agents.filter((agent) => agent.detected);

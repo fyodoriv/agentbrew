@@ -604,6 +604,50 @@ describe("status skills section", () => {
   });
 });
 
+describe("status with skillsOff", () => {
+  function arrange() {
+    mockLoadState.mockReturnValue({
+      agents: [],
+      sources: [],
+      skillsOff: { "off-one": "no use in 28 days", "typo-name": "why" },
+    } as unknown as ReturnType<typeof loadState>);
+    mockGetSkillSources.mockReturnValue([
+      { label: "fixture", path: "/s", scanner: () => ["/s/kept-one", "/s/off-one"] },
+    ]);
+  }
+  async function output(options: { verbose: boolean }): Promise<string> {
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      lines.push(args.join(" "));
+    });
+    try {
+      await status(options);
+    } finally {
+      spy.mockRestore();
+    }
+    return stripVTControlCharacters(lines.join("\n"));
+  }
+
+  it("does not count an off skill as installed", async () => {
+    arrange();
+    expect(await output({ verbose: false })).toContain("1 in library across 1 sources");
+  });
+
+  it("lists an off skill only as off, and marks a name no source has", async () => {
+    arrange();
+    const text = await output({ verbose: true });
+    expect(text).toContain("Skills (1)");
+    expect(text).not.toMatch(/fixture: .*off-one/);
+    expect(text).toContain("off-one — no use in 28 days");
+    expect(text).toContain("typo-name — why (matches no skill)");
+  });
+
+  it("leaves an off skill out of the status data", () => {
+    arrange();
+    expect(collectStatusData()?.skills).toEqual([{ source: "fixture", names: ["kept-one"] }]);
+  });
+});
+
 describe("status commands section", () => {
   function makeBasicState() {
     return {

@@ -142,6 +142,19 @@ describe("cross-workspace merge conflicts", () => {
     expect(merged.mcp).toEqual([{ name: "db", command: "db-base" }]);
   });
 
+  it("takes skillsOff from the base only, so a repo cannot turn a skill off", () => {
+    writeRepo("tooling", "api", "skillsOff:\n  repo-skill: why\nskills: [x]\n");
+    const workspaces = discoverWorkspaces([{ name: "tooling", root: join(scratch, "tooling") }]);
+    const out = join(scratch, "out.yaml");
+    writeWorkspaceAgentfile(undefined, workspaces, out);
+    expect(readYaml(out)).toEqual({ skills: ["x"] });
+
+    const base = join(scratch, "Agentfile.yaml");
+    writeFileSync(base, "skillsOff:\n  base-skill: why\n");
+    writeWorkspaceAgentfile(base, workspaces, out);
+    expect(readYaml(out).skillsOff).toEqual({ "base-skill": "why" });
+  });
+
   it("keeps repo-scoped task backend fields out unless the base sets them", () => {
     writeRepo("tooling", "api", "task_backend: github-issues\nrepo: o/api\nproject: 3\nskills: [x]\n");
     const workspaces = discoverWorkspaces([{ name: "tooling", root: join(scratch, "tooling") }]);

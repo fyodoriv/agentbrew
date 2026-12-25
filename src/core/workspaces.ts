@@ -192,6 +192,9 @@ export function writeWorkspaceAgentfile(
   for (const field of REPO_SCOPED_FIELDS) {
     if (base?.[field] === undefined) delete output[field];
   }
+  // A repo never turns a skill off for the whole machine.
+  if (base?.skillsOff) output.skillsOff = base.skillsOff;
+  else delete output.skillsOff;
   const expanded = expandHome(outputPath);
   mkdirSync(dirname(expanded), { recursive: true });
   writeFileAtomicSync(

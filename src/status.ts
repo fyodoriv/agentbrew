@@ -29,7 +29,8 @@ import {
 import { findOrcaMcpDuplicates, orcaMcpWarningLines } from "./mcp/orca-ownership.js";
 import { COMMANDS_DIR } from "./paths.js";
 import { inspectNativePublicationStatus, type NativePublicationStatus } from "./plugins/native-publication-lock.js";
-import { getStatePath, requireState } from "./state.js";
+import { matchOffNames, offSkillKeys } from "./skills-off.js";
+import { getStatePath, loadState, requireState } from "./state.js";
 import { type AutoRepairDescription, describeAutoRepair, probeAutoRepairHealth } from "./sync/auto-repair-health.js";
 import {
   getCanonicalInstructionsPath,
@@ -134,12 +135,18 @@ function computeInstructionsStatus(): StatusData["instructions"] {
   return { targets: targets.length, upToDate, outOfDate, notDeployed, kept };
 }
 
+/** Skill paths without the ones `skillsOff:` turns off. */
+function onSkillPaths(paths: string[], off: ReadonlySet<string>): string[] {
+  return paths.filter((path) => !off.has(basename(path).toLowerCase()));
+}
+
 function collectSkillsData(): StatusData["skills"] {
   const skills: StatusData["skills"] = [];
   try {
     const skillSources = getSkillSources();
+    const off = offSkillKeys(loadState());
     for (const source of skillSources) {
-      const found = source.scanner(source.path);
+      const found = onSkillPaths(source.scanner(source.path), off);
       if (found.length > 0) {
         skills.push({ source: source.label, names: found.map((s) => basename(s)).sort() });
       }
@@ -188,9 +195,10 @@ function collectCommandsInfo(): StatusData["commands"] {
 function countDeployedSkills(): { unique: number; sources: number; localCount: number } {
   try {
     const skillSources = getSkillSources();
+    const off = offSkillKeys(loadState());
     const scannedSources = skillSources.map((s) => ({
       label: s.label,
-      skillPaths: s.scanner(s.path),
+      skillPaths: onSkillPaths(s.scanner(s.path), off),
     }));
     const { skills, bySource } = collectSkills(scannedSources);
     const unique = skills.size;
@@ -491,27 +499,38 @@ function printVerboseSkillsSection(): void {
     logSkipped("status/getSkillSources", e);
     return;
   }
+  const off = offSkillKeys(loadState());
+  const scanned = skillSources.map((source) => ({ label: source.label, paths: source.scanner(source.path) }));
+  const listed = scanned.map((source) => ({ label: source.label, paths: onSkillPaths(source.paths, off) }));
   let totalSkills = 0;
   const sourceBreakdown: string[] = [];
-  for (const source of skillSources) {
-    const skills = source.scanner(source.path);
-    if (skills.length > 0) {
-      totalSkills += skills.length;
-      sourceBreakdown.push(`${skills.length} from ${source.label}`);
+  for (const source of listed) {
+    if (source.paths.length > 0) {
+      totalSkills += source.paths.length;
+      sourceBreakdown.push(`${source.paths.length} from ${source.label}`);
     }
   }
   console.log(
     `${chalk.bold("\nSkills")} (${totalSkills})${sourceBreakdown.length > 0 ? chalk.dim(` — ${sourceBreakdown.join(", ")}`) : ""}\n`,
   );
-  if (totalSkills === 0) {
-    console.log("  (none)");
-    return;
-  }
-  for (const source of skillSources) {
-    const skills = source.scanner(source.path);
-    if (skills.length === 0) continue;
-    const names = skills.map((s) => basename(s)).sort();
+  if (totalSkills === 0) console.log("  (none)");
+  for (const source of listed) {
+    if (source.paths.length === 0) continue;
+    const names = source.paths.map((s) => basename(s)).sort();
     console.log(`  ${source.label}: ${chalk.dim(formatPreview(names))}`);
+  }
+  printSkillsOff(scanned.flatMap((source) => source.paths.map((path) => basename(path))));
+}
+
+/** Every off skill with its reason, so a person or agent can turn one on. */
+function printSkillsOff(skillNames: string[]): void {
+  const off = Object.entries(loadState()?.skillsOff ?? {});
+  if (off.length === 0) return;
+  console.log(`\n  Off (${off.length}): ${chalk.dim("delete the line under skillsOff: in your Agentfile, then sync")}`);
+  const unmatched = new Set(matchOffNames(loadState(), skillNames).unmatched);
+  for (const [name, reason] of off) {
+    const note = unmatched.has(name) ? " (matches no skill)" : "";
+    console.log(`    ${name} ${chalk.dim(`— ${reason}${note}`)}`);
   }
 }
 

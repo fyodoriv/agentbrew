@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { MEMORY_UVX_ARGS } from "./constants.js";
+import { homedir } from "node:os";
+import { MEMORY_UVX_ARGS, memoryUvCacheDir } from "./constants.js";
 import { acquireMemoryDbLock, MEMORY_DB_BUSY, memoryDbBlockReason } from "./db-guard.js";
 import { memoryChildEnvironment } from "./memory-environment.js";
 
@@ -77,7 +78,7 @@ function spawnMemory(args: string[], options?: MemoryInvokeOptions): MemoryInvok
   } else if (uvxBin) {
     result = spawnSync(uvxBin, [...MEMORY_UVX_ARGS, ...args], {
       encoding: "utf-8",
-      env,
+      env: { ...env, UV_CACHE_DIR: memoryUvCacheDir(homedir()) },
     });
   } else {
     return { ok: false, status: 127, stdout: "", stderr: "memory/uvx not found on PATH" };

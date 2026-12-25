@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MEMORY_DAEMON_ENVIRONMENT } from "./constants.js";
+import { memoryDaemonEnvironment } from "./constants.js";
 import { compareLoadedMemoryJob, type MemoryDaemonPlist } from "./launchagent.js";
 
 // Pure parser tests on fixture text. They run on every platform, unlike the
@@ -26,7 +26,7 @@ interface Overrides {
 }
 
 function job(overrides: Overrides = {}): string {
-  const env = { HOME, PATH: "/fixture/bin", LANG: "en_US.UTF-8", ...MEMORY_DAEMON_ENVIRONMENT, ...overrides.env };
+  const env = { HOME, PATH: "/fixture/bin", LANG: "en_US.UTF-8", ...memoryDaemonEnvironment(HOME), ...overrides.env };
   const envLines = Object.entries(env)
     .map(([key, value]) => `\t\t${key} => ${value}\n`)
     .join("");

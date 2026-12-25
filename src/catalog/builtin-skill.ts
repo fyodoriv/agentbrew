@@ -9,6 +9,12 @@ import { findAgentbrewRepoRoot } from "../core/repo-root.js";
  */
 export function isBuiltInSkill(name: string): boolean {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) return false;
+  const dir = builtInSkillsDir();
+  return dir !== null && existsSync(join(dir, name, "SKILL.md"));
+}
+
+/** The `skill-plugins/dev/` folder of this agentbrew checkout or install. */
+export function builtInSkillsDir(): string | null {
   const root = process.env.AGENTBREW_DIR ?? findAgentbrewRepoRoot("skill-plugins/dev");
-  return root !== null && existsSync(join(root, "skill-plugins", "dev", name, "SKILL.md"));
+  return root === null ? null : join(root, "skill-plugins", "dev");
 }

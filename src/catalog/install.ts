@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { select } from "@inquirer/prompts";
 import chalk from "chalk";
 import { mcpRegistryEnabled, resolveRegistryServer } from "../adapters/mcp-registry.js";
@@ -15,7 +15,7 @@ import type { AgentBrewState, Source } from "../types.js";
 import { ICON_INFO, ICON_SUCCESS } from "../ui/output.js";
 import { refreshInstalledSkills } from "../update.js";
 import { expandHome } from "../utils.js";
-import { isBuiltInSkill } from "./builtin-skill.js";
+import { builtInSkillsDir, isBuiltInSkill } from "./builtin-skill.js";
 import { findBundle, missingBundleMembers } from "./bundles.js";
 import { installClaudePlugin } from "./claude-plugin.js";
 import {
@@ -437,6 +437,19 @@ async function installFromCatalog(
 }
 
 /** Resolve `name` as a skill: catalog skill, then built-in, then registry, then sources. */
+/** Record a wanted built-in skill in each source entry for the built-in folder, or that entry hides it. */
+function keepBuiltInSkill(state: AgentBrewState, name: string): void {
+  const builtInDir = builtInSkillsDir();
+  if (builtInDir === null) return;
+  const dir = resolve(builtInDir);
+  const entries = getStateSources(state).filter(
+    (source) =>
+      source.type === "local" && resolve(expandHome(source.url)) === dir && !source.skillsInstalled.includes(name),
+  );
+  for (const source of entries) source.skillsInstalled.push(name);
+  if (entries.length > 0) saveState(state);
+}
+
 async function installSkillByName(
   state: NonNullable<ReturnType<typeof requireState>>,
   catalog: ReturnType<typeof loadCatalog>,
@@ -457,6 +470,7 @@ async function installSkillByName(
   // A built-in skill resolves to its built-in copy only: a registry or a
   // source that ships the same name must never replace it.
   if (isBuiltInSkill(name)) {
+    if (!dryRun) keepBuiltInSkill(state, name);
     installSummary.alreadyInstalled.push(name);
     return;
   }

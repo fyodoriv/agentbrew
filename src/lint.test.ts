@@ -11,6 +11,7 @@ vi.mock("./sync/instructions-sync.js", () => ({
 
 vi.mock("./sync/skills-sync.js", () => ({
   getSkillSources: vi.fn(),
+  findRuleSkillsNotDeployed: vi.fn(() => []),
 }));
 
 vi.mock("./state.js", () => ({

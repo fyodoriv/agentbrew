@@ -1253,6 +1253,7 @@ A hidden command needs a reason in `NOT_ACTIONS`. Some commands are scheduled fo
 - built-in skill token/line budgets (with regression vs `docs/skill-baselines.json`)
 - command size caps, and `.mdc` rule template scope/size checks
 - one owner per rule: repeated or conflicting rules, links to missing files or headings, retired tool names, byte budgets, and drift between deployed copies (`agentbrew lint --rules-only` runs only this; see [`docs/rule-ownership.md`](docs/rule-ownership.md))
+- rule skill names: an error when a rule names a built-in skill that sync would not deploy, a warning for another skill
 
 ## Status and roadmap
 

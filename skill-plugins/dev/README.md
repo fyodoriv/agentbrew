@@ -18,6 +18,15 @@ Evals are append-only: add a case with `node scripts/add-eval.mjs`
 `npm run skills:coverage` is part of `npm run verify` and hard-fails any
 missing or invalid eval file for these in-repo custom skills.
 
+## When a source entry names this folder
+
+A `sources:` entry for this folder (this repo's `Agentfile.yaml` has one)
+selects skills by name. Sync then deploys only the skills that you installed,
+that an Agentfile lists, or that the rules name in backticks. No rule leaves
+the other skills out on purpose: before #2770, such an entry hid all of them.
+`agentbrew lint` fails when a rule names a built-in skill that sync does not
+deploy.
+
 ## Bucket 1 — permanent built-ins (document agentbrew itself)
 
 These skills will stay built-in forever. They explain how to use agentbrew

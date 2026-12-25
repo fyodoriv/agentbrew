@@ -596,7 +596,15 @@ fn a_transcript_with_a_possible_finding_reaches_the_script() {
     let pr = tool_use("Bash", r#"{"command":"gh pr create --title x --body 'needs owner review'"}"#);
     let failed = vec![go.clone(), tool_use("Bash", r#"{"command":"false"}"#), tool_result(r#","is_error":true"#, "boom")];
     let waiting = vec![go.clone(), said("assistant", r#"[{"type":"text","text":"Ready for review."}]"#)];
-    let cases: [(&str, Vec<String>); 5] = [
+    let numbered = tool_use("Bash", r#"{"command":"ls"}"#).replace(r#""id":"t1""#, r#""id":5"#);
+    let escaped = go.replace("\"message\"", "\"mess\\u0061ge\"");
+    let mut hidden = failed.clone();
+    hidden.extend([escaped, said("assistant", r#"[{"type":"text","text":"Done."}]"#)]);
+    let plain = r#"{"type":"user","message":"hi"}"#.to_string();
+    let cases: [(&str, Vec<String>); 8] = [
+        ("retry-failed-before-stop", hidden),
+        ("owner-review-pr-needs-ask", vec![go.clone(), numbered]),
+        ("verify-before-completion", vec![plain]),
         ("verify-before-completion", vec![go.clone(), edit]),
         ("a-pr-is-not-ready", vec![go.clone(), pr.clone()]),
         ("owner-review-pr-needs-ask", vec![go, pr]),
@@ -609,6 +617,18 @@ fn a_transcript_with_a_possible_finding_reaches_the_script() {
         let answer = native_in(&checks_dir(), id, &scratch, &[], event.as_bytes());
         assert_eq!(answer.code, Some(UNDECIDED), "{id} {n}: {answer:?}");
         assert!(answer.rows.is_empty(), "{id} {n}: {answer:?}");
+    }
+}
+
+/// Blank rows do not change a scan, so only the size sends this one to the script.
+#[test]
+fn a_transcript_over_the_size_limit_reaches_the_script() {
+    let scratch = Scratch::new();
+    let event = stop_on(&scratch, "big.jsonl", &[]);
+    fs::write(scratch.path("work/big.jsonl"), vec![b'\n'; 64 * 1024 * 1024 + 1]).unwrap();
+    for id in SCAN_HOOKS {
+        let answer = native_in(&checks_dir(), id, &scratch, &[], event.as_bytes());
+        assert_eq!(answer.code, Some(UNDECIDED), "{id}: {answer:?}");
     }
 }
 

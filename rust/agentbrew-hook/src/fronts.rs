@@ -17,6 +17,7 @@ use crate::json::Value;
 use crate::native::{pin, silent, Cx, Decision, Front, Step, Stop, Vars};
 use crate::scan;
 use std::fs;
+use std::io::Read;
 
 fn done<T>(decision: Decision) -> Step<T> {
     Err(Stop::Done(decision))
@@ -1039,9 +1040,15 @@ fn perf_task_review(cx: &Cx) -> Step<Decision> {
     Ok(vars.bypass("agent-perf.mjs not deployed"))
 }
 
+/// A larger transcript goes to the script, so a scan has a bounded size.
+const SCAN_LIMIT: u64 = 64 * 1024 * 1024;
+
 /// Steps aside unless `clear` rules out every finding in the transcript.
 fn scan_transcript(path: &str, clear: fn(&[u8]) -> bool) -> Step<()> {
-    if fs::read(path).is_ok_and(|bytes| clear(&bytes)) {
+    let mut bytes = Vec::new();
+    // One byte over the limit shows a file that is too large, or still growing.
+    let read = fs::File::open(path).and_then(|file| file.take(SCAN_LIMIT + 1).read_to_end(&mut bytes));
+    if read.is_ok() && bytes.len() as u64 <= SCAN_LIMIT && clear(&bytes) {
         return Ok(());
     }
     fallback()

@@ -2086,7 +2086,17 @@ answers such a call itself and starts no `bash`, `jq`, `perl` or `python`.
   answer only when it holds nothing to check: no `pr` command in the session;
   no `gh pr create` or `edit`, and a last message with no "review" or
   "approval"; no failed tool call in this turn; no code edit in this turn.
-  A row that does not parse sends the event to the script.
+  Each scan parses only some rows. A row that it parses and cannot read sends
+  the event to the script:
+
+  | Hook | Rows it parses |
+  |---|---|
+  | `a-pr-is-not-ready` | each row that may name `Bash`; the whole file must be UTF-8 |
+  | `owner-review-pr-needs-ask` | every row |
+  | `retry-failed-before-stop` | the rows of this turn that hold the bytes `"message"`, as its script |
+  | `verify-before-completion` | the rows of this turn, and earlier rows with a text `message` |
+
+  A transcript over 64 MB goes to the script.
 - **A front is bound to the files it was checked against.**
   `rust/agentbrew-hook/src/pins.rs` holds a hash of each fronted hook script
   and of each `hooks/lib` file the script names. The front answers only when

@@ -11,7 +11,8 @@ use crate::json::{self, Value};
 
 /// Rows of a session file that are not blank, first to last.
 fn lines(text: &[u8]) -> impl DoubleEndedIterator<Item = &[u8]> {
-    text.split(|&b| b == b'\n').filter(|line| !line.iter().all(u8::is_ascii_whitespace))
+    // Only the blanks that `jq` skips: a form feed is not one of them.
+    text.split(|&b| b == b'\n').filter(|line| !line.iter().all(|b| matches!(b, b' ' | b'\t' | b'\r')))
 }
 
 fn holds(line: &[u8], word: &str) -> bool {
@@ -92,18 +93,20 @@ fn starts_turn(row: &Value) -> bool {
         || (blocks(row).any(|block| kind(block) == "text") && !blocks(row).any(|block| kind(block) == "tool_result"))
 }
 
-/// The rows after the last message from the person, newest first. `None` when
-/// one of them does not parse.
-fn turn_rows(transcript: &[u8]) -> Option<Vec<Value>> {
-    let mut rows = Vec::new();
-    for line in lines(transcript).rev() {
-        let row = json::parse(line)?;
+/// True when `clear` holds for each row after the last message from the person.
+/// Rows are read newest first, one at a time, so memory holds one parsed row.
+/// A row that does not parse is `false`.
+fn turn_is<'a>(rows: &mut impl Iterator<Item = &'a [u8]>, clear: impl Fn(&Value) -> bool) -> bool {
+    for line in rows {
+        let Some(row) = json::parse(line) else { return false };
         if starts_turn(&row) {
-            break;
+            return true;
         }
-        rows.push(row);
+        if !clear(&row) {
+            return false;
+        }
     }
-    Some(rows)
+    true
 }
 
 /// The file endings that `verification-results.jq` counts as code.
@@ -117,10 +120,13 @@ fn is_code_path(path: &str) -> bool {
     path.trim_end_matches('\n').rsplit_once('.').is_some_and(|(_, end)| CODE_ENDS.contains(&end))
 }
 
-/// verify-before-completion: no code file was edited in this turn.
-pub fn no_code_edit_this_turn(transcript: &[u8]) -> bool {
-    let Some(rows) = turn_rows(transcript) else { return false };
-    let clear = rows.iter().flat_map(blocks).filter(|block| kind(block) == "tool_use").all(|block| {
+/// A user row whose `message` is not an object. The script's `jq` fails on it.
+fn breaks_turn_reader(row: &Value) -> bool {
+    text(row.get("type")) == Some("user") && !matches!(row.get("message"), None | Some(Value::Null | Value::Object(_)))
+}
+
+fn edits_no_code(row: &Value) -> bool {
+    blocks(row).filter(|block| kind(block) == "tool_use").all(|block| {
         let key = match text(block.get("name")) {
             Some("NotebookEdit") => "notebook_path",
             Some("Write" | "Edit" | "MultiEdit") => "file_path",
@@ -131,8 +137,19 @@ pub fn no_code_edit_this_turn(transcript: &[u8]) -> bool {
             Some(input @ Value::Object(_)) => !text(input.get(key)).is_some_and(is_code_path),
             Some(_) => false,
         }
-    });
-    clear
+    })
+}
+
+/// verify-before-completion: no code file was edited in this turn.
+pub fn no_code_edit_this_turn(transcript: &[u8]) -> bool {
+    let mut rows = lines(transcript).rev();
+    if !turn_is(&mut rows, |row| !breaks_turn_reader(row) && edits_no_code(row)) {
+        return false;
+    }
+    // The script reads the earlier turns too. Of those, parse only the rows
+    // that can hold a text `message`.
+    rows.filter(|line| holds(line, "\"message\":\"") || holds(line, "\"message\": \""))
+        .all(|line| json::parse(line).is_some_and(|row| !breaks_turn_reader(&row)))
 }
 
 /// The texts that mark a failed MCP call in `retry-failed-before-stop.jq`.
@@ -151,13 +168,15 @@ fn result_text(content: Option<&Value>) -> String {
 
 /// retry-failed-before-stop: no tool result of this turn can count as failed.
 pub fn no_failed_call_this_turn(transcript: &[u8]) -> bool {
-    let Some(rows) = turn_rows(transcript) else { return false };
-    let clear = rows.iter().flat_map(blocks).filter(|block| kind(block) == "tool_result").all(|block| {
-        // The `i` flag of the script's pattern also reads U+017F as `s`.
-        let said = result_text(block.get("content")).replace('\u{17f}', "s").to_ascii_lowercase();
-        !truthy(block.get("is_error")) && !UNREACHABLE.iter().any(|mark| said.contains(mark))
-    });
-    clear
+    // The script reads only the rows that hold these bytes.
+    let mut rows = lines(transcript).rev().filter(|line| holds(line, "\"message\""));
+    turn_is(&mut rows, |row| {
+        blocks(row).filter(|block| kind(block) == "tool_result").all(|block| {
+            // The `i` flag of the script's pattern also reads U+017F as `s`.
+            let said = result_text(block.get("content")).replace('\u{17f}', "s").to_ascii_lowercase();
+            !truthy(block.get("is_error")) && !UNREACHABLE.iter().any(|mark| said.contains(mark))
+        })
+    })
 }
 
 /// The Bash commands of one row. `None` when one is not a string.
@@ -217,6 +236,18 @@ fn said(content: Option<&Value>) -> Option<String> {
     }
 }
 
+/// The shapes on which the `jq` program of owner-review-pr-needs-ask stops: it
+/// looks up a Bash call by its id, and joins the texts of a tool result.
+fn breaks_owner_reader(block: &Value) -> bool {
+    match kind(block) {
+        "tool_use" if text(block.get("name")) == Some("Bash") => {
+            !matches!(block.get("id"), None | Some(Value::Null | Value::Bool(false) | Value::Str(_)))
+        }
+        "tool_result" => said(block.get("content")).is_none(),
+        _ => false,
+    }
+}
+
 /// owner-review-pr-needs-ask: no command can create or edit a PR, and the last
 /// assistant message cannot leave work waiting on a review or an approval.
 pub fn no_owner_review_open(transcript: &[u8]) -> bool {
@@ -235,6 +266,9 @@ pub fn no_owner_review_open(transcript: &[u8]) -> bool {
             if !items.iter().all(|item| matches!(item, Value::Object(_))) {
                 return false;
             }
+        }
+        if any_blocks(&row).any(breaks_owner_reader) {
+            return false;
         }
         let Some(all) = commands(&row) else { return false };
         let writes = |c: &&str| c.contains("gh") && c.contains("pr") && (c.contains("create") || c.contains("edit"));
@@ -286,10 +320,12 @@ mod tests {
 
     #[test]
     fn an_empty_transcript_holds_nothing() {
+        // A form feed is not a blank for `jq`.
+        assert!(!no_owner_review_open(b"\x0c\n"));
         for scan in [no_code_edit_this_turn, no_failed_call_this_turn, no_pr_command, no_owner_review_open] {
             assert!(scan(b""));
             assert!(scan(b"\n \n"));
-            assert!(!scan(b"{\"type\":\"user\",\"name\":\"Bash\"\n"), "a half-written row");
+            assert!(!scan(b"{\"message\":1,\"name\":\"Bash\"\n"), "a half-written row");
         }
     }
 
@@ -322,6 +358,61 @@ mod tests {
         assert!(!no_failed_call_this_turn(&turn(result("", "Connection Refused"))));
         assert!(!no_failed_call_this_turn(&turn(result("", "not connected"))));
         assert!(no_failed_call_this_turn(&file(&[result(r#","is_error":true"#, "old"), user("next")])));
+    }
+
+    #[test]
+    fn each_mark_of_an_unreachable_server_counts() {
+        for said in ["Request Timed Out", "connect ECONNREFUSED", "econnrefu\u{17f}ed", "connection refu\u{17f}ed"] {
+            assert!(!no_failed_call_this_turn(&file(&[user("go"), result("", said)])), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_row_without_the_message_key_starts_no_turn_for_retry() {
+        let escaped = user("next").replace("\"message\"", "\"mess\\u0061ge\"");
+        let failed = result(r#","is_error":true"#, "boom");
+        let rows = [user("go"), bash("false"), failed, escaped, says("Done.")];
+        assert!(!no_failed_call_this_turn(&file(&rows)));
+    }
+
+    #[test]
+    fn a_text_block_beside_a_result_starts_no_turn() {
+        let mixed = r#"{"type":"user","message":{"content":[{"type":"text","text":"a"},{"type":"tool_result","tool_use_id":"t1","content":"b"}]}}"#;
+        let said = r#"{"type":"user","message":{"content":[{"type":"text","text":"a"}]}}"#;
+        let edit = call("Edit", r#"{"file_path":"/w/a.ts"}"#);
+        assert!(!no_code_edit_this_turn(&file(&[edit.clone(), mixed.to_string()])));
+        assert!(no_code_edit_this_turn(&file(&[edit, said.to_string()])));
+    }
+
+    #[test]
+    fn a_text_message_is_left_to_the_script() {
+        let plain = r#"{"type":"user","message":"hi"}"#.to_string();
+        assert!(!no_code_edit_this_turn(&file(std::slice::from_ref(&plain))));
+        assert!(!no_code_edit_this_turn(&file(&[plain.clone(), user("go"), says("Done.")])), "an earlier turn");
+        assert!(!no_owner_review_open(&file(&[plain])), "not an object");
+    }
+
+    #[test]
+    fn a_shape_the_owner_review_jq_stops_on_is_left_to_the_script() {
+        let number = bash("ls").replace(r#""id":"t1""#, r#""id":5"#);
+        assert!(!no_owner_review_open(&file(&[number])));
+        let result = r#"{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":{}}]}]}}"#;
+        assert!(!no_owner_review_open(&file(&[result.to_string()])));
+        let said = r#"{"type":"assistant","message":{"content":[{"type":"text","text":{}}]}}"#;
+        assert!(!no_owner_review_open(&file(&[said.to_string()])));
+    }
+
+    #[test]
+    fn the_code_endings_are_those_of_the_script() {
+        let program = include_str!("../../../hooks/lib/verification-results.jq");
+        let pattern = program.split_once(r#"test("\\.("#).and_then(|(_, rest)| rest.split_once(")$")).unwrap().0;
+        assert_eq!(pattern.split('|').collect::<Vec<_>>(), CODE_ENDS);
+        for end in CODE_ENDS {
+            for path in [format!("/w/a.{end}"), format!("/w/a.{end}\n")] {
+                let edit = call("Edit", &format!(r#"{{"file_path":{}}}"#, json_str(&path)));
+                assert!(!no_code_edit_this_turn(&file(&[user("go"), edit])), "{path:?}");
+            }
+        }
     }
 
     #[test]

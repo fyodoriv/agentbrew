@@ -136,6 +136,12 @@ uses a relative body file, the hook skips it because the posting command can
 run in a different directory. The draft hook reads one posting command at a
 time and skips calls with multiple posts or shell syntax it cannot resolve.
 Leading environment assignments and literal output redirects preserve the draft.
+A Bash command with a post keyword but no posting command, such as `echo comment`,
+logs `not a post-as-user command` in both the native front and the script.
+
+The judges never send a closed code fence to the model. It holds quoted tool
+output, which is data and must not steer the verdict. The model reads
+`[quoted output omitted]` in its place. An unclosed fence stays as written.
 
 Enable the hooks in `~/.config/agentbrew/hooks-overlay/manifest.yaml`. Add these
 IDs to the existing `enabled:` list:

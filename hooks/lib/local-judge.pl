@@ -58,6 +58,9 @@ my $port = $1 // 11434;
 fail_open('bad-port') if $port < 1 || $port > 65535;
 fail_open('bad-model') if $MODEL !~ /^[A-Za-z0-9._:-]{1,120}\z/ || $MODEL =~ /(?:[:.-]cloud)(?:[:.-]|\z)/;
 
+# A closed code fence holds tool output. It is data, and text in it must not steer
+# the verdict, so the model never gets it. An unclosed fence stays as written.
+$text =~ s/^[ \t]*(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*\n(?:.*?\n)??[ \t]*\1[`~]*[ \t\r]*$/[quoted output omitted]/msg;
 $text = substr($text, 0, $max_chars);
 
 my $system = join("\n",

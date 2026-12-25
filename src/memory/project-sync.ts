@@ -930,6 +930,40 @@ function writeSyncEvidence(
   }
 }
 
+/** An entry that does not protect its project yet: new, marked empty, or without a folder name. */
+function gainsProtection(
+  known: ProjectMemorySyncLedger["stores"][string] | undefined,
+  next: ProjectMemorySyncLedger["stores"][string],
+): boolean {
+  if (!known) return true;
+  return (known.empty === true && !next.empty) || (!known.projectFolder && Boolean(next.projectFolder));
+}
+
+/**
+ * Before the first service call, record what protects a project from now on.
+ * A run stopped later still leaves it known, so a move pauses cleanup.
+ */
+function recordProtectedStores(
+  previous: ProjectMemorySyncLedger | undefined,
+  nextStores: ProjectMemorySyncLedger["stores"],
+  now: () => Date,
+  writeLedger: (ledger: ProjectMemorySyncLedger) => void,
+): void {
+  const changed = Object.entries(nextStores).filter(([id, next]) => gainsProtection(previous?.stores[id], next));
+  if (changed.length === 0) return;
+  try {
+    writeLedger({
+      version: 1,
+      status: "degraded",
+      ...previous,
+      lastAttemptedAt: now().toISOString(),
+      stores: { ...previous?.stores, ...Object.fromEntries(changed) },
+    });
+  } catch {
+    // Advisory, like the final write: a disk failure must not stop the sync.
+  }
+}
+
 function createProjectMemoryClient(options: ProjectMemorySyncOptions, env: NodeJS.ProcessEnv): MemoryMcpClient {
   if (options.client) return options.client;
   const createClient = options.createClient ?? ((clientOptions) => createFetchMemoryMcpClient(clientOptions));
@@ -1008,6 +1042,12 @@ export async function syncClaudeProjectMemories(
     const previous = readLedger();
     const nextStores = nextLedgerStores(inventory, previous, projectsDir);
     const { locked, busy } = locks;
+    // The default writer merges under a lock with what other runs wrote since
+    // `previous` was read, so concurrent runs keep each other's stores.
+    const writeLedger =
+      options.writeLedger ??
+      ((ledger: ProjectMemorySyncLedger) => writeProjectMemorySyncLedger(ledger, undefined, { base: previous }));
+    recordProtectedStores(previous, nextStores, now, writeLedger);
     const synced =
       locked.length > 0
         ? await syncStoreResults(options, env, locked, { nextStores, now, inventory, projectsDir, force })
@@ -1015,11 +1055,6 @@ export async function syncClaudeProjectMemories(
     const skippedAsBusy = targets.filter((store) => !locked.includes(store));
     const results = combineStoreResults(stores, [...locked, ...skippedAsBusy], [...synced, ...busy]);
     const result = resultFromStoreResults(stores, results);
-    // The default writer merges under a lock with what other runs wrote since
-    // `previous` was read, so concurrent runs keep each other's stores.
-    const writeLedger =
-      options.writeLedger ??
-      ((ledger: ProjectMemorySyncLedger) => writeProjectMemorySyncLedger(ledger, undefined, { base: previous }));
     writeSyncEvidence(result, previous, nextStores, now, writeLedger);
     return result;
   } finally {

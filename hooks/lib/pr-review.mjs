@@ -24,9 +24,9 @@ const modelId = new RegExp(
   ].join("|")})$`,
 );
 const prFields =
-  "number,title,body,author,headRefOid,headRefName,isCrossRepository,closingIssuesReferences,comments,statusCheckRollup";
+  "number,title,body,author,headRefOid,headRefName,isCrossRepository,closingIssuesReferences,comments,changedFiles,statusCheckRollup";
 
-const fileFields = "headRefOid,files,changedFiles";
+const fileFields = "headRefOid,changedFiles";
 const usage = `Usage: node revamp/pr-review.mjs ready OWNER/REPO NUMBER
        node revamp/pr-review.mjs record OWNER/REPO NUMBER --head SHA --verdict approve|changes
          --findings FILE [--reviewer MODEL_ID] [--review-id ID] [--base SHA]
@@ -53,15 +53,45 @@ export function riskyPatterns(repo, file = riskyFile) {
   });
 }
 
-// `gh pr view --json files` gives only the new path of a renamed file. The REST list gives both.
-async function restPaths(repo, number) {
-  const names = ".[] | .filename, .previous_filename // empty";
-  return (await gh(["api", "--paginate", `repos/${repo}/pulls/${number}/files?per_page=100`, "--jq", names])).split(
-    "\n",
-  );
+async function restFiles(repo, number) {
+  const filter = ".[] | [.filename, .previous_filename] | @json";
+  const rows = await gh(["api", "--paginate", `repos/${repo}/pulls/${number}/files?per_page=100`, "--jq", filter]);
+  return rows
+    .split("\n")
+    .filter(Boolean)
+    .map((row) => JSON.parse(row));
 }
 
-async function reviewedPaths(repo, base, head) {
+async function trustedBase(repo, base, owner) {
+  try {
+    const { default_branch: branch } = JSON.parse(await gh(["api", `repos/${repo}`]));
+    if (branch) {
+      const comparison = JSON.parse(
+        await gh(["api", `repos/${repo}/compare/${base}...${encodeURIComponent(branch)}?per_page=1`]),
+      );
+      if (["ahead", "identical"].includes(comparison.status) && comparison.merge_base_commit?.sha === base) return true;
+    }
+  } catch {
+    // The default branch did not establish provenance. Check for an owned train.
+  }
+  try {
+    const pages = JSON.parse(
+      await gh(["api", "--paginate", "--slurp", `repos/${repo}/commits/${base}/pulls?per_page=100`]),
+    );
+    return pages
+      .flat()
+      .some(
+        (pr) =>
+          pr.user?.login === owner &&
+          pr.head?.ref?.startsWith("train/") &&
+          pr.head.repo?.full_name?.toLowerCase() === repo.toLowerCase(),
+      );
+  } catch {
+    return false;
+  }
+}
+
+async function reviewedPaths(repo, base, head, owner) {
   if (!sha.test(base) || base === head) return null;
   try {
     const comparison = JSON.parse(await gh(["api", `repos/${repo}/compare/${base}...${head}?per_page=1`]));
@@ -75,6 +105,7 @@ async function reviewedPaths(repo, base, head) {
       files.some((file) => typeof file.filename !== "string")
     )
       return null;
+    if (!(await trustedBase(repo, base, owner))) return null;
     return files.flatMap(({ filename, previous_filename }) =>
       previous_filename ? [filename, previous_filename] : [filename],
     );
@@ -84,16 +115,33 @@ async function reviewedPaths(repo, base, head) {
   }
 }
 
-// A list cut short may hide a risky path, so it counts as risky.
-export async function isRisky(pr, patterns, repo, base) {
+function completeFiles(files, count) {
+  return (
+    Array.isArray(files) &&
+    files.length === count &&
+    files.every(
+      (pair) =>
+        Array.isArray(pair) &&
+        pair.length === 2 &&
+        typeof pair[0] === "string" &&
+        (pair[1] === null || typeof pair[1] === "string"),
+    ) &&
+    new Set(files.map(([name]) => name)).size === count
+  );
+}
+
+export async function isRisky(pr, { repo, patterns, authors, fileCache }, base) {
   const risky = (path) => patterns.some((re) => re.test(path));
-  const reviewed = await reviewedPaths(repo, base, pr.headRefOid);
+  const reviewed = await reviewedPaths(repo, base, pr.headRefOid, authors[0]);
   if (reviewed) return reviewed.some(risky);
-  const full = pr.files === undefined ? await view(repo, pr.number, fileFields) : pr;
-  if (full.headRefOid !== pr.headRefOid) throw new Error(`#${pr.number}: head changed during the file read`);
-  if (!Array.isArray(full.files) || !Number.isInteger(full.changedFiles)) throw new Error("No changed files read");
-  if (full.changedFiles > full.files.length || full.files.some(({ path }) => risky(path))) return true;
-  return (await restPaths(repo, pr.number)).some(risky);
+  const { changedFiles: count, number } = pr;
+  if (!Number.isSafeInteger(count) || count < 0) throw new Error(`#${number}: No changed files read`);
+  const cached = fileCache?.read(pr);
+  const files = cached ?? (await restFiles(repo, number));
+  if (!completeFiles(files, count))
+    throw new Error(`#${number}: changed-file list is unreadable (expected ${count}, read ${files.length})`);
+  if (!cached) fileCache?.write(pr, files);
+  return files.some((pair) => pair.some((path) => path !== null && risky(path)));
 }
 
 // Only the lines before the first blank line are fields, so findings cannot set one.
@@ -134,12 +182,12 @@ function reviewProblem(reviews, risky) {
 }
 
 // The file list costs API calls, so it is read only when a second review would change the answer.
-async function riskAwareReview(pr, { repo, patterns, authors }) {
-  const reviews = currentReviews(pr, authors);
+async function riskAwareReview(pr, options) {
+  const reviews = currentReviews(pr, options.authors);
   const strict = reviewProblem(reviews, true);
   if (!strict || reviews.some(({ verdict }) => verdict !== "approve")) return strict;
   const base = reviews.length === 1 ? reviews[0].base : undefined;
-  return (await isRisky(pr, patterns, repo, base)) ? strict : reviewProblem(reviews, false);
+  return (await isRisky(pr, options, base)) ? strict : reviewProblem(reviews, false);
 }
 
 // A fork or another author can copy a train's title and branch name, so both must be the owner's own.
@@ -230,7 +278,7 @@ async function ready(repo, number) {
     // still have to pass, and a risky path still needs its two reviews.
     console.error("bot PR: reported, not counted");
     const strict = reviewProblem(currentReviews(pr, options.authors), true);
-    missing = [result.checks, strict && (await isRisky(pr, options.patterns, repo)) ? strict : null];
+    missing = [result.checks, strict && (await isRisky(pr, options)) ? strict : null];
   }
   missing = missing.filter(Boolean);
   if (missing.length) throw new Error(`#${number} is not ready: ${missing.join("; ")}`);
@@ -285,12 +333,12 @@ async function record(repo, number, options) {
   if (/[\r\n]/.test(id)) throw new Error("--review-id must be one line");
   const list = readFileSync(findings, "utf8").trim();
   if (!list) throw new Error("The findings file is empty; say what was checked");
-  const pr = await view(repo, number, base ? "headRefOid" : fileFields);
+  const pr = await view(repo, number, fileFields);
   const moved = (current) => {
     if (current !== head) throw new Error(`The head moved to ${current}; review that commit`);
   };
   moved(pr.headRefOid);
-  const risk = (await isRisky({ ...pr, number }, riskyPatterns(repo), repo, base)) ? "risky" : "normal";
+  const risk = (await isRisky({ ...pr, number }, rule(repo), base)) ? "risky" : "normal";
   const body = `PR-REVIEW v1
 Head: ${head}${base ? `\nBase: ${base}` : ""}
 Reviewer: ${reviewer}, fresh context
@@ -321,12 +369,12 @@ function parseOptions(args) {
   return options;
 }
 
-// Keep at most four individual PR reads in flight. Each GraphQL page reads only
+// Keep at most six individual PR reads in flight. Each GraphQL page reads only
 // merge metadata, which also identifies a cached judgment without a PR view.
 async function inBatches(items, read) {
   const results = [];
-  for (let start = 0; start < items.length; start += 4) {
-    results.push(...(await Promise.all(items.slice(start, start + 4).map(read))));
+  for (let start = 0; start < items.length; start += 6) {
+    results.push(...(await Promise.all(items.slice(start, start + 6).map(read))));
   }
   return results;
 }
@@ -366,60 +414,48 @@ async function listMerged(repo, since) {
   return prs;
 }
 
-const cacheTtl = 10 * 60 * 1000;
-
-function cachedJudgment(file, key) {
-  try {
-    const entry = JSON.parse(readFileSync(file, "utf8"));
-    const age = Date.now() - entry.savedAt;
-    const { result } = entry;
-    if (
-      entry.key === key &&
-      age >= 0 &&
-      age < cacheTtl &&
-      typeof result?.bot === "boolean" &&
-      ["task", "checks", "review"].every((field) => result[field] === null || typeof result[field] === "string")
-    )
-      return result;
-  } catch {
-    // A missing or invalid cache entry needs a fresh GitHub read.
-  }
-}
-
-function saveJudgment(dir, file, key, result) {
-  const temp = `${file}.${randomUUID()}`;
-  try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(temp, JSON.stringify({ key, result, savedAt: Date.now() }), { mode: 0o600 });
-    renameSync(temp, file);
-  } catch {
-    // A cache write error does not change a judgment.
-    try {
-      rmSync(temp, { force: true });
-    } catch {}
-  }
+function mergedFileCache(repo) {
+  const hash = createHash("sha256")
+    .update(readFileSync(import.meta.filename))
+    .update(readFileSync(riskyFile))
+    .digest("hex");
+  const root = join(process.env.REVAMP_HOME || homedir(), ".cache", "agentbrew", "s05-review", repo.replace("/", "+"));
+  const path = (pr) => join(root, `${pr.number}.json`);
+  const key = (pr) => `${pr.number}:${pr.headRefOid}:${hash}`;
+  return {
+    read(pr) {
+      try {
+        const entry = JSON.parse(readFileSync(path(pr), "utf8"));
+        if (entry.key === key(pr) && completeFiles(entry.files, pr.changedFiles)) return entry.files;
+      } catch {
+        // A missing or invalid entry needs a fresh file list.
+      }
+    },
+    write(pr, files) {
+      const file = path(pr);
+      const temp = `${file}.${randomUUID()}`;
+      try {
+        mkdirSync(root, { recursive: true, mode: 0o700 });
+        writeFileSync(temp, JSON.stringify({ key: key(pr), files }), { mode: 0o600 });
+        renameSync(temp, file);
+      } catch {
+        // A cache write error does not change the judgment.
+        try {
+          rmSync(temp, { force: true });
+        } catch {}
+      }
+    },
+  };
 }
 
 async function checkMerged(repo, since) {
   const prs = await listMerged(repo, since);
-  const options = rule(repo);
-  const hash = createHash("sha256")
-    .update(readFileSync(import.meta.filename))
-    .update(readFileSync(riskyFile))
-    .update(JSON.stringify(options.authors))
-    .digest("hex");
-  const root = join(process.env.REVAMP_HOME || homedir(), ".cache", "agentbrew", "s05-review", repo.replace("/", "+"));
+  const options = { ...rule(repo), fileCache: mergedFileCache(repo) };
   return inBatches(prs, async ({ number, headRefOid }) => {
-    const key = `${number}:${headRefOid}:${hash}`;
-    const file = join(root, `${number}.json`);
-    const cached = cachedJudgment(file, key);
-    if (cached?.number === number) return cached;
     const pr = await view(repo, number, prFields);
     if (pr.number !== number || pr.headRefOid !== headRefOid)
       throw new Error(`#${number}: merged head changed during the read`);
-    const result = await judge(pr, options);
-    saveJudgment(root, file, key, result);
-    return result;
+    return judge(pr, options);
   });
 }
 

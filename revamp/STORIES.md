@@ -78,13 +78,13 @@ The stop lines in [`docs/VISION.md`](../docs/VISION.md) stay as they are.
 
 Owner decision, 22 December 2026: one review, two for risky changes. The owner writes nothing.
 
-1. The PR closes an issue in its own repo or links an existing issue there with a `Part of #N` or `Refs #N` line.
+1. The PR closes an issue in its own repo or links an existing issue there with a `Part of #N` or `Refs #N` line. Open and closed issues count.
    An owner PR on a `train/` branch of the same repo can use any conventional title and needs no task. The rule checks each member PR on its own.
 2. Every check passed, at least one with success.
    For one workflow and check name, a success that started last sets the older runs aside. A newest run that is skipped or neutral sets only cancelled runs aside. Every run counts when a name or start time is missing, or two runs share the last start time.
 3. An agent that did not write the change saved a `PR-REVIEW v1` comment that approves the merged head. Only the owner's and the bot's comments count (`REVAMP_APP_GH_OWNER`, `REVAMP_REVIEW_BOT`).
 4. A PR that changes a path in [`hooks/lib/risky-paths.tsv`](../hooks/lib/risky-paths.tsv) needs two such reviews with two review ids.
-   A renamed file counts under both its old and its new path. A review can record its base with `--base SHA`. The rule uses the paths in `compare/BASE...HEAD` when that base is an ancestor of the reviewed head and GitHub returns the full comparison. When the comparison is unavailable, incomplete, or has a different ancestor, the full PR file list counts. Reviews without a base use the full PR file list.
+   A renamed file counts under both paths. A review can record its base with `--base SHA`. The base must be an ancestor of the reviewed head and reachable from the default branch or listed on an owner PR from a same-repo `train/` branch. A train base is allowed because each train member has its own saved review. If the base cannot be verified or GitHub cuts the comparison short, the full PR file list counts. A short full list is unreadable.
 
 Bot PRs are reported, not counted; `ready` still asks two reviews of one that changes a risky path. A `changes` verdict blocks until the same review id approves that head.
 Record from a checkout of main, with the findings in a file; then check before the merge:
@@ -96,7 +96,7 @@ node revamp/pr-review.mjs ready OWNER/REPO NUMBER
 
 `MODEL_ID` is the [model that reviewed](../docs/worker-models.md#review-records). For a change built on a merge train, use the commit immediately before the reviewed change as its base.
 
-S05 searches from the later of the locked activation time and the start of its 14-day UTC window. It reads merge metadata in small pages and judges each PR separately. It caches the verdict for ten minutes under `~/.cache/agentbrew/s05-review/`, keyed by repository, PR number, merged head, and the hash of the review rule and risky paths. The cache holds the judgment fields and no review or PR text.
+S05 searches from the later of the locked activation time and the start of its 14-day UTC window. It reads merge metadata in small pages and checks up to six PRs at a time. The cache at `~/.cache/agentbrew/s05-review/` holds only the full file list for a merged head, keyed by repository, PR number, head, and rule hash. It reads reviews, comments, checks, task references, and authors fresh each run.
 
 `ready` prints the SHA for `gh pr merge --match-head-commit`, or the missing part.
 The opt-in [`pr-merge-review-record` hook](../docs/hook-protocol.md#review-record-merge-guard) runs `ready` before an agent merges.

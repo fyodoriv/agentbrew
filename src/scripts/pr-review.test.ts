@@ -33,6 +33,8 @@ function answer(over: Record<string, unknown> = {}, file = "pr") {
       ...over,
     }),
   );
+  const files = (over.files ?? [{ path: "src/status.ts" }]) as { path: string }[];
+  writeFileSync(join(dir, `${file}-files`), files.map(({ path }) => JSON.stringify([path, null])).join("\n"));
 }
 
 function run(args: string[], input?: string, entry = script) {
@@ -56,13 +58,22 @@ beforeEach(() => {
 cd "$(dirname "$0")"
 case "$1 $2" in
 'pr view')
-  if [ -e no-full-files ] && [ "$7" = headRefOid,files,changedFiles ]; then exit 1; fi
   if [ -e moved ] && [ -e seen ]; then cat moved; elif [ -e "pr-$3" ]; then cat "pr-$3"; else cat pr; fi
   printf '%s\\n' "$3" >>views; : >seen ;;
 'api graphql') printf '%s\\n' "$@" >search; cat pages ;;
 'api repos/${repo}/issues/7') cat issue 2>/dev/null || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; } ;;
+'api repos/${repo}') echo '{"default_branch":"main"}' ;;
+'api repos/${repo}/compare/${base}...main?per_page=1') cat default-compare ;;
 'api repos/${repo}/compare/${base}...${head}?per_page=1') cat compare ;;
-'api --paginate') [ ! -e apifail ] || { echo 'API rate limit exceeded' >&2; exit 1; }; echo "$*" >>calls; cat apifiles 2>/dev/null || : ;;
+'api --paginate')
+  case "$3" in
+    --slurp) cat trains 2>/dev/null || echo '[[]]' ;;
+    */files*)
+      [ ! -e apifail ] || { echo 'API rate limit exceeded' >&2; exit 1; }
+      echo "$*" >>calls
+      n="\${3#*/pulls/}"; n="\${n%%/*}"
+      if [ -e apifiles ]; then cat apifiles; elif [ -e "pr-$n-files" ]; then cat "pr-$n-files"; else cat pr-files; fi ;;
+  esac ;;
 'pr comment') cat >comment; echo 'https://github.com/${repo}/pull/42#issuecomment-1' ;;
 *) exit 1 ;;
 esac
@@ -91,7 +102,7 @@ function pages(heads: string[], reportedCount = heads.length) {
 
 const merged = () => run(["check-merged", repo, since]);
 
-it("reads small metadata pages and caches individual judgments by merged head", () => {
+it("reads small metadata pages, caches files, and reads mutable evidence again", () => {
   pages([head, head]);
   answer();
   answer({ number: 43 }, "pr-43");
@@ -105,12 +116,23 @@ it("reads small metadata pages and caches individual judgments by merged head", 
   expect(search).not.toContain("statusCheckRollup");
   const views = () => readFileSync(join(dir, "views"), "utf8").trim().split("\n").sort();
   expect(views()).toEqual(["42", "43"]);
-  expect(merged().status).toBe(0);
-  expect(views()).toEqual(["42", "43"]);
+  const fileReads = () => readFileSync(join(dir, "calls"), "utf8").trim().split("\n").length;
+  expect(fileReads()).toBe(2);
+  answer({ comments: [], statusCheckRollup: [{ conclusion: "FAILURE" }], closingIssuesReferences: [] });
+  expect(JSON.parse(merged().stdout)[0]).toMatchObject({
+    bot: false,
+    review: "no review of the merged head",
+    checks: "a check did not pass",
+    task: expect.any(String),
+  });
+  expect(views()).toEqual(["42", "42", "43", "43"]);
+  expect(fileReads()).toBe(2);
+  answer({ author: { login: "fixture-bot", is_bot: true } });
+  expect(JSON.parse(merged().stdout)[0]).toMatchObject({ bot: true });
   pages([base, head]);
   answer({ headRefOid: base, comments: [review("one", { head: base })] });
   expect(merged().status).toBe(0);
-  expect(views()).toEqual(["42", "42", "43"]);
+  expect(fileReads()).toBe(3);
 });
 
 it("judges the same head again when the risky-path rule changes", () => {
@@ -137,7 +159,7 @@ it.each(["Part of #7", "Refs #7"])("accepts %s only for an issue in the same rep
   expect(ready().status).toBe(1);
   writeFileSync(join(dir, "issue"), JSON.stringify({ number: 7, pull_request: {} }));
   expect(ready().status).toBe(1);
-  writeFileSync(join(dir, "issue"), JSON.stringify({ number: 7 }));
+  writeFileSync(join(dir, "issue"), JSON.stringify({ number: 7, state: "closed" }));
   expect(ready().status).toBe(0);
 });
 
@@ -160,7 +182,7 @@ it.each([
   ["only skipped checks", { statusCheckRollup: [{ conclusion: "SKIPPED" }] }, "no check succeeded"],
   ["a risky PR with one review", risky, "needs two reviews"],
   ["two comments with the same id", { ...risky, comments: [review("one"), review("one")] }, "needs two reviews"],
-  ["a changed-file list cut short", { changedFiles: 101 }, "needs two reviews"],
+  ["a changed-file list cut short", { changedFiles: 101 }, "changed-file list is unreadable"],
 ])("is not ready with %s", (_name, over, missing) => {
   answer(over);
   const result = ready();
@@ -207,7 +229,7 @@ it.each([
 });
 
 it("needs two reviews for a file renamed out of a risky path", () => {
-  writeFileSync(join(dir, "apifiles"), "src/dispatch.sh\nhooks/dispatch.sh\n");
+  writeFileSync(join(dir, "apifiles"), JSON.stringify(["src/dispatch.sh", "hooks/dispatch.sh"]));
   answer({ files: [{ path: "src/dispatch.sh" }] });
   expect(ready().stderr).toContain("needs two reviews");
   expect(readFileSync(join(dir, "calls"), "utf8")).toContain(`repos/${repo}/pulls/42/files`);
@@ -245,7 +267,7 @@ it("refuses when the REST file list cannot be read", () => {
 });
 
 it("adds no path for an empty previous_filename", () => {
-  writeFileSync(join(dir, "apifiles"), "src/status.ts\n\n");
+  writeFileSync(join(dir, "apifiles"), JSON.stringify(["src/status.ts", null]));
   expect(ready().status).toBe(0);
 });
 
@@ -328,19 +350,46 @@ it("records a comment that `ready` then accepts", () => {
   expect(ready().status).toBe(0);
 });
 
-it("records Base and uses the reviewed paths in both record and ready", () => {
+it.each([
+  "untrusted",
+  "default branch",
+  "owned train",
+  "fork train",
+  "another author's train",
+])("records Base and scopes risk only when the base is trusted (%s)", (origin) => {
   answer(risky);
-  writeFileSync(join(dir, "no-full-files"), "");
   writeFileSync(
     join(dir, "compare"),
-    JSON.stringify({ status: "ahead", merge_base_commit: { sha: base }, files: [{ filename: "src/status.ts" }] }),
+    JSON.stringify({
+      status: "ahead",
+      merge_base_commit: { sha: base },
+      files: [{ filename: "src/status.ts" }],
+    }),
   );
+  if (origin === "default branch") {
+    writeFileSync(join(dir, "default-compare"), JSON.stringify({ status: "ahead", merge_base_commit: { sha: base } }));
+  }
+  if (origin.includes("train")) {
+    writeFileSync(
+      join(dir, "trains"),
+      JSON.stringify([
+        [
+          {
+            user: { login: origin === "another author's train" ? "stranger" : "fyodoriv" },
+            head: { ref: "train/x", repo: { full_name: origin === "fork train" ? "stranger/agentbrew" : repo } },
+          },
+        ],
+      ]),
+    );
+  }
+  const trusted = origin === "default branch" || origin === "owned train";
   expect(record("No findings.", undefined, ["--base", base]).status).toBe(0);
   const body = readFileSync(join(dir, "comment"), "utf8");
   expect(body).toContain(`Head: ${head}\nBase: ${base}\n`);
-  expect(body).toContain("Risk: normal");
+  expect(body).toContain(trusted ? "Risk: normal" : "Risk: risky");
   answer({ ...risky, comments: [{ author: { login: "fyodoriv" }, body }] });
-  expect(ready().status).toBe(0);
+  expect(ready().status).toBe(trusted ? 0 : 1);
+  if (!trusted) expect(ready().stderr).toContain("needs two reviews");
 });
 
 it("rejects --base when it is not a full SHA or equals the reviewed head", () => {
@@ -365,6 +414,7 @@ it.each([
 ])("needs two reviews if the compared change is risky, incomplete, or based on a non-ancestor", (compare) => {
   answer({ ...risky, comments: [review("one", { base })] });
   writeFileSync(join(dir, "compare"), JSON.stringify(compare));
+  writeFileSync(join(dir, "default-compare"), JSON.stringify({ status: "ahead", merge_base_commit: { sha: base } }));
   expect(ready().stderr).toContain("needs two reviews");
 });
 

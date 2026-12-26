@@ -128,7 +128,7 @@ case "$1 $2" in
       */pulls/*/files*) n="${3#*/pulls/}"; n="${n%%/*}"
         # $FIX/rest-<number>.json is the REST answer; the caller's --jq runs on it
         [ -r "$FIX/rest-$n.json" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
-        jq -c "$5" "$FIX/rest-$n.json" ;;
+        jq -cr "$5" "$FIX/rest-$n.json" ;;
       *) cat "$FIX/gh-rest-files" 2>/dev/null || : ;;
     esac ;;
   "issue list") case " $* " in
@@ -1545,6 +1545,11 @@ reviewed_pr() { # [jq edit]: one merged PR that passes the S05 rule, in $T/gh-pr
     comments: [{author: {login: "fixture"}, body: "PR-REVIEW v1\nHead: \($h)\nReviewer: model, fresh context\nReview id: a\nVerdict: approve\nRisk: normal\n\nNo findings."}],
     files: [{path: "src/status.ts"}], changedFiles: 1,
     statusCheckRollup: [{conclusion: "SUCCESS"}, {conclusion: "SKIPPED"}]}]' | jq "${1:-.}" >"$T/gh-prs.json"
+  local pr n
+  while read -r pr; do
+    n="$(jq -r .number <<<"$pr")"
+    jq '[.files[]? | {filename: .path}]' <<<"$pr" >"$T/rest-$n.json"
+  done < <(jq -c '.[]' "$T/gh-prs.json")
 }
 
 @test "S05 positive: a written task, green checks and one saved review of the merged head" {
@@ -1608,7 +1613,7 @@ reviewed_pr() { # [jq edit]: one merged PR that passes the S05 rule, in $T/gh-pr
 }
 
 @test "S05 unavailable evidence: a PR list without changed files is incomplete, never judged" {
-  reviewed_pr 'map(del(.files))'; stub_gh
+  reviewed_pr 'map(del(.changedFiles))'; stub_gh
   run story_S05
   [ "$status" -eq 2 ]; [[ "$output" == *"No changed files read"* ]]
 }

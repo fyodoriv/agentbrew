@@ -1309,8 +1309,9 @@ option, or check the child in the same call after starting it. The hook
 recognizes `wait`, `pgrep`, and `kill -0` after `&&` and in shell conditions
 and loop bodies. For example, `worker & pid=$!; sleep 3 && kill -0 "$pid"`
 checks that the child is still running. A condition can skip the watch.
-The block message shows these forms, so an agent can use one at once. The
-hook's test runs each command form that the message shows.
+The block message shows the Bash tool input for one job, including the
+background field, and examples for parallel jobs and servers. The hook's
+test checks each form in the message.
 Confirm a PID, lock, or log line before reporting that the child started.
 
 In Bash and zsh, `|&` pipes both standard output and standard error to the
@@ -1663,6 +1664,8 @@ directory, `/tmp`, `/var/tmp`, and macOS `/var/folders/*/*/T` paths, including
 their `/private` forms. A random-looking name still points into shared storage.
 Use a literal absolute path in the session scratchpad. For a scratchpad inside
 a temp root, the hook checks the literal session ID in its path.
+The refusal shows a literal scratchpad example for the retry without
+repeating the rejected path.
 
 You can also create a fresh directory with `T=$(mktemp -d)`, write the file
 with an output redirect, a pipe into `tee`, or a copy with `cp`, and pass

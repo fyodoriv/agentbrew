@@ -221,6 +221,22 @@ GitHub lists jobs only per run, so the gauge makes one API call per run: 1,700 t
 - Sampling was tried and rejected: 10 runs per workflow missed the exact dotfiles total by up to 60%, because a few runs carry most minutes (one dotfiles CI run had 581 of the week's 2,306).
 - The three weeks before the baseline were not read: one jobs read per run would cost about 5,000 API calls a week of history.
 
+### G13 tool failures
+
+`python3 -I revamp/tool-failures.py` prints the failed percentage and call count
+for Claude sessions started in the last 14 days. The denominator includes every
+call. SQLite rounds the percentage to one decimal place before the limit check.
+The viewer must be current within one day. No message text is queried.
+
+For shell errors, match the tool and result together. Exclude pending checks
+with status 8, simple searches or predicates with an empty status-1 result,
+and status-1 comparisons. A quoted pipe in a pattern is literal. For a zero
+count with status 1, accept only a standalone search or one preceded by simple
+directory changes, echoes or variable assignments. The entire cleaned output
+must equal `0`. Any extra output, even an echoed line, counts as a failure.
+Keep pipelines, other compound searches, refusals and missing or conflicting
+evidence as failures.
+
 ### Hook false blocks
 
 A false block is a call that a hook stopped and should not have. Each hook gets a report-only week before its M6 port:

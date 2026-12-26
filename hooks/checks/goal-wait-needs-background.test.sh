@@ -53,6 +53,19 @@ say "$WAIT" "PR 482: 8 gate jobs still queued. Waiting on CI."
 
 expect "no contract allows" 0 "$(run s0 "$WAIT")"
 
+touch "$RUN_GOAL_STATE_DIR/clear.contract.md"
+CLEAR="$ROOT/clear.jsonl"
+cp "$WAIT" "$CLEAR"
+output='<local-command-stdout>Goal cleared: fixture</local-command-stdout>'
+jq -cn --arg t "$output" '{type:"user",message:{content:$t}}' >>"$CLEAR"
+expect "pasted output leaves the goal active" 2 "$(run clear "$CLEAR")"
+jq -cn --arg t "$output" '{type:"system",subtype:"local_command",content:$t}' >>"$CLEAR"
+expect "local clear overrides a stale contract" 0 "$(run clear "$CLEAR")"
+expect "clear spends no block" 1 "$(blocks clear)"
+jq -cn '{type:"user",rowSource:"local",message:{content:"<command-name>/goal</command-name><command-message>goal</command-message><command-args>fixture</command-args>"}}' >>"$CLEAR"
+say "$CLEAR" "Waiting on CI."
+expect "a new goal waits again" 2 "$(run clear "$CLEAR")"
+
 touch "$RUN_GOAL_STATE_DIR/s1.contract.md"
 expect "waiting on CI with nothing in the background blocks" 2 "$(run s1 "$WAIT")"
 expect "the first block is counted" 1 "$(blocks s1)"

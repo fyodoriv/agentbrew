@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MEMORY_UVX_ARGS } from "../memory/constants.js";
+import { MEMORY_PINNED_SPEC, MEMORY_STDIO_SPEC, MEMORY_UVX_ARGS } from "../memory/constants.js";
 import type { AgentConfig, McpServer, SkillSourceDir, Source } from "../types.js";
 
 vi.mock("node:child_process", () => ({
@@ -649,7 +649,10 @@ describe("memory in catalog", () => {
     const memory = data.mcpServers.find((server) => server.name === "memory");
     expect(memory).toBeDefined();
     expect(memory!.command).toBe("uvx");
-    expect(memory!.args).toEqual([...MEMORY_UVX_ARGS, "server"]);
+    expect(memory!.args).toEqual([
+      ...MEMORY_UVX_ARGS.map((arg) => (arg === MEMORY_PINNED_SPEC ? MEMORY_STDIO_SPEC : arg)),
+      "server",
+    ]);
     expect(memory!.env).toEqual({
       MCP_MEMORY_STORAGE_BACKEND: "sqlite_vec",
       MCP_HYBRID_FUSION_METHOD: "rrf",

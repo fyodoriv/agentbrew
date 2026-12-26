@@ -4,6 +4,8 @@ import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { sync as writeFileSync } from "write-file-atomic";
 import { contentHash } from "../manifest.js";
+import { missingMemoryToolRules } from "../memory/codex-tool-policy.js";
+import { MEMORY_MCP_URL } from "../memory/constants.js";
 import { isManagedMemoryServer } from "../memory/enable.js";
 import type { AgentConfig, CodexHeaderReceipts, McpFormatAdapter, McpServer, McpServerEntry } from "../types.js";
 import { expandHome } from "../utils.js";
@@ -344,6 +346,7 @@ function codexRemoteFieldsMatch(existing: JsonEntry, desired: JsonEntry): boolea
   return (
     existing.url === desired.url &&
     existing.command === undefined &&
+    (desired.url !== MEMORY_MCP_URL || Object.keys(missingMemoryToolRules(existing)).length === 0) &&
     missingCodexRemoteDefaults(existing, desired).length === 0 &&
     CODEX_HEADER_FIELDS.every((field) => desiredKeysMatch(existing[field], desired[field]))
   );
@@ -409,7 +412,8 @@ function applyCodexEntryUpdate(entries: Record<string, JsonEntry>, serverName: s
   const existing = entries[serverName];
   if (existing) {
     const missing = missingCodexRemoteDefaults(existing, entry);
-    entry = { ...entry };
+    const memoryRules = entry.url === MEMORY_MCP_URL ? missingMemoryToolRules(existing) : {};
+    entry = { ...entry, ...memoryRules };
     for (const key of CODEX_REMOTE_DEFAULTS) {
       if (!missing.includes(key)) delete entry[key];
     }

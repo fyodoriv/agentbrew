@@ -99,7 +99,8 @@ the recipes below stop before a start, so no worker gets an empty or a wrong
 model.
 
 `$implementerAgents` names the agents that write, in order. The model and
-effort apply to `claude` only. For `kimi` or `codex`, drop `--model` and
+effort apply to `claude` only. Use the Codex writer block for `codex`.
+For `kimi` or `codex`, drop `--model` and
 `--effort`: each keeps the model from its own config. Goal judges are not
 workers: they stay on cheap model families
 ([goal judges](goal-judges.md)).
@@ -113,11 +114,40 @@ the same shell, and run it outside the agent sandbox, like the Orca calls.
 ```sh
 # orca-stop-line
 stop_lines="${stop_lines:-$HOME/.config/agentbrew/installed-skills/quota-sprint/scripts/stop_lines.py}"
+worker_profile="${worker_profile:-$HOME/.config/agentbrew/installed-skills/run-goal/scripts/worker-profile}"
 stop_line() { # agent brief [--reviewer] [--after-reset]
   if [ -r "$stop_lines" ]; then
     agent=$1 file=$2; shift 2
     python3 -B "$stop_lines" --agent "$agent" --brief "$file" "$@"
   else echo "quota-sprint is not installed: no stop line check"; fi
+}
+new_worker_tree() {
+  worker_tree=new-child
+  [ -x "$worker_profile" ] || return 0
+  local receipt
+  receipt=$("$orca" worktree create --environment local --parent-worktree current \
+    --name "${worker_name:?choose a fresh worker name}" --json) || return
+  worker_folder=$(jq -er 'select(.ok) | .result.worktree.path | strings | select(length > 0)' <<<"$receipt") || return
+  "$worker_profile" on "$worker_folder" >&2 || return
+  worker_tree="path:$worker_folder"
+}
+start_codex_review() {
+  if [ ! -x "$worker_profile" ]; then
+    "$orca" orchestration worker-start --environment local --worktree "path:$writer_worktree" \
+      --agent codex --spec-file "$review_brief" --json
+    return
+  fi
+  "$worker_profile" on "$writer_worktree" >&2 &&
+    start_codex_terminal "$writer_worktree" "$review_brief"
+}
+start_codex_terminal() {
+  local folder="$1" spec="$2" command receipt handle
+  printf -v command 'exec %q codex %q' "$worker_profile" "$folder"
+  receipt=$("$orca" terminal create --environment local --worktree "path:$folder" \
+    --command "$command" --json) || return
+  handle=$(jq -er 'select(.ok) | .result.terminal.handle | strings | select(length > 0)' <<<"$receipt") || return
+  "$orca" terminal wait --environment local --terminal "$handle" --for tui-idle --timeout-ms 120000 >/dev/null &&
+    "$orca" orchestration worker-start --environment local --terminal "$handle" --spec-file "$spec" --json
 }
 ```
 
@@ -142,6 +172,41 @@ The lines apply to the weekly and monthly windows, not the Fable weekly one.
 
 ## Start recipes
 
+### Small worker context
+
+Run the blocks in Bash. Set `worker_name` for each new worktree. The installed
+`scripts/worker-profile` runs after the quota check and before the first
+agent starts. For a source checkout, set `worker_profile` to its absolute
+path before the stop-line block. Older installs without the helper keep the
+original launch route. Use only dedicated worker folders. If Git needs an
+ignore rule for `.claude/settings.local.json`, the helper adds it to the
+local Git `info/exclude`. The rule stays after restore. With worktree
+config enabled, linked workers use a private copy of inherited ignore rules.
+Otherwise the helper adds the line once to the shared Git directory's
+`info/exclude` and prints a notice. This covers sibling worktrees on this
+machine and leaves the parent config unchanged. Git never pushes the rule.
+
+- `"$worker_profile" on "$worker_folder"` sets the Claude Code
+  [compaction window](https://code.claude.com/docs/en/env-vars) to 200,000
+  and disables [claude.ai connectors](https://code.claude.com/docs/en/mcp).
+  This leaves local MCP servers available. No worker used those connectors
+  in the 14 days before the December 2026 trial. Use a normal session for a
+  task that needs one. Restart existing chats to pick up the settings.
+- `"$worker_profile" codex "$worker_folder"` launches Codex with
+  `-c model_auto_compact_token_limit=200000` while the profile is on.
+  [CLI overrides](https://developers.openai.com/codex/config-basic/) work
+  in trusted and untrusted folders. Untrusted folders skip project config.
+  The [threshold](https://developers.openai.com/codex/config-reference/)
+  counts tokens. Orca's worker-start cannot pass this flag directly, so the
+  reviewer attaches to the new terminal after Codex is idle. If a trust
+  prompt blocks startup, report it. Never grant trust for the worker.
+- Check `"$worker_profile" status "$worker_folder"`. After the last worker
+  in that folder exits, run `"$worker_profile" off "$worker_folder"` before
+  cleanup. The undo record lives in that worktree's Git directory until
+  restore. Repeated starts retain the original values. Other keys survive.
+
+### Launch
+
 Write each brief to a file outside every worktree a worker may remove.
 A writer brief holds the task, the base commit, and the delivery rules.
 It also says: start a test server on a free port, never on the app's own
@@ -155,9 +220,21 @@ recipe stops with `no worker model`.
 ```sh
 # orca-start-writer (run orca-models first)
 stop_line claude "$brief" &&
-"$orca" orchestration worker-start --environment local --worktree new-child \
+new_worker_tree &&
+"$orca" orchestration worker-start --environment local --worktree "$worker_tree" \
   --agent claude --model "${implementerModel:?no worker model}" --effort "${implementerEffort:?no worker effort}" \
   --spec-file "$brief" --json
+```
+
+For a Codex writer, start a fresh profiled terminal and send the brief
+after the terminal reaches idle. This recipe requires the helper.
+
+```sh
+# orca-codex-writer
+stop_line codex "$brief" &&
+[ -x "$worker_profile" ] &&
+new_worker_tree &&
+start_codex_terminal "$worker_folder" "$brief"
 ```
 
 The reviewer reads the writer's worktree and does not edit it. Its brief
@@ -166,10 +243,7 @@ to diff (`git diff <base>..<head>`).
 
 ```sh
 # orca-start-reviewer
-stop_line codex "$review_brief" --reviewer &&
-"$orca" orchestration worker-start --environment local \
-  --worktree "path:$writer_worktree" \
-  --agent codex --spec-file "$review_brief" --json
+stop_line codex "$review_brief" --reviewer && start_codex_review
 ```
 
 A planning worker, or a Claude reviewer of another agent's code, takes the
@@ -178,7 +252,8 @@ planner pair:
 ```sh
 # orca-start-planner (run orca-models first)
 stop_line claude "$plan_brief" &&
-"$orca" orchestration worker-start --environment local --worktree new-child \
+new_worker_tree &&
+"$orca" orchestration worker-start --environment local --worktree "$worker_tree" \
   --agent claude --model "${plannerModel:?no worker model}" --effort "${plannerEffort:?no worker effort}" \
   --spec-file "$plan_brief" --json
 ```
@@ -188,12 +263,19 @@ An implementer in a worktree of its own, outside a Run:
 ```sh
 # orca-create-implementer (run orca-models first)
 stop_line claude "$brief" &&
-"$orca" worktree create --name "$worker_name" --agent claude \
+new_worker_tree &&
+if [ "$worker_tree" = new-child ]; then
+  launch=(worktree create --name "$worker_name")
+else
+  launch=(agent launch --environment local --worktree "$worker_tree")
+fi &&
+"$orca" "${launch[@]}" --agent claude \
   --model "${implementerModel:?no worker model}" --effort "${implementerEffort:?no worker effort}" \
   --prompt "$(cat "$brief")" --json
 ```
 
-For another `--agent`, pass the same agent to `stop_line`.
+Use `orca-codex-writer` above for Codex. Changing only `--agent` skips
+its compaction override. For another `--agent`, pass the same agent to `stop_line`.
 Use the `orchestration` skill's placement rules for folders and other repos.
 
 ## Fan-out lessons

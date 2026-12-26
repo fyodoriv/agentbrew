@@ -221,6 +221,23 @@ GitHub lists jobs only per run, so the gauge makes one API call per run: 1,700 t
 - Sampling was tried and rejected: 10 runs per workflow missed the exact dotfiles total by up to 60%, because a few runs carry most minutes (one dotfiles CI run had 581 of the week's 2,306).
 - The three weeks before the baseline were not read: one jobs read per run would cost about 5,000 API calls a week of history.
 
+### G13 tool failures
+
+`python3 -I revamp/tool-failures.py` prints the failed percentage and call count
+for Claude sessions started in the last 14 days. The denominator includes every
+call. The script rounds a half up to one decimal place with whole numbers before
+the limit check, so every SQLite version gives the same rate.
+The viewer must be current within one day. No message text is queried.
+
+For shell errors, match the tool and result together. Exclude pending checks
+with status 8, simple searches or predicates with an empty status-1 result,
+and status-1 comparisons. A quoted pipe in a pattern is literal. For a zero
+count with status 1, accept only a standalone search or one preceded by simple
+directory changes, echoes or variable assignments. The entire cleaned output
+must equal `0`. Any extra output, even an echoed line, counts as a failure.
+Keep pipelines, other compound searches, refusals and missing or conflicting
+evidence as failures.
+
 ### Hook false blocks
 
 A false block is a call that a hook stopped and should not have. Each hook gets a report-only week before its M6 port:
@@ -339,6 +356,38 @@ AgentsView supplies daily new input, cache writes, cache reads and output.
 Add each once. The agent and model totals are separate views of that sum.
 Mean context estimates input per tool call by dividing the first three kinds
 by the stats report's tool count. It is a ratio, not a per-request trace.
+
+`meanInputPerTurn` reports the mean recorded input context per assistant
+turn for each agent in each week. It reads positive context counts from
+the local AgentsView archive in read-only mode. Claude can split a turn
+across rows. Take the maximum for that message in its session once.
+Exclude deleted sessions, output and missing readings. An unreadable
+archive or an incomplete usage week shows `unknown`. This line covers all
+sessions. It does not change the S29 verdict.
+
+For the [worker trial](../skill-plugins/workflow/run-goal/references/orca-workers.md#small-worker-context),
+compare the same worker cohort on 27–29 December 2026 with 24–26 December.
+The [starting readings](https://github.com/fyodoriv/agentbrew/issues/2848#issuecomment-8101476797)
+were 205,464 input tokens per Claude turn and 208,222 per Codex turn.
+Target at least 30% less input per turn. If merged PRs per 1,000 worker
+turns drop by more than 10%, retry at 250,000 for three days.
+
+Set the folder variables privately. Repeat `--worker` for each absolute
+worker path in the cohort. Use the same list for both inclusive UTC ranges.
+
+```sh
+REVAMP_TOKEN_REPOS=fyodoriv/agentbrew node revamp/token-usage.mjs \
+  --baseline 2026-12-24..2026-12-26 --trial 2026-12-27..2026-12-29 \
+  --worker "$FIRST_WORKER" --worker "$SECOND_WORKER"
+```
+
+The trial counts assistant turns with recorded input in those folders or
+their descendants. It uses the launch folder when available and falls back
+to the recorded working folder. Each range shows turns and mean input by
+agent, plus total turns and average input tokens per turn. The merge rate
+uses all merges in the selected repositories per 1,000 matching turns.
+GitHub cannot attribute merges to a local folder. Keep the repository list
+fixed. The 29 December reading is provisional until 30 December UTC.
 
 The report maps agent and model names to fixed public buckets. Custom
 labels count toward `other`. The report never prints repository names.

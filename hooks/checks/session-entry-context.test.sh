@@ -53,7 +53,8 @@ assert context["hookEventName"] == "SessionStart"
 text = context["additionalContext"]
 assert len(text) <= 384 and "load-project-context @" not in text
 assert "AGENTS.md" in text and "Agentfile.yaml" in text
-assert "memory_search" in text and "get_bootstrap_profile" not in text
+assert "memory_search" in text
+assert "memory_bootstrap_profile" not in text and "get_bootstrap_profile" not in text
 print(f"{sys.argv[4]} hook subprocess: {elapsed:.3f}s (not asserted: wall time depends on load)")
 PY
 }

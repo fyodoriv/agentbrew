@@ -7,13 +7,25 @@
 //
 // With --list it prints the stuck agents for a person instead, and writes nothing.
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
 import { homedir, loadavg } from "node:os";
 import { basename, dirname, join } from "node:path";
 
 const SKIP = 10;
 const LOAD_LIMIT = 40;
-const STALE_MS = 15 * 60_000;
 // The same unchanged signal starts the model again only after this long.
 const REPEAT_MS = 60 * 60_000;
 const FINISHED = new Set(["succeeded", "failed", "stopped"]);
@@ -26,6 +38,8 @@ const WORKER_PAGES = 20;
 
 const env = process.env;
 const home = homedir();
+const WORKING_MS = watchMinutes("stuckWorkingMinutes", 15) * 60_000;
+const BACKGROUND_MS = watchMinutes("stuckBackgroundMinutes", 180) * 60_000;
 const statePath = join(home, ".config", "agentbrew", "stuck-watch.json");
 const orca = env.STUCK_WATCH_ORCA || join(home, ".local", "bin", "orca");
 const dashboard = env.STUCK_WATCH_DASHBOARD || join(home, "apps/tooling/dotfiles/bin/dotfiles-mac-dashboard");
@@ -81,8 +95,11 @@ async function dashboardSignals() {
   return error ? [`dashboard:${stdout.trim() || "check failed"}`] : [];
 }
 
+const hasBackground = (agent) =>
+  agent.state === "working" && agent.children?.some((child) => child.state === "working");
+
 // `!(… < …)` so a missing time counts as old.
-const isOld = (agent, now) => !(now - agent.updatedAt < STALE_MS);
+const isOld = (agent, now) => !(now - agent.updatedAt < (hasBackground(agent) ? BACKGROUND_MS : WORKING_MS));
 
 function needsLook(agent, now) {
   if (!KNOWN.has(agent.state)) return true;
@@ -124,7 +141,64 @@ function readState() {
   }
 }
 
-async function decide(dryRun) {
+const dryRun = process.argv.includes("--dry-run");
+
+const LOG_LIMIT = 512 * 1024;
+
+const logPath = join(dirname(statePath), "stuck-watch.jsonl");
+
+// Only the scheduled precheck replaces the log. Keep the original descriptor
+// across rename so its offset tracks the first byte we have not copied yet.
+function trimLog() {
+  if (!(statSync(logPath, { throwIfNoEntry: false })?.size > LOG_LIMIT)) return;
+  const temp = `${logPath}.${process.pid}.tmp`;
+  const source = openSync(logPath, "r");
+  try {
+    const cutoff = Date.now() - 30 * 86400000;
+    const recent = readFileSync(source, "utf8")
+      .split("\n")
+      .filter((line) => {
+        try {
+          return JSON.parse(line).time > cutoff;
+        } catch {
+          return false;
+        }
+      });
+    writeFileSync(temp, recent.map((line) => `${line}\n`).join(""), { mode: 0o600 });
+    copyAppends(source, temp);
+    renameSync(temp, logPath);
+    // Catch appends between the last read and rename. New opens now use logPath.
+    copyAppends(source, logPath);
+  } finally {
+    closeSync(source);
+    if (existsSync(temp)) unlinkSync(temp);
+  }
+}
+
+function copyAppends(source, destination) {
+  const tail = readFileSync(source);
+  if (tail.length) appendFileSync(destination, tail);
+}
+
+function record(decision, signals, error = false) {
+  if (dryRun) return;
+  const counts = { load: 0, dashboard: 0, agent: 0, worker: 0 };
+  for (const signal of signals) counts[signal.split(":", 1)[0]]++;
+  const row = { time: Date.now(), decision, ...counts, ...(error && { error: true }) };
+  try {
+    mkdirSync(dirname(logPath), { recursive: true });
+    const fd = openSync(logPath, "a", 0o600);
+    try {
+      writeSync(fd, `${JSON.stringify(row)}\n`);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    console.error("could not write the watch decision");
+  }
+}
+
+async function decide() {
   const now = Date.now();
   const load = Number(env.STUCK_WATCH_LOAD ?? loadavg()[1]);
   const [sessions, pages] = await Promise.all([sessionSignals(now), dashboardSignals()]);
@@ -140,6 +214,7 @@ async function decide(dryRun) {
   if (due.length === 0) {
     const why = signals.length ? `already looked at: ${signals.join(", ")}` : "nothing to look at";
     console.log(`skip: ${why}`);
+    record("skip", signals);
     return SKIP;
   }
   console.log(`run: ${due.join(", ")}`);
@@ -149,6 +224,7 @@ async function decide(dryRun) {
     mkdirSync(dirname(statePath), { recursive: true });
     writeFileSync(statePath, `${JSON.stringify(state)}\n`, { mode: 0o600 });
   }
+  record("run", due);
   return 0;
 }
 
@@ -158,23 +234,30 @@ function setting(key, fallback) {
   try {
     const text = readFileSync(join(home, ".config", "agentbrew", "state.yaml"), "utf8");
     const found = text.match(new RegExp(`^${key}:[ \\t]*["']?([1-9][0-9]*)["']?[ \\t]*$`, "m"));
-    return found ? Number(found[1]) : fallback;
+    return found && Number(found[1]) <= 9999 ? Number(found[1]) : fallback;
   } catch {
     return fallback;
   }
+}
+
+function watchMinutes(key, fallback) {
+  const minutes = setting(key, 0);
+  if (minutes >= 5 && minutes <= 720) return minutes;
+  console.error(`${key} must be 5 to 720 minutes. Using the default of ${fallback} minutes.`);
+  return fallback;
 }
 
 const age = (since, now) => Math.floor((now - since) / 60_000);
 
 // Orca gives the last message as one line, at most 200 characters. It is
 // private: it is only matched here, never printed.
-function agentReasons(agent, pr, now, limit) {
+function agentReasons(agent, pr, now) {
   const said = typeof agent.lastAssistantMessage === "string" ? agent.lastAssistantMessage : "";
   const reasons = [];
-  if (agent.state === "working" && !(now - agent.updatedAt < limit * 60_000)) {
+  if (agent.state === "working" && isOld(agent, now)) {
     const quiet = Number.isFinite(agent.updatedAt) ? `${age(agent.updatedAt, now)} min` : "an unknown time";
     // A hung command stays visible; the row only says that something runs.
-    const runs = agent.children?.some((child) => child.state === "working");
+    const runs = hasBackground(agent);
     reasons.push(`working, no new output for ${quiet}${runs ? " (a background task still runs)" : ""}`);
   }
   const saysWaiting = /\bwaiting (?:for|on) (?:the )?(?:(?:PR|CI|checks?|review|merge)\b|#\d)/i.test(said);
@@ -188,12 +271,11 @@ function agentReasons(agent, pr, now, limit) {
 
 async function stuckAgents(now) {
   const ps = await orcaResult(["worktree", "ps", "--limit", "500"]);
-  const limit = setting("stuckWorkingMinutes", 30);
   const maxDays = setting("stuckMaxAgeDays", 7);
   let old = 0;
   const rows = ps.worktrees.flatMap((tree) =>
     tree.agents.flatMap((agent) => {
-      const reasons = agentReasons(agent, tree.linkedPR, now, limit);
+      const reasons = agentReasons(agent, tree.linkedPR, now);
       if (reasons.length === 0) return [];
       // A missing time is not old: that agent stays listed.
       if (agent.updatedAt > 0 && now - agent.updatedAt > maxDays * 24 * 60 * 60_000) {
@@ -271,12 +353,22 @@ const listing = process.argv.includes("--list");
 
 setTimeout(() => {
   console.log(listing ? "the check took too long: nothing was checked in full" : "run: the check took too long");
+  if (!listing) record("run", [], true);
   process.exit(listing ? 1 : 0);
 }, DEADLINE_MS).unref();
 
+if (!listing && !dryRun && process.argv.includes("--scheduled")) {
+  try {
+    trimLog();
+  } catch {
+    console.error("could not trim the watch log");
+  }
+}
+
 try {
-  process.exitCode = listing ? await list() : await decide(process.argv.includes("--dry-run"));
+  process.exitCode = listing ? await list() : await decide();
 } catch (error) {
   console.log(`run: ${error instanceof CheckError ? error.message : "the check failed"}`);
+  if (!listing) record("run", [], true);
   process.exitCode = 0;
 }

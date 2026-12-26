@@ -156,7 +156,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
   let bin = "";
 
   beforeAll(() => {
-    for (const file of ["usage-gaps.sh", "memory-at-start.py", "data/usage-gaps.tsv"]) {
+    for (const file of ["usage-gaps.sh", "memory-at-start.py", "tool-failures.py", "data/usage-gaps.tsv"]) {
       cpSync(join(REVAMP, file), join(root, "revamp", file));
     }
     const now = new Date().toISOString();
@@ -206,6 +206,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         ${series(20000)} insert into tool_calls select 'c1', 'Bash', null, 'ok', null from n;
         ${series(5000)} insert into tool_calls select 'x', 'exec', null, 'ok', null from n;
         insert into tool_result_events values ('x', 'completed', 'ok', null, 0);
+        alter table tool_calls add column input_json;
         ${series(5)} insert into friction_digests select date('now') from n;
       `,
     });
@@ -223,6 +224,68 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     const result = run(root, home, bin);
     expect([...result.rows.values()].filter((row) => row[1] === "open")).toEqual([]);
     expect(result.total).toBe(0);
+  });
+
+  function g13(input: string) {
+    const isolated = join(root, "g13-home");
+    const db = join(isolated, ".agentsview/sessions.db");
+    cpSync(join(home, ".agentsview/sessions.db"), db);
+    execFileSync("sqlite3", [db], {
+      input: `delete from tool_calls; delete from tool_result_events; ${input}`,
+    });
+    return execFileSync("python3", ["-I", join(root, "revamp/tool-failures.py")], {
+      encoding: "utf8",
+      env: { ...process.env, HOME: isolated },
+    }).trim();
+  }
+
+  const noMatch = "Exit code 1";
+  const zero = "Exit code 1\n0";
+  const refused =
+    "PreToolUse:Bash hook error: [detached-start-needs-watch] this starts a detached process with no watch, so a refused or dead start looks like success.";
+  it.each<[string, string[], boolean]>([
+    ["rg absent file", [noMatch, noMatch], false],
+    ["rg 'foo|bar' file", [noMatch], false],
+    ['grep -c "foo|bar" file', [zero], false],
+    ["diff left right", ["Exit code 1\n1c1"], false],
+    ["test -f marker", [noMatch], false],
+    ["grep -c absent file", [zero], false],
+    ['cd dir && pattern=absent\nrg --count "$pattern" file', [zero], false],
+    ["echo start; grep -c pattern file", ["Exit code 1\nstart\n0"], true],
+    ["git show missing-ref | grep -c pattern", ["Exit code 1\nfatal: bad revision 'missing-ref'\n0"], true],
+    ["grep -c pattern file", ["Exit code 1\nfatal: upstream failed\n0"], true],
+    ["gh pr checks 1", ["Exit code 8\nbuild pending"], false],
+    ["rg missing", ["Exit code 2\nmissing file"], true],
+    ["diff left right", ["Exit code 2"], true],
+    ["test -f marker && false", [noMatch], true],
+    ["build", [zero], true],
+    ["grep -c pattern file && build", [zero], true],
+    ["build && grep -c pattern file", [zero], true],
+    ["build; grep -c pattern file", [zero], true],
+    ["cd missing; grep -c pattern file", ["Exit code 1\ncd: no such directory\n0"], true],
+    ["build | grep -c pattern", [zero], true],
+    ["git diff | grep -icE pattern", [zero], true],
+    ["value=$(build); grep -c pattern file", [zero], true],
+    ["echo 0 && build && grep -c pattern file", [zero], true],
+    ["gh pr checks 1 && build", ["Exit code 8\npending"], true],
+    ["nohup build &", [refused], true],
+    ["rg missing-result", [], true],
+    ["rg conflicting", [noMatch, refused], true],
+  ])("G13 classifies %s", (command, outputs, failed) => {
+    const sql = (value: string) => `'${value.replaceAll("'", "''")}'`;
+    const results = outputs.map(
+      (output) => `insert into tool_result_events values ('c1','errored',${sql(output)},'t',0);`,
+    );
+    expect(
+      g13(`insert into tool_calls values ('c1','Bash',null,'errored','t',${sql(JSON.stringify({ command }))});
+      ${results.join("")}`),
+    ).toBe(failed ? "100.0 1" : "0.0 1");
+  });
+
+  it("G13 rounds 610 failures in 20000 calls up to 3.1 percent on every SQLite version", () => {
+    const result = g13(`with recursive n(i) as (select 1 union all select i+1 from n where i<20000)
+      insert into tool_calls select 'c1','Bash',null,case when i<=610 then 'errored' else 'ok' end,i,null from n;`);
+    expect(result).toBe("3.1 20000");
   });
 
   it("checks G12 freshness and volume in the selected archive", () => {
@@ -292,7 +355,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     execFileSync("sqlite3", [db], {
       input: `insert into messages values ('c7', 'user', 0, 'first prompt', 'user'),
         ('c7', 'assistant', 1, 'tool call', 'assistant'), ('c7', 'user', 2, '', 'user');
-        insert into tool_calls values ('c7', 'Read', null, 'ok', 'earlier-tool');
+        insert into tool_calls values ('c7', 'Read', null, 'ok', 'earlier-tool', null);
         insert into tool_result_events values ('c7', '', 'tool output', 'earlier-tool', 1);
         update tool_result_events set tool_call_message_ordinal = 3 where tool_use_id = 'c7';`,
     });

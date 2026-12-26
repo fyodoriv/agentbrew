@@ -128,9 +128,17 @@ beforeAll(() => {
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** Run one hook command and throw when it gives no decision inside its budget. */
-async function runGuard(args: string[], input: object, timeoutMs: number, budget: number): Promise<number> {
+async function runGuard(
+  args: string[],
+  input: object,
+  timeoutMs: number,
+  budget: number,
+  sampleLogSize = false,
+): Promise<number> {
   const receipt = join(scratch, `launches-${runs++}`);
   writeFileSync(receipt, "");
+  const log = join(scratch, sampleLogSize ? `sampled-decisions-${runs}.jsonl` : "decisions.jsonl");
+  if (sampleLogSize) writeFileSync(log, `${JSON.stringify({ timestamp: new Date().toISOString() })}\n`);
   // Its own process group, so the deadline also stops a looping child.
   const child = spawn("/bin/bash", args, {
     cwd: scratch,
@@ -140,7 +148,8 @@ async function runGuard(args: string[], input: object, timeoutMs: number, budget
       TMPDIR: scratch,
       PATH: shims,
       HOOK_PYTHON: join(shims, "python3"),
-      HOOK_DECISIONS_LOG: join(scratch, "decisions.jsonl"),
+      HOOK_DECISIONS_LOG: log,
+      ...(sampleLogSize ? { HOOK_DECISIONS_TEST_CHECK_SIZE: "1" } : {}),
       GUARD_RECEIPT: receipt,
       GUARD_HOST_PATH: process.env.PATH,
     },
@@ -214,6 +223,7 @@ describe("PreToolUse guard hooks", () => {
           event,
           guard.timeoutMs,
           OVER_BUDGET[guard.id] ?? LAUNCH_BUDGET,
+          guard.id === "gh-pr-agent-artifacts-require-tests",
         );
       }
     },

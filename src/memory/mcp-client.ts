@@ -1,12 +1,14 @@
 import { MCP_INTERSECTION_AGENTS } from "../core/mcp-agent-map.js";
 import type { AgentBrewState } from "../types.js";
 import {
+  MEMORY_LEGACY_TOOL_NAMES,
   MEMORY_MANAGED_SERVER_NAME,
   MEMORY_MANAGED_SOURCE,
   MEMORY_MCP_HOST,
   MEMORY_MCP_PORT,
   MEMORY_MCP_URL,
 } from "./constants.js";
+import { memoryDbBlockReason } from "./db-guard.js";
 
 export interface MemoryMcpMemoryRow {
   id: string;
@@ -26,7 +28,7 @@ export interface MemoryIngestOptions {
 }
 
 /**
- * Why `get_bootstrap_profile` is not serving a profile.
+ * Why the bootstrap tool is not serving a profile.
  * `profile-failed`: the server raised while it built the profile. Upstream
  * hides the error behind a "No data available yet." profile and logs it.
  */
@@ -234,6 +236,10 @@ async function sendMcpRequest(options: {
   timeoutMs: number;
   timeoutMessage: string;
 }): Promise<{ response: Response; body: string }> {
+  if (options.url === MEMORY_MCP_URL) {
+    const blocked = memoryDbBlockReason(undefined, "http");
+    if (blocked) throw new Error(blocked);
+  }
   return withMcpRequestTimeout(options.timeoutMs, options.timeoutMessage, async (signal) => {
     const response = await options.fetchImpl(options.url, {
       method: "POST",
@@ -315,12 +321,15 @@ export class MemoryStoreSimilarError extends Error {
   }
 }
 
-function parseMcpResult(response: Response, body: string, toolName?: string): unknown {
+class McpRpcResponseError extends Error {}
+
+function parseMcpResult(response: Response, body: string, toolName?: string, expectedId?: number): unknown {
   if (!response.ok) throw new Error(`MCP HTTP ${response.status}`);
   if (!body.trim()) return undefined;
   const frame = parseMcpResponseBody(body);
   if (!frame) throw new Error("empty MCP response");
-  if (frame.error) throw new Error(frame.error.message ?? "MCP error");
+  if (expectedId !== undefined && frame.id !== expectedId) throw new Error("MCP response ID did not match");
+  if (frame.error) throw new McpRpcResponseError(frame.error.message ?? "MCP error");
   // MCP reports a failed tool as a result with isError: true, not as a
   // JSON-RPC error. Upstream 12.9.0 raises on failed writes to set it.
   if (toolName && (frame.result as { isError?: unknown } | undefined)?.isError === true) {
@@ -833,17 +842,37 @@ async function allowDuplicateStore(call: Promise<unknown>): Promise<unknown> {
   }
 }
 
-export function createFetchMemoryMcpClient(
-  options: FetchMemoryMcpClientOptions = {},
-): MemoryMcpClient & Required<Pick<MemoryMcpClient, "bootstrapProfileProbe">> {
+type RenamedMemoryTool = keyof typeof MEMORY_LEGACY_TOOL_NAMES;
+
+function isUnknownTool(text: string, name: string): boolean {
+  const expected = `Unknown tool: ${name}`;
+  if (text.trim() === expected) return true;
+  try {
+    const response: unknown = JSON.parse(text);
+    return isRecord(response) && response.error === expected;
+  } catch {
+    return false;
+  }
+}
+
+function responseErrorText(error: unknown): string {
+  if (error instanceof McpToolError) return error.toolText;
+  if (error instanceof McpRpcResponseError) return error.message;
+  return "";
+}
+
+export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions = {}): MemoryMcpClient &
+  Required<Pick<MemoryMcpClient, "bootstrapProfileProbe">> & {
+    callRenamedTool(name: RenamedMemoryTool, args: Record<string, unknown>): Promise<unknown>;
+  } {
   const url = options.url ?? MEMORY_MCP_URL;
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_MEMORY_OPERATION_TIMEOUT_MS;
   let requestId = 0;
   let sessionId: string | undefined;
 
-  async function post(method: string, params?: Record<string, unknown>, requestIdOverride?: number): Promise<unknown> {
-    const id = requestIdOverride ?? (method === "notifications/initialized" ? undefined : ++requestId);
+  async function post(method: string, params?: Record<string, unknown>, matchId = false): Promise<unknown> {
+    const id = method === "notifications/initialized" ? undefined : ++requestId;
     const headers = buildRpcHeaders(
       {
         "Content-Type": "application/json",
@@ -863,14 +892,31 @@ export function createFetchMemoryMcpClient(
       const responseSession = responseSessionId(response);
       if (responseSession) sessionId = responseSession;
       const toolName = method === "tools/call" && typeof params?.name === "string" ? params.name : undefined;
-      return parseMcpResult(response, body, toolName);
+      return parseMcpResult(response, body, toolName, matchId ? id : undefined);
     } catch (error) {
       if (error instanceof McpRequestTimeoutError) throw new Error(`MCP request timed out after ${timeoutMs}ms`);
       throw error;
     }
   }
 
+  async function callRenamedTool(name: RenamedMemoryTool, args: Record<string, unknown>): Promise<unknown> {
+    try {
+      const result = await post("tools/call", { name, arguments: args }, true);
+      if (!isUnknownTool(toolResultText(result), name)) return result;
+    } catch (error) {
+      if (!isUnknownTool(responseErrorText(error), name)) throw error;
+    }
+    // An explicit unknown-tool reply means the server never dispatched the call.
+    // A timeout or any other ambiguous failure must not retry a write.
+    const legacy = MEMORY_LEGACY_TOOL_NAMES[name];
+    const result = await post("tools/call", { name: legacy, arguments: args }, true);
+    const text = toolResultText(result);
+    if (isUnknownTool(text, legacy)) throw new McpToolError(legacy, text);
+    return result;
+  }
+
   return {
+    callRenamedTool,
     async initialize() {
       try {
         await post("initialize", {
@@ -886,14 +932,11 @@ export function createFetchMemoryMcpClient(
     },
     async bootstrapProfileProbe() {
       try {
-        const result = await post("tools/call", {
-          name: "get_bootstrap_profile",
-          arguments: {
-            agent_ids: ["agentbrew"],
-            project_id: "agentbrew-memory-doctor",
-            task_summary: "Verify behavioral bootstrap availability",
-            max_tokens: 256,
-          },
+        const result = await callRenamedTool("memory_bootstrap_profile", {
+          agent_ids: ["agentbrew"],
+          project_id: "agentbrew-memory-doctor",
+          task_summary: "Verify behavioral bootstrap availability",
+          max_tokens: 256,
         });
         return classifyBootstrapProfileText(toolResultText(result));
       } catch {
@@ -1086,7 +1129,7 @@ export async function mcpBootstrapProfileHealthy(options: FetchMemoryMcpClientOp
   return (await probeMemoryBootstrapProfile(options)).ok;
 }
 
-/** Asks `get_bootstrap_profile` for a profile and says why it did not come. */
+/** Asks the bootstrap tool for a profile and reports why it did not come. */
 export async function probeMemoryBootstrapProfile(
   options: FetchMemoryMcpClientOptions = {},
 ): Promise<MemoryBootstrapProbe> {

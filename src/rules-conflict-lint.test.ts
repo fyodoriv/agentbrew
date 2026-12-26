@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { lintRuleConflicts, RULE_CONFLICT, type RuleSource, unmanagedText } from "./rules-conflict-lint.js";
 
 const MEMORY_RULE =
-  "Call get_bootstrap_profile at session entry and commit_session_legacy once before you finish the work.";
+  "Call memory_bootstrap_profile at session entry and memory_commit_session once before you finish the work.";
 const ITERATION_RULE =
   "During each iteration, measure recurring slow steps and use affected checks or a validated cache when they give the needed signal.";
 

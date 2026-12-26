@@ -281,6 +281,7 @@ describe("Orca workers by default (#1590)", () => {
 describe("Orca route and start recipes (fake orca on PATH)", () => {
   it("has the route, the model lookup and the start blocks", () => {
     expect([...blocks.keys()].sort()).toEqual([
+      "orca-codex-writer",
       "orca-create-implementer",
       "orca-models",
       "orca-route",

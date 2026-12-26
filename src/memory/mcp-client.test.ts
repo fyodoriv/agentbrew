@@ -1,10 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-function successResponse(text: string): Response {
+function successResponse(text: string, id = 1): Response {
   return new Response(
     `event: message\ndata: ${JSON.stringify({
       jsonrpc: "2.0",
-      id: 1,
+      id,
       result: { content: [{ type: "text", text }] },
     })}\n\n`,
     { status: 200 },
@@ -103,6 +103,62 @@ describe("memory MCP client response parsing", () => {
         arguments: { content_hash: "old-hash" },
       },
     ]);
+  });
+
+  it.each([
+    ["memory_bootstrap_profile", "get_bootstrap_profile"],
+    ["memory_commit_session", "commit_session_legacy"],
+    ["memory_onboarding_guide", "get_onboarding_guide"],
+    ["memory_quarantine_list", "get_quarantined_memories"],
+    ["memory_quarantine_release", "unquarantine_memory"],
+  ] as const)("calls %s or its old name %s", async (canonical, legacy) => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    for (const available of [canonical, legacy]) {
+      const calls: string[] = [];
+      const client = createFetchMemoryMcpClient({
+        fetchImpl: async (_url, init) => {
+          const {
+            id,
+            params: { name, arguments: args },
+          } = JSON.parse(String(init?.body));
+          calls.push(name);
+          expect(args).toEqual({ fixture: true });
+          return successResponse(
+            name === available ? "fixture result" : JSON.stringify({ error: `Unknown tool: ${name}` }),
+            id,
+          );
+        },
+      });
+      await expect(client.callRenamedTool(canonical, { fixture: true })).resolves.toEqual({
+        content: [{ type: "text", text: "fixture result" }],
+      });
+      expect(calls).toEqual(available === canonical ? [canonical] : [canonical, legacy]);
+    }
+  });
+
+  it("never retries a renamed write after an ambiguous failure", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response("", { status: 503 }));
+    const client = createFetchMemoryMcpClient({ fetchImpl });
+    await expect(client.callRenamedTool("memory_commit_session", {})).rejects.toThrow("MCP HTTP 503");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("never retries a renamed write after an unknown-tool reply for a different request", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const fetchImpl = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 999,
+            error: { code: -32601, message: "Unknown tool: memory_commit_session" },
+          }),
+        ),
+    );
+    const client = createFetchMemoryMcpClient({ fetchImpl });
+    await expect(client.callRenamedTool("memory_commit_session", {})).rejects.toThrow("response ID");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("detects disabled bootstrap profiles", async () => {

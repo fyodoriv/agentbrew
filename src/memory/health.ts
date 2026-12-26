@@ -102,7 +102,7 @@ function addPackagePinCheck(checks: MemoryDoctorCheck[], deps: MemoryDoctorDeps)
     return;
   }
   const next = MEMORY_OLDER_PINNED_SPECS.includes(pin ?? "")
-    ? "run `agentbrew memory backup`, then `agentbrew sync`"
+    ? "run `agentbrew memory upgrade`"
     : "update agentbrew if the installed pin is newer, else run `agentbrew report`";
   checks.push({
     name: "package_pin",

@@ -21,7 +21,7 @@
 # Row reasons can hold commands and paths. They stay on this Mac: only the count is sent.
 #
 # Files (each can be moved for a test):
-#   REVAMP_HOOK_LOG          ~/.cache/agentbrew/hook-decisions.jsonl, and its rotated hook-decisions.<date>.jsonl
+#   REVAMP_HOOK_LOG          ~/.cache/agentbrew/hook-decisions.jsonl, its dated archives and numbered parts
 #   REVAMP_HOOK_REPORT_ONLY  ~/.config/agentbrew/hook-report-only.tsv   hook, since, until (verdict.sh reads it)
 #   REVAMP_HOOK_MARKS        ~/.local/state/revamp/hook-block-marks.tsv  id, hook, mark, by, date (the last line per id decides)
 #
@@ -70,19 +70,12 @@ marks() {
 # The id is the first 12 hex digits of the row's sha256. A row that cannot be
 # parsed fails the read: it could be a would-block.
 rows() {
-  local f files=()
-  [ -f "$LOG" ] && [ -r "$LOG" ] || return 1
-  for f in "$LOG" "${LOG%.jsonl}".*.jsonl; do
-    [ -e "$f" ] || continue
-    [ -r "$f" ] || return 1
-    files+=("$f")
-  done
-  { grep -h -F '"would-block"' "${files[@]}"; [ $? -le 1 ]; } | python3 -I -c '
+  node "$here/../hooks/lib/hook-decision-log.mjs" "$LOG" | python3 -I -c '
 import calendar, hashlib, json, re, sys, time
 for raw in sys.stdin.buffer:
-    raw = raw.rstrip(b"\n")
-    if not raw:
+    if b"\"would-block\"" not in raw:
         continue
+    raw = raw.rstrip(b"\n")
     try:
         row = json.loads(raw.decode("utf-8"))
     except ValueError:
@@ -105,7 +98,7 @@ for raw in sys.stdin.buffer:
 # The first UTC day whose rows are all still there: rotation deletes a log
 # file with no write for over 30 days (hooks/lib/log-decision.sh). An earlier
 # week cannot be read, so it is never reported as 0.
-oldest_kept() { day_of "$((NOW - 30 * 86400))"; }
+oldest_kept() { day_of "$((NOW - 30 * 86400 + 86399))"; }
 
 # rows() with the mark of each row: id, epoch, timestamp, hook, session, mark, reason.
 # mark is right, wrong or unmarked.

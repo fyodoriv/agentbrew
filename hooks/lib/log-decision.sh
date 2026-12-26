@@ -34,9 +34,8 @@
 # checkout (hooks/checks sits beside this lib; a deployed tree has none) is a
 # test or a hand run, not a chat, so it writes no row.
 #
-# Daily rotation: the first write of a UTC day moves a file that starts on an
-# earlier day to hook-decisions.<today>.jsonl, and deletes rotated files that
-# had no write for over 30 days. Readers read the live and the rotated files.
+# Rotate on a new UTC day or at 90 MB. Same-day rotations use numbered parts.
+# Delete archives with no write for over 30 days. Readers read both forms.
 # The native writer (rust/agentbrew-hook/src/native.rs) does the same.
 
 set -euo pipefail
@@ -59,19 +58,67 @@ __ensure_log_dir() {
   fi
 }
 
-# Rotate before an append. $1 is the timestamp of the row. Never fails.
-# A normal write costs one builtin read and no process.
+# Rotate before an append. An empty argument samples the size and sets the
+# caller's local timestamp in the same process that checks the log.
 __rotate_log() {
-  local today="${1%%T*}" first="" rotated name
-  [ -n "$today" ] && [ -s "$__LOG_FILE" ] && [ ! -L "$__LOG_FILE" ] || return 0
-  IFS= read -r first 2>/dev/null <"$__LOG_FILE" || true
-  [[ "$first" != '{"timestamp":"'"$today"* ]] || return 0
-  rotated="${__LOG_FILE%.jsonl}.$today.jsonl"
-  # A hard link never replaces a file, so of two hooks at once only one rotates.
-  [ ! -e "$rotated" ] && ln "$__LOG_FILE" "$rotated" 2>/dev/null || return 0
-  rm -f "$__LOG_FILE" 2>/dev/null || true
-  name="${__LOG_FILE##*/}"
-  find "$__LOG_DIR/" -maxdepth 1 -name "${name%.jsonl}.[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].jsonl" -mtime +30 -delete 2>/dev/null || true
+  local stamp="$1" today="${1%%T*}" first="" result
+  local limit=90000000
+  if [ -n "$stamp" ]; then
+    [ -s "$__LOG_FILE" ] && [ ! -L "$__LOG_FILE" ] || return 0
+    IFS= read -r first 2>/dev/null <"$__LOG_FILE" || true
+    [[ "$first" != '{"timestamp":"'"$today"* ]] || return 0
+  fi
+  # Lock the file itself. Another writer may have moved it while we waited.
+  result="$(perl -MFcntl=:flock -MPOSIX=strftime -e '
+    use strict;
+    my ($path, $stamp, $limit, $dir) = @ARGV;
+    $stamp ||= strftime("%Y-%m-%dT%H:%M:%S.000Z", gmtime);
+    print "$stamp\n";
+    my $today = substr($stamp, 0, 10);
+    open my $file, "<", $path or exit;
+    flock $file, LOCK_EX or exit;
+    my @open = stat $file;
+    my @live = lstat $path;
+    exit unless @open && @live && -f _ && $live[7]
+        && $open[0] == $live[0] && $open[1] == $live[1];
+    my $prefix = qq({"timestamp":"$today);
+    read $file, my $first, length($prefix);
+    my $same_day = defined($first) && $first eq $prefix;
+    exit if $same_day && $live[7] < $limit;
+    (my $stem = $path) =~ s/\.jsonl$//;
+    my $part = 0;
+    my $archive = "$stem.$today.jsonl";
+    while ($same_day || lstat $archive) {
+        $same_day = 0;
+        $archive = "$stem.$today." . ++$part . ".jsonl";
+    }
+    exit unless rename($path, $archive);
+    close $file;
+    my $base = $stem =~ s{.*/}{}r;
+    my $cutoff = time - 30 * 86400;
+    opendir my $folder, $dir or exit;
+    for my $name (readdir $folder) {
+        next unless $name =~ /\A\Q$base\E\.\d{4}-\d{2}-\d{2}(?:\.\d+)?\.jsonl\z/;
+        my $entry = "$dir/$name";
+        my @info = lstat $entry;
+        unlink $entry if @info && -f _ && $info[9] < $cutoff;
+    }
+  ' "$__LOG_FILE" "$stamp" "$limit" "$__LOG_DIR" 2>/dev/null)" || return 0
+  [ -n "$stamp" ] || timestamp="$result"
+}
+
+# Set the caller's local timestamp. About one in 50 appends uses Perl instead
+# of date, so a size sample adds no process to an ordinary write.
+__prepare_log_append() {
+  timestamp=""
+  if [ -s "$__LOG_FILE" ] && [ ! -L "$__LOG_FILE" ]; then
+    if [[ -n "${HOOK_DECISIONS_LOG:-}" && "${HOOK_DECISIONS_TEST_CHECK_SIZE:-}" == 1 ]] || (( RANDOM < 655 )); then
+      __rotate_log ""
+      [ -z "$timestamp" ] || return 0
+    fi
+  fi
+  timestamp="$(date -u +"%Y-%m-%dT%H:%M:%S.000Z" 2>/dev/null || date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null)" || timestamp=""
+  [ -z "$timestamp" ] || __rotate_log "$timestamp"
 }
 
 __log_off() {
@@ -90,14 +137,8 @@ log_decision() {
   local decision="$2"
   local reason="${3:-}"
 
-  # ISO-8601 timestamp with millisecond precision. date(1) on macOS doesn't
-  # support %N, so fall back to seconds-precision if needed. If date fails
-  # (a fork can fail under load), log an empty timestamp: under the hook's
-  # set -e, a failed step here would end the hook before its verdict.
   local timestamp
-  timestamp="$(date -u +"%Y-%m-%dT%H:%M:%S.000Z" 2>/dev/null || date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null)" || timestamp=""
-
-  __rotate_log "$timestamp"
+  __prepare_log_append
 
   # Build the JSON line via jq -nc (compact, single-line, escaped). Falling
   # back to printf if jq isn't available — log lines may be ugly but the

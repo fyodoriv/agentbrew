@@ -5,7 +5,7 @@ import { memoryLaunchAgentLogDir } from "./paths.js";
 
 const LOG_TAIL_BYTES = 64 * 1024;
 const MAX_ERROR_CHARS = 160;
-const SERVER_ERROR_LINE = /Error in get_bootstrap_profile:\s*(.+)$/;
+const SERVER_ERROR_LINE = /Error in (?:memory_bootstrap_profile|get_bootstrap_profile):\s*(.+)$/;
 /**
  * The Python messages when a metadata value that should be a number is text:
  * the `:.2f` format, and the `confidence > 0.7` test that runs before it.

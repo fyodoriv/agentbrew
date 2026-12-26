@@ -1,16 +1,17 @@
-import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmdirSync, rmSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { MEMORY_AGENT_LABEL, MEMORY_PINNED_SPEC } from "./constants.js";
-import { memoryDbLockPath } from "./paths.js";
+import { sync as writeFileAtomicSync } from "write-file-atomic";
+import { MEMORY_AGENT_LABEL, MEMORY_OLDER_PINNED_SPECS, MEMORY_PINNED_SPEC } from "./constants.js";
+import { defaultMemoryDbPath, legacyMemoryDbLockPath, memoryDbLockPath } from "./paths.js";
 
 /**
  * Keeps two service versions, and two writers during an upgrade, off one
  * database (#2494). A command that opens the database asks here first.
  */
 
-export function memoryPlistPath(): string {
-  return join(homedir(), "Library/LaunchAgents", `${MEMORY_AGENT_LABEL}.plist`);
+export function memoryPlistPath(home = homedir()): string {
+  return join(home, "Library/LaunchAgents", `${MEMORY_AGENT_LABEL}.plist`);
 }
 
 /** The `--from` pin in a plist: undefined without a plist, null when it cannot be read. */
@@ -38,11 +39,81 @@ export function installedMemoryJobPin(): string | null | undefined {
   return readMemoryJobPin(memoryPlistPath());
 }
 
-/** Why a command must not open the database with the current pin, or undefined when it may. */
-export function memoryDbBlockReason(): string | undefined {
-  const pin = installedMemoryJobPin();
+export const MEMORY_UPGRADE_REQUIRED =
+  "Run `agentbrew memory upgrade` before opening this existing store with memory service 14.x.";
+
+function upgradeMarkerPath(home: string): string {
+  return `${defaultMemoryDbPath(home)}.agentbrew-upgrade.json`;
+}
+
+function storeIdentity(home: string): string | undefined {
+  const db = lstatSync(defaultMemoryDbPath(home), { bigint: true, throwIfNoEntry: false });
+  return db?.isFile() ? `${db.dev}:${db.ino}:${db.birthtimeNs}` : undefined;
+}
+
+/** An upgrade receipt is valid only for this SQLite file and this package pin. */
+export function memoryUpgradeRecorded(home = homedir()): boolean {
+  try {
+    const identity = storeIdentity(home);
+    const receipt = JSON.parse(readFileSync(upgradeMarkerPath(home), "utf8"));
+    return identity !== undefined && receipt.store === identity && receipt.pin === MEMORY_PINNED_SPEC;
+  } catch {
+    return false;
+  }
+}
+
+export function recordMemoryUpgrade(home: string): void {
+  const store = storeIdentity(home);
+  if (!store) throw new Error("The memory service did not create a database");
+  writeFileAtomicSync(upgradeMarkerPath(home), JSON.stringify({ store, pin: MEMORY_PINNED_SPEC }), { mode: 0o600 });
+}
+
+export function clearMemoryUpgrade(home = homedir()): void {
+  rmSync(upgradeMarkerPath(home), { force: true });
+}
+
+/** A verified upgrade can start its daemon while the parent still holds the database lock. */
+export function authorizeMemoryUpgradeStart(home: string): () => void {
+  const path = `${upgradeMarkerPath(home)}.pending`;
+  const store = storeIdentity(home);
+  if (!store || readlinkSync(memoryDbLockPath(home)) !== String(process.pid)) {
+    throw new Error("The upgrade must hold the database lock");
+  }
+  writeFileAtomicSync(path, JSON.stringify({ store, pid: process.pid, pin: MEMORY_PINNED_SPEC }), { mode: 0o600 });
+  return () => rmSync(path, { force: true });
+}
+
+/** Only the daemon start can use this receipt, and only while its owner holds the lock. */
+export function memoryUpgradeStartAuthorized(home: string): boolean {
+  try {
+    const receipt = JSON.parse(readFileSync(`${upgradeMarkerPath(home)}.pending`, "utf8"));
+    return (
+      receipt.pin === MEMORY_PINNED_SPEC &&
+      typeof receipt.store === "string" &&
+      receipt.store === storeIdentity(home) &&
+      Number.isSafeInteger(receipt.pid) &&
+      receipt.pid > 0 &&
+      readlinkSync(memoryDbLockPath(home)) === String(receipt.pid) &&
+      processExists(receipt.pid)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Fail closed before a 14.x process can open an existing database. */
+export function memoryDbBlockReason(home = homedir(), transport: "local" | "http" = "local"): string | undefined {
+  const pin = readMemoryJobPin(memoryPlistPath(home));
+  // The HTTP client can keep talking to a known older daemon while the upgrade is blocked.
+  if (transport === "http" && typeof pin === "string" && MEMORY_OLDER_PINNED_SPECS.includes(pin)) return undefined;
+  try {
+    const db = lstatSync(defaultMemoryDbPath(home), { throwIfNoEntry: false });
+    if (db && !memoryUpgradeRecorded(home)) return MEMORY_UPGRADE_REQUIRED;
+  } catch {
+    return MEMORY_UPGRADE_REQUIRED;
+  }
   if (pin === undefined || pin === MEMORY_PINNED_SPEC) return undefined;
-  return `the memory job does not run ${MEMORY_PINNED_SPEC}, so the database was not opened. Next: run \`agentbrew sync\``;
+  return MEMORY_UPGRADE_REQUIRED;
 }
 
 export const MEMORY_DB_BUSY =
@@ -58,14 +129,57 @@ export function processExists(pid: number): boolean {
   }
 }
 
+/** Serialize stale-lock removal and recheck the PID before removing the link. */
+function recoverMemoryDbLock(path: string, holder: number): boolean {
+  if (processExists(holder)) return false;
+  const recovery = `${path}.recovery`;
+  try {
+    mkdirSync(recovery);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
+  try {
+    if (readlinkSync(path) === String(holder)) rmSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  } finally {
+    rmdirSync(recovery);
+  }
+  return true;
+}
+
 /**
  * Take the database lock: a symlink whose target is the holder's process ID, so
  * creating it is atomic. Returns the release function, or undefined when another
  * live process holds it. The same process may take it again. A dead holder's
  * lock is replaced.
  */
-export function acquireMemoryDbLock(): (() => void) | undefined {
-  const path = memoryDbLockPath();
+export function acquireMemoryDbLock(home = homedir()): (() => void) | undefined {
+  return acquireDbLockPath(memoryDbLockPath(home));
+}
+
+/** Upgrade and rollback always take the store lock first and the legacy lock second. */
+export function acquireMemoryUpgradeLocks(home = homedir()): (() => void) | undefined {
+  const releaseStore = acquireMemoryDbLock(home);
+  if (!releaseStore) return undefined;
+  let releaseLegacy: (() => void) | undefined;
+  try {
+    releaseLegacy = acquireDbLockPath(legacyMemoryDbLockPath(home));
+    if (!releaseLegacy) return undefined;
+    return () => {
+      try {
+        releaseLegacy?.();
+      } finally {
+        releaseStore();
+      }
+    };
+  } finally {
+    if (!releaseLegacy) releaseStore();
+  }
+}
+
+function acquireDbLockPath(path: string): (() => void) | undefined {
   mkdirSync(dirname(path), { recursive: true });
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -83,8 +197,7 @@ export function acquireMemoryDbLock(): (() => void) | undefined {
       throw error;
     }
     if (holder === process.pid) return () => {};
-    if (processExists(holder)) return undefined;
-    rmSync(path, { force: true });
+    if (!recoverMemoryDbLock(path, holder)) return undefined;
   }
   return undefined;
 }

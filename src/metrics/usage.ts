@@ -13,10 +13,11 @@
  * or PR. It holds only aggregates: no project names, paths, session ids,
  * prompts, or hook reasons.
  */
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir, platform, release } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { hookLogFiles, hookLogLines } from "../../hooks/lib/hook-decision-log.mjs";
 import { type GainSummary, gainLine, summarizeGains } from "../core/gains.js";
 import { logSkipped } from "../core/logger.js";
 import { HELPER_SCRIPTS_DIR } from "../paths.js";
@@ -24,8 +25,6 @@ import { expandHome } from "../utils.js";
 import { collectFailureCauses, type FailureCauses, failureLines } from "./failures.js";
 
 const DAY_MS = 86_400_000;
-/** Read at most this much of the end of the hook log; it grows to tens of MB. */
-const HOOK_LOG_TAIL_BYTES = 32 * 1024 * 1024;
 
 export interface StepStat {
   key: string;
@@ -123,21 +122,6 @@ async function collectAgentTime(
   }
 }
 
-function readTail(path: string, maxBytes: number): string {
-  const fd = openSync(path, "r");
-  try {
-    const size = fstatSync(fd).size;
-    const length = Math.min(size, maxBytes);
-    const buffer = Buffer.alloc(length);
-    readSync(fd, buffer, 0, length, size - length);
-    const text = buffer.toString("utf-8");
-    // Drop a partial first line when the read started mid-file.
-    return length < size ? text.slice(text.indexOf("\n") + 1) : text;
-  } finally {
-    closeSync(fd);
-  }
-}
-
 interface HookRow {
   hookId: string;
   decision?: string;
@@ -167,35 +151,28 @@ function parseHookRow(line: string, sinceMs: number): HookRow | undefined {
   }
 }
 
-/** The live hook log and each rotated `<name>.<date>.jsonl` with a write inside the window. */
-function hookLogFiles(path: string, sinceMs: number): string[] {
-  const dir = dirname(path);
-  if (!existsSync(dir)) return [];
-  const live = basename(path);
-  const stem = `${basename(path, ".jsonl")}.`;
-  return readdirSync(dir)
-    .filter((name) => name.startsWith(stem) && /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name.slice(stem.length)))
-    .filter((name) => (statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0) >= sinceMs)
-    .concat(existsSync(path) ? [live] : [])
-    .map((name) => join(dir, name));
+function tallyHookRow(byHook: Map<string, HookStat>, row: HookRow) {
+  const stat = byHook.get(row.hookId) ?? { hookId: row.hookId, block: 0, warn: 0, other: 0 };
+  if (row.decision === "block") stat.block += 1;
+  else if (row.decision === "warn") stat.warn += 1;
+  else stat.other += 1;
+  byHook.set(row.hookId, stat);
 }
 
 export function collectHookStats(path: string, sinceMs: number): UsageMetrics["hooks"] {
-  const files = hookLogFiles(path, sinceMs);
-  if (!files.length) return { available: false, decisions: 0, blocks: 0, warns: 0, late: 0, top: [] };
+  let available = false;
   const byHook = new Map<string, HookStat>();
   let decisions = 0;
   let late = 0;
-  for (const line of files.flatMap((file) => readTail(file, HOOK_LOG_TAIL_BYTES).split("\n"))) {
-    const row = parseHookRow(line, sinceMs);
-    if (!row) continue;
-    decisions += 1;
-    if (row.late) late += 1;
-    const stat = byHook.get(row.hookId) ?? { hookId: row.hookId, block: 0, warn: 0, other: 0 };
-    if (row.decision === "block") stat.block += 1;
-    else if (row.decision === "warn") stat.warn += 1;
-    else stat.other += 1;
-    byHook.set(row.hookId, stat);
+  for (const fd of hookLogFiles(path)) {
+    available = true;
+    for (const line of hookLogLines(fd)) {
+      const row = parseHookRow(line, sinceMs);
+      if (!row) continue;
+      decisions += 1;
+      if (row.late) late += 1;
+      tallyHookRow(byHook, row);
+    }
   }
   const stats = [...byHook.values()];
   const top = stats
@@ -203,7 +180,7 @@ export function collectHookStats(path: string, sinceMs: number): UsageMetrics["h
     .sort((a, b) => b.block - a.block || b.warn - a.warn || a.hookId.localeCompare(b.hookId))
     .slice(0, 10);
   return {
-    available: true,
+    available,
     decisions,
     blocks: stats.reduce((n, s) => n + s.block, 0),
     warns: stats.reduce((n, s) => n + s.warn, 0),

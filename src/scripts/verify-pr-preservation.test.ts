@@ -157,6 +157,9 @@ const link = (content: string) => ({ mode: "120000", content });
 const module_ = (digit: string) => ({ mode: "160000", content: digit.repeat(40) });
 
 const lines = (mark: string) => Array.from({ length: 30 }, (_, at) => (at % 2 ? "same" : `${mark}${at}`)).join("\n");
+// Every other line holds the mark of its hunk, so each mark is a hunk of its own.
+const hunks = (count: number, mark: (at: number) => string) =>
+  Array.from({ length: count }, (_, at) => `${mark(at)}${at}\nsame`).join("\n");
 const many = Object.fromEntries(Array.from({ length: 60 }, (_, at) => [`file${String(at).padStart(2, "0")}`, "p\n"]));
 
 // Each case was a refusal whose text claimed too much or printed too much.
@@ -253,7 +256,7 @@ const refusals: Refusal[] = [
     base: { f: lines("a") },
     proposal: { f: lines("b") },
     survivor: { f: lines("c") },
-    contains: ["- f:1\n", "- f (more positions not printed)"],
+    contains: ["- f:1\n", "- f (more hunks not checked)"],
     lacks: ["- f:13"],
   },
   {
@@ -262,6 +265,30 @@ const refusals: Refusal[] = [
     proposal: many,
     survivor: { file00: "q\n" },
     contains: ["- file00:1\n", "- file59 (not compared)"],
+  },
+  {
+    name: "an absent hunk only after the hunk limit",
+    base: { f: hunks(210, () => "a") },
+    proposal: { f: hunks(210, () => "b") },
+    survivor: { f: hunks(210, (at) => (at < 200 ? "b" : "c")) },
+    contains: [unnamed, "- f (more hunks not checked)"],
+    lacks: ["- f:"],
+  },
+  {
+    name: "five absent hunks and one kept",
+    base: { f: hunks(6, () => "a") },
+    proposal: { f: hunks(6, () => "b") },
+    survivor: { f: hunks(6, (at) => (at < 5 ? "c" : "b")) },
+    contains: ["- f:9\n", "- f (more hunks not checked)"],
+    lacks: ["not printed", "- f:11"],
+  },
+  {
+    name: "a name that is not UTF-8 after the file limit",
+    base: {},
+    proposal: { ...many, "n\xff": "p\n" },
+    survivor: { file00: "q\n" },
+    contains: ["- n\\xff (not compared)"],
+    lacks: ["\ufffd"],
   },
 ];
 

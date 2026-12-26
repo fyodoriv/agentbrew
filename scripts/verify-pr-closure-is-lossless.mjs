@@ -156,22 +156,29 @@ function comparePath(text, { base, head, target }, path) {
     const diff = text(["--literal-pathspecs", "diff", "--unified=0", ...diffFlags, base, head, "--", path]);
     const hunks = diff.split(/^(?=@@ )/m).slice(1);
     const { found, cut } = positions(name, hunks, content(head), content(target));
-    if (!found.length) return byName;
+    // A cut list says so also when the checked hunks gave no position.
+    const unchecked = cut ? [`${name} (more hunks not checked)`] : [];
+    if (!found.length) return { lines: [name, ...unchecked], named: false };
     const sameMode = proposed.slice(0, 6) === kept.slice(0, 6);
-    const lines = sameMode ? found : [name, ...found];
-    return { lines: cut ? [...lines, `${name} (more positions not printed)`] : lines, named: true };
+    return { lines: [...(sameMode ? [] : [name]), ...found, ...unchecked], named: true };
   } catch {
     // What cannot be read is listed as not compared.
     return byName;
   }
 }
 
-// Git gives names as bytes. A name that is not UTF-8 cannot be passed back to Git as an argument,
-// so it is listed with its bytes escaped and is not compared.
-function compareName(text, revisions, bytes) {
+// Git gives names as bytes. A name that is not UTF-8 cannot be passed back to Git as an argument:
+// it has no path here, and prints with its bytes escaped.
+function decodeName(bytes) {
   const path = Buffer.from(bytes, "latin1").toString("utf8");
-  if (Buffer.from(path, "utf8").toString("latin1") === bytes) return comparePath(text, revisions, path);
+  if (Buffer.from(path, "utf8").toString("latin1") === bytes) return { path, name: printable(path) };
   const name = bytes.replace(/[^ -~]/g, (char) => `\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}`);
+  return { path: null, name };
+}
+
+function compareName(text, revisions, bytes) {
+  const { path, name } = decodeName(bytes);
+  if (path !== null) return comparePath(text, revisions, path);
   return { lines: [`${name} (not compared)`], named: false };
 }
 
@@ -183,9 +190,7 @@ function comparisonList(git, revisions) {
       .split("\0")
       .filter(Boolean);
     const compared = names.slice(0, maxComparedFiles).map((bytes) => compareName(text, revisions, bytes));
-    const rest = names
-      .slice(maxComparedFiles)
-      .map((bytes) => `${printable(Buffer.from(bytes, "latin1").toString("utf8"))} (not compared)`);
+    const rest = names.slice(maxComparedFiles).map((bytes) => `${decodeName(bytes).name} (not compared)`);
     const found = [...compared.flatMap((file) => file.lines), ...rest];
     const named = compared.some((file) => file.named);
     const title = named ? "Compare these by hand:" : "no hunk could be named; compare the listed files";

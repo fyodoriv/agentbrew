@@ -133,7 +133,7 @@ function serverConfigChanged(existing: McpServer, incoming: McpServer): boolean 
   return false;
 }
 
-/** Name the MCP servers a project Agentfile skipped because the user removed them. */
+/** Name the MCP servers an Agentfile skipped because the user removed them. */
 function printDeclinedMcp(declined: string[]): void {
   if (declined.length === 0) return;
   console.log(
@@ -149,12 +149,14 @@ function mergeAgentfileMcp(
   state: AgentBrewState,
   authoritative: boolean,
 ): { added: string[]; updated: string[]; removed: string[]; adopted: string[]; declined: string[] } {
-  // A project Agentfile is additive and not the person's own manifest: it must
-  // not add back a server they removed (`agentbrew remove` records it here).
-  const declinedNames = authoritative ? new Set<string>() : new Set(state.declinedMcpServers ?? []);
+  // A refreshed machine manifest can restore the Playwright shorthand. Keep
+  // the local removal until explicit install clears it, even across refreshes.
+  const declinedNames = new Set(state.declinedMcpServers);
   const declined: string[] = [];
   const resolvedServers = resolveAgentfileMcp(agentfile).filter((server) => {
     if (!declinedNames.has(server.name)) return true;
+    const browserShorthand = server.name === "playwright" && agentfile.mcp?.includes("playwright");
+    if (authoritative && !browserShorthand) return true;
     declined.push(server.name);
     return false;
   });

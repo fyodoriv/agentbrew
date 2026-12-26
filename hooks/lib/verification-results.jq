@@ -18,7 +18,9 @@ def starts_turn:
 
 def code_edit_path:
   select(.type == "tool_use") |
-  if .name == "NotebookEdit" then .input.notebook_path
+  if .name == "Bash" then
+    (.input.command | strings | scan("(?:>>?|\\btee(?:[ \\t]+-a)?[ \\t]+)[ \\t]*[\\u0027\\\"]?([^\\s;&|<>\\u0027\\\"]+)") | .[0])
+  elif .name == "NotebookEdit" then .input.notebook_path
   elif .name == "Write" or .name == "Edit" or .name == "MultiEdit" then .input.file_path
   else empty end |
   strings | select(test("\\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|sh|go|rs|java|rb|cpp|c|h|swift|kt|kts|scala|php|cs|m|mm|ipynb)$"));

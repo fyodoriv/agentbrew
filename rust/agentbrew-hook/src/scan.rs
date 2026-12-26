@@ -128,6 +128,10 @@ fn breaks_turn_reader(row: &Value) -> bool {
 fn edits_no_code(row: &Value) -> bool {
     blocks(row).filter(|block| kind(block) == "tool_use").all(|block| {
         let key = match text(block.get("name")) {
+            Some("Bash") => {
+                let command = block.get("input").and_then(|input| text(input.get("command")));
+                return command.is_some_and(|s| !s.contains('>') && !s.contains("tee"));
+            }
             Some("NotebookEdit") => "notebook_path",
             Some("Write" | "Edit" | "MultiEdit") => "file_path",
             _ => return true,

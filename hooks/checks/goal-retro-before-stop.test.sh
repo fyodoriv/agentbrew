@@ -256,6 +256,10 @@ jq -cn --arg f "$ROOT/elsewhere/skills/x/SKILL.md" '{type:"assistant",message:{c
 touch "$RUN_GOAL_STATE_DIR/host9.contract.md"
 printf -- '- run-goal: new eval, PR #130\n- x: host-served, no source\n' >"$RUN_GOAL_STATE_DIR/host9.retro.md"
 expect "host-served claim blocks for a skill read from an existing SKILL.md" 2 "$(run host9 HOME=$HOSTHOME)"
+jq -cn --arg f "$ROOT/elsewhere/skills/x/SKILL.md" '{type:"assistant",message:{content:[{type:"tool_use",name:"Bash",input:{command:("cat "+$f)}}]}}' >"$TX"
+touch "$RUN_GOAL_STATE_DIR/shellread.contract.md"
+cp "$RUN_GOAL_STATE_DIR/host9.retro.md" "$RUN_GOAL_STATE_DIR/shellread.retro.md"
+expect "Bash read of a skill with a local source counts" 2 "$(run shellread HOME=$HOSTHOME)"
 # Nested slash commands (commands/<sub>/<name>.md) are sources too: a Skill
 # call to "team:deploy" counts as "deploy" and must not pass as host-served.
 TX="$ROOT/hostnested.jsonl"

@@ -85,6 +85,10 @@ def latest_turn(path):
 
 
 def source_edit(name, arguments):
+    if name == "Bash":
+        outputs = re.findall(r"""(?:>>?|\btee(?:[ \t]+-a)?[ \t]+)[ \t]*['"]?([^\s;&|<>'"]+)""",
+                             str(arguments.get("command", "")))
+        return any(source_edit("Write", {"file_path": target}) for target in outputs)
     if name not in {"Edit", "MultiEdit", "Write"}:
         return False
     path = Path(str(arguments.get("file_path", "")))

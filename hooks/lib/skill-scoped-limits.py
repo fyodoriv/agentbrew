@@ -146,7 +146,14 @@ def evaluate(event):
         reason, installs = shell_limits(args.get("command") or "", args.get("run_in_background") is True)
         if reason:
             return reason
-        if installs and declares_limit(skill_frontmatter(event), "no-installs"):
+        fields = skill_frontmatter(event)
+        denied = set(re.split(r"[ ,]+", fields.get("disallowed-tools", "")))
+        if declares_limit(fields, "read-only") or EDIT_TOOLS.intersection(denied):
+            # Only simple probes. Unknown programs can write even without redirects.
+            if not re.fullmatch(r"(?:pwd|git status(?: --short)?|(?:cat|ls)(?: [a-zA-Z0-9_./][a-zA-Z0-9_./-]*)*)",
+                                args.get("command") or ""):
+                return "The active skill is read-only. Use a file reader or a simple status check."
+        if installs and declares_limit(fields, "no-installs"):
             return "The active skill declares no-installs. Use the existing dependencies."
     elif tool in EDIT_TOOLS and edit_denied(event, tool):
         return "The active skill declares read-only. Report findings without editing."

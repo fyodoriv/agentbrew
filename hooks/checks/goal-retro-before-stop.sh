@@ -126,6 +126,10 @@ esac
 
 
 TRANSCRIPT="$(json_get "$INPUT" '.transcript_path')"
+SKILL_READ='if .name == "Read" then .input.file_path // empty
+  elif .name == "Bash" then
+    (.input.command | strings | scan("(?:^|[;&|\\n])\\s*(?:cat|head|tail|less|bat|sed)\\s+[^;&|\\n]*?([^\\s\\u0027\\\"]*/skills/[A-Za-z0-9_:-]+/SKILL\\.md)") | .[0])
+  else empty end'
 SKILLS=""
 # Goal end (see the header): count only skills used before the host's end row.
 if [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
@@ -141,8 +145,8 @@ if [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
          | select($i > $start) | $i ] | last // $n) as $end
     | [ .[0:$end][] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
       | if .name == "Skill" then (.input.skill // empty)
-        elif .name == "Read" then ((.input.file_path // "") | (capture("/skills/(?<n>[A-Za-z0-9_:-]+)/SKILL\\.md$").n)? // empty)
-        else empty end ]
+        else (('"$SKILL_READ"') | (capture("/skills/(?<n>[A-Za-z0-9_:-]+)/SKILL\\.md$").n)? // empty)
+        end ]
     | map(sub("^[^:]+:"; "")) | unique | .[]' "$TRANSCRIPT" 2>/dev/null || true)"
 fi
 # Skills read from a SKILL.md that exists have a source on disk, even
@@ -156,7 +160,7 @@ if [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
   done <<EOF_READS
 $(hook_jq -r -s '
     [ .[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
-      | select(.name == "Read") | (.input.file_path // "")
+      | ('"$SKILL_READ"')
       | select(test("/skills/[A-Za-z0-9_:-]+/SKILL\\.md$")) ] | unique | .[]' "$TRANSCRIPT" 2>/dev/null || true)
 EOF_READS
 fi

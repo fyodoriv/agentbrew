@@ -2493,3 +2493,47 @@ A git clone or worktree never warns: its branch may remove hooks on purpose.
 Only git checkouts count as sources; the one whose manifest was committed last wins.
 Uncommitted manifest edits in a source do not count until you commit them.
 A source must be the top of its own checkout. If a source checkout cannot be read, sync stays quiet rather than fall back to an older one.
+
+## File tools and Bash
+
+The file-tool trial is opt-in. Keep normal tools available. This inventory
+covers the canonical manifest, shell checks, native fronts, sync settings,
+templates and shipped skills. A Bash command does not emit a Write event.
+
+| Owner or rule | What a Bash call normally reaches | Trial check |
+| --- | --- | --- |
+| `code-no-timestamps` | No file comment check | Replay staged source |
+| `selectors-pure` | No selector check | Replay staged selector |
+| `pending-internal-work-needs-ticket` | No ticket warning | Replay staged text |
+| `owner-text-warnings` | Stop still sees replies, no file warning | Replay staged text |
+| `tasks-md-lint-on-edit` | No post-edit lint | Check root queue on disk against staged bytes |
+| `generated-targets` | No generated path check | Replay in-tree writes. Deny access to generated settings outside the trial folder |
+| `doc-hygiene` | No Markdown feedback | Replay staged document |
+| `tests-adapt-to-production` | No production code check | Replay staged source |
+| `skill-names-user-facing-verbs` | No skill name check | Replay staged skill |
+| `comment-adjacency` | No adjacent comment check | Replay staged source |
+| `comment-brevity-in-tests` | No test comment check | Replay staged test |
+| `comment-proportionality` | Only Write supplies a whole file | Replay whole staged file |
+| `goal-contract-before-edit` | No early goal check | Replay with the session ID. Keep normal tools for live goals |
+| `tasks-md-backend-guard`, `banned-items` | Command checks see literal text | Replay actual output too |
+| `skill-scoped-limits`, workflow `analyze` | Shell limits previously missed the file tool deny list | Read-only skills allow only simple probes. Native fronts defer to the script when a skill ran |
+| `verify-before-completion`, native transcript scan | Bash can supply verification | Redirects and tee now count as edits |
+| `closeout-before-stop` | Bash can supply sync | Successful source redirects and tee now require sync |
+| `goal-retro-before-stop` | Skill calls count. Shell reads did not | Count direct skill reads with cat, head, tail, less, bat or sed |
+| `async-human-comms-blocks` | Bash already blocks while waiting | Retain Read to see the question |
+| `perf-row.jq` | Counts Bash separately | Keep actual tool labels |
+| `src/sync/permission-patterns.ts`, drift checks, `agentbrew-manage-permissions` | Edit path rules cover Write, and Read rules cover file reads. Neither confines a shell | Keep permissions. Require filesystem isolation for shell trials |
+| Templates and goal prompts | Some steps explicitly request Write | Keep those steps outside the trial |
+
+For an isolated trial, run the trusted checkout's
+`npx tsx src/hooks/file-policy.ts` at the repository root before committing.
+Supply a hook event with `session_id` and `transcript_path` on stdin.
+The check runs every canonical Write rule including opt-ins. It reads
+the Git index and rejects partial stages, symlinks, binary data and
+index changes. It reports hook IDs only. It installs nothing.
+
+This checks staged text from any writer. It cannot undo a write or prevent
+a read. Transcript reminders recognize common literal paths only. Keep
+secret access outside the trial filesystem. Keep the existing commit and
+push leak checks and project format gate. No canonical file matcher runs
+a formatter. Check external overlays separately before any rollout.

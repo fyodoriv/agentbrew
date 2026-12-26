@@ -91,6 +91,7 @@ rm "$HOME/.claude/skills/review/SKILL.md"
 check 0 'project skill without limits allows an edit' Edit
 printf '%s\n' '---' 'name: review' 'disallowed-tools: Edit, Write' '---' > "$TMP/repo/.claude/skills/review/SKILL.md"
 check 2 'reuses the native disallowed-tools list' Write
+check 2 'Bash respects the native edit restriction' Bash 'echo change > note.md'
 printf '%s\n' '---' 'name: review' 'limits: ["read-only"]' > "$TMP/repo/.claude/skills/review/SKILL.md"
 check 0 'unterminated frontmatter is ignored' Edit
 check 0 'reports only presence of a secret variable' Bash 'echo "${DEPLOY_TOKEN:+set}"'

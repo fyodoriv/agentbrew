@@ -54,7 +54,10 @@ The deadline is 0.75 seconds. Only test fixtures may lengthen it, with
 `SESSION_ENTRY_CONTEXT_DEADLINE_SECONDS` (a number above 0 and up to 30; any
 other value keeps 0.75). Fixtures check the output with a long deadline, so a
 busy machine cannot fail them, and check the timeout cases separately.
-Output JSON is capped at 2,048 bytes. Its capture file belongs to one hook
+The hook keeps the memory reminder and reading rules first. It adds complete
+document entries until the next one would exceed 384 characters. Run the listed
+helper for the full list. Output JSON stays within 2,048 bytes.
+The capture file belongs to one hook
 invocation and is removed when the capture closes; no persistent state is kept.
 Run `agentbrew sync` and start a new session. For Codex, review the hook in
 `/hooks` and trust it before use. For agents without this hook, run

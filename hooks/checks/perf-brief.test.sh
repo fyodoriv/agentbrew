@@ -51,6 +51,21 @@ check "Test 1c (brief names the project and top step)" "$(case "$CONTEXT" in (*"
 check "Test 1d (brief has at most 5 lines)" "$([ "$(printf '%s\n' "$CONTEXT" | wc -l)" -le 5 ] && echo 0 || echo 1)"
 check "Test 1e (safe iteration hint)" "$(case "$CONTEXT" in (*"affected checks"*"external state"*"without exposing values"*"unknown inputs"*"required full gate"*) echo 0 ;; (*) echo 1 ;; esac)"
 
+# Count the full hint and Unicode code points after decoding JSON.
+hint=" | Iteration: use affected checks; bind external state without exposing values; unknown inputs need a full check; keep the required full gate."
+for size in 319 320 321 900; do
+  printf 'console.log("測".repeat(%d))\n' "$((size - ${#hint}))" > "$TMP/large.mjs"
+  OUT="$(printf '{}' | AGENTBREW_PERF_HELPER="$TMP/large.mjs" bash "$SCRIPT" 2>/dev/null)"
+  if printf '%s' "$OUT" | jq -e --arg hint "$hint" --argjson size "$size" '
+    (320 - ($hint | length)) as $room |
+    (if $size > 320 then ("測" * ($room - 1)) + "…" else "測" * ($size - ($hint | length)) end) as $body |
+    .hookSpecificOutput.additionalContext == ($body + $hint)' >/dev/null; then
+    check "time report $size" 0
+  else
+    check "time report $size" 1
+  fi
+done
+
 # Test 2: a project without rows → silent.
 OUT="$(printf '{"hook_event_name":"SessionStart","cwd":"%s"}' "$TMP/work/empty" | bash "$SCRIPT" 2>/dev/null)"
 check "Test 2 (no rows → no output)" "$([ -z "$OUT" ] && echo 0 || echo 1)"

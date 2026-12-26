@@ -618,10 +618,12 @@ New managed installs use MCP Memory Service 14.1.0 with `tokenizers==0.23.3` and
 Run `agentbrew memory upgrade` to move an existing store to 14.1.0. The
 command supports managed jobs pinned to 11.7.0 or 12.9.0, disabled jobs, and
 stores without a managed job. Close stand-alone memory clients first.
-The command holds the database lock while it checks the old job, stops it,
-creates and verifies a new snapshot, and saves the matching plist beside it.
-It checks Codex tool restrictions before starting the new job. A marker tied
-to the database file lets future 14.x starts open that store.
+The command holds a lock beside the database while it checks and stops the
+old job. It verifies a new snapshot and saves the matching plist beside it.
+Each pair gets new files. The command checks Codex tool restrictions before
+starting the new job and waits up to 30 seconds for an MCP reply. If the
+new job stays silent, it restores the verified pair and reloads the old job.
+A marker tied to the database file lets future 14.x starts open that store.
 
 Sync and enable report the upgrade command when they find an existing store
 without the marker. The catalog stdio install stays on 12.9.0. Use the managed

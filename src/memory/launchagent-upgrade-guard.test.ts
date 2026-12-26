@@ -1210,6 +1210,12 @@ describe("memory daemon upgrade guard", () => {
         expect(result.reason).toContain("the previous database and memory job were restored");
         expect(wait.time()).toBe(30_000);
         expect(readFileSync(plist, "utf8")).toBe(old);
+        expect(changes().filter(([, target]) => target === plist)).toEqual([
+          ["unload", plist],
+          ["load", plist],
+          ["unload", plist],
+          ["load", plist],
+        ]);
         expect(guard.memoryUpgradeRecorded()).toBe(false);
         expect(lockIsHeld()).toBe(false);
         const rows = execFileSync("sqlite3", [defaultMemoryDbPath(), "SELECT COUNT(*) FROM memories;"], {
@@ -1295,7 +1301,7 @@ describe("memory daemon upgrade guard", () => {
       // The live database holds one row: fewer than the full copy.
       const copies = [1, 2, 3].map(() => {
         const result = upgradeMemoryLaunchAgents();
-        rollbackMemoryDaemonUpgrade(result.upgradeBackup as string, "synthetic failure");
+        rollbackMemoryDaemonUpgrade(result.upgradeBackup as string, "synthetic failure", result.upgradeDbBackup);
         return basename(result.upgradeDbBackup as string);
       });
 

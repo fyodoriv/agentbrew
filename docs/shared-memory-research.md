@@ -127,14 +127,17 @@ template, so both get the same instructions.
 The catalog stdio entry stays on 12.9.0. To upgrade, use the managed daemon
 and its backup checks. Codex applies deny rules after allow rules. Sync carries
 per-tool approval overrides to the new names and keeps the stricter mode.
-An upgrade
-waits while a Codex memory entry has unmatched rules. For a custom entry,
+An approval-only wrapper keeps its opt-out from native HTTP migration.
+An upgrade waits while a Codex memory entry has unmatched rules. For a custom entry,
 add the corresponding rules using the table. Restart Codex and run `agentbrew memory upgrade` again.
 [Codex configuration reference](https://developers.openai.com/codex/config-reference)
 
 Run `agentbrew memory upgrade` with the stand-alone memory clients closed.
+The store lock sits beside the database, so different state folders share it.
 The command verifies counts and reads one record back from a new snapshot
-before saving the matching plist and starting the new job. If you need to
+before saving the matching plist as a new pair and starting the new job.
+If the new job does not answer MCP within 30 seconds, the command restores
+the verified pair and restarts the old job. If you need to
 roll back, keep a copy of new records and run `agentbrew memory rollback --confirm`.
 The command waits for the new process to exit and SQLite to have exclusive
 access before restoring the snapshot. It stops with recovery steps if access

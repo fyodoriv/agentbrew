@@ -1,15 +1,17 @@
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -34,6 +36,8 @@ import {
   MEMORY_DAEMON_ENVIRONMENT_ADDED_LATER,
   MEMORY_MAINTAIN_LABEL,
   MEMORY_MAINTENANCE_TRACE_ENV,
+  MEMORY_MANAGED_SERVER_NAME,
+  MEMORY_MCP_URL,
   MEMORY_OLDER_PINNED_SPECS,
   MEMORY_PINNED_SPEC,
   MEMORY_UVX_ARGS,
@@ -53,6 +57,7 @@ import {
   recordMemoryUpgrade,
 } from "./db-guard.js";
 import { fillMemoryUvCache, resolveUvxBin } from "./invoke.js";
+import { parseMcpResponseBody } from "./mcp-client.js";
 import { launchdMemoryEnvironmentBlock, memoryChildEnvironment } from "./memory-environment.js";
 import {
   defaultMemoryBackupsDir,
@@ -876,24 +881,38 @@ function prunePreUpgradeCopies(newest: string): void {
   }
 }
 
-/** A verified database copy that daily rotation keeps, because its name does not end in `.db`. */
-function writePreUpgradeDbBackup(home: string): string | undefined {
+/** Publish the verified database and its matching plist without replacing either file. */
+function writePreUpgradePair(home: string, daemonPlist: string): string | undefined {
   if (!lstatSync(defaultMemoryDbPath(home), { throwIfNoEntry: false })?.isFile()) return undefined;
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const dest = join(defaultMemoryBackupsDir(home), `pre-upgrade-${stamp}.sqlite`);
   // Copy under another name first: a file with the pre-upgrade name is always verified.
-  const unverified = `${dest}.unverified`;
+  const unverified = `${dest}.unverified-${randomUUID()}`;
+  const stagedPlist = `${unverified}.plist`;
   try {
     removeUnverifiedCopies(dirname(dest));
     sqliteBackup(defaultMemoryDbPath(home), unverified, { exclusive: true });
     if (!verifyUpgradeSnapshot(defaultMemoryDbPath(home), unverified)) return undefined;
-    renameSync(unverified, dest);
+    writeFileSync(stagedPlist, existsSync(daemonPlist) ? readFileSync(daemonPlist, "utf8") : "", {
+      flag: "wx",
+      mode: 0o600,
+    });
+    linkSync(unverified, dest);
+    try {
+      linkSync(stagedPlist, `${dest}.plist`);
+    } catch (error) {
+      // We own the database link because linkSync cannot replace a file.
+      rmSync(dest, { force: true });
+      throw error;
+    }
     prunePreUpgradeCopies(dest);
     return dest;
   } catch {
     return undefined;
   } finally {
-    for (const file of [unverified, `${unverified}-wal`, `${unverified}-shm`]) rmSync(file, { force: true });
+    for (const file of [unverified, `${unverified}-wal`, `${unverified}-shm`, stagedPlist]) {
+      rmSync(file, { force: true });
+    }
   }
 }
 
@@ -913,7 +932,7 @@ const STOP_TIMEOUT_MS = 20_000;
 const STOP_POLL_MS = 200;
 
 const systemProcessWait: ProcessWait = {
-  now: () => Date.now(),
+  now: () => performance.now(),
   sleep: (ms) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
   // The job leads its process group, so the group also covers the Python child of uvx.
   alive: (pid) => processExists(pid) || processExists(-pid),
@@ -990,7 +1009,7 @@ function quietDatabaseForUpgrade(
       `the old memory process did not stop within ${STOP_TIMEOUT_MS / 1000} s. Stop the remaining process, then run \`agentbrew memory upgrade\` again`,
     );
   }
-  const dbBackup = writePreUpgradeDbBackup(home);
+  const dbBackup = writePreUpgradePair(home, daemonPlist);
   if (!dbBackup) return giveUp("the backup of the stopped database could not be verified");
   return { dbBackup, restartMaintenance, restartDaemon };
 }
@@ -1003,9 +1022,74 @@ type DaemonReconcile =
   | { daemon: ReconcilePlistResult; upgradeBackup?: string; upgradeDbBackup?: string }
   | { blocked: MemoryLaunchAgentInstallResult };
 
+const UPGRADE_READY_TIMEOUT_MS = 30_000;
+
+/** Check MCP itself during the pending authorization, before opening the client gate. */
+function waitForUpgradedMemory(wait: ProcessWait): boolean {
+  const request = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "agentbrew-upgrade", version: "1" },
+    },
+  });
+  const deadline = wait.now() + UPGRADE_READY_TIMEOUT_MS;
+  let remaining = UPGRADE_READY_TIMEOUT_MS;
+  while (remaining > 0) {
+    // spawnProbe may take its first timeout plus a retry at three times that limit.
+    const attemptMs = Math.floor(Math.min(1_000, remaining / 4));
+    if (attemptMs > 0 && upgradedMemoryAnswers(request, attemptMs) && wait.now() <= deadline) return true;
+    remaining = deadline - wait.now();
+    if (remaining > 0) wait.sleep(Math.min(500, remaining));
+    remaining = deadline - wait.now();
+  }
+  return false;
+}
+
+function upgradedMemoryAnswers(request: string, timeoutMs: number): boolean {
+  try {
+    const response = spawnProbe(
+      "/usr/bin/curl",
+      [
+        "--disable",
+        "--noproxy",
+        "*",
+        "--silent",
+        "--fail",
+        "--max-time",
+        String(timeoutMs / 1000),
+        "--header",
+        "Content-Type: application/json",
+        "--header",
+        "Accept: application/json, text/event-stream",
+        "--data-binary",
+        request,
+        MEMORY_MCP_URL,
+      ],
+      timeoutMs,
+    );
+    if (response?.status !== 0) return false;
+    const frame = parseMcpResponseBody(response.stdout);
+    const result = frame?.result as { protocolVersion?: unknown; serverInfo?: { name?: unknown } } | undefined;
+    return (
+      frame?.jsonrpc === "2.0" &&
+      frame.id === 1 &&
+      !frame.error &&
+      typeof result?.protocolVersion === "string" &&
+      result.serverInfo?.name === MEMORY_MANAGED_SERVER_NAME
+    );
+  } catch (error) {
+    if (error instanceof ProbeTimeoutError) return false;
+    throw error;
+  }
+}
+
 /**
- * Replace an older job: fill the new uv cache, save the old plist, quiet the
- * database, then load the new plist. A job that does not load is rolled back.
+ * Fill the new cache, stop the old job, and save its rollback pair.
+ * Commit the upgrade only after the new job answers MCP.
  */
 function upgradeDaemonJob(input: {
   daemonPlist: string;
@@ -1027,9 +1111,6 @@ function upgradeDaemonJob(input: {
   if ("why" in quiet) return blocked(`memory upgrade did not start: ${quiet.why}`);
   const upgradeBackup = `${quiet.dbBackup}.plist`;
   try {
-    writeFileAtomicSync(upgradeBackup, existsSync(daemonPlist) ? readFileSync(daemonPlist, "utf8") : "", {
-      mode: 0o600,
-    });
     const policyBlock = codexMemoryToolPolicyBlock();
     if (policyBlock) {
       quiet.restartDaemon();
@@ -1041,22 +1122,26 @@ function upgradeDaemonJob(input: {
       const revoke = authorizeMemoryUpgradeStart(home);
       try {
         daemon = reconcilePlist(daemonPlist, MEMORY_AGENT_LABEL, content, { required: true });
-        if (daemon.loaded) recordMemoryUpgrade(home);
+        if (daemon.loaded && waitForUpgradedMemory(wait)) {
+          recordMemoryUpgrade(home);
+          return { daemon, upgradeBackup, upgradeDbBackup: quiet.dbBackup };
+        }
       } finally {
         revoke();
       }
     } catch (error) {
       daemon = { changed: true, loaded: false, disabled: false, reloaded: false, error: launchctlErrorText(error) };
     }
-    if (daemon.loaded) return { daemon, upgradeBackup, upgradeDbBackup: quiet.dbBackup };
-    const failure = `the upgraded memory job did not load (${daemon.error ?? "it did not appear in launchd"})`;
+    const failure = daemon.loaded
+      ? "the upgraded memory job did not answer MCP within 30 s"
+      : `the upgraded memory job did not load (${daemon.error ?? "it did not appear in launchd"})`;
     const reason = rollbackMemoryDaemonUpgrade(upgradeBackup, failure, quiet.dbBackup, wait);
     quiet.restartMaintenance();
     return blocked(reason);
   } catch {
     quiet.restartDaemon();
     quiet.restartMaintenance();
-    return blocked("the upgrade could not save the matching plist");
+    return blocked("the upgrade could not finish checking the saved pair and job");
   }
 }
 

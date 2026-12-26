@@ -339,10 +339,18 @@ function planMcpEntryAction(
 }
 
 function restrictsCodexMemory(wrapper: Record<string, unknown> | undefined): boolean {
+  if (!wrapper) return false;
+  const tools = wrapper.tools;
   return (
-    wrapper?.enabled === false ||
-    Array.isArray(wrapper?.enabled_tools) ||
-    (Array.isArray(wrapper?.disabled_tools) && wrapper.disabled_tools.length > 0)
+    wrapper.enabled === false ||
+    Array.isArray(wrapper.enabled_tools) ||
+    (Array.isArray(wrapper.disabled_tools) && wrapper.disabled_tools.length > 0) ||
+    Object.hasOwn(wrapper, "default_tools_approval_mode") ||
+    (tools !== null &&
+      typeof tools === "object" &&
+      Object.values(tools).some(
+        (tool) => tool !== null && typeof tool === "object" && Object.hasOwn(tool, "approval_mode"),
+      ))
   );
 }
 

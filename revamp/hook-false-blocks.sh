@@ -98,7 +98,7 @@ for raw in sys.stdin.buffer:
 # The first UTC day whose rows are all still there: rotation deletes a log
 # file with no write for over 30 days (hooks/lib/log-decision.sh). An earlier
 # week cannot be read, so it is never reported as 0.
-oldest_kept() { day_of "$((NOW - 30 * 86400))"; }
+oldest_kept() { day_of "$((NOW - 30 * 86400 + 86399))"; }
 
 # rows() with the mark of each row: id, epoch, timestamp, hook, session, mark, reason.
 # mark is right, wrong or unmarked.

@@ -1,11 +1,23 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { collectHookStats, collectUsageMetrics, renderUsageShare, renderUsageText, shareStepKey } from "./usage.js";
 
 const NOW = Date.parse("2026-10-16T12:00:00.000Z");
 const roots: string[] = [];
+const { beforeList } = vi.hoisted(() => ({ beforeList: vi.fn() }));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...fs,
+    readdirSync: (...args: Parameters<typeof fs.readdirSync>) => {
+      beforeList();
+      return fs.readdirSync(...args);
+    },
+  };
+});
 
 function fakeHome(): string {
   const home = mkdtempSync(join(tmpdir(), "agentbrew-metrics-"));
@@ -62,6 +74,20 @@ afterEach(() => {
 });
 
 describe("agentbrew metrics", () => {
+  it("reads both live files once when rotation replaces the log before listing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "usage-rotation-"));
+    roots.push(dir);
+    const log = join(dir, "hook-decisions.jsonl");
+    const row = (decision: string) =>
+      JSON.stringify({ timestamp: new Date(NOW).toISOString(), hookId: "hook", decision, sessionId: "s" });
+    writeFileSync(log, row("block"));
+    beforeList.mockImplementationOnce(() => {
+      renameSync(log, join(dir, "hook-decisions.2026-10-16.1.jsonl"));
+      writeFileSync(log, row("warn"));
+    });
+    expect(collectHookStats(log, NOW - 1000)).toMatchObject({ decisions: 2, blocks: 1, warns: 1 });
+  });
+
   it("counts only hook decisions that carry a session id", async () => {
     const metrics = await collectUsageMetrics({
       home: fakeHome(),

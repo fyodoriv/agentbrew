@@ -19,32 +19,34 @@ export function* hookLogFiles(path) {
   const stem = basename(path, ".jsonl");
   const seen = new Set();
   const open = (name) => ifPresent(() => openSync(name, "r"));
-  let live = open(path);
+  function* once(fd) {
+    if (fd === undefined) return;
+    const info = fstatSync(fd, { bigint: true });
+    const identity = `${info.dev}:${info.ino}`;
+    if (!info.isFile() || seen.has(identity)) return;
+    seen.add(identity);
+    yield fd;
+  }
+  const live = open(path);
+  let replacement;
   try {
-    // Pin the live inode before listing names. If a writer just renamed it,
-    // the listing has its archive and the retry can pick up its replacement.
+    // Pin the original live inode and pick up any replacement created during the listing.
     const names = ifPresent(() => readdirSync(dir)) ?? [];
-    live ??= open(path);
-    if (live !== undefined) {
-      const info = fstatSync(live, { bigint: true });
-      seen.add(`${info.dev}:${info.ino}`);
-      yield live;
-    }
+    replacement = open(path);
+    yield* once(live);
+    yield* once(replacement);
     for (const name of names) {
       if (!name.startsWith(stem) || !/^\.\d{4}-\d{2}-\d{2}(\.\d+)?\.jsonl$/.test(name.slice(stem.length))) continue;
       const archive = open(join(dir, name));
       if (archive === undefined) continue;
       try {
-        const info = fstatSync(archive, { bigint: true });
-        const identity = `${info.dev}:${info.ino}`;
-        if (!info.isFile() || seen.has(identity)) continue;
-        seen.add(identity);
-        yield archive;
+        yield* once(archive);
       } finally {
         closeSync(archive);
       }
     }
   } finally {
+    if (replacement !== undefined) closeSync(replacement);
     if (live !== undefined) closeSync(live);
   }
 }

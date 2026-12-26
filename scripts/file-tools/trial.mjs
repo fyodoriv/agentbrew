@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   closeSync,
   lstatSync,
@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { captureTree, replayTree } from "./replay.mjs";
 import { plan, tasks } from "./tasks.mjs";
@@ -70,7 +71,7 @@ function checkWindow(now) {
 }
 
 // Each exclusive file is a pilot-wide reservation, even if the process dies.
-export function run(dir, now, attempt) {
+export async function run(dir, now, attempt) {
   checkWindow(now);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = lstatSync(dir);
@@ -79,7 +80,7 @@ export function run(dir, now, attempt) {
   for (const [i, item] of plan.entries()) {
     const path = join(dir, String(i));
     if (!reserve(path)) continue;
-    const result = attempt(item, i);
+    const result = await attempt(item, i);
     const row = {
       ...item,
       pass: result.pass && result.replayed,
@@ -127,7 +128,58 @@ function localGit(cwd, [cmd, ...args]) {
   });
 }
 
-export function attemptTask({ task, tools }, launch = spawnSync) {
+const permissions = ["Bash", "Read", "Edit", "Write", "Glob", "Grep"];
+
+function validInit(event, arm) {
+  if (event?.type !== "system" || event.subtype !== "init") return false;
+  const { tools, mcp_servers: servers = [] } = event;
+  if (!Array.isArray(servers) || servers.length || !Array.isArray(tools)) return false;
+  if (tools.some((name) => typeof name !== "string" || !name || /^(mcp__|artifact)/i.test(name))) return false;
+  // The baseline exposes all native tools, including those requiring approval.
+  const required = arm === "default" ? permissions : arm.split(",");
+  return (arm === "default" || tools.length === required.length) && required.every((name) => tools.includes(name));
+}
+
+function parseEvent(line) {
+  try {
+    return JSON.parse(line);
+  } catch {
+    throw Error("Invalid Claude stream");
+  }
+}
+
+async function readResult(child, arm, prompt) {
+  const closed = new Promise((resolve) => {
+    child.on("error", () => resolve(null));
+    child.once("close", resolve);
+  });
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  child.stdin.on("error", () => child.kill("SIGKILL"));
+  child.stdin.end(prompt);
+  let initialized = false;
+  let result;
+  try {
+    for await (const line of lines) {
+      const event = parseEvent(line);
+      if (!initialized) {
+        if (!validInit(event, arm)) throw Error("Unexpected Claude init or tool list");
+        initialized = true;
+      } else if (event?.subtype === "init" || result) {
+        throw Error("Unexpected Claude stream sequence");
+      } else if (event?.type === "result") {
+        result = event;
+      }
+    }
+    if (!initialized || !result) throw Error("Missing Claude init or result");
+    return { status: await closed, result };
+  } catch (error) {
+    child.kill("SIGKILL");
+    await closed;
+    throw error;
+  }
+}
+
+export async function attemptTask({ task, tools }, launch = spawn) {
   const [, input, instruction, expected] = tasks.find((t) => t[0] === task);
   const cwd = mkdtempSync(join(tmpdir(), "file-trial-"));
   try {
@@ -145,43 +197,48 @@ export function attemptTask({ task, tools }, launch = spawnSync) {
       "--strict-mcp-config",
       "--no-session-persistence",
       "--output-format",
-      "json",
+      "stream-json",
+      "--verbose",
+      "--settings",
+      '{"enableArtifact":false}',
+      "--permission-mode",
+      "acceptEdits",
+      "--allowedTools",
+      ...permissions,
     ];
     if (tools !== "default") args.push("--tools", tools);
     const start = performance.now();
-    const proc = launch("claude", args, {
+    const child = launch("claude", args, {
       cwd,
-      encoding: "utf8",
+      stdio: ["pipe", "pipe", "ignore"],
       timeout: 180000,
-      input: `Edit only sample.txt in this folder. ${instruction} End with a newline. Do not create other files.`,
+      killSignal: "SIGKILL",
     });
+    const { status, result } = await readResult(
+      child,
+      tools,
+      `Edit only sample.txt in this folder. ${instruction} End with a newline. Do not create other files.`,
+    );
     const ms = Math.round(performance.now() - start);
-    let result;
-    try {
-      result = JSON.parse(proc.stdout);
-    } catch {
-      throw Error("Claude returned no usable JSON report");
-    }
     if (!lstatSync(join(cwd, ".git")).isDirectory()) throw Error("Trial repository missing");
     const replayed = replayTree(captureTree(localGit, cwd), `${expected}\n`, result.session_id);
-    const pass =
-      proc.status === 0 && !proc.error && result.is_error === false && result.subtype === "success" && replayed;
+    const pass = status === 0 && result.is_error === false && result.subtype === "success" && replayed;
     return { pass, replayed, ms, usage: result.usage, num_turns: result.num_turns };
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 }
 
-function main(args) {
+async function main(args) {
   if (!args.length) return console.log(JSON.stringify(plan));
   if (args.length !== 1 || !["--run", "--report"].includes(args[0])) throw Error("Use --run or --report");
   const slots = slotDirectory();
   try {
-    if (args[0] === "--run") run(slots, Date.now(), (item) => attemptTask(item));
+    if (args[0] === "--run") await run(slots, Date.now(), (item) => attemptTask(item));
   } finally {
     const rows = report(slots);
     console.table(rows);
     console.table(summary(rows));
   }
 }
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main(process.argv.slice(2));

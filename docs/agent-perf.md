@@ -495,7 +495,10 @@ node scripts/file-tools/trial.mjs --run
 Each attempt runs `claude -p` in a new temporary Git repository with
 synthetic input. The runner passes `--setting-sources ""`,
 `--strict-mcp-config`, `--no-session-persistence` and
-`--output-format json`. The temporary working directory does not
+`--output-format stream-json --verbose`. It disables the
+[built-in artifact server](https://code.claude.com/docs/en/artifacts)
+for each process with `--settings '{"enableArtifact":false}'`.
+The temporary working directory does not
 restrict the worker's access to the rest of the Mac.
 
 All clones under the same OS account share a limit of 30 attempts in
@@ -511,6 +514,12 @@ Missing usage prevents a savings claim.
 The [Claude CLI](https://code.claude.com/docs/en/cli-reference) runs
 `claude-sonnet-5-6` at medium effort. The default arm omits `--tools`.
 The other arms use `--tools "Bash"` and `--tools "Bash,Read"`.
+All arms use `--permission-mode acceptEdits` and
+`--allowedTools Bash Read Edit Write Glob Grep` for unattended edits.
+The first event must be `system/init`. The default arm must include
+the listed tools and can include other native tools. The restricted
+arms must match their tool lists exactly. Any mismatch, MCP server
+or MCP tool stops the pilot and leaves the reserved slot unfinished.
 Read keeps image and PDF access. Only text tasks count toward this pilot.
 Order rotates by task. Each attempt gets fresh input and an exact output
 check. The runner requires

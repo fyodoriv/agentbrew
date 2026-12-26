@@ -597,7 +597,7 @@ function allowedForms(cwd, path = "", home = homedir()) {
     (has("require-heavy-run") || has("bash-hooks")) &&
     path.split(delimiter).some((dir) => dir && existsSync(join(dir, "heavy-run")));
   if (heavy) forms.push("heavy-run <cmd> for cargo test, builds");
-  const launch = has("detached-start-needs-watch") ? "Bash background jobs: set run_in_background: true. " : "";
+  if (has("detached-start-needs-watch")) forms.push("run_in_background, not nohup/&");
   if (has("background-suite-fail-fast")) {
     forms.push("background tests add --bail=50/--maxfail=50");
     if (existsSync(join(home, CI_WATCHER))) {
@@ -607,8 +607,7 @@ function allowedForms(cwd, path = "", home = homedir()) {
     }
   }
   if (has("no-git-add-all")) forms.push("git add <files>");
-  const other = forms.length ? ` A refusal drops the whole command. Use: ${forms.join("; ")}.` : "";
-  return { launch, other };
+  return forms.length ? ` A refusal drops the whole command. Use: ${forms.join("; ")}.` : "";
 }
 
 /** At most five lines for an agent at session start. Empty when there is no data. */
@@ -626,14 +625,9 @@ export function buildBrief(opts, ctx = {}) {
   if (slow) lines.push(`Slowest single step: ${slow.key} ${formatMs(slow.ms)}.`);
   if (report.blocked > 0) {
     const top = report.blockedKeys[0];
-    const { launch, other } = allowedForms(
-      opts.cwd || ctx.cwd || process.cwd(),
-      ctx.path ?? process.env.PATH,
-      ctx.home,
+    lines.push(
+      `Blocked calls: ${report.blocked} never ran (top: ${top.key} ${top.count}x).${allowedForms(opts.cwd || ctx.cwd || process.cwd(), ctx.path ?? process.env.PATH, ctx.home)}`,
     );
-    // Keep the tracked launch form inside the startup preview, before variable-length step names.
-    lines[0] = launch + lines[0];
-    lines.push(`Blocked calls: ${report.blocked} never ran (top: ${top.key} ${top.count}x).${other}`);
   }
   // Keys are sorted by total time, so the first repeat that costs a minute is the best target.
   const candidate = report.keys.find((k) => k.count >= 3 && k.sumMs >= 60_000);

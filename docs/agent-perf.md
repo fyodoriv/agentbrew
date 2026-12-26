@@ -265,7 +265,9 @@ Both hooks are on by default for Claude Code and need `node` on the hook
 
 - `perf-brief` (SessionStart) runs `agent-perf.mjs brief --cwd <session cwd>`
   and adds up to 320 characters including the iteration hint. Run the same
-  command for the full report. The hook prints
+  command for the full report. After blocked calls, the brief puts the
+  tracked background option first when the detached-start guard is installed.
+  This keeps the option visible even with long step names. The hook prints
   nothing when the project has no rows. Bypass: `HOOK_BYPASS_PERF_BRIEF=1`.
 - `perf-task-review` (Stop) runs `agent-perf.mjs turn --session <id> --stopped`. When
   the turn spent at least `AGENTBREW_PERF_REVIEW_MIN_SECS` seconds (default

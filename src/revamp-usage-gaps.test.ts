@@ -244,14 +244,18 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       ["test -f marker && false", "Exit code 1"],
       ["build", "Exit code 1\n0"],
       ["grep -c pattern file && build", "Exit code 1\n0"],
-      ["build", "Exit code 8\npending"],
+      ["gh pr checks 1 && build", "Exit code 8\npending"],
     ];
     execFileSync("sqlite3", [db], {
       input: `delete from tool_calls;
         delete from tool_result_events;
-        ${cases.map(([command, output], i) => `
+        ${cases
+          .map(
+            ([command, output], i) => `
           insert into tool_calls values ('c1','Bash',null,'errored','t${i}','${JSON.stringify({ command })}');
-          insert into tool_result_events values ('c1','errored','${output}','t${i}',0);`).join("")}
+          insert into tool_result_events values ('c1','errored','${output}','t${i}',0);`,
+          )
+          .join("")}
         insert into tool_result_events select * from tool_result_events where tool_use_id='t0';`,
     });
     const row = run(root, isolated, bin, { REVAMP_GAPS_TABLE: only }).rows.get("G13");

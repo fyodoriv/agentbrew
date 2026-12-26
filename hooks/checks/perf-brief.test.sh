@@ -2,7 +2,8 @@
 # Test fixture for checks/perf-brief.sh
 #
 # SessionStart hook: prints SessionStart additionalContext JSON with the
-# project's agent time brief; silent when the project has no perf rows.
+# project's agent time brief. Without perf rows, installed guards can still
+# produce shell guidance.
 # Run: `bash perf-brief.test.sh`
 
 set -uo pipefail
@@ -51,7 +52,7 @@ check "Test 1c (brief names the project and top step)" "$(case "$CONTEXT" in (*"
 check "Test 1d (brief has at most 5 lines)" "$([ "$(printf '%s\n' "$CONTEXT" | wc -l)" -le 5 ] && echo 0 || echo 1)"
 check "Test 1e (safe iteration hint)" "$(case "$CONTEXT" in (*"affected checks"*"external state"*"without exposing values"*"unknown inputs"*"required full gate"*) echo 0 ;; (*) echo 1 ;; esac)"
 
-# Test 2: a project without rows → silent.
+# Test 2: no perf rows and no installed guards → silent.
 OUT="$(printf '{"hook_event_name":"SessionStart","cwd":"%s"}' "$TMP/work/empty" | bash "$SCRIPT" 2>/dev/null)"
 check "Test 2 (no rows → no output)" "$([ -z "$OUT" ] && echo 0 || echo 1)"
 

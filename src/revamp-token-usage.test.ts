@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -11,7 +11,7 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const date = (ago: number) => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10);
-function report(mode = "", json = true) {
+function report(mode = "", json = true, repos = "fyodoriv/agentbrew fyodoriv/dotfiles") {
   const daily = Array.from({ length: 15 }, (_, i) => i)
     .filter((n) => mode !== "gap" || n !== 1)
     .filter((n) => mode !== "earlier-gap" || n !== 4)
@@ -54,18 +54,18 @@ esac
   writeFileSync(
     join(dir, "gh"),
     `#!/bin/sh
+echo query >> "$HOME/log"
 case "$*" in
  "api search/issues "*--paginate*--slurp*"merged:${date(14)}..${date(1)}"*) ;;
  *) exit 1 ;;
 esac
-echo query >> "$HOME/log"
 echo '${JSON.stringify(pages)}'
 `,
     { mode: 0o755 },
   );
   return execFileSync(process.execPath, ["revamp/token-usage.mjs", ...(json ? ["--json"] : [])], {
     encoding: "utf8",
-    env: { HOME: dir, PATH: dir, MODE: mode, REVAMP_TOKEN_REPOS: "hidden/a hidden/b" },
+    env: { HOME: dir, PATH: dir, MODE: mode, REVAMP_TOKEN_REPOS: repos },
   });
 }
 
@@ -116,4 +116,11 @@ test.each([
   expect(prior.total).toBe(mode.endsWith("gap") ? 161 : null);
   expect(week).toMatchObject({ total: null, meanContext: null, tokensPerPR: null });
   expect(week.warnings.length).toBeGreaterThan(0);
+});
+
+test("one unapproved repository blocks all GitHub calls", () => {
+  const result = report("", true, "fyodoriv/agentbrew hidden/unlisted");
+  expect(result).not.toContain("hidden");
+  for (const week of JSON.parse(result)) expect(week).toMatchObject({ merged: null, tokensPerPR: null });
+  expect(existsSync(join(dir, "log"))).toBe(false);
 });

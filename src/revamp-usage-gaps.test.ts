@@ -225,6 +225,21 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     expect(result.total).toBe(0);
   });
 
+  it("checks G12 freshness and volume in the selected archive", () => {
+    const archive = join(root, "selected archive");
+    mkdirSync(archive);
+    const db = join(archive, "sessions.db");
+    const only = join(root, "g12.tsv");
+    put(only, [HEADER, table.find((line) => line.startsWith("G12\t")), ""].join("\n"));
+    const env = { AGENTSVIEW_DATA_DIR: archive, REVAMP_GAPS_TABLE: only };
+    execFileSync("sqlite3", [db, "create table sessions(started_at); insert into sessions values ('2000-01-01')"]);
+    expect(run(root, home, bin, env).rows.get("G12")?.[5]).toBe("not readable");
+    execFileSync("sqlite3", [db, "insert into sessions values (datetime('now'))"]);
+    expect(run(root, home, bin, env).rows.get("G12")?.[4]).toBe("volume 1 of 1");
+    const both = { ...env, AGENT_VIEWER_DATA_DIR: archive, AGENTSVIEW_DATA_DIR: join(home, ".agentsview") };
+    expect(run(root, home, bin, both).rows.get("G12")?.[4]).toBe("volume 1 of 1");
+  });
+
   it("counts one more open gap when one input changes", () => {
     const before = readFileSync(hookLog, "utf-8");
     writeFileSync(hookLog, `${before}${" ".repeat(101_000_000)}\n${before}`);

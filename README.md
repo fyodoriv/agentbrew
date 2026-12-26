@@ -287,7 +287,17 @@ If a catalog install reports that setup is missing, it exits with status 1. Run 
 
 The first `agentbrew rules init` can seed shared rules from an existing agent’s rules file. Review `~/.config/agentbrew/shared-rules.md` before you deploy it to other agents.
 
-**A removed MCP server stays removed.** `agentbrew remove <server>` records the name in `declinedMcpServers` in `state.yaml`. The recommended set and project Agentfiles (a repo's `Agentfile.yaml`, applied when you sync from that repo) skip it. Your global Agentfile, an explicit `--agentfile`, or `agentbrew install <server>` adds it back.
+**A removed MCP server stays removed.** `agentbrew remove <server>` records the name in `declinedMcpServers` in `state.yaml`. The recommended set and project Agentfiles (a repo's `Agentfile.yaml`, applied when you sync from that repo) skip it. Your global Agentfile or an explicit `--agentfile` can normally add it back. Run `agentbrew install <server>` to clear the removal.
+
+**Browser work without an idle server.** Playwright MCP is off in the recommended set.
+If it is registered, run `agentbrew remove playwright` once and start a new session.
+Even if a refreshed Agentfile lists the `playwright` shorthand again, it stays off.
+Run `agentbrew install playwright` to opt back in. A custom server definition
+with that name still follows the authoritative manifest.
+
+Follow the user's browser choice first. Otherwise use `orca-cli` in Orca and
+`agent-browser` outside Orca or when Orca tooling is unavailable. Neither needs
+Playwright MCP.
 
 `remove` records the name only when the server is in agentbrew's registry; a server that is only in an agent config is not recorded. So remove it from that config, or `agentbrew install` it and then `agentbrew remove` it.
 
@@ -896,7 +906,7 @@ agentbrew lint                     # actionable static failures (duplicate headi
 bunx ccusage claude daily --json   # optional Claude runtime (skipped gracefully if missing)
 ```
 
-`agentbrew lint` fails when a deployed global instruction file exceeds 28,000 bytes, and warns above 8 KiB (8,192 bytes). It measures the whole file, including user text and managed rules. It also fails when agentbrew's own text in the file exceeds 12 KiB ([byte budgets](docs/rule-ownership.md#byte-budgets)). Move detailed procedures into on-demand files or skills, then sync.
+`agentbrew lint` fails when a deployed global instruction file exceeds 21,370 bytes, and warns above 8 KiB (8,192 bytes). It measures the whole file, including user text and managed rules. It also fails when agentbrew's own text in the file exceeds 12 KiB ([byte budgets](docs/rule-ownership.md#byte-budgets)). Move detailed procedures into on-demand files or skills, then sync.
 
 The error names the file that owns each part of the text, so you edit the source and not the generated copy:
 

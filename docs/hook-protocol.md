@@ -54,7 +54,10 @@ The deadline is 0.75 seconds. Only test fixtures may lengthen it, with
 `SESSION_ENTRY_CONTEXT_DEADLINE_SECONDS` (a number above 0 and up to 30; any
 other value keeps 0.75). Fixtures check the output with a long deadline, so a
 busy machine cannot fail them, and check the timeout cases separately.
-Output JSON is capped at 2,048 bytes. Its capture file belongs to one hook
+The hook keeps the memory reminder and reading rules first. It adds complete
+document entries until the next one would exceed 384 characters. Run the listed
+helper for the full list. Output JSON stays within 2,048 bytes.
+The capture file belongs to one hook
 invocation and is removed when the capture closes; no persistent state is kept.
 Run `agentbrew sync` and start a new session. For Codex, review the hook in
 `/hooks` and trust it before use. For agents without this hook, run
@@ -473,7 +476,8 @@ that opens a new point, so one long goal can see more than three blocks.
 first two hooks. It keeps one small file per chat and hook under
 `~/.local/state/agentbrew/stop-limit` (`HOOK_STOP_LIMIT_DIR` overrides it)
 and removes files older than 14 days. When it cannot write the file, it
-blocks only the first Stop of a continuation (`stop_hook_active`). In these
+blocks only the first Stop of a continuation. It reads the
+`stop_hook_active` flag from the JSON payload, including formatted JSON. In these
 two hooks, a [report-only week](#report-only-week) does not use up the
 limit. `goal-retro-before-stop` keeps its own counter in the goal state
 folder, and that counter also runs in a report-only week. A new Stop hook
@@ -1313,8 +1317,9 @@ option, or check the child in the same call after starting it. The hook
 recognizes `wait`, `pgrep`, and `kill -0` after `&&` and in shell conditions
 and loop bodies. For example, `worker & pid=$!; sleep 3 && kill -0 "$pid"`
 checks that the child is still running. A condition can skip the watch.
-The block message shows these forms, so an agent can use one at once. The
-hook's test runs each command form that the message shows.
+The block message shows the Bash tool input for one job, including the
+background field, and examples for parallel jobs and servers. The hook's
+test checks each form in the message.
 Confirm a PID, lock, or log line before reporting that the child started.
 
 In Bash and zsh, `|&` pipes both standard output and standard error to the
@@ -1468,7 +1473,14 @@ need no check.
 ## Local checks before Stop
 
 After a code edit, `verify-before-completion` accepts a successful
-foreground check that started after the last edit. The hook skips malformed
+foreground check that started after the last edit. A plain background check
+also counts when the host reports completion with exit code 0 and both the
+task ID and tool-use ID match its launch. The host must mark the user row
+with `origin.kind` or the queued command attachment with `commandMode`
+set to `task-notification`. Bare queue rows and queued chat messages give
+no proof. Any later code edit invalidates
+the check, even while it waits in a queue. A launch alone gives no proof.
+A trailing `2>&1` preserves the exit status. The hook skips malformed
 JSON lines. If the host is still writing the last line, earlier edits and
 check results still count.
 
@@ -1667,6 +1679,8 @@ directory, `/tmp`, `/var/tmp`, and macOS `/var/folders/*/*/T` paths, including
 their `/private` forms. A random-looking name still points into shared storage.
 Use a literal absolute path in the session scratchpad. For a scratchpad inside
 a temp root, the hook checks the literal session ID in its path.
+The refusal shows a literal scratchpad example for the retry without
+repeating the rejected path.
 
 You can also create a fresh directory with `T=$(mktemp -d)`, write the file
 with an output redirect, a pipe into `tee`, or a copy with `cp`, and pass

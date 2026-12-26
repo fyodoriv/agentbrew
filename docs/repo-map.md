@@ -138,6 +138,11 @@ Hook definitions live in `hooks/manifest.yaml`; executable checks live in `hooks
 
 `Agentfile.yaml` is the repo-local manifest for working on agentbrew itself. It declares the MCP servers, catalog skills, and local `skill-plugins/dev` source this codebase expects agents to have. Project Agentfiles are additive: applying this file may add repo-specific tools to state, but the global Agentfile (`~/.config/agentbrew/Agentfile.yaml`) remains the portable machine-wide source of truth and generated per-agent config under `~/.*/` stays output-only.
 
+`agentfile-apply.ts` checks the machine's `declinedMcpServers` before merging
+MCP entries. A removed `playwright` catalog shorthand stays off even when
+an authoritative manifest restores it. Filtering before resolution keeps any
+custom definition alongside that shorthand. Explicit installation clears the removal.
+
 Run `npm run dev -- lint` after editing it to validate syntax and catalog shorthands. Use `agentbrew sync --dry-run --agentfile ./Agentfile.yaml` to preview state/skill changes without mutating `state.yaml`, then run `agentbrew sync --agentfile ./Agentfile.yaml` when you intentionally want those repo-local tools deployed. Use [`docs/agent-guide-baseline.md`](agent-guide-baseline.md) when refreshing agent-tool repo guides so Agentfile lifecycle, source ownership, task policy, and verification stay structurally aligned without copy/paste drift.
 
 ### Skill Sources

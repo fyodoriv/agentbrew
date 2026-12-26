@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -25,7 +25,7 @@ afterEach(() => {
 
 const finding = (ordinal: number) => ({
   session_id: "private-session-id",
-  rule_name: "fixture-rule",
+  rule_name: "github-pat",
   agent: "claude",
   message_ordinal: ordinal,
   redacted_match: "PRIVATE chat text",
@@ -41,7 +41,9 @@ function setup(
     viewers?: number;
     gaps?: string;
     findings?: object[];
-    cursor?: number;
+    pending?: string;
+    inline?: boolean;
+    mismatch?: boolean;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "revamp-dashboards-"));
@@ -60,8 +62,8 @@ function setup(
     writeFileSync(path, `#!/bin/bash\n${body}\n`);
     chmodSync(path, 0o755);
   };
-  const set = (next: typeof fixture) => {
-    const all = { due: 0, canSend: 0, viewers: 0, gaps: GAPS, findings: [finding(1)], cursor: 0, ...next };
+  const set = (next: typeof fixture, archive = join(root, ".agentsview")) => {
+    const all = { due: 0, canSend: 0, viewers: 0, gaps: GAPS, findings: [finding(1)], ...next };
     stub(
       join(revamp, "metrics.sh"),
       `[ "$1" = due ] && exit ${all.due}; [ "$1" = can-send ] && { echo "not sent: fixture reason"; exit ${all.canSend}; }; echo metrics >>"${calls}"`,
@@ -69,18 +71,58 @@ function setup(
     mkdirSync(join(revamp, "bin"), { recursive: true });
     stub(join(revamp, "bin", "owner-time"), `echo "owner-time $1" >>"${calls}"`);
     stub(join(revamp, "run.sh"), `echo run >>"${calls}"; echo "/private/path reason"`);
-    stub(join(revamp, "usage-gaps.sh"), `printf '%s' '${all.gaps}'`);
+    stub(
+      join(revamp, "usage-gaps.sh"),
+      `[ "$AGENT_VIEWER_DATA_DIR" = "${archive}" ] && [ "$AGENTSVIEW_DATA_DIR" = "${archive}" ] || exit 1
+printf '%s' '${all.gaps}'`,
+    );
     stub(join(bin, "heavy-run"), 'exec "$@"');
     stub(join(bin, "dotfiles-mac-dashboard"), `echo "down: /private/path" >&2; exit ${all.viewers}`);
     writeFileSync(
       join(revamp, "token-usage.mjs"),
       `console.log(JSON.stringify([{tokensPerPR:${all.tokens ?? null},warnings:[]}]))`,
     );
-    const listing = JSON.stringify({ findings: all.findings, next_cursor: all.cursor });
-    stub(join(bin, "agentsview"), `printf '%s' '${listing}'`);
+    mkdirSync(archive, { recursive: true });
+    execFileSync(
+      "python3",
+      [
+        "-I",
+        "-c",
+        `
+import json, sqlite3, sys
+data = json.load(sys.stdin)
+full = "bd4c273e0d48a52d630b8c3c270b5444891b447cd47d31ae979935e5c0810a93"
+inline = "e4715ff25317b20625ffe3e81eac4181eb48ac9361eb007753966863e900bb14"
+stamp = inline if data.get("inline") else full
+finding_stamp = (full if stamp == inline else inline) if data.get("mismatch") else stamp
+with sqlite3.connect(sys.argv[1]) as db:
+    db.executescript("""
+        DROP TABLE IF EXISTS sessions;
+        DROP TABLE IF EXISTS secret_findings;
+        CREATE TABLE sessions(id, started_at, created_at, deleted_at, message_count, secrets_rules_version, agent);
+        CREATE TABLE secret_findings(session_id, rule_name, location_kind, message_ordinal, call_index,
+                                     event_index, match_index, confidence, rules_version, redacted_match);
+        INSERT INTO sessions VALUES ('old', '2000-01-01', NULL, NULL, 1, '', 'old');
+    """)
+    db.execute("INSERT INTO sessions VALUES ('base', date('now'), NULL, NULL, 1, ?, 'base')", (stamp,))
+    if "pending" in data:
+        db.execute("INSERT INTO sessions VALUES ('waiting', '', date('now'), NULL, 1, ?, 'test')", (data["pending"],))
+    for item in data["findings"]:
+        key = item["session_id"] + str(item["message_ordinal"])
+        db.execute("INSERT INTO sessions VALUES (?, date('now'), NULL, NULL, 1, ?, ?)", (key, stamp, item["agent"]))
+        db.execute("INSERT INTO secret_findings VALUES (?, ?, 'message', ?, NULL, NULL, 0, 'definite', ?, ?)",
+                   (key, item["rule_name"], item["message_ordinal"], finding_stamp, item["redacted_match"]))
+`,
+        join(archive, "sessions.db"),
+      ],
+      { input: JSON.stringify(all) },
+    );
+    stub(join(bin, "agentsview"), `printf '%s' '${JSON.stringify({ findings: all.findings })}'`);
   };
   set(fixture);
   const env = {
+    AGENT_VIEWER_DATA_DIR: "",
+    AGENTSVIEW_DATA_DIR: "",
     PATH: `${bin}:${process.env.PATH}`,
     HOME: root,
     REVAMP_DAILY_REPORT: join(root, "daily.json"),
@@ -98,20 +140,20 @@ function setup(
     run("read-report.py", ["--saved", URL, "v1"], `Pivots\nNone\nMerged PRs\nNone\n${text}Upkeep\nprose`);
   // An earlier report that saw no finding, so the next one can count new ones.
   const seed = () => writeFileSync(join(root, "secret-findings-seen.json"), "{}");
-  return { root, set, seed, run, block, save, calls };
+  return { root, set, seed, run, block, save, calls, env };
 }
 
 const rows = (block: string) => block.trim().split("\n").slice(2);
 
 describe("daily report dashboards block", () => {
-  it("prints numbers and finding sources only and copies them from the saved page into the receipt", () => {
+  it("prints numbers and rule names only and copies them from the saved page into the receipt", () => {
     const t = setup({ tokens: 12345678.5 });
     t.seed();
     const block = t.block();
     expect(rows(block)).toEqual([
       "Viewers answer: yes",
       "Open usage gaps: 12",
-      "New secret findings: 1 (fixture-rule from claude 1)",
+      "New secret findings: 1 (github-pat 1)",
       "Finished chats open over 24 h: 3",
       "Tokens per merged PR (7 days): 12345679",
     ]);
@@ -125,7 +167,7 @@ describe("daily report dashboards block", () => {
       viewers_answer: 1,
       open_gaps: 12,
       new_secret_findings: 1,
-      new_secret_sources: "fixture-rule from claude 1",
+      new_secret_sources: "github-pat 1",
       stale_finished_chats: 3,
       tokens_per_merged_pr: 12345679,
     });
@@ -137,11 +179,64 @@ describe("daily report dashboards block", () => {
     expect(rows(t.block()).map((line) => line.split(": ")[1])).toEqual(Array(5).fill("unknown"));
   });
 
-  it("says no for a silent viewer and unknown for a findings list that is cut off", () => {
-    const t = setup({ viewers: 1, cursor: 500 });
+  it("says no for a silent viewer and unknown for an incomplete scan", () => {
+    const t = setup({ viewers: 1, pending: "" });
     expect(rows(t.block())).toEqual(
       expect.arrayContaining(["Viewers answer: no", "Open usage gaps: unknown", "New secret findings: unknown"]),
     );
+  });
+
+  it.each(["", "stale"])("leaves first-seen data alone with a pending scan (%s)", (pending) => {
+    const t = setup({ findings: [], pending });
+    const file = join(t.root, "secret-findings-seen.json");
+    expect(rows(t.block())).toContain("New secret findings: unknown");
+    expect(existsSync(file)).toBe(false);
+    t.seed();
+    t.set({ pending });
+    expect(rows(t.block())).toContain("New secret findings: unknown");
+    expect(readFileSync(file, "utf8")).toBe("{}");
+  });
+
+  it.each(["current", "legacy", "both"])("shares the selected archive with G12 (%s)", (mode) => {
+    const t = setup({ findings: [] });
+    t.seed();
+    const selected = join(t.root, "selected archive");
+    if (mode !== "current") t.env.AGENT_VIEWER_DATA_DIR = selected;
+    if (mode === "current") t.env.AGENTSVIEW_DATA_DIR = selected;
+    if (mode === "both") t.env.AGENTSVIEW_DATA_DIR = join(t.root, ".agentsview");
+    t.set({ inline: true }, selected);
+    expect(rows(t.block())).toContain("New secret findings: 1 (github-pat 1)");
+  });
+
+  it("leaves first-seen data unchanged when accepted session and finding stamps differ", () => {
+    const t = setup();
+    t.seed();
+    t.block();
+    const file = join(t.root, "secret-findings-seen.json");
+    const before = readFileSync(file, "utf8");
+    t.set({ findings: [finding(2)], mismatch: true });
+    expect(rows(t.block())).toContain("New secret findings: unknown");
+    expect(readFileSync(file, "utf8")).toBe(before);
+  });
+
+  it("skips a competing first-seen update and retries on the next report", () => {
+    const t = setup();
+    t.seed();
+    writeFileSync(
+      join(t.root, "revamp", "competing.py"),
+      `import fcntl, os, runpy, sys
+from pathlib import Path
+with Path(os.environ["REVAMP_DAILY_REPORT"]).with_name("secret-findings-seen.lock").open("a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    sys.argv = ["read-report.py", "--dashboards"]
+    runpy.run_path(str(Path(__file__).with_name("read-report.py")), run_name="__main__")
+`,
+    );
+    const result = t.run("competing.py");
+    expect(result.status, result.stderr).toBe(0);
+    expect(rows(result.stdout)).toContain("New secret findings: unknown");
+    expect(readFileSync(join(t.root, "secret-findings-seen.json"), "utf8")).toBe("{}");
+    expect(rows(t.block())).toContain("New secret findings: 1 (github-pat 1)");
   });
 
   it("says unknown for the gap total when the session archive cannot be read", () => {
@@ -157,7 +252,7 @@ describe("daily report dashboards block", () => {
     for (const key of Object.keys(seen)) seen[key] = "2026-01-01T00:00:00Z";
     writeFileSync(file, JSON.stringify(seen));
     t.set({ findings: [finding(1), finding(2)] });
-    expect(rows(t.block())).toContain("New secret findings: 1 (fixture-rule from claude 1)");
+    expect(rows(t.block())).toContain("New secret findings: 1 (github-pat 1)");
   });
 
   // Issue #2723: a finding holds no time, so the first report cannot tell old from new.
@@ -166,27 +261,27 @@ describe("daily report dashboards block", () => {
     expect(rows(t.block())).toContain("New secret findings: unknown");
     expect(rows(t.block())).toContain("New secret findings: 0");
     t.set({ findings: [finding(1), finding(2)] });
-    expect(rows(t.block())).toContain("New secret findings: 1 (fixture-rule from claude 1)");
+    expect(rows(t.block())).toContain("New secret findings: 1 (github-pat 1)");
   });
 
   it("says 0 on a first report with no finding", () => {
     expect(rows(setup({ findings: [] }).block())).toContain("New secret findings: 0");
   });
 
-  // Issue #2688: the owner learns which rule and agent, never the value.
-  it("names each new finding's rule and agent, and nothing that is not a name", () => {
+  it("combines findings across agents and prints only rule names and counts", () => {
     const t = setup({
       findings: [
         { ...finding(1), rule_name: "github-pat", agent: "codex" },
-        { ...finding(2), rule_name: "github-pat", agent: "codex" },
-        { ...finding(3), rule_name: "PRIVATE value", agent: "/private/path" },
+        { ...finding(2), rule_name: "github-pat", agent: "second-agent" },
+        { ...finding(3), rule_name: "codex", agent: "/private/path" },
       ],
     });
     t.seed();
     const block = t.block();
-    expect(rows(block)).toContain("New secret findings: 3 (github-pat from codex 2, other from other 1)");
+    expect(rows(block)).toContain("New secret findings: 3 (github-pat 2, other 1)");
     expect(block).not.toMatch(/private/i);
     expect(t.save(block).status).toBe(0);
+    expect(readFileSync(join(t.root, "versions.jsonl"), "utf8")).not.toMatch(/private|second-agent|codex/i);
   });
 
   it("sends the plan's numbers only when the last send is overdue", () => {
@@ -234,8 +329,10 @@ describe("daily report dashboards block", () => {
   it.each([
     ["an added line", (block: string) => `${block}chat /private/path\n`],
     ["text in place of a number", (block: string) => block.replace("gaps: 12", "gaps: abc123")],
-    ["text in place of a source", (block: string) => block.replace(/\(fixture-rule.*\)/, "(see /private/path)")],
-    ["a source on another row", (block: string) => block.replace("gaps: 12", "gaps: 12 (a from b 1)")],
+    ["text in place of a source", (block: string) => block.replace(/\(github-pat.*\)/, "(see /private/path)")],
+    ["an agent as a rule", (block: string) => block.replace("github-pat 1", "codex 1")],
+    ["an agent label", (block: string) => block.replace("github-pat 1", "github-pat from agent 1")],
+    ["a source on another row", (block: string) => block.replace("gaps: 12", "gaps: 12 (a 1)")],
     ["an old read time", (block: string) => block.replace(/Read .*/, "Read 2026-01-01T00:00:00Z")],
     ["no block", () => ""],
   ])("refuses a saved page with %s", (_name, change) => {

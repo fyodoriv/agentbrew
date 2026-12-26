@@ -54,6 +54,20 @@ describe("agentbrew config", () => {
     });
   });
 
+  it.each([
+    ["stuckWorkingMinutes", "15"],
+    ["stuckBackgroundMinutes", "180"],
+  ])("uses the default for a missing or invalid %s", async (key, fallback) => {
+    for (const args of [[], ["0"], ["721"], ["9".repeat(400)], ["text"]]) {
+      const result = await run("config", "set", key, ...args);
+      expect(result.exitCode).toBe(0);
+      expect(result.err.trim().split("\n")).toEqual([
+        `${key} must be 5 to 720 minutes. Using the default of ${fallback} minutes.`,
+      ]);
+      expect(result.out).toContain(`${key} = ${fallback}`);
+    }
+  });
+
   it("set refuses a bad value with exit 1 and the allowed list", async () => {
     const { err, out, exitCode } = await run("config", "set", "claudePermissions", "never");
     expect(exitCode).toBe(1);

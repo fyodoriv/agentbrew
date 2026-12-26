@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import yaml from "js-yaml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { autoRepairOptedOut, listSettings, SETTINGS, setSetting } from "./settings.js";
-import { getStatePath, invalidateState } from "./state.js";
+import { defaultState, getStatePath, invalidateState } from "./state.js";
 import type { AgentBrewState } from "./types.js";
 
 // Real state.yaml round trips in the scratch HOME from vitest.isolated-home.ts.
@@ -21,6 +21,16 @@ describe("settings table", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     process.exitCode = undefined;
+  });
+
+  it.each(["stuckWorkingMinutes", "stuckBackgroundMinutes"])("leaves room for another scan with %s", (key) => {
+    const setting = SETTINGS.find((entry) => entry.key === key);
+    for (const value of ["5", "720"]) expect(setting?.accepts?.(value)).toBe(true);
+    for (const value of ["0", "4", "721", "9".repeat(400), "text", ""]) {
+      expect(setting?.accepts?.(value)).toBe(false);
+      const row = listSettings({ ...defaultState(), [key]: value }).find((entry) => entry.key === key);
+      expect(row).toMatchObject({ value: setting?.default, source: "default" });
+    }
   });
 
   it("has a default inside the allowed values for every key", () => {
@@ -82,7 +92,8 @@ describe("settings table", () => {
       ["agentBoard", "on", "default"],
       ["agentBoardPrivateDirs", "none", "default"],
       ["hookDispatcher", "on", "default"],
-      ["stuckWorkingMinutes", "30", "default"],
+      ["stuckWorkingMinutes", "15", "default"],
+      ["stuckBackgroundMinutes", "180", "default"],
       ["stuckQueuedMinutes", "60", "default"],
       ["stuckMaxAgeDays", "7", "default"],
       ["plannerModel", "claude-opus-5-6", "default"],

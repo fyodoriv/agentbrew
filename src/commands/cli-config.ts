@@ -47,9 +47,9 @@ export function registerConfigCommand(program: Command): void {
     });
 
   config
-    .command("set <key> <value>")
+    .command("set <key> [value]")
     .description("Validate one setting and save it to ~/.config/agentbrew/state.yaml")
-    .action((key: string, value: string) => {
+    .action((key: string, value?: string) => {
       const result = setSetting(key, value);
       if (!result.ok) {
         cliError(result.error, result.hint);

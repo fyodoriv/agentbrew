@@ -21,7 +21,7 @@ vi.mock("node:fs", async (importOriginal) => {
 import { MEMORY_PINNED_SPEC } from "./constants.js";
 import { acquireMemoryDbLock, memoryDbBlockReason, memoryPlistPath } from "./db-guard.js";
 import { invokeMemory, invokeMemoryMaintenance } from "./invoke.js";
-import { memoryDbLockPath } from "./paths.js";
+import { defaultMemoryDbPath, memoryDbLockPath } from "./paths.js";
 
 // A binary that always exits 0, so a result that is not blocked means it ran.
 const RUNS = { memoryBin: "true" };
@@ -49,6 +49,21 @@ describe("database guard (#2494)", () => {
     expect(invokeMemory(["check-db"], RUNS).ok).toBe(true);
     installJobWithPin(MEMORY_PINNED_SPEC);
     expect(invokeMemory(["check-db"], RUNS).ok).toBe(true);
+  });
+
+  it.each([false, true])("blocks an existing unmarked database with plist present: %s", (installed) => {
+    const db = defaultMemoryDbPath();
+    mkdirSync(dirname(db), { recursive: true });
+    writeFileSync(db, "synthetic store");
+    try {
+      if (installed) installJobWithPin(MEMORY_PINNED_SPEC);
+      expect(invokeMemory(["check-db"], RUNS)).toMatchObject({
+        blocked: true,
+        stderr: "Run `agentbrew memory upgrade` before opening this existing store with memory service 14.x.",
+      });
+    } finally {
+      rmSync(db, { force: true });
+    }
   });
 
   it.each(["maintain", "check-db", "dashboard"])("does not run %s when the job has another pin", (command) => {

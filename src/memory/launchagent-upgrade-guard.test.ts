@@ -1093,6 +1093,23 @@ describe("memory daemon upgrade guard", () => {
       expect(changes()).toEqual([]);
     });
 
+    it("refuses upgrade while an older command holds the legacy lock", () => {
+      const old = installPinnedJob(OLD_PIN, true);
+      const stateDir = join(homedir(), "fixture-legacy-state");
+      const legacyLock = join(stateDir, "agentbrew/memory-db.lock");
+      vi.stubEnv("XDG_STATE_HOME", stateDir);
+      mkdirSync(dirname(legacyLock), { recursive: true });
+      symlinkSync(String(process.ppid), legacyLock);
+      try {
+        expect(upgradeMemoryLaunchAgents()).toMatchObject({ installed: false, reason: guard.MEMORY_DB_BUSY });
+        expect(readFileSync(plist, "utf8")).toBe(old);
+        expect(lockIsHeld()).toBe(false);
+        expect(changes()).toEqual([]);
+      } finally {
+        rmSync(legacyLock, { force: true });
+      }
+    });
+
     it("restarts the old job when the stopped database cannot be copied (#2494)", () => {
       const old = installPinnedJob(OLD_PIN, true);
       writeFileSync(defaultMemoryDbPath(), "synthetic damaged database");
@@ -1188,17 +1205,26 @@ describe("memory daemon upgrade guard", () => {
       const launchd = vi.mocked(runLaunchctl).getMockImplementation();
       let startedNewJob = false;
       let probedUnderLock = false;
+      const stateDir = join(homedir(), "fixture-legacy-state");
+      const legacyLock = join(stateDir, "agentbrew/memory-db.lock");
+      vi.stubEnv("XDG_STATE_HOME", stateDir);
       vi.mocked(runLaunchctl).mockImplementation((args, options) => {
         if (args[0] === "load" && args[1] === plist && readFileSync(plist, "utf8").includes(MEMORY_PINNED_SPEC)) {
           startedNewJob = true;
-          execFileSync("sqlite3", [defaultMemoryDbPath(), "INSERT INTO memories VALUES (NULL);"]);
+          execFileSync("sqlite3", [
+            defaultMemoryDbPath(),
+            "ALTER TABLE memories ADD COLUMN content TEXT; INSERT INTO memories (content) VALUES ('synthetic startup record');",
+          ]);
         }
         return launchd?.(args, options) ?? "";
       });
       vi.mocked(spawnProbe).mockImplementation((command, args, timeout) => {
         if (command !== "/usr/bin/curl") return probe?.(command, args, timeout);
         probedUnderLock =
-          lockIsHeld() && guard.memoryUpgradeStartAuthorized(homedir()) && !guard.memoryUpgradeRecorded();
+          lockIsHeld() &&
+          !!lstatSync(legacyLock, { throwIfNoEntry: false }) &&
+          guard.memoryUpgradeStartAuthorized(homedir()) &&
+          !guard.memoryUpgradeRecorded();
         return { status: 7, stdout: "" };
       });
       try {
@@ -1206,9 +1232,9 @@ describe("memory daemon upgrade guard", () => {
         expect(startedNewJob).toBe(true);
         expect(probedUnderLock).toBe(true);
         expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
-        expect(result.reason).toContain("did not answer MCP within 30 s");
+        expect(result.reason).toContain("did not answer MCP within 120 s");
         expect(result.reason).toContain("the previous database and memory job were restored");
-        expect(wait.time()).toBe(30_000);
+        expect(wait.time()).toBe(120_000);
         expect(readFileSync(plist, "utf8")).toBe(old);
         expect(changes().filter(([, target]) => target === plist)).toEqual([
           ["unload", plist],
@@ -1218,10 +1244,37 @@ describe("memory daemon upgrade guard", () => {
         ]);
         expect(guard.memoryUpgradeRecorded()).toBe(false);
         expect(lockIsHeld()).toBe(false);
+        expect(lstatSync(legacyLock, { throwIfNoEntry: false })).toBeUndefined();
         const rows = execFileSync("sqlite3", [defaultMemoryDbPath(), "SELECT COUNT(*) FROM memories;"], {
           encoding: "utf8",
         });
         expect(rows.trim()).toBe("1");
+        const kept = readdirSync(defaultMemoryBackupsDir()).filter((name) => /^failed-upgrade-.*\.sqlite$/u.test(name));
+        expect(kept).toHaveLength(1);
+        const keptPath = join(defaultMemoryBackupsDir(), kept[0] as string);
+        expect(result.reason).toContain(keptPath);
+        expect(
+          execFileSync("sqlite3", [keptPath, "SELECT content FROM memories WHERE content IS NOT NULL;"], {
+            encoding: "utf8",
+          }).trim(),
+        ).toBe("synthetic startup record");
+      } finally {
+        if (probe) vi.mocked(spawnProbe).mockImplementation(probe);
+      }
+    });
+
+    it("commits an upgrade when MCP first answers after the final startup wait", () => {
+      installPinnedJob(OLD_PIN, true);
+      const wait = fakeProcess(0);
+      const probe = vi.mocked(spawnProbe).getMockImplementation();
+      vi.mocked(spawnProbe).mockImplementation((command, args, timeout) => {
+        if (command === "/usr/bin/curl" && wait.time() < 120_000) return { status: 7, stdout: "" };
+        return probe?.(command, args, timeout);
+      });
+      try {
+        expect(upgradeMemoryLaunchAgents({ processWait: wait })).toMatchObject({ installed: true, daemonLoaded: true });
+        expect(wait.time()).toBe(120_000);
+        expect(guard.memoryUpgradeRecorded()).toBe(true);
       } finally {
         if (probe) vi.mocked(spawnProbe).mockImplementation(probe);
       }

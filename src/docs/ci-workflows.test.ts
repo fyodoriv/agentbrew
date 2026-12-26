@@ -83,6 +83,7 @@ describe("hosted workflows", () => {
       "preregistration.yml": ["pull_request"],
       "publish.yml": ["push"],
       [RELEASE]: ["workflow_run", "workflow_dispatch"],
+      "revamp-backup.yml": ["pull_request"],
       "rust-agentbrew-hook.yml": ["pull_request"],
       "rust-inventory-core.yml": ["pull_request"],
     };

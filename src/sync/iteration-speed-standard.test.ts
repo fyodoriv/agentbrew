@@ -17,6 +17,13 @@ describe("safe iteration standard", () => {
     expect(rendered).toMatch(/required final gate/i);
   });
 
+  it("keeps cache safety in the generated file without the perf-review skill", () => {
+    const standalone = mergeInstructionsWithManagedSection(read("templates/AGENTS.md"), undefined);
+    expect(standalone.split("\n")).toContain(
+      "Reuse a pass only if all inputs, including external state, are known and equal. Otherwise run uncached. Never put private inputs or guessable hashes in keys.",
+    );
+  });
+
   it("asks the reviewer to inspect cache validity without weakening verification", () => {
     const reviewer = read("agents/reviewer.md");
     expect(reviewer).toContain("iteration speed");

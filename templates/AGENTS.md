@@ -26,7 +26,8 @@ If a tool with “Report problems and ideas” fails or surprises you, offer onc
 
 ### Fast, safe iterations
 
-For timing and cache safety follow `perf-review` § During each iteration. If unavailable, run full checks. Keep the required final gate. Confirm background starts. Set fail-fast limits. Use the CI fail-fast watcher. Take the shortest safe path.
+Reuse a pass only if all inputs, including external state, are known and equal. Otherwise run uncached. Never put private inputs or guessable hashes in keys.
+Time steps per `perf-review` § During each iteration. Keep the required final gate. Confirm background starts. Use fail-fast limits and CI watcher. Take the shortest safe path.
 
 ### Git and delivery
 

@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Small context for one dedicated Git worktree. No user settings writes."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+CONNECTORS = "disableClaudeAiConnectors"
+LIMIT = "200000"
+
+
+def git(root, *args):
+    env = os.environ.copy()
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
+        env.pop(key, None)
+    return subprocess.check_output(
+        ["git", "-C", root, *args], env=env, stderr=subprocess.DEVNULL, text=True
+    ).rstrip("\n")
+
+
+def read(path):
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError
+    if not path.exists():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("env", {}), dict):
+        raise ValueError
+    return data
+
+
+def save(path, data, private):
+    # Stage only in Git metadata. Never leave a settings copy in the checkout.
+    with tempfile.NamedTemporaryFile(dir=private, mode="w", delete=False) as tmp:
+        name = Path(tmp.name)
+    try:
+        name.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        os.replace(name, path)
+    finally:
+        name.unlink(missing_ok=True)
+
+
+def change(action, settings, state):
+    data = read(settings)
+    env = data.get("env", {})
+    active = state.exists()
+    if action == "status":
+        if active and (env.get(WINDOW) != LIMIT or data.get(CONNECTORS) is not True):
+            print("drift")
+            return 1
+        print("on" if active else "off")
+        return 0
+    if action == "on":
+        settings.parent.mkdir(exist_ok=True)
+        if not active:
+            # Worktree-local undo record. Retain until off successfully restores.
+            before = {k: v for k, v in data.items() if k == CONNECTORS}
+            if "env" in data:
+                before["env"] = {k: v for k, v in env.items() if k == WINDOW}
+            save(state, {"existed": settings.exists(), "before": before}, state.parent)
+        data.setdefault("env", {})[WINDOW] = LIMIT
+        data[CONNECTORS] = True
+        save(settings, data, state.parent)
+    elif active:
+        saved = read(state)
+        before = saved["before"]
+        env.pop(WINDOW, None)
+        if "env" in before:
+            data.setdefault("env", {}).update(before["env"])
+        elif not env:
+            data.pop("env", None)
+        data.pop(CONNECTORS, None)
+        if CONNECTORS in before:
+            data[CONNECTORS] = before[CONNECTORS]
+        if data or saved["existed"]:
+            save(settings, data, state.parent)
+        else:
+            settings.unlink(missing_ok=True)
+        state.unlink()
+    print(action)
+    return 0
+
+
+def protect(root, private, enable):
+    path = ".claude/settings.local.json"
+    try:
+        git(root, "check-ignore", "-q", "--", path)
+        return
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1 or not enable or git(root, "ls-files", "--", path):
+            raise
+
+    # Git normally shares info/exclude between linked worktrees.
+    common = Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    shared = common != private and git(
+        root, "config", "--bool", "--default=false", "extensions.worktreeConfig"
+    ) != "true"
+    exclude = (common if shared else private) / "info/exclude"
+    seed = b""
+    if common != private and not shared:
+        default = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "git/ignore"
+        inherited = Path(git(root, "config", "--path", "--default", str(default), "core.excludesFile"))
+        if inherited.is_file() and inherited != exclude:
+            seed = inherited.read_bytes()
+    if exclude.parent.is_symlink() or exclude.is_symlink():
+        raise ValueError
+    exclude.parent.mkdir(exist_ok=True)
+    if exclude.exists() and (not exclude.is_file() or exclude.stat().st_nlink != 1):
+        raise ValueError
+    rule = ("/" + path).encode()
+    # Sibling workers have separate profile locks but can start together.
+    with exclude.open("a+b") as out:
+        fcntl.flock(out, fcntl.LOCK_EX)
+        out.seek(0)
+        content = out.read()
+        if not content and seed:
+            out.write(seed)
+            content = seed
+        if rule not in content.splitlines():
+            if content and not content.endswith(b"\n"):
+                out.write(b"\n")
+            out.write(rule + b"\n")
+    if common != private and not shared:
+        git(root, "config", "--worktree", "core.excludesFile", str(exclude))
+    git(root, "check-ignore", "-q", "--", path)
+    if shared:
+        print("Using shared Git info/exclude for worker settings. Parent config is unchanged.", file=sys.stderr)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["on", "off", "status", "codex"])
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("args", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    if args.args and args.action != "codex":
+        parser.error("only codex accepts launch arguments")
+    root = args.folder.resolve(strict=True)
+    settings = root / ".claude/settings.local.json"
+    if (root == Path.home().resolve() or settings.parent.is_symlink() or settings.is_symlink()
+            or Path(git(root, "rev-parse", "--show-toplevel")).resolve() != root):
+        raise ValueError
+    private = Path(git(root, "rev-parse", "--absolute-git-dir"))
+    state = private / "agentbrew-worker-profile.json"
+    if state.is_symlink():
+        raise ValueError
+    lock = os.open(private, os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            protect(root, private, args.action == "on")
+        except subprocess.CalledProcessError:
+            parser.exit(1, "Refusing settings that Git does not ignore.\n")
+        if args.action != "codex":
+            return change(args.action, settings, state)
+        flags = ["-c", "model_auto_compact_token_limit=" + LIMIT] if state.exists() else []
+    finally:
+        os.close(lock)
+    os.chdir(root)
+    os.execvp("codex", ["codex", *flags, *args.args])
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+        raise SystemExit("Cannot use this worker folder. Check the Git root, settings and profile record.")

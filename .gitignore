@@ -39,3 +39,4 @@ plugin-lock.json
 
 # Agent worktrees inside the checkout are nested git repos (src/repo/gitignore-agent-worktrees.test.ts).
 .claude/worktrees/
+/.claude/settings.local.json

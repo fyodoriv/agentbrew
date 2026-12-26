@@ -356,6 +356,38 @@ Add each once. The agent and model totals are separate views of that sum.
 Mean context estimates input per tool call by dividing the first three kinds
 by the stats report's tool count. It is a ratio, not a per-request trace.
 
+`meanInputPerTurn` reports the mean recorded input context per assistant
+turn for each agent in each week. It reads positive context counts from
+the local AgentsView archive in read-only mode. Claude can split a turn
+across rows. Take the maximum for that message in its session once.
+Exclude deleted sessions, output and missing readings. An unreadable
+archive or an incomplete usage week shows `unknown`. This line covers all
+sessions. It does not change the S29 verdict.
+
+For the [worker trial](../skill-plugins/workflow/run-goal/references/orca-workers.md#small-worker-context),
+compare the same worker cohort on 27–29 December 2026 with 24–26 December.
+The [starting readings](https://github.com/fyodoriv/agentbrew/issues/2848#issuecomment-8101476797)
+were 205,464 input tokens per Claude turn and 208,222 per Codex turn.
+Target at least 30% less input per turn. If merged PRs per 1,000 worker
+turns drop by more than 10%, retry at 250,000 for three days.
+
+Set the folder variables privately. Repeat `--worker` for each absolute
+worker path in the cohort. Use the same list for both inclusive UTC ranges.
+
+```sh
+REVAMP_TOKEN_REPOS=fyodoriv/agentbrew node revamp/token-usage.mjs \
+  --baseline 2026-12-24..2026-12-26 --trial 2026-12-27..2026-12-29 \
+  --worker "$FIRST_WORKER" --worker "$SECOND_WORKER"
+```
+
+The trial counts assistant turns with recorded input in those folders or
+their descendants. It uses the launch folder when available and falls back
+to the recorded working folder. Each range shows turns and mean input by
+agent, plus total turns and average input tokens per turn. The merge rate
+uses all merges in the selected repositories per 1,000 matching turns.
+GitHub cannot attribute merges to a local folder. Keep the repository list
+fixed. The 29 December reading is provisional until 30 December UTC.
+
 The report maps agent and model names to fixed public buckets. Custom
 labels count toward `other`. The report never prints repository names.
 Each complete UTC day needs exactly one row. An absent or repeated day

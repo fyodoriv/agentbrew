@@ -13,18 +13,21 @@ REAL_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 setup() {
   T="$BATS_TEST_TMPDIR"
   unset BASH_ENV ENV
-  local jq_bin rg_bin cz_bin py_bin node_bin
+  local jq_bin rg_bin cz_bin py_bin node_bin restic_bin
   jq_bin="$(PATH=/opt/homebrew/bin:/usr/local/bin:$PATH command -v jq)"
   rg_bin="$(command -v rg)"; cz_bin="$(command -v chezmoi || true)"; py_bin="$(command -v python3)"; node_bin="$(node -p process.execPath)"
+  restic_bin="$(type -P restic || true)"
   mkdir -p "$T/bin" "$T/sys" "$T/home/Library/LaunchAgents" "$T/home/.config" "$T/apps/tooling" "$T/launchd/loaded"
   ln -s "$jq_bin" "$T/sys/jq"; ln -s "$rg_bin" "$T/sys/rg"; ln -s "$py_bin" "$T/sys/python3"; ln -s "$node_bin" "$T/sys/node"
   [ -z "$cz_bin" ] || ln -s "$cz_bin" "$T/sys/chezmoi"
+  [ -z "$restic_bin" ] || ln -s "$restic_bin" "$T/sys/restic"
   export PATH="$T/bin:$T/sys:/usr/bin:/bin:/usr/sbin:/sbin"
   export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1
   : >"$GIT_CONFIG_GLOBAL"
   export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.com
   export GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.com
   export REVAMP_APPS="$T/apps" REVAMP_HOME="$T/home" REVAMP_REF=HEAD
+  export REVAMP_CAREERBREW="$T/apps/careerbrew" REVAMP_SETTINGS="$T/home/.config/revamp/settings.env"
   export REVAMP_APP_GH_OWNER=fixture REVAMP_GH_REPOS="fixture/one" REVAMP_TASKS_APPS="app1"
   export REVAMP_MANIFEST="$T/manifest.tsv" REVAMP_DECISIONS="$T/decisions.tsv"
   export REVAMP_LAUNCHD_SNAPSHOT="$T/launchd-before-M7.tsv" REVAMP_DEFAULTS_JSON="$T/defaults.json"
@@ -390,19 +393,6 @@ esac
 EOF
 }
 
-restic_stub() { # mode: good | norestore
-  echo "$1" >"$T/restic-mode"
-  stub restic <<'EOF'
-repo="$RESTIC_REPOSITORY"
-case "$1" in
-  init) mkdir -p "$repo" ;;
-  backup) mkdir -p "$repo/snap"; cp -R "${@: -1}" "$repo/snap/" ; echo "${@: -1}" >"$repo/src" ;;
-  restore) [ "$(cat "$FIX/restic-mode")" = good ] || exit 0
-           t="$4"; s="$(cat "$repo/src")"; mkdir -p "$t$(dirname "$s")"; cp -R "$repo/snap/$(basename "$s")" "$t$s" ;;
-esac
-EOF
-}
-
 # A tasks-md whose check-issue rejects a missing or blank field (mode smart),
 # or accepts anything (mode lax). lint always passes.
 stub_tasks_md() {
@@ -481,13 +471,28 @@ scaffold_fixture() { # mode: copier | own-renderer -> the new-project scaffold s
   else printf '#!/bin/bash\nmkdir -p "$1" && echo "hello fixture" >"$1/README.md"\n' >"$f"; fi
 }
 
-careerbrew_stub() { # mode: restic | no-restic -> careerbrew backup create
-  echo "$1" >"$T/careerbrew-mode"
-  stub careerbrew <<'EOF'
+careerbrew_stub() { # mode: restic | no-restic | snapshots | help | dry-run
+  stub careerbrew-native <<'EOF'
 [ "$1 $2" = "backup create" ] || exit 1
-[ "$(cat "$FIX/careerbrew-mode")" = restic ] || { echo "backup written"; exit 0; }
-restic backup "$HOME"
+mode="$(cat "$0.mode")"
+[ "$mode" != no-restic ] || { echo "backup written"; exit 0; }
+[ "$(cat "${CAREERBREW_HOME:?}/sample.txt")" = "revamp backup fixture" ] || exit 1
+restic_bin="$(command -v restic)"
+cd "$CAREERBREW_HOME" || exit 1
+# The native adapter passes only the password-file variable to restic.
+restic=(env -i RESTIC_PASSWORD_FILE="$RESTIC_PASSWORD_FILE" "$restic_bin" --repo "$RESTIC_REPOSITORY")
+case "$mode" in
+  snapshots)
+    env -i RESTIC_PASSWORD_FILE="$RESTIC_PASSWORD_FILE" "$restic_bin" --repo backup snapshots
+    exec "${restic[@]}" snapshots --tag backup ;;
+  help) exec "${restic[@]}" backup --help ;;
+  dry-run) exec "${restic[@]}" backup --dry-run sample.txt ;;
+esac
+exec "${restic[@]}" --no-cache --json backup sample.txt
 EOF
+  mkdir -p "$CAREERBREW/target/release"
+  mv "$T/bin/careerbrew-native" "$CAREERBREW/target/release/careerbrew-native"
+  printf '%s\n' "$1" >"$CAREERBREW/target/release/careerbrew-native.mode"
 }
 
 bash_env_shadow() { # tool... -> $T/bash-env.sh puts a silent no-op of each tool first on PATH
@@ -3144,39 +3149,84 @@ EOF
 # ------------------------------------------------ S15 replacement behavior (X09)
 
 @test "S15 replacement behavior: no Python and a restic round trip pass" {
-  restic_stub good; careerbrew_stub restic
+  careerbrew_stub restic
   run story_S15
   [ "$status" -eq 0 ]
 }
 
-@test "backup retirement: the restic recorder still wins when the host BASH_ENV puts another restic first on PATH" {
-  restic_stub good; careerbrew_stub restic; bash_env_shadow restic
+@test "backup retirement: the native backup leaves the checkout Python link alone" {
+  [ "$CAREERBREW" = "$T/apps/careerbrew" ]
+  [ "$REVAMP_SETTINGS" = "$T/home/.config/revamp/settings.env" ]
+  careerbrew_stub restic
+  mkdir -p "$CAREERBREW/.venv/bin"
+  ln -s /fixture/original-python "$CAREERBREW/.venv/bin/python"
+  stub careerbrew <<'EOF'
+ln -sfn "$HOME/rebuilt-python" "$FIX/apps/careerbrew/.venv/bin/python"
+EOF
+  local before
+  before="$(readlink "$CAREERBREW/.venv/bin/python")"
+  for attempt in 1 2 3; do
+    run check_careerbrew_uses_restic
+    [ "$(readlink "$CAREERBREW/.venv/bin/python")" = "$before" ]
+    [ "$status" -eq 0 ]
+  done
+}
+
+@test "backup retirement: BASH_ENV cannot replace restic in the backup process" {
+  careerbrew_stub restic; bash_env_shadow restic
   BASH_ENV="$T/bash-env.sh" run check_careerbrew_uses_restic
   [ "$status" -eq 0 ]
 }
 
 @test "backup retirement: an adapter that never calls restic is red, even when its code names restic" {
-  restic_stub good; careerbrew_stub no-restic; commit_files "$T/apps/careerbrew" crates/vault/src/backup.rs
+  careerbrew_stub no-restic; commit_files "$T/apps/careerbrew" crates/vault/src/backup.rs
   echo 'Command::new("restic")' >"$T/apps/careerbrew/crates/vault/src/backup.rs"
   run story_S15
-  [ "$status" -eq 1 ]; [[ "$output" == *"never runs restic backup"* ]]
+  [ "$status" -eq 1 ]; [[ "$output" == *"did not create exactly one restic snapshot"* ]]
 }
 
-@test "backup retirement: no careerbrew backup command is red" {
-  restic_stub good
-  run story_S15
-  [ "$status" -eq 1 ]; [[ "$output" == *"no careerbrew backup entry point"* ]]
+@test "backup retirement: a snapshots tag named backup is red" {
+  careerbrew_stub snapshots
+  run check_careerbrew_uses_restic
+  [ "$status" -eq 1 ]
+  [ "$output" = "RED: the careerbrew command did not create exactly one restic snapshot" ]
+}
+
+@test "backup retirement: backup help does not create a snapshot" {
+  careerbrew_stub help
+  run check_careerbrew_uses_restic
+  [ "$status" -eq 1 ]
+  [ "$output" = "RED: the careerbrew command did not create exactly one restic snapshot" ]
+}
+
+@test "backup retirement: a dry run does not create a snapshot" {
+  careerbrew_stub dry-run
+  run check_careerbrew_uses_restic
+  [ "$status" -eq 1 ]
+  [ "$output" = "RED: the careerbrew command did not create exactly one restic snapshot" ]
+}
+
+@test "backup retirement: a launcher override without a native binary is incomplete" {
+  printf '#!/bin/bash\ntouch "%s/launcher-ran"\n' "$T" >"$T/bin/careerbrew"
+  chmod +x "$T/bin/careerbrew"
+  export REVAMP_BACKUP_CMD="careerbrew backup create"
+  source "$REAL_DIR/tests/helpers.bash"
+  run check_careerbrew_uses_restic
+  [ "$status" -eq 2 ]; [[ "$output" == *"native careerbrew binary is missing"* ]]
+  [ ! -e "$T/launcher-ran" ]
 }
 
 @test "S15 replacement behavior: restic that cannot restore is red" {
-  restic_stub norestore; careerbrew_stub restic
+  stub restic <<<'exit 0'
   run story_S15
   [ "$status" -eq 1 ]; [[ "$output" == *"same bytes"* ]]
 }
 
 @test "S15 replacement behavior: no restic at all is red" {
-  run story_S15
+  missing_restic() { PATH="$T/bin" check_restic_roundtrip; }
+  run missing_restic
   [ "$status" -eq 1 ]
+  [[ "$output" == *"restic is not installed"* ]]
 }
 
 # --------------------------------------------------------------------- S16

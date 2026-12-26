@@ -1,6 +1,8 @@
 # Stuck-session watch precheck and stuck list
 
-An Orca automation can watch for stuck agent sessions every 30 minutes. A model
+Schedule the watch at least every 15 minutes to detect a silent chat within
+30 minutes with the default 15-minute limit. A 30-minute schedule can take
+nearly 45 minutes. A model
 run for each of those times costs much, and most runs find nothing.
 [`scripts/stuck-watch-precheck.mjs`](../scripts/stuck-watch-precheck.mjs) asks a
 cheap question first: is there anything to look at?
@@ -21,7 +23,9 @@ It prints what is stuck now. It reads only, and writes nothing.
 | Blocked | The agent's last message names `BLOCKED <repo>#<number>`. |
 | Queued | A check waited in the `heavy-run` queue for 60 minutes or more. |
 
-The watch and list use the same limits. Set the background limit with
+The watch and list use the same limits. Both working thresholds accept 1 to
+1380 minutes. This leaves an hour for another scan before the session falls
+outside the one-day search window. Invalid values use the defaults. Set the background limit with
 `agentbrew config set stuckBackgroundMinutes <minutes>`.
 Change other thresholds with `agentbrew config set stuckWorkingMinutes <minutes>` or
 `agentbrew config set stuckQueuedMinutes <minutes>`.

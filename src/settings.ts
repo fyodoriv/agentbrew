@@ -34,7 +34,8 @@ function stuckSetting(
   value: string,
   help: string,
 ): Setting {
-  const accepts = (input: string) => /^[1-9][0-9]{0,3}$/.test(input);
+  const watch = key === "stuckWorkingMinutes" || key === "stuckBackgroundMinutes";
+  const accepts = (input: string) => /^[1-9][0-9]{0,3}$/.test(input) && (!watch || Number(input) <= 1380);
   return {
     key,
     default: value,
@@ -42,10 +43,7 @@ function stuckSetting(
     accepts,
     example: value,
     help,
-    appliesOn:
-      key === "stuckWorkingMinutes" || key === "stuckBackgroundMinutes"
-        ? "the next watch or stuck list"
-        : "the next stuck list",
+    appliesOn: watch ? "the next watch or stuck list" : "the next stuck list",
   };
 }
 

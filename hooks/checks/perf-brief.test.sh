@@ -2,7 +2,8 @@
 # Test fixture for checks/perf-brief.sh
 #
 # SessionStart hook: prints SessionStart additionalContext JSON with the
-# project's agent time brief; silent when the project has no perf rows.
+# project's agent time brief. Without perf rows, installed guards can still
+# produce shell guidance.
 # Run: `bash perf-brief.test.sh`
 
 set -uo pipefail
@@ -51,22 +52,19 @@ check "Test 1c (brief names the project and top step)" "$(case "$CONTEXT" in (*"
 check "Test 1d (brief has at most 5 lines)" "$([ "$(printf '%s\n' "$CONTEXT" | wc -l)" -le 5 ] && echo 0 || echo 1)"
 check "Test 1e (safe iteration hint)" "$(case "$CONTEXT" in (*"affected checks"*"external state"*"without exposing values"*"unknown inputs"*"required full gate"*) echo 0 ;; (*) echo 1 ;; esac)"
 
-# Count the full hint and Unicode code points after decoding JSON.
-hint=" | Iteration: use affected checks; bind external state without exposing values; unknown inputs need a full check; keep the required full gate."
+# Count Unicode code points. The optional hint never displaces the brief.
 for size in 319 320 321 900; do
-  printf 'console.log("測".repeat(%d))\n' "$((size - ${#hint}))" > "$TMP/large.mjs"
+  printf 'console.log("測".repeat(%d))\n' "$size" > "$TMP/large.mjs"
   OUT="$(printf '{}' | AGENTBREW_PERF_HELPER="$TMP/large.mjs" bash "$SCRIPT" 2>/dev/null)"
-  if printf '%s' "$OUT" | jq -e --arg hint "$hint" --argjson size "$size" '
-    (320 - ($hint | length)) as $room |
-    (if $size > 320 then ("測" * ($room - 1)) + "…" else "測" * ($size - ($hint | length)) end) as $body |
-    .hookSpecificOutput.additionalContext == ($body + $hint)' >/dev/null; then
+  if printf '%s' "$OUT" | jq -e --argjson size "$size" '
+    .hookSpecificOutput.additionalContext == (if $size > 320 then ("測" * 319) + "…" else "測" * $size end)' >/dev/null; then
     check "time report $size" 0
   else
     check "time report $size" 1
   fi
 done
 
-# Test 2: a project without rows → silent.
+# Test 2: no perf rows and no installed guards → silent.
 OUT="$(printf '{"hook_event_name":"SessionStart","cwd":"%s"}' "$TMP/work/empty" | bash "$SCRIPT" 2>/dev/null)"
 check "Test 2 (no rows → no output)" "$([ -z "$OUT" ] && echo 0 || echo 1)"
 
@@ -74,6 +72,28 @@ check "Test 2 (no rows → no output)" "$([ -z "$OUT" ] && echo 0 || echo 1)"
 OUT1="$(printf '{"cwd":"%s"}' "$TMP/work/alpha" | HOOK_BYPASS_PERF_BRIEF=1 bash "$SCRIPT" 2>/dev/null)"
 OUT2="$(printf '{"cwd":"%s"}' "$TMP/work/alpha" | AGENTBREW_PERF_HELPER="$TMP/missing.mjs" bash "$SCRIPT" 2>/dev/null)"
 check "Test 3 (bypass / missing helper → silent)" "$([ -z "$OUT1$OUT2" ] && echo 0 || echo 1)"
+
+# A busy project cannot push the installed guard forms out of the start message.
+watcher=".claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh"
+mkdir -p "$HOME/$(dirname "$watcher")" "$TMP/bin" "$TMP/work/alpha/hooks" "$TMP/work/alpha/src/hooks"
+touch "$HOME/$watcher" "$TMP/bin/heavy-run" "$TMP/work/alpha/hooks/manifest.yaml" "$TMP/work/alpha/src/hooks/manifest.ts"
+export PATH="$TMP/bin:$PATH"
+printf '%s\n' '{"hooks":{"PreToolUse":[{"hooks":[{"command":"require-heavy-run block-local-tests detached-start-needs-watch no-git-add-all background-suite-fail-fast no-destructive-commands"}]}]}}' > "$HOME/.claude/settings.json"
+jq -nc --arg ts "$NOW" 'range(100) | {project:"alpha",ts:$ts,sid:"s1",tool:"Bash",ms:80000,ok:true,key:("測"*70 + tostring),agent:null}' >> "$LOG"
+jq -nc --arg ts "$NOW" '{project:"alpha",ts:$ts,sid:"s1",tool:"Bash",ev:"attempt",id:"blocked",key:"step",agent:null}' >> "$LOG"
+OUT="$(printf '{"cwd":"%s"}' "$TMP/work/alpha" | bash "$SCRIPT" 2>/dev/null)"
+if printf '%s' "$OUT" | jq -e --arg watcher "$watcher" '
+  .hookSpecificOutput.additionalContext |
+  length <= 320 and startswith("Use: heavy-run") and
+  test("hosted tests.*run_in_background: true.*git add <files>.*ci-watch-fail-fast") and
+  contains($watcher) and contains("Blocked: 1") and
+  (contains("Iteration:") or contains("Top steps:") | not)' >/dev/null; then
+  check "busy project keeps all guard forms before statistics" 0
+else
+  check "busy project keeps all guard forms before statistics" 1
+fi
+FULL="$(node "$AGENTBREW_PERF_HELPER" brief --cwd "$TMP/work/alpha")"
+check "on demand keeps details" "$(case "$FULL" in (*"Top steps:"*"Slowest single step:"*"Blocked calls: 1"*"Shell preflight:"*) echo 0 ;; (*) echo 1 ;; esac)"
 
 echo ""
 echo "perf-brief.sh: $PASS passed, $FAIL failed"

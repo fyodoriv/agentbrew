@@ -188,7 +188,7 @@ describe("attempts and blocked calls", () => {
     const brief = (cwd = "/nowhere/alpha") => buildBrief({ project: "alpha" }, { ...ctx(), cwd, home, path: bin });
 
     expect(brief()).toContain("Blocked calls: 1 never ran (top: npx vitest 1x).");
-    expect(brief()).not.toContain("A refusal drops");
+    expect(brief()).not.toContain("Shell preflight:");
 
     const guards = [
       "block-local-tests",
@@ -196,13 +196,20 @@ describe("attempts and blocked calls", () => {
       "detached-start-needs-watch",
       "background-suite-fail-fast",
       "no-git-add-all",
+      "no-destructive-commands",
     ];
     appendFileSync(
       join(home, ".claude", "settings.json"),
       JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ command: guards.join(" ") }] }] } }),
     );
+    const startup = buildBrief(
+      { project: "alpha", startup: true },
+      { ...ctx(), cwd: "/nowhere/alpha", home, path: bin },
+    );
+    expect(startup).toContain("Blocked: 1\nAgent time");
+    expect(startup).not.toMatch(/hosted tests|ci-watch-fail-fast/);
     const plain = brief();
-    expect(plain).toContain("heavy-run <cmd> for cargo test");
+    expect(plain).toContain("heavy-run for Cargo tests/builds");
     expect(plain).toContain("run_in_background, not nohup/&");
     expect(plain).toContain("--bail=50/--maxfail=50");
     expect(plain).toContain("git add <files>");
@@ -211,12 +218,30 @@ describe("attempts and blocked calls", () => {
 
     appendFileSync(join(lib, "ci-watch-fail-fast.sh"), "");
     expect(brief()).toContain(
-      "background with timeout 2700000, not gh run watch/--watch: bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh <run|pr> --repo OWNER/REPO",
+      "CI wait: bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh PR --repo OWNER/REPO (background, timeout 2700000)",
     );
 
     const inside = brief(join(checkout, "src"));
     expect(inside).toContain("push for CI tests");
+    expect(inside.slice(inside.indexOf("Shell preflight:")).length).toBeLessThan(400);
     expect(inside.split("\n").length).toBeLessThanOrEqual(5);
+  });
+
+  it("gives shell preflight guidance before a project records its first refusal", () => {
+    const home = join(base, "home");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    const hooks = ["detached-start-needs-watch", "no-destructive-commands"];
+    appendFileSync(
+      join(home, ".claude", "settings.json"),
+      JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ command: hooks.join(" ") }] }] } }),
+    );
+
+    const brief = buildBrief({}, { ...ctx(), home });
+    expect(brief).toContain("Shell preflight:");
+    expect(brief).toContain("Check cwd and input paths");
+    expect(brief).toContain("run_in_background");
+    expect(brief).toContain("check git status and diff");
+    expect(brief.split("\n")).toHaveLength(1);
   });
 
   it("pairs a call whose completion row landed in another project (a cd into another repo)", () => {
@@ -436,6 +461,32 @@ describe("report", () => {
 });
 
 describe("brief", () => {
+  function briefWithGuard() {
+    const home = join(base, "home");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    appendFileSync(
+      join(home, ".claude", "settings.json"),
+      JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ command: "detached-start-needs-watch" }] }] } }),
+    );
+    return buildBrief({}, { ...ctx(), home });
+  }
+
+  it("includes guidance when every recorded call succeeded", () => {
+    writeRows([tool("rg <pattern>", 1000)]);
+    const brief = briefWithGuard();
+    expect(brief).toContain("Top steps:");
+    expect(brief).toContain("Shell preflight:");
+    expect(brief).not.toContain("Blocked calls:");
+  });
+
+  it("keeps the speedup line beside shell guidance in the short brief", () => {
+    writeRows([tool("npm run verify", 20_000), tool("npm run verify", 20_000), tool("npm run verify", 20_000)]);
+    const lines = briefWithGuard().split("\n");
+    expect(lines).toHaveLength(5);
+    expect(lines[3]).toContain("Shell preflight:");
+    expect(lines[4]).toContain("Speedup candidate:");
+  });
+
   it("is empty without data and stays within the line budget with data", () => {
     expect(buildBrief({}, ctx())).toBe("");
 

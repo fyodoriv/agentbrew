@@ -13,7 +13,7 @@ agents can see which steps are slow and which slow steps repeat.
 | Hook `perf-record-attempt` (PreToolUse, all tools) | Appends an attempt row before each tool call, so a call that never runs still counts. |
 | Hook `perf-record-denied` (PermissionDenied) | Appends a denied row when the auto mode classifier denies a call. |
 | `~/.config/agentbrew/scripts/agent-perf.mjs` | Reads the log: `report`, `brief`, `statusline`, `turn`. |
-| Hook `perf-brief` (SessionStart) | Gives the agent the project's 7-day brief and a safe iteration hint when data exists. |
+| Hook `perf-brief` (SessionStart) | Shows installed guard forms first, then blocked calls and project timing when space permits. |
 | Hook `perf-task-review` (Stop, opt-in) | Asks for a "Time review" after a long turn. Enable it in the hooks overlay `enabled:` list. |
 | Hook `poll-loop-hint` (PreToolUse Bash, opt-in) | Refuses a foreground command that can `sleep` over 60 seconds, and names a background wait. Enable it in the hooks overlay `enabled:` list. |
 | Claude Code `statusLine` | Shows session time, tool time, and the slowest step. |
@@ -164,7 +164,7 @@ Run every command with `node ~/.config/agentbrew/scripts/agent-perf.mjs`.
 | `report --session ID\|latest [--project NAME \| --all] [--json]` | The same for one session. `latest` is the session of the newest row in scope. |
 | `report --project NAME [--days N] --blocked-pct --guards-hash HASH` | A bet measure. Prints counts on one line, then one number on the last line: main-thread blocked calls ÷ (main-thread calls that ran + main-thread blocked calls) × 100, one decimal, so it stays in 0 to 100. Calls that ran include background launches and long calls, each counted once. Attempts under 10 minutes old may still be running and are not counted. `--days` takes 1 to 3650. The scope is one named project; `--all`, `--session`, and a bad `--days` exit 2. No calls in scope exits 4. Exit 3 and no number when the guard list hash differs from `HASH`. Prints no command text, paths, or arguments. |
 | `report --print-guards-hash` | Prints today's guard list hash. The guard list is every `PreToolUse` and `PermissionRequest` hook entry in `~/.claude/settings.json` (event, matcher, command, and a sha256 of each script it names), plus every field of each hook entry (`if`, `type`, `async`, `prompt`, `url`, `timeout`), the permission `deny`, `ask`, and `allow` rules, `disableAllHooks`, and `permissions.defaultMode`, sorted. Script paths may be quoted or start with `~` or `$HOME`. Not covered: files a script sources, script paths built from other variables (such as `$CLAUDE_PROJECT_DIR`), and project, local, or managed settings files. A settings file that does not parse hashes by its raw bytes. |
-| `brief [--project NAME]` | At most 5 lines: 7-day tool time, the top 3 steps with p50, the slowest single step, the blocked calls (when there are any) with the forms the guards accept, and one speedup candidate (a step that ran 3 or more times and cost at least a minute). Empty when there is no data. A form shows only when its guard hook is in `~/.claude/settings.json`. `heavy-run` also needs to be on `PATH`, the CI watcher needs its deployed script, and the hosted CI form needs an agentbrew checkout. |
+| `brief [--project NAME]` | At most 5 lines: 7-day tool time, the top 3 steps with p50, the slowest single step, blocked calls (when there are any), shell guidance under 400 characters, and one speedup candidate (a step that ran 3 or more times and cost at least a minute). Without log rows, only installed-guard guidance can appear. A form shows only when its guard hook is in `~/.claude/settings.json`. `heavy-run` also needs to be on `PATH`, the CI watcher needs its deployed script, and the hosted CI form needs an agentbrew checkout. |
 | `statusline` | Reads Claude Code status-line JSON on stdin and prints one performance line, for example `Opus 5.5 · 42m (api 18m · tools 15m) · slowest: npm run verify 6m12s · ctx 38%`. It does not read or replay retired usage tips. |
 | `turn --session ID [--stopped] [--json]` | Tool time, call count, the 3 slowest calls, the top 3 steps, and `attempts`, `blocked`, and `blockedKeys` (top 5) since the last turn row of that session. Blocked calls are main-thread only. A call with no end row may still run: without `--stopped`, it counts only when a denied row names it or it is over 10 minutes old. `--stopped` says the main chat has stopped, so every unfinished call counts, hook refusals too. |
 
@@ -263,10 +263,12 @@ row in scope, `scope.session` is `null` and the text header says
 Both hooks are on by default for Claude Code and need `node` on the hook
 `PATH`. Without `node` or the helper, they stay silent.
 
-- `perf-brief` (SessionStart) runs `agent-perf.mjs brief --cwd <session cwd>`
-  and adds up to 320 characters including the iteration hint. Run the same
-  command for the full report. The hook prints
-  nothing when the project has no rows. Bypass: `HOOK_BYPASS_PERF_BRIEF=1`.
+- `perf-brief` (SessionStart) runs `agent-perf.mjs brief --startup --cwd <session cwd>`.
+  The 320-character limit covers the whole message. Installed guard forms
+  come first, even without history. The blocked count comes next, followed
+  by complete timing lines. The hook adds the iteration hint only if it fits.
+  Run `agent-perf.mjs brief` for the full report.
+  Bypass: `HOOK_BYPASS_PERF_BRIEF=1`.
 - `perf-task-review` (Stop) runs `agent-perf.mjs turn --session <id> --stopped`. When
   the turn spent at least `AGENTBREW_PERF_REVIEW_MIN_SECS` seconds (default
   300) in tools, or had at least `AGENTBREW_PERF_REVIEW_MIN_BLOCKED` blocked
@@ -477,3 +479,84 @@ A probe on 2026-10-22 ran `claude -p` with a deny rule and
 So the brief keeps the count of blocked calls by step key, without the
 reason. Try again when Claude Code gets a file exporter, or puts the reason in
 a hook payload.
+
+## File tools pilot
+
+Print the schedule without starting an agent.
+
+```sh
+node scripts/file-tools/trial.mjs
+```
+
+Start the pilot by hand on the Mac **after Sunday, 27 December 2026
+at 10:00 Toronto time**. Use the normal worker sign-in.
+
+```sh
+node scripts/file-tools/trial.mjs --run
+```
+
+Each attempt runs `claude -p` in a new temporary Git repository with
+synthetic input. The runner passes `--setting-sources ""`,
+`--strict-mcp-config`, `--no-session-persistence` and
+`--output-format stream-json --verbose`. It disables the
+[built-in artifact server](https://code.claude.com/docs/en/artifacts)
+for each process with `--settings '{"enableArtifact":false}'`.
+The temporary working directory does not
+restrict the worker's access to the rest of the Mac.
+
+All clones under the same OS account share a limit of 40 attempts in
+`~/.cache/agentbrew/file-tools-trial/slots`. The runner gets the account
+directory from `os.userInfo().homedir`, so changing `$HOME` cannot reset
+the limit. Keep this directory intact.
+An exclusive reservation consumes a slot before each attempt. A rename
+publishes its result. Resume with the same command. Use
+`node scripts/file-tools/trial.mjs --report` to read the table without
+signing in. Unfinished slots count as failed with missing numbers.
+Missing usage prevents a savings claim.
+
+The [Claude CLI](https://code.claude.com/docs/en/cli-reference) runs
+`claude-sonnet-5-6` at medium effort. The default arm omits `--tools`.
+The other arms pass the tool lists below to `--tools`. Each arm gets
+10 attempts. A short Mac check measured these first-turn inputs.
+
+| Tools | First-turn input tokens |
+| --- | ---: |
+| Default | 22,039 |
+| `Bash` | 5,909 |
+| `Bash,Read` | 6,652 |
+| `Bash,Read,Edit,Write` | 7,351 |
+
+Adding Edit and Write cost 699 tokens and kept the file guards available
+for those tools. The other built-ins accounted for most of the difference
+from default tools. Workflow alone used about 8,700 tokens. The pilot
+compares complete tasks because later turns can change the savings.
+
+All arms use `--permission-mode acceptEdits` and
+`--allowedTools Bash Read Edit Write Glob Grep` for unattended edits.
+The runner ignores non-init `system` events, including state changes
+before `system/init` and after `result`. Assistant output or a result
+before initialization stops the pilot. The default arm must include
+the listed tools and can include other native tools. The restricted
+arms must match their tool lists exactly. Any mismatch, MCP server
+or MCP tool stops the pilot and leaves the reserved slot unfinished.
+Read keeps image and PDF access. Only text tasks count toward this pilot.
+Order rotates by task. Each attempt gets fresh input and an exact output
+check. The runner requires
+[policy replay](hook-protocol.md#file-tools-and-bash) on the saved output
+tree. An extra file, missing check or failed process fails the task. No model response
+or command transcript goes into the results.
+
+Each row and arm reports new input, cache reads and cache writes
+separately. Input is their sum. Steps are
+CLI turns. Time is elapsed milliseconds. Compare each arm's input total
+with default tools. Review the individual failures as well as the totals.
+The call cap allows one paired pass, short of the requested repetitions.
+Treat even a 10% saving with no new failures as preliminary. Below 5%
+or with two more failures, keep the tools. A missing protection rules
+out rollout. No result changes settings.
+
+Codex CLI 0.177.4 reports the freeform patch feature as removed in
+`codex features list`. The remaining patch flags concern output events
+or line endings. The [configuration reference](https://developers.openai.com/codex/config-reference/)
+lists no switch to remove the patch tool. Skip Codex until the tool set
+can be controlled and verified.

@@ -166,6 +166,29 @@ describe("applyAgentfile", () => {
       expect(printed).toMatch(/agentbrew install <name>/);
     });
 
+    it("keeps removed Playwright off across manifest refreshes until install clears the decline", () => {
+      const state = makeState({ declinedMcpServers: ["playwright"] });
+      mockLoadState.mockReturnValue(state);
+      mockLoadAgentfile.mockReturnValue({ mcp: ["playwright", "context7"] });
+      mockResolveAgentfileMcp.mockReturnValue([makeServer("playwright"), makeServer("context7")]);
+      const refresh = () => applyAgentfile("/fixture", { authoritative: true, quiet: true });
+
+      expect(refresh()?.serversAdded).toEqual(["context7"]);
+      expect(refresh()?.serversAdded).toEqual([]);
+      expect(state.mcpServers?.map((server) => server.name)).toEqual(["context7"]);
+
+      state.declinedMcpServers = [];
+      expect(refresh()?.serversAdded).toEqual(["playwright"]);
+    });
+
+    it("keeps a custom server with the same name under manifest control", () => {
+      mockLoadState.mockReturnValue(makeState({ declinedMcpServers: ["playwright"] }));
+      mockLoadAgentfile.mockReturnValue({ mcp: [{ name: "playwright", command: "custom" }] });
+      mockResolveAgentfileMcp.mockReturnValue([{ ...makeServer("playwright"), command: "custom" }]);
+
+      expect(applyAgentfile("/fixture", { authoritative: true })?.serversAdded).toEqual(["playwright"]);
+    });
+
     it("the authoritative Agentfile still adds a server the user lists there", () => {
       const state = makeState({ declinedMcpServers: ["context7"] });
       mockLoadAgentfile.mockReturnValue({ mcp: ["context7"] });

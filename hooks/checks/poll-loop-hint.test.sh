@@ -50,7 +50,7 @@ run_block() {
     "$err" != *"$cmd"* ]]; then
     PASS=$((PASS + 1))
   else
-    FAIL=$((FAIL + 1)); FAIL_DETAILS+=("$label: expected refusal and separate wait guidance, got rc=$rc")
+    FAIL=$((FAIL + 1)); FAIL_DETAILS+=("$label: expected refusal and separate wait guidance, got rc=$rc, stderr: $err")
   fi
 }
 

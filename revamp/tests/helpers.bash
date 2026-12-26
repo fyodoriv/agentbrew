@@ -986,7 +986,7 @@ check_careerbrew_uses_restic() (
   if [ -n "$BACKUP_CMD" ]; then
     read -r -a backup <<<"$BACKUP_CMD"
     [ "${#backup[@]}" -gt 0 ] && command -v "${backup[0]}" >/dev/null 2>&1 \
-      || { red "no careerbrew backup entry point ($BACKUP_CMD)"; return; }
+      || { red "no careerbrew backup entry point"; return; }
   else
     backup=("$CAREERBREW/target/release/careerbrew-native" backup create)
     [ -x "${backup[0]}" ] || { incomplete "native careerbrew binary is missing; build it before running X09"; return; }
@@ -998,8 +998,34 @@ check_careerbrew_uses_restic() (
     printf 'revamp backup fixture\n' >"$t/vault/sample.txt" &&
     printf 'fixture-only\n' >"$t/pw" ||
     { incomplete "cannot prepare the scratch vault"; return; }
-  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >>"$0.calls"\n' >"$t/bin/restic" &&
-    chmod +x "$t/bin/restic" || { incomplete "cannot install the restic recorder"; return; }
+  cat >"$t/bin/restic" <<'SH' || { incomplete "cannot install the restic recorder"; return; }
+#!/bin/bash
+# Skip restic's global flags and any values before the subcommand.
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --) shift; break ;;
+    --cacert|--cache-dir|--compression|--http-user-agent|--key-hint|--limit-download|--limit-upload|\
+    --option|--pack-size|--password-command|--password-file|--repo|--repository-file|--retry-lock|\
+    --stuck-request-timeout|--tls-client-cert|-o|-p|-r)
+      [ "$#" -gt 1 ] || exit 0
+      shift 2 ;;
+    --*=*|--cleanup-cache|--help|--insecure-no-password|--insecure-tls|--json|--no-cache|\
+    --no-extra-verify|--no-lock|--quiet|--verbose|-[opr]?*)
+      shift ;;
+    -*)
+      if [[ "$1" =~ ^-[hqv]+$ || "$1" =~ ^-[hqv]+[opr].+$ ]]; then
+        shift
+      elif [[ "$1" =~ ^-[hqv]+[opr]$ ]] && [ "$#" -gt 1 ]; then
+        shift 2
+      else
+        exit 0
+      fi ;;
+    *) break ;;
+  esac
+done
+[ "$#" -eq 0 ] || printf '%s\n' "$1" >>"$0.calls"
+SH
+  chmod +x "$t/bin/restic" || { incomplete "cannot install the restic recorder"; return; }
 
   cd "$t" || return 2
   export HOME="$t/home" PATH="$t/bin:$PATH" CAREERBREW_HOME="$t/vault" CAREERBREW_KEY_FILE="$t/pw"
@@ -1007,8 +1033,8 @@ check_careerbrew_uses_restic() (
   export UV_NO_SYNC=1 UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT="$t/uv-env"
   # The recorder proves dispatch even if the program later rejects its empty response.
   env -u BASH_ENV -u ENV "${backup[@]}" >/dev/null 2>&1 || true
-  grep -qsE '(^| )backup( |$)' "$t/bin/restic.calls" ||
-    { red "the careerbrew command never runs restic backup (${backup[*]})"; return; }
+  grep -qsx backup "$t/bin/restic.calls" ||
+    { red "the careerbrew command never runs restic backup"; return; }
 )
 
 # -- X11: commit-msg hook.

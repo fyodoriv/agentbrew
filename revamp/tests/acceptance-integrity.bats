@@ -493,6 +493,7 @@ mode="$(cat "$FIX/careerbrew-mode")"
 recorder="$(command -v restic)"
 # The native adapter passes only the password-file variable to restic.
 if [ "$mode" = snapshots ]; then
+  env -i RESTIC_PASSWORD_FILE="$RESTIC_PASSWORD_FILE" "$recorder" --repo backup snapshots
   exec env -i RESTIC_PASSWORD_FILE="$RESTIC_PASSWORD_FILE" "$recorder" snapshots --tag backup
 fi
 exec env -i RESTIC_PASSWORD_FILE="$RESTIC_PASSWORD_FILE" "$recorder" \

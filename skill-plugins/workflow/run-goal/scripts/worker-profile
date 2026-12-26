@@ -85,6 +85,45 @@ def change(action, settings, state):
     return 0
 
 
+def protect(root, private, enable):
+    path = ".claude/settings.local.json"
+    try:
+        git(root, "check-ignore", "-q", "--", path)
+        return
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1 or not enable or git(root, "ls-files", "--", path):
+            raise
+
+    # Git normally shares info/exclude between linked worktrees.
+    exclude = private / "info/exclude"
+    linked = Path(git(root, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")) != exclude
+    seed = b""
+    if linked:
+        if git(root, "config", "--bool", "--default=false", "extensions.worktreeConfig") != "true":
+            raise SystemExit("No private Git excludes. Enable worktree config or supply an ignore rule.")
+        default = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "git/ignore"
+        inherited = Path(git(root, "config", "--path", "--default", str(default), "core.excludesFile"))
+        if inherited.is_file() and inherited != exclude:
+            seed = inherited.read_bytes()
+    if exclude.parent.is_symlink() or exclude.is_symlink():
+        raise ValueError
+    exclude.parent.mkdir(exist_ok=True)
+    if exclude.exists() and (not exclude.is_file() or exclude.stat().st_nlink != 1):
+        raise ValueError
+    content = exclude.read_bytes() if exclude.exists() else seed
+    rule = ("/" + path).encode()
+    if rule not in content.splitlines():
+        with exclude.open("ab") as out:
+            if not out.tell():
+                out.write(seed)
+            if content and not content.endswith(b"\n"):
+                out.write(b"\n")
+            out.write(rule + b"\n")
+    if linked:
+        git(root, "config", "--worktree", "core.excludesFile", str(exclude))
+    git(root, "check-ignore", "-q", "--", path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["on", "off", "status", "codex"])
@@ -98,10 +137,6 @@ def main():
     if (root == Path.home().resolve() or settings.parent.is_symlink() or settings.is_symlink()
             or Path(git(root, "rev-parse", "--show-toplevel")).resolve() != root):
         raise ValueError
-    try:
-        git(root, "check-ignore", "-q", "--", ".claude/settings.local.json")
-    except subprocess.CalledProcessError:
-        parser.exit(1, "Refusing settings that Git does not ignore.\n")
     private = Path(git(root, "rev-parse", "--absolute-git-dir"))
     state = private / "agentbrew-worker-profile.json"
     if state.is_symlink():
@@ -109,6 +144,10 @@ def main():
     lock = os.open(private, os.O_RDONLY)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            protect(root, private, args.action == "on")
+        except subprocess.CalledProcessError:
+            parser.exit(1, "Refusing settings that Git does not ignore.\n")
         if args.action != "codex":
             return change(args.action, settings, state)
         flags = ["-c", "model_auto_compact_token_limit=" + LIMIT] if state.exists() else []

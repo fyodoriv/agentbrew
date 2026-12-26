@@ -78,6 +78,30 @@ test("uses Git metadata only when a different repository lacks an ignore rule", 
   expect(readFileSync(join(folder, ".gitignore"), "utf8")).toBe("keep\n");
 });
 
+test("linked workers keep their own exclude and inherit existing rules", () => {
+  const main = folder;
+  const shared = join(main, ".git/info/exclude");
+  const before = readFileSync(shared, "utf8");
+  git("-c", "user.name=Sample", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "fixture");
+  git("worktree", "add", "-qd", "../linked");
+  folder = join(root, "linked");
+  expect(run("on").status).toBe(1);
+  expect(existsSync(join(folder, ".claude"))).toBe(false);
+  const inherited = join(root, "ignore");
+  writeFileSync(inherited, "existing\n");
+  git("config", "core.excludesFile", inherited);
+  git("config", "extensions.worktreeConfig", "true");
+  const result = run("on");
+  expect(result.status, result.stderr).toBe(0);
+  git("check-ignore", "-q", ".claude/settings.local.json");
+  git("check-ignore", "-q", "existing");
+  expect(readFileSync(shared, "utf8")).toEqual(before);
+  folder = main;
+  expect(execFileSync("git", ["config", "core.excludesFile"], { cwd: main, env, encoding: "utf8" }).trim()).toBe(
+    inherited,
+  );
+});
+
 test("refuses tracked settings", () => {
   writeFileSync(join(folder, ".gitignore"), "");
   mkdirSync(join(folder, ".claude"));

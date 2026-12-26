@@ -108,6 +108,8 @@ path when available; do not weaken policy or silently switch to another writer.
 The managed daemon and the catalog stdio entry set `MCP_MEMORY_TOOL_PROFILE=full`.
 The v14 default groups session tools and omits quarantine and onboarding from
 discovery. Reconnect clients after the upgrade to refresh their tool lists.
+The 14.1.0 pin also includes the dashboard security fix released in 13.6.0.
+See [GHSA-89fp-vjff-8j6v](https://github.com/doobidoo/mcp-memory-service/security/advisories/GHSA-89fp-vjff-8j6v).
 
 | Tool in 14.1.0 | Tool in 12.9.0 |
 | --- | --- |

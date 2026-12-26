@@ -22,6 +22,17 @@ jobs:
       - name: Check memory compatibility fixtures
         run: |
           status=0
-          npx vitest run src/memory/{mcp-client,launchagent-upgrade-guard,security-pin,bootstrap-failure}.test.ts || status=1
+          npx vitest run src/memory/{mcp-client,launchagent-upgrade-guard,launchagent-shape,security-pin,bootstrap-failure}.test.ts src/catalog/catalog.test.ts src/docs/primary-host-stories.test.ts src/rules-conflict-lint.test.ts || status=1
           bash hooks/checks/session-memory-profile.test.sh || status=1
           exit "$status"
+      - name: Check the v14.1.0 installer with a synthetic doctor
+        run: |
+          fixture="$(mktemp -d)"
+          trap 'rm -rf "$fixture"' EXIT
+          mkdir "$fixture/bin" "$fixture/home"
+          git clone --quiet --depth 1 --branch v14.1.0 https://github.com/doobidoo/mcp-memory-service.git "$fixture/src"
+          test "$(git -C "$fixture/src" rev-parse HEAD)" = 7676803b8497627c3b1b44e98c81329fbb0975c0
+          printf '#!/bin/bash\n[ "$*" = "memory doctor" ]\n' >"$fixture/bin/agentbrew"
+          chmod +x "$fixture/bin/agentbrew"
+          HOME="$fixture/home" PATH="$fixture/bin:$PATH" REVAMP_MEMORY_SERVICE_SRC="$fixture/src" \
+            bash -c 'source revamp/tests/helpers.bash; check_memory_installer'

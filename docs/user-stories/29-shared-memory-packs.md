@@ -30,7 +30,7 @@ agentbrew memory pack uninstall <id> # dry-run unless --confirm; pack-tagged row
 
 | Layer | Owner | Notes |
 | --- | --- | --- |
-| Memory runtime (daemon, SQLite, backups) | **agentbrew** | Org-neutral; delegates to `mcp-memory-service[sqlite]==12.9.0` with `tokenizers==0.23.3` via `uvx` |
+| Memory runtime (daemon, SQLite, backups) | **agentbrew** | Org-neutral; delegates to `mcp-memory-service[sqlite]==14.1.0` with `tokenizers==0.23.3` via `uvx` |
 | Generic / example packs | **agentbrew** | Fixture under `src/memory/fixtures/` — never org-specific content |
 | Private / company packs | **company repo** | Declared in an Agentfile `memoryPacks:` path; agentbrew discovers and persists resolved paths only |
 | Local DB, backups, memory IDs | **never committed** | Live under `~/Library/Application Support/mcp-memory/` and `~/.config/agentbrew/memory-packs/` |
@@ -42,7 +42,7 @@ agentbrew memory pack uninstall <id> # dry-run unless --confirm; pack-tagged row
 3. **Removing a pack path never deletes pack memories** — SQLite rows and ledgers remain on disk until `memory pack uninstall --confirm`.
 4. **Shared HTTP transport** — one loopback Streamable HTTP endpoint (`127.0.0.1:18765/mcp`) fans out to all agents via MCP sync; avoids duplicate Python/ONNX processes per agent.
 5. **Discovery is a health invariant** — readiness completes Streamable HTTP `initialize` → `notifications/initialized` → `tools/list`, preserves `MCP-Session-Id`, accepts JSON/SSE, and fails when `tools/list` is empty or unavailable after 3 tries. A slow `tools/list` never restarts a healthy daemon, and the doctor names a timeout apart from an empty tool set.
-6. **Bootstrap is a health invariant** — the managed daemon always sets `MCP_BOOTSTRAP_ENABLED=true` and caps bootstrap at 1,536 tokens; `memory doctor` fails when `get_bootstrap_profile` is disabled or unavailable.
+6. **Bootstrap is a health invariant** — the managed daemon always sets `MCP_BOOTSTRAP_ENABLED=true` and caps bootstrap at 1,536 tokens; `memory doctor` fails when the bootstrap profile is disabled or unavailable.
 7. **Sync reconciles without churn** — when memory is enabled, sync repairs a missing or drifted LaunchAgent and waits for full HTTP discovery readiness before pack work or MCP fanout. An unchanged loaded plist is not restarted. A job from an older agentbrew, including an older shipped pin, upgrades only after a fresh verified backup; it must then store, recall and delete one synthetic record, else the old job is restored. While the installed pin differs from the expected one, no `memory` CLI child opens the database (`memory backup` still copies it with `sqlite3`).
 8. **Upstream schemas are exact** — client calls use `tag_match`, `metadata.tags`, `content_hash`, and versioned `updates` from the pinned service.
 9. **Uninstall safety** — `memory pack uninstall` requires `--confirm` after a dry-run summary; deletes only rows tagged with the verified pack id/hash; sentinel and non-pack memories are preserved. Pack lookups read every page before planning changes. Confirmed uninstall checks the pack tag again after deletion. If a lookup or deletion fails, or any pack-tagged row remains, uninstall stops and keeps the ledger for retry.

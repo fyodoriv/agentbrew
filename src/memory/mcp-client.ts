@@ -26,7 +26,7 @@ export interface MemoryIngestOptions {
 }
 
 /**
- * Why `get_bootstrap_profile` is not serving a profile.
+ * Why the bootstrap tool is not serving a profile.
  * `profile-failed`: the server raised while it built the profile. Upstream
  * hides the error behind a "No data available yet." profile and logs it.
  */
@@ -833,9 +833,33 @@ async function allowDuplicateStore(call: Promise<unknown>): Promise<unknown> {
   }
 }
 
+const LEGACY_MEMORY_TOOL_NAMES = {
+  memory_bootstrap_profile: "get_bootstrap_profile",
+  memory_commit_session: "commit_session_legacy",
+  memory_onboarding_guide: "get_onboarding_guide",
+  memory_quarantine_list: "get_quarantined_memories",
+  memory_quarantine_release: "unquarantine_memory",
+} as const;
+
+type RenamedMemoryTool = keyof typeof LEGACY_MEMORY_TOOL_NAMES;
+
+function isUnknownTool(text: string, name: string): boolean {
+  const expected = `Unknown tool: ${name}`;
+  if (text.trim() === expected) return true;
+  try {
+    const response: unknown = JSON.parse(text);
+    return isRecord(response) && response.error === expected;
+  } catch {
+    return false;
+  }
+}
+
 export function createFetchMemoryMcpClient(
   options: FetchMemoryMcpClientOptions = {},
-): MemoryMcpClient & Required<Pick<MemoryMcpClient, "bootstrapProfileProbe">> {
+): MemoryMcpClient &
+  Required<Pick<MemoryMcpClient, "bootstrapProfileProbe">> & {
+    callRenamedTool(name: RenamedMemoryTool, args: Record<string, unknown>): Promise<unknown>;
+  } {
   const url = options.url ?? MEMORY_MCP_URL;
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_MEMORY_OPERATION_TIMEOUT_MS;
@@ -870,7 +894,25 @@ export function createFetchMemoryMcpClient(
     }
   }
 
+  async function callRenamedTool(name: RenamedMemoryTool, args: Record<string, unknown>): Promise<unknown> {
+    try {
+      const result = await post("tools/call", { name, arguments: args });
+      if (!isUnknownTool(toolResultText(result), name)) return result;
+    } catch (error) {
+      const detail = error instanceof McpToolError ? error.toolText : errorMessage(error);
+      if (!isUnknownTool(detail, name)) throw error;
+    }
+    // An explicit unknown-tool reply means the server never dispatched the call.
+    // A timeout or any other ambiguous failure must not retry a write.
+    const legacy = LEGACY_MEMORY_TOOL_NAMES[name];
+    const result = await post("tools/call", { name: legacy, arguments: args });
+    const text = toolResultText(result);
+    if (isUnknownTool(text, legacy)) throw new McpToolError(legacy, text);
+    return result;
+  }
+
   return {
+    callRenamedTool,
     async initialize() {
       try {
         await post("initialize", {
@@ -886,14 +928,11 @@ export function createFetchMemoryMcpClient(
     },
     async bootstrapProfileProbe() {
       try {
-        const result = await post("tools/call", {
-          name: "get_bootstrap_profile",
-          arguments: {
-            agent_ids: ["agentbrew"],
-            project_id: "agentbrew-memory-doctor",
-            task_summary: "Verify behavioral bootstrap availability",
-            max_tokens: 256,
-          },
+        const result = await callRenamedTool("memory_bootstrap_profile", {
+          agent_ids: ["agentbrew"],
+          project_id: "agentbrew-memory-doctor",
+          task_summary: "Verify behavioral bootstrap availability",
+          max_tokens: 256,
         });
         return classifyBootstrapProfileText(toolResultText(result));
       } catch {
@@ -1086,7 +1125,7 @@ export async function mcpBootstrapProfileHealthy(options: FetchMemoryMcpClientOp
   return (await probeMemoryBootstrapProfile(options)).ok;
 }
 
-/** Asks `get_bootstrap_profile` for a profile and says why it did not come. */
+/** Asks the bootstrap tool for a profile and reports why it did not come. */
 export async function probeMemoryBootstrapProfile(
   options: FetchMemoryMcpClientOptions = {},
 ): Promise<MemoryBootstrapProbe> {

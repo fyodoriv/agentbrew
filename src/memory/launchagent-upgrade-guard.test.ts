@@ -941,6 +941,12 @@ describe("memory daemon upgrade guard", () => {
         expect(result).toMatchObject({ installed: true, daemonRestarted: true, daemonLoaded: true });
         expect(readFileSync(plist, "utf-8")).toBe(current());
         expect(readFileSync(result.upgradeBackup as string, "utf-8")).toBe(old);
+        expect(result.upgradeDbBackup).toContain("pre-upgrade-");
+        expect(
+          execFileSync("sqlite3", [result.upgradeDbBackup as string, "SELECT COUNT(*) FROM memories;"], {
+            encoding: "utf8",
+          }).trim(),
+        ).toBe("1");
       } else {
         expect(result.reason).toContain("no fresh verified backup");
         expect(readFileSync(plist, "utf-8")).toBe(old);

@@ -46,7 +46,7 @@ export interface PrepareMemoryDeps {
   kickstart?: () => boolean | undefined;
   /** Run after an upgrade restart: store, recall and delete one synthetic record. */
   roundTrip?: () => Promise<MemoryRoundTrip>;
-  /** Asked once after an upgrade restart: does `get_bootstrap_profile` serve a profile? */
+  /** Asked after an upgrade restart: does the bootstrap tool serve a profile? */
   bootstrapProbe?: (options: { timeoutMs: number }) => Promise<MemoryBootstrapProbe>;
   bootstrapServerError?: () => string | undefined;
 }

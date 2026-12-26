@@ -46,6 +46,34 @@ sub rpc {
     return $response;
 }
 
+sub call_profile_tool {
+    my ($http, $headers, $name, $id) = @_;
+    my $response = rpc($http, $headers, {
+        id => $id,
+        method => 'tools/call',
+        params => {
+            name => $name,
+            arguments => { agent_ids => [ 'claude-code', 'codex' ], max_tokens => 768 },
+        },
+    });
+    my $content = $response->{content};
+    my @data = $content =~ /^data: ?(\{.*)$/mg;
+    for my $json (@data ? @data : $content) {
+        my $message = decode_json($json);
+        next if ($message->{id} // '') ne "$id";
+        my $result = $message->{result};
+        my $text = ref($result) eq 'HASH'
+            ? join("\n", map { $_->{text} // '' } @{ $result->{content} // [] })
+            : ($message->{error}{message} // '');
+        my $unknown = "Unknown tool: $name";
+        my $error = eval { decode_json($text) };
+        return undef if $text eq $unknown || (ref($error) eq 'HASH' && ($error->{error} // '') eq $unknown);
+        die "tool\n" if ref($result) ne 'HASH' || $result->{isError};
+        return $text;
+    }
+    die "no answer\n";
+}
+
 sub profile {
     my $http = HTTP::Tiny->new(timeout => 1);
     my %headers = (
@@ -64,29 +92,13 @@ sub profile {
     my $session = $hello->{headers}{'mcp-session-id'};
     $headers{'mcp-session-id'} = $session if defined $session && !ref $session;
     rpc($http, \%headers, { method => 'notifications/initialized' });
-    my $response = rpc($http, \%headers, {
-        id => 2,
-        method => 'tools/call',
-        params => {
-            name => 'get_bootstrap_profile',
-            arguments => { agent_ids => [ 'claude-code', 'codex' ], max_tokens => 768 },
-        },
-    });
-    my $content = $response->{content};
-    my @data = $content =~ /^data: ?(\{.*)$/mg;
-    for my $json (@data ? @data : $content) {
-        my $message = decode_json($json);
-        next if ($message->{id} // '') ne '2';
-        my $result = $message->{result};
-        die "tool\n" if ref($result) ne 'HASH' || $result->{isError};
-        my $text = join "\n", map { $_->{text} // '' } @{ $result->{content} };
-        # The same test as classifyBootstrapProfileText in src/memory/mcp-client.ts.
-        die "no profile\n"
-            if $text !~ /^\s*(?:=== BEHAVIORAL PROFILE\b|# Bootstrap Profile\b)/
-            || $text =~ /bootstrap disabled|^\s*No data available yet\.\s*$/im;
-        return $text;
-    }
-    die "no answer\n";
+    my $text = call_profile_tool($http, \%headers, 'memory_bootstrap_profile', 2);
+    $text //= call_profile_tool($http, \%headers, 'get_bootstrap_profile', 3);
+    # The same test as classifyBootstrapProfileText in src/memory/mcp-client.ts.
+    die "no profile\n"
+        if !defined($text) || $text !~ /^\s*(?:=== BEHAVIORAL PROFILE\b|# Bootstrap Profile\b)/
+        || $text =~ /bootstrap disabled|^\s*No data available yet\.\s*$/im;
+    return $text;
 }
 
 my $text;

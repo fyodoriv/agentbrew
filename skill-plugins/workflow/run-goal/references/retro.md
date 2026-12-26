@@ -180,8 +180,9 @@ A retro line must name a real update: a commit SHA or PR, a weekly batch
 entry, or `goal met, no edit` on a met goal. The `goal-retro-before-stop`
 hook rejects other lines that say "no change", "already covers", or
 "skipped".
-`commit_session_legacy` needs `session_id`, `agent_id`, `task_summary`, and
-`outcome` (`success`, `partial`, or `failure`). Load its schema first.
+`memory_commit_session` needs `session_id`, `agent_id`, `task_summary`, and
+`outcome` (`success`, `partial`, or `failure`). Load its schema first. On
+older servers, use `commit_session_legacy` when that is the advertised name.
 
 Finish the delivery in this session: run the repo's gate yourself, then
 merge when it is green. "I'll merge when the gate is green" is not done,

@@ -49,8 +49,10 @@ describe("primary-host story acceptance", () => {
     expect(sharedMemory).toContain("OpenCode");
     for (const word of [
       "get_bootstrap_profile",
+      "memory_bootstrap_profile",
       "memory_search",
       "commit_session_legacy",
+      "memory_commit_session",
       "memory doctor",
       "retry once",
       "continue from current sources",

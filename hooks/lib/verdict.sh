@@ -114,11 +114,9 @@ verdict_stop_block() {
     verdict_stop_give_up "$hook_id" "gave up after $__VERDICT_STOP_MAX blocks. $message"
   fi
   if ! { mkdir -p "$dir" && printf '%s %s\n' "$sum" $((count + 1)) >"$file"; } 2>/dev/null; then
-    case "${INPUT:-}" in
-      *'"stop_hook_active":true'*)
-        verdict_stop_give_up "$hook_id" "cannot count blocks in $dir. $message"
-        ;;
-    esac
+    if [ "$(json_get "${INPUT:-}" '.stop_hook_active == true')" = true ]; then
+      verdict_stop_give_up "$hook_id" "cannot save the Stop block count. $message"
+    fi
   fi
   verdict_block "$hook_id" "$message"
 }

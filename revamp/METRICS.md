@@ -338,7 +338,8 @@ by the stats report's tool count. It is a ratio, not a per-request trace.
 
 The report maps agent and model names to fixed public buckets. Custom
 labels count toward `other`. The report never prints repository names.
-A missing last day makes that week unknown, even when today has data.
+Each complete UTC day needs exactly one row. An absent or repeated day
+makes that week unknown. An inactive day needs an explicit zero row.
 If AgentsView reports plan-only or partly captured sessions for the full
 window, both weeks are unknown because the counts have no dates.
 

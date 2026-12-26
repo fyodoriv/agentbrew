@@ -96,10 +96,12 @@ function breakdown(rows, key, label, total) {
 
 const partial = (r) => r?.planOnlySessions || r?.partlyCapturedSessions;
 
-function tokens(usage, inside, through, warnings) {
+function tokens(usage, inside, end, warnings) {
   const rows = Array.isArray(usage?.daily) ? usage.daily.filter((r) => inside(r?.date)) : [];
-  if (usage?.stale || !rows.some((r) => r.date === through)) {
-    warnings.push("The archive is missing or stale for this week.");
+  const days = new Set(rows.map((r) => r.date));
+  const complete = Array.from({ length: 7 }, (_, i) => date(end + i + 1)).every((d) => days.has(d));
+  if (usage?.stale || rows.length !== 7 || !complete) {
+    warnings.push("The archive is stale or lacks one unique row per day this week.");
     return { total: null };
   }
   if (
@@ -125,7 +127,7 @@ function week(end, usage, stats, repos) {
   const through = date(end + 1);
   const inside = (d) => d >= from && d <= through;
   const warnings = [];
-  const data = tokens(usage, inside, through, warnings);
+  const data = tokens(usage, inside, end, warnings);
   const calls = stats?.stale || partial(stats) ? null : stats?.tool_mix?.total_calls;
   if (stats?.stale) warnings.push("The tool archive may be stale.");
   if (!count(calls)) warnings.push("Tool counts are missing.");

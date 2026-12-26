@@ -80,6 +80,42 @@ describe("stuck watch precheck", () => {
     writeFileSync(statePath(), JSON.stringify(state));
   }
 
+  const logPath = () => join(dir, ".config", "agentbrew", "stuck-watch.jsonl");
+
+  it.each([
+    [60, true, SKIP],
+    [200, true, RUN],
+    [20, false, RUN],
+  ] as const)("checks a live worker after %i minutes with background work %s", (minutes, active, expected) => {
+    const children = active ? [{ state: "working" }] : [];
+    seed([{ ...agent("working", minutes), children }], [worker("ready", "live")]);
+    expect(precheck().status).toBe(expected);
+  });
+
+  it("records only decision counts and drops old rows", () => {
+    seed([agent("working", 20)], [worker("ready", "live")]);
+    fake("dashboard", "echo unavailable; exit 1");
+    precheck(41);
+    const row = JSON.parse(readFileSync(logPath(), "utf8"));
+    expect(row).toEqual({
+      time: expect.any(Number),
+      decision: "run",
+      load: 1,
+      dashboard: 1,
+      agent: 1,
+      worker: 1,
+    });
+    writeFileSync(
+      logPath(),
+      [JSON.stringify({ ...row, time: minutesAgo(31 * 1440) }), JSON.stringify(row), ""].join("\n"),
+    );
+    expect(precheck(41).status).toBe(SKIP);
+    const rows = readFileSync(logPath(), "utf8").trim().split("\n");
+    expect(rows).toHaveLength(2);
+    expect(JSON.parse(rows[0])).toEqual(row);
+    expect(JSON.parse(rows[1])).toEqual({ ...row, time: expect.any(Number), decision: "skip" });
+  });
+
   it("skips when nothing is stuck", () => {
     seed(
       [agent("working", 1), agent("done", 90, "s2")],
@@ -183,6 +219,7 @@ describe("stuck watch precheck", () => {
     seed([agent("working", 16)], []);
     expect(precheck(1, ["--dry-run"]).status).toBe(RUN);
     expect(existsSync(statePath())).toBe(false);
+    expect(existsSync(logPath())).toBe(false);
   });
 
   describe("--list", () => {
@@ -223,7 +260,7 @@ describe("stuck watch precheck", () => {
     beforeEach(() => fake("heavy-run", "echo 'free: 0/1 slots busy'"));
 
     it("says nothing is stuck for healthy agents and a short wait, and writes nothing", () => {
-      seed([said("working", 29, "private words"), said("done", 90, "Not BLOCKED.")], []);
+      seed([said("working", 14, "private words"), said("done", 90, "Not BLOCKED.")], []);
       queue(59);
       const before = snapshot();
       expect(listed("merged")).toEqual({ status: 0, out: "nothing is stuck" });
@@ -243,10 +280,19 @@ describe("stuck watch precheck", () => {
       expect(listed("merged").out).toBe("nothing is stuck");
     });
 
+    it("uses the configured background limit for both checks", () => {
+      seed([{ ...agent("working", 60), children: [{ state: "working" }] }], [worker("ready", "live")]);
+      expect(listed().out).toBe("nothing is stuck");
+      mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
+      writeFileSync(join(dir, ".config", "agentbrew", "state.yaml"), "stuckBackgroundMinutes: 45");
+      expect(listed().out).toContain("background task still runs");
+      expect(precheck().status).toBe(RUN);
+    });
+
     it("says that a background task still runs under a quiet agent", () => {
-      seed([{ ...said("working", 49, ""), children: [{ kind: "command", state: "working" }] }], []);
+      seed([{ ...said("working", 200, ""), children: [{ kind: "command", state: "working" }] }], []);
       expect(listed().out).toBe(
-        "stuck: 1\n- claude in app/fix-1: working, no new output for 49 min (a background task still runs)",
+        "stuck: 1\n- claude in app/fix-1: working, no new output for 200 min (a background task still runs)",
       );
     });
 

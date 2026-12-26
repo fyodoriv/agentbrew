@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const script = join(__dirname, "..", "scripts", "stuck-watch-precheck.mjs");
 const RUN = 0;
 const SKIP = 10;
-// 21 real checks run at once here, and a hosted runner starts them slowly.
+// This test starts many real checks at once, and a hosted runner starts them slowly.
 const CONCURRENT_TRIM_TIMEOUT_MS = 25_000;
 const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
 

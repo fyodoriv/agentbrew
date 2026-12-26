@@ -98,8 +98,9 @@ signals. Skips count signals still in the repeat window. An error or timeout
 sets `error` to true and starts the model. The log excludes identifiers and
 titles. The watch appends one line per decision. Above 512 KiB it replaces
 the log with the latest 4096 complete entries under 30 days old. Older rows
-can remain until that trim. A concurrent trim can lose a decision. The list and dry
-run leave the log alone.
+can remain until that trim. Each writer holds the same local lock
+from append through replacement so a trim keeps concurrent decisions.
+The list and dry run leave the log alone.
 
 From the state directory, count starts in the last 24 hours:
 

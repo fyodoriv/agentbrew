@@ -14,6 +14,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmdirSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -142,8 +143,33 @@ const dryRun = process.argv.includes("--dry-run");
 
 const LOG_LIMIT = 512 * 1024;
 
-// Concurrent trims may lose an append. Each process replaces the log only
-// with complete lines from its own snapshot and its own temporary file.
+function clearAbandonedLock(lock) {
+  const since = statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
+  if (!since || Date.now() - since <= 60_000) return false;
+  try {
+    rmdirSync(lock);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  return true;
+}
+
+// One process owns the log directory lock from append through replacement.
+// Reclaim a lock left by a killed precheck after its runtime deadline.
+function lockLog(lock) {
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (let attempt = 0; attempt < 200; attempt++) {
+    try {
+      mkdirSync(lock);
+      return;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      if (!clearAbandonedLock(lock)) Atomics.wait(pause, 0, 0, 10);
+    }
+  }
+  throw new CheckError("watch log busy");
+}
+
 function trimLog(path, time) {
   if (statSync(path).size <= LOG_LIMIT) return;
   const lines = readFileSync(path, "utf8").split("\n");
@@ -177,12 +203,18 @@ function record(decision, signals, error = false) {
   const counts = { load: 0, dashboard: 0, agent: 0, worker: 0 };
   for (const signal of signals) counts[signal.split(":", 1)[0]]++;
   const path = join(dirname(statePath), "stuck-watch.jsonl");
-  const time = Date.now();
-  const row = { time, decision, ...counts, ...(error && { error: true }) };
+  const lock = `${path}.lock`;
   try {
     mkdirSync(dirname(path), { recursive: true });
-    appendFileSync(path, `${JSON.stringify(row)}\n`, { mode: 0o600 });
-    trimLog(path, time);
+    lockLog(lock);
+    try {
+      const time = Date.now();
+      const row = { time, decision, ...counts, ...(error && { error: true }) };
+      appendFileSync(path, `${JSON.stringify(row)}\n`, { mode: 0o600 });
+      trimLog(path, time);
+    } finally {
+      rmdirSync(lock);
+    }
   } catch {
     console.error("could not write the watch decision");
   }

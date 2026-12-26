@@ -232,8 +232,10 @@ For shell errors, match the tool and result together. Exclude pending checks
 with status 8, simple searches or predicates with an empty status-1 result,
 and status-1 comparisons. A quoted pipe in a pattern is literal. For a zero
 count with status 1, accept only a standalone search or one preceded by simple
-directory changes, echoes or variable assignments. Count pipelines, other
-compound searches, refusals and missing or conflicting evidence as failures.
+directory changes, echoes or variable assignments. The entire cleaned output
+must equal `0`. Any extra output, even an echoed line, counts as a failure.
+Keep pipelines, other compound searches, refusals and missing or conflicting
+evidence as failures.
 
 ### Hook false blocks
 

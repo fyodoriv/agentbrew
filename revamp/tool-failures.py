@@ -30,11 +30,8 @@ def expected(command, result):
     *setup, last = (part.strip() for part in SEPARATOR.split(masked))
     if "&" in last or any("&" in part or not SETUP.fullmatch(part) for part in setup):
         return False
-    if COUNT.fullmatch(last) and output:
-        # Only simple echoes can explain extra output. Keep diagnostics.
-        lines = output.splitlines()
-        echoes = sum(part.split()[0] == "echo" for part in setup)
-        return len(lines) == echoes + 1 and lines[-1] == "0"
+    if COUNT.fullmatch(last):
+        return output == "0"
     if setup:
         return False
     simple = re.fullmatch(r"(rg|grep|diff|test|\[)\s+.+", last)

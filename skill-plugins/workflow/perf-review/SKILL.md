@@ -17,7 +17,7 @@ faster. Fix an unblocked in-scope speedup; follow user and repo policy for remai
 
 ## During each iteration
 
-Measure recurring slow steps while work is in progress. Use affected checks
+Time slow steps as you work. Test cache invalidation. Use affected checks
 and cached passes only when all relevant effective inputs, including external state,
 and cache invalidation are known. Bind private inputs without exposing values or
 guessable hashes; if that is not possible, rerun the check. For unknown dependencies,

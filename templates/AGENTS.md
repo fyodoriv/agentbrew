@@ -10,11 +10,13 @@ Headless saves need explicit authorization and compatible owner policy. Use the 
 
 ## Project entry
 
-For non-trivial work run `bash ~/.config/agentbrew/scripts/load-project-context.sh` at the repo root. Follow links 2 deep. Use `agentfile-init` if needed. Inventory with `wrap-up`. Resume `## Pending` drafts first.
+For nontrivial work run `bash ~/.config/agentbrew/scripts/load-project-context.sh` from repo root. Follow links 2 deep. Use `agentfile-init` as needed. Inventory via `wrap-up`. Resume `## Pending` first.
 
-Read `task-command-center` before coding on TASKS.md, Jira, Slack or multi-repo work. Use `detect-task-backend` for queues. Edit TASKS.md only for file backends.
+Unsure of a path? Search with `fd` first.
 
-- Every task carries its measurement: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`. For user-facing changes name the event, tile or metrics command. See shared-rules **## Task queues**.
+Read `task-command-center` before TASKS.md, Jira, Slack or multi-repo work. Use `detect-task-backend`. Edit TASKS.md only for file backends.
+
+- Every task carries its measurement: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`. Name user-facing events, tiles or metrics commands. See shared-rules **## Task queues**.
 
 ### User-facing language
 
@@ -26,7 +28,8 @@ If a tool with “Report problems and ideas” fails or surprises you, offer onc
 
 ### Fast, safe iterations
 
-Time slow steps. Run affected checks. Key reuse to all inputs and external state without exposing values or guessable hashes. Test invalidation. Unknown inputs need full checks. Keep the required final gate. Confirm background starts. Watch with fail-fast limits. Use the CI fail-fast watcher. Take the shortest safe path.
+Reuse a pass only if all inputs, including external state, are known and equal. Otherwise run uncached. Never put private inputs or guessable hashes in keys.
+Time steps per `perf-review` § During each iteration. Keep the required final gate. Confirm background starts. Use fail-fast limits and CI watcher. Take the shortest safe path.
 
 ### Git and delivery
 
@@ -51,4 +54,4 @@ SSO: shared Chrome 9223 (attach-first) or one locked `temp-browser`. Poll 120 s,
 
 Verify with fresh proof. Test agent artifacts or give `Agent artifact test exemption: <reason>`. Defensive security only. Never expose secrets. Update docs in the PR. Deliver ready work at wrap-up. Log pending work in a leak-checked draft PR and task. For cloud work needing local access, push and file commands in the default-branch task backend.
 
-Read `~/.config/agentbrew/shared-rules.md` for delivery, verification and **## Ambition with models**. Reuse: GET → WRAP → CONTRIBUTE → ABSORB. Budgets: `context-budget`. Speed: `perf-review`.
+Read `~/.config/agentbrew/shared-rules.md` for delivery, verification and **## Ambition with models**. Reuse: GET → WRAP → CONTRIBUTE → ABSORB. Budgets: `context-budget`.

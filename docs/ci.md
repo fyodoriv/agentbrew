@@ -37,6 +37,7 @@ The full and changed-file lint commands include shipped skill scripts in
 | Rust inventory core | Pull requests changing the shared core or its workflow | Runs focused offline Rust controls |
 | Rust agentbrew-hook (`rust-agentbrew-hook.yml`) | Pull requests changing `rust/agentbrew-hook/`, its build script, `hooks/checks/`, `hooks/lib/`, `hooks/manifest.yaml` (the bench builds it in) or the fixture runner. Runs the unit and parity tests, runs the hook fixtures against the binary's [native fronts](hook-protocol.md#native-fronts), then builds the static Linux release archive | `heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml` ([details](hook-protocol.md#native-entry-point)) |
 | Revamp negative controls (`macos-nightly.yml`, `revamp/tests/acceptance-integrity.bats` on fixtures) | Full suite nightly and by hand on macOS. Never on a PR or push | `bats --jobs 4 --no-parallelize-across-files revamp/tests/acceptance-integrity.bats` (parallel tests, no GNU `parallel` needed); the live story run (`bash revamp/run.sh`) stays local |
+| Revamp backup fixtures (`revamp-backup.yml`) | Linux on pull requests that touch the revamp test inputs | `bats -f 'backup retirement\|S15 replacement behavior' revamp/tests/acceptance-integrity.bats` |
 | PR pre-registration | Pull request source or description changes | The changed-task check also runs in `npm run verify:changed` |
 | `oss-readiness` (no-internal-refs test, private-email check) | Every pull request and push to `main` | Part of `npm run verify` |
 | Private-pattern leak gates (pre-commit, pre-push, `gh` guard) | Never | Always |
@@ -366,7 +367,7 @@ Re-measure after a lockfile or workflow change; drop a cache whose warm median i
 
 - **Cost: zero.** Standard GitHub-hosted runners are free and unlimited for public repositories ([GitHub docs](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)). Never switch a job to a larger runner: those are billed.
 - **Limits on the free plan** ([GitHub docs](https://docs.github.com/en/actions/reference/limits)): 20 jobs at a time, of which 5 on macOS; 6 hours per job; 10 GB of cache per repository, and an entry unused for 7 days is removed.
-- A new push to a pull request cancels the older run of each workflow for that pull request. `src/docs/ci-workflows.test.ts` checks that every pull request workflow has a `concurrency` group keyed on the PR with `cancel-in-progress`.
+- A new push cancels the previous push run for that pull request. Pre-registration groups runs by PR and event action so a description edit cannot cancel a push check on the same commit. `src/docs/ci-workflows.test.ts` checks that every pull request workflow has a `concurrency` group keyed on the PR with `cancel-in-progress`.
 
 ## Safety rules
 

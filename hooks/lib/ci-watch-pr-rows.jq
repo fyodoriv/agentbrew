@@ -1,5 +1,5 @@
-# Match gh pr checks' buckets and duplicate identities. An ambiguous or
-# incomplete rollup emits no rows, so the watcher uses gh's complete read.
+# Match gh pr checks' buckets and duplicate identities. Report the head even
+# when the rollup cannot supply check rows.
 def state:
   if .__typename == "StatusContext" then .state
   elif .status == "COMPLETED" then (.conclusion // "")
@@ -22,8 +22,9 @@ def bucket:
 .data.repository // {} | to_entries[].value
 | select(.number != null and (.headRefOid | type) == "string")
 | .number as $pr | .headRefOid as $head
-| .commits.nodes[0].commit | select(.oid == $head)
-| .statusCheckRollup.contexts
+| (.commits.nodes[0].commit | if .oid == $head then .statusCheckRollup.contexts else null end) as $contexts
+| ([$pr, $head, (if $contexts.pageInfo.hasNextPage == true then "!page" else "!head" end)] | @tsv),
+  ($contexts
 | select(.pageInfo.hasNextPage == false and (.nodes | type) == "array")
 | .nodes
 | select(all(.[];
@@ -35,4 +36,4 @@ def bucket:
 | (.detailsUrl // .targetUrl // "") as $link | state as $state
 | [$pr, $head, (.name // .context), ($state | bucket),
    (($link | capture("/job/(?<id>[0-9]+)").id) // "-"),
-   (if $link == "" then "-" else $link end), $state] | @tsv
+   (if $link == "" then "-" else $link end), $state] | @tsv)

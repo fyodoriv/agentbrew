@@ -172,8 +172,8 @@ open_share() {
   (umask 077 && mkdir -p "$root/$key") 2>/dev/null || return 0
   [ -O "$root" ] && [ ! -L "$root" ] && chmod 700 "$root" 2>/dev/null || return 0
   find "$root" -type f -mtime +0 \( -name 'run-*.snap' -o -name 'run-*.meta' -o -name 'run-*.want' \
-    -o -name 'run-*.tmp' -o -name 'pr-*.snap' -o -name 'pr-*.tmp' -o -name 'pr-*.listen.*' -o -name 'pr-*.want.*' \
-    -o -name events-limit -o -name owner \) -exec rm -f {} + 2>/dev/null
+    -o -name 'run-*.tmp' -o -name 'pr-*.snap' -o -name 'pr-*.page' -o -name 'pr-*.tmp' -o -name 'pr-*.listen.*' -o -name 'pr-*.want.*' \
+    -o -name events-limit -o -name owner -o -name 'owner.*' \) -exec rm -f {} + 2>/dev/null
   SHARE="$root/$key"
   SHARE_ROOT="$root"
 }
@@ -213,11 +213,22 @@ take_answer() { # file max-age last-id need-pending
   printf '#saved %s\n%s\n' "$id" "$body"
 }
 
+take_snapshot() {
+  take_answer "$file" "$age" "$last" "$pending" ||
+    { [ -n "${unbound_file:-}" ] && take_answer "$unbound_file" "$age" "$last" 1; }
+}
+
+# Only the reader that removes this acquisition's mark can remove the directory.
+release_read_lock() {
+  rm "$1" 2>/dev/null && rmdir "$2" 2>/dev/null
+}
+
 # Read GitHub for all watchers of one answer, or take what another one read.
 # One reader holds the lock. A reader that died, or is older than one pause, is
 # replaced. A failed read is never saved, and its lock is free for the backoff.
 share_read() { # file lock max-age last-id need-pending fetch...
-  local file="$1" lock="$2" age="$3" last="$4" pending="$5" owner since stale=20 out status=0 tries=0 id stamp
+  local file="$1" lock="$2" age="$3" last="$4" pending="$5"
+  local owner since stale=20 out status=0 tries=0 id stamp mark held
   shift 5
   id="$$.$RANDOM.$SECONDS"
   if [ -z "$SHARE" ]; then
@@ -225,38 +236,49 @@ share_read() { # file lock max-age last-id need-pending fetch...
     printf '#saved %s\n%s\n' "$id" "$out"
     return 0
   fi
+  mark="$lock/owner.$id"
   [[ "$age" == @* ]] || [ "$age" -le 20 ] || stale=$age
   while :; do
-    take_answer "$file" "$age" "$last" "$pending" && return 0
-    if (umask 077 && mkdir "$lock") 2>/dev/null; then break; fi
+    take_snapshot && return 0
+    if (umask 077 && mkdir "$lock" && printf '%s %s\n' "$$" "$(now)" >"$mark") 2>/dev/null; then break; fi
     [ -d "$lock" ] || { SHARE=""; share_read "$file" "$lock" "$age" "$last" "$pending" "$@"; return; }
     owner="" since=""
-    { read -r owner since <"$lock/owner"; } 2>/dev/null
+    for held in "$lock"/owner.* "$lock"/owner; do
+      { read -r owner since <"$held"; } 2>/dev/null && break
+    done
     tries=$((tries + 1))
-    if { [ -n "$since" ] && { ! kill -0 "$owner" 2>/dev/null || [ $(($(now) - since)) -ge "$stale" ]; }; } ||
-       { [ -z "$since" ] && [ "$tries" -ge 10 ]; }; then
-      tries=0
-      # A lock that cannot be removed waits like a held one: no busy loop.
-      rm -rf "$lock" 2>/dev/null && continue
+    if [ -n "$since" ] && { ! kill -0 "$owner" 2>/dev/null || [ $(($(now) - since)) -ge "$stale" ]; }; then
+      release_read_lock "$held" "$lock"
+    elif [ -z "$since" ] && [ "$tries" -ge 10 ]; then
+      rmdir "$lock" 2>/dev/null && continue
       SHARE=""
       share_read "$file" "$lock" "$age" "$last" "$pending" "$@"
       return
     fi
     /bin/sleep 0.2
   done
-  echo "$$ $(now)" >"$lock/owner" 2>/dev/null
   # Another reader can have saved its answer just before it freed the lock.
-  if ! take_answer "$file" "$age" "$last" "$pending"; then
+  if ! take_snapshot; then
     stamp="$(now)"
     if out="$("$@")"; then
-      save_answer "$file" "$stamp" "$id" "$out"
+      if [ -f "$mark" ]; then
+        if [ "${out%%$'\n'*}" = '#pr-unbound' ]; then
+          # An individual read has no commit ID. Share only pending rows and
+          # keep them separate from any answer tied to a verified head.
+          if [[ "$out" == *$'\tpending\t'* && "$out" != *$'\tfail\t'* ]]; then
+            save_answer "$unbound_file" "$stamp" "$id" "${out#*$'\n'}"
+          fi
+        else
+          save_answer "$file" "$stamp" "$id" "$out"
+        fi
+      fi
       printf '#saved %s\n%s\n' "$id" "$out"
     else
       status=$?
       printf '%s\n' "$out"
     fi
   fi
-  rm -rf "$lock"
+  release_read_lock "$mark" "$lock"
   return "$status"
 }
 
@@ -377,7 +399,9 @@ read_runs() {
     while read -r run; do
       [[ "$run" =~ ^[0-9]+$ ]] || continue
       rows="$(rows_of "$run" "$out")"
-      [[ "$rows" == *'!more'* ]] || save_answer "$SHARE/run-$run.snap" "${stamp:-0}" "$$.$RANDOM.$run" "$rows"
+      if [[ "$rows" != *'!more'* ]] && [ -f "$mark" ]; then
+        save_answer "$SHARE/run-$run.snap" "${stamp:-0}" "$$.$RANDOM.$run" "$rows"
+      fi
     done <<<"$(awk -F '\t' -v own="$TARGET" '$1 != own && !seen[$1]++ { print $1 }' <<<"$out")"
   fi
   own="$(rows_of "$TARGET" "$out")"
@@ -391,12 +415,14 @@ read_meta() {
 }
 
 read_checks() {
-  gh pr checks "$TARGET" --repo "$REPO" --json name,bucket,link,state -q '.[] |
+  local rows
+  rows="$(gh pr checks "$TARGET" --repo "$REPO" --json name,bucket,link,state -q '.[] |
     [.name,
      (if .bucket == "pass" then "pass" elif .bucket == "pending" then "pending"
       elif .bucket == "skipping" then "skip" else "fail" end),
      ((.link // "") | capture("/job/(?<id>[0-9]+)").id // "-"),
-     ((.link | select(. != "")) // "-"), .state] | @tsv'
+     ((.link | select(. != "")) // "-"), .state] | @tsv')" || { printf '%s\n' "$rows"; return 1; }
+  printf '#pr-unbound\n%s\n' "$rows"
 }
 
 # One file per live PR watcher. Multiple watchers of one PR need one alias.
@@ -405,17 +431,19 @@ register_pr() {
   [ -n "$SHARE" ] && [ "${API_HOST:-${GH_HOST:-github.com}}" = github.com ] || return 0
   [[ "$TARGET" =~ ^[1-9][0-9]{0,8}$ ]] || return 0
   PR_WANT="$SHARE/pr-$TARGET.want.$$"
-  (umask 077 && : >"$PR_WANT") 2>/dev/null || PR_WANT=""
+  (umask 077 && printf '%s\n' "$PR_HEAD" >"$PR_WANT") 2>/dev/null || PR_WANT=""
 }
 
 pr_aliases() {
-  local want pr pid seen=" $TARGET " count=1 aliases="p$TARGET:pullRequest(number:$TARGET){...WatchedPR}"
+  local want pr pid head seen=" $TARGET " count=1 aliases="p$TARGET:pullRequest(number:$TARGET){...WatchedPR}"
   for want in "$SHARE"/pr-*.want.*; do
     [ -f "$want" ] || continue
     pr="${want##*/pr-}"; pid="${pr##*.}"; pr="${pr%.want.*}"
     [[ "$pr" =~ ^[1-9][0-9]{0,8}$ && "$pid" =~ ^[1-9][0-9]*$ ]] || continue
     kill -0 "$pid" 2>/dev/null || continue
     [[ "$seen" != *" $pr "* ]] || continue
+    { read -r head <"$want"; } 2>/dev/null || head=""
+    if [[ "$head" =~ ^[[:alnum:]]+$ ]] && [ -f "$SHARE/pr-$pr-$head.page" ]; then continue; fi
     seen="$seen$pr "
     aliases="$aliases p$pr:pullRequest(number:$pr){...WatchedPR}"
     count=$((count + 1))
@@ -452,8 +480,9 @@ query_prs() {
 }
 
 read_prs() {
-  local aliases filter out line pr head current="" current_head="" rows="" own=""
-  if [ -z "$PR_WANT" ] || [ -z "$SHARE" ] || ! aliases="$(pr_aliases)" ||
+  local aliases filter out line pr head body current="" current_head="" rows="" own="" changed=""
+  if [ -z "$PR_WANT" ] || [ -z "$SHARE" ] || [ -f "$SHARE/pr-$TARGET-$PR_HEAD.page" ] ||
+     ! aliases="$(pr_aliases)" ||
      ! filter="$(cat "$(dirname "$0")/ci-watch-pr-rows.jq" 2>/dev/null)"; then
     read_checks
     return
@@ -473,7 +502,7 @@ read_prs() {
     if [ "$pr" != "$current" ] && [ -n "$rows" ]; then
       if [ "$current" = "$TARGET" ]; then
         [ "$current_head" != "$PR_HEAD" ] || own="$rows"
-      else
+      elif [ -f "$mark" ]; then
         save_answer "$SHARE/pr-$current-$current_head.snap" "${stamp:-0}" "$$.$RANDOM.$current" "$rows"
       fi
       rows=""
@@ -481,9 +510,18 @@ read_prs() {
     [[ "$pr" =~ ^[1-9][0-9]{0,8}$ ]] || continue
     line="${line#*$'\t'}"; head="${line%%$'\t'*}"
     [[ "$head" =~ ^[[:alnum:]]+$ ]] || continue
+    body="${line#*$'\t'}"
+    if [ "$pr" = "$TARGET" ] && [ "$head" != "$PR_HEAD" ]; then changed="$head"; fi
+    case "$body" in
+      '!page')
+        [ ! -f "$mark" ] || (umask 077 && : >"$SHARE/pr-$pr-$head.page") 2>/dev/null
+        continue ;;
+      '!head') continue ;;
+    esac
     current="$pr"; current_head="$head"
-    rows="${rows:+$rows$'\n'}${line#*$'\t'}"
+    rows="${rows:+$rows$'\n'}$body"
   done <<<"$out"$'\nend'
+  if [ -n "$changed" ]; then printf '#pr-changed %s\n' "$changed"; return 1; fi
   if [ -z "$own" ]; then read_checks; return; fi
   printf '%s\n' "$own"
 }
@@ -494,14 +532,17 @@ read_prs() {
 # takes the answer of an old one. Without a head, the watcher reads itself.
 LAST_ID=""
 WOKE_AT=""
+CONFIRM_AFTER=""
 PR_HEAD=""
 snapshot() {
-  local age="$PAUSE" first=0
+  local age="$PAUSE" first=0 unbound_file
   [ -n "$LAST_ID" ] || first=1
   [ -z "$WOKE_AT" ] || age="@$WOKE_AT"
   if [ "$MODE" = pr ]; then
-    [ -z "$PR_WANT" ] || (umask 077 && : >"$PR_WANT") 2>/dev/null || PR_WANT=""
+    [ -z "$CONFIRM_AFTER" ] || age="@$CONFIRM_AFTER"
+    [ -z "$PR_WANT" ] || touch "$PR_WANT" 2>/dev/null || PR_WANT=""
     [[ "$PR_HEAD" =~ ^[[:alnum:]]+$ ]] || SHARE=""
+    unbound_file="$SHARE/pr-$TARGET-unbound.snap"
     share_read "$SHARE/pr-$TARGET-$PR_HEAD.snap" "$SHARE/prs.lock" "$age" "$LAST_ID" "$first" read_prs
   elif [ -z "$NODE" ]; then
     share_read "$SHARE/run-$TARGET.snap" "$SHARE/runs.lock" "$age" "$LAST_ID" "$first" view_run
@@ -511,6 +552,25 @@ snapshot() {
       mv -f "$SHARE/run-$TARGET.$$.tmp" "$SHARE/run-$TARGET.want"; } 2>/dev/null
     share_read "$SHARE/run-$TARGET.snap" "$SHARE/runs.lock" "$age" "$LAST_ID" "$first" read_runs
   fi
+}
+
+read_pr_head() { gh pr view "$TARGET" --repo "$REPO" --json headRefOid -q .headRefOid; }
+
+stop_changed_pr() {
+  echo "ci-watch-fail-fast: PR $TARGET changed from $PR_HEAD to $1. Start a new watch." >&2
+  exit 3
+}
+
+# A CLI fallback does not return a SHA. Before reporting a terminal result,
+# check that its PR still points to the commit this watcher announced.
+check_pr_head() {
+  local head
+  [ -n "$PR_HEAD" ] || return 0
+  if ! head="$(read_pr_head)" || [[ ! "$head" =~ ^[[:alnum:]]+$ ]]; then
+    echo "ci-watch-fail-fast: could not confirm the head of PR $TARGET" >&2
+    exit 3
+  fi
+  [ "$head" = "$PR_HEAD" ] || stop_changed_pr "$head"
 }
 
 # A job that GitHub cancelled before any step ran, because no hosted runner
@@ -765,9 +825,9 @@ if [ "$MODE" = run ]; then
     watch_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || watch_dir=""
   fi
 else
-  register_pr
-  read_with_backoff gh pr view "$TARGET" --repo "$REPO" --json headRefOid -q .headRefOid || GH_OUTPUT=""
+  read_with_backoff read_pr_head || GH_OUTPUT=""
   PR_HEAD="$GH_OUTPUT"
+  register_pr
   RECEIPT="pr=$TARGET head=$GH_OUTPUT"
 fi
 echo "ci-watch-fail-fast: repo=$REPO $RECEIPT mode=$([ "$REST" = 1 ] && echo rest || echo first-failure)"
@@ -784,11 +844,18 @@ EVENT_PAUSE=$((INTERVAL > 300 ? INTERVAL : 300))
 start_listener
 while :; do
   read_ok=1
+  unbound=0
   read_with_backoff snapshot || read_ok=0
+  if [[ "$GH_OUTPUT" == '#pr-changed '* ]]; then stop_changed_pr "${GH_OUTPUT#'#pr-changed '}"; fi
   if [ "$read_ok" = 1 ]; then
     LAST_ID="${GH_OUTPUT%%$'\n'*}"
     LAST_ID="${LAST_ID#'#saved '}"
     if [[ "$GH_OUTPUT" == *$'\n'* ]]; then GH_OUTPUT="${GH_OUTPUT#*$'\n'}"; else GH_OUTPUT=""; fi
+    if [ "${GH_OUTPUT%%$'\n'*}" = '#pr-unbound' ]; then
+      unbound=1
+      GH_OUTPUT="${GH_OUTPUT#'#pr-unbound'}"
+      GH_OUTPUT="${GH_OUTPUT#$'\n'}"
+    fi
     WOKE_AT=""
   fi
   # gh fails on a PR that has no check run yet. That is a queue, not a fault.
@@ -839,6 +906,7 @@ while :; do
     fi
 
     if [ -n "$failed" ] && [ "$REST" = 0 ]; then
+      [ "$unbound" = 0 ] || check_pr_head
       IFS=$'\t' read -r name job link <<<"$(head -n 1 <<<"$failed")"
       print_failure "$name" "$job" "$link"
       n=$(grep -c . <<<"$failed")
@@ -854,6 +922,7 @@ while :; do
     if [ "$total" -gt 0 ] && [ "$pending" = 0 ] &&
        { [ "$MODE" = pr ] || [ "$run_status" = completed ]; }; then
       if [ -n "$failed" ]; then
+        [ "$unbound" = 0 ] || check_pr_head
         echo "All jobs finished. $(grep -c . <<<"$failed") failed:"
         while IFS=$'\t' read -r name job link; do
           [ -n "$name" ] && print_failure "$name" "$job" "$link"
@@ -871,6 +940,7 @@ while :; do
         [ -n "$wf" ] || wf="$(gh run view "$TARGET" --repo "$REPO" --json workflowName -q .workflowName 2>/dev/null)"
           echo "Run ${wf:-CI} ($TARGET) completed with 'success'"
         else
+          check_pr_head
           echo "All $total checks on PR $TARGET passed."
         fi
         exit 0
@@ -897,6 +967,15 @@ while :; do
   fi
   wait_for=$PAUSE
   WOKEN=0
+  CONFIRM_AFTER=""
+  if [ -n "$LAST_ALL_PASS" ]; then
+    if [ "$wait_for" -le "$remaining" ]; then
+      # Round the cache cutoff up because file stamps have whole seconds.
+      CONFIRM_AFTER=$(($(now) + wait_for + (wait_for > 0)))
+    else
+      LAST_ALL_PASS=""
+    fi
+  fi
   # Only a pending state listens. The two all-pass reads of a green keep their
   # full pause: a check can register late.
   if [ -n "$LISTENER" ] && [ "$read_ok" = 1 ] && [ "$pending" -gt 0 ]; then

@@ -145,8 +145,17 @@ case "$*" in
     echo '{"workflowName":"CI","headSha":"abc123","attempt":1}' | jq -r "$q" ;;
   "pr checks"*)
     if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
+    if [ -n "${FIX_READER:-}" ]; then
+      touch "$FIX/$FIX_READER.started"
+      for ((i = 0; i < 150; i++)); do
+        [ ! -f "$FIX/$FIX_READER.release" ] || break
+        /bin/sleep 0.05
+      done
+      [ -f "$FIX/$FIX_READER.release" ] || exit 1
+    fi
     [ -f "$FIX/slow-reads" ] && /bin/sleep 0.5
     [ -f "$FIX/slow-once" ] && { rm "$FIX/slow-once"; /bin/sleep 2; }
+    [ ! -f "$FIX/advance-head" ] || cp "$FIX/advance-head" "$FIX/head"
     next checks | jq -r "$q" ;;
   "repo view github.com/fork/project "*|"repo view github.example.com/fork/project "*)
     [ -f "$FIX/origin-repo-url" ] || exit 1
@@ -172,6 +181,11 @@ printf '%s\n' "$*" >>"$FIX/ssh-calls"
 cat "$FIX/ssh-config"
 FAKE
 chmod +x "$ROOT/bin/gh" "$ROOT/bin/sleep" "$ROOT/bin/ssh"
+cat >"$ROOT/bin/date" <<'FAKE'
+#!/bin/bash
+if [ -f "$FIX/now" ]; then cat "$FIX/now"; else exec /bin/date "$@"; fi
+FAKE
+chmod +x "$ROOT/bin/date"
 
 job() { # name status conclusion id
   printf '{"name":"%s","status":"%s","conclusion":"%s","databaseId":%s,"url":"https://github.com/o/r/actions/runs/1234567/job/%s"}' "$1" "$2" "$3" "$4" "$4"
@@ -931,8 +945,92 @@ touch "$share/pr-1374.want.$$"
 jq '.headRefOid = "newhead" | .commits.nodes[0].commit.oid = "newhead"' \
   "$ROOT/prbatchred/rollup-1373.json" >"$FIX/rollup-1373.json"
 echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
-run_case "batched PR with a changed head" 124 "timed out" "!FAILED:" -- --timeout 0 1373
-[ "$(grep -c '^pr checks ' "$FIX/calls")" = 1 ] || { echo "FAIL batched PR head: want one fresh read"; FAIL=1; }
+run_case "batched PR with a changed head" 3 "PR 1373 changed from abc123 to newhead" "!checks on PR" -- --timeout 0 1373
+if [ -e "$share/pr-1373-abc123.snap" ] || grep -q '^pr checks ' "$FIX/calls"; then
+  echo "FAIL batched PR head: the old watch read or saved new-head checks"; FAIL=1
+fi
+
+fresh prfallbackhead
+share="$FIX/cache/ci-watch-shared/github.com/o/r"
+echo newhead >"$FIX/advance-head"
+echo "[$(chk verify pass 22)]" >"$FIX/checks-1.json"
+run_case "head changes inside an individual checks read" 3 "PR 1373 changed from abc123 to newhead" "!checks on PR" -- 1373
+[ ! -e "$share/pr-1373-abc123.snap" ] || { echo "FAIL individual PR head: saved under old head"; FAIL=1; }
+
+# A peer's second green read started inside the pause, before the late failure.
+fresh prpeerlate
+share="$FIX/cache/ci-watch-shared/github.com/o/r"
+mkdir -p "$share"
+echo 1000000 >"$FIX/now"
+echo "[$(chk verify pass 22)]" >"$FIX/checks-1.json"
+echo "[$(chk verify pass 22),$(chk late-required fail 23)]" >"$FIX/checks-2.json"
+cat >"$FIX/clock" <<'CLOCK'
+sleep() {
+  printf '1000001 peer\nverify\tpass\t22\t-\tSUCCESS\n' \
+    >"$CI_WATCH_CACHE_DIR/ci-watch-shared/github.com/o/r/pr-1373-abc123.snap"
+  echo "$((1000000 + $1))" >"$FIX/now"
+  SECONDS=$((SECONDS + $1))
+}
+CLOCK
+CLOCK_ENV="$FIX/clock"
+run_case "peer read inside the green pause" 1 "FAILED: late-required" "!checks on PR" -- --interval 20 1373
+CLOCK_ENV=
+[ "$(cat "$FIX/checks.n")" = 2 ] || { echo "FAIL peer green: no confirming read after the pause"; FAIL=1; }
+
+# Discover all incomplete rollups in one batch. Later reads skip all ten heads.
+fresh prmanypages
+share="$FIX/cache/ci-watch-shared/github.com/o/r"
+mkdir -p "$share"
+echo "[$(chk page-two pending 22)]" >"$FIX/checks-1.json"
+for pr in $(seq 1370 1379); do
+  echo abc123 >"$share/pr-$pr.want.$$"
+  jq --argjson number "$pr" '.number = $number' "$ROOT/prbatchpage/rollup-1373.json" >"$FIX/rollup-$pr.json"
+done
+for round in 1 2; do
+  for pr in $(seq 1370 1379); do
+    run_case "pagination round $round for PR $pr" 124 "timed out" -- --interval 0 --timeout 0 "$pr"
+  done
+done
+[ "$(grep -c '^api -i graphql .*pullRequest(number:' "$FIX/calls")" = 1 ] &&
+  [ "$(grep -c '^pr checks ' "$FIX/calls")" = 20 ] || {
+    echo "FAIL pagination: expected only the discovery batch and 20 individual reads"; FAIL=1
+  }
+
+# When the first read returns, a replacement is still inside its own read.
+fresh slowlock
+share="$FIX/cache/ci-watch-shared/github.com/o/r"
+echo 1000000 >"$FIX/now"
+echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+wait_for_reader() {
+  local i
+  for ((i = 0; i < 100; i++)); do
+    [ ! -f "$FIX/$1.started" ] || return 0
+    /bin/sleep 0.05
+  done
+  echo "FAIL lock takeover: $1 did not start"; FAIL=1
+}
+start_held_reader() {
+  env -u BASH_ENV -u ENV -u GH_REPO -u GH_HOST FIX_READER="$1" FIX="$FIX" PATH="$ROOT/bin:$PATH" \
+    bash "$SCRIPT" --repo o/r --interval 20 --timeout 0 1373 >"$FIX/$1.output" 2>&1 &
+  reader=$!
+}
+start_held_reader slow
+slow=$reader
+wait_for_reader slow
+echo 1000021 >"$FIX/now"
+start_held_reader replacement
+replacement=$reader
+wait_for_reader replacement
+touch "$FIX/slow.release"
+wait "$slow"; got=$?
+[ "$got" = 124 ] && [ -d "$share/prs.lock" ] || {
+  echo "FAIL lock takeover: the old reader removed the replacement lock"; FAIL=1
+}
+touch "$FIX/replacement.release"
+wait "$replacement"; got=$?
+[ "$got" = 124 ] && [ ! -e "$share/prs.lock" ] || {
+  echo "FAIL lock takeover: the replacement did not release its own lock"; FAIL=1
+}
 
 # A failed read is not saved.
 fresh notsaved

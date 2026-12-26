@@ -8177,3 +8177,19 @@ SH
   [ "$status" -eq 0 ]
   grep -qxF "revamp-tool-check: kimi mcp $rev pass" "$ev"
 }
+
+@test "S29 compares the newest complete week and refuses missing evidence" {
+  export REVAMP_TOKEN_SCRIPT="$T/token-usage.mjs"
+  echo 'console.log(JSON.stringify([{tokensPerPR:13000000,warnings:[]}]))' > "$REVAMP_TOKEN_SCRIPT"
+  run story_S29
+  [ "$status" -eq 0 ]
+  echo 'console.log(JSON.stringify([{tokensPerPR:13000001,warnings:[]},{tokensPerPR:1}]))' > "$REVAMP_TOKEN_SCRIPT"
+  run story_S29
+  [ "$status" -eq 1 ]
+  echo 'console.log(JSON.stringify([{tokensPerPR:null,warnings:["stale"]}]))' > "$REVAMP_TOKEN_SCRIPT"
+  run story_S29
+  [ "$status" -eq 2 ]
+  rm "$REVAMP_TOKEN_SCRIPT"
+  run story_S29
+  [ "$status" -eq 2 ]
+}

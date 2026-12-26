@@ -52,7 +52,7 @@ marker. `agentsview session list` has `--active` (seen in the last 15 minutes) a
 
 ```bash
 orca automations edit <automation-id> \
-  --precheck 'node ~/.config/agentbrew/scripts/stuck-watch-precheck.mjs; test $? -ne 10'
+  --precheck 'node ~/.config/agentbrew/scripts/stuck-watch-precheck.mjs --scheduled; test $? -ne 10'
 ```
 
 The script exits 10 to skip. `test $? -ne 10` turns every other result into a
@@ -173,10 +173,14 @@ Each scheduled precheck records its decision in `stuck-watch.jsonl` beside
 and counts for load, dashboard, agent and worker signals. Runs count new
 signals. Skips count signals still in the repeat window. An error or timeout
 sets `error` to true and starts the model. The log excludes identifiers and
-titles. The watch appends one line per decision. Above 512 KiB it replaces
-the log with the latest 4096 complete entries under 30 days old. Older rows
-can remain until that trim. Each writer holds the same local lock
-from append through replacement so a trim keeps concurrent decisions.
+titles. Each writer appends one line in a single write. Only the scheduled
+precheck trims the file. Add `--scheduled` to the saved precheck command
+as shown above. Use this option on one schedule only.
+
+Above 512 KiB the scheduled run copies the last 30 days to a temporary file.
+It copies new appends before replacement and reads the original file again
+after replacement to pick up writes during the rename. Older entries can
+remain until the next trim.
 The list and dry run leave the log alone.
 
 From the state directory, count starts in the last 24 hours:

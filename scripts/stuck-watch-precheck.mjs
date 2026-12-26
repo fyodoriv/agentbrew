@@ -9,15 +9,17 @@
 import { execFile } from "node:child_process";
 import {
   appendFileSync,
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   renameSync,
-  rmdirSync,
   statSync,
   unlinkSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { homedir, loadavg } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -143,77 +145,53 @@ const dryRun = process.argv.includes("--dry-run");
 
 const LOG_LIMIT = 512 * 1024;
 
-function clearAbandonedLock(lock) {
-  const since = statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
-  if (!since || Date.now() - since <= 60_000) return false;
-  try {
-    rmdirSync(lock);
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
-  return true;
-}
+const logPath = join(dirname(statePath), "stuck-watch.jsonl");
 
-// One process owns the log directory lock from append through replacement.
-// Reclaim a lock left by a killed precheck after its runtime deadline.
-function lockLog(lock) {
-  const pause = new Int32Array(new SharedArrayBuffer(4));
-  for (let attempt = 0; attempt < 200; attempt++) {
-    try {
-      mkdirSync(lock);
-      return;
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      if (!clearAbandonedLock(lock)) Atomics.wait(pause, 0, 0, 10);
-    }
-  }
-  throw new CheckError("watch log busy");
-}
-
-function trimLog(path, time) {
-  if (statSync(path).size <= LOG_LIMIT) return;
-  const lines = readFileSync(path, "utf8").split("\n");
-  lines.pop();
-  const recent = lines.filter((line) => {
-    try {
-      const at = JSON.parse(line).time;
-      return at <= time && time - at < 30 * 86400000;
-    } catch {
-      return false;
-    }
-  });
-  const temp = `${path}.${process.pid}.tmp`;
+// Only the scheduled precheck replaces the log. Keep the original descriptor
+// across rename so its offset tracks the first byte we have not copied yet.
+function trimLog() {
+  if (!(statSync(logPath, { throwIfNoEntry: false })?.size > LOG_LIMIT)) return;
+  const temp = `${logPath}.${process.pid}.tmp`;
+  const source = openSync(logPath, "r");
   try {
-    writeFileSync(
-      temp,
-      recent
-        .slice(-4096)
-        .map((line) => `${line}\n`)
-        .join(""),
-      { mode: 0o600 },
-    );
-    renameSync(temp, path);
+    const cutoff = Date.now() - 30 * 86400000;
+    const recent = readFileSync(source, "utf8")
+      .split("\n")
+      .filter((line) => {
+        try {
+          return JSON.parse(line).time > cutoff;
+        } catch {
+          return false;
+        }
+      });
+    writeFileSync(temp, recent.map((line) => `${line}\n`).join(""), { mode: 0o600 });
+    copyAppends(source, temp);
+    renameSync(temp, logPath);
+    // Catch appends between the last read and rename. New opens now use logPath.
+    copyAppends(source, logPath);
   } finally {
+    closeSync(source);
     if (existsSync(temp)) unlinkSync(temp);
   }
+}
+
+function copyAppends(source, destination) {
+  const tail = readFileSync(source);
+  if (tail.length) appendFileSync(destination, tail);
 }
 
 function record(decision, signals, error = false) {
   if (dryRun) return;
   const counts = { load: 0, dashboard: 0, agent: 0, worker: 0 };
   for (const signal of signals) counts[signal.split(":", 1)[0]]++;
-  const path = join(dirname(statePath), "stuck-watch.jsonl");
-  const lock = `${path}.lock`;
+  const row = { time: Date.now(), decision, ...counts, ...(error && { error: true }) };
   try {
-    mkdirSync(dirname(path), { recursive: true });
-    lockLog(lock);
+    mkdirSync(dirname(logPath), { recursive: true });
+    const fd = openSync(logPath, "a", 0o600);
     try {
-      const time = Date.now();
-      const row = { time, decision, ...counts, ...(error && { error: true }) };
-      appendFileSync(path, `${JSON.stringify(row)}\n`, { mode: 0o600 });
-      trimLog(path, time);
+      writeSync(fd, `${JSON.stringify(row)}\n`);
     } finally {
-      rmdirSync(lock);
+      closeSync(fd);
     }
   } catch {
     console.error("could not write the watch decision");
@@ -378,6 +356,14 @@ setTimeout(() => {
   if (!listing) record("run", [], true);
   process.exit(listing ? 1 : 0);
 }, DEADLINE_MS).unref();
+
+if (!listing && !dryRun && process.argv.includes("--scheduled")) {
+  try {
+    trimLog();
+  } catch {
+    console.error("could not trim the watch log");
+  }
+}
 
 try {
   process.exitCode = listing ? await list() : await decide();

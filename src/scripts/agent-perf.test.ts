@@ -473,7 +473,7 @@ describe("brief", () => {
     expect(brief).not.toContain("Blocked calls:");
   });
 
-  it("keeps the speedup line beside shell guidance within five lines", () => {
+  it("keeps the speedup line beside shell guidance in the short brief", () => {
     writeRows([tool("npm run verify", 20_000), tool("npm run verify", 20_000), tool("npm run verify", 20_000)]);
     const lines = briefWithGuard().split("\n");
     expect(lines).toHaveLength(5);

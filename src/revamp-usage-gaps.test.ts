@@ -179,7 +179,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     put(join(home, ".claude/projects/p.jsonl"), "x\n");
     put(
       join(home, ".config/agentbrew/agent-board/trial.py"),
-      "print('Agent board, started 2026-01-01')\nprint('  Real uses: 2  [x]')\nprint('  Real uses: 12  [x]')\n",
+      "import sys\nassert sys.argv[1:] == ['usage']\nprint('12 14')\n",
     );
     mkdirSync(join(home, ".agentsview"), { recursive: true });
     const ago = (i: string) => `strftime('%Y-%m-%dT%H:%M:%SZ','now','-'||(${i})||' days','-1 minutes')`;

@@ -108,8 +108,8 @@ def completed_check:
   select(.isSidechain != true) |
   (if .type == "user" and .origin.kind? == "task-notification" then
      .message.content | result_text
-   elif .type == "attachment" and .attachment.type? == "queued_command" then .attachment.prompt
-   elif .type == "queue-operation" then .content
+   elif .type == "attachment" and .attachment.type? == "queued_command"
+        and .attachment.commandMode == "task-notification" then .attachment.prompt
    else empty end) |
   strings | select(test("^\\s*<task-notification>")) |
   select(test("<status>completed</status>")) |

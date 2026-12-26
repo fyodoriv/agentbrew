@@ -156,7 +156,9 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
   let bin = "";
 
   beforeAll(() => {
-    for (const file of ["usage-gaps.sh", "data/usage-gaps.tsv"]) cpSync(join(REVAMP, file), join(root, "revamp", file));
+    for (const file of ["usage-gaps.sh", "memory-at-start.py", "data/usage-gaps.tsv"]) {
+      cpSync(join(REVAMP, file), join(root, "revamp", file));
+    }
     const now = new Date().toISOString();
     const gauges = "agentsview\nagentsview\nmac-dashboard\nagent-board\nagent-board\n";
     put(join(root, "revamp/metrics.sh"), gauges);
@@ -188,16 +190,22 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       input: `
         create table sessions(id text primary key, agent, started_at, compaction_count, outcome, project,
           parent_session_id, message_count);
-        create table messages(session_id, role, ordinal, content);
-        create table tool_calls(session_id, tool_name, skill_name, observed_outcome);
-        create table tool_result_events(session_id, status, content);
+        create table messages(session_id, role, ordinal, content, source_type);
+        create table tool_calls(session_id, tool_name, skill_name, observed_outcome, tool_use_id);
+        create table tool_result_events(session_id, status, content, tool_use_id, tool_call_message_ordinal);
+        create index calls_by_session on tool_calls(session_id);
+        create index results_by_call on tool_result_events(session_id, tool_use_id);
         create table friction_digests(date);
         ${series(1000)} insert into sessions select 'c'||i, 'claude', ${ago("i%7")}, 0, 'completed', 'p', '', 40 from n;
         insert into sessions values ('x', 'codex', ${ago("1")}, 0, 'completed', 'p', '', 1);
-        insert into tool_calls select id, 'mcp__memory__get_bootstrap_profile', 'used', 'ok' from sessions where agent='claude';
-        ${series(20000)} insert into tool_calls select 'c1', 'Bash', null, 'ok' from n;
-        ${series(5000)} insert into tool_calls select 'x', 'exec', null, 'ok' from n;
-        insert into tool_result_events values ('x', 'completed', 'ok');
+        insert into tool_calls select id, 'mcp__memory__get_bootstrap_profile', 'used', 'ok', id
+          from sessions where agent='claude';
+        update tool_calls set tool_name = 'mcp__memory__memory_bootstrap_profile' where tool_use_id = 'c6';
+        insert into tool_result_events select id, '', '=== BEHAVIORAL PROFILE (v1) ===' || char(10) || '- note', id, 2
+          from sessions where agent='claude';
+        ${series(20000)} insert into tool_calls select 'c1', 'Bash', null, 'ok', null from n;
+        ${series(5000)} insert into tool_calls select 'x', 'exec', null, 'ok', null from n;
+        insert into tool_result_events values ('x', 'completed', 'ok', null, 0);
         ${series(5)} insert into friction_digests select date('now') from n;
       `,
     });
@@ -226,6 +234,66 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       expect(result.rows.get("G22")?.slice(1, 3)).toEqual(["open", "101"]);
     } finally {
       writeFileSync(hookLog, before);
+    }
+  });
+
+  it("counts a startup receipt or a valid first-turn profile once per eligible chat", () => {
+    const db = join(home, ".agentsview/sessions.db");
+    const receipts = join(home, ".local/state/agentbrew/memory-profile-receipts");
+    const receiptOnly = "00000000-0000-4000-8000-000000000001";
+    const both = "00000000-0000-4000-8000-000000000004";
+    execFileSync("sqlite3", [db], {
+      input: `update sessions set id = '${receiptOnly}' where id = 'c1';
+        update sessions set id = '${both}' where id = 'c4';
+        update tool_calls set session_id = '${both}' where tool_use_id = 'c4';
+        update tool_result_events set session_id = '${both}' where tool_use_id = 'c4';
+        update tool_result_events set status = 'errored' where tool_use_id = 'c2';
+        update tool_result_events set content = '=== BEHAVIORAL PROFILE (v1) ===' || char(10) || 'No data available yet.'
+          where tool_use_id = 'c3';
+        insert into messages values ('c5', 'user', 0, 'first prompt', 'user'),
+          ('c5', 'user', 1, 'second prompt', 'user');`,
+    });
+    try {
+      put(join(receipts, receiptOnly), "");
+      put(join(receipts, both), "");
+      expect(run(root, home, bin).rows.get("G16")?.slice(1, 3)).toEqual(["closed", "99.7"]);
+    } finally {
+      rmSync(receipts, { recursive: true, force: true });
+      execFileSync("sqlite3", [db], {
+        input: `update sessions set id = 'c1' where id = '${receiptOnly}';
+          update sessions set id = 'c4' where id = '${both}';
+          update tool_calls set session_id = 'c4' where tool_use_id = 'c4';
+          update tool_result_events set session_id = 'c4' where tool_use_id = 'c4';
+          update tool_result_events set status = '' where tool_use_id = 'c2';
+          update tool_result_events set content = '=== BEHAVIORAL PROFILE (v1) ===' || char(10) || '- note'
+            where tool_use_id = 'c3';
+          delete from messages where session_id = 'c5';`,
+      });
+    }
+  });
+
+  it("counts a first-turn profile when another tool runs first", () => {
+    const db = join(home, ".agentsview/sessions.db");
+    execFileSync("sqlite3", [db], {
+      input: `insert into messages values ('c7', 'user', 0, 'first prompt', 'user'),
+        ('c7', 'assistant', 1, 'tool call', 'assistant'), ('c7', 'user', 2, '', 'user');
+        insert into tool_calls values ('c7', 'Read', null, 'ok', 'earlier-tool');
+        insert into tool_result_events values ('c7', '', 'tool output', 'earlier-tool', 1);
+        update tool_result_events set tool_call_message_ordinal = 3 where tool_use_id = 'c7';`,
+    });
+    try {
+      const coverage = execFileSync("python3", ["-I", join(root, "revamp/memory-at-start.py")], {
+        encoding: "utf8",
+        env: { ...process.env, HOME: home },
+      });
+      expect(coverage.trim()).toBe("100.0 1000");
+    } finally {
+      execFileSync("sqlite3", [db], {
+        input: `delete from messages where session_id = 'c7';
+          delete from tool_calls where tool_use_id = 'earlier-tool';
+          delete from tool_result_events where tool_use_id = 'earlier-tool';
+          update tool_result_events set tool_call_message_ordinal = 2 where tool_use_id = 'c7';`,
+      });
     }
   });
 

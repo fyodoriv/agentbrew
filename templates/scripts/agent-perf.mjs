@@ -607,13 +607,20 @@ function allowedForms(cwd, path = "", home = homedir()) {
     }
   }
   if (has("no-git-add-all")) forms.push("git add <files>");
+  if (has("no-destructive-commands") || has("bash-hooks")) {
+    forms.push("inspect git status and the diff before destructive Git operations and ask the owner before proceeding");
+  }
   return forms.length ? ` A refusal drops the whole command. Use: ${forms.join("; ")}.` : "";
 }
 
 /** At most five lines for an agent at session start. Empty when there is no data. */
 export function buildBrief(opts, ctx = {}) {
   const report = buildReport({ ...opts, days: 7, all: false }, ctx);
-  if (report.keys.length === 0 && !report.attempts) return "";
+  const forms = allowedForms(opts.cwd || ctx.cwd || process.cwd(), ctx.path ?? process.env.PATH, ctx.home);
+  const preflight = forms
+    ? `Shell preflight: Check the working folder and the input path before a dependent command. Use an existing path in your own scratch folder.${forms}`
+    : "";
+  if (report.keys.length === 0 && !report.attempts) return preflight;
   const top = report.topKeys
     .slice(0, 3)
     .map((k) => `${k.key} ${formatMs(k.sumMs)} (${k.count}x, p50 ${formatMs(k.p50Ms)})`);
@@ -625,10 +632,9 @@ export function buildBrief(opts, ctx = {}) {
   if (slow) lines.push(`Slowest single step: ${slow.key} ${formatMs(slow.ms)}.`);
   if (report.blocked > 0) {
     const top = report.blockedKeys[0];
-    lines.push(
-      `Blocked calls: ${report.blocked} never ran (top: ${top.key} ${top.count}x).${allowedForms(opts.cwd || ctx.cwd || process.cwd(), ctx.path ?? process.env.PATH, ctx.home)}`,
-    );
+    lines.push(`Blocked calls: ${report.blocked} never ran (top: ${top.key} ${top.count}x).`);
   }
+  if (preflight) lines.push(preflight);
   // Keys are sorted by total time, so the first repeat that costs a minute is the best target.
   const candidate = report.keys.find((k) => k.count >= 3 && k.sumMs >= 60_000);
   if (candidate) {

@@ -219,6 +219,23 @@ describe("attempts and blocked calls", () => {
     expect(inside.split("\n").length).toBeLessThanOrEqual(5);
   });
 
+  it("gives shell preflight guidance before a project records its first refusal", () => {
+    const home = join(base, "home");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    const hooks = ["detached-start-needs-watch", "no-destructive-commands"];
+    appendFileSync(
+      join(home, ".claude", "settings.json"),
+      JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ command: hooks.join(" ") }] }] } }),
+    );
+
+    const brief = buildBrief({}, { ...ctx(), home });
+    expect(brief).toContain("Shell preflight:");
+    expect(brief).toContain("Check the working folder and the input path");
+    expect(brief).toContain("run_in_background");
+    expect(brief).toContain("inspect git status and the diff");
+    expect(brief.split("\n")).toHaveLength(1);
+  });
+
   it("pairs a call whose completion row landed in another project (a cd into another repo)", () => {
     writeRows([
       // `cd ~/beta && rg …` starts in alpha; the completion row is written under beta.

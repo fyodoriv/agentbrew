@@ -117,11 +117,18 @@ case "$1 $2" in
       [ "$day" != "${GH_FAIL_DAY:-none}" ] || { echo "HTTP 504: 504 Gateway Timeout" >&2; exit 1; }
       jq -c --arg d "$day" 'map(select(.mergedAt | startswith($d)))' "$FIX/gh-prs.json" 2>/dev/null || cat "$FIX/gh-prs.json"
     fi ;;
+  "api graphql")
+    filter="$(printf '%s\n' "$@" | sed -n 's/^filter=.*merged:>=//p')"
+    printf '%s\n' "$filter" >>"$FIX/gh-search"
+    jq -c --arg since "$filter" --argjson gap "${GH_SEARCH_PARTIAL:-0}" '
+      map(select(.mergedAt >= $since) | {number, headRefOid, mergedAt}) as $rows
+      | [{data: {search: {nodes: $rows, issueCount: ($rows | length) + $gap, pageInfo: {hasNextPage: false}}}}]
+    ' "$FIX/gh-prs.json" ;;
   "api --paginate") case "$3" in
       */pulls/*/files*) n="${3#*/pulls/}"; n="${n%%/*}"
         # $FIX/rest-<number>.json is the REST answer; the caller's --jq runs on it
         [ -r "$FIX/rest-$n.json" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
-        jq -c "$5" "$FIX/rest-$n.json" ;;
+        jq -cr "$5" "$FIX/rest-$n.json" ;;
       *) cat "$FIX/gh-rest-files" 2>/dev/null || : ;;
     esac ;;
   "issue list") case " $* " in
@@ -129,7 +136,14 @@ case "$1 $2" in
       *" --label tasks.md --state all "*) cat "$FIX/gh-task-issues.json" 2>/dev/null || echo '[{"number":12,"comments":[{"author":{"login":"fixture"},"body":"Requested: https://github.com/fixture/one/pull/7"}]}]' ;;
       *) cat "$FIX/gh-issues.json" ;;
     esac ;;
-  "pr view") line="$(awk -v u="$3" '$1 == u' "$FIX/pr-states")"
+  "pr view")
+    case " $* " in
+      *"headRefOid,headRefName,isCrossRepository,"*|*"headRefOid,files,changedFiles")
+        printf '%s\n' "$3" >>"$FIX/gh-views"
+        jq -ec --argjson number "$3" 'first(.[] | select(.number == $number))' "$FIX/gh-prs.json"
+        exit ;;
+    esac
+    line="$(awk -v u="$3" '$1 == u' "$FIX/pr-states")"
     c="$(awk -v u="$3" '$1 == u { print $2 }' "$FIX/pr-created" 2>/dev/null)"
     # pr-files lines: <url> <changed path>; with no line the PR changes one source file
     files="$(awk -v u="$3" '$1 == u { print $2 }' "$FIX/pr-files" 2>/dev/null)"
@@ -1524,12 +1538,18 @@ SH
 
 PR_HEAD=abc1234ff0123456789abcdef0123456789abcde
 reviewed_pr() { # [jq edit]: one merged PR that passes the S05 rule, in $T/gh-prs.json
+  rm -f "$REVAMP_HOME/.cache/agentbrew/s05-review/fixture+one/"*.json
   jq -n --arg h "$PR_HEAD" '[{number: 7, title: "fix: thing", author: {is_bot: false},
     createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z", body: "", headRefOid: $h,
     closingIssuesReferences: [{number: 12, url: "https://github.com/fixture/one/issues/12"}],
     comments: [{author: {login: "fixture"}, body: "PR-REVIEW v1\nHead: \($h)\nReviewer: model, fresh context\nReview id: a\nVerdict: approve\nRisk: normal\n\nNo findings."}],
     files: [{path: "src/status.ts"}], changedFiles: 1,
     statusCheckRollup: [{conclusion: "SUCCESS"}, {conclusion: "SKIPPED"}]}]' | jq "${1:-.}" >"$T/gh-prs.json"
+  local pr n
+  while read -r pr; do
+    n="$(jq -r .number <<<"$pr")"
+    jq '[.files[]? | {filename: .path}]' <<<"$pr" >"$T/rest-$n.json"
+  done < <(jq -c '.[]' "$T/gh-prs.json")
 }
 
 @test "S05 positive: a written task, green checks and one saved review of the merged head" {
@@ -1540,11 +1560,20 @@ reviewed_pr() { # [jq edit]: one merged PR that passes the S05 rule, in $T/gh-pr
 
 @test "S05 window: the 14 days count back from the UTC day of the story checks" {
   reviewed_pr; stub_gh
-  gh() { printf '%s\n' "$*" >>"$T/gh-calls"; command gh "$@"; }
   TODAY=2026-11-04
   run story_S05
   [ "$status" -eq 0 ]
-  grep -q -- '--search merged:>=2026-10-21 ' "$T/gh-calls"
+  [ "$(cat "$T/gh-search")" = 2026-10-21T00:00:00Z ]
+}
+
+@test "S05 searches and reads only PRs merged after the locked activation time" {
+  reviewed_pr '. + [.[0] + {number: 8, mergedAt: "2026-11-01T00:59:59Z", comments: []}]'
+  stub_gh
+  printf 'change\tdate\njudge_gate_active\t2026-11-01T01:00:00Z\n' >"$REVAMP_ROLLOUT"
+  run story_S05
+  [ "$status" -eq 0 ]
+  [ "$(cat "$T/gh-search")" = 2026-11-01T01:00:00Z ]
+  [ "$(cat "$T/gh-views")" = 7 ]
 }
 
 @test "S05 red: the first PR that breaks the rule is named with the missing part" {
@@ -1584,7 +1613,7 @@ reviewed_pr() { # [jq edit]: one merged PR that passes the S05 rule, in $T/gh-pr
 }
 
 @test "S05 unavailable evidence: a PR list without changed files is incomplete, never judged" {
-  reviewed_pr 'map(del(.files))'; stub_gh
+  reviewed_pr 'map(del(.changedFiles))'; stub_gh
   run story_S05
   [ "$status" -eq 2 ]; [[ "$output" == *"No changed files read"* ]]
 }
@@ -3935,9 +3964,9 @@ declined_x14() { # [mas_script mode]: X14 declined as the real data has it
   [ "$status" -eq 1 ]; [[ "$output" == *"not marked complete"* ]]
 }
 
-@test "outcome evidence: a full page of merged PRs is incomplete, not green (provenance: outcomes)" {
-  reviewed_pr '. + .'
-  stub_gh; export REVAMP_GH_LIMIT=2; source "$REAL_DIR/tests/helpers.bash"
+@test "outcome evidence: an incomplete search of merged PRs is incomplete, not green" {
+  reviewed_pr
+  stub_gh; export GH_SEARCH_PARTIAL=1
   run story_S05
   [ "$status" -eq 2 ]; [[ "$output" == *"not read"* ]]
 }

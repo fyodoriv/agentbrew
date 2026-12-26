@@ -329,9 +329,9 @@ the loop ends or the call times out. The opt-in hook `poll-loop-hint`
   seconds, in a loop or not. Any `until` or `while` sleep loop is refused,
   and a `for` loop counts its count times sleep. A `for` list that the command text does not show (a variable or a
   glob) counts as one item. `while read` counts as one item too.
-- The refusal names the background wait: the same command with
-  `run_in_background: true`, or
-  `hooks/lib/ci-watch-fail-fast.sh <run-id>` in the background for CI.
+- The refusal explains that no step ran. Finish setup first. Start the
+  wait separately with `run_in_background: true`. Use the fail-fast watcher
+  for CI. Check the result before continuing dependent work.
 - Only a hint (`additionalContext`) goes to a `while read` loop with 60
   seconds of sleep or less, and to an `until` or `while` loop in a command
   with `&` or in a call with a Bash `timeout` of 60000 ms or less. A `for`

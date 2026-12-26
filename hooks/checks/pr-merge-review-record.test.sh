@@ -20,7 +20,7 @@ case "$1 $2" in
       *'--json url') cat "$FIXTURE/url" ;;
       *) cat "$FIXTURE/pr" ;;
     esac ;;
-  'api --paginate') : ;;
+  'api --paginate') jq -r '.files[] | [.path, null] | @json' "$FIXTURE/pr" ;;
   *) echo "unexpected gh $*" >&2; exit 97 ;;
 esac
 MOCK
@@ -67,6 +67,9 @@ merge="gh pr merge 42 -R $repo --squash --match-head-commit $head_sha"
 
 answer one src/status.ts
 check 'normal change with one review' 0 "$merge"
+answer one src/status.ts '.changedFiles = 2'
+check 'short file list is unreadable' 2 "$merge" 'changed-file list is unreadable (expected 2, read 1)'
+answer one src/status.ts
 check 'quoted text is not a merge' 0 "echo '$merge' && git commit -m 'gh pr merge 1'"
 check 'here-document body is not a merge' 0 "$(printf "cat <<'END' > note.md\ngh pr merge 1 -R %s\nEND" "$repo")"
 check 'help' 0 'gh pr merge --help'

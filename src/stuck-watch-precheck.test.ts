@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -45,7 +45,7 @@ describe("stuck watch precheck", () => {
     writeFileSync(join(dir, "workers.json"), reply({ workers, page: { nextCursor } }));
   }
 
-  function precheck(load = 1, args: string[] = [], extra: NodeJS.ProcessEnv = {}) {
+  function checkEnv(load: number, extra: NodeJS.ProcessEnv) {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       HOME: dir,
@@ -56,6 +56,11 @@ describe("stuck watch precheck", () => {
     };
     delete env.BASH_ENV;
     delete env.ENV;
+    return env;
+  }
+
+  function precheck(load = 1, args: string[] = [], extra: NodeJS.ProcessEnv = {}) {
+    const env = checkEnv(load, extra);
     const result = spawnSync(process.execPath, [script, ...args], { env, encoding: "utf8" });
     return { status: result.status, out: result.stdout.trim() };
   }
@@ -90,6 +95,33 @@ describe("stuck watch precheck", () => {
     const children = active ? [{ state: "working" }] : [];
     seed([{ ...agent("working", minutes), children }], [worker("ready", "live")]);
     expect(precheck().status).toBe(expected);
+  });
+
+  it.each(["1381", "9".repeat(400)])("falls back for out-of-range limits", (value) => {
+    mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
+    writeFileSync(
+      join(dir, ".config", "agentbrew", "state.yaml"),
+      `stuckWorkingMinutes: ${value}\nstuckBackgroundMinutes: ${value}\n`,
+    );
+    seed([agent("working", 20)], []);
+    expect(precheck().status).toBe(RUN);
+    seed([{ ...agent("working", 200), children: [{ state: "working" }] }], []);
+    expect(precheck().status).toBe(RUN);
+  });
+
+  it("keeps decisions from concurrent checks", async () => {
+    const checks = Array.from(
+      { length: 6 },
+      () =>
+        new Promise<number | null>((resolve, reject) => {
+          const child = spawn(process.execPath, [script], { env: checkEnv(1, {}), stdio: "ignore" });
+          child.on("error", reject);
+          child.on("close", resolve);
+        }),
+    );
+    expect(await Promise.all(checks)).toEqual(checks.map(() => SKIP));
+    const lines = readFileSync(logPath(), "utf8").trim().split("\n");
+    expect(lines.map((line) => JSON.parse(line).decision)).toEqual(checks.map(() => "skip"));
   });
 
   it("records only decision counts and drops old rows", () => {

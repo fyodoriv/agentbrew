@@ -23,6 +23,13 @@ describe("settings table", () => {
     process.exitCode = undefined;
   });
 
+  it.each(["stuckWorkingMinutes", "stuckBackgroundMinutes"])("leaves room for another scan with %s", (key) => {
+    const setting = SETTINGS.find((entry) => entry.key === key);
+    expect(setting?.accepts?.("1380")).toBe(true);
+    expect(setting?.accepts?.("1381")).toBe(false);
+    expect(setting?.accepts?.("9".repeat(400))).toBe(false);
+  });
+
   it("has a default inside the allowed values for every key", () => {
     for (const setting of SETTINGS) {
       expect(setting.accepts?.(setting.default) ?? setting.allowed.includes(setting.default), setting.key).toBe(true);

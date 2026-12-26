@@ -31,6 +31,8 @@
 #   listen): while checks are pending, an event starts the next read at once,
 #   and with the same answer the pause is 300 seconds (#2768). No event
 #   shortens another pause.
+#   The watcher deletes its subscription when it ends and no other live watcher
+#   uses it, and asks for none for an hour after "limit exceeded" (#2827).
 #
 # Exit codes: 0 passed; 1 failed; 2 missing flag value; 3 usage or gh error; 124 timeout.
 # A TLS or network error (as in an agent sandbox) exits 3 at once, with the cause.
@@ -161,6 +163,7 @@ now() { date +%s; }
 # other files, so the watcher keeps to its own subfolder: only that one gets
 # mode 700, and only the watcher's file names go, a day after their last write.
 SHARE=""
+SHARE_ROOT=""
 open_share() {
   local root="${CI_WATCH_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/agentbrew/ci-watch}/ci-watch-shared" key
   key="${API_HOST:-${GH_HOST:-github.com}}/$API_REPO"
@@ -168,8 +171,9 @@ open_share() {
   (umask 077 && mkdir -p "$root/$key") 2>/dev/null || return 0
   [ -O "$root" ] && [ ! -L "$root" ] && chmod 700 "$root" 2>/dev/null || return 0
   find "$root" -type f -mtime +0 \( -name 'run-*.snap' -o -name 'run-*.meta' -o -name 'run-*.want' \
-    -o -name 'run-*.tmp' -o -name 'pr-*.snap' -o -name 'pr-*.tmp' -o -name owner \) -exec rm -f {} + 2>/dev/null
+    -o -name 'run-*.tmp' -o -name 'pr-*.snap' -o -name 'pr-*.tmp' -o -name 'pr-*.listen.*' -o -name events-limit -o -name owner \) -exec rm -f {} + 2>/dev/null
   SHARE="$root/$key"
+  SHARE_ROOT="$root"
 }
 open_share
 
@@ -495,7 +499,25 @@ stop_listener() {
   wait "$LISTENER" 2>/dev/null
   LISTENER=""
 }
-trap 'stop_listener; clear_watch; rm -f "$GH_ERR" ${EVENTS:+"$EVENTS"}' EXIT
+# An account holds a limited number of subscriptions (#2827). The watcher
+# deletes its own when it ends, unless a live watcher of this user on this
+# machine listens to the same pull request: each one leaves a file with its PID.
+SUBSCRIPTION=""
+USE_FILE=""
+free_subscription() {
+  local other
+  [ -z "$USE_FILE" ] || rm -f "$USE_FILE"
+  [ -n "$SUBSCRIPTION" ] || return 0
+  if [ -n "$USE_FILE" ]; then
+    for other in "${USE_FILE%.*}".*; do
+      [ -e "$other" ] || continue
+      ! kill -0 "${other##*.}" 2>/dev/null || return 0
+      rm -f "$other"
+    done
+  fi
+  GH_HOST=github.com gh event subscription delete "$SUBSCRIPTION" >/dev/null 2>&1
+}
+trap 'stop_listener; free_subscription; clear_watch; rm -f "$GH_ERR" ${EVENTS:+"$EVENTS"}' EXIT
 
 START=$SECONDS
 
@@ -570,18 +592,37 @@ read_with_backoff() {
 
 # Events exist only for a pull request on github.com, and only in a newer gh.
 start_listener() {
-  local slug="$REPO" help
+  local slug="$REPO" help full
   [ "$MODE" = pr ] || return 0
   case "$slug" in
     github.com/*/*) slug="${slug#github.com/}" ;;
     */*/*) return 0 ;;
     *) [ "${GH_HOST:-github.com}" = github.com ] || return 0 ;;
   esac
-  help="$(gh event listen --help 2>/dev/null)" && [[ "$help" == *--follow* ]] || return 0
+  help="$(gh event listen --help 2>/dev/null)" && [[ "$help" == *--follow* && "$help" == *--subscription* ]] || return 0
+  # After "limit exceeded", no watcher of this user asks again for an hour.
+  if [ -n "$SHARE_ROOT" ]; then
+    { read -r full <"$SHARE_ROOT/events-limit"; } 2>/dev/null
+    [[ ! "${full:-}" =~ ^[0-9]+$ ]] || [ $(($(now) - full)) -ge 3600 ] || return 0
+  fi
+  # The file comes first, so a watcher that ends now keeps the subscription.
+  if [ -n "$SHARE" ]; then
+    USE_FILE="$SHARE/pr-$TARGET.listen.$$"
+    (umask 077 && : >"$USE_FILE") 2>/dev/null || USE_FILE=""
+  fi
+  if ! SUBSCRIPTION="$(GH_HOST=github.com gh event subscription create \
+    --resource "https://github.com/$slug/pull/$TARGET" \
+    --event com.github.pull_request.check_suite.status.changed.v1 --json id --jq .id 2>"$GH_ERR")"; then
+    SUBSCRIPTION=""
+    if [ -n "$SHARE_ROOT" ] && grep -qi 'subscription limit' "$GH_ERR"; then
+      (umask 077 && now >"$SHARE_ROOT/events-limit") 2>/dev/null
+    fi
+    echo "ci-watch-fail-fast: no event subscription; polling only" >&2
+    return 0
+  fi
   EVENTS="$(mktemp "${TMPDIR:-/tmp}/ci-watch-events.XXXXXX")" || { EVENTS=""; return 0; }
   # --timeout ends the listener also when the watcher is killed with no trap.
-  gh event listen --resource "https://github.com/$slug/pull/$TARGET" \
-    --event com.github.pull_request.check_suite.status.changed.v1 --follow \
+  GH_HOST=github.com gh event listen --subscription "$SUBSCRIPTION" --follow \
     --timeout "$((TIMEOUT + 60))s" </dev/null >>"$EVENTS" 2>/dev/null &
   LISTENER=$!
 }

@@ -2042,7 +2042,9 @@ before that limit.
 - **Guard:** exit 2. The message names the late check and says what to do. A
   group is a guard when one of its checks has `verdict: block`. A hook that the
   built-in manifest does not know, such as a dotfiles or overlay hook, counts
-  as a guard.
+  as a guard. When `bash-hooks` times out, no step ran. Submit one step per
+  call and check each result. Save a long inline script with the Write tool
+  before running it separately. Report a persistent timeout on a short step.
 - **Other hooks:** exit 0 and one line that names the late check.
 - **Log:** one row with `decision` `block` or `warn` and a `reason` that starts
   with `late: `. `agentbrew metrics` counts these rows.

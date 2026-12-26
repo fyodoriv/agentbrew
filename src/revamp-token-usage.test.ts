@@ -12,8 +12,9 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const date = (ago: number) => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10);
 function report(mode = "", json = true) {
-  const daily = [0, 1, 7, 8, 14]
+  const daily = Array.from({ length: 15 }, (_, i) => i)
     .filter((n) => mode !== "gap" || n !== 1)
+    .filter((n) => mode !== "earlier-gap" || n !== 4)
     .map((n) => {
       const counts = { inputTokens: n || 999, cacheCreationTokens: 2, cacheReadTokens: 6, outputTokens: 4 };
       return {
@@ -76,23 +77,23 @@ test("asks for UTC weeks, excludes today and caches complete searches", () => {
     {
       from: date(7),
       through: date(1),
-      total: 32,
-      agents: { codex: 13, other: 19 },
-      models: { "gpt-5": 13, other: 19 },
+      total: 112,
+      agents: { codex: 13, other: 99 },
+      models: { "gpt-5": 13, other: 99 },
       calls: 3,
-      meanContext: 8,
+      meanContext: 28,
       merged: 2,
-      tokensPerPR: 16,
+      tokensPerPR: 56,
     },
     {
       from: date(14),
       through: date(8),
-      total: 46,
-      models: { other: 46 },
+      total: 161,
+      models: { other: 161 },
       calls: 2,
-      meanContext: 19,
+      meanContext: 66.5,
       merged: 4,
-      tokensPerPR: 11.5,
+      tokensPerPR: 40.25,
     },
   ]);
   expect(readFileSync(join(dir, "log"), "utf8")).toBe("query\nquery\n");
@@ -107,11 +108,12 @@ test.each([
   "missing",
   "stale",
   "gap",
+  "earlier-gap",
   "planOnlySessions",
   "partlyCapturedSessions",
 ])("%s coverage cannot pass", (mode) => {
   const [week, prior] = JSON.parse(report(mode));
-  expect(prior.total).toBe(mode === "gap" ? 46 : null);
+  expect(prior.total).toBe(mode.endsWith("gap") ? 161 : null);
   expect(week).toMatchObject({ total: null, meanContext: null, tokensPerPR: null });
   expect(week.warnings.length).toBeGreaterThan(0);
 });

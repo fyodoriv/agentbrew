@@ -82,19 +82,38 @@ fi
 printf '%s' "$result" | python3 -c 'import json,sys; assert "AGENTS.md" in json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]'
 
 cp "$helper" "$fixture/original-helper"
+# Count decoded characters, including the fixed rules and line separators.
 cat > "$helper" <<'SH'
 #!/bin/bash
-printf '%s' "$(printf 'x%.0s' {1..10000})"
+echo "load-project-context @ fixture"
+echo "  測.md"
+cat "$HOME/entry"
+echo
+echo "Read every listed file."
 SH
-result="$(invoke "$payload")"
-printf '%s' "$result" | python3 -c 'import json,sys; s=sys.stdin.read(); assert len(s.encode())+1 <= 2048; t=json.loads(s)["hookSpecificOutput"]["additionalContext"]; assert len(t)<=384 and "load-project-context.sh" in t'
-
-cat > "$helper" <<'SH'
-#!/bin/bash
-printf '\360\237\222\241%.0s' {1..2000}
-SH
-result="$(invoke "$payload")"
-printf '%s' "$result" | python3 -c 'import json,sys; s=sys.stdin.read(); assert len(s.encode())+1 <= 2048; assert "\U0001f4a1" in json.loads(s)["hookSpecificOutput"]["additionalContext"]'
+prefix='Use memory_search before decisions. Reminder only.
+At repo root run bash ~/.config/agentbrew/scripts/load-project-context.sh. Read all listed files. Over 500 lines: TOC, first/last 100 lines and needed sections. Directories: index or first 3 files. Follow Markdown links and @imports to depth 2.
+  測.md'
+for size in 383 384 385 3000; do
+  python3 - "$fixture/home/entry" "$size" "$prefix" <<'PYTHON'
+import pathlib, sys
+prefix = sys.argv[3]
+entry = "  " + "💡" * (int(sys.argv[2]) - len(prefix) - 6) + ".md"
+pathlib.Path(sys.argv[1]).write_text(entry + "\n", encoding="utf-8")
+PYTHON
+  result="$(invoke "$payload")"
+  printf '%s' "$result" | python3 -c '
+import json, pathlib, sys
+raw = sys.stdin.buffer.read()
+assert len(raw) + 1 <= 2048
+text = json.loads(raw)["hookSpecificOutput"]["additionalContext"]
+prefix = sys.argv[3]
+entry = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").rstrip()
+full = prefix + "\n" + entry
+assert len(full) == int(sys.argv[2])
+assert text == (full if len(full) <= 384 else prefix), repr(text)
+' "$fixture/home/entry" "$size" "$prefix"
+done
 
 # Slow helper: finishes after 1.5 s. The 0.75 s default deadline must give
 # empty output; a longer deadline must give the context. Load only delays the

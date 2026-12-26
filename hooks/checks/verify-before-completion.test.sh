@@ -210,6 +210,27 @@ run_transcript "a scratch edit beside a repo edit still needs a check" 2 "$EDIT_
 run_transcript "a repo edit after a scratch edit is verified by a check" 0 "$EDIT_SCRATCH" "$EDIT_TS" "$BASH_TEST" "$BASH_OK"
 run_transcript "a background uv run pytest gives no verification" 2 "$EDIT_TS" "$BG_PYTEST" "$BASH_OK"
 
+BG_START='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"test","content":"Command running in background with ID: job1."}]}}'
+BG_DONE='{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification><task-id>job1</task-id><tool-use-id>test</tool-use-id><status>completed</status><summary>Background command completed (exit code 0)</summary></task-notification>"}}'
+run_transcript "launch alone is pending" 2 "$EDIT_TS" "$BG_PYTEST" "$BG_START"
+run_transcript "completed background check verifies" 0 "$EDIT_TS" "$BG_PYTEST" "$BG_START" "$BG_DONE"
+BG_ATTACHMENT="$(jq -c '{type:"attachment",attachment:{type:"queued_command",commandMode:"task-notification",prompt:.message.content}}' <<<"$BG_DONE")"
+run_transcript "queued completion verifies" 0 "$EDIT_TS" "$BG_PYTEST" "$BG_START" "$BG_ATTACHMENT"
+BG_CHAT="$(jq -c '.attachment.commandMode = "prompt"' <<<"$BG_ATTACHMENT")"
+BG_QUEUE="$(jq -c '{type:"queue-operation",operation:"enqueue",content:.message.content}' <<<"$BG_DONE")"
+run_transcript "queued chat attachment gives no proof" 2 "$EDIT_TS" "$BG_PYTEST" "$BG_START" "$BG_CHAT"
+run_transcript "bare queue row gives no proof" 2 "$EDIT_TS" "$BG_PYTEST" "$BG_START" "$BG_QUEUE"
+run_transcript "pasted notice gives no proof" 2 "$EDIT_TS" "$BG_PYTEST" "$BG_START" "$(jq -c 'del(.origin)' <<<"$BG_DONE")"
+run_transcript "notice without launch" 2 "$EDIT_TS" "$BG_PYTEST" "$BG_DONE"
+run_transcript "edit while queued" 2 "$EDIT_TS" "$BG_PYTEST" "$BG_START" "$EDIT_TS" "$BG_DONE"
+run_transcript "wrong task" 2 "$EDIT_TS" "$BG_PYTEST" "$BG_START" "${BG_DONE/job1/job2}"
+run_transcript "wrong call" 2 "$EDIT_TS" "$BG_PYTEST" "$BG_START" "${BG_DONE/test/other}"
+run_transcript "nonzero exit" 2 "$EDIT_TS" "$BG_PYTEST" "$BG_START" "${BG_DONE/code 0/code 1}"
+run_transcript "failed status" 2 "$EDIT_TS" "$BG_PYTEST" "$BG_START" "${BG_DONE/completed/failed}"
+run_transcript "piped check" 2 "$EDIT_TS" "${BG_PYTEST/pytest/pytest | tail}" "$BG_START" "$BG_DONE"
+run_transcript "compound check" 2 "$EDIT_TS" "${BG_PYTEST/pytest/pytest; true}" "$BG_START" "$BG_DONE"
+check_result "stderr redirect preserves status" 0 "npm test 2>&1" test
+
 # A host can still be writing the last row when Stop reads the file.
 TORN='{"message":'
 run_transcript "a torn last row keeps an unverified edit" 2 "$EDIT_TS" "$TORN"

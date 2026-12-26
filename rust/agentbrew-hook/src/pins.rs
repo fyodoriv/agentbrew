@@ -119,7 +119,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/test-suite.sh", 0x0c360f17cd0b31c8),
     ("lib/transcript-rows.jq", 0xa7c096bcfc51b003),
     ("lib/verdict.sh", 0x917427e90de4e36b),
-    ("lib/verification-results.jq", 0x6ab61abe4dd7f58b),
+    ("lib/verification-results.jq", 0xa56628b9e0775780),
     ("lib/work-machine-label.sh", 0x9fd916b56ab5057d),
 ];
 

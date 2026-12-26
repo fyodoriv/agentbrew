@@ -43,8 +43,10 @@ vi.mock("../core/launchctl.js", async (importOriginal) => ({
 
 import { ProbeTimeoutError, probeLaunchctl, runLaunchctl } from "../core/launchctl.js";
 import { fakePlutil, parsePlistXml } from "../test-utils/fake-plutil.js";
-import { MEMORY_PINNED_SPEC, MEMORY_UVX_ARGS, memoryUvCacheDir } from "./constants.js";
+import { writeMemoryBackup } from "./backup.js";
+import { MEMORY_PINNED_SPEC, MEMORY_STDIO_SPEC, MEMORY_UVX_ARGS, memoryUvCacheDir } from "./constants.js";
 import * as guard from "./db-guard.js";
+import { enableMemory } from "./enable.js";
 import * as invoke from "./invoke.js";
 import {
   buildMaintainPlist,
@@ -514,11 +516,41 @@ describe("memory daemon upgrade guard", () => {
 
     uninstallMemoryLaunchAgents();
     expect(existsSync(plist)).toBe(false);
+    expect(JSON.parse(readFileSync(memoryDisableReceiptPath(), "utf-8"))).toMatchObject({ pin: MEMORY_PINNED_SPEC });
 
     expect(installMemoryLaunchAgents()).toMatchObject({ installed: true });
     expect(readFileSync(defaultMemoryDbPath(), "utf-8")).toBe("synthetic existing database");
     expect(existsSync(plist)).toBe(true);
     expect(existsSync(memoryDisableReceiptPath())).toBe(false);
+  });
+
+  it.each([undefined, MEMORY_STDIO_SPEC])("requires a verified backup when re-enabling receipt pin %s", (pin) => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    const db = defaultMemoryDbPath();
+    const receipt = memoryDisableReceiptPath();
+    mkdirSync(dirname(db), { recursive: true });
+    execFileSync("sqlite3", [db, "CREATE TABLE memories (deleted_at TEXT); INSERT INTO memories VALUES (NULL);"]);
+    const before = readFileSync(db);
+    mkdirSync(dirname(receipt), { recursive: true });
+    writeFileSync(receipt, JSON.stringify({ dbPath: db, pin }));
+    const state = { agents: [], memory: { enabled: false }, catalogVersion: "0.3.0" };
+
+    expect(enableMemory(state)).toMatchObject({
+      enabled: false,
+      launchAgent: {
+        installed: false,
+        upgradeBlocked: true,
+        reason: expect.stringContaining("run `agentbrew memory backup`, then `agentbrew memory enable`"),
+      },
+    });
+    expect(existsSync(plist)).toBe(false);
+    expect(existsSync(receipt)).toBe(true);
+    expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
+
+    writeMemoryBackup(db, defaultMemoryBackupsDir());
+    expect(enableMemory(state)).toMatchObject({ enabled: true, launchAgent: { installed: true } });
+    expect(existsSync(receipt)).toBe(false);
+    expect(readFileSync(db)).toEqual(before);
   });
 
   it("does not trust a disable of a job agentbrew did not verify", () => {
@@ -964,12 +996,16 @@ describe("memory daemon upgrade guard", () => {
         '[mcp_servers.memory]\nurl = "http://127.0.0.1:18765/mcp"\ndisabled_tools = ["commit_session_legacy"]\n',
       );
 
-      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      try {
+        const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
 
-      expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
-      expect(result.reason).toContain("Codex memory tool rules");
-      expect(readFileSync(plist, "utf-8")).toBe(old);
-      expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
+        expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
+        expect(result.reason).toContain("Codex memory tool rules");
+        expect(readFileSync(plist, "utf-8")).toBe(old);
+        expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
+      } finally {
+        rmSync(configPath, { force: true });
+      }
     });
 
     it("upgrades an 11.7.0 job after a fresh verified backup (#2494)", () => {

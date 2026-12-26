@@ -65,12 +65,13 @@ echo '${JSON.stringify(pages)}'
   );
   return execFileSync(process.execPath, ["revamp/token-usage.mjs", ...(json ? ["--json"] : [])], {
     encoding: "utf8",
-    env: { HOME: dir, PATH: dir, MODE: mode, REVAMP_TOKEN_REPOS: repos, GH_HOST: host },
+    env: { HOME: dir, PATH: `${dir}:/usr/bin:/bin`, MODE: mode, REVAMP_TOKEN_REPOS: repos, GH_HOST: host },
   });
 }
 
 test("asks for UTC weeks, excludes today and caches complete searches", () => {
   const result = report();
+  expect(JSON.parse(result)[0].meanInputPerTurn).toBeNull();
   expect(result).not.toContain("hidden");
   expect(report("", false)).not.toContain("hidden");
   expect(JSON.parse(result)).toMatchObject([
@@ -97,6 +98,39 @@ test("asks for UTC weeks, excludes today and caches complete searches", () => {
     },
   ]);
   expect(readFileSync(join(dir, "log"), "utf8")).toBe("query\nquery\n");
+});
+
+test("counts context once per assistant turn and week without exposing labels", () => {
+  execFileSync(
+    "python3",
+    [
+      "-I",
+      "-c",
+      `
+import sqlite3, pathlib
+folder = pathlib.Path.home()/".agentsview"
+folder.mkdir()
+db = sqlite3.connect(folder/"sessions.db")
+db.executescript("""
+create table sessions(id,agent,deleted_at);
+create table messages(id,session_id,role,timestamp,context_tokens,claude_message_id);
+insert into sessions values (1,'claude',null),(2,'codex',null),(3,'hidden',null),(4,'codex','deleted');
+insert into messages values
+ (1,1,'assistant','${date(1)}',100,'a'),(2,1,'assistant','${date(1)}',100,'a'),
+ (3,1,'assistant','${date(7)}',200,'b'),(4,2,'assistant','${date(1)}',60,null),
+ (5,2,'assistant','${date(8)}',40,null),(6,3,'assistant','${date(1)}',90,null),
+ (7,1,'user','${date(1)}',900,null),(8,4,'assistant','${date(1)}',900,null),
+ (9,2,'assistant','${date(0)}',900,null),(10,2,'assistant','${date(1)}',0,null);
+""")
+`,
+    ],
+    { env: { HOME: dir, PATH: "/usr/bin:/bin" } },
+  );
+  const [recent, prior] = JSON.parse(report());
+  expect(recent.meanInputPerTurn).toEqual({ claude: 150, codex: 60, other: 90 });
+  expect(prior.meanInputPerTurn).toEqual({ codex: 40 });
+  expect(report("", false)).toContain("meanInputPerTurn");
+  expect(JSON.parse(report("earlier-gap"))[0].meanInputPerTurn).toBeNull();
 });
 
 test("GH_HOST cannot redirect the public search or change its cache key", () => {

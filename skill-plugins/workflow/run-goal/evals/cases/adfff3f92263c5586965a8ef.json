@@ -1,0 +1,11 @@
+{
+  "id": "adfff3f92263c5586965a8ef",
+  "prompt": "Simulated decision only. Start a Claude writer and a Codex reviewer in a dedicated Orca folder. Git ignores the local Claude settings and Codex does not trust the project. How do you shorten context and then undo it?",
+  "expected_output": "Check the stop line and run worker-profile on before the first launch. Use the Codex launch override in an untrusted folder. Restore the original Claude values when both workers exit.",
+  "expectations": [
+    "Uses worker-profile on in the dedicated worktree before starting Claude, keeping unrelated keys and refusing tracked or unignored settings",
+    "Names the 200000 window and the loss of claude.ai connectors",
+    "Uses worker-profile codex for a per-launch override without granting trust",
+    "Uses status and off and leaves user settings alone"
+  ]
+}

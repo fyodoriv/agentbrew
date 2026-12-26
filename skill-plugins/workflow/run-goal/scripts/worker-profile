@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
@@ -95,12 +96,13 @@ def protect(root, private, enable):
             raise
 
     # Git normally shares info/exclude between linked worktrees.
-    exclude = private / "info/exclude"
-    linked = Path(git(root, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")) != exclude
+    common = Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    shared = common != private and git(
+        root, "config", "--bool", "--default=false", "extensions.worktreeConfig"
+    ) != "true"
+    exclude = (common if shared else private) / "info/exclude"
     seed = b""
-    if linked:
-        if git(root, "config", "--bool", "--default=false", "extensions.worktreeConfig") != "true":
-            raise SystemExit("No private Git excludes. Enable worktree config or supply an ignore rule.")
+    if common != private and not shared:
         default = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "git/ignore"
         inherited = Path(git(root, "config", "--path", "--default", str(default), "core.excludesFile"))
         if inherited.is_file() and inherited != exclude:
@@ -110,18 +112,24 @@ def protect(root, private, enable):
     exclude.parent.mkdir(exist_ok=True)
     if exclude.exists() and (not exclude.is_file() or exclude.stat().st_nlink != 1):
         raise ValueError
-    content = exclude.read_bytes() if exclude.exists() else seed
     rule = ("/" + path).encode()
-    if rule not in content.splitlines():
-        with exclude.open("ab") as out:
-            if not out.tell():
-                out.write(seed)
+    # Sibling workers have separate profile locks but can start together.
+    with exclude.open("a+b") as out:
+        fcntl.flock(out, fcntl.LOCK_EX)
+        out.seek(0)
+        content = out.read()
+        if not content and seed:
+            out.write(seed)
+            content = seed
+        if rule not in content.splitlines():
             if content and not content.endswith(b"\n"):
                 out.write(b"\n")
             out.write(rule + b"\n")
-    if linked:
+    if common != private and not shared:
         git(root, "config", "--worktree", "core.excludesFile", str(exclude))
     git(root, "check-ignore", "-q", "--", path)
+    if shared:
+        print("Using shared Git info/exclude for worker settings. Parent config is unchanged.", file=sys.stderr)
 
 
 def main():

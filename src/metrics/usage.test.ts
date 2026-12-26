@@ -1,11 +1,23 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { collectHookStats, collectUsageMetrics, renderUsageShare, renderUsageText, shareStepKey } from "./usage.js";
 
 const NOW = Date.parse("2026-10-16T12:00:00.000Z");
 const roots: string[] = [];
+const { beforeList } = vi.hoisted(() => ({ beforeList: vi.fn() }));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...fs,
+    readdirSync: (...args: Parameters<typeof fs.readdirSync>) => {
+      beforeList();
+      return fs.readdirSync(...args);
+    },
+  };
+});
 
 function fakeHome(): string {
   const home = mkdtempSync(join(tmpdir(), "agentbrew-metrics-"));
@@ -43,8 +55,8 @@ function fakeHome(): string {
       decision("selectors-pure", "block", "2026-10-15T10:00:00.000Z", ""),
     ].join("\n"),
   );
-  // A rotated log counts too; its rows still pass the window filter.
-  writeFileSync(join(cache, "hook-decisions.2026-10-15.jsonl"), decision("rotated-hook", "warn"));
+  // A numbered archive counts too; its rows still pass the window filter.
+  writeFileSync(join(cache, "hook-decisions.2026-10-15.1.jsonl"), decision("rotated-hook", "warn"));
   writeFileSync(
     join(cache, "mcp-health.json"),
     JSON.stringify({
@@ -62,6 +74,20 @@ afterEach(() => {
 });
 
 describe("agentbrew metrics", () => {
+  it("reads both live files once when rotation replaces the log before listing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "usage-rotation-"));
+    roots.push(dir);
+    const log = join(dir, "hook-decisions.jsonl");
+    const row = (decision: string) =>
+      JSON.stringify({ timestamp: new Date(NOW).toISOString(), hookId: "hook", decision, sessionId: "s" });
+    writeFileSync(log, row("block"));
+    beforeList.mockImplementationOnce(() => {
+      renameSync(log, join(dir, "hook-decisions.2026-10-16.1.jsonl"));
+      writeFileSync(log, row("warn"));
+    });
+    expect(collectHookStats(log, NOW - 1000)).toMatchObject({ decisions: 2, blocks: 1, warns: 1 });
+  });
+
   it("counts only hook decisions that carry a session id", async () => {
     const metrics = await collectUsageMetrics({
       home: fakeHome(),
@@ -72,6 +98,23 @@ describe("agentbrew metrics", () => {
       perfScript: join(import.meta.dirname, "..", "..", "templates", "scripts", "agent-perf.mjs"),
     });
     expect(metrics.hooks.top.map((s) => s.hookId)).not.toContain("selectors-pure");
+  });
+
+  it("streams in-window rows from both ends of a large numbered part", () => {
+    const home = mkdtempSync(join(tmpdir(), "usage-large-part-"));
+    roots.push(home);
+    const log = join(home, "hook-decisions.jsonl");
+    const part = join(home, "hook-decisions.2026-10-16.1.jsonl");
+    const row = (timestamp: string) =>
+      JSON.stringify({ timestamp, hookId: "blocker", decision: "block", sessionId: "s" });
+    const inside = row(new Date(NOW).toISOString());
+    writeFileSync(part, `${inside}\n`);
+    // Old rows push the first in-window row outside the old 32 MiB tail.
+    const old = `${row("2026-09-15T10:00:00Z")}\n`;
+    const padding = old.padStart(256 * 1024);
+    for (let chunk = 0; chunk < 132; chunk++) appendFileSync(part, padding);
+    appendFileSync(part, `${inside}\n`);
+    expect(collectHookStats(log, NOW - 1000)).toMatchObject({ available: true, decisions: 2, blocks: 2 });
   });
 
   it("counts the hooks that the native runner stopped as late", () => {

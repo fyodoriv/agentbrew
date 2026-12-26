@@ -7,7 +7,7 @@ trap 'rm -rf "$scratch"' EXIT
 export HOOK_REPORT_ONLY_FILE=/dev/null
 mkdir "$scratch/bin"
 ln -s "$(command -v date)" "$scratch/bin/date"
-for tool in mkdir ln rm find; do ln -s "$(command -v "$tool")" "$scratch/bin/$tool"; done
+for tool in mkdir ln rm find perl; do ln -s "$(command -v "$tool")" "$scratch/bin/$tool"; done
 # A regular file in place of a parent directory also fails when run as root.
 touch "$scratch/file"
 jq_bin="$(command -v jq)"
@@ -81,7 +81,36 @@ for name in 1999-12-01 backup-old; do
   echo old >"$scratch/real-dir/hook-decisions.$name.jsonl"
   touch -t 199912010000 "$scratch/real-dir/hook-decisions.$name.jsonl"
 done
+perl -e '
+  for my $offset (60, -60) {
+    my $part = $offset > 0 ? 1 : 2;
+    my $path = "$ARGV[0].$part.jsonl";
+    open my $file, ">", $path or die $!;
+    my $mtime = time - 30 * 86400 + $offset;
+    utime $mtime, $mtime, $path or die $!;
+  }
+' "$scratch/real-dir/hook-decisions.1999-12-02"
 run_verdict "$log" jq allow
+test -e "$scratch/real-dir/hook-decisions.1999-12-02.1.jsonl"
+test ! -e "$scratch/real-dir/hook-decisions.1999-12-02.2.jsonl"
 test ! -e "$scratch/real-dir/hook-decisions.1999-12-01.jsonl"
 test -e "$scratch/real-dir/hook-decisions.backup-old.jsonl"
 printf 'PASS: a symlinked log folder is pruned, an undated file stays\n'
+
+# Two same-day rotations preserve the previous parts and both concurrent appends.
+log="$scratch/hook-decisions.jsonl"
+export HOOK_DECISIONS_TEST_CHECK_SIZE=1
+for part in 1 2; do
+  printf '{"timestamp":"%sT10:00:00.000Z","hookId":"part-%s"}\n' "$today" "$part" >"$log"
+  perl -e 'truncate $ARGV[0], 90_000_000 or die $!' "$log"
+  run_verdict "$log" jq allow &
+  first_pid=$!
+  run_verdict "$log" printf allow &
+  second_pid=$!
+  wait "$first_pid"
+  wait "$second_pid"
+  "$jq_bin" -es 'length == 2' "$log" >/dev/null
+  head -n 1 "$scratch/hook-decisions.$today.$part.jsonl" | grep -q "part-$part"
+done
+head -n 1 "$scratch/hook-decisions.$today.1.jsonl" | grep -q 'part-1'
+printf 'PASS: same-day rotations preserve both parts and both writers\n'

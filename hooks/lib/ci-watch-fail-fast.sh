@@ -20,7 +20,13 @@
 #   with no new check, because the first check can register before CI.
 #   While GitHub gives the same answer, the pause doubles from --interval
 #   (default 20) up to 120 seconds, or stays at a larger --interval (#2765).
-#   At a used-up hourly limit the watcher waits for the reset.
+#   At a used-up hourly limit the watcher waits for the reset that the headers
+#   of a refused call name (X-Ratelimit-Reset).
+#   Watchers of one user share their reads (#2825), in the private folder
+#   CI_WATCH_CACHE_DIR (default ~/.cache/agentbrew/ci-watch). A watcher takes a
+#   saved answer that is younger than its pause and new to it. Runs of one
+#   repository are read with one GraphQL query. The folder holds job names,
+#   states, IDs and links: no token and no log text.
 #   PR mode on github.com also listens for check suite events (gh event
 #   listen): while checks are pending, an event starts the next read at once,
 #   and with the same answer the pause is 300 seconds (#2768). No event
@@ -147,11 +153,130 @@ fi
 API_HOST="" API_REPO="$REPO"
 [[ "$REPO" != */*/* ]] || { API_HOST="${REPO%%/*}"; API_REPO="${REPO#*/}"; }
 
+now() { date +%s; }
+
+# The shared folder of this repository's saved answers. Its owner is the user,
+# its scope every watcher of this user on this machine. A watcher that cannot
+# make it private reads GitHub itself. CI_WATCH_CACHE_DIR can be a folder with
+# other files, so the watcher keeps to its own subfolder: only that one gets
+# mode 700, and only the watcher's file names go, a day after their last write.
+SHARE=""
+open_share() {
+  local root="${CI_WATCH_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/agentbrew/ci-watch}/ci-watch-shared" key
+  key="${API_HOST:-${GH_HOST:-github.com}}/$API_REPO"
+  [[ "$key" =~ ^[[:alnum:]_.:/-]+$ && "/$key/" != */../* ]] || return 0
+  (umask 077 && mkdir -p "$root/$key") 2>/dev/null || return 0
+  [ -O "$root" ] && [ ! -L "$root" ] && chmod 700 "$root" 2>/dev/null || return 0
+  find "$root" -type f -mtime +0 \( -name 'run-*.snap' -o -name 'run-*.meta' -o -name 'run-*.want' \
+    -o -name 'run-*.tmp' -o -name 'pr-*.snap' -o -name 'pr-*.tmp' -o -name owner \) -exec rm -f {} + 2>/dev/null
+  SHARE="$root/$key"
+}
+open_share
+
+# A saved answer is one file: "<epoch> <id>", then the answer. The epoch is the
+# start of its read. It is written aside and renamed, so a reader never sees
+# half of it. A slow reader never replaces a newer answer.
+save_answer() { # file epoch id answer
+  local saved
+  { read -r saved _ <"$1"; } 2>/dev/null
+  [[ ! "${saved:-}" =~ ^[0-9]+$ ]] || [ "$saved" -le "$2" ] || return 0
+  (umask 077 && printf '%s %s\n%s\n' "$2" "$3" "$4" >"$1.$3.tmp") 2>/dev/null &&
+    mv -f "$1.$3.tmp" "$1" 2>/dev/null
+}
+
+# Print "#saved <id>" and the answer of a file that is younger than $2 seconds
+# ("@T": read at the time T or later) and not the one this watcher read last ($3). $4 = 1 takes only an answer with
+# work still pending: a new watch never ends on another watcher's old result.
+take_answer() { # file max-age last-id need-pending
+  local epoch id body age
+  [ -f "$1" ] || return 1
+  { read -r epoch id && body="$(cat)"; } <"$1" 2>/dev/null || return 1
+  [[ "$epoch" =~ ^[0-9]+$ ]] || return 1
+  [ "$id" != "$3" ] || return 1
+  if [[ "$2" == @* ]]; then
+    [ "$epoch" -ge "${2#@}" ] || return 1
+  else
+    age=$(($(now) - epoch))
+    [ "$age" -ge 0 ] && [ "$age" -lt "$2" ] || return 1
+  fi
+  if [ "$4" = 1 ]; then
+    if [ "$MODE" = run ]; then [[ "$body" != *$'run\tstatus\tcompleted\t'* ]] || return 1
+    else [[ "$body" == *$'\tpending\t'* ]] || return 1
+    fi
+  fi
+  printf '#saved %s\n%s\n' "$id" "$body"
+}
+
+# Read GitHub for all watchers of one answer, or take what another one read.
+# One reader holds the lock. A reader that died, or is older than one pause, is
+# replaced. A failed read is never saved, and its lock is free for the backoff.
+share_read() { # file lock max-age last-id need-pending fetch...
+  local file="$1" lock="$2" age="$3" last="$4" pending="$5" owner since stale=20 out status=0 tries=0 id stamp
+  shift 5
+  id="$$.$RANDOM.$SECONDS"
+  if [ -z "$SHARE" ]; then
+    out="$("$@")" || { status=$?; printf '%s\n' "$out"; return "$status"; }
+    printf '#saved %s\n%s\n' "$id" "$out"
+    return 0
+  fi
+  [[ "$age" == @* ]] || [ "$age" -le 20 ] || stale=$age
+  while :; do
+    take_answer "$file" "$age" "$last" "$pending" && return 0
+    if (umask 077 && mkdir "$lock") 2>/dev/null; then break; fi
+    [ -d "$lock" ] || { SHARE=""; share_read "$file" "$lock" "$age" "$last" "$pending" "$@"; return; }
+    owner="" since=""
+    { read -r owner since <"$lock/owner"; } 2>/dev/null
+    tries=$((tries + 1))
+    if { [ -n "$since" ] && { ! kill -0 "$owner" 2>/dev/null || [ $(($(now) - since)) -ge "$stale" ]; }; } ||
+       { [ -z "$since" ] && [ "$tries" -ge 10 ]; }; then
+      tries=0
+      # A lock that cannot be removed waits like a held one: no busy loop.
+      rm -rf "$lock" 2>/dev/null && continue
+      SHARE=""
+      share_read "$file" "$lock" "$age" "$last" "$pending" "$@"
+      return
+    fi
+    /bin/sleep 0.2
+  done
+  echo "$$ $(now)" >"$lock/owner" 2>/dev/null
+  # Another reader can have saved its answer just before it freed the lock.
+  if ! take_answer "$file" "$age" "$last" "$pending"; then
+    stamp="$(now)"
+    if out="$("$@")"; then
+      save_answer "$file" "$stamp" "$id" "$out"
+      printf '#saved %s\n%s\n' "$id" "$out"
+    else
+      status=$?
+      printf '%s\n' "$out"
+    fi
+  fi
+  rm -rf "$lock"
+  return "$status"
+}
+
+# The body of a `gh api -i` answer: all after the first empty line.
+body_of() { awk 'body { print; next } /^\r?$/ { body = 1 }' <<<"$1"; }
+
+# A failed call keeps its headers on stdout: they name the limit's reset.
+api_read() { # gh api arguments
+  local out
+  out="$(gh api -i "$@" ${API_HOST:+--hostname "$API_HOST"})" || { printf '%s\n' "$out"; return 1; }
+  body_of "$out"
+}
+
+# The error text of a call, without the response headers of `gh api -i`: their
+# names hold "RateLimit" on every answer. The status line and Retry-After stay.
+without_headers() {
+  awk 'tolower($0) ~ /^http\// { head = 1; print; next }
+    head && /^\r?$/ { head = 0 }
+    !head || tolower($0) ~ /^retry-after:/' <<<"$1"
+}
+
 # A TLS or network error will not heal on retry: stop at once and name it.
 die_if_unreachable() { # gh-output
   local message cause
   message="$(sed -E "s@https?://[^[:space:]\"'<>]+@@g" <<<"$1")"
-  cause="$(grep -i -m 1 -E 'x509:|tls:[[:space:]]|dial tcp([[:space:]:]|$)|certificate (signed by unknown authority|has expired)|(^|[[:space:]:])(no such host|could not resolve|connection refused|network is unreachable|i/o timeout)([[:space:][:punct:]]|$)' <<<"$message")" || return 0
+  cause="$(grep -i -m 1 -E 'x509:|tls:[[:space:]]|dial tcp([[:space:]:]|$)|certificate (signed by unknown authority|has expired)|(^|[[:space:]:])(no such host|could not resolve (host(name)?|proxy)|connection refused|network is unreachable|i/o timeout)([[:space:][:punct:]]|$)' <<<"$message")" || return 0
   echo "ci-watch-fail-fast: gh cannot reach GitHub (TLS or network error): $cause" >&2
   echo "ci-watch-fail-fast: run this watcher outside the agent sandbox, where gh can verify GitHub's certificate." >&2
   exit 3
@@ -161,24 +286,134 @@ die_if_unreachable() { # gh-output
 # Job states are pass | fail | pending | skip. Run mode adds a status row.
 # The last column is the raw state, so a queued job that starts is a change.
 # Use "-" for an empty column: read joins two tabs and shifts the next one.
+view_run() {
+  gh run view "$TARGET" --repo "$REPO" --json jobs,status,headSha,conclusion -q '
+    (["run", "status", .status, ((.headSha | select(. != "")) // "-"), .conclusion] | @tsv),
+    (.jobs[] |
+    [.name,
+     (if .status != "completed" then "pending"
+      elif (.conclusion == "success") then "pass"
+      elif (.conclusion == "skipped" or .conclusion == "neutral") then "skip"
+      else "fail" end),
+     (.databaseId|tostring), .url, .status] | @tsv)'
+}
+
+# The same rows for many runs at once, each row behind its run ID.
+# shellcheck disable=SC2016 # $r and $s are jq variables.
+BATCH_ROWS='.data.nodes[] | select(.databaseId != null) | (.databaseId | tostring) as $r | .checkSuite as $s |
+  ([$r, "run", "status", ($s.status | ascii_downcase), (($s.commit.oid | select(. != "")) // "-"),
+    (($s.conclusion // "") | ascii_downcase)] | @tsv),
+  (if $s.checkRuns.pageInfo.hasNextPage then ([$r, "!more"] | @tsv) else empty end),
+  ($s.checkRuns.nodes[] |
+    [$r, .name,
+     (if .status != "COMPLETED" then "pending"
+      elif .conclusion == "SUCCESS" then "pass"
+      elif (.conclusion == "SKIPPED" or .conclusion == "NEUTRAL") then "skip"
+      else "fail" end),
+     (.databaseId | tostring), .detailsUrl, (.status | ascii_downcase)] | @tsv)'
+
+rows_of() { awk -F '\t' -v run="$1" '$1 == run { sub(/^[^\t]*\t/, ""); print }' <<<"$2"; }
+
+query_runs() { # quoted node IDs, comma separated
+  api_read graphql -f query="query { nodes(ids: [$1]) { ... on WorkflowRun { databaseId checkSuite { status conclusion commit { oid } checkRuns(first: 100, filterBy: {checkType: LATEST}) { pageInfo { hasNextPage } nodes { name status conclusion databaseId detailsUrl } } } } } }" -q "$BATCH_ROWS"
+}
+
+limited() { # stdout of the failed call
+  grep -qiE 'rate[ -]?limit|HTTP(/[0-9.]+)?[[:space:]]+429' <<<"$(without_headers "$1"$'\n'"$(cat "$GH_ERR")")"
+}
+
+# The node IDs without those that the error names. Their runs are forgotten
+# until a watcher asks again. Without a name, only this watcher's run is left.
+drop_nodes() { # quoted-ids error-text
+  local bad node meta left="$1"
+  bad="$(grep -oE "global id of '[[:alnum:]_=-]+'" <<<"$2" | cut -d "'" -f 2)"
+  if [ -z "$bad" ]; then printf '"%s"' "$NODE"; return; fi
+  for node in $bad; do
+    [ "$node" != "$NODE" ] || continue
+    left="${left//,\"$node\"/}"
+    for meta in ${SHARE:+"$SHARE"/run-*.meta}; do
+      [ "$(awk -F '\t' 'NR == 2 { print $1; exit }' "$meta" 2>/dev/null)" != "$node" ] || rm -f "$meta" "${meta%.meta}.want"
+    done
+  done
+  printf '%s' "$left"
+}
+
+# One GraphQL query for this run and each run that another watcher of this
+# repository asked for in the last 10 minutes. It saves their rows too. A run
+# that the query cannot give in full is read alone with `gh run view`.
+NODE=""
+read_runs() {
+  local ids="\"$NODE\"" want run since node out rows own count=1
+  for want in ${SHARE:+"$SHARE"/run-*.want}; do
+    [ -f "$want" ] || continue
+    run="${want##*/run-}"; run="${run%.want}"
+    [ "$run" != "$TARGET" ] && [ "$count" -lt 25 ] || continue
+    { read -r since <"$want"; } 2>/dev/null || continue
+    [[ "$since" =~ ^[0-9]+$ ]] && [ $(($(now) - since)) -lt 600 ] || continue
+    node="$(awk -F '\t' 'NR == 2 { print $1; exit }' "$SHARE/run-$run.meta" 2>/dev/null)"
+    [[ "$node" =~ ^[[:alnum:]_=-]+$ ]] || continue
+    ids="$ids,\"$node\""
+    count=$((count + 1))
+  done
+  if ! out="$(query_runs "$ids")"; then
+    # A rate limit goes back to the backoff.
+    limited "$out" && { printf '%s\n' "$out"; return 1; }
+    # GitHub names a node it cannot read. That run leaves the batches, and the
+    # query runs again without it. Any other fault asks for this run alone.
+    ids="$(drop_nodes "$ids" "$out$(cat "$GH_ERR")")"
+    if ! out="$(query_runs "$ids")"; then
+      limited "$out" && { printf '%s\n' "$out"; return 1; }
+      view_run
+      return
+    fi
+  fi
+  if [ -n "$SHARE" ]; then
+    while read -r run; do
+      [[ "$run" =~ ^[0-9]+$ ]] || continue
+      rows="$(rows_of "$run" "$out")"
+      [[ "$rows" == *'!more'* ]] || save_answer "$SHARE/run-$run.snap" "${stamp:-0}" "$$.$RANDOM.$run" "$rows"
+    done <<<"$(awk -F '\t' -v own="$TARGET" '$1 != own && !seen[$1]++ { print $1 }' <<<"$out")"
+  fi
+  own="$(rows_of "$TARGET" "$out")"
+  if [ -z "$own" ] || [[ "$own" == *'!more'* ]]; then view_run; return; fi
+  printf '%s\n' "$own"
+}
+
+# The run's node ID, workflow name, head and attempt, in one call.
+read_meta() {
+  api_read "repos/$API_REPO/actions/runs/$TARGET" -q '[.node_id, .name, .head_sha, (.run_attempt | tostring)] | @tsv'
+}
+
+read_checks() {
+  gh pr checks "$TARGET" --repo "$REPO" --json name,bucket,link,state -q '.[] |
+    [.name,
+     (if .bucket == "pass" then "pass" elif .bucket == "pending" then "pending"
+      elif .bucket == "skipping" then "skip" else "fail" end),
+     ((.link // "") | capture("/job/(?<id>[0-9]+)").id // "-"),
+     ((.link | select(. != "")) // "-"), .state] | @tsv'
+}
+
+# A saved answer counts while it is younger than the pause. After an event it
+# counts when its read started after the event arrived. A pull request answer
+# is saved for the head that this watch started on: a watch of a new head never
+# takes the answer of an old one. Without a head, the watcher reads itself.
+LAST_ID=""
+WOKE_AT=""
+PR_HEAD=""
 snapshot() {
-  if [ "$MODE" = run ]; then
-    gh run view "$TARGET" --repo "$REPO" --json jobs,status,headSha,conclusion -q '
-      (["run", "status", .status, ((.headSha | select(. != "")) // "-"), .conclusion] | @tsv),
-      (.jobs[] |
-      [.name,
-       (if .status != "completed" then "pending"
-        elif (.conclusion == "success") then "pass"
-        elif (.conclusion == "skipped" or .conclusion == "neutral") then "skip"
-        else "fail" end),
-       (.databaseId|tostring), .url, .status] | @tsv)'
+  local age="$PAUSE" first=0
+  [ -n "$LAST_ID" ] || first=1
+  [ -z "$WOKE_AT" ] || age="@$WOKE_AT"
+  if [ "$MODE" = pr ]; then
+    [[ "$PR_HEAD" =~ ^[[:alnum:]]+$ ]] || SHARE=""
+    share_read "$SHARE/pr-$TARGET-$PR_HEAD.snap" "$SHARE/pr-$TARGET-$PR_HEAD.lock" "$age" "$LAST_ID" "$first" read_checks
+  elif [ -z "$NODE" ]; then
+    share_read "$SHARE/run-$TARGET.snap" "$SHARE/runs.lock" "$age" "$LAST_ID" "$first" view_run
   else
-    gh pr checks "$TARGET" --repo "$REPO" --json name,bucket,link,state -q '.[] |
-      [.name,
-       (if .bucket == "pass" then "pass" elif .bucket == "pending" then "pending"
-        elif .bucket == "skipping" then "skip" else "fail" end),
-       ((.link // "") | capture("/job/(?<id>[0-9]+)").id // "-"),
-       ((.link | select(. != "")) // "-"), .state] | @tsv'
+    # Renamed into place: a half-written file would drop the run from a batch.
+    [ -z "$SHARE" ] || { (umask 077 && now >"$SHARE/run-$TARGET.$$.tmp") &&
+      mv -f "$SHARE/run-$TARGET.$$.tmp" "$SHARE/run-$TARGET.want"; } 2>/dev/null
+    share_read "$SHARE/run-$TARGET.snap" "$SHARE/runs.lock" "$age" "$LAST_ID" "$first" read_runs
   fi
 }
 
@@ -264,37 +499,53 @@ trap 'stop_listener; clear_watch; rm -f "$GH_ERR" ${EVENTS:+"$EVENTS"}' EXIT
 
 START=$SECONDS
 
-# Seconds until the used-up hourly limit resets; fails when quota is left.
-# The limit read itself costs no quota.
-seconds_to_reset() {
-  local resource=core reset
-  [ "$MODE" = run ] || resource=graphql
-  reset="$(gh api rate_limit -q ".resources.$resource | select(.remaining == 0) | .reset" ${API_HOST:+--hostname "$API_HOST"} 2>/dev/null)" || return 1
-  [[ "$reset" =~ ^[0-9]+$ ]] || return 1
+# The reset time of the used-up limit that these response headers name.
+reset_in_headers() {
+  awk '{ line = tolower($0); sub(/\r$/, "", line) }
+    line ~ /^x-ratelimit-remaining:[[:space:]]*0$/ { empty = 1 }
+    line ~ /^x-ratelimit-reset:[[:space:]]*[0-9]+$/ { sub(/.*:[[:space:]]*/, "", line); reset = line }
+    END { if (!empty || reset == "") exit 1; print reset }' <<<"$1"
+}
+
+# Seconds until the used-up hourly limit resets; fails when quota is left. The
+# headers of the refused call name it. `gh pr checks` and `gh run view` show no
+# headers, so one more call on the same limit (refused too, at no cost) does.
+# `gh api rate_limit` is not used: it can disagree with the refusals (#2825).
+seconds_to_reset() { # text-of-the-refused-call
+  local headers="$1" reset
+  if ! grep -qi '^x-ratelimit-remaining:' <<<"$headers"; then
+    if [ "$MODE" = run ]; then
+      headers="$(gh api -i "repos/$API_REPO" ${API_HOST:+--hostname "$API_HOST"} 2>/dev/null)"
+    else
+      headers="$(gh api -i graphql -f query='query { viewer { login } }' ${API_HOST:+--hostname "$API_HOST"} 2>/dev/null)"
+    fi
+  fi
+  reset="$(reset_in_headers "$headers")" || return 1
   # One second more: a read at the reset second can still be refused.
-  reset=$((reset - $(date +%s) + 1))
+  reset=$((reset - $(now) + 1))
   [ "$reset" -gt 0 ] && echo "$reset"
 }
 
 # Keep throttled reads out of the ordinary error count. Each successful
 # read starts the next one at GitHub's one-minute fallback again.
 read_with_backoff() {
-  local delay=60 wait_for remaining error retry_after reset_in note
+  local delay=60 wait_for remaining error text retry_after reset_in note
   until GH_OUTPUT="$("$@" 2>"$GH_ERR")"; do
     error="$(cat "$GH_ERR")${GH_OUTPUT:+$'\n'$GH_OUTPUT}"
-    die_if_unreachable "$error"
+    text="$(without_headers "$error")"
+    die_if_unreachable "$text"
     # GraphQL (gh pr checks) names the hourly limit without an HTTP status.
-    if ! grep -qiE 'API rate limit (already )?exceeded' <<<"$error" &&
-       ! grep -qiE 'HTTP(/[0-9.]+)?[[:space:]]+429([^0-9]|$)' <<<"$error" &&
-       ! { grep -qiE 'HTTP(/[0-9.]+)?[[:space:]]+403([^0-9]|$)' <<<"$error" &&
-           grep -qiE 'rate[ -]?limit|retry-after:' <<<"$error"; }; then
-      GH_OUTPUT="$error"
+    if ! grep -qiE 'API rate limit (already )?exceeded' <<<"$text" &&
+       ! grep -qiE 'HTTP(/[0-9.]+)?[[:space:]]+429([^0-9]|$)' <<<"$text" &&
+       ! { grep -qiE 'HTTP(/[0-9.]+)?[[:space:]]+403([^0-9]|$)' <<<"$text" &&
+           grep -qiE 'rate[ -]?limit|retry-after:' <<<"$text"; }; then
+      GH_OUTPUT="$text"
       return 1
     fi
 
     wait_for=$delay
     note=""
-    if reset_in="$(seconds_to_reset)"; then
+    if reset_in="$(seconds_to_reset "$error")"; then
       wait_for=$reset_in
       note=" until the reset of the hourly limit"
     fi
@@ -338,11 +589,16 @@ start_listener() {
 # The pause of a pending read: up to $1 seconds, ended early by an event. If
 # the listener dies, sleep on to the pause without events ($2 seconds).
 WOKEN=0
+EVENT_AT=""
+arrival_of() { # file: its last write, GNU or BSD stat
+  stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || now
+}
 pause_for() {
   local left="$1" normal="$2" slept=0 step
   WOKEN=0
   while [ -n "$LISTENER" ] && [ "$left" -gt 0 ]; do
     if [ -s "$EVENTS" ]; then
+      EVENT_AT="$(arrival_of "$EVENTS")"
       : >"$EVENTS"
       WOKEN=1
       return
@@ -363,15 +619,21 @@ pause_for() {
 
 # Receipt: the target this watcher actually resolved. It is also the
 # preflight: a TLS or network error stops here, before the start line.
+PAUSE=$INTERVAL
+WORKFLOW=""
 if [ "$MODE" = run ]; then
-  read_with_backoff gh run view "$TARGET" --repo "$REPO" --json workflowName,headSha,attempt \
-    -q '"workflow=\(.workflowName) head=\(.headSha) attempt=\(.attempt)"' || GH_OUTPUT=""
-  RECEIPT="run=$TARGET $GH_OUTPUT"
+  RECEIPT="run=$TARGET "
+  if read_with_backoff share_read "$SHARE/run-$TARGET.meta" "$SHARE/run-$TARGET.meta.lock" "$INTERVAL" "" 0 read_meta; then
+    IFS=$'\t' read -r NODE WORKFLOW head_sha attempt <<<"$(sed 1d <<<"$GH_OUTPUT")"
+    [[ "$NODE" =~ ^[[:alnum:]_=-]+$ ]] || NODE=""
+    [ -z "$NODE" ] || RECEIPT="run=$TARGET workflow=$WORKFLOW head=$head_sha attempt=$attempt"
+  fi
   if [ "$REST" = 0 ] && [ "$REPO" = "$(origin_repo)" ]; then
     watch_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || watch_dir=""
   fi
 else
   read_with_backoff gh pr view "$TARGET" --repo "$REPO" --json headRefOid -q .headRefOid || GH_OUTPUT=""
+  PR_HEAD="$GH_OUTPUT"
   RECEIPT="pr=$TARGET head=$GH_OUTPUT"
 fi
 echo "ci-watch-fail-fast: repo=$REPO $RECEIPT mode=$([ "$REST" = 1 ] && echo rest || echo first-failure)"
@@ -381,7 +643,6 @@ LAST_ALL_PASS=""
 WAITED=0 # 1 once a read found no checks at all
 SEEN=$'\n'
 GREW=0 # when the PR last listed a new check
-PAUSE=$INTERVAL
 MAX_PAUSE=$((INTERVAL > 120 ? INTERVAL : 120))
 PREVIOUS=""
 # With events, a slow poll every 5 minutes is enough while checks run.
@@ -390,6 +651,12 @@ start_listener
 while :; do
   read_ok=1
   read_with_backoff snapshot || read_ok=0
+  if [ "$read_ok" = 1 ]; then
+    LAST_ID="${GH_OUTPUT%%$'\n'*}"
+    LAST_ID="${LAST_ID#'#saved '}"
+    if [[ "$GH_OUTPUT" == *$'\n'* ]]; then GH_OUTPUT="${GH_OUTPUT#*$'\n'}"; else GH_OUTPUT=""; fi
+    WOKE_AT=""
+  fi
   # gh fails on a PR that has no check run yet. That is a queue, not a fault.
   if [ "$read_ok" = 0 ] && [ "$MODE" = pr ] && [ $((SECONDS - START)) -lt "$NO_CHECKS_GRACE" ] &&
      [[ "$GH_OUTPUT" == *"no checks reported on the "* ]]; then
@@ -466,7 +733,8 @@ while :; do
       if [ "$MODE" = run ] || { [ "$LAST_ALL_PASS" = "$total" ] &&
            { [ "$WAITED" = 0 ] || [ $((SECONDS - GREW)) -ge "$CHECKS_SETTLE" ]; }; }; then
         if [ "$MODE" = run ]; then
-          wf="$(gh run view "$TARGET" --repo "$REPO" --json workflowName -q .workflowName 2>/dev/null)"
+          wf="$WORKFLOW"
+        [ -n "$wf" ] || wf="$(gh run view "$TARGET" --repo "$REPO" --json workflowName -q .workflowName 2>/dev/null)"
           echo "Run ${wf:-CI} ($TARGET) completed with 'success'"
         else
           echo "All $total checks on PR $TARGET passed."
@@ -504,5 +772,5 @@ while :; do
     sleep "$((wait_for < remaining ? wait_for : remaining))"
   fi
   # The read after an event can lag behind it: do not take it as unchanged.
-  [ "$WOKEN" = 0 ] || PREVIOUS=""
+  [ "$WOKEN" = 0 ] || { PREVIOUS=""; WOKE_AT="$EVENT_AT"; }
 done

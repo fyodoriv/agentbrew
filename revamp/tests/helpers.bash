@@ -1004,11 +1004,11 @@ check_careerbrew_uses_restic() (
   cd "$t" || return 2
   export HOME="$t/home" PATH="$t/bin:$PATH" CAREERBREW_HOME="$t/vault" CAREERBREW_KEY_FILE="$t/pw"
   export RESTIC_REPOSITORY="$t/repo" RESTIC_PASSWORD_FILE="$t/pw"
-  export UV_NO_SYNC=1 UV_PYTHON_DOWNLOADS=never
+  export UV_NO_SYNC=1 UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT="$t/uv-env"
   # The recorder proves dispatch even if the program later rejects its empty response.
   env -u BASH_ENV -u ENV "${backup[@]}" >/dev/null 2>&1 || true
   grep -qsE '(^| )backup( |$)' "$t/bin/restic.calls" ||
-    { red "the careerbrew backup command (${backup[*]}) never runs restic backup"; return; }
+    { red "the careerbrew command never runs restic backup (${backup[*]})"; return; }
 )
 
 # -- X11: commit-msg hook.

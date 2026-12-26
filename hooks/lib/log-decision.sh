@@ -34,9 +34,8 @@
 # checkout (hooks/checks sits beside this lib; a deployed tree has none) is a
 # test or a hand run, not a chat, so it writes no row.
 #
-# Daily rotation: the first write of a UTC day moves a file that starts on an
-# earlier day to hook-decisions.<today>.jsonl, and deletes rotated files that
-# had no write for over 30 days. Readers read the live and the rotated files.
+# Rotate on a new UTC day or at 90 MB. Same-day rotations use numbered parts.
+# Delete archives with no write for over 30 days. Readers read both forms.
 # The native writer (rust/agentbrew-hook/src/native.rs) does the same.
 
 set -euo pipefail
@@ -60,18 +59,45 @@ __ensure_log_dir() {
 }
 
 # Rotate before an append. $1 is the timestamp of the row. Never fails.
-# A normal write costs one builtin read and no process.
 __rotate_log() {
-  local today="${1%%T*}" first="" rotated name
+  local today="${1%%T*}" first="" bytes name
+  local limit=90000000
   [ -n "$today" ] && [ -s "$__LOG_FILE" ] && [ ! -L "$__LOG_FILE" ] || return 0
   IFS= read -r first 2>/dev/null <"$__LOG_FILE" || true
-  [[ "$first" != '{"timestamp":"'"$today"* ]] || return 0
-  rotated="${__LOG_FILE%.jsonl}.$today.jsonl"
-  # A hard link never replaces a file, so of two hooks at once only one rotates.
-  [ ! -e "$rotated" ] && ln "$__LOG_FILE" "$rotated" 2>/dev/null || return 0
-  rm -f "$__LOG_FILE" 2>/dev/null || true
+  if [[ "$first" == '{"timestamp":"'"$today"* ]]; then
+    if [[ "$OSTYPE" == darwin* ]]; then
+      bytes="$(stat -f %z "$__LOG_FILE" 2>/dev/null)" || return 0
+    else
+      bytes="$(stat -c %s "$__LOG_FILE" 2>/dev/null)" || return 0
+    fi
+    [ "$bytes" -ge "$limit" ] || return 0
+  fi
+  # Lock the file itself. Another writer may have moved it while we waited.
+  perl -MFcntl=:flock -e '
+    use strict;
+    my ($path, $today, $limit) = @ARGV;
+    open my $file, "<", $path or exit 1;
+    flock $file, LOCK_EX or exit 1;
+    my @open = stat $file;
+    my @live = lstat $path;
+    exit 1 unless @open && @live && -f _ && $live[7]
+        && $open[0] == $live[0] && $open[1] == $live[1];
+    my $prefix = qq({"timestamp":"$today);
+    read $file, my $first, length($prefix);
+    my $same_day = defined($first) && $first eq $prefix;
+    exit 1 if $same_day && $live[7] < $limit;
+    (my $stem = $path) =~ s/\.jsonl$//;
+    my $part = 0;
+    my $archive = "$stem.$today.jsonl";
+    while ($same_day || lstat $archive) {
+        $same_day = 0;
+        $archive = "$stem.$today." . ++$part . ".jsonl";
+    }
+    exit(rename($path, $archive) ? 0 : 1);
+  ' "$__LOG_FILE" "$today" "$limit" 2>/dev/null || return 0
   name="${__LOG_FILE##*/}"
-  find "$__LOG_DIR/" -maxdepth 1 -name "${name%.jsonl}.[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].jsonl" -mtime +30 -delete 2>/dev/null || true
+  local dated="${name%.jsonl}.[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
+  find "$__LOG_DIR/" -maxdepth 1 -type f \( -name "$dated.jsonl" -o -name "$dated.[0-9]*.jsonl" ! -name "$dated.*[!0-9]*.jsonl" \) -mtime +30 -delete 2>/dev/null || true
 }
 
 __log_off() {

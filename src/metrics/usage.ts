@@ -167,14 +167,14 @@ function parseHookRow(line: string, sinceMs: number): HookRow | undefined {
   }
 }
 
-/** The live hook log and each rotated `<name>.<date>.jsonl` with a write inside the window. */
+/** The live log and the dated archives or numbered parts in the window. */
 function hookLogFiles(path: string, sinceMs: number): string[] {
   const dir = dirname(path);
   if (!existsSync(dir)) return [];
   const live = basename(path);
   const stem = `${basename(path, ".jsonl")}.`;
   return readdirSync(dir)
-    .filter((name) => name.startsWith(stem) && /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name.slice(stem.length)))
+    .filter((name) => name.startsWith(stem) && /^\d{4}-\d{2}-\d{2}(\.\d+)?\.jsonl$/.test(name.slice(stem.length)))
     .filter((name) => (statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0) >= sinceMs)
     .concat(existsSync(path) ? [live] : [])
     .map((name) => join(dir, name));

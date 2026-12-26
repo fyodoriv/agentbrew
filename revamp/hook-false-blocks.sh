@@ -21,7 +21,7 @@
 # Row reasons can hold commands and paths. They stay on this Mac: only the count is sent.
 #
 # Files (each can be moved for a test):
-#   REVAMP_HOOK_LOG          ~/.cache/agentbrew/hook-decisions.jsonl, and its rotated hook-decisions.<date>.jsonl
+#   REVAMP_HOOK_LOG          ~/.cache/agentbrew/hook-decisions.jsonl, its dated archives and numbered parts
 #   REVAMP_HOOK_REPORT_ONLY  ~/.config/agentbrew/hook-report-only.tsv   hook, since, until (verdict.sh reads it)
 #   REVAMP_HOOK_MARKS        ~/.local/state/revamp/hook-block-marks.tsv  id, hook, mark, by, date (the last line per id decides)
 #

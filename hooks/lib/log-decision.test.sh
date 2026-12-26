@@ -7,7 +7,7 @@ trap 'rm -rf "$scratch"' EXIT
 export HOOK_REPORT_ONLY_FILE=/dev/null
 mkdir "$scratch/bin"
 ln -s "$(command -v date)" "$scratch/bin/date"
-for tool in mkdir ln rm find; do ln -s "$(command -v "$tool")" "$scratch/bin/$tool"; done
+for tool in mkdir ln rm find stat perl; do ln -s "$(command -v "$tool")" "$scratch/bin/$tool"; done
 # A regular file in place of a parent directory also fails when run as root.
 touch "$scratch/file"
 jq_bin="$(command -v jq)"
@@ -85,3 +85,20 @@ run_verdict "$log" jq allow
 test ! -e "$scratch/real-dir/hook-decisions.1999-12-01.jsonl"
 test -e "$scratch/real-dir/hook-decisions.backup-old.jsonl"
 printf 'PASS: a symlinked log folder is pruned, an undated file stays\n'
+
+# Two same-day rotations preserve the previous parts and both concurrent appends.
+log="$scratch/hook-decisions.jsonl"
+for part in 1 2; do
+  printf '{"timestamp":"%sT10:00:00.000Z","hookId":"part-%s"}\n' "$today" "$part" >"$log"
+  perl -e 'truncate $ARGV[0], 90_000_000 or die $!' "$log"
+  run_verdict "$log" jq allow &
+  first_pid=$!
+  run_verdict "$log" printf allow &
+  second_pid=$!
+  wait "$first_pid"
+  wait "$second_pid"
+  "$jq_bin" -es 'length == 2' "$log" >/dev/null
+  head -n 1 "$scratch/hook-decisions.$today.$part.jsonl" | grep -q "part-$part"
+done
+head -n 1 "$scratch/hook-decisions.$today.1.jsonl" | grep -q 'part-1'
+printf 'PASS: same-day rotations preserve both parts and both writers\n'

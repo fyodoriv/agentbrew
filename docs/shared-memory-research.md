@@ -116,6 +116,7 @@ clear or a compaction, which drop the earlier text.
 - A profile delivered at new-chat startup leaves one empty local receipt in
   `~/.local/state/agentbrew/memory-profile-receipts/`. G16 counts that receipt
   or a direct call that returns a valid profile before the second user prompt.
+  AgentsView rows that only carry tool results do not count as prompts.
   Each eligible Claude Code chat counts once over the last 14 days. Run
   `python3 -I revamp/memory-at-start.py` from the checkout to see the percentage
   and sample size.

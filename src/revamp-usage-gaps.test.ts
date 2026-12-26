@@ -272,6 +272,31 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     }
   });
 
+  it("counts a first-turn profile when another tool runs first", () => {
+    const db = join(home, ".agentsview/sessions.db");
+    execFileSync("sqlite3", [db], {
+      input: `insert into messages values ('c7', 'user', 0, 'first prompt', 'user'),
+        ('c7', 'assistant', 1, 'tool call', 'assistant'), ('c7', 'user', 2, '', 'user');
+        insert into tool_calls values ('c7', 'Read', null, 'ok', 'earlier-tool');
+        insert into tool_result_events values ('c7', '', 'tool output', 'earlier-tool', 1);
+        update tool_result_events set tool_call_message_ordinal = 3 where tool_use_id = 'c7';`,
+    });
+    try {
+      const coverage = execFileSync("python3", ["-I", join(root, "revamp/memory-at-start.py")], {
+        encoding: "utf8",
+        env: { ...process.env, HOME: home },
+      });
+      expect(coverage.trim()).toBe("100.0 1000");
+    } finally {
+      execFileSync("sqlite3", [db], {
+        input: `delete from messages where session_id = 'c7';
+          delete from tool_calls where tool_use_id = 'earlier-tool';
+          delete from tool_result_events where tool_use_id = 'earlier-tool';
+          update tool_result_events set tool_call_message_ordinal = 2 where tool_use_id = 'c7';`,
+      });
+    }
+  });
+
   it("counts the hook blocks in rotated logs, and needs rows back to the window start", () => {
     const before = readFileSync(hookLog, "utf-8");
     const rotated = join(dirname(hookLog), "hook-decisions.2026-01-01.jsonl");

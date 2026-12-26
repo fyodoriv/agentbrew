@@ -27,6 +27,8 @@ def main():
         ).fetchone()
         if not fresh:
             return 1
+        # AgentsView stores Claude tool outputs separately from message text.
+        # A row carrying only a tool result has no prompt text.
         chats = db.execute("""
             select s.id, exists (
                 select 1 from tool_calls t
@@ -38,6 +40,7 @@ def main():
                 and not exists (
                     select 1 from messages m
                     where m.session_id = s.id and m.role = 'user' and m.source_type = 'user'
+                    and length(trim(m.content, ' ' || char(9, 10, 13))) > 0
                     and m.ordinal < e.tool_call_message_ordinal
                     limit 1 offset 1
                 )

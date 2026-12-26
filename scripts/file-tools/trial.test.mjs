@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { measure, report, run, slotDirectory, summary } from "./trial.mjs";
-import { withWorker } from "./worker.mjs";
+import { attemptTask, measure, report, run, slotDirectory, summary } from "./trial.mjs";
+
 
 const start = Date.parse("2026-12-27T15:00:00Z");
 const usage = { input_tokens: 5, cache_read_input_tokens: 3, cache_creation_input_tokens: 2 };
@@ -17,8 +17,7 @@ function scratch(t) {
 
 test("clones share reservations and damaged results never count as savings", (t) => {
   const home = scratch(t);
-  const slots = slotDirectory(home);
-  assert.equal(slots, join(home, ".cache/agentbrew/file-tools-trial/slots"));
+  const slots = home;
   let calls = 0;
   const attempt = ({ tools }, i) => {
     calls++;
@@ -51,95 +50,37 @@ test("clones share reservations and damaged results never count as savings", (t)
   assert.equal(summary(report(slots))[0].savedPercent, null);
 });
 
-test("no Claude launch on missing isolation or unverified fresh sign-in", () => {
-  for (const failure of ["run", "mkdir", "login", "status", "wrong-config"]) {
-    let ran = false;
-    const fake = (cmd, args, opts) => {
-      assert.equal(cmd, "docker");
-      assert.deepEqual(Object.keys(opts.env).sort(), ["DOCKER_CONFIG", "HOME", "PATH", "TMPDIR"]);
-      assert.ok(existsSync(opts.env.HOME));
-      assert.ok(!args.includes("-p"));
-      if (args.includes(failure)) return { status: 1 };
-      if (args[0] === "run") {
-        assert.ok(args.includes("--read-only"));
-        assert.ok(!args.includes("--volume"));
-        return { status: 0, stdout: "a".repeat(64) };
-      }
-      return {
-        status: 0,
-        stdout: JSON.stringify({ loggedIn: true, authMethod: "claude.ai", configDirectory: "/different" }),
-      };
-    };
-    assert.throws(() =>
-      withWorker(() => {
-        ran = true;
-      }, fake),
-    );
-    assert.equal(ran, false);
+test("changing HOME cannot buy another set of slots", t => {
+  const previous=process.env.HOME;
+  const slots=slotDirectory();
+  try {
+    process.env.HOME=scratch(t);
+    assert.equal(slotDirectory(),slots);
+    assert.equal(slots,join(userInfo().homedir,".cache/agentbrew/file-tools-trial/slots"));
+  }finally{
+    if(previous===undefined)delete process.env.HOME;
+    else process.env.HOME=previous;
   }
 });
 
-function gitOutput(args) {
-  if (args.includes("write-tree")) return { status: 0, stdout: "a".repeat(40) };
-  if (args.includes("ls-tree")) return { status: 0, stdout: `100644 blob ${"b".repeat(40)}\tsample.txt\0` };
-  if (args.includes("cat-file")) return { status: 0, stdout: "apple\nfig\npear\n" };
-  return { status: 0, stdout: "" };
-}
-
-test("verified worker initializes a fresh repository and restricts Claude", () => {
-  const seen = [];
-  let clientHome;
-  withWorker(
-    (attempt) => {
-      const row = attempt({ task: "sort", tools: "Bash" }, 0);
-      assert.equal(row.pass, true);
-      assert.equal(row.usage.input_tokens, 5);
-    },
-    (cmd, args, { env }) => {
-      assert.equal(cmd, "docker");
-      clientHome = env.HOME;
-      seen.push(args[0]);
-      if (args[0] === "run") return { status: 0, stdout: "a".repeat(64) };
-      if (args[0] === "rm") return { status: 0 };
-      assert.deepEqual(args.slice(5, 11), [
-        "/usr/bin/env",
-        "-i",
-        "PATH=/usr/local/bin:/usr/bin:/bin",
-        "HOME=/trial/home",
-        "CLAUDE_CONFIG_DIR=/trial/config",
-        "TMPDIR=/trial/tmp",
-      ]);
-      if (args.includes("status"))
-        return {
-          status: 0,
-          stdout: JSON.stringify({ loggedIn: true, authMethod: "claude.ai", configDirectory: "/trial/config" }),
-        };
-      if (args.includes("git")) return gitOutput(args);
-      if (args.includes("init")) assert.match(args.join(" "), /git init/);
-      if (args.includes("-p")) {
-        assert.equal(args[3], "/trial/repo-0");
-        for (const flag of ["--safe-mode", "--strict-mcp-config", "--no-session-persistence"])
-          assert.ok(args.includes(flag));
-        assert.equal(JSON.parse(args.at(-1)).disableAllHooks, true);
-        assert.equal(args[args.indexOf("--tools") + 1], "Bash");
-        assert.equal(args[args.indexOf("--model") + 1], "sonnet");
-        assert.equal(args[args.indexOf("--effort") + 1], "medium");
-        return {
-          status: 0,
-          stdout: JSON.stringify({
-            session_id: randomUUID(),
-            usage,
-            num_turns: 2,
-            is_error: false,
-            subtype: "success",
-          }),
-        };
-      }
-      return { status: 0, stdout: "" };
-    },
-  );
-  assert.equal(seen.at(-1), "rm");
-  assert.equal(existsSync(clientHome), false);
+test("each arm uses a fresh Git repository and the normal Claude CLI",()=>{
+  const repos=new Set();
+  for (const tools of ["default","Bash","Bash,Read"]){
+    const result=attemptTask({task:"sort",tools},(cmd,args,{cwd,input})=>{
+      assert.equal(cmd,"claude");
+      assert.deepEqual(args,["-p","--model","claude-sonnet-5-6","--effort","medium","--setting-sources","","--strict-mcp-config","--no-session-persistence","--output-format","json",...(tools==="default"?[]:["--tools",tools])]);
+      assert.ok(existsSync(join(cwd,".git")));
+      assert.match(input,/Sort lines/);
+      assert.equal(readFileSync(join(cwd,"sample.txt"),"utf8"),"pear\napple\nfig\n");
+      repos.add(cwd);
+      writeFileSync(join(cwd,"sample.txt"),"apple\nfig\npear\n");
+      return {status:0,stdout:JSON.stringify({session_id:randomUUID(),usage,num_turns:2,is_error:false,subtype:"success"})};
+    });
+    assert.equal(result.pass,true);
+    assert.equal(result.replayed,true);
+  }
+  assert.equal(repos.size,3);
+  for(const repo of repos)assert.equal(existsSync(repo),false);
 });
 
 test("interruption consumes a slot and leaves no invented counters", (t) => {
@@ -157,6 +98,6 @@ test("interruption consumes a slot and leaves no invented counters", (t) => {
     return { pass: true, replayed: true, ms: 1, usage, num_turns: 1 };
   });
   assert.equal(calls, 29);
-  assert.equal(report(slotDirectory(home))[0].uncached, null);
+  assert.equal(report(home)[0].uncached, null);
   assert.throws(() => measure({ usage: { input_tokens: 1 }, num_turns: 1 }), /Incomplete/);
 });

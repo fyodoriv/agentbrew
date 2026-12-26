@@ -7,7 +7,9 @@ import { expect, test } from "vitest";
 function launch(tool: string, limit?: string) {
   const bin = mkdtempSync(join(tmpdir(), "worker-"));
   try {
-    writeFileSync(join(bin, tool), '#!/bin/sh\nprintf "%s\\n" "$BASH_MAX_OUTPUT_LENGTH" "$@"\nexit 7\n', { mode: 0o755 });
+    writeFileSync(join(bin, tool), '#!/bin/sh\nprintf "%s\\n" "$BASH_MAX_OUTPUT_LENGTH" "$@"\nexit 7\n', {
+      mode: 0o755,
+    });
     return spawnSync("/bin/sh", ["revamp/bin/limited-worker", tool, "two words", "*"], {
       env: { PATH: bin, BASH_MAX_OUTPUT_LENGTH: limit },
       encoding: "utf8",

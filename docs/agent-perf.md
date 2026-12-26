@@ -485,19 +485,32 @@ Print the schedule without starting an agent.
 node scripts/file-tools/trial.mjs
 ```
 
-Use a dedicated, disposable worker with no private files, projects,
-plugins or other sessions. Give it only its authorized Claude plan login.
-Check that the Bash sandbox works and the worker cannot reach private
-files. The scratch directory alone does not isolate reads. Do not run on
-the owner's live setup.
+Build the disposable Linux image from the Dockerfile alone. Use the
+local Docker engine. The runner gives its Docker client a clean home
+and config, so it needs the default local socket.
+
+```sh
+docker build -t agentbrew-file-trial - < scripts/file-tools/Dockerfile
+```
 
 After 10:00 Toronto time on 27 December 2026, the coordinator can run
-`node scripts/file-tools/trial.mjs --run` in that worker. The date check
-uses the same instant in UTC. Use one checkout and one operator for this
-pilot. The Git common directory holds a private reservation per attempt
-under `agentbrew-2849-pilot`. Resume with the same command there. Do not
-clear reservations or launch from a second clone. An interrupted slot
-counts toward the cap. A missing result prevents a savings claim.
+`node scripts/file-tools/trial.mjs --run` from an interactive terminal.
+The worker has no host mounts. It starts with a read-only root, temporary
+storage, a fresh home and an explicit environment allowlist. It creates
+a Git repository from synthetic input for each attempt. Each invocation
+uses a fresh [Claude configuration directory](https://code.claude.com/docs/en/authentication)
+and one interactive `claude auth login`. The runner checks the login
+method and directory before any model call. If sign-in fails, stop.
+Never copy an existing login. The worker is removed at exit and its
+lifetime is capped at two hours.
+
+All clones under one coordinator account share
+`~/.cache/agentbrew/file-tools-trial/slots`. Keep this directory intact.
+An exclusive reservation consumes a slot before each attempt. A rename
+publishes its result. Resume with the same command. Use
+`node scripts/file-tools/trial.mjs --report` to read the table without
+signing in. Unfinished slots count as failed with missing numbers.
+Missing usage prevents a savings claim.
 
 The [Claude CLI](https://code.claude.com/docs/en/cli-reference) runs
 Sonnet at medium effort with default tools, Bash alone or Bash plus Read.
@@ -506,7 +519,8 @@ Order rotates by task. Each attempt gets fresh input and an exact output
 check. An extra file or failed process fails the task. No model response
 or command transcript goes into the results.
 
-Input includes uncached, cache-read and cache-creation tokens. Steps are
+Each row and arm reports new input, cache reads and cache writes
+separately. Input is their sum. Steps are
 CLI turns. Time is elapsed milliseconds. Compare each arm's input total
 with default tools. Review the individual failures as well as the totals.
 The call cap allows one paired pass, short of the requested repetitions.

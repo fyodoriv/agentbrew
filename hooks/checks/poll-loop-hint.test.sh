@@ -43,8 +43,10 @@ run_block() {
   err="$(jq -nc --arg cmd "$cmd" --arg ms "$ms" \
     '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:({command:$cmd} + (if $ms == "" then {} else {timeout:($ms|tonumber)} end))}' |
     bash "$SCRIPT" 2>&1 >/dev/null)" || rc=$?
-  if [ "$rc" = 2 ] && [[ "$err" == *"timeout to 60000 ms or less"* && "$err" == *"run_in_background: true"* &&
-    "$err" == *"ci-watch-fail-fast.sh"* && "$err" == *"No step ran"* && "$err" == *"wait separately"* &&
+  local lib
+  lib="$(cd "$(dirname "$SCRIPT")" && pwd)/../lib"
+  if [ "$rc" = 2 ] && [ "${#err}" -lt 400 ] && [[ "$err" == *"timeout to 60000 ms or less"* && "$err" == *"run_in_background: true"* &&
+    "$err" == *"bash $lib/ci-watch-fail-fast.sh <run-id>"* && "$err" == *"No step ran"* && "$err" == *"wait separately"* &&
     "$err" != *"$cmd"* ]]; then
     PASS=$((PASS + 1))
   else

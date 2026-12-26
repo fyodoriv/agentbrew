@@ -4,7 +4,7 @@ Edit sources and skill symlink targets from `agentbrew status --verbose`. Previe
 
 ## Shared memory
 
-If the profile is unavailable, call `memory_bootstrap_profile`. Use `memory_search` before context decisions and, once, a third fix try. Save once with `memory_commit_session`. On explicit unknown-tool replies only, try `get_bootstrap_profile` or `commit_session_legacy` respectively. On timeout, retry once for reads only. Name failed tools and say "shared memory unavailable". Run `agentbrew memory doctor`. Continue from current sources. Deterministic CLI actions may proceed. Keep privacy and deduplication settings. Date and correct findings. Recall saved findings to confirm persistence.
+If no profile loads (OpenCode), call `memory_bootstrap_profile`. Use `memory_search` before context decisions and, once, a third fix try. Save once with `memory_commit_session`. On explicit unknown-tool replies only, try `get_bootstrap_profile` or `commit_session_legacy` respectively. On timeout, retry once for reads only. Name failed tools, say "shared memory unavailable", and continue from current sources. Run `agentbrew memory doctor`. Deterministic CLI actions may proceed. Keep privacy and deduplication settings. Date and correct findings. Recall findings to confirm they saved.
 
 Headless saves need explicit authorization and compatible owner policy. Use the [invocation-only recipe](https://github.com/fyodoriv/agentbrew/blob/main/docs/shared-memory-research.md#headless-session-save). Never persist the grant.
 

@@ -376,6 +376,23 @@ sys.exit(trial.main(['usage']))`,
     expect(late("report").stdout).toContain("Real uses: 1");
   });
 
+  it("reports the saved day-14 count with the database removed on day 15", () => {
+    on();
+    const statePath = join(home, ".config/agentbrew/agent-board/state.json");
+    const state = JSON.parse(readFileSync(statePath, "utf-8"));
+    const startedAt = `${new Date(Date.now() - 15 * 86_400_000).toISOString().slice(0, 19)}+00:00`;
+    writeFileSync(statePath, JSON.stringify({ ...state, startedAt }));
+    say("writer", "a finding in the trial");
+    say("reader", "used: #1 before the cutoff", "answer");
+    expect(sql("update entries set created_at = datetime('now', '-2 days');").status).toBe(0);
+    expect(trial("usage").stdout.trim()).toBe("1 14");
+
+    rmSync(join(home, ".agent-board/board.db"));
+    const report = trial("report");
+    expect(report.status).toBe(0);
+    expect(report.stdout).toContain("Real uses: 1  [saved at day 14]");
+  });
+
   it("returns the first receipt when two writers publish different day-14 counts", () => {
     const result = run("-c", [
       `import sys; sys.path.insert(0, ${JSON.stringify(SKILL)}); import trial

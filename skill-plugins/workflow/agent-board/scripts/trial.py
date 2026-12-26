@@ -540,10 +540,9 @@ def usage() -> None:
     print(used, (end - start).days)
 
 
-def expired_report(start: dt.datetime) -> None:
+def receipt_report(saved: int | None, reason: str) -> None:
     for day in (7, USAGE_DAYS):
-        print(f"\nDay {day}: no verdict. Posts older than {KEEP_DAYS} days are deleted.")
-    saved = day_14_uses(start)
+        print(f"\nDay {day}: no verdict. {reason}")
     if saved is not None:
         print(f"  Real uses: {saved}  [saved at day {USAGE_DAYS}]")
 
@@ -556,15 +555,20 @@ def report() -> None:
     stop = parse_time(state["stoppedAt"]) if "stoppedAt" in state else None
     max_age = dt.timedelta(days=KEEP_DAYS)
     expired = now() - start > max_age
-    if not expired and not db_path().is_file():
+    missing_db = not expired and not db_path().is_file()
+    saved = day_14_uses(start) if expired or missing_db else None
+    if missing_db and saved is None:
         raise BoardError("no data yet. Run `agentbrew sync` first.")
     print(f"Agent board, started {start:%Y-%m-%d}" + (f", stopped {stop:%Y-%m-%d}" if stop else ""))
     if expired:
-        expired_report(start)
+        receipt_report(saved, f"Posts older than {KEEP_DAYS} days are deleted.")
+        return
+    if missing_db:
+        receipt_report(saved, "The board database is missing.")
         return
     with trial_snapshot() as (conn, current):
         if current - start > max_age:
-            expired_report(start)
+            receipt_report(day_14_uses(start), f"Posts older than {KEEP_DAYS} days are deleted.")
             return
         secrets = stored_secrets(conn)
         for day in (7, USAGE_DAYS):

@@ -70,25 +70,32 @@ describe("memory child environment (#2465)", () => {
     expect(env.VIRTUAL_ENV).toBe("/fixture/caller-shell");
   });
 
-  it("starts the memory CLI without the caller's Python and database variables", () => {
+  it("starts the memory CLI with the managed database and without the caller's overrides", () => {
     spawnSync.mockReturnValueOnce({ status: 0, stdout: "", stderr: "" });
-    vi.stubEnv("VIRTUAL_ENV", "/fixture/caller-venv");
-    vi.stubEnv("PYTHONPATH", "/fixture/caller-py");
-    vi.stubEnv("MCP_MEMORY_SQLITE_PATH", "/fixture/caller.db");
+    for (const name of MEMORY_FOREIGN_ENV_NAMES) vi.stubEnv(name, "/fixture/caller-shell");
 
     invokeMemory(["check-db"], { memoryBin: "/fixture/memory" });
 
     const env = (spawnSync.mock.calls[0]?.[2] as { env: NodeJS.ProcessEnv }).env;
-    for (const name of MEMORY_FOREIGN_ENV_NAMES) expect(env).not.toHaveProperty(name);
-    expect(env.PATH).toBe(process.env.PATH);
+    const { MCP_MEMORY_SQLITE_PATH, MCP_MEMORY_STORAGE_BACKEND, ...rest } = env;
+    expect(MCP_MEMORY_SQLITE_PATH).toBe(defaultMemoryDbPath());
+    expect(MCP_MEMORY_STORAGE_BACKEND).toBe("sqlite_vec");
+    for (const name of MEMORY_FOREIGN_ENV_NAMES) expect(rest).not.toHaveProperty(name);
+    expect(rest.PATH).toBe(process.env.PATH);
   });
 
-  it("starts the uvx fallback without the listed names, also from an explicit env option", () => {
+  it("starts the uvx fallback with the managed database and without explicit env overrides", () => {
     spawnSync.mockReturnValueOnce({ status: 0, stdout: "", stderr: "" });
 
-    invokeMemory(["check-db"], { uvxBin: "/fixture/uvx", env: { PATH: "/fixture/bin", VIRTUAL_ENV: "/fixture/v" } });
+    const callerEnv: NodeJS.ProcessEnv = { PATH: "/fixture/bin" };
+    for (const name of MEMORY_FOREIGN_ENV_NAMES) callerEnv[name] = "/fixture/caller-option";
+    invokeMemory(["check-db"], { uvxBin: "/fixture/uvx", env: callerEnv });
 
-    expect((spawnSync.mock.calls[0]?.[2] as { env: NodeJS.ProcessEnv }).env).toEqual({ PATH: "/fixture/bin" });
+    expect((spawnSync.mock.calls[0]?.[2] as { env: NodeJS.ProcessEnv }).env).toEqual({
+      PATH: "/fixture/bin",
+      MCP_MEMORY_SQLITE_PATH: defaultMemoryDbPath(),
+      MCP_MEMORY_STORAGE_BACKEND: "sqlite_vec",
+    });
   });
 
   it("resolves the database path without the caller's MCP_MEMORY_SQLITE_PATH", () => {

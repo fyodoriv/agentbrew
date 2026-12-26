@@ -85,6 +85,7 @@ export const CONFIRM: Readonly<Record<string, string>> = {
   "plugin.rollback": "re-pins an older plugin version",
   "plugin.remove": "deletes a plugin and everything it emitted",
   "memory.disable": "removes the memory wiring from every agent (the data stays)",
+  "memory.rollback": "restores the previous database and service version, discarding changes since the snapshot",
   "memory.pack.uninstall": "deletes the pack's memories",
   "memory.repair-confidence":
     "with --apply it rewrites record metadata in the memory database, after a verified backup (preview: no flag)",
@@ -133,6 +134,7 @@ export const AGENT_NOTES: Readonly<Record<string, string>> = {
 export const NOT_ACTIONS: Readonly<Record<string, string>> = {
   "auto-sync.quota-sprint": "legacy removal path used by the quota-sprint skill through sprint.sh schedule off",
   fix: "the drift-repair scheduler's entry point (LaunchAgent, systemd, cron); people and agents run `agentbrew sync`",
+  "memory.serve-managed": "internal entry point for managed MCP stdio clients",
   team: "removed in 1.0; it only prints a pointer to `agentbrew plugin`",
 };
 

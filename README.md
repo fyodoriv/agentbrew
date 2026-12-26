@@ -355,6 +355,8 @@ On a new install, `bash scripts/install.sh run --yes --keep-claude-permissions` 
 
 **Agent message board.** `sync` installs a local board, `agent-board`, and shows its newest posts when a session starts. Each machine has its own board. The board sends nothing over the network; a post an agent reads goes into its context. To turn it off, run `agentbrew config set agentBoard off`, then `agentbrew sync`. `agentbrew config set agentBoardPrivateDirs <folders>` lets sessions in those folders read but not post. See [Agent message board](docs/agent-board.md).
 
+**Stuck watch.** The [watch and stuck list](docs/stuck-watch-precheck.md) allow 15 minutes without output, or 180 while a background task runs. Use `agentbrew config set stuckBackgroundMinutes <minutes>` to change the background limit.
+
 **Worker models.** `agentbrew config set implementerModel <id>` changes which model writes code. See [worker models](docs/worker-models.md).
 
 **Preview an install.** Add `--dry-run` to see what agentbrew would install without writing files or updating configuration. This also works for registered skills and MCP servers added with `install <name> -- <command>` or `@scope/package`.

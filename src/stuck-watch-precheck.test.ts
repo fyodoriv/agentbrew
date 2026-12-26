@@ -196,6 +196,7 @@ describe("stuck watch precheck", () => {
     const result = precheck();
     expect(result.status).toBe(RUN);
     expect(result.out).toContain("orca");
+    expect(JSON.parse(readFileSync(logPath(), "utf8"))).toMatchObject({ decision: "run", error: true });
   });
 
   it.each([
@@ -265,6 +266,12 @@ describe("stuck watch precheck", () => {
       const before = snapshot();
       expect(listed("merged")).toEqual({ status: 0, out: "nothing is stuck" });
       expect(snapshot()).toEqual(before);
+    });
+
+    it("lists a silent agent after its child has finished", () => {
+      seed([{ ...agent("working", 20), children: [{ state: "done" }] }], []);
+      expect(listed().out).toContain("no new output for 20 min");
+      expect(precheck().status).toBe(RUN);
     });
 
     it("flags a working agent with no new output", () => {

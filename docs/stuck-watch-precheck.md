@@ -16,12 +16,14 @@ It prints what is stuck now. It reads only, and writes nothing.
 
 | Stuck | Rule |
 |---|---|
-| Quiet | An agent says `working` and had no new output for 30 minutes. The row says when a background task still runs. |
+| Quiet | An agent says `working` and had no new output for 15 minutes, or 180 minutes with a working child. The row says when a background task still runs. |
 | Finished PR | The PR of the workspace is merged or closed, and the agent is `waiting` or `blocked`, or is not `working` and says that it waits for a PR, CI, checks, review or merge. |
 | Blocked | The agent's last message names `BLOCKED <repo>#<number>`. |
 | Queued | A check waited in the `heavy-run` queue for 60 minutes or more. |
 
-Change a threshold with `agentbrew config set stuckWorkingMinutes <minutes>` or
+The watch and list use the same limits. Set the background limit with
+`agentbrew config set stuckBackgroundMinutes <minutes>`.
+Change other thresholds with `agentbrew config set stuckWorkingMinutes <minutes>` or
 `agentbrew config set stuckQueuedMinutes <minutes>`.
 
 An agent with no update for more than 7 days is left out, and a note says how
@@ -55,8 +57,8 @@ run. A missing `node`, a crash, or an Orca error therefore runs the model.
 | Signal | Rule |
 |---|---|
 | Load | The 5-minute load is above 40. |
-| Session | An agent says `working` and had no update for 15 minutes. Its state is missing or new to the script. |
-| Worker | An unfinished worker is not live, has no session that the script can match, or its own session had no update for 15 minutes. |
+| Session | An agent says `working` and had no update for 15 minutes, or 180 minutes with a working child. A missing or unknown state also starts a run. |
+| Worker | An unfinished worker is not live, has no session that the script can match, or its own session reached the same time limit as above. |
 | Dashboard | `dotfiles-mac-dashboard check` fails. A machine without it skips this signal. |
 
 A session or worker that is `blocked` or `waiting` stays quiet on purpose: it
@@ -83,8 +85,21 @@ orca automations runs --id <automation-id> --json | jq '[.result.runs[].status]
   | {runs: length, skipped: (map(select(. == "skipped_precheck")) | length)}'
 ```
 
-The goal is that 70% or more of the last 100 runs are skipped, with a stuck
-session still nudged. If the
-precheck misses a stuck session twice, remove it
-(`orca automations edit <automation-id> --precheck ""`) and set the watch to run
-each hour.
+Each scheduled precheck records its decision in `stuck-watch.jsonl` beside
+`stuck-watch.json`. Each line holds Unix time in milliseconds, `run` or `skip`,
+and counts for load, dashboard, agent and worker signals. Runs count new
+signals. Skips count signals still in the repeat window. An error or timeout
+sets `error` to true and starts the model. The log excludes identifiers and
+titles. Each write removes entries aged 30 days or more. The list and dry
+run leave the log alone.
+
+From the state directory, count starts in the last 24 hours:
+
+```bash
+jq -s '[.[] | select(.time >= (now - 86400) * 1000 and .decision == "run")] | length' stuck-watch.jsonl
+```
+
+Aim for at most 12 starts per day. Check that a seeded silent chat gets a
+nudge within 30 minutes. If it misses once, review the limits and disable
+the precheck during investigation with
+`orca automations edit "$WATCH_ID" --precheck ""`.

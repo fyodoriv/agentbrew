@@ -1,9 +1,9 @@
 # Stuck-session watch precheck and stuck list
 
-Schedule the watch at least every 15 minutes to detect a silent chat within
-30 minutes with the default 15-minute limit. A 30-minute schedule can take
-nearly 45 minutes. A model
-run for each of those times costs much, and most runs find nothing.
+With a 15-minute silence limit, a watch that runs every 30 minutes finds
+a silent agent within 45 minutes. Run it every 15 minutes to find the agent
+within 30 minutes. These bounds assume each scheduled check runs on time.
+
 [`scripts/stuck-watch-precheck.mjs`](../scripts/stuck-watch-precheck.mjs) asks a
 cheap question first: is there anything to look at?
 
@@ -23,9 +23,11 @@ It prints what is stuck now. It reads only, and writes nothing.
 | Blocked | The agent's last message names `BLOCKED <repo>#<number>`. |
 | Queued | A check waited in the `heavy-run` queue for 60 minutes or more. |
 
-The watch and list use the same limits. Both working thresholds accept 1 to
-1380 minutes. This leaves an hour for another scan before the session falls
-outside the one-day search window. Invalid values use the defaults. Set the background limit with
+The watch and list use the same limits. Both working thresholds accept
+whole minutes from 5 to 720. The one-day search still covers a chat silent
+for 13 hours. For each missing or invalid limit, the CLI and watch print
+one warning and use the default. Setting an invalid limit saves the default.
+Set the background limit with
 `agentbrew config set stuckBackgroundMinutes <minutes>`.
 Change other thresholds with `agentbrew config set stuckWorkingMinutes <minutes>` or
 `agentbrew config set stuckQueuedMinutes <minutes>`.
@@ -94,7 +96,9 @@ Each scheduled precheck records its decision in `stuck-watch.jsonl` beside
 and counts for load, dashboard, agent and worker signals. Runs count new
 signals. Skips count signals still in the repeat window. An error or timeout
 sets `error` to true and starts the model. The log excludes identifiers and
-titles. Each write removes entries aged 30 days or more. The list and dry
+titles. The watch appends one line per decision. Above 512 KiB it replaces
+the log with the latest 4096 complete entries under 30 days old. Older rows
+can remain until that trim. A concurrent trim can lose a decision. The list and dry
 run leave the log alone.
 
 From the state directory, count starts in the last 24 hours:

@@ -29,13 +29,18 @@ function isAgentList(value: string): boolean {
   return new Set(ids).size === ids.length && ids.every((id) => known.has(id));
 }
 
+function isWatchLimit(key: string): boolean {
+  return key === "stuckWorkingMinutes" || key === "stuckBackgroundMinutes";
+}
+
 function stuckSetting(
   key: "stuckWorkingMinutes" | "stuckBackgroundMinutes" | "stuckQueuedMinutes" | "stuckMaxAgeDays",
   value: string,
   help: string,
 ): Setting {
-  const watch = key === "stuckWorkingMinutes" || key === "stuckBackgroundMinutes";
-  const accepts = (input: string) => /^[1-9][0-9]{0,3}$/.test(input) && (!watch || Number(input) <= 1380);
+  const watch = isWatchLimit(key);
+  const accepts = (input: string) =>
+    /^[1-9][0-9]{0,3}$/.test(input) && (!watch || (Number(input) >= 5 && Number(input) <= 720));
   return {
     key,
     default: value,
@@ -196,12 +201,20 @@ export type SetSettingResult =
   | { ok: true; row: SettingRow; appliesOn: string; path: string }
   | { ok: false; error: string; hint: string };
 
+function watchValue(setting: Setting, value: unknown): string {
+  if ((typeof value === "string" || typeof value === "number") && setting.accepts?.(String(value)))
+    return String(value);
+  console.error(`${setting.key} must be 5 to 720 minutes. Using the default of ${setting.default} minutes.`);
+  return setting.default;
+}
+
 function rowFor(setting: Setting, state: AgentBrewState | undefined): SettingRow {
   const stored = state?.[setting.key];
-  const isSet = typeof stored === "string";
+  const value = isWatchLimit(setting.key) ? watchValue(setting, stored) : stored;
+  const isSet = typeof value === "string" && value === String(stored);
   return {
     key: setting.key,
-    value: isSet ? stored : setting.default,
+    value: isSet ? value : setting.default,
     source: isSet ? "state.yaml" : "default",
     default: setting.default,
     allowed: setting.allowed,
@@ -220,7 +233,7 @@ export function listSettings(state: AgentBrewState | undefined = loadState()): S
  * value the setting does not accept, and a state.yaml that exists but cannot be
  * read (saving over it would lose the rest of the file).
  */
-export function setSetting(key: string, value: string): SetSettingResult {
+export function setSetting(key: string, input: string | undefined): SetSettingResult {
   const setting = SETTINGS.find((s) => s.key === key);
   if (!setting) {
     return {
@@ -229,7 +242,8 @@ export function setSetting(key: string, value: string): SetSettingResult {
       hint: `Settings: ${SETTINGS.map((s) => s.key).join(", ")}. See them with \`agentbrew config\`.`,
     };
   }
-  if (!(setting.accepts?.(value) ?? setting.allowed.includes(value))) {
+  const value = isWatchLimit(key) ? watchValue(setting, input) : input;
+  if (value === undefined || !(setting.accepts?.(value) ?? setting.allowed.includes(value))) {
     const expected = setting.example
       ? `Expected a value like ${setting.example}`
       : `Allowed values: ${setting.allowed.join(", ")}`;

@@ -8,13 +8,14 @@
 // With --list it prints the stuck agents for a person instead, and writes nothing.
 import { execFile } from "node:child_process";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
-  rmdirSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir, loadavg } from "node:os";
@@ -34,8 +35,8 @@ const WORKER_PAGES = 20;
 
 const env = process.env;
 const home = homedir();
-const WORKING_MS = setting("stuckWorkingMinutes", 15, 1380) * 60_000;
-const BACKGROUND_MS = setting("stuckBackgroundMinutes", 180, 1380) * 60_000;
+const WORKING_MS = watchMinutes("stuckWorkingMinutes", 15) * 60_000;
+const BACKGROUND_MS = watchMinutes("stuckBackgroundMinutes", 180) * 60_000;
 const statePath = join(home, ".config", "agentbrew", "stuck-watch.json");
 const orca = env.STUCK_WATCH_ORCA || join(home, ".local", "bin", "orca");
 const dashboard = env.STUCK_WATCH_DASHBOARD || join(home, "apps/tooling/dotfiles/bin/dotfiles-mac-dashboard");
@@ -139,61 +140,49 @@ function readState() {
 
 const dryRun = process.argv.includes("--dry-run");
 
-function clearAbandonedLock(lock) {
-  const since = statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
-  if (!since || Date.now() - since <= 60_000) return false;
-  try {
-    rmdirSync(lock);
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
-  return true;
-}
+const LOG_LIMIT = 512 * 1024;
 
-// One process owns the log directory lock during pruning and replacement.
-// Reclaim a lock left by a killed precheck after its runtime deadline.
-function lockLog(lock) {
-  const pause = new Int32Array(new SharedArrayBuffer(4));
-  for (let attempt = 0; attempt < 100; attempt++) {
+// Concurrent trims may lose an append. Each process replaces the log only
+// with complete lines from its own snapshot and its own temporary file.
+function trimLog(path, time) {
+  if (statSync(path).size <= LOG_LIMIT) return;
+  const lines = readFileSync(path, "utf8").split("\n");
+  lines.pop();
+  const recent = lines.filter((line) => {
     try {
-      mkdirSync(lock);
-      return;
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      if (!clearAbandonedLock(lock)) Atomics.wait(pause, 0, 0, 10);
+      const at = JSON.parse(line).time;
+      return at <= time && time - at < 30 * 86400000;
+    } catch {
+      return false;
     }
+  });
+  const temp = `${path}.${process.pid}.tmp`;
+  try {
+    writeFileSync(
+      temp,
+      recent
+        .slice(-4096)
+        .map((line) => `${line}\n`)
+        .join(""),
+      { mode: 0o600 },
+    );
+    renameSync(temp, path);
+  } finally {
+    if (existsSync(temp)) unlinkSync(temp);
   }
-  throw new CheckError("watch log busy");
 }
 
-// Only counts leave the decision. Retain 30 days in the local watch directory.
 function record(decision, signals, error = false) {
   if (dryRun) return;
   const counts = { load: 0, dashboard: 0, agent: 0, worker: 0 };
   for (const signal of signals) counts[signal.split(":", 1)[0]]++;
   const path = join(dirname(statePath), "stuck-watch.jsonl");
-  const lock = `${path}.lock`;
+  const time = Date.now();
+  const row = { time, decision, ...counts, ...(error && { error: true }) };
   try {
     mkdirSync(dirname(path), { recursive: true });
-    lockLog(lock);
-    try {
-      const time = Date.now();
-      const lines = existsSync(path) ? readFileSync(path, "utf8").split("\n") : [];
-      const recent = lines.filter((line) => {
-        try {
-          const at = JSON.parse(line).time;
-          return at <= time && time - at < 30 * 86400000;
-        } catch {
-          return false;
-        }
-      });
-      recent.push(JSON.stringify({ time, decision, ...counts, ...(error && { error: true }) }));
-      const temp = `${path}.tmp`;
-      writeFileSync(temp, `${recent.join("\n")}\n`, { mode: 0o600 });
-      renameSync(temp, path);
-    } finally {
-      rmdirSync(lock);
-    }
+    appendFileSync(path, `${JSON.stringify(row)}\n`, { mode: 0o600 });
+    trimLog(path, time);
   } catch {
     console.error("could not write the watch decision");
   }
@@ -231,14 +220,21 @@ async function decide() {
 
 // A setting from `agentbrew config set`, read without the CLI so the script has
 // no dependencies. An absent or odd value gives the default.
-function setting(key, fallback, max = 9999) {
+function setting(key, fallback) {
   try {
     const text = readFileSync(join(home, ".config", "agentbrew", "state.yaml"), "utf8");
     const found = text.match(new RegExp(`^${key}:[ \\t]*["']?([1-9][0-9]*)["']?[ \\t]*$`, "m"));
-    return found && Number(found[1]) <= max ? Number(found[1]) : fallback;
+    return found && Number(found[1]) <= 9999 ? Number(found[1]) : fallback;
   } catch {
     return fallback;
   }
+}
+
+function watchMinutes(key, fallback) {
+  const minutes = setting(key, 0);
+  if (minutes >= 5 && minutes <= 720) return minutes;
+  console.error(`${key} must be 5 to 720 minutes. Using the default of ${fallback} minutes.`);
+  return fallback;
 }
 
 const age = (since, now) => Math.floor((now - since) / 60_000);

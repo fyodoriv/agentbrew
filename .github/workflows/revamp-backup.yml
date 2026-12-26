@@ -9,6 +9,10 @@ on:
       - 'revamp/replacements.tsv'
       - 'revamp/schedule-policy.bash'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

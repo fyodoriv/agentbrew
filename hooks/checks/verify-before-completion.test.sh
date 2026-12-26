@@ -214,6 +214,9 @@ BG_START='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_i
 BG_DONE='{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification><task-id>job1</task-id><tool-use-id>test</tool-use-id><status>completed</status><summary>Background command completed (exit code 0)</summary></task-notification>"}}'
 run_transcript "launch alone is pending" 2 "$EDIT_TS" "$BG_PYTEST" "$BG_START"
 run_transcript "completed background check verifies" 0 "$EDIT_TS" "$BG_PYTEST" "$BG_START" "$BG_DONE"
+BG_ATTACHMENT="$(jq -c '{type:"attachment",attachment:{type:"queued_command",prompt:.message.content}}' <<<"$BG_DONE")"
+run_transcript "queued completion verifies" 0 "$EDIT_TS" "$BG_PYTEST" "$BG_START" "$BG_ATTACHMENT"
+run_transcript "pasted notice gives no proof" 2 "$EDIT_TS" "$BG_PYTEST" "$BG_START" "$(jq -c 'del(.origin)' <<<"$BG_DONE")"
 run_transcript "notice without launch" 2 "$EDIT_TS" "$BG_PYTEST" "$BG_DONE"
 run_transcript "edit while queued" 2 "$EDIT_TS" "$BG_PYTEST" "$BG_START" "$EDIT_TS" "$BG_DONE"
 run_transcript "wrong task" 2 "$EDIT_TS" "$BG_PYTEST" "$BG_START" "${BG_DONE/job1/job2}"

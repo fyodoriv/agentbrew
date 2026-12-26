@@ -79,6 +79,7 @@ def cd_folder:
 def gate:
   (type == "string" and test(trailing_cut)) as $cut |
   if $cut then sub(trailing_cut; "") else . end |
+  if type == "string" then sub("[ \\t]+2>&1[ \\t]*\\z"; "") else . end |
   if type != "string" or test("[;&|\\n\\r]|\\s(?:--help|-h|--version|-V|--dry-run|--list|--list-tests|--list-only|--collect-only|--co|--fixtures|--fixtures-per-test|--setup-plan|--markers|--show-files|--show-settings|--exit-zero)(?:[=\\s]|$)") then null
   else
     sub("^\\s*(?:[A-Za-z_][A-Za-z0-9_]*=\\S+\\s+)*"; "") |
@@ -101,6 +102,21 @@ def result_text:
   elif type == "array" then map(.text? // "" | strings) | join("\n")
   else "" end;
 
+# Only host notices can finish a queued check. A quoted notice in tool
+# output or an ordinary message cannot turn a launch into proof.
+def completed_check:
+  select(.isSidechain != true) |
+  (if .type == "user" and .origin.kind? == "task-notification" then
+     .message.content | result_text
+   elif .type == "attachment" and .attachment.type? == "queued_command" then .attachment.prompt
+   elif .type == "queue-operation" then .content
+   else empty end) |
+  strings | select(test("^\\s*<task-notification>")) |
+  select(test("<status>completed</status>")) |
+  select(test("<summary>[^<]*completed \\(exit code 0\\)</summary>\\s*</task-notification>")) |
+  {task: capture("<task-id>(?<id>[A-Za-z0-9_-]+)</task-id>").id,
+   call: capture("<tool-use-id>(?<id>[^<]+)</tool-use-id>").id};
+
 def passed($gate):
   (.content | result_text) as $text |
   .is_error != true and
@@ -116,7 +132,11 @@ else
 reduce transcript_rows as $row
   ({edits: 0, checks: {}};
     if $row | starts_turn then {edits: 0, checks: {}}
-    else reduce ($row | blocks) as $entry (.;
+    else
+      reduce ($row | completed_check) as $done (.;
+        if .checks[$done.call].task == $done.task then .checks[$done.call].passed = true
+        else . end) |
+      reduce ($row | blocks) as $entry (.;
       ($entry | code_edit_path // null) as $path |
       # The hook excludes scratch paths outside any Git working tree.
       if $path != null and (($ARGS.named.outside // []) | index($path) == null) then
@@ -124,13 +144,14 @@ reduce transcript_rows as $row
       elif $entry.type == "tool_use" and $entry.name == "Bash" and
            ($entry.id | type) == "string" and $entry.id != "" then
         ($entry.input.command | without_leading_cd) as $command |
-        (if $entry.input.run_in_background == true then null else $command | gate end) as $gate |
+        ($entry.input.run_in_background == true) as $background |
+        ($command | gate) as $gate |
         .checks[$entry.id] as $attempt |
         if $attempt == null then
-          .checks[$entry.id] = {command: (if $gate == null then null else $command end), gate: $gate, after_edit: .edits,
-            cwd: ($row.cwd // ""), cd: ($entry.input.command | cd_folder)}
+          .checks[$entry.id] = {command: (if $gate == null then null else $command end), gate: $gate,
+            background: $background, after_edit: .edits, cwd: ($row.cwd // ""), cd: ($entry.input.command | cd_folder)}
         elif $gate == null or $attempt.gate != $gate or $attempt.command != $command or
-             $attempt.after_edit != .edits then
+             $attempt.background != $background or $attempt.after_edit != .edits then
           .checks[$entry.id] = {duplicate: true}
         else .checks[$entry.id].cd |= (if . == "" then $entry.input.command | cd_folder else . end)
         end
@@ -140,7 +161,14 @@ reduce transcript_rows as $row
           if .has_result then {duplicate: true}
           else . as $attempt |
             .has_result = true |
-            .passed = ($attempt.gate != null and ($entry | passed($attempt.gate)))
+            if $attempt.background then
+              # A hosted watch still needs its own success line.
+              if $attempt.gate != null and $attempt.gate.run == null and $entry.is_error != true then
+                .task = (($entry.content | result_text |
+                  capture("^\\s*Command running in background with ID: (?<id>[A-Za-z0-9_-]+)(?:\\.|\\s|$)").id) // null)
+              else . end
+            else .passed = ($attempt.gate != null and ($entry | passed($attempt.gate)))
+            end
           end)
       else . end)
     end)

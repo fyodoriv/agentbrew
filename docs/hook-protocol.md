@@ -1464,7 +1464,11 @@ need no check.
 ## Local checks before Stop
 
 After a code edit, `verify-before-completion` accepts a successful
-foreground check that started after the last edit. The hook skips malformed
+foreground check that started after the last edit. A plain background check
+also counts when the host reports completion with exit code 0 and both the
+task ID and tool-use ID match its launch. Any later code edit invalidates
+the check, even while it waits in a queue. A launch alone gives no proof.
+A trailing `2>&1` preserves the exit status. The hook skips malformed
 JSON lines. If the host is still writing the last line, earlier edits and
 check results still count.
 

@@ -107,14 +107,36 @@ fn a_late_block_guard_refuses_and_leaves_no_process() {
     assert!(row.contains(r#""sessionId":"s-1""#), "{row}");
 }
 
-#[test]
-fn a_late_dotfiles_hook_refuses() {
+fn late_shell_guard(name: &str, command: &str) {
     let args = ["run-dotfiles", "bash-hooks"];
-    let scratch = scratch("dotfiles", &args, LIMIT);
-    script(scratch.0.join(".config/dotfiles/hooks/bash-hooks.sh"), HANG);
-    let (out, _) = run(&scratch, &args, EVENT);
-    assert_eq!(out.status.code(), Some(2), "{}", String::from_utf8_lossy(&out.stderr));
+    let scratch = scratch(name, &args, LIMIT);
+    let event = format!(
+        r#"{{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#
+    );
+    let path = scratch.0.join(".config/dotfiles/hooks/bash-hooks.sh");
+    script(path.clone(), "exit 0");
+    assert_eq!(run(&scratch, &args, &event).0.status.code(), Some(0));
+
+    script(path, HANG);
+    let (out, _) = run(&scratch, &args, &event);
+    assert_eq!(out.status.code(), Some(2));
+    let message = String::from_utf8_lossy(&out.stderr);
+    assert!(message.contains("No step ran"));
+    assert!(message.contains("one step per call"));
+    assert!(message.contains("Write tool"));
+    assert!(!message.contains("Try again"));
+    assert!(!message.contains(command));
     assert_no_process_left(&scratch);
+}
+
+#[test]
+fn a_late_guard_refuses_an_isolated_interpreter_call() {
+    late_shell_guard("isolated", "python3 -I -c 'pass'");
+}
+
+#[test]
+fn a_late_guard_refuses_the_whole_sequence() {
+    late_shell_guard("sequence", "true && true");
 }
 
 #[test]

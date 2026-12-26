@@ -58,6 +58,7 @@ beforeEach(() => {
 cd "$(dirname "$0")"
 case "$1 $2" in
 'pr view')
+  echo "$*" >>fields
   if [ -e moved ] && [ -e seen ]; then cat moved; elif [ -e "pr-$3" ]; then cat "pr-$3"; else cat pr; fi
   printf '%s\\n' "$3" >>views; : >seen ;;
 'api graphql') printf '%s\\n' "$@" >search; cat pages ;;
@@ -69,6 +70,7 @@ case "$1 $2" in
   case "$3" in
     --slurp) cat trains 2>/dev/null || echo '[[]]' ;;
     repos/${repo}/compare/${base}...${"c".repeat(40)}?per_page=100) cat train-commits ;;
+    repos/${repo}/compare/${base}...${"d".repeat(40)}?per_page=100) cat other-commits ;;
     */files*)
       [ ! -e apifail ] || { echo 'API rate limit exceeded' >&2; exit 1; }
       echo "$*" >>calls
@@ -342,6 +344,7 @@ function trainFixture(member = {}, train = {}) {
     {
       number: 43,
       mergedAt: since,
+      mergedBy: { login: "fyodoriv" },
       headRefOid: tip,
       baseRefOid: base,
       headRefName: "train/example",
@@ -355,14 +358,15 @@ function trainFixture(member = {}, train = {}) {
   writeFileSync(join(dir, "train-commits"), [head, tip].join("\n"));
 }
 
-function gaugeRows() {
-  const list = ["pr", "pr-43"].map((file) => JSON.parse(readFileSync(join(dir, file), "utf8")));
+function gaugeRows(files = ["pr", "pr-43"]) {
+  const list = files.map((file) => JSON.parse(readFileSync(join(dir, file), "utf8")));
   return JSON.parse(run(["check", repo], JSON.stringify(list)).stdout);
 }
 
 it("counts a green train for a cancelled member in S05 and its gauges, never in ready", () => {
   trainFixture();
   expect(JSON.parse(merged().stdout)[0]).toMatchObject({ checks: null, task: null, review: null });
+  expect(readFileSync(join(dir, "fields"), "utf8")).toContain("mergedBy");
   expect(gaugeRows()[0].checks).toBeNull();
   expect(ready().stderr).toContain("a check did not pass");
 });
@@ -404,6 +408,48 @@ it("keeps an uncovered failure until a newer member run or the same train check 
   expect(JSON.parse(merged().stdout)[0].checks).toBeNull();
   trainFixture({ statusCheckRollup: [failure, ran("SUCCESS", 3, "CI", "lint"), ran("CANCELLED", 1)] });
   expect(JSON.parse(merged().stdout)[0].checks).toBeNull();
+});
+
+it.each([null, { login: "stranger" }])("requires the owner to merge the train in both reports (%j)", (mergedBy) => {
+  trainFixture({}, { mergedBy });
+  expect(JSON.parse(merged().stdout)[0].checks).toBeTruthy();
+  expect(gaugeRows()[0].checks).toBeTruthy();
+});
+
+it.each([
+  ["a failed rerun after the merge", ran("FAILURE", 4), ran("SUCCESS", 2)],
+  ["a tie", ran("FAILURE", 2), ran("SUCCESS", 2)],
+  ["an unknown member start", ran("FAILURE", null), ran("SUCCESS", 2)],
+  ["an unknown train start", ran("FAILURE", 1), ran("SUCCESS", null)],
+  ["another workflow", ran("FAILURE", 1), ran("SUCCESS", 2, "Release")],
+  ["missing workflow names", ran("FAILURE", 1, ""), ran("SUCCESS", 2, "")],
+] as const)("keeps the member failure with %s", (_label, failure, success) => {
+  trainFixture(
+    { mergedAt: "2026-12-22T19:03:00Z", statusCheckRollup: [ran("SUCCESS", 0), failure] },
+    { mergedAt: "2026-12-22T19:03:00Z", statusCheckRollup: [success] },
+  );
+  expect(gaugeRows()[0].checks).toBe("a check did not pass");
+});
+
+it("uses the newest green run per workflow and check in either train order", () => {
+  const lint = (minute: number) => ran("SUCCESS", minute, "CI", "lint");
+  trainFixture(
+    { statusCheckRollup: [ran("FAILURE", 2), ran("FAILURE", 2, "CI", "lint")] },
+    { statusCheckRollup: [ran("SUCCESS", 3), lint(1)] },
+  );
+  const other = "d".repeat(40);
+  const train = JSON.parse(readFileSync(join(dir, "pr-43"), "utf8"));
+  writeFileSync(join(dir, "other-commits"), [head, other].join("\n"));
+  for (const order of [
+    ["pr", "pr-43", "pr-44"],
+    ["pr", "pr-44", "pr-43"],
+  ]) {
+    const second = { ...train, number: 44, headRefOid: other, headRefName: "train/other" };
+    answer({ ...second, statusCheckRollup: [ran("SUCCESS", 1), lint(3)] }, "pr-44");
+    expect(gaugeRows(order)[0].checks).toBeNull();
+    answer({ ...second, statusCheckRollup: [ran("SUCCESS", 1), lint(2)] }, "pr-44");
+    expect(gaugeRows(order)[0].checks).toBe("a check did not pass");
+  }
 });
 
 it("still requires the member's own task and risky reviews", () => {

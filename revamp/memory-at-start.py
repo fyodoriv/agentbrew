@@ -7,6 +7,12 @@ from pathlib import Path
 
 
 CHAT_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+PROFILE_HEADER = re.compile(r"^\s*(?:=== BEHAVIORAL PROFILE\b|# Bootstrap Profile\b)")
+PROFILE_FAILURE = re.compile(r"bootstrap disabled|^\s*No data available yet\.\s*$", re.IGNORECASE | re.MULTILINE)
+
+
+def returned_profile(text):
+    return bool(text and PROFILE_HEADER.match(text) and not PROFILE_FAILURE.search(text))
 
 
 def main():
@@ -14,6 +20,7 @@ def main():
     database = home / ".agentsview/sessions.db"
     receipts = home / ".local/state/agentbrew/memory-profile-receipts"
     with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=20) as db:
+        db.create_function("returned_profile", 1, returned_profile, deterministic=True)
         db.execute("begin")
         fresh, = db.execute(
             "select julianday('now') - julianday(max(started_at)) <= 1 from sessions"
@@ -22,8 +29,16 @@ def main():
             return 1
         chats = db.execute("""
             select s.id, exists (
-                select 1 from tool_calls t where t.session_id = s.id
-                and t.tool_name glob 'mcp__memory__get_bootstrap*'
+                select 1 from tool_calls t
+                join tool_result_events e on e.session_id = t.session_id and e.tool_use_id = t.tool_use_id
+                where t.session_id = s.id and t.tool_name glob 'mcp__memory__get_bootstrap*'
+                and e.status in ('', 'completed') and returned_profile(e.content)
+                and not exists (
+                    select 1 from messages m
+                    where m.session_id = s.id and m.role = 'user' and m.source_type = 'user'
+                    and m.ordinal < e.tool_call_message_ordinal
+                    limit 1 offset 1
+                )
             )
             from sessions s
             where s.agent = 'claude' and coalesce(s.parent_session_id, '') = ''

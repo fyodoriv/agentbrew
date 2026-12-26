@@ -116,7 +116,8 @@ my $printed = print JSON::PP->new->utf8->encode({
 }), "\n";
 
 my $id = $event->{session_id};
-if ($printed && $delivered && length($home) && defined $id && !ref $id
+if ($printed && $delivered && ($event->{source} // '') eq 'startup'
+    && length($home) && defined $id && !ref $id
     && $id =~ /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i) {
     my $dir = "$home/.local/state/agentbrew/memory-profile-receipts";
     # The chat UUID is the filename. Exclusive creation keeps the first receipt.

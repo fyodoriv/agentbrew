@@ -14,11 +14,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 6f83c4b3cfa53f238f2f95981d60f3a072b34145
+          ref: ec58e1f0b2020bcaa63d6f9ae2af82f345d8bb06
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version
       - run: npm ci --no-audit --no-fund
-      - run: npx vitest run src/scripts/pr-review.test.ts
+      - name: Reproduce the uncovered failures with the old judge
+        run: |
+          git show HEAD^:hooks/lib/pr-review.mjs > hooks/lib/pr-review.mjs
+          status=0
+          npx vitest run src/scripts/pr-review.test.ts > "$RUNNER_TEMP/old-judge" 2>&1 || status=$?
+          git show HEAD:hooks/lib/pr-review.mjs > hooks/lib/pr-review.mjs
+          grep -E 'failed rerun after the merge|Tests .*failed' "$RUNNER_TEMP/old-judge"
+          test "$status" = 1
+      - name: Verify the new judge
+        if: always()
+        run: npx vitest run src/scripts/pr-review.test.ts
       - run: cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml each_reviewed_hash_is_the_hash_of_the_file_in_this_tree

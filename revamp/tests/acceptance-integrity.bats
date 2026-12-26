@@ -8195,6 +8195,7 @@ SH
 }
 
 @test "S29 yesterday alone cannot hide an earlier missing active day" {
+  export HOME="$T/home"
   export REVAMP_TOKEN_REPOS=fyodoriv/agentbrew REVAMP_TOKEN_SCRIPT="$REAL_DIR/token-usage.mjs"
   stub agentsview <<'SH'
 if [ "$2" = stats ]; then echo '{"tool_mix":{"total_calls":3}}'; exit; fi

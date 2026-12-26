@@ -367,6 +367,28 @@ describe("syncMcpServers", () => {
     expect(configFiles[path]).toBe(before);
   });
 
+  it.each([
+    'default_tools_approval_mode = "prompt"',
+    '[mcp_servers.mcpm_memory.tools.memory_commit_session]\napproval_mode = "prompt"',
+  ])("does not add native HTTP beside a Codex wrapper with %s", async (approval) => {
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+    };
+    enableMemoryInState(state);
+    const path = expandHome("~/.codex/config.toml");
+    const before = '[mcp_servers.mcpm_memory]\ncommand = "mcpm"\nargs = ["run", "memory"]\n' + approval + "\n";
+    configFiles[path] = before;
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+
+    await syncMcpServers({ quiet: true, prune: true }, { ...createTestContext(state), manifest: { hashes: {} } });
+
+    expect(configFiles[path]).toBe(before);
+  });
+
   it("fills only missing Codex memory defaults and leaves manual settings in place", async () => {
     const state: AgentBrewState = {
       agents: [makeMcpAgentDef("codex")],

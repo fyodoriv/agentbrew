@@ -126,6 +126,19 @@ describe("database guard (#2494)", () => {
     expect(acquireMemoryDbLock()).toBeUndefined();
   });
 
+  it("uses the same store lock with a different XDG_STATE_HOME", () => {
+    const original = memoryDbLockPath();
+    holdLock(process.ppid);
+    try {
+      vi.stubEnv("XDG_STATE_HOME", join(homedir(), "another-state-directory"));
+      expect(memoryDbLockPath()).toBe(original);
+      expect(invokeMemory(["check-db"], RUNS).blocked).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(original, { force: true });
+    }
+  });
+
   it("takes a lock that vanishes while it is read", () => {
     holdLock(process.ppid);
     vanish.once = true;

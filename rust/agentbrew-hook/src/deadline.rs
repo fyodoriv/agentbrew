@@ -256,10 +256,14 @@ fn report(late: &str, ids: &[String], event: &[u8], limit: &Limit) -> ExitCode {
     let refuse = holds_guard(ids, &bench::manifest_hooks());
     let (seconds, max) = (limit.deadline().as_secs_f64(), limit.limit.as_secs_f64());
     let tool = text_field(event, "tool_name");
-    let advice = if tool == "Bash" {
-        "split a large command, and write files with the Write tool"
+    let advice = if late == "bash-hooks" && tool == "Bash" {
+        "No step ran. Keep checks enabled. Send one step per call and check each result before continuing. \
+         For a long inline script, save it with the Write tool and run the file separately. \
+         If a single short step still times out, report the slow guard."
+    } else if tool == "Bash" {
+        "Try again. If it is refused again, split a large command, and write files with the Write tool."
     } else {
-        "make the call smaller"
+        "Try again. If it is refused again, make the call smaller."
     };
     native::record(
         late,
@@ -276,7 +280,7 @@ fn report(late: &str, ids: &[String], event: &[u8], limit: &Limit) -> ExitCode {
         let _ = writeln!(
             io::stderr(),
             "agentbrew-hook: the check '{late}' did not answer in {seconds} s (the limit is {max} s), so this call is \
-             refused.\nTry again. If it is refused again, {advice}."
+             refused.\n{advice}"
         );
         return ExitCode::from(2);
     }

@@ -3,12 +3,12 @@ import { expect, it } from "vitest";
 
 it("plans a balanced capped pilot without starting an agent", () => {
   const plan = JSON.parse(execFileSync(process.execPath, ["scripts/file-tools/trial.mjs"], { encoding: "utf8" }));
-  expect(plan).toHaveLength(30);
+  expect(plan).toHaveLength(40);
   for (const task of new Set(plan.map((item: { task: string }) => item.task))) {
     const arms = plan
       .filter((item: { task: string }) => item.task === task)
       .map((item: { tools: string }) => item.tools);
-    expect(arms.sort()).toEqual(["Bash", "Bash,Read", "default"]);
+    expect(arms.sort()).toEqual(["Bash", "Bash,Read", "Bash,Read,Edit,Write", "default"]);
   }
 });
 it("checks dates, metrics, scoring and restarts with synthetic responses", () => {

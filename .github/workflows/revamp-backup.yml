@@ -1,14 +1,13 @@
 name: Revamp backup fixtures
 
 on:
-  push:
-    branches: [fix/2838-restic-story-scratch]
   pull_request:
     branches: [main]
     paths:
       - '.github/workflows/revamp-backup.yml'
       - 'revamp/tests/**'
       - 'revamp/replacements.tsv'
+      - 'revamp/schedule-policy.bash'
 
 permissions:
   contents: read

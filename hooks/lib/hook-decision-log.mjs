@@ -49,12 +49,20 @@ export function* hookLogFiles(path) {
   }
 }
 
+function* readChunks(fd) {
+  while (true) {
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    const count = readSync(fd, buffer);
+    if (count === 0) return;
+    yield buffer.subarray(0, count);
+  }
+}
+
 export function* hookLogLines(fd) {
-  const buffer = Buffer.alloc(64 * 1024);
   const decoder = new StringDecoder("utf8");
   let pending = "";
-  for (let count = readSync(fd, buffer); count > 0; count = readSync(fd, buffer)) {
-    const lines = (pending + decoder.write(buffer.subarray(0, count))).split("\n");
+  for (const chunk of readChunks(fd)) {
+    const lines = (pending + decoder.write(chunk)).split("\n");
     pending = lines.pop();
     yield* lines;
   }
@@ -68,7 +76,9 @@ function* streamLogs(path) {
     // Distinguish a present but empty log from a missing log.
     if (!found) yield "\n";
     found = true;
-    for (const line of hookLogLines(fd)) yield `${line}\n`;
+    // Keep the original bytes for false-block row hashes.
+    yield* readChunks(fd);
+    yield "\n";
   }
   if (!found) process.exitCode = 1;
 }

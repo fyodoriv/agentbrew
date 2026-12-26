@@ -158,8 +158,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install bats, ripgrep and chezmoi
-        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install bats-core ripgrep chezmoi
+      - name: Install bats, ripgrep, chezmoi and restic
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install bats-core ripgrep chezmoi restic
       - name: Run the negative controls
         # Tests run in parallel inside the one file; GNU parallel is not needed.
         run: bats --jobs 4 --no-parallelize-across-files --print-output-on-failure revamp/tests/acceptance-integrity.bats

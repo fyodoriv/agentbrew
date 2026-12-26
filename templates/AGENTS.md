@@ -1,6 +1,6 @@
 # Global Agent Context
 
-Find skill sources with `agentbrew status --verbose`. Preview with `agentbrew sync --dry-run`. Use shared rules for policy, skills for workflows, overlays, and repo guides. Extend skills first. Link the owner.
+Find skill sources with `agentbrew status --verbose`. Preview with `agentbrew sync --dry-run`. Use shared rules, workflow skills, overlays, and repo guides. Extend skills first. Link the owner.
 
 ## Shared memory
 
@@ -10,11 +10,13 @@ Headless saves need explicit authorization and compatible owner policy. Use the 
 
 ## Project entry
 
-For non-trivial work run `bash ~/.config/agentbrew/scripts/load-project-context.sh` at the repo root. Follow links 2 deep. Use `agentfile-init` if needed. Inventory with `wrap-up`. Resume `## Pending` drafts first.
+For nontrivial work run `bash ~/.config/agentbrew/scripts/load-project-context.sh` from repo root. Follow links 2 deep. Use `agentfile-init` as needed. Inventory via `wrap-up`. Resume `## Pending` first.
 
-Read `task-command-center` for TASKS.md, Jira, Slack or multi-repo work. Use `detect-task-backend`. Edit TASKS.md only for file backends.
+Unsure of a path? Search with `fd` first.
 
-- Every task carries its measurement: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`. For user-facing changes name the event, tile or metrics command. See shared-rules **## Task queues**.
+Read `task-command-center` before TASKS.md, Jira, Slack or multi-repo work. Use `detect-task-backend`. Edit TASKS.md only for file backends.
+
+- Every task carries its measurement: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`. Name user-facing events, tiles or metrics commands. See shared-rules **## Task queues**.
 
 ### User-facing language
 

@@ -525,6 +525,26 @@ Long job logs still get a bounded excerpt of distinct failure lines. A TLS or ne
 `OSS Readiness` check is listed and `CI` has not started. Before you merge, confirm with
 one `gh pr checks <n>` that no check is pending.
 
+Watchers of one user share their reads of GitHub (#2825). The folder is
+`ci-watch-shared` in `CI_WATCH_CACHE_DIR`, by default in
+`~/.cache/agentbrew/ci-watch`. Only the user can open it. It holds job names,
+states, IDs and links: no token and no log text. The watcher deletes only its
+own day-old files there. A watcher takes a saved answer that is younger than
+its pause and new to it. Otherwise it reads GitHub, under a lock. The next
+watcher takes over a lock whose reader died or is older than one pause. A new
+watch reads a finished run again. After an event, an answer whose read started
+since the event is enough. All watched runs of one repository are read with one
+GraphQL query. A run that GitHub cannot read leaves that query. A run with more
+than 100 jobs is read alone with `gh run view`. PR watchers share the answer of
+one pull request and head commit.
+
+At a used-up hourly limit the watcher takes the reset time from the
+`X-Ratelimit-Reset` header of a refused call, not from `gh api rate_limit`.
+
+A red job can show after up to two pauses (up to about 4 minutes at the
+120-second pause): a watcher can take an answer that is almost one pause old,
+and then it sleeps one more pause.
+
 A PR has no check runs for a short time after `gh pr create`. In PR mode the
 watcher counts `no checks reported` as pending for 600 seconds
 (`--no-checks-grace S` changes this). After that it counts it as a `gh` error
@@ -537,8 +557,8 @@ Many watchers share one GitHub limit, so a watcher reads less while nothing
 changes. The pause starts at `--interval` (20 seconds) and doubles up to 120
 seconds while the answer stays the same. A changed answer sets it back. A
 larger `--interval` stays as it is, and the last pause ends at `--timeout`.
-When the hourly limit is used up, the watcher reads the reset time from
-`gh api rate_limit` and waits for it. This wait is not a `gh` error.
+When the hourly limit is used up, the watcher waits for the reset (see above).
+This wait is not a `gh` error.
 
 In PR mode on github.com the watcher also runs `gh event listen` (gh 2.108.0 or
 newer). While checks are pending, a finished check suite starts the next read

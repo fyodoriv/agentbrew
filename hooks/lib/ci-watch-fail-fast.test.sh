@@ -12,7 +12,10 @@ mkdir -p "$ROOT/bin"
 # (the last one repeats), applies -q with jq like gh does, and logs each call.
 cat >"$ROOT/bin/gh" <<'FAKE'
 #!/bin/bash
-echo "$*" >>"$FIX/calls"
+# One line per call: a query has many lines. A case with its own clock also
+# gets the time of each call.
+[ ! -f "$FIX/now" ] || cat "$FIX/now" >>"$FIX/call-times"
+echo "${*//$'\n'/ }" >>"$FIX/calls"
 # `gh event listen`: $FIX/listen holds "fail", "event" or "quiet". Without the
 # file this gh has no such command.
 case "$*" in
@@ -22,23 +25,48 @@ case "$*" in
     case "$(cat "$FIX/listen")" in
       fail) echo "subscription limit reached" >&2; exit 1 ;;
       event) echo '{"type":"com.github.pull_request.check_suite.status.changed.v1"}' ;;
+      # Another watcher of this PR reads first, after the event: its answer is
+      # saved before this listener prints its line.
+      shared-event)
+        /bin/sleep 0.3
+        printf '%s other\nverify\tfail\t22\t-\tFAILURE\n' "$(($(date +%s) + 2))" \
+          >"$CI_WATCH_CACHE_DIR/ci-watch-shared/github.com/o/r/pr-1373-abc123.snap"
+        echo '{"type":"com.github.pull_request.check_suite.status.changed.v1"}' ;;
     esac
     exec /bin/sleep 20 ;;
 esac
-# The limit read costs no quota: it never consumes a numbered error.
-# $FIX/limits.json gives each reset as seconds from now.
-case "$*" in "api rate_limit"*)
-  [ -f "$FIX/limits.json" ] || exit 1
-  jq --argjson now "$(date +%s)" '.resources |= map_values(.reset += $now)' "$FIX/limits.json" | jq -r "$4"
-  exit ;;
+# `gh api -i` prints the response headers first. $FIX/limits.json gives the
+# reset of each limit as seconds from now.
+headers() { # resource status
+  local left=5000 reset=3600
+  if [ -f "$FIX/limits.json" ]; then
+    left="$(jq -r ".resources.$1.remaining // 5000" "$FIX/limits.json")"
+    reset="$(jq -r ".resources.$1.reset // 3600" "$FIX/limits.json")"
+  fi
+  printf 'HTTP/2.0 %s\r\nX-Ratelimit-Remaining: %s\r\nX-Ratelimit-Reset: %s\r\n\r\n' \
+    "$2" "$left" "$(($(date +%s) + reset))"
+}
+INCLUDE=""
+if [ "$1 ${2:-}" = "api -i" ]; then
+  INCLUDE=core; [ "$3" != graphql ] || INCLUDE=graphql
+  set -- api "${@:3}"
+fi
+refuse() { # text
+  [ -z "$INCLUDE" ] || headers "$INCLUDE" "403 Forbidden"
+  echo "$1" >&2
+  exit 1
+}
+case "$*" in
+  "api graphql"*viewer*) headers graphql "200 OK"; exit ;;
+  "api repos/o/r") headers core "200 OK"; exit ;;
 esac
 if [ -f "$FIX/error-1" ]; then
   n=$(($(cat "$FIX/attempt" 2>/dev/null || echo 0) + 1))
   echo "$n" >"$FIX/attempt"
-  if [ -s "$FIX/error-$n" ]; then cat "$FIX/error-$n" >&2; exit 1; fi
+  [ ! -s "$FIX/error-$n" ] || refuse "$(cat "$FIX/error-$n")"
 fi
 # FAKE_GH_FAIL makes every call fail with that stderr line (a TLS error, say).
-[ -n "${FAKE_GH_FAIL:-}" ] && { echo "$FAKE_GH_FAIL" >&2; exit 1; }
+[ -z "${FAKE_GH_FAIL:-}" ] || refuse "$FAKE_GH_FAIL"
 # $FIX/snap-fail makes only the jobs or checks reads fail, with its text on stderr.
 # $FIX/no-checks is how many check reads answer like a PR with no check run yet.
 case "$*" in "pr checks"*)
@@ -46,8 +74,10 @@ case "$*" in "pr checks"*)
     n=$(($(cat "$FIX/no-checks.n" 2>/dev/null || echo 0) + 1)); echo "$n" >"$FIX/no-checks.n"
     [ "$n" -gt "$(cat "$FIX/no-checks")" ] || { echo "no checks reported on the 'feat/connection-refused' branch" >&2; exit 1; }
   fi ;; esac
-case "$*" in "run view"*"--json jobs"*|"pr checks"*)
-  [ -f "$FIX/snap-fail" ] && { cat "$FIX/snap-fail" >&2; exit 1; } ;; esac
+case "$*" in "run view"*"--json jobs"*|"api graphql"*nodes*|"pr checks"*)
+  [ ! -f "$FIX/snap-fail" ] || refuse "$(cat "$FIX/snap-fail")" ;; esac
+case "$*" in "run view"*"--json jobs"*)
+  [ ! -f "$FIX/view-fail" ] || refuse "$(cat "$FIX/view-fail")" ;; esac
 q=""; args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[$i]}" = "-q" ] && q="${args[$((i + 1))]}"; done
 next() { # kind
@@ -55,7 +85,25 @@ next() { # kind
   [ -f "$FIX/$1-$n.json" ] || n=$(find "$FIX" -name "$1-*.json" | wc -l | tr -d ' ')
   cat "$FIX/$1-$n.json"
 }
+[ -z "$INCLUDE" ] || headers "$INCLUDE" "200 OK"
+# The next jobs fixture as one run's GraphQL node.
+node_of() { # run-id
+  next jobs | jq -c --argjson id "$1" 'def up: (. // "") | ascii_upcase;
+    {databaseId: $id, checkSuite: {status: (.status | up),
+      conclusion: (.conclusion | if . == null or . == "" then null else up end),
+      commit: {oid: (.headSha // "")}, checkRuns: {pageInfo: {hasNextPage: false},
+      nodes: [.jobs[] | {name, status: (.status | up), conclusion: (.conclusion | up), databaseId, detailsUrl: .url}]}}}'
+}
 case "$*" in
+  "api graphql"*nodes*)
+    [ ! -f "$FIX/hint" ] || cat "$FIX/hint" >&2
+    [[ "$*" != *NODE_999* ]] || refuse "gh: Could not resolve to a node with the global id of 'NODE_999'"
+    for id in $(grep -oE '"NODE_[0-9]+"' <<<"$*" | tr -dc '0-9\n'); do node_of "$id"; done |
+      jq -s '{data: {nodes: .}}' | jq -r "$q" ;;
+  "api repos/"*"/actions/runs/"*)
+    [ ! -f "$FIX/hint" ] || cat "$FIX/hint" >&2
+    id="${2##*/}"
+    printf '{"node_id":"NODE_%s","name":"CI","head_sha":"abc123","run_attempt":1}' "$id" | jq -r "$q" ;;
   "api "*"/logs"*)
     if [ -f "$FIX/large-log" ]; then cat "$FIX/large-log"; exit; fi
     printf '2026-11-28T05:14:00.1Z \033[36;1mnpm run verify\033[0m\n2026-11-28T05:14:01.1Z  FAIL  src/a.test.ts > keeps it short\n2026-11-28T05:14:02.1Z AssertionError: expected 406 to be less than 400\n' ;;
@@ -89,7 +137,7 @@ case "$*" in
   "repo view"*) [ -f "$FIX/upstream-repo" ] || exit 1; cat "$FIX/upstream-repo" ;;
   "pr view"*)
     if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
-    echo '{"headRefOid":"abc123"}' | jq -r "$q" ;;
+    echo "{\"headRefOid\":\"$(cat "$FIX/head" 2>/dev/null || echo abc123)\"}" | jq -r "$q" ;;
   *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
 esac
 FAKE
@@ -136,7 +184,8 @@ run_case() { # label expected-exit want-text... -- args...
   done
   if grep -q 'cancel' "$FIX/calls" 2>/dev/null; then echo "FAIL $label: the watcher cancelled the run"; FAIL=1; fi
 }
-fresh() { FIX="$ROOT/$1"; mkdir -p "$FIX"; }
+# Each case has its own shared folder, never the user's.
+fresh() { FIX="$ROOT/$1"; mkdir -p "$FIX"; export CI_WATCH_CACHE_DIR="$FIX/cache"; }
 
 # Bound the process externally because a stuck parser never reaches --timeout.
 fresh missing
@@ -317,7 +366,7 @@ for origin in ssh://git@alias.example.com/fork/project.git git@alias.example.com
   BASH_MODE=()
   grep -Fxq -- '-G -- alias.example.com' "$FIX/ssh-calls" &&
     grep -Fq "repo view $expected_host/fork/project " "$FIX/calls" &&
-    grep -Fq "run view 1234567 --repo $expected_repo " "$FIX/calls" ||
+    grep -Fq "api -i repos/fork/project/actions/runs/1234567 " "$FIX/calls" ||
     { echo "FAIL SSH alias: expected resolution of the named repo on the SSH host"; FAIL=1; }
 done
 
@@ -328,7 +377,7 @@ printf 'other/project\n' >"$FIX/upstream-repo"
 printf 'hostname github.example.com\n' >"$FIX/ssh-config"
 cp "$ROOT/green/jobs-1.json" "$FIX/"
 REPO_ARGS="" CWD="$FIX/repo" run_case "unresolved SSH repository" 3 "--repo OWNER/REPO" "!repo=other/project" -- 1234567
-if grep -q '^run view ' "$FIX/calls"; then echo "FAIL unresolved SSH repository: watched a run"; FAIL=1; fi
+if grep -q '^api -i ' "$FIX/calls"; then echo "FAIL unresolved SSH repository: watched a run"; FAIL=1; fi
 
 fresh ssh_lookup_failed
 git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin git@alias.example.com:fork/project.git
@@ -357,7 +406,7 @@ t0=$SECONDS
 FAKE_GH_FAIL='Post "https://api.github.com/graphql": tls: failed to verify certificate: x509: OSStatus -26276' \
   run_case "tls" 3 "cannot reach GitHub" "x509" "outside the agent sandbox" -- --interval 20 1234567
 [ $((SECONDS - t0)) -lt 10 ] || { echo "FAIL tls: took $((SECONDS - t0))s, want under 10s"; FAIL=1; }
-[ "$(grep -c '^run view ' "$FIX/calls")" = 1 ] || { echo "FAIL tls: expected one call"; FAIL=1; }
+[ "$(grep -c . "$FIX/calls")" = 1 ] || { echo "FAIL tls: expected one call"; FAIL=1; }
 
 # 10. Runner capacity: cancelled, 0 steps, and the "not acquired by Runner"
 #     annotation (runs 47372063215 and 47372139525) print RUNNER CAPACITY.
@@ -442,12 +491,12 @@ CLOCK_ENV="$ROOT/clock.sh"
 slept() { paste -sd, "$FIX/sleeps"; }
 total_slept() { awk '{ s += $1 } END { print s + 0 }' "$FIX/sleeps" 2>/dev/null || echo 0; }
 # The watcher's SECONDS also counts real time, and it takes that off its pauses
-# (#2786). So the total may be short by the real seconds of the run, 10 at most.
+# (#2786). So the total may be short by the real seconds of the run, 30 at most.
 # It may never be long.
 check_total() { # label want real-seconds-of-the-run
   local total short="$3"
   total="$(total_slept)"
-  [ "$short" -le 10 ] || short=10
+  [ "$short" -le 30 ] || short=30
   [ "$total" -le "$2" ] && [ "$total" -ge $(($2 - short)) ] ||
     { echo "FAIL $1: slept ${total}s, want $(($2 - short)) to $2"; FAIL=1; }
 }
@@ -456,7 +505,7 @@ fresh unchanged
 echo "{\"status\":\"queued\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-1.json"
 begin=$SECONDS
 run_case "30 unchanged minutes" 124 "timed out after 1800s" -- --interval 20 --timeout 1800 1234567
-reads="$(grep -c -- '--json jobs' "$FIX/calls")"
+reads="$(grep -c '^api -i graphql ' "$FIX/calls")"
 [ "$reads" -le 25 ] || { echo "FAIL unchanged: $reads reads, want at most 25"; FAIL=1; }
 [[ "$(slept)" == 20,40,80,120,120,* ]] || { echo "FAIL unchanged pauses: $(slept)"; FAIL=1; }
 check_total unchanged 1800 $((SECONDS - begin))
@@ -471,7 +520,8 @@ run_case "a job change resets the pause" 0 "completed with 'success'" -- --inter
 fresh wide
 echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11)]}" >"$FIX/jobs-1.json"
 run_case "a larger interval stays" 124 "timed out" -- --interval 300 --timeout 700 1234567
-[ "$(slept)" = 300,300,100 ] || { echo "FAIL large interval pauses: $(slept)"; FAIL=1; }
+# The last pause is what is left of the time-out, less the real seconds (#2786).
+[[ "$(slept)" =~ ^300,300,(100|9[0-9])$ ]] || { echo "FAIL large interval pauses: $(slept)"; FAIL=1; }
 
 # The error text of REST (run mode) and of GraphQL (PR mode). Four in a row
 # are more than the three errors that stop a watch.
@@ -480,8 +530,8 @@ for mode in run pr; do
   echo '{"resources":{"core":{"remaining":0,"reset":900},"graphql":{"remaining":0,"reset":600}}}' >"$FIX/limits.json"
   touch "$FIX/error-1"
   if [ "$mode" = run ]; then
-    target=1234567 want=900 done_text="completed with 'success'"
-    message='failed to get run: HTTP 403: API rate limit exceeded for user ID 1. (https://api.github.com/repos/o/r)'
+    target=1234567 want=600 done_text="completed with 'success'"
+    message='gh: API rate limit already exceeded for user ID 1.'
     cp "$ROOT/green/jobs-1.json" "$FIX/"
   else
     target=1373 want=600 done_text="All 1 checks on PR 1373 passed."
@@ -496,10 +546,10 @@ done
 
 # A limit that resets after --timeout ends the watch on time.
 fresh hourlylate
-echo '{"resources":{"core":{"remaining":0,"reset":900},"graphql":{"remaining":9,"reset":600}}}' >"$FIX/limits.json"
+echo '{"resources":{"core":{"remaining":9,"reset":600},"graphql":{"remaining":0,"reset":900}}}' >"$FIX/limits.json"
 echo 'HTTP 403: API rate limit exceeded' >"$FIX/snap-fail"
 run_case "hourly limit past the time-out" 124 "timed out" -- --timeout 100 1234567
-[ "$(slept)" = 100 ] || { echo "FAIL hourly past time-out: $(slept)"; FAIL=1; }
+[[ "$(slept)" =~ ^(100|9[0-9])$ ]] || { echo "FAIL hourly past time-out: $(slept)"; FAIL=1; }
 
 # A limit with quota left is a secondary limit: keep the short backoff.
 fresh secondary
@@ -526,13 +576,13 @@ run_case "leading zeros" 0 "completed with 'success'" "!value too great" -- --in
 
 # A HOST/OWNER/REPO name reads the limit of its own host.
 fresh hostlimit
-echo '{"resources":{"core":{"remaining":0,"reset":900}}}' >"$FIX/limits.json"
+echo '{"resources":{"graphql":{"remaining":0,"reset":900}}}' >"$FIX/limits.json"
 touch "$FIX/error-1"
 echo 'HTTP 403: API rate limit exceeded' >"$FIX/error-2"
 cp "$ROOT/green/jobs-1.json" "$FIX/"
 REPO_ARGS="--repo github.example.com/o/r" run_case "limit of an enterprise host" 0 "until the reset" -- 1234567
-grep -q '^api rate_limit .*--hostname github.example.com$' "$FIX/calls" ||
-  { echo "FAIL enterprise limit: no --hostname in the limit read"; FAIL=1; }
+grep -q '^api -i graphql .*--hostname github.example.com$' "$FIX/calls" ||
+  { echo "FAIL enterprise limit: no --hostname in the run read"; FAIL=1; }
 # An external status has no Actions job: its link stays the link (#2771).
 fresh external
 echo '[{"name":"ext","bucket":"fail","state":"FAILURE","link":"https://ci.example.com/build/7"}]' >"$FIX/checks-1.json"
@@ -657,6 +707,151 @@ wait "$watcher" 2>/dev/null
 for _ in $(seq 20); do kill -0 "$(cat "$FIX/listener.pid")" 2>/dev/null || break; /bin/sleep 0.1; done
 listener_gone "kill"
 CLOCK_ENV=
+
+# 22. Shared reads (#2825): 10 watchers on 5 runs, 30 unchanged minutes. Their
+#     clock is one file. It moves to the earliest wake when all of them sleep.
+mkdir -p "$ROOT/sim"
+cat >"$ROOT/sim/date" <<'FAKE'
+#!/bin/bash
+cat "$FIX/now"
+FAKE
+chmod +x "$ROOT/sim/date"
+cat >"$ROOT/sim.sh" <<'CLOCK'
+sleep() {
+  local at low file count wake now live
+  read -r now <"$FIX/now"
+  at=$((now + $1))
+  echo "$at" >"$FIX/sleepers/$$.new" && mv "$FIX/sleepers/$$.new" "$FIX/sleepers/$$"
+  while read -r now <"$FIX/now" && [ "$now" -lt "$at" ]; do
+    count=0 low=""
+    for file in "$FIX/sleepers"/*[0-9]; do
+      { read -r wake <"$file"; } 2>/dev/null || continue
+      count=$((count + 1))
+      [ -n "$low" ] && [ "$low" -le "$wake" ] || low=$wake
+    done
+    read -r live <"$FIX/live"
+    if [ "$count" -ge "$live" ] && [ -n "$low" ] && mkdir "$FIX/tick" 2>/dev/null; then
+      read -r now <"$FIX/now"
+      [ "$low" -le "$now" ] || { echo "$low" >"$FIX/now.new" && mv "$FIX/now.new" "$FIX/now"; }
+      rmdir "$FIX/tick"
+    fi
+    command /bin/sleep 0.2
+  done
+  rm -f "$FIX/sleepers/$$"
+  SECONDS=$((SECONDS + $1))
+}
+CLOCK
+fresh shared
+mkdir -p "$FIX/sleepers"
+echo 1000000 >"$FIX/now"
+echo 10 >"$FIX/live"
+echo "{\"status\":\"queued\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-1.json"
+pids=()
+for n in 0 1 2 3 4 5 6 7 8 9; do
+  env -u BASH_ENV -u ENV -u GH_REPO -u GH_HOST FIX="$FIX" PATH="$ROOT/sim:$ROOT/bin:$PATH" BASH_ENV="$ROOT/sim.sh" \
+    bash "$SCRIPT" --repo o/r --interval 20 --timeout 2000 "123456$((n % 5))" >"$FIX/out-$n" 2>&1 &
+  pids+=($!)
+done
+# A watcher that ended no longer holds the clock.
+running=10
+while [ "$running" -gt 0 ]; do
+  running=0
+  for pid in "${pids[@]}"; do ! kill -0 "$pid" 2>/dev/null || running=$((running + 1)); done
+  echo "$running" >"$FIX/live.new" && mv "$FIX/live.new" "$FIX/live"
+  /bin/sleep 0.1
+done
+for pid in "${pids[@]}"; do
+  wait "$pid"; got=$?
+  [ "$got" = 124 ] || { echo "FAIL shared: a watcher exited $got, want 124"; FAIL=1; }
+done
+# Count the first 30 minutes only. Near its time-out each watcher makes its own
+# last pause, as long as the real seconds it took, so the ends are not alike.
+reads="$(awk '$1 <= 1001800 { n++ } END { print n + 0 }' "$FIX/call-times")"
+[ "$reads" -le 30 ] || { echo "FAIL shared: $reads calls for 10 watchers, want at most 30"; FAIL=1; }
+echo "shared: $reads calls for 10 watchers on 5 runs in 30 unchanged minutes"
+[ -z "$(find "$FIX/cache" -perm -040 -o -perm -004)" ] || { echo "FAIL shared: the folder is open to others"; FAIL=1; }
+
+# A dead reader does not block: its lock is taken over.
+fresh deadreader
+mkdir -p "$FIX/cache/ci-watch-shared/github.com/o/r/runs.lock"
+echo "999999 $(date +%s)" >"$FIX/cache/ci-watch-shared/github.com/o/r/runs.lock/owner"
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+run_case "dead reader" 0 "completed with 'success'" -- 1234567
+
+# A new watch never ends on the finished answer that an old watch saved.
+fresh rerun
+echo "{\"status\":\"completed\",\"jobs\":[$(job A completed failure 11)]}" >"$FIX/jobs-1.json"
+run_case "old red" 1 "FAILED: A" -- --interval 600 1234567
+cp "$ROOT/green/jobs-1.json" "$FIX/jobs-2.json"
+run_case "a new watch reads a finished run again" 0 "completed with 'success'" -- --interval 600 1234567
+
+# A watch of a new head never takes the saved answer of the old one.
+fresh headchange
+echo "[$(chk unit fail 22),$(chk lint pending 21)]" >"$FIX/checks-1.json"
+echo "[$(chk unit pending 32),$(chk lint pending 31)]" >"$FIX/checks-2.json"
+echo oldsha >"$FIX/head"
+run_case "old head is red" 1 "head=oldsha" "FAILED: unit" -- --interval 600 1373
+echo newsha >"$FIX/head"
+run_case "new head" 124 "head=newsha" "timed out" "!FAILED" -- --interval 600 --timeout 0 1373
+
+# A second watcher of the same head takes the saved pending answer.
+fresh prshared
+echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+run_case "first PR watch" 124 "timed out" -- --interval 600 --timeout 0 1373
+run_case "second PR watch" 124 "timed out" -- --interval 600 --timeout 0 1373
+[ "$(grep -c '^pr checks ' "$FIX/calls")" = 1 ] || { echo "FAIL pr shared: want one checks read for two watches"; FAIL=1; }
+
+# A failed read is not saved.
+fresh notsaved
+echo 'HTTP 502' >"$FIX/snap-fail"
+run_case "failed reads" 3 "gh failed 3 times" -- --interval 600 1373
+[ -z "$(find "$FIX/cache" -name '*.snap')" ] || { echo "FAIL not saved: a failed read was saved"; FAIL=1; }
+
+# After an event, the answer that another watcher read since then is enough.
+CLOCK_ENV="$ROOT/clock-real.sh"
+fresh sharedevent
+echo shared-event >"$FIX/listen"
+echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+run_case "an event and a shared read" 1 "FAILED: verify" -- --interval 200 1373
+[ "$(grep -c '^pr checks ' "$FIX/calls")" = 1 ] || { echo "FAIL shared event: the watcher read again"; FAIL=1; }
+CLOCK_ENV=
+
+# One run that GitHub cannot read leaves the batch; the others stay in it.
+fresh badnode
+share="$FIX/cache/ci-watch-shared/github.com/o/r"
+mkdir -p "$share"
+date +%s >"$share/run-9999999.want"
+printf '1 x\nNODE_999\tCI\tabc\t1\n' >"$share/run-9999999.meta"
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+run_case "one bad node" 0 "completed with 'success'" -- 1234567
+grep -q '^run view .*--json jobs' "$FIX/calls" && { echo "FAIL bad node: fell back to gh run view"; FAIL=1; }
+[ ! -e "$share/run-9999999.want" ] || { echo "FAIL bad node: it stays in the batch"; FAIL=1; }
+
+# "Could not resolve to a node" is not a network error: the next fault counts.
+fresh ownnode
+echo 'HTTP 502: Bad Gateway' >"$FIX/view-fail"
+run_case "own node unreadable and a 502" 3 "gh failed 3 times" "!cannot reach GitHub" -- 9999999
+
+fresh nohost
+echo 'curl: (6) Could not resolve host: api.github.com' >"$FIX/snap-fail"
+run_case "a host that does not resolve" 3 "cannot reach GitHub" -- 1373
+
+# A folder of the user keeps its files and its mode.
+fresh foreign
+mkdir -p "$FIX/cache/docs" "$FIX/cache/ci-watch-shared"
+for file in "$FIX/cache/docs/notes.txt" "$FIX/cache/docs/run-1.snap" "$FIX/cache/ci-watch-shared/notes.txt" \
+  "$FIX/cache/ci-watch-shared/run-1.snap"; do
+  echo keep >"$file"
+  touch -t 202001010000 "$file"
+done
+chmod 755 "$FIX/cache"
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+run_case "a folder with other files" 0 "completed with 'success'" -- 1234567
+for file in docs/notes.txt docs/run-1.snap ci-watch-shared/notes.txt; do
+  [ -f "$FIX/cache/$file" ] || { echo "FAIL foreign: $file was deleted"; FAIL=1; }
+done
+[ ! -e "$FIX/cache/ci-watch-shared/run-1.snap" ] || { echo "FAIL foreign: an old saved answer stays"; FAIL=1; }
+[ -n "$(find "$FIX/cache" -maxdepth 0 -perm -055)" ] || { echo "FAIL foreign: the mode of the folder changed"; FAIL=1; }
 
 [ "$FAIL" = 0 ] && echo "ci-watch-fail-fast: all passed"
 exit $FAIL

@@ -67,7 +67,8 @@ before='[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|if|while|until|then|do|else|elif|!|
 gh_cmd="^[[:space:]]*(($before)[[:space:]]+)*([^[:space:]]*/)?gh"
 watch_enabled='(--watch)(=(1|t|T|true|True|TRUE))?'
 waits="${gh_cmd}${gh_flag_gap}(run${gh_flag_gap}watch|pr${gh_flag_gap}checks([[:space:]]+[^[:space:]]+)*[[:space:]]+${watch_enabled})([[:space:]]|\$)"
-if tr ';&|()`' '\n' <<<"$CODE" | grep -E -- "$waits" | grep -qvE '[[:space:]](--help|-h)([[:space:]]|$)'; then
+found="$(tr ';&|()`' '\n' <<<"$CODE" | grep -E -- "$waits")" || found=""
+if [ -n "$found" ] && grep -qvE '[[:space:]](--help|-h)([[:space:]]|$)' <<<"$found"; then
   verdict_block "$HOOK_ID" "this CI wait reads GitHub every few seconds and returns only when the whole run ends. Run: bash $WATCHER <run-id|pr-number> --repo OWNER/REPO (Claude Code: run_in_background: true, timeout 2700000 ms). It exits on the first failed job with its log and never cancels the run. After the fix, the same command with --rest in the background, with a background timeout at least as long as --timeout (default 2700 s), lists the other failures."
 fi
 

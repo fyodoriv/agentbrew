@@ -67,7 +67,7 @@ function reserve(path) {
 
 function checkWindow(now) {
   if (!(now > earliest)) throw Error("Trial window has not opened");
-  if (plan.length !== 30) throw Error("Unexpected call budget");
+  if (plan.length !== 40) throw Error("Unexpected call budget");
 }
 
 // Each exclusive file is a pilot-wide reservation, even if the process dies.
@@ -148,6 +148,25 @@ function parseEvent(line) {
   }
 }
 
+async function parseStream(lines, arm) {
+  let initialized = false;
+  let result;
+  for await (const line of lines) {
+    const event = parseEvent(line);
+    if (event?.type === "system" && event.subtype !== "init") continue;
+    if (!initialized) {
+      if (!validInit(event, arm)) throw Error("Unexpected Claude init or tool list");
+      initialized = true;
+    } else if (event?.subtype === "init" || result) {
+      throw Error("Unexpected Claude stream sequence");
+    } else if (event?.type === "result") {
+      result = event;
+    }
+  }
+  if (!result) throw Error("Missing Claude init or result");
+  return result;
+}
+
 async function readResult(child, arm, prompt) {
   const closed = new Promise((resolve) => {
     child.on("error", () => resolve(null));
@@ -156,21 +175,8 @@ async function readResult(child, arm, prompt) {
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   child.stdin.on("error", () => child.kill("SIGKILL"));
   child.stdin.end(prompt);
-  let initialized = false;
-  let result;
   try {
-    for await (const line of lines) {
-      const event = parseEvent(line);
-      if (!initialized) {
-        if (!validInit(event, arm)) throw Error("Unexpected Claude init or tool list");
-        initialized = true;
-      } else if (event?.subtype === "init" || result) {
-        throw Error("Unexpected Claude stream sequence");
-      } else if (event?.type === "result") {
-        result = event;
-      }
-    }
-    if (!initialized || !result) throw Error("Missing Claude init or result");
+    const result = await parseStream(lines, arm);
     return { status: await closed, result };
   } catch (error) {
     child.kill("SIGKILL");

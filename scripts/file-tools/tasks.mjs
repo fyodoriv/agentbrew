@@ -16,5 +16,5 @@ export const tasks = [
   ],
   ["heading", "# Heading\ntext", "Demote the Markdown heading one level.", "## Heading\ntext"],
 ];
-export const arms = ["default", "Bash", "Bash,Read"];
+export const arms = ["default", "Bash", "Bash,Read", "Bash,Read,Edit,Write"];
 export const plan = tasks.flatMap(([task], i) => arms.map((_, j) => ({ task, tools: arms[(i + j) % arms.length] })));

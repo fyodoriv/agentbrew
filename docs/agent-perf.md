@@ -502,7 +502,7 @@ for each process with `--settings '{"enableArtifact":false}'`.
 The temporary working directory does not
 restrict the worker's access to the rest of the Mac.
 
-All clones under the same OS account share a limit of 30 attempts in
+All clones under the same OS account share a limit of 40 attempts in
 `~/.cache/agentbrew/file-tools-trial/slots`. The runner gets the account
 directory from `os.userInfo().homedir`, so changing `$HOME` cannot reset
 the limit. Keep this directory intact.
@@ -514,10 +514,26 @@ Missing usage prevents a savings claim.
 
 The [Claude CLI](https://code.claude.com/docs/en/cli-reference) runs
 `claude-sonnet-5-6` at medium effort. The default arm omits `--tools`.
-The other arms use `--tools "Bash"` and `--tools "Bash,Read"`.
+The other arms pass the tool lists below to `--tools`. Each arm gets
+10 attempts. A short Mac check measured these first-turn inputs.
+
+| Tools | First-turn input tokens |
+| --- | ---: |
+| Default | 22,039 |
+| `Bash` | 5,909 |
+| `Bash,Read` | 6,652 |
+| `Bash,Read,Edit,Write` | 7,351 |
+
+Adding Edit and Write cost 699 tokens and kept the file guards available
+for those tools. The other built-ins accounted for most of the difference
+from default tools. Workflow alone used about 8,700 tokens. The pilot
+compares complete tasks because later turns can change the savings.
+
 All arms use `--permission-mode acceptEdits` and
 `--allowedTools Bash Read Edit Write Glob Grep` for unattended edits.
-The first event must be `system/init`. The default arm must include
+The runner ignores non-init `system` events, including state changes
+before `system/init` and after `result`. Assistant output or a result
+before initialization stops the pilot. The default arm must include
 the listed tools and can include other native tools. The restricted
 arms must match their tool lists exactly. Any mismatch, MCP server
 or MCP tool stops the pilot and leaves the reserved slot unfinished.

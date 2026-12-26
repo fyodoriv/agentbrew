@@ -7,12 +7,18 @@ export const MEMORY_PACKS_LEDGER_DIR = "~/.config/agentbrew/memory-packs";
 export const MEMORY_PROJECT_SYNC_LEDGER_FILE = "memory-project-sync.json";
 export const MEMORY_PROJECT_SYNC_SCHEDULER_RECEIPT_FILE = "memory-sync-projects-scheduler.json";
 
+function defaultMemoryBaseDir(home: string): string {
+  if (process.platform === "darwin") return join(home, "Library/Application Support/mcp-memory");
+  if (process.platform === "win32") return join(process.env.LOCALAPPDATA ?? join(home, "AppData/Local"), "mcp-memory");
+  return join(home, ".local/share/mcp-memory");
+}
+
 export function defaultMemoryDbPath(home = homedir()): string {
-  return join(home, "Library/Application Support/mcp-memory/sqlite_vec.db");
+  return join(defaultMemoryBaseDir(home), "sqlite_vec.db");
 }
 
 export function defaultMemoryBackupsDir(home = homedir()): string {
-  return join(home, "Library/Application Support/mcp-memory/backups");
+  return join(defaultMemoryBaseDir(home), "backups");
 }
 
 /**

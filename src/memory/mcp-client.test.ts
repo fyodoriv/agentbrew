@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-function successResponse(text: string): Response {
+function successResponse(text: string, id = 1): Response {
   return new Response(
     `event: message\ndata: ${JSON.stringify({
       jsonrpc: "2.0",
-      id: 1,
+      id,
       result: { content: [{ type: "text", text }] },
     })}\n\n`,
     { status: 200 },
@@ -117,11 +117,12 @@ describe("memory MCP client response parsing", () => {
       const calls: string[] = [];
       const client = createFetchMemoryMcpClient({
         fetchImpl: async (_url, init) => {
-          const { name, arguments: args } = JSON.parse(String(init?.body)).params;
+          const { id, params: { name, arguments: args } } = JSON.parse(String(init?.body));
           calls.push(name);
           expect(args).toEqual({ fixture: true });
           return successResponse(
             name === available ? "fixture result" : JSON.stringify({ error: `Unknown tool: ${name}` }),
+            id,
           );
         },
       });

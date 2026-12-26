@@ -7,6 +7,7 @@ import { MEMORY_BACKUP_KEEP } from "./constants.js";
 
 export interface SqliteBackupOptions {
   sqliteBin?: string;
+  exclusive?: boolean;
 }
 
 /**
@@ -67,6 +68,34 @@ export function verifySqliteBackup(
   }
 }
 
+/** Compare counts and one row in SQLite. Only the comparison result leaves SQLite. */
+export function verifyUpgradeSnapshot(source: string, snapshot: string): boolean {
+  const path = source.replaceAll("'", "''");
+  const sql = `ATTACH DATABASE '${path}' AS original;
+    SELECT (SELECT count(*) FROM main.memories) = (SELECT count(*) FROM original.memories)
+      AND (SELECT count(*) FROM main.memories WHERE deleted_at IS NULL) =
+          (SELECT count(*) FROM original.memories WHERE deleted_at IS NULL)
+      AND NOT EXISTS (SELECT * FROM (SELECT * FROM original.memories LIMIT 1) EXCEPT SELECT * FROM main.memories);`;
+  return verifySqliteBackup(snapshot).ok &&
+    execFileSync(defaultSqliteBin(), ["-readonly", "-bail", snapshot, sql], { encoding: "utf8", timeout: 5_000 }).trim() === "1";
+}
+
+/** Keep SQLite's exclusive lock on the destination through its restore operation. */
+export function restoreUpgradeSnapshot(db: string, snapshot: string): void {
+  if (!verifySqliteBackup(snapshot).ok) throw new Error("the saved database copy could not be verified");
+  execFileSync(defaultSqliteBin(), ["-bail", db], {
+    input: `.timeout 1000
+PRAGMA locking_mode=EXCLUSIVE;
+BEGIN EXCLUSIVE;
+SELECT count(*) FROM sqlite_master;
+COMMIT;
+.restore ${JSON.stringify(snapshot)}
+`,
+    timeout: 5_000,
+    stdio: ["pipe", "ignore", "pipe"],
+  });
+}
+
 /** Safe online backup using sqlite3 `.backup` — mirrors dotfiles-memory.sh. */
 export function sqliteBackup(sourceDb: string, destDb: string, options?: SqliteBackupOptions): void {
   if (!existsSync(sourceDb)) {
@@ -77,7 +106,16 @@ export function sqliteBackup(sourceDb: string, destDb: string, options?: SqliteB
   const tempBackup = join(tmpdir(), `agentbrew-memory-backup-${process.pid}-${Date.now()}`);
   const staging = `${destDb}.partial.${process.pid}`;
   try {
-    execFileSync(sqliteBin, [sourceDb, `.backup '${tempBackup}'`], { encoding: "utf-8" });
+    const backup = `.backup ${JSON.stringify(tempBackup)}`;
+    if (options?.exclusive) {
+      execFileSync(sqliteBin, ["-bail", sourceDb], {
+        input: `.timeout 1000\nPRAGMA locking_mode=EXCLUSIVE;\nBEGIN EXCLUSIVE;\nSELECT count(*) FROM sqlite_master;\nCOMMIT;\n${backup}\n`,
+        timeout: 30_000,
+        stdio: ["pipe", "ignore", "pipe"],
+      });
+    } else {
+      execFileSync(sqliteBin, [sourceDb, backup], { encoding: "utf-8" });
+    }
     copyFileSync(tempBackup, staging);
     rmSync(destDb, { force: true });
     copyFileSync(staging, destDb);

@@ -10,6 +10,7 @@ import { acquireMemoryDbLock, MEMORY_DB_BUSY, memoryDbBlockReason } from "../mem
 import {
   disableMemory,
   enableMemory,
+  enableMemoryInState,
   getMemoryPackSearchPaths,
   isMemoryEnabled,
   type MemoryEnableResult,
@@ -23,6 +24,9 @@ import {
   memoryLaunchAgentIdentity,
   memoryLaunchAgentSupported,
   memoryMaintenanceLaunchAgentStatus,
+  newestPreUpgradeRestore,
+  rollbackMemoryDaemonUpgrade,
+  serveManagedMemory,
 } from "../memory/launchagent.js";
 import {
   buildMemoryTransportReport,
@@ -489,6 +493,47 @@ function printDaemonNotLoaded(launchAgent: MemoryEnableResult["launchAgent"]): v
 
 export function registerMemoryCommands(program: Command): void {
   const memory = program.command("memory").description("Shared semantic memory runtime and pack manager");
+
+  memory
+    .command("serve-managed <uvx> [args...]", { hidden: true })
+    .action((uvx: string, args: string[]) => {
+      process.exitCode = serveManagedMemory(uvx, args);
+    });
+
+  memory
+    .command("upgrade")
+    .description("Verify a new snapshot and upgrade the managed memory service")
+    .action(() => {
+      const state = requireState();
+      if (!state) return;
+      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      if (!result.installed || result.daemonLoaded === false) {
+        process.exitCode = 1;
+        console.error(result.reason ?? result.daemonLoadError ?? "The memory service did not start.");
+        return;
+      }
+      enableMemoryInState(state);
+      saveState(state);
+      console.log("Memory service started. Run `agentbrew memory doctor --round-trip` to check it.");
+    });
+
+  memory
+    .command("rollback")
+    .description("Restore the last matched database and job snapshot")
+    .requiredOption("--confirm", "Discard memory changes made after the snapshot")
+    .action(() => {
+      const backup = newestPreUpgradeRestore();
+      if (!memoryLaunchAgentSupported() || !backup) {
+        process.exitCode = 1;
+        console.error("No managed memory upgrade snapshot is available to restore.");
+        return;
+      }
+      const message = rollbackMemoryDaemonUpgrade(`${backup.dbBackup}.plist`, "Memory rollback", backup.dbBackup);
+      if (!message.includes("database was restored") && !message.includes("database and memory job were restored")) {
+        process.exitCode = 1;
+      }
+      console.log(message);
+    });
 
   memory
     .command("enable")

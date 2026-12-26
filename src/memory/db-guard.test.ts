@@ -1,4 +1,5 @@
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -19,7 +20,7 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 import { MEMORY_PINNED_SPEC } from "./constants.js";
-import { acquireMemoryDbLock, memoryDbBlockReason, memoryPlistPath } from "./db-guard.js";
+import { acquireMemoryDbLock, clearMemoryUpgrade, memoryDbBlockReason, memoryPlistPath, recordMemoryUpgrade } from "./db-guard.js";
 import { invokeMemory, invokeMemoryMaintenance } from "./invoke.js";
 import { defaultMemoryDbPath, memoryDbLockPath } from "./paths.js";
 
@@ -42,6 +43,7 @@ function holdLock(pid: number): void {
 afterEach(() => {
   rmSync(memoryPlistPath(), { force: true });
   rmSync(memoryDbLockPath(), { force: true });
+  clearMemoryUpgrade();
 });
 
 describe("database guard (#2494)", () => {
@@ -66,18 +68,34 @@ describe("database guard (#2494)", () => {
     }
   });
 
+  it("does not reuse the marker when a different database takes the same path", () => {
+    const db = defaultMemoryDbPath();
+    mkdirSync(dirname(db), { recursive: true });
+    try {
+      writeFileSync(db, "synthetic approved store");
+      recordMemoryUpgrade(homedir());
+      expect(invokeMemory(["check-db"], RUNS).ok).toBe(true);
+      renameSync(db, `${db}.original`);
+      writeFileSync(db, "synthetic replacement store");
+      expect(invokeMemory(["check-db"], RUNS).blocked).toBe(true);
+    } finally {
+      rmSync(db, { force: true });
+      rmSync(`${db}.original`, { force: true });
+    }
+  });
+
   it.each(["maintain", "check-db", "dashboard"])("does not run %s when the job has another pin", (command) => {
     installJobWithPin("mcp-memory-service[sqlite]==11.7.0");
     const result = invokeMemory([command], RUNS);
     expect(result).toMatchObject({ ok: false, blocked: true, stdout: "" });
-    expect(result.stderr).toContain("agentbrew sync");
+    expect(result.stderr).toContain("agentbrew memory upgrade");
   });
 
   it("keeps maintenance blocked without a check-db fallback, and still stops the dashboard", () => {
     installJobWithPin("mcp-memory-service[sqlite]==11.7.0");
     expect(invokeMemoryMaintenance(RUNS)).toMatchObject({ blocked: true, command: "maintain" });
     expect(invokeMemory(["stop-dashboard"], RUNS).ok).toBe(true);
-    expect(memoryDbBlockReason()).toContain(MEMORY_PINNED_SPEC);
+    expect(memoryDbBlockReason()).toContain("agentbrew memory upgrade");
   });
 
   it("does not run while another live process holds the lock", () => {

@@ -287,7 +287,7 @@ describe("memory doctor package pin and round trip (#2494)", () => {
   };
 
   it.each([
-    ["mcp-memory-service[sqlite]==11.7.0", "agentbrew memory backup"],
+    ["mcp-memory-service[sqlite]==11.7.0", "agentbrew memory upgrade"],
     ["mcp-memory-service[sqlite]==99.0.0", "update agentbrew"],
     [null, "pin cannot be read"],
   ])("fails and names both pins for an installed pin of %s", async (pin, next) => {

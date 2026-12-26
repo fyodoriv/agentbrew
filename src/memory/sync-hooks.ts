@@ -153,7 +153,7 @@ export async function prepareMemoryForMcpSync(
 ): Promise<string | undefined> {
   if (!isMemoryEnabled(state)) return undefined;
   const supported = (deps.launchAgentSupported ?? memoryLaunchAgentSupported)();
-  const install = deps.installLaunchAgents ?? (() => installMemoryLaunchAgents({ upgradeOlderShape: true }));
+  const install = deps.installLaunchAgents ?? (() => installMemoryLaunchAgents());
   const initializeHealthy =
     deps.initializeHealthy ?? (() => mcpInitializeHealthy({ timeoutMs: SYNC_PROBE_TIMEOUT_MS }));
   // Retries, so one slow tools/list does not fail a busy but healthy daemon.

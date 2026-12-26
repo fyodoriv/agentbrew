@@ -584,7 +584,7 @@ Enable one loopback-only `mcp-memory-service` daemon for every agent instead of 
 
 ```bash
 agentbrew memory enable       # wire the HTTP MCP and install/reconcile the macOS LaunchAgent
-agentbrew memory enable --adopt-existing # back up and verify a database agentbrew did not start, then use it
+agentbrew memory upgrade   # take a new verified snapshot, then start the pinned service
 agentbrew memory disable      # remove the wiring and the LaunchAgent; keep the database
 agentbrew memory doctor --ready # startup gate: initialize + initialized notification + non-empty tools/list + bootstrap
 agentbrew memory doctor       # verify full MCP discovery, behavioral bootstrap, package pin, schema, and backups
@@ -615,33 +615,24 @@ so run `agentbrew memory fix` after you clear the block.
 
 New managed installs use MCP Memory Service 14.1.0 with `tokenizers==0.23.3` and the
 [local-origin security fix](https://github.com/doobidoo/mcp-memory-service/security/advisories/GHSA-8p26-g7wp-65jw).
-A job with an older pin that agentbrew shipped (11.7.0 or 12.9.0) upgrades on
-`agentbrew sync` after `agentbrew memory backup`. Sync saves the old plist,
-restarts the job, then stores, recalls and deletes one synthetic record. When a
-step fails, sync restores the old job. Before the new service starts, sync
-waits for a quiet database (no maintenance run or memory command, and the old
-process gone within 20 s) and writes `backups/pre-upgrade-*.sqlite`, which
-daily rotation skips. Sync keeps the 3 newest of these copies. It also keeps an
-older copy that holds more rows than the newest one, or that it cannot read. A
-copy with fewer rows than the database stops the upgrade. A rollback does not
-restore the database; the error and `memory doctor` print the restore command. While the installed
-pin differs, `memory maintain`, `fix`, `dashboard`, `repair-confidence` and the
-doctor's schema check do not open the database. A job with any other or unreadable
-version, or with other launch settings, stays in place. `memory doctor` names
-the installed and expected pins. The configured `uvx` executable is trusted;
-this check does not verify its contents.
+Run `agentbrew memory upgrade` to move an existing store to 14.1.0. The
+command supports managed jobs pinned to 11.7.0 or 12.9.0, disabled jobs, and
+stores without a managed job. Close stand-alone memory clients first.
+The command holds the database lock while it checks the old job, stops it,
+creates and verifies a new snapshot, and saves the matching plist beside it.
+It checks Codex tool restrictions before starting the new job. A marker tied
+to the database file lets future 14.x starts open that store.
 
-The catalog's stdio install stays on 12.9.0. Use the managed daemon for a
-backed-up upgrade. If Codex has old tool rules, sync waits until the matching
-rules cover both names. Restart Codex after the rules change, then run sync again.
+Sync and enable report the upgrade command when they find an existing store
+without the marker. The catalog stdio install stays on 12.9.0. Use the managed
+HTTP service for 14.1.0. If the upgrade names Codex rules, mirror them to the
+renamed tools and restart Codex before retrying.
 
-`memory disable` keeps the database and records the verified job's database
-path and package pin. If the receipt has an older or missing pin, run
-`agentbrew memory backup` before `agentbrew memory enable`. Enable requires
-a fresh verified backup that covers the current store. If it finds a database
-that agentbrew did not start, it
-stops and names `agentbrew memory enable --adopt-existing`. That command takes
-a backup, verifies it, and only then starts the daemon on the database.
+Run `agentbrew memory rollback --confirm` to restore the most recent matching
+snapshot. It discards memories saved after that snapshot. Rollback stops the
+daemon and waits for its process to exit before SQLite restores the data.
+If SQLite cannot obtain exclusive access, close all stand-alone memory
+clients and retry.
 
 Readiness performs the
 Streamable HTTP discovery contract in order — `initialize`,
@@ -655,9 +646,7 @@ sync: run `agentbrew memory fix`. `memory doctor` says whether the last
 try timed out, got an empty tool set, or could not connect.
 When the daemon does not answer, sync waits about 15 s at most, then reports a
 sync error. A job that sync has just started is not restarted. A slow first
-start can outlast the wait: run `agentbrew sync` again. After a job upgrade,
-sync waits 120 s before it restores the old job.
-Behavioral bootstrap is enabled with a 1,536-token cap so a fresh agent session
+start can outlast the wait: run `agentbrew sync` again. Behavioral bootstrap is enabled with a 1,536-token cap so a fresh agent session
 can load relevant durable context. LaunchAgent reconciliation is idempotent: a
 normal sync does not restart a healthy unchanged daemon, but configuration
 drift is rewritten before MCP fanout. An older agentbrew job upgrades after a

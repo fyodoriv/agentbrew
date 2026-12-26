@@ -8,6 +8,7 @@ import {
   MEMORY_MCP_PORT,
   MEMORY_MCP_URL,
 } from "./constants.js";
+import { memoryDbBlockReason } from "./db-guard.js";
 
 export interface MemoryMcpMemoryRow {
   id: string;
@@ -235,6 +236,10 @@ async function sendMcpRequest(options: {
   timeoutMs: number;
   timeoutMessage: string;
 }): Promise<{ response: Response; body: string }> {
+  if (options.url === MEMORY_MCP_URL) {
+    const blocked = memoryDbBlockReason(undefined, "http");
+    if (blocked) throw new Error(blocked);
+  }
   return withMcpRequestTimeout(options.timeoutMs, options.timeoutMessage, async (signal) => {
     const response = await options.fetchImpl(options.url, {
       method: "POST",
@@ -316,12 +321,15 @@ export class MemoryStoreSimilarError extends Error {
   }
 }
 
-function parseMcpResult(response: Response, body: string, toolName?: string): unknown {
+class McpRpcResponseError extends Error {}
+
+function parseMcpResult(response: Response, body: string, toolName?: string, expectedId?: number): unknown {
   if (!response.ok) throw new Error(`MCP HTTP ${response.status}`);
   if (!body.trim()) return undefined;
   const frame = parseMcpResponseBody(body);
   if (!frame) throw new Error("empty MCP response");
-  if (frame.error) throw new Error(frame.error.message ?? "MCP error");
+  if (expectedId !== undefined && frame.id !== expectedId) throw new Error("MCP response ID did not match");
+  if (frame.error) throw new McpRpcResponseError(frame.error.message ?? "MCP error");
   // MCP reports a failed tool as a result with isError: true, not as a
   // JSON-RPC error. Upstream 12.9.0 raises on failed writes to set it.
   if (toolName && (frame.result as { isError?: unknown } | undefined)?.isError === true) {
@@ -847,6 +855,8 @@ function isUnknownTool(text: string, name: string): boolean {
   }
 }
 
+const legacyMemoryToolNames = new Set<string>(Object.values(MEMORY_LEGACY_TOOL_NAMES));
+
 export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions = {}): MemoryMcpClient &
   Required<Pick<MemoryMcpClient, "bootstrapProfileProbe">> & {
     callRenamedTool(name: RenamedMemoryTool, args: Record<string, unknown>): Promise<unknown>;
@@ -878,7 +888,8 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
       const responseSession = responseSessionId(response);
       if (responseSession) sessionId = responseSession;
       const toolName = method === "tools/call" && typeof params?.name === "string" ? params.name : undefined;
-      return parseMcpResult(response, body, toolName);
+      const renamed = toolName && (Object.hasOwn(MEMORY_LEGACY_TOOL_NAMES, toolName) || legacyMemoryToolNames.has(toolName));
+      return parseMcpResult(response, body, toolName, renamed ? id : undefined);
     } catch (error) {
       if (error instanceof McpRequestTimeoutError) throw new Error(`MCP request timed out after ${timeoutMs}ms`);
       throw error;
@@ -890,7 +901,8 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
       const result = await post("tools/call", { name, arguments: args });
       if (!isUnknownTool(toolResultText(result), name)) return result;
     } catch (error) {
-      const detail = error instanceof McpToolError ? error.toolText : errorMessage(error);
+      if (!(error instanceof McpToolError || error instanceof McpRpcResponseError)) throw error;
+      const detail = error instanceof McpToolError ? error.toolText : error.message;
       if (!isUnknownTool(detail, name)) throw error;
     }
     // An explicit unknown-tool reply means the server never dispatched the call.

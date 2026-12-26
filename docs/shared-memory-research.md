@@ -129,17 +129,16 @@ and its backup checks. Codex applies deny rules after allow rules. Sync carries
 per-tool approval overrides to the new names and keeps the stricter mode.
 An upgrade
 waits while a Codex memory entry has unmatched rules. For a custom entry,
-add the corresponding rules using the table. Restart Codex and run sync again.
+add the corresponding rules using the table. Restart Codex and run `agentbrew memory upgrade` again.
 [Codex configuration reference](https://developers.openai.com/codex/config-reference)
 
-Run `agentbrew memory backup` and `agentbrew memory verify-backup` before
-`agentbrew sync`. Sync checks for a fresh verified backup and saves a
-pre-upgrade database copy before starting the new job. The new discovery
-profile does not change stored memories. SQLite migrations 023 and 024 add
-the hybrid sync forwarding table and its timing fields. If you must roll
-back after migrations ran, use the pre-upgrade SQLite copy with the old
-job. Follow the recovery paths printed by sync and keep the upgraded copy
-for recovery of any records written since the upgrade.
+Run `agentbrew memory upgrade` with the stand-alone memory clients closed.
+The command verifies counts and reads one record back from a new snapshot
+before saving the matching plist and starting the new job. If you need to
+roll back, keep a copy of new records and run `agentbrew memory rollback --confirm`.
+The command waits for the new process to exit and SQLite to have exclusive
+access before restoring the snapshot. It stops with recovery steps if access
+is blocked.
 
 See the [upstream release notes](https://github.com/doobidoo/mcp-memory-service/blob/v14.1.0/CHANGELOG.md)
 and [tool profile guide](https://github.com/doobidoo/mcp-memory-service/blob/v14.1.0/docs/migration/v14-tool-profiles.md).

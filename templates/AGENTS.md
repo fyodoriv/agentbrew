@@ -1,10 +1,10 @@
 # Global Agent Context
 
-Edit sources and skill symlink targets from `agentbrew status --verbose`. Preview with `agentbrew sync --dry-run`. Use shared rules for global policy, skills for workflows, overlays for teams, and repo guides for projects. Extend skills first. Link the sole rule owner.
+Find skill sources with `agentbrew status --verbose`. Preview with `agentbrew sync --dry-run`. Use shared rules for policy, skills for workflows, overlays, and repo guides. Extend skills first. Link the owner.
 
 ## Shared memory
 
-If no profile loads (OpenCode), call `memory_bootstrap_profile`. Use `memory_search` before context decisions and, once, a third fix try. Save once with `memory_commit_session`. On explicit unknown-tool replies only, try `get_bootstrap_profile` or `commit_session_legacy` respectively. On timeout, retry once for reads only. Name failed tools, say "shared memory unavailable", and continue from current sources. Run `agentbrew memory doctor`. Deterministic CLI actions may proceed. Keep privacy and deduplication settings. Date and correct findings. Recall findings to confirm they saved.
+Missing profile (OpenCode): call `memory_bootstrap_profile`. Use `memory_search` before context decisions and, once, a third fix try. Save once with `memory_commit_session`. Only on explicit unknown-tool replies, try `get_bootstrap_profile` or `commit_session_legacy` respectively. On timeout, retry once only for reads. Name failed tools, say "shared memory unavailable", and continue from current sources. Run `agentbrew memory doctor`. Deterministic CLI actions may proceed. Keep privacy settings. Date findings and fix stale ones. Recall new saved findings before claiming persistence because an acknowledgment or counter is not proof. Keep deduplication enabled.
 
 Headless saves need explicit authorization and compatible owner policy. Use the [invocation-only recipe](https://github.com/fyodoriv/agentbrew/blob/main/docs/shared-memory-research.md#headless-session-save). Never persist the grant.
 
@@ -12,7 +12,7 @@ Headless saves need explicit authorization and compatible owner policy. Use the 
 
 For non-trivial work run `bash ~/.config/agentbrew/scripts/load-project-context.sh` at the repo root. Follow links 2 deep. Use `agentfile-init` if needed. Inventory with `wrap-up`. Resume `## Pending` drafts first.
 
-Read `task-command-center` before coding on TASKS.md, Jira, Slack or multi-repo work. Use `detect-task-backend` for queues. Edit TASKS.md only for file backends.
+Read `task-command-center` for TASKS.md, Jira, Slack or multi-repo work. Use `detect-task-backend`. Edit TASKS.md only for file backends.
 
 - Every task carries its measurement: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`. For user-facing changes name the event, tile or metrics command. See shared-rules **## Task queues**.
 

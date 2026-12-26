@@ -413,7 +413,7 @@ function applyCodexEntryUpdate(entries: Record<string, JsonEntry>, serverName: s
   if (existing) {
     const missing = missingCodexRemoteDefaults(existing, entry);
     const memoryRules =
-      existing.url === MEMORY_MCP_URL && entry.url === MEMORY_MCP_URL ? missingMemoryToolRules(existing) : {};
+      entry.url === MEMORY_MCP_URL ? missingMemoryToolRules(existing) : {};
     entry = { ...entry, ...memoryRules };
     for (const key of CODEX_REMOTE_DEFAULTS) {
       if (!missing.includes(key)) delete entry[key];

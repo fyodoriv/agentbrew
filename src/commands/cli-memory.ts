@@ -527,7 +527,15 @@ export function registerMemoryCommands(program: Command): void {
         console.error("No managed memory upgrade snapshot is available to restore.");
         return;
       }
-      const message = rollbackMemoryDaemonUpgrade(`${backup.dbBackup}.plist`, "Memory rollback", backup.dbBackup);
+      const message = rollbackMemoryDaemonUpgrade(
+        `${backup.dbBackup}.plist`,
+        "Memory rollback",
+        backup.dbBackup,
+        undefined,
+        {
+          preserveCurrent: false,
+        },
+      );
       if (!message.endsWith("the memory job stays stopped.") && !message.endsWith("and memory job were restored.")) {
         process.exitCode = 1;
       }

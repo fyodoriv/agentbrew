@@ -133,11 +133,14 @@ add the corresponding rules using the table. Restart Codex and run `agentbrew me
 [Codex configuration reference](https://developers.openai.com/codex/config-reference)
 
 Run `agentbrew memory upgrade` with the stand-alone memory clients closed.
-The store lock sits beside the database, so different state folders share it.
+Upgrade and rollback hold the lock beside the database and the legacy lock
+in the current state folder.
 The command verifies counts and reads one record back from a new snapshot
 before saving the matching plist as a new pair and starting the new job.
-If the new job does not answer MCP within 30 seconds, the command restores
-the verified pair and restarts the old job. If you need to
+The service gets 120 seconds and one final MCP probe. On failure the command
+keeps the current database and sidecars under `failed-upgrade-<time>.sqlite`
+and prints that recovery path before reporting the result of restoring the
+verified pair. If you need to
 roll back, keep a copy of new records and run `agentbrew memory rollback --confirm`.
 The command waits for the new process to exit and SQLite to have exclusive
 access before restoring the snapshot. It stops with recovery steps if access

@@ -58,6 +58,7 @@ import {
 import {
   defaultMemoryBackupsDir,
   defaultMemoryDbPath,
+  legacyMemoryDbLockPath,
   memoryDbLockPath,
   memoryDisableReceiptPath,
   memoryLaunchAgentLogDir,
@@ -1213,6 +1214,8 @@ describe("memory daemon upgrade guard", () => {
           startedNewJob = true;
           execFileSync("sqlite3", [
             defaultMemoryDbPath(),
+            "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;",
+            ".filectrl persist_wal 1",
             "ALTER TABLE memories ADD COLUMN content TEXT; INSERT INTO memories (content) VALUES ('synthetic startup record');",
           ]);
         }
@@ -1253,6 +1256,8 @@ describe("memory daemon upgrade guard", () => {
         expect(kept).toHaveLength(1);
         const keptPath = join(defaultMemoryBackupsDir(), kept[0] as string);
         expect(result.reason).toContain(keptPath);
+        expect(existsSync(`${keptPath}-wal`)).toBe(true);
+        expect(existsSync(`${keptPath}-shm`)).toBe(true);
         expect(
           execFileSync("sqlite3", [keptPath, "SELECT content FROM memories WHERE content IS NOT NULL;"], {
             encoding: "utf8",
@@ -1380,7 +1385,7 @@ describe("memory daemon upgrade guard", () => {
     it("returns the failure when the rollback cannot take the lock (#2508)", () => {
       installPinnedJob(OLD_PIN, true);
       const upgraded = upgradeMemoryLaunchAgents();
-      vi.spyOn(guard, "acquireMemoryDbLock").mockImplementation(() => {
+      vi.spyOn(guard, "acquireMemoryUpgradeLocks").mockImplementation(() => {
         throw new Error("synthetic lock error");
       });
 
@@ -1427,6 +1432,7 @@ describe("memory daemon upgrade guard", () => {
     });
 
     it("holds the database lock while it waits during a rollback (#2494)", () => {
+      vi.stubEnv("XDG_STATE_HOME", undefined);
       installPinnedJob(OLD_PIN, true);
       const upgraded = upgradeMemoryLaunchAgents();
       addProcessId();
@@ -1435,7 +1441,7 @@ describe("memory daemon upgrade guard", () => {
         now: () => 0,
         sleep: () => {},
         alive: () => {
-          lockedWhileWaiting = lockIsHeld();
+          lockedWhileWaiting = lockIsHeld() && !!lstatSync(legacyMemoryDbLockPath(), { throwIfNoEntry: false });
           return false;
         },
       };
@@ -1449,6 +1455,7 @@ describe("memory daemon upgrade guard", () => {
 
       expect(reason).toContain("the previous database and memory job were restored");
       expect(lockedWhileWaiting).toBe(true);
+      expect(lstatSync(legacyMemoryDbLockPath(), { throwIfNoEntry: false })).toBeUndefined();
     });
 
     it("loads the maintenance job again when launchctl times out before the swap (#2494)", () => {

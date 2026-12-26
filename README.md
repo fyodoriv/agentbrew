@@ -618,11 +618,14 @@ New managed installs use MCP Memory Service 14.1.0 with `tokenizers==0.23.3` and
 Run `agentbrew memory upgrade` to move an existing store to 14.1.0. The
 command supports managed jobs pinned to 11.7.0 or 12.9.0, disabled jobs, and
 stores without a managed job. Close stand-alone memory clients first.
-The command holds a lock beside the database while it checks and stops the
-old job. It verifies a new snapshot and saves the matching plist beside it.
+The command holds the database-side lock and the older state-directory lock
+while it checks and stops the old job. It verifies a new snapshot and saves
+the matching plist beside it.
 Each pair gets new files. The command checks Codex tool restrictions before
-starting the new job and waits up to 30 seconds for an MCP reply. If the
-new job stays silent, it restores the verified pair and reloads the old job.
+starting the new job and waits 120 seconds, with a final MCP probe at the
+deadline. If the new job stays silent, it keeps the current database and
+sidecars as `failed-upgrade-<time>.sqlite`, prints that path, restores the
+verified pair, and reloads the old job.
 A marker tied to the database file lets future 14.x starts open that store.
 
 Sync and enable report the upgrade command when they find an existing store
@@ -632,7 +635,8 @@ renamed tools and restart Codex before retrying.
 
 Run `agentbrew memory rollback --confirm` to restore the most recent matching
 snapshot. It discards memories saved after that snapshot. Rollback stops the
-daemon and waits for its process to exit before SQLite restores the data.
+daemon and waits for its process to exit before SQLite restores the data. It
+holds both locks during the restore.
 If SQLite cannot obtain exclusive access, close all stand-alone memory
 clients and retry.
 

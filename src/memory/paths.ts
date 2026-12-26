@@ -53,6 +53,11 @@ export function memoryDbLockPath(home = homedir()): string {
   return `${defaultMemoryDbPath(home)}.agentbrew.lock`;
 }
 
+/** Older releases use this state-directory lock. */
+export function legacyMemoryDbLockPath(home = homedir()): string {
+  return join(resolveStateHome(home, process.env.XDG_STATE_HOME), "agentbrew/memory-db.lock");
+}
+
 /** Written by `memory disable` after it verified the managed job; lets `memory enable` reuse the database. */
 export function memoryDisableReceiptPath(home = homedir()): string {
   return join(resolveStateHome(home, process.env.XDG_STATE_HOME), "agentbrew/memory-disabled.json");

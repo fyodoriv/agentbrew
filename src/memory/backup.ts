@@ -95,7 +95,7 @@ export function verifyUpgradeSnapshot(source: string, snapshot: string): boolean
 }
 
 /** Keep SQLite's exclusive lock on the destination through its restore operation. */
-export function restoreUpgradeSnapshot(db: string, snapshot: string): void {
+export function restoreUpgradeSnapshot(db: string, snapshot: string, archive?: string): void {
   if (
     !lstatSync(db, { throwIfNoEntry: false })?.isFile() ||
     !lstatSync(snapshot, { throwIfNoEntry: false })?.isFile()
@@ -103,6 +103,10 @@ export function restoreUpgradeSnapshot(db: string, snapshot: string): void {
     throw new Error("the rollback requires regular database and snapshot files");
   }
   if (!verifySqliteBackup(snapshot).ok) throw new Error("the saved database copy could not be verified");
+  if (archive) {
+    archiveAndRestoreUpgradeSnapshot(db, snapshot, archive);
+    return;
+  }
   execFileSync(defaultSqliteBin(), ["-bail", db], {
     input: `.timeout 1000
 PRAGMA locking_mode=EXCLUSIVE;
@@ -114,6 +118,43 @@ COMMIT;
     timeout: 5_000,
     stdio: ["pipe", "ignore", "pipe"],
   });
+}
+
+/** Put the stopped store and its sidecars aside before installing the verified copy. */
+function archiveAndRestoreUpgradeSnapshot(db: string, snapshot: string, archive: string): void {
+  const work = mkdtempSync(join(dirname(db), ".memory-rollback-"));
+  const staged = join(work, "restore.sqlite");
+  // Publish all archive links before taking any of the old names away.
+  // A rename replaces the live path, not the inode SQLite still has locked.
+  const move = [
+    "set -eu",
+    'for suffix in -wal -shm ""; do source="$AGENTBREW_ROLLBACK_DB$suffix"; target="$AGENTBREW_ROLLBACK_ARCHIVE$suffix"; if [ -L "$source" ] || [ -e "$target" ] || [ -L "$target" ]; then exit 1; fi; if [ -e "$source" ]; then [ -f "$source" ]; ln "$source" "$target"; fi; done',
+    'rm -f "$AGENTBREW_ROLLBACK_DB-wal" "$AGENTBREW_ROLLBACK_DB-shm"',
+    'mv -f "$AGENTBREW_ROLLBACK_STAGED" "$AGENTBREW_ROLLBACK_DB"',
+  ].join("; ");
+  try {
+    sqliteBackup(snapshot, staged, { exclusive: true });
+    execFileSync(defaultSqliteBin(), ["-bail", db], {
+      input: `.timeout 1000
+PRAGMA locking_mode=EXCLUSIVE;
+BEGIN EXCLUSIVE;
+SELECT count(*) FROM sqlite_master;
+.shell /bin/sh -c '${move}'
+ROLLBACK;
+`,
+      env: {
+        ...process.env,
+        AGENTBREW_ROLLBACK_DB: db,
+        AGENTBREW_ROLLBACK_ARCHIVE: archive,
+        AGENTBREW_ROLLBACK_STAGED: staged,
+      },
+      timeout: 5_000,
+      stdio: ["pipe", "ignore", "pipe"],
+    });
+    if (existsSync(staged)) throw new Error("the database files could not be moved aside");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 }
 
 /** Safe online backup using sqlite3 `.backup` — mirrors dotfiles-memory.sh. */

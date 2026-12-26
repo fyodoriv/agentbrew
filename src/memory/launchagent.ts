@@ -46,6 +46,7 @@ import {
 } from "./constants.js";
 import {
   acquireMemoryDbLock,
+  acquireMemoryUpgradeLocks,
   authorizeMemoryUpgradeStart,
   clearMemoryUpgrade,
   MEMORY_DB_BUSY,
@@ -763,7 +764,7 @@ function reconcileMemoryLaunchAgents(upgrade: boolean, processWait?: ProcessWait
   let release: (() => void) | undefined;
   try {
     if (upgrade) {
-      release = acquireMemoryDbLock();
+      release = acquireMemoryUpgradeLocks();
       if (!release) return { installed: false, upgradeBlocked: true, reason: MEMORY_DB_BUSY };
     }
     return installMemoryLaunchAgentsAfterProbes(upgrade, processWait);
@@ -791,20 +792,32 @@ export function newestPreUpgradeRestore(): { dbBackup: string; command: string }
   return name ? { dbBackup: join(dir, name), command: "agentbrew memory rollback --confirm" } : undefined;
 }
 
+function failedUpgradeArchivePath(home: string): string {
+  let time = Date.now();
+  for (;;) {
+    const stamp = new Date(time++).toISOString().replace(/[:.]/g, "-");
+    const path = join(defaultMemoryBackupsDir(home), `failed-upgrade-${stamp}.sqlite`);
+    if (["", "-wal", "-shm"].every((suffix) => !lstatSync(`${path}${suffix}`, { throwIfNoEntry: false }))) return path;
+  }
+}
+
 /** Stop the job and its process group before asking SQLite for exclusive access. */
 export function rollbackMemoryDaemonUpgrade(
   backupPath: string,
   failure: string,
   dbBackup?: string,
   wait: ProcessWait = systemProcessWait,
+  options: { preserveCurrent?: boolean } = {},
 ): string {
   const home = homedir();
+  let archive: string | undefined;
+  const kept = () => (archive && existsSync(archive) ? ` The failed upgrade database is kept at ${archive}.` : "");
   const stopped = (why: string) =>
-    `${failure}; ${why}. Close all memory clients and stop outside memory services, then retry \`agentbrew memory rollback --confirm\`.`;
+    `${failure}; ${why}.${kept()} Close all memory clients and stop outside memory services, then retry \`agentbrew memory rollback --confirm\`.`;
   let release: (() => void) | undefined;
   try {
     if (!launchdTargetsThisHome()) return stopped("HOME is not the launchd home folder");
-    release = acquireMemoryDbLock();
+    release = acquireMemoryUpgradeLocks();
     if (!release) return stopped("a memory command is using the database");
     if (!dbBackup || backupPath !== `${dbBackup}.plist`) return stopped("no matching rollback pair is available");
     const savedPlist = readFileSync(backupPath, "utf8");
@@ -816,17 +829,18 @@ export function rollbackMemoryDaemonUpgrade(
     // Revoke permission before restore. A failed restore must not start another writer.
     clearMemoryUpgrade(home);
     try {
-      restoreUpgradeSnapshot(defaultMemoryDbPath(home), dbBackup);
+      archive = options.preserveCurrent === false ? undefined : failedUpgradeArchivePath(home);
+      restoreUpgradeSnapshot(defaultMemoryDbPath(home), dbBackup, archive);
     } catch {
       return stopped("SQLite could not restore the verified copy with exclusive access");
     }
     if (!savedPlist || readMemoryJobPin(backupPath) === MEMORY_PINNED_SPEC) {
       rmSync(memoryPlistPath(), { force: true });
-      return `${failure}; the database was restored and the memory job stays stopped.`;
+      return `${failure}; the database was restored and the memory job stays stopped.${kept()}`;
     }
     const restored = reconcilePlist(memoryPlistPath(), MEMORY_AGENT_LABEL, savedPlist, { required: true });
     return restored.loaded
-      ? `${failure}; the previous database and memory job were restored.`
+      ? `${failure}; the previous database and memory job were restored.${kept()}`
       : stopped("the database was restored but the previous job did not load");
   } catch {
     return stopped("the previous database and job could not be restored");
@@ -1022,7 +1036,8 @@ type DaemonReconcile =
   | { daemon: ReconcilePlistResult; upgradeBackup?: string; upgradeDbBackup?: string }
   | { blocked: MemoryLaunchAgentInstallResult };
 
-const UPGRADE_READY_TIMEOUT_MS = 30_000;
+const UPGRADE_READY_TIMEOUT_MS = 120_000;
+const UPGRADE_PROBE_TIMEOUT_MS = 1_000;
 
 /** Check MCP itself during the pending authorization, before opening the client gate. */
 function waitForUpgradedMemory(wait: ProcessWait): boolean {
@@ -1040,13 +1055,13 @@ function waitForUpgradedMemory(wait: ProcessWait): boolean {
   let remaining = UPGRADE_READY_TIMEOUT_MS;
   while (remaining > 0) {
     // spawnProbe may take its first timeout plus a retry at three times that limit.
-    const attemptMs = Math.floor(Math.min(1_000, remaining / 4));
+    const attemptMs = Math.floor(Math.min(UPGRADE_PROBE_TIMEOUT_MS, remaining / 4));
     if (attemptMs > 0 && upgradedMemoryAnswers(request, attemptMs) && wait.now() <= deadline) return true;
     remaining = deadline - wait.now();
     if (remaining > 0) wait.sleep(Math.min(500, remaining));
     remaining = deadline - wait.now();
   }
-  return false;
+  return upgradedMemoryAnswers(request, UPGRADE_PROBE_TIMEOUT_MS);
 }
 
 function upgradedMemoryAnswers(request: string, timeoutMs: number): boolean {
@@ -1133,7 +1148,7 @@ function upgradeDaemonJob(input: {
       daemon = { changed: true, loaded: false, disabled: false, reloaded: false, error: launchctlErrorText(error) };
     }
     const failure = daemon.loaded
-      ? "the upgraded memory job did not answer MCP within 30 s"
+      ? `the upgraded memory job did not answer MCP within ${UPGRADE_READY_TIMEOUT_MS / 1000} s`
       : `the upgraded memory job did not load (${daemon.error ?? "it did not appear in launchd"})`;
     const reason = rollbackMemoryDaemonUpgrade(upgradeBackup, failure, quiet.dbBackup, wait);
     quiet.restartMaintenance();

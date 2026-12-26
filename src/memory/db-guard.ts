@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { MEMORY_AGENT_LABEL, MEMORY_OLDER_PINNED_SPECS, MEMORY_PINNED_SPEC } from "./constants.js";
-import { defaultMemoryDbPath, memoryDbLockPath } from "./paths.js";
+import { defaultMemoryDbPath, legacyMemoryDbLockPath, memoryDbLockPath } from "./paths.js";
 
 /**
  * Keeps two service versions, and two writers during an upgrade, off one
@@ -156,7 +156,30 @@ function recoverMemoryDbLock(path: string, holder: number): boolean {
  * lock is replaced.
  */
 export function acquireMemoryDbLock(home = homedir()): (() => void) | undefined {
-  const path = memoryDbLockPath(home);
+  return acquireDbLockPath(memoryDbLockPath(home));
+}
+
+/** Upgrade and rollback always take the store lock first and the legacy lock second. */
+export function acquireMemoryUpgradeLocks(home = homedir()): (() => void) | undefined {
+  const releaseStore = acquireMemoryDbLock(home);
+  if (!releaseStore) return undefined;
+  let releaseLegacy: (() => void) | undefined;
+  try {
+    releaseLegacy = acquireDbLockPath(legacyMemoryDbLockPath(home));
+    if (!releaseLegacy) return undefined;
+    return () => {
+      try {
+        releaseLegacy?.();
+      } finally {
+        releaseStore();
+      }
+    };
+  } finally {
+    if (!releaseLegacy) releaseStore();
+  }
+}
+
+function acquireDbLockPath(path: string): (() => void) | undefined {
   mkdirSync(dirname(path), { recursive: true });
   for (let attempt = 0; attempt < 3; attempt++) {
     try {

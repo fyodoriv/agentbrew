@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { captureTree, replayTree } from "./replay.mjs";
 import { tasks } from "./tasks.mjs";
 
 const clean = [
@@ -126,16 +127,14 @@ function attempt(exec, { task, tools }, i) {
   }
   if (result.is_error && (result.error === "authentication_failed" || result.api_error_status === 401))
     throw Error(failure);
-  const check = exec(
-    repo,
-    [
-      "sh",
-      "-ec",
-      'test -f sample.txt && test ! -L sample.txt && test -z "$(find . -mindepth 1 -maxdepth 1 ! -name .git ! -name sample.txt -print)" && cmp -s sample.txt -',
-    ],
-    { input: `${expected}\n` },
-  );
+  let replayed = false;
+  try {
+    const tree = captureTree(exec, repo);
+    replayed = replayTree(tree, `${expected}\n`, result.session_id);
+  } catch {
+    // A missing snapshot is a failed attempt. Keep its usage for the comparison.
+  }
   const pass =
-    proc.status === 0 && !proc.error && result.is_error === false && result.subtype === "success" && check.status === 0;
-  return { ms, pass, usage: result.usage, num_turns: result.num_turns };
+    proc.status === 0 && !proc.error && result.is_error === false && result.subtype === "success" && replayed;
+  return { ms, pass, replayed, usage: result.usage, num_turns: result.num_turns };
 }

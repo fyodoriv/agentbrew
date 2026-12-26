@@ -31,7 +31,7 @@ export function measure({ usage, num_turns }) {
 }
 
 function readSlot(dir, item, i) {
-  const failed = { ...item, pass: false, ...Object.fromEntries(metrics.map((key) => [key, null])) };
+  const failed = { ...item, pass: false, replayed: false, ...Object.fromEntries(metrics.map((key) => [key, null])) };
   try {
     const path = join(dir, String(i));
     if (!lstatSync(path).isFile()) return failed;
@@ -40,11 +40,12 @@ function readSlot(dir, item, i) {
       row.task !== item.task ||
       row.tools !== item.tools ||
       typeof row.pass !== "boolean" ||
+      typeof row.replayed !== "boolean" ||
       !metrics.every((k) => number(row[k]))
     )
       return failed;
     for (const key of metrics) failed[key] = row[key];
-    return { ...failed, pass: row.pass };
+    return { ...failed, pass: row.pass && row.replayed, replayed: row.replayed };
   } catch {
     return failed;
   }
@@ -78,7 +79,13 @@ export function run(home, now, attempt) {
     const path = join(dir, String(i));
     if (!reserve(path)) continue;
     const result = attempt(item, i);
-    const row = { ...item, pass: result.pass, ms: result.ms, ...measure(result) };
+    const row = {
+      ...item,
+      pass: result.pass && result.replayed,
+      replayed: result.replayed,
+      ms: result.ms,
+      ...measure(result),
+    };
     const temp = `${path}.partial`;
     writeFileSync(temp, `${JSON.stringify(row)}\n`, { flag: "wx", mode: 0o600 });
     renameSync(temp, path);
@@ -92,6 +99,7 @@ export function summary(rows) {
     return {
       tools,
       pass: group.filter((r) => r.pass).length,
+      replayed: group.filter((r) => r.replayed).length,
       ...Object.fromEntries(metrics.map((k) => [k, total(k)])),
     };
   });

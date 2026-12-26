@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,7 +23,7 @@ test("clones share reservations and damaged results never count as savings", (t)
   const attempt = ({ tools }, i) => {
     calls++;
     assert.equal(readFileSync(join(slots, String(i)), "utf8"), "");
-    return { pass: true, tools, ms: 1, usage, num_turns: 4 };
+    return { pass: true, replayed: true, tools, ms: 1, usage, num_turns: 4 };
   };
   assert.throws(() => run(home, start, attempt), /window/);
   assert.equal(calls, 0);
@@ -78,6 +79,13 @@ test("no Claude launch on missing isolation or unverified fresh sign-in", () => 
   }
 });
 
+function gitOutput(args) {
+  if (args.includes("write-tree")) return { status: 0, stdout: "a".repeat(40) };
+  if (args.includes("ls-tree")) return { status: 0, stdout: `100644 blob ${"b".repeat(40)}\tsample.txt\0` };
+  if (args.includes("cat-file")) return { status: 0, stdout: "apple\nfig\npear\n" };
+  return { status: 0, stdout: "" };
+}
+
 test("verified worker initializes a fresh repository and restricts Claude", () => {
   const seen = [];
   let clientHome;
@@ -106,6 +114,7 @@ test("verified worker initializes a fresh repository and restricts Claude", () =
           status: 0,
           stdout: JSON.stringify({ loggedIn: true, authMethod: "claude.ai", configDirectory: "/trial/config" }),
         };
+      if (args.includes("git")) return gitOutput(args);
       if (args.includes("init")) assert.match(args.join(" "), /git init/);
       if (args.includes("-p")) {
         assert.equal(args[3], "/trial/repo-0");
@@ -115,7 +124,16 @@ test("verified worker initializes a fresh repository and restricts Claude", () =
         assert.equal(args[args.indexOf("--tools") + 1], "Bash");
         assert.equal(args[args.indexOf("--model") + 1], "sonnet");
         assert.equal(args[args.indexOf("--effort") + 1], "medium");
-        return { status: 0, stdout: JSON.stringify({ usage, num_turns: 2, is_error: false, subtype: "success" }) };
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            session_id: randomUUID(),
+            usage,
+            num_turns: 2,
+            is_error: false,
+            subtype: "success",
+          }),
+        };
       }
       return { status: 0, stdout: "" };
     },
@@ -136,7 +154,7 @@ test("interruption consumes a slot and leaves no invented counters", (t) => {
   let calls = 0;
   run(home, start + 1, () => {
     calls++;
-    return { pass: true, ms: 1, usage, num_turns: 1 };
+    return { pass: true, replayed: true, ms: 1, usage, num_turns: 1 };
   });
   assert.equal(calls, 29);
   assert.equal(report(slotDirectory(home))[0].uncached, null);

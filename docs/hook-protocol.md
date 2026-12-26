@@ -2503,44 +2503,43 @@ A source must be the top of its own checkout. If a source checkout cannot be rea
 
 ## File tools and Bash
 
-The file-tool trial is opt-in. Keep normal tools available. This inventory
-covers the canonical manifest, shell checks, native fronts, sync settings,
-templates and shipped skills. A Bash command does not emit a Write event.
+The [file tools pilot](agent-perf.md#file-tools-pilot) runs only on
+synthetic text. Normal sessions keep the existing shell and native hooks.
+Bash does not emit Edit, Write, MultiEdit, NotebookEdit or Read events.
+A check on the final file cannot stop an earlier write or undo a read.
 
-| Owner or rule | What a Bash call normally reaches | Trial check |
-| --- | --- | --- |
-| `code-no-timestamps` | No file comment check | Replay staged source |
-| `selectors-pure` | No selector check | Replay staged selector |
-| `pending-internal-work-needs-ticket` | No ticket warning | Replay staged text |
-| `owner-text-warnings` | Stop still sees replies, no file warning | Replay staged text |
-| `tasks-md-lint-on-edit` | No post-edit lint | Check root queue on disk against staged bytes |
-| `generated-targets` | No generated path check | Replay in-tree writes. Deny access to generated settings outside the trial folder |
-| `doc-hygiene` | No Markdown feedback | Replay staged document |
-| `tests-adapt-to-production` | No production code check | Replay staged source |
-| `skill-names-user-facing-verbs` | No skill name check | Replay staged skill |
-| `comment-adjacency` | No adjacent comment check | Replay staged source |
-| `comment-brevity-in-tests` | No test comment check | Replay staged test |
-| `comment-proportionality` | Only Write supplies a whole file | Replay whole staged file |
-| `goal-contract-before-edit` | No early goal check | Replay with the session ID. Keep normal tools for live goals |
-| `tasks-md-backend-guard`, `banned-items` | Command checks see literal text | Replay actual output too |
-| `skill-scoped-limits`, workflow `analyze` | Shell limits previously missed the file tool deny list | Read-only skills allow only simple probes. Native fronts defer to the script when a skill ran |
-| `verify-before-completion`, native transcript scan | Bash can supply verification | Redirects and tee now count as edits |
-| `closeout-before-stop` | Bash can supply sync | Successful source redirects and tee now require sync |
-| `goal-retro-before-stop` | Skill calls count. Shell reads did not | Count direct skill reads with cat, head, tail, less, bat or sed |
-| `async-human-comms-blocks` | Bash already blocks while waiting | Retain Read to see the question |
-| `perf-row.jq` | Counts Bash separately | Keep actual tool labels |
-| `src/sync/permission-patterns.ts`, drift checks, `agentbrew-manage-permissions` | Edit path rules cover Write, and Read rules cover file reads. Neither confines a shell | Keep permissions. Require filesystem isolation for shell trials |
-| Templates and goal prompts | Some steps explicitly request Write | Keep those steps outside the trial |
+### Protections a Bash-only session would lose today
 
-For an isolated trial, run the trusted checkout's
-`npx tsx src/hooks/file-policy.ts` at the repository root before committing.
-Supply a hook event with `session_id` and `transcript_path` on stdin.
-The check runs every canonical Write rule including opt-ins. It reads
-the Git index and rejects partial stages, symlinks, binary data and
-index changes. It reports hook IDs only. It installs nothing.
+| Live rule or owner | Gap when Bash does the same work |
+| --- | --- |
+| `generated-targets` | No early refusal for an edit to generated rules or settings |
+| `goal-contract-before-edit` | A write can start before the goal contract exists |
+| `code-no-timestamps`, `selectors-pure`, `skill-names-user-facing-verbs` | No pre-write rejection of dated comments, impure selectors or unsuitable skill names |
+| `skill-scoped-limits`, workflow `analyze` | Shell limits still apply. File tool restrictions alone cannot enforce a read-only skill |
+| `tasks-md-backend-guard`, `banned-items` | Shell command checks see literal text. They may miss dynamically produced content |
+| `tasks-md-lint-on-edit`, `doc-hygiene` | No immediate task lint or Markdown feedback after an edit |
+| `pending-internal-work-needs-ticket`, `owner-text-warnings` | No file warning about untracked work or unclear state ownership |
+| `tests-adapt-to-production` | No post-edit check for test-only production code |
+| `comment-adjacency`, `comment-brevity-in-tests`, `comment-proportionality` | No post-edit comment feedback |
+| `verify-before-completion`, native transcript scan | A Bash check can verify work, but shell writes may not trigger the verification reminder |
+| `closeout-before-stop`, `goal-retro-before-stop` | Shell edits may miss the sync reminder. Shell reads of skills may be absent from the retrospective |
+| `async-human-comms-blocks`, templates and goal prompts | Bash can be blocked while waiting. Some steps require Read or Write explicitly |
+| `src/sync/permission-patterns.ts`, drift checks, `agentbrew-manage-permissions` | File permissions do not confine shell reads and writes. Keep secrets and private files outside the worker |
 
-This checks staged text from any writer. It cannot undo a write or prevent
-a read. Transcript reminders recognize common literal paths only. Keep
-secret access outside the trial filesystem. Keep the existing commit and
-push leak checks and project format gate. No canonical file matcher runs
-a formatter. Check external overlays separately before any rollout.
+The pilot stages all output in its disposable repository and saves a Git
+tree. The runner lists that tree and reads its blob by tree ID. Only a
+regular `sample.txt` with the exact expected bytes can pass. Other paths
+fail, so checks for selectors, code, notebooks, settings and task queues
+are outside the pilot. It has no active skill or goal.
+
+The runner checks the session UUID and supplies its own empty skill
+history in a private temporary directory. It calls the skill limit,
+banned item and owner text evaluators with a clean environment. It
+requires every evaluator to report success. A missing check fails the
+attempt. No live decision log receives paths, session IDs or file text.
+`perf-row.jq` keeps the actual tool labels. Existing commit and push
+leak checks and project formatting remain separate.
+
+Build live protections only if the pilot saves at least 10% of input
+tokens. Before changing defaults, verify each gap above, including local
+overlays and any post-edit formatters. No pilot result enables a default.

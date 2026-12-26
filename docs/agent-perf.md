@@ -516,7 +516,9 @@ The [Claude CLI](https://code.claude.com/docs/en/cli-reference) runs
 Sonnet at medium effort with default tools, Bash alone or Bash plus Read.
 Read keeps image and PDF access. Only text tasks count toward this pilot.
 Order rotates by task. Each attempt gets fresh input and an exact output
-check. An extra file or failed process fails the task. No model response
+check. The runner requires
+[policy replay](hook-protocol.md#file-tools-and-bash) on the saved output
+tree. An extra file, missing check or failed process fails the task. No model response
 or command transcript goes into the results.
 
 Each row and arm reports new input, cache reads and cache writes

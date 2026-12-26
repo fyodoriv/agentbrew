@@ -13,8 +13,12 @@ it("plans a balanced capped pilot without starting an agent", () => {
 });
 it("checks dates, metrics, scoring and restarts with synthetic responses", () => {
   expect(
-    execFileSync(process.execPath, ["--test", "--test-reporter=tap", "scripts/file-tools/trial.test.mjs"], {
-      encoding: "utf8",
-    }),
+    execFileSync(
+      process.execPath,
+      ["--test", "--test-reporter=tap", "scripts/file-tools/trial.test.mjs", "scripts/file-tools/replay.test.mjs"],
+      {
+        encoding: "utf8",
+      },
+    ),
   ).toContain("fail 0");
 });

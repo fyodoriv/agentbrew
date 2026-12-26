@@ -1,53 +1,66 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import test from "node:test";
-import { tasks } from "./tasks.mjs";
-import { measure, run, score } from "./trial.mjs";
+import {measure, run, report, summary, slotDirectory} from "./trial.mjs";
+import {withWorker} from "./worker.mjs";
 
-test("the pilot charges failed attempts and never restarts a reserved slot", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "pilot-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  let calls = 0;
-  const response = {
-    usage: { input_tokens: 5, cache_read_input_tokens: 3, cache_creation_input_tokens: 2 },
-    num_turns: 4,
-    subtype: "success",
-    is_error: false,
-  };
-  const launch = (cmd, args, { cwd, input }) => {
-    calls++;
-    assert.equal(cmd, "claude");
-    assert.equal(args[args.indexOf("--model") + 1], "sonnet");
-    assert.equal(args[args.indexOf("--effort") + 1], "medium");
-    const task = tasks.find(([, , instruction]) => input.includes(instruction));
-    const path = join(cwd, "sample.txt");
-    assert.equal(readFileSync(path, "utf8"), task[1] + "\n");
-    assert.equal(score(cwd, task[3], response), false);
-    if (calls === 1) return { status: 1, stdout: "" };
-    writeFileSync(path, task[3] + "\n");
-    return { status: 0, stdout: JSON.stringify(response) };
-  };
-  const start = Date.parse("2026-12-27T15:00:00Z");
-  assert.throws(() => run(dir, start, launch), /window/);
-  assert.equal(calls, 0);
-  assert.throws(() => run(dir, start + 1, launch), /metrics/);
-  run(dir, start + 1, launch);
-  run(dir, start + 1, launch);
-  assert.equal(calls, 30);
-  assert.equal(JSON.parse(readFileSync(join(dir, "0"))).pass, false);
-  assert.equal(JSON.parse(readFileSync(join(dir, "29"))).pass, true);
-  assert.deepEqual(measure(response), { input: 10, uncached: 5, steps: 4 });
+const start=Date.parse("2026-12-27T15:00:00Z");
+const usage={input_tokens:5,cache_read_input_tokens:3,cache_creation_input_tokens:2};
+function scratch(t){
+ const home=mkdtempSync(join(tmpdir(),"pilot-"));
+ t.after(()=>rmSync(home,{recursive:true,force:true}));
+ return home;
+}
+
+test("clones share reservations and damaged results never count as savings",t=>{
+ const home=scratch(t);
+ const slots=slotDirectory(home);
+ assert.equal(slots,join(home,".cache/agentbrew/file-tools-trial/slots"));
+ let calls=0;
+ const attempt=({tools},i)=>{
+   calls++;
+   assert.equal(readFileSync(join(slots,String(i)),"utf8"),"");
+   return {pass:true,tools,ms:1,...measure({usage,num_turns:4})};
+ };
+ assert.throws(()=>run(home,start,attempt),/window/);
+ assert.equal(calls,0);
+ run(home,start+1,attempt);
+ const rows=report(slots);
+ assert.deepEqual(measure({usage,num_turns:4}),{input:10,uncached:5,cacheReads:3,cacheWrites:2,steps:4});
+ for (const arm of summary(rows)) {
+   assert.deepEqual([arm.input,arm.uncached,arm.cacheReads,arm.cacheWrites],[100,50,30,20]);
+ }
+ writeFileSync(join(slots,"0"),"");
+ writeFileSync(join(slots,"1"),"{");
+ writeFileSync(join(slots,"0.partial"),"{");
+ run(home,start+1,attempt);
+ assert.equal(calls,30);
+ for(const row of report(slots).slice(0,2)){
+   assert.equal(row.pass,false);
+   for(const key of ["input","uncached","cacheReads","cacheWrites","steps","ms"])assert.equal(row[key],null);
+ }
+ assert.equal(summary(report(slots))[0].savedPercent,null);
 });
 
-test("missing usage never looks like savings", async () => {
-  const { summary } = await import("./trial.mjs");
-  const rows = summary([
-    { tools: "default", input: 100 },
-    { tools: "Bash", input: 80 },
-    { tools: "Bash,Read", input: null },
-  ]);
-  assert.equal(Math.round(rows[1].savedPercent), 20);
-  assert.equal(rows[2].savedPercent, null);
+test("no Claude launch on missing isolation or unverified fresh sign-in",()=>{
+ for(const failure of ["run","login","status"]){
+   let ran=false;
+   const fake=(cmd,args,opts)=>{
+     assert.equal(cmd,"docker");
+     assert.deepEqual(Object.keys(opts.env).sort(),["DOCKER_CONFIG","HOME","PATH","TMPDIR"]);
+     assert.ok(existsSync(opts.env.HOME));
+     assert.ok(!args.includes("-p"));
+     if(args.includes(failure))return {status:1};
+     if(args[0]==="run"){
+       assert.ok(args.includes("--read-only"));
+       assert.ok(!args.includes("--volume"));
+       return {status:0,stdout:"a".repeat(64)};
+     }
+     return {status:0,stdout:"{}"};
+   };
+   assert.throws(()=>withWorker(()=>{ran=true},fake));
+   assert.equal(ran,false);
+ }
 });

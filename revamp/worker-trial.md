@@ -23,19 +23,58 @@ Take each session's first reading and maximum before the boundary, then
 average across eligible sessions. Count positive `tool_calls.result_content_length`
 values separately. No message or result text is needed.
 
+## What waits cost
+
+For sessions started in the same week, **3,295 of 128,774 tool calls**
+were waits on messages with no other work. Their 3,208 assistant messages
+carried **768,959,533 input context tokens**, 4.1% of the 18,818,154,643
+recorded on tool-bearing messages. This includes cached input. It estimates
+context associated with waits, not dollars or guaranteed savings.
+
+| Wait only | Calls | Context tokens |
+| --- | ---: | ---: |
+| Sleep tool or standalone sleep | 2,308 | 540,142,940 |
+| Wait tool or agent wait | 909 | 216,593,217 |
+| CI watch or status | 20 | 2,721,208 |
+| Queue status | 3 | 628,743 |
+| Commands combining only these waits | 55 | 8,873,425 |
+
+For sessions started on 26 December through the afternoon UTC sample,
+638 of 26,258 calls were waits. Their 624 messages carried 154,650,344
+tokens (4.5% of measured tool-message context).
+
+Group by session and assistant message, using the Claude message ID when
+available. Count the maximum reported context once per message. Exclude
+mixed work, log reads and unrecognized shell wrappers. Match direct waits,
+empty terminal polls, sleep, simple GitHub run watches or status checks
+and queue status. All weekly wait messages had positive readings. Across
+all tool messages, 683 lacked a positive reading. The narrow match can
+miss waits. A long result and a wait can share the same context.
+
+Next, compare one bounded completion notification with repeated status
+checks on similar jobs. Keep failure alerts and a timeout. Count the
+wait messages and their context again. Output length alone cannot show
+which change saves more tokens.
+
 ## Run one worker with smaller results
 
-Use `revamp/bin/limited-worker claude` or `revamp/bin/limited-worker codex`
-followed by the usual arguments. This trial changes only that process and
+Pass the worker order as the last argument. For example, run
+`revamp/bin/limited-worker claude -p 'Inspect the build'` or
+`revamp/bin/limited-worker codex exec 'Inspect the build'`.
+The launcher appends recovery instructions to that order. Save verbose
+output to a private file, read it in parts and reread the omitted range
+of an existing file. Codex and unsuccessful Claude commands can truncate
+without a saved path. Never repeat a side effect to recover output. This trial changes only that process and
 its children. Omit the wrapper to undo it. The budgets use different units.
 Skip the trial if local settings already impose tighter limits. Do not
 supply a second override for the same key.
 
-- [Claude Code environment variables](https://code.claude.com/docs/en/env-vars)
-  define `BASH_MAX_OUTPUT_LENGTH` in characters. Use 12,000 or a lower inherited
-  value. An explicit `bashOutputMaxChars` setting takes precedence. MCP has a
-  separate `MAX_MCP_OUTPUT_TOKENS` limit. Leave it unchanged.
-  For an earlier compaction trial, lower `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`
+- [Claude Code output limits](https://code.claude.com/docs/en/tools-reference#output-limits)
+  require 2.1.261 or later for `bashOutputMaxChars`. Use 12,000 characters
+  with session-only [`--settings`](https://code.claude.com/docs/en/cli-reference).
+  A longer successful command returns a preview and a saved path. This
+  overrides `BASH_MAX_OUTPUT_LENGTH`. Leave the MCP limit unchanged.
+  For an earlier compaction trial, lower the [environment variable](https://code.claude.com/docs/en/env-vars) `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`
   (1–100 percent of the auto-compact window). Check the effective window
   first. On native 1M models this override can change the default window.
 - The [Codex configuration reference](https://developers.openai.com/codex/config-reference/)

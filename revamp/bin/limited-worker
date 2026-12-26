@@ -1,19 +1,45 @@
 #!/bin/sh
-# S29 opt-in trial. Only the launched process and its children see the limits.
-worker=${1:-}
-if [ "$#" -gt 0 ]; then shift; fi
+# S29. Only the worker invocation receives the trial settings and order.
+usage() {
+  echo "Usage: limited-worker claude|codex [options...] 'worker order'" >&2
+  exit 64
+}
+
+supports_inline_limit() (
+  version=$(claude --version) || return 1
+  version=${version%% *}
+  case "$version" in ''|*[!0-9.]*) return 1 ;; esac
+  IFS=.
+  # Split the numeric version into major, minor and patch.
+  # shellcheck disable=SC2086
+  set -- $version
+  [ "$#" -eq 3 ] || return 1
+  [ "$1" -gt 2 ] && return 0
+  [ "$1" -eq 2 ] || return 1
+  [ "$2" -gt 1 ] || { [ "$2" -eq 1 ] && [ "$3" -ge 261 ]; }
+)
+
+[ "$#" -ge 2 ] || usage
+worker=$1
+shift
+# Rotate the options past the final order without evaluating their contents.
+left=$#
+while [ "$left" -gt 1 ]; do
+  arg=$1
+  shift
+  set -- "$@" "$arg"
+  left=$((left - 1))
+done
+case "$1" in ''|-*) usage ;; esac
+order="$1
+
+Save verbose output to a private file (umask 077) before running a noisy command. Read it in bounded chunks. If output is cut, use the saved path or reread the omitted range of the original file. For failed commands or a missing path, check your private log. Never repeat a side effect just to recover output."
+shift
 case "$worker" in
   claude)
-    case "${BASH_MAX_OUTPUT_LENGTH:-}" in
-      ''|*[!0-9]*) BASH_MAX_OUTPUT_LENGTH=12000 ;;
-      *) [ "$BASH_MAX_OUTPUT_LENGTH" -le 12000 ] || BASH_MAX_OUTPUT_LENGTH=12000 ;;
-    esac
-    export BASH_MAX_OUTPUT_LENGTH
-    exec claude "$@"
+    supports_inline_limit || { echo "Claude Code 2.1.261 or newer is required." >&2; exit 64; }
+    exec claude --settings '{"bashOutputMaxChars":12000}' "$@" "$order"
     ;;
-  codex) exec codex -c tool_output_token_limit=3000 "$@" ;;
-  *)
-    echo "Usage: limited-worker claude|codex [arguments...]" >&2
-    exit 64
-    ;;
+  codex) exec codex -c tool_output_token_limit=3000 "$@" "$order" ;;
+  *) usage ;;
 esac

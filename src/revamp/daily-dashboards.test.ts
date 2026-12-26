@@ -99,14 +99,14 @@ function setup(
 const rows = (block: string) => block.trim().split("\n").slice(2);
 
 describe("daily report dashboards block", () => {
-  it("prints numbers and finding sources only and copies them from the saved page into the receipt", () => {
+  it("prints numbers and rule names only and copies them from the saved page into the receipt", () => {
     const t = setup();
     t.seed();
     const block = t.block();
     expect(rows(block)).toEqual([
       "Viewers answer: yes",
       "Open usage gaps: 12",
-      "New secret findings: 1 (fixture-rule from claude 1)",
+      "New secret findings: 1 (fixture-rule 1)",
       "Finished chats open over 24 h: 3",
     ]);
     expect(block).not.toMatch(/private/i);
@@ -119,7 +119,7 @@ describe("daily report dashboards block", () => {
       viewers_answer: 1,
       open_gaps: 12,
       new_secret_findings: 1,
-      new_secret_sources: "fixture-rule from claude 1",
+      new_secret_sources: "fixture-rule 1",
       stale_finished_chats: 3,
     });
     expect(readFileSync(join(t.root, "secret-findings-seen.json"), "utf8")).not.toMatch(/private/i);
@@ -150,7 +150,7 @@ describe("daily report dashboards block", () => {
     for (const key of Object.keys(seen)) seen[key] = "2026-01-01T00:00:00Z";
     writeFileSync(file, JSON.stringify(seen));
     t.set({ findings: [finding(1), finding(2)] });
-    expect(rows(t.block())).toContain("New secret findings: 1 (fixture-rule from claude 1)");
+    expect(rows(t.block())).toContain("New secret findings: 1 (fixture-rule 1)");
   });
 
   // Issue #2723: a finding holds no time, so the first report cannot tell old from new.
@@ -159,27 +159,27 @@ describe("daily report dashboards block", () => {
     expect(rows(t.block())).toContain("New secret findings: unknown");
     expect(rows(t.block())).toContain("New secret findings: 0");
     t.set({ findings: [finding(1), finding(2)] });
-    expect(rows(t.block())).toContain("New secret findings: 1 (fixture-rule from claude 1)");
+    expect(rows(t.block())).toContain("New secret findings: 1 (fixture-rule 1)");
   });
 
   it("says 0 on a first report with no finding", () => {
     expect(rows(setup({ findings: [] }).block())).toContain("New secret findings: 0");
   });
 
-  // Issue #2688: the owner learns which rule and agent, never the value.
-  it("names each new finding's rule and agent, and nothing that is not a name", () => {
+  it("combines findings across agents and prints only rule names and counts", () => {
     const t = setup({
       findings: [
         { ...finding(1), rule_name: "github-pat", agent: "codex" },
-        { ...finding(2), rule_name: "github-pat", agent: "codex" },
+        { ...finding(2), rule_name: "github-pat", agent: "second-agent" },
         { ...finding(3), rule_name: "PRIVATE value", agent: "/private/path" },
       ],
     });
     t.seed();
     const block = t.block();
-    expect(rows(block)).toContain("New secret findings: 3 (github-pat from codex 2, other from other 1)");
+    expect(rows(block)).toContain("New secret findings: 3 (github-pat 2, other 1)");
     expect(block).not.toMatch(/private/i);
     expect(t.save(block).status).toBe(0);
+    expect(readFileSync(join(t.root, "versions.jsonl"), "utf8")).not.toMatch(/private|second-agent|codex/i);
   });
 
   it("sends the plan's numbers only when the last send is overdue", () => {
@@ -228,7 +228,8 @@ describe("daily report dashboards block", () => {
     ["an added line", (block: string) => `${block}chat /private/path\n`],
     ["text in place of a number", (block: string) => block.replace("gaps: 12", "gaps: abc123")],
     ["text in place of a source", (block: string) => block.replace(/\(fixture-rule.*\)/, "(see /private/path)")],
-    ["a source on another row", (block: string) => block.replace("gaps: 12", "gaps: 12 (a from b 1)")],
+    ["an agent label", (block: string) => block.replace("fixture-rule 1", "fixture-rule from agent 1")],
+    ["a source on another row", (block: string) => block.replace("gaps: 12", "gaps: 12 (a 1)")],
     ["an old read time", (block: string) => block.replace(/Read .*/, "Read 2026-01-01T00:00:00Z")],
     ["no block", () => ""],
   ])("refuses a saved page with %s", (_name, change) => {

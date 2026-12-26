@@ -118,8 +118,133 @@ process.stdout.write(JSON.stringify(record[process.argv[4]]));
       git("commit-tree", conflictTree, "-p", conflict, "-p", proposed, "-m", "second merge"),
     ];
   }
-  return { base, proposed, duplicate, binary, conflict, crissCross, run };
+  // A commit from a tree description, built in a private index so the caller's checkout stays as it is.
+  function snapshot(files: Tree, parent: string) {
+    const index = { ...env, GIT_INDEX_FILE: join(root, "snapshot-index") };
+    const plumb = (args: string[], input?: string) =>
+      execFileSync("git", args, { cwd, env: index, input, encoding: "utf8" }).trim();
+    plumb(["read-tree", parent]);
+    for (const [path, entry] of Object.entries(files)) {
+      const { mode, content } = typeof entry === "string" ? { mode: "100644", content: entry } : entry;
+      const oid = mode === "160000" ? content : plumb(["hash-object", "-w", "--stdin"], content);
+      plumb(["update-index", "--add", "--cacheinfo", `${mode},${oid},${path}`]);
+    }
+    return plumb(["commit-tree", plumb(["write-tree"]), "-p", parent, "-m", "snapshot"]);
+  }
+  function breakNaming() {
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    writeFileSync(join(bin, "git"), `#!/bin/sh\ncase "$*" in *--unified=0*) exit 1 ;; esac\nexec ${real} "$@"\n`, {
+      mode: 0o700,
+    });
+  }
+  return { base, proposed, duplicate, binary, conflict, crissCross, run, snapshot, breakNaming };
 }
+
+type Tree = Record<string, string | { mode: string; content: string }>;
+type Refusal = {
+  name: string;
+  base: Tree;
+  proposal: Tree;
+  survivor: Tree;
+  contains: string[];
+  lacks?: string[];
+  failNaming?: boolean;
+};
+const unnamed = "no hunk could be named; compare the listed files";
+const big = "\0".repeat(17 * 1024 * 1024);
+const link = (content: string) => ({ mode: "120000", content });
+const module_ = (digit: string) => ({ mode: "160000", content: digit.repeat(40) });
+
+// Each case was a refusal whose text claimed too much or printed too much.
+const refusals: Refusal[] = [
+  {
+    name: "a mode-only change",
+    base: { f: "a\n" },
+    proposal: { f: { mode: "100755", content: "a\n" } },
+    survivor: { f: "b\n" },
+    contains: [unnamed, "- f"],
+  },
+  {
+    name: "a submodule",
+    base: { sub: module_("1") },
+    proposal: { sub: module_("2") },
+    survivor: { sub: module_("3") },
+    contains: [unnamed, "- sub"],
+  },
+  {
+    name: "a binary file",
+    base: { f: "\0a" },
+    proposal: { f: "\0b" },
+    survivor: { f: "\0c" },
+    contains: [unnamed, "- f"],
+  },
+  {
+    name: "a file too large to read",
+    base: { f: "\0a" },
+    proposal: { f: big },
+    survivor: { f: `${big}x` },
+    contains: [unnamed, "- f"],
+  },
+  {
+    name: "a removed last line without a newline",
+    base: { f: "a\nb" },
+    proposal: { f: "a\n" },
+    survivor: { f: "z\na\nb" },
+    contains: ["- f:2 (removed lines, numbered in the base)"],
+  },
+  {
+    name: "a block added twice and kept once",
+    base: { f: "x\n" },
+    proposal: { f: "k\nx\nk\n" },
+    survivor: { f: "k\nx\n" },
+    contains: ["- f:1", "- f:3"],
+  },
+  {
+    name: "control characters in names and content",
+    base: {},
+    proposal: { "a\u001b[31m\r\n::error::x": "private-line\u0007\n" },
+    survivor: { other: "y\n" },
+    contains: ["- a\\x1b[31m\\x0d\\x0a::error::x"],
+    lacks: ["private-line"],
+  },
+  {
+    name: "an added last line without a newline",
+    base: { f: "a\n" },
+    proposal: { f: "a\nb" },
+    survivor: { f: "z\na\nb\n" },
+    contains: [unnamed, "- f"],
+    lacks: ["- f:"],
+  },
+  {
+    name: "a file that became a symlink",
+    base: { f: "old\n" },
+    proposal: { f: link("elsewhere") },
+    survivor: { f: "elsewhere" },
+    contains: [unnamed, "- f"],
+  },
+  {
+    name: "a failure while naming",
+    base: { f: "a\n" },
+    proposal: { f: "b\n" },
+    survivor: { f: "c\n" },
+    contains: ["could not be applied cleanly", unnamed, "- f"],
+    failNaming: true,
+  },
+];
+
+it.for(refusals)("refuses without overclaiming: $name", (item, context) => {
+  const { base, run, snapshot, breakNaming } = fixture(context);
+  const start = snapshot(item.base, base);
+  const proposal = snapshot(item.proposal, start);
+  const survivor = snapshot(item.survivor, start);
+  if (item.failNaming) breakNaming();
+  const result = run(proposal, survivor, { proposalBase: start });
+  expect(result.status, result.stderr).toBe(1);
+  for (const text of item.contains) expect(result.stderr).toContain(text);
+  for (const text of item.lacks ?? []) expect(result.stderr).not.toContain(text);
+  expect(result.stderr).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+  expect(result.stderr).not.toMatch(/^\s*::/m);
+});
 
 it("accepts equal Git trees and reads the actual tree of a merged replacement", (t) => {
   const { base, proposed, duplicate, run } = fixture(t);
@@ -135,13 +260,14 @@ it("names unique text and binary work and rejects conflicting trees", (t) => {
   const { base, proposed, binary, conflict, run } = fixture(t);
   const unique = run(proposed, base);
   expect(unique.status).toBe(1);
-  expect(unique.stderr).toContain("shared.txt");
+  expect(unique.stderr).toContain("- shared.txt:1");
   const binaryResult = run(binary, base);
   expect(binaryResult.status).toBe(1);
   expect(binaryResult.stderr).toContain("binary.dat");
   const conflicting = run(proposed, conflict);
   expect(conflicting.status).toBe(1);
   expect(conflicting.stderr).toContain("could not be applied cleanly");
+  expect(conflicting.stderr).toContain("- shared.txt:1");
 });
 
 it("rejects a replacement whose revision moves during proof", (t) => {

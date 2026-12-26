@@ -60,4 +60,7 @@ case "$RESULT" in
   detached) WHY="this starts a detached process with no watch, so a refused or dead start looks like success" ;;
   *) WHY="cannot tell whether a quoted \`&\` or \`nohup\` here runs as code. If it is only text, write it to a file with the Write tool and pass the file. If it is a start" ;;
 esac
-verdict_block "$HOOK_ID" "$WHY. Allowed forms: (1) one long job: remove nohup, setsid, disown and the final &, and set run_in_background: true; (2) parallel jobs: \`a & b & wait\`; (3) a server that this call uses: \`cmd >log 2>&1 & pid=\$!; sleep 3; kill -0 \$pid && tail -5 log\`. Then confirm a pid, lock or log line before you report it as started."
+verdict_block "$HOOK_ID" "$WHY.
+For one job, remove nohup, setsid, disown and the final & from the shell command. Set run_in_background on the Bash tool itself.
+Example Bash input: {\"command\":\"job >job.log 2>&1\",\"run_in_background\":true}
+Replace job and job.log with your command and log file. For parallel jobs in one call, use \`a & b & wait\`. For a server this call uses, use \`cmd >log 2>&1 & pid=\$!; sleep 3; kill -0 \$pid && tail -5 log\`. Confirm a PID, lock or log line before reporting that the process started."

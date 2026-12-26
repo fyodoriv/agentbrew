@@ -11,11 +11,17 @@ describe("safe iteration standard", () => {
   it("delivers the iteration rule through instruction merging", () => {
     const rendered = mergeInstructionsWithManagedSection(read("templates/AGENTS.md"), undefined);
     expect(rendered).toContain("### Fast, safe iterations");
-    expect(rendered).toMatch(/affected checks/i);
-    expect(rendered).toContain("external state");
-    expect(rendered).toContain("without exposing values");
-    expect(rendered).toMatch(/unknown inputs.*full/i);
+    expect(rendered).toContain("`perf-review`");
+    expect(rendered).toContain("During each iteration");
+    expect(rendered).not.toContain("Key reuse to all inputs");
     expect(rendered).toMatch(/required final gate/i);
+  });
+
+  it("keeps cache safety in the generated file without the perf-review skill", () => {
+    const standalone = mergeInstructionsWithManagedSection(read("templates/AGENTS.md"), undefined);
+    expect(standalone.split("\n")).toContain(
+      "Reuse a pass only if all inputs, including external state, are known and equal. Otherwise run uncached. Never put private inputs or guessable hashes in keys.",
+    );
   });
 
   it("asks the reviewer to inspect cache validity without weakening verification", () => {

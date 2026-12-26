@@ -51,6 +51,11 @@ check "Test 1c (brief names the project and top step)" "$(case "$CONTEXT" in (*"
 check "Test 1d (brief has at most 5 lines)" "$([ "$(printf '%s\n' "$CONTEXT" | wc -l)" -le 5 ] && echo 0 || echo 1)"
 check "Test 1e (safe iteration hint)" "$(case "$CONTEXT" in (*"affected checks"*"external state"*"without exposing values"*"unknown inputs"*"required full gate"*) echo 0 ;; (*) echo 1 ;; esac)"
 
+# Include the iteration hint in the character limit, even with a long step.
+printf '%s\n' 'console.log("測".repeat(900))' > "$TMP/large.mjs"
+OUT="$(printf '{}' | AGENTBREW_PERF_HELPER="$TMP/large.mjs" bash "$SCRIPT" 2>/dev/null)"
+check "long time report" "$(printf '%s' "$OUT" | jq -e '.hookSpecificOutput.additionalContext | length <= 320 and startswith("測") and endswith("required full gate.")' >/dev/null && echo 0 || echo 1)"
+
 # Test 2: a project without rows → silent.
 OUT="$(printf '{"hook_event_name":"SessionStart","cwd":"%s"}' "$TMP/work/empty" | bash "$SCRIPT" 2>/dev/null)"
 check "Test 2 (no rows → no output)" "$([ -z "$OUT" ] && echo 0 || echo 1)"

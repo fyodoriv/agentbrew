@@ -51,6 +51,7 @@ assert len(out) <= 2048
 context = json.loads(out)["hookSpecificOutput"]
 assert context["hookEventName"] == "SessionStart"
 text = context["additionalContext"]
+assert len(text) <= 384 and sys.argv[2] not in text
 assert "AGENTS.md" in text and "Agentfile.yaml" in text
 assert "memory_search" in text and "get_bootstrap_profile" not in text
 print(f"{sys.argv[4]} hook subprocess: {elapsed:.3f}s (not asserted: wall time depends on load)")
@@ -86,7 +87,7 @@ cat > "$helper" <<'SH'
 printf '%s' "$(printf 'x%.0s' {1..10000})"
 SH
 result="$(invoke "$payload")"
-printf '%s' "$result" | python3 -c 'import json,sys; s=sys.stdin.read(); assert len(s.encode())+1 <= 2048; assert len(json.loads(s)["hookSpecificOutput"]["additionalContext"]) > 1000'
+printf '%s' "$result" | python3 -c 'import json,sys; s=sys.stdin.read(); assert len(s.encode())+1 <= 2048; t=json.loads(s)["hookSpecificOutput"]["additionalContext"]; assert len(t)<=384 and "load-project-context.sh" in t'
 
 cat > "$helper" <<'SH'
 #!/bin/bash

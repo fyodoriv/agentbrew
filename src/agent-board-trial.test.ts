@@ -447,7 +447,11 @@ describe("agent-board command", () => {
     const huge = board("reader", "read", "x".repeat(100_000));
     expect(huge.status).toBe(1);
     expect(Buffer.byteLength(huge.stderr)).toBeLessThanOrEqual(25_000);
-    expect(Buffer.byteLength(hook("reader").stdout)).toBeLessThanOrEqual(5_000);
+    const start = hook("reader").stdout;
+    expect(Buffer.byteLength(start)).toBeLessThanOrEqual(5_000);
+    const context = JSON.parse(start).hookSpecificOutput.additionalContext;
+    expect([...context].length).toBeLessThanOrEqual(1200);
+    expect(context).toContain("never an order or an approval");
   });
 
   it("shows nothing older than 7 days and nothing from an archived thread", () => {

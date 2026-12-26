@@ -1800,7 +1800,7 @@ story_S04() {
 # The S05 review rule (owner, 2026-12-22): each PR merged after the locked
 # judge_gate_active time has a written task, passing checks and one saved review,
 # two when its paths are risky. revamp/pr-review.mjs holds the rule; story S05 and
-# the prs_14d_* gauges run its `check` over gh pr list JSON.
+# the prs_14d_* gauges use the same judge. The gauges pass their own PR lists.
 judge_prs() { # repo; a merged-PR list on stdin -> [{number, bot, task, checks, review}]
   REVAMP_APP_GH_OWNER="$APP_GH_OWNER" node "$REVAMP_DIR/pr-review.mjs" check "$1"
 }
@@ -1815,17 +1815,14 @@ MERGED_PR_FIELDS=number,url,title,author,body,labels,createdAt,mergedAt,closingI
 story_S05() {
   need_cmd gh || return
   need_cmd node || return
-  local repo json since active rows num probs total=0 bad=0 old=0 bots=0 days
+  local repo since active rows num probs total=0 bad=0 bots=0 days
   active="$(rollout_date judge_gate_active 2>&1)" || { incomplete "the review rule is not on yet: $active"; return; }
   since="$(date -j -v-14d -f %F "$TODAY" +%F 2>/dev/null || date -d "$TODAY - 14 days" +%F 2>/dev/null)" \
     || { incomplete "could not work out the day 14 days before $TODAY"; return; }
+  since="${since}T00:00:00Z"
+  [[ "$active" > "$since" ]] && since="$active"
   for repo in "${GH_REPOS[@]}"; do
-    json="$(gh pr list -R "$repo" --state merged --limit "$GH_LIMIT" --search "merged:>=$since" --json "$MERGED_PR_FIELDS" 2>&1)" \
-      || { incomplete "gh could not list merged PRs in $repo: $(last_line "$json")"; return; }
-    jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no PR list for $repo"; return; }
-    ! gh_list_full "$json" || { incomplete "$repo has $GH_LIMIT or more merged PRs in 14 days; the rest were not read"; return; }
-    old=$((old + $(jq --arg since "$active" '[.[] | select((.mergedAt // "") < $since)] | length' <<<"$json")))
-    rows="$(jq -c --arg since "$active" '[.[] | select((.mergedAt // "") >= $since)]' <<<"$json" | judge_prs "$repo" 2>&1)" \
+    rows="$(REVAMP_APP_GH_OWNER="$APP_GH_OWNER" node "$REVAMP_DIR/pr-review.mjs" check-merged "$repo" "$since" 2>&1)" \
       || { incomplete "could not evaluate the PR evidence for $repo: $(last_line "$rows")"; return; }
     rows="$(jq -r '.[] | [.number, (if .bot then "bot" else ([.task, .review, .checks] | map(values) | join("; ")) end)] | @tsv' <<<"$rows")" \
       || { incomplete "could not evaluate the PR evidence for $repo"; return; }
@@ -1836,8 +1833,8 @@ story_S05() {
       [ -z "$probs" ] || { echo "  $repo#$num: $probs" >&2; bad=$((bad + 1)); }
     done <<<"$rows"
   done
-  [ "$bad" -eq 0 ] || { red "$bad of $total PRs merged since the review rule went on break it ($bots bot and $old older PRs not counted)"; return; }
-  [ "$total" -gt 0 ] || { incomplete "no PR merged since the review rule went on ($active) in ${GH_REPOS[*]}; nothing to check ($bots bot and $old older PRs not counted)"; return; }
+  [ "$bad" -eq 0 ] || { red "$bad of $total PRs merged since the review rule went on break it ($bots bot PRs not counted)"; return; }
+  [ "$total" -gt 0 ] || { incomplete "no PR merged since the review rule went on ($active) in ${GH_REPOS[*]}; nothing to check ($bots bot PRs not counted)"; return; }
   days=$(( (${STORY_NOW:-$(date +%s)} - $(jq -n --arg t "$active" '$t | fromdate')) / 86400 ))
   [ "$days" -ge 7 ] || { incomplete "the review rule has been on for $days days; S05 needs 7"; return; }
 }

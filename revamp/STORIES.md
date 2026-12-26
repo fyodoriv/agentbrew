@@ -25,7 +25,7 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S02 | see a good goal end with no skill or eval edit | in the last 4 weeks, no skill gets more than one eval-only commit in a week, and the goal retro record holds at least one successful goal from those 4 weeks with `skill_edits` 0. `finished` must be a real date inside the window, both ends included. With a March 4 cutoff in 2026, February 28 counts and February 30 must be rejected |
 | S03 | read one weekly upkeep report with 8 weeks of history | `upkeep-report --json` gives `first_rule_change`, equal to the date locked in `data/rollout.tsv`, and dated ISO weeks (`week`, Monday `start`, `complete: true`), with no duplicate, overlap or gap; the 8 complete weeks right before the first rule change (they end on or before it and start less than 9 weeks before it) are the baseline and the latest 4 complete weeks start on or after it and end less than 7 days ago (current); every count is a number, none negative, and self_made = gross - bot - revamp |
 | S04 | see net upkeep down 75% for real | S03 holds, and over the 4 current weeks gross minus bot (revamp and adoption work count as upkeep) is at most 25% of the 8 baseline weeks per 4 weeks |
-| S05 | know every merged PR has a written task, passing tests and a review | every PR merged in the last 14 days, and on or after the `judge_gate_active` UTC timestamp locked in `data/rollout.tsv` (older PRs are reported, not counted), passes [the review rule](#the-s05-review-rule). The first PR that breaks it is red and is named with the missing part. With no break it stays incomplete until 7 days after activation. No counted PR, no locked date or a full page of results is incomplete |
+| S05 | know every merged PR has a written task, passing tests and a review | every PR merged in the last 14 days, and on or after the `judge_gate_active` UTC timestamp locked in `data/rollout.tsv` (older PRs are outside the query), passes [the review rule](#the-s05-review-rule). The first PR that breaks it is red and is named with the missing part. With no break it stays incomplete until 7 days after activation. No counted PR, no locked date or unreadable results leave the story incomplete |
 | S06 | find every tooling task in GitHub Issues with its five fields filled | the four tooling repos track no `TASKS.md`, every open `tasks.md` issue has a non-blank Hypothesis, Measurement, Success, Pivot and Anchor (a full page is incomplete), and the GitHub filing path (`scripts/add-task.sh --dry-run`, plus `tasks-md check-issue` when installed) accepts a complete body and rejects each field left out or blank |
 | S07 | find my app tasks in GitHub Issues too, with none lost | comic-studio, sidequest, private cashcast and public cashcast declare `task_backend: github-issues` and call no npm tasks.md package. Public cashcast may keep a `TASKS.md` pointer with zero open task lines. The other apps remove the file. The verified local record maps every open task from the first parent of the migration commit to its own issue with all five fields. Titles match unless the local record marks the public issue as neutral. (owner answer Q3, 2026-12-07) |
 | S08 | install the first native tool with one brew command | `fyodoriv/tap/agentbrew-hook` is installed by Homebrew and the `agentbrew-hook` on PATH is that native executable |
@@ -78,23 +78,25 @@ The stop lines in [`docs/VISION.md`](../docs/VISION.md) stay as they are.
 
 Owner decision, 22 December 2026: one review, two for risky changes. The owner writes nothing.
 
-1. The PR closes an issue in its own repo. A `chore: merge train ` PR by the owner, on a `train/` branch of the same repo, needs none; each member PR is checked on its own.
-   A part of a long-running (umbrella) issue gets its own small issue, which the PR closes. A `Part of #N` line does not count.
+1. The PR closes an issue in its own repo or links an existing issue there with a `Part of #N` or `Refs #N` line.
+   An owner PR on a `train/` branch of the same repo can use any conventional title and needs no task. The rule checks each member PR on its own.
 2. Every check passed, at least one with success.
    For one workflow and check name, a success that started last sets the older runs aside. A newest run that is skipped or neutral sets only cancelled runs aside. Every run counts when a name or start time is missing, or two runs share the last start time.
 3. An agent that did not write the change saved a `PR-REVIEW v1` comment that approves the merged head. Only the owner's and the bot's comments count (`REVAMP_APP_GH_OWNER`, `REVAMP_REVIEW_BOT`).
 4. A PR that changes a path in [`hooks/lib/risky-paths.tsv`](../hooks/lib/risky-paths.tsv) needs two such reviews with two review ids.
-   A renamed file counts under both its old and its new path.
+   A renamed file counts under both its old and its new path. A review can record its base with `--base SHA`. The rule uses the paths in `compare/BASE...HEAD` when that base is an ancestor of the reviewed head and GitHub returns the full comparison. When the comparison is unavailable, incomplete, or has a different ancestor, the full PR file list counts. Reviews without a base use the full PR file list.
 
 Bot PRs are reported, not counted; `ready` still asks two reviews of one that changes a risky path. A `changes` verdict blocks until the same review id approves that head.
 Record from a checkout of main, with the findings in a file; then check before the merge:
 
 ```sh
-node revamp/pr-review.mjs record OWNER/REPO NUMBER --head SHA --verdict approve --reviewer MODEL_ID --findings FILE
+node revamp/pr-review.mjs record OWNER/REPO NUMBER --head SHA --verdict approve --reviewer MODEL_ID --findings FILE [--base SHA]
 node revamp/pr-review.mjs ready OWNER/REPO NUMBER
 ```
 
-`MODEL_ID` is the [model that reviewed](../docs/worker-models.md#review-records).
+`MODEL_ID` is the [model that reviewed](../docs/worker-models.md#review-records). For a change built on a merge train, use the commit immediately before the reviewed change as its base.
+
+S05 searches from the later of the locked activation time and the start of its 14-day UTC window. It reads merge metadata in small pages and judges each PR separately. It caches the verdict for ten minutes under `~/.cache/agentbrew/s05-review/`, keyed by repository, PR number, merged head, and the hash of the review rule and risky paths. The cache holds the judgment fields and no review or PR text.
 
 `ready` prints the SHA for `gh pr merge --match-head-commit`, or the missing part.
 The opt-in [`pr-merge-review-record` hook](../docs/hook-protocol.md#review-record-merge-guard) runs `ready` before an agent merges.

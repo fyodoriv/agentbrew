@@ -41,6 +41,8 @@ function setup(
     gaps?: string;
     findings?: object[];
     pending?: string;
+    inline?: boolean;
+    mismatch?: boolean;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "revamp-dashboards-"));
@@ -59,7 +61,7 @@ function setup(
     writeFileSync(path, `#!/bin/bash\n${body}\n`);
     chmodSync(path, 0o755);
   };
-  const set = (next: typeof fixture) => {
+  const set = (next: typeof fixture, archive = join(root, ".agentsview")) => {
     const all = { due: 0, canSend: 0, viewers: 0, gaps: GAPS, findings: [finding(1)], ...next };
     stub(
       join(revamp, "metrics.sh"),
@@ -71,7 +73,7 @@ function setup(
     stub(join(revamp, "usage-gaps.sh"), `printf '%s' '${all.gaps}'`);
     stub(join(bin, "heavy-run"), 'exec "$@"');
     stub(join(bin, "dotfiles-mac-dashboard"), `echo "down: /private/path" >&2; exit ${all.viewers}`);
-    mkdirSync(join(root, ".agentsview"), { recursive: true });
+    mkdirSync(archive, { recursive: true });
     execFileSync(
       "python3",
       [
@@ -80,7 +82,10 @@ function setup(
         `
 import json, sqlite3, sys
 data = json.load(sys.stdin)
-stamp = "bd4c273e0d48a52d630b8c3c270b5444891b447cd47d31ae979935e5c0810a93"
+full = "bd4c273e0d48a52d630b8c3c270b5444891b447cd47d31ae979935e5c0810a93"
+inline = "e4715ff25317b20625ffe3e81eac4181eb48ac9361eb007753966863e900bb14"
+stamp = inline if data.get("inline") else full
+finding_stamp = (full if stamp == inline else inline) if data.get("mismatch") else stamp
 with sqlite3.connect(sys.argv[1]) as db:
     db.executescript("""
         DROP TABLE IF EXISTS sessions;
@@ -97,9 +102,9 @@ with sqlite3.connect(sys.argv[1]) as db:
         key = item["session_id"] + str(item["message_ordinal"])
         db.execute("INSERT INTO sessions VALUES (?, date('now'), NULL, NULL, 1, ?, ?)", (key, stamp, item["agent"]))
         db.execute("INSERT INTO secret_findings VALUES (?, ?, 'message', ?, NULL, NULL, 0, 'definite', ?, ?)",
-                   (key, item["rule_name"], item["message_ordinal"], stamp, item["redacted_match"]))
+                   (key, item["rule_name"], item["message_ordinal"], finding_stamp, item["redacted_match"]))
 `,
-        join(root, ".agentsview", "sessions.db"),
+        join(archive, "sessions.db"),
       ],
       { input: JSON.stringify(all) },
     );
@@ -107,6 +112,7 @@ with sqlite3.connect(sys.argv[1]) as db:
   };
   set(fixture);
   const env = {
+    AGENTSVIEW_DATA_DIR: "",
     PATH: `${bin}:${process.env.PATH}`,
     HOME: root,
     REVAMP_DAILY_REPORT: join(root, "daily.json"),
@@ -124,7 +130,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     run("read-report.py", ["--saved", URL, "v1"], `Pivots\nNone\nMerged PRs\nNone\n${text}Upkeep\nprose`);
   // An earlier report that saw no finding, so the next one can count new ones.
   const seed = () => writeFileSync(join(root, "secret-findings-seen.json"), "{}");
-  return { root, set, seed, run, block, save, calls };
+  return { root, set, seed, run, block, save, calls, env };
 }
 
 const rows = (block: string) => block.trim().split("\n").slice(2);
@@ -177,6 +183,25 @@ describe("daily report dashboards block", () => {
     t.set({ pending });
     expect(rows(t.block())).toContain("New secret findings: unknown");
     expect(readFileSync(file, "utf8")).toBe("{}");
+  });
+
+  it("reads the selected inline scan even with a fresh empty default archive", () => {
+    const t = setup({ findings: [] });
+    t.seed();
+    t.env.AGENTSVIEW_DATA_DIR = join(t.root, "selected archive");
+    t.set({ inline: true }, t.env.AGENTSVIEW_DATA_DIR);
+    expect(rows(t.block())).toContain("New secret findings: 1 (github-pat 1)");
+  });
+
+  it("leaves first-seen data unchanged when accepted session and finding stamps differ", () => {
+    const t = setup();
+    t.seed();
+    t.block();
+    const file = join(t.root, "secret-findings-seen.json");
+    const before = readFileSync(file, "utf8");
+    t.set({ findings: [finding(2)], mismatch: true });
+    expect(rows(t.block())).toContain("New secret findings: unknown");
+    expect(readFileSync(file, "utf8")).toBe(before);
   });
 
   it("skips a competing first-seen update and retries on the next report", () => {

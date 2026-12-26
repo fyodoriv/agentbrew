@@ -922,6 +922,32 @@ describe("memory daemon upgrade guard", () => {
       return old;
     }
 
+    it.each([true, false])("upgrades the 12.9.0 job only with a verified backup (%s)", (withBackup) => {
+      installOlderJob(withBackup);
+      const previous = "mcp-memory-service[sqlite]==12.9.0";
+      const old = current()
+        .replace(MEMORY_PINNED_SPEC, previous)
+        .replace(/ {4}<key>MCP_MEMORY_TOOL_PROFILE<\/key>\n {4}<string>full<\/string>\n/u, "");
+      writeFileSync(plist, old);
+      vi.mocked(probeLaunchctl).mockImplementation((args) =>
+        args[0] === "print"
+          ? { status: 0, stdout: loadedJobOutput(plist).replace(MEMORY_PINNED_SPEC, previous) }
+          : { status: 0, stdout: "" },
+      );
+
+      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+
+      if (withBackup) {
+        expect(result).toMatchObject({ installed: true, daemonRestarted: true, daemonLoaded: true });
+        expect(readFileSync(plist, "utf-8")).toBe(current());
+        expect(readFileSync(result.upgradeBackup as string, "utf-8")).toBe(old);
+      } else {
+        expect(result.reason).toContain("no fresh verified backup");
+        expect(readFileSync(plist, "utf-8")).toBe(old);
+        expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
+      }
+    });
+
     it("upgrades an 11.7.0 job after a fresh verified backup (#2494)", () => {
       const old = installPinnedJob(OLD_PIN, true);
 

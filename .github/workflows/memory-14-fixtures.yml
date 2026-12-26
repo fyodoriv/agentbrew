@@ -1,0 +1,27 @@
+name: Memory 14 fixtures
+
+on:
+  push:
+    branches: [fix/2837-memory-service-14]
+
+permissions:
+  contents: read
+
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - name: Check memory compatibility fixtures
+        run: |
+          status=0
+          npx vitest run src/memory/{mcp-client,launchagent-upgrade-guard,security-pin,bootstrap-failure}.test.ts || status=1
+          bash hooks/checks/session-memory-profile.test.sh || status=1
+          exit "$status"

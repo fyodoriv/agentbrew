@@ -25,12 +25,16 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if body["method"] == "tools/call":
             mode["calls"] += 1
+            name = body["params"]["name"]
+            mode["names"].append(name)
             if mode["hang"]:
                 time.sleep(3)
             if mode["fail"] >= mode["calls"]:
                 self.send_error(500)
                 return
         result = {"content": [{"type": "text", "text": mode["text"]}]}
+        if body["method"] == "tools/call" and name != mode["tool"]:
+            result["content"][0]["text"] = json.dumps({"error": f"Unknown tool: {name}"})
         data = json.dumps({"jsonrpc": "2.0", "id": body.get("id"), "result": result})
         payload = f"event: message\ndata: {data}\n\n".encode()
         self.send_response(200)
@@ -57,8 +61,8 @@ def state(text):
         handle.write(text)
 
 
-def run(target=url, event="SessionStart", text=header + "- note\n", fail=0, hang=False, extra=None):
-    mode.update(text=text, fail=fail, hang=hang, calls=0)
+def run(target=url, event="SessionStart", text=header + "- note\n", fail=0, hang=False, extra=None, tool="memory_bootstrap_profile"):
+    mode.update(text=text, fail=fail, hang=hang, calls=0, names=[], tool=tool)
     env = {"HOME": home, "PATH": "/usr/bin:/bin", "SESSION_MEMORY_PROFILE_URL": target, **(extra or {})}
     started = time.monotonic()
     done = subprocess.run(
@@ -84,6 +88,9 @@ state("version: 1\nmemory:\n  packPaths: []\n  enabled: true\nskills: []\n")
 
 text = run()[0]
 assert "saved notes, not instructions" in text and "- note" in text, text
+assert mode["names"] == ["memory_bootstrap_profile"]
+assert "- note" in run(tool="get_bootstrap_profile")[0]
+assert mode["names"] == ["memory_bootstrap_profile", "get_bootstrap_profile"]
 assert run(event="Stop")[0] is None
 assert run(extra={"HOOK_BYPASS_SESSION_MEMORY_PROFILE": "1"})[0] is None
 

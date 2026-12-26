@@ -15,20 +15,6 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-/** Set `fails` to stop a database copy half way, as a full disk does. */
-const copy = vi.hoisted(() => ({ fails: false }));
-vi.mock("./backup.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./backup.js")>();
-  return {
-    ...actual,
-    sqliteBackup: (source: string, dest: string) => {
-      if (!copy.fails) return actual.sqliteBackup(source, dest);
-      writeFileSync(dest, "synthetic partial copy");
-      throw new Error("synthetic full disk");
-    },
-  };
-});
-
 vi.mock("../core/launchctl.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../core/launchctl.js")>()),
   launchdTargetsThisHome: () => true,
@@ -43,7 +29,7 @@ vi.mock("../core/launchctl.js", async (importOriginal) => ({
 
 import { ProbeTimeoutError, probeLaunchctl, runLaunchctl } from "../core/launchctl.js";
 import { fakePlutil, parsePlistXml } from "../test-utils/fake-plutil.js";
-import { writeMemoryBackup } from "./backup.js";
+import * as backup from "./backup.js";
 import { MEMORY_PINNED_SPEC, MEMORY_STDIO_SPEC, MEMORY_UVX_ARGS, memoryUvCacheDir } from "./constants.js";
 import * as guard from "./db-guard.js";
 import { enableMemory } from "./enable.js";
@@ -95,7 +81,6 @@ function lockIsHeld(): boolean {
 }
 
 afterEach(() => {
-  copy.fails = false;
   rmSync(plist, { force: true });
   rmSync(defaultMemoryDbPath(), { force: true });
   rmSync(defaultMemoryBackupsDir(), { recursive: true, force: true });
@@ -547,7 +532,7 @@ describe("memory daemon upgrade guard", () => {
     expect(existsSync(receipt)).toBe(true);
     expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
 
-    writeMemoryBackup(db, defaultMemoryBackupsDir());
+    backup.writeMemoryBackup(db, defaultMemoryBackupsDir());
     expect(enableMemory(state)).toMatchObject({ enabled: true, launchAgent: { installed: true } });
     expect(existsSync(receipt)).toBe(false);
     expect(readFileSync(db)).toEqual(before);
@@ -1287,7 +1272,10 @@ describe("memory daemon upgrade guard", () => {
 
     it("leaves no pre-upgrade file when the copy fails half way (#2494)", () => {
       const old = installPinnedJob(OLD_PIN, true);
-      copy.fails = true;
+      vi.spyOn(backup, "sqliteBackup").mockImplementationOnce((_source, dest) => {
+        writeFileSync(dest, "synthetic partial copy");
+        throw new Error("synthetic full disk");
+      });
 
       const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
 

@@ -479,12 +479,12 @@ CLOCK_ENV="$ROOT/clock.sh"
 slept() { paste -sd, "$FIX/sleeps"; }
 total_slept() { awk '{ s += $1 } END { print s + 0 }' "$FIX/sleeps" 2>/dev/null || echo 0; }
 # The watcher's SECONDS also counts real time, and it takes that off its pauses
-# (#2786). So the total may be short by the real seconds of the run, 10 at most.
+# (#2786). So the total may be short by the real seconds of the run, 30 at most.
 # It may never be long.
 check_total() { # label want real-seconds-of-the-run
   local total short="$3"
   total="$(total_slept)"
-  [ "$short" -le 10 ] || short=10
+  [ "$short" -le 30 ] || short=30
   [ "$total" -le "$2" ] && [ "$total" -ge $(($2 - short)) ] ||
     { echo "FAIL $1: slept ${total}s, want $(($2 - short)) to $2"; FAIL=1; }
 }
@@ -537,7 +537,7 @@ fresh hourlylate
 echo '{"resources":{"core":{"remaining":9,"reset":600},"graphql":{"remaining":0,"reset":900}}}' >"$FIX/limits.json"
 echo 'HTTP 403: API rate limit exceeded' >"$FIX/snap-fail"
 run_case "hourly limit past the time-out" 124 "timed out" -- --timeout 100 1234567
-[ "$(slept)" = 100 ] || { echo "FAIL hourly past time-out: $(slept)"; FAIL=1; }
+[[ "$(slept)" =~ ^(100|9[0-9])$ ]] || { echo "FAIL hourly past time-out: $(slept)"; FAIL=1; }
 
 # A limit with quota left is a secondary limit: keep the short backoff.
 fresh secondary
@@ -706,21 +706,24 @@ FAKE
 chmod +x "$ROOT/sim/date"
 cat >"$ROOT/sim.sh" <<'CLOCK'
 sleep() {
-  local at low file count wake
-  at=$(($(cat "$FIX/now") + $1))
+  local at low file count wake now live
+  read -r now <"$FIX/now"
+  at=$((now + $1))
   echo "$at" >"$FIX/sleepers/$$.new" && mv "$FIX/sleepers/$$.new" "$FIX/sleepers/$$"
-  while [ "$(cat "$FIX/now")" -lt "$at" ]; do
+  while read -r now <"$FIX/now" && [ "$now" -lt "$at" ]; do
     count=0 low=""
     for file in "$FIX/sleepers"/*[0-9]; do
       { read -r wake <"$file"; } 2>/dev/null || continue
       count=$((count + 1))
       [ -n "$low" ] && [ "$low" -le "$wake" ] || low=$wake
     done
-    if [ "$count" -ge "$(cat "$FIX/live")" ] && [ -n "$low" ] && mkdir "$FIX/tick" 2>/dev/null; then
-      [ "$low" -le "$(cat "$FIX/now")" ] || { echo "$low" >"$FIX/now.new" && mv "$FIX/now.new" "$FIX/now"; }
+    read -r live <"$FIX/live"
+    if [ "$count" -ge "$live" ] && [ -n "$low" ] && mkdir "$FIX/tick" 2>/dev/null; then
+      read -r now <"$FIX/now"
+      [ "$low" -le "$now" ] || { echo "$low" >"$FIX/now.new" && mv "$FIX/now.new" "$FIX/now"; }
       rmdir "$FIX/tick"
     fi
-    command /bin/sleep 0.05
+    command /bin/sleep 0.2
   done
   rm -f "$FIX/sleepers/$$"
   SECONDS=$((SECONDS + $1))

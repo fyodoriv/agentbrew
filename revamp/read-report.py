@@ -44,6 +44,7 @@ import datetime
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -62,6 +63,7 @@ DASHBOARD_ROWS = (
     ("open_gaps", "Open usage gaps"),
     ("new_secret_findings", "New secret findings"),
     ("stale_finished_chats", "Finished chats open over 24 h"),
+    ("tokens_per_merged_pr", "Tokens per merged PR (7 days)"),
 )
 VIEWERS = {1: "yes", 0: "no"}
 # A rule or agent name that can go on the page: a short slug, never free text.
@@ -185,6 +187,20 @@ def new_secret_findings(now):
     return sum(new.values()), ", ".join(f"{source} {count}" for source, count in sorted(new.items()))
 
 
+def weekly_tokens():
+    result = quiet(["node", str(Path(__file__).with_name("token-usage.mjs")), "--json"], timeout=130)
+    if result.returncode:
+        return None
+    try:
+        week = json.loads(result.stdout)[0]
+        value = week["tokensPerPR"]
+        if week["warnings"] == [] and type(value) in (int, float) and 0 <= value < 10**16:
+            return math.ceil(value)
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
+    return None
+
+
 def dashboards():
     send_overdue_numbers()
     viewers = {0: 1, 1: 0}.get(quiet(["dotfiles-mac-dashboard", "check"], timeout=60).returncode)
@@ -198,6 +214,7 @@ def dashboards():
         open_gaps=total if viewers == 1 and "G12" in values else None,
         new_secret_findings=count,
         stale_finished_chats=values.get("G14"),
+        tokens_per_merged_pr=weekly_tokens(),
     )
     if count is None:
         print("read-report: new secret findings are unknown; check `agentsview secrets list` once", file=sys.stderr)
@@ -223,6 +240,8 @@ def dashboard_fields(rows):
     block = dict(read_at=stamp[1])
     for (key, label), row in zip(DASHBOARD_ROWS, rows[1:]):
         value = r"yes|no" if key == "viewers_answer" else r"[0-9]{1,9}"
+        if key == "tokens_per_merged_pr":
+            value = r"[0-9]{1,17}"
         detail = f"(?: \\(({SOURCES})\\))?" if key == "new_secret_findings" else "()"
         match = re.fullmatch(f"{re.escape(label)}: ({value}|unknown){detail}", row)
         if not match:

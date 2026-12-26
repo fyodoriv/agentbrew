@@ -2776,3 +2776,14 @@ skill_gain_points() {
     | (.summary.interval | if type == "array" then .[0] elif type == "object" then .low else null end) as $low
     | "\($g) \(if ($low | type) == "number" and $low > 0 then $g else [$g, 9.99] | min end)"' <<<"$r"
 }
+
+story_S29() {
+  local report n
+  report="$(node "${REVAMP_TOKEN_SCRIPT:-$REVAMP_DIR/token-usage.mjs}" --json 2>/dev/null)" || {
+    incomplete "cannot read weekly token use"; return
+  }
+  n="$(jq -er '.[0] | select(.warnings == []) | .tokensPerPR | numbers | select(. >= 0) | ceil' <<<"$report" 2>/dev/null)" || {
+    incomplete "weekly evidence missing or stale. Check node revamp/token-usage.mjs"; return
+  }
+  [ "$n" -le 13000000 ] || red "$n tokens per merged PR in the last week (limit 13000000)"
+}

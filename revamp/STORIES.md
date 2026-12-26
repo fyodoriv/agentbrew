@@ -49,8 +49,17 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S26 | see the plan run on my two dashboards and the board | at least 5 lines of `revamp/metrics.sh` (comments do not count) read the agent viewer, the Mac dashboard or the board; `dotfiles-mac-dashboard check` passes; `metrics.sh due --days 8` says the last send is 7 days old or less; the daily report receipt has a `dashboards` object with a number `open_gaps` and a `read_at` time under 24 hours old; the board is on, or `decisions.tsv` holds `board-removed`. Due 22 January 2027 |
 | S27 | have 0 open usage gaps | [`usage-gaps.sh`](usage-gaps.sh) reads every row of [`data/usage-gaps.tsv`](data/usage-gaps.tsv) and prints `open_gaps 0`. A row whose command fails, or whose window has too little data, is open. The limits in the table are the ones committed before the first fix, or a decision row explains each change. Due 28 February 2027 (at most 8 open on 8 February) |
 | S28 | know if agentbrew makes my agents better | the newest saved skill score scores at least 3 built-in skills with and without the skill, 3 tries for each case; it shows the gain in points, a 95% interval and pass^3; the grader agrees with a person on 30 answers at 85% or more; a person wrote the labels; the record is 35 days old or less. A score with an unchecked grader is `incomplete`, never green. Due 28 February 2027. See [the score record](#the-s28-score-record) |
+| S29 | spend fewer tokens per merged PR | [Weekly tokens](METRICS.md#tokens-per-merged-pull-request) must be at most 13,000,000 per merge for the week ending 8 February 2027. Missing or stale evidence is incomplete. |
 
 S26 ends inside the plan. S27 and S28 end after the plan's end date of 8 February 2027, on 28 February 2027.
+
+## S29 review
+
+Export `REVAMP_TOKEN_REPOS` before running the story or daily report.
+Both round up to the next whole token. The baseline is about 17 million.
+On 18 January 2027, if the drop is under 10%, switch to one short chat per PR.
+Before accepting savings, compare first reviews requesting changes and red
+gates with the baseline. Neither share may rise by more than 5 percentage points.
 
 ## The S27 gap table
 
@@ -366,7 +375,8 @@ Run `--dashboards` outside an agent sandbox before each save. It prints the
 `Dashboards` block: a read time, whether both viewers answer
 (`dotfiles-mac-dashboard check`), the open usage gaps
 ([`usage-gaps.sh`](usage-gaps.sh)), the secret findings first counted in the
-last 24 hours with their rule and agent names (never a value), and the finished chats open for over 24 hours. A value it cannot
+last 24 hours with their rule and agent names (never a value), finished chats
+open for over 24 hours and weekly tokens per merged PR. A value it cannot
 read is `unknown`, never 0. The open gap total is also `unknown` when a viewer
 does not answer or the session archive cannot be read, because `usage-gaps.sh`
 counts an unreadable gap as open. The block holds no chat text, id or path.
@@ -409,6 +419,7 @@ Viewers answer: yes
 Open usage gaps: 12
 New secret findings: 2 (github-pat from codex 2)
 Finished chats open over 24 h: 3
+Tokens per merged PR (7 days): 12500000
 Upkeep
 Current metrics and split fixes
 ```

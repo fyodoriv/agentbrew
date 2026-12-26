@@ -133,7 +133,7 @@ function serverConfigChanged(existing: McpServer, incoming: McpServer): boolean 
   return false;
 }
 
-/** Name the MCP servers a project Agentfile skipped because the user removed them. */
+/** Name the MCP servers an Agentfile skipped because the user removed them. */
 function printDeclinedMcp(declined: string[]): void {
   if (declined.length === 0) return;
   console.log(
@@ -149,12 +149,17 @@ function mergeAgentfileMcp(
   state: AgentBrewState,
   authoritative: boolean,
 ): { added: string[]; updated: string[]; removed: string[]; adopted: string[]; declined: string[] } {
-  // A project Agentfile is additive and not the person's own manifest: it must
-  // not add back a server they removed (`agentbrew remove` records it here).
-  const declinedNames = authoritative ? new Set<string>() : new Set(state.declinedMcpServers ?? []);
+  const declinedNames = new Set(state.declinedMcpServers);
   const declined: string[] = [];
-  const resolvedServers = resolveAgentfileMcp(agentfile).filter((server) => {
-    if (!declinedNames.has(server.name)) return true;
+  // After resolution the shorthand and a custom definition share a name.
+  // Only the shorthand stays off when a machine manifest restores it.
+  let manifest = agentfile;
+  if (authoritative && declinedNames.has("playwright") && agentfile.mcp?.includes("playwright")) {
+    manifest = { ...agentfile, mcp: agentfile.mcp.filter((entry) => entry !== "playwright") };
+    declined.push("playwright");
+  }
+  const resolvedServers = resolveAgentfileMcp(manifest).filter((server) => {
+    if (authoritative || !declinedNames.has(server.name)) return true;
     declined.push(server.name);
     return false;
   });

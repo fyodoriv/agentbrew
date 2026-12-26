@@ -1082,6 +1082,27 @@ describe("applyAgentfile — recommended", () => {
 });
 
 describe("applyAgentfile — authoritative mode", () => {
+  it.each(["first", "last"])("keeps custom Playwright when the declined shorthand is %s", (order) => {
+    const custom = { name: "playwright", command: "node", args: ["custom.js"] };
+    const mcp = order === "first" ? ["playwright", custom] : [custom, "playwright"];
+    writeFileSync(join(tmpDir, "Agentfile.yaml"), yaml.dump({ mcp }));
+    const state: AgentBrewState = {
+      agents: [],
+      sources: [],
+      catalogVersion: "0.1.0",
+      declinedMcpServers: ["playwright"],
+      mcpServers: [{ ...custom, env: {}, source: "agentfile" }],
+    };
+    mockLoadState.mockReturnValue(state);
+
+    const result = applyAgentfile(tmpDir, { quiet: true, authoritative: true });
+
+    expect(result?.serversRemoved).toEqual([]);
+    expect(result?.serversUpdated).toEqual([]);
+    expect(state.mcpServers).toEqual([{ ...custom, env: {}, source: "agentfile" }]);
+    expect(state.declinedMcpServers).toEqual(["playwright"]);
+  });
+
   it("removes servers not in Agentfile when authoritative", () => {
     writeFileSync(join(tmpDir, "Agentfile.yaml"), "mcp:\n  - context7\n");
     const state = {

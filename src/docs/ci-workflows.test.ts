@@ -588,7 +588,7 @@ describe("hosted workflows", () => {
   it("downloads no browser on Linux, on macOS or in the gate script", () => {
     const gate = readFileSync(join(workflowsDir, "..", "..", "scripts", "verify.sh"), "utf8");
     for (const { name, text } of [...workflows, { name: "verify.sh", text: gate }]) {
-      expect(text, name).not.toMatch(/ms-playwright|playwright install|chromium/i);
+      expect(text, name).not.toMatch(/ms-playwright|playwright[ :-]install|chromium/i);
     }
   });
 });

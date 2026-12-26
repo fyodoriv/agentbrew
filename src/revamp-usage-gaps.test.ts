@@ -282,7 +282,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     ).toBe(failed ? "100.0 1" : "0.0 1");
   });
 
-  it("G13 rounds 610 failures in 20000 calls to 3.1 percent in SQLite", () => {
+  it("G13 rounds 610 failures in 20000 calls up to 3.1 percent on every SQLite version", () => {
     const result = g13(`with recursive n(i) as (select 1 union all select i+1 from n where i<20000)
       insert into tool_calls select 'c1','Bash',null,case when i<=610 then 'errored' else 'ok' end,i,null from n;`);
     expect(result).toBe("3.1 20000");

@@ -48,8 +48,8 @@ def main():
             return 1
         # Keep the original cohort. Missing evidence stays an error. A repeated
         # result cannot multiply a call or override a conflicting error.
-        percent, calls = db.execute("""
-            select round(100.0 * sum(case
+        failed, calls = db.execute("""
+            select sum(case
               when t.observed_outcome is not 'errored' then 0
               when t.tool_name = 'Bash' and (
                 select min(expected(json_extract(case when json_valid(t.input_json)
@@ -58,14 +58,16 @@ def main():
                 where e.session_id = t.session_id and e.tool_use_id = t.tool_use_id
                   and e.status = 'errored'
               ) = 1 then 0
-              else 1 end) / count(*), 1), count(*)
+              else 1 end), count(*)
             from tool_calls t where t.session_id in (
               select id from sessions where agent = 'claude'
                 and started_at >= strftime('%Y-%m-%dT%H:%M:%SZ','now','-14 days'))
         """).fetchone()
     if not calls:
         return 1
-    print(percent, calls)
+    # Whole numbers round a half up everywhere. SQLite versions disagree about 3.05.
+    tenths = (2000 * failed + calls) // (2 * calls)
+    print(f"{tenths // 10}.{tenths % 10}", calls)
     return 0
 
 

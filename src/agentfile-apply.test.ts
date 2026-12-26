@@ -170,7 +170,7 @@ describe("applyAgentfile", () => {
       const state = makeState({ declinedMcpServers: ["playwright"] });
       mockLoadState.mockReturnValue(state);
       mockLoadAgentfile.mockReturnValue({ mcp: ["playwright", "context7"] });
-      mockResolveAgentfileMcp.mockReturnValue([makeServer("playwright"), makeServer("context7")]);
+      mockResolveAgentfileMcp.mockImplementation(({ mcp }) => (mcp ?? []).map((entry) => makeServer(String(entry))));
       const refresh = () => applyAgentfile("/fixture", { authoritative: true, quiet: true });
 
       expect(refresh()?.serversAdded).toEqual(["context7"]);

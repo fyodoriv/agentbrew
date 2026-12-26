@@ -997,6 +997,7 @@ check_careerbrew_uses_restic() (
     { incomplete "restic init failed in a scratch repo"; return; }
   cd "$t" || return 2
   env -i HOME="$t/home" TMPDIR="$t" PATH="$t/bin:$PATH" \
+    DO_NOT_TRACK=1 CAREERBREW_EVENTS=off \
     CAREERBREW_HOME="$t/vault" CAREERBREW_KEY_FILE="$t/pw" \
     RESTIC_REPOSITORY="$t/repo" RESTIC_PASSWORD_FILE="$t/pw" \
     "$native" backup create >/dev/null 2>&1 || true

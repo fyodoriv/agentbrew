@@ -8,6 +8,11 @@ import { join } from "node:path";
 const sha = /^[0-9a-f]{40}$/;
 const prNumber = /^[1-9][0-9]*$/;
 const maxBuffer = 16 * 1024 * 1024;
+// Limits of the list after a refusal: each compared file costs several Git processes, and each
+// position is a printed line. Files and positions over a limit are still listed by file name.
+const maxComparedFiles = 50;
+const maxPositionsPerFile = 5;
+const maxHunksPerFile = 200;
 const diffFlags = ["--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--color=never"];
 
 function read(tool, args, error, options = {}) {
@@ -123,46 +128,66 @@ function missingHunk(path, hunk, proposed, kept) {
     : "";
 }
 
+// The positions to print for a file, and whether the file name alone must be listed too.
+function positions(name, hunks, proposed, kept) {
+  const found = [];
+  let checked = 0;
+  for (const hunk of hunks) {
+    if (checked === maxHunksPerFile || found.length === maxPositionsPerFile) break;
+    checked += 1;
+    const position = missingHunk(name, hunk, proposed, kept);
+    if (position) found.push(position);
+  }
+  return { found, cut: checked < hunks.length };
+}
+
 // Lines to print for one changed path. A path that differs is always listed, by hunk or by name.
 function comparePath(text, { base, head, target }, path) {
   const name = printable(path);
+  const byName = { lines: [name], named: false };
   try {
     const entry = (revision) => text(["--literal-pathspecs", "ls-tree", "-z", revision, "--", path]).split("\t")[0];
     const proposed = entry(head);
     const kept = entry(target);
-    if (proposed === kept) return [];
+    if (proposed === kept) return { lines: [], named: false };
     // Hunks are named only between two regular files, not for links, submodules or deletions.
-    if (!proposed.startsWith("100") || !kept.startsWith("100")) return [name];
+    if (!proposed.startsWith("100") || !kept.startsWith("100")) return byName;
     const content = (revision) => fileLines(text(["cat-file", "blob", `${revision}:${path}`]));
     const diff = text(["--literal-pathspecs", "diff", "--unified=0", ...diffFlags, base, head, "--", path]);
-    const [proposedLines, keptLines] = [content(head), content(target)];
-    const hunks = diff
-      .split(/^(?=@@ )/m)
-      .slice(1)
-      .map((hunk) => missingHunk(name, hunk, proposedLines, keptLines))
-      .filter(Boolean);
+    const hunks = diff.split(/^(?=@@ )/m).slice(1);
+    const { found, cut } = positions(name, hunks, content(head), content(target));
+    if (!found.length) return byName;
     const sameMode = proposed.slice(0, 6) === kept.slice(0, 6);
-    return hunks.length && sameMode ? hunks : [name, ...hunks];
+    const lines = sameMode ? found : [name, ...found];
+    return { lines: cut ? [...lines, `${name} (more positions not printed)`] : lines, named: true };
   } catch {
     // What cannot be read is listed as not compared.
-    return [name];
+    return byName;
   }
+}
+
+// Git gives names as bytes. A name that is not UTF-8 cannot be passed back to Git as an argument,
+// so it is listed with its bytes escaped and is not compared.
+function compareName(text, revisions, bytes) {
+  const path = Buffer.from(bytes, "latin1").toString("utf8");
+  if (Buffer.from(path, "utf8").toString("latin1") === bytes) return comparePath(text, revisions, path);
+  const name = bytes.replace(/[^ -~]/g, (char) => `\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}`);
+  return { lines: [`${name} (not compared)`], named: false };
 }
 
 // What a person must compare after a refusal. This never changes the verdict.
 function comparisonList(git, revisions) {
   const text = (args) => git(args, "could not compare the proposal hunks", { encoding: "latin1" });
   try {
-    const names = git(
-      ["diff", "--name-only", "-z", ...diffFlags, revisions.base, revisions.head, "--"],
-      "could not list the proposal files",
-      { encoding: "utf8" },
-    );
-    const found = names
+    const names = text(["diff", "--name-only", "-z", ...diffFlags, revisions.base, revisions.head, "--"])
       .split("\0")
-      .filter(Boolean)
-      .flatMap((path) => comparePath(text, revisions, path));
-    const named = found.some((line) => /:\d+( \(|$)/.test(line));
+      .filter(Boolean);
+    const compared = names.slice(0, maxComparedFiles).map((bytes) => compareName(text, revisions, bytes));
+    const rest = names
+      .slice(maxComparedFiles)
+      .map((bytes) => `${printable(Buffer.from(bytes, "latin1").toString("utf8"))} (not compared)`);
+    const found = [...compared.flatMap((file) => file.lines), ...rest];
+    const named = compared.some((file) => file.named);
     const title = named ? "Compare these by hand:" : "no hunk could be named; compare the listed files";
     return `\n${title}\n${found.map((line) => `- ${line}`).join("\n")}`;
   } catch {
@@ -277,7 +302,10 @@ try {
   if (JSON.stringify(verified) !== JSON.stringify([closed, survivor])) {
     throw new Error("the pull request revisions changed during verification");
   }
-  if (paths) throw new Error(`the proposal has changes absent from the surviving tree${list}`);
+  if (paths) {
+    const absent = paths.split("\n").map(printable).join("\n");
+    throw new Error(`the proposal has changes absent from the surviving tree\n${absent}${list}`);
+  }
   console.log(
     `${context.repo} PR #${closedNumber} (${closed.head}, base ${base}) is present in PR #${survivorNumber} at ${target}.`,
   );

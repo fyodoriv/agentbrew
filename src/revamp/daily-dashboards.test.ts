@@ -70,7 +70,11 @@ function setup(
     mkdirSync(join(revamp, "bin"), { recursive: true });
     stub(join(revamp, "bin", "owner-time"), `echo "owner-time $1" >>"${calls}"`);
     stub(join(revamp, "run.sh"), `echo run >>"${calls}"; echo "/private/path reason"`);
-    stub(join(revamp, "usage-gaps.sh"), `printf '%s' '${all.gaps}'`);
+    stub(
+      join(revamp, "usage-gaps.sh"),
+      `[ "$AGENT_VIEWER_DATA_DIR" = "${archive}" ] && [ "$AGENTSVIEW_DATA_DIR" = "${archive}" ] || exit 1
+printf '%s' '${all.gaps}'`,
+    );
     stub(join(bin, "heavy-run"), 'exec "$@"');
     stub(join(bin, "dotfiles-mac-dashboard"), `echo "down: /private/path" >&2; exit ${all.viewers}`);
     mkdirSync(archive, { recursive: true });
@@ -112,6 +116,7 @@ with sqlite3.connect(sys.argv[1]) as db:
   };
   set(fixture);
   const env = {
+    AGENT_VIEWER_DATA_DIR: "",
     AGENTSVIEW_DATA_DIR: "",
     PATH: `${bin}:${process.env.PATH}`,
     HOME: root,
@@ -185,11 +190,14 @@ describe("daily report dashboards block", () => {
     expect(readFileSync(file, "utf8")).toBe("{}");
   });
 
-  it("reads the selected inline scan even with a fresh empty default archive", () => {
+  it.each(["current", "legacy", "both"])("shares the selected archive with G12 (%s)", (mode) => {
     const t = setup({ findings: [] });
     t.seed();
-    t.env.AGENTSVIEW_DATA_DIR = join(t.root, "selected archive");
-    t.set({ inline: true }, t.env.AGENTSVIEW_DATA_DIR);
+    const selected = join(t.root, "selected archive");
+    if (mode !== "current") t.env.AGENT_VIEWER_DATA_DIR = selected;
+    if (mode === "current") t.env.AGENTSVIEW_DATA_DIR = selected;
+    if (mode === "both") t.env.AGENTSVIEW_DATA_DIR = join(t.root, ".agentsview");
+    t.set({ inline: true }, selected);
     expect(rows(t.block())).toContain("New secret findings: 1 (github-pat 1)");
   });
 

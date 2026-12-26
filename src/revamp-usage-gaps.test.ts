@@ -236,6 +236,8 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     expect(run(root, home, bin, env).rows.get("G12")?.[5]).toBe("not readable");
     execFileSync("sqlite3", [db, "insert into sessions values (datetime('now'))"]);
     expect(run(root, home, bin, env).rows.get("G12")?.[4]).toBe("volume 1 of 1");
+    const both = { ...env, AGENT_VIEWER_DATA_DIR: archive, AGENTSVIEW_DATA_DIR: join(home, ".agentsview") };
+    expect(run(root, home, bin, both).rows.get("G12")?.[4]).toBe("volume 1 of 1");
   });
 
   it("counts one more open gap when one input changes", () => {

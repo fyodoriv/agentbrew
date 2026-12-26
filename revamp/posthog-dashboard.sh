@@ -143,14 +143,19 @@ cmd_tiles() {
     labels_arr="$(jq -r '[.[] | "'"'"'" + . + "'"'"'"] | join(", ")' <<<"$LBL")"
     jq -n --argjson q "$(table "SELECT properties.story AS story, transform(properties.name, [$names_arr], [$labels_arr], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL $DAYS DAY GROUP BY story, properties.name ORDER BY story, gauge")" \
       '{name: "Revamp: latest value per gauge", order: 2, description: "Latest value of every gauge, its numeric target, and whether higher or lower is better. \"not readable yet\" means the evidence could not be read on the last run; it is never shown as 0.", query: $q}'
-    local s i=3 names
+    local s i=3 names query
     while read -r s; do
       # shellcheck disable=SC2207
       names=($(awk -F'|' -v s="$s" '$2 == s { print $1 }' <<<"$rows"))
-      jq -n --arg s "$s" --arg desc "$(story_description "$s" "$th")" --argjson ti "$ti" --argjson q "$(trend "${names[@]}")" --argjson o "$i" \
+      if [ "${#names[@]}" -gt 0 ]; then
+        query="$(trend "${names[@]}")"
+      else
+        query="$(table "SELECT argMax(properties.status, timestamp) AS status, max(timestamp) AS last_run FROM events WHERE event = 'revamp.story' AND properties.story = '$s' AND timestamp > now() - INTERVAL $DAYS DAY")"
+      fi
+      jq -n --arg s "$s" --arg desc "$(story_description "$s" "$th")" --argjson ti "$ti" --argjson q "$query" --argjson o "$i" \
         '{name: ("Revamp " + $s + ": " + ($ti[$s] // $s)), order: $o, query: $q, description: $desc}'
       i=$((i + 1))
-    done < <(cut -d'|' -f2 <<<"$rows" | grep -E '^S[0-9]+$' | sort -u -V)
+    done < <(jq -r 'keys[]' <<<"$ti")
     local name unit dir
     while IFS='|' read -r name s unit dir _; do
       [ "$s" = health ] || continue

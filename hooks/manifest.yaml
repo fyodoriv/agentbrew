@@ -61,7 +61,7 @@ hooks:
     tier: deterministic
     verdict: block
     sourceRule: 'templates/AGENTS.md "Fast, safe iterations" — stuck or unwatched runs get a lasting fix'
-    agents: ["claude-code"]
+    agents: ["claude-code", "codex"]
     defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
 
   - id: detached-start-needs-watch

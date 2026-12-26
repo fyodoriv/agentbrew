@@ -2419,7 +2419,9 @@ present on first sync is adopted once; unrelated commands stay in place.
 
 The audited command-policy hooks with matcher `Bash` also target Codex. Codex
 normalizes shell calls to `tool_name: "Bash"` and `tool_input.command`, which
-these scripts already consume. `poll-loop-hint` remains Claude-only because
+these scripts already consume. `background-suite-fail-fast` runs in Codex for
+its CI-wait refusal; its background-suite check needs `run_in_background`,
+which Codex does not send. `poll-loop-hint` remains Claude-only because
 it reads Claude's `run_in_background` argument. File-edit hooks remain
 Claude-only: Codex sends patches in `tool_input.command`, not `file_path` and
 `content`. Goal and transcript hooks also remain Claude-only; copying their

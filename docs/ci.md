@@ -610,8 +610,9 @@ separate counts on the same line.
 
 Act on the first failure, not the end of the run. `gh run watch` returns only when the last
 job ends: on 17 failed runs that hid the first failure for a median 84 s and a p90 582 s
-(`bash scripts/ci-first-failure-lag.sh`). The hook `background-suite-fail-fast` blocks it and
-names the watcher.
+(`bash scripts/ci-first-failure-lag.sh`). It also reads GitHub every 3 seconds, so one watch
+uses about 2,400 of the 5,000 requests that all agents share each hour. The hook
+`background-suite-fail-fast` blocks it in Claude Code and Codex and names the watcher.
 
 1. The watcher exits 1 on the first failed job and prints its failed log lines. It never
    cancels the run, so the other jobs keep going.

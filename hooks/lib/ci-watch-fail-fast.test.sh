@@ -23,6 +23,13 @@ case "$*" in
     case "$(cat "$FIX/listen")" in
       fail) echo "subscription limit reached" >&2; exit 1 ;;
       event) echo '{"type":"com.github.pull_request.check_suite.status.changed.v1"}' ;;
+      # Another watcher of this PR reads first, after the event: its answer is
+      # saved before this listener prints its line.
+      shared-event)
+        /bin/sleep 0.3
+        printf '%s other\nverify\tfail\t22\t-\tFAILURE\n' "$(($(date +%s) + 2))" \
+          >"$CI_WATCH_CACHE_DIR/ci-watch-shared/github.com/o/r/pr-1373-abc123.snap"
+        echo '{"type":"com.github.pull_request.check_suite.status.changed.v1"}' ;;
     esac
     exec /bin/sleep 20 ;;
 esac
@@ -86,6 +93,7 @@ node_of() { # run-id
 case "$*" in
   "api graphql"*nodes*)
     [ ! -f "$FIX/hint" ] || cat "$FIX/hint" >&2
+    [[ "$*" != *NODE_999* ]] || refuse "gh: Could not resolve to a node with the global id of 'NODE_999'"
     for id in $(grep -oE '"NODE_[0-9]+"' <<<"$*" | tr -dc '0-9\n'); do node_of "$id"; done |
       jq -s '{data: {nodes: .}}' | jq -r "$q" ;;
   "api repos/"*"/actions/runs/"*)
@@ -125,7 +133,7 @@ case "$*" in
   "repo view"*) [ -f "$FIX/upstream-repo" ] || exit 1; cat "$FIX/upstream-repo" ;;
   "pr view"*)
     if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
-    echo '{"headRefOid":"abc123"}' | jq -r "$q" ;;
+    echo "{\"headRefOid\":\"$(cat "$FIX/head" 2>/dev/null || echo abc123)\"}" | jq -r "$q" ;;
   *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
 esac
 FAKE
@@ -759,8 +767,8 @@ echo "shared: $reads calls for 10 watchers on 5 runs in 30 unchanged minutes"
 
 # A dead reader does not block: its lock is taken over.
 fresh deadreader
-mkdir -p "$FIX/cache/github.com/o/r/runs.lock"
-echo "999999 $(date +%s)" >"$FIX/cache/github.com/o/r/runs.lock/owner"
+mkdir -p "$FIX/cache/ci-watch-shared/github.com/o/r/runs.lock"
+echo "999999 $(date +%s)" >"$FIX/cache/ci-watch-shared/github.com/o/r/runs.lock/owner"
 cp "$ROOT/green/jobs-1.json" "$FIX/"
 run_case "dead reader" 0 "completed with 'success'" -- 1234567
 
@@ -770,6 +778,65 @@ echo "{\"status\":\"completed\",\"jobs\":[$(job A completed failure 11)]}" >"$FI
 run_case "old red" 1 "FAILED: A" -- --interval 600 1234567
 cp "$ROOT/green/jobs-1.json" "$FIX/jobs-2.json"
 run_case "a new watch reads a finished run again" 0 "completed with 'success'" -- --interval 600 1234567
+
+# A watch of a new head never takes the saved answer of the old one.
+fresh headchange
+echo "[$(chk unit fail 22),$(chk lint pending 21)]" >"$FIX/checks-1.json"
+echo "[$(chk unit pending 32),$(chk lint pending 31)]" >"$FIX/checks-2.json"
+echo oldsha >"$FIX/head"
+run_case "old head is red" 1 "head=oldsha" "FAILED: unit" -- --interval 600 1373
+echo newsha >"$FIX/head"
+run_case "new head" 124 "head=newsha" "timed out" "!FAILED" -- --interval 600 --timeout 0 1373
+
+# A second watcher of the same head takes the saved pending answer.
+fresh prshared
+echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+run_case "first PR watch" 124 "timed out" -- --interval 600 --timeout 0 1373
+run_case "second PR watch" 124 "timed out" -- --interval 600 --timeout 0 1373
+[ "$(grep -c '^pr checks ' "$FIX/calls")" = 1 ] || { echo "FAIL pr shared: want one checks read for two watches"; FAIL=1; }
+
+# A failed read is not saved.
+fresh notsaved
+echo 'HTTP 502' >"$FIX/snap-fail"
+run_case "failed reads" 3 "gh failed 3 times" -- --interval 600 1373
+[ -z "$(find "$FIX/cache" -name '*.snap')" ] || { echo "FAIL not saved: a failed read was saved"; FAIL=1; }
+
+# After an event, the answer that another watcher read since then is enough.
+CLOCK_ENV="$ROOT/clock-real.sh"
+fresh sharedevent
+echo shared-event >"$FIX/listen"
+echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+run_case "an event and a shared read" 1 "FAILED: verify" -- --interval 200 1373
+[ "$(grep -c '^pr checks ' "$FIX/calls")" = 1 ] || { echo "FAIL shared event: the watcher read again"; FAIL=1; }
+CLOCK_ENV=
+
+# One run that GitHub cannot read leaves the batch; the others stay in it.
+fresh badnode
+share="$FIX/cache/ci-watch-shared/github.com/o/r"
+mkdir -p "$share"
+date +%s >"$share/run-9999999.want"
+printf '1 x\nNODE_999\tCI\tabc\t1\n' >"$share/run-9999999.meta"
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+run_case "one bad node" 0 "completed with 'success'" -- 1234567
+grep -q '^run view .*--json jobs' "$FIX/calls" && { echo "FAIL bad node: fell back to gh run view"; FAIL=1; }
+[ ! -e "$share/run-9999999.want" ] || { echo "FAIL bad node: it stays in the batch"; FAIL=1; }
+
+# A folder of the user keeps its files and its mode.
+fresh foreign
+mkdir -p "$FIX/cache/docs" "$FIX/cache/ci-watch-shared"
+for file in "$FIX/cache/docs/notes.txt" "$FIX/cache/docs/run-1.snap" "$FIX/cache/ci-watch-shared/notes.txt" \
+  "$FIX/cache/ci-watch-shared/run-1.snap"; do
+  echo keep >"$file"
+  touch -t 202001010000 "$file"
+done
+chmod 755 "$FIX/cache"
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+run_case "a folder with other files" 0 "completed with 'success'" -- 1234567
+for file in docs/notes.txt docs/run-1.snap ci-watch-shared/notes.txt; do
+  [ -f "$FIX/cache/$file" ] || { echo "FAIL foreign: $file was deleted"; FAIL=1; }
+done
+[ ! -e "$FIX/cache/ci-watch-shared/run-1.snap" ] || { echo "FAIL foreign: an old saved answer stays"; FAIL=1; }
+[ -n "$(find "$FIX/cache" -maxdepth 0 -perm -055)" ] || { echo "FAIL foreign: the mode of the folder changed"; FAIL=1; }
 
 [ "$FAIL" = 0 ] && echo "ci-watch-fail-fast: all passed"
 exit $FAIL

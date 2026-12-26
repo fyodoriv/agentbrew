@@ -157,36 +157,48 @@ now() { date +%s; }
 
 # The shared folder of this repository's saved answers. Its owner is the user,
 # its scope every watcher of this user on this machine. A watcher that cannot
-# make it private reads GitHub itself. Files go a day after their last write.
+# make it private reads GitHub itself. CI_WATCH_CACHE_DIR can be a folder with
+# other files, so the watcher keeps to its own subfolder: only that one gets
+# mode 700, and only the watcher's file names go, a day after their last write.
 SHARE=""
 open_share() {
-  local root="${CI_WATCH_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/agentbrew/ci-watch}" key
+  local root="${CI_WATCH_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/agentbrew/ci-watch}/ci-watch-shared" key
   key="${API_HOST:-${GH_HOST:-github.com}}/$API_REPO"
   [[ "$key" =~ ^[[:alnum:]_.:/-]+$ && "/$key/" != */../* ]] || return 0
   (umask 077 && mkdir -p "$root/$key") 2>/dev/null || return 0
   [ -O "$root" ] && [ ! -L "$root" ] && chmod 700 "$root" 2>/dev/null || return 0
-  find "$root" -type f -mtime +0 -exec rm -f {} + 2>/dev/null
+  find "$root" -type f -mtime +0 \( -name 'run-*.snap' -o -name 'run-*.meta' -o -name 'run-*.want' \
+    -o -name 'run-*.tmp' -o -name 'pr-*.snap' -o -name 'pr-*.tmp' -o -name owner \) -exec rm -f {} + 2>/dev/null
   SHARE="$root/$key"
 }
 open_share
 
-# A saved answer is one file: "<epoch> <id>", then the answer. It is written
-# aside and renamed, so a reader never sees half of it.
-save_answer() { # file id answer
-  (umask 077 && printf '%s %s\n%s\n' "$(now)" "$2" "$3" >"$1.$2.tmp") 2>/dev/null &&
-    mv -f "$1.$2.tmp" "$1" 2>/dev/null
+# A saved answer is one file: "<epoch> <id>", then the answer. The epoch is the
+# start of its read. It is written aside and renamed, so a reader never sees
+# half of it. A slow reader never replaces a newer answer.
+save_answer() { # file epoch id answer
+  local saved
+  { read -r saved _ <"$1"; } 2>/dev/null
+  [[ ! "${saved:-}" =~ ^[0-9]+$ ]] || [ "$saved" -le "$2" ] || return 0
+  (umask 077 && printf '%s %s\n%s\n' "$2" "$3" "$4" >"$1.$3.tmp") 2>/dev/null &&
+    mv -f "$1.$3.tmp" "$1" 2>/dev/null
 }
 
 # Print "#saved <id>" and the answer of a file that is younger than $2 seconds
-# and not the one this watcher read last ($3). $4 = 1 takes only an answer with
+# ("@T": read at the time T or later) and not the one this watcher read last ($3). $4 = 1 takes only an answer with
 # work still pending: a new watch never ends on another watcher's old result.
 take_answer() { # file max-age last-id need-pending
   local epoch id body age
   [ -f "$1" ] || return 1
   { read -r epoch id && body="$(cat)"; } <"$1" 2>/dev/null || return 1
   [[ "$epoch" =~ ^[0-9]+$ ]] || return 1
-  age=$(($(now) - epoch))
-  [ "$age" -ge 0 ] && [ "$age" -lt "$2" ] && [ "$id" != "$3" ] || return 1
+  [ "$id" != "$3" ] || return 1
+  if [[ "$2" == @* ]]; then
+    [ "$epoch" -ge "${2#@}" ] || return 1
+  else
+    age=$(($(now) - epoch))
+    [ "$age" -ge 0 ] && [ "$age" -lt "$2" ] || return 1
+  fi
   if [ "$4" = 1 ]; then
     if [ "$MODE" = run ]; then [[ "$body" != *$'run\tstatus\tcompleted\t'* ]] || return 1
     else [[ "$body" == *$'\tpending\t'* ]] || return 1
@@ -199,7 +211,7 @@ take_answer() { # file max-age last-id need-pending
 # One reader holds the lock. A reader that died, or is older than one pause, is
 # replaced. A failed read is never saved, and its lock is free for the backoff.
 share_read() { # file lock max-age last-id need-pending fetch...
-  local file="$1" lock="$2" age="$3" last="$4" pending="$5" owner since stale out status=0 tries=0 id
+  local file="$1" lock="$2" age="$3" last="$4" pending="$5" owner since stale=20 out status=0 tries=0 id stamp
   shift 5
   id="$$.$RANDOM.$SECONDS"
   if [ -z "$SHARE" ]; then
@@ -207,7 +219,7 @@ share_read() { # file lock max-age last-id need-pending fetch...
     printf '#saved %s\n%s\n' "$id" "$out"
     return 0
   fi
-  stale=$((age > 20 ? age : 20))
+  [[ "$age" == @* ]] || [ "$age" -le 20 ] || stale=$age
   while :; do
     take_answer "$file" "$age" "$last" "$pending" && return 0
     if (umask 077 && mkdir "$lock") 2>/dev/null; then break; fi
@@ -217,17 +229,21 @@ share_read() { # file lock max-age last-id need-pending fetch...
     tries=$((tries + 1))
     if { [ -n "$since" ] && { ! kill -0 "$owner" 2>/dev/null || [ $(($(now) - since)) -ge "$stale" ]; }; } ||
        { [ -z "$since" ] && [ "$tries" -ge 10 ]; }; then
-      rm -rf "$lock"
       tries=0
-      continue
+      # A lock that cannot be removed waits like a held one: no busy loop.
+      rm -rf "$lock" 2>/dev/null && continue
+      SHARE=""
+      share_read "$file" "$lock" "$age" "$last" "$pending" "$@"
+      return
     fi
     /bin/sleep 0.2
   done
   echo "$$ $(now)" >"$lock/owner" 2>/dev/null
   # Another reader can have saved its answer just before it freed the lock.
   if ! take_answer "$file" "$age" "$last" "$pending"; then
+    stamp="$(now)"
     if out="$("$@")"; then
-      save_answer "$file" "$id" "$out"
+      save_answer "$file" "$stamp" "$id" "$out"
       printf '#saved %s\n%s\n' "$id" "$out"
     else
       status=$?
@@ -298,6 +314,30 @@ BATCH_ROWS='.data.nodes[] | select(.databaseId != null) | (.databaseId | tostrin
 
 rows_of() { awk -F '\t' -v run="$1" '$1 == run { sub(/^[^\t]*\t/, ""); print }' <<<"$2"; }
 
+query_runs() { # quoted node IDs, comma separated
+  api_read graphql -f query="query { nodes(ids: [$1]) { ... on WorkflowRun { databaseId checkSuite { status conclusion commit { oid } checkRuns(first: 100, filterBy: {checkType: LATEST}) { pageInfo { hasNextPage } nodes { name status conclusion databaseId detailsUrl } } } } } }" -q "$BATCH_ROWS"
+}
+
+limited() { # stdout of the failed call
+  grep -qiE 'rate[ -]?limit|HTTP(/[0-9.]+)?[[:space:]]+429' <<<"$(without_headers "$1"$'\n'"$(cat "$GH_ERR")")"
+}
+
+# The node IDs without those that the error names. Their runs are forgotten
+# until a watcher asks again. Without a name, only this watcher's run is left.
+drop_nodes() { # quoted-ids error-text
+  local bad node meta left="$1"
+  bad="$(grep -oE "global id of '[[:alnum:]_=-]+'" <<<"$2" | cut -d "'" -f 2)"
+  if [ -z "$bad" ]; then printf '"%s"' "$NODE"; return; fi
+  for node in $bad; do
+    [ "$node" != "$NODE" ] || continue
+    left="${left//,\"$node\"/}"
+    for meta in ${SHARE:+"$SHARE"/run-*.meta}; do
+      [ "$(awk -F '\t' 'NR == 2 { print $1; exit }' "$meta" 2>/dev/null)" != "$node" ] || rm -f "$meta" "${meta%.meta}.want"
+    done
+  done
+  printf '%s' "$left"
+}
+
 # One GraphQL query for this run and each run that another watcher of this
 # repository asked for in the last 10 minutes. It saves their rows too. A run
 # that the query cannot give in full is read alone with `gh run view`.
@@ -315,20 +355,23 @@ read_runs() {
     ids="$ids,\"$node\""
     count=$((count + 1))
   done
-  if ! out="$(api_read graphql -f query="query { nodes(ids: [$ids]) { ... on WorkflowRun { databaseId checkSuite { status conclusion commit { oid } checkRuns(first: 100, filterBy: {checkType: LATEST}) { pageInfo { hasNextPage } nodes { name status conclusion databaseId detailsUrl } } } } } }" -q "$BATCH_ROWS")"; then
-    # A rate limit goes back to the backoff. Another fault tries `gh run view`.
-    if grep -qiE 'rate[ -]?limit|HTTP(/[0-9.]+)?[[:space:]]+429' <<<"$(without_headers "$out"$'\n'"$(cat "$GH_ERR")")"; then
-      printf '%s\n' "$out"
-      return 1
+  if ! out="$(query_runs "$ids")"; then
+    # A rate limit goes back to the backoff.
+    limited "$out" && { printf '%s\n' "$out"; return 1; }
+    # GitHub names a node it cannot read. That run leaves the batches, and the
+    # query runs again without it. Any other fault asks for this run alone.
+    ids="$(drop_nodes "$ids" "$out$(cat "$GH_ERR")")"
+    if ! out="$(query_runs "$ids")"; then
+      limited "$out" && { printf '%s\n' "$out"; return 1; }
+      view_run
+      return
     fi
-    view_run
-    return
   fi
   if [ -n "$SHARE" ]; then
     while read -r run; do
       [[ "$run" =~ ^[0-9]+$ ]] || continue
       rows="$(rows_of "$run" "$out")"
-      [[ "$rows" == *'!more'* ]] || save_answer "$SHARE/run-$run.snap" "$$.$RANDOM.$run" "$rows"
+      [[ "$rows" == *'!more'* ]] || save_answer "$SHARE/run-$run.snap" "${stamp:-0}" "$$.$RANDOM.$run" "$rows"
     done <<<"$(awk -F '\t' -v own="$TARGET" '$1 != own && !seen[$1]++ { print $1 }' <<<"$out")"
   fi
   own="$(rows_of "$TARGET" "$out")"
@@ -351,15 +394,19 @@ read_checks() {
 }
 
 # A saved answer counts while it is younger than the pause. After an event it
-# must be newer than the event.
+# counts when its read started after the event arrived. A pull request answer
+# is saved for the head that this watch started on: a watch of a new head never
+# takes the answer of an old one. Without a head, the watcher reads itself.
 LAST_ID=""
 WOKE_AT=""
+HEAD_SHA=""
 snapshot() {
   local age="$PAUSE" first=0
   [ -n "$LAST_ID" ] || first=1
-  [ -z "$WOKE_AT" ] || age=$(($(now) - WOKE_AT))
+  [ -z "$WOKE_AT" ] || age="@$WOKE_AT"
   if [ "$MODE" = pr ]; then
-    share_read "$SHARE/pr-$TARGET.snap" "$SHARE/pr-$TARGET.lock" "$age" "$LAST_ID" "$first" read_checks
+    [[ "$HEAD_SHA" =~ ^[[:alnum:]]+$ ]] || SHARE=""
+    share_read "$SHARE/pr-$TARGET-$HEAD_SHA.snap" "$SHARE/pr-$TARGET-$HEAD_SHA.lock" "$age" "$LAST_ID" "$first" read_checks
   elif [ -z "$NODE" ]; then
     share_read "$SHARE/run-$TARGET.snap" "$SHARE/runs.lock" "$age" "$LAST_ID" "$first" view_run
   else
@@ -540,11 +587,16 @@ start_listener() {
 # The pause of a pending read: up to $1 seconds, ended early by an event. If
 # the listener dies, sleep on to the pause without events ($2 seconds).
 WOKEN=0
+EVENT_AT=""
+arrival_of() { # file: its last write, GNU or BSD stat
+  stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || now
+}
 pause_for() {
   local left="$1" normal="$2" slept=0 step
   WOKEN=0
   while [ -n "$LISTENER" ] && [ "$left" -gt 0 ]; do
     if [ -s "$EVENTS" ]; then
+      EVENT_AT="$(arrival_of "$EVENTS")"
       : >"$EVENTS"
       WOKEN=1
       return
@@ -579,6 +631,7 @@ if [ "$MODE" = run ]; then
   fi
 else
   read_with_backoff gh pr view "$TARGET" --repo "$REPO" --json headRefOid -q .headRefOid || GH_OUTPUT=""
+  HEAD_SHA="$GH_OUTPUT"
   RECEIPT="pr=$TARGET head=$GH_OUTPUT"
 fi
 echo "ci-watch-fail-fast: repo=$REPO $RECEIPT mode=$([ "$REST" = 1 ] && echo rest || echo first-failure)"
@@ -717,5 +770,5 @@ while :; do
     sleep "$((wait_for < remaining ? wait_for : remaining))"
   fi
   # The read after an event can lag behind it: do not take it as unchanged.
-  [ "$WOKEN" = 0 ] || { PREVIOUS=""; WOKE_AT="$(now)"; }
+  [ "$WOKEN" = 0 ] || { PREVIOUS=""; WOKE_AT="$EVENT_AT"; }
 done

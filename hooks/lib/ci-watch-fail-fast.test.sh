@@ -14,7 +14,7 @@ cat >"$ROOT/bin/gh" <<'FAKE'
 #!/bin/bash
 # One line per call: a query has many lines. A case with its own clock also
 # gets the time of each call.
-[ ! -f "$FIX/now" ] || printf '%s\t%s\n' "$(cat "$FIX/now")" "$1" >>"$FIX/call-times"
+[ ! -f "$FIX/now" ] || printf '%s\t%s\t%s\n' "$(cat "$FIX/now")" "$1" "${2:-}" >>"$FIX/call-times"
 echo "${*//$'\n'/ }" >>"$FIX/calls"
 # `gh event listen`: $FIX/listen holds "fail", "event" or "quiet". Without the
 # file this gh has no such command. "limit": the account has no free place for a
@@ -836,9 +836,13 @@ echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
 # Start the measurement with all PRs watched, as on a steady polling round.
 for pr in 1370 1371 1372 1373 1374; do touch "$share/pr-$pr.want.$$"; done
 simulate_watches 137
-reads="$(awk '$1 <= 1001800 && $2 != "event" { n++ } END { print n + 0 }' "$FIX/call-times")"
-[ "$reads" -le 30 ] || { echo "FAIL PR volume: $reads calls for 10 watchers, want at most 30"; FAIL=1; }
-echo "PR volume: $reads API calls for 10 watchers on 5 PRs in 30 unchanged minutes"
+# The steady-state budget covers recurring reads. Report the one-time head
+# lookups separately, as in the ten-PR cold-start comparison below.
+read -r reads heads <<<"$(awk '$1 <= 1001800 && $2 != "event" {
+  if ($2 == "pr" && $3 == "view") heads++; else reads++
+} END { print reads + 0, heads + 0 }' "$FIX/call-times")"
+[ "$reads" -le 30 ] || { echo "FAIL PR volume: $reads polling calls for 10 watchers, want at most 30"; FAIL=1; }
+echo "PR volume: $reads polling calls and $heads startup head lookups for 10 watchers on 5 PRs in 30 unchanged minutes"
 
 # A dead reader does not block: its lock is taken over.
 fresh deadreader

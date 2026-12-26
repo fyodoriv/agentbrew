@@ -125,8 +125,9 @@ generates the ChatGPT and Claude Desktop context files from the shared rules
 template, so both get the same instructions.
 
 The catalog stdio entry stays on 12.9.0. To upgrade, use the managed daemon
-and its backup checks. Codex applies deny rules after allow rules. Sync adds
-the new names to the managed Codex entry if its rules need them. An upgrade
+and its backup checks. Codex applies deny rules after allow rules. Sync carries
+per-tool approval overrides to the new names and keeps the stricter mode.
+An upgrade
 waits while a Codex memory entry has unmatched rules. For a custom entry,
 add the corresponding rules using the table. Restart Codex and run sync again.
 [Codex configuration reference](https://developers.openai.com/codex/config-reference)

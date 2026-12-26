@@ -635,9 +635,11 @@ The catalog's stdio install stays on 12.9.0. Use the managed daemon for a
 backed-up upgrade. If Codex has old tool rules, sync waits until the matching
 rules cover both names. Restart Codex after the rules change, then run sync again.
 
-`memory disable` keeps the database. When it removes a verified agentbrew job,
-it records that job's database path, so a later `memory enable` reuses the
-database. If `memory enable` finds a database that agentbrew did not start, it
+`memory disable` keeps the database and records the verified job's database
+path and package pin. If the receipt has an older or missing pin, run
+`agentbrew memory backup` before `agentbrew memory enable`. Enable requires
+a fresh verified backup that covers the current store. If it finds a database
+that agentbrew did not start, it
 stops and names `agentbrew memory enable --adopt-existing`. That command takes
 a backup, verifies it, and only then starts the daemon on the database.
 

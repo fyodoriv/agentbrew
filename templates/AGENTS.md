@@ -4,7 +4,7 @@ Edit sources and skill symlink targets from `agentbrew status --verbose`. Previe
 
 ## Shared memory
 
-Hooks load the profile. Without it or its "unavailable" line (OpenCode), call `memory_bootstrap_profile`. Use `memory_search` before context decisions and, once, a third fix try. Save once at finish with `memory_commit_session`. Use the advertised name on older servers (`get_bootstrap_profile` or `commit_session_legacy`). Retry a timed-out read once. Never retry a timed-out save. Try another name only after an explicit unknown-tool reply. Name failed tools, say "shared memory unavailable", continue from current sources. Run `agentbrew memory doctor`. Deterministic CLI actions may proceed. Keep privacy settings and private records. Date findings; fix stale ones. Recall new saved findings before claiming persistence; an acknowledgment or counter is not proof. Keep deduplication enabled.
+Without a profile or its unavailable line (OpenCode), call `memory_bootstrap_profile`. Use `memory_search` before context decisions and, once, a third fix try. Save once with `memory_commit_session`. Legacy names: `get_bootstrap_profile`, `commit_session_legacy`. Switch names only on an explicit unknown-tool reply. On timeout, retry once for reads only. Name failed tools and say "shared memory unavailable". Run `agentbrew memory doctor` and continue from current sources. Deterministic CLI actions may proceed. Keep privacy settings and records private. Date and correct findings. Recall new saved findings before claiming persistence; an acknowledgment or counter is not proof. Keep deduplication enabled.
 
 Headless saves need explicit authorization and compatible owner policy. Use the [invocation-only recipe](https://github.com/fyodoriv/agentbrew/blob/main/docs/shared-memory-research.md#headless-session-save). Never persist the grant.
 
@@ -18,7 +18,7 @@ Read `task-command-center` before coding on TASKS.md, Jira, Slack or multi-repo 
 
 ### User-facing language
 
-Write agent-authored natural-language text so a reader with little time or attention can scan it. This is the default style. Follow a user's explicit request for another style. Use ASD-STE100-style plain English in prose and code comments. Put the answer first. Use short paragraphs, short, direct sentences and active voice. Keep one idea per sentence or bullet. Use headings, bullets, or numbered steps for scanning. Preserve verbatim text and required formats.
+Write for readers with little time or attention. Use ASD-STE100-style plain English in prose and comments. Put the answer first. Use short paragraphs, direct sentences, and active voice. Keep one idea per sentence or bullet. Use headings, bullets, or numbered steps. Follow explicit style requests and preserve verbatim text and required formats.
 
 ### Report tool problems upstream
 

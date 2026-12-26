@@ -615,13 +615,16 @@ function customLaunchdMemoryEnvironment(): string | undefined {
 
 const PRIOR_MEMORY_BLOCKED = "memory setup requires a protected backup and a verified database path";
 
-/** True when `memory disable` stopped a verified agentbrew job that used this database. */
-function disableReceiptMatches(home: string): boolean {
+/** Read the receipt only when it belongs to this database. */
+function matchingDisableReceipt(home: string): { pin?: unknown } | undefined {
   try {
-    const receipt = JSON.parse(readFileSync(memoryDisableReceiptPath(home), "utf-8")) as { dbPath?: unknown };
-    return receipt.dbPath === defaultMemoryDbPath(home);
+    const receipt = JSON.parse(readFileSync(memoryDisableReceiptPath(home), "utf-8")) as {
+      dbPath?: unknown;
+      pin?: unknown;
+    };
+    return receipt?.dbPath === defaultMemoryDbPath(home) ? receipt : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -636,7 +639,17 @@ function priorMemoryBlock(home: string, daemonPlist: string, adoptExisting: bool
   if (!dotenvAbsent) return PRIOR_MEMORY_BLOCKED;
   const customEnvironment = customLaunchdMemoryEnvironment();
   if (customEnvironment) return `${PRIOR_MEMORY_BLOCKED}: ${customEnvironment}`;
-  if (disableReceiptMatches(home)) return undefined;
+  const receipt = matchingDisableReceipt(home);
+  if (receipt) {
+    if (receipt.pin === MEMORY_PINNED_SPEC) return undefined;
+    if (receipt.pin !== undefined && !MEMORY_OLDER_PINNED_SPECS.some((pin) => pin === receipt.pin)) {
+      return "memory setup stopped because the disabled job has an unknown package pin. Update agentbrew before re-enabling it.";
+    }
+    if (!freshVerifiedBackupExists(home, { coverCurrentStore: true })) {
+      return "memory setup requires a fresh verified backup for this disabled database. Next: run `agentbrew memory backup`, then `agentbrew memory enable`";
+    }
+    return codexMemoryToolPolicyBlock();
+  }
   if (!adoptExisting) {
     return "memory setup found an existing database that agentbrew did not start; run `agentbrew memory enable --adopt-existing` to back it up and use it";
   }
@@ -739,9 +752,11 @@ export function installMemoryLaunchAgents(
 const PRE_UPGRADE_PLIST = `${MEMORY_AGENT_LABEL}.plist.pre-upgrade`;
 
 /** True when the newest backup is fresh and passes the integrity check. */
-function freshVerifiedBackupExists(home: string): boolean {
+function freshVerifiedBackupExists(home: string, options?: { coverCurrentStore: boolean }): boolean {
   const newest = newestBackupInDir(defaultMemoryBackupsDir(home));
-  return newest !== undefined && backupIsFresh(newest, MEMORY_BACKUP_MAX_AGE_SEC) && verifySqliteBackup(newest).ok;
+  if (!newest || !backupIsFresh(newest, MEMORY_BACKUP_MAX_AGE_SEC)) return false;
+  const minActiveCount = options?.coverCurrentStore ? sqliteActiveCount(defaultMemoryDbPath(home)) : 0;
+  return minActiveCount !== undefined && verifySqliteBackup(newest, { minActiveCount }).ok;
 }
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
@@ -1176,7 +1191,9 @@ function writeDisableReceipt(home: string): void {
     return;
   }
   mkdirSync(dirname(receipt), { recursive: true });
-  writeFileAtomicSync(receipt, `${JSON.stringify({ dbPath: defaultMemoryDbPath(home) })}\n`, { mode: 0o600 });
+  writeFileAtomicSync(receipt, `${JSON.stringify({ dbPath: defaultMemoryDbPath(home), pin: MEMORY_PINNED_SPEC })}\n`, {
+    mode: 0o600,
+  });
 }
 
 export function uninstallMemoryLaunchAgents(): void {

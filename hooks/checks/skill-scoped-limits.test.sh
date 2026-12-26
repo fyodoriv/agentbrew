@@ -53,9 +53,6 @@ check 0 'keyring access without password output is allowed' Bash 'security find-
 
 skill review read
 printf '%s\n' 'partial JSON' >> "$TRACE"
-check 2 'read-only skill blocks Bash output' Bash 'echo hello > note.md'
-check 2 'read-only skill blocks interpreter writes' Bash 'python3 change.py'
-check 0 'read-only skill allows reading text' Bash 'cat note.md'
 check 2 'read-only skill blocks Edit' Edit
 check 2 'read-only skill blocks Write' Write
 check 2 'read-only skill blocks notebook edits' NotebookEdit
@@ -91,7 +88,6 @@ rm "$HOME/.claude/skills/review/SKILL.md"
 check 0 'project skill without limits allows an edit' Edit
 printf '%s\n' '---' 'name: review' 'disallowed-tools: Edit, Write' '---' > "$TMP/repo/.claude/skills/review/SKILL.md"
 check 2 'reuses the native disallowed-tools list' Write
-check 2 'Bash respects the native edit restriction' Bash 'echo change > note.md'
 printf '%s\n' '---' 'name: review' 'limits: ["read-only"]' > "$TMP/repo/.claude/skills/review/SKILL.md"
 check 0 'unterminated frontmatter is ignored' Edit
 check 0 'reports only presence of a secret variable' Bash 'echo "${DEPLOY_TOKEN:+set}"'

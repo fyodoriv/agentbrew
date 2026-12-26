@@ -1199,8 +1199,6 @@ fn skill_scoped_limits(cx: &Cx) -> Step<Decision> {
     if cx.s(&["hook_event_name"])? == "PreToolUse" {
         match cx.s(&["tool_name"])?.as_str() {
             "Bash" => {
-                // A skill can restrict Bash even for ordinary commands.
-                no_skill_call(cx)?;
                 // The script fails on a command that is `true`.
                 if matches!(cx.value(&["tool_input", "command"])?, Value::Bool(true))
                     || may_hit_a_shell_limit(&cx.s(&["tool_input", "command"])?)

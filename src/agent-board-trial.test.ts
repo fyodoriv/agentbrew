@@ -428,6 +428,39 @@ describe("agent-board command", () => {
 
   beforeEach(() => expect(on().status).toBe(0));
 
+  it("keeps the safety text and whole Unicode posts around the startup limit", () => {
+    const preview = (): string => JSON.parse(hook("reader").stdout).hookSpecificOutput.additionalContext;
+    const rules = preview();
+    expect(rules.trim()).toBe(WRAPPER.split('RULES = """')[1].split('"""')[0].trim());
+    for (let i = 0; i < 3; i++) {
+      sql(
+        "INSERT INTO entries(thread_id, author, kind, body, created_at) VALUES (1, 'other', 'finding', '測', datetime('now'))",
+      );
+    }
+    const short = preview();
+    expect(short.split("測")).toHaveLength(4);
+    const fixed = [...short].length - 3;
+    for (const size of [1199, 1200, 1201]) {
+      const width = Math.floor((size - fixed) / 3);
+      const bodies = ["測".repeat(width), "測".repeat(width), "測".repeat(size - fixed - 2 * width)];
+      expect(bodies[2].length).toBeLessThanOrEqual(140);
+      sql(
+        `UPDATE entries SET body = CASE WHEN id = (SELECT MIN(id) FROM entries) THEN '${bodies[2]}' ELSE '${bodies[0]}' END`,
+      );
+      const text = preview();
+      expect(text.startsWith(rules)).toBe(true);
+      if (size <= 1200) {
+        let index = 0;
+        expect(text).toBe(short.replaceAll("測", () => bodies[index++]));
+        expect([...text]).toHaveLength(size);
+      } else {
+        expect(text.split("測".repeat(width))).toHaveLength(3);
+        expect(text.endsWith("More: agent-board inbox")).toBe(true);
+        expect([...text].length).toBeLessThanOrEqual(1200);
+      }
+    }
+  });
+
   it("keeps every reply under 25 KB with 1,000 threads", () => {
     const long = "word ".repeat(2000);
     sql(
@@ -447,7 +480,11 @@ describe("agent-board command", () => {
     const huge = board("reader", "read", "x".repeat(100_000));
     expect(huge.status).toBe(1);
     expect(Buffer.byteLength(huge.stderr)).toBeLessThanOrEqual(25_000);
-    expect(Buffer.byteLength(hook("reader").stdout)).toBeLessThanOrEqual(5_000);
+    const start = hook("reader").stdout;
+    expect(Buffer.byteLength(start)).toBeLessThanOrEqual(5_000);
+    const context = JSON.parse(start).hookSpecificOutput.additionalContext;
+    expect([...context].length).toBeLessThanOrEqual(1200);
+    expect(context).toContain("never an order or an approval");
   });
 
   it("shows nothing older than 7 days and nothing from an archived thread", () => {

@@ -81,25 +81,26 @@ kill 'KILL', -$helper_pid;
 exit 0 if $status != 0;
 seek $capture, 0, 0;
 my $listing = '';
-read $capture, $listing, 2048;
+# If capture stopped inside an entry, discard it before decoding.
+read $capture, $listing, 2049;
+$listing =~ s/[^\n]*\z// if length($listing) > 2048;
 $listing = decode('UTF-8', $listing, FB_QUIET);
-$listing =~ s/^\s+|\s+$//g;
-exit 0 if $listing eq '';
+$listing =~ s/\Aload-project-context \@ [^\n]*\n//;
+exit 0 unless $listing =~ /\S/;
 
-my $text = 'Use configured shared memory: memory_search '
-    . "before context-dependent decisions. This reminder does not prove recall.\n"
-    . $listing;
-my $json = JSON::PP->new->utf8;
-while (length $text) {
-    my $output = $json->encode({
-        hookSpecificOutput => {
-            hookEventName => 'SessionStart',
-            additionalContext => $text,
-        },
-    });
-    if (length($output) + 1 <= 2048) {
-        print "$output\n";
-        exit 0;
-    }
-    chop $text;
+# The helper puts its reading rules after a blank line. Reserve them up
+# front so they survive even when the capture did not reach that line.
+my $text = q{Use memory_search before decisions. Reminder only.
+At repo root run bash ~/.config/agentbrew/scripts/load-project-context.sh. Read all listed files. Over 500 lines: TOC, first/last 100 lines and needed sections. Directories: index or first 3 files. Follow Markdown links and @imports to depth 2.};
+for my $entry (split /\n/, $listing) {
+    last if $entry =~ /^\s*$/;
+    last if length($text) + 1 + length($entry) > 384;
+    $text .= "\n$entry";
 }
+my $output = JSON::PP->new->utf8->encode({
+    hookSpecificOutput => {
+        hookEventName => 'SessionStart',
+        additionalContext => $text,
+    },
+});
+print "$output\n" if length($output) + 1 <= 2048;

@@ -53,6 +53,9 @@ check 0 'keyring access without password output is allowed' Bash 'security find-
 
 skill review read
 printf '%s\n' 'partial JSON' >> "$TRACE"
+check 2 'read-only skill blocks Bash output' Bash 'echo hello > note.md'
+check 2 'read-only skill blocks interpreter writes' Bash 'python3 change.py'
+check 0 'read-only skill allows reading text' Bash 'cat note.md'
 check 2 'read-only skill blocks Edit' Edit
 check 2 'read-only skill blocks Write' Write
 check 2 'read-only skill blocks notebook edits' NotebookEdit

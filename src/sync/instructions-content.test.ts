@@ -26,10 +26,10 @@ describe("templates/AGENTS.md token budget", () => {
 });
 
 describe("templates/AGENTS.md path lookup", () => {
-  it("directs agents to locate uncertain paths before reading or listing them", () => {
+  it("asks agents to look up uncertain paths first", () => {
     const template = readFileSync(instructionsTemplatePath, "utf8");
     expect(mergeInstructionsWithManagedSection(template, undefined)).toContain(
-      "Find uncertain paths with `fd` before reading or listing them.",
+      "Unsure of a path? Search with `fd` first.",
     );
   });
 });

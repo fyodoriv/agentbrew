@@ -212,6 +212,8 @@ async function taskProblem(pr, repo, owner) {
 }
 
 const outcome = (check) => (check.conclusion || check.state || "").toUpperCase();
+const checkKey = ({ workflowName, name }) => (workflowName && name ? JSON.stringify([workflowName, name]) : null);
+const startTime = ({ startedAt }) => (startedAt?.startsWith("0001-") ? NaN : Date.parse(startedAt));
 
 // A re-run leaves its old result in the rollup. For each workflow and check name, a success that
 // started last sets the older runs aside. A skipped or neutral run proves nothing, so after it
@@ -223,11 +225,11 @@ const outcome = (check) => (check.conclusion || check.state || "").toUpperCase()
 function countedRuns(rollup) {
   const pairs = new Map();
   for (const [index, check] of rollup.entries()) {
-    const pair = check.workflowName && check.name ? JSON.stringify([check.workflowName, check.name]) : index;
+    const pair = checkKey(check) ?? index;
     pairs.set(pair, [...(pairs.get(pair) ?? []), check]);
   }
   return [...pairs.values()].flatMap((runs) => {
-    const starts = runs.map(({ startedAt }) => (startedAt?.startsWith("0001-") ? NaN : Date.parse(startedAt)));
+    const starts = runs.map(startTime);
     const last = Math.max(...starts); // NaN when a time is missing, so no run equals it
     const newest = runs.filter((_, i) => starts[i] === last);
     if (newest.length !== 1) return runs;
@@ -458,12 +460,21 @@ async function trainHeads(repo, pr) {
   );
 }
 
-function memberChecks(runs, train) {
-  if (train.result.checks) return train.result.checks;
+function memberChecks(runs, trains) {
+  const green = trains.filter((train) => !train.result.checks);
+  if (!green.length) return "a check did not pass";
+  const latest = new Map();
+  for (const train of green) {
+    for (const run of train.runs) {
+      const key = checkKey(run);
+      const time = startTime(run);
+      if (key && outcome(run) === "SUCCESS" && time > (latest.get(key) ?? -Infinity)) latest.set(key, time);
+    }
+  }
   for (const run of runs) {
     if (["SUCCESS", "SKIPPED", "NEUTRAL", "CANCELLED"].includes(outcome(run))) continue;
-    const name = run.name || run.context;
-    if (!name || !train.passed.has(name)) return "a check did not pass";
+    // Unknown times and ties cannot establish a newer success.
+    if (!(latest.get(checkKey(run)) > startTime(run))) return "a check did not pass";
   }
   return null;
 }
@@ -477,16 +488,16 @@ async function judgeMerged(items, options, read = (pr) => pr) {
     const sameRepo = (pr.repo ?? options.repo).toLowerCase() === options.repo.toLowerCase();
     const head = pr.mergedAt && sameRepo && !result.bot ? pr.headRefOid : null;
     const runs = countedRuns(pr.statusCheckRollup ?? []);
-    if (!head || !ownerTrain(pr, options.authors[0])) return { result, head, runs };
-    const members = await trainHeads(options.repo, pr);
-    const passed = new Set(runs.filter((run) => outcome(run) === "SUCCESS").map((run) => run.name || run.context));
-    return { result, members, passed };
+    const owner = options.authors[0];
+    if (!head || !ownerTrain(pr, owner)) return { result, head, runs };
+    const members = pr.mergedBy?.login === owner ? await trainHeads(options.repo, pr) : null;
+    return { result, members, runs };
   });
   const trains = rows.filter((row) => row.members);
   return rows.map(({ result, head, runs }) => {
     if (!head) return result;
-    const train = trains.find((row) => row.members.has(head));
-    return train ? { ...result, checks: memberChecks(runs, train) } : result;
+    const matches = trains.filter((row) => row.members.has(head));
+    return matches.length ? { ...result, checks: memberChecks(runs, matches) } : result;
   });
 }
 
@@ -494,7 +505,7 @@ async function checkMerged(repo, since) {
   const prs = await listMerged(repo, since);
   const options = { ...rule(repo), fileCache: mergedFileCache(repo) };
   return judgeMerged(prs, options, async ({ number, headRefOid, mergedAt }) => {
-    const pr = await view(repo, number, `${prFields},baseRefOid`);
+    const pr = await view(repo, number, `${prFields},baseRefOid,mergedBy`);
     if (pr.number !== number || pr.headRefOid !== headRefOid)
       throw new Error(`#${number}: merged head changed during the read`);
     return { ...pr, mergedAt };

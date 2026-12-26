@@ -11,7 +11,7 @@
 use crate::json::{self, Value};
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -420,11 +420,11 @@ fn rotate_log(path: &Path, line: &str) {
     let Some(prefix) = line.as_bytes().get(..DAY_PREFIX) else { return };
     let Some(today) = line.get(DAY_PREFIX - 10..DAY_PREFIX) else { return };
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return };
-    let Ok(meta) = fs::symlink_metadata(path) else { return };
+    let Ok(mut file) = fs::File::open(path) else { return };
+    let Ok(meta) = file.metadata() else { return };
     if !meta.is_file() || meta.len() == 0 {
         return;
     }
-    let Ok(mut file) = fs::File::open(path) else { return };
     let mut first = Vec::with_capacity(DAY_PREFIX);
     if (&mut file).take(DAY_PREFIX as u64).read_to_end(&mut first).is_err() {
         return;
@@ -434,8 +434,16 @@ fn rotate_log(path: &Path, line: &str) {
         return;
     }
     // A shell or native writer may have moved this inode before we got the lock.
-    let (Ok(open), Ok(live)) = (file.metadata(), fs::symlink_metadata(path)) else { return };
-    if open.dev() != live.dev() || open.ino() != live.ino() || (same_day && live.len() < ROTATE_BYTES) {
+    let Ok(live) = fs::symlink_metadata(path) else { return };
+    if meta.dev() != live.dev() || meta.ino() != live.ino() || live.len() == 0 {
+        return;
+    }
+    first.clear();
+    if file.rewind().is_err() || (&mut file).take(DAY_PREFIX as u64).read_to_end(&mut first).is_err() {
+        return;
+    }
+    let same_day = first == prefix;
+    if same_day && live.len() < ROTATE_BYTES {
         return;
     }
     let stem = name.strip_suffix(".jsonl").unwrap_or(name);

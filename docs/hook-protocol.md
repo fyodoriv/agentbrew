@@ -485,8 +485,9 @@ Each verdict helper calls `log_decision` in `hooks/lib/log-decision.sh`. It
 appends one JSON line to `~/.cache/agentbrew/hook-decisions.jsonl`.
 
 - The first write of a UTC day moves a log that starts on an earlier day to
-  `hook-decisions.<today>.jsonl`. Once the live log reaches 90 MB, the next
-  write moves it to `hook-decisions.<today>.<part>.jsonl`. Each rotation
+  `hook-decisions.<today>.jsonl`. A size check at or above 90 MB moves the
+  live log to `hook-decisions.<today>.<part>.jsonl`. The shell samples about
+  one in 50 same-day writes, so the file can briefly exceed 90 MB. Each rotation
   deletes archives with no write for over 30 days. Readers include both
   archive forms alongside the live log. So
   `hook-false-blocks.sh ready` exits `2` for a week that starts over 30 days

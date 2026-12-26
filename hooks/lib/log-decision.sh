@@ -65,6 +65,8 @@ __rotate_log() {
   [ -n "$today" ] && [ -s "$__LOG_FILE" ] && [ ! -L "$__LOG_FILE" ] || return 0
   IFS= read -r first 2>/dev/null <"$__LOG_FILE" || true
   if [[ "$first" == '{"timestamp":"'"$today"* ]]; then
+    # Sample about 1 in 50 same-day writes without starting a process.
+    [[ -n "${HOOK_DECISIONS_LOG:-}" && "${HOOK_DECISIONS_TEST_CHECK_SIZE:-}" == 1 ]] || (( RANDOM < 655 )) || return 0
     if [[ "$OSTYPE" == darwin* ]]; then
       bytes="$(stat -f %z "$__LOG_FILE" 2>/dev/null)" || return 0
     else

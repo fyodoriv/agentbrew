@@ -88,6 +88,7 @@ printf 'PASS: a symlinked log folder is pruned, an undated file stays\n'
 
 # Two same-day rotations preserve the previous parts and both concurrent appends.
 log="$scratch/hook-decisions.jsonl"
+export HOOK_DECISIONS_TEST_CHECK_SIZE=1
 for part in 1 2; do
   printf '{"timestamp":"%sT10:00:00.000Z","hookId":"part-%s"}\n' "$today" "$part" >"$log"
   perl -e 'truncate $ARGV[0], 90_000_000 or die $!' "$log"

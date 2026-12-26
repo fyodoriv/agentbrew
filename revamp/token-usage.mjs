@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -144,13 +145,16 @@ function week(end, usage, stats, repos) {
 
 const publicRepos = new Set(["fyodoriv/agentbrew", "fyodoriv/dotfiles", "fyodoriv/careerbrew", "tasksmd/tasks.md"]);
 const repos = [...new Set(process.env.REVAMP_TOKEN_REPOS?.trim().split(/\s+/).filter(Boolean))];
-const [usage, recent, prior, dates] = await Promise.all([
+const turnReader = fileURLToPath(new URL("./turn-input.py", import.meta.url));
+const [usage, recent, prior, dates, means] = await Promise.all([
   archive(["usage", "daily"], "14d", 0, "--breakdown", "--offline", "--no-sync"),
   archive(["stats"], "7d", 0),
   archive(["stats"], "7d", 7),
   repos.every((repo) => publicRepos.has(repo)) ? Promise.all(repos.map(merges)) : [],
+  read("python3", ["-I", turnReader, date(14), date(7), date(0), ...publicNames.agent]),
 ]);
 const weeks = [week(0, usage, recent, dates), week(7, usage, prior, dates)];
+for (const [i, w] of weeks.entries()) w.meanInputPerTurn = w.total === null ? null : (means?.[i] ?? null);
 if (process.argv.includes("--json")) console.log(JSON.stringify(weeks));
 else {
   for (const w of weeks) {

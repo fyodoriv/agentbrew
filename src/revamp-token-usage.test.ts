@@ -101,7 +101,12 @@ test("asks for UTC weeks, excludes today and caches complete searches", () => {
 });
 
 test("counts context once per assistant turn and week without exposing labels", () => {
-  execFileSync("python3", ["-I", "-c", `
+  execFileSync(
+    "python3",
+    [
+      "-I",
+      "-c",
+      `
 import sqlite3, pathlib
 folder = pathlib.Path.home()/".agentsview"
 folder.mkdir()
@@ -117,11 +122,14 @@ insert into messages values
  (7,1,'user','${date(1)}',900,null),(8,4,'assistant','${date(1)}',900,null),
  (9,2,'assistant','${date(0)}',900,null),(10,2,'assistant','${date(1)}',0,null);
 """)
-`], {env:{ HOME: dir, PATH:"/usr/bin:/bin" }});
-  const [recent,prior] = JSON.parse(report());
-  expect(recent.meanInputPerTurn).toEqual({claude:150,codex:60,other:90});
-  expect(prior.meanInputPerTurn).toEqual({codex:40});
-  expect(report("",false)).toContain("meanInputPerTurn");
+`,
+    ],
+    { env: { HOME: dir, PATH: "/usr/bin:/bin" } },
+  );
+  const [recent, prior] = JSON.parse(report());
+  expect(recent.meanInputPerTurn).toEqual({ claude: 150, codex: 60, other: 90 });
+  expect(prior.meanInputPerTurn).toEqual({ codex: 40 });
+  expect(report("", false)).toContain("meanInputPerTurn");
   expect(JSON.parse(report("earlier-gap"))[0].meanInputPerTurn).toBeNull();
 });
 

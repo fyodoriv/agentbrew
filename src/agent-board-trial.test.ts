@@ -348,7 +348,7 @@ describe("agent board trial", () => {
     say("other-reader", "used: #1 after day 14", "answer");
 
     expect(trial("usage").stdout.trim()).toBe("1 14");
-    expect(JSON.parse(readFileSync(receipt, "utf-8"))).toEqual({ startedAt, used: 1 });
+    expect(JSON.parse(readFileSync(receipt, "utf-8"))).toEqual({ startedAt, days: 14, used: 1 });
     expect(sql("delete from entries where kind = 'answer';").status).toBe(0);
     const late = (command: string) =>
       run("-c", [
@@ -370,10 +370,62 @@ sys.exit(trial.main(['usage']))`,
     expect(crossing.status).toBe(1);
     expect(crossing.stderr).toContain("posts expired");
     expect(existsSync(receipt)).toBe(false);
-    writeFileSync(receipt, JSON.stringify({ startedAt, used: 1 }));
+    writeFileSync(receipt, JSON.stringify({ startedAt, days: 14, used: 1 }));
     rmSync(join(home, ".agent-board/board.db"));
     expect(late("usage").stdout.trim()).toBe("1 14");
     expect(late("report").stdout).toContain("Real uses: 1");
+  });
+
+  it("keeps ten confirmed uses from report for G24 and rejects short receipts after expiry", () => {
+    expect(on().status).toBe(0);
+    const dir = join(home, ".config/agentbrew/agent-board");
+    const startedAt = "2026-01-01T00:00:00+00:00";
+    const state = join(dir, "state.json");
+    writeFileSync(state, JSON.stringify({ startedAt }));
+    const receipt = join(dir, "day-14.20260101T000000.000000Z.json");
+    const at = (days: number, command: string) =>
+      run("-c", [
+        `import sys; sys.path.insert(0, ${JSON.stringify(SKILL)}); import trial
+trial.now = lambda: trial.parse_time('${startedAt}') + trial.dt.timedelta(days=${days})
+sys.exit(trial.main(['${command}']))`,
+      ]);
+    expect(
+      sql(`
+      INSERT INTO entries(thread_id, author, kind, body, created_at)
+      VALUES (1, 'writer', 'finding', 'synthetic', '2026-01-02');
+      WITH RECURSIVE readers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM readers WHERE n<10)
+      INSERT INTO entries(thread_id, author, kind, body, created_at)
+      SELECT 1, 'reader-' || n, 'answer', 'used: #1 confirmed', '2026-01-03' FROM readers;
+    `).status,
+    ).toBe(0);
+    expect(at(13, "report").status).toBe(0);
+    expect(existsSync(receipt)).toBe(false);
+    expect(at(14, "report").stdout).toContain("Real uses: 10");
+    const complete = { startedAt, days: 14, used: 10 };
+    expect(JSON.parse(readFileSync(receipt, "utf-8"))).toEqual(complete);
+    rmSync(join(home, ".agent-board/board.db"));
+    expect(at(31, "usage").stdout.trim()).toBe("10 14");
+    expect(at(31, "report").stdout).toContain("Real uses: 10");
+    writeFileSync(state, JSON.stringify({ startedAt, stoppedAt: "2026-01-14T00:00:00Z" }));
+    expect(at(31, "usage").status).toBe(1);
+    writeFileSync(state, JSON.stringify({ startedAt }));
+    for (const days of [13, undefined, "14"]) {
+      writeFileSync(receipt, JSON.stringify({ ...complete, days }));
+      expect(at(31, "usage").status).toBe(1);
+      expect(at(31, "report").stdout).not.toContain("Real uses:");
+    }
+  });
+
+  it("publishes nothing when a board query fails during the trial snapshot", () => {
+    expect(on().status).toBe(0);
+    const dir = join(home, ".config/agentbrew/agent-board");
+    const startedAt = new Date(Date.now() - 15 * 86_400_000).toISOString().slice(0, 19);
+    writeFileSync(join(dir, "state.json"), JSON.stringify({ startedAt }));
+    expect(sql("DROP TABLE read_receipts").status).toBe(0);
+    for (const command of ["report", "usage"]) {
+      expect(trial(command).status).toBe(1);
+      expect(existsSync(join(dir, `day-14.${startedAt.replace(/[-:]/g, "")}.000000Z.json`))).toBe(false);
+    }
   });
 
   it("reports the saved day-14 count with the database removed on day 15", () => {

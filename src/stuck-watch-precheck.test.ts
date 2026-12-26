@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const script = join(__dirname, "..", "scripts", "stuck-watch-precheck.mjs");
 const RUN = 0;
@@ -123,26 +123,57 @@ describe("stuck watch precheck", () => {
     expect(precheck().out).toMatch(/^run: agent:/);
   });
 
-  it.each([false, true])("keeps complete concurrent decisions with trimming %s", async (trim) => {
-    if (trim) {
-      mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
-      writeFileSync(logPath(), '{"time":0}\n'.repeat(50000));
-    }
-    const checks = Array.from(
-      { length: 6 },
-      () =>
-        new Promise<number | null>((resolve, reject) => {
-          const child = spawn(process.execPath, [script], { env: checkEnv(1, {}), stdio: "ignore" });
-          child.on("error", reject);
-          child.on("close", resolve);
-        }),
-    );
+  function startCheck(args: string[] = [script]) {
+    return new Promise<number | null>((resolve, reject) => {
+      const child = spawn(process.execPath, args, { env: checkEnv(1, {}), stdio: "ignore" });
+      child.on("error", reject);
+      child.on("close", resolve);
+    });
+  }
+
+  it("keeps every concurrent append", async () => {
+    const checks = Array.from({ length: 6 }, () => startCheck());
     expect(await Promise.all(checks)).toEqual(checks.map(() => SKIP));
     const lines = readFileSync(logPath(), "utf8").trim().split("\n");
     expect(lines).toHaveLength(checks.length);
-    expect(existsSync(`${logPath()}.lock`)).toBe(false);
     for (const line of lines) expect(JSON.parse(line).decision).toBe("skip");
   });
+
+  it("keeps recent decisions and 20 appends during scheduled replacement", async () => {
+    mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
+    const recent = [60, 120, 180].map((age) => JSON.stringify({ time: minutesAgo(age), decision: "run" }));
+    writeFileSync(logPath(), `${'{"time":0}\n'.repeat(50000)}${recent.join("\n")}\n`);
+    // Pause just before the rename, after any final size check.
+    const pause = join(dir, "pause.cjs");
+    writeFileSync(
+      pause,
+      `
+      const fs = require("node:fs");
+      const rename = fs.renameSync;
+      fs.renameSync = (from, to) => {
+        fs.writeFileSync(to + ".ready", "");
+        const stop = Date.now() + 15000;
+        const wait = new Int32Array(new SharedArrayBuffer(4));
+        while (!fs.existsSync(to + ".resume") && Date.now() < stop) Atomics.wait(wait, 0, 0, 10);
+        rename(from, to);
+      };
+      require("node:module").syncBuiltinESMExports();
+    `,
+    );
+    const scheduled = startCheck(["--require", pause, script, "--scheduled"]);
+    try {
+      await vi.waitFor(() => expect(existsSync(`${logPath()}.ready`)).toBe(true), { timeout: 5000 });
+      const checks = Array.from({ length: 20 }, () => startCheck());
+      expect(await Promise.all(checks)).toEqual(checks.map(() => SKIP));
+    } finally {
+      writeFileSync(`${logPath()}.resume`, "");
+      expect(await scheduled).toBe(SKIP);
+    }
+    const lines = readFileSync(logPath(), "utf8").trim().split("\n");
+    expect(lines.slice(0, recent.length)).toEqual(recent);
+    const decisions = lines.slice(recent.length).map((line) => JSON.parse(line).decision);
+    expect(decisions).toEqual(Array(21).fill("skip"));
+  }, 25000);
 
   it("records only decision counts and drops old rows", () => {
     seed([agent("working", 20)], [worker("ready", "live")]);
@@ -163,8 +194,10 @@ describe("stuck watch precheck", () => {
     expect(readFileSync(logPath(), "utf8")).toMatch(/^.+\n.+\n$/);
     writeFileSync(logPath(), `${expired.repeat(7000)}${JSON.stringify(row)}\n`);
     expect(precheck(41).status).toBe(SKIP);
+    expect(readFileSync(logPath(), "utf8").startsWith(expired)).toBe(true);
+    expect(precheck(41, ["--scheduled"]).status).toBe(SKIP);
     const rows = readFileSync(logPath(), "utf8").trim().split("\n");
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
     expect(JSON.parse(rows[0])).toEqual(row);
     expect(JSON.parse(rows[1])).toEqual({ ...row, time: expect.any(Number), decision: "skip" });
   });

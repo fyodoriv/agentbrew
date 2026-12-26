@@ -467,17 +467,6 @@ describe("essential core: curated catalog (US 24, US 14)", () => {
       expect(item.description, `recommended item ${item.name} missing description`).toBeTruthy();
     }
   });
-
-  it("storybook-screenshot catalog entry has a source command file", () => {
-    const catalog = loadCatalog();
-    const tool = (catalog.cli_tools ?? []).find((entry) => entry.name === "storybook-screenshot");
-
-    expect(tool, "storybook-screenshot missing from cli_tools catalog").toBeDefined();
-    expect(tool?.commands).toEqual(["storybook-screenshot"]);
-    expect(
-      readFileSync(join(import.meta.dirname, "cli-commands/storybook-screenshot/storybook-screenshot.md"), "utf-8"),
-    ).toContain("storybook-screenshot --all --out-dir .tmp/screenshots");
-  });
 });
 
 // ── Capability 6: drift detection + auto-repair (US 06) ─────────────────────

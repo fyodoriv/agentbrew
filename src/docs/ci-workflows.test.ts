@@ -582,8 +582,13 @@ describe("hosted workflows", () => {
     expect(save?.if).toContain("steps.gate-snapshot.outputs.digest != ''");
     expect(save?.if).toContain("steps.gate-cache.outputs.cache-matched-key !=");
     expect(save?.with?.key).toBe("${{ steps.gate-image.outputs.scope }}-${{ steps.gate-snapshot.outputs.digest }}");
-    expect(steps.filter((step) => step.uses?.startsWith("actions/cache@")).map((step) => step.name)).toEqual([
-      "Cache Playwright browsers",
-    ]);
+    expect(steps.filter((step) => step.uses?.startsWith("actions/cache@")).map((step) => step.name)).toEqual([]);
+  });
+
+  it("downloads no browser on Linux, on macOS or in the gate script", () => {
+    const gate = readFileSync(join(workflowsDir, "..", "..", "scripts", "verify.sh"), "utf8");
+    for (const { name, text } of [...workflows, { name: "verify.sh", text: gate }]) {
+      expect(text, name).not.toMatch(/ms-playwright|playwright[ :-]install|chromium/i);
+    }
   });
 });

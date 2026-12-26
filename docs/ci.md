@@ -125,7 +125,7 @@ Both thresholds hold. This closes the field observation for #1425.
 
 - **Leaks.** The private-pattern file is not on the runner. Run the local leak check before every push. `npm run verify:changed` runs it. It stops if `git diff` fails, and prints `leak check: skipped, no local pattern file` on a machine without the file.
 - **Tools the runner lacks.** The runner has no agent CLIs. Tests that need them accept the documented skip there.
-- **Linux image.** The Linux job uses `ubuntu-latest`. Keep the pinned Playwright version compatible with the runner image.
+- **Browsers.** No test starts a browser, so the gate downloads none. A change that adds a browser test must also add the download step and its cache.
 
 The pre-push hook runs `npm run check:oss`. Its tracked-file scan reports
 literal user home paths in Markdown, shell scripts, and JavaScript or
@@ -215,8 +215,8 @@ unrelated docs change. The artifact lint checks for a root artifact before
 using a cached pass. The task lint checks the queue and allowlist and declines
 cache reuse for untracked ignored inputs or unresolved file types.
 
-The Linux gate can reuse passing results for the runtime, skill-tool and
-supervisor test shards in `scripts/verify-test-shards.sh`. Their keys include
+The Linux gate can reuse passing results for the runtime and skill-tool
+test shards in `scripts/verify-test-shards.sh`. Their keys include
 the reviewed inputs, test configuration and setup, lockfile, tool versions
 and runner image. The workflow enables reuse after a fresh `npm ci`. Local
 and macOS gates run these shards fresh. The `test-all` step runs the remaining
@@ -251,8 +251,7 @@ window across the nightly and legacy CI workflows, set `CREATED` instead. For
 the original incident, use `CREATED=2026-11-25T00:00:00Z..2026-11-25T17:30:00Z`.
 
 The last gate line reports `verify: passed; N of M steps from cache`. To run
-every step, delete the entries with `gh cache delete --all`. This also removes
-the browser cache.
+every step, delete the entries with `gh cache delete --all`.
 
 ## The hosted full gate is the merge check
 
@@ -359,7 +358,7 @@ Measured 2026-11-16 from `gh run view --log` and the jobs API on `ci.yml` runs: 
 | Cache | What the time covers | Ubuntu cold | Ubuntu warm | macOS cold | macOS warm | Verdict |
 |---|---|---|---|---|---|---|
 | npm (`setup-node` `cache: npm`) | setup-node + `npm ci` | 26 (n=1) | 28 (n=16) | 26 (n=4) | 41 (n=13) | **Removed**: no gain; restoring ~0.5 GB costs more than `npm ci` downloads |
-| Playwright browsers | cache step + its save + `playwright-install` | 8.9 (n=3) | 4.7 (n=14) | 11.7 (n=4) | 7.3 (n=13) | Kept: saves ~4 s per job |
+| Playwright browsers | cache step + its save + `playwright-install` | 8.9 (n=3) | 4.7 (n=14) | 11.7 (n=4) | 7.3 (n=13) | **Removed** (#2774): no test starts a browser |
 | Gate step cache | `hook-fixtures` step (+ ~2 s restore/save) | 37 (n=3) | ~2 (n=16) | 71 (n=4) | ~2 (n=13) | Kept: saves 35-69 s per job |
 
 Re-measure after a lockfile or workflow change; drop a cache whose warm median is not below its cold median.
@@ -537,8 +536,17 @@ watcher takes over a lock whose reader died or is older than one pause. A new
 watch reads a finished run again. After an event, an answer whose read started
 since the event is enough. All watched runs of one repository are read with one
 GraphQL query. A run that GitHub cannot read leaves that query. A run with more
-than 100 jobs is read alone with `gh run view`. PR watchers share the answer of
-one pull request and head commit.
+than 100 jobs is read alone with `gh run view`. On GitHub.com, up to 25 live PRs
+in the same repository also share a query for their heads and checks
+([#2828](https://github.com/fyodoriv/agentbrew/issues/2828)). Saved results belong
+to the head returned with the checks. A watch stops when it detects that the
+PR moved to a new head. A head with more than one page leaves later batches.
+Single PR watches, paginated checks, and ambiguous rows use `gh pr checks`.
+Before a watch reports green, the confirming read must start after the full
+pause. The batch follows
+[GitHub CLI's check grouping and states](https://github.com/cli/cli/blob/v2.108.0/pkg/cmd/pr/checks/aggregate.go),
+including commit statuses. A failed check still ends the watch as soon as it
+is read.
 
 At a used-up hourly limit the watcher takes the reset time from the
 `X-Ratelimit-Reset` header of a refused call, not from `gh api rate_limit`.

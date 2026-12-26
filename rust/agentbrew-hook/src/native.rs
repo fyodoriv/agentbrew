@@ -410,30 +410,47 @@ pub fn log_line(hook_id: &str, decision: &Decision, secs: u64) -> String {
 
 /// How long a rotated log stays after its last write.
 const ROTATED_DAYS: u64 = 30;
+const ROTATE_BYTES: u64 = 90_000_000;
 
 /// Every row starts with this many bytes up to the end of its day.
 const DAY_PREFIX: usize = "{\"timestamp\":\"YYYY-MM-DD".len();
 
-/// The daily rotation of `__rotate_log` in `lib/log-decision.sh`.
+/// The day and size rotation of `__rotate_log` in `lib/log-decision.sh`.
 fn rotate_log(path: &Path, line: &str) {
     let Some(prefix) = line.as_bytes().get(..DAY_PREFIX) else { return };
     let Some(today) = line.get(DAY_PREFIX - 10..DAY_PREFIX) else { return };
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return };
-    if !fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() > 0) {
+    let Ok(meta) = fs::symlink_metadata(path) else { return };
+    if !meta.is_file() || meta.len() == 0 {
         return;
     }
+    let Ok(mut file) = fs::File::open(path) else { return };
     let mut first = Vec::with_capacity(DAY_PREFIX);
-    let read = fs::File::open(path).and_then(|file| file.take(DAY_PREFIX as u64).read_to_end(&mut first));
-    if read.is_err() || first == prefix {
+    if (&mut file).take(DAY_PREFIX as u64).read_to_end(&mut first).is_err() {
+        return;
+    }
+    let same_day = first == prefix;
+    if (same_day && meta.len() < ROTATE_BYTES) || file.lock().is_err() {
+        return;
+    }
+    // A shell or native writer may have moved this inode before we got the lock.
+    let (Ok(open), Ok(live)) = (file.metadata(), fs::symlink_metadata(path)) else { return };
+    if open.dev() != live.dev() || open.ino() != live.ino() || (same_day && live.len() < ROTATE_BYTES) {
         return;
     }
     let stem = name.strip_suffix(".jsonl").unwrap_or(name);
-    // A hard link never replaces a file, so of two writers at once only one rotates.
-    if fs::hard_link(path, path.with_file_name(format!("{stem}.{today}.jsonl"))).is_err() {
-        return;
+    let mut archive = path.with_file_name(format!("{stem}.{today}.jsonl"));
+    if same_day || archive.symlink_metadata().is_ok() {
+        for part in 1.. {
+            archive = path.with_file_name(format!("{stem}.{today}.{part}.jsonl"));
+            if archive.symlink_metadata().is_err() {
+                break;
+            }
+        }
     }
-    let _ = fs::remove_file(path);
-    prune_rotated(path, stem);
+    if fs::rename(path, archive).is_ok() {
+        prune_rotated(path, stem);
+    }
 }
 
 /// `YYYY-MM-DD`, the only names that rotation makes and may delete.
@@ -460,7 +477,11 @@ fn prune_rotated(path: &Path, stem: &str) {
             .ok()
             .and_then(|at| at.elapsed().ok())
             .is_some_and(|age| age.as_secs() / 86_400 > ROTATED_DAYS);
-        if day.is_some_and(is_day) && old {
+        let dated = day.is_some_and(|suffix| match suffix.split_once('.') {
+            Some((day, part)) => is_day(day) && !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()),
+            None => is_day(suffix),
+        });
+        if dated && old {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -504,6 +525,26 @@ mod tests {
     }
 
     #[test]
+    fn a_large_log_from_today_rotates_into_numbered_parts() {
+        let dir = std::env::temp_dir().join(format!("agentbrew-rotate-size-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("hook-decisions.jsonl");
+        let row = "{\"timestamp\":\"2026-12-16T00:00:00.000Z\"}\n";
+        for part in 1..=2 {
+            fs::write(&log, row).unwrap();
+            OpenOptions::new().write(true).open(&log).unwrap().set_len(90_000_000).unwrap();
+            std::thread::scope(|scope| {
+                scope.spawn(|| append_log(&log, row));
+                scope.spawn(|| append_log(&log, row));
+            });
+            let rotated = dir.join(format!("hook-decisions.2026-12-16.{part}.jsonl"));
+            assert!(fs::metadata(rotated).unwrap().len() >= 90_000_000);
+            assert_eq!(fs::read_to_string(&log).unwrap(), format!("{row}{row}"));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn rotation_deletes_only_old_dated_logs() {
         let dir = std::env::temp_dir().join(format!("agentbrew-prune-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -513,11 +554,13 @@ mod tests {
             dir.join(name)
         };
         let dated = old("hook-decisions.2000-01-01.jsonl");
+        let part = old("hook-decisions.2000-01-01.1.jsonl");
         let backup = old("hook-decisions.backup-old.jsonl");
         let fresh = dir.join("hook-decisions.2000-01-02.jsonl");
         fs::write(&fresh, "x").unwrap();
         prune_rotated(&dir.join("hook-decisions.jsonl"), "hook-decisions");
         assert!(!dated.exists());
+        assert!(!part.exists());
         assert!(backup.exists());
         assert!(fresh.exists());
         fs::remove_dir_all(&dir).unwrap();

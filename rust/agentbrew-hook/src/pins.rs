@@ -101,7 +101,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/issue-assignee-claim.py", 0x642bbc16e5c4518f),
     ("lib/local-judge.pl", 0xf87891b1713e6890),
     ("lib/local-judge.sh", 0xba87459483023e1c),
-    ("lib/log-decision.sh", 0xd909b32770ebf84f),
+    ("lib/log-decision.sh", 0x79ef6e0cb97d861f),
     ("lib/merge-guard.py", 0xfff97dd821242800),
     ("lib/no-home-crawl.py", 0x70a7bb7d8840eab6),
     ("lib/owner-text-warnings.py", 0xf6bd06a825b971cf),

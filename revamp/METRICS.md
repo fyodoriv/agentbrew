@@ -159,7 +159,7 @@ These answer "are our repos going well?" outside any one story.
 
 | Gauge | Theory | Baseline | Success | Pivot |
 |---|---|---|---|---|
-| `stories_green` | the revamp lands story by story | 0 (P1) | ≥ 28 (every story in `STORIES.md`) | < 1 when M3 ends: no story is green, so re-plan before M4 |
+| `stories_green` | the revamp lands story by story | 0 (P1) | ≥ 29 (every story in `STORIES.md`) | < 1 when M3 ends: no story is green, so re-plan before M4 |
 | `prs_merged_7d` | output stays steady while upkeep drops | 154 (P1); 135 (GH) | ≥ 135 (the lowest of the 4 weeks before the baseline) | < 111 (half the 4-week median of 222) at 2 weekly reads in a row: output halved, so find what blocks merges |
 | `pr_lead_time_median_h` | smaller PRs merge faster (median over 14 days; the mean of the two middle PRs for an even count) | 1.0 (P1) | ≤ 24 h | > 48 at 2 weekly reads in a row: PRs wait two days, so find what holds them |
 | `main_ci_success_pct` | each repo's default branch stays green; timed-out and failed runs count, skipped, cancelled and neutral do not; a repo with no counted run makes the gauge unreadable; readings before #2741 leave dotfiles out, so do not compare them with later ones | 96.0 (P1) | ≥ 95 over the last 20 runs per repo | < 90 at 2 weekly reads in a row: stop merging features and fix main first |

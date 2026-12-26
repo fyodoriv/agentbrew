@@ -78,15 +78,33 @@ test("uses Git metadata only when a different repository lacks an ignore rule", 
   expect(readFileSync(join(folder, ".gitignore"), "utf8")).toBe("keep\n");
 });
 
-test("linked workers keep their own exclude and inherit existing rules", () => {
+function linkedWorker() {
   const main = folder;
   const shared = join(main, ".git/info/exclude");
   const before = readFileSync(shared, "utf8");
   git("-c", "user.name=Sample", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "fixture");
   git("worktree", "add", "-qd", "../linked");
   folder = join(root, "linked");
-  expect(run("on").status).toBe(1);
-  expect(existsSync(join(folder, ".claude"))).toBe(false);
+  return { main, shared, before };
+}
+
+test("default linked workers start twice with one shared rule and unchanged parent config", () => {
+  const { main, shared, before } = linkedWorker();
+  const config = join(main, ".git/config");
+  const original = readFileSync(config);
+  const first = run("on");
+  expect(first.status, first.stderr).toBe(0);
+  expect(first.stderr.trim()).toMatch(/^.*shared Git info\/exclude.*$/);
+  git("check-ignore", "-q", ".claude/settings.local.json");
+  expect(run("on").status).toBe(0);
+  expect(run("status").stdout.trim()).toBe("on");
+  expect(readFileSync(shared, "utf8")).toBe(before + "/.claude/settings.local.json\n");
+  expect(readFileSync(config)).toEqual(original);
+  expect(existsSync(join(main, ".claude/settings.local.json"))).toBe(false);
+});
+
+test("linked workers with worktree config keep their own exclude and inherit existing rules", () => {
+  const { main, shared, before } = linkedWorker();
   const inherited = join(root, "ignore");
   writeFileSync(inherited, "existing\n");
   git("config", "core.excludesFile", inherited);

@@ -97,19 +97,37 @@ describe("stuck watch precheck", () => {
     expect(precheck().status).toBe(expected);
   });
 
-  it.each(["1381", "9".repeat(400)])("falls back for out-of-range limits", (value) => {
+  it.each(["0", "4", "721", "9".repeat(400), "text", ""])("falls back for out-of-range limits", (value) => {
     mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
     writeFileSync(
       join(dir, ".config", "agentbrew", "state.yaml"),
       `stuckWorkingMinutes: ${value}\nstuckBackgroundMinutes: ${value}\n`,
     );
+    const result = spawnSync(process.execPath, [script], { env: checkEnv(1, {}), encoding: "utf8" });
+    expect(result.stderr.trim().split("\n")).toEqual([
+      "stuckWorkingMinutes must be 5 to 720 minutes. Using the default of 15 minutes.",
+      "stuckBackgroundMinutes must be 5 to 720 minutes. Using the default of 180 minutes.",
+    ]);
     seed([agent("working", 20)], []);
     expect(precheck().status).toBe(RUN);
     seed([{ ...agent("working", 200), children: [{ state: "working" }] }], []);
     expect(precheck().status).toBe(RUN);
   });
 
-  it("keeps decisions from concurrent checks", async () => {
+  it("still reports a standalone agent silent for 13 hours at the longest limit", () => {
+    mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
+    writeFileSync(join(dir, ".config", "agentbrew", "state.yaml"), "stuckWorkingMinutes: 720");
+    seed([agent("working", 719)], []);
+    expect(precheck().status).toBe(SKIP);
+    seed([agent("working", 13 * 60)], []);
+    expect(precheck().out).toMatch(/^run: agent:/);
+  });
+
+  it.each([false, true])("keeps complete concurrent decisions with trimming %s", async (trim) => {
+    if (trim) {
+      mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
+      writeFileSync(logPath(), '{"time":0}\n'.repeat(50000));
+    }
     const checks = Array.from(
       { length: 6 },
       () =>
@@ -121,7 +139,9 @@ describe("stuck watch precheck", () => {
     );
     expect(await Promise.all(checks)).toEqual(checks.map(() => SKIP));
     const lines = readFileSync(logPath(), "utf8").trim().split("\n");
-    expect(lines.map((line) => JSON.parse(line).decision)).toEqual(checks.map(() => "skip"));
+    if (!trim) expect(lines).toHaveLength(checks.length);
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expect(JSON.parse(line).decision).toBe("skip");
   });
 
   it("records only decision counts and drops old rows", () => {
@@ -137,10 +157,11 @@ describe("stuck watch precheck", () => {
       agent: 1,
       worker: 1,
     });
-    writeFileSync(
-      logPath(),
-      [JSON.stringify({ ...row, time: minutesAgo(31 * 1440) }), JSON.stringify(row), ""].join("\n"),
-    );
+    const expired = `${JSON.stringify({ ...row, time: minutesAgo(31 * 1440) })}\n`;
+    writeFileSync(logPath(), expired);
+    expect(precheck(41).status).toBe(SKIP);
+    expect(readFileSync(logPath(), "utf8")).toMatch(/^.+\n.+\n$/);
+    writeFileSync(logPath(), `${expired.repeat(7000)}${JSON.stringify(row)}\n`);
     expect(precheck(41).status).toBe(SKIP);
     const rows = readFileSync(logPath(), "utf8").trim().split("\n");
     expect(rows).toHaveLength(2);

@@ -50,10 +50,12 @@ function completeDates(pages) {
   return validDates(dates) ? dates : null;
 }
 
+const publicHost = "github.com";
+
 async function merges(repo) {
   const dir = join(homedir(), ".cache", "agentbrew", "merge-days-v2");
   const key = createHash("sha256")
-    .update(JSON.stringify([repo, date(0), process.env.GH_HOST]))
+    .update(JSON.stringify([repo, date(0), publicHost]))
     .digest("hex");
   const file = join(dir, key);
   try {
@@ -64,7 +66,7 @@ async function merges(repo) {
     // A cold or damaged cache needs a fresh query.
   }
   const query = `q=repo:${repo} is:pr is:merged merged:${date(14)}..${date(1)}`;
-  const args = ["api", "search/issues", "--paginate", "--slurp", "--method", "GET"];
+  const args = ["api", "search/issues", "--hostname", publicHost, "--paginate", "--slurp", "--method", "GET"];
   const dates = completeDates(await read("gh", [...args, "-f", "per_page=100", "-f", query]));
   if (!dates) return null;
   try {

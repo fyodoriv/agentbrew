@@ -347,6 +347,7 @@ makes that week unknown. An inactive day needs an explicit zero row.
 If AgentsView reports plan-only or partly captured sessions for the full
 window, both weeks are unknown because the counts have no dates.
 
+The search and cache always use `github.com`, even when `GH_HOST` points elsewhere.
 GitHub Search supplies merge dates from one paginated query per repository
 across both weeks. Reject incomplete pages, mismatched totals, duplicates
 and searches at the 1,000-result ceiling. Only verified dates and counts

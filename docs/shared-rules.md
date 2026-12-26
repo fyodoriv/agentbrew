@@ -173,6 +173,11 @@ A long task or a user-requested deadline remains valid.
 - Litmus test: if a fresh external contributor cannot use it without internal identity/network/entitlement, route it to the overlay.
 - Public text uses placeholders: `~` for a home dir, `github.example.com` for a host, `<org-overlay>` for an overlay repo, `PROJ-123` for a ticket. This covers files, commit messages, and PR, issue, and comment bodies.
 - The dotfiles pre-push hook and `gh` wrapper fail closed for the owner's public repos. A missing or outdated private pattern file blocks the push or post. Report the block to the user; never work around it. Only a human may set `DOTFILES_ALLOW_GH_PRIVATE_REFS=1`.
+- Check a diff for private words with a form that exits 0 when it prints 0. A bare `grep -c` exits 1 on 0. The call then looks failed, and a command after `&&` runs only on a match.
+
+  ```sh
+  bash -c 'source ~/.config/oss-readiness/oss-readiness.env; git diff | grep -icE -- "${OSS_READINESS_INTERNAL_PATTERN:?}" | { read -r n; echo "$n"; [ "$n" = 0 ]; }'
+  ```
 
 ## Agentbrew config ownership
 

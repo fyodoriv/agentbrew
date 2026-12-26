@@ -325,3 +325,27 @@ At each milestone review:
 
 The PostHog tiles are defined in [`posthog-tiles.json`](posthog-tiles.json). `bash revamp/posthog-dashboard.sh` creates or updates them. It needs the owner's personal key in the Keychain (service `agentbrew`, account `posthog_personal_key`).
 Tiles show each gauge by its plain label (the `LABELS` table in `posthog-dashboard.sh`); a test fails when a gauge has none. Each repo health tile quotes its Success and Pivot rules from the table above, so a tile never shows a target the rule does not use. `apply` deletes tiles whose name is no longer defined, and exits 3 when the API refuses a delete. `check [--run rNNN]` marks a chart with one day of data as "no trend yet", and exits 4 when a tile query fails or returns no rows; when the saved dashboard's tiles or queries differ from these definitions; or when the run (default: the last send) is missing a gauge or story, came from a dirty or unknown suite revision, has a row whose PostHog `suite_rev` differs from the sent one (dirty, missing, mixed or foreign), or holds values in PostHog that differ from `metrics.sh`'s local copy of that send. Both scripts look for `metrics-last-sent.jsonl` beside the sync receipt selected by `REVAMP_LAST_SYNC`, unless `REVAMP_LAST_SENT` gives a different path. Without either override, they use `${REVAMP_HOME:-$HOME}/.local/state/revamp/`. The copy holds only the latest send, so `check --run` also requires that run's local copy.
+
+## Tokens per merged pull request
+
+Set `REVAMP_TOKEN_REPOS` to the space-separated owner/repo identifiers for the
+baseline repositories in your shell. Run `node revamp/token-usage.mjs` or add
+`--json` for the latest week first. Both weeks use complete UTC days.
+
+AgentsView supplies daily new input, cache writes, cache reads and output.
+Add each once. The agent and model totals are separate views of that sum.
+Mean context estimates input per tool call by dividing the first three kinds
+by the stats report's tool count. It is a ratio, not a per-request trace.
+
+The report maps agent and model names to fixed public buckets. Custom
+labels count toward `other`. The report never prints repository names.
+Each complete UTC day needs exactly one row. An absent or repeated day
+makes that week unknown. An inactive day needs an explicit zero row.
+If AgentsView reports plan-only or partly captured sessions for the full
+window, both weeks are unknown because the counts have no dates.
+
+GitHub Search supplies merge dates from one paginated query per repository
+across both weeks. Reject incomplete pages, mismatched totals, duplicates
+and searches at the 1,000-result ceiling. Only verified dates and counts
+are cached for an hour. A failed search or a week without merges leaves
+tokens per merged PR unknown.

@@ -372,10 +372,11 @@ total is also `unknown` when a viewer
 does not answer or the session archive cannot be read, because `usage-gaps.sh`
 counts an unreadable gap as open. The block holds no chat text, id or path.
 
-The reader and G12 use the same AgentsView archive. Set
-`AGENTSVIEW_DATA_DIR` to select its directory. An empty or unset override
-uses the default archive. The reader checks the last 28 days in one
-read-only snapshot.
+The reader and G12 check these directories in order and skip empty settings.
+They try `AGENT_VIEWER_DATA_DIR` first, then `AGENTSVIEW_DATA_DIR`,
+then the default archive.
+G12 passes the selected directory under both names to the AgentsView command.
+The reader checks the last 28 days in one read-only snapshot.
 Each nonempty, undeleted session in that window needs a recognized full
 or inline scan stamp. Each finding must match its session stamp.
 A missing, unfamiliar or mismatched stamp, an unreadable archive

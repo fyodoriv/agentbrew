@@ -142,7 +142,9 @@ def send_overdue_numbers():
 def usage_gaps(data_dir):
     """The open gap count and each row's value, from usage-gaps.sh (story S27)."""
     script = os.getenv("REVAMP_GAPS_SCRIPT") or str(Path(__file__).with_name("usage-gaps.sh"))
-    result = quiet(["bash", script], timeout=600, env={**os.environ, "AGENTSVIEW_DATA_DIR": str(data_dir)})
+    # Pass the same absolute directory even to CLI versions that prefer the newer name.
+    env = {**os.environ, "AGENT_VIEWER_DATA_DIR": str(data_dir), "AGENTSVIEW_DATA_DIR": str(data_dir)}
+    result = quiet(["bash", script], timeout=600, env=env)
     total, values = None, {}
     if result.returncode == 0:
         for line in result.stdout.splitlines():
@@ -226,7 +228,8 @@ def dashboards():
     viewers = {0: 1, 1: 0}.get(quiet(["dotfiles-mac-dashboard", "check"], timeout=60).returncode)
     # Resolve before usage-gaps.sh changes directory so relative overrides agree.
     home = Path(os.getenv("REVAMP_HOME") or Path.home())
-    data_dir = Path(os.getenv("AGENTSVIEW_DATA_DIR") or home / ".agentsview").absolute()
+    override = os.getenv("AGENT_VIEWER_DATA_DIR") or os.getenv("AGENTSVIEW_DATA_DIR")
+    data_dir = Path(override or home / ".agentsview").absolute()
     total, values = usage_gaps(data_dir)
     now = datetime.datetime.now(datetime.timezone.utc)
     # G12 cannot be read from a stale archive; a count from it would read low.

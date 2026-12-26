@@ -1541,7 +1541,7 @@ pub const FRONTS: &[Front] = &[
     front!("goal-judges-before-stop", goal_judges_before_stop, ["goal-bash-scope.pl", "goal-command.jq", "goal-judge-hosted.py", "goal-judge-hosted.sh", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh", "goal-transcript-state.pl"]),
     front!("goal-retro-before-stop", goal_retro_before_stop, ["background-launches.jq", "goal-command.jq"]),
     front!("goal-set-loads-run-goal", goal_set_loads_run_goal, ["goal-bash-scope.pl", "goal-command.jq", "goal-judge-hosted.py", "goal-judge-hosted.sh", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh", "goal-transcript-state.pl"]),
-    front!("goal-wait-needs-background", goal_wait_needs_background, ["background-launches.jq"]),
+    front!("goal-wait-needs-background", goal_wait_needs_background, ["background-launches.jq", "goal-command.jq"]),
     front!("issue-assignee-claim", issue_assignee_claim, ["issue-assignee-claim.py"]),
     front!("issue-work-machine-label", issue_work_machine_label, ["work-machine-label.sh"]),
     front!("jira-no-grandchildren", jira_no_grandchildren),

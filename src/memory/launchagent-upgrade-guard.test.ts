@@ -954,6 +954,24 @@ describe("memory daemon upgrade guard", () => {
       }
     });
 
+    it("blocks the upgrade until the Codex deny rule covers the renamed tool", () => {
+      const previous = "mcp-memory-service[sqlite]==12.9.0";
+      const old = installPinnedJob(previous, true);
+      const configPath = join(homedir(), ".codex", "config.toml");
+      mkdirSync(dirname(configPath), { recursive: true });
+      writeFileSync(
+        configPath,
+        '[mcp_servers.memory]\nurl = "http://127.0.0.1:18765/mcp"\ndisabled_tools = ["commit_session_legacy"]\n',
+      );
+
+      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+
+      expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
+      expect(result.reason).toContain("Codex memory tool rules");
+      expect(readFileSync(plist, "utf-8")).toBe(old);
+      expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
+    });
+
     it("upgrades an 11.7.0 job after a fresh verified backup (#2494)", () => {
       const old = installPinnedJob(OLD_PIN, true);
 

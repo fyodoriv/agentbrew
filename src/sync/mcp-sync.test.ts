@@ -265,6 +265,38 @@ describe("syncMcpServers", () => {
     expect(adapter.readEntries(path, "mcp_servers")).toEqual({ other: entries.other });
   });
 
+  it("carries Codex memory allow and deny rules to the renamed tools", async () => {
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+    };
+    const memory = enableMemoryInState(state);
+    const path = expandHome("~/.codex/config.toml");
+    configFiles[path] = [
+      "[mcp_servers.memory]",
+      `url = "${memory.url}"`,
+      'enabled_tools = ["get_bootstrap_profile", "commit_session_legacy", "get_onboarding_guide"]',
+      'disabled_tools = ["commit_session_legacy", "memory_onboarding_guide"]',
+      "",
+    ].join("\n");
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+
+    const ctx = { ...createTestContext(state), manifest: { hashes: {} } satisfies Manifest };
+    await syncMcpServers({ quiet: true }, ctx);
+    const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
+    const entries = adapter.readEntries(path, "mcp_servers");
+    expect(entries.memory).toMatchObject({
+      enabled_tools: ["get_bootstrap_profile", "commit_session_legacy", "get_onboarding_guide", "memory_bootstrap_profile"],
+      disabled_tools: ["commit_session_legacy", "memory_onboarding_guide", "memory_commit_session"],
+    });
+    const before = configFiles[path];
+    await syncMcpServers({ quiet: true }, ctx);
+    expect(configFiles[path]).toBe(before);
+  });
+
   it("keeps the Codex opt-out from the legacy memory wrapper", async () => {
     const state: AgentBrewState = {
       agents: [makeMcpAgentDef("codex")],

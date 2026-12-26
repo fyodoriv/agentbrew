@@ -42,7 +42,7 @@ GitHub has a per-minute (secondary) limit as well as the hourly budget. Other ag
 ### Merged-PR lists leave out commits
 
 The merged-PR list leaves out `commits`. With it, `gh pr list` asks GitHub for 100 authors of each of 100 commits of each of 100 PRs a page. That is 1,000,000 nodes, over GitHub's 500,000-node limit, so every read failed (#1779).
-Story S05 and its gauges read the changed paths and comments from that list. A list of changed files that GitHub cut short counts as risky.
+The S05 gauges read PR evidence from that list. The story uses small pages and reads each PR separately. Both use the same review rule. A list of changed files that GitHub cut short counts as risky.
 
 ## What is sent
 

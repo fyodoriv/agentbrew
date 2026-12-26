@@ -139,8 +139,8 @@ describe("stuck watch precheck", () => {
     );
     expect(await Promise.all(checks)).toEqual(checks.map(() => SKIP));
     const lines = readFileSync(logPath(), "utf8").trim().split("\n");
-    if (!trim) expect(lines).toHaveLength(checks.length);
-    expect(lines.length).toBeGreaterThan(0);
+    expect(lines).toHaveLength(checks.length);
+    expect(existsSync(`${logPath()}.lock`)).toBe(false);
     for (const line of lines) expect(JSON.parse(line).decision).toBe("skip");
   });
 

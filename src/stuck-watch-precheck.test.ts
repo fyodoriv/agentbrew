@@ -17,6 +17,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const script = join(__dirname, "..", "scripts", "stuck-watch-precheck.mjs");
 const RUN = 0;
 const SKIP = 10;
+// 21 real checks run at once here, and a hosted runner starts them slowly.
+const CONCURRENT_TRIM_TIMEOUT_MS = 25_000;
 const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
 
 describe("stuck watch precheck", () => {
@@ -139,15 +141,17 @@ describe("stuck watch precheck", () => {
     for (const line of lines) expect(JSON.parse(line).decision).toBe("skip");
   });
 
-  it("keeps recent decisions and 20 appends during scheduled replacement", async () => {
-    mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
-    const recent = [60, 120, 180].map((age) => JSON.stringify({ time: minutesAgo(age), decision: "run" }));
-    writeFileSync(logPath(), `${'{"time":0}\n'.repeat(50000)}${recent.join("\n")}\n`);
-    // Pause just before the rename, after any final size check.
-    const pause = join(dir, "pause.cjs");
-    writeFileSync(
-      pause,
-      `
+  it(
+    "keeps recent decisions and 20 appends during scheduled replacement",
+    async () => {
+      mkdirSync(join(dir, ".config", "agentbrew"), { recursive: true });
+      const recent = [60, 120, 180].map((age) => JSON.stringify({ time: minutesAgo(age), decision: "run" }));
+      writeFileSync(logPath(), `${'{"time":0}\n'.repeat(50000)}${recent.join("\n")}\n`);
+      // Pause just before the rename, after any final size check.
+      const pause = join(dir, "pause.cjs");
+      writeFileSync(
+        pause,
+        `
       const fs = require("node:fs");
       const rename = fs.renameSync;
       fs.renameSync = (from, to) => {
@@ -159,21 +163,23 @@ describe("stuck watch precheck", () => {
       };
       require("node:module").syncBuiltinESMExports();
     `,
-    );
-    const scheduled = startCheck(["--require", pause, script, "--scheduled"]);
-    try {
-      await vi.waitFor(() => expect(existsSync(`${logPath()}.ready`)).toBe(true), { timeout: 5000 });
-      const checks = Array.from({ length: 20 }, () => startCheck());
-      expect(await Promise.all(checks)).toEqual(checks.map(() => SKIP));
-    } finally {
-      writeFileSync(`${logPath()}.resume`, "");
-      expect(await scheduled).toBe(SKIP);
-    }
-    const lines = readFileSync(logPath(), "utf8").trim().split("\n");
-    expect(lines.slice(0, recent.length)).toEqual(recent);
-    const decisions = lines.slice(recent.length).map((line) => JSON.parse(line).decision);
-    expect(decisions).toEqual(Array(21).fill("skip"));
-  }, 25000);
+      );
+      const scheduled = startCheck(["--require", pause, script, "--scheduled"]);
+      try {
+        await vi.waitFor(() => expect(existsSync(`${logPath()}.ready`)).toBe(true), { timeout: 5000 });
+        const checks = Array.from({ length: 20 }, () => startCheck());
+        expect(await Promise.all(checks)).toEqual(checks.map(() => SKIP));
+      } finally {
+        writeFileSync(`${logPath()}.resume`, "");
+        expect(await scheduled).toBe(SKIP);
+      }
+      const lines = readFileSync(logPath(), "utf8").trim().split("\n");
+      expect(lines.slice(0, recent.length)).toEqual(recent);
+      const decisions = lines.slice(recent.length).map((line) => JSON.parse(line).decision);
+      expect(decisions).toEqual(Array(21).fill("skip"));
+    },
+    CONCURRENT_TRIM_TIMEOUT_MS,
+  );
 
   it("records only decision counts and drops old rows", () => {
     seed([agent("working", 20)], [worker("ready", "live")]);

@@ -16,30 +16,8 @@ Use Vitest or shell fixtures when the invariant is structural or pure:
 These tests should run inside `npm run verify`.
 
 A Vitest `-t` filter matches name substrings. When a measurement selects
-controls by name, check the reported test list: a narrower match such as
-`plugin lifecycle observation output` can pass while the controls named by a
-shorter filter such as `plugin lifecycle observation` are still missing.
-
-The plugin lifecycle case in `src/plugins/cli-plugin.test.ts` once timed out at
-30,000 ms. Its cause is unknown. The owner approved one measured run of that
-case ([issue #1419](https://github.com/fyodoriv/agentbrew/issues/1419)).
-Registered before the run:
-
-- **Hypothesis**: one hosted Linux run through
-  `captureMarketplaceDiagnostic()` yields a qualified receipt (`complete`,
-  `open-stage` or `failed-stage`) with fixed stage records only. Predicted:
-  `complete`, with a begin and a completion for each of the 9 stages.
-- **Success**: 1 of 1 qualified receipts, 0 payload disclosures, unchanged
-  assertions and 30,000 ms limit.
-- **Pivot**: 1 unqualified receipt. Keep the cause unknown and do not run again
-  without a new approval.
-
-Result: [run 51288516012](https://github.com/fyodoriv/agentbrew/actions/runs/51288516012),
-the one approved run, is `complete`. All 9 stages began and completed. `add`
-took 147 ms, `update` 158 ms, `rollback` 130 ms, `release` 14 ms and `remove`
-7 ms. Each assertion stage took under 1 ms. This run did not reproduce the
-timeout, so its cause stays unknown and no repair follows from it. The approval
-is used up.
+controls by name, check the reported test list: a narrower name can match while
+the controls named by a shorter filter are missing.
 
 A test that runs a skill's scripts for real (scaffolds, Copier) gets slow fast.
 `src/skills/new-project-contract.test.ts` shows the fixes:

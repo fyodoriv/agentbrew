@@ -55,7 +55,7 @@ if (stageOutput) {
 
 export default defineConfig({
   define: { __AGENTBREW_CHECKOUT_VERSION__: JSON.stringify(checkoutVersion()) },
-  entry: ["src/cli.ts", "src/project-context-task-backend.ts", "src/storybook-screenshot.ts"],
+  entry: ["src/cli.ts", "src/project-context-task-backend.ts"],
   format: ["esm"],
   target: "node20",
   splitting: false,

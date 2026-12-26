@@ -61,3 +61,5 @@ load helpers
 @test "S27 the usage gap script counts 0 open gaps" { check_story S27; }
 
 @test "S28 a person-checked score shows what 3 skills gain" { check_story S28; }
+
+@test "S29 weekly tokens per merged PR stay at or below 13 million" { check_story S29; }

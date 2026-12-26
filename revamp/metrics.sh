@@ -128,7 +128,7 @@ ghq_patient() {
 # that both numbers match the gauge's METRICS.md row.
 # Pass/pivot decisions are computed from the unrounded reading, never the display
 # value, and sent as success_met / pivot_met.
-GAUGES='stories_green|all|stories|up|28|1
+GAUGES='stories_green|all|stories|up|29|1
 undo_tags_on_origin|S01|repos|up|4|4
 eval_only_commits_28d|S02|commits|down|1|3
 goals_zero_skill_edits_28d|S02|goals|up|1|1

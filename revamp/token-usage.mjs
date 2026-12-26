@@ -140,12 +140,13 @@ function week(end, usage, stats, repos) {
   return { from, through, ...data, calls: count(calls) ? calls : null, meanContext, merged, tokensPerPR, warnings };
 }
 
-const repos = new Set(process.env.REVAMP_TOKEN_REPOS?.trim().split(/\s+/).filter(Boolean));
+const publicRepos = new Set(["fyodoriv/agentbrew", "fyodoriv/dotfiles", "fyodoriv/careerbrew", "tasksmd/tasks.md"]);
+const repos = [...new Set(process.env.REVAMP_TOKEN_REPOS?.trim().split(/\s+/).filter(Boolean))];
 const [usage, recent, prior, dates] = await Promise.all([
   archive(["usage", "daily"], "14d", 0, "--breakdown", "--offline", "--no-sync"),
   archive(["stats"], "7d", 0),
   archive(["stats"], "7d", 7),
-  Promise.all([...repos].map(merges)),
+  repos.every((repo) => publicRepos.has(repo)) ? Promise.all(repos.map(merges)) : [],
 ]);
 const weeks = [week(0, usage, recent, dates), week(7, usage, prior, dates)];
 if (process.argv.includes("--json")) console.log(JSON.stringify(weeks));

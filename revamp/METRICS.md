@@ -330,6 +330,9 @@ Tiles show each gauge by its plain label (the `LABELS` table in `posthog-dashboa
 Set `REVAMP_TOKEN_REPOS` to the space-separated owner/repo identifiers for the
 baseline repositories in your shell. Run `node revamp/token-usage.mjs` or add
 `--json` for the latest week first. Both weeks use complete UTC days.
+Choose from `fyodoriv/agentbrew`, `fyodoriv/dotfiles`, `fyodoriv/careerbrew`
+and `tasksmd/tasks.md`. Any other name makes both merge counts unknown.
+The command skips the entire merge cache and makes no GitHub requests.
 
 AgentsView supplies daily new input, cache writes, cache reads and output.
 Add each once. The agent and model totals are separate views of that sum.

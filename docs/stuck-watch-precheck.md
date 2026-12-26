@@ -58,7 +58,8 @@ history. Leave this chat open or later runs will fail. No chat gets closed.
 
 1. Set `WATCH_ID` to the automation ID and `BOT` to its bot name from
    `orca automations list` and `orca bot list`. Confirm the watch uses
-   `--runs-in new`. A thread destination requires new chats.
+   `--runs-in new`. Skip watches with a thread destination or a custom
+   agent, model or effort. These settings require new chats.
 2. Find the latest completed scheduled run. Check that its chat is still open
    on this bot and is separate from the bot's Home Chat.
 
@@ -83,7 +84,7 @@ orca automations edit "${WATCH_ID:?}" --runs-in "chat:${CHAT_ID:?}"
 
 ```bash
 orca automations runs --id "$WATCH_ID" --limit 100 --json |
-  jq --arg target "${CHAT_ID:?}" '[.result.runs[] | select(.trigger == "scheduled" and .status != "skipped_precheck")][:2]
+  jq --arg target "${CHAT_ID:?}" '[.result.runs[] | select(.trigger == "scheduled" and (.status | startswith("skipped_") | not))][:2]
       | {runs: length, completed: map(select(.status == "completed")) | length,
          chats: map(.chatSessionId) | unique | length,
          onTarget: all(.[]; .chatSessionId == $target)}'

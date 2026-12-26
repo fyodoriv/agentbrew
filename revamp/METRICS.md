@@ -50,7 +50,7 @@ Two events, both content-free:
 
 | Event | Properties | One per |
 |---|---|---|
-| `revamp.story` | `story` (S01…S28), `status` (green, red, incomplete), `green` (true/false) | story, per run |
+| `revamp.story` | `story` (S01…S29), `status` (green, red, incomplete), `green` (true/false) | story, per run |
 | `revamp.gauge` | `story` (S01…S28 or `health`), `name`, `value`, `unit`, `direction` (up = higher is better), `target` (a number or a rule label), `readable`, `success_met` (true/false, numeric targets only), `pivot_met` (true/false, gauges with a documented pivot only) | gauge, per run |
 
 Both carry `run_id` (one per run), `suite_rev` (the suite's commit) and agentbrew's random install id.
@@ -151,6 +151,7 @@ PostHog holds only those five sends (read on 2026-12-13). So the four weeks befo
 | S26 | | `board_uses` (gap G24: real uses in the board trial; reads the day-14 receipt after posts expire; unreadable before day 14 or when the board does not answer) | none | ≥ 10 | < 3: remove the board |
 | S27 | a written limit for each gap turns a dashboard into work | `usage_gaps_open` (`usage-gaps.sh`; a gap that cannot be read counts as open; unreadable when a dashboard or the board does not answer; a removed board, `board-removed` in `decisions.tsv`, is not asked) | 25 of 25 (2026-12-24) | ≤ 0 | > 9 on 8 February 2027: keep the top 5 gaps and close the rest as not worth it |
 | S28 | agentbrew's skills make an agent pass more cases | `skill_gain_points` (whole cases; unreadable until a checked score has 60 cases) | none | ≥ 10 on 60 cases, low end of the 95% interval above 0, by 30 June 2027 (the owner still has to confirm this line) | < 5 on 60 cases: rewrite or remove each skill that gains nothing (the owner still has to confirm this line) |
+| S29 | shorter chats reduce repeated input | weekly tokens per merge in the daily report, story status only in telemetry | about 17 million | ≤ 13 million by 8 February 2027 with both review and gate guards intact | under 10% saved on 18 January 2027 means one short chat per PR |
 
 ## Repo health
 

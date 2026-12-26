@@ -1390,7 +1390,7 @@ describe("memory daemon upgrade guard", () => {
       const reason = rollbackMemoryDaemonUpgrade(
         upgraded.upgradeBackup as string,
         "synthetic failure",
-        undefined,
+        upgraded.upgradeDbBackup,
         wait,
       );
 

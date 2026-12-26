@@ -273,12 +273,17 @@ def turn_on(source: str, sync: bool) -> list[str]:
     purge()
 
     state = load_state()
-    if "startedAt" not in state:
-        # Post times have whole seconds, so the start must not be later than a post in the same second.
-        start = now().replace(microsecond=0)
+    if "startedAt" not in state or "stoppedAt" in state:
+        current = now()
+        start = current.replace(microsecond=0)  # Board posts have whole-second timestamps.
+        stopped_at = state.pop("stoppedAt", None)
+        if stopped_at and "startedAt" in state:
+            stopped = parse_time(stopped_at)
+            state["previousInterval"] = {"startedAt": state["startedAt"], "stoppedAt": stopped.isoformat()}
+            if start <= stopped:
+                start = current  # Do not include posts from a stop in the same second.
         state["startedAt"] = start.isoformat()
         state["baseline"] = session_median(start - dt.timedelta(days=BASELINE_DAYS), start)
-    if state.pop("stoppedAt", None) or not (trial_dir() / "state.json").exists():
         write_atomic(trial_dir() / "state.json", json.dumps(state) + "\n")
     changed = [agent for agent, path in files.items() if set_hook(agent, path, True)]
     if sync:
@@ -481,7 +486,7 @@ def day_14_uses(start: dt.datetime, end: dt.datetime) -> int | None:
     return None
 
 
-def save_day_14_uses(start: dt.datetime, end: dt.datetime, used: int) -> int:
+def save_day_14_uses(start: dt.datetime, end: dt.datetime, used: int, previous: dict | None = None) -> int:
     if end - start != dt.timedelta(days=USAGE_DAYS):
         raise BoardError("expected the complete day-14 board window")
     path = day_14_path(start)
@@ -494,6 +499,10 @@ def save_day_14_uses(start: dt.datetime, end: dt.datetime, used: int) -> int:
         if saved is not None:
             return saved
         receipt = {"startedAt": start.isoformat(), "days": (end - start).days, "used": used}
+        if previous:
+            receipt["previousInterval"] = {
+                key: parse_time(previous[key]).isoformat() for key in ("startedAt", "stoppedAt")
+            }
         replace_file(path, (json.dumps(receipt) + "\n").encode(), 0o600)
         return used
 
@@ -533,7 +542,7 @@ def usage() -> None:
         end = min(limit, stop, current)
         used = measure(conn, start, end)["used"]
     if end >= limit:
-        used = save_day_14_uses(start, end, used)
+        used = save_day_14_uses(start, end, used, state.get("previousInterval"))
     print(used, (end - start).days)
 
 
@@ -581,7 +590,7 @@ def report() -> None:
             used = values["used"]
             done = end >= limit
             if day == USAGE_DAYS and done:
-                used = save_day_14_uses(start, end, used)
+                used = save_day_14_uses(start, end, used, state.get("previousInterval"))
             print(f"\nDay {day}" + ("" if done else " (so far)"))
             print(f"  Useful posts shown at start within a day: {values['shown']}/{values['useful']}")
             print(

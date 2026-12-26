@@ -106,10 +106,10 @@ def entries(url):
     return [row for row in rows if row.get("url") == url]
 
 
-def quiet(command, timeout=None):
+def quiet(command, timeout=None, env=None):
     """Run one reader. Its output can hold private text, so callers keep only numbers."""
     try:
-        return subprocess.run(command, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        return subprocess.run(command, env=env, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return subprocess.CompletedProcess(command, 127, "", "")
 
@@ -139,10 +139,10 @@ def send_overdue_numbers():
             return
 
 
-def usage_gaps():
+def usage_gaps(data_dir):
     """The open gap count and each row's value, from usage-gaps.sh (story S27)."""
     script = os.getenv("REVAMP_GAPS_SCRIPT") or str(Path(__file__).with_name("usage-gaps.sh"))
-    result = quiet(["bash", script], timeout=600)
+    result = quiet(["bash", script], timeout=600, env={**os.environ, "AGENTSVIEW_DATA_DIR": str(data_dir)})
     total, values = None, {}
     if result.returncode == 0:
         for line in result.stdout.splitlines():
@@ -155,9 +155,8 @@ def usage_gaps():
     return total, values
 
 
-def scanned_findings(since):
+def scanned_findings(since, archive):
     """Check coverage and read only finding coordinates in one archive snapshot."""
-    archive = Path.home() / ".agentsview/sessions.db"
     # Match the scanner's date fallback and exclusion of empty or deleted sessions.
     window = """
         s.deleted_at IS NULL AND s.message_count > 0
@@ -186,7 +185,7 @@ def scanned_findings(since):
         return current
 
 
-def new_secret_findings(now):
+def new_secret_findings(now, archive):
     """Return unknown without touching first-seen data when coverage is uncertain."""
     since = (now - datetime.timedelta(days=FINDING_DAYS)).strftime("%Y-%m-%d")
     path = receipt_path().with_name("secret-findings-seen.json")
@@ -195,7 +194,7 @@ def new_secret_findings(now):
         # A stable sibling lock survives replacement of the report's state file.
         with path.with_suffix(".lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            current = scanned_findings(since)
+            current = scanned_findings(since, archive)
             if current is None:
                 return None
             return update_first_seen(path, current, now)
@@ -225,10 +224,13 @@ def update_first_seen(path, current, now):
 def dashboards():
     send_overdue_numbers()
     viewers = {0: 1, 1: 0}.get(quiet(["dotfiles-mac-dashboard", "check"], timeout=60).returncode)
-    total, values = usage_gaps()
+    # Resolve before usage-gaps.sh changes directory so relative overrides agree.
+    home = Path(os.getenv("REVAMP_HOME") or Path.home())
+    data_dir = Path(os.getenv("AGENTSVIEW_DATA_DIR") or home / ".agentsview").absolute()
+    total, values = usage_gaps(data_dir)
     now = datetime.datetime.now(datetime.timezone.utc)
     # G12 cannot be read from a stale archive; a count from it would read low.
-    count, sources = (new_secret_findings(now) if "G12" in values else None) or (None, "")
+    count, sources = (new_secret_findings(now, data_dir / "sessions.db") if "G12" in values else None) or (None, "")
     block = dict(
         viewers_answer=viewers,
         # usage-gaps.sh counts an unreadable row as open, so a silent source would raise the total.

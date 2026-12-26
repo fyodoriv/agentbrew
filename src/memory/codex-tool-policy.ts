@@ -12,7 +12,8 @@ export function missingMemoryToolRules(entry: Record<string, unknown>): Record<s
   const aliases = Object.entries(MEMORY_LEGACY_TOOL_NAMES);
   const deny = aliases.filter(([name, old]) => denied.includes(old) && !denied.includes(name));
   const allow = aliases.filter(
-    ([name, old]) => allowed?.includes(old) && !allowed.includes(name) && !denied.includes(old) && !denied.includes(name),
+    ([name, old]) =>
+      allowed?.includes(old) && !allowed.includes(name) && !denied.includes(old) && !denied.includes(name),
   );
   return {
     ...(deny.length > 0 ? { disabled_tools: [...denied, ...deny.map(([name]) => name)] } : {}),

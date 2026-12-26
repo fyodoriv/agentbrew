@@ -289,7 +289,12 @@ describe("syncMcpServers", () => {
     const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
     const entries = adapter.readEntries(path, "mcp_servers");
     expect(entries.memory).toMatchObject({
-      enabled_tools: ["get_bootstrap_profile", "commit_session_legacy", "get_onboarding_guide", "memory_bootstrap_profile"],
+      enabled_tools: [
+        "get_bootstrap_profile",
+        "commit_session_legacy",
+        "get_onboarding_guide",
+        "memory_bootstrap_profile",
+      ],
       disabled_tools: ["commit_session_legacy", "memory_onboarding_guide", "memory_commit_session"],
     });
     const before = configFiles[path];

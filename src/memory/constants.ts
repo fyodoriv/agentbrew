@@ -8,10 +8,7 @@ export const MEMORY_STDIO_SPEC = "mcp-memory-service[sqlite]==12.9.0" as const;
  * is an older agentbrew job that sync may upgrade, not a foreign one (#2494).
  * Add the previous pin here each time `MEMORY_PINNED_SPEC` changes.
  */
-export const MEMORY_OLDER_PINNED_SPECS: readonly string[] = [
-  "mcp-memory-service[sqlite]==11.7.0",
-  MEMORY_STDIO_SPEC,
-];
+export const MEMORY_OLDER_PINNED_SPECS: readonly string[] = ["mcp-memory-service[sqlite]==11.7.0", MEMORY_STDIO_SPEC];
 
 export const MEMORY_LEGACY_TOOL_NAMES = {
   memory_bootstrap_profile: "get_bootstrap_profile",

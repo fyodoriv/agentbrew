@@ -8,7 +8,8 @@ mkdir "$fixture/home"
 export HOME="$fixture/home" XDG_DATA_HOME="$fixture/data" XDG_CONFIG_HOME="$fixture/config"
 export XDG_CACHE_HOME="$fixture/cache" UV_CACHE_DIR="$fixture/uv-cache"
 export HF_HOME="$fixture/hf" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
-export MCP_MEMORY_ALLOW_HASH_EMBEDDINGS=1
+export MCP_MEMORY_BASE_DIR="$fixture/data" MCP_MEMORY_SQLITE_PATH="$fixture/fixture.sqlite"
+export MCP_MEMORY_STORAGE_BACKEND=sqlite_vec MCP_MEMORY_ALLOW_HASH_EMBEDDINGS=1
 cd "$fixture"
 
 python3 -m venv tools

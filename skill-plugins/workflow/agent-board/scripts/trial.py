@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Install the agent message board, turn it on or off, and report on it.
 
-Usage: trial.py on | off | report   (docs: docs/agent-board.md)
+Usage: trial.py on | off | report | usage   (docs: docs/agent-board.md)
 `agentbrew sync` runs `on` or `off` from the `agentBoard` setting. `hook` is what
 the SessionStart hook runs; it never fails the agent.
 """
@@ -22,6 +22,7 @@ import statistics
 import subprocess
 import sys
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 
 from board import (
@@ -48,6 +49,7 @@ from board import (
 
 HOOK_MARK = "agent-board/trial.py"
 BASELINE_DAYS = 14
+USAGE_DAYS = 14
 CHARS_PER_TOKEN = 4
 WEB_TIMEOUT_SECONDS = 10
 USED_RE = re.compile(r"^\s*used:?\s*#(\d+)\b", re.IGNORECASE)
@@ -456,6 +458,47 @@ def median_line(baseline: dict, sessions: dict[str, int], done: bool) -> str:
     return line + f" ({change:+.0%})  [{word}; remove over +5%]"
 
 
+def day_14_uses(start: dt.datetime) -> int | None:
+    try:
+        data = json.loads((trial_dir() / "day-14.json").read_text())
+    except (OSError, ValueError):
+        return None
+    if isinstance(data, dict) and data.get("startedAt") == start.isoformat():
+        used = data.get("used")
+        if type(used) is int and used >= 0:
+            return used
+    return None
+
+
+def save_day_14_uses(start: dt.datetime, used: int) -> None:
+    if day_14_uses(start) is None:
+        receipt = {"startedAt": start.isoformat(), "used": used}
+        write_atomic(trial_dir() / "day-14.json", json.dumps(receipt) + "\n")
+
+
+def usage() -> None:
+    """Print G24's real uses and elapsed days, using the saved day-14 total."""
+    state = load_state()
+    if not state:
+        raise BoardError("no trial start date")
+    start = parse_time(state["startedAt"])
+    used = day_14_uses(start)
+    if used is not None:
+        print(used, USAGE_DAYS)
+        return
+    current = now()
+    if current - start > dt.timedelta(days=KEEP_DAYS):
+        raise BoardError("the board posts expired before the day-14 use count was saved")
+    stop = parse_time(state["stoppedAt"]) if "stoppedAt" in state else current
+    limit = start + dt.timedelta(days=USAGE_DAYS)
+    end = min(limit, stop, current)
+    with closing(sqlite3.connect(db_path().resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as conn:
+        used = measure(conn, start, end)["used"]
+    if end >= limit:
+        save_day_14_uses(start, used)
+    print(used, (end - start).days)
+
+
 def report() -> None:
     state = load_state()
     if not state or not db_path().is_file():
@@ -466,9 +509,11 @@ def report() -> None:
     try:
         secrets = stored_secrets(conn)
         print(f"Agent board, started {start:%Y-%m-%d}" + (f", stopped {stop:%Y-%m-%d}" if "stoppedAt" in state else ""))
-        for day in (7, 14):
+        for day in (7, USAGE_DAYS):
             if now() - start > dt.timedelta(days=KEEP_DAYS):
                 print(f"\nDay {day}: no verdict. Posts older than {KEEP_DAYS} days are deleted.")
+                if day == USAGE_DAYS and (saved := day_14_uses(start)) is not None:
+                    print(f"  Real uses: {saved}  [saved at day {USAGE_DAYS}]")
                 continue
             limit = start + dt.timedelta(days=day)
             end = min(limit, stop, now())
@@ -479,6 +524,12 @@ def report() -> None:
             share = values["board_tokens"] / tokens if tokens else None
             used = values["used"]
             done = end >= limit
+            if day == USAGE_DAYS and done:
+                saved = day_14_uses(start)
+                if saved is None:
+                    save_day_14_uses(start, used)
+                else:
+                    used = saved
             print(f"\nDay {day}" + ("" if done else " (so far)"))
             print(f"  Useful posts shown at start within a day: {values['shown']}/{values['useful']}")
             print(
@@ -510,6 +561,7 @@ def main(argv: list[str] | None = None) -> int:
     for command in (on, off):
         command.add_argument("--no-sync", action="store_true", help="Set by `agentbrew sync` itself.")
     sub.add_parser("report", help="Print the numbers for day 7 and day 14.")
+    sub.add_parser("usage", help="Print the real-use count and elapsed days for G24.")
     hook = sub.add_parser("hook", help="SessionStart hook (run by the agent).")
     hook.add_argument("--agent", choices=("claude", "codex"), default="claude")
     args = parser.parse_args(argv)
@@ -520,6 +572,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "report":
             report()
+        elif args.command == "usage":
+            usage()
         else:
             sync = not args.no_sync
             for line in turn_on(args.source, sync) if args.command == "on" else turn_off(sync):

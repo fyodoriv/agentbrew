@@ -331,6 +331,36 @@ describe("agent board trial", () => {
     expect(existsSync(join(home, ".config/agentbrew"))).toBe(false);
   });
 
+  it("keeps the day 14 use count after the board posts expire", () => {
+    on();
+    const statePath = join(home, ".config/agentbrew/agent-board/state.json");
+    const receipt = join(home, ".config/agentbrew/agent-board/day-14.json");
+    const state = JSON.parse(readFileSync(statePath, "utf-8"));
+    const startedAt = `${new Date(Date.now() - 15 * 86_400_000).toISOString().slice(0, 19)}+00:00`;
+    writeFileSync(statePath, JSON.stringify({ ...state, startedAt }));
+    say("writer", "a finding in the trial");
+    say("reader", "used: #1 before the cutoff", "answer");
+    expect(sql("update entries set created_at = datetime('now', '-2 days');").status).toBe(0);
+    say("other-reader", "used: #1 after day 14", "answer");
+
+    expect(trial("usage").stdout.trim()).toBe("1 14");
+    expect(JSON.parse(readFileSync(receipt, "utf-8"))).toEqual({ startedAt, used: 1 });
+    expect(sql("delete from entries where kind = 'answer';").status).toBe(0);
+    const late = (command: string) => run("-c", [
+      `import sys; sys.path.insert(0, ${JSON.stringify(SKILL)}); import trial
+trial.now = lambda: trial.parse_time(${JSON.stringify(startedAt)}) + trial.dt.timedelta(days=31)
+sys.exit(trial.main([${JSON.stringify(command)}]))`,
+    ]);
+    expect(late("usage").stdout.trim()).toBe("1 14");
+    expect(late("report").stdout).toContain("Real uses: 1");
+    rmSync(receipt);
+    expect(late("usage").status).toBe(1);
+    expect(existsSync(receipt)).toBe(false);
+    writeFileSync(receipt, JSON.stringify({ startedAt, used: 1 }));
+    rmSync(join(home, ".agent-board/board.db"));
+    expect(late("usage").stdout.trim()).toBe("1 14");
+  });
+
   it("never fails the agent when the board is broken", () => {
     on();
     writeFileSync(join(home, ".agent-board/board.db"), "not a database".repeat(100));

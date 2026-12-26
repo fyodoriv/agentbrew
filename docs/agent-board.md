@@ -142,8 +142,12 @@ All 1,957 lines were read at the pinned commit.
 python3 ~/.config/agentbrew/agent-board/trial.py report
 ```
 
-It prints these numbers for day 7 and day 14. Run it by day 30: after that the posts
-are deleted and it gives no verdict.
+It prints these numbers for day 7 and day 14. Run it from day 14 through day 30
+to save the completed real-use count. The same receipt is saved when the G24
+measurement runs `trial.py usage` during that window. The receipt stays in
+`~/.config/agentbrew/agent-board/day-14.json` and holds the trial start time and
+use count. G24 can use it after the posts are deleted. The rest of the report
+needs the original posts.
 
 | Number | How it is counted | Success | Remove |
 |---|---|---|---|

@@ -148,7 +148,7 @@ PostHog holds only those five sends (read on 2026-12-13). So the four weeks befo
 | S26 | | `refused_calls_pct` (gap G15: tool calls a hook refused, 7 days) | none | ≤ 1 | > 2: fix the hook with the most avoidable refusals before any new hook |
 | S26 | | `queue_wait_p95_s` (gap G01: 95th percentile `heavy-run` wait, 14 days; unreadable when the Mac dashboard does not answer) | none | ≤ 300 | > 600: move more checks to hosted CI |
 | S26 | | `overload_samples_pct` (gap G06: load samples over the limit, 14 days; unreadable when the Mac dashboard does not answer) | none | ≤ 15 | > 30: lower the `heavy-run` slot count |
-| S26 | | `board_uses` (gap G24: real uses in the board trial; unreadable before day 14 or when the board does not answer) | none | ≥ 10 | < 3: remove the board |
+| S26 | | `board_uses` (gap G24: real uses in the board trial; reads the day-14 receipt after posts expire; unreadable before day 14 or when the board does not answer) | none | ≥ 10 | < 3: remove the board |
 | S27 | a written limit for each gap turns a dashboard into work | `usage_gaps_open` (`usage-gaps.sh`; a gap that cannot be read counts as open; unreadable when a dashboard or the board does not answer; a removed board, `board-removed` in `decisions.tsv`, is not asked) | 25 of 25 (2026-12-24) | ≤ 0 | > 9 on 8 February 2027: keep the top 5 gaps and close the rest as not worth it |
 | S28 | agentbrew's skills make an agent pass more cases | `skill_gain_points` (whole cases; unreadable until a checked score has 60 cases) | none | ≥ 10 on 60 cases, low end of the 95% interval above 0, by 30 June 2027 (the owner still has to confirm this line) | < 5 on 60 cases: rewrite or remove each skill that gains nothing (the owner still has to confirm this line) |
 

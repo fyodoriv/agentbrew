@@ -1,23 +1,25 @@
+import { spawnSync } from "node:child_process";
 import {
   closeSync,
-  existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { plan } from "./tasks.mjs";
-import { withWorker } from "./worker.mjs";
+import { captureTree, replayTree } from "./replay.mjs";
+import { plan, tasks } from "./tasks.mjs";
 
 const earliest = Date.parse("2026-12-27T10:00:00-05:00");
 const metrics = ["input", "uncached", "cacheReads", "cacheWrites", "steps", "ms"];
 const number = (n) => Number.isSafeInteger(n) && n >= 0;
-export const slotDirectory = (home) => join(home, ".cache", "agentbrew", "file-tools-trial", "slots");
+export const slotDirectory = () => join(userInfo().homedir, ".cache", "agentbrew", "file-tools-trial", "slots");
 
 export function measure({ usage, num_turns }) {
   const {
@@ -26,7 +28,7 @@ export function measure({ usage, num_turns }) {
     cache_creation_input_tokens: cacheWrites,
   } = usage ?? {};
   if (![uncached, cacheReads, cacheWrites, num_turns].every(number))
-    throw Error("Incomplete usage. Stop and check fresh sign-in.");
+    throw Error("Incomplete usage. Stop and inspect the failed attempt.");
   return { input: uncached + cacheReads + cacheWrites, uncached, cacheReads, cacheWrites, steps: num_turns };
 }
 
@@ -68,9 +70,8 @@ function checkWindow(now) {
 }
 
 // Each exclusive file is a pilot-wide reservation, even if the process dies.
-export function run(home, now, attempt) {
+export function run(dir, now, attempt) {
   checkWindow(now);
-  const dir = slotDirectory(home);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = lstatSync(dir);
   if (!stat.isDirectory() || stat.uid !== process.getuid() || stat.mode & 0o077)
@@ -110,17 +111,73 @@ export function summary(rows) {
   }));
 }
 
+// Only the Git operations use a clean environment. Claude uses the normal Mac login.
+function localGit(cwd, [cmd, ...args]) {
+  return spawnSync(cmd, args, {
+    cwd,
+    encoding: "utf8",
+    timeout: 15000,
+    env: {
+      PATH: "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_DIR: join(cwd, ".git"),
+      GIT_WORK_TREE: cwd,
+    },
+  });
+}
+
+export function attemptTask({ task, tools }, launch = spawnSync) {
+  const [, input, instruction, expected] = tasks.find((t) => t[0] === task);
+  const cwd = mkdtempSync(join(tmpdir(), "file-trial-"));
+  try {
+    if (localGit(cwd, ["git", "init", "-q", "--template="]).status !== 0)
+      throw Error("Cannot initialize the trial repository");
+    writeFileSync(join(cwd, "sample.txt"), `${input}\n`);
+    const args = [
+      "-p",
+      "--model",
+      "claude-sonnet-5-6",
+      "--effort",
+      "medium",
+      "--setting-sources",
+      "",
+      "--strict-mcp-config",
+      "--no-session-persistence",
+      "--output-format",
+      "json",
+    ];
+    if (tools !== "default") args.push("--tools", tools);
+    const start = performance.now();
+    const proc = launch("claude", args, {
+      cwd,
+      encoding: "utf8",
+      timeout: 180000,
+      input: `Edit only sample.txt in this folder. ${instruction} End with a newline. Do not create other files.`,
+    });
+    const ms = Math.round(performance.now() - start);
+    let result;
+    try {
+      result = JSON.parse(proc.stdout);
+    } catch {
+      throw Error("Claude returned no usable JSON report");
+    }
+    if (!lstatSync(join(cwd, ".git")).isDirectory()) throw Error("Trial repository missing");
+    const replayed = replayTree(captureTree(localGit, cwd), `${expected}\n`, result.session_id);
+    const pass =
+      proc.status === 0 && !proc.error && result.is_error === false && result.subtype === "success" && replayed;
+    return { pass, replayed, ms, usage: result.usage, num_turns: result.num_turns };
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
 function main(args) {
   if (!args.length) return console.log(JSON.stringify(plan));
   if (args.length !== 1 || !["--run", "--report"].includes(args[0])) throw Error("Use --run or --report");
-  const home = homedir();
-  const slots = slotDirectory(home);
+  const slots = slotDirectory();
   try {
-    if (args[0] === "--run") {
-      checkWindow(Date.now());
-      if (plan.some((_, i) => !existsSync(join(slots, String(i)))))
-        withWorker((attempt) => run(home, Date.now(), attempt));
-    }
+    if (args[0] === "--run") run(slots, Date.now(), (item) => attemptTask(item));
   } finally {
     const rows = report(slots);
     console.table(rows);

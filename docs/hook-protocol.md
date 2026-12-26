@@ -2525,7 +2525,7 @@ A check on the final file cannot stop an earlier write or undo a read.
 | `verify-before-completion`, native transcript scan | A Bash check can verify work, but shell writes may not trigger the verification reminder |
 | `closeout-before-stop`, `goal-retro-before-stop` | Shell edits may miss the sync reminder. Shell reads of skills may be absent from the retrospective |
 | `async-human-comms-blocks`, templates and goal prompts | Bash can be blocked while waiting. Some steps require Read or Write explicitly |
-| `src/sync/permission-patterns.ts`, drift checks, `agentbrew-manage-permissions` | File permissions do not confine shell reads and writes. Keep secrets and private files outside the worker |
+| `src/sync/permission-patterns.ts`, drift checks, `agentbrew-manage-permissions` | File permissions do not confine shell reads and writes. The Mac pilot has normal worker access and uses only synthetic inputs |
 
 The pilot stages all output in its disposable repository and saves a Git
 tree. The runner lists that tree and reads its blob by tree ID. Only a

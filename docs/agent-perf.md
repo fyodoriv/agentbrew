@@ -485,27 +485,23 @@ Print the schedule without starting an agent.
 node scripts/file-tools/trial.mjs
 ```
 
-Build the disposable Linux image from the Dockerfile alone. Use the
-local Docker engine. The runner gives its Docker client a clean home
-and config, so it needs the default local socket.
+Start the pilot by hand on the Mac **after Sunday, 27 December 2026
+at 10:00 Toronto time**. Use the normal worker sign-in.
 
 ```sh
-docker build -t agentbrew-file-trial - < scripts/file-tools/Dockerfile
+node scripts/file-tools/trial.mjs --run
 ```
 
-After 10:00 Toronto time on 27 December 2026, the coordinator can run
-`node scripts/file-tools/trial.mjs --run` from an interactive terminal.
-The worker has no host mounts. It starts with a read-only root, temporary
-storage, a fresh home and an explicit environment allowlist. It creates
-a Git repository from synthetic input for each attempt. Each invocation
-uses a fresh [Claude configuration directory](https://code.claude.com/docs/en/authentication)
-and one interactive `claude auth login`. The runner checks the login
-method and directory before any model call. If sign-in fails, stop.
-Never copy an existing login. The worker is removed at exit and its
-lifetime is capped at two hours.
+Each attempt runs `claude -p` in a new temporary Git repository with
+synthetic input. The runner passes `--setting-sources ""`,
+`--strict-mcp-config`, `--no-session-persistence` and
+`--output-format json`. The temporary working directory does not
+restrict the worker's access to the rest of the Mac.
 
-All clones under one coordinator account share
-`~/.cache/agentbrew/file-tools-trial/slots`. Keep this directory intact.
+All clones under the same OS account share a limit of 30 attempts in
+`~/.cache/agentbrew/file-tools-trial/slots`. The runner gets the account
+directory from `os.userInfo().homedir`, so changing `$HOME` cannot reset
+the limit. Keep this directory intact.
 An exclusive reservation consumes a slot before each attempt. A rename
 publishes its result. Resume with the same command. Use
 `node scripts/file-tools/trial.mjs --report` to read the table without
@@ -513,7 +509,8 @@ signing in. Unfinished slots count as failed with missing numbers.
 Missing usage prevents a savings claim.
 
 The [Claude CLI](https://code.claude.com/docs/en/cli-reference) runs
-Sonnet at medium effort with default tools, Bash alone or Bash plus Read.
+`claude-sonnet-5-6` at medium effort. The default arm omits `--tools`.
+The other arms use `--tools "Bash"` and `--tools "Bash,Read"`.
 Read keeps image and PDF access. Only text tasks count toward this pilot.
 Order rotates by task. Each attempt gets fresh input and an exact output
 check. The runner requires

@@ -6,7 +6,6 @@ import { join } from "node:path";
 import test from "node:test";
 import { attemptTask, measure, report, run, slotDirectory, summary } from "./trial.mjs";
 
-
 const start = Date.parse("2026-12-27T15:00:00Z");
 const usage = { input_tokens: 5, cache_read_input_tokens: 3, cache_creation_input_tokens: 2 };
 function scratch(t) {
@@ -50,37 +49,53 @@ test("clones share reservations and damaged results never count as savings", (t)
   assert.equal(summary(report(slots))[0].savedPercent, null);
 });
 
-test("changing HOME cannot buy another set of slots", t => {
-  const previous=process.env.HOME;
-  const slots=slotDirectory();
+test("changing HOME cannot buy another set of slots", (t) => {
+  const previous = process.env.HOME;
+  const slots = slotDirectory();
   try {
-    process.env.HOME=scratch(t);
-    assert.equal(slotDirectory(),slots);
-    assert.equal(slots,join(userInfo().homedir,".cache/agentbrew/file-tools-trial/slots"));
-  }finally{
-    if(previous===undefined)delete process.env.HOME;
-    else process.env.HOME=previous;
+    process.env.HOME = scratch(t);
+    assert.equal(slotDirectory(), slots);
+    assert.equal(slots, join(userInfo().homedir, ".cache/agentbrew/file-tools-trial/slots"));
+  } finally {
+    if (previous === undefined) delete process.env.HOME;
+    else process.env.HOME = previous;
   }
 });
 
-test("each arm uses a fresh Git repository and the normal Claude CLI",()=>{
-  const repos=new Set();
-  for (const tools of ["default","Bash","Bash,Read"]){
-    const result=attemptTask({task:"sort",tools},(cmd,args,{cwd,input})=>{
-      assert.equal(cmd,"claude");
-      assert.deepEqual(args,["-p","--model","claude-sonnet-5-6","--effort","medium","--setting-sources","","--strict-mcp-config","--no-session-persistence","--output-format","json",...(tools==="default"?[]:["--tools",tools])]);
-      assert.ok(existsSync(join(cwd,".git")));
-      assert.match(input,/Sort lines/);
-      assert.equal(readFileSync(join(cwd,"sample.txt"),"utf8"),"pear\napple\nfig\n");
+test("each arm uses a fresh Git repository and the normal Claude CLI", () => {
+  const repos = new Set();
+  for (const tools of ["default", "Bash", "Bash,Read"]) {
+    const result = attemptTask({ task: "sort", tools }, (cmd, args, { cwd, input }) => {
+      assert.equal(cmd, "claude");
+      assert.deepEqual(args, [
+        "-p",
+        "--model",
+        "claude-sonnet-5-6",
+        "--effort",
+        "medium",
+        "--setting-sources",
+        "",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--output-format",
+        "json",
+        ...(tools === "default" ? [] : ["--tools", tools]),
+      ]);
+      assert.ok(existsSync(join(cwd, ".git")));
+      assert.match(input, /Sort lines/);
+      assert.equal(readFileSync(join(cwd, "sample.txt"), "utf8"), "pear\napple\nfig\n");
       repos.add(cwd);
-      writeFileSync(join(cwd,"sample.txt"),"apple\nfig\npear\n");
-      return {status:0,stdout:JSON.stringify({session_id:randomUUID(),usage,num_turns:2,is_error:false,subtype:"success"})};
+      writeFileSync(join(cwd, "sample.txt"), "apple\nfig\npear\n");
+      return {
+        status: 0,
+        stdout: JSON.stringify({ session_id: randomUUID(), usage, num_turns: 2, is_error: false, subtype: "success" }),
+      };
     });
-    assert.equal(result.pass,true);
-    assert.equal(result.replayed,true);
+    assert.equal(result.pass, true);
+    assert.equal(result.replayed, true);
   }
-  assert.equal(repos.size,3);
-  for(const repo of repos)assert.equal(existsSync(repo),false);
+  assert.equal(repos.size, 3);
+  for (const repo of repos) assert.equal(existsSync(repo), false);
 });
 
 test("interruption consumes a slot and leaves no invented counters", (t) => {

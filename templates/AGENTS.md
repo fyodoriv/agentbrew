@@ -26,7 +26,7 @@ If a tool with “Report problems and ideas” fails or surprises you, offer onc
 
 ### Fast, safe iterations
 
-Time slow steps. Run affected checks. Key reuse to all inputs and external state without exposing values or guessable hashes. Test invalidation. Unknown inputs need full checks. Keep the required final gate. Confirm background starts. Watch with fail-fast limits. Use the CI fail-fast watcher. Take the shortest safe path.
+Find uncertain paths with `fd` before reading or listing them. Time slow steps. Run affected checks. Key on all inputs and external state without exposing values or guessable hashes. Test invalidation. Unknown inputs need full checks. Keep the required final gate. Confirm starts. Bound waits. Use the CI fail-fast watcher.
 
 ### Git and delivery
 

@@ -489,7 +489,8 @@ appends one JSON line to `~/.cache/agentbrew/hook-decisions.jsonl`.
   live log to `hook-decisions.<today>.<part>.jsonl`. The shell samples about
   one in 50 same-day writes, so the file can briefly exceed 90 MB. Each rotation
   deletes archives with no write for over 30 days. Readers include both
-  archive forms alongside the live log. So
+  archive forms alongside the live log. The hook observation report opens the
+  live log before listing archives and counts each file once during rotation. So
   `hook-false-blocks.sh ready` exits `2` for a week that starts over 30 days
   ago.
 - `HOOK_DECISIONS_LOG` overrides the log path.

@@ -73,12 +73,32 @@ cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=
 ENFORCING = {"block", "warn", "mutate"}
 counts = collections.defaultdict(collections.Counter)
 total = 0
-# The live log and its dated archives, including numbered parts.
-stem = log_path[: -len(".jsonl")] if log_path.endswith(".jsonl") else log_path
-rotated = [path for path in glob.glob(glob.escape(stem) + ".*.jsonl")
-           if re.fullmatch(r"\.\d{4}-\d{2}-\d{2}(\.\d+)?\.jsonl", path[len(stem):])]
-for path in sorted(rotated) + [log_path]:
-  with open(path) as f:
+
+def decision_files():
+    # Keep the original live file open even if a writer renames it mid-report.
+    with open(log_path) as live:
+        stem = log_path[: -len(".jsonl")] if log_path.endswith(".jsonl") else log_path
+        rotated = sorted(glob.glob(glob.escape(stem) + ".*.jsonl"))
+        yield live
+        for path in rotated:
+            if not re.fullmatch(r"\.\d{4}-\d{2}-\d{2}(\.\d+)?\.jsonl", path[len(stem):]):
+                continue
+            try:
+                archive = open(path)
+            except FileNotFoundError:
+                # A writer can prune an archive after the directory listing.
+                continue
+            with archive:
+                yield archive
+
+
+seen = set()
+for f in decision_files():
+    info = os.fstat(f.fileno())
+    identity = (info.st_dev, info.st_ino)
+    if identity in seen:
+        continue
+    seen.add(identity)
     for line in f:
         line = line.strip()
         if not line:

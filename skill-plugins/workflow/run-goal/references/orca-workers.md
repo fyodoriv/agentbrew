@@ -180,10 +180,11 @@ agent starts. For a source checkout, set `worker_profile` to its absolute
 path before the stop-line block. Older installs without the helper keep the
 original launch route. Use only dedicated worker folders. If Git needs an
 ignore rule for `.claude/settings.local.json`, the helper adds it to the
-worker's private Git directory under `info/exclude`. The rule stays after
-restore. Linked worktrees share Git's usual exclude file. The helper uses
-worktree config and a copy of inherited ignore rules there. If worktree
-config is off and Git needs a rule, launch stops before writing settings.
+local Git `info/exclude`. The rule stays after restore. With worktree
+config enabled, linked workers use a private copy of inherited ignore rules.
+Otherwise the helper adds the line once to the shared Git directory's
+`info/exclude` and prints a notice. This covers sibling worktrees on this
+machine and leaves the parent config unchanged. Git never pushes the rule.
 
 - `"$worker_profile" on "$worker_folder"` sets the Claude Code
   [compaction window](https://code.claude.com/docs/en/env-vars) to 200,000

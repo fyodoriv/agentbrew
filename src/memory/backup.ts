@@ -9,6 +9,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { errorMessage } from "../core/errors.js";
@@ -126,20 +127,31 @@ function archiveAndRestoreUpgradeSnapshot(db: string, snapshot: string, archive:
   const staged = join(work, "restore.sqlite");
   // Publish all archive links before taking any of the old names away.
   // A rename replaces the live path, not the inode SQLite still has locked.
-  const move = [
-    "set -eu",
-    'for suffix in -wal -shm ""; do source="$AGENTBREW_ROLLBACK_DB$suffix"; target="$AGENTBREW_ROLLBACK_ARCHIVE$suffix"; if [ -L "$source" ] || [ -e "$target" ] || [ -L "$target" ]; then exit 1; fi; if [ -e "$source" ]; then [ -f "$source" ]; ln "$source" "$target"; fi; done',
-    'rm -f "$AGENTBREW_ROLLBACK_DB-wal" "$AGENTBREW_ROLLBACK_DB-shm"',
-    'mv -f "$AGENTBREW_ROLLBACK_STAGED" "$AGENTBREW_ROLLBACK_DB"',
-  ].join("; ");
+  const move = `
+set -eu
+for suffix in -wal -shm ""; do
+  source="$AGENTBREW_ROLLBACK_DB$suffix"
+  target="$AGENTBREW_ROLLBACK_ARCHIVE$suffix"
+  if [ -L "$source" ] || [ -e "$target" ] || [ -L "$target" ]; then exit 1; fi
+  if [ -e "$source" ]; then
+    [ -f "$source" ]
+    /bin/ln "$source" "$target"
+  fi
+done
+/bin/rm -f "$AGENTBREW_ROLLBACK_DB-wal" "$AGENTBREW_ROLLBACK_DB-shm"
+/bin/mv -f "$AGENTBREW_ROLLBACK_STAGED" "$AGENTBREW_ROLLBACK_DB"
+`;
   try {
     sqliteBackup(snapshot, staged, { exclusive: true });
+    writeFileSync(join(work, "move.sh"), move, { flag: "wx", mode: 0o600 });
+    // SQLite's dot-command parser does not preserve arbitrary shell quoting.
     execFileSync(defaultSqliteBin(), ["-bail", db], {
+      cwd: work,
       input: `.timeout 1000
 PRAGMA locking_mode=EXCLUSIVE;
 BEGIN EXCLUSIVE;
 SELECT count(*) FROM sqlite_master;
-.shell /bin/sh -c '${move}'
+.shell /bin/sh move.sh
 ROLLBACK;
 `,
       env: {

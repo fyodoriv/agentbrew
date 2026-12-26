@@ -1,0 +1,19 @@
+#!/bin/sh
+# S29 opt-in trial. Only the launched process and its children see the limits.
+worker=${1:-}
+if [ "$#" -gt 0 ]; then shift; fi
+case "$worker" in
+  claude)
+    case "${BASH_MAX_OUTPUT_LENGTH:-}" in
+      ''|*[!0-9]*) BASH_MAX_OUTPUT_LENGTH=12000 ;;
+      *) [ "$BASH_MAX_OUTPUT_LENGTH" -le 12000 ] || BASH_MAX_OUTPUT_LENGTH=12000 ;;
+    esac
+    export BASH_MAX_OUTPUT_LENGTH
+    exec claude "$@"
+    ;;
+  codex) exec codex -c tool_output_token_limit=3000 "$@" ;;
+  *)
+    echo "Usage: limited-worker claude|codex [arguments...]" >&2
+    exit 64
+    ;;
+esac

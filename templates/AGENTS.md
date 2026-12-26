@@ -1,10 +1,10 @@
 # Global Agent Context
 
-Edit sources and skill symlink targets from `agentbrew status --verbose`. Preview with `agentbrew sync --dry-run`. Use shared rules for global policy, skills for workflows, overlays for teams, and repo guides for projects. Extend skills first. Link the sole rule owner.
+Find skill sources with `agentbrew status --verbose`. Preview with `agentbrew sync --dry-run`. Use shared rules, workflow skills, overlays, and repo guides. Extend skills first. Link the owner.
 
 ## Shared memory
 
-Hooks load the profile. Without it or its "unavailable" line (OpenCode), call `get_bootstrap_profile`. Use `memory_search` before context decisions and, once, a third fix try, `commit_session_legacy` once at finish. On a memory timeout, retry once. Name failed tools, say "shared memory unavailable", continue from current sources. Run `agentbrew memory doctor`. Deterministic CLI actions may proceed. Keep privacy settings and private records. Date findings; fix stale ones. Recall new saved findings before claiming persistence; an acknowledgment or counter is not proof. Keep deduplication enabled.
+Missing profile (OpenCode): call `memory_bootstrap_profile`. Use `memory_search` before context decisions and, once, a third fix try. Save once with `memory_commit_session`. Only on explicit unknown-tool replies, try `get_bootstrap_profile` or `commit_session_legacy` respectively. On timeout, retry once only for reads. Name failed tools, say "shared memory unavailable", and continue from current sources. Run `agentbrew memory doctor`. Deterministic CLI actions may proceed. Keep privacy settings. Date findings and fix stale ones. Recall new saved findings before claiming persistence because an acknowledgment or counter is not proof. Keep deduplication enabled.
 
 Headless saves need explicit authorization and compatible owner policy. Use the [invocation-only recipe](https://github.com/fyodoriv/agentbrew/blob/main/docs/shared-memory-research.md#headless-session-save). Never persist the grant.
 

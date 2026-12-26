@@ -23,7 +23,7 @@ describe("lastBootstrapServerError", () => {
       [
         "2026-12-20 10:00:00 - server_impl - ERROR - Error in get_bootstrap_profile: older failure",
         "2026-12-20 10:01:00 - server_impl - INFO - unrelated line",
-        "2026-12-20 10:02:00 - server_impl - ERROR - Error in get_bootstrap_profile: Unknown format code 'f' for object of type 'str'",
+        "2026-12-20 10:02:00 - server_impl - ERROR - Error in memory_bootstrap_profile: Unknown format code 'f' for object of type 'str'",
         "2026-12-20 10:03:00 - server_impl - INFO - another unrelated line",
       ].join("\n"),
     );

@@ -1,12 +1,23 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { errorMessage } from "../core/errors.js";
 import { MEMORY_BACKUP_KEEP } from "./constants.js";
 
 export interface SqliteBackupOptions {
   sqliteBin?: string;
+  exclusive?: boolean;
 }
 
 /**
@@ -67,6 +78,97 @@ export function verifySqliteBackup(
   }
 }
 
+/** Compare counts and one row in SQLite. Only the comparison result leaves SQLite. */
+export function verifyUpgradeSnapshot(source: string, snapshot: string): boolean {
+  const path = source.replaceAll("'", "''");
+  const sql = `ATTACH DATABASE '${path}' AS original;
+    SELECT (SELECT count(*) FROM main.memories) = (SELECT count(*) FROM original.memories)
+      AND (SELECT count(*) FROM main.memories WHERE deleted_at IS NULL) =
+          (SELECT count(*) FROM original.memories WHERE deleted_at IS NULL)
+      AND NOT EXISTS (SELECT * FROM (SELECT * FROM original.memories LIMIT 1) EXCEPT SELECT * FROM main.memories);`;
+  return (
+    verifySqliteBackup(snapshot).ok &&
+    execFileSync(defaultSqliteBin(), ["-readonly", "-bail", snapshot, sql], {
+      encoding: "utf8",
+      timeout: 5_000,
+    }).trim() === "1"
+  );
+}
+
+/** Keep SQLite's exclusive lock on the destination through its restore operation. */
+export function restoreUpgradeSnapshot(db: string, snapshot: string, archive?: string): void {
+  if (
+    !lstatSync(db, { throwIfNoEntry: false })?.isFile() ||
+    !lstatSync(snapshot, { throwIfNoEntry: false })?.isFile()
+  ) {
+    throw new Error("the rollback requires regular database and snapshot files");
+  }
+  if (!verifySqliteBackup(snapshot).ok) throw new Error("the saved database copy could not be verified");
+  if (archive) {
+    archiveAndRestoreUpgradeSnapshot(db, snapshot, archive);
+    return;
+  }
+  execFileSync(defaultSqliteBin(), ["-bail", db], {
+    input: `.timeout 1000
+PRAGMA locking_mode=EXCLUSIVE;
+BEGIN EXCLUSIVE;
+SELECT count(*) FROM sqlite_master;
+COMMIT;
+.restore ${JSON.stringify(snapshot)}
+`,
+    timeout: 5_000,
+    stdio: ["pipe", "ignore", "pipe"],
+  });
+}
+
+/** Put the stopped store and its sidecars aside before installing the verified copy. */
+function archiveAndRestoreUpgradeSnapshot(db: string, snapshot: string, archive: string): void {
+  const work = mkdtempSync(join(dirname(db), ".memory-rollback-"));
+  const staged = join(work, "restore.sqlite");
+  // Publish all archive links before taking any of the old names away.
+  // A rename replaces the live path, not the inode SQLite still has locked.
+  const move = `
+set -eu
+for suffix in -wal -shm ""; do
+  source="$AGENTBREW_ROLLBACK_DB$suffix"
+  target="$AGENTBREW_ROLLBACK_ARCHIVE$suffix"
+  if [ -L "$source" ] || [ -e "$target" ] || [ -L "$target" ]; then exit 1; fi
+  if [ -e "$source" ]; then
+    [ -f "$source" ]
+    /bin/ln "$source" "$target"
+  fi
+done
+/bin/rm -f "$AGENTBREW_ROLLBACK_DB-wal" "$AGENTBREW_ROLLBACK_DB-shm"
+/bin/mv -f "$AGENTBREW_ROLLBACK_STAGED" "$AGENTBREW_ROLLBACK_DB"
+`;
+  try {
+    sqliteBackup(snapshot, staged, { exclusive: true });
+    writeFileSync(join(work, "move.sh"), move, { flag: "wx", mode: 0o600 });
+    // SQLite's dot-command parser does not preserve arbitrary shell quoting.
+    execFileSync(defaultSqliteBin(), ["-bail", db], {
+      cwd: work,
+      input: `.timeout 1000
+PRAGMA locking_mode=EXCLUSIVE;
+BEGIN EXCLUSIVE;
+SELECT count(*) FROM sqlite_master;
+.shell /bin/sh move.sh
+ROLLBACK;
+`,
+      env: {
+        ...process.env,
+        AGENTBREW_ROLLBACK_DB: db,
+        AGENTBREW_ROLLBACK_ARCHIVE: archive,
+        AGENTBREW_ROLLBACK_STAGED: staged,
+      },
+      timeout: 5_000,
+      stdio: ["pipe", "ignore", "pipe"],
+    });
+    if (existsSync(staged)) throw new Error("the database files could not be moved aside");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
 /** Safe online backup using sqlite3 `.backup` — mirrors dotfiles-memory.sh. */
 export function sqliteBackup(sourceDb: string, destDb: string, options?: SqliteBackupOptions): void {
   if (!existsSync(sourceDb)) {
@@ -74,16 +176,23 @@ export function sqliteBackup(sourceDb: string, destDb: string, options?: SqliteB
   }
   const sqliteBin = options?.sqliteBin ?? defaultSqliteBin();
   mkdirSync(dirname(destDb), { recursive: true });
-  const tempBackup = join(tmpdir(), `agentbrew-memory-backup-${process.pid}-${Date.now()}`);
-  const staging = `${destDb}.partial.${process.pid}`;
+  const work = mkdtempSync(join(dirname(destDb), ".memory-backup-"));
+  const tempBackup = join(work, "snapshot");
   try {
-    execFileSync(sqliteBin, [sourceDb, `.backup '${tempBackup}'`], { encoding: "utf-8" });
-    copyFileSync(tempBackup, staging);
-    rmSync(destDb, { force: true });
-    copyFileSync(staging, destDb);
+    const backup = `.backup ${JSON.stringify(tempBackup)}`;
+    if (options?.exclusive) {
+      execFileSync(sqliteBin, ["-bail", sourceDb], {
+        input: `.timeout 1000\nPRAGMA locking_mode=EXCLUSIVE;\nBEGIN EXCLUSIVE;\nSELECT count(*) FROM sqlite_master;\nCOMMIT;\n${backup}\n`,
+        timeout: 30_000,
+        stdio: ["pipe", "ignore", "pipe"],
+      });
+    } else {
+      execFileSync(sqliteBin, [sourceDb, backup], { encoding: "utf-8" });
+    }
+    chmodSync(tempBackup, 0o600);
+    renameSync(tempBackup, destDb);
   } finally {
-    rmSync(tempBackup, { force: true });
-    rmSync(staging, { force: true });
+    rmSync(work, { recursive: true, force: true });
   }
 }
 

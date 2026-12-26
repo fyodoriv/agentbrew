@@ -111,8 +111,8 @@ export function enableMemory(state: AgentBrewState, options: { adoptExisting?: b
 }
 
 export function disableMemory(state: AgentBrewState): void {
-  disableMemoryInState(state);
   uninstallMemoryLaunchAgents();
+  disableMemoryInState(state);
 }
 
 export function mergeMemoryPackPaths(state: AgentBrewState, paths: string[]): void {

@@ -1,5 +1,6 @@
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /** Set `once` to remove the lock just before it is read. */
@@ -19,9 +20,16 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 import { MEMORY_PINNED_SPEC } from "./constants.js";
-import { acquireMemoryDbLock, memoryDbBlockReason, memoryPlistPath } from "./db-guard.js";
+import {
+  acquireMemoryDbLock,
+  clearMemoryUpgrade,
+  memoryDbBlockReason,
+  memoryPlistPath,
+  recordMemoryUpgrade,
+} from "./db-guard.js";
 import { invokeMemory, invokeMemoryMaintenance } from "./invoke.js";
-import { memoryDbLockPath } from "./paths.js";
+import { createFetchMemoryMcpClient } from "./mcp-client.js";
+import { defaultMemoryDbPath, memoryDbLockPath } from "./paths.js";
 
 // A binary that always exits 0, so a result that is not blocked means it ran.
 const RUNS = { memoryBin: "true" };
@@ -42,6 +50,7 @@ function holdLock(pid: number): void {
 afterEach(() => {
   rmSync(memoryPlistPath(), { force: true });
   rmSync(memoryDbLockPath(), { force: true });
+  clearMemoryUpgrade();
 });
 
 describe("database guard (#2494)", () => {
@@ -51,24 +60,83 @@ describe("database guard (#2494)", () => {
     expect(invokeMemory(["check-db"], RUNS).ok).toBe(true);
   });
 
+  it.each([false, true])("blocks an existing unmarked database with plist present: %s", (installed) => {
+    const db = defaultMemoryDbPath();
+    mkdirSync(dirname(db), { recursive: true });
+    writeFileSync(db, "synthetic store");
+    try {
+      if (installed) installJobWithPin(MEMORY_PINNED_SPEC);
+      expect(invokeMemory(["check-db"], RUNS)).toMatchObject({
+        blocked: true,
+        stderr: "Run `agentbrew memory upgrade` before opening this existing store with memory service 14.x.",
+      });
+    } finally {
+      rmSync(db, { force: true });
+    }
+  });
+
+  it("does not reuse the marker when a different database takes the same path", () => {
+    const db = defaultMemoryDbPath();
+    mkdirSync(dirname(db), { recursive: true });
+    try {
+      writeFileSync(db, "synthetic approved store");
+      recordMemoryUpgrade(homedir());
+      expect(invokeMemory(["check-db"], RUNS).ok).toBe(true);
+      renameSync(db, `${db}.original`);
+      writeFileSync(db, "synthetic replacement store");
+      expect(invokeMemory(["check-db"], RUNS).blocked).toBe(true);
+    } finally {
+      rmSync(db, { force: true });
+      rmSync(`${db}.original`, { force: true });
+    }
+  });
+
+  it("refuses loopback HTTP calls to an unmarked store with a current plist", async () => {
+    installJobWithPin(MEMORY_PINNED_SPEC);
+    const db = defaultMemoryDbPath();
+    mkdirSync(dirname(db), { recursive: true });
+    writeFileSync(db, "synthetic store");
+    try {
+      const fetchImpl = vi.fn<typeof fetch>();
+      const client = createFetchMemoryMcpClient({ fetchImpl });
+      await expect(client.callRenamedTool("memory_commit_session", {})).rejects.toThrow("agentbrew memory upgrade");
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally {
+      rmSync(db, { force: true });
+    }
+  });
+
   it.each(["maintain", "check-db", "dashboard"])("does not run %s when the job has another pin", (command) => {
     installJobWithPin("mcp-memory-service[sqlite]==11.7.0");
     const result = invokeMemory([command], RUNS);
     expect(result).toMatchObject({ ok: false, blocked: true, stdout: "" });
-    expect(result.stderr).toContain("agentbrew sync");
+    expect(result.stderr).toContain("agentbrew memory upgrade");
   });
 
   it("keeps maintenance blocked without a check-db fallback, and still stops the dashboard", () => {
     installJobWithPin("mcp-memory-service[sqlite]==11.7.0");
     expect(invokeMemoryMaintenance(RUNS)).toMatchObject({ blocked: true, command: "maintain" });
     expect(invokeMemory(["stop-dashboard"], RUNS).ok).toBe(true);
-    expect(memoryDbBlockReason()).toContain(MEMORY_PINNED_SPEC);
+    expect(memoryDbBlockReason()).toContain("agentbrew memory upgrade");
   });
 
   it("does not run while another live process holds the lock", () => {
     holdLock(process.ppid);
     expect(invokeMemory(["check-db"], RUNS)).toMatchObject({ ok: false, blocked: true });
     expect(acquireMemoryDbLock()).toBeUndefined();
+  });
+
+  it("uses the same store lock with a different XDG_STATE_HOME", () => {
+    const original = memoryDbLockPath();
+    holdLock(process.ppid);
+    try {
+      vi.stubEnv("XDG_STATE_HOME", join(homedir(), "another-state-directory"));
+      expect(memoryDbLockPath()).toBe(original);
+      expect(invokeMemory(["check-db"], RUNS).blocked).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(original, { force: true });
+    }
   });
 
   it("takes a lock that vanishes while it is read", () => {

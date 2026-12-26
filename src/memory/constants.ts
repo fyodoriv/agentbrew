@@ -1,12 +1,22 @@
 /** Pinned upstream memory service spec for managed installations. */
-export const MEMORY_PINNED_SPEC = "mcp-memory-service[sqlite]==12.9.0" as const;
+export const MEMORY_PINNED_SPEC = "mcp-memory-service[sqlite]==14.1.0" as const;
+/** Stdio installs do not have the managed daemon's backup gate. */
+export const MEMORY_STDIO_SPEC = "mcp-memory-service[sqlite]==12.9.0" as const;
 
 /**
  * Older pins that agentbrew itself shipped. An installed job with one of them
  * is an older agentbrew job that sync may upgrade, not a foreign one (#2494).
  * Add the previous pin here each time `MEMORY_PINNED_SPEC` changes.
  */
-export const MEMORY_OLDER_PINNED_SPECS: readonly string[] = ["mcp-memory-service[sqlite]==11.7.0"];
+export const MEMORY_OLDER_PINNED_SPECS: readonly string[] = ["mcp-memory-service[sqlite]==11.7.0", MEMORY_STDIO_SPEC];
+
+export const MEMORY_LEGACY_TOOL_NAMES = {
+  memory_bootstrap_profile: "get_bootstrap_profile",
+  memory_commit_session: "commit_session_legacy",
+  memory_onboarding_guide: "get_onboarding_guide",
+  memory_quarantine_list: "get_quarantined_memories",
+  memory_quarantine_release: "unquarantine_memory",
+} as const;
 
 /**
  * Python version uvx uses for the memory service. Without a pin, uvx picks the
@@ -43,6 +53,8 @@ export const MEMORY_DAEMON_ENVIRONMENT = {
   MCP_EMBEDDING_MODEL: "all-MiniLM-L6-v2",
   // Upstream picks CoreML first on a Mac. It keeps GBs of heap as input shapes vary (#2671).
   MCP_MEMORY_ONNX_PROVIDERS: "CPUExecutionProvider",
+  // The v14 core list omits the five renamed tool names.
+  MCP_MEMORY_TOOL_PROFILE: "full",
   MCP_BOOTSTRAP_ENABLED: "true",
   MCP_BOOTSTRAP_MAX_TOKENS: "1536",
   MCP_CONSOLIDATION_ENABLED: "true",
@@ -64,6 +76,7 @@ export const MEMORY_DAEMON_ENVIRONMENT_ADDED_LATER: readonly string[] = [
   "MCP_BOOTSTRAP_ENABLED",
   "MCP_BOOTSTRAP_MAX_TOKENS",
   "MCP_MEMORY_ONNX_PROVIDERS",
+  "MCP_MEMORY_TOOL_PROFILE",
   "UV_CACHE_DIR",
 ];
 

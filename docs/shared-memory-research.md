@@ -44,7 +44,7 @@ authorize a new data transfer or enable an account feature.
 
 ## Headless session save
 
-Headless `codex exec` can complete memory reads while `commit_session_legacy`
+Headless `codex exec` can complete memory reads while `memory_commit_session`
 is blocked: a write needs approval, but the invocation's approval policy is
 `never`. Successful bootstrap and recall do not prove write permission. This
 approval failure is distinct from a failed memory transport.
@@ -65,15 +65,16 @@ and its content. It is an invocation-only exception, not a persistent setting:
 
    ```bash
    codex exec --sandbox read-only \
-     -c 'mcp_servers.memory.tools.commit_session_legacy.approval_mode="approve"' \
-     'Save only the explicitly authorized session record with commit_session_legacy; report the actual result.'
+     -c 'mcp_servers.memory.tools.memory_commit_session.approval_mode="approve"' \
+     'Save only the explicitly authorized session record with memory_commit_session; report the actual result.'
    ```
 
    This is a shape example, not authorization to run a model or write memory.
    Keep the invocation's existing `never` approval policy, read-only filesystem,
    tool allowlists, other MCP settings and owner denials unchanged. Do not add
    this override to `config.toml`, an Agentfile, a profile or agentbrew state.
-   A different configured server ID needs its matching key. This CLI recipe
+   If the server advertises `commit_session_legacy`, use that name in both
+   places. A different configured server ID needs its matching key. This CLI recipe
    supports bare IDs that match `[A-Za-z0-9_-]+`. For an unsupported server ID,
    stop and require version-specific validation. Do not guess quoted CLI keys,
    rename the server or substitute a plugin-scoped path.
@@ -102,6 +103,52 @@ installed Codex version. If the key is unsupported or policy still blocks the
 save, stop and report that boundary. Use an authorized interactive approval
 path when available; do not weaken policy or silently switch to another writer.
 
+## Upgrade to memory service 14.1.0
+
+The managed daemon sets `MCP_MEMORY_TOOL_PROFILE=full`.
+The v14 default groups session tools and omits quarantine and onboarding from
+discovery. Reconnect clients after the upgrade to refresh their tool lists.
+The 14.1.0 pin also includes the dashboard security fix released in 13.6.0.
+See [GHSA-89fp-vjff-8j6v](https://github.com/doobidoo/mcp-memory-service/security/advisories/GHSA-89fp-vjff-8j6v).
+
+| Tool in 14.1.0 | Tool in 12.9.0 |
+| --- | --- |
+| `memory_bootstrap_profile` | `get_bootstrap_profile` |
+| `memory_commit_session` | `commit_session_legacy` |
+| `memory_onboarding_guide` | `get_onboarding_guide` |
+| `memory_quarantine_list` | `get_quarantined_memories` |
+| `memory_quarantine_release` | `unquarantine_memory` |
+
+Arguments stay the same. Use the name your server advertises. The CLI and
+startup hook try the old name after an explicit unknown-tool answer. Agentbrew
+generates the ChatGPT and Claude Desktop context files from the shared rules
+template, so both get the same instructions.
+
+The catalog stdio entry stays on 12.9.0. To upgrade, use the managed daemon
+and its backup checks. Codex applies deny rules after allow rules. Sync carries
+per-tool approval overrides to the new names and keeps the stricter mode.
+An approval-only wrapper keeps its opt-out from native HTTP migration.
+An upgrade waits while a Codex memory entry has unmatched rules. For a custom entry,
+add the corresponding rules using the table. Restart Codex and run `agentbrew memory upgrade` again.
+[Codex configuration reference](https://developers.openai.com/codex/config-reference)
+
+Run `agentbrew memory upgrade` with the stand-alone memory clients closed.
+Upgrade and rollback hold the lock beside the database and the legacy lock
+in the current state folder.
+The command verifies counts and reads one record back from a new snapshot
+before saving the matching plist as a new pair and starting the new job.
+The service gets 120 seconds and one final MCP probe. On failure the command
+keeps the current database and sidecars under `failed-upgrade-<time>.sqlite`
+and prints that recovery path before reporting the result of restoring the
+verified pair. If you need to
+roll back, keep a copy of new records and run `agentbrew memory rollback --confirm`.
+The command waits for the new process to exit and SQLite to have exclusive
+access before restoring the snapshot. It stops with recovery steps if access
+is blocked.
+
+See the [upstream release notes](https://github.com/doobidoo/mcp-memory-service/blob/v14.1.0/CHANGELOG.md)
+and [tool profile guide](https://github.com/doobidoo/mcp-memory-service/blob/v14.1.0/docs/migration/v14-tool-profiles.md).
+
 ## Profile at session start
 
 The hook `session-memory-profile` loads the profile into each new Claude Code
@@ -109,7 +156,7 @@ and Codex chat, so the agent makes no tool call for it. It also runs after a
 clear or a compaction, which drop the earlier text.
 
 - It runs only when `state.yaml` has `memory.enabled: true`.
-- It asks the loopback server for `get_bootstrap_profile`, with one retry.
+- It asks the loopback server for `memory_bootstrap_profile`, with one retry.
   Each try has 0.8 s, so a hung server delays the start by under 2 s.
 - It passes at most 3,000 characters, marked as saved notes, not instructions.
 - With no profile, the chat gets one line: shared memory unavailable.
@@ -123,7 +170,7 @@ clear or a compaction, which drop the earlier text.
 
 OpenCode does not read `SessionStart` output, and Codex runs the hook only
 after you trust it in `/hooks`. A chat with no profile and no line calls
-`get_bootstrap_profile` itself, as the shared rule says.
+the advertised bootstrap tool itself, as the shared rule says.
 
 To turn the hook off, add `session-memory-profile` under `disabled:` in the
 machine overlay.
@@ -131,11 +178,11 @@ machine overlay.
 ## Doctor bootstrap check
 
 `agentbrew memory doctor` passes `bootstrap_profile` only when
-`get_bootstrap_profile` returns a real profile header (the upstream Claude or
+the bootstrap tool returns a real profile header (the upstream Claude or
 Kiro formatter). These answers fail the check, and doctor exits 1:
 
 - a tool result with `isError: true`;
-- an unknown-tool answer, such as `{"error": "Unknown tool: get_bootstrap_profile"}`;
+- an unknown-tool answer for both supported names;
 - error text or any other text without a profile header;
 - the "Bootstrap disabled" and "No data available yet." fallbacks.
 
@@ -143,7 +190,7 @@ The doctor detail says which failure it is:
 
 - "Bootstrap disabled": the job has no `MCP_BOOTSTRAP_ENABLED=true`. Run `agentbrew sync`.
 - "No data available yet.": the server raised while it built the profile.
-  Upstream catches the error, logs `Error in get_bootstrap_profile: ...` and
+  Upstream catches the error, logs `Error in memory_bootstrap_profile: ...` and
   hides it from the client. Doctor reads the newest such line from
   `mcp-memory.err.log` in the agentbrew logs folder and prints it.
 - Anything else: `disabled or unavailable`.

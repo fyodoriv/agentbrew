@@ -57,6 +57,11 @@ describe("classifyMemoryDaemonPlist", () => {
     expect(shape(withoutEnvKey("MCP_MEMORY_ONNX_PROVIDERS"))).toBe("older");
   });
 
+  it("advertises the full tool list and upgrades a plist without a profile", () => {
+    expect(plist().EnvironmentVariables).toHaveProperty("MCP_MEMORY_TOOL_PROFILE", "full");
+    expect(shape(withoutEnvKey("MCP_MEMORY_TOOL_PROFILE"))).toBe("older");
+  });
+
   it("upgrades a plist whose job still uses the shared uv cache", () => {
     expect(shape(withoutEnvKey("UV_CACHE_DIR"))).toBe("older");
   });

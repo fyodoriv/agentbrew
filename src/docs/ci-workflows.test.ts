@@ -77,6 +77,7 @@ describe("hosted workflows", () => {
       "ci.yml": ["pull_request", "push", "schedule", "workflow_dispatch"],
       "macos-nightly.yml": ["schedule", "workflow_dispatch"],
       "macos-rerun.yml": ["workflow_run"],
+      "memory-pin-upgrade.yml": ["pull_request"],
       "oss-readiness.yml": ["pull_request", "push", "workflow_dispatch"],
       "pr-lint.yml": ["pull_request"],
       "pr-vision-trace.yml": ["workflow_dispatch"],

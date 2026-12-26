@@ -10,8 +10,8 @@ export type MemoryRoundTrip = { ok: true } | { ok: false; step: "store" | "recal
 
 /**
  * Prove that the memory service saves: store, recall and delete one synthetic
- * record. It touches no other record. After any failure the stored record is
- * deleted again, and its ID is named unless the delete is confirmed. The detail
+ * record. It touches no other record. Cleanup makes at most one delete attempt
+ * and names its record ID when the service cannot confirm deletion. The detail
  * can hold only server error text and that record's ID.
  */
 export async function probeMemoryRoundTrip(
@@ -37,11 +37,13 @@ export async function probeMemoryRoundTrip(
   };
   const result = await attempt().catch((error) => failed(errorMessage(error).slice(0, 300)));
   if (result.ok || !id) return result;
-  // "Not found" resolves too, so only a throw is a failed delete.
-  const deleteFailed = await client.memoryDelete(id).then(
-    () => false,
-    () => true,
-  );
-  if (!deleteFailed && !(await found().catch(() => false))) return result;
-  return { ...result, detail: `${result.detail}. Synthetic record ${id} may still be there` };
+  if (result.step !== "delete") {
+    try {
+      await client.memoryDelete(id);
+      if (!(await found())) return result;
+    } catch {
+      // The service may have accepted the delete even though it did not confirm.
+    }
+  }
+  return { ...result, detail: `${result.detail}. Synthetic record ${id} may still be there (cleanup not sure)` };
 }

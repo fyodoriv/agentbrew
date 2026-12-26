@@ -540,7 +540,9 @@ than 100 jobs is read alone with `gh run view`. On GitHub.com, up to 25 live PRs
 in the same repository also share a query for their heads and checks
 ([#2828](https://github.com/fyodoriv/agentbrew/issues/2828)). Saved results belong
 to the head returned with the checks. A watch stops when it detects that the
-PR moved to a new head. A head with more than one page leaves later batches.
+PR moved to a new head. Only a complete `#pr-changed <head>` response signals
+that move. A check with that name still counts toward the result.
+A head with more than one page leaves later batches.
 Single PR watches, paginated checks, and ambiguous rows use `gh pr checks`.
 Before a watch reports green, the confirming read must start after the full
 pause. The batch follows

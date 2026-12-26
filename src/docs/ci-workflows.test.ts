@@ -113,6 +113,7 @@ describe("hosted workflows", () => {
     expect(text).not.toMatch(/^concurrency:/m);
     expect(text).toContain("    concurrency:\n      group: preregistration-");
     expect(text).toContain("github.event.pull_request.number || format('run-{0}', github.run_id)");
+    expect(text).toMatch(/group: preregistration-.*github\.event\.action/);
     expect(text).toContain("      cancel-in-progress: true");
   });
 

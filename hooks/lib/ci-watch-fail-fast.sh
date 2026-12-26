@@ -25,7 +25,8 @@
 #   Watchers of one user share their reads (#2825), in the private folder
 #   CI_WATCH_CACHE_DIR (default ~/.cache/agentbrew/ci-watch). A watcher takes a
 #   saved answer that is younger than its pause and new to it. Runs of one
-#   repository are read with one GraphQL query. The folder holds job names,
+#   repository, or several watched PRs on GitHub.com, share one GraphQL read.
+#   The folder holds job names,
 #   states, IDs and links: no token and no log text.
 #   PR mode on github.com also listens for check suite events (gh event
 #   listen): while checks are pending, an event starts the next read at once,
@@ -171,7 +172,8 @@ open_share() {
   (umask 077 && mkdir -p "$root/$key") 2>/dev/null || return 0
   [ -O "$root" ] && [ ! -L "$root" ] && chmod 700 "$root" 2>/dev/null || return 0
   find "$root" -type f -mtime +0 \( -name 'run-*.snap' -o -name 'run-*.meta' -o -name 'run-*.want' \
-    -o -name 'run-*.tmp' -o -name 'pr-*.snap' -o -name 'pr-*.tmp' -o -name 'pr-*.listen.*' -o -name events-limit -o -name owner \) -exec rm -f {} + 2>/dev/null
+    -o -name 'run-*.tmp' -o -name 'pr-*.snap' -o -name 'pr-*.tmp' -o -name 'pr-*.listen.*' -o -name 'pr-*.want.*' \
+    -o -name events-limit -o -name owner \) -exec rm -f {} + 2>/dev/null
   SHARE="$root/$key"
   SHARE_ROOT="$root"
 }
@@ -397,6 +399,95 @@ read_checks() {
      ((.link | select(. != "")) // "-"), .state] | @tsv'
 }
 
+# One file per live PR watcher. Multiple watchers of one PR need one alias.
+PR_WANT=""
+register_pr() {
+  [ -n "$SHARE" ] && [ "${API_HOST:-${GH_HOST:-github.com}}" = github.com ] || return 0
+  [[ "$TARGET" =~ ^[1-9][0-9]{0,8}$ ]] || return 0
+  PR_WANT="$SHARE/pr-$TARGET.want.$$"
+  (umask 077 && : >"$PR_WANT") 2>/dev/null || PR_WANT=""
+}
+
+pr_aliases() {
+  local want pr pid seen=" $TARGET " count=1 aliases="p$TARGET:pullRequest(number:$TARGET){...WatchedPR}"
+  for want in "$SHARE"/pr-*.want.*; do
+    [ -f "$want" ] || continue
+    pr="${want##*/pr-}"; pid="${pr##*.}"; pr="${pr%.want.*}"
+    [[ "$pr" =~ ^[1-9][0-9]{0,8}$ && "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+    kill -0 "$pid" 2>/dev/null || continue
+    [[ "$seen" != *" $pr "* ]] || continue
+    seen="$seen$pr "
+    aliases="$aliases p$pr:pullRequest(number:$pr){...WatchedPR}"
+    count=$((count + 1))
+    [ "$count" -lt 25 ] || break
+  done
+  [ "$count" -gt 1 ] || return 1
+  printf '%s' "$aliases"
+}
+
+query_prs() {
+  # shellcheck disable=SC2016 # These are GraphQL variables.
+  api_read graphql -f owner="${API_REPO%/*}" -f name="${API_REPO#*/}" -f query='
+    query($owner: String!, $name: String!) {
+      repository(owner: $owner, name: $name) { '"$1"' }
+    }
+    fragment WatchedPR on PullRequest {
+      number headRefOid
+      commits(last: 1) {
+        nodes { commit { oid statusCheckRollup {
+          contexts(first: 100) {
+            pageInfo { hasNextPage }
+            nodes {
+              __typename
+              ... on StatusContext { context state targetUrl }
+              ... on CheckRun {
+                name status conclusion startedAt detailsUrl
+                checkSuite { workflowRun { event workflow { name } } }
+              }
+            }
+          }
+        } } }
+      }
+    }' -q "$2"
+}
+
+read_prs() {
+  local aliases filter out line pr head current="" current_head="" rows="" own=""
+  if [ -z "$PR_WANT" ] || [ -z "$SHARE" ] || ! aliases="$(pr_aliases)" ||
+     ! filter="$(cat "$(dirname "$0")/ci-watch-pr-rows.jq" 2>/dev/null)"; then
+    read_checks
+    return
+  fi
+  if ! out="$(query_prs "$aliases" "$filter")"; then
+    limited "$out" && { printf '%s\n' "$out"; return 1; }
+    die_if_unreachable "$out$(cat "$GH_ERR")"
+    : >"$GH_ERR"
+    read_checks
+    return
+  fi
+  # All rows for one PR are contiguous. Publish peer results under the head
+  # returned with the checks. An old watch never supplies its own cache key
+  # for a peer or uses batched rows for a head it did not resolve.
+  while IFS= read -r line; do
+    pr="${line%%$'\t'*}"
+    if [ "$pr" != "$current" ] && [ -n "$rows" ]; then
+      if [ "$current" = "$TARGET" ]; then
+        [ "$current_head" != "$PR_HEAD" ] || own="$rows"
+      else
+        save_answer "$SHARE/pr-$current-$current_head.snap" "${stamp:-0}" "$$.$RANDOM.$current" "$rows"
+      fi
+      rows=""
+    fi
+    [[ "$pr" =~ ^[1-9][0-9]{0,8}$ ]] || continue
+    line="${line#*$'\t'}"; head="${line%%$'\t'*}"
+    [[ "$head" =~ ^[[:alnum:]]+$ ]] || continue
+    current="$pr"; current_head="$head"
+    rows="${rows:+$rows$'\n'}${line#*$'\t'}"
+  done <<<"$out"$'\nend'
+  if [ -z "$own" ]; then read_checks; return; fi
+  printf '%s\n' "$own"
+}
+
 # A saved answer counts while it is younger than the pause. After an event it
 # counts when its read started after the event arrived. A pull request answer
 # is saved for the head that this watch started on: a watch of a new head never
@@ -409,8 +500,9 @@ snapshot() {
   [ -n "$LAST_ID" ] || first=1
   [ -z "$WOKE_AT" ] || age="@$WOKE_AT"
   if [ "$MODE" = pr ]; then
+    [ -z "$PR_WANT" ] || (umask 077 && : >"$PR_WANT") 2>/dev/null || PR_WANT=""
     [[ "$PR_HEAD" =~ ^[[:alnum:]]+$ ]] || SHARE=""
-    share_read "$SHARE/pr-$TARGET-$PR_HEAD.snap" "$SHARE/pr-$TARGET-$PR_HEAD.lock" "$age" "$LAST_ID" "$first" read_checks
+    share_read "$SHARE/pr-$TARGET-$PR_HEAD.snap" "$SHARE/prs.lock" "$age" "$LAST_ID" "$first" read_prs
   elif [ -z "$NODE" ]; then
     share_read "$SHARE/run-$TARGET.snap" "$SHARE/runs.lock" "$age" "$LAST_ID" "$first" view_run
   else
@@ -517,7 +609,7 @@ free_subscription() {
   fi
   GH_HOST=github.com gh event subscription delete "$SUBSCRIPTION" >/dev/null 2>&1
 }
-trap 'stop_listener; free_subscription; clear_watch; rm -f "$GH_ERR" ${EVENTS:+"$EVENTS"}' EXIT
+trap 'stop_listener; free_subscription; clear_watch; rm -f "$GH_ERR" ${EVENTS:+"$EVENTS"} ${PR_WANT:+"$PR_WANT"}' EXIT
 
 START=$SECONDS
 
@@ -673,6 +765,7 @@ if [ "$MODE" = run ]; then
     watch_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || watch_dir=""
   fi
 else
+  register_pr
   read_with_backoff gh pr view "$TARGET" --repo "$REPO" --json headRefOid -q .headRefOid || GH_OUTPUT=""
   PR_HEAD="$GH_OUTPUT"
   RECEIPT="pr=$TARGET head=$GH_OUTPUT"

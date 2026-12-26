@@ -14,7 +14,7 @@ cat >"$ROOT/bin/gh" <<'FAKE'
 #!/bin/bash
 # One line per call: a query has many lines. A case with its own clock also
 # gets the time of each call.
-[ ! -f "$FIX/now" ] || cat "$FIX/now" >>"$FIX/call-times"
+[ ! -f "$FIX/now" ] || printf '%s\t%s\n' "$(cat "$FIX/now")" "$1" >>"$FIX/call-times"
 echo "${*//$'\n'/ }" >>"$FIX/calls"
 # `gh event listen`: $FIX/listen holds "fail", "event" or "quiet". Without the
 # file this gh has no such command. "limit": the account has no free place for a
@@ -797,35 +797,48 @@ sleep() {
   SECONDS=$((SECONDS + $1))
 }
 CLOCK
+simulate_watches() { # target number prefix
+  local prefix="$1" n running=10 pid got pids=()
+  mkdir -p "$FIX/sleepers"
+  echo 1000000 >"$FIX/now"
+  echo 10 >"$FIX/live"
+  for n in 0 1 2 3 4 5 6 7 8 9; do
+    env -u BASH_ENV -u ENV -u GH_REPO -u GH_HOST FIX="$FIX" PATH="$ROOT/sim:$ROOT/bin:$PATH" BASH_ENV="$ROOT/sim.sh" \
+      bash "$SCRIPT" --repo o/r --interval 20 --timeout 2000 "$prefix$((n % 5))" >"$FIX/out-$n" 2>&1 &
+    pids+=($!)
+  done
+  # A watcher that ended no longer holds the clock.
+  while [ "$running" -gt 0 ]; do
+    running=0
+    for pid in "${pids[@]}"; do ! kill -0 "$pid" 2>/dev/null || running=$((running + 1)); done
+    echo "$running" >"$FIX/live.new" && mv "$FIX/live.new" "$FIX/live"
+    /bin/sleep 0.1
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid"; got=$?
+    [ "$got" = 124 ] || { echo "FAIL shared: a watcher exited $got, want 124"; FAIL=1; }
+  done
+}
 fresh shared
-mkdir -p "$FIX/sleepers"
-echo 1000000 >"$FIX/now"
-echo 10 >"$FIX/live"
 echo "{\"status\":\"queued\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-1.json"
-pids=()
-for n in 0 1 2 3 4 5 6 7 8 9; do
-  env -u BASH_ENV -u ENV -u GH_REPO -u GH_HOST FIX="$FIX" PATH="$ROOT/sim:$ROOT/bin:$PATH" BASH_ENV="$ROOT/sim.sh" \
-    bash "$SCRIPT" --repo o/r --interval 20 --timeout 2000 "123456$((n % 5))" >"$FIX/out-$n" 2>&1 &
-  pids+=($!)
-done
-# A watcher that ended no longer holds the clock.
-running=10
-while [ "$running" -gt 0 ]; do
-  running=0
-  for pid in "${pids[@]}"; do ! kill -0 "$pid" 2>/dev/null || running=$((running + 1)); done
-  echo "$running" >"$FIX/live.new" && mv "$FIX/live.new" "$FIX/live"
-  /bin/sleep 0.1
-done
-for pid in "${pids[@]}"; do
-  wait "$pid"; got=$?
-  [ "$got" = 124 ] || { echo "FAIL shared: a watcher exited $got, want 124"; FAIL=1; }
-done
+simulate_watches 123456
 # Count the first 30 minutes only. Near its time-out each watcher makes its own
 # last pause, as long as the real seconds it took, so the ends are not alike.
 reads="$(awk '$1 <= 1001800 { n++ } END { print n + 0 }' "$FIX/call-times")"
 [ "$reads" -le 30 ] || { echo "FAIL shared: $reads calls for 10 watchers, want at most 30"; FAIL=1; }
 echo "shared: $reads calls for 10 watchers on 5 runs in 30 unchanged minutes"
 [ -z "$(find "$FIX/cache" -perm -040 -o -perm -004)" ] || { echo "FAIL shared: the folder is open to others"; FAIL=1; }
+
+fresh prvolume
+share="$FIX/cache/ci-watch-shared/github.com/o/r"
+mkdir -p "$share"
+echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+# Start the measurement with all PRs watched, as on a steady polling round.
+for pr in 1370 1371 1372 1373 1374; do touch "$share/pr-$pr.want.$$"; done
+simulate_watches 137
+reads="$(awk '$1 <= 1001800 && $2 != "event" { n++ } END { print n + 0 }' "$FIX/call-times")"
+[ "$reads" -le 30 ] || { echo "FAIL PR volume: $reads calls for 10 watchers, want at most 30"; FAIL=1; }
+echo "PR volume: $reads API calls for 10 watchers on 5 PRs in 30 unchanged minutes"
 
 # A dead reader does not block: its lock is taken over.
 fresh deadreader
@@ -874,6 +887,48 @@ echo "PR batch: $((head_reads + check_reads)) API calls for 10 PRs ($head_reads 
   echo "FAIL PR batch: expected one GraphQL checks query for the 10 PRs"
   FAIL=1
 }
+
+fresh prbatchred
+share="$FIX/cache/ci-watch-shared/github.com/o/r"
+mkdir -p "$share"
+touch "$share/pr-1374.want.$$"
+cat >"$FIX/rollup-1373.json" <<'JSON'
+{"number":1373,"headRefOid":"abc123","commits":{"nodes":[{"commit":{"oid":"abc123","statusCheckRollup":{
+  "contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
+    {"__typename":"CheckRun","name":"retry","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-25T11:00:00Z"},
+    {"__typename":"CheckRun","name":"retry","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-25T12:00:00Z"},
+    {"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","startedAt":"2026-12-25T12:01:00Z"},
+    {"__typename":"StatusContext","context":"required-status","state":"FAILURE","targetUrl":"https://example.com/check"},
+    {"__typename":"CheckRun","name":"optional","status":"COMPLETED","conclusion":"NEUTRAL"}
+  ]}
+}}}]}}
+JSON
+run_case "first failure in a batched PR" 1 "FAILED: required-status" "!FAILED: retry" "1 job(s) still running" -- 1373
+[ "$(grep -c '^api -i graphql .*pullRequest(number:' "$FIX/calls")" = 1 ] && ! grep -q '^pr checks ' "$FIX/calls" || {
+  echo "FAIL batched PR failure: the watcher did not use one batched read"; FAIL=1
+}
+
+# An incomplete first page cannot give a green or hide a failure on page two.
+fresh prbatchpage
+share="$FIX/cache/ci-watch-shared/github.com/o/r"
+mkdir -p "$share"
+touch "$share/pr-1374.want.$$"
+jq '.commits.nodes[0].commit.statusCheckRollup.contexts.pageInfo.hasNextPage = true' \
+  "$ROOT/prbatchred/rollup-1373.json" >"$FIX/rollup-1373.json"
+echo "[$(chk page-two fail 22)]" >"$FIX/checks-1.json"
+run_case "batched PR with another page" 1 "FAILED: page-two" "!FAILED: required-status" -- 1373
+[ "$(grep -c '^pr checks ' "$FIX/calls")" = 1 ] || { echo "FAIL batched PR pagination: want one full read"; FAIL=1; }
+
+# A batch from a different head cannot be published as the requested head.
+fresh prbatchhead
+share="$FIX/cache/ci-watch-shared/github.com/o/r"
+mkdir -p "$share"
+touch "$share/pr-1374.want.$$"
+jq '.headRefOid = "newhead" | .commits.nodes[0].commit.oid = "newhead"' \
+  "$ROOT/prbatchred/rollup-1373.json" >"$FIX/rollup-1373.json"
+echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+run_case "batched PR with a changed head" 124 "timed out" "!FAILED:" -- --timeout 0 1373
+[ "$(grep -c '^pr checks ' "$FIX/calls")" = 1 ] || { echo "FAIL batched PR head: want one fresh read"; FAIL=1; }
 
 # A failed read is not saved.
 fresh notsaved

@@ -346,11 +346,12 @@ describe("agent board trial", () => {
     expect(trial("usage").stdout.trim()).toBe("1 14");
     expect(JSON.parse(readFileSync(receipt, "utf-8"))).toEqual({ startedAt, used: 1 });
     expect(sql("delete from entries where kind = 'answer';").status).toBe(0);
-    const late = (command: string) => run("-c", [
-      `import sys; sys.path.insert(0, ${JSON.stringify(SKILL)}); import trial
+    const late = (command: string) =>
+      run("-c", [
+        `import sys; sys.path.insert(0, ${JSON.stringify(SKILL)}); import trial
 trial.now = lambda: trial.parse_time(${JSON.stringify(startedAt)}) + trial.dt.timedelta(days=31)
 sys.exit(trial.main([${JSON.stringify(command)}]))`,
-    ]);
+      ]);
     expect(late("usage").stdout.trim()).toBe("1 14");
     expect(late("report").stdout).toContain("Real uses: 1");
     rmSync(receipt);

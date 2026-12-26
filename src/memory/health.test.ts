@@ -51,10 +51,10 @@ describe("memory doctor", () => {
     const { probeMemoryBootstrapProfile } = await import("./mcp-client.js");
     // Upstream 12.9.0 and 13.6.0 catch the error and answer with this text.
     const hidden = "=== BEHAVIORAL PROFILE (v1) ===\n\nNo data available yet.\n=== END PROFILE ===";
-    const fetchImpl = async () =>
-      new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: hidden }] } }), {
-        status: 200,
-      });
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      const { id } = JSON.parse(String(init?.body));
+      return Response.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: hidden }] } });
+    };
     const report = await runMemoryDoctor({
       mcpHealthy: async () => true,
       toolsListHealthy: async () => true,

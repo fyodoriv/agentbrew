@@ -379,7 +379,7 @@ describe("syncMcpServers", () => {
     };
     enableMemoryInState(state);
     const path = expandHome("~/.codex/config.toml");
-    const before = '[mcp_servers.mcpm_memory]\ncommand = "mcpm"\nargs = ["run", "memory"]\n' + approval + "\n";
+    const before = `[mcp_servers.mcpm_memory]\ncommand = "mcpm"\nargs = ["run", "memory"]\n${approval}\n`;
     configFiles[path] = before;
     mockExistsSync.mockReturnValue(true);
     mockWritableConfigFiles();

@@ -16,8 +16,18 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 vi.mock("../core/launchctl.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../core/launchctl.js")>()),
   launchdTargetsThisHome: () => true,
-  // The only spawnProbe call that reaches this mock is plutil.
-  spawnProbe: vi.fn((_command: string, args: string[]) => fakePlutil(args)),
+  spawnProbe: vi.fn((command: string, args: string[]) =>
+    command === "/usr/bin/curl"
+      ? {
+          status: 0,
+          stdout: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { protocolVersion: "2025-06-18", serverInfo: { name: "memory" } },
+          }),
+        }
+      : fakePlutil(args),
+  ),
   probeLaunchctl: vi.fn((args: string[]) => ({ status: args[0] === "getenv" ? 0 : 113, stdout: "" })),
   runLaunchctl: vi.fn((args: string[]) => {
     if (args[0] === "print") throw new Error("fixture job not loaded");
@@ -933,7 +943,7 @@ describe("memory daemon upgrade guard", () => {
     /** The job an 11.7.0 install runs: the given pin, no tokenizers pin. */
     function installPinnedJob(pin: string, withBackup: boolean): string {
       installOlderJob(withBackup);
-      const old = older().replace(MEMORY_PINNED_SPEC, pin);
+      const old = older().replace(MEMORY_STDIO_SPEC, pin);
       writeFileSync(plist, old);
       vi.mocked(probeLaunchctl).mockImplementation((args) => {
         if (args[0] !== "print") return { status: 0, stdout: "" };
@@ -1177,6 +1187,7 @@ describe("memory daemon upgrade guard", () => {
       const probe = vi.mocked(spawnProbe).getMockImplementation();
       const launchd = vi.mocked(runLaunchctl).getMockImplementation();
       let startedNewJob = false;
+      let probedUnderLock = false;
       vi.mocked(runLaunchctl).mockImplementation((args, options) => {
         if (args[0] === "load" && args[1] === plist && readFileSync(plist, "utf8").includes(MEMORY_PINNED_SPEC)) {
           startedNewJob = true;
@@ -1184,12 +1195,16 @@ describe("memory daemon upgrade guard", () => {
         }
         return launchd?.(args, options) ?? "";
       });
-      vi.mocked(spawnProbe).mockImplementation((command, args, timeout) =>
-        command === "/usr/bin/curl" ? { status: 7, stdout: "" } : probe?.(command, args, timeout),
-      );
+      vi.mocked(spawnProbe).mockImplementation((command, args, timeout) => {
+        if (command !== "/usr/bin/curl") return probe?.(command, args, timeout);
+        probedUnderLock =
+          lockIsHeld() && guard.memoryUpgradeStartAuthorized(homedir()) && !guard.memoryUpgradeRecorded();
+        return { status: 7, stdout: "" };
+      });
       try {
         const result = upgradeMemoryLaunchAgents({ processWait: wait });
         expect(startedNewJob).toBe(true);
+        expect(probedUnderLock).toBe(true);
         expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
         expect(result.reason).toContain("did not answer MCP within 30 s");
         expect(result.reason).toContain("the previous database and memory job were restored");
@@ -1197,7 +1212,9 @@ describe("memory daemon upgrade guard", () => {
         expect(readFileSync(plist, "utf8")).toBe(old);
         expect(guard.memoryUpgradeRecorded()).toBe(false);
         expect(lockIsHeld()).toBe(false);
-        const rows = execFileSync("sqlite3", [defaultMemoryDbPath(), "SELECT COUNT(*) FROM memories;"], { encoding: "utf8" });
+        const rows = execFileSync("sqlite3", [defaultMemoryDbPath(), "SELECT COUNT(*) FROM memories;"], {
+          encoding: "utf8",
+        });
         expect(rows.trim()).toBe("1");
       } finally {
         if (probe) vi.mocked(spawnProbe).mockImplementation(probe);
@@ -1229,19 +1246,23 @@ describe("memory daemon upgrade guard", () => {
       ]);
     }
 
-    it("never replaces a rollback pair with the same snapshot name", () => {
+    it.each([true, false])("never replaces an existing rollback plist (has database: %s)", (hasDb) => {
       const old = installPinnedJob(OLD_PIN, true);
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
         vi.setSystemTime(new Date("2030-01-01T00:00:00.000Z"));
         const name = "pre-upgrade-2030-01-01T00-00-00-000Z.sqlite";
         const snapshot = join(defaultMemoryBackupsDir(), name);
-        writeCopy(name, 2);
+        if (hasDb) writeCopy(name, 2);
         writeFileSync(`${snapshot}.plist`, "existing synthetic rollback plist");
-        const before = readFileSync(snapshot);
+        const before = hasDb ? readFileSync(snapshot) : undefined;
 
-        expect(upgradeMemoryLaunchAgents()).toMatchObject({ installed: false, upgradeBlocked: true });
-        expect(readFileSync(snapshot)).toEqual(before);
+        expect(upgradeMemoryLaunchAgents()).toMatchObject({
+          installed: false,
+          upgradeBlocked: true,
+          reason: expect.stringContaining("the backup of the stopped database could not be verified"),
+        });
+        expect(hasDb ? readFileSync(snapshot) : existsSync(snapshot)).toEqual(before ?? false);
         expect(readFileSync(`${snapshot}.plist`, "utf8")).toBe("existing synthetic rollback plist");
         expect(readFileSync(plist, "utf8")).toBe(old);
       } finally {

@@ -1363,6 +1363,14 @@ printed, and labels only an issue created in the last 10 minutes. It tells the
 agent when it skips one, or when a create printed no URL. Bypass:
 `HOOK_BYPASS_ISSUE_WORK_MACHINE_LABEL=1`.
 
+### Foreground waits
+
+When `poll-loop-hint` refuses a long foreground wait, no step in that
+call ran. Run setup first and check the result. Start the wait separately
+with `run_in_background: true`. Use the fail-fast watcher for CI.
+Check the result before starting dependent work. A short local readiness
+check can use a tool timeout of at most 60 seconds.
+
 ### Background test suites
 
 The opt-in `background-suite-fail-fast` hook requires a limit when a Bash

@@ -487,7 +487,9 @@ careerbrew_stub() { # mode: restic | no-restic -> careerbrew-native backup creat
 [ "$1 $2" = "backup create" ] || exit 1
 [ "$(cat "$FIX/careerbrew-mode")" = restic ] || { echo "backup written"; exit 0; }
 [ "$(cat "${CAREERBREW_HOME:?}/sample.txt")" = "revamp backup fixture" ] || exit 1
-restic --json backup "$CAREERBREW_HOME/sample.txt"
+recorder="$(command -v restic)"
+# The native adapter passes only the password-file variable to restic.
+env -i RESTIC_PASSWORD_FILE="$RESTIC_PASSWORD_FILE" "$recorder" --json backup "$CAREERBREW_HOME/sample.txt"
 EOF
   mkdir -p "$CAREERBREW/target/release"
   mv "$T/bin/careerbrew-native" "$CAREERBREW/target/release/careerbrew-native"

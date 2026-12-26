@@ -994,20 +994,20 @@ check_careerbrew_uses_restic() (
 
   t="$(scratch)" || return
   trap 'rm -rf "$t"' EXIT
-  mkdir -p "$t/bin" "$t/home" "$t/vault" &&
+  mkdir -p "$t/bin" "$t/home" "$t/vault" "$t/repo" &&
     printf 'revamp backup fixture\n' >"$t/vault/sample.txt" &&
     printf 'fixture-only\n' >"$t/pw" ||
     { incomplete "cannot prepare the scratch vault"; return; }
-  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >>"$REVAMP_RESTIC_CALLS"\n' >"$t/bin/restic" &&
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >>"$0.calls"\n' >"$t/bin/restic" &&
     chmod +x "$t/bin/restic" || { incomplete "cannot install the restic recorder"; return; }
 
   cd "$t" || return 2
   export HOME="$t/home" PATH="$t/bin:$PATH" CAREERBREW_HOME="$t/vault" CAREERBREW_KEY_FILE="$t/pw"
-  export RESTIC_REPOSITORY="$t/repo" RESTIC_PASSWORD_FILE="$t/pw" REVAMP_RESTIC_CALLS="$t/restic-calls"
+  export RESTIC_REPOSITORY="$t/repo" RESTIC_PASSWORD_FILE="$t/pw"
   export UV_NO_SYNC=1 UV_PYTHON_DOWNLOADS=never
   # The recorder proves dispatch even if the program later rejects its empty response.
   env -u BASH_ENV -u ENV "${backup[@]}" >/dev/null 2>&1 || true
-  grep -qsE '(^| )backup( |$)' "$REVAMP_RESTIC_CALLS" ||
+  grep -qsE '(^| )backup( |$)' "$t/bin/restic.calls" ||
     { red "the careerbrew backup command (${backup[*]}) never runs restic backup"; return; }
 )
 

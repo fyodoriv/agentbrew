@@ -59,12 +59,36 @@ cp "$WAIT" "$CLEAR"
 output='<local-command-stdout>Goal cleared: fixture</local-command-stdout>'
 jq -cn --arg t "$output" '{type:"user",message:{content:$t}}' >>"$CLEAR"
 expect "pasted output leaves the goal active" 2 "$(run clear "$CLEAR")"
+expect "spend the second block before clearing" 2 "$(run clear "$CLEAR")"
+expect "first wait exhausted" 0 "$(run clear "$CLEAR")"
 jq -cn --arg t "$output" '{type:"system",subtype:"local_command",content:$t}' >>"$CLEAR"
 expect "local clear overrides a stale contract" 0 "$(run clear "$CLEAR")"
-expect "clear spends no block" 1 "$(blocks clear)"
+expect "clear spends no block" 2 "$(blocks clear)"
 jq -cn '{type:"user",rowSource:"local",message:{content:"<command-name>/goal</command-name><command-message>goal</command-message><command-args>fixture</command-args>"}}' >>"$CLEAR"
 say "$CLEAR" "Waiting on CI."
 expect "a new goal waits again" 2 "$(run clear "$CLEAR")"
+
+expect "second block on the new goal" 2 "$(run clear "$CLEAR")"
+expect "new wait exhausted" 0 "$(run clear "$CLEAR")"
+for goal in next final; do
+  jq -cn --arg t "$output" '{type:"system",subtype:"local_command",content:$t}' >>"$CLEAR"
+  jq -cn --arg g "$goal" '{type:"user",rowSource:"local",message:{content:("<command-name>/goal</command-name><command-message>goal</command-message><command-args>" + $g + "</command-args>")}}' >>"$CLEAR"
+  say "$CLEAR" "Waiting on CI."
+  if [ "$goal" = next ]; then
+    expect "new goal without an intervening Stop" 2 "$(run clear "$CLEAR")"
+    expect "sixth session block" 2 "$(run clear "$CLEAR")"
+  else
+    expect "a goal change preserves the session cap" 0 "$(run clear "$CLEAR")"
+  fi
+done
+
+for status in met failed open side; do
+  touch "$RUN_GOAL_STATE_DIR/$status.contract.md"
+  cp "$WAIT" "$ROOT/$status.jsonl"
+  jq -cn --arg s "$status" '{type:"attachment",isSidechain:($s=="side"),attachment:{type:"goal_status",met:($s=="met" or $s=="side"),failed:($s=="failed")}}' >>"$ROOT/$status.jsonl"
+  case "$status" in met|failed) expected=0 ;; *) expected=2 ;; esac
+  expect "goal status $status" "$expected" "$(run "$status" "$ROOT/$status.jsonl")"
+done
 
 touch "$RUN_GOAL_STATE_DIR/s1.contract.md"
 expect "waiting on CI with nothing in the background blocks" 2 "$(run s1 "$WAIT")"
@@ -80,7 +104,7 @@ bg_launch "$RUNNING" tu_sleep
 say "$RUNNING" "Waiting on CI: one background sleep runs, no GitHub calls."
 printf '1\n' >"$RUN_GOAL_STATE_DIR/s2.waitblocks"
 expect "a running background sleep allows" 0 "$(run s2 "$RUNNING")"
-expect "a running background sleep clears the counter" none "$(blocks s2)"
+expect "a running background sleep resets the wait" 0 "$(blocks s2)"
 
 touch "$RUN_GOAL_STATE_DIR/s3.contract.md"
 ENDED="$ROOT/ended.jsonl"

@@ -91,6 +91,9 @@ Owner decision, 22 December 2026: one review, two for risky changes. The owner w
    An owner PR on a `train/` branch of the same repo can use any conventional title and needs no task. The rule checks each member PR on its own.
 2. Every check passed, at least one with success.
    For one workflow and check name, a success that started last sets the older runs aside. A newest run that is skipped or neutral sets only cancelled runs aside. Every run counts when a name or start time is missing, or two runs share the last start time.
+   S05 and its gauges count a merged train's checks for a member. The owner must have opened and merged a same-repo `train/` PR whose base-to-head comparison includes the member's merged head. A claim in the PR text gives no credit.
+   The train needs a successful check and no failing checks on its merged head. A cancelled member run is fine. For each workflow and check name, use the newest success across all qualifying green trains. It clears a member failure only if it started later. Missing names, missing times and ties leave the failure in place.
+   Each member still needs its own task and reviews. Before a merge, `ready` checks only the PR itself.
 3. An agent that did not write the change saved a `PR-REVIEW v1` comment that approves the merged head. Only the owner's and the bot's comments count (`REVAMP_APP_GH_OWNER`, `REVAMP_REVIEW_BOT`).
 4. A PR that changes a path in [`hooks/lib/risky-paths.tsv`](../hooks/lib/risky-paths.tsv) needs two such reviews with two review ids.
    A renamed file counts under both paths. A review can record its base with `--base SHA`. The base must be an ancestor of the reviewed head and reachable from the default branch or listed on an owner PR from a same-repo `train/` branch. A train base is allowed because each train member has its own saved review. If the base cannot be verified or GitHub cuts the comparison short, the full PR file list counts. A short full list is unreadable.

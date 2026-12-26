@@ -22,7 +22,7 @@ PRs merge on the [hosted full gate](docs/ci.md#the-hosted-full-gate-is-the-merge
 |---|---|
 | Install | `bash scripts/worktree-deps.sh` |
 | Run the CLI from source | `npm run dev -- <command>` |
-| Tests, for agents | Push: hosted CI runs them. The [`block-local-tests`](docs/ci.md) hook, when on, blocks the three rows below. |
+| Tests, for agents | Push: CI runs them. The rows below can be blocked ([why](docs/ci.md)). |
 | One test file | `npx vitest run src/path/file.test.ts` |
 | Tests for the diff (not a folder) | `npm test` (`vitest related`) |
 | All tests | `npm run test:all` |

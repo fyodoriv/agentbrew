@@ -25,6 +25,8 @@ setup() {
   export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.com
   export GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.com
   export REVAMP_APPS="$T/apps" REVAMP_HOME="$T/home" REVAMP_REF=HEAD
+  export REVAMP_CAREERBREW="$T/apps/careerbrew" REVAMP_SETTINGS="$T/home/.config/revamp/settings.env"
+  export REVAMP_BACKUP_CMD=""
   export REVAMP_APP_GH_OWNER=fixture REVAMP_GH_REPOS="fixture/one" REVAMP_TASKS_APPS="app1"
   export REVAMP_MANIFEST="$T/manifest.tsv" REVAMP_DECISIONS="$T/decisions.tsv"
   export REVAMP_LAUNCHD_SNAPSHOT="$T/launchd-before-M7.tsv" REVAMP_DEFAULTS_JSON="$T/defaults.json"
@@ -481,15 +483,20 @@ scaffold_fixture() { # mode: copier | own-renderer -> the new-project scaffold s
   else printf '#!/bin/bash\nmkdir -p "$1" && echo "hello fixture" >"$1/README.md"\n' >"$f"; fi
 }
 
-careerbrew_stub() { # mode: restic | no-restic -> careerbrew-native backup create
+careerbrew_stub() { # mode: restic | no-restic | snapshots -> careerbrew-native backup create
   echo "$1" >"$T/careerbrew-mode"
   stub careerbrew-native <<'EOF'
 [ "$1 $2" = "backup create" ] || exit 1
-[ "$(cat "$FIX/careerbrew-mode")" = restic ] || { echo "backup written"; exit 0; }
+mode="$(cat "$FIX/careerbrew-mode")"
+[ "$mode" != no-restic ] || { echo "backup written"; exit 0; }
 [ "$(cat "${CAREERBREW_HOME:?}/sample.txt")" = "revamp backup fixture" ] || exit 1
 recorder="$(command -v restic)"
 # The native adapter passes only the password-file variable to restic.
-env -i RESTIC_PASSWORD_FILE="$RESTIC_PASSWORD_FILE" "$recorder" --json backup "$CAREERBREW_HOME/sample.txt"
+if [ "$mode" = snapshots ]; then
+  exec env -i RESTIC_PASSWORD_FILE="$RESTIC_PASSWORD_FILE" "$recorder" snapshots --tag backup
+fi
+exec env -i RESTIC_PASSWORD_FILE="$RESTIC_PASSWORD_FILE" "$recorder" \
+  --no-cache --repo "$RESTIC_REPOSITORY" --json backup "$CAREERBREW_HOME/sample.txt"
 EOF
   mkdir -p "$CAREERBREW/target/release"
   mv "$T/bin/careerbrew-native" "$CAREERBREW/target/release/careerbrew-native"
@@ -3155,6 +3162,8 @@ EOF
 }
 
 @test "backup retirement: the native backup leaves the checkout Python link alone" {
+  [ "$CAREERBREW" = "$T/apps/careerbrew" ]
+  [ "$REVAMP_SETTINGS" = "$T/home/.config/revamp/settings.env" ]
   restic_stub good; careerbrew_stub restic
   mkdir -p "$CAREERBREW/.venv/bin"
   ln -s /fixture/original-python "$CAREERBREW/.venv/bin/python"
@@ -3181,6 +3190,20 @@ EOF
   echo 'Command::new("restic")' >"$T/apps/careerbrew/crates/vault/src/backup.rs"
   run story_S15
   [ "$status" -eq 1 ]; [[ "$output" == *"never runs restic backup"* ]]
+}
+
+@test "backup retirement: a snapshots tag named backup is red" {
+  restic_stub good; careerbrew_stub snapshots
+  run check_careerbrew_uses_restic
+  [ "$status" -eq 1 ]
+  [ "$output" = "RED: the careerbrew command never runs restic backup" ]
+}
+
+@test "backup retirement: a missing override prints a fixed label" {
+  BACKUP_CMD="$T/no-such-backup fixture-argument"
+  run check_careerbrew_uses_restic
+  [ "$status" -eq 1 ]
+  [ "$output" = "RED: no careerbrew backup entry point" ]
 }
 
 @test "backup retirement: a launcher without a native binary is incomplete" {

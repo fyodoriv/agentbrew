@@ -86,7 +86,7 @@ DEFAULTS_REAPPLY="${REVAMP_DEFAULTS_REAPPLY:-$DOTFILES/bin/dotfiles-defaults-rea
 # Folder tiles bin/setup-dock puts in the Dock today; X13 must keep them.
 read -r -a DOCK_FOLDERS <<<"${REVAMP_DOCK_FOLDERS:-/Applications ~/apps ~/Downloads}"
 GITLEAKS_CONFIG="${REVAMP_GITLEAKS_CONFIG:-$DOTFILES/.gitleaks.toml}"
-BACKUP_CMD="${REVAMP_BACKUP_CMD:-careerbrew backup create}"
+BACKUP_CMD="${REVAMP_BACKUP_CMD:-}"
 MEMORY_SERVICE_SRC="${REVAMP_MEMORY_SERVICE_SRC:-}"
 # Mac rollback re-applies the tagged dotfiles with these chezmoi arguments.
 CHEZMOI_ROLLBACK_ARGS="${REVAMP_CHEZMOI_ROLLBACK_ARGS-"--exclude=scripts"}"
@@ -980,15 +980,36 @@ check_restic_roundtrip() {
 # The careerbrew backup command itself must run restic. A recording restic first
 # on PATH notes each call; the run happens in a scratch home, so no real data moves.
 # A host BASH_ENV (or ENV) can put the real restic back in front, so drop both.
-check_careerbrew_uses_restic() {
-  command -v "${BACKUP_CMD%% *}" >/dev/null 2>&1 || { red "no careerbrew backup entry point ($BACKUP_CMD)"; return; }
+check_careerbrew_uses_restic() (
   local t
-  t="$(scratch)" || return; mkdir -p "$t/bin" "$t/home"; printf 'fixture-only\n' >"$t/pw"
-  printf '#!/bin/bash\necho "$*" >>"%s/restic-calls"\n' "$t" >"$t/bin/restic"; chmod +x "$t/bin/restic"
-  # shellcheck disable=SC2086  # the entry point carries its arguments
-  (cd "$t" && export HOME="$t/home" PATH="$t/bin:$PATH" RESTIC_REPOSITORY="$t/repo" RESTIC_PASSWORD_FILE="$t/pw"; env -u BASH_ENV -u ENV $BACKUP_CMD >/dev/null 2>&1)
-  grep -qsE '(^| )backup( |$)' "$t/restic-calls" || { red "the careerbrew backup command ($BACKUP_CMD) never runs restic backup"; return; }
-}
+  local -a backup
+  if [ -n "$BACKUP_CMD" ]; then
+    read -r -a backup <<<"$BACKUP_CMD"
+    [ "${#backup[@]}" -gt 0 ] && command -v "${backup[0]}" >/dev/null 2>&1 \
+      || { red "no careerbrew backup entry point ($BACKUP_CMD)"; return; }
+  else
+    backup=("$CAREERBREW/target/release/careerbrew-native" backup create)
+    [ -x "${backup[0]}" ] || { incomplete "native careerbrew binary is missing; build it before running X09"; return; }
+  fi
+
+  t="$(scratch)" || return
+  trap 'rm -rf "$t"' EXIT
+  mkdir -p "$t/bin" "$t/home" "$t/vault" &&
+    printf 'revamp backup fixture\n' >"$t/vault/sample.txt" &&
+    printf 'fixture-only\n' >"$t/pw" ||
+    { incomplete "cannot prepare the scratch vault"; return; }
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >>"$REVAMP_RESTIC_CALLS"\n' >"$t/bin/restic" &&
+    chmod +x "$t/bin/restic" || { incomplete "cannot install the restic recorder"; return; }
+
+  cd "$t" || return 2
+  export HOME="$t/home" PATH="$t/bin:$PATH" CAREERBREW_HOME="$t/vault" CAREERBREW_KEY_FILE="$t/pw"
+  export RESTIC_REPOSITORY="$t/repo" RESTIC_PASSWORD_FILE="$t/pw" REVAMP_RESTIC_CALLS="$t/restic-calls"
+  export UV_NO_SYNC=1 UV_PYTHON_DOWNLOADS=never
+  # The recorder proves dispatch even if the program later rejects its empty response.
+  env -u BASH_ENV -u ENV "${backup[@]}" >/dev/null 2>&1 || true
+  grep -qsE '(^| )backup( |$)' "$REVAMP_RESTIC_CALLS" ||
+    { red "the careerbrew backup command (${backup[*]}) never runs restic backup"; return; }
+)
 
 # -- X11: commit-msg hook.
 check_commit_msg_hook() (

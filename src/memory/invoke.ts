@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { homedir } from "node:os";
 import { MEMORY_UVX_ARGS } from "./constants.js";
 import { acquireMemoryDbLock, installedMemoryJobUvCacheDir, MEMORY_DB_BUSY, memoryDbBlockReason } from "./db-guard.js";
 import { memoryChildEnvironment } from "./memory-environment.js";
@@ -54,23 +55,24 @@ const blockedResult = (stderr: string): MemoryInvokeResult => ({
  * when the installed job has the same pin and no other process holds the lock.
  */
 export function invokeMemory(args: string[], options?: MemoryInvokeOptions): MemoryInvokeResult {
-  if (args[0] === "stop-dashboard") return spawnMemory(args, options);
-  const release = acquireMemoryDbLock();
+  const home = options?.env?.HOME || homedir();
+  if (args[0] === "stop-dashboard") return spawnMemory(args, home, options);
+  const release = acquireMemoryDbLock(home);
   if (!release) return blockedResult(MEMORY_DB_BUSY);
   try {
-    const reason = memoryDbBlockReason();
-    return reason ? blockedResult(reason) : spawnMemory(args, options);
+    const reason = memoryDbBlockReason(home);
+    return reason ? blockedResult(reason) : spawnMemory(args, home, options);
   } finally {
     release();
   }
 }
 
-function spawnMemory(args: string[], options?: MemoryInvokeOptions): MemoryInvokeResult {
+function spawnMemory(args: string[], home: string, options?: MemoryInvokeOptions): MemoryInvokeResult {
   const memoryBin = resolveMemoryBin(options);
   const uvxBin = resolveUvxBin(options);
   // The daemon runs without the caller's Python and database variables; so must this child.
   const env = memoryChildEnvironment(options?.env ?? process.env);
-  env.MCP_MEMORY_SQLITE_PATH = defaultMemoryDbPath();
+  env.MCP_MEMORY_SQLITE_PATH = defaultMemoryDbPath(home);
   env.MCP_MEMORY_STORAGE_BACKEND = "sqlite_vec";
 
   let result: ReturnType<typeof spawnSync>;

@@ -646,11 +646,12 @@ sync: run `agentbrew memory fix`. `memory doctor` says whether the last
 try timed out, got an empty tool set, or could not connect.
 When the daemon does not answer, sync waits about 15 s at most, then reports a
 sync error. A job that sync has just started is not restarted. A slow first
-start can outlast the wait: run `agentbrew sync` again. Behavioral bootstrap is enabled with a 1,536-token cap so a fresh agent session
+start can outlast the wait: run `agentbrew sync` again.
+Behavioral bootstrap is enabled with a 1,536-token cap so a fresh agent session
 can load relevant durable context. LaunchAgent reconciliation is idempotent: a
 normal sync does not restart a healthy unchanged daemon, but configuration
-drift is rewritten before MCP fanout. An older agentbrew job upgrades after a
-fresh verified backup.
+drift is rewritten before MCP fanout. Existing stores upgrade only through
+`agentbrew memory upgrade`.
 The daemon computes embeddings on the CPU. CoreML, the upstream default on a Mac,
 made it hold gigabytes of memory
 ([measurement](docs/shared-memory-research.md#daemon-memory-use)).

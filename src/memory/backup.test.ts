@@ -1,4 +1,5 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,8 +9,10 @@ import {
   backupIsFresh,
   newestBackupInDir,
   pruneMemoryBackups,
+  restoreUpgradeSnapshot,
   rotateMemoryBackup,
   verifySqliteBackup,
+  verifyUpgradeSnapshot,
   writeMemoryBackup,
 } from "./backup.js";
 
@@ -35,6 +38,37 @@ describe("verifySqliteBackup row count (#2494)", () => {
     expect(verifySqliteBackup(copy, { minActiveCount: 0 }).ok).toBe(true);
     rmSync(dir, { recursive: true, force: true });
   });
+});
+
+it("checks a record as well as counts and refuses rollback while a reader holds SQLite", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "memory-upgrade-"));
+  const db = join(dir, "store.sqlite");
+  const snapshot = join(dir, "snapshot.sqlite");
+  const makeStore = "CREATE TABLE memories (content TEXT, deleted_at TEXT);";
+  const read = () => execFileSync("sqlite3", [db, "SELECT content FROM memories;"], { encoding: "utf8" }).trim();
+  try {
+    execFileSync("sqlite3", [db, `${makeStore} INSERT INTO memories VALUES ('new synthetic record', NULL);`]);
+    execFileSync("sqlite3", [snapshot, `${makeStore} INSERT INTO memories VALUES ('old synthetic record', NULL);`]);
+    expect(verifyUpgradeSnapshot(db, snapshot)).toBe(false);
+    expect(verifyUpgradeSnapshot(snapshot, snapshot)).toBe(true);
+
+    const reader = spawn("sqlite3", ["-batch", db]);
+    try {
+      const reading = once(reader.stdout, "data");
+      reader.stdin.write("BEGIN; SELECT count(*) FROM memories;\n");
+      await reading;
+      expect(() => restoreUpgradeSnapshot(db, snapshot)).toThrow();
+    } finally {
+      const stopped = once(reader, "exit");
+      reader.stdin.end("ROLLBACK;\n");
+      await stopped;
+    }
+    expect(read()).toBe("new synthetic record");
+    restoreUpgradeSnapshot(db, snapshot);
+    expect(read()).toBe("old synthetic record");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 describe("pruneMemoryBackups", () => {

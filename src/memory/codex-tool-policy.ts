@@ -61,9 +61,14 @@ export function codexMemoryToolPolicyBlock(): string | undefined {
     for (const path of paths) {
       const entries = getServers(readTomlStrict(path), "mcp_servers") as Record<string, Record<string, unknown>>;
       for (const [name, entry] of Object.entries(entries)) {
-        const stdio = Array.isArray(entry.args) &&
+        const stdio =
+          Array.isArray(entry.args) &&
           entry.args.some((arg: unknown) => typeof arg === "string" && /^mcp-memory-service(?:\[|==)/u.test(arg));
-        if (entry.enabled === false || (!stdio && entry.url !== MEMORY_MCP_URL && name !== `mcpm_${MEMORY_MANAGED_SERVER_NAME}`)) continue;
+        if (
+          entry.enabled === false ||
+          (!stdio && entry.url !== MEMORY_MCP_URL && name !== `mcpm_${MEMORY_MANAGED_SERVER_NAME}`)
+        )
+          continue;
         const fields = Object.keys(missingMemoryToolRules(entry));
         if (fields.length > 0) {
           return `Codex memory tool rules need both names before upgrading: mcp_servers.${name} (${fields.join(", ")}). Mirror the rules, restart Codex, then run agentbrew memory upgrade.`;

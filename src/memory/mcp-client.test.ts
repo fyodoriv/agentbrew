@@ -117,7 +117,10 @@ describe("memory MCP client response parsing", () => {
       const calls: string[] = [];
       const client = createFetchMemoryMcpClient({
         fetchImpl: async (_url, init) => {
-          const { id, params: { name, arguments: args } } = JSON.parse(String(init?.body));
+          const {
+            id,
+            params: { name, arguments: args },
+          } = JSON.parse(String(init?.body));
           calls.push(name);
           expect(args).toEqual({ fixture: true });
           return successResponse(
@@ -143,12 +146,15 @@ describe("memory MCP client response parsing", () => {
 
   it("never retries a renamed write after an unknown-tool reply for a different request", async () => {
     const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
-    const fetchImpl = vi.fn<typeof fetch>(async () =>
-      new Response(JSON.stringify({
-        jsonrpc: "2.0",
-        id: 999,
-        error: { code: -32601, message: "Unknown tool: memory_commit_session" },
-      })),
+    const fetchImpl = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 999,
+            error: { code: -32601, message: "Unknown tool: memory_commit_session" },
+          }),
+        ),
     );
     const client = createFetchMemoryMcpClient({ fetchImpl });
     await expect(client.callRenamedTool("memory_commit_session", {})).rejects.toThrow("response ID");

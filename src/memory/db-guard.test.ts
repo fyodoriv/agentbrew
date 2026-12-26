@@ -20,8 +20,15 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 import { MEMORY_PINNED_SPEC } from "./constants.js";
-import { acquireMemoryDbLock, clearMemoryUpgrade, memoryDbBlockReason, memoryPlistPath, recordMemoryUpgrade } from "./db-guard.js";
+import {
+  acquireMemoryDbLock,
+  clearMemoryUpgrade,
+  memoryDbBlockReason,
+  memoryPlistPath,
+  recordMemoryUpgrade,
+} from "./db-guard.js";
 import { invokeMemory, invokeMemoryMaintenance } from "./invoke.js";
+import { createFetchMemoryMcpClient } from "./mcp-client.js";
 import { defaultMemoryDbPath, memoryDbLockPath } from "./paths.js";
 
 // A binary that always exits 0, so a result that is not blocked means it ran.
@@ -81,6 +88,21 @@ describe("database guard (#2494)", () => {
     } finally {
       rmSync(db, { force: true });
       rmSync(`${db}.original`, { force: true });
+    }
+  });
+
+  it("refuses loopback HTTP calls to an unmarked store with a current plist", async () => {
+    installJobWithPin(MEMORY_PINNED_SPEC);
+    const db = defaultMemoryDbPath();
+    mkdirSync(dirname(db), { recursive: true });
+    writeFileSync(db, "synthetic store");
+    try {
+      const fetchImpl = vi.fn<typeof fetch>();
+      const client = createFetchMemoryMcpClient({ fetchImpl });
+      await expect(client.callRenamedTool("memory_commit_session", {})).rejects.toThrow("agentbrew memory upgrade");
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally {
+      rmSync(db, { force: true });
     }
   });
 

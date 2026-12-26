@@ -855,7 +855,11 @@ function isUnknownTool(text: string, name: string): boolean {
   }
 }
 
-const legacyMemoryToolNames = new Set<string>(Object.values(MEMORY_LEGACY_TOOL_NAMES));
+function responseErrorText(error: unknown): string {
+  if (error instanceof McpToolError) return error.toolText;
+  if (error instanceof McpRpcResponseError) return error.message;
+  return "";
+}
 
 export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions = {}): MemoryMcpClient &
   Required<Pick<MemoryMcpClient, "bootstrapProfileProbe">> & {
@@ -867,8 +871,8 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
   let requestId = 0;
   let sessionId: string | undefined;
 
-  async function post(method: string, params?: Record<string, unknown>, requestIdOverride?: number): Promise<unknown> {
-    const id = requestIdOverride ?? (method === "notifications/initialized" ? undefined : ++requestId);
+  async function post(method: string, params?: Record<string, unknown>, matchId = false): Promise<unknown> {
+    const id = method === "notifications/initialized" ? undefined : ++requestId;
     const headers = buildRpcHeaders(
       {
         "Content-Type": "application/json",
@@ -888,8 +892,7 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
       const responseSession = responseSessionId(response);
       if (responseSession) sessionId = responseSession;
       const toolName = method === "tools/call" && typeof params?.name === "string" ? params.name : undefined;
-      const renamed = toolName && (Object.hasOwn(MEMORY_LEGACY_TOOL_NAMES, toolName) || legacyMemoryToolNames.has(toolName));
-      return parseMcpResult(response, body, toolName, renamed ? id : undefined);
+      return parseMcpResult(response, body, toolName, matchId ? id : undefined);
     } catch (error) {
       if (error instanceof McpRequestTimeoutError) throw new Error(`MCP request timed out after ${timeoutMs}ms`);
       throw error;
@@ -898,17 +901,15 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
 
   async function callRenamedTool(name: RenamedMemoryTool, args: Record<string, unknown>): Promise<unknown> {
     try {
-      const result = await post("tools/call", { name, arguments: args });
+      const result = await post("tools/call", { name, arguments: args }, true);
       if (!isUnknownTool(toolResultText(result), name)) return result;
     } catch (error) {
-      if (!(error instanceof McpToolError || error instanceof McpRpcResponseError)) throw error;
-      const detail = error instanceof McpToolError ? error.toolText : error.message;
-      if (!isUnknownTool(detail, name)) throw error;
+      if (!isUnknownTool(responseErrorText(error), name)) throw error;
     }
     // An explicit unknown-tool reply means the server never dispatched the call.
     // A timeout or any other ambiguous failure must not retry a write.
     const legacy = MEMORY_LEGACY_TOOL_NAMES[name];
-    const result = await post("tools/call", { name: legacy, arguments: args });
+    const result = await post("tools/call", { name: legacy, arguments: args }, true);
     const text = toolResultText(result);
     if (isUnknownTool(text, legacy)) throw new McpToolError(legacy, text);
     return result;

@@ -1,6 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { errorMessage } from "../core/errors.js";
 import { MEMORY_BACKUP_KEEP } from "./constants.js";
@@ -76,12 +85,23 @@ export function verifyUpgradeSnapshot(source: string, snapshot: string): boolean
       AND (SELECT count(*) FROM main.memories WHERE deleted_at IS NULL) =
           (SELECT count(*) FROM original.memories WHERE deleted_at IS NULL)
       AND NOT EXISTS (SELECT * FROM (SELECT * FROM original.memories LIMIT 1) EXCEPT SELECT * FROM main.memories);`;
-  return verifySqliteBackup(snapshot).ok &&
-    execFileSync(defaultSqliteBin(), ["-readonly", "-bail", snapshot, sql], { encoding: "utf8", timeout: 5_000 }).trim() === "1";
+  return (
+    verifySqliteBackup(snapshot).ok &&
+    execFileSync(defaultSqliteBin(), ["-readonly", "-bail", snapshot, sql], {
+      encoding: "utf8",
+      timeout: 5_000,
+    }).trim() === "1"
+  );
 }
 
 /** Keep SQLite's exclusive lock on the destination through its restore operation. */
 export function restoreUpgradeSnapshot(db: string, snapshot: string): void {
+  if (
+    !lstatSync(db, { throwIfNoEntry: false })?.isFile() ||
+    !lstatSync(snapshot, { throwIfNoEntry: false })?.isFile()
+  ) {
+    throw new Error("the rollback requires regular database and snapshot files");
+  }
   if (!verifySqliteBackup(snapshot).ok) throw new Error("the saved database copy could not be verified");
   execFileSync(defaultSqliteBin(), ["-bail", db], {
     input: `.timeout 1000
@@ -103,8 +123,8 @@ export function sqliteBackup(sourceDb: string, destDb: string, options?: SqliteB
   }
   const sqliteBin = options?.sqliteBin ?? defaultSqliteBin();
   mkdirSync(dirname(destDb), { recursive: true });
-  const tempBackup = join(tmpdir(), `agentbrew-memory-backup-${process.pid}-${Date.now()}`);
-  const staging = `${destDb}.partial.${process.pid}`;
+  const work = mkdtempSync(join(dirname(destDb), ".memory-backup-"));
+  const tempBackup = join(work, "snapshot");
   try {
     const backup = `.backup ${JSON.stringify(tempBackup)}`;
     if (options?.exclusive) {
@@ -116,12 +136,10 @@ export function sqliteBackup(sourceDb: string, destDb: string, options?: SqliteB
     } else {
       execFileSync(sqliteBin, [sourceDb, backup], { encoding: "utf-8" });
     }
-    copyFileSync(tempBackup, staging);
-    rmSync(destDb, { force: true });
-    copyFileSync(staging, destDb);
+    chmodSync(tempBackup, 0o600);
+    renameSync(tempBackup, destDb);
   } finally {
-    rmSync(tempBackup, { force: true });
-    rmSync(staging, { force: true });
+    rmSync(work, { recursive: true, force: true });
   }
 }
 

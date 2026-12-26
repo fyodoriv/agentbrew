@@ -43,6 +43,7 @@ import {
   type ProcessWait,
   rollbackMemoryDaemonUpgrade,
   uninstallMemoryLaunchAgents,
+  upgradeMemoryLaunchAgents,
 } from "./launchagent.js";
 import {
   defaultMemoryBackupsDir,
@@ -501,7 +502,7 @@ describe("memory daemon upgrade guard", () => {
     guard.recordMemoryUpgrade(homedir());
     uninstallMemoryLaunchAgents();
     expect(existsSync(plist)).toBe(false);
-    expect(JSON.parse(readFileSync(memoryDisableReceiptPath(), "utf-8"))).toMatchObject({ pin: MEMORY_PINNED_SPEC });
+    expect(guard.memoryUpgradeRecorded()).toBe(true);
 
     expect(installMemoryLaunchAgents()).toMatchObject({ installed: true });
     expect(readFileSync(defaultMemoryDbPath(), "utf-8")).toBe("synthetic existing database");
@@ -536,7 +537,7 @@ describe("memory daemon upgrade guard", () => {
     expect(enableMemory(state).launchAgent.reason).toBe(guard.MEMORY_UPGRADE_REQUIRED);
     vi.spyOn(invoke, "fillMemoryUvCache").mockReturnValue(true);
     fakeLaunchd();
-    const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+    const result = upgradeMemoryLaunchAgents();
     expect(result).toMatchObject({ installed: true, upgradeBackup: `${result.upgradeDbBackup}.plist` });
     expect(guard.memoryUpgradeRecorded()).toBe(true);
     expect(existsSync(receipt)).toBe(false);
@@ -566,7 +567,7 @@ describe("memory daemon upgrade guard", () => {
     expect(installMemoryLaunchAgents({ adoptExisting: true }).reason).toBe(guard.MEMORY_UPGRADE_REQUIRED);
     vi.spyOn(invoke, "fillMemoryUvCache").mockReturnValue(true);
     fakeLaunchd();
-    expect(installMemoryLaunchAgents({ upgradeOlderShape: true })).toMatchObject({ installed: true });
+    expect(upgradeMemoryLaunchAgents()).toMatchObject({ installed: true });
     expect(readFileSync(db)).toEqual(before);
     expect(readdirSync(defaultMemoryBackupsDir()).filter((name) => name.endsWith(".sqlite"))).toHaveLength(1);
   });
@@ -848,9 +849,11 @@ describe("memory daemon upgrade guard", () => {
 
   describe("older agentbrew job (#2458)", () => {
     // The job an agentbrew from before #2401 wrote: no tokenizers pin, no MCP_BOOTSTRAP_MAX_TOKENS.
-    const current = (guarded = false) => buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx", undefined, guarded);
+    const current = (guarded = false) =>
+      buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx", undefined, guarded);
     const older = () =>
       current()
+        .replace(MEMORY_PINNED_SPEC, MEMORY_STDIO_SPEC)
         .replace(/ {4}<string>--with<\/string>\n {4}<string>tokenizers==[^<]+<\/string>\n/u, "")
         .replace(/ {4}<key>MCP_BOOTSTRAP_MAX_TOKENS<\/key>\n {4}<string>[^<]*<\/string>\n/u, "");
 
@@ -865,7 +868,12 @@ describe("memory daemon upgrade guard", () => {
       expect(loadedJobOutput(plist)).not.toContain("MCP_BOOTSTRAP_MAX_TOKENS");
       vi.mocked(probeLaunchctl).mockImplementation((args) =>
         args[0] === "print"
-          ? { status: 0, stdout: loadedJobOutput(plist).replace(/\t\t--with\n\t\ttokenizers==[^\n]+\n/u, "") }
+          ? {
+              status: 0,
+              stdout: loadedJobOutput(plist)
+                .replace(MEMORY_PINNED_SPEC, MEMORY_STDIO_SPEC)
+                .replace(/\t\t--with\n\t\ttokenizers==[^\n]+\n/u, ""),
+            }
           : { status: 0, stdout: "" },
       );
       fakeLaunchd(MEMORY_AGENT_LABEL);
@@ -887,7 +895,7 @@ describe("memory daemon upgrade guard", () => {
     it("rewrites the plist and restarts the job after a fresh verified backup, keeping a copy of the old plist", () => {
       const old = installOlderJob(true);
 
-      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      const result = upgradeMemoryLaunchAgents();
 
       expect(result).toMatchObject({ installed: true, daemonRestarted: true, daemonLoaded: true });
       expect(readFileSync(plist, "utf-8")).toBe(current(true));
@@ -899,7 +907,7 @@ describe("memory daemon upgrade guard", () => {
       const old = installOlderJob(true);
       vi.mocked(invoke.fillMemoryUvCache).mockReturnValue(false);
 
-      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      const result = upgradeMemoryLaunchAgents();
 
       expect(invoke.fillMemoryUvCache).toHaveBeenCalledWith("/fixture/uvx", memoryUvCacheDir(homedir()));
       expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
@@ -948,17 +956,17 @@ describe("memory daemon upgrade guard", () => {
           : { status: 0, stdout: "" },
       );
 
-      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      const result = upgradeMemoryLaunchAgents();
 
-        expect(result).toMatchObject({ installed: true, daemonRestarted: true, daemonLoaded: true });
-        expect(readFileSync(plist, "utf-8")).toBe(current(true));
-        expect(readFileSync(result.upgradeBackup as string, "utf-8")).toBe(old);
-        expect(result.upgradeDbBackup).toContain("pre-upgrade-");
-        expect(
-          execFileSync("sqlite3", [result.upgradeDbBackup as string, "SELECT COUNT(*) FROM memories;"], {
-            encoding: "utf8",
-          }).trim(),
-        ).toBe("1");
+      expect(result).toMatchObject({ installed: true, daemonRestarted: true, daemonLoaded: true });
+      expect(readFileSync(plist, "utf-8")).toBe(current(true));
+      expect(readFileSync(result.upgradeBackup as string, "utf-8")).toBe(old);
+      expect(result.upgradeDbBackup).toContain("pre-upgrade-");
+      expect(
+        execFileSync("sqlite3", [result.upgradeDbBackup as string, "SELECT COUNT(*) FROM memories;"], {
+          encoding: "utf8",
+        }).trim(),
+      ).toBe("1");
     });
 
     it("blocks the upgrade until the Codex deny rule covers the renamed tool", () => {
@@ -972,7 +980,7 @@ describe("memory daemon upgrade guard", () => {
       );
 
       try {
-        const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+        const result = upgradeMemoryLaunchAgents();
 
         expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
         expect(result.reason).toContain("Codex memory tool rules");
@@ -986,7 +994,7 @@ describe("memory daemon upgrade guard", () => {
     it("upgrades an 11.7.0 job after a fresh verified backup (#2494)", () => {
       const old = installPinnedJob(OLD_PIN, true);
 
-      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      const result = upgradeMemoryLaunchAgents();
 
       expect(result).toMatchObject({ installed: true, daemonRestarted: true, daemonLoaded: true });
       expect(readFileSync(plist, "utf-8")).toBe(current(true));
@@ -998,7 +1006,7 @@ describe("memory daemon upgrade guard", () => {
     ])("refuses a job pinned to %s (backup: %s) and names the command (#2494)", (pin, withBackup, command) => {
       const old = installPinnedJob(pin, withBackup);
 
-      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      const result = upgradeMemoryLaunchAgents();
 
       expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
       expect(result.reason).toContain(command);
@@ -1013,13 +1021,15 @@ describe("memory daemon upgrade guard", () => {
         { agents: [], catalogVersion: "0.3.0", memory: { enabled: true } },
         {
           launchAgentSupported: () => true,
-          installLaunchAgents: () => installMemoryLaunchAgents({ upgradeOlderShape: true }),
+          installLaunchAgents: () => upgradeMemoryLaunchAgents(),
           waitUntilHealthy: async () => true,
           roundTrip: async () => ({ ok: false, step: "store", detail: "synthetic failure" }),
         },
       );
 
-      await expect(failed).rejects.toThrow(/failed the store check .*the previous database and memory job were restored/);
+      await expect(failed).rejects.toThrow(
+        /failed the store check .*the previous database and memory job were restored/,
+      );
       expect(readFileSync(plist, "utf-8")).toBe(old);
     });
 
@@ -1037,7 +1047,7 @@ describe("memory daemon upgrade guard", () => {
         return launchd?.(args, options) ?? "";
       });
 
-      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      const result = upgradeMemoryLaunchAgents();
 
       expect(copiesAt).toEqual({ unload: 0, load: 1 });
       expect(result.upgradeDbBackup).toContain("pre-upgrade-");
@@ -1053,7 +1063,7 @@ describe("memory daemon upgrade guard", () => {
           : probe?.(args, timeout),
       );
 
-      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      const result = upgradeMemoryLaunchAgents();
 
       expect(result.reason).toContain("memory maintenance is running");
       expect(readFileSync(plist, "utf-8")).toBe(old);
@@ -1066,7 +1076,7 @@ describe("memory daemon upgrade guard", () => {
       mkdirSync(dirname(memoryDbLockPath()), { recursive: true });
       symlinkSync(String(process.ppid), memoryDbLockPath());
 
-      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      const result = upgradeMemoryLaunchAgents();
 
       expect(result.reason).toBe(guard.MEMORY_DB_BUSY);
       expect(readFileSync(plist, "utf-8")).toBe(old);
@@ -1077,7 +1087,7 @@ describe("memory daemon upgrade guard", () => {
       const old = installPinnedJob(OLD_PIN, true);
       writeFileSync(defaultMemoryDbPath(), "synthetic damaged database");
 
-      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      const result = upgradeMemoryLaunchAgents();
 
       expect(result.reason).toContain("could not be verified");
       expect(readFileSync(plist, "utf-8")).toBe(old);
@@ -1115,28 +1125,25 @@ describe("memory daemon upgrade guard", () => {
       addProcessId();
       const wait = fakeProcess(3);
 
-      const result = installMemoryLaunchAgents({ upgradeOlderShape: true, processWait: wait });
+      const result = upgradeMemoryLaunchAgents({ processWait: wait });
 
       expect(result).toMatchObject({ installed: true, daemonLoaded: true });
       expect(wait.time()).toBe(600);
     });
 
-    it("changes nothing and loads the old job again when the old process does not stop (#2494)", () => {
+    it("does not load another job when the old process does not stop (#2494)", () => {
       const old = installPinnedJob(OLD_PIN, true);
       addProcessId();
       const wait = fakeProcess(Number.POSITIVE_INFINITY);
 
-      const result = installMemoryLaunchAgents({ upgradeOlderShape: true, processWait: wait });
+      const result = upgradeMemoryLaunchAgents({ processWait: wait });
 
       expect(result.reason).toContain("did not stop within 20 s");
-      expect(result.reason).toContain("the old job was loaded again");
+      expect(result.reason).toContain("Stop the remaining process");
       expect(wait.time()).toBe(20_000);
       expect(readFileSync(plist, "utf-8")).toBe(old);
       expect(preUpgradeCopies()).toEqual([]);
-      expect(changes().map(([verb, target]) => [verb, target])).toEqual([
-        ["unload", plist],
-        ["load", plist],
-      ]);
+      expect(changes()).toEqual([["unload", plist]]);
       expect(lockIsHeld()).toBe(false);
     });
 
@@ -1155,7 +1162,7 @@ describe("memory daemon upgrade guard", () => {
       const old = installPinnedJob(OLD_PIN, true);
       refuseNewJob();
 
-      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      const result = upgradeMemoryLaunchAgents();
 
       expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
       expect(result.reason).toContain("did not load (synthetic load failure)");
@@ -1166,13 +1173,14 @@ describe("memory daemon upgrade guard", () => {
 
     it("restores the database with the printed command when the job is not loaded (#2494)", () => {
       const old = installPinnedJob(OLD_PIN, true);
-      expect(installMemoryLaunchAgents({ upgradeOlderShape: true }).installed).toBe(true);
+      expect(upgradeMemoryLaunchAgents().installed).toBe(true);
       const restore = newestPreUpgradeRestore();
       expect(restore?.command).toBe("agentbrew memory rollback --confirm");
       expect(restore).toBeDefined();
       execFileSync("sqlite3", [defaultMemoryDbPath(), "INSERT INTO memories VALUES (NULL);"]);
-      expect(rollbackMemoryDaemonUpgrade(`${restore?.dbBackup}.plist`, "synthetic", restore?.dbBackup))
-        .toContain("the previous database and memory job were restored");
+      expect(rollbackMemoryDaemonUpgrade(`${restore?.dbBackup}.plist`, "synthetic", restore?.dbBackup)).toContain(
+        "the previous database and memory job were restored",
+      );
 
       const rows = execFileSync("sqlite3", [defaultMemoryDbPath(), "SELECT COUNT(*) FROM memories;"]);
       expect(String(rows).trim()).toBe("1");
@@ -1196,7 +1204,7 @@ describe("memory daemon upgrade guard", () => {
       for (const name of older) writeCopy(name, 1);
       for (const name of [killed, `${killed}-wal`]) writeFileSync(join(dir, name), "synthetic");
 
-      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      const result = upgradeMemoryLaunchAgents();
 
       const newest = basename(result.upgradeDbBackup as string);
       expect(preUpgradeCopies().sort()).toEqual([older[2], older[3], newest]);
@@ -1212,7 +1220,7 @@ describe("memory daemon upgrade guard", () => {
 
       // The live database holds one row: fewer than the full copy.
       const copies = [1, 2, 3].map(() => {
-        const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+        const result = upgradeMemoryLaunchAgents();
         rollbackMemoryDaemonUpgrade(result.upgradeBackup as string, "synthetic failure");
         return basename(result.upgradeDbBackup as string);
       });
@@ -1228,7 +1236,7 @@ describe("memory daemon upgrade guard", () => {
         return probe?.(args, timeout);
       });
 
-      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      const result = upgradeMemoryLaunchAgents();
 
       expect(result.reason).toContain("memory upgrade did not start: memory maintenance is running or");
       expect(readFileSync(plist, "utf-8")).toBe(old);
@@ -1238,7 +1246,7 @@ describe("memory daemon upgrade guard", () => {
 
     it("returns the failure when the rollback cannot take the lock (#2508)", () => {
       installPinnedJob(OLD_PIN, true);
-      const upgraded = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      const upgraded = upgradeMemoryLaunchAgents();
       vi.spyOn(guard, "acquireMemoryDbLock").mockImplementation(() => {
         throw new Error("synthetic lock error");
       });
@@ -1255,7 +1263,7 @@ describe("memory daemon upgrade guard", () => {
         throw new Error("synthetic full disk");
       });
 
-      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      const result = upgradeMemoryLaunchAgents();
 
       expect(result.reason).toContain("could not be verified");
       expect(readdirSync(defaultMemoryBackupsDir()).filter((name) => name.startsWith("pre-upgrade-"))).toEqual([]);
@@ -1265,7 +1273,7 @@ describe("memory daemon upgrade guard", () => {
 
     it("does not load the old job while the new process still runs (#2494)", () => {
       installPinnedJob(OLD_PIN, true);
-      const upgraded = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      const upgraded = upgradeMemoryLaunchAgents();
       addProcessId();
       vi.mocked(runLaunchctl).mockClear();
       const wait = fakeProcess(Number.POSITIVE_INFINITY);
@@ -1287,7 +1295,7 @@ describe("memory daemon upgrade guard", () => {
 
     it("holds the database lock while it waits during a rollback (#2494)", () => {
       installPinnedJob(OLD_PIN, true);
-      const upgraded = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      const upgraded = upgradeMemoryLaunchAgents();
       addProcessId();
       let lockedWhileWaiting = false;
       const wait: ProcessWait = {
@@ -1321,7 +1329,7 @@ describe("memory daemon upgrade guard", () => {
         return probe?.(args, timeout);
       });
 
-      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+      const result = upgradeMemoryLaunchAgents();
 
       expect(result.reason).toContain("launchd could not show the old memory process");
       expect(maintenanceLoaded()).toBe(true);
@@ -1355,7 +1363,7 @@ describe("memory daemon upgrade guard", () => {
       addProcessId();
       arrange();
 
-      installMemoryLaunchAgents({ upgradeOlderShape: true, processWait: fakeProcess(polls) });
+      upgradeMemoryLaunchAgents({ processWait: fakeProcess(polls) });
 
       expect(launchctlCalls()).toContainEqual(["unload", maintainPlist]);
       expect(maintenanceLoaded()).toBe(true);
@@ -1370,7 +1378,7 @@ describe("memory daemon upgrade guard", () => {
         { agents: [], catalogVersion: "0.3.0", memory: { enabled: true } },
         {
           launchAgentSupported: () => true,
-          installLaunchAgents: () => installMemoryLaunchAgents({ upgradeOlderShape: true }),
+          installLaunchAgents: () => upgradeMemoryLaunchAgents(),
           waitUntilHealthy: async () => false,
           kickstart,
         },

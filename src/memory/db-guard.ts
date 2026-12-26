@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmdirSync, rmSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
@@ -87,11 +87,15 @@ export function authorizeMemoryUpgradeStart(home: string): () => void {
 export function memoryUpgradeStartAuthorized(home: string): boolean {
   try {
     const receipt = JSON.parse(readFileSync(`${upgradeMarkerPath(home)}.pending`, "utf8"));
-    return receipt.pin === MEMORY_PINNED_SPEC && typeof receipt.store === "string" &&
+    return (
+      receipt.pin === MEMORY_PINNED_SPEC &&
+      typeof receipt.store === "string" &&
       receipt.store === storeIdentity(home) &&
-      Number.isSafeInteger(receipt.pid) && receipt.pid > 0 &&
+      Number.isSafeInteger(receipt.pid) &&
+      receipt.pid > 0 &&
       readlinkSync(memoryDbLockPath(home)) === String(receipt.pid) &&
-      processExists(receipt.pid);
+      processExists(receipt.pid)
+    );
   } catch {
     return false;
   }
@@ -125,14 +129,34 @@ export function processExists(pid: number): boolean {
   }
 }
 
+/** Serialize stale-lock removal and recheck the PID before removing the link. */
+function recoverMemoryDbLock(path: string, holder: number): boolean {
+  if (processExists(holder)) return false;
+  const recovery = `${path}.recovery`;
+  try {
+    mkdirSync(recovery);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
+  try {
+    if (readlinkSync(path) === String(holder)) rmSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  } finally {
+    rmdirSync(recovery);
+  }
+  return true;
+}
+
 /**
  * Take the database lock: a symlink whose target is the holder's process ID, so
  * creating it is atomic. Returns the release function, or undefined when another
  * live process holds it. The same process may take it again. A dead holder's
  * lock is replaced.
  */
-export function acquireMemoryDbLock(): (() => void) | undefined {
-  const path = memoryDbLockPath();
+export function acquireMemoryDbLock(home = homedir()): (() => void) | undefined {
+  const path = memoryDbLockPath(home);
   mkdirSync(dirname(path), { recursive: true });
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -150,8 +174,7 @@ export function acquireMemoryDbLock(): (() => void) | undefined {
       throw error;
     }
     if (holder === process.pid) return () => {};
-    if (processExists(holder)) return undefined;
-    rmSync(path, { force: true });
+    if (!recoverMemoryDbLock(path, holder)) return undefined;
   }
   return undefined;
 }

@@ -42,7 +42,8 @@ function fakeHome(): string {
   call("s1", "15", "Exit code 1\n0");
   call("s1", "15", "Exit code 1\nchecked 3 files\n0\n");
   call("s1", "15", "cat: notes.txt: No such file or directory");
-  call("s1", "15", "Exit code 8\nbuild\tpending");
+  // The pending row sits past the first 1,000 characters.
+  call("s1", "15", `Exit code 8\n${"lint\tpass\n".repeat(150)}build\tpending`);
   call("s1", "15", "something nobody has a name for");
   call("s1", "15");
   call("s1", "05", "Exit code 1\n0");

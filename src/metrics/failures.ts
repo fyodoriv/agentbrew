@@ -76,7 +76,10 @@ const REFUSAL_RULES: Rule[] = [
   },
 ];
 
-/** For every other failed call. First match wins. `head` is the start of the error text, `tail` its end. */
+/**
+ * For every other failed call. First match wins. `head` is the first 1,000
+ * characters of the error text (all of it after exit 8), `tail` its end.
+ */
 const RULES: Rule[] = [
   {
     cause: "stale-edit",
@@ -219,7 +222,9 @@ export function collectFailureCauses(options: FailureOptions): FailureCauses {
     const errors = query<ErrorRow>(
       db,
       `SELECT s.id AS session, m.timestamp >= ${middle} AS current,
-         substr(e.content, 1, 1000) AS head, substr(e.content, -400) AS tail
+         CASE WHEN e.content LIKE 'Exit code 8' || char(10) || '%' THEN e.content
+           ELSE substr(e.content, 1, 1000) END AS head,
+         substr(e.content, -400) AS tail
        FROM sessions s CROSS JOIN tool_result_events e ON e.session_id = s.id
        CROSS JOIN messages m ON m.session_id = s.id AND m.ordinal = e.tool_call_message_ordinal
        WHERE ${where} AND e.status = 'errored'

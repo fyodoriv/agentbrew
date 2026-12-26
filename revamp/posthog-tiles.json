@@ -3,9 +3,9 @@
   "tag": "revamp",
   "tiles": [
     {
-      "name": "Revamp: stories green (of 28)",
+      "name": "Revamp: stories green (of 29)",
       "order": 0,
-      "description": "How many of the 28 end-state stories pass, per day (max of the day's runs). Target 28. Source: revamp.gauge stories_green from revamp/metrics.sh.",
+      "description": "How many of the 29 end-state stories pass, per day (max of the day's runs). Target 29. Source: revamp.gauge stories_green from revamp/metrics.sh.",
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -33,8 +33,8 @@
           ],
           "goalLines": [
             {
-              "label": "Target: 28",
-              "value": 28
+              "label": "Target: 29",
+              "value": 29
             }
           ]
         }
@@ -1129,8 +1129,20 @@
       "description": "Theory: we believe agentbrew's skills make an agent pass more cases. Success: ≥ 10 on 60 cases, low end of the 95% interval above 0, by 30 June 2027 (the owner still has to confirm this line). Pivot: < 5 on 60 cases: rewrite or remove each skill that gains nothing (the owner still has to confirm this line). See revamp/METRICS.md."
     },
     {
-      "name": "Revamp health: PRs merged per week",
+      "name": "Revamp S29: spend fewer tokens per merged PR",
       "order": 31,
+      "query": {
+        "kind": "DataTableNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT argMax(properties.status, timestamp) AS status, max(timestamp) AS last_run FROM events WHERE event = 'revamp.story' AND properties.story = 'S29' AND timestamp > now() - INTERVAL 180 DAY"
+        }
+      },
+      "description": "Theory: we believe shorter chats reduce repeated input. Success: ≤ 13 million by 8 February 2027 with both review and gate guards intact. Pivot: under 10% saved on 18 January 2027 means one short chat per PR. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp health: PRs merged per week",
+      "order": 32,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1162,7 +1174,7 @@
     },
     {
       "name": "Revamp health: PR lead time, median hours",
-      "order": 32,
+      "order": 33,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1194,7 +1206,7 @@
     },
     {
       "name": "Revamp health: Main-branch CI pass rate, %",
-      "order": 33,
+      "order": 34,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1226,7 +1238,7 @@
     },
     {
       "name": "Revamp health: DORA change fail rate, % (7 days)",
-      "order": 34,
+      "order": 35,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1258,7 +1270,7 @@
     },
     {
       "name": "Revamp health: Separate main-branch breaks, 7 days",
-      "order": 35,
+      "order": 36,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1290,7 +1302,7 @@
     },
     {
       "name": "Revamp health: Commits per week",
-      "order": 36,
+      "order": 37,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1322,7 +1334,7 @@
     },
     {
       "name": "Revamp health: Open PRs older than a week",
-      "order": 37,
+      "order": 38,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1354,7 +1366,7 @@
     },
     {
       "name": "Revamp health: CI runner minutes per merged PR",
-      "order": 38,
+      "order": 39,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1386,7 +1398,7 @@
     },
     {
       "name": "Revamp health: Agent hours per merged PR",
-      "order": 39,
+      "order": 40,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1418,7 +1430,7 @@
     },
     {
       "name": "Revamp health: Decisions waiting on you",
-      "order": 40,
+      "order": 41,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1450,7 +1462,7 @@
     },
     {
       "name": "Revamp health: Decisions past their due date",
-      "order": 41,
+      "order": 42,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1482,7 +1494,7 @@
     },
     {
       "name": "Revamp health: Hook false blocks, 7 days",
-      "order": 42,
+      "order": 43,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {

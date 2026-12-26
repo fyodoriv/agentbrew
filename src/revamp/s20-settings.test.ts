@@ -18,6 +18,7 @@ const BLOCK = [
   "Open usage gaps: 12",
   "New secret findings: 0",
   "Finished chats open over 24 h: unknown",
+  "Tokens per merged PR (7 days): unknown",
 ].join("\n");
 const PAGE = `Pivots\nNone\nMerged PRs\nNone\n${BLOCK}\nUpkeep\nExample metrics`;
 

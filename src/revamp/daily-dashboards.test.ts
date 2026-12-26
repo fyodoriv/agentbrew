@@ -35,6 +35,7 @@ const finding = (ordinal: number) => ({
 // The real report scripts beside stub siblings, and stub tools first on PATH.
 function setup(
   fixture: {
+    tokens?: number | null;
     due?: number;
     canSend?: number;
     viewers?: number;
@@ -77,6 +78,10 @@ printf '%s' '${all.gaps}'`,
     );
     stub(join(bin, "heavy-run"), 'exec "$@"');
     stub(join(bin, "dotfiles-mac-dashboard"), `echo "down: /private/path" >&2; exit ${all.viewers}`);
+    writeFileSync(
+      join(revamp, "token-usage.mjs"),
+      `console.log(JSON.stringify([{tokensPerPR:${all.tokens ?? null},warnings:[]}]))`,
+    );
     mkdirSync(archive, { recursive: true });
     execFileSync(
       "python3",
@@ -142,7 +147,7 @@ const rows = (block: string) => block.trim().split("\n").slice(2);
 
 describe("daily report dashboards block", () => {
   it("prints numbers and rule names only and copies them from the saved page into the receipt", () => {
-    const t = setup();
+    const t = setup({ tokens: 12345678.5 });
     t.seed();
     const block = t.block();
     expect(rows(block)).toEqual([
@@ -150,6 +155,7 @@ describe("daily report dashboards block", () => {
       "Open usage gaps: 12",
       "New secret findings: 1 (github-pat 1)",
       "Finished chats open over 24 h: 3",
+      "Tokens per merged PR (7 days): 12345679",
     ]);
     expect(block).not.toMatch(/private/i);
     expect(t.save(block).status).toBe(0);
@@ -163,13 +169,14 @@ describe("daily report dashboards block", () => {
       new_secret_findings: 1,
       new_secret_sources: "github-pat 1",
       stale_finished_chats: 3,
+      tokens_per_merged_pr: 12345679,
     });
     expect(readFileSync(join(t.root, "secret-findings-seen.json"), "utf8")).not.toMatch(/private/i);
   });
 
   it("says unknown, never 0, for what it cannot read", () => {
     const t = setup({ viewers: 7, gaps: "" });
-    expect(rows(t.block()).map((line) => line.split(": ")[1])).toEqual(["unknown", "unknown", "unknown", "unknown"]);
+    expect(rows(t.block()).map((line) => line.split(": ")[1])).toEqual(Array(5).fill("unknown"));
   });
 
   it("says no for a silent viewer and unknown for an incomplete scan", () => {

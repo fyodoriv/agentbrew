@@ -6,9 +6,8 @@
 # **Verdict**: warn (never blocks; it only adds context)
 # **Bypass**: HOOK_BYPASS_PERF_BRIEF=1
 #
-# Gives the agent the 7-day agent time brief for the session's project
-# (`agent-perf.mjs brief`, at most 5 lines) as SessionStart
-# additionalContext. Without log rows, only installed-guard guidance can appear.
+# Put installed guard forms before the blocked count and timing lines.
+# The optional iteration hint shares the 320-character limit.
 
 set -uo pipefail
 
@@ -33,14 +32,15 @@ INPUT="$(read_hook_stdin)"
 CWD="$(json_get "${INPUT:-{\}}" '.cwd')"
 [ -n "$CWD" ] || CWD="$PWD"
 
-BRIEF="$(node "$HELPER" brief --cwd "$CWD" 2>/dev/null)"
+BRIEF="$(node "$HELPER" brief --startup --cwd "$CWD" 2>/dev/null)"
 [ -n "$BRIEF" ] || verdict_bypass "$HOOK_ID" "no perf rows for this project"
 HINT=" | Iteration: use affected checks; bind external state without exposing values; unknown inputs need a full check; keep the required full gate."
 
 # jq expands the variables in its filter.
 # shellcheck disable=SC2016
 hook_jq -nc --arg brief "$BRIEF" --arg hint "$HINT" \
-  '(320 - ($hint | length)) as $room |
-   (if ($brief | length) > $room then $brief[:($room - 1)] + "…" else $brief end) as $summary |
-   {hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($summary + $hint)}}' || exit 0
+  '(if ($brief | length) > 320 then $brief[:319] + "…"
+    elif (($brief + $hint) | length) <= 320 then $brief + $hint
+    else $brief end) as $summary |
+   {hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $summary}}' || exit 0
 verdict_allow "$HOOK_ID" "added agent time brief"

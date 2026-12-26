@@ -202,6 +202,12 @@ describe("attempts and blocked calls", () => {
       join(home, ".claude", "settings.json"),
       JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ command: guards.join(" ") }] }] } }),
     );
+    const startup = buildBrief(
+      { project: "alpha", startup: true },
+      { ...ctx(), cwd: "/nowhere/alpha", home, path: bin },
+    );
+    expect(startup).toContain("Blocked: 1\nAgent time");
+    expect(startup).not.toMatch(/hosted tests|ci-watch-fail-fast/);
     const plain = brief();
     expect(plain).toContain("heavy-run for Cargo tests/builds");
     expect(plain).toContain("run_in_background, not nohup/&");

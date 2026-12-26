@@ -13,7 +13,7 @@ agents can see which steps are slow and which slow steps repeat.
 | Hook `perf-record-attempt` (PreToolUse, all tools) | Appends an attempt row before each tool call, so a call that never runs still counts. |
 | Hook `perf-record-denied` (PermissionDenied) | Appends a denied row when the auto mode classifier denies a call. |
 | `~/.config/agentbrew/scripts/agent-perf.mjs` | Reads the log: `report`, `brief`, `statusline`, `turn`. |
-| Hook `perf-brief` (SessionStart) | Gives the agent the project's 7-day brief and a safe iteration hint when data exists. |
+| Hook `perf-brief` (SessionStart) | Shows installed guard forms first, then blocked calls and project timing when space permits. |
 | Hook `perf-task-review` (Stop, opt-in) | Asks for a "Time review" after a long turn. Enable it in the hooks overlay `enabled:` list. |
 | Hook `poll-loop-hint` (PreToolUse Bash, opt-in) | Refuses a foreground command that can `sleep` over 60 seconds, and names a background wait. Enable it in the hooks overlay `enabled:` list. |
 | Claude Code `statusLine` | Shows session time, tool time, and the slowest step. |
@@ -263,9 +263,11 @@ row in scope, `scope.session` is `null` and the text header says
 Both hooks are on by default for Claude Code and need `node` on the hook
 `PATH`. Without `node` or the helper, they stay silent.
 
-- `perf-brief` (SessionStart) runs `agent-perf.mjs brief --cwd <session cwd>`
-  and adds up to 320 characters. Installed guards can supply guidance even
-  without history. Run the same command for the full report.
+- `perf-brief` (SessionStart) runs `agent-perf.mjs brief --startup --cwd <session cwd>`.
+  The 320-character limit covers the whole message. Installed guard forms
+  come first, even without history. The blocked count comes next, followed
+  by complete timing lines. The hook adds the iteration hint only if it fits.
+  Run `agent-perf.mjs brief` for the full report.
   Bypass: `HOOK_BYPASS_PERF_BRIEF=1`.
 - `perf-task-review` (Stop) runs `agent-perf.mjs turn --session <id> --stopped`. When
   the turn spent at least `AGENTBREW_PERF_REVIEW_MIN_SECS` seconds (default

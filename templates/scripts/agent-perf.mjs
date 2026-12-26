@@ -20,7 +20,7 @@
 //   report [--project NAME | --all] [--days N] [--session ID|latest] [--json]
 //   report --project NAME [--days N] --blocked-pct --guards-hash HASH
 //   report --print-guards-hash
-//   brief [--project NAME]
+//   brief [--project NAME] [--startup]
 //   statusline            (reads Claude Code status-line JSON on stdin)
 //   turn --session ID [--stopped] [--json]
 //     (--stopped: the Stop hook says no main-thread call can still run)
@@ -438,7 +438,7 @@ export function parseArgs(argv) {
   const opts = { _: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--json" || arg === "--all" || arg === "--stopped") opts[arg.slice(2)] = true;
+    if (arg === "--json" || arg === "--all" || arg === "--stopped" || arg === "--startup") opts[arg.slice(2)] = true;
     else if (arg === "--blocked-pct") opts.blockedPct = true;
     else if (arg === "--print-guards-hash") opts.printGuardsHash = true;
     else if (arg === "--guards-hash") opts.guardsHash = argv[++i];
@@ -587,36 +587,37 @@ function testsRunOnHostedCi(cwd) {
 const CI_WATCHER = ".claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh";
 
 /** Shell preflight advice for the installed guards. */
-function shellPreflight(cwd, path = "", home = homedir()) {
+function shellPreflight(cwd, path = "", home = homedir(), startup = false) {
   const settings = readSettings(join(home, ".claude", "settings.json"));
   const hooks = settings.disableAllHooks ? "" : JSON.stringify(settings.hooks ?? {});
   const has = (id) => hooks.includes(id);
   const forms = [];
-  if (has("block-local-tests") && testsRunOnHostedCi(cwd)) forms.push("push for CI tests");
+  const add = (full, short = full) => forms.push(startup ? short : full);
   const heavy =
     (has("require-heavy-run") || has("bash-hooks")) &&
     path.split(delimiter).some((dir) => dir && existsSync(join(dir, "heavy-run")));
-  if (heavy) forms.push("heavy-run for Cargo tests/builds");
-  if (has("detached-start-needs-watch")) forms.push("run_in_background, not nohup/&");
+  if (heavy) add("heavy-run for Cargo tests/builds", "heavy-run <cmd>");
+  if (has("block-local-tests") && testsRunOnHostedCi(cwd)) add("push for CI tests", "push for hosted tests");
+  if (has("detached-start-needs-watch")) add("run_in_background, not nohup/&", "run_in_background: true");
+  if (has("no-git-add-all")) add("git add <files>");
   if (has("background-suite-fail-fast")) {
-    forms.push("background tests add --bail=50/--maxfail=50");
     if (existsSync(join(home, CI_WATCHER))) {
-      forms.push(
-        `CI wait: bash ~/${CI_WATCHER} PR --repo OWNER/REPO (background, timeout 2700000)`,
-      );
+      const watcher = `bash ~/${CI_WATCHER} PR --repo OWNER/REPO`;
+      add(`CI wait: ${watcher} (background, timeout 2700000)`, `CI: ${watcher}`);
     }
+    add("background tests add --bail=50/--maxfail=50", "--bail=50/--maxfail=50");
   }
-  if (has("no-git-add-all")) forms.push("git add <files>");
   if (has("no-destructive-commands") || has("bash-hooks")) {
-    forms.push("check git status and diff; ask before destructive Git");
+    add("check git status and diff; ask before destructive Git", "check status/diff, ask before destructive Git");
   }
+  if (startup && forms.length) return `Use: ${forms.join("; ")}. Check cwd and inputs. Use session scratch.`;
   return forms.length ? `Shell preflight: Check cwd and input paths. Use session scratch. ${forms.join("; ")}.` : "";
 }
 
 /** At most five lines at session start. Without log rows, show only installed-guard guidance. */
 export function buildBrief(opts, ctx = {}) {
   const report = buildReport({ ...opts, days: 7, all: false }, ctx);
-  const preflight = shellPreflight(opts.cwd || ctx.cwd || process.cwd(), ctx.path ?? process.env.PATH, ctx.home);
+  const preflight = shellPreflight(opts.cwd || ctx.cwd || process.cwd(), ctx.path ?? process.env.PATH, ctx.home, opts.startup);
   if (report.keys.length === 0 && !report.attempts) return preflight;
   const top = report.topKeys
     .slice(0, 3)
@@ -627,6 +628,16 @@ export function buildBrief(opts, ctx = {}) {
     `Top steps: ${top.join(" · ")}.`,
   ];
   if (slow) lines.push(`Slowest single step: ${slow.key} ${formatMs(slow.ms)}.`);
+  if (opts.startup) {
+    let preview = preflight;
+    if (report.blocked > 0) lines.unshift(`Blocked: ${report.blocked}`);
+    for (const line of lines) {
+      const next = preview ? `${preview}\n${line}` : line;
+      if ([...next].length > 320) break;
+      preview = next;
+    }
+    return preview;
+  }
   if (report.blocked > 0) {
     const top = report.blockedKeys[0];
     const blocked = `Blocked calls: ${report.blocked} never ran (top: ${top.key} ${top.count}x).`;
@@ -894,7 +905,7 @@ const USAGE = `Usage: agent-perf.mjs <command> [options]
   report [--project NAME | --all] [--days N] [--session ID|latest] [--json]
   report --project NAME [--days N] --blocked-pct --guards-hash HASH
   report --print-guards-hash
-  brief [--project NAME]
+  brief [--project NAME] [--startup]
   statusline              (reads Claude Code status-line JSON on stdin)
   turn --session ID [--stopped] [--json]`;
 

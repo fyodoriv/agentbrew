@@ -428,6 +428,18 @@ assert_exit_code "limit: an edit after a removed worktree starts a new count" 2 
 assert_exit_code "limit: no writable state blocks once per continuation" 0 \
   "$(HOOK_STOP_LIMIT_DIR=/dev/null/x; jq -cn --arg p "$LIMIT" '{hook_event_name:"Stop",transcript_path:$p,stop_hook_active:true}' |
     HOOK_STOP_LIMIT_DIR="$HOOK_STOP_LIMIT_DIR" bash "$SCRIPT" >/dev/null 2>&1; echo $?)"
+for active in false true; do
+  expected=2
+  [ "$active" = false ] || expected=0
+  assert_exit_code "limit: formatted continuation flag $active with no writable state" "$expected" \
+    "$(jq -n --arg p "$LIMIT" --argjson active "$active" \
+      '{hook_event_name:"Stop",transcript_path:$p,stop_hook_active:$active}' |
+      HOOK_STOP_LIMIT_DIR=/dev/null/x bash "$SCRIPT" >/dev/null 2>&1; echo $?)"
+done
+assert_exit_code "limit: a nested assistant flag cannot override a first Stop" 2 \
+  "$(jq -cn --arg p "$LIMIT" '{hook_event_name:"Stop",transcript_path:$p,stop_hook_active:false,
+      message:{role:"assistant",content:[{type:"text",text:"Still working.",stop_hook_active:true}]}}' |
+    HOOK_STOP_LIMIT_DIR=/dev/null/x bash "$SCRIPT" >/dev/null 2>&1; echo $?)"
 
 # Issue 1542: a Python check behind a path, and uv run flags before the tool.
 # shellcheck disable=SC2088 # the literal tilde is the command under test

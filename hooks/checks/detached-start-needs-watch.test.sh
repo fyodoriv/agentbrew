@@ -486,6 +486,13 @@ while IFS= read -r form; do
   check "form in the block message: $form" 0 "$form" false
 done < <(printf '%s\n' "$msg" | awk -F'`' '{for (i = 2; i <= NF; i += 2) if ($i ~ / /) print $i}')
 [ "$forms" = 2 ] || { echo "FAIL the block message shows $forms command forms, expected 2"; FAIL=1; }
-check "the background form in the block message" 0 "job" true
+background="$(printf '%s\n' "$msg" | awk '/^Example Bash input: / {sub(/^Example Bash input: /, ""); print; exit}')"
+if [ -n "$background" ]; then
+  check "the background form in the block message" 0 "$(jq -r .command <<<"$background")" "$(jq -c .run_in_background <<<"$background")"
+  [ "$(jq -r .run_in_background <<<"$background")" = true ] || FAIL=1
+else
+  echo "FAIL the block message omits the Bash input example"
+  FAIL=1
+fi
 [ "$FAIL" = 0 ] && echo "detached-start-needs-watch: all passed"
 exit $FAIL

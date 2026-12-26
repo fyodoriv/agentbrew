@@ -200,6 +200,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         insert into sessions values ('x', 'codex', ${ago("1")}, 0, 'completed', 'p', '', 1);
         insert into tool_calls select id, 'mcp__memory__get_bootstrap_profile', 'used', 'ok', id
           from sessions where agent='claude';
+        update tool_calls set tool_name = 'mcp__memory__memory_bootstrap_profile' where tool_use_id = 'c6';
         insert into tool_result_events select id, '', '=== BEHAVIORAL PROFILE (v1) ===' || char(10) || '- note', id, 2
           from sessions where agent='claude';
         ${series(20000)} insert into tool_calls select 'c1', 'Bash', null, 'ok', null from n;

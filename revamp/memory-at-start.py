@@ -31,7 +31,9 @@ def main():
             select s.id, exists (
                 select 1 from tool_calls t
                 join tool_result_events e on e.session_id = t.session_id and e.tool_use_id = t.tool_use_id
-                where t.session_id = s.id and t.tool_name glob 'mcp__memory__get_bootstrap*'
+                where t.session_id = s.id
+                and (t.tool_name glob 'mcp__memory__get_bootstrap*'
+                     or t.tool_name = 'mcp__memory__memory_bootstrap_profile')
                 and e.status in ('', 'completed') and returned_profile(e.content)
                 and not exists (
                     select 1 from messages m

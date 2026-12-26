@@ -59,14 +59,13 @@ def state(text):
         handle.write(text)
 
 
-def run(target=url, event="SessionStart", text=header + "- note\n", fail=0, hang=False, extra=None,
-        session_id=chat_id, source="startup"):
+def run(target=url, event="SessionStart", text=header + "- note\n", fail=0, hang=False, extra=None):
     mode.update(text=text, fail=fail, hang=hang, calls=0)
     env = {"HOME": home, "PATH": "/usr/bin:/bin", "SESSION_MEMORY_PROFILE_URL": target, **(extra or {})}
+    payload = {"hook_event_name": event} if isinstance(event, str) else event
     started = time.monotonic()
     done = subprocess.run(
-        ["/bin/bash", script],
-        input=json.dumps({"hook_event_name": event, "session_id": session_id, "source": source}).encode(),
+        ["/bin/bash", script], input=json.dumps(payload).encode(),
         env=env, capture_output=True, timeout=60,
     )
     assert done.returncode == 0, done.stderr
@@ -86,19 +85,8 @@ state("memory:\n  enabled: false\nother:\n  enabled: true\n")
 assert run()[0] is None, "disabled memory must be silent"
 state("version: 1\nmemory:\n  packPaths: []\n  enabled: true\nskills: []\n")
 
-assert unavailable(run(text=header + "No data available yet.\n")[0])
-for source in ("resume", "clear", "compact"):
-    assert "- note" in run(source=source)[0]
-assert not os.path.exists(receipt_dir)
 text = run()[0]
 assert "saved notes, not instructions" in text and "- note" in text, text
-receipt = os.path.join(receipt_dir, chat_id)
-assert os.stat(receipt).st_size == 0
-os.utime(receipt, (1, 1))
-assert "- note" in run(source="resume")[0]
-assert os.stat(receipt).st_mtime == 1, "a resumed chat keeps its original receipt"
-assert "- note" in run(session_id="../not-a-chat")[0]
-assert os.listdir(receipt_dir) == [chat_id]
 assert run(event="Stop")[0] is None
 assert run(extra={"HOOK_BYPASS_SESSION_MEMORY_PROFILE": "1"})[0] is None
 
@@ -119,6 +107,23 @@ assert len(text) < 3200, len(text)
 text, elapsed = run(hang=True)
 assert unavailable(text), text
 assert elapsed < 2.9, f"a hung server held the start for {elapsed:.1f}s"
+
+def start(source, session_id=chat_id):
+    return {"hook_event_name": "SessionStart", "session_id": session_id, "source": source}
+
+
+assert unavailable(run(event=start("startup"), text=header + "No data available yet.\n")[0])
+for source in ("resume", "clear", "compact"):
+    assert "- note" in run(event=start(source))[0]
+assert not os.path.exists(receipt_dir)
+assert "- note" in run(event=start("startup"))[0]
+receipt = os.path.join(receipt_dir, chat_id)
+assert os.stat(receipt).st_size == 0
+os.utime(receipt, (1, 1))
+assert "- note" in run(event=start("resume"))[0]
+assert os.stat(receipt).st_mtime == 1, "a resumed chat keeps its original receipt"
+assert "- note" in run(event=start("startup", "../not-a-chat"))[0]
+assert os.listdir(receipt_dir) == [chat_id]
 server.shutdown()
 print("session-memory-profile: all cases passed")
 PY

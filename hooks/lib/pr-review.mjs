@@ -191,17 +191,12 @@ async function riskAwareReview(pr, options) {
 }
 
 // A fork or another author can copy a train's title and branch name, so both must be the owner's own.
-function isTrain(pr, owner) {
-  return (
-    pr.headRefName?.startsWith("train/") &&
-    pr.isCrossRepository === false &&
-    pr.author?.login === owner &&
-    /^[a-z][a-z0-9-]*(?:\([^)]+\))?!?: \S/.test(pr.title)
-  );
+function ownerTrain(pr, owner) {
+  return pr.headRefName?.startsWith("train/") && pr.isCrossRepository === false && pr.author?.login === owner;
 }
 
 async function taskProblem(pr, repo, owner) {
-  if (isTrain(pr, owner)) return null;
+  if (ownerTrain(pr, owner) && /^[a-z][a-z0-9-]*(?:\([^)]+\))?!?: \S/.test(pr.title)) return null;
   const own = `https://github.com/${repo}/issues/`.toLowerCase();
   if ((pr.closingIssuesReferences ?? []).some((ref) => ref.url?.toLowerCase().startsWith(own))) return null;
   const declared = (pr.body ?? "").matchAll(/^[ \t]*(?:[-*] +)?(?:Part of|Refs) +#([1-9]\d*)\b/gim);
@@ -448,24 +443,68 @@ function mergedFileCache(repo) {
   };
 }
 
+// Read the commits introduced by each train once per report. Comparing immutable
+// heads excludes older changes already on the base, even after the branch moves.
+async function trainHeads(repo, pr) {
+  const { baseRefOid: base, headRefOid: head } = pr;
+  if (!sha.test(base) || !sha.test(head)) return new Set();
+  const range = `repos/${repo}/compare/${base}...${head}?per_page=100`;
+  const commits = await gh(["api", "--paginate", range, "--jq", ".commits[].sha"]);
+  return new Set(
+    commits
+      .trim()
+      .split("\n")
+      .filter((oid) => sha.test(oid)),
+  );
+}
+
+function memberChecks(runs, train) {
+  if (train.result.checks) return train.result.checks;
+  for (const run of runs) {
+    if (["SUCCESS", "SKIPPED", "NEUTRAL", "CANCELLED"].includes(outcome(run))) continue;
+    const name = run.name || run.context;
+    if (!name || !train.passed.has(name)) return "a check did not pass";
+  }
+  return null;
+}
+
+// Only merged reports share checks. Keep each PR's own review and task, and
+// release comments and file lists after judging each batch.
+async function judgeMerged(items, options, read = (pr) => pr) {
+  const rows = await inBatches(items, async (item) => {
+    const pr = await read(item);
+    const result = await judge(pr, options);
+    const sameRepo = (pr.repo ?? options.repo).toLowerCase() === options.repo.toLowerCase();
+    const head = pr.mergedAt && sameRepo && !result.bot ? pr.headRefOid : null;
+    const runs = countedRuns(pr.statusCheckRollup ?? []);
+    if (!head || !ownerTrain(pr, options.authors[0])) return { result, head, runs };
+    const members = await trainHeads(options.repo, pr);
+    const passed = new Set(runs.filter((run) => outcome(run) === "SUCCESS").map((run) => run.name || run.context));
+    return { result, members, passed };
+  });
+  const trains = rows.filter((row) => row.members);
+  return rows.map(({ result, head, runs }) => {
+    if (!head) return result;
+    const train = trains.find((row) => row.members.has(head));
+    return train ? { ...result, checks: memberChecks(runs, train) } : result;
+  });
+}
+
 async function checkMerged(repo, since) {
   const prs = await listMerged(repo, since);
   const options = { ...rule(repo), fileCache: mergedFileCache(repo) };
-  return inBatches(prs, async ({ number, headRefOid }) => {
-    const pr = await view(repo, number, prFields);
+  return judgeMerged(prs, options, async ({ number, headRefOid, mergedAt }) => {
+    const pr = await view(repo, number, `${prFields},baseRefOid`);
     if (pr.number !== number || pr.headRefOid !== headRefOid)
       throw new Error(`#${number}: merged head changed during the read`);
-    return judge(pr, options);
+    return { ...pr, mergedAt };
   });
 }
 
 async function main([mode, repo, number, ...rest]) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo ?? "")) throw new Error(usage);
   if (mode === "check" && !number) {
-    const options = rule(repo);
-    return console.log(
-      JSON.stringify(await inBatches(JSON.parse(readFileSync(0, "utf8")), (pr) => judge(pr, options))),
-    );
+    return console.log(JSON.stringify(await judgeMerged(JSON.parse(readFileSync(0, "utf8")), rule(repo))));
   }
   if (mode === "check-merged" && !rest.length && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(number ?? "")) {
     return console.log(JSON.stringify(await checkMerged(repo, number)));

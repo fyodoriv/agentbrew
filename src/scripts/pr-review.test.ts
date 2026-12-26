@@ -387,11 +387,18 @@ it("ignores text claiming membership when the train did not introduce the merged
 it("requires a merged train in the gauge input", () => {
   trainFixture({}, { mergedAt: null });
   expect(gaugeRows()[0].checks).toBeTruthy();
+  trainFixture({}, { repo: "fyodoriv/other" });
+  expect(gaugeRows()[0].checks).toBeTruthy();
 });
 
 it("keeps an uncovered failure until a newer member run or the same train check succeeds", () => {
   const failure = ran("FAILURE", 2, "CI", "lint");
   trainFixture({ statusCheckRollup: [ran("SUCCESS", 1, "CI", "lint"), failure] });
+  expect(JSON.parse(merged().stdout)[0].checks).toBeTruthy();
+  trainFixture(
+    { statusCheckRollup: [failure] },
+    { statusCheckRollup: [ran("SUCCESS", 2), ran("SKIPPED", 3, "CI", "lint")] },
+  );
   expect(JSON.parse(merged().stdout)[0].checks).toBeTruthy();
   trainFixture({ statusCheckRollup: [failure] }, { statusCheckRollup: [ran("SUCCESS", 3, "CI", "lint")] });
   expect(JSON.parse(merged().stdout)[0].checks).toBeNull();

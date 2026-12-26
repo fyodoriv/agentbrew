@@ -225,7 +225,8 @@ GitHub lists jobs only per run, so the gauge makes one API call per run: 1,700 t
 
 `python3 -I revamp/tool-failures.py` prints the failed percentage and call count
 for Claude sessions started in the last 14 days. The denominator includes every
-call. SQLite rounds the percentage to one decimal place before the limit check.
+call. The script rounds a half up to one decimal place with whole numbers before
+the limit check, so every SQLite version gives the same rate.
 The viewer must be current within one day. No message text is queried.
 
 For shell errors, match the tool and result together. Exclude pending checks

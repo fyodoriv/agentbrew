@@ -241,7 +241,8 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
 
   const noMatch = "Exit code 1";
   const zero = "Exit code 1\n0";
-  const refused = "PreToolUse:Bash hook error: [detached-start-needs-watch] Use run_in_background: true";
+  const refused =
+    "PreToolUse:Bash hook error: [detached-start-needs-watch] this starts a detached process with no watch, so a refused or dead start looks like success.";
   it.each<[string, string[], boolean]>([
     ["rg absent file", [noMatch, noMatch], false],
     ["rg 'foo|bar' file", [noMatch], false],
@@ -258,6 +259,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     ["grep -c pattern file && build", [zero], true],
     ["build && grep -c pattern file", [zero], true],
     ["build; grep -c pattern file", [zero], true],
+    ["cd missing; grep -c pattern file", ["Exit code 1\ncd: no such directory\n0"], true],
     ["build | grep -c pattern", [zero], true],
     ["git diff | grep -icE pattern", [zero], true],
     ["value=$(build); grep -c pattern file", [zero], true],

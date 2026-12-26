@@ -224,13 +224,15 @@ GitHub lists jobs only per run, so the gauge makes one API call per run: 1,700 t
 
 `python3 -I revamp/tool-failures.py` prints the failed percentage and call count
 for Claude sessions started in the last 14 days. The denominator includes every
-call. The viewer must be current within one day. No message text is queried.
+call. SQLite rounds the percentage to one decimal place before the limit check.
+The viewer must be current within one day. No message text is queried.
 
 For shell errors, match the tool and result together. Exclude pending checks
 with status 8, simple searches or predicates with an empty status-1 result,
-status-1 comparisons and final zero-count searches. Keep other errors, including
-missing or conflicting evidence. These are conservative matches, so an unknown
-compound call can still count as a failure.
+and status-1 comparisons. A quoted pipe in a pattern is literal. For a zero
+count with status 1, accept only a standalone search or one preceded by simple
+directory changes, echoes or variable assignments. Count pipelines, other
+compound searches, refusals and missing or conflicting evidence as failures.
 
 ### Hook false blocks
 

@@ -87,6 +87,8 @@ with TemporaryDirectory(prefix="closeout-stop-") as scratch:
     check("subagent payload allows", "subagent", 0, prompt, missing, agent_id="child")
     check("subagent event allows", "subagent-event", 0,
           prompt, missing, hook_event_name="SubagentStop")
+    check("Bash source write needs sync", "shell-source", 2, prompt,
+          call("out", "Bash", command="echo text > SKILL.md"), result("out"), complete, reasons=("agentbrew sync",))
     check("source edit without sync blocks", "edit", 2,
           prompt, edit, result("edit"), complete, reasons=("agentbrew sync",))
     check("rule edit without sync blocks", "rule", 2,

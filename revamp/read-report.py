@@ -8,7 +8,7 @@ the save's version id and fields extracted from the reopened page text.
 
   read-report.py --dashboards
       Run it before each save. Prints the page's Dashboards block: a read time,
-      then numbers, yes, no or unknown only, plus the rule and agent names of
+      then numbers, yes, no or unknown only, plus the rule names of
       new secret findings. It never prints a command's own
       output, so no chat text, id or path can reach the page. First, when the
       plan's numbers were last sent over 7 days ago, it runs run.sh and
@@ -64,9 +64,9 @@ DASHBOARD_ROWS = (
     ("stale_finished_chats", "Finished chats open over 24 h"),
 )
 VIEWERS = {1: "yes", 0: "no"}
-# A rule or agent name that can go on the page: a short slug, never free text.
+# A rule name that can go on the page: a short slug, never free text.
 NAME = r"[a-z0-9][a-z0-9_-]{0,39}"
-SOURCE = f"{NAME} from {NAME} [0-9]{{1,9}}"
+SOURCE = f"{NAME} [0-9]{{1,9}}"
 SOURCES = f"{SOURCE}(?:, {SOURCE})*"
 # A finding is new for one day after a report first counts it (#2688).
 NEW_FINDING_S = 86400
@@ -145,7 +145,7 @@ def usage_gaps():
 
 
 def new_secret_findings(now):
-    """The findings first seen in the last day, as (count, "RULE from AGENT N, ..."), with no value.
+    """The findings first seen in the last day, as (count, "RULE N, ..."), with no value.
 
     None when the list cannot be read in full, or when the first report has
     findings and so nothing to compare them with."""
@@ -159,10 +159,11 @@ def new_secret_findings(now):
         listing = json.loads(result.stdout)
         if listing.get("next_cursor"):
             return None
-        current = {hashlib.sha256(json.dumps([row.get(key) for key in keys]).encode()).hexdigest():
-                   " from ".join(value if re.fullmatch(NAME, value) else "other"
-                                 for value in (str(row.get("rule_name")), str(row.get("agent"))))
-                   for row in listing["findings"] or []}
+        current = {}
+        for row in listing["findings"] or []:
+            digest = hashlib.sha256(json.dumps([row.get(key) for key in keys]).encode()).hexdigest()
+            rule = row.get("rule_name")
+            current[digest] = rule if isinstance(rule, str) and re.fullmatch(NAME, rule) else "other"
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
     path = receipt_path().with_name("secret-findings-seen.json")
@@ -200,7 +201,7 @@ def dashboards():
         stale_finished_chats=values.get("G14"),
     )
     if count is None:
-        print("read-report: new secret findings are unknown; check `agentsview secrets list` once", file=sys.stderr)
+        print("read-report: new secret findings are unknown; check the archive and retry --dashboards", file=sys.stderr)
     print("Dashboards")
     print(f"Read {now.strftime(TIME_FORMAT)}")
     for key, label in DASHBOARD_ROWS:

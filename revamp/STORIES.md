@@ -365,9 +365,9 @@ extra lines.
 Run `--dashboards` outside an agent sandbox before each save. It prints the
 `Dashboards` block: a read time, whether both viewers answer
 (`dotfiles-mac-dashboard check`), the open usage gaps
-([`usage-gaps.sh`](usage-gaps.sh)), the secret findings first counted in the
-last 24 hours with their rule and agent names (never a value), and the finished chats open for over 24 hours. A value it cannot
-read is `unknown`, never 0. The open gap total is also `unknown` when a viewer
+([`usage-gaps.sh`](usage-gaps.sh)), the count of new secret findings by rule
+across all agents in the last 24 hours, and the finished chats open for over
+24 hours. Unreadable values appear as `unknown`, never 0. The open gap total is also `unknown` when a viewer
 does not answer or the session archive cannot be read, because `usage-gaps.sh`
 counts an unreadable gap as open. The block holds no chat text, id or path.
 A finding holds no time, so the first report on a Mac takes its findings as old
@@ -375,11 +375,11 @@ and prints `unknown`. A report sends overdue plan numbers first. It does not run
 the suite for that when `bash revamp/metrics.sh can-send` refuses the send, for
 example without telemetry consent. It then prints the reason on stderr and still
 runs `revamp/bin/owner-time snapshot`, because macOS keeps about 28 days of app
-time. When new secret findings are `unknown`, check `agentsview secrets list`
-once.
-For a new finding, read `agentsview secrets list` on this Mac (values stay
-masked), revoke a real key, and put the finding under `Pivots`. When the
-last send of the plan's numbers is over 7 days old, the command first runs
+time. When new secret findings are `unknown`, check the archive and retry
+`--dashboards`. Review new findings privately and revoke any exposed key.
+Put only counts and rule
+names under `Pivots`. Keep values, masked matches and agent names out of
+the report and receipt. When the last send of the plan's numbers is over 7 days old, the command first runs
 `run.sh` and `metrics.sh`, so it can wait in the heavy-run queue.
 
 Set `REVAMP_DAILY_REPORT_URL` once in the settings file below. Before saving,
@@ -407,7 +407,7 @@ Dashboards
 Read 2026-01-31T09:00:00Z
 Viewers answer: yes
 Open usage gaps: 12
-New secret findings: 2 (github-pat from codex 2)
+New secret findings: 2 (github-pat 2)
 Finished chats open over 24 h: 3
 Upkeep
 Current metrics and split fixes

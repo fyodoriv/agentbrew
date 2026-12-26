@@ -632,9 +632,9 @@ export function buildBrief(opts, ctx = {}) {
   if (slow) lines.push(`Slowest single step: ${slow.key} ${formatMs(slow.ms)}.`);
   if (report.blocked > 0) {
     const top = report.blockedKeys[0];
-    lines.push(`Blocked calls: ${report.blocked} never ran (top: ${top.key} ${top.count}x).`);
-  }
-  if (preflight) lines.push(preflight);
+    const blocked = `Blocked calls: ${report.blocked} never ran (top: ${top.key} ${top.count}x).`;
+    lines.push(preflight ? `${blocked} ${preflight}` : blocked);
+  } else if (preflight) lines.push(preflight);
   // Keys are sorted by total time, so the first repeat that costs a minute is the best target.
   const candidate = report.keys.find((k) => k.count >= 3 && k.sumMs >= 60_000);
   if (candidate) {

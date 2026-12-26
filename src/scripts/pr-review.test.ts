@@ -68,6 +68,7 @@ case "$1 $2" in
 'api --paginate')
   case "$3" in
     --slurp) cat trains 2>/dev/null || echo '[[]]' ;;
+    repos/${repo}/compare/${base}...${"c".repeat(40)}?per_page=100) cat train-commits ;;
     */files*)
       [ ! -e apifail ] || { echo 'API rate limit exceeded' >&2; exit 1; }
       echo "$*" >>calls
@@ -331,6 +332,80 @@ it("reads the newest run in `check` as in `ready`", () => {
     { checks: null },
     { checks: "a check did not pass" },
   ]);
+});
+
+function trainFixture(member = {}, train = {}) {
+  const tip = "c".repeat(40);
+  pages([head, tip]);
+  answer({ mergedAt: since, statusCheckRollup: [ran("CANCELLED", 1, "CI", "other")], ...member });
+  answer(
+    {
+      number: 43,
+      mergedAt: since,
+      headRefOid: tip,
+      baseRefOid: base,
+      headRefName: "train/example",
+      isCrossRepository: false,
+      comments: [review("train", { head: tip })],
+      statusCheckRollup: [ran("SUCCESS", 2)],
+      ...train,
+    },
+    "pr-43",
+  );
+  writeFileSync(join(dir, "train-commits"), [head, tip].join("\n"));
+}
+
+function gaugeRows() {
+  const list = ["pr", "pr-43"].map((file) => JSON.parse(readFileSync(join(dir, file), "utf8")));
+  return JSON.parse(run(["check", repo], JSON.stringify(list)).stdout);
+}
+
+it("counts a green train for a cancelled member in S05 and its gauges, never in ready", () => {
+  trainFixture();
+  expect(JSON.parse(merged().stdout)[0]).toMatchObject({ checks: null, task: null, review: null });
+  expect(gaugeRows()[0].checks).toBeNull();
+  expect(ready().stderr).toContain("a check did not pass");
+});
+
+it.each([
+  ["red", { statusCheckRollup: [ran("FAILURE", 2)] }],
+  ["only skipped", { statusCheckRollup: [ran("SKIPPED", 2)] }],
+  ["another account", { author: { login: "stranger" } }],
+  ["a fork", { isCrossRepository: true }],
+  ["a plain branch", { headRefName: "fix/other" }],
+])("does not credit a cancelled member for a train with %s", (_label, train) => {
+  trainFixture({}, train);
+  expect(JSON.parse(merged().stdout)[0].checks).toBeTruthy();
+});
+
+it("ignores text claiming membership when the train did not introduce the merged head", () => {
+  trainFixture({ body: "Merged by train/example in #43" });
+  writeFileSync(join(dir, "train-commits"), "c".repeat(40));
+  expect(JSON.parse(merged().stdout)[0].checks).toBeTruthy();
+});
+
+it("requires a merged train in the gauge input", () => {
+  trainFixture({}, { mergedAt: null });
+  expect(gaugeRows()[0].checks).toBeTruthy();
+});
+
+it("keeps an uncovered failure until a newer member run or the same train check succeeds", () => {
+  const failure = ran("FAILURE", 2, "CI", "lint");
+  trainFixture({ statusCheckRollup: [ran("SUCCESS", 1, "CI", "lint"), failure] });
+  expect(JSON.parse(merged().stdout)[0].checks).toBeTruthy();
+  trainFixture({ statusCheckRollup: [failure] }, { statusCheckRollup: [ran("SUCCESS", 3, "CI", "lint")] });
+  expect(JSON.parse(merged().stdout)[0].checks).toBeNull();
+  trainFixture({ statusCheckRollup: [failure, ran("SUCCESS", 3, "CI", "lint"), ran("CANCELLED", 1)] });
+  expect(JSON.parse(merged().stdout)[0].checks).toBeNull();
+});
+
+it("still requires the member's own task and risky reviews", () => {
+  trainFixture({ ...risky, closingIssuesReferences: [] });
+  expect(JSON.parse(merged().stdout)[0]).toMatchObject({
+    checks: null,
+    task: expect.stringContaining("closes no issue"),
+    review: expect.stringContaining("needs two reviews"),
+  });
 });
 
 function record(findings = "No findings.", reviewer = ["--reviewer", "claude-opus-5-6"], extra: string[] = []) {

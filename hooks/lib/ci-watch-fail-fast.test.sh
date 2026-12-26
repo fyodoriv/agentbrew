@@ -100,6 +100,21 @@ node_of() { # run-id
       nodes: [.jobs[] | {name, status: (.status | up), conclusion: (.conclusion | up), databaseId, detailsUrl: .url}]}}}'
 }
 case "$*" in
+  "api graphql"*"pullRequest(number:"*)
+    for alias in $(grep -oE 'p[0-9]+:pullRequest' <<<"$*" | cut -d: -f1); do
+      id="${alias#p}"
+      if [ -f "$FIX/rollup-$id.json" ]; then
+        jq -c --arg key "$alias" '{($key): .}' "$FIX/rollup-$id.json"
+      else
+        jq -nc --arg key "$alias" --argjson number "$id" '{($key): {
+          number: $number, headRefOid: "abc123", commits: {nodes: [{commit: {oid: "abc123",
+            statusCheckRollup: {contexts: {pageInfo: {hasNextPage: false}, nodes: [
+              {__typename: "CheckRun", name: "verify", status: "QUEUED", conclusion: null}
+            ]}}
+          }}]}
+        }}'
+      fi
+    done | jq -s '{data: {repository: (add // {})}}' | jq -r "$q" ;;
   "api graphql"*nodes*)
     [ ! -f "$FIX/hint" ] || cat "$FIX/hint" >&2
     [[ "$*" != *NODE_999* ]] || refuse "gh: Could not resolve to a node with the global id of 'NODE_999'"
@@ -841,6 +856,24 @@ echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
 run_case "first PR watch" 124 "timed out" -- --interval 600 --timeout 0 1373
 run_case "second PR watch" 124 "timed out" -- --interval 600 --timeout 0 1373
 [ "$(grep -c '^pr checks ' "$FIX/calls")" = 1 ] || { echo "FAIL pr shared: want one checks read for two watches"; FAIL=1; }
+
+# One wave once these ten PR watches are registered. Count the first head
+# lookup of each watcher as well as its checks reads. Help calls use no API.
+fresh prbatch
+share="$FIX/cache/ci-watch-shared/github.com/o/r"
+mkdir -p "$share"
+echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+for pr in $(seq 1370 1379); do touch "$share/pr-$pr.want.$$"; done
+for pr in $(seq 1370 1379); do
+  run_case "batched PR $pr" 124 "pr=$pr head=abc123" "timed out" -- --interval 120 --timeout 0 "$pr"
+done
+head_reads="$(grep -c '^pr view ' "$FIX/calls")"
+check_reads="$(grep -cE '^(pr checks |api -i graphql .*pullRequest\(number:)' "$FIX/calls")"
+echo "PR batch: $((head_reads + check_reads)) API calls for 10 PRs ($head_reads head lookups, $check_reads checks queries)"
+[ "$head_reads" = 10 ] && [ "$check_reads" = 1 ] && ! grep -q '^pr checks ' "$FIX/calls" || {
+  echo "FAIL PR batch: expected one GraphQL checks query for the 10 PRs"
+  FAIL=1
+}
 
 # A failed read is not saved.
 fresh notsaved

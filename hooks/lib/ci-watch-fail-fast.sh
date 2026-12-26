@@ -268,7 +268,7 @@ share_read() { # file lock max-age last-id need-pending fetch...
           if [[ "$out" == *$'\tpending\t'* && "$out" != *$'\tfail\t'* ]]; then
             save_answer "$unbound_file" "$stamp" "$id" "${out#*$'\n'}"
           fi
-        else
+        elif [[ "$out" != '#pr-changed '* ]]; then
           save_answer "$file" "$stamp" "$id" "$out"
         fi
       fi
@@ -521,7 +521,7 @@ read_prs() {
     current="$pr"; current_head="$head"
     rows="${rows:+$rows$'\n'}$body"
   done <<<"$out"$'\nend'
-  if [ -n "$changed" ]; then printf '#pr-changed %s\n' "$changed"; return 1; fi
+  if [ -n "$changed" ]; then printf '#pr-changed %s\n' "$changed"; return 0; fi
   if [ -z "$own" ]; then read_checks; return; fi
   printf '%s\n' "$own"
 }
@@ -846,11 +846,11 @@ while :; do
   read_ok=1
   unbound=0
   read_with_backoff snapshot || read_ok=0
-  if [[ "$GH_OUTPUT" == '#pr-changed '* ]]; then stop_changed_pr "${GH_OUTPUT#'#pr-changed '}"; fi
   if [ "$read_ok" = 1 ]; then
     LAST_ID="${GH_OUTPUT%%$'\n'*}"
     LAST_ID="${LAST_ID#'#saved '}"
     if [[ "$GH_OUTPUT" == *$'\n'* ]]; then GH_OUTPUT="${GH_OUTPUT#*$'\n'}"; else GH_OUTPUT=""; fi
+    if [[ "$GH_OUTPUT" == '#pr-changed '* ]]; then stop_changed_pr "${GH_OUTPUT#'#pr-changed '}"; fi
     if [ "${GH_OUTPUT%%$'\n'*}" = '#pr-unbound' ]; then
       unbound=1
       GH_OUTPUT="${GH_OUTPUT#'#pr-unbound'}"

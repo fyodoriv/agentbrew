@@ -481,13 +481,16 @@ scaffold_fixture() { # mode: copier | own-renderer -> the new-project scaffold s
   else printf '#!/bin/bash\nmkdir -p "$1" && echo "hello fixture" >"$1/README.md"\n' >"$f"; fi
 }
 
-careerbrew_stub() { # mode: restic | no-restic -> careerbrew backup create
+careerbrew_stub() { # mode: restic | no-restic -> careerbrew-native backup create
   echo "$1" >"$T/careerbrew-mode"
-  stub careerbrew <<'EOF'
+  stub careerbrew-native <<'EOF'
 [ "$1 $2" = "backup create" ] || exit 1
 [ "$(cat "$FIX/careerbrew-mode")" = restic ] || { echo "backup written"; exit 0; }
-restic backup "$HOME"
+[ "$(cat "${CAREERBREW_HOME:?}/sample.txt")" = "revamp backup fixture" ] || exit 1
+restic --json backup "$CAREERBREW_HOME/sample.txt"
 EOF
+  mkdir -p "$CAREERBREW/target/release"
+  mv "$T/bin/careerbrew-native" "$CAREERBREW/target/release/careerbrew-native"
 }
 
 bash_env_shadow() { # tool... -> $T/bash-env.sh puts a silent no-op of each tool first on PATH
@@ -3149,6 +3152,22 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+@test "backup retirement: the native backup leaves the checkout Python link alone" {
+  restic_stub good; careerbrew_stub restic
+  mkdir -p "$CAREERBREW/.venv/bin"
+  ln -s /fixture/original-python "$CAREERBREW/.venv/bin/python"
+  stub careerbrew <<'EOF'
+ln -sfn "$HOME/rebuilt-python" "$FIX/apps/careerbrew/.venv/bin/python"
+EOF
+  local before
+  before="$(readlink "$CAREERBREW/.venv/bin/python")"
+  for attempt in 1 2 3; do
+    run check_careerbrew_uses_restic
+    [ "$(readlink "$CAREERBREW/.venv/bin/python")" = "$before" ]
+    [ "$status" -eq 0 ]
+  done
+}
+
 @test "backup retirement: the restic recorder still wins when the host BASH_ENV puts another restic first on PATH" {
   restic_stub good; careerbrew_stub restic; bash_env_shadow restic
   BASH_ENV="$T/bash-env.sh" run check_careerbrew_uses_restic
@@ -3162,10 +3181,11 @@ EOF
   [ "$status" -eq 1 ]; [[ "$output" == *"never runs restic backup"* ]]
 }
 
-@test "backup retirement: no careerbrew backup command is red" {
-  restic_stub good
+@test "backup retirement: a launcher without a native binary is incomplete" {
+  restic_stub good; stub careerbrew <<<'touch "$FIX/launcher-ran"'
   run story_S15
-  [ "$status" -eq 1 ]; [[ "$output" == *"no careerbrew backup entry point"* ]]
+  [ "$status" -eq 2 ]; [[ "$output" == *"native careerbrew binary is missing"* ]]
+  [ ! -e "$T/launcher-ran" ]
 }
 
 @test "S15 replacement behavior: restic that cannot restore is red" {

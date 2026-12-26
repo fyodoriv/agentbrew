@@ -1,0 +1,27 @@
+name: Revamp backup fixtures
+
+on:
+  push:
+    branches: [fix/2838-restic-story-scratch]
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/revamp-backup.yml'
+      - 'revamp/tests/**'
+      - 'revamp/replacements.tsv'
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install fixture dependencies
+        run: sudo apt-get install -y bats ripgrep jq
+      - name: Run X09 fixtures
+        run: bats --print-output-on-failure -f 'backup retirement|S15 replacement behavior' revamp/tests/acceptance-integrity.bats

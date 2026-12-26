@@ -52,11 +52,22 @@ CMD="$(json_get "$INPUT" '.tool_input.command')"
 WATCHER="$__HOOK_LIB_DIR/ci-watch-fail-fast.sh"
 # Match shell code only, so a commit message or heredoc that names gh run watch is not a wait.
 CODE="$(printf '%s' "$CMD" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" --suite 2>/dev/null)" || CODE="$CMD"
+# shellcheck source=../lib/test-suite.sh
+source "$__HOOK_LIB_DIR/test-suite.sh"
+# Include code passed to a launcher (for example, bash -c 'npm t').
+if [[ "$CODE" == *-c* || "$CODE" == *eval* || "$CODE" == *'$('* || "$CODE" == *'`'* ]]; then
+  nested="$(printf '%s\n' "$CMD" | _strip_text --nested | perl "$__HOOK_LIB_DIR/shell-code-only.pl" --suite)"
+  CODE+=$'\n'"$nested"
+fi
+
+# The wait is `gh` in command position: `echo gh run watch` and `rg` only name it.
 gh_flag_gap="([[:space:]]+$GH_GLOBAL_FLAGS_RE)*[[:space:]]+"
-pr_checks="pr${gh_flag_gap}checks([[:space:]]+[^;&|]*)?"
+# Words that may come before the command: keywords, assignments, wrappers and their arguments.
+before='[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|if|while|until|then|do|else|elif|!|\{|time|nohup|exec|sudo|caffeinate|eval|command|env|heavy-run|nice|timeout|xargs|(-u|-C)[[:space:]]+[^[:space:]]+|-[^[:space:]]+|[0-9.]+[smhd]?|""|'"''"'|\$[^[:space:]]*'
+gh_cmd="^[[:space:]]*(($before)[[:space:]]+)*([^[:space:]]*/)?gh"
 watch_enabled='(--watch)(=(1|t|T|true|True|TRUE))?'
-if ! grep -qE 'ci-watch-fail-fast' <<<"$CODE" &&
-  grep -qE "(^|[^[:alnum:]_-])gh([[:space:]]+run[[:space:]]+watch|${gh_flag_gap}${pr_checks}[[:space:]]${watch_enabled})([^[:alnum:]_=-]|$)" <<<"$CODE"; then
+waits="${gh_cmd}${gh_flag_gap}(run${gh_flag_gap}watch|pr${gh_flag_gap}checks([[:space:]]+[^[:space:]]+)*[[:space:]]+${watch_enabled})([[:space:]]|\$)"
+if tr ';&|()`' '\n' <<<"$CODE" | grep -E -- "$waits" | grep -qvE '[[:space:]](--help|-h)([[:space:]]|$)'; then
   verdict_block "$HOOK_ID" "this CI wait reads GitHub every few seconds and returns only when the whole run ends. Run: bash $WATCHER <run-id|pr-number> --repo OWNER/REPO (Claude Code: run_in_background: true, timeout 2700000 ms). It exits on the first failed job with its log and never cancels the run. After the fix, the same command with --rest in the background, with a background timeout at least as long as --timeout (default 2700 s), lists the other failures."
 fi
 
@@ -74,8 +85,6 @@ if [[ "$CMD" == *ci-watch-fail-fast.sh* ]]; then
   fi
 fi
 
-# shellcheck source=../lib/test-suite.sh
-source "$__HOOK_LIB_DIR/test-suite.sh"
 # A limit on a different command does not stop this suite.
 _needs_limit() {
   # Nextest stops on the first failure unless a profile or option disables it.
@@ -98,11 +107,6 @@ _needs_limit() {
   return 0
 }
 
-# Include code passed to a launcher (for example, bash -c 'npm t').
-if [[ "$CODE" == *-c* || "$CODE" == *eval* || "$CODE" == *'$('* || "$CODE" == *'`'* ]]; then
-  nested="$(printf '%s\n' "$CMD" | _strip_text --nested | perl "$__HOOK_LIB_DIR/shell-code-only.pl" --suite)"
-  CODE+=$'\n'"$nested"
-fi
 if ! _has_test_run "$CODE" _needs_limit; then
   verdict_allow "$HOOK_ID" "no suite without a fail-fast limit"
 fi

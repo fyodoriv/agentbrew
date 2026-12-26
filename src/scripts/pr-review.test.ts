@@ -7,11 +7,13 @@ import { beforeEach, expect, it } from "vitest";
 const script = join(import.meta.dirname, "../../revamp/pr-review.mjs");
 const repo = "fyodoriv/agentbrew";
 const head = "a".repeat(40);
+const base = "b".repeat(40);
+const since = "2026-12-22T00:00:00Z";
 let dir: string;
 
-const review = (id: string, over: { head?: string; author?: string; verdict?: string } = {}) => ({
+const review = (id: string, over: { head?: string; author?: string; verdict?: string; base?: string } = {}) => ({
   author: { login: over.author ?? "fyodoriv" },
-  body: `PR-REVIEW v1\nHead: ${over.head ?? head}\nReviewer: model, fresh context\nReview id: ${id}\nVerdict: ${over.verdict ?? "approve"}\nRisk: normal\n\nNo findings.`,
+  body: `PR-REVIEW v1\nHead: ${over.head ?? head}\n${over.base ? `Base: ${over.base}\n` : ""}Reviewer: model, fresh context\nReview id: ${id}\nVerdict: ${over.verdict ?? "approve"}\nRisk: normal\n\nNo findings.`,
 });
 
 function answer(over: Record<string, unknown> = {}, file = "pr") {
@@ -31,10 +33,12 @@ function answer(over: Record<string, unknown> = {}, file = "pr") {
       ...over,
     }),
   );
+  const files = (over.files ?? [{ path: "src/status.ts" }]) as { path: string }[];
+  writeFileSync(join(dir, `${file}-files`), files.map(({ path }) => JSON.stringify([path, null])).join("\n"));
 }
 
-function run(args: string[], input?: string) {
-  return spawnSync(process.execPath, [script, ...args], {
+function run(args: string[], input?: string, entry = script) {
+  return spawnSync(process.execPath, [entry, ...args], {
     encoding: "utf8",
     input,
     env: { PATH: `${dir}:/usr/bin:/bin`, HOME: dir, OSS_READINESS_INTERNAL_PATTERN: "made-up-private-name" },
@@ -53,8 +57,23 @@ beforeEach(() => {
     `#!/bin/sh
 cd "$(dirname "$0")"
 case "$1 $2" in
-'pr view') if [ -e moved ] && [ -e seen ]; then cat moved; else cat pr; fi; : >seen ;;
-'api --paginate') [ ! -e apifail ] || { echo 'API rate limit exceeded' >&2; exit 1; }; echo "$*" >>calls; cat apifiles 2>/dev/null || : ;;
+'pr view')
+  if [ -e moved ] && [ -e seen ]; then cat moved; elif [ -e "pr-$3" ]; then cat "pr-$3"; else cat pr; fi
+  printf '%s\\n' "$3" >>views; : >seen ;;
+'api graphql') printf '%s\\n' "$@" >search; cat pages ;;
+'api repos/${repo}/issues/7') cat issue 2>/dev/null || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; } ;;
+'api repos/${repo}') echo '{"default_branch":"main"}' ;;
+'api repos/${repo}/compare/${base}...main?per_page=1') cat default-compare ;;
+'api repos/${repo}/compare/${base}...${head}?per_page=1') cat compare ;;
+'api --paginate')
+  case "$3" in
+    --slurp) cat trains 2>/dev/null || echo '[[]]' ;;
+    */files*)
+      [ ! -e apifail ] || { echo 'API rate limit exceeded' >&2; exit 1; }
+      echo "$*" >>calls
+      n="\${3#*/pulls/}"; n="\${n%%/*}"
+      if [ -e apifiles ]; then cat apifiles; elif [ -e "pr-$n-files" ]; then cat "pr-$n-files"; else cat pr-files; fi ;;
+  esac ;;
 'pr comment') cat >comment; echo 'https://github.com/${repo}/pull/42#issuecomment-1' ;;
 *) exit 1 ;;
 esac
@@ -62,6 +81,86 @@ esac
   );
   chmodSync(join(dir, "gh"), 0o755);
   answer();
+});
+
+function pages(heads: string[], reportedCount = heads.length) {
+  writeFileSync(
+    join(dir, "pages"),
+    JSON.stringify(
+      heads.map((oid, index) => ({
+        data: {
+          search: {
+            issueCount: reportedCount,
+            pageInfo: { hasNextPage: index < heads.length - 1, endCursor: String(index) },
+            nodes: [{ number: index + 42, headRefOid: oid, mergedAt: since }],
+          },
+        },
+      })),
+    ),
+  );
+}
+
+const merged = () => run(["check-merged", repo, since]);
+
+it("reads small metadata pages, caches files, and reads mutable evidence again", () => {
+  pages([head, head]);
+  answer();
+  answer({ number: 43 }, "pr-43");
+  expect(JSON.parse(merged().stdout)).toMatchObject([
+    { number: 42, review: null },
+    { number: 43, review: null },
+  ]);
+  const search = readFileSync(join(dir, "search"), "utf8");
+  expect(search).toContain("first: 15");
+  expect(search).toContain(`merged:>=${since}`);
+  expect(search).not.toContain("statusCheckRollup");
+  const views = () => readFileSync(join(dir, "views"), "utf8").trim().split("\n").sort();
+  expect(views()).toEqual(["42", "43"]);
+  const fileReads = () => readFileSync(join(dir, "calls"), "utf8").trim().split("\n").length;
+  expect(fileReads()).toBe(2);
+  answer({ comments: [], statusCheckRollup: [{ conclusion: "FAILURE" }], closingIssuesReferences: [] });
+  expect(JSON.parse(merged().stdout)[0]).toMatchObject({
+    bot: false,
+    review: "no review of the merged head",
+    checks: "a check did not pass",
+    task: expect.any(String),
+  });
+  expect(views()).toEqual(["42", "42", "43", "43"]);
+  expect(fileReads()).toBe(2);
+  answer({ author: { login: "fixture-bot", is_bot: true } });
+  expect(JSON.parse(merged().stdout)[0]).toMatchObject({ bot: true });
+  pages([base, head]);
+  answer({ headRefOid: base, comments: [review("one", { head: base })] });
+  expect(merged().status).toBe(0);
+  expect(fileReads()).toBe(3);
+});
+
+it("judges the same head again when the risky-path rule changes", () => {
+  const entry = join(dir, "pr-review.mjs");
+  writeFileSync(entry, readFileSync(join(import.meta.dirname, "../../hooks/lib/pr-review.mjs")));
+  const rules = join(dir, "risky-paths.tsv");
+  const header = "repo\tpath_regex\twhy\n";
+  writeFileSync(rules, header);
+  pages([head]);
+  const runMerged = () => JSON.parse(run(["check-merged", repo, since], undefined, entry).stdout);
+  expect(runMerged()).toMatchObject([{ review: null }]);
+  writeFileSync(rules, `${header}*\t^src/status\\.ts$\tfixture\n`);
+  expect(runMerged()).toMatchObject([{ review: expect.stringContaining("needs two reviews") }]);
+});
+
+it("fails closed when the merged search is incomplete", () => {
+  pages([head], 2);
+  expect(merged()).toMatchObject({ status: 1, stdout: "" });
+  expect(existsSync(join(dir, "views"))).toBe(false);
+});
+
+it.each(["Part of #7", "Refs #7"])("accepts %s only for an issue in the same repo", (body) => {
+  answer({ body, closingIssuesReferences: [] });
+  expect(ready().status).toBe(1);
+  writeFileSync(join(dir, "issue"), JSON.stringify({ number: 7, pull_request: {} }));
+  expect(ready().status).toBe(1);
+  writeFileSync(join(dir, "issue"), JSON.stringify({ number: 7, state: "closed" }));
+  expect(ready().status).toBe(0);
 });
 
 it("prints the merge head for a normal PR with one review", () => {
@@ -83,7 +182,7 @@ it.each([
   ["only skipped checks", { statusCheckRollup: [{ conclusion: "SKIPPED" }] }, "no check succeeded"],
   ["a risky PR with one review", risky, "needs two reviews"],
   ["two comments with the same id", { ...risky, comments: [review("one"), review("one")] }, "needs two reviews"],
-  ["a changed-file list cut short", { changedFiles: 101 }, "needs two reviews"],
+  ["a changed-file list cut short", { changedFiles: 101 }, "changed-file list is unreadable"],
 ])("is not ready with %s", (_name, over, missing) => {
   answer(over);
   const result = ready();
@@ -103,7 +202,7 @@ it("lets a review id that asked for changes approve the same head later", () => 
 
 it("asks no written task of a merge train, and counts no bot PR", () => {
   const train = {
-    title: "chore: merge train 2026-12-22-a",
+    title: "fix(core)!: recover the queue",
     headRefName: "train/2026-12-22-a",
     isCrossRepository: false,
   };
@@ -130,7 +229,7 @@ it.each([
 });
 
 it("needs two reviews for a file renamed out of a risky path", () => {
-  writeFileSync(join(dir, "apifiles"), "src/dispatch.sh\nhooks/dispatch.sh\n");
+  writeFileSync(join(dir, "apifiles"), JSON.stringify(["src/dispatch.sh", "hooks/dispatch.sh"]));
   answer({ files: [{ path: "src/dispatch.sh" }] });
   expect(ready().stderr).toContain("needs two reviews");
   expect(readFileSync(join(dir, "calls"), "utf8")).toContain(`repos/${repo}/pulls/42/files`);
@@ -168,7 +267,7 @@ it("refuses when the REST file list cannot be read", () => {
 });
 
 it("adds no path for an empty previous_filename", () => {
-  writeFileSync(join(dir, "apifiles"), "src/status.ts\n\n");
+  writeFileSync(join(dir, "apifiles"), JSON.stringify(["src/status.ts", null]));
   expect(ready().status).toBe(0);
 });
 
@@ -234,10 +333,10 @@ it("reads the newest run in `check` as in `ready`", () => {
   ]);
 });
 
-function record(findings = "No findings.", reviewer = ["--reviewer", "claude-opus-5-6"]) {
+function record(findings = "No findings.", reviewer = ["--reviewer", "claude-opus-5-6"], extra: string[] = []) {
   writeFileSync(join(dir, "findings"), findings);
   const args = ["record", repo, "42", "--head", head, "--verdict", "approve"];
-  return run([...args, ...reviewer, "--findings", join(dir, "findings")]);
+  return run([...args, ...reviewer, "--findings", join(dir, "findings"), ...extra]);
 }
 
 it("records a comment that `ready` then accepts", () => {
@@ -249,6 +348,74 @@ it("records a comment that `ready` then accepts", () => {
   expect(body).toContain("Written by an agent, not Fyodor");
   answer({ ...risky, comments: [{ author: { login: "fyodoriv" }, body }, review("second")] });
   expect(ready().status).toBe(0);
+});
+
+it.each([
+  "untrusted",
+  "default branch",
+  "owned train",
+  "fork train",
+  "another author's train",
+])("records Base and scopes risk only when the base is trusted (%s)", (origin) => {
+  answer(risky);
+  writeFileSync(
+    join(dir, "compare"),
+    JSON.stringify({
+      status: "ahead",
+      merge_base_commit: { sha: base },
+      files: [{ filename: "src/status.ts" }],
+    }),
+  );
+  if (origin === "default branch") {
+    writeFileSync(join(dir, "default-compare"), JSON.stringify({ status: "ahead", merge_base_commit: { sha: base } }));
+  }
+  if (origin.includes("train")) {
+    writeFileSync(
+      join(dir, "trains"),
+      JSON.stringify([
+        [
+          {
+            user: { login: origin === "another author's train" ? "stranger" : "fyodoriv" },
+            head: { ref: "train/x", repo: { full_name: origin === "fork train" ? "stranger/agentbrew" : repo } },
+          },
+        ],
+      ]),
+    );
+  }
+  const trusted = origin === "default branch" || origin === "owned train";
+  expect(record("No findings.", undefined, ["--base", base]).status).toBe(0);
+  const body = readFileSync(join(dir, "comment"), "utf8");
+  expect(body).toContain(`Head: ${head}\nBase: ${base}\n`);
+  expect(body).toContain(trusted ? "Risk: normal" : "Risk: risky");
+  answer({ ...risky, comments: [{ author: { login: "fyodoriv" }, body }] });
+  expect(ready().status).toBe(trusted ? 0 : 1);
+  if (!trusted) expect(ready().stderr).toContain("needs two reviews");
+});
+
+it("rejects --base when it is not a full SHA or equals the reviewed head", () => {
+  for (const value of ["main", head]) {
+    expect(record("No findings.", undefined, ["--base", value]).status).toBe(1);
+  }
+  expect(existsSync(join(dir, "comment"))).toBe(false);
+});
+
+it.each([
+  { status: "diverged", merge_base_commit: { sha: head }, files: [{ filename: "src/status.ts" }] },
+  {
+    status: "ahead",
+    merge_base_commit: { sha: base },
+    files: [{ filename: "src/status.ts", previous_filename: "hooks/check.sh" }],
+  },
+  {
+    status: "ahead",
+    merge_base_commit: { sha: base },
+    files: Array.from({ length: 300 }, () => ({ filename: "src/status.ts" })),
+  },
+])("needs two reviews if the compared change is risky, incomplete, or based on a non-ancestor", (compare) => {
+  answer({ ...risky, comments: [review("one", { base })] });
+  writeFileSync(join(dir, "compare"), JSON.stringify(compare));
+  writeFileSync(join(dir, "default-compare"), JSON.stringify({ status: "ahead", merge_base_commit: { sha: base } }));
+  expect(ready().stderr).toContain("needs two reviews");
 });
 
 it("posts nothing when the head moved before or during the record", () => {

@@ -2,12 +2,13 @@
 // `ready` guards a merge; story S05 and its gauges run `check` over merged-PR lists.
 // It lives in hooks/lib so sync deploys it beside the pr-merge-review-record hook.
 // People and agents run it as revamp/pr-review.mjs.
-import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
 const footer = "---\n_🤖 Written by an agent, not Fyodor. Ping me if this looks off._";
 const verdicts = ["approve", "changes"];
@@ -23,17 +24,25 @@ const modelId = new RegExp(
   ].join("|")})$`,
 );
 const prFields =
-  "number,title,author,headRefOid,headRefName,isCrossRepository,closingIssuesReferences,comments,files,changedFiles,statusCheckRollup";
+  "number,title,body,author,headRefOid,headRefName,isCrossRepository,closingIssuesReferences,comments,changedFiles,statusCheckRollup";
+
+const fileFields = "headRefOid,changedFiles";
 const usage = `Usage: node revamp/pr-review.mjs ready OWNER/REPO NUMBER
        node revamp/pr-review.mjs record OWNER/REPO NUMBER --head SHA --verdict approve|changes
-         --findings FILE [--reviewer MODEL_ID] [--review-id ID]
-       node revamp/pr-review.mjs check OWNER/REPO < merged-pr-list.json`;
+         --findings FILE [--reviewer MODEL_ID] [--review-id ID] [--base SHA]
+       node revamp/pr-review.mjs check OWNER/REPO < merged-pr-list.json
+       node revamp/pr-review.mjs check-merged OWNER/REPO YYYY-MM-DDTHH:MM:SSZ`;
 
-function gh(args, input) {
-  return execFileSync("gh", args, { encoding: "utf8", input, maxBuffer: 16_000_000, timeout: 60_000 });
+const ghOptions = { encoding: "utf8", maxBuffer: 16_000_000, timeout: 60_000 };
+const exec = promisify(execFile);
+const sha = /^[0-9a-f]{40}$/;
+const riskyFile = join(import.meta.dirname, "risky-paths.tsv");
+
+async function gh(args) {
+  return (await exec("gh", args, ghOptions)).stdout;
 }
 
-export function riskyPatterns(repo, file = join(import.meta.dirname, "risky-paths.tsv")) {
+export function riskyPatterns(repo, file = riskyFile) {
   const [header, ...rows] = readFileSync(file, "utf8").trimEnd().split("\n");
   if (header !== "repo\tpath_regex\twhy") throw new Error(`${file} has the wrong header`);
   const wanted = repo.toLowerCase();
@@ -44,18 +53,95 @@ export function riskyPatterns(repo, file = join(import.meta.dirname, "risky-path
   });
 }
 
-// `gh pr view --json files` gives only the new path of a renamed file. The REST list gives both.
-function restPaths(repo, number) {
-  const names = ".[] | .filename, .previous_filename // empty";
-  return gh(["api", "--paginate", `repos/${repo}/pulls/${number}/files?per_page=100`, "--jq", names]).split("\n");
+async function restFiles(repo, number) {
+  const filter = ".[] | [.filename, .previous_filename] | @json";
+  const rows = await gh(["api", "--paginate", `repos/${repo}/pulls/${number}/files?per_page=100`, "--jq", filter]);
+  return rows
+    .split("\n")
+    .filter(Boolean)
+    .map((row) => JSON.parse(row));
 }
 
-// A list cut short may hide a risky path, so it counts as risky.
-export function isRisky(pr, patterns, repo) {
-  if (!Array.isArray(pr.files) || !Number.isInteger(pr.changedFiles)) throw new Error("No changed files read");
+async function trustedBase(repo, base, owner) {
+  try {
+    const { default_branch: branch } = JSON.parse(await gh(["api", `repos/${repo}`]));
+    if (branch) {
+      const comparison = JSON.parse(
+        await gh(["api", `repos/${repo}/compare/${base}...${encodeURIComponent(branch)}?per_page=1`]),
+      );
+      if (["ahead", "identical"].includes(comparison.status) && comparison.merge_base_commit?.sha === base) return true;
+    }
+  } catch {
+    // The default branch did not establish provenance. Check for an owned train.
+  }
+  try {
+    const pages = JSON.parse(
+      await gh(["api", "--paginate", "--slurp", `repos/${repo}/commits/${base}/pulls?per_page=100`]),
+    );
+    return pages
+      .flat()
+      .some(
+        (pr) =>
+          pr.user?.login === owner &&
+          pr.head?.ref?.startsWith("train/") &&
+          pr.head.repo?.full_name?.toLowerCase() === repo.toLowerCase(),
+      );
+  } catch {
+    return false;
+  }
+}
+
+async function reviewedPaths(repo, base, head, owner) {
+  if (!sha.test(base) || base === head) return null;
+  try {
+    const comparison = JSON.parse(await gh(["api", `repos/${repo}/compare/${base}...${head}?per_page=1`]));
+    const { files } = comparison;
+    // GitHub returns up to 300 files. Check ancestry before using this smaller diff.
+    if (
+      comparison.status !== "ahead" ||
+      comparison.merge_base_commit?.sha !== base ||
+      !Array.isArray(files) ||
+      files.length >= 300 ||
+      files.some((file) => typeof file.filename !== "string")
+    )
+      return null;
+    if (!(await trustedBase(repo, base, owner))) return null;
+    return files.flatMap(({ filename, previous_filename }) =>
+      previous_filename ? [filename, previous_filename] : [filename],
+    );
+  } catch {
+    // A missing or unreadable comparison cannot narrow the file list.
+    return null;
+  }
+}
+
+function completeFiles(files, count) {
+  return (
+    Array.isArray(files) &&
+    files.length === count &&
+    files.every(
+      (pair) =>
+        Array.isArray(pair) &&
+        pair.length === 2 &&
+        typeof pair[0] === "string" &&
+        (pair[1] === null || typeof pair[1] === "string"),
+    ) &&
+    new Set(files.map(([name]) => name)).size === count
+  );
+}
+
+export async function isRisky(pr, { repo, patterns, authors, fileCache }, base) {
   const risky = (path) => patterns.some((re) => re.test(path));
-  if (pr.changedFiles > pr.files.length || pr.files.some(({ path }) => risky(path))) return true;
-  return restPaths(repo, pr.number).some(risky);
+  const reviewed = await reviewedPaths(repo, base, pr.headRefOid, authors[0]);
+  if (reviewed) return reviewed.some(risky);
+  const { changedFiles: count, number } = pr;
+  if (!Number.isSafeInteger(count) || count < 0) throw new Error(`#${number}: No changed files read`);
+  const cached = fileCache?.read(pr);
+  const files = cached ?? (await restFiles(repo, number));
+  if (!completeFiles(files, count))
+    throw new Error(`#${number}: changed-file list is unreadable (expected ${count}, read ${files.length})`);
+  if (!cached) fileCache?.write(pr, files);
+  return files.some((pair) => pair.some((path) => path !== null && risky(path)));
 }
 
 // Only the lines before the first blank line are fields, so findings cannot set one.
@@ -71,15 +157,22 @@ function parseReview(body) {
   return fields;
 }
 
-function reviewProblem(pr, risky, authors) {
+function currentReviews(pr, authors) {
   const latest = new Map();
   for (const [index, comment] of (pr.comments ?? []).entries()) {
     if (!authors.includes(comment.author?.login)) continue;
     const fields = parseReview(comment.body);
     if (!fields || fields.Head !== pr.headRefOid || !/\S.*, fresh context$/.test(fields.Reviewer ?? "")) continue;
-    latest.set(fields["Review id"] || `comment ${index}`, { id: fields["Review id"], verdict: fields.Verdict });
+    latest.set(fields["Review id"] || `comment ${index}`, {
+      id: fields["Review id"],
+      verdict: fields.Verdict,
+      base: fields.Base,
+    });
   }
-  const reviews = [...latest.values()];
+  return [...latest.values()];
+}
+
+function reviewProblem(reviews, risky) {
   if (reviews.some((r) => r.verdict !== "approve")) return "a review of the merged head does not approve it";
   if (!risky) return reviews.length ? null : "no review of the merged head";
   const ids = new Set(reviews.map((r) => r.id).filter(Boolean));
@@ -89,24 +182,38 @@ function reviewProblem(pr, risky, authors) {
 }
 
 // The file list costs API calls, so it is read only when a second review would change the answer.
-function riskAwareReview(pr, { repo, patterns, authors }) {
-  const strict = reviewProblem(pr, true, authors);
-  if (!strict || isRisky(pr, patterns, repo)) return strict;
-  return reviewProblem(pr, false, authors);
+async function riskAwareReview(pr, options) {
+  const reviews = currentReviews(pr, options.authors);
+  const strict = reviewProblem(reviews, true);
+  if (!strict || reviews.some(({ verdict }) => verdict !== "approve")) return strict;
+  const base = reviews.length === 1 ? reviews[0].base : undefined;
+  return (await isRisky(pr, options, base)) ? strict : reviewProblem(reviews, false);
 }
 
 // A fork or another author can copy a train's title and branch name, so both must be the owner's own.
 function isTrain(pr, owner) {
-  if (!pr.title.startsWith("chore: merge train ") || !pr.headRefName?.startsWith("train/")) return false;
-  return pr.isCrossRepository === false && pr.author?.login === owner;
+  return (
+    pr.headRefName?.startsWith("train/") &&
+    pr.isCrossRepository === false &&
+    pr.author?.login === owner &&
+    /^[a-z][a-z0-9-]*(?:\([^)]+\))?!?: \S/.test(pr.title)
+  );
 }
 
-function taskProblem(pr, repo, owner) {
+async function taskProblem(pr, repo, owner) {
   if (isTrain(pr, owner)) return null;
   const own = `https://github.com/${repo}/issues/`.toLowerCase();
-  return (pr.closingIssuesReferences ?? []).some((ref) => ref.url?.toLowerCase().startsWith(own))
-    ? null
-    : `closes no issue in ${repo} that GitHub resolved`;
+  if ((pr.closingIssuesReferences ?? []).some((ref) => ref.url?.toLowerCase().startsWith(own))) return null;
+  const declared = (pr.body ?? "").matchAll(/^[ \t]*(?:[-*] +)?(?:Part of|Refs) +#([1-9]\d*)\b/gim);
+  for (const number of new Set(Array.from(declared, (match) => Number(match[1])))) {
+    try {
+      const issue = JSON.parse(await gh(["api", `repos/${repo}/issues/${number}`]));
+      if (issue.number === number && !issue.pull_request) return null;
+    } catch (error) {
+      if (!error.stderr?.includes("HTTP 404")) throw error;
+    }
+  }
+  return `closes no issue in ${repo} that GitHub resolved and has no valid Part of or Refs reference`;
 }
 
 const outcome = (check) => (check.conclusion || check.state || "").toUpperCase();
@@ -141,15 +248,15 @@ function checkProblem(pr) {
   return results.includes("SUCCESS") ? null : "no check succeeded (all skipped or neutral)";
 }
 
-export function judge(pr, options) {
+export async function judge(pr, options) {
   const bot = pr.author?.is_bot === true;
   return {
     number: pr.number,
     bot,
-    task: taskProblem(pr, options.repo, options.authors[0]),
+    task: bot ? null : await taskProblem(pr, options.repo, options.authors[0]),
     checks: checkProblem(pr),
     // A bot PR is not counted, so `check` reads no file list for it; `ready` still guards its merge.
-    review: bot ? null : riskAwareReview(pr, options),
+    review: bot ? null : await riskAwareReview(pr, options),
   };
 }
 
@@ -158,19 +265,20 @@ function rule(repo) {
   return { repo, patterns: riskyPatterns(repo), authors: [owner || "fyodoriv", bot || "github-actions"] };
 }
 
-const view = (repo, number, fields) => JSON.parse(gh(["pr", "view", number, "--repo", repo, "--json", fields]));
+const view = async (repo, number, fields) =>
+  JSON.parse(await gh(["pr", "view", String(number), "--repo", repo, "--json", fields]));
 
-function ready(repo, number) {
-  const pr = view(repo, number, prFields);
+async function ready(repo, number) {
+  const pr = await view(repo, number, prFields);
   const options = rule(repo);
-  const result = judge(pr, options);
+  const result = await judge(pr, options);
   let missing = [result.task, result.checks, result.review];
   if (result.bot) {
     // A bot PR (release, dependency update) is not counted and needs no written task. Its tests
     // still have to pass, and a risky path still needs its two reviews.
     console.error("bot PR: reported, not counted");
-    const strict = reviewProblem(pr, true, options.authors);
-    missing = [result.checks, strict && isRisky(pr, options.patterns, repo) ? strict : null];
+    const strict = reviewProblem(currentReviews(pr, options.authors), true);
+    missing = [result.checks, strict && (await isRisky(pr, options)) ? strict : null];
   }
   missing = missing.filter(Boolean);
   if (missing.length) throw new Error(`#${number} is not ready: ${missing.join("; ")}`);
@@ -207,10 +315,16 @@ function plannerModel() {
   }
 }
 
-function record(repo, number, options) {
-  const { head, verdict, findings } = options;
+async function record(repo, number, options) {
+  const { head, base, verdict, findings } = options;
   const id = options["review-id"] ?? randomUUID();
-  if (!/^[0-9a-f]{40}$/.test(head ?? "") || !verdicts.includes(verdict) || !findings) throw new Error(usage);
+  if (
+    !sha.test(head ?? "") ||
+    (base !== undefined && (!sha.test(base) || base === head)) ||
+    !verdicts.includes(verdict) ||
+    !findings
+  )
+    throw new Error(usage);
   const reviewer = options.reviewer ?? plannerModel();
   if (!modelId.test(reviewer))
     throw new Error(
@@ -219,14 +333,14 @@ function record(repo, number, options) {
   if (/[\r\n]/.test(id)) throw new Error("--review-id must be one line");
   const list = readFileSync(findings, "utf8").trim();
   if (!list) throw new Error("The findings file is empty; say what was checked");
-  const pr = view(repo, number, "headRefOid,files,changedFiles");
+  const pr = await view(repo, number, fileFields);
   const moved = (current) => {
     if (current !== head) throw new Error(`The head moved to ${current}; review that commit`);
   };
   moved(pr.headRefOid);
-  const risk = isRisky({ ...pr, number }, riskyPatterns(repo), repo) ? "risky" : "normal";
+  const risk = (await isRisky({ ...pr, number }, rule(repo), base)) ? "risky" : "normal";
   const body = `PR-REVIEW v1
-Head: ${head}
+Head: ${head}${base ? `\nBase: ${base}` : ""}
 Reviewer: ${reviewer}, fresh context
 Review id: ${id}
 Verdict: ${verdict}
@@ -236,25 +350,125 @@ ${list}
 
 ${footer}`;
   assertNoLeak(body);
-  moved(view(repo, number, "headRefOid").headRefOid);
-  console.log(gh(["pr", "comment", number, "--repo", repo, "--body-file", "-"], body).trim());
+  moved((await view(repo, number, "headRefOid")).headRefOid);
+  console.log(
+    execFileSync("gh", ["pr", "comment", number, "--repo", repo, "--body-file", "-"], {
+      ...ghOptions,
+      input: body,
+    }).trim(),
+  );
 }
 
 function parseOptions(args) {
   const options = {};
   for (let i = 0; i < args.length; i += 2) {
-    const name = /^--(head|verdict|reviewer|findings|review-id)$/.exec(args[i])?.[1];
+    const name = /^--(head|base|verdict|reviewer|findings|review-id)$/.exec(args[i])?.[1];
     if (!name || args[i + 1] === undefined) throw new Error(usage);
     options[name] = args[i + 1];
   }
   return options;
 }
 
-function main([mode, repo, number, ...rest]) {
+// Keep at most six individual PR reads in flight. Each GraphQL page reads only
+// merge metadata, which also identifies a cached judgment without a PR view.
+async function inBatches(items, read) {
+  const results = [];
+  for (let start = 0; start < items.length; start += 6) {
+    results.push(...(await Promise.all(items.slice(start, start + 6).map(read))));
+  }
+  return results;
+}
+
+const mergedSearch = `query($filter: String!, $endCursor: String) {
+  search(query: $filter, type: ISSUE, first: 15, after: $endCursor) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on PullRequest { number headRefOid mergedAt } }
+  }
+}`;
+
+async function listMerged(repo, since) {
+  const pages = JSON.parse(
+    await gh([
+      "api",
+      "graphql",
+      "--paginate",
+      "--slurp",
+      "-f",
+      `query=${mergedSearch}`,
+      "-f",
+      `filter=repo:${repo} is:pr is:merged merged:>=${since}`,
+    ]),
+  );
+  const searches = pages.map(({ data }) => data?.search);
+  const prs = searches.flatMap((search) => search?.nodes ?? []);
+  if (
+    !searches.length ||
+    searches.some((search) => !Array.isArray(search?.nodes) || search.issueCount !== prs.length) ||
+    searches.at(-1).pageInfo?.hasNextPage !== false ||
+    new Set(prs.map((pr) => pr?.number)).size !== prs.length ||
+    prs.some((pr) => !Number.isSafeInteger(pr?.number) || !sha.test(pr.headRefOid) || !(pr.mergedAt >= since))
+  ) {
+    throw new Error("Some merged PRs were not read");
+  }
+  return prs;
+}
+
+function mergedFileCache(repo) {
+  const hash = createHash("sha256")
+    .update(readFileSync(import.meta.filename))
+    .update(readFileSync(riskyFile))
+    .digest("hex");
+  const root = join(process.env.REVAMP_HOME || homedir(), ".cache", "agentbrew", "s05-review", repo.replace("/", "+"));
+  const path = (pr) => join(root, `${pr.number}.json`);
+  const key = (pr) => `${pr.number}:${pr.headRefOid}:${hash}`;
+  return {
+    read(pr) {
+      try {
+        const entry = JSON.parse(readFileSync(path(pr), "utf8"));
+        if (entry.key === key(pr) && completeFiles(entry.files, pr.changedFiles)) return entry.files;
+      } catch {
+        // A missing or invalid entry needs a fresh file list.
+      }
+    },
+    write(pr, files) {
+      const file = path(pr);
+      const temp = `${file}.${randomUUID()}`;
+      try {
+        mkdirSync(root, { recursive: true, mode: 0o700 });
+        writeFileSync(temp, JSON.stringify({ key: key(pr), files }), { mode: 0o600 });
+        renameSync(temp, file);
+      } catch {
+        // A cache write error does not change the judgment.
+        try {
+          rmSync(temp, { force: true });
+        } catch {}
+      }
+    },
+  };
+}
+
+async function checkMerged(repo, since) {
+  const prs = await listMerged(repo, since);
+  const options = { ...rule(repo), fileCache: mergedFileCache(repo) };
+  return inBatches(prs, async ({ number, headRefOid }) => {
+    const pr = await view(repo, number, prFields);
+    if (pr.number !== number || pr.headRefOid !== headRefOid)
+      throw new Error(`#${number}: merged head changed during the read`);
+    return judge(pr, options);
+  });
+}
+
+async function main([mode, repo, number, ...rest]) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo ?? "")) throw new Error(usage);
   if (mode === "check" && !number) {
     const options = rule(repo);
-    return console.log(JSON.stringify(JSON.parse(readFileSync(0, "utf8")).map((pr) => judge(pr, options))));
+    return console.log(
+      JSON.stringify(await inBatches(JSON.parse(readFileSync(0, "utf8")), (pr) => judge(pr, options))),
+    );
+  }
+  if (mode === "check-merged" && !rest.length && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(number ?? "")) {
+    return console.log(JSON.stringify(await checkMerged(repo, number)));
   }
   if (!/^[1-9]\d*$/.test(number ?? "")) throw new Error(usage);
   if (mode === "ready" && !rest.length) return ready(repo, number);
@@ -262,9 +476,9 @@ function main([mode, repo, number, ...rest]) {
   throw new Error(usage);
 }
 
-export function cli(args) {
+export async function cli(args) {
   try {
-    main(args);
+    await main(args);
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

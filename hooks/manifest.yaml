@@ -803,7 +803,7 @@ hooks:
     isolate: true
 
   - id: perf-brief
-    description: At session start, give the agent the 7-day agent time brief for the project (silent without data)
+    description: At session start, show installed guard forms even without history, then blocked calls and timing if space permits
     event: SessionStart
     script: checks/perf-brief.sh
     tier: deterministic

@@ -58,6 +58,83 @@ orca automations edit <automation-id> \
 The script exits 10 to skip. `test $? -ne 10` turns every other result into a
 run. A missing `node`, a crash, or an Orca error therefore runs the model.
 
+## Reuse one watch chat
+
+Reuse one dedicated chat **only when the precheck skips most scheduled
+runs**. Each model run reads the whole conversation again. A long chat
+costs more tokens per run than a new one. See the [S29 token measurements](../revamp/worker-trial.md).
+
+1. Set `WATCH_ID` to the automation ID and `BOT` to its bot name from
+   `orca automations list` and `orca bot list`. Confirm the scheduled bot watch
+   uses `--runs-in new`. A watch with its own agent, model or effort setting
+   cannot use an existing chat. Skip it. Also skip thread destinations.
+
+   Compare precheck skips with all scheduled runs on the latest page.
+   Keep fresh chats unless `skipped` is more than half of `scheduled`.
+
+```bash
+orca automations runs --id "$WATCH_ID" --limit 100 --json |
+  jq '[.result.runs[] | select(.trigger == "scheduled")]
+    | {scheduled: length, skipped: map(select(.status == "skipped_precheck")) | length}'
+```
+
+2. Find the latest completed scheduled run. Check that its chat is still open
+   on this bot and is separate from the bot's Home Chat.
+
+```bash
+CHAT_ID=$(orca automations runs --id "$WATCH_ID" --limit 100 --json |
+  jq -er '[.result.runs[] | select(.trigger == "scheduled" and .status == "completed") | .chatSessionId | strings | select(length > 0)][0] // empty') &&
+orca bot chats --bot "$BOT" --json |
+  jq -e --arg id "$CHAT_ID" 'any(.result.chats[]; .id == $id and .closed == false and .home == false)'
+```
+
+3. Continue only if the check printed `true` and the chat belongs exclusively
+   to the watch. Check its size before reuse and after each model run.
+   This command uses the latest completed run to find the provider session.
+   It prints the most recent positive context size in tokens from the last
+   20 archived messages. Run it locally and keep the identifiers private.
+
+```bash
+SESSION=$(orca automations runs --id "$WATCH_ID" --limit 100 --json |
+  jq -er --arg chat "${CHAT_ID:?}" '[.result.runs[] | select(.chatSessionId == $chat and .status == "completed")][0].usage.providerSessionId | strings | select(length > 0)') &&
+agentsview session messages "$SESSION" --direction desc --limit 20 --json |
+  jq -er '[.messages[] | select(.has_context_tokens and .context_tokens > 0)]
+    | max_by(.ordinal) | .context_tokens // error("No recent context reading")'
+```
+
+   **Move to a new chat above 50,000 tokens.** If the reading is missing or
+   stale, keep fresh chats until you can verify the size. To switch back,
+   run `orca automations edit "$WATCH_ID" --runs-in new`. Wait for a scheduled
+   model run to finish, then repeat the checks with the new chat.
+
+4. For an eligible chat at or below 50,000 tokens, change only the run target.
+   Leave the chat open or future runs will fail. The schedule, result
+   destination and precheck stay in place.
+
+```bash
+orca automations edit "${WATCH_ID:?}" --runs-in "chat:${CHAT_ID:?}"
+```
+
+5. After two scheduled model runs, check that both completed in one chat.
+   **Run now** bypasses the precheck. The command below excludes manual runs
+   and scheduled skips.
+
+```bash
+orca automations runs --id "$WATCH_ID" --limit 100 --json |
+  jq --arg target "${CHAT_ID:?}" '[.result.runs[] | select(.trigger == "scheduled" and (.status | startswith("skipped_") | not))][:2]
+      | {runs: length, completed: map(select(.status == "completed")) | length,
+         chats: map(.chatSessionId) | unique | length,
+         onTarget: all(.[]; .chatSessionId == $target)}'
+```
+
+Expect `runs` and `completed` to be 2, `chats` to be 1 and `onTarget` to be true.
+If a run fails or opens another chat, restore the previous mode with
+`orca automations edit "$WATCH_ID" --runs-in new`.
+
+For a **provider** automation in an existing workspace, Orca offers
+`--reuse-session` while its previous session stays live. Use
+`--fresh-session` to undo it. Extra agent arguments prevent session reuse.
+
 ## When the model runs
 
 | Signal | Rule |

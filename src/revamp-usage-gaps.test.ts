@@ -156,7 +156,9 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
   let bin = "";
 
   beforeAll(() => {
-    for (const file of ["usage-gaps.sh", "data/usage-gaps.tsv"]) cpSync(join(REVAMP, file), join(root, "revamp", file));
+    for (const file of ["usage-gaps.sh", "memory-at-start.py", "data/usage-gaps.tsv"]) {
+      cpSync(join(REVAMP, file), join(root, "revamp", file));
+    }
     const now = new Date().toISOString();
     const gauges = "agentsview\nagentsview\nmac-dashboard\nagent-board\nagent-board\n";
     put(join(root, "revamp/metrics.sh"), gauges);
@@ -226,6 +228,34 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       expect(result.rows.get("G22")?.slice(1, 3)).toEqual(["open", "101"]);
     } finally {
       writeFileSync(hookLog, before);
+    }
+  });
+
+  it("counts a startup receipt or a direct call once per eligible chat", () => {
+    const db = join(home, ".agentsview/sessions.db");
+    const receipts = join(home, ".local/state/agentbrew/memory-profile-receipts");
+    const receiptOnly = "00000000-0000-4000-8000-000000000001";
+    const both = "00000000-0000-4000-8000-000000000004";
+    execFileSync("sqlite3", [db], {
+      input: `delete from tool_calls where session_id in ('c1', 'c2', 'c3', 'c4')
+        and tool_name = 'mcp__memory__get_bootstrap_profile';
+        update sessions set id = '${receiptOnly}' where id = 'c1';
+        update sessions set id = '${both}' where id = 'c4';
+        insert into tool_calls values ('${both}', 'mcp__memory__get_bootstrap_profile', 'used', 'ok');`,
+    });
+    try {
+      put(join(receipts, receiptOnly), "");
+      put(join(receipts, both), "");
+      expect(run(root, home, bin).rows.get("G16")?.slice(1, 3)).toEqual(["closed", "99.8"]);
+    } finally {
+      rmSync(receipts, { recursive: true, force: true });
+      execFileSync("sqlite3", [db], {
+        input: `delete from tool_calls where session_id = '${both}';
+          update sessions set id = 'c1' where id = '${receiptOnly}';
+          update sessions set id = 'c4' where id = '${both}';
+          insert into tool_calls select id, 'mcp__memory__get_bootstrap_profile', 'used', 'ok'
+          from sessions where id in ('c1', 'c2', 'c3', 'c4');`,
+      });
     }
   });
 

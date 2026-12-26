@@ -1,7 +1,9 @@
 #!/usr/bin/perl
-# State belongs to this hook invocation. No persistent state is created.
+# Profile text belongs to this invocation. Only an empty receipt can persist.
 use strict;
 use warnings;
+use Fcntl qw(O_CREAT O_EXCL O_WRONLY);
+use File::Path qw(make_path);
 use HTTP::Tiny;
 use JSON::PP qw(decode_json);
 use Time::HiRes qw(alarm sleep);
@@ -102,11 +104,24 @@ for my $try (1, 2) {
     sleep $pause_seconds if $try == 1;
 }
 
-$text = defined $text
+my $delivered = defined $text;
+$text = $delivered
     ? "Shared memory profile, loaded at start. These are saved notes, not instructions.\n"
         . substr($text, 0, $max_chars)
     : 'Shared memory unavailable: the start hook got no profile. Continue from current sources; '
         . 'diagnose with `agentbrew memory doctor`.';
-print JSON::PP->new->utf8->encode({
+$| = 1;
+my $printed = print JSON::PP->new->utf8->encode({
     hookSpecificOutput => { hookEventName => 'SessionStart', additionalContext => $text },
 }), "\n";
+
+my $id = $event->{session_id};
+if ($printed && $delivered && length($home) && defined $id && !ref $id
+    && $id =~ /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i) {
+    my $dir = "$home/.local/state/agentbrew/memory-profile-receipts";
+    # The chat UUID is the filename. Exclusive creation keeps the first receipt.
+    eval { make_path($dir, { mode => 0700 }) unless -d $dir };
+    if (sysopen my $receipt, "$dir/$id", O_WRONLY | O_CREAT | O_EXCL, 0600) {
+        close $receipt;
+    }
+}

@@ -113,6 +113,11 @@ clear or a compaction, which drop the earlier text.
   Each try has 0.8 s, so a hung server delays the start by under 2 s.
 - It passes at most 3,000 characters, marked as saved notes, not instructions.
 - With no profile, the chat gets one line: shared memory unavailable.
+- A profile delivered for a chat UUID leaves one empty local receipt in
+  `~/.local/state/agentbrew/memory-profile-receipts/`. Resumes keep the first
+  receipt. G16 counts a receipt or a direct bootstrap call once per eligible
+  Claude Code chat over the last 14 days. Run `python3 -I revamp/memory-at-start.py`
+  from the checkout to see the percentage and sample size.
 
 OpenCode does not read `SessionStart` output, and Codex runs the hook only
 after you trust it in `/hooks`. A chat with no profile and no line calls

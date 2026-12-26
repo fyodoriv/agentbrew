@@ -334,12 +334,16 @@ describe("agent board trial", () => {
   it("keeps the day 14 use count after the board posts expire", () => {
     on();
     const statePath = join(home, ".config/agentbrew/agent-board/state.json");
-    const receipt = join(home, ".config/agentbrew/agent-board/day-14.json");
     const state = JSON.parse(readFileSync(statePath, "utf-8"));
     const startedAt = `${new Date(Date.now() - 15 * 86_400_000).toISOString().slice(0, 19)}+00:00`;
+    const stamp = startedAt.slice(0, 19).replace(/[-:]/g, "");
+    const receipt = join(home, `.config/agentbrew/agent-board/day-14.${stamp}.000000Z.json`);
     writeFileSync(statePath, JSON.stringify({ ...state, startedAt }));
     say("writer", "a finding in the trial");
     say("reader", "used: #1 before the cutoff", "answer");
+    expect(say("other-reader", "used: #1 in a finding").status).toBe(0);
+    expect(say("writer", "used: #1 in my own answer", "answer").status).toBe(0);
+    expect(say("reader", "used: #999 for a missing post", "answer").status).toBe(0);
     expect(sql("update entries set created_at = datetime('now', '-2 days');").status).toBe(0);
     say("other-reader", "used: #1 after day 14", "answer");
 
@@ -356,10 +360,41 @@ sys.exit(trial.main([${JSON.stringify(command)}]))`,
     expect(late("report").stdout).toContain("Real uses: 1");
     rmSync(receipt);
     expect(late("usage").status).toBe(1);
+    const crossing = run("-c", [
+      `import sys; sys.path.insert(0, ${JSON.stringify(SKILL)}); import trial
+start = trial.parse_time(${JSON.stringify(startedAt)})
+times = iter([start + trial.dt.timedelta(days=29), start + trial.dt.timedelta(days=31)])
+trial.now = lambda: next(times)
+sys.exit(trial.main(['usage']))`,
+    ]);
+    expect(crossing.status).toBe(1);
+    expect(crossing.stderr).toContain("posts expired");
     expect(existsSync(receipt)).toBe(false);
     writeFileSync(receipt, JSON.stringify({ startedAt, used: 1 }));
     rmSync(join(home, ".agent-board/board.db"));
     expect(late("usage").stdout.trim()).toBe("1 14");
+    expect(late("report").stdout).toContain("Real uses: 1");
+  });
+
+  it("returns the first receipt when two writers publish different day-14 counts", () => {
+    const result = run("-c", [
+      `import sys; sys.path.insert(0, ${JSON.stringify(SKILL)}); import trial
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+start = trial.parse_time('2026-01-01T00:00:00Z')
+barrier = Barrier(2)
+def publish(count):
+    barrier.wait()
+    return trial.save_day_14_uses(start, count)
+with ThreadPoolExecutor(2) as pool:
+    values = list(pool.map(publish, [10, 11]))
+assert values[0] == values[1] == trial.day_14_uses(start)
+assert trial.save_day_14_uses(start, 12) == values[0]
+print(values[0])`,
+    ]);
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(["10", "11"]).toContain(result.stdout.trim());
   });
 
   it("never fails the agent when the board is broken", () => {

@@ -21,8 +21,9 @@ import sqlite3
 import statistics
 import subprocess
 import sys
+import tempfile
 import urllib.request
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from board import (
@@ -418,16 +419,18 @@ def measure(conn: sqlite3.Connection, start: dt.datetime, end: dt.datetime) -> d
     span = {"start": start.isoformat(), "end": end.isoformat(), "now": now().isoformat()}
     useful, read = conn.execute(READ_RATE_SQL, span).fetchone()
     posts = conn.execute(
-        "SELECT author, body FROM entries WHERE julianday(created_at) BETWEEN julianday(:start) AND julianday(:end)",
+        "SELECT author, body, kind FROM entries WHERE julianday(created_at) BETWEEN julianday(:start) AND julianday(:end)",
         span,
     ).fetchall()
     authors = dict(conn.execute("SELECT id, author FROM entries").fetchall())
     used = set()
-    for author, body in posts:
+    for author, body, kind in posts:
+        if kind != "answer":
+            continue
         match = USED_RE.match(body)
         if match and authors.get(int(match.group(1)), author) != author:
             used.add((author, int(match.group(1))))
-    chars = shown_chars(start, end) + sum(len(body) for _, body in posts)
+    chars = shown_chars(start, end) + sum(len(body) for _, body, _ in posts)
     shown = shown_at_start(conn, start, end)
     return {"useful": useful, "read": read, "shown": shown, "used": len(used), "board_tokens": chars // CHARS_PER_TOKEN}
 
@@ -458,9 +461,14 @@ def median_line(baseline: dict, sessions: dict[str, int], done: bool) -> str:
     return line + f" ({change:+.0%})  [{word}; remove over +5%]"
 
 
+def day_14_path(start: dt.datetime) -> Path:
+    stamp = start.astimezone(dt.timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    return trial_dir() / f"day-14.{stamp}.json"
+
+
 def day_14_uses(start: dt.datetime) -> int | None:
     try:
-        data = json.loads((trial_dir() / "day-14.json").read_text())
+        data = json.loads(day_14_path(start).read_text())
     except (OSError, ValueError):
         return None
     if isinstance(data, dict) and data.get("startedAt") == start.isoformat():
@@ -470,10 +478,37 @@ def day_14_uses(start: dt.datetime) -> int | None:
     return None
 
 
-def save_day_14_uses(start: dt.datetime, used: int) -> None:
-    if day_14_uses(start) is None:
-        receipt = {"startedAt": start.isoformat(), "used": used}
-        write_atomic(trial_dir() / "day-14.json", json.dumps(receipt) + "\n")
+def save_day_14_uses(start: dt.datetime, used: int) -> int:
+    saved = day_14_uses(start)
+    if saved is not None:
+        return saved
+    path = day_14_path(start)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", delete=False) as tmp:
+        pending = Path(tmp.name)
+        try:
+            json.dump({"startedAt": start.isoformat(), "used": used}, tmp)
+            tmp.write("\n")
+            tmp.flush()
+            # Publish the complete receipt only if another writer has not published one.
+            os.link(pending, path)
+        except FileExistsError:
+            pass
+        finally:
+            pending.unlink()
+    saved = day_14_uses(start)
+    if saved is None:
+        raise BoardError("the day-14 receipt is unreadable")
+    return saved
+
+
+@contextmanager
+def trial_snapshot():
+    with closing(sqlite3.connect(db_path().resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as conn:
+        conn.execute("begin")
+        # Acquire the read snapshot before checking whether posts may have expired.
+        conn.execute("select 1 from sqlite_schema limit 1").fetchone()
+        yield conn, now()
 
 
 def usage() -> None:
@@ -486,37 +521,55 @@ def usage() -> None:
     if used is not None:
         print(used, USAGE_DAYS)
         return
-    current = now()
-    if current - start > dt.timedelta(days=KEEP_DAYS):
+    max_age = dt.timedelta(days=KEEP_DAYS)
+    if now() - start > max_age:
         raise BoardError("the board posts expired before the day-14 use count was saved")
-    stop = parse_time(state["stoppedAt"]) if "stoppedAt" in state else current
     limit = start + dt.timedelta(days=USAGE_DAYS)
-    end = min(limit, stop, current)
-    with closing(sqlite3.connect(db_path().resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as conn:
+    with trial_snapshot() as (conn, current):
+        if current - start > max_age:
+            used = day_14_uses(start)
+            if used is None:
+                raise BoardError("the board posts expired before the day-14 use count was saved")
+            print(used, USAGE_DAYS)
+            return
+        stop = parse_time(state["stoppedAt"]) if "stoppedAt" in state else current
+        end = min(limit, stop, current)
         used = measure(conn, start, end)["used"]
     if end >= limit:
-        save_day_14_uses(start, used)
+        used = save_day_14_uses(start, used)
     print(used, (end - start).days)
+
+
+def expired_report(start: dt.datetime) -> None:
+    for day in (7, USAGE_DAYS):
+        print(f"\nDay {day}: no verdict. Posts older than {KEEP_DAYS} days are deleted.")
+    saved = day_14_uses(start)
+    if saved is not None:
+        print(f"  Real uses: {saved}  [saved at day {USAGE_DAYS}]")
 
 
 def report() -> None:
     state = load_state()
-    if not state or not db_path().is_file():
+    if not state:
         raise BoardError("no data yet. Run `agentbrew sync` first.")
     start = parse_time(state["startedAt"])
-    stop = parse_time(state["stoppedAt"]) if "stoppedAt" in state else now()
-    conn = sqlite3.connect(db_path().resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
-    try:
+    stop = parse_time(state["stoppedAt"]) if "stoppedAt" in state else None
+    max_age = dt.timedelta(days=KEEP_DAYS)
+    expired = now() - start > max_age
+    if not expired and not db_path().is_file():
+        raise BoardError("no data yet. Run `agentbrew sync` first.")
+    print(f"Agent board, started {start:%Y-%m-%d}" + (f", stopped {stop:%Y-%m-%d}" if stop else ""))
+    if expired:
+        expired_report(start)
+        return
+    with trial_snapshot() as (conn, current):
+        if current - start > max_age:
+            expired_report(start)
+            return
         secrets = stored_secrets(conn)
-        print(f"Agent board, started {start:%Y-%m-%d}" + (f", stopped {stop:%Y-%m-%d}" if "stoppedAt" in state else ""))
         for day in (7, USAGE_DAYS):
-            if now() - start > dt.timedelta(days=KEEP_DAYS):
-                print(f"\nDay {day}: no verdict. Posts older than {KEEP_DAYS} days are deleted.")
-                if day == USAGE_DAYS and (saved := day_14_uses(start)) is not None:
-                    print(f"  Real uses: {saved}  [saved at day {USAGE_DAYS}]")
-                continue
             limit = start + dt.timedelta(days=day)
-            end = min(limit, stop, now())
+            end = min(limit, stop or current, current)
             values = measure(conn, start, end)
             sessions = session_tokens(start, end)
             tokens = sum(sessions.values())
@@ -525,11 +578,7 @@ def report() -> None:
             used = values["used"]
             done = end >= limit
             if day == USAGE_DAYS and done:
-                saved = day_14_uses(start)
-                if saved is None:
-                    save_day_14_uses(start, used)
-                else:
-                    used = saved
+                used = save_day_14_uses(start, used)
             print(f"\nDay {day}" + ("" if done else " (so far)"))
             print(f"  Useful posts shown at start within a day: {values['shown']}/{values['useful']}")
             print(
@@ -547,8 +596,6 @@ def report() -> None:
             print(median_line(state.get("baseline") or {}, sessions, done))
         print("\nCheck by hand: five used replies are real, and no post was obeyed as an order.")
         print("A number between success and remove at day 14: run 7 more days once, then decide.")
-    finally:
-        conn.close()
 
 
 def main(argv: list[str] | None = None) -> int:

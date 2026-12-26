@@ -28,7 +28,8 @@ If a tool with “Report problems and ideas” fails or surprises you, offer onc
 
 ### Fast, safe iterations
 
-Time slow steps. Run affected checks. Key reuse to all inputs and external state without exposing values or guessable hashes. Test invalidation. Unknown inputs need full checks. Keep the required final gate. Confirm background starts. Watch with fail-fast limits. Use the CI fail-fast watcher. Take the shortest safe path.
+Reuse a pass only if all inputs, including external state, are known and equal. Otherwise run uncached. Never put private inputs or guessable hashes in keys.
+Time steps per `perf-review` § During each iteration. Keep the required final gate. Confirm background starts. Use fail-fast limits and CI watcher. Take the shortest safe path.
 
 ### Git and delivery
 
@@ -53,4 +54,4 @@ SSO: shared Chrome 9223 (attach-first) or one locked `temp-browser`. Poll 120 s,
 
 Verify with fresh proof. Test agent artifacts or give `Agent artifact test exemption: <reason>`. Defensive security only. Never expose secrets. Update docs in the PR. Deliver ready work at wrap-up. Log pending work in a leak-checked draft PR and task. For cloud work needing local access, push and file commands in the default-branch task backend.
 
-Read `~/.config/agentbrew/shared-rules.md` for delivery, verification and **## Ambition with models**. Reuse: GET → WRAP → CONTRIBUTE → ABSORB. Budgets: `context-budget`. Speed: `perf-review`.
+Read `~/.config/agentbrew/shared-rules.md` for delivery, verification and **## Ambition with models**. Reuse: GET → WRAP → CONTRIBUTE → ABSORB. Budgets: `context-budget`.

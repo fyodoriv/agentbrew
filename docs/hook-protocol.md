@@ -54,7 +54,10 @@ The deadline is 0.75 seconds. Only test fixtures may lengthen it, with
 `SESSION_ENTRY_CONTEXT_DEADLINE_SECONDS` (a number above 0 and up to 30; any
 other value keeps 0.75). Fixtures check the output with a long deadline, so a
 busy machine cannot fail them, and check the timeout cases separately.
-Output JSON is capped at 2,048 bytes. Its capture file belongs to one hook
+The hook keeps the memory reminder and reading rules first. It adds complete
+document entries until the next one would exceed 384 characters. Run the listed
+helper for the full list. Output JSON stays within 2,048 bytes.
+The capture file belongs to one hook
 invocation and is removed when the capture closes; no persistent state is kept.
 Run `agentbrew sync` and start a new session. For Codex, review the hook in
 `/hooks` and trust it before use. For agents without this hook, run
@@ -473,7 +476,8 @@ that opens a new point, so one long goal can see more than three blocks.
 first two hooks. It keeps one small file per chat and hook under
 `~/.local/state/agentbrew/stop-limit` (`HOOK_STOP_LIMIT_DIR` overrides it)
 and removes files older than 14 days. When it cannot write the file, it
-blocks only the first Stop of a continuation (`stop_hook_active`). In these
+blocks only the first Stop of a continuation. It reads the
+`stop_hook_active` flag from the JSON payload, including formatted JSON. In these
 two hooks, a [report-only week](#report-only-week) does not use up the
 limit. `goal-retro-before-stop` keeps its own counter in the goal state
 folder, and that counter also runs in a report-only week. A new Stop hook
@@ -934,7 +938,11 @@ See [Zheng et al. (2023)](https://arxiv.org/abs/2306.05685) on
 self-enhancement bias.
 
 `goal-wait-needs-background` (Stop) stops the chat loop while a goal waits on
-CI. While the contract file exists, it blocks a Stop whose last reply says it
+CI. A native `/goal clear` or terminal goal status disables this wait check
+until the next goal, even if the contract remains on disk. Side-chain status
+updates do not end the main goal. A new goal resets the wait count and keeps
+the session total. While the goal
+is active and the contract file exists, it blocks a Stop whose last reply says it
 waits on CI or checks ("waiting on CI", "checks are still queued") when no
 background Bash or subagent launch is still running. It ignores negated phrases
 such as "no checks are still running". A separate wait in the same reply
@@ -1309,8 +1317,9 @@ option, or check the child in the same call after starting it. The hook
 recognizes `wait`, `pgrep`, and `kill -0` after `&&` and in shell conditions
 and loop bodies. For example, `worker & pid=$!; sleep 3 && kill -0 "$pid"`
 checks that the child is still running. A condition can skip the watch.
-The block message shows these forms, so an agent can use one at once. The
-hook's test runs each command form that the message shows.
+The block message shows the Bash tool input for one job, including the
+background field, and examples for parallel jobs and servers. The hook's
+test checks each form in the message.
 Confirm a PID, lock, or log line before reporting that the child started.
 
 In Bash and zsh, `|&` pipes both standard output and standard error to the
@@ -1464,7 +1473,14 @@ need no check.
 ## Local checks before Stop
 
 After a code edit, `verify-before-completion` accepts a successful
-foreground check that started after the last edit. The hook skips malformed
+foreground check that started after the last edit. A plain background check
+also counts when the host reports completion with exit code 0 and both the
+task ID and tool-use ID match its launch. The host must mark the user row
+with `origin.kind` or the queued command attachment with `commandMode`
+set to `task-notification`. Bare queue rows and queued chat messages give
+no proof. Any later code edit invalidates
+the check, even while it waits in a queue. A launch alone gives no proof.
+A trailing `2>&1` preserves the exit status. The hook skips malformed
 JSON lines. If the host is still writing the last line, earlier edits and
 check results still count.
 
@@ -1663,6 +1679,8 @@ directory, `/tmp`, `/var/tmp`, and macOS `/var/folders/*/*/T` paths, including
 their `/private` forms. A random-looking name still points into shared storage.
 Use a literal absolute path in the session scratchpad. For a scratchpad inside
 a temp root, the hook checks the literal session ID in its path.
+The refusal shows a literal scratchpad example for the retry without
+repeating the rejected path.
 
 You can also create a fresh directory with `T=$(mktemp -d)`, write the file
 with an output redirect, a pipe into `tee`, or a copy with `cp`, and pass
@@ -2493,3 +2511,46 @@ A git clone or worktree never warns: its branch may remove hooks on purpose.
 Only git checkouts count as sources; the one whose manifest was committed last wins.
 Uncommitted manifest edits in a source do not count until you commit them.
 A source must be the top of its own checkout. If a source checkout cannot be read, sync stays quiet rather than fall back to an older one.
+
+## File tools and Bash
+
+The [file tools pilot](agent-perf.md#file-tools-pilot) runs only on
+synthetic text. Normal sessions keep the existing shell and native hooks.
+Bash does not emit Edit, Write, MultiEdit, NotebookEdit or Read events.
+A check on the final file cannot stop an earlier write or undo a read.
+
+### Protections a Bash-only session would lose today
+
+| Live rule or owner | Gap when Bash does the same work |
+| --- | --- |
+| `generated-targets` | No early refusal for an edit to generated rules or settings |
+| `goal-contract-before-edit` | A write can start before the goal contract exists |
+| `code-no-timestamps`, `selectors-pure`, `skill-names-user-facing-verbs` | No pre-write rejection of dated comments, impure selectors or unsuitable skill names |
+| `skill-scoped-limits`, workflow `analyze` | Shell limits still apply. File tool restrictions alone cannot enforce a read-only skill |
+| `tasks-md-backend-guard`, `banned-items` | Shell command checks see literal text. They may miss dynamically produced content |
+| `tasks-md-lint-on-edit`, `doc-hygiene` | No immediate task lint or Markdown feedback after an edit |
+| `pending-internal-work-needs-ticket`, `owner-text-warnings` | No file warning about untracked work or unclear state ownership |
+| `tests-adapt-to-production` | No post-edit check for test-only production code |
+| `comment-adjacency`, `comment-brevity-in-tests`, `comment-proportionality` | No post-edit comment feedback |
+| `verify-before-completion`, native transcript scan | A Bash check can verify work, but shell writes may not trigger the verification reminder |
+| `closeout-before-stop`, `goal-retro-before-stop` | Shell edits may miss the sync reminder. Shell reads of skills may be absent from the retrospective |
+| `async-human-comms-blocks`, templates and goal prompts | Bash can be blocked while waiting. Some steps require Read or Write explicitly |
+| `src/sync/permission-patterns.ts`, drift checks, `agentbrew-manage-permissions` | File permissions do not confine shell reads and writes. The Mac pilot has normal worker access and uses only synthetic inputs |
+
+The pilot stages all output in its disposable repository and saves a Git
+tree. The runner lists that tree and reads its blob by tree ID. Only a
+regular `sample.txt` with the exact expected bytes can pass. Other paths
+fail, so checks for selectors, code, notebooks, settings and task queues
+are outside the pilot. It has no active skill or goal.
+
+The runner checks the session UUID and supplies its own empty skill
+history in a private temporary directory. It calls the skill limit,
+banned item and owner text evaluators with a clean environment. It
+requires every evaluator to report success. A missing check fails the
+attempt. No live decision log receives paths, session IDs or file text.
+`perf-row.jq` keeps the actual tool labels. Existing commit and push
+leak checks and project formatting remain separate.
+
+Build live protections only if the pilot saves at least 10% of input
+tokens. Before changing defaults, verify each gap above, including local
+overlays and any post-edit formatters. No pilot result enables a default.

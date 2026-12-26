@@ -111,19 +111,27 @@ fi
 # `<task-notification>` counts, so a quoted marker never finishes a launch.
 SCAN="$(hook_jq -r -s -L "$__HOOK_LIB_DIR" --argjson maxage "$MAX_AGE" '
   include "background-launches";
-  (background_launches($maxage)) as $bg
+  include "goal-command";
+  # A local clear can skip the prompt hook that removes the contract.
+  (first(range(length - 1; -1; -1) as $i | .[$i] | select(.isSidechain != true) |
+    if .type == "system" and .subtype == "local_command"
+       and (.content | strings | test("^(<local-command-stdout>)?Goal cleared:")) then "clear"
+    elif .type == "attachment" and .attachment.type == "goal_status"
+       and (.attachment.met == true or .attachment.failed == true) then "clear"
+    else goal_args | ascii_downcase end | {arg: ., start: ($i + 1)}) // {arg: "", start: 0}) as $event
+  | if ($event.arg | IN("clear", "stop", "off", "reset", "none", "cancel")) then "ended"
+    else (background_launches($maxage)) as $bg
   | ([ .[] | select(.type == "assistant") | .message.content[]? | select(.type == "text") | .text ] | last // "") as $last
-  | "\($bg.running | length)\t\($bg.launched)\n\($last)"' "$TRANSCRIPT" 2>/dev/null || printf '0\t0\n')"
+  | "\($bg.running | length)\t\($bg.launched)\t\($event.start)\n\($last)" end' "$TRANSCRIPT" 2>/dev/null || printf '0\t0\n')"
+if [ "$SCAN" = ended ]; then
+  verdict_allow "$HOOK_ID" "goal ended"
+fi
 HEAD="${SCAN%%$'\n'*}"
-RUNNING="${HEAD%%$'\t'*}"
-LAUNCHED="${HEAD#*$'\t'}"
+read -r RUNNING LAUNCHED GOAL_START <<<"$HEAD"
 case "$RUNNING" in "" | *[!0-9]*) RUNNING=0 ;; esac
 case "$LAUNCHED" in "" | *[!0-9]*) LAUNCHED=0 ;; esac
-if [ "$RUNNING" -gt 0 ]; then
-  rm -f "$COUNTER"
-  verdict_allow "$HOOK_ID" "a background task is running; the native goal check waits for it"
-fi
-if [ -z "$LAST" ]; then
+GOAL_START="${GOAL_START:-0}"
+if [ "$RUNNING" -eq 0 ] && [ -z "$LAST" ]; then
   case "$SCAN" in *$'\n'*) LAST="${SCAN#*$'\n'}" ;; *) LAST="" ;; esac
   if ! is_wait "$LAST"; then
     verdict_allow "$HOOK_ID" "last reply does not wait on CI"
@@ -137,21 +145,28 @@ fi
 # A third field counts every block this session: after MAX_SESSION_BLOCKS
 # the hook allows for good, so a turn that starts a short launch each time
 # can never be blocked forever. A counter written by an older version (one
-# number) keeps its launches as seen.
+# number) keeps its launches as seen. The fourth field is the latest goal
+# start row, so even a clear and restart between Stops starts a fresh wait.
 blocks=0
 seen=""
 total=0
-[ -f "$COUNTER" ] && read -r blocks seen total <"$COUNTER" 2>/dev/null || true
+[ -f "$COUNTER" ] && read -r blocks seen total previous_goal <"$COUNTER" 2>/dev/null || true
 case "$blocks" in "" | *[!0-9]*) blocks=0 ;; esac
 case "$seen" in "") seen="$LAUNCHED" ;; *[!0-9]*) seen=0 ;; esac
 case "$total" in "" | *[!0-9]*) total="$blocks" ;; esac
+if [ "$RUNNING" -gt 0 ]; then
+  if [ -f "$COUNTER" ]; then
+    echo "0 $LAUNCHED $total $GOAL_START" >"$COUNTER"
+  fi
+  verdict_allow "$HOOK_ID" "a background task is running; the native goal check waits for it"
+fi
 if [ "$total" -ge "$MAX_SESSION_BLOCKS" ]; then
   verdict_allow "$HOOK_ID" "gave up after $MAX_SESSION_BLOCKS blocks this session"
 fi
-if [ "$LAUNCHED" -ne "$seen" ]; then blocks=0; fi
+if [ "$LAUNCHED" -ne "$seen" ] || [ "$GOAL_START" != "${previous_goal:-0}" ]; then blocks=0; fi
 if [ "$blocks" -ge "$MAX_BLOCKS" ]; then
   verdict_allow "$HOOK_ID" "gave up after $MAX_BLOCKS blocks"
 fi
-echo "$((blocks + 1)) $LAUNCHED $((total + 1))" >"$COUNTER"
+echo "$((blocks + 1)) $LAUNCHED $((total + 1)) $GOAL_START" >"$COUNTER"
 
 verdict_block "$HOOK_ID" "You are waiting on CI with nothing running in the background, so the native /goal check will re-fire Stop and you would answer it again in chat. If other goal work is left, do it now. Otherwise start one bounded background sleep that never calls GitHub: Bash with run_in_background: true, for example \`sleep 1200; echo wake\`, sized to the runner queue: 600 to 1800 seconds (run-goal references/external-waits.md \"Host forbids polling\"). Name the pending check in one line. On wake, read the PR once; never enable auto-merge."

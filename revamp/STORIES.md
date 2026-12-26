@@ -335,7 +335,7 @@ Each is built by its milestone; until then the row is red.
 - X13 undo: `defaults_record` and `defaults_restore` give a key-level undo. The snapshot stops when a key cannot be read (it never records a guess of absent). The restore fails when one write fails or a key comes back with another type; arrays and dictionaries keep their type.
 - X01: M8 calls `git_maintenance_record` first, then registers each repo with `git_maintenance_add <record> <repo>`, which notes the registration as its own. `git_maintenance_undo` removes only those registrations and the scheduler M8 added; a repo registered later by someone else stays. On the personal profile, keep the repo registrations and follow the [dated schedule policy](#personal-mac-schedule-policy-2026-12-20). Elsewhere, the scheduler plist needs an hourly trigger (`StartCalendarInterval` or `StartInterval`), and launchd must run the same arguments the plist holds.
 - X02 to X04: every `tasks.md/skills/*/SKILL.md` has a name, a description and at least 3 lines of steps; each required agent has a `revamp-tool-check: <agent> tasks <revision> pass` line in its agent-matrix evidence file, written by `bash revamp/agent-check.sh` ([Required agents](#required-agents)); a skill runs a `gh issue` command at the start of a line; and `gh` is at least the version in `data/gh-pin.txt`.
-- X09: `careerbrew backup create` must run `restic backup` (`REVAMP_BACKUP_CMD`). The check runs it in a scratch home with a recording `restic`.
+- X09 runs `target/release/careerbrew-native backup create` from the careerbrew checkout with `CAREERBREW_HOME` set to a scratch vault. It requires one real restic snapshot and compares the saved sample file to the original. The story report omits command paths and arguments. If the native binary is missing, the check reports incomplete.
 - X12: `new-project/scripts/scaffold.sh` must call `copier copy`. The check runs it with a recording `copier`.
 - X17: `dotfiles-doctor --module chezmoi --json` must run `chezmoi verify` and report its failure (`REVAMP_DOCTOR_CMD`).
 - X16: `gitleaks` with `dotfiles/.gitleaks.toml` (`REVAMP_GITLEAKS_CONFIG`) must pass clean text and catch a made-up token. The identity gate stays ours: `oss_readiness_scan_internal_refs` in `dotfiles/lib/oss-readiness.sh` must pass clean text and catch a made-up private name. The check never reads the real pattern file.
@@ -365,21 +365,39 @@ extra lines.
 Run `--dashboards` outside an agent sandbox before each save. It prints the
 `Dashboards` block: a read time, whether both viewers answer
 (`dotfiles-mac-dashboard check`), the open usage gaps
-([`usage-gaps.sh`](usage-gaps.sh)), the secret findings first counted in the
-last 24 hours with their rule and agent names (never a value), and the finished chats open for over 24 hours. A value it cannot
-read is `unknown`, never 0. The open gap total is also `unknown` when a viewer
+([`usage-gaps.sh`](usage-gaps.sh)), the count of new secret findings by rule
+across all agents in the last 24 hours, and the finished chats open for over
+24 hours. Unreadable values appear as `unknown`, never 0. The open gap
+total is also `unknown` when a viewer
 does not answer or the session archive cannot be read, because `usage-gaps.sh`
 counts an unreadable gap as open. The block holds no chat text, id or path.
-A finding holds no time, so the first report on a Mac takes its findings as old
-and prints `unknown`. A report sends overdue plan numbers first. It does not run
+
+The reader and G12 check these directories in order and skip empty settings.
+They try `AGENT_VIEWER_DATA_DIR` first, then `AGENTSVIEW_DATA_DIR`,
+then the default archive.
+G12 passes the selected directory under both names to the AgentsView command.
+The reader checks the last 28 days in one read-only snapshot.
+Each nonempty, undeleted session in that window needs a recognized full
+or inline scan stamp. Each finding must match its session stamp.
+A missing, unfamiliar or mismatched stamp, an unreadable archive
+or a busy writer gives `unknown` and leaves first-seen data untouched.
+A sibling lock protects the first-seen file through atomic replacement.
+The first complete report treats existing findings as old and shows
+`unknown` if it found any. Later reports group new definite findings
+by known rule name. Unknown rules appear as `other`. Saved rows accept
+only these same labels. When upgrading AgentsView, compare `SCAN_STAMPS`
+and `RULES` in the reader with the [scanner definitions](https://github.com/kenn-io/agentsview/blob/dc1b0f503b5c21b840b2766154543f9da54ee247/internal/secrets/rules.go)
+for the new release.
+
+A report sends overdue plan numbers first. It does not run
 the suite for that when `bash revamp/metrics.sh can-send` refuses the send, for
 example without telemetry consent. It then prints the reason on stderr and still
 runs `revamp/bin/owner-time snapshot`, because macOS keeps about 28 days of app
-time. When new secret findings are `unknown`, check `agentsview secrets list`
-once.
-For a new finding, read `agentsview secrets list` on this Mac (values stay
-masked), revoke a real key, and put the finding under `Pivots`. When the
-last send of the plan's numbers is over 7 days old, the command first runs
+time. When new secret findings are `unknown`, check the archive and retry
+`--dashboards`. Review new findings privately and revoke any exposed key.
+Put only counts and rule names under `Pivots`. Keep values, masked matches
+and agent names out of the report and receipt. When the last send of the
+plan's numbers is over 7 days old, the command first runs
 `run.sh` and `metrics.sh`, so it can wait in the heavy-run queue.
 
 Set `REVAMP_DAILY_REPORT_URL` once in the settings file below. Before saving,
@@ -407,7 +425,7 @@ Dashboards
 Read 2026-01-31T09:00:00Z
 Viewers answer: yes
 Open usage gaps: 12
-New secret findings: 2 (github-pat from codex 2)
+New secret findings: 2 (github-pat 2)
 Finished chats open over 24 h: 3
 Upkeep
 Current metrics and split fixes

@@ -50,6 +50,8 @@ url = f"http://127.0.0.1:{server.server_port}/mcp"
 home = tempfile.mkdtemp()
 state_dir = os.path.join(home, ".config", "agentbrew")
 os.makedirs(state_dir)
+receipt_dir = os.path.join(home, ".local", "state", "agentbrew", "memory-profile-receipts")
+chat_id = "00000000-0000-4000-8000-000000000001"
 
 
 def state(text):
@@ -60,9 +62,10 @@ def state(text):
 def run(target=url, event="SessionStart", text=header + "- note\n", fail=0, hang=False, extra=None):
     mode.update(text=text, fail=fail, hang=hang, calls=0)
     env = {"HOME": home, "PATH": "/usr/bin:/bin", "SESSION_MEMORY_PROFILE_URL": target, **(extra or {})}
+    payload = {"hook_event_name": event} if isinstance(event, str) else event
     started = time.monotonic()
     done = subprocess.run(
-        ["/bin/bash", script], input=json.dumps({"hook_event_name": event}).encode(),
+        ["/bin/bash", script], input=json.dumps(payload).encode(),
         env=env, capture_output=True, timeout=60,
     )
     assert done.returncode == 0, done.stderr
@@ -104,6 +107,23 @@ assert len(text) < 3200, len(text)
 text, elapsed = run(hang=True)
 assert unavailable(text), text
 assert elapsed < 2.9, f"a hung server held the start for {elapsed:.1f}s"
+
+def start(source, session_id=chat_id):
+    return {"hook_event_name": "SessionStart", "session_id": session_id, "source": source}
+
+
+assert unavailable(run(event=start("startup"), text=header + "No data available yet.\n")[0])
+for source in ("resume", "clear", "compact"):
+    assert "- note" in run(event=start(source))[0]
+assert not os.path.exists(receipt_dir)
+assert "- note" in run(event=start("startup"))[0]
+receipt = os.path.join(receipt_dir, chat_id)
+assert os.stat(receipt).st_size == 0
+os.utime(receipt, (1, 1))
+assert "- note" in run(event=start("resume"))[0]
+assert os.stat(receipt).st_mtime == 1, "a resumed chat keeps its original receipt"
+assert "- note" in run(event=start("startup", "../not-a-chat"))[0]
+assert os.listdir(receipt_dir) == [chat_id]
 server.shutdown()
 print("session-memory-profile: all cases passed")
 PY

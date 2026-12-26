@@ -267,7 +267,8 @@ class Reply:
 
     def add(self, text: str) -> bool:
         text = self.ab.terminal_text(text)
-        size = (len(text) if self.at_start else len(text.encode("utf-8", "replace"))) + 1
+        # The hook joins parts with newlines. Only the CLI prints a final newline.
+        size = len(text) + int(bool(self.parts)) if self.at_start else len(text.encode("utf-8", "replace")) + 1
         if self.size + size > self.limit:
             return False
         self.parts.append(text)

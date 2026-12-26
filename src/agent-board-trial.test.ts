@@ -331,6 +331,45 @@ describe("agent board trial", () => {
     expect(existsSync(join(home, ".config/agentbrew"))).toBe(false);
   });
 
+  it("keeps G24 open after one active day and thirteen days off", () => {
+    const restart = new Date().toISOString().slice(0, 10);
+    const date = (day: number) =>
+      `${new Date(Date.parse(restart) + (day - 14) * 86_400_000).toISOString().slice(0, 19)}+00:00`;
+    const at = (day: number, ...args: string[]) =>
+      run("-c", [
+        `import sys; sys.path.insert(0, ${JSON.stringify(SKILL)}); import trial
+trial.now = lambda: trial.parse_time('${date(day)}')
+sys.exit(trial.main(sys.argv[1:]))`,
+        ...args,
+      ]);
+    const enable = (day: number) => at(day, "on", "--no-sync", "--source", pinned);
+    expect(enable(0).status).toBe(0);
+    expect(
+      sql(`
+      INSERT INTO entries(thread_id, author, kind, body, created_at)
+      VALUES (1, 'writer', 'finding', 'synthetic', datetime('${date(0)}', '+1 hour'));
+      WITH RECURSIVE readers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM readers WHERE n<10)
+      INSERT INTO entries(thread_id, author, kind, body, created_at)
+      SELECT 1, 'reader-' || n, 'answer', 'used: #1 confirmed', datetime('${date(0)}', '+2 hours') FROM readers;
+    `).status,
+    ).toBe(0);
+    expect(at(1, "off", "--no-sync").status).toBe(0);
+    expect(at(14, "usage").stdout.trim()).toBe("10 1");
+    expect(enable(14).status).toBe(0);
+    expect(at(14, "usage").stdout.trim()).toBe("0 0");
+    expect(enable(15).status).toBe(0);
+    expect(at(27, "usage").stdout.trim()).toBe("0 13");
+    const receipt = `.config/agentbrew/agent-board/day-14.${restart.replaceAll("-", "")}T000000.000000Z.json`;
+    expect(existsSync(join(home, receipt))).toBe(false);
+    expect(at(28, "report").status).toBe(0);
+    expect(JSON.parse(read(receipt))).toEqual({
+      startedAt: date(14),
+      days: 14,
+      used: 0,
+      previousInterval: { startedAt: date(0), stoppedAt: date(1) },
+    });
+  });
+
   it("keeps the day 14 use count after the board posts expire", () => {
     on();
     const statePath = join(home, ".config/agentbrew/agent-board/state.json");

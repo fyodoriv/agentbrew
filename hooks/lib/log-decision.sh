@@ -61,7 +61,7 @@ __ensure_log_dir() {
 # Rotate before an append. An empty argument samples the size and sets the
 # caller's local timestamp in the same process that checks the log.
 __rotate_log() {
-  local stamp="$1" today="${1%%T*}" first="" result name
+  local stamp="$1" today="${1%%T*}" first="" result
   local limit=90000000
   if [ -n "$stamp" ]; then
     [ -s "$__LOG_FILE" ] && [ ! -L "$__LOG_FILE" ] || return 0
@@ -71,7 +71,7 @@ __rotate_log() {
   # Lock the file itself. Another writer may have moved it while we waited.
   result="$(perl -MFcntl=:flock -MPOSIX=strftime -e '
     use strict;
-    my ($path, $stamp, $limit) = @ARGV;
+    my ($path, $stamp, $limit, $dir) = @ARGV;
     $stamp ||= strftime("%Y-%m-%dT%H:%M:%S.000Z", gmtime);
     print "$stamp\n";
     my $today = substr($stamp, 0, 10);
@@ -92,13 +92,19 @@ __rotate_log() {
         $same_day = 0;
         $archive = "$stem.$today." . ++$part . ".jsonl";
     }
-    print "rotated\n" if rename($path, $archive);
-  ' "$__LOG_FILE" "$stamp" "$limit" 2>/dev/null)" || return 0
-  [ -n "$stamp" ] || timestamp="${result%%$'\n'*}"
-  [[ "$result" == *$'\nrotated' ]] || return 0
-  name="${__LOG_FILE##*/}"
-  local dated="${name%.jsonl}.[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
-  find "$__LOG_DIR/" -maxdepth 1 -type f \( -name "$dated.jsonl" -o -name "$dated.[0-9]*.jsonl" ! -name "$dated.*[!0-9]*.jsonl" \) -mtime +30 -delete 2>/dev/null || true
+    exit unless rename($path, $archive);
+    close $file;
+    my $base = $stem =~ s{.*/}{}r;
+    my $cutoff = time - 30 * 86400;
+    opendir my $folder, $dir or exit;
+    for my $name (readdir $folder) {
+        next unless $name =~ /\A\Q$base\E\.\d{4}-\d{2}-\d{2}(?:\.\d+)?\.jsonl\z/;
+        my $entry = "$dir/$name";
+        my @info = lstat $entry;
+        unlink $entry if @info && -f _ && $info[9] < $cutoff;
+    }
+  ' "$__LOG_FILE" "$stamp" "$limit" "$__LOG_DIR" 2>/dev/null)" || return 0
+  [ -n "$stamp" ] || timestamp="$result"
 }
 
 # Set the caller's local timestamp. About one in 50 appends uses Perl instead

@@ -81,7 +81,18 @@ for name in 1999-12-01 backup-old; do
   echo old >"$scratch/real-dir/hook-decisions.$name.jsonl"
   touch -t 199912010000 "$scratch/real-dir/hook-decisions.$name.jsonl"
 done
+perl -e '
+  for my $offset (60, -60) {
+    my $part = $offset > 0 ? 1 : 2;
+    my $path = "$ARGV[0].$part.jsonl";
+    open my $file, ">", $path or die $!;
+    my $mtime = time - 30 * 86400 + $offset;
+    utime $mtime, $mtime, $path or die $!;
+  }
+' "$scratch/real-dir/hook-decisions.1999-12-02"
 run_verdict "$log" jq allow
+test -e "$scratch/real-dir/hook-decisions.1999-12-02.1.jsonl"
+test ! -e "$scratch/real-dir/hook-decisions.1999-12-02.2.jsonl"
 test ! -e "$scratch/real-dir/hook-decisions.1999-12-01.jsonl"
 test -e "$scratch/real-dir/hook-decisions.backup-old.jsonl"
 printf 'PASS: a symlinked log folder is pruned, an undated file stays\n'

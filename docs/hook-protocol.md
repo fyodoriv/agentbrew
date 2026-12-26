@@ -488,11 +488,11 @@ appends one JSON line to `~/.cache/agentbrew/hook-decisions.jsonl`.
   `hook-decisions.<today>.jsonl`. A size check at or above 90 MB moves the
   live log to `hook-decisions.<today>.<part>.jsonl`. The shell samples about
   one in 50 same-day writes, so the file can briefly exceed 90 MB. Each rotation
-  deletes archives with no write for over 30 days. Readers include both
-  archive forms alongside the live log. The hook observation report opens the
-  live log before listing archives and counts each file once during rotation. So
-  `hook-false-blocks.sh ready` exits `2` for a week that starts over 30 days
-  ago.
+  deletes archives last written more than 30 days ago. Metrics, hook observation,
+  and false-block reports open the live log before listing both archive forms.
+  They retry a missing live file once and stream each file identity once.
+  Metrics applies its time window to each row. `hook-false-blocks.sh ready`
+  exits `2` for a week that starts over 30 days ago.
 - `HOOK_DECISIONS_LOG` overrides the log path.
   `scripts/run-hook-fixtures.sh` and `scripts/verify-changed.sh` point it
   at a temp file.

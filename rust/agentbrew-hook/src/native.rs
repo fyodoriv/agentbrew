@@ -14,7 +14,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// `0` turns the fronts off. `only` never starts a script: an event that no
 /// front answers exits with [`EXIT_UNDECIDED`]. The parity run and the bench use it.
@@ -473,23 +473,24 @@ fn is_day(text: &str) -> bool {
 fn prune_rotated(path: &Path, stem: &str) {
     let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let Ok(entries) = fs::read_dir(dir) else { return };
+    let cutoff = SystemTime::now() - Duration::from_secs(ROTATED_DAYS * 86_400);
     for entry in entries.flatten() {
         let name = entry.file_name();
         let day = name
             .to_str()
             .and_then(|name| name.strip_prefix(stem)?.strip_prefix('.')?.strip_suffix(".jsonl"));
-        // `find -mtime +30`: more than 30 whole days.
-        let old = entry
-            .metadata()
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|at| at.elapsed().ok())
-            .is_some_and(|age| age.as_secs() / 86_400 > ROTATED_DAYS);
         let dated = day.is_some_and(|suffix| match suffix.split_once('.') {
             Some((day, part)) => is_day(day) && !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()),
             None => is_day(suffix),
         });
-        if dated && old {
+        if dated
+            && entry
+                .metadata()
+                .ok()
+                .filter(|meta| meta.is_file())
+                .and_then(|meta| meta.modified().ok())
+                .is_some_and(|at| at < cutoff)
+        {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -566,11 +567,23 @@ mod tests {
         let backup = old("hook-decisions.backup-old.jsonl");
         let fresh = dir.join("hook-decisions.2000-01-02.jsonl");
         fs::write(&fresh, "x").unwrap();
+        let near_cutoff = |part, age| {
+            let path = dir.join(format!("hook-decisions.2000-01-02.{part}.jsonl"));
+            fs::File::create(&path)
+                .unwrap()
+                .set_modified(SystemTime::now() - Duration::from_secs(age))
+                .unwrap();
+            path
+        };
+        let kept = near_cutoff(1, 30 * 86_400 - 60);
+        let expired = near_cutoff(2, 30 * 86_400 + 60);
         prune_rotated(&dir.join("hook-decisions.jsonl"), "hook-decisions");
         assert!(!dated.exists());
         assert!(!part.exists());
         assert!(backup.exists());
         assert!(fresh.exists());
+        assert!(kept.exists());
+        assert!(!expired.exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -54,17 +54,14 @@ HOOK_IDS="$(awk '
   END { flush() }
 ' "$MANIFEST" | sort -u)"
 
-if [ ! -f "$LOG" ]; then
-  echo "hook-observation: no decision log at $LOG" >&2
-  echo "  The hooks have not fired yet on this machine (fresh install, or hooks not deployed)." >&2
-  echo "  Deploy via 'agentbrew sync' and re-run once agents have exercised the hooks." >&2
-  exit 1
-fi
+node "$REPO_ROOT/hooks/lib/hook-decision-log.mjs" "$LOG" | \
+  HOOK_IDS="$HOOK_IDS" SINCE_DAYS="$SINCE_DAYS" STRICT="$STRICT" python3 /dev/fd/3 3<<'PY'
+import collections, datetime, json, os, sys
 
-HOOK_IDS="$HOOK_IDS" SINCE_DAYS="$SINCE_DAYS" STRICT="$STRICT" python3 - "$LOG" <<'PY'
-import collections, datetime, glob, json, os, re, sys
+if not sys.stdin.readline():
+    print("hook-observation: no decision log found. Deploy via agentbrew sync and re-run after the hooks fire.", file=sys.stderr)
+    sys.exit(1)
 
-log_path = sys.argv[1]
 hook_ids = [h for h in os.environ.get("HOOK_IDS", "").splitlines() if h.strip()]
 since_days = int(os.environ.get("SINCE_DAYS", "7"))
 strict = os.environ.get("STRICT", "false") == "true"
@@ -74,49 +71,24 @@ ENFORCING = {"block", "warn", "mutate"}
 counts = collections.defaultdict(collections.Counter)
 total = 0
 
-def decision_files():
-    # Keep the original live file open even if a writer renames it mid-report.
-    with open(log_path) as live:
-        stem = log_path[: -len(".jsonl")] if log_path.endswith(".jsonl") else log_path
-        rotated = sorted(glob.glob(glob.escape(stem) + ".*.jsonl"))
-        yield live
-        for path in rotated:
-            if not re.fullmatch(r"\.\d{4}-\d{2}-\d{2}(\.\d+)?\.jsonl", path[len(stem):]):
-                continue
-            try:
-                archive = open(path)
-            except FileNotFoundError:
-                # A writer can prune an archive after the directory listing.
-                continue
-            with archive:
-                yield archive
-
-
-seen = set()
-for f in decision_files():
-    info = os.fstat(f.fileno())
-    identity = (info.st_dev, info.st_ino)
-    if identity in seen:
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
         continue
-    seen.add(identity)
-    for line in f:
-        line = line.strip()
-        if not line:
-            continue
+    try:
+        d = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    ts = d.get("timestamp")
+    if ts:
         try:
-            d = json.loads(line)
-        except json.JSONDecodeError:
+            t = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        except ValueError:
+            t = None
+        if t is not None and t < cutoff:
             continue
-        ts = d.get("timestamp")
-        if ts:
-            try:
-                t = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
-            except ValueError:
-                t = None
-            if t is not None and t < cutoff:
-                continue
-        counts[d.get("hookId", "?")][d.get("decision", "?")] += 1
-        total += 1
+    counts[d.get("hookId", "?")][d.get("decision", "?")] += 1
+    total += 1
 
 print(f"hook-observation: trailing {since_days}d window, {total} decisions, {len(hook_ids)} manifest hooks")
 print(f"{'hookId':40}{'block':>6}{'warn':>6}{'mutate':>7}{'allow':>7}{'bypass':>7}  state")

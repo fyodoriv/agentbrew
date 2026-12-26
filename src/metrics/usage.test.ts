@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -72,6 +72,23 @@ describe("agentbrew metrics", () => {
       perfScript: join(import.meta.dirname, "..", "..", "templates", "scripts", "agent-perf.mjs"),
     });
     expect(metrics.hooks.top.map((s) => s.hookId)).not.toContain("selectors-pure");
+  });
+
+  it("streams in-window rows from both ends of a large numbered part", () => {
+    const home = mkdtempSync(join(tmpdir(), "usage-large-part-"));
+    roots.push(home);
+    const log = join(home, "hook-decisions.jsonl");
+    const part = join(home, "hook-decisions.2026-10-16.1.jsonl");
+    const row = (timestamp: string) =>
+      JSON.stringify({ timestamp, hookId: "blocker", decision: "block", sessionId: "s" });
+    const inside = row(new Date(NOW).toISOString());
+    writeFileSync(part, `${inside}\n`);
+    // Old rows push the first in-window row outside the old 32 MiB tail.
+    const old = `${row("2026-09-15T10:00:00Z")}\n`;
+    const padding = old.padStart(256 * 1024);
+    for (let chunk = 0; chunk < 132; chunk++) appendFileSync(part, padding);
+    appendFileSync(part, `${inside}\n`);
+    expect(collectHookStats(log, NOW - 1000)).toMatchObject({ available: true, decisions: 2, blocks: 2 });
   });
 
   it("counts the hooks that the native runner stopped as late", () => {

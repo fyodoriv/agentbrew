@@ -70,19 +70,12 @@ marks() {
 # The id is the first 12 hex digits of the row's sha256. A row that cannot be
 # parsed fails the read: it could be a would-block.
 rows() {
-  local f files=()
-  [ -f "$LOG" ] && [ -r "$LOG" ] || return 1
-  for f in "$LOG" "${LOG%.jsonl}".*.jsonl; do
-    [ -e "$f" ] || continue
-    [ -r "$f" ] || return 1
-    files+=("$f")
-  done
-  { grep -h -F '"would-block"' "${files[@]}"; [ $? -le 1 ]; } | python3 -I -c '
+  node "$here/../hooks/lib/hook-decision-log.mjs" "$LOG" | python3 -I -c '
 import calendar, hashlib, json, re, sys, time
 for raw in sys.stdin.buffer:
-    raw = raw.rstrip(b"\n")
-    if not raw:
+    if b"\"would-block\"" not in raw:
         continue
+    raw = raw.rstrip(b"\n")
     try:
         row = json.loads(raw.decode("utf-8"))
     except ValueError:

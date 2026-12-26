@@ -12,16 +12,23 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const date = (ago: number) => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10);
 function report(mode = "", json = true) {
-  const daily = [0, 1, 7, 8, 14].filter((n) => mode !== "gap" || n !== 1).map((n) => {
-    const counts = { inputTokens: n || 999, cacheCreationTokens: 2, cacheReadTokens: 6, outputTokens: 4 };
-    return {
-      ...counts, date: date(n), project: "hidden", session: "hidden",
-      agentBreakdowns: [{ ...counts, agent: n === 1 ? "codex" : "hidden" }],
-      modelBreakdowns: [{ ...counts, modelName: n === 1 ? "gpt-5" : `hidden-${n}` }],
-    };
-  });
+  const daily = [0, 1, 7, 8, 14]
+    .filter((n) => mode !== "gap" || n !== 1)
+    .map((n) => {
+      const counts = { inputTokens: n || 999, cacheCreationTokens: 2, cacheReadTokens: 6, outputTokens: 4 };
+      return {
+        ...counts,
+        date: date(n),
+        project: "hidden",
+        session: "hidden",
+        agentBreakdowns: [{ ...counts, agent: n === 1 ? "codex" : "hidden" }],
+        modelBreakdowns: [{ ...counts, modelName: n === 1 ? "gpt-5" : `hidden-${n}` }],
+      };
+    });
   const usage = { daily, [mode]: 1 };
-  writeFileSync(join(dir, "agentsview"), `#!/bin/sh
+  writeFileSync(
+    join(dir, "agentsview"),
+    `#!/bin/sh
 case "$MODE" in
  stale) echo 'Archive results may be stale.' >&2 ;;
  missing) exit 1 ;;
@@ -32,20 +39,29 @@ case "$*" in
  "report usage daily --since 14d --json --timezone UTC --until ${date(0)}T00:00:00Z "*) echo '${JSON.stringify(usage)}' ;;
  *) exit 1 ;;
 esac
-`, { mode: 0o755 });
-  const pages = [1,8,14].map((ago) => ({
-    incomplete_results: mode === "partial" && ago === 8,
-    total_count: mode === "cap" ? 1000 : mode === "short" ? 4 : 3,
-    items: [{ id: mode === "duplicate" ? 1 : ago, pull_request: { merged_at: `${date(ago)}T10:00:00Z` } }],
-  }));
-  writeFileSync(join(dir, "gh"), `#!/bin/sh
+`,
+    { mode: 0o755 },
+  );
+  const pages =
+    mode === "empty"
+      ? [{ incomplete_results: true, total_count: 0, items: [] }]
+      : [1, 8, 14].map((ago) => ({
+          incomplete_results: mode === "partial" && ago === 8,
+          total_count: mode === "cap" ? 1000 : mode === "short" ? 4 : 3,
+          items: [{ id: mode === "duplicate" ? 1 : ago, pull_request: { merged_at: `${date(ago)}T10:00:00Z` } }],
+        }));
+  writeFileSync(
+    join(dir, "gh"),
+    `#!/bin/sh
 case "$*" in
  "api search/issues "*--paginate*--slurp*"merged:${date(14)}..${date(1)}"*) ;;
  *) exit 1 ;;
 esac
 echo query >> "$HOME/log"
 echo '${JSON.stringify(pages)}'
-`, { mode: 0o755 });
+`,
+    { mode: 0o755 },
+  );
   return execFileSync(process.execPath, ["revamp/token-usage.mjs", ...(json ? ["--json"] : [])], {
     encoding: "utf8",
     env: { HOME: dir, PATH: dir, MODE: mode, REVAMP_TOKEN_REPOS: "hidden/a hidden/b" },
@@ -55,21 +71,47 @@ echo '${JSON.stringify(pages)}'
 test("asks for UTC weeks, excludes today and caches complete searches", () => {
   const result = report();
   expect(result).not.toContain("hidden");
-  expect(report("",false)).not.toContain("hidden");
+  expect(report("", false)).not.toContain("hidden");
   expect(JSON.parse(result)).toMatchObject([
-    { from: date(7), through: date(1), total: 32, agents: {codex:13,other:19}, models: {"gpt-5":13,other:19}, calls:3,meanContext:8,merged:2,tokensPerPR:16 },
-    { from: date(14), through: date(8), total:46, models:{other:46}, calls:2, meanContext:19,merged:4,tokensPerPR:11.5 },
+    {
+      from: date(7),
+      through: date(1),
+      total: 32,
+      agents: { codex: 13, other: 19 },
+      models: { "gpt-5": 13, other: 19 },
+      calls: 3,
+      meanContext: 8,
+      merged: 2,
+      tokensPerPR: 16,
+    },
+    {
+      from: date(14),
+      through: date(8),
+      total: 46,
+      models: { other: 46 },
+      calls: 2,
+      meanContext: 19,
+      merged: 4,
+      tokensPerPR: 11.5,
+    },
   ]);
   expect(readFileSync(join(dir, "log"), "utf8")).toBe("query\nquery\n");
 });
 
-test.each(["partial","cap","short","duplicate"])("never caches %s searches", (mode) => {
-  expect(JSON.parse(report(mode))[0]).toMatchObject({merged:null,tokensPerPR:null});
+test.each(["empty", "partial", "cap", "short", "duplicate"])("never caches %s searches", (mode) => {
+  expect(JSON.parse(report(mode))[0]).toMatchObject({ merged: null, tokensPerPR: null });
   expect(JSON.parse(report())[0].merged).toBe(2);
 });
 
-test.each(["missing", "stale", "gap","planOnlySessions","partlyCapturedSessions"])("%s coverage cannot pass", (mode) => {
-  const week = JSON.parse(report(mode))[0];
-  expect(week).toMatchObject({total:null,meanContext:null,tokensPerPR:null});
+test.each([
+  "missing",
+  "stale",
+  "gap",
+  "planOnlySessions",
+  "partlyCapturedSessions",
+])("%s coverage cannot pass", (mode) => {
+  const [week, prior] = JSON.parse(report(mode));
+  expect(prior.total).toBe(mode === "gap" ? 46 : null);
+  expect(week).toMatchObject({ total: null, meanContext: null, tokensPerPR: null });
   expect(week.warnings.length).toBeGreaterThan(0);
 });

@@ -336,8 +336,14 @@ Add each once. The agent and model totals are separate views of that sum.
 Mean context estimates input per tool call by dividing the first three kinds
 by the stats report's tool count. It is a ratio, not a per-request trace.
 
-GitHub Search supplies closed dates for merged pull requests, one search per
-repository across both weeks. Only dates are cached for an hour. A search
-that reaches the 1,000-result ceiling is incomplete. Missing evidence, stale
-data and weeks without merges cannot give a passing ratio. An inactive day
-can have no row. Check the archive when the last complete day is absent.
+The report maps agent and model names to fixed public buckets. Custom
+labels count toward `other`. The report never prints repository names.
+A missing last day makes that week unknown, even when today has data.
+If AgentsView reports plan-only or partly captured sessions for the full
+window, both weeks are unknown because the counts have no dates.
+
+GitHub Search supplies merge dates from one paginated query per repository
+across both weeks. Reject incomplete pages, mismatched totals, duplicates
+and searches at the 1,000-result ceiling. Only verified dates and counts
+are cached for an hour. A failed search or a week without merges leaves
+tokens per merged PR unknown.

@@ -26,18 +26,8 @@ async function read(program, args) {
 }
 
 function archive(report, days, end, ...extra) {
-  return read("agentsview", [
-    "report",
-    ...report,
-    "--since",
-    days,
-    "--json",
-    "--timezone",
-    "UTC",
-    "--until",
-    date(end) + "T00:00:00Z",
-    ...extra,
-  ]);
+  const args = ["report", ...report, "--since", days, "--json", "--timezone", "UTC"];
+  return read("agentsview", [...args, "--until", `${date(end)}T00:00:00Z`, ...extra]);
 }
 
 function validDates(dates) {
@@ -48,43 +38,48 @@ function validDates(dates) {
   );
 }
 
+function completeDates(pages) {
+  const total = pages?.[0]?.total_count;
+  if (!Array.isArray(pages) || !count(total) || total >= 1000) return null;
+  if (!pages.every((p) => p?.incomplete_results === false && p.total_count === total && Array.isArray(p.items)))
+    return null;
+  const rows = pages.flatMap((p) => p.items);
+  const ids = rows.map((r) => r?.id);
+  if (ids.length !== total || !ids.every(count) || new Set(ids).size !== total) return null;
+  const dates = rows.map((r) => String(r.pull_request?.merged_at).slice(0, 10));
+  return validDates(dates) ? dates : null;
+}
+
 async function merges(repo) {
-  const dir = join(homedir(), ".cache", "agentbrew", "merge-days");
+  const dir = join(homedir(), ".cache", "agentbrew", "merge-days-v2");
   const key = createHash("sha256")
     .update(JSON.stringify([repo, date(0), process.env.GH_HOST]))
     .digest("hex");
   const file = join(dir, key);
   try {
-    const { saved, dates } = JSON.parse(readFileSync(file, "utf8"));
+    const { saved, dates, total } = JSON.parse(readFileSync(file, "utf8"));
     const age = Date.now() - saved;
-    if (age >= 0 && age < 3600000 && validDates(dates)) return dates;
+    if (age >= 0 && age < 3600000 && validDates(dates) && dates.length === total) return dates;
   } catch {
     // A cold or damaged cache needs a fresh query.
   }
-  const rows = await read("gh", [
-    "search",
-    "prs",
-    "--merged",
-    "--repo",
-    repo,
-    "--merged-at",
-    date(14) + ".." + date(1),
-    "--limit",
-    "1000",
-    "--json",
-    "closedAt",
-  ]);
-  if (!Array.isArray(rows)) return null;
-  const dates = rows.map((row) => String(row?.closedAt).slice(0, 10));
-  if (!validDates(dates)) return null;
+  const query = `q=repo:${repo} is:pr is:merged merged:${date(14)}..${date(1)}`;
+  const args = ["api", "search/issues", "--paginate", "--slurp", "--method", "GET"];
+  const dates = completeDates(await read("gh", [...args, "-f", "per_page=100", "-f", query]));
+  if (!dates) return null;
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(file, JSON.stringify({ saved: Date.now(), dates }), { mode: 0o600 });
+    writeFileSync(file, JSON.stringify({ saved: Date.now(), dates, total: dates.length }), { mode: 0o600 });
   } catch {
     // A read-only cache still allows a fresh result.
   }
   return dates;
 }
+
+const publicNames = {
+  agent: ["claude", "codex", "opencode", "cursor"],
+  modelName: ["gpt-5", "gpt-5.2", "gpt-5.3-codex", "gpt-5.4", "gpt-5.5", "claude-opus-4-6", "claude-sonnet-4-6"],
+};
 
 function breakdown(rows, key, label, total) {
   const groups = new Map();
@@ -92,23 +87,36 @@ function breakdown(rows, key, label, total) {
     if (!Array.isArray(row[key])) return null;
     for (const item of row[key]) {
       if (!item?.[label] || !fields.every((f) => count(item[f]))) return null;
-      groups.set(item[label], (groups.get(item[label]) ?? 0) + sum(fields.map((f) => item[f])));
+      const name = publicNames[label].find((known) => known === item[label]) ?? "other";
+      groups.set(name, (groups.get(name) ?? 0) + sum(fields.map((f) => item[f])));
     }
   }
   return groups.size && sum([...groups.values()]) === total ? Object.fromEntries(groups) : null;
 }
 
-function tokens(usage, inside, warnings) {
+const partial = (r) => r?.planOnlySessions || r?.partlyCapturedSessions;
+
+function tokens(usage, inside, through, warnings) {
   const rows = Array.isArray(usage?.daily) ? usage.daily.filter((r) => inside(r?.date)) : [];
-  if (!rows.length || !rows.every((r) => fields.every((f) => count(r[f])))) {
-    warnings.push("Daily token counts are missing.");
+  if (usage?.stale || !rows.some((r) => r.date === through)) {
+    warnings.push("The archive is missing or stale for this week.");
+    return { total: null };
+  }
+  if (
+    [usage, usage.sessionCounts, usage.totals, ...rows].some(partial) ||
+    !rows.every((r) => fields.every((f) => count(r[f])))
+  ) {
+    warnings.push("The archive omitted sessions or has incomplete token counts.");
     return { total: null };
   }
   const kinds = Object.fromEntries(fields.map((f) => [f, sum(rows.map((r) => r[f]))]));
   const total = sum(Object.values(kinds));
   const agents = breakdown(rows, "agentBreakdowns", "agent", total);
   const models = breakdown(rows, "modelBreakdowns", "modelName", total);
-  if (!agents || !models) warnings.push("Agent or model totals are incomplete.");
+  if (!agents || !models) {
+    warnings.push("Agent or model totals are incomplete.");
+    return { total: null };
+  }
   return { ...kinds, total, agents, models };
 }
 
@@ -117,10 +125,9 @@ function week(end, usage, stats, repos) {
   const through = date(end + 1);
   const inside = (d) => d >= from && d <= through;
   const warnings = [];
-  const latest = usage?.daily?.some?.((r) => r?.date >= date(1));
-  if (usage?.stale || stats?.stale || (usage?.daily?.length && !latest)) warnings.push("The archive may be stale.");
-  const data = tokens(usage, inside, warnings);
-  const calls = stats?.tool_mix?.total_calls;
+  const data = tokens(usage, inside, through, warnings);
+  const calls = stats?.stale || partial(stats) ? null : stats?.tool_mix?.total_calls;
+  if (stats?.stale) warnings.push("The tool archive may be stale.");
   if (!count(calls)) warnings.push("Tool counts are missing.");
   const merged = repos.length && repos.every(Array.isArray) ? repos.flat().filter(inside).length : null;
   if (merged === null) warnings.push("Merge counts are missing. Check REVAMP_TOKEN_REPOS and GitHub's search limit.");

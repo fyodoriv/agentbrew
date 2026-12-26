@@ -476,3 +476,46 @@ A probe on 2026-10-22 ran `claude -p` with a deny rule and
 So the brief keeps the count of blocked calls by step key, without the
 reason. Try again when Claude Code gets a file exporter, or puts the reason in
 a hook payload.
+
+## File tools pilot
+
+Print the schedule without starting an agent.
+
+```sh
+node scripts/file-tools/trial.mjs
+```
+
+Use a dedicated, disposable worker with no private files, projects,
+plugins or other sessions. Give it only its authorized Claude plan login.
+Check that the Bash sandbox works and the worker cannot reach private
+files. The scratch directory alone does not isolate reads. Do not run on
+the owner's live setup.
+
+After 10:00 Toronto time on 27 December 2026, the coordinator can run
+`node scripts/file-tools/trial.mjs --run` in that worker. The date check
+uses the same instant in UTC. Use one checkout and one operator for this
+pilot. The Git common directory holds a private reservation per attempt
+under `agentbrew-2849-pilot`. Resume with the same command there. Do not
+clear reservations or launch from a second clone. An interrupted slot
+counts toward the cap. A missing result prevents a savings claim.
+
+The [Claude CLI](https://code.claude.com/docs/en/cli-reference) runs
+Sonnet at medium effort with default tools, Bash alone or Bash plus Read.
+Read keeps image and PDF access. Only text tasks count toward this pilot.
+Order rotates by task. Each attempt gets fresh input and an exact output
+check. An extra file or failed process fails the task. No model response
+or command transcript goes into the results.
+
+Input includes uncached, cache-read and cache-creation tokens. Steps are
+CLI turns. Time is elapsed milliseconds. Compare each arm's input total
+with default tools. Review the individual failures as well as the totals.
+The call cap allows one paired pass, short of the requested repetitions.
+Treat even a 10% saving with no new failures as preliminary. Below 5%
+or with two more failures, keep the tools. A missing protection rules
+out rollout. No result changes settings.
+
+Codex CLI 0.177.4 reports the freeform patch feature as removed in
+`codex features list`. The remaining patch flags concern output events
+or line endings. The [configuration reference](https://developers.openai.com/codex/config-reference/)
+lists no switch to remove the patch tool. Skip Codex until the tool set
+can be controlled and verified.

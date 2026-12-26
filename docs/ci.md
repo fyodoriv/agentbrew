@@ -536,8 +536,17 @@ watcher takes over a lock whose reader died or is older than one pause. A new
 watch reads a finished run again. After an event, an answer whose read started
 since the event is enough. All watched runs of one repository are read with one
 GraphQL query. A run that GitHub cannot read leaves that query. A run with more
-than 100 jobs is read alone with `gh run view`. PR watchers share the answer of
-one pull request and head commit.
+than 100 jobs is read alone with `gh run view`. On GitHub.com, up to 25 live PRs
+in the same repository also share a query for their heads and checks
+([#2828](https://github.com/fyodoriv/agentbrew/issues/2828)). Saved results belong
+to the head returned with the checks. A watch stops when it detects that the
+PR moved to a new head. A head with more than one page leaves later batches.
+Single PR watches, paginated checks, and ambiguous rows use `gh pr checks`.
+Before a watch reports green, the confirming read must start after the full
+pause. The batch follows
+[GitHub CLI's check grouping and states](https://github.com/cli/cli/blob/v2.108.0/pkg/cmd/pr/checks/aggregate.go),
+including commit statuses. A failed check still ends the watch as soon as it
+is read.
 
 At a used-up hourly limit the watcher takes the reset time from the
 `X-Ratelimit-Reset` header of a refused call, not from `gh api rate_limit`.

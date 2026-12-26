@@ -1512,9 +1512,9 @@ pub const FRONTS: &[Front] = &[
     front!("a-pr-is-not-ready", a_pr_is_not_ready, ["pr-command-target.py"]),
     front!("always-on-watch-stop", always_on_watch_stop, ["always-on-watch-stop.py"], false),
     front!("async-human-comms-blocks", async_human_comms_blocks),
-    front!("background-suite-fail-fast", background_suite_fail_fast, ["ci-watch-fail-fast.sh", "gh-pr-body-from-command.sh", "shell-code-only.pl", "test-suite.sh"]),
+    front!("background-suite-fail-fast", background_suite_fail_fast, ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "gh-pr-body-from-command.sh", "shell-code-only.pl", "test-suite.sh"]),
     front!("banned-items", banned_items, ["banned-items.py", "banned-items.tsv", "destructive-command.py"]),
-    front!("block-local-tests", block_local_tests, ["ci-watch-fail-fast.sh", "test-suite.sh"]),
+    front!("block-local-tests", block_local_tests, ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "test-suite.sh"]),
     front!("closeout-before-stop", closeout_before_stop, ["closeout-before-stop.py"]),
     front!("code-no-timestamps", code_no_timestamps),
     front!("comment-adjacency", comment_adjacency),
@@ -1562,7 +1562,7 @@ pub const FRONTS: &[Front] = &[
     front!("owner-text-warnings", owner_text_warnings, ["owner-text-warnings.py"]),
     front!("pending-internal-work-needs-ticket", pending_internal_work_needs_ticket),
     front!("perf-task-review", perf_task_review),
-    front!("poll-loop-hint", poll_loop_hint, ["ci-watch-fail-fast.sh", "shell-code-only.pl"]),
+    front!("poll-loop-hint", poll_loop_hint, ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "shell-code-only.pl"]),
     front!("pr-merge-guard", pr_merge_guard, ["pr-merge-guard.py", "merge-guard.py", "destructive-command.py", "pr-review.mjs", "risky-paths.tsv"]),
     front!("pr-merge-preflight", pr_merge_preflight, ["pr-command-target.py"]),
     front!("pr-merge-review-record", pr_merge_review_record, ["merge-guard.py", "destructive-command.py", "pr-review.mjs", "pr-merge-guard.py", "risky-paths.tsv"]),
@@ -1575,7 +1575,7 @@ pub const FRONTS: &[Front] = &[
     front!("tasks-md-backend-guard", tasks_md_backend_guard, ["banned-items.py", "banned-items.tsv", "destructive-command.py"]),
     front!("tasks-md-lint-on-edit", tasks_md_lint_on_edit),
     front!("tests-adapt-to-production", tests_adapt_to_production),
-    front!("verify-before-completion", verify_before_completion, ["ci-watch-fail-fast.sh", "transcript-rows.jq", "verification-results.jq"]),
+    front!("verify-before-completion", verify_before_completion, ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "transcript-rows.jq", "verification-results.jq"]),
 ];
 
 pub fn find(id: &str) -> Option<&'static Front> {

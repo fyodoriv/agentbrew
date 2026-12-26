@@ -571,6 +571,14 @@ the listener ends, the watcher only polls. The listener ends with the watcher.
 After `kill -9` of the watcher it lives on until its own time-out, `--timeout`
 plus 60 seconds.
 
+An account holds a limited number of event subscriptions (#2827). When the
+watcher ends, it deletes its subscription, unless another live watcher of this
+user on this machine listens to the same PR. A listener elsewhere on the same
+PR and event can lose its events, and then only polls. After `kill -9` the
+subscription stays until GitHub removes it, after 24 hours. After
+`Subscription limit exceeded`, the watchers of this user ask for no new
+subscription for an hour and only poll.
+
 If the command ends with `--repo`, `--interval`, `--timeout`,
 `--no-checks-grace` or
 `--checks-settle` without a

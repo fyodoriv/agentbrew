@@ -17,9 +17,14 @@ cat >"$ROOT/bin/gh" <<'FAKE'
 [ ! -f "$FIX/now" ] || cat "$FIX/now" >>"$FIX/call-times"
 echo "${*//$'\n'/ }" >>"$FIX/calls"
 # `gh event listen`: $FIX/listen holds "fail", "event" or "quiet". Without the
-# file this gh has no such command.
+# file this gh has no such command. "limit": the account has no free place for a
+# subscription.
 case "$*" in
-  "event listen --help") [ -f "$FIX/listen" ] && echo "      --follow"; exit ;;
+  "event listen --help") [ -f "$FIX/listen" ] && printf '      --follow\n      --subscription\n'; exit ;;
+  "event subscription create "*)
+    [ "$(cat "$FIX/listen")" != limit ] || { echo "HTTP 422: Subscription limit exceeded" >&2; exit 1; }
+    echo sub_1; exit ;;
+  "event subscription delete "*) exit ;;
   "event listen "*)
     echo $$ >"$FIX/listener.pid"
     case "$(cat "$FIX/listen")" in
@@ -618,6 +623,10 @@ cat >"$ROOT/clock-real.sh" <<'CLOCK'
 . "${BASH_SOURCE[0]%-real.sh}.sh"
 sleep() { listener_up; echo "$1" >>"$FIX/sleeps"; SECONDS=$((SECONDS + $1)); command /bin/sleep 0.05; }
 CLOCK
+# The watcher deletes its subscription when it ends (#2827).
+freed() { # label
+  grep -Fxq 'event subscription delete sub_1' "$FIX/calls" || { echo "FAIL $1: the subscription stays"; FAIL=1; }
+}
 listener_gone() { # label
   [ -s "$FIX/listener.pid" ] || { echo "FAIL $1: no listener started"; FAIL=1; return; }
   ! kill -0 "$(cat "$FIX/listener.pid")" 2>/dev/null || { echo "FAIL $1: the listener outlived the watcher"; FAIL=1; }
@@ -633,9 +642,11 @@ run_case "30 unchanged minutes with events" 124 "timed out after 1800s" -- --int
 reads="$(grep -c '^pr checks ' "$FIX/calls")"
 [ "$reads" -le 8 ] || { echo "FAIL events: $reads reads in 30 unchanged minutes, want at most 8"; FAIL=1; }
 check_total events 1800 $((SECONDS - begin))
-grep -Fq 'event listen --resource https://github.com/o/r/pull/1373 --event com.github.pull_request.check_suite.status.changed.v1 --follow' "$FIX/calls" ||
-  { echo "FAIL events: wrong listener call"; FAIL=1; }
+grep -Fq 'event subscription create --resource https://github.com/o/r/pull/1373 --event com.github.pull_request.check_suite.status.changed.v1' "$FIX/calls" ||
+  { echo "FAIL events: wrong subscription call"; FAIL=1; }
+grep -Fq 'event listen --subscription sub_1 --follow' "$FIX/calls" || { echo "FAIL events: wrong listener call"; FAIL=1; }
 listener_gone "time-out"
+freed "time-out"
 
 CLOCK_ENV="$ROOT/clock-real.sh"
 fresh listenwake
@@ -645,6 +656,7 @@ echo "[$(chk verify fail 22)]" >"$FIX/checks-2.json"
 run_case "an event wakes the read" 1 "FAILED: verify" -- --interval 200 1373
 [ "$(total_slept)" -lt 200 ] || { echo "FAIL wake: waited $(total_slept)s for the second read"; FAIL=1; }
 listener_gone "red"
+freed "red"
 
 fresh listenfail
 echo fail >"$FIX/listen"
@@ -706,7 +718,36 @@ kill "$watcher"
 wait "$watcher" 2>/dev/null
 for _ in $(seq 20); do kill -0 "$(cat "$FIX/listener.pid")" 2>/dev/null || break; /bin/sleep 0.1; done
 listener_gone "kill"
+freed "kill"
 CLOCK_ENV=
+
+# Another live watcher of the same pull request keeps the subscription.
+fresh listenshared
+echo quiet >"$FIX/listen"
+echo "[$(chk verify fail 22)]" >"$FIX/checks-1.json"
+users="$CI_WATCH_CACHE_DIR/ci-watch-shared/github.com/o/r"
+mkdir -p "$users"
+: >"$users/pr-1373.listen.$$"
+: >"$users/pr-1373.listen.999999999" # its watcher died without a trap
+run_case "a shared subscription" 1 "FAILED: verify" -- 1373
+grep -q '^event subscription delete' "$FIX/calls" && { echo "FAIL shared: deleted a subscription in use"; FAIL=1; }
+rm "$users/pr-1373.listen.$$"
+run_case "the last watcher" 1 "FAILED: verify" -- 1373
+freed "last watcher"
+
+# After "limit exceeded", no watcher asks for a subscription for an hour.
+fresh listenlimit
+echo limit >"$FIX/listen"
+echo "[$(chk verify fail 22)]" >"$FIX/checks-1.json"
+run_case "a full subscription limit" 1 "FAILED: verify" "no event subscription" -- 1373
+run_case "the next watcher" 1 "FAILED: verify" -- 1374
+asked="$(grep -c '^event subscription create' "$FIX/calls")"
+[ "$asked" = 1 ] || { echo "FAIL limit: $asked requests for a subscription, want 1"; FAIL=1; }
+grep -q '^event listen --subscription' "$FIX/calls" && { echo "FAIL limit: listened"; FAIL=1; }
+echo "$(($(date +%s) - 3601))" >"$CI_WATCH_CACHE_DIR/ci-watch-shared/events-limit"
+run_case "an hour later" 1 "FAILED: verify" -- 1373
+asked="$(grep -c '^event subscription create' "$FIX/calls")"
+[ "$asked" = 2 ] || { echo "FAIL limit: $asked requests after an hour, want 2"; FAIL=1; }
 
 # 22. Shared reads (#2825): 10 watchers on 5 runs, 30 unchanged minutes. Their
 #     clock is one file. It moves to the earliest wake when all of them sleep.

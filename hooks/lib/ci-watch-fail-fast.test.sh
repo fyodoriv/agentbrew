@@ -12,7 +12,9 @@ mkdir -p "$ROOT/bin"
 # (the last one repeats), applies -q with jq like gh does, and logs each call.
 cat >"$ROOT/bin/gh" <<'FAKE'
 #!/bin/bash
-# One line per call: a query has many lines.
+# One line per call: a query has many lines. A case with its own clock also
+# gets the time of each call.
+[ ! -f "$FIX/now" ] || cat "$FIX/now" >>"$FIX/call-times"
 echo "${*//$'\n'/ }" >>"$FIX/calls"
 # `gh event listen`: $FIX/listen holds "fail", "event" or "quiet". Without the
 # file this gh has no such command.
@@ -74,6 +76,8 @@ case "$*" in "pr checks"*)
   fi ;; esac
 case "$*" in "run view"*"--json jobs"*|"api graphql"*nodes*|"pr checks"*)
   [ ! -f "$FIX/snap-fail" ] || refuse "$(cat "$FIX/snap-fail")" ;; esac
+case "$*" in "run view"*"--json jobs"*)
+  [ ! -f "$FIX/view-fail" ] || refuse "$(cat "$FIX/view-fail")" ;; esac
 q=""; args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[$i]}" = "-q" ] && q="${args[$((i + 1))]}"; done
 next() { # kind
@@ -745,7 +749,7 @@ echo "{\"status\":\"queued\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-1.js
 pids=()
 for n in 0 1 2 3 4 5 6 7 8 9; do
   env -u BASH_ENV -u ENV -u GH_REPO -u GH_HOST FIX="$FIX" PATH="$ROOT/sim:$ROOT/bin:$PATH" BASH_ENV="$ROOT/sim.sh" \
-    bash "$SCRIPT" --repo o/r --interval 20 --timeout 1800 "123456$((n % 5))" >"$FIX/out-$n" 2>&1 &
+    bash "$SCRIPT" --repo o/r --interval 20 --timeout 2000 "123456$((n % 5))" >"$FIX/out-$n" 2>&1 &
   pids+=($!)
 done
 # A watcher that ended no longer holds the clock.
@@ -760,7 +764,9 @@ for pid in "${pids[@]}"; do
   wait "$pid"; got=$?
   [ "$got" = 124 ] || { echo "FAIL shared: a watcher exited $got, want 124"; FAIL=1; }
 done
-reads="$(grep -c . "$FIX/calls")"
+# Count the first 30 minutes only. Near its time-out each watcher makes its own
+# last pause, as long as the real seconds it took, so the ends are not alike.
+reads="$(awk '$1 <= 1001800 { n++ } END { print n + 0 }' "$FIX/call-times")"
 [ "$reads" -le 30 ] || { echo "FAIL shared: $reads calls for 10 watchers, want at most 30"; FAIL=1; }
 echo "shared: $reads calls for 10 watchers on 5 runs in 30 unchanged minutes"
 [ -z "$(find "$FIX/cache" -perm -040 -o -perm -004)" ] || { echo "FAIL shared: the folder is open to others"; FAIL=1; }
@@ -820,6 +826,15 @@ cp "$ROOT/green/jobs-1.json" "$FIX/"
 run_case "one bad node" 0 "completed with 'success'" -- 1234567
 grep -q '^run view .*--json jobs' "$FIX/calls" && { echo "FAIL bad node: fell back to gh run view"; FAIL=1; }
 [ ! -e "$share/run-9999999.want" ] || { echo "FAIL bad node: it stays in the batch"; FAIL=1; }
+
+# "Could not resolve to a node" is not a network error: the next fault counts.
+fresh ownnode
+echo 'HTTP 502: Bad Gateway' >"$FIX/view-fail"
+run_case "own node unreadable and a 502" 3 "gh failed 3 times" "!cannot reach GitHub" -- 9999999
+
+fresh nohost
+echo 'curl: (6) Could not resolve host: api.github.com' >"$FIX/snap-fail"
+run_case "a host that does not resolve" 3 "cannot reach GitHub" -- 1373
 
 # A folder of the user keeps its files and its mode.
 fresh foreign

@@ -276,7 +276,7 @@ without_headers() {
 die_if_unreachable() { # gh-output
   local message cause
   message="$(sed -E "s@https?://[^[:space:]\"'<>]+@@g" <<<"$1")"
-  cause="$(grep -i -m 1 -E 'x509:|tls:[[:space:]]|dial tcp([[:space:]:]|$)|certificate (signed by unknown authority|has expired)|(^|[[:space:]:])(no such host|could not resolve|connection refused|network is unreachable|i/o timeout)([[:space:][:punct:]]|$)' <<<"$message")" || return 0
+  cause="$(grep -i -m 1 -E 'x509:|tls:[[:space:]]|dial tcp([[:space:]:]|$)|certificate (signed by unknown authority|has expired)|(^|[[:space:]:])(no such host|could not resolve (host(name)?|proxy)|connection refused|network is unreachable|i/o timeout)([[:space:][:punct:]]|$)' <<<"$message")" || return 0
   echo "ci-watch-fail-fast: gh cannot reach GitHub (TLS or network error): $cause" >&2
   echo "ci-watch-fail-fast: run this watcher outside the agent sandbox, where gh can verify GitHub's certificate." >&2
   exit 3
@@ -399,18 +399,20 @@ read_checks() {
 # takes the answer of an old one. Without a head, the watcher reads itself.
 LAST_ID=""
 WOKE_AT=""
-HEAD_SHA=""
+PR_HEAD=""
 snapshot() {
   local age="$PAUSE" first=0
   [ -n "$LAST_ID" ] || first=1
   [ -z "$WOKE_AT" ] || age="@$WOKE_AT"
   if [ "$MODE" = pr ]; then
-    [[ "$HEAD_SHA" =~ ^[[:alnum:]]+$ ]] || SHARE=""
-    share_read "$SHARE/pr-$TARGET-$HEAD_SHA.snap" "$SHARE/pr-$TARGET-$HEAD_SHA.lock" "$age" "$LAST_ID" "$first" read_checks
+    [[ "$PR_HEAD" =~ ^[[:alnum:]]+$ ]] || SHARE=""
+    share_read "$SHARE/pr-$TARGET-$PR_HEAD.snap" "$SHARE/pr-$TARGET-$PR_HEAD.lock" "$age" "$LAST_ID" "$first" read_checks
   elif [ -z "$NODE" ]; then
     share_read "$SHARE/run-$TARGET.snap" "$SHARE/runs.lock" "$age" "$LAST_ID" "$first" view_run
   else
-    [ -z "$SHARE" ] || (umask 077 && now >"$SHARE/run-$TARGET.want") 2>/dev/null
+    # Renamed into place: a half-written file would drop the run from a batch.
+    [ -z "$SHARE" ] || { (umask 077 && now >"$SHARE/run-$TARGET.$$.tmp") &&
+      mv -f "$SHARE/run-$TARGET.$$.tmp" "$SHARE/run-$TARGET.want"; } 2>/dev/null
     share_read "$SHARE/run-$TARGET.snap" "$SHARE/runs.lock" "$age" "$LAST_ID" "$first" read_runs
   fi
 }
@@ -631,7 +633,7 @@ if [ "$MODE" = run ]; then
   fi
 else
   read_with_backoff gh pr view "$TARGET" --repo "$REPO" --json headRefOid -q .headRefOid || GH_OUTPUT=""
-  HEAD_SHA="$GH_OUTPUT"
+  PR_HEAD="$GH_OUTPUT"
   RECEIPT="pr=$TARGET head=$GH_OUTPUT"
 fi
 echo "ci-watch-fail-fast: repo=$REPO $RECEIPT mode=$([ "$REST" = 1 ] && echo rest || echo first-failure)"

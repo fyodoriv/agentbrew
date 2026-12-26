@@ -935,7 +935,9 @@ self-enhancement bias.
 
 `goal-wait-needs-background` (Stop) stops the chat loop while a goal waits on
 CI. A native `/goal clear` or terminal goal status disables this wait check
-until the next goal, even if the contract remains on disk. While the goal
+until the next goal, even if the contract remains on disk. Side-chain status
+updates do not end the main goal. A new goal resets the wait count and keeps
+the session total. While the goal
 is active and the contract file exists, it blocks a Stop whose last reply says it
 waits on CI or checks ("waiting on CI", "checks are still queued") when no
 background Bash or subagent launch is still running. It ignores negated phrases

@@ -203,7 +203,8 @@ describe("attempts and blocked calls", () => {
     );
     const plain = brief();
     expect(plain).toContain("heavy-run <cmd> for cargo test");
-    expect(plain).toContain("run_in_background, not nohup/&");
+    // The startup hook leaves less than 180 characters for the brief.
+    expect(plain.slice(0, 140)).toContain("run_in_background: true");
     expect(plain).toContain("--bail=50/--maxfail=50");
     expect(plain).toContain("git add <files>");
     expect(plain).not.toContain("push for CI tests");

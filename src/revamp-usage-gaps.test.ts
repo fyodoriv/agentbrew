@@ -156,7 +156,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
   let bin = "";
 
   beforeAll(() => {
-    for (const file of ["usage-gaps.sh", "memory-at-start.py", "data/usage-gaps.tsv"]) {
+    for (const file of ["usage-gaps.sh", "memory-at-start.py", "tool-failures.py", "data/usage-gaps.tsv"]) {
       cpSync(join(REVAMP, file), join(root, "revamp", file));
     }
     const now = new Date().toISOString();
@@ -206,6 +206,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         ${series(20000)} insert into tool_calls select 'c1', 'Bash', null, 'ok', null from n;
         ${series(5000)} insert into tool_calls select 'x', 'exec', null, 'ok', null from n;
         insert into tool_result_events values ('x', 'completed', 'ok', null, 0);
+        alter table tool_calls add column input_json;
         ${series(5)} insert into friction_digests select date('now') from n;
       `,
     });
@@ -223,6 +224,39 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     const result = run(root, home, bin);
     expect([...result.rows.values()].filter((row) => row[1] === "open")).toEqual([]);
     expect(result.total).toBe(0);
+  });
+
+  it("G13 keeps real errors and counts each expected shell result once", () => {
+    const only = join(root, "g13.tsv");
+    put(only, [HEADER, table.find((line) => line.startsWith("G13\t")), ""].join("\n"));
+    const isolated = join(root, "g13-home");
+    const db = join(isolated, ".agentsview/sessions.db");
+    cpSync(join(home, ".agentsview/sessions.db"), db);
+    const cases = [
+      ["rg absent file", "Exit code 1"],
+      ["diff left right", "Exit code 1\n1c1"],
+      ["test -f marker", "Exit code 1"],
+      ["grep -c absent file", "Exit code 1\n0"],
+      ["git diff | grep -icE pattern", "Exit code 1\n0"],
+      ["gh pr checks 1", "Exit code 8\nbuild pending"],
+      ["rg missing", "Exit code 2\nmissing file"],
+      ["diff left right", "Exit code 2"],
+      ["test -f marker && false", "Exit code 1"],
+      ["build", "Exit code 1\n0"],
+      ["grep -c pattern file && build", "Exit code 1\n0"],
+      ["build", "Exit code 8\npending"],
+    ];
+    execFileSync("sqlite3", [db], {
+      input: `delete from tool_calls;
+        delete from tool_result_events;
+        ${cases.map(([command, output], i) => `
+          insert into tool_calls values ('c1','Bash',null,'errored','t${i}','${JSON.stringify({ command })}');
+          insert into tool_result_events values ('c1','errored','${output}','t${i}',0);`).join("")}
+        insert into tool_result_events select * from tool_result_events where tool_use_id='t0';`,
+    });
+    const row = run(root, isolated, bin, { REVAMP_GAPS_TABLE: only }).rows.get("G13");
+    expect(row?.[2]).toBe("50.0");
+    expect(row?.[4]).toBe("volume 12 of 20000");
   });
 
   it("checks G12 freshness and volume in the selected archive", () => {
@@ -292,7 +326,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     execFileSync("sqlite3", [db], {
       input: `insert into messages values ('c7', 'user', 0, 'first prompt', 'user'),
         ('c7', 'assistant', 1, 'tool call', 'assistant'), ('c7', 'user', 2, '', 'user');
-        insert into tool_calls values ('c7', 'Read', null, 'ok', 'earlier-tool');
+        insert into tool_calls values ('c7', 'Read', null, 'ok', 'earlier-tool', null);
         insert into tool_result_events values ('c7', '', 'tool output', 'earlier-tool', 1);
         update tool_result_events set tool_call_message_ordinal = 3 where tool_use_id = 'c7';`,
     });

@@ -57,9 +57,7 @@ for size in 319 320 321 900; do
   printf 'console.log("測".repeat(%d))\n' "$size" > "$TMP/large.mjs"
   OUT="$(printf '{}' | AGENTBREW_PERF_HELPER="$TMP/large.mjs" bash "$SCRIPT" 2>/dev/null)"
   if printf '%s' "$OUT" | jq -e --argjson size "$size" '
-    (320 - ($hint | length)) as $room |
-    (if $size > 320 then ("測" * ($room - 1)) + "…" else "測" * ($size - ($hint | length)) end) as $body |
-    .hookSpecificOutput.additionalContext == ($body + $hint)' >/dev/null; then
+    .hookSpecificOutput.additionalContext == (if $size > 320 then ("測" * 319) + "…" else "測" * $size end)' >/dev/null; then
     check "time report $size" 0
   else
     check "time report $size" 1

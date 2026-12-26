@@ -473,7 +473,8 @@ that opens a new point, so one long goal can see more than three blocks.
 first two hooks. It keeps one small file per chat and hook under
 `~/.local/state/agentbrew/stop-limit` (`HOOK_STOP_LIMIT_DIR` overrides it)
 and removes files older than 14 days. When it cannot write the file, it
-blocks only the first Stop of a continuation (`stop_hook_active`). In these
+blocks only the first Stop of a continuation. It reads the
+`stop_hook_active` flag from the JSON payload, including formatted JSON. In these
 two hooks, a [report-only week](#report-only-week) does not use up the
 limit. `goal-retro-before-stop` keeps its own counter in the goal state
 folder, and that counter also runs in a report-only week. A new Stop hook

@@ -367,19 +367,32 @@ Run `--dashboards` outside an agent sandbox before each save. It prints the
 (`dotfiles-mac-dashboard check`), the open usage gaps
 ([`usage-gaps.sh`](usage-gaps.sh)), the count of new secret findings by rule
 across all agents in the last 24 hours, and the finished chats open for over
-24 hours. Unreadable values appear as `unknown`, never 0. The open gap total is also `unknown` when a viewer
+24 hours. Unreadable values appear as `unknown`, never 0. The open gap
+total is also `unknown` when a viewer
 does not answer or the session archive cannot be read, because `usage-gaps.sh`
 counts an unreadable gap as open. The block holds no chat text, id or path.
-A finding holds no time, so the first report on a Mac takes its findings as old
-and prints `unknown`. A report sends overdue plan numbers first. It does not run
+
+The reader checks the last 28 days in one read-only archive snapshot.
+Each nonempty, undeleted session in that window needs a recognized full
+or inline scan stamp. A missing or unfamiliar stamp, an unreadable archive
+or a busy writer gives `unknown` and leaves first-seen data untouched.
+A sibling lock protects the first-seen file through atomic replacement.
+The first complete report treats existing findings as old and shows
+`unknown` if it found any. Later reports group new definite findings
+by known rule name. Unknown rules appear as `other`. Saved rows accept
+only these same labels. When upgrading AgentsView, compare `SCAN_STAMPS`
+and `RULES` in the reader with the [scanner definitions](https://github.com/kenn-io/agentsview/blob/dc1b0f503b5c21b840b2766154543f9da54ee247/internal/secrets/rules.go)
+for the new release.
+
+A report sends overdue plan numbers first. It does not run
 the suite for that when `bash revamp/metrics.sh can-send` refuses the send, for
 example without telemetry consent. It then prints the reason on stderr and still
 runs `revamp/bin/owner-time snapshot`, because macOS keeps about 28 days of app
 time. When new secret findings are `unknown`, check the archive and retry
 `--dashboards`. Review new findings privately and revoke any exposed key.
-Put only counts and rule
-names under `Pivots`. Keep values, masked matches and agent names out of
-the report and receipt. When the last send of the plan's numbers is over 7 days old, the command first runs
+Put only counts and rule names under `Pivots`. Keep values, masked matches
+and agent names out of the report and receipt. When the last send of the
+plan's numbers is over 7 days old, the command first runs
 `run.sh` and `metrics.sh`, so it can wait in the heavy-run queue.
 
 Set `REVAMP_DAILY_REPORT_URL` once in the settings file below. Before saving,

@@ -7,7 +7,7 @@ trap 'rm -rf "$scratch"' EXIT
 export HOOK_REPORT_ONLY_FILE=/dev/null
 mkdir "$scratch/bin"
 ln -s "$(command -v date)" "$scratch/bin/date"
-for tool in mkdir ln rm find stat perl; do ln -s "$(command -v "$tool")" "$scratch/bin/$tool"; done
+for tool in mkdir ln rm find perl; do ln -s "$(command -v "$tool")" "$scratch/bin/$tool"; done
 # A regular file in place of a parent directory also fails when run as root.
 touch "$scratch/file"
 jq_bin="$(command -v jq)"

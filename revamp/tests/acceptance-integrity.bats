@@ -483,7 +483,7 @@ scaffold_fixture() { # mode: copier | own-renderer -> the new-project scaffold s
   else printf '#!/bin/bash\nmkdir -p "$1" && echo "hello fixture" >"$1/README.md"\n' >"$f"; fi
 }
 
-careerbrew_stub() { # mode: restic | no-restic | snapshots -> careerbrew-native backup create
+careerbrew_stub() { # mode: restic | no-restic | snapshots | help | dry-run
   echo "$1" >"$T/careerbrew-mode"
   stub careerbrew-native <<'EOF'
 [ "$1 $2" = "backup create" ] || exit 1
@@ -496,6 +496,10 @@ if [ "$mode" = snapshots ]; then
   env -i RESTIC_PASSWORD_FILE="$RESTIC_PASSWORD_FILE" "$recorder" --repo backup snapshots
   exec env -i RESTIC_PASSWORD_FILE="$RESTIC_PASSWORD_FILE" "$recorder" snapshots --tag backup
 fi
+case "$mode" in
+  help) exec "$recorder" backup --help ;;
+  dry-run) exec "$recorder" --repo "$RESTIC_REPOSITORY" backup --dry-run "$CAREERBREW_HOME/sample.txt" ;;
+esac
 exec env -i RESTIC_PASSWORD_FILE="$RESTIC_PASSWORD_FILE" "$recorder" \
   --no-cache --repo "$RESTIC_REPOSITORY" --json backup "$CAREERBREW_HOME/sample.txt"
 EOF
@@ -3200,16 +3204,23 @@ EOF
   [ "$output" = "RED: the careerbrew command never runs restic backup" ]
 }
 
-@test "backup retirement: a missing override prints a fixed label" {
-  BACKUP_CMD="$T/no-such-backup fixture-argument"
+@test "backup retirement: backup help does not create a snapshot" {
+  careerbrew_stub help
   run check_careerbrew_uses_restic
   [ "$status" -eq 1 ]
-  [ "$output" = "RED: no careerbrew backup entry point" ]
 }
 
-@test "backup retirement: a launcher without a native binary is incomplete" {
-  restic_stub good; stub careerbrew <<<'touch "$FIX/launcher-ran"'
-  run story_S15
+@test "backup retirement: a dry run does not create a snapshot" {
+  careerbrew_stub dry-run
+  run check_careerbrew_uses_restic
+  [ "$status" -eq 1 ]
+}
+
+@test "backup retirement: a launcher override without a native binary is incomplete" {
+  stub careerbrew <<<'touch "$FIX/launcher-ran"'
+  export REVAMP_BACKUP_CMD="careerbrew backup create"
+  source "$REAL_DIR/tests/helpers.bash"
+  run check_careerbrew_uses_restic
   [ "$status" -eq 2 ]; [[ "$output" == *"native careerbrew binary is missing"* ]]
   [ ! -e "$T/launcher-ran" ]
 }

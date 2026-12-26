@@ -15,6 +15,9 @@
 # p90 582 s; scripts/ci-first-failure-lag.sh). This hook blocks those waits, foreground or
 # background, and names lib/ci-watch-fail-fast.sh: it exits on the first failed job with its log
 # lines, keeps the run going, and its --rest mode lists every other failure for one combined fix.
+# `gh run watch` also reads GitHub every 3 seconds, which uses up the hourly limit that all agents
+# share (#2830). So the hook also runs in Codex. Codex has no run_in_background, so only the CI-wait
+# part applies there.
 #
 # Allowed: `pytest --maxfail=N`, `pytest -x`, `--bail`, `--fail-fast`, `--max-failures`, `bats --abort`
 # (only in the same bats command, as other tools use --abort for other things), or an env var whose
@@ -54,7 +57,7 @@ pr_checks="pr${gh_flag_gap}checks([[:space:]]+[^;&|]*)?"
 watch_enabled='(--watch)(=(1|t|T|true|True|TRUE))?'
 if ! grep -qE 'ci-watch-fail-fast' <<<"$CODE" &&
   grep -qE "(^|[^[:alnum:]_-])gh([[:space:]]+run[[:space:]]+watch|${gh_flag_gap}${pr_checks}[[:space:]]${watch_enabled})([^[:alnum:]_=-]|$)" <<<"$CODE"; then
-  verdict_block "$HOOK_ID" "this CI wait returns only when the whole run ends, so a failed job stays unseen for minutes. Use the fail-fast watcher (run_in_background: true, Bash tool timeout 2700000 ms for its default 2700 s limit): bash $WATCHER <run-id|pr-number> --repo OWNER/REPO. It exits on the first failed job with its log lines and never cancels the run. Fix that failure, then run the same command with --rest in the background, with a background timeout at least as long as the watcher's own limit (--timeout, default 2700 s): it waits for the other jobs and lists every failure, so one push fixes them all. It exits 0 only when every check passed."
+  verdict_block "$HOOK_ID" "this CI wait reads GitHub every few seconds and returns only when the whole run ends. Run: bash $WATCHER <run-id|pr-number> --repo OWNER/REPO (Claude Code: run_in_background: true, timeout 2700000 ms). It exits on the first failed job with its log and never cancels the run. After the fix, the same command with --rest in the background, with a background timeout at least as long as --timeout (default 2700 s), lists the other failures."
 fi
 
 [ "$(json_get "$INPUT" '.tool_input.run_in_background')" = "true" ] || verdict_allow "$HOOK_ID" "foreground"

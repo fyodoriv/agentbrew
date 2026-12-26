@@ -35,8 +35,12 @@ CWD="$(json_get "${INPUT:-{\}}" '.cwd')"
 
 BRIEF="$(node "$HELPER" brief --cwd "$CWD" 2>/dev/null)"
 [ -n "$BRIEF" ] || verdict_bypass "$HOOK_ID" "no perf rows for this project"
-BRIEF="$BRIEF | Iteration: use affected checks; bind external state without exposing values; unknown inputs need a full check; keep the required full gate."
+HINT=" | Iteration: use affected checks; bind external state without exposing values; unknown inputs need a full check; keep the required full gate."
 
-hook_jq -nc --arg brief "$BRIEF" \
-  '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $brief}}' || exit 0
+# jq expands the variables in its filter.
+# shellcheck disable=SC2016
+hook_jq -nc --arg brief "$BRIEF" --arg hint "$HINT" \
+  '(320 - ($hint | length)) as $room |
+   (if ($brief | length) > $room then $brief[:($room - 1)] + "…" else $brief end) as $summary |
+   {hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: ($summary + $hint)}}' || exit 0
 verdict_allow "$HOOK_ID" "added agent time brief"

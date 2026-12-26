@@ -86,9 +86,14 @@ $listing = decode('UTF-8', $listing, FB_QUIET);
 $listing =~ s/^\s+|\s+$//g;
 exit 0 if $listing eq '';
 
-my $text = 'Use configured shared memory: memory_search '
-    . "before context-dependent decisions. This reminder does not prove recall.\n"
+# Keep the route to the complete list even when the capture ends mid-line.
+$listing =~ s/\Aload-project-context \@ [^\n]*\n//;
+my $text = "Use memory_search before context decisions. This reminder does not prove recall.\n"
+    . "At repo root run bash ~/.config/agentbrew/scripts/load-project-context.sh for full reading rules.\n"
     . $listing;
+if (length($text) > 384) {
+    $text = substr($text, 0, 381) . '...';
+}
 my $json = JSON::PP->new->utf8;
 while (length $text) {
     my $output = $json->encode({

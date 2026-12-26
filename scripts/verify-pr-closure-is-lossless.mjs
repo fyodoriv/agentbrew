@@ -87,6 +87,48 @@ function pull(number, repo) {
   };
 }
 
+// A label for a zero-context hunk that the surviving file does not have, or an empty string.
+function missingHunk(path, hunk, kept) {
+  const [header, ...lines] = hunk.split("\n");
+  const side = (mark) => lines.filter((line) => line.startsWith(mark)).map((line) => line.slice(1));
+  const added = side("+");
+  const removed = side("-");
+  const present = added.length ? kept.includes(`\n${added.join("\n")}\n`) : !kept.includes(`\n${removed.join("\n")}\n`);
+  if (present) return "";
+  const first = added.length ? `+${added[0]}` : `-${removed[0]}`;
+  return `${path} ${header.match(/^@@[^@]*@@/)?.[0] ?? ""} ${first.slice(0, 120)}`;
+}
+
+// Name what a person must compare after a refusal. This never changes the verdict: a hunk whose
+// added text is elsewhere in the surviving file is not listed, but the proposal stays open.
+function absentHunks(git, base, head, target) {
+  const rest = ["--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--color=never"];
+  const text = (args) => git(args, "could not compare the proposal hunks", { encoding: "utf8" });
+  const content = (revision, path) => {
+    try {
+      return `\n${text(["cat-file", "blob", `${revision}:${path}`])}`;
+    } catch {
+      return null;
+    }
+  };
+  const inPath = (path) => {
+    const diff = text(["--literal-pathspecs", "diff", "--unified=0", ...rest, base, head, "--", path]);
+    const hunks = diff.split(/^(?=@@ )/m).slice(1);
+    const kept = content(target, path);
+    const proposed = content(head, path);
+    // A binary file, a mode change, or a file that one side does not have.
+    if (!hunks.length || kept === null || proposed === null) return proposed === kept ? [] : [path];
+    return hunks.map((hunk) => missingHunk(path, hunk, kept)).filter(Boolean);
+  };
+  const paths = text(["diff", "--name-only", "-z", ...rest, base, head, "--"]);
+  const found = paths.split("\0").filter(Boolean).flatMap(inPath);
+  if (!found.length) {
+    return "\nEach added block is in the surviving files. The text around it differs: compare by hand.";
+  }
+  const more = found.length > 20 ? `\nand ${found.length - 20} more` : "";
+  return `\nNot in the surviving tree:\n${found.slice(0, 20).join("\n")}${more}`;
+}
+
 function prove(closed, survivor, { env, root, repo }) {
   if (closed.branch !== survivor.branch) {
     throw new Error("the pull requests must use the same base branch");
@@ -146,7 +188,8 @@ function prove(closed, survivor, { env, root, repo }) {
       timeout: 25_000,
     });
     if (applied.status !== 0) {
-      throw new Error("the proposal could not be applied cleanly to the surviving tree");
+      const hunks = absentHunks(git, base, closed.head, target);
+      throw new Error(`the proposal could not be applied cleanly to the surviving tree${hunks}`);
     }
     const before = git(["rev-parse", `${target}^{tree}`], "could not identify the surviving tree");
     const after = git(["write-tree"], "could not identify the staged result");
@@ -167,7 +210,7 @@ function prove(closed, survivor, { env, root, repo }) {
           { encoding: "utf8" },
         ).trimEnd();
     if (!before.equals(after) && !paths) throw new Error("Git reported a changed tree without paths");
-    return { target, base, paths };
+    return { target, base, paths, hunks: paths ? absentHunks(git, base, closed.head, target) : "" };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -188,12 +231,12 @@ try {
   const context = checkout();
   const closed = pull(closedNumber, context.repo);
   const survivor = pull(survivorNumber, context.repo);
-  const { target, base, paths } = prove(closed, survivor, context);
+  const { target, base, paths, hunks } = prove(closed, survivor, context);
   const verified = [pull(closedNumber, context.repo), pull(survivorNumber, context.repo)];
   if (JSON.stringify(verified) !== JSON.stringify([closed, survivor])) {
     throw new Error("the pull request revisions changed during verification");
   }
-  if (paths) throw new Error(`the proposal has changes absent from the surviving tree\n${paths}`);
+  if (paths) throw new Error(`the proposal has changes absent from the surviving tree\n${paths}${hunks}`);
   console.log(
     `${context.repo} PR #${closedNumber} (${closed.head}, base ${base}) is present in PR #${survivorNumber} at ${target}.`,
   );

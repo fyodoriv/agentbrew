@@ -135,13 +135,14 @@ it("names unique text and binary work and rejects conflicting trees", (t) => {
   const { base, proposed, binary, conflict, run } = fixture(t);
   const unique = run(proposed, base);
   expect(unique.status).toBe(1);
-  expect(unique.stderr).toContain("shared.txt");
+  expect(unique.stderr).toContain("shared.txt @@ -1 +1 @@ +proposal");
   const binaryResult = run(binary, base);
   expect(binaryResult.status).toBe(1);
   expect(binaryResult.stderr).toContain("binary.dat");
   const conflicting = run(proposed, conflict);
   expect(conflicting.status).toBe(1);
   expect(conflicting.stderr).toContain("could not be applied cleanly");
+  expect(conflicting.stderr).toContain("shared.txt @@ -1 +1 @@ +proposal");
 });
 
 it("rejects a replacement whose revision moves during proof", (t) => {

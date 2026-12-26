@@ -12,6 +12,7 @@ source just to make verification green without the user's task authorizing it.
 If the project runs its gate only on hosted CI, find the run for the exact
 revision and wait for it with the fail-fast watcher:
 `bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh <run-id> --repo OWNER/REPO`.
+Claude Code: run in background, timeout 2700000 (the watcher may take that long).
 Never wait with `gh run watch`: one watch uses about half of the hourly GitHub limit.
 If you waited in the background, read the completed run again with the watcher
 in the foreground so the verification hook can see its result.

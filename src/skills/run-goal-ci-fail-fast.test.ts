@@ -105,7 +105,7 @@ describe("run-goal CI fail-fast loop", () => {
   });
 
   it("has a hook that names the watcher for gh run watch and gh pr checks --watch", () => {
-    expect(hook).toMatch(/run\[\[:space:\]\]\+watch/);
+    expect(hook).toMatch(/run\$\{gh_flag_gap\}watch/);
     expect(hook).toMatch(/--watch\)/);
     expect(hook).toMatch(/ci-watch-fail-fast\.sh/);
     expect(hook).toMatch(/--rest in the background, with a background timeout at least/);

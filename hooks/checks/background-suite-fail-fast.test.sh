@@ -105,6 +105,32 @@ check "run view ok" 0 "gh run view 46110246456 --log-failed" false
 check "watcher ok" 0 "bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh 46110246456 --repo fyodoriv/agentbrew" true 2700000
 check "watcher rest ok" 0 "bash hooks/lib/ci-watch-fail-fast.sh --rest 1373" false
 check "quoted mention ok" 0 "git commit -m 'stop using gh run watch'" false
+# Review of #2831: the wait is `gh` in command position, behind any wrapper or launcher.
+for wait in \
+  'gh -R example/project run watch 1' \
+  'gh --repo=example/project run watch 1' \
+  "bash -c 'gh run watch 1'" \
+  'eval "gh run watch 1"' \
+  'out=$(gh run watch 1)' \
+  'echo start `gh run watch 1`' \
+  'echo ci-watch-fail-fast; gh run watch 1' \
+  'bash hooks/lib/ci-watch-fail-fast.sh --help && gh pr checks 5 --watch' \
+  'GH_X=1 env -u CI timeout -k 10 "$T" gh run watch 1' \
+  '/opt/homebrew/bin/gh run watch 1' \
+  'if gh run watch 1; then echo ok; fi' \
+  '{ gh run watch 1; }' \
+  'gh pr checks ${PR} --watch'; do
+  check "wait blocked: $wait" 2 "$wait" false
+done
+for read in \
+  'gh run watch --help' \
+  'gh pr checks --watch -h' \
+  'echo gh run watch' \
+  'rg gh run watch' \
+  'grep -n gh pr checks --watch' \
+  "bash -c 'echo gh run watch'"; do
+  check "no wait: $read" 0 "$read" false
+done
 
 # A background watcher must not outlive the tool's background limit (agentbrew#1656: a watcher with
 # a 2700 s limit was stopped at the tool's default 1800 s, before the macOS job ended).

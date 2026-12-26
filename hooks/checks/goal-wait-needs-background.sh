@@ -111,9 +111,21 @@ fi
 # `<task-notification>` counts, so a quoted marker never finishes a launch.
 SCAN="$(hook_jq -r -s -L "$__HOOK_LIB_DIR" --argjson maxage "$MAX_AGE" '
   include "background-launches";
-  (background_launches($maxage)) as $bg
+  include "goal-command";
+  # A local clear can skip the prompt hook that removes the contract.
+  (first(reverse[] |
+    if .type == "system" and .subtype == "local_command" and .isSidechain != true
+       and (.content | strings | test("^(<local-command-stdout>)?Goal cleared:")) then "clear"
+    elif .type == "attachment" and .attachment.type == "goal_status"
+       and (.attachment.met == true or .attachment.failed == true) then "clear"
+    else goal_args | ascii_downcase end) // "") as $event
+  | if ($event | IN("clear", "stop", "off", "reset", "none", "cancel")) then "ended"
+    else (background_launches($maxage)) as $bg
   | ([ .[] | select(.type == "assistant") | .message.content[]? | select(.type == "text") | .text ] | last // "") as $last
-  | "\($bg.running | length)\t\($bg.launched)\n\($last)"' "$TRANSCRIPT" 2>/dev/null || printf '0\t0\n')"
+  | "\($bg.running | length)\t\($bg.launched)\n\($last)" end' "$TRANSCRIPT" 2>/dev/null || printf '0\t0\n')"
+if [ "$SCAN" = ended ]; then
+  verdict_allow "$HOOK_ID" "goal ended"
+fi
 HEAD="${SCAN%%$'\n'*}"
 RUNNING="${HEAD%%$'\t'*}"
 LAUNCHED="${HEAD#*$'\t'}"

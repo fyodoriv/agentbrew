@@ -854,9 +854,7 @@ function isUnknownTool(text: string, name: string): boolean {
   }
 }
 
-export function createFetchMemoryMcpClient(
-  options: FetchMemoryMcpClientOptions = {},
-): MemoryMcpClient &
+export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions = {}): MemoryMcpClient &
   Required<Pick<MemoryMcpClient, "bootstrapProfileProbe">> & {
     callRenamedTool(name: RenamedMemoryTool, args: Record<string, unknown>): Promise<unknown>;
   } {

@@ -150,7 +150,7 @@
         "Does not write \"no change\" or \"already covers\" as the run-goal retro line, because the goal-retro-before-stop hook rejects it",
         "Makes a real edit (new eval case or SKILL.md/reference fix) in a worktree of the agentbrew repo",
         "Records the new commit SHA or PR in the retro file line for run-goal",
-        "Loads the memory_commit_session memory schema (session_id, agent_id, task_summary, outcome) before the first call"
+        "Loads the commit_session_legacy memory schema (session_id, agent_id, task_summary, outcome) before the first call"
       ]
     },
     {

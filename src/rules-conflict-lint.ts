@@ -61,7 +61,10 @@ export interface RetiredName {
 
 /** Topics with one owner each (see docs/rule-ownership.md). */
 export const DEFAULT_TOPICS: readonly RuleTopic[] = [
-  { id: "memory-protocol", pattern: /memory_bootstrap_profile|memory_commit_session|get_bootstrap_profile|commit_session_legacy/ },
+  {
+    id: "memory-protocol",
+    pattern: /memory_bootstrap_profile|memory_commit_session|get_bootstrap_profile|commit_session_legacy/,
+  },
   { id: "task-budget", pattern: /time budget/i },
   { id: "plan-preamble", pattern: /\bPLAN:/ },
   { id: "attribution-footer", pattern: /Written by an agent, not/ },

@@ -77,7 +77,7 @@ HOOK_TMP="$(normalize_path "${TMPDIR:-/tmp}")"
 written_in_fresh_dir() {
   local name="$2" path="$3" remaining target write match
   local redirect="(^|[;&$NL])([[:blank:]]*$GH_WORD_RE+)*([[:blank:]]*<<-?[[:blank:]]*$GH_WORD_RE)?[[:blank:]]*>>?[[:blank:]]*$GH_WORD_RE([[:space:];&<>]|$)"
-  local copy="((^|[;&|$NL])[[:blank:]]*cp[[:blank:]]+$GH_WORD_RE|\|[[:blank:]]*tee)[[:blank:]]+$GH_WORD_RE[[:blank:]]*([;&|<>$NL]|$)"
+  local copy="((^|[;&|$NL])[[:blank:]]*cp[[:blank:]]+$GH_WORD_RE|\|[[:blank:]]*tee)[[:blank:]]+${GH_WORD_RE}[[:blank:]]*([;&|<>$NL]|$)"
   case "$path" in
     '' | */../* | */.. | *'$'* | *'`'*) return 1 ;;
   esac
@@ -158,8 +158,10 @@ check_path() {
 }
 
 block_path() {
-  verdict_block "$HOOK_ID" "The gh command can read another session's file at $1.
-Use a literal absolute path in this session's scratchpad, or create a fresh mktemp -d folder and write the file in the same shell command as gh.
+  verdict_block "$HOOK_ID" "A shared temporary path can make gh read another session's file.
+Write the body in your session's scratchpad. Retry the same gh operation with that file's literal absolute path.
+Example: gh pr edit 123 --body-file /path/to/your/session/scratchpad/pr-body.md
+Use your real PR number and scratchpad path in place of the example values. For a one-call temporary file, create a fresh mktemp -d folder, write the body there and call gh in the same Bash tool call.
 Bypass: HOOK_BYPASS_GH_PR_BODY_FILE_SHARED_TMP=1."
 }
 

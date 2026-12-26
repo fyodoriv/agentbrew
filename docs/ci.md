@@ -366,7 +366,7 @@ Re-measure after a lockfile or workflow change; drop a cache whose warm median i
 
 - **Cost: zero.** Standard GitHub-hosted runners are free and unlimited for public repositories ([GitHub docs](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)). Never switch a job to a larger runner: those are billed.
 - **Limits on the free plan** ([GitHub docs](https://docs.github.com/en/actions/reference/limits)): 20 jobs at a time, of which 5 on macOS; 6 hours per job; 10 GB of cache per repository, and an entry unused for 7 days is removed.
-- A new push to a pull request cancels the older run of each workflow for that pull request. `src/docs/ci-workflows.test.ts` checks that every pull request workflow has a `concurrency` group keyed on the PR with `cancel-in-progress`.
+- A new push cancels the previous push run for that pull request. Pre-registration groups runs by PR and event action so a description edit cannot cancel a push check on the same commit. `src/docs/ci-workflows.test.ts` checks that every pull request workflow has a `concurrency` group keyed on the PR with `cancel-in-progress`.
 
 ## Safety rules
 

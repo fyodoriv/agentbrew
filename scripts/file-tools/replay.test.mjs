@@ -12,7 +12,7 @@ const writers = {
   rename: 'printf "%s\\n" "$1" > before && mv before sample.txt',
   heredoc: "cat > sample.txt <<END\n$1\nEND",
   python: 'python3 -c \'import pathlib,sys; pathlib.Path("sample.txt").write_text(sys.argv[1]+chr(10))\' "$1"',
-  sed: 'sed -i "s/^old$/$1/" sample.txt',
+  sed: 'sed -i.bak "s/^old$/$1/" sample.txt && rm sample.txt.bak',
   apply: 'printf "%s\\n" "--- a/sample.txt" "+++ b/sample.txt" "@@ -1 +1 @@" "-old" "+$1" | git apply -',
 };
 

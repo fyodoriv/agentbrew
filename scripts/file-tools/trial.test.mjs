@@ -1,12 +1,48 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import { attemptTask, measure, report, run, slotDirectory, summary } from "./trial.mjs";
 
 const start = Date.parse("2026-12-27T15:00:00Z");
+function fakeClaude(first) {
+  const child = new EventEmitter();
+  child.stdin = new PassThrough();
+  child.stdout = new PassThrough();
+  child.stdout.write(`${JSON.stringify(first)}\n`);
+  child.kill = (signal) => {
+    child.killed = signal;
+    child.stdout.end();
+    child.emit("close", null, signal);
+  };
+  return child;
+}
+
+test("invalid first event stops the process and the pilot immediately", async (t) => {
+  const init = { type: "system", subtype: "init", tools: ["Bash", "Read", "Edit", "Write", "Glob", "Grep"] };
+  for (const [tools, first] of [
+    ["default", { type: "result" }],
+    ["default", { ...init, tools: [...init.tools, "mcp__artifact__create"] }],
+    ["default", { ...init, mcp_servers: [{ name: "artifact" }] }],
+    ["Bash", { ...init, tools: ["Bash", "Read"] }],
+    ["Bash,Read", { ...init, tools: ["Bash", "Read", "Edit"] }],
+    ["Bash,Read", { ...init, tools: ["Bash"] }],
+  ]) {
+    const dir = scratch(t);
+    const child = fakeClaude(first);
+    await assert.rejects(
+      run(dir, start + 1, ({ task }) => attemptTask({ task, tools }, () => child)),
+      /init/,
+    );
+    assert.equal(child.killed, "SIGKILL");
+    assert.equal(report(dir)[0].input, null);
+    assert.equal(existsSync(join(dir, "1")), false);
+  }
+});
 const usage = { input_tokens: 5, cache_read_input_tokens: 3, cache_creation_input_tokens: 2 };
 function scratch(t) {
   const home = mkdtempSync(join(tmpdir(), "pilot-"));
@@ -14,7 +50,7 @@ function scratch(t) {
   return home;
 }
 
-test("clones share reservations and damaged results never count as savings", (t) => {
+test("clones share reservations and damaged results never count as savings", async (t) => {
   const home = scratch(t);
   const slots = home;
   let calls = 0;
@@ -23,9 +59,9 @@ test("clones share reservations and damaged results never count as savings", (t)
     assert.equal(readFileSync(join(slots, String(i)), "utf8"), "");
     return { pass: true, replayed: true, tools, ms: 1, usage, num_turns: 4 };
   };
-  assert.throws(() => run(home, start, attempt), /window/);
+  await assert.rejects(() => run(home, start, attempt), /window/);
   assert.equal(calls, 0);
-  run(home, start + 1, attempt);
+  await run(home, start + 1, attempt);
   const rows = report(slots);
   assert.deepEqual(measure({ usage, num_turns: 4 }), {
     input: 10,
@@ -40,7 +76,7 @@ test("clones share reservations and damaged results never count as savings", (t)
   writeFileSync(join(slots, "0"), "");
   writeFileSync(join(slots, "1"), "{");
   writeFileSync(join(slots, "0.partial"), "{");
-  run(home, start + 1, attempt);
+  await run(home, start + 1, attempt);
   assert.equal(calls, 30);
   for (const row of report(slots).slice(0, 2)) {
     assert.equal(row.pass, false);
@@ -62,10 +98,10 @@ test("changing HOME cannot buy another set of slots", (t) => {
   }
 });
 
-test("each arm uses a fresh Git repository and the normal Claude CLI", () => {
+test("each arm uses a fresh Git repository and the normal Claude CLI", async () => {
   const repos = new Set();
   for (const tools of ["default", "Bash", "Bash,Read"]) {
-    const result = attemptTask({ task: "sort", tools }, (cmd, args, { cwd, input }) => {
+    const result = await attemptTask({ task: "sort", tools }, (cmd, args, { cwd }) => {
       assert.equal(cmd, "claude");
       assert.deepEqual(args, [
         "-p",
@@ -78,18 +114,44 @@ test("each arm uses a fresh Git repository and the normal Claude CLI", () => {
         "--strict-mcp-config",
         "--no-session-persistence",
         "--output-format",
-        "json",
+        "stream-json",
+        "--verbose",
+        "--settings",
+        '{"enableArtifact":false}',
+        "--permission-mode",
+        "acceptEdits",
+        "--allowedTools",
+        "Bash",
+        "Read",
+        "Edit",
+        "Write",
+        "Glob",
+        "Grep",
         ...(tools === "default" ? [] : ["--tools", tools]),
       ]);
       assert.ok(existsSync(join(cwd, ".git")));
-      assert.match(input, /Sort lines/);
+
       assert.equal(readFileSync(join(cwd, "sample.txt"), "utf8"), "pear\napple\nfig\n");
       repos.add(cwd);
       writeFileSync(join(cwd, "sample.txt"), "apple\nfig\npear\n");
-      return {
-        status: 0,
-        stdout: JSON.stringify({ session_id: randomUUID(), usage, num_turns: 2, is_error: false, subtype: "success" }),
-      };
+      const visible =
+        tools === "default" ? ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "TodoWrite"] : tools.split(",");
+      const child = fakeClaude({ type: "system", subtype: "init", tools: visible, mcp_servers: [] });
+      child.stdin.on("finish", () => {
+        assert.match(child.stdin.read().toString(), /Sort lines/);
+        child.stdout.end(
+          `${JSON.stringify({
+            type: "result",
+            session_id: randomUUID(),
+            usage,
+            num_turns: 2,
+            is_error: false,
+            subtype: "success",
+          })}\n`,
+        );
+        setImmediate(() => child.emit("close", 0));
+      });
+      return child;
     });
     assert.equal(result.pass, true);
     assert.equal(result.replayed, true);
@@ -98,9 +160,9 @@ test("each arm uses a fresh Git repository and the normal Claude CLI", () => {
   for (const repo of repos) assert.equal(existsSync(repo), false);
 });
 
-test("interruption consumes a slot and leaves no invented counters", (t) => {
+test("interruption consumes a slot and leaves no invented counters", async (t) => {
   const home = scratch(t);
-  assert.throws(
+  await assert.rejects(
     () =>
       run(home, start + 1, () => {
         throw Error("interrupted");
@@ -108,7 +170,7 @@ test("interruption consumes a slot and leaves no invented counters", (t) => {
     /interrupted/,
   );
   let calls = 0;
-  run(home, start + 1, () => {
+  await run(home, start + 1, () => {
     calls++;
     return { pass: true, replayed: true, ms: 1, usage, num_turns: 1 };
   });

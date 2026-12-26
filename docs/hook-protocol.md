@@ -2519,3 +2519,46 @@ A git clone or worktree never warns: its branch may remove hooks on purpose.
 Only git checkouts count as sources; the one whose manifest was committed last wins.
 Uncommitted manifest edits in a source do not count until you commit them.
 A source must be the top of its own checkout. If a source checkout cannot be read, sync stays quiet rather than fall back to an older one.
+
+## File tools and Bash
+
+The [file tools pilot](agent-perf.md#file-tools-pilot) runs only on
+synthetic text. Normal sessions keep the existing shell and native hooks.
+Bash does not emit Edit, Write, MultiEdit, NotebookEdit or Read events.
+A check on the final file cannot stop an earlier write or undo a read.
+
+### Protections a Bash-only session would lose today
+
+| Live rule or owner | Gap when Bash does the same work |
+| --- | --- |
+| `generated-targets` | No early refusal for an edit to generated rules or settings |
+| `goal-contract-before-edit` | A write can start before the goal contract exists |
+| `code-no-timestamps`, `selectors-pure`, `skill-names-user-facing-verbs` | No pre-write rejection of dated comments, impure selectors or unsuitable skill names |
+| `skill-scoped-limits`, workflow `analyze` | Shell limits still apply. File tool restrictions alone cannot enforce a read-only skill |
+| `tasks-md-backend-guard`, `banned-items` | Shell command checks see literal text. They may miss dynamically produced content |
+| `tasks-md-lint-on-edit`, `doc-hygiene` | No immediate task lint or Markdown feedback after an edit |
+| `pending-internal-work-needs-ticket`, `owner-text-warnings` | No file warning about untracked work or unclear state ownership |
+| `tests-adapt-to-production` | No post-edit check for test-only production code |
+| `comment-adjacency`, `comment-brevity-in-tests`, `comment-proportionality` | No post-edit comment feedback |
+| `verify-before-completion`, native transcript scan | A Bash check can verify work, but shell writes may not trigger the verification reminder |
+| `closeout-before-stop`, `goal-retro-before-stop` | Shell edits may miss the sync reminder. Shell reads of skills may be absent from the retrospective |
+| `async-human-comms-blocks`, templates and goal prompts | Bash can be blocked while waiting. Some steps require Read or Write explicitly |
+| `src/sync/permission-patterns.ts`, drift checks, `agentbrew-manage-permissions` | File permissions do not confine shell reads and writes. The Mac pilot has normal worker access and uses only synthetic inputs |
+
+The pilot stages all output in its disposable repository and saves a Git
+tree. The runner lists that tree and reads its blob by tree ID. Only a
+regular `sample.txt` with the exact expected bytes can pass. Other paths
+fail, so checks for selectors, code, notebooks, settings and task queues
+are outside the pilot. It has no active skill or goal.
+
+The runner checks the session UUID and supplies its own empty skill
+history in a private temporary directory. It calls the skill limit,
+banned item and owner text evaluators with a clean environment. It
+requires every evaluator to report success. A missing check fails the
+attempt. No live decision log receives paths, session IDs or file text.
+`perf-row.jq` keeps the actual tool labels. Existing commit and push
+leak checks and project formatting remain separate.
+
+Build live protections only if the pilot saves at least 10% of input
+tokens. Before changing defaults, verify each gap above, including local
+overlays and any post-edit formatters. No pilot result enables a default.

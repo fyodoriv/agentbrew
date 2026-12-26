@@ -8,6 +8,7 @@ import { join } from "node:path";
 const sha = /^[0-9a-f]{40}$/;
 const prNumber = /^[1-9][0-9]*$/;
 const maxBuffer = 16 * 1024 * 1024;
+const diffFlags = ["--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--color=never"];
 
 function read(tool, args, error, options = {}) {
   try {
@@ -87,46 +88,86 @@ function pull(number, repo) {
   };
 }
 
-// A label for a zero-context hunk that the surviving file does not have, or an empty string.
-function missingHunk(path, hunk, kept) {
+// File names can hold control characters and line breaks. Printed raw, one could move the cursor
+// or start a line that a CI runner reads as a command.
+function printable(text) {
+  return text.replace(/[\p{Cc}\u2028\u2029]/gu, (char) => {
+    const code = char.charCodeAt(0);
+    return code < 256 ? `\\x${code.toString(16).padStart(2, "0")}` : `\\u${code.toString(16)}`;
+  });
+}
+
+function fileLines(text) {
+  const lines = text.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return lines;
+}
+
+function copies(lines, block) {
+  return lines.filter((_, at) => block.every((line, offset) => lines[at + offset] === line)).length;
+}
+
+// The position of a zero-context hunk that the surviving file does not keep, or an empty string.
+// Only the position is returned: file content must not reach text that may be pasted in public.
+function missingHunk(path, hunk, proposed, kept) {
   const [header, ...lines] = hunk.split("\n");
   const side = (mark) => lines.filter((line) => line.startsWith(mark)).map((line) => line.slice(1));
   const added = side("+");
   const removed = side("-");
-  const present = added.length ? kept.includes(`\n${added.join("\n")}\n`) : !kept.includes(`\n${removed.join("\n")}\n`);
-  if (present) return "";
-  const first = added.length ? `+${added[0]}` : `-${removed[0]}`;
-  return `${path} ${header.match(/^@@[^@]*@@/)?.[0] ?? ""} ${first.slice(0, 120)}`;
+  const [, oldStart, newStart] = header.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/);
+  if (added.length) {
+    return copies(kept, added) < copies(proposed, added) ? `${path}:${newStart}` : "";
+  }
+  return copies(kept, removed) > copies(proposed, removed)
+    ? `${path}:${oldStart} (removed lines, numbered in the base)`
+    : "";
 }
 
-// Name what a person must compare after a refusal. This never changes the verdict: a hunk whose
-// added text is elsewhere in the surviving file is not listed, but the proposal stays open.
-function absentHunks(git, base, head, target) {
-  const rest = ["--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--color=never"];
-  const text = (args) => git(args, "could not compare the proposal hunks", { encoding: "utf8" });
-  const content = (revision, path) => {
-    try {
-      return `\n${text(["cat-file", "blob", `${revision}:${path}`])}`;
-    } catch {
-      return null;
-    }
-  };
-  const inPath = (path) => {
-    const diff = text(["--literal-pathspecs", "diff", "--unified=0", ...rest, base, head, "--", path]);
-    const hunks = diff.split(/^(?=@@ )/m).slice(1);
-    const kept = content(target, path);
-    const proposed = content(head, path);
-    // A binary file, a mode change, or a file that one side does not have.
-    if (!hunks.length || kept === null || proposed === null) return proposed === kept ? [] : [path];
-    return hunks.map((hunk) => missingHunk(path, hunk, kept)).filter(Boolean);
-  };
-  const paths = text(["diff", "--name-only", "-z", ...rest, base, head, "--"]);
-  const found = paths.split("\0").filter(Boolean).flatMap(inPath);
-  if (!found.length) {
-    return "\nEach added block is in the surviving files. The text around it differs: compare by hand.";
+// Lines to print for one changed path. A path that differs is always listed, by hunk or by name.
+function comparePath(text, { base, head, target }, path) {
+  const name = printable(path);
+  try {
+    const entry = (revision) => text(["--literal-pathspecs", "ls-tree", "-z", revision, "--", path]).split("\t")[0];
+    const proposed = entry(head);
+    const kept = entry(target);
+    if (proposed === kept) return [];
+    // Hunks are named only between two regular files, not for links, submodules or deletions.
+    if (!proposed.startsWith("100") || !kept.startsWith("100")) return [name];
+    const content = (revision) => fileLines(text(["cat-file", "blob", `${revision}:${path}`]));
+    const diff = text(["--literal-pathspecs", "diff", "--unified=0", ...diffFlags, base, head, "--", path]);
+    const [proposedLines, keptLines] = [content(head), content(target)];
+    const hunks = diff
+      .split(/^(?=@@ )/m)
+      .slice(1)
+      .map((hunk) => missingHunk(name, hunk, proposedLines, keptLines))
+      .filter(Boolean);
+    const sameMode = proposed.slice(0, 6) === kept.slice(0, 6);
+    return hunks.length && sameMode ? hunks : [name, ...hunks];
+  } catch {
+    // What cannot be read is listed as not compared.
+    return [name];
   }
-  const more = found.length > 20 ? `\nand ${found.length - 20} more` : "";
-  return `\nNot in the surviving tree:\n${found.slice(0, 20).join("\n")}${more}`;
+}
+
+// What a person must compare after a refusal. This never changes the verdict.
+function comparisonList(git, revisions) {
+  const text = (args) => git(args, "could not compare the proposal hunks", { encoding: "latin1" });
+  try {
+    const names = git(
+      ["diff", "--name-only", "-z", ...diffFlags, revisions.base, revisions.head, "--"],
+      "could not list the proposal files",
+      { encoding: "utf8" },
+    );
+    const found = names
+      .split("\0")
+      .filter(Boolean)
+      .flatMap((path) => comparePath(text, revisions, path));
+    const named = found.some((line) => /:\d+( \(|$)/.test(line));
+    const title = named ? "Compare these by hand:" : "no hunk could be named; compare the listed files";
+    return `\n${title}\n${found.map((line) => `- ${line}`).join("\n")}`;
+  } catch {
+    return "";
+  }
 }
 
 function prove(closed, survivor, { env, root, repo }) {
@@ -188,8 +229,8 @@ function prove(closed, survivor, { env, root, repo }) {
       timeout: 25_000,
     });
     if (applied.status !== 0) {
-      const hunks = absentHunks(git, base, closed.head, target);
-      throw new Error(`the proposal could not be applied cleanly to the surviving tree${hunks}`);
+      const list = comparisonList(git, { base, head: closed.head, target });
+      throw new Error(`the proposal could not be applied cleanly to the surviving tree${list}`);
     }
     const before = git(["rev-parse", `${target}^{tree}`], "could not identify the surviving tree");
     const after = git(["write-tree"], "could not identify the staged result");
@@ -210,7 +251,7 @@ function prove(closed, survivor, { env, root, repo }) {
           { encoding: "utf8" },
         ).trimEnd();
     if (!before.equals(after) && !paths) throw new Error("Git reported a changed tree without paths");
-    return { target, base, paths, hunks: paths ? absentHunks(git, base, closed.head, target) : "" };
+    return { target, base, paths, list: paths ? comparisonList(git, { base, head: closed.head, target }) : "" };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -231,12 +272,12 @@ try {
   const context = checkout();
   const closed = pull(closedNumber, context.repo);
   const survivor = pull(survivorNumber, context.repo);
-  const { target, base, paths, hunks } = prove(closed, survivor, context);
+  const { target, base, paths, list } = prove(closed, survivor, context);
   const verified = [pull(closedNumber, context.repo), pull(survivorNumber, context.repo)];
   if (JSON.stringify(verified) !== JSON.stringify([closed, survivor])) {
     throw new Error("the pull request revisions changed during verification");
   }
-  if (paths) throw new Error(`the proposal has changes absent from the surviving tree\n${paths}${hunks}`);
+  if (paths) throw new Error(`the proposal has changes absent from the surviving tree${list}`);
   console.log(
     `${context.repo} PR #${closedNumber} (${closed.head}, base ${base}) is present in PR #${survivorNumber} at ${target}.`,
   );

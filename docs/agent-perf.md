@@ -477,3 +477,84 @@ A probe on 2026-10-22 ran `claude -p` with a deny rule and
 So the brief keeps the count of blocked calls by step key, without the
 reason. Try again when Claude Code gets a file exporter, or puts the reason in
 a hook payload.
+
+## File tools pilot
+
+Print the schedule without starting an agent.
+
+```sh
+node scripts/file-tools/trial.mjs
+```
+
+Start the pilot by hand on the Mac **after Sunday, 27 December 2026
+at 10:00 Toronto time**. Use the normal worker sign-in.
+
+```sh
+node scripts/file-tools/trial.mjs --run
+```
+
+Each attempt runs `claude -p` in a new temporary Git repository with
+synthetic input. The runner passes `--setting-sources ""`,
+`--strict-mcp-config`, `--no-session-persistence` and
+`--output-format stream-json --verbose`. It disables the
+[built-in artifact server](https://code.claude.com/docs/en/artifacts)
+for each process with `--settings '{"enableArtifact":false}'`.
+The temporary working directory does not
+restrict the worker's access to the rest of the Mac.
+
+All clones under the same OS account share a limit of 40 attempts in
+`~/.cache/agentbrew/file-tools-trial/slots`. The runner gets the account
+directory from `os.userInfo().homedir`, so changing `$HOME` cannot reset
+the limit. Keep this directory intact.
+An exclusive reservation consumes a slot before each attempt. A rename
+publishes its result. Resume with the same command. Use
+`node scripts/file-tools/trial.mjs --report` to read the table without
+signing in. Unfinished slots count as failed with missing numbers.
+Missing usage prevents a savings claim.
+
+The [Claude CLI](https://code.claude.com/docs/en/cli-reference) runs
+`claude-sonnet-5-6` at medium effort. The default arm omits `--tools`.
+The other arms pass the tool lists below to `--tools`. Each arm gets
+10 attempts. A short Mac check measured these first-turn inputs.
+
+| Tools | First-turn input tokens |
+| --- | ---: |
+| Default | 22,039 |
+| `Bash` | 5,909 |
+| `Bash,Read` | 6,652 |
+| `Bash,Read,Edit,Write` | 7,351 |
+
+Adding Edit and Write cost 699 tokens and kept the file guards available
+for those tools. The other built-ins accounted for most of the difference
+from default tools. Workflow alone used about 8,700 tokens. The pilot
+compares complete tasks because later turns can change the savings.
+
+All arms use `--permission-mode acceptEdits` and
+`--allowedTools Bash Read Edit Write Glob Grep` for unattended edits.
+The runner ignores non-init `system` events, including state changes
+before `system/init` and after `result`. Assistant output or a result
+before initialization stops the pilot. The default arm must include
+the listed tools and can include other native tools. The restricted
+arms must match their tool lists exactly. Any mismatch, MCP server
+or MCP tool stops the pilot and leaves the reserved slot unfinished.
+Read keeps image and PDF access. Only text tasks count toward this pilot.
+Order rotates by task. Each attempt gets fresh input and an exact output
+check. The runner requires
+[policy replay](hook-protocol.md#file-tools-and-bash) on the saved output
+tree. An extra file, missing check or failed process fails the task. No model response
+or command transcript goes into the results.
+
+Each row and arm reports new input, cache reads and cache writes
+separately. Input is their sum. Steps are
+CLI turns. Time is elapsed milliseconds. Compare each arm's input total
+with default tools. Review the individual failures as well as the totals.
+The call cap allows one paired pass, short of the requested repetitions.
+Treat even a 10% saving with no new failures as preliminary. Below 5%
+or with two more failures, keep the tools. A missing protection rules
+out rollout. No result changes settings.
+
+Codex CLI 0.177.4 reports the freeform patch feature as removed in
+`codex features list`. The remaining patch flags concern output events
+or line endings. The [configuration reference](https://developers.openai.com/codex/config-reference/)
+lists no switch to remove the patch tool. Skip Codex until the tool set
+can be controlled and verified.

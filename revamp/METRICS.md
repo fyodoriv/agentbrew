@@ -50,7 +50,7 @@ Two events, both content-free:
 
 | Event | Properties | One per |
 |---|---|---|
-| `revamp.story` | `story` (S01…S28), `status` (green, red, incomplete), `green` (true/false) | story, per run |
+| `revamp.story` | `story` (S01…S29), `status` (green, red, incomplete), `green` (true/false) | story, per run |
 | `revamp.gauge` | `story` (S01…S28 or `health`), `name`, `value`, `unit`, `direction` (up = higher is better), `target` (a number or a rule label), `readable`, `success_met` (true/false, numeric targets only), `pivot_met` (true/false, gauges with a documented pivot only) | gauge, per run |
 
 Both carry `run_id` (one per run), `suite_rev` (the suite's commit) and agentbrew's random install id.
@@ -151,6 +151,7 @@ PostHog holds only those five sends (read on 2026-12-13). So the four weeks befo
 | S26 | | `board_uses` (gap G24: real uses in the board trial; reads the day-14 receipt after posts expire; unreadable before day 14 or when the board does not answer) | none | ≥ 10 | < 3: remove the board |
 | S27 | a written limit for each gap turns a dashboard into work | `usage_gaps_open` (`usage-gaps.sh`; a gap that cannot be read counts as open; unreadable when a dashboard or the board does not answer; a removed board, `board-removed` in `decisions.tsv`, is not asked) | 25 of 25 (2026-12-24) | ≤ 0 | > 9 on 8 February 2027: keep the top 5 gaps and close the rest as not worth it |
 | S28 | agentbrew's skills make an agent pass more cases | `skill_gain_points` (whole cases; unreadable until a checked score has 60 cases) | none | ≥ 10 on 60 cases, low end of the 95% interval above 0, by 30 June 2027 (the owner still has to confirm this line) | < 5 on 60 cases: rewrite or remove each skill that gains nothing (the owner still has to confirm this line) |
+| S29 | shorter chats reduce repeated input | weekly tokens per merge in the daily report, story status only in telemetry | about 17 million | ≤ 13 million by 8 February 2027 with both review and gate guards intact | under 10% saved on 18 January 2027 means one short chat per PR |
 
 ## Repo health
 
@@ -158,7 +159,7 @@ These answer "are our repos going well?" outside any one story.
 
 | Gauge | Theory | Baseline | Success | Pivot |
 |---|---|---|---|---|
-| `stories_green` | the revamp lands story by story | 0 (P1) | ≥ 28 (every story in `STORIES.md`) | < 1 when M3 ends: no story is green, so re-plan before M4 |
+| `stories_green` | the revamp lands story by story | 0 (P1) | ≥ 29 (every story in `STORIES.md`) | < 1 when M3 ends: no story is green, so re-plan before M4 |
 | `prs_merged_7d` | output stays steady while upkeep drops | 154 (P1); 135 (GH) | ≥ 135 (the lowest of the 4 weeks before the baseline) | < 111 (half the 4-week median of 222) at 2 weekly reads in a row: output halved, so find what blocks merges |
 | `pr_lead_time_median_h` | smaller PRs merge faster (median over 14 days; the mean of the two middle PRs for an even count) | 1.0 (P1) | ≤ 24 h | > 48 at 2 weekly reads in a row: PRs wait two days, so find what holds them |
 | `main_ci_success_pct` | each repo's default branch stays green; timed-out and failed runs count, skipped, cancelled and neutral do not; a repo with no counted run makes the gauge unreadable; readings before #2741 leave dotfiles out, so do not compare them with later ones | 96.0 (P1) | ≥ 95 over the last 20 runs per repo | < 90 at 2 weekly reads in a row: stop merging features and fix main first |
@@ -353,6 +354,23 @@ The [starting readings](https://github.com/fyodoriv/agentbrew/issues/2848#issuec
 were 205,464 input tokens per Claude turn and 208,222 per Codex turn.
 Target at least 30% less input per turn. If merged PRs per 1,000 worker
 turns drop by more than 10%, retry at 250,000 for three days.
+
+Set the folder variables privately. Repeat `--worker` for each absolute
+worker path in the cohort. Use the same list for both inclusive UTC ranges.
+
+```sh
+REVAMP_TOKEN_REPOS=fyodoriv/agentbrew node revamp/token-usage.mjs \
+  --baseline 2026-12-24..2026-12-26 --trial 2026-12-27..2026-12-29 \
+  --worker "$FIRST_WORKER" --worker "$SECOND_WORKER"
+```
+
+The trial counts assistant turns with recorded input in those folders or
+their descendants. It uses the launch folder when available and falls back
+to the recorded working folder. Each range shows turns and mean input by
+agent, plus total turns and average input tokens per turn. The merge rate
+uses all merges in the selected repositories per 1,000 matching turns.
+GitHub cannot attribute merges to a local folder. Keep the repository list
+fixed. The 29 December reading is provisional until 30 December UTC.
 
 The report maps agent and model names to fixed public buckets. Custom
 labels count toward `other`. The report never prints repository names.

@@ -20,10 +20,10 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "profile-"));
   folder = join(root, "sample folder");
   file = join(folder, ".claude/settings.local.json");
-  env = { HOME: root, PATH: `${root}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  env = { HOME: root, PATH: `${root}:${process.env.PATH}`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
   mkdirSync(folder);
   git("init", "-q");
-  writeFileSync(join(folder, ".gitignore"), ".claude/settings.local.json\n");
+  writeFileSync(join(folder, ".gitignore"), readFileSync(resolve(".gitignore")));
   writeFileSync(join(root, "codex"), '#!/bin/sh\nprintf "%s\\n" "$PWD" "$@"\nexit 7\n', { mode: 0o755 });
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -63,10 +63,47 @@ test("Codex gets one launch override only while on", () => {
   expect(existsSync(join(folder, ".codex"))).toBe(false);
 });
 
-test("refuses unignored and tracked settings", () => {
-  writeFileSync(join(folder, ".gitignore"), "");
+test("the repository ignore file protects a fresh worker without personal rules", () => {
+  git("check-ignore", "-q", ".claude/settings.local.json");
+});
+
+test("uses Git metadata only when a different repository lacks an ignore rule", () => {
+  writeFileSync(join(folder, ".gitignore"), "keep\n");
+  const exclude = join(folder, ".git/info/exclude");
+  writeFileSync(exclude, "previous");
+  expect(run("on").status).toBe(0);
+  expect(run("on").status).toBe(0);
+  git("check-ignore", "-q", ".claude/settings.local.json");
+  expect(readFileSync(exclude, "utf8")).toBe("previous\n/.claude/settings.local.json\n");
+  expect(readFileSync(join(folder, ".gitignore"), "utf8")).toBe("keep\n");
+});
+
+test("linked workers keep their own exclude and inherit existing rules", () => {
+  const main = folder;
+  const shared = join(main, ".git/info/exclude");
+  const before = readFileSync(shared, "utf8");
+  git("-c", "user.name=Sample", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "fixture");
+  git("worktree", "add", "-qd", "../linked");
+  folder = join(root, "linked");
   expect(run("on").status).toBe(1);
-  expect(existsSync(file)).toBe(false);
+  expect(existsSync(join(folder, ".claude"))).toBe(false);
+  const inherited = join(root, "ignore");
+  writeFileSync(inherited, "existing\n");
+  git("config", "core.excludesFile", inherited);
+  git("config", "extensions.worktreeConfig", "true");
+  const result = run("on");
+  expect(result.status, result.stderr).toBe(0);
+  git("check-ignore", "-q", ".claude/settings.local.json");
+  git("check-ignore", "-q", "existing");
+  expect(readFileSync(shared, "utf8")).toEqual(before);
+  folder = main;
+  expect(execFileSync("git", ["config", "core.excludesFile"], { cwd: main, env, encoding: "utf8" }).trim()).toBe(
+    inherited,
+  );
+});
+
+test("refuses tracked settings", () => {
+  writeFileSync(join(folder, ".gitignore"), "");
   mkdirSync(join(folder, ".claude"));
   writeFileSync(file, "{}");
   git("add", ".claude/settings.local.json");
@@ -131,7 +168,7 @@ esac
       },
       encoding: "utf8",
     });
-  for (const name of ["start-writer", "start-planner", "create-implementer", "start-reviewer"]) {
+  for (const name of ["start-writer", "start-planner", "create-implementer", "start-reviewer", "codex-writer"]) {
     const result = start(name);
     expect(result.status, result.stderr).toBe(0);
   }
@@ -139,7 +176,8 @@ esac
   expect(trace).toContain(`--worktree path:${folder} --agent claude`);
   expect(trace).toContain("worker-profile codex");
   expect(trace).toContain("--terminal sample --spec-file review");
-  writeFileSync(join(folder, ".gitignore"), "");
+  expect(trace).toContain("--terminal sample --spec-file task");
+  writeFileSync(join(folder, ".gitignore"), "!.claude/settings.local.json\n");
   expect(start("start-writer").status).not.toBe(0);
   expect(readFileSync(join(root, "trace"), "utf8").trim().split("\n").at(-1)).toMatch(/^worktree create/);
 });

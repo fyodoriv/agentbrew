@@ -165,3 +165,80 @@ test("one unapproved repository blocks all GitHub calls", () => {
   for (const week of JSON.parse(result)) expect(week).toMatchObject({ merged: null, tokensPerPR: null });
   expect(existsSync(join(dir, "log"))).toBe(false);
 });
+
+test("trial uses the same worker folders in both inclusive UTC ranges", () => {
+  execFileSync(
+    "python3",
+    [
+      "-I",
+      "-c",
+      `
+import sqlite3, pathlib
+folder = pathlib.Path.home()/".agentsview"
+folder.mkdir()
+db = sqlite3.connect(folder/"sessions.db")
+db.executescript("""
+create table sessions(id,agent,deleted_at,start_cwd,cwd);
+create table messages(id,session_id,role,timestamp,context_tokens,claude_message_id);
+insert into sessions values
+ (1,'claude',null,'/sample/worker one/src','/elsewhere'),
+ (2,'codex',null,null,'/sample/worker2'),
+ (3,'claude',null,'/sample/worker20','/sample/worker2'),
+ (4,'codex',null,'/elsewhere','/elsewhere');
+insert into messages values
+ (1,1,'assistant','${date(12)}T00:00:00Z',200,'a'),
+ (2,1,'assistant','${date(12)}T00:00:00Z',200,'a'),
+ (3,2,'assistant','${date(10)}T23:59:59Z',400,null),
+ (4,1,'assistant','${date(8)}',100,'b'),
+ (5,1,'assistant','${date(7)}',120,'c'),
+ (6,2,'assistant','${date(6)}',80,null),
+ (7,3,'assistant','${date(11)}',9000,null),
+ (8,4,'assistant','${date(8)}',8000,null),
+ (9,1,'assistant','${date(9)}',10000,'d');
+""")
+`,
+    ],
+    { env: { HOME: dir, PATH: "/usr/bin:/bin" } },
+  );
+  const items = [12, 9, 8, 6].map((ago) => ({ id: ago, pull_request: { merged_at: `${date(ago)}T10:00:00Z` } }));
+  writeFileSync(
+    join(dir, "gh"),
+    `#!/bin/sh
+case "$*" in
+  *"--hostname github.com "*"merged:${date(12)}..${date(6)}"*) echo '${JSON.stringify([{ incomplete_results: false, total_count: 4, items }])}' ;;
+  *) exit 1 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const args = [
+    "revamp/token-usage.mjs",
+    "--json",
+    "--baseline",
+    `${date(12)}..${date(10)}`,
+    "--trial",
+    `${date(8)}..${date(6)}`,
+  ];
+  const env = { HOME: dir, PATH: `${dir}:/usr/bin:/bin`, REVAMP_TOKEN_REPOS: "fyodoriv/agentbrew" };
+  const trial = (...folders: string[]) =>
+    execFileSync(process.execPath, [...args, ...folders.flatMap((p) => ["--worker", p])], { env, encoding: "utf8" });
+  const result = trial("/sample/worker one", "/sample/worker2");
+  expect(result).not.toContain("/sample");
+  const [before, after] = JSON.parse(result);
+  expect(before).toMatchObject({
+    turns: 2,
+    turnsByAgent: { claude: 1, codex: 1 },
+    tokensPerTurn: 300,
+    merged: 1,
+    mergesPer1000Turns: 500,
+  });
+  expect(after).toMatchObject({
+    turns: 3,
+    turnsByAgent: { claude: 2, codex: 1 },
+    meanInputPerTurn: { claude: 110, codex: 80 },
+    tokensPerTurn: 100,
+    merged: 2,
+  });
+  expect(after.mergesPer1000Turns).toBeCloseTo(2000 / 3);
+  expect(JSON.parse(trial("/sample/absent"))[0].mergesPer1000Turns).toBeNull();
+});

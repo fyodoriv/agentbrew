@@ -29,12 +29,14 @@ check() { check_in "$SANDBOX_TMP" "$@"; }
 
 # Blocked: a fixed name in a temp folder that every session shares.
 check "the 2026-12 mixup: edit with \$TMPDIR/pr-body.md" 2 'gh pr edit 12 --body-file "$TMPDIR/pr-body.md"'
-if [[ "$LAST_STDERR" == *mktemp* && "$LAST_STDERR" == *"literal absolute path"* && "$LAST_STDERR" == *scratchpad* ]]; then
+example="$(printf '%s\n' "$LAST_STDERR" | awk '/^Example: / {sub(/^Example: /, ""); print; exit}')"
+if [[ "$LAST_STDERR" == *mktemp* && "$LAST_STDERR" == *"literal absolute path"* && "$LAST_STDERR" == *scratchpad* && -n "$example" ]]; then
   PASS=$((PASS + 1))
 else
   FAIL=$((FAIL + 1))
   echo "FAIL block message names mktemp and the session scratchpad"
 fi
+check "the command in the block message passes" 0 "$example"
 check "create with an unquoted path" 2 'gh pr create --title x --body-file $TMPDIR/pr-body.md'
 check "--body-file= with \${TMPDIR}" 2 'gh pr create --title x --body-file=${TMPDIR}/pr-body.md'
 check "\${TMPDIR:-/tmp} default form" 2 'gh pr create --body-file "${TMPDIR:-/tmp}/pr-body.md"'

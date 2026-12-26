@@ -84,7 +84,7 @@ if [ "$LONG" = 1 ]; then
   esac
 fi
 if [ "$LONG" = 1 ]; then
-  verdict_block "$HOOK_ID" "This foreground call can sleep over $MAX_SECONDS seconds. No step ran. Run setup first and check its result. Start the wait separately with run_in_background: true. For CI use ci-watch-fail-fast.sh with the run ID. Continue dependent steps only after success. For a short local readiness check, set the tool timeout to $((MAX_SECONDS * 1000)) ms or less."
+  verdict_block "$HOOK_ID" "No step ran. Foreground wait over $MAX_SECONDS s. Verify setup. Start the wait separately with run_in_background: true. For CI use bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id>. Continue on success. For local checks set timeout to $((MAX_SECONDS * 1000)) ms or less."
 fi
 
 SIGNAL="$(printf '%s' "$COMMAND" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" --sleep-loop-signal)" || SIGNAL=""

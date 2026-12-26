@@ -25,6 +25,15 @@ describe("templates/AGENTS.md token budget", () => {
   });
 });
 
+describe("templates/AGENTS.md path lookup", () => {
+  it("directs agents to locate uncertain paths before reading or listing them", () => {
+    const template = readFileSync(instructionsTemplatePath, "utf8");
+    expect(mergeInstructionsWithManagedSection(template, undefined)).toContain(
+      "Find uncertain paths with `fd` before reading or listing them.",
+    );
+  });
+});
+
 describe("templates/AGENTS.md shared memory rule", () => {
   it("asks for one search before a third fix try", () => {
     const template = readFileSync(instructionsTemplatePath, "utf8");

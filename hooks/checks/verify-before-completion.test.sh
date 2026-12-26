@@ -415,6 +415,10 @@ for active in false true; do
       '{hook_event_name:"Stop",transcript_path:$p,stop_hook_active:$active}' |
       HOOK_STOP_LIMIT_DIR=/dev/null/x bash "$SCRIPT" >/dev/null 2>&1; echo $?)"
 done
+assert_exit_code "limit: a nested assistant flag cannot override a first Stop" 2 \
+  "$(jq -cn --arg p "$LIMIT" '{hook_event_name:"Stop",transcript_path:$p,stop_hook_active:false,
+      message:{role:"assistant",content:[{type:"text",text:"Still working.",stop_hook_active:true}]}}' |
+    HOOK_STOP_LIMIT_DIR=/dev/null/x bash "$SCRIPT" >/dev/null 2>&1; echo $?)"
 
 # Issue 1542: a Python check behind a path, and uv run flags before the tool.
 # shellcheck disable=SC2088 # the literal tilde is the command under test

@@ -1,0 +1,41 @@
+name: Poll loop native fixture
+on:
+  push:
+    branches: [probe/2872-poll-loop-native]
+permissions:
+  contents: read
+jobs:
+  poll-loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      HOOK_FIXTURES_NATIVE: rust/agentbrew-hook/target/debug/agentbrew-hook
+      HOOK_FIXTURE_FILTER: poll-loop-hint.test.sh
+      AGENTBREW_EVENTS: '0'
+      DO_NOT_TRACK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e3bfd7e09851a6605cc9783f3852240f123cc3ef
+          fetch-depth: 2
+          persist-credentials: false
+      - run: cargo build --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml
+      - name: Show the original failed assertion and measure the text
+        run: |
+          fixture=hooks/checks/poll-loop-hint.test.sh
+          git show HEAD^:"$fixture" > "$fixture"
+          status=0
+          bash scripts/run-hook-fixtures.sh > "$RUNNER_TEMP/refusals" 2>&1 || status=$?
+          git show HEAD:"$fixture" > "$fixture"
+          head -5 "$RUNNER_TEMP/refusals"
+          test "$status" != 0
+          python3 - "$RUNNER_TEMP/refusals" <<'PY'
+          import re, sys
+          line = next(line for line in open(sys.argv[1]) if 'rc=2, stderr: ' in line)
+          text = line.split('rc=2, stderr: ', 1)[1].rstrip()
+          print('With folder:', len(text))
+          print('Without folder:', len(re.sub(r'(?<=bash )/.*?/(?=ci-watch-fail-fast.sh)', '', text)))
+          PY
+      - name: Native parity on the repaired head
+        if: always()
+        run: bash scripts/run-hook-fixtures.sh

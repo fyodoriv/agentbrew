@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createFetchMemoryMcpClient } from "./mcp-client.js";
 
 function successResponse(text: string): Response {
   return new Response(

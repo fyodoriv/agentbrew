@@ -39,6 +39,7 @@ describe.runIf(process.platform === "linux")("built CLI version", () => {
       for (const directory of [repo, home, bin]) mkdirSync(directory);
       for (const item of [
         "commands",
+        "hooks",
         "scripts",
         "src",
         "templates",
@@ -82,6 +83,18 @@ describe.runIf(process.platform === "linux")("built CLI version", () => {
 
       const build = spawnSync("npm", ["run", "build"], { cwd: repo, env, encoding: "utf8" });
       expect(build.status, build.stdout + build.stderr).toBe(0);
+      if (!gitRepo) {
+        const [pack] = JSON.parse(
+          execFileSync("npm", ["pack", "--dry-run", "--ignore-scripts", "--json"], {
+            cwd: repo,
+            env,
+            encoding: "utf8",
+          }),
+        );
+        expect(pack.files.map(({ path }: { path: string }) => path)).toEqual(
+          expect.arrayContaining(["dist/cli.js", "hooks/lib/hook-decision-log.mjs"]),
+        );
+      }
 
       const marker = join(scratch, "runtime-git");
       writeFileSync(join(bin, "git"), `#!/bin/sh\nprintf x > "${marker}"\nexit 1\n`, { mode: 0o755 });

@@ -11,7 +11,7 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const date = (ago: number) => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10);
-function report(mode = "", json = true, repos = "fyodoriv/agentbrew fyodoriv/dotfiles") {
+function report(mode = "", json = true, repos = "fyodoriv/agentbrew fyodoriv/dotfiles", host?: string) {
   const daily = Array.from({ length: 15 }, (_, i) => i)
     .filter((n) => mode !== "gap" || n !== 1)
     .filter((n) => mode !== "earlier-gap" || n !== 4)
@@ -56,7 +56,7 @@ esac
     `#!/bin/sh
 echo query >> "$HOME/log"
 case "$*" in
- "api search/issues "*--paginate*--slurp*"merged:${date(14)}..${date(1)}"*) ;;
+ "api search/issues --hostname github.com "*--paginate*--slurp*"merged:${date(14)}..${date(1)}"*) ;;
  *) exit 1 ;;
 esac
 echo '${JSON.stringify(pages)}'
@@ -65,7 +65,7 @@ echo '${JSON.stringify(pages)}'
   );
   return execFileSync(process.execPath, ["revamp/token-usage.mjs", ...(json ? ["--json"] : [])], {
     encoding: "utf8",
-    env: { HOME: dir, PATH: dir, MODE: mode, REVAMP_TOKEN_REPOS: repos },
+    env: { HOME: dir, PATH: dir, MODE: mode, REVAMP_TOKEN_REPOS: repos, GH_HOST: host },
   });
 }
 
@@ -97,6 +97,13 @@ test("asks for UTC weeks, excludes today and caches complete searches", () => {
     },
   ]);
   expect(readFileSync(join(dir, "log"), "utf8")).toBe("query\nquery\n");
+});
+
+test("GH_HOST cannot redirect the public search or change its cache key", () => {
+  const repo = "fyodoriv/agentbrew";
+  expect(JSON.parse(report("", true, repo, "github.example.com"))[0].merged).toBe(1);
+  expect(JSON.parse(report("", true, repo))[0].merged).toBe(1);
+  expect(readFileSync(join(dir, "log"), "utf8")).toBe("query\n");
 });
 
 test.each(["empty", "partial", "cap", "short", "duplicate"])("never caches %s searches", (mode) => {

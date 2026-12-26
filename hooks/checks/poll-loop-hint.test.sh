@@ -43,12 +43,20 @@ run_block() {
   err="$(jq -nc --arg cmd "$cmd" --arg ms "$ms" \
     '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:({command:$cmd} + (if $ms == "" then {} else {timeout:($ms|tonumber)} end))}' |
     bash "$SCRIPT" 2>&1 >/dev/null)" || rc=$?
-  if [ "$rc" = 2 ] && [[ "$err" == *"timeout to 60000 ms or less"* && "$err" == *"run_in_background: true"* && "$err" == *"ci-watch-fail-fast.sh <run-id>"* ]]; then
+  if [ "$rc" = 2 ] && [[ "$err" == *"timeout to 60000 ms or less"* && "$err" == *"run_in_background: true"* &&
+    "$err" == *"ci-watch-fail-fast.sh"* && "$err" == *"No step ran"* && "$err" == *"wait separately"* &&
+    "$err" != *"$cmd"* ]]; then
     PASS=$((PASS + 1))
   else
-    FAIL=$((FAIL + 1)); FAIL_DETAILS+=("$label: expected refusal, got rc=$rc '$err'")
+    FAIL=$((FAIL + 1)); FAIL_DETAILS+=("$label: expected refusal and separate wait guidance, got rc=$rc")
   fi
 }
+
+# G15: interpreter data is not a wait. Only the actual wait needs to move.
+run_case "isolated interpreter data" silent "python3 -I -c 'label = \"sleep 90\"'"
+run_case "independent steps without a wait" silent "true && true"
+run_block "long wait between steps" "true && sleep 90 && true"
+run_case "separate background wait" silent "sleep 90" true
 
 # Loops with no fixed end, or over 60 seconds in total → refused.
 run_block "until loop with sleep" 'until gh pr view 5 --json state | grep -q MERGED; do sleep 10; done'

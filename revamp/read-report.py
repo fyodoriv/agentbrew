@@ -8,7 +8,7 @@ the save's version id and fields extracted from the reopened page text.
 
   read-report.py --dashboards
       Run it before each save. Prints the page's Dashboards block: a read time,
-      then numbers, yes, no or unknown only, plus the rule and agent names of
+      then numbers, yes, no or unknown only, plus the rule names of
       new secret findings. It never prints a command's own
       output, so no chat text, id or path can reach the page. First, when the
       plan's numbers were last sent over 7 days ago, it runs run.sh and
@@ -40,13 +40,16 @@ time, so the run that creates the file takes its findings as old and prints
 unknown.
 """
 import collections
+from contextlib import closing
 import datetime
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -62,11 +65,21 @@ DASHBOARD_ROWS = (
     ("open_gaps", "Open usage gaps"),
     ("new_secret_findings", "New secret findings"),
     ("stale_finished_chats", "Finished chats open over 24 h"),
+    ("tokens_per_merged_pr", "Tokens per merged PR (7 days)"),
 )
 VIEWERS = {1: "yes", 0: "no"}
-# A rule or agent name that can go on the page: a short slug, never free text.
-NAME = r"[a-z0-9][a-z0-9_-]{0,39}"
-SOURCE = f"{NAME} from {NAME} [0-9]{{1,9}}"
+# AgentsView v0.52.0 internal/secrets/rules.go, definite rules and shipped
+# v7 full and inline scan stamps. Review both when the scanner changes.
+RULES = frozenset((
+    "aws-access-key", "anthropic-key", "openai-key", "gitlab-pat", "npm-token",
+    "pypi-token", "huggingface-token", "sendgrid-key", "github-pat", "slack-token",
+    "stripe-secret", "google-api-key", "private-key-block",
+))
+SCAN_STAMPS = (
+    "bd4c273e0d48a52d630b8c3c270b5444891b447cd47d31ae979935e5c0810a93",
+    "e4715ff25317b20625ffe3e81eac4181eb48ac9361eb007753966863e900bb14",
+)
+SOURCE = "(?:" + "|".join(map(re.escape, sorted(RULES))) + "|other) [0-9]{1,9}"
 SOURCES = f"{SOURCE}(?:, {SOURCE})*"
 # A finding is new for one day after a report first counts it (#2688).
 NEW_FINDING_S = 86400
@@ -95,10 +108,10 @@ def entries(url):
     return [row for row in rows if row.get("url") == url]
 
 
-def quiet(command, timeout=None):
+def quiet(command, timeout=None, env=None):
     """Run one reader. Its output can hold private text, so callers keep only numbers."""
     try:
-        return subprocess.run(command, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        return subprocess.run(command, env=env, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return subprocess.CompletedProcess(command, 127, "", "")
 
@@ -128,10 +141,12 @@ def send_overdue_numbers():
             return
 
 
-def usage_gaps():
+def usage_gaps(data_dir):
     """The open gap count and each row's value, from usage-gaps.sh (story S27)."""
     script = os.getenv("REVAMP_GAPS_SCRIPT") or str(Path(__file__).with_name("usage-gaps.sh"))
-    result = quiet(["bash", script], timeout=600)
+    # Pass the same absolute directory even to CLI versions that prefer the newer name.
+    env = {**os.environ, "AGENT_VIEWER_DATA_DIR": str(data_dir), "AGENTSVIEW_DATA_DIR": str(data_dir)}
+    result = quiet(["bash", script], timeout=600, env=env)
     total, values = None, {}
     if result.returncode == 0:
         for line in result.stdout.splitlines():
@@ -144,29 +159,54 @@ def usage_gaps():
     return total, values
 
 
-def new_secret_findings(now):
-    """The findings first seen in the last day, as (count, "RULE from AGENT N, ..."), with no value.
-
-    None when the list cannot be read in full, or when the first report has
-    findings and so nothing to compare them with."""
-    since = (now - datetime.timedelta(days=FINDING_DAYS)).strftime("%Y-%m-%d")
-    result = quiet(["agentsview", "secrets", "list", "--json", "--limit", "500", "--date-from", since], timeout=120)
-    if result.returncode != 0:
-        return None
-    keys = ("session_id", "rule_name", "location_kind", "message_ordinal",
-            "call_index", "event_index", "match_index")
-    try:
-        listing = json.loads(result.stdout)
-        if listing.get("next_cursor"):
+def scanned_findings(since, archive):
+    """Check coverage and read only finding coordinates in one archive snapshot."""
+    # Match the scanner's date fallback and exclusion of empty or deleted sessions.
+    window = """
+        s.deleted_at IS NULL AND s.message_count > 0
+        AND date(coalesce(nullif(s.started_at, ''), s.created_at)) >= ?
+    """
+    with closing(sqlite3.connect(archive.as_uri() + "?mode=ro", uri=True, timeout=20)) as db:
+        db.execute("BEGIN")
+        complete, = db.execute(f"""
+            SELECT min(coalesce(s.secrets_rules_version, '') IN (?, ?))
+            FROM sessions s WHERE {window}
+        """, (*SCAN_STAMPS, since)).fetchone()
+        if not complete:
             return None
-        current = {hashlib.sha256(json.dumps([row.get(key) for key in keys]).encode()).hexdigest():
-                   " from ".join(value if re.fullmatch(NAME, value) else "other"
-                                 for value in (str(row.get("rule_name")), str(row.get("agent"))))
-                   for row in listing["findings"] or []}
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return None
+        current = {}
+        for row in db.execute(f"""
+            SELECT f.session_id, f.rule_name, f.location_kind, f.message_ordinal,
+                   f.call_index, f.event_index, f.match_index, f.rules_version,
+                   s.secrets_rules_version
+            FROM secret_findings f JOIN sessions s ON s.id = f.session_id
+            WHERE {window} AND f.confidence = 'definite'
+        """, (since,)):
+            if row[-2] != row[-1]:
+                return None
+            digest = hashlib.sha256(json.dumps(row[:7]).encode()).hexdigest()
+            current[digest] = row[1] if row[1] in RULES else "other"
+        return current
+
+
+def new_secret_findings(now, archive):
+    """Return unknown without touching first-seen data when coverage is uncertain."""
+    since = (now - datetime.timedelta(days=FINDING_DAYS)).strftime("%Y-%m-%d")
     path = receipt_path().with_name("secret-findings-seen.json")
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # A stable sibling lock survives replacement of the report's state file.
+        with path.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            current = scanned_findings(since, archive)
+            if current is None:
+                return None
+            return update_first_seen(path, current, now)
+    except (sqlite3.Error, OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def update_first_seen(path, current, now):
     first_report = not path.exists()
     seen = {} if first_report else json.loads(path.read_text())
     # The first report's findings are already a day old, so none of them is new.
@@ -185,22 +225,41 @@ def new_secret_findings(now):
     return sum(new.values()), ", ".join(f"{source} {count}" for source, count in sorted(new.items()))
 
 
+def weekly_tokens():
+    result = quiet(["node", str(Path(__file__).with_name("token-usage.mjs")), "--json"], timeout=130)
+    if result.returncode:
+        return None
+    try:
+        week = json.loads(result.stdout)[0]
+        value = week["tokensPerPR"]
+        if week["warnings"] == [] and type(value) in (int, float) and 0 <= value < 10**16:
+            return math.ceil(value)
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
+    return None
+
+
 def dashboards():
     send_overdue_numbers()
     viewers = {0: 1, 1: 0}.get(quiet(["dotfiles-mac-dashboard", "check"], timeout=60).returncode)
-    total, values = usage_gaps()
+    # Resolve before usage-gaps.sh changes directory so relative overrides agree.
+    home = Path(os.getenv("REVAMP_HOME") or Path.home())
+    override = os.getenv("AGENT_VIEWER_DATA_DIR") or os.getenv("AGENTSVIEW_DATA_DIR")
+    data_dir = Path(override or home / ".agentsview").absolute()
+    total, values = usage_gaps(data_dir)
     now = datetime.datetime.now(datetime.timezone.utc)
     # G12 cannot be read from a stale archive; a count from it would read low.
-    count, sources = (new_secret_findings(now) if "G12" in values else None) or (None, "")
+    count, sources = (new_secret_findings(now, data_dir / "sessions.db") if "G12" in values else None) or (None, "")
     block = dict(
         viewers_answer=viewers,
         # usage-gaps.sh counts an unreadable row as open, so a silent source would raise the total.
         open_gaps=total if viewers == 1 and "G12" in values else None,
         new_secret_findings=count,
         stale_finished_chats=values.get("G14"),
+        tokens_per_merged_pr=weekly_tokens(),
     )
     if count is None:
-        print("read-report: new secret findings are unknown; check `agentsview secrets list` once", file=sys.stderr)
+        print("read-report: new secret findings are unknown; check the archive and retry --dashboards", file=sys.stderr)
     print("Dashboards")
     print(f"Read {now.strftime(TIME_FORMAT)}")
     for key, label in DASHBOARD_ROWS:
@@ -223,6 +282,8 @@ def dashboard_fields(rows):
     block = dict(read_at=stamp[1])
     for (key, label), row in zip(DASHBOARD_ROWS, rows[1:]):
         value = r"yes|no" if key == "viewers_answer" else r"[0-9]{1,9}"
+        if key == "tokens_per_merged_pr":
+            value = r"[0-9]{1,17}"
         detail = f"(?: \\(({SOURCES})\\))?" if key == "new_secret_findings" else "()"
         match = re.fullmatch(f"{re.escape(label)}: ({value}|unknown){detail}", row)
         if not match:

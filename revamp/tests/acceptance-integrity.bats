@@ -8181,3 +8181,56 @@ SH
   [ "$status" -eq 0 ]
   grep -qxF "revamp-tool-check: kimi mcp $rev pass" "$ev"
 }
+
+@test "S29 compares the newest complete week and refuses missing evidence" {
+  export REVAMP_TOKEN_SCRIPT="$T/token-usage.mjs"
+  echo 'console.log(JSON.stringify([{tokensPerPR:13000000,warnings:[]}]))' > "$REVAMP_TOKEN_SCRIPT"
+  run story_S29
+  [ "$status" -eq 0 ]
+  echo 'console.log(JSON.stringify([{tokensPerPR:13000001,warnings:[]},{tokensPerPR:1}]))' > "$REVAMP_TOKEN_SCRIPT"
+  run story_S29
+  [ "$status" -eq 1 ]
+  echo 'console.log(JSON.stringify([{tokensPerPR:null,warnings:["stale"]}]))' > "$REVAMP_TOKEN_SCRIPT"
+  run story_S29
+  [ "$status" -eq 2 ]
+  rm "$REVAMP_TOKEN_SCRIPT"
+  run story_S29
+  [ "$status" -eq 2 ]
+}
+
+@test "S29 yesterday alone cannot hide an earlier missing active day" {
+  export HOME="$T/home"
+  export REVAMP_TOKEN_REPOS=fyodoriv/agentbrew REVAMP_TOKEN_SCRIPT="$REAL_DIR/token-usage.mjs"
+  stub agentsview <<'SH'
+if [ "$2" = stats ]; then echo '{"tool_mix":{"total_calls":3}}'; exit; fi
+node <<'JS'
+const counts = {inputTokens:1,cacheCreationTokens:2,cacheReadTokens:3,outputTokens:4};
+const daily = Array.from({length:7}, (_,i) => ({
+  date:new Date(Date.now()-(i+1)*86400000).toISOString().slice(0,10), ...counts,
+  agentBreakdowns:[{agent:"codex",...counts}], modelBreakdowns:[{modelName:"other",...counts}]
+}));
+if (process.env.GAP) daily.splice(3,1);
+console.log(JSON.stringify({daily}));
+JS
+SH
+  stub gh <<'SH'
+node -e 'console.log(JSON.stringify([{incomplete_results:false,total_count:1,items:[
+  {id:1,pull_request:{merged_at:new Date(Date.now()-4*86400000).toISOString()}}
+]}]))'
+SH
+  run story_S29
+  [ "$status" -eq 0 ]
+  export GAP=1
+  run story_S29
+  [ "$status" -eq 2 ]
+}
+
+@test "S29 has a status-only tile and contributes to the 29-story target" {
+  jq -e '
+    (.tiles[0].query.chartSettings.goalLines[0].value == 29) and
+    ([.tiles[] | select(.name | startswith("Revamp S29:")) | .query.source.query] |
+      length == 1 and (.[0] | contains("revamp.story") and contains("properties.status") and
+      contains("S29") and (contains("properties.value") | not)))
+  ' "$REAL_DIR/posthog-tiles.json" >/dev/null
+  grep -q 'stories_green|all|stories|up|29|' "$REAL_DIR/metrics.sh"
+}

@@ -49,8 +49,17 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S26 | see the plan run on my two dashboards and the board | at least 5 lines of `revamp/metrics.sh` (comments do not count) read the agent viewer, the Mac dashboard or the board; `dotfiles-mac-dashboard check` passes; `metrics.sh due --days 8` says the last send is 7 days old or less; the daily report receipt has a `dashboards` object with a number `open_gaps` and a `read_at` time under 24 hours old; the board is on, or `decisions.tsv` holds `board-removed`. Due 22 January 2027 |
 | S27 | have 0 open usage gaps | [`usage-gaps.sh`](usage-gaps.sh) reads every row of [`data/usage-gaps.tsv`](data/usage-gaps.tsv) and prints `open_gaps 0`. A row whose command fails, or whose window has too little data, is open. The limits in the table are the ones committed before the first fix, or a decision row explains each change. Due 28 February 2027 (at most 8 open on 8 February) |
 | S28 | know if agentbrew makes my agents better | the newest saved skill score scores at least 3 built-in skills with and without the skill, 3 tries for each case; it shows the gain in points, a 95% interval and pass^3; the grader agrees with a person on 30 answers at 85% or more; a person wrote the labels; the record is 35 days old or less. A score with an unchecked grader is `incomplete`, never green. Due 28 February 2027. See [the score record](#the-s28-score-record) |
+| S29 | spend fewer tokens per merged PR | [Weekly tokens](METRICS.md#tokens-per-merged-pull-request) must be at most 13,000,000 per merge for the week ending 8 February 2027. Missing or stale evidence is incomplete. |
 
 S26 ends inside the plan. S27 and S28 end after the plan's end date of 8 February 2027, on 28 February 2027.
+
+## S29 review
+
+Export `REVAMP_TOKEN_REPOS` before running the story or daily report.
+Both round up to the next whole token. The baseline is about 17 million.
+On 18 January 2027, if the drop is under 10%, switch to one short chat per PR.
+Before accepting savings, compare first reviews requesting changes and red
+gates with the baseline. Neither share may rise by more than 5 percentage points.
 
 ## The S27 gap table
 
@@ -365,21 +374,39 @@ extra lines.
 Run `--dashboards` outside an agent sandbox before each save. It prints the
 `Dashboards` block: a read time, whether both viewers answer
 (`dotfiles-mac-dashboard check`), the open usage gaps
-([`usage-gaps.sh`](usage-gaps.sh)), the secret findings first counted in the
-last 24 hours with their rule and agent names (never a value), and the finished chats open for over 24 hours. A value it cannot
-read is `unknown`, never 0. The open gap total is also `unknown` when a viewer
+([`usage-gaps.sh`](usage-gaps.sh)), the count of new secret findings by rule
+across all agents in the last 24 hours, the finished chats open for over
+24 hours and weekly tokens per merged PR. Unreadable values appear as
+`unknown`, never 0. The open gap total is also `unknown` when a viewer
 does not answer or the session archive cannot be read, because `usage-gaps.sh`
 counts an unreadable gap as open. The block holds no chat text, id or path.
-A finding holds no time, so the first report on a Mac takes its findings as old
-and prints `unknown`. A report sends overdue plan numbers first. It does not run
+
+The reader and G12 check these directories in order and skip empty settings.
+They try `AGENT_VIEWER_DATA_DIR` first, then `AGENTSVIEW_DATA_DIR`,
+then the default archive.
+G12 passes the selected directory under both names to the AgentsView command.
+The reader checks the last 28 days in one read-only snapshot.
+Each nonempty, undeleted session in that window needs a recognized full
+or inline scan stamp. Each finding must match its session stamp.
+A missing, unfamiliar or mismatched stamp, an unreadable archive
+or a busy writer gives `unknown` and leaves first-seen data untouched.
+A sibling lock protects the first-seen file through atomic replacement.
+The first complete report treats existing findings as old and shows
+`unknown` if it found any. Later reports group new definite findings
+by known rule name. Unknown rules appear as `other`. Saved rows accept
+only these same labels. When upgrading AgentsView, compare `SCAN_STAMPS`
+and `RULES` in the reader with the [scanner definitions](https://github.com/kenn-io/agentsview/blob/dc1b0f503b5c21b840b2766154543f9da54ee247/internal/secrets/rules.go)
+for the new release.
+
+A report sends overdue plan numbers first. It does not run
 the suite for that when `bash revamp/metrics.sh can-send` refuses the send, for
 example without telemetry consent. It then prints the reason on stderr and still
 runs `revamp/bin/owner-time snapshot`, because macOS keeps about 28 days of app
-time. When new secret findings are `unknown`, check `agentsview secrets list`
-once.
-For a new finding, read `agentsview secrets list` on this Mac (values stay
-masked), revoke a real key, and put the finding under `Pivots`. When the
-last send of the plan's numbers is over 7 days old, the command first runs
+time. When new secret findings are `unknown`, check the archive and retry
+`--dashboards`. Review new findings privately and revoke any exposed key.
+Put only counts and rule names under `Pivots`. Keep values, masked matches
+and agent names out of the report and receipt. When the last send of the
+plan's numbers is over 7 days old, the command first runs
 `run.sh` and `metrics.sh`, so it can wait in the heavy-run queue.
 
 Set `REVAMP_DAILY_REPORT_URL` once in the settings file below. Before saving,
@@ -407,8 +434,9 @@ Dashboards
 Read 2026-01-31T09:00:00Z
 Viewers answer: yes
 Open usage gaps: 12
-New secret findings: 2 (github-pat from codex 2)
+New secret findings: 2 (github-pat 2)
 Finished chats open over 24 h: 3
+Tokens per merged PR (7 days): 12500000
 Upkeep
 Current metrics and split fixes
 ```

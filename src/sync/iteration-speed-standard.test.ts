@@ -52,7 +52,7 @@ describe("safe iteration standard", () => {
     expect(JSON.stringify(example)).toMatch(/(measure|timing)/i);
   });
 
-  it("adds a safe iteration hint only when the performance brief has data", () => {
+  it("adds the iteration hint only when the brief leaves room for it", () => {
     const dir = mkdtempSync(join(tmpdir(), "iteration-speed-"));
     try {
       const helper = join(dir, "helper.mjs");
@@ -74,6 +74,8 @@ describe("safe iteration standard", () => {
       expect(context).toContain("external state");
       expect(context).toContain("without exposing values");
       expect(context).toContain("required full gate");
+      writeFileSync(helper, 'console.log("Use: " + "測".repeat(315))\n');
+      expect(JSON.parse(call().stdout).hookSpecificOutput.additionalContext).toBe(`Use: ${"測".repeat(315)}`);
       writeFileSync(helper, "");
       expect(call().stdout).toBe("");
     } finally {

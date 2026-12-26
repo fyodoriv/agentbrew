@@ -400,10 +400,12 @@ sys.exit(trial.main(['${command}']))`,
     ).toBe(0);
     expect(at(13, "report").status).toBe(0);
     expect(existsSync(receipt)).toBe(false);
+    writeFileSync(receipt, JSON.stringify({ startedAt, used: 99 }));
     expect(at(14, "report").stdout).toContain("Real uses: 10");
     const complete = { startedAt, days: 14, used: 10 };
     expect(JSON.parse(readFileSync(receipt, "utf-8"))).toEqual(complete);
     rmSync(join(home, ".agent-board/board.db"));
+    expect(at(13, "usage").status).toBe(1);
     expect(at(31, "usage").stdout.trim()).toBe("10 14");
     expect(at(31, "report").stdout).toContain("Real uses: 10");
     writeFileSync(state, JSON.stringify({ startedAt, stoppedAt: "2026-01-14T00:00:00Z" }));
@@ -451,14 +453,15 @@ sys.exit(trial.main(['${command}']))`,
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 start = trial.parse_time('2026-01-01T00:00:00Z')
+end = start + trial.dt.timedelta(days=14)
 barrier = Barrier(2)
 def publish(count):
     barrier.wait()
-    return trial.save_day_14_uses(start, count)
+    return trial.save_day_14_uses(start, end, count)
 with ThreadPoolExecutor(2) as pool:
     values = list(pool.map(publish, [10, 11]))
-assert values[0] == values[1] == trial.day_14_uses(start)
-assert trial.save_day_14_uses(start, 12) == values[0]
+assert values[0] == values[1] == trial.day_14_uses(start, end)
+assert trial.save_day_14_uses(start, end, 12) == values[0]
 print(values[0])`,
     ]);
     expect(result.stderr).toBe("");

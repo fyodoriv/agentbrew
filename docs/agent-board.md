@@ -147,9 +147,16 @@ It prints these numbers for day 7 and day 14. Run it from day 14 through day 30
 to save the completed real-use count. The same receipt is saved when the G24
 measurement runs `trial.py usage` during that window. The receipt stays in
 `~/.config/agentbrew/agent-board/day-14.<trial-start>.json` and holds the trial
-start time and use count. The first completed save stays in place. G24 and the
-report can read it after the posts or database are gone. The rest of the report
-needs the original posts.
+start time, the number of completed days and the confirmed use count.
+The report and G24 publish the first complete result atomically from one
+board snapshot. They keep the count even if it falls below 10.
+
+G24 closes with at least 10 confirmed uses in the first 14 days.
+Both readers check the trial dates and require a receipt for exactly that
+window. If an older receipt lacks the duration, run the report again while
+the full board history is available. After expiry, a missing or invalid
+receipt leaves G24 open. A valid receipt restores only the real-use count.
+The other measures need the original posts.
 
 | Number | How it is counted | Success | Remove |
 |---|---|---|---|

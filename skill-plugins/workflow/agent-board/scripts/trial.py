@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fcntl
 import hashlib
 import http.client
 import json
@@ -21,7 +22,6 @@ import sqlite3
 import statistics
 import subprocess
 import sys
-import tempfile
 import urllib.request
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -466,40 +466,36 @@ def day_14_path(start: dt.datetime) -> Path:
     return trial_dir() / f"day-14.{stamp}.json"
 
 
-def day_14_uses(start: dt.datetime) -> int | None:
+def day_14_uses(start: dt.datetime, end: dt.datetime) -> int | None:
+    if end - start < dt.timedelta(days=USAGE_DAYS):
+        return None
     try:
         data = json.loads(day_14_path(start).read_text())
     except (OSError, ValueError):
         return None
-    if isinstance(data, dict) and data.get("startedAt") == start.isoformat():
-        used = data.get("used")
-        if type(used) is int and used >= 0:
-            return used
+    if not isinstance(data, dict) or data.get("startedAt") != start.isoformat():
+        return None
+    days, used = data.get("days"), data.get("used")
+    if type(days) is int and days == USAGE_DAYS and type(used) is int and used >= 0:
+        return used
     return None
 
 
-def save_day_14_uses(start: dt.datetime, used: int) -> int:
-    saved = day_14_uses(start)
-    if saved is not None:
-        return saved
+def save_day_14_uses(start: dt.datetime, end: dt.datetime, used: int) -> int:
+    if end - start != dt.timedelta(days=USAGE_DAYS):
+        raise BoardError("expected the complete day-14 board window")
     path = day_14_path(start)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8", delete=False) as tmp:
-        pending = Path(tmp.name)
-        try:
-            json.dump({"startedAt": start.isoformat(), "used": used}, tmp)
-            tmp.write("\n")
-            tmp.flush()
-            # Publish the complete receipt only if another writer has not published one.
-            os.link(pending, path)
-        except FileExistsError:
-            pass
-        finally:
-            pending.unlink()
-    saved = day_14_uses(start)
-    if saved is None:
-        raise BoardError("the day-14 receipt is unreadable")
-    return saved
+    # A full read can replace a count without a duration. The first verified
+    # receipt wins even when the report and G24 publish at the same time.
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        saved = day_14_uses(start, end)
+        if saved is not None:
+            return saved
+        receipt = {"startedAt": start.isoformat(), "days": (end - start).days, "used": used}
+        replace_file(path, (json.dumps(receipt) + "\n").encode(), 0o600)
+        return used
 
 
 @contextmanager
@@ -517,26 +513,27 @@ def usage() -> None:
     if not state:
         raise BoardError("no trial start date")
     start = parse_time(state["startedAt"])
-    used = day_14_uses(start)
+    limit = start + dt.timedelta(days=USAGE_DAYS)
+    stop = parse_time(state["stoppedAt"]) if "stoppedAt" in state else limit
+    current = now()
+    used = day_14_uses(start, min(stop, current))
     if used is not None:
         print(used, USAGE_DAYS)
         return
     max_age = dt.timedelta(days=KEEP_DAYS)
-    if now() - start > max_age:
+    if current - start > max_age:
         raise BoardError("the board posts expired before the day-14 use count was saved")
-    limit = start + dt.timedelta(days=USAGE_DAYS)
     with trial_snapshot() as (conn, current):
         if current - start > max_age:
-            used = day_14_uses(start)
+            used = day_14_uses(start, min(stop, current))
             if used is None:
                 raise BoardError("the board posts expired before the day-14 use count was saved")
             print(used, USAGE_DAYS)
             return
-        stop = parse_time(state["stoppedAt"]) if "stoppedAt" in state else current
         end = min(limit, stop, current)
         used = measure(conn, start, end)["used"]
     if end >= limit:
-        used = save_day_14_uses(start, used)
+        used = save_day_14_uses(start, end, used)
     print(used, (end - start).days)
 
 
@@ -554,9 +551,10 @@ def report() -> None:
     start = parse_time(state["startedAt"])
     stop = parse_time(state["stoppedAt"]) if "stoppedAt" in state else None
     max_age = dt.timedelta(days=KEEP_DAYS)
-    expired = now() - start > max_age
+    current = now()
+    expired = current - start > max_age
     missing_db = not expired and not db_path().is_file()
-    saved = day_14_uses(start) if expired or missing_db else None
+    saved = day_14_uses(start, min(stop or current, current)) if expired or missing_db else None
     if missing_db and saved is None:
         raise BoardError("no data yet. Run `agentbrew sync` first.")
     print(f"Agent board, started {start:%Y-%m-%d}" + (f", stopped {stop:%Y-%m-%d}" if stop else ""))
@@ -568,7 +566,8 @@ def report() -> None:
         return
     with trial_snapshot() as (conn, current):
         if current - start > max_age:
-            receipt_report(day_14_uses(start), f"Posts older than {KEEP_DAYS} days are deleted.")
+            saved = day_14_uses(start, min(stop or current, current))
+            receipt_report(saved, f"Posts older than {KEEP_DAYS} days are deleted.")
             return
         secrets = stored_secrets(conn)
         for day in (7, USAGE_DAYS):
@@ -582,7 +581,7 @@ def report() -> None:
             used = values["used"]
             done = end >= limit
             if day == USAGE_DAYS and done:
-                used = save_day_14_uses(start, used)
+                used = save_day_14_uses(start, end, used)
             print(f"\nDay {day}" + ("" if done else " (so far)"))
             print(f"  Useful posts shown at start within a day: {values['shown']}/{values['useful']}")
             print(

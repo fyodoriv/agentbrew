@@ -105,7 +105,7 @@ path when available; do not weaken policy or silently switch to another writer.
 
 ## Upgrade to memory service 14.1.0
 
-The managed daemon and the catalog stdio entry set `MCP_MEMORY_TOOL_PROFILE=full`.
+The managed daemon sets `MCP_MEMORY_TOOL_PROFILE=full`.
 The v14 default groups session tools and omits quarantine and onboarding from
 discovery. Reconnect clients after the upgrade to refresh their tool lists.
 The 14.1.0 pin also includes the dashboard security fix released in 13.6.0.
@@ -123,6 +123,13 @@ Arguments stay the same. Use the name your server advertises. The CLI and
 startup hook try the old name after an explicit unknown-tool answer. Agentbrew
 generates the ChatGPT and Claude Desktop context files from the shared rules
 template, so both get the same instructions.
+
+The catalog stdio entry stays on 12.9.0. To upgrade, use the managed daemon
+and its backup checks. Codex applies deny rules after allow rules. Sync adds
+the new names to the managed Codex entry if its rules need them. An upgrade
+waits while a Codex memory entry has unmatched rules. For a custom entry,
+add the corresponding rules using the table. Restart Codex and run sync again.
+[Codex configuration reference](https://developers.openai.com/codex/config-reference)
 
 Run `agentbrew memory backup` and `agentbrew memory verify-backup` before
 `agentbrew sync`. Sync checks for a fresh verified backup and saves a

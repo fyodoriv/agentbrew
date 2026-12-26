@@ -7,6 +7,7 @@ import { cliError } from "../core/cli-error.js";
 import { buildMcpmClientList } from "../core/mcp-agent-map.js";
 import { extractEnvVars, isEnvVarResolved } from "../mcp/mcp-setup.js";
 import { getSetupInstructions } from "../mcp/mcp-status.js";
+import { MEMORY_MANAGED_SERVER_NAME, MEMORY_STDIO_SPEC } from "../memory/constants.js";
 import { COMMANDS_DIR } from "../paths.js";
 import { requireState } from "../state.js";
 import { delegateMcpClientEdit, delegateMcpInstall, delegateMcpNew, readMcpmServer } from "../sync/mcp-delegate.js";
@@ -168,6 +169,9 @@ export async function installMcpServer(server: CatalogMcpServer): Promise<void> 
   // Bridge to mcpm for the MCP_INTERSECTION_AGENTS mcpm intersection (best-effort).
   bridgeCatalogMcpToMcpm(server);
 
+  if (server.name === MEMORY_MANAGED_SERVER_NAME && server.args?.includes(MEMORY_STDIO_SPEC)) {
+    console.log("Memory over stdio stays on 12.9.0. Use the managed daemon for a backed-up upgrade.");
+  }
   showMcpMissingEnvVars(server);
 }
 

@@ -1962,11 +1962,10 @@ mcp_servers:
   - name: memory
     description: "Local-first semantic memory for agents — SQLite-vec, ONNX embeddings, BM25/vector hybrid retrieval, RRF fusion, and autonomous consolidation."
     command: uvx
-    args: ["--python", "3.13", "--system-certs", "--from", "mcp-memory-service[sqlite]==14.1.0", "--with", "tokenizers==0.23.3", "memory", "server"]
+    args: ["--python", "3.13", "--system-certs", "--from", "mcp-memory-service[sqlite]==12.9.0", "--with", "tokenizers==0.23.3", "memory", "server"]
     env:
       MCP_MEMORY_STORAGE_BACKEND: sqlite_vec
       MCP_HYBRID_FUSION_METHOD: rrf
-      MCP_MEMORY_TOOL_PROFILE: full
     category: memory
     recommended: false
     note: "No API key or cloud service required. For many concurrent agents, run one loopback streamable-HTTP daemon and declare its URL in Agentfile.yaml to avoid duplicate Python/ONNX processes."

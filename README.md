@@ -613,9 +613,9 @@ launchctl's error text and the command that clears a disabled label
 (`launchctl enable gui/<uid>/com.agentbrew.mcp-memory`). State stays enabled,
 so run `agentbrew memory fix` after you clear the block.
 
-New installs use MCP Memory Service 12.9.0 with `tokenizers==0.23.3` and the
+New managed installs use MCP Memory Service 14.1.0 with `tokenizers==0.23.3` and the
 [local-origin security fix](https://github.com/doobidoo/mcp-memory-service/security/advisories/GHSA-8p26-g7wp-65jw).
-A job with an older pin that agentbrew shipped (11.7.0) upgrades on
+A job with an older pin that agentbrew shipped (11.7.0 or 12.9.0) upgrades on
 `agentbrew sync` after `agentbrew memory backup`. Sync saves the old plist,
 restarts the job, then stores, recalls and deletes one synthetic record. When a
 step fails, sync restores the old job. Before the new service starts, sync
@@ -630,6 +630,10 @@ doctor's schema check do not open the database. A job with any other or unreadab
 version, or with other launch settings, stays in place. `memory doctor` names
 the installed and expected pins. The configured `uvx` executable is trusted;
 this check does not verify its contents.
+
+The catalog's stdio install stays on 12.9.0. Use the managed daemon for a
+backed-up upgrade. If Codex has old tool rules, sync waits until the matching
+rules cover both names. Restart Codex after the rules change, then run sync again.
 
 `memory disable` keeps the database. When it removes a verified agentbrew job,
 it records that job's database path, so a later `memory enable` reuses the

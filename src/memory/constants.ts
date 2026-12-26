@@ -1,5 +1,7 @@
 /** Pinned upstream memory service spec for managed installations. */
 export const MEMORY_PINNED_SPEC = "mcp-memory-service[sqlite]==14.1.0" as const;
+/** Stdio installs do not have the managed daemon's backup gate. */
+export const MEMORY_STDIO_SPEC = "mcp-memory-service[sqlite]==12.9.0" as const;
 
 /**
  * Older pins that agentbrew itself shipped. An installed job with one of them
@@ -8,8 +10,16 @@ export const MEMORY_PINNED_SPEC = "mcp-memory-service[sqlite]==14.1.0" as const;
  */
 export const MEMORY_OLDER_PINNED_SPECS: readonly string[] = [
   "mcp-memory-service[sqlite]==11.7.0",
-  "mcp-memory-service[sqlite]==12.9.0",
+  MEMORY_STDIO_SPEC,
 ];
+
+export const MEMORY_LEGACY_TOOL_NAMES = {
+  memory_bootstrap_profile: "get_bootstrap_profile",
+  memory_commit_session: "commit_session_legacy",
+  memory_onboarding_guide: "get_onboarding_guide",
+  memory_quarantine_list: "get_quarantined_memories",
+  memory_quarantine_release: "unquarantine_memory",
+} as const;
 
 /**
  * Python version uvx uses for the memory service. Without a pin, uvx picks the

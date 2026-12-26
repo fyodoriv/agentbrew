@@ -23,6 +23,7 @@ import {
   verifySqliteBackup,
   writeMemoryBackup,
 } from "./backup.js";
+import { codexMemoryToolPolicyBlock } from "./codex-tool-policy.js";
 import {
   MEMORY_AGENT_LABEL,
   MEMORY_BACKUP_MAX_AGE_SEC,
@@ -1087,6 +1088,8 @@ function reconcileDaemonJob(input: {
   }
   const content = buildMemoryDaemonPlist(home, logDir, uvxBin, savedPath);
   if (shape === "older") {
+    const policyBlock = codexMemoryToolPolicyBlock();
+    if (policyBlock) return { blocked: { installed: false, upgradeBlocked: true, reason: policyBlock } };
     return upgradeDaemonJob({ daemonPlist, home, uvxBin, content, wait: input.processWait });
   }
   return { daemon: reconcilePlist(daemonPlist, MEMORY_AGENT_LABEL, content, { required: true }) };

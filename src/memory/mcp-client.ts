@@ -1,6 +1,7 @@
 import { MCP_INTERSECTION_AGENTS } from "../core/mcp-agent-map.js";
 import type { AgentBrewState } from "../types.js";
 import {
+  MEMORY_LEGACY_TOOL_NAMES,
   MEMORY_MANAGED_SERVER_NAME,
   MEMORY_MANAGED_SOURCE,
   MEMORY_MCP_HOST,
@@ -833,15 +834,7 @@ async function allowDuplicateStore(call: Promise<unknown>): Promise<unknown> {
   }
 }
 
-const LEGACY_MEMORY_TOOL_NAMES = {
-  memory_bootstrap_profile: "get_bootstrap_profile",
-  memory_commit_session: "commit_session_legacy",
-  memory_onboarding_guide: "get_onboarding_guide",
-  memory_quarantine_list: "get_quarantined_memories",
-  memory_quarantine_release: "unquarantine_memory",
-} as const;
-
-type RenamedMemoryTool = keyof typeof LEGACY_MEMORY_TOOL_NAMES;
+type RenamedMemoryTool = keyof typeof MEMORY_LEGACY_TOOL_NAMES;
 
 function isUnknownTool(text: string, name: string): boolean {
   const expected = `Unknown tool: ${name}`;
@@ -902,7 +895,7 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
     }
     // An explicit unknown-tool reply means the server never dispatched the call.
     // A timeout or any other ambiguous failure must not retry a write.
-    const legacy = LEGACY_MEMORY_TOOL_NAMES[name];
+    const legacy = MEMORY_LEGACY_TOOL_NAMES[name];
     const result = await post("tools/call", { name: legacy, arguments: args });
     const text = toolResultText(result);
     if (isUnknownTool(text, legacy)) throw new McpToolError(legacy, text);

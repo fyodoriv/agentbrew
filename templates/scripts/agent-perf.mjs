@@ -586,40 +586,37 @@ function testsRunOnHostedCi(cwd) {
 
 const CI_WATCHER = ".claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh";
 
-/** The accepted forms of the installed guards, so the first try passes. Empty when no guard is installed. */
-function allowedForms(cwd, path = "", home = homedir()) {
+/** Shell preflight advice for the installed guards. */
+function shellPreflight(cwd, path = "", home = homedir()) {
   const settings = readSettings(join(home, ".claude", "settings.json"));
   const hooks = settings.disableAllHooks ? "" : JSON.stringify(settings.hooks ?? {});
   const has = (id) => hooks.includes(id);
   const forms = [];
-  if (has("block-local-tests") && testsRunOnHostedCi(cwd)) forms.push("push for CI tests, no npm test/vitest");
+  if (has("block-local-tests") && testsRunOnHostedCi(cwd)) forms.push("push for CI tests");
   const heavy =
     (has("require-heavy-run") || has("bash-hooks")) &&
     path.split(delimiter).some((dir) => dir && existsSync(join(dir, "heavy-run")));
-  if (heavy) forms.push("heavy-run <cmd> for cargo test, builds");
+  if (heavy) forms.push("heavy-run for Cargo tests/builds");
   if (has("detached-start-needs-watch")) forms.push("run_in_background, not nohup/&");
   if (has("background-suite-fail-fast")) {
     forms.push("background tests add --bail=50/--maxfail=50");
     if (existsSync(join(home, CI_WATCHER))) {
       forms.push(
-        `CI wait, background with timeout 2700000, not gh run watch/--watch: bash ~/${CI_WATCHER} <run|pr> --repo OWNER/REPO`,
+        `CI wait: bash ~/${CI_WATCHER} PR --repo OWNER/REPO (background, timeout 2700000)`,
       );
     }
   }
   if (has("no-git-add-all")) forms.push("git add <files>");
   if (has("no-destructive-commands") || has("bash-hooks")) {
-    forms.push("inspect git status and the diff before destructive Git operations and ask the owner before proceeding");
+    forms.push("check git status and diff; ask before destructive Git");
   }
-  return forms.length ? ` A refusal drops the whole command. Use: ${forms.join("; ")}.` : "";
+  return forms.length ? `Shell preflight: Check cwd and input paths. Use session scratch. ${forms.join("; ")}.` : "";
 }
 
-/** At most five lines for an agent at session start. Empty when there is no data. */
+/** At most five lines at session start. Without log rows, show only installed-guard guidance. */
 export function buildBrief(opts, ctx = {}) {
   const report = buildReport({ ...opts, days: 7, all: false }, ctx);
-  const forms = allowedForms(opts.cwd || ctx.cwd || process.cwd(), ctx.path ?? process.env.PATH, ctx.home);
-  const preflight = forms
-    ? `Shell preflight: Check the working folder and the input path before a dependent command. Use an existing path in your own scratch folder.${forms}`
-    : "";
+  const preflight = shellPreflight(opts.cwd || ctx.cwd || process.cwd(), ctx.path ?? process.env.PATH, ctx.home);
   if (report.keys.length === 0 && !report.attempts) return preflight;
   const top = report.topKeys
     .slice(0, 3)

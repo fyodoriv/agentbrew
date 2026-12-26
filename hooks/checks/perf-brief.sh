@@ -8,7 +8,7 @@
 #
 # Gives the agent the 7-day agent time brief for the session's project
 # (`agent-perf.mjs brief`, at most 5 lines) as SessionStart
-# additionalContext. Silent when the perf log has no rows for the project.
+# additionalContext. Without log rows, only installed-guard guidance can appear.
 
 set -uo pipefail
 

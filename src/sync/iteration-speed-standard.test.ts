@@ -11,10 +11,9 @@ describe("safe iteration standard", () => {
   it("delivers the iteration rule through instruction merging", () => {
     const rendered = mergeInstructionsWithManagedSection(read("templates/AGENTS.md"), undefined);
     expect(rendered).toContain("### Fast, safe iterations");
-    expect(rendered).toMatch(/affected checks/i);
-    expect(rendered).toContain("external state");
-    expect(rendered).toContain("without exposing values");
-    expect(rendered).toMatch(/unknown inputs.*full/i);
+    expect(rendered).toContain("`perf-review`");
+    expect(rendered).toContain("During each iteration");
+    expect(rendered).not.toContain("Key reuse to all inputs");
     expect(rendered).toMatch(/required final gate/i);
   });
 

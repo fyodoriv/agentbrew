@@ -148,8 +148,8 @@ describe("lint", () => {
   it.each([
     [8_192, 0, 0],
     [8_193, 0, 1],
-    [27_000, 0, 1],
-    [28_000, 0, 1],
+    [21_370, 0, 1],
+    [21_371, 1, 0],
     [28_001, 1, 0],
     [28_500, 1, 0],
   ])("rates a %i-byte instructions file as %i error(s), %i warning(s)", (bytes, errors, warnings) => {

@@ -149,14 +149,17 @@ function mergeAgentfileMcp(
   state: AgentBrewState,
   authoritative: boolean,
 ): { added: string[]; updated: string[]; removed: string[]; adopted: string[]; declined: string[] } {
-  // A refreshed machine manifest can restore the Playwright shorthand. Keep
-  // the local removal until explicit install clears it, even across refreshes.
   const declinedNames = new Set(state.declinedMcpServers);
   const declined: string[] = [];
-  const resolvedServers = resolveAgentfileMcp(agentfile).filter((server) => {
-    if (!declinedNames.has(server.name)) return true;
-    const browserShorthand = server.name === "playwright" && agentfile.mcp?.includes("playwright");
-    if (authoritative && !browserShorthand) return true;
+  // After resolution the shorthand and a custom definition share a name.
+  // Only the shorthand stays off when a machine manifest restores it.
+  let manifest = agentfile;
+  if (authoritative && declinedNames.has("playwright") && agentfile.mcp?.includes("playwright")) {
+    manifest = { ...agentfile, mcp: agentfile.mcp.filter((entry) => entry !== "playwright") };
+    declined.push("playwright");
+  }
+  const resolvedServers = resolveAgentfileMcp(manifest).filter((server) => {
+    if (authoritative || !declinedNames.has(server.name)) return true;
     declined.push(server.name);
     return false;
   });

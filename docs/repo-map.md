@@ -140,7 +140,8 @@ Hook definitions live in `hooks/manifest.yaml`; executable checks live in `hooks
 
 `agentfile-apply.ts` checks the machine's `declinedMcpServers` before merging
 MCP entries. A removed `playwright` catalog shorthand stays off even when
-an authoritative manifest restores it. Explicit installation clears the removal.
+an authoritative manifest restores it. Filtering before resolution keeps any
+custom definition alongside that shorthand. Explicit installation clears the removal.
 
 Run `npm run dev -- lint` after editing it to validate syntax and catalog shorthands. Use `agentbrew sync --dry-run --agentfile ./Agentfile.yaml` to preview state/skill changes without mutating `state.yaml`, then run `agentbrew sync --agentfile ./Agentfile.yaml` when you intentionally want those repo-local tools deployed. Use [`docs/agent-guide-baseline.md`](agent-guide-baseline.md) when refreshing agent-tool repo guides so Agentfile lifecycle, source ownership, task policy, and verification stay structurally aligned without copy/paste drift.
 

@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import yaml from "js-yaml";
 import { sync as atomicWrite } from "write-file-atomic";
 import { expandHome } from "../utils.js";
 import { type CodexSkill, FINDER, planCodexBudget } from "./codex-skill-budget.js";
@@ -63,6 +64,18 @@ export function configText(home: string) {
   return existsSync(path) ? readFileSync(path, "utf8") : "";
 }
 
+// Codex reports explicit-only commands as enabled even though they consume no prompt rows.
+function usesPrompt(skill: CodexSkill) {
+  const file = join(dirname(skill.path), "agents", "openai.yaml");
+  if (!existsSync(file)) return true;
+  try {
+    const meta = yaml.load(readFileSync(file, "utf8")) as { policy?: { allow_implicit_invocation?: boolean } };
+    return meta?.policy?.allow_implicit_invocation !== false;
+  } catch {
+    return true;
+  }
+}
+
 export async function syncCodexBudget(
   home: string,
   pins: readonly string[],
@@ -72,7 +85,7 @@ export async function syncCodexBudget(
   try {
     const before = configText(home);
     const skills = await codexInventory(home);
-    const plan = planCodexBudget(before, skills, pins);
+    const plan = planCodexBudget(before, skills.filter(usesPrompt), pins);
     if (plan.conflict) warn("Codex owner settings may prevent full descriptions. Check agentbrew doctor.");
     if (plan.plugins && plan.text !== before)
       warn(

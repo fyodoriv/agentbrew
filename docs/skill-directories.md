@@ -11,8 +11,9 @@ Run `agentbrew sync --dry-run` to preview, then `agentbrew sync` to deploy.
 Every skill found by the existing skill scanner is selected, including future
 additions. The scanner uses skill folder basenames, not frontmatter names.
 It scans direct children and `skills/`, with its existing bounded recursive
-fallback when neither layout contains skills. Agent feature limits still apply. Codex and its Orca homes receive up to 24 compatible managed skill links per native directory. Sync prioritizes requested skills, then core workflow skills, then the remaining names in alphabetical order. Use `agentbrew sync --only skills --dry-run --verbose` to see omitted names. The shared vendor-neutral directory and host-installed plugins have separate owners.
-No new renderer or host-specific copy path is used.
+fallback when neither layout contains skills. Agent feature limits still apply. Codex and its Orca homes keep compatible links
+for [on-demand lookup](#codex-skill-selection). The shared directory and
+host-installed plugins have separate owners.
 
 For Codex workers, set `[skills]` with `include_instructions = false` in
 `~/.codex/config.toml` or in a trusted project's `.codex/config.toml`.
@@ -36,7 +37,7 @@ Sync budgets the combined startup list across native, shared, nested, built-in
 and plugin skills. It targets 12,000 characters with room for the finder.
 Pin a skill by listing it early in the Agentfile `skills:` list. Requested
 names take priority, followed by core workflows and then alphabetical order.
-Pins still need to fit. The native link limit above only controls deployment.
+Pins still need to fit.
 
 Sync sets `features.omit_skill_descriptions = false` when unset. It adds marked
 `[[skills.config]]` entries for duplicate and surplus skill files. These switches

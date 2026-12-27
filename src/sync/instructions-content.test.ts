@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -26,6 +27,26 @@ describe("templates/AGENTS.md token budget", () => {
 });
 
 describe("templates/AGENTS.md path lookup", () => {
+  it("skips empty optional files without hiding a failed read", () => {
+    const template = readFileSync(instructionsTemplatePath, "utf8");
+    const rendered = mergeInstructionsWithManagedSection(template, undefined);
+    const guard = '[ -s "$f" ] || continue';
+
+    // Use a known nonempty file and a final empty input in both loops.
+    const loop = (body: string) =>
+      spawnSync("bash", ["-c", `for f in "$@"; do ${body}; done`, "fixture", instructionsTemplatePath, "/dev/null"], {
+        encoding: "utf8",
+        env: { PATH: "/usr/bin:/bin" },
+      });
+    expect(loop('[ -s "$f" ] && echo read').status).toBe(1);
+    expect(rendered).toContain(`\`${guard}\``);
+    expect(rendered).toContain("Propagate read errors");
+    const skipped = loop(`${guard}; echo read`);
+    expect(skipped.status).toBe(0);
+    expect(skipped.stdout).toBe("read\n");
+    expect(loop(`${guard}; cat "$f/missing" || exit $?`).status).toBe(1);
+  });
+
   it("asks agents to look up uncertain paths first", () => {
     const template = readFileSync(instructionsTemplatePath, "utf8");
     expect(mergeInstructionsWithManagedSection(template, undefined)).toContain(

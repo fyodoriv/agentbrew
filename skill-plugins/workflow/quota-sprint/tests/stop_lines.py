@@ -102,7 +102,7 @@ class StopLines(unittest.TestCase):
         self.assertIn("vitest run --bail=1", brief)
         self.assertIn("rustfmt --edition EDITION --config skip_children=true FILE.rs", brief)
         self.assertIn("hosted-only tests and Clippy in CI", brief)
-        self.assertIn("heavy-run cargo test FILTER", brief)
+        self.assertIn("Run heavy-run cargo test FILTER only in the foreground where the repo permits local tests. Otherwise use hosted CI.", brief)
         self.assertNotIn("cargo fmt -- FILE", brief)
 
     def test_a_reused_brief_names_only_the_last_agent(self):

@@ -61,7 +61,7 @@ check_commands() {
   count 'vitest run --bail=1' "$1"
   count 'rustfmt --edition EDITION --config skip_children=true FILE.rs' "$1"
   count 'hosted-only tests and Clippy in CI' "$1"
-  count 'heavy-run cargo test FILTER' "$1"
+  count 'Run heavy-run cargo test FILTER only in the foreground where the repo permits local tests. Otherwise use hosted CI.' "$1"
 }
 count() { [[ $(grep -cF -- "$1" "$CALLS" || true) == "$2" ]]; }
 run plan example/project

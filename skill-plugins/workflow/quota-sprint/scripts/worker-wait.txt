@@ -1,0 +1,1 @@
+Reuse the live job handle. Keep first-failure alerts. When only waiting remains, use one bounded completion wait (prefer at least 5 minutes within tool and task limits). Avoid repeated sleeps and short polls. Never sleep in a foreground loop. Verify target and status on wake. Timeout does not mean completion.

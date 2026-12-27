@@ -51,10 +51,35 @@ and queue status. All weekly wait messages had positive readings. Across
 all tool messages, 683 lacked a positive reading. The narrow match can
 miss waits. A long result and a wait can share the same context.
 
-Next, compare one bounded completion notification with repeated status
-checks on similar jobs. Keep failure alerts and a timeout. Count the
-wait messages and their context again. Output length alone cannot show
-which change saves more tokens.
+### Combining adjacent waits (#2848)
+
+The [quota-sprint worker brief](../skill-plugins/workflow/quota-sprint/scripts/worker-wait.txt)
+asks workers to reuse a live handle. Keep the first-failure alert. A
+deadline or checkpoint can shorten the wait. Verify the target and status
+on wake. This changes guidance for new launches, continuations and generated
+stop-line briefs. It does not change running jobs or host settings.
+
+For a separate baseline, take nondeleted top-level Codex sprint worker
+sessions started 20–26 December 2026 UTC in AgentsView. They had 32,676
+assistant messages with positive input, totaling 6,344,034,097 tokens.
+In session order, group adjacent assistant messages with exactly one
+wait on the same cell or one sleep. Break on any other message, a change
+of kind or cell, missing input, or a requested duration outside 1–300,000 ms.
+Use only counts and durations. Compare handles locally without saving them.
+
+Group requests greedily up to 300,000 ms. Count input after the first
+message in each group as potentially avoidable.
+
+| Class | Calls beyond the first | Input tokens |
+| --- | ---: | ---: |
+| Same cell | 284 | 65,150,976 |
+| Adjacent sleeps | 698 | 202,926,901 |
+
+The same-cell share was 1.03% of input. Sleeps have no handle and may
+serve different jobs. Keep them separate. Neither figure proves savings.
+Compare equivalent worker tasks after rollout, including brief overhead.
+Aim for a 25% relative drop in the same-cell share. Stop on a missed
+failure or a false completion.
 
 ## Run one worker with smaller results
 

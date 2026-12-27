@@ -17,8 +17,9 @@ import { describe, expect, it, vi } from "vitest";
 import { sweepOneTomlConfigForCatalogPins } from "../mcp/catalog-pin-sweep.js";
 import { doctorCodexSkills, measureCodexSkills } from "../measure/codex-skills.js";
 import { syncBoardSandbox } from "./board-sandbox.js";
+import { discoveryHome } from "./codex-discovery.js";
 import { planCodexBudget, previousSettings } from "./codex-skill-budget.js";
-import { applyCodexBudget, codexHome, discoveryHome } from "./codex-skill-inventory.js";
+import { applyCodexBudget, codexHome } from "./codex-skill-inventory.js";
 import { buildDeployTargets } from "./skills-sync.js";
 
 describe("Codex startup", () => {
@@ -98,7 +99,15 @@ describe("Codex configuration ownership", () => {
       mkdirSync(join(source, "skills", "demo"));
       writeFileSync(join(source, "skills", "demo", "SKILL.md"), "demo");
       writeFileSync(join(system, "SKILL.md"), "original");
-      const probe = discoveryHome(source, root);
+      const disabled = join(source, "skills", "demo", "SKILL.md");
+      const probe = discoveryHome(
+        source,
+        root,
+        `[[skills.config]]\npath = ${JSON.stringify(disabled)}\nenabled = false\n`,
+      );
+      expect(parse(readFileSync(join(probe, "config.toml"), "utf8")).skills).toMatchObject({
+        config: [{ path: join(probe, "skills", "demo", "SKILL.md"), enabled: false }],
+      });
       expect(existsSync(join(probe, "skills", ".system"))).toBe(false);
       expect(realpathSync(join(probe, "skills", "demo"))).not.toBe(realpathSync(join(source, "skills", "demo")));
       mkdirSync(join(probe, "skills", ".system"));

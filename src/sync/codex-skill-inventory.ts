@@ -4,49 +4,31 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
-  symlinkSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import yaml from "js-yaml";
 import { sync as atomicWrite } from "write-file-atomic";
 import { withCodexConfigLock } from "../core/codex-config-lock.js";
 import { expandHome } from "../utils.js";
+import { discoveryHome, installedPath } from "./codex-discovery.js";
 import { type CodexSkill, FINDER, planCodexBudget } from "./codex-skill-budget.js";
 
-// Starting Codex refreshes skills/.system even for read-only queries. Give it a
-// disposable directory for the duration of the query. Native discovery resolves
-// links to their original paths, which keeps file-level exclusions effective.
-export function discoveryHome(home: string, scratch: string) {
-  const probe = join(scratch, "probe");
-  const skills = join(home, "skills");
-  mkdirSync(join(probe, "skills"), { recursive: true, mode: 0o700 });
-  writeFileSync(join(probe, "config.toml"), configText(home), { mode: 0o600 });
-  for (const name of existsSync(skills) ? readdirSync(skills) : []) {
-    if (name !== ".system") symlinkSync(join(skills, name), join(probe, "skills", name));
-  }
-  const cache = join(home, "plugins", "cache");
-  if (existsSync(cache)) {
-    mkdirSync(join(probe, "plugins"));
-    symlinkSync(cache, join(probe, "plugins", "cache"), "dir");
-  }
-  return probe;
-}
-
 // Query an empty workspace so a repository cannot change user-wide preferences.
-export async function codexInventory(home: string): Promise<CodexSkill[]> {
+async function discover(home: string): Promise<CodexSkill[]> {
   const cwd = mkdtempSync(join(tmpdir(), "agentbrew-skills-"));
   try {
-    const probe = discoveryHome(home, cwd);
+    const probe = discoveryHome(home, cwd, configText(home));
     const inventory = await new Promise<CodexSkill[]>((resolve, reject) => {
       const child = spawn("codex", ["app-server"], {
         cwd,
-        env: { ...process.env, CODEX_HOME: probe },
+        env: { ...process.env, HOME: dirname(probe), CODEX_HOME: probe },
         stdio: ["pipe", "pipe", "ignore"],
         timeout: 10000,
       });
@@ -76,14 +58,23 @@ export async function codexInventory(home: string): Promise<CodexSkill[]> {
       });
       send(0, "initialize", { clientInfo: { name: "agentbrew", version: "1" } });
     });
-    return inventory.map((skill) =>
-      skill.scope === "system" && skill.path.startsWith(probe + sep)
-        ? { ...skill, path: join(home, skill.path.slice(probe.length)) }
-        : skill,
-    );
+    return inventory.flatMap((skill) => {
+      const file = installedPath(skill.path, home, probe);
+      if (statSync(file, { throwIfNoEntry: false })?.isFile()) {
+        return [{ ...skill, path: skill.scope === "system" ? file : realpathSync(file) }];
+      }
+      // A fresh install still needs room for built-ins on its first real startup.
+      return skill.scope === "system" ? [{ ...skill, path: "" }] : [];
+    });
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
+}
+
+export async function codexInventory(home: string) {
+  return (await discover(home)).filter(
+    (skill) => skill.path && statSync(skill.path, { throwIfNoEntry: false })?.isFile(),
+  );
 }
 
 const finder = `---
@@ -102,6 +93,7 @@ export function configText(home: string) {
 
 // Codex reports explicit-only commands as enabled even though they consume no prompt rows.
 function usesPrompt(skill: CodexSkill) {
+  if (!skill.path) return true;
   const file = join(dirname(skill.path), "agents", "openai.yaml");
   if (!existsSync(file)) return true;
   try {
@@ -119,7 +111,7 @@ export async function syncCodexBudget(
   warn: (message: string) => void,
 ) {
   try {
-    const skills = await codexInventory(home);
+    const skills = await discover(home);
     applyCodexBudget(home, skills.filter(usesPrompt), pins, dryRun, warn);
   } catch {
     warn("Could not apply the Codex skill budget. Check Codex availability, config.toml and finder ownership.");

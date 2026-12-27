@@ -2,8 +2,9 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
+import { discoveryHome } from "../sync/codex-discovery.js";
 import { CHARACTER_LIMIT, type CodexSkill, previousSettings } from "../sync/codex-skill-budget.js";
-import { codexHome, codexInventory, configText, discoveryHome } from "../sync/codex-skill-inventory.js";
+import { codexHome, codexInventory, configText } from "../sync/codex-skill-inventory.js";
 import { expandHome } from "../utils.js";
 
 function sourceLabel(skill: CodexSkill, home: string) {
@@ -59,7 +60,7 @@ export async function doctorCodexSkills(find?: string) {
       timeout: 10000,
       maxBuffer: 16 * 1024 * 1024,
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, CODEX_HOME: discoveryHome(home, cwd) },
+      env: { ...process.env, HOME: cwd, CODEX_HOME: discoveryHome(home, cwd, configText(home)) },
     });
     const messages: { content?: { text?: string }[] }[] = JSON.parse(raw);
     const prompt = messages

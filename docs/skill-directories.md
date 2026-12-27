@@ -33,8 +33,10 @@ all-folder declaration restores the older source's selection unchanged.
 
 ## Codex skill selection
 
-Sync and doctor run discovery in a temporary Codex directory so a refresh of
-built-in skills leaves installed files alone.
+Sync and doctor copy skill and plugin metadata into a temporary directory.
+An interrupted probe cannot write through links to the installed files.
+Lookup returns only installed files. On a fresh setup, sync reserves space
+for built-ins before Codex installs them.
 Sync budgets the combined startup list across native, shared, nested, built-in
 and plugin skills. It targets 12,000 characters with room for the finder.
 Pin a skill by listing it early in the Agentfile `skills:` list. Requested

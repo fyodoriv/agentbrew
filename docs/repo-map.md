@@ -147,8 +147,10 @@ Run `npm run dev -- lint` after editing it to validate syntax and catalog shorth
 
 ### Skill Sources
 
-After link deployment, `skills-sync.ts` queries Codex `skills/list` in an empty
-directory. `codex-skill-budget.ts` ranks the combined inventory for each Codex
+After link deployment, `skills-sync.ts` queries Codex `skills/list` in a temporary
+directory. `codex-discovery.ts` copies discovery metadata and maps file switches
+to the copies. Lookup checks the installed paths after discovery.
+`codex-skill-budget.ts` ranks the combined inventory for each Codex
 configuration. `codex-skill-inventory.ts` writes the finder and config entries.
 The doctor measures the rendered prompt separately in `measure/codex-skills.ts`.
 

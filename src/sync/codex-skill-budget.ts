@@ -37,11 +37,19 @@ export function previousSettings(text: string) {
 function showDescriptions(text: string, settings: Settings, eol: string) {
   if (settings.features?.omit_skill_descriptions !== undefined) return text;
   const line = "omit_skill_descriptions = false # agentbrew skill descriptions";
-  const table = parseTOML(text).body[0].body.find(
+  const entries = parseTOML(text).body[0].body;
+  const table = entries.find(
     (t) => t.type === "TOMLTable" && t.resolvedKey.length === 1 && t.resolvedKey[0] === "features",
   );
   if (!table) {
-    if (settings.features) return `features.${line}${eol}${text}`;
+    if (settings.features) {
+      // Dotted keys belong before the first table, after any opening lines.
+      const firstTable = entries.find((entry) => entry.type === "TOMLTable");
+      const at = firstTable ? text.lastIndexOf("\n", firstTable.range[0]) + 1 : text.length;
+      const prefix = text.slice(0, at);
+      const gap = prefix.endsWith("\n") ? "" : eol;
+      return `${prefix}${gap}features.${line}${eol}${text.slice(at)}`;
+    }
     const gap = text && !text.endsWith("\n") ? eol : "";
     return `${text}${gap}[features]${eol}${line}${eol}`;
   }

@@ -92,6 +92,8 @@ done
 
 touch "$RUN_GOAL_STATE_DIR/s1.contract.md"
 expect "waiting on CI with nothing in the background blocks" 2 "$(run s1 "$WAIT")"
+expect "the idle wait logs its block only in the fixture folder" 1 \
+  "$(jq -s '[.[] | select(.hookId == "goal-wait-needs-background" and .sessionId == "s1" and .decision == "block")] | length' "$ROOT/decisions.jsonl")"
 expect "the first block is counted" 1 "$(blocks s1)"
 expect "a second identical Stop blocks again" 2 "$(run s1 "$WAIT")"
 expect "after two blocks the hook gives up" 0 "$(run s1 "$WAIT")"

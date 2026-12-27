@@ -233,6 +233,10 @@ describe("hosted workflows", () => {
     expect(binaries.strategy?.["fail-fast"]).toBe(false);
     const targets = binaries.strategy?.matrix.include.map((entry) => entry.target);
     expect(targets).toEqual(PLATFORMS.map((platform: { target: string }) => platform.target));
+    // Both platforms build on Linux, so a release never waits for a Mac runner.
+    expect(binaries.strategy?.matrix.include.map((entry) => entry.runner)).toEqual(["ubuntu-latest", "ubuntu-latest"]);
+    const crossTools = binaries.steps.find((step) => step.run?.includes("install-mac-cross-tools.sh"));
+    expect(crossTools?.if).toBe("endsWith(matrix.target, '-apple-darwin')");
     const build =
       binaries.steps.find((step) => step.name === "Build the archive and attach it to the release")?.run ?? "";
     // The formula pins the published bytes, so a rerun never replaces a
@@ -355,35 +359,36 @@ describe("hosted workflows", () => {
     }
   });
 
-  it("runs every macOS job from the nightly workflow, plus one release build", () => {
+  it("runs every macOS job from the nightly workflow", () => {
     // The rerun watcher names macOS in a script path but runs on Linux and
     // holds no macOS slot; it is pinned separately above.
     const macos = workflows
       .filter(({ name, text }) => name !== RERUN_WATCHER && /macos-/.test(codeLines(text).join("\n")))
       .map(({ name }) => name);
-    // A new macOS job is a decision: add it here with its reason.
-    expect(macos).toEqual(["macos-nightly.yml", RELEASE]);
-    // The release builds the arm64 agentbrew-hook archive on macOS, because
-    // the build script runs the binary. It is one short job per release, and
-    // the release workflow never starts on the pull-request or push path.
-    const release = load(workflows.find((w) => w.name === RELEASE)?.text ?? "") as {
-      on: Record<string, unknown>;
-      jobs: Record<string, Record<string, unknown>>;
-    };
-    expect(Object.keys(release.on)).toEqual(["workflow_run", "workflow_dispatch"]);
-    const withMacos = Object.entries(release.jobs)
-      .filter(([, job]) => /macos/i.test(JSON.stringify(job)))
-      .map(([id]) => id);
-    expect(withMacos).toEqual(["hook-binaries"]);
-    const runners = JSON.stringify(release.jobs["hook-binaries"]).match(/macos-[\w.-]+/g);
-    expect(runners).toEqual(["macos-latest"]);
+    // A new macOS job is a decision: add it here with its reason. A release
+    // needs no Mac runner: it cross-builds the Apple silicon file on Linux.
+    expect(macos).toEqual(["macos-nightly.yml"]);
+  });
+
+  it("runs the Linux-built Apple silicon hook file on a real Mac each night", () => {
+    type Job = { "runs-on": string; needs?: string[]; steps: { run?: string }[] };
+    const text = workflows.find((workflow) => workflow.name === "macos-nightly.yml")?.text ?? "";
+    const { jobs } = load(text) as { jobs: Record<string, Job> };
+    const build = jobs["hook-mac-build"] as Job;
+    const run = jobs["hook-mac-run"] as Job;
+    expect(build["runs-on"]).toBe("ubuntu-latest");
+    expect(build.steps.map((step) => step.run).join("\n")).toContain("build-agentbrew-hook.sh");
+    expect(run["runs-on"]).toBe("macos-latest");
+    expect(run.needs).toEqual(["verify", "revamp-controls", "hook-mac-build"]);
+    const commands = run.steps.map((step) => step.run).join("\n");
+    expect(commands).toContain("codesign --verify");
+    expect(commands).toContain("--version");
   });
 
   // GitHub Free runs at most 5 macOS jobs at once for the whole account, and
   // agentbrew, careerbrew and dotfiles share them (#2233). This repo holds at
-  // most 2: the nightly runs its macOS jobs one after another, and the release
-  // adds one short build.
-  it("keeps this repo within 2 of the account's 5 macOS slots", () => {
+  // most 1: the nightly runs its macOS jobs one after another.
+  it("keeps this repo within 1 of the account's 5 macOS slots", () => {
     type Job = { "runs-on"?: string; needs?: string | string[]; strategy?: Record<string, unknown> };
     type Workflow = {
       on: Record<string, unknown>;
@@ -394,13 +399,8 @@ describe("hosted workflows", () => {
       .map(({ name, text }) => ({ name, workflow: load(text) as Workflow }))
       // The rerun watcher holds no macOS slot: it reruns one from Linux.
       .filter(({ name, workflow }) => name !== RERUN_WATCHER && /macos/i.test(JSON.stringify(workflow.jobs)));
-    expect(macos.map(({ name }) => name)).toEqual(["macos-nightly.yml", RELEASE]);
+    expect(macos.map(({ name }) => name)).toEqual(["macos-nightly.yml"]);
     for (const { name, workflow } of macos) {
-      if (name === RELEASE) {
-        // A release must complete before another release starts on the same ref.
-        expect(workflow.concurrency?.group, name).toMatch(/github\.workflow.*github\.ref/);
-        expect(workflow.concurrency?.["cancel-in-progress"], name).toBe(false);
-      }
       // A macOS matrix takes at most 2 slots per run.
       for (const [id, job] of Object.entries(workflow.jobs)) {
         if (!/macos/i.test(JSON.stringify(job.strategy ?? {}))) continue;

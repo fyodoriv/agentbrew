@@ -4,6 +4,7 @@ import semver from "semver";
 import { sync as writeFileSync } from "write-file-atomic";
 import { type CatalogMcpServer, loadCatalog } from "../catalog/types.js";
 import { loadAgentDefinitions } from "../core/agents.js";
+import { withCodexConfigLock } from "../core/codex-config-lock.js";
 import { logSkipped } from "../core/logger.js";
 import type { AgentConfig, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
@@ -362,37 +363,48 @@ export function sweepOneTomlConfigForCatalogPins(
   serverNames?: ReadonlySet<string>,
 ): { fixedCount: number; findings: CatalogPinFinding[] } {
   if (!existsSync(path)) return { fixedCount: 0, findings: [] };
-  const pins = getCatalogPins();
   const findings: CatalogPinFinding[] = [];
+  const update = () => updateTomlPins(path, mcpKey, dryRun, serverNames, findings);
   try {
-    const before = readFileSync(path, "utf-8");
-    const servers = parse(before)[mcpKey];
-    if (!isRecord(servers)) return { fixedCount: 0, findings };
-    const changes = new Map<string, TomlArgPin[]>();
-    for (const [name, entry] of Object.entries(servers)) {
-      if (!isRecord(entry) || (serverNames && !serverNames.has(name))) continue;
-      const shape = getCommandShape(entry);
-      if (!shape) continue;
-      const pinsForServer = findLaunchPins(shape, pins);
-      if (!pinsForServer.length) continue;
-      changes.set(
-        name,
-        pinsForServer.map(({ index, from, to }) => ({
-          field: shape.tomlArgsKey,
-          index: index + shape.tomlArgsOffset,
-          from,
-          to,
-        })),
-      );
-      findings.push(...pinsForServer.map(({ from, to }) => ({ path: `${mcpKey}.${name}`, from, to })));
-    }
-    if (dryRun || !changes.size) return { fixedCount: 0, findings };
-    writeFileSync(path, pinTomlServerArgs(before, mcpKey, changes), "utf-8");
-    return { fixedCount: findings.length, findings };
+    return dryRun ? update() : withCodexConfigLock(path, update);
   } catch (e) {
     logSkipped("mcp/catalog-pin-sweep/toml", e);
     return { fixedCount: 0, findings };
   }
+}
+
+function updateTomlPins(
+  path: string,
+  mcpKey: string,
+  dryRun: boolean,
+  serverNames: ReadonlySet<string> | undefined,
+  findings: CatalogPinFinding[],
+) {
+  const pins = getCatalogPins();
+  const before = readFileSync(path, "utf-8");
+  const servers = parse(before)[mcpKey];
+  if (!isRecord(servers)) return { fixedCount: 0, findings };
+  const changes = new Map<string, TomlArgPin[]>();
+  for (const [name, entry] of Object.entries(servers)) {
+    if (!isRecord(entry) || (serverNames && !serverNames.has(name))) continue;
+    const shape = getCommandShape(entry);
+    if (!shape) continue;
+    const pinsForServer = findLaunchPins(shape, pins);
+    if (!pinsForServer.length) continue;
+    changes.set(
+      name,
+      pinsForServer.map(({ index, from, to }) => ({
+        field: shape.tomlArgsKey,
+        index: index + shape.tomlArgsOffset,
+        from,
+        to,
+      })),
+    );
+    findings.push(...pinsForServer.map(({ from, to }) => ({ path: `${mcpKey}.${name}`, from, to })));
+  }
+  if (dryRun || !changes.size) return { fixedCount: 0, findings };
+  writeFileSync(path, pinTomlServerArgs(before, mcpKey, changes), "utf-8");
+  return { fixedCount: findings.length, findings };
 }
 
 export function sweepCatalogPins(options: CatalogPinSweepOptions = {}): CatalogPinFileResult[] {

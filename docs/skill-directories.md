@@ -44,7 +44,9 @@ Sync sets `features.omit_skill_descriptions = false` when unset. It adds marked
 disable direct invocation. Plugin files stay in place. Ask `$agentbrew-find-skill`
 for the exact name or run `agentbrew doctor --find <name>` to locate its instructions.
 Sync includes the active `CODEX_HOME` and skips aliases of a directory it already
-handles. Agentbrew locks each config while applying skill, model or MCP edits.
+handles. Agentbrew locks each config while applying skill, model, board or MCP edits.
+Catalog updates and snapshot restores use the same lock. Restoring a snapshot
+still replaces the file with the saved version.
 The lock file stays beside the config. Closing the descriptor releases the lock.
 If you edit a generated path, sync keeps that entry as yours.
 Hand-written choices win, even when they prevent the list from fitting.

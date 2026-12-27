@@ -11,6 +11,7 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import TOML from "@iarna/toml";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
+import { withCodexConfigLock } from "../core/codex-config-lock.js";
 import { existingText, jsonTextFor } from "../core/json-text-edit.js";
 import { logSkipped } from "../core/logger.js";
 import type { Manifest } from "../manifest.js";
@@ -142,8 +143,8 @@ function syncOne(
   target: BoardSandboxTarget,
   state: { active: boolean; folder: string; added: boolean; dryRun: boolean },
 ): BoardSandboxAction {
-  const { active, folder, added, dryRun } = state;
-  try {
+  const update = (): BoardSandboxAction => {
+    const { active, folder, added, dryRun } = state;
     const text = existsSync(target.path) ? readFileSync(target.path, "utf-8") : "";
     const next =
       target.kind === "claude" ? editClaude(text, target.path, folder, active) : editCodex(text, folder, active);
@@ -152,6 +153,9 @@ function syncOne(
     if (active && added) return "kept-user";
     if (!dryRun) writeFileAtomicSync(target.path, next, "utf-8");
     return active ? "added" : "removed";
+  };
+  try {
+    return target.kind === "codex" && !state.dryRun ? withCodexConfigLock(target.path, update) : update();
   } catch (e) {
     logSkipped("sync/board-sandbox/edit", e);
     return "skipped";

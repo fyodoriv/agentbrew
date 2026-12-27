@@ -176,7 +176,9 @@ describe("daily report dashboards block", () => {
     const review = ["github-pat", "claude", day, "1"];
     const command = (...args: string[]) => t.run("read-report.py", args);
     expect(command("--secret-gap").stdout.trim()).toBe("1 2");
-    expect(command("--secret-review").stdout).toContain("1 possible secrets in chat history");
+    const listed = command("--secret-review");
+    expect(listed.stdout).toContain("1 possible secret in chat history");
+    expect(listed.stdout + listed.stderr).not.toMatch(/PRIVATE chat text|private-session-id|\/private\/path/);
     expect(command("--secret-mark", "false", ...review.slice(0, -1), "2").status).toBe(1);
     expect(command("--secret-mark", "seen", ...review).status).toBe(0);
     expect(command("--secret-gap").stdout.trim()).toBe("1 2");

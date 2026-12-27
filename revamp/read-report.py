@@ -75,6 +75,7 @@ RULES = frozenset((
     "pypi-token", "huggingface-token", "sendgrid-key", "github-pat", "slack-token",
     "stripe-secret", "google-api-key", "private-key-block",
 ))
+SECRET_AGENTS = frozenset(("claude", "codex", "opencode", "aider", "cursor", "gemini", "pi"))
 SCAN_STAMPS = (
     "bd4c273e0d48a52d630b8c3c270b5444891b447cd47d31ae979935e5c0810a93",
     "e4715ff25317b20625ffe3e81eac4181eb48ac9361eb007753966863e900bb14",
@@ -159,6 +160,145 @@ def usage_gaps(data_dir):
     return total, values
 
 
+def viewer_dir():
+    home = Path(os.getenv("REVAMP_HOME") or Path.home())
+    override = os.getenv("AGENT_VIEWER_DATA_DIR") or os.getenv("AGENTSVIEW_DATA_DIR")
+    return Path(override or home / ".agentsview").resolve()
+
+
+def triage_path():
+    return receipt_path().with_name("secret-triage.json")
+
+
+def read_triage(path):
+    if not path.exists():
+        return {}
+    marks = json.loads(path.read_text())
+    if not isinstance(marks, dict) or any(
+        not re.fullmatch(r"[0-9a-f]{64}", key) or value not in ("seen", "false")
+        for key, value in marks.items()
+    ):
+        raise ValueError("invalid local review state")
+    return marks
+
+
+def review_key(archive, coords, stamp, revision):
+    # These are finding coordinates, not a hash of a credential. Bind marks
+    # to the archive, scan rules and transcript revision.
+    return hashlib.sha256(json.dumps([str(archive), *coords, stamp, revision]).encode()).hexdigest()
+
+
+def redacted_pages(data_dir, since):
+    env = {**os.environ, "AGENT_VIEWER_DATA_DIR": str(data_dir), "AGENTSVIEW_DATA_DIR": str(data_dir)}
+    cursor = 0
+    while True:
+        result = subprocess.run(
+            ["agentsview", "secrets", "list", "--json", "--limit", "500", "--date-from", since,
+             "--cursor", str(cursor)],
+            env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, check=True, timeout=20,
+        )
+        page = json.loads(result.stdout)
+        findings = page["findings"]
+        if findings is not None and not isinstance(findings, list):
+            raise ValueError("invalid finding page")
+        for finding in findings or ():
+            # Keep coordinates only. No masked matches, spans, paths or excerpts.
+            coords = tuple(finding.get(field) for field in (
+                "session_id", "rule_name", "location_kind", "message_ordinal",
+                "call_index", "event_index", "match_index",
+            ))
+            yield coords, finding.get("rules_version")
+        next_cursor = page.get("next_cursor", 0)
+        if next_cursor == 0:
+            return
+        if type(next_cursor) is not int or next_cursor <= cursor:
+            raise ValueError("invalid finding cursor")
+        cursor = next_cursor
+
+
+def open_secret_findings(data_dir, now, marks):
+    archive = data_dir / "sessions.db"
+    since = (now - datetime.timedelta(days=FINDING_DAYS)).strftime("%Y-%m-%d")
+    open_findings = {}
+    with closing(sqlite3.connect(archive.as_uri() + "?mode=ro", uri=True, timeout=20)) as db:
+        db.execute("BEGIN")
+        fresh, volume = db.execute("""
+            SELECT julianday('now') - julianday(max(started_at)) <= 1,
+                   count(CASE WHEN started_at >= strftime('%Y-%m-%dT%H:%M:%SZ','now','-28 days') THEN 1 END)
+            FROM sessions
+        """).fetchone()
+        if not fresh:
+            raise ValueError("stale viewer archive")
+        for coords, listed_stamp in redacted_pages(data_dir, since):
+            row = db.execute("""
+                SELECT date(coalesce(nullif(s.started_at, ''), s.created_at)), s.agent,
+                       f.rules_version, s.transcript_revision
+                FROM sessions s JOIN secret_findings f ON f.session_id = s.id
+                WHERE s.deleted_at IS NULL AND f.confidence = 'definite' AND f.session_id = ?
+                  AND f.rule_name = ? AND f.location_kind = ? AND f.message_ordinal = ?
+                  AND f.call_index IS ? AND f.event_index IS ? AND f.match_index = ?
+                  AND (? IS NULL OR f.rules_version = ?)
+            """, (*coords, listed_stamp, listed_stamp)).fetchone()
+            if row is None:
+                raise ValueError("finding changed while reading")
+            day, agent, stamp, revision = row
+            date = datetime.date.fromisoformat(day)
+            key = review_key(archive, coords, stamp, revision)
+            if marks.get(key) != "false":
+                open_findings[key] = (coords[1] if coords[1] in RULES else "other",
+                                      agent if agent in SECRET_AGENTS else "other", date)
+    return open_findings, volume
+
+
+def secret_reminder(count):
+    noun = "secret" if count == 1 else "secrets"
+    return (f"{count} possible {noun} in chat history. Replace the credential, then mark it as seen. "
+            "Mark a confirmed false match as false. Run python3 revamp/read-report.py --secret-review for the steps.")
+
+
+def secrets_command(args):
+    path = triage_path()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    try:
+        if args[0] == "--secret-mark":
+            action, rule, agent, day, number = args[1:]
+            date, expected = datetime.date.fromisoformat(day), int(number)
+            if action not in ("seen", "false") or rule not in RULES or agent not in SECRET_AGENTS or expected < 1:
+                raise ValueError("invalid review")
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with path.with_suffix(".lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                marks = read_triage(path)
+                findings, _ = open_secret_findings(viewer_dir(), now, marks)
+                keys = [key for key, group in findings.items() if group == (rule, agent, date)]
+                if len(keys) != expected:
+                    print("Finding count changed. Run --secret-review again before marking.", file=sys.stderr)
+                    return 1
+                marks.update(dict.fromkeys(keys, action))
+                with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
+                    json.dump(marks, out)
+                os.replace(out.name, path)
+            print(f"Marked {expected} findings as {action}.")
+        else:
+            marks = read_triage(path)
+            findings, volume = open_secret_findings(viewer_dir(), now, marks)
+            if args[0] == "--secret-gap":
+                print(len(findings), volume)
+            else:
+                print(secret_reminder(len(findings)) if findings else "0 possible secrets in chat history.")
+                for key, (rule, agent, date) in sorted(findings.items(), key=lambda item: item[1]):
+                    seen = "yes" if marks.get(key) == "seen" else "no"
+                    print(f"{rule} from {agent}, {date}, {(now.date() - date).days} days old, seen {seen}.")
+                if findings:
+                    print("For a reviewed group, run python3 revamp/read-report.py "
+                          "--secret-mark seen|false RULE AGENT DATE COUNT. Use the number of matching findings.")
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
+        print("Secret findings unavailable. Check the local viewer, then retry.", file=sys.stderr)
+        return 1
+    return 0
+
+
 def scanned_findings(since, archive):
     """Check coverage and read only finding coordinates in one archive snapshot."""
     # Match the scanner's date fallback and exclusion of empty or deleted sessions.
@@ -175,15 +315,18 @@ def scanned_findings(since, archive):
         if not complete:
             return None
         current = {}
+        marks = read_triage(triage_path())
         for row in db.execute(f"""
             SELECT f.session_id, f.rule_name, f.location_kind, f.message_ordinal,
                    f.call_index, f.event_index, f.match_index, f.rules_version,
-                   s.secrets_rules_version
+                   s.secrets_rules_version, s.transcript_revision
             FROM secret_findings f JOIN sessions s ON s.id = f.session_id
             WHERE {window} AND f.confidence = 'definite'
         """, (since,)):
-            if row[-2] != row[-1]:
+            if row[7] != row[8]:
                 return None
+            if marks.get(review_key(archive, row[:7], row[7], row[9])) == "false":
+                continue
             digest = hashlib.sha256(json.dumps(row[:7]).encode()).hexdigest()
             current[digest] = row[1] if row[1] in RULES else "other"
         return current
@@ -243,9 +386,7 @@ def dashboards():
     send_overdue_numbers()
     viewers = {0: 1, 1: 0}.get(quiet(["dotfiles-mac-dashboard", "check"], timeout=60).returncode)
     # Resolve before usage-gaps.sh changes directory so relative overrides agree.
-    home = Path(os.getenv("REVAMP_HOME") or Path.home())
-    override = os.getenv("AGENT_VIEWER_DATA_DIR") or os.getenv("AGENTSVIEW_DATA_DIR")
-    data_dir = Path(override or home / ".agentsview").absolute()
+    data_dir = viewer_dir()
     total, values = usage_gaps(data_dir)
     now = datetime.datetime.now(datetime.timezone.utc)
     # G12 cannot be read from a stale archive; a count from it would read low.
@@ -260,6 +401,8 @@ def dashboards():
     )
     if count is None:
         print("read-report: new secret findings are unknown; check the archive and retry --dashboards", file=sys.stderr)
+    if values.get("G12", 0) > 0:
+        print(secret_reminder(values["G12"]), file=sys.stderr)
     print("Dashboards")
     print(f"Read {now.strftime(TIME_FORMAT)}")
     for key, label in DASHBOARD_ROWS:
@@ -364,6 +507,8 @@ def read(url):
 
 def main(argv):
     try:
+        if argv[1:] in (["--secret-review"], ["--secret-gap"]) or argv[1:2] == ["--secret-mark"]:
+            return secrets_command(argv[1:])
         if argv[1:] == ["--dashboards"]:
             dashboards()
         elif len(argv) in (3, 4) and argv[1] == "--saved":

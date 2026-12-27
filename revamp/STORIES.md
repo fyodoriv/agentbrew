@@ -406,6 +406,13 @@ only these same labels. When upgrading AgentsView, compare `SCAN_STAMPS`
 and `RULES` in the reader with the [scanner definitions](https://github.com/kenn-io/agentsview/blob/dc1b0f503b5c21b840b2766154543f9da54ee247/internal/secrets/rules.go)
 for the new release.
 
+The existing daily `--dashboards` command prints an owner reminder to
+standard error when any possible secrets remain in the 28-day window.
+The published block still contains only its defined counts and rule kinds.
+Bring the reminder to the owner during the daily check.
+Use the local [secret review steps](../docs/observability.md#review-secret-findings-locally)
+to replace a credential, acknowledge it, or mark a confirmed false match.
+
 A report sends overdue plan numbers first. It does not run
 the suite for that when `bash revamp/metrics.sh can-send` refuses the send, for
 example without telemetry consent. It then prints the reason on stderr and still

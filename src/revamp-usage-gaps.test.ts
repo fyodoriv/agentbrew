@@ -161,6 +161,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       "memory-at-start.py",
       "tool-failures.py",
       "skill-retirement.py",
+      "read-report.py",
       "data/usage-gaps.tsv",
     ]) {
       cpSync(join(REVAMP, file), join(root, "revamp", file));

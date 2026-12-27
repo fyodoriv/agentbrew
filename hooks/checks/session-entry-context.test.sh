@@ -179,4 +179,3 @@ size_file "$fixture/repo/AGENTS.md" 20000
 size_file "$fixture/repo/nested/AGENTS.md" 20000
 [ "$(warned)" = "Codex reads only 32768 bytes of rules; this repo's are 40000. $repair" ]
 printf '%s\n' 'session-entry-context: registered cases passed'
-

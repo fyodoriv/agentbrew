@@ -2496,6 +2496,77 @@ personal_maintenance_receipts() {
   [ "$status" -eq 1 ]; [[ "$output" == *"org.git-scm.git.weekly"* ]]
 }
 
+named_start_fixture() {
+  label=com.dotfiles.pmset-drift-watch
+  start="$DOTFILES/launchagents/bin/dotfiles-pmset-drift-watch"
+  plist="$HOME_DIR/Library/LaunchAgents/$label.plist"
+  mkdir -p "$DOTFILES/launchagents/bin"
+  printf '%s\n' '#!/bin/sh' 'exec "$@"' >"$start"
+  chmod +x "$start"
+  git -C "$DOTFILES" add launchagents/bin/dotfiles-pmset-drift-watch
+  plist_job "$plist" "$label" /watch "$start" /bin/bash /job
+  load_job "$label" "$start" /bin/bash /job
+}
+
+@test "X08 accepts a tracked named start in both argument lists" {
+  named_start_fixture
+  run job_matches "$label" /watch "/bin/bash /job"
+  [ "$status" -eq 0 ]
+}
+
+@test "X08 rejects another tracked start path and an untracked start" {
+  named_start_fixture
+  cp "$start" "$start-other"
+  git -C "$DOTFILES" add launchagents/bin/dotfiles-pmset-drift-watch-other
+  load_job "$label" "$start-other" /bin/bash /job
+  run job_matches "$label" /watch "/bin/bash /job"
+  [ "$status" -eq 1 ]; [[ "$output" == *"launchd runs"* ]]
+  git -C "$DOTFILES" rm --cached -q launchagents/bin/dotfiles-pmset-drift-watch
+  run job_defined "$label" /watch "/bin/bash /job"
+  [ "$status" -eq 1 ]
+}
+
+@test "X08 rejects changed start content even with the right path" {
+  named_start_fixture
+  echo 'exit 0' >>"$start"
+  run job_defined "$label" /watch "/bin/bash /job"
+  [ "$status" -eq 1 ]
+}
+
+@test "X08 rejects a second prefix in the plist or live job" {
+  named_start_fixture
+  load_job "$label" "$start" "$start" /bin/bash /job
+  run job_matches "$label" /watch "/bin/bash /job"
+  [ "$status" -eq 1 ]; [[ "$output" == *"launchd runs"* ]]
+  plist_job "$plist" "$label" /watch "$start" /extra /bin/bash /job
+  run job_defined "$label" /watch "/bin/bash /job"
+  [ "$status" -eq 1 ]
+}
+
+memory_cache_fixture() {
+  unset REVAMP_MEMORY_SERVICE_SRC
+  export XDG_CACHE_HOME="$T/cache"
+  mkdir -p "$AGENTBREW/src/memory"
+  echo 'export const MEMORY_PINNED_SPEC = "mcp-memory-service[sqlite]==9.8.7" as const;' >"$AGENTBREW/src/memory/constants.ts"
+  source "$REAL_DIR/tests/helpers.bash"
+  stub_agentbrew good
+}
+
+@test "X26 finds the pinned source under the default cache" {
+  memory_cache_fixture
+  REVAMP_MEMORY_SERVICE_SRC="$XDG_CACHE_HOME/agentbrew/revamp-src/mcp-memory-service-9.8.7" mms_fixture good
+  run check_memory_installer
+  [ "$status" -eq 0 ]
+}
+
+@test "X26 missing cached source is incomplete and gives the clone command" {
+  memory_cache_fixture
+  run check_memory_installer
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"git clone"*v9.8.7*mcp-memory-service-9.8.7* ]]
+  [ ! -e "$XDG_CACHE_HOME/agentbrew/revamp-src" ]
+}
+
 @test "X08 personal policy: pending power watcher stays in service" {
   personal_schedule_fixture
   sed -i.bak 's/dev.mise.pmset-drift-watch/pending/' "$LABEL_MAP"

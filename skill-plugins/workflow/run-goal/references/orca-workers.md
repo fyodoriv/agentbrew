@@ -331,6 +331,25 @@ When an agent reports a usage limit:
    --task <id>`. While parked, the other agent and local models keep the
    unblocked work moving.
 
+## One issue per worker chat
+
+A worker chat that takes issue after issue gets long and compacts many times.
+Each worker chat gets one issue. The review findings and red checks of that
+issue go back to the same chat. A new issue goes to a new worker chat, also
+when the old one is idle and its context looks useful.
+
+Put this line in every worker brief:
+
+> After each compaction, read your count with the coordinator-compactions command below. At 3 compactions, finish the step in hand, push, and report HANDOFF with what is left.
+
+Copy the command from `## Coordinator handoff` into the brief. Then start a
+fresh worker for what is left. The 12-hour age limit there is for coordinators
+only.
+
+Evidence: in the 14 days to 2026-12-27, sprint worker chats were most of the
+chats with 5 or more compactions. Their median was 10 compactions, although
+each launch named one issue.
+
 ## Coordinator handoff
 
 A chat that runs for days compacts many times, and each compaction drops

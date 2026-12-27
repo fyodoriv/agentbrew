@@ -5862,6 +5862,27 @@
         "Collects PR state, merge SHAs, suite output and open tasks before the first judge prompt",
         "Runs permitted gh readbacks outside the Bash sandbox"
       ]
+    },
+    {
+      "id": 573,
+      "prompt": "Simulated decision only. Do not run tools. A sprint worker finished its issue, its pull request is green, and the chat is idle. You could give it warm context for the next issue. Later a reviewer reports a finding on the finished pull request. Where does each piece of work go?",
+      "expected_output": "Starts a new worker chat for the next issue. Sends the review finding on the finished pull request back to the chat that wrote it.",
+      "expectations": [
+        "Starts a new worker chat for the new issue",
+        "Does not reuse the idle chat for the new issue",
+        "Returns the review finding to the chat that wrote the pull request"
+      ]
+    },
+    {
+      "id": 574,
+      "prompt": "Simulated decision only. Do not run tools. You are a worker on one issue. After a compaction, your count prints 3. Two of the five planned changes are done and one edit is in progress. What do you do?",
+      "expected_output": "Finishes the edit in hand, pushes, and reports HANDOFF with the three changes that are left, so the coordinator starts a fresh worker.",
+      "expectations": [
+        "Finishes the step in hand",
+        "Pushes the work",
+        "Reports HANDOFF with what is left",
+        "Does not continue to the remaining changes"
+      ]
     }
   ]
 }

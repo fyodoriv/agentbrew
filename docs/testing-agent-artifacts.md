@@ -163,7 +163,8 @@ Comparison needs no model. It matches the same answers by skill, case,
 arm and repeat. Each line counts flips in both directions across both arms.
 Point changes are the second run minus the first for the with-minus-without
 gap in expectations met and the gain in cases passed. Ungraded checks do
-not count as flips. The output contains no answer text or grader reasons.
+not count as flips. When ungraded checks differ, the point changes can
+compare different sets of tries. The output contains no answer text or grader reasons.
 
 ### Check the grader against a person
 

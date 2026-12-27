@@ -22,7 +22,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkCase, compareRuns, localContext, readRun } from "./skill-eval-regrade.mjs";
+import { checkCase, compareRuns, diagnosticTail, localContext, readRun } from "./skill-eval-regrade.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PROVIDER = join(ROOT, "scripts", "skill-eval-provider.mjs");
@@ -562,7 +562,8 @@ export function runPromptfoo(
       "--no-table",
     ].concat(["-j", "1", "--repeat", String(repeat)]),
     {
-      stdio: ["ignore", "ignore", quiet ? "ignore" : "inherit"],
+      stdio: ["ignore", "ignore", quiet ? "pipe" : "inherit"],
+      maxBuffer: 32 * 1024 * 1024,
       env: {
         ...process.env,
         PROMPTFOO_CONFIG_DIR: dir,
@@ -575,12 +576,22 @@ export function runPromptfoo(
     },
   );
   // promptfoo exits 100 when an assertion fails, which is an expected result here.
-  if (run.status !== 0 && run.status !== 100) throw new Error(`promptfoo failed (exit ${run.status ?? "none"})`);
-  if (!existsSync(output)) throw new Error(`promptfoo wrote no results (exit ${run.status})`);
-  return JSON.parse(readFileSync(output, "utf-8")).results.results;
+  const failure = (message) => new Error(message + diagnosticTail(run.error?.code ?? run.stderr));
+  if (run.status !== 0 && run.status !== 100)
+    throw failure(`promptfoo failed (exit ${run.status ?? run.signal ?? "none"})`);
+  if (!existsSync(output)) throw failure(`promptfoo wrote no results (exit ${run.status})`);
+  try {
+    return JSON.parse(readFileSync(output, "utf-8")).results.results;
+  } catch {
+    throw failure("promptfoo wrote unreadable results");
+  }
 }
 
 function regrade(argv, promptfoo) {
+  const conflicts = argv
+    .filter((arg) => /^--(?:grader|case|model|out|repeat)(?:=|$)/.test(arg))
+    .map((arg) => arg.split("=")[0]);
+  if (conflicts.length) throw new Error(`--regrade cannot be combined with ${conflicts.join(", ")}.`);
   const file = argv[argv.indexOf("--regrade") + 1];
   if (!file || file.startsWith("--")) throw new Error("--regrade takes a record");
   const { record, answers } = readRun(file);
@@ -651,7 +662,10 @@ function regrade(argv, promptfoo) {
       },
       "wx",
     );
-    if (noScore.length) console.log(`no score: ${noScore.join("; ")}`);
+    if (noScore.length) {
+      const errors = graded.flatMap((a) => a.grades.filter((g) => g.pass === null).map((g) => g.reason));
+      console.log(`no score: ${noScore.join("; ")}${diagnosticTail(errors.join("\n"))}`);
+    }
     console.log(`run record: ${out}`);
     return noScore.length ? 1 : 0;
   } finally {

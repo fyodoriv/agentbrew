@@ -120,7 +120,42 @@ export function localContext(record, allowDefault, fallback) {
 
 const delta = (a, b) => (a === null || b === null ? "n/a" : `${Math.round((b - a) * 10) / 10} points`);
 
+/** stderr may contain entire requests or fragments. Emit only known diagnostics. */
+const DIAGNOSTICS = [
+  [/timed out|timeout/i, "request timed out"],
+  [/out of memory|requires more system memory/i, "insufficient memory"],
+  [/exceeds the (available context size|context length)|longer than the context length/i, "grader context exceeded"],
+  [/model .*not found/i, "model not found"],
+  [/invalid config/i, "invalid configuration"],
+  [/failed to (load|initialize) provider/i, "failed to load provider"],
+  [/fetch failed|connection failed/i, "connection failed"],
+  [/invalid JSON|unexpected token/i, "invalid JSON"],
+];
+
+export function diagnosticTail(stderr) {
+  const tail = String(stderr ?? "")
+    .trimEnd()
+    .split(/\r?\n/)
+    .slice(-4);
+  const diagnostics = tail.flatMap((line) => {
+    const code = line.match(
+      /\b(?:ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|ENOENT|EACCES|ENOSPC|ENOMEM|EPIPE|ENOBUFS)\b/,
+    );
+    if (code) return [code[0]];
+    const http = line.match(/\b(?:HTTP|status(?: code)?)[: ]+([45]\d\d)\b/i);
+    if (http) return [`HTTP ${http[1]}`];
+    const match = DIAGNOSTICS.find(([pattern]) => pattern.test(line));
+    return match ? [match[1]] : [];
+  });
+  if (diagnostics.length) return `\n${diagnostics.join("\n")}`;
+  return tail.some(Boolean) ? "\nUnrecognized grader output withheld for privacy." : "";
+}
+
 export function compareRuns(before, after, summarize) {
+  const changed = [];
+  if (before.record.grader !== after.record.grader) changed.push("grader");
+  if (before.record.graderContext !== after.record.graderContext) changed.push("context");
+  if (changed.length) console.warn(`Warning: records differ in ${changed.join(" and ")}.`);
   const flips = new Map();
   const total = { lost: 0, gained: 0, ungraded: 0 };
   const ordered = before.answers.map((a) => {

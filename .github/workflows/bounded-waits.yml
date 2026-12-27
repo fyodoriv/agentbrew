@@ -15,20 +15,20 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ed6a34ef63826f81550899cb08b1a8a8568c9c4a
+          ref: 49d503918be79cbbeec4c68feafd1ee19ac25dcd
           fetch-depth: 2
           persist-credentials: false
-      - name: Check both refusals on the base parser
+      - name: Reproduce the multiline refusal on the prior parser
         run: |
           parser=hooks/lib/shell-code-only.pl
-          git show HEAD^2:"$parser" > "$parser"
+          git show HEAD^:"$parser" > "$parser"
           status=0
           bash hooks/checks/poll-loop-hint.test.sh > "$RUNNER_TEMP/red" 2>&1 || status=$?
           git show HEAD:"$parser" > "$parser"
           cat "$RUNNER_TEMP/red"
           test "$status" != 0
-          grep 'stepped loop at the limit: expected exit 0, got 2' "$RUNNER_TEMP/red"
-          grep 'stepped inclusive limit: expected exit 0, got 2' "$RUNNER_TEMP/red"
+          grep 'multiline stepped loop at the limit: expected exit 0, got 2' "$RUNNER_TEMP/red"
+          grep '67 passed, 1 failed' "$RUNNER_TEMP/red"
       - name: Check the repaired script
         if: always()
         run: bash hooks/checks/poll-loop-hint.test.sh

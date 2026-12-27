@@ -4,9 +4,11 @@ set -euo pipefail
 
 __HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -d "$__HOOK_DIR/lib" ]; then __HOOK_LIB_DIR="$__HOOK_DIR/lib"; else __HOOK_LIB_DIR="$__HOOK_DIR/../lib"; fi
+# shellcheck source=SCRIPTDIR/../lib/stdin-json.sh
 source "$__HOOK_LIB_DIR/stdin-json.sh"
+# shellcheck source=SCRIPTDIR/../lib/verdict.sh
 source "$__HOOK_LIB_DIR/verdict.sh"
-# shellcheck source=../lib/gh-pr-body-from-command.sh
+# shellcheck source=SCRIPTDIR/../lib/gh-pr-body-from-command.sh
 source "$__HOOK_LIB_DIR/gh-pr-body-from-command.sh"
 
 readonly HOOK_ID="gh-pr-skill-requires-evals"
@@ -61,6 +63,7 @@ skill_dir_for_path() {
 is_valid_evals_file() {
   local path="$1"
   [ -f "$REPO_DIR/$path" ] || return 1
+  # shellcheck disable=SC2016 # jq variables, not shell ones
   hook_jq -e '
     def countChecks($name):
       (if (.[$name]? | type == "array") then [.[$name][]? | select(type == "string" and (gsub("^\\s+|\\s+$"; "") | length > 0))] | length else 0 end);

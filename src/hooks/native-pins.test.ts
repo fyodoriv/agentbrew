@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { nativePinWarning } from "./native-pins.js";
 
 let root: string;
+const keg = "Cellar/agentbrew-hook/1.9.0/bin";
 const upgrade = "brew upgrade fyodoriv/tap/agentbrew-hook";
 const check = (mode: "sync" | "preview" | "doctor") => nativePinWarning(root, mode);
 function file(name: string, text: string) {
@@ -23,25 +24,28 @@ function release(version: string) {
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "native-pins-"));
   mkdirSync(join(root, "Formula"));
+  mkdirSync(join(root, keg), { recursive: true });
+  symlinkSync("Cellar", join(root, "cellar-link"));
   vi.stubEnv("PATH", root);
   vi.stubEnv("AGENTBREW_HOOK_BIN", join(root, "agentbrew-hook"));
   vi.stubEnv("FIX", root);
   vi.stubEnv("BASH_ENV", "");
   vi.stubEnv("ENV", "");
   file(
-    "old-hook",
+    `${keg}/agentbrew-hook`,
     `#!/bin/sh
 case "$1" in
   --version) echo 1.9.0 ;;
   pins) if [ ! -f "$FIX/upgraded" ]; then echo review; echo verify; fi ;;
 esac`,
   );
-  symlinkSync("old-hook", join(root, "agentbrew-hook"));
+  symlinkSync(`${keg}/agentbrew-hook`, join(root, "agentbrew-hook"));
   file(
     "brew",
     `#!/bin/sh
 echo "$HOMEBREW_NO_AUTO_UPDATE $HOMEBREW_NO_INSTALL_CLEANUP $*" >> "$FIX/calls"
 case "$1" in
+  --cellar) echo "$FIX/cellar-link" ;;
   --repository) echo "$FIX" ;;
   upgrade) [ -f "$FIX/fail" ] && exit 1
     if [ -f "$FIX/remove" ]; then
@@ -80,8 +84,28 @@ it("warns on drift without touching brew during doctor and preview", () => {
 it("upgrades from newer local tap data and checks again", () => {
   expect(check("sync")).toBeUndefined();
   expect(readFileSync(join(root, "calls"), "utf8")).toBe(
-    "1 1 --repository fyodoriv/tap\n1 1 upgrade fyodoriv/tap/agentbrew-hook\n",
+    "1 1 --repository fyodoriv/tap\n1 1 --cellar\n1 1 upgrade fyodoriv/tap/agentbrew-hook\n",
   );
+});
+
+it.each([
+  "manual",
+  "Cellar/agentbrew-hook-extra/1.9.0",
+  "Cellar/agentbrew-hook/bin",
+  "escaped",
+  "standalone",
+])("only advises for a manually installed program (%s)", (folder) => {
+  const link = join(root, "agentbrew-hook");
+  rmSync(link);
+  mkdirSync(join(root, folder), { recursive: true });
+  const name = folder === "standalone" ? "agentbrew-hook" : `${folder}/agentbrew-hook`;
+  file(name, readFileSync(join(root, keg, "agentbrew-hook"), "utf8"));
+  if (folder === "escaped") {
+    symlinkSync(join(root, name), join(root, keg, "manual"));
+    symlinkSync(`${keg}/manual`, link);
+  } else if (folder !== "standalone") symlinkSync(name, link);
+  expect(check("sync")).toBe(`2 hooks run slowly via Bash. Run: ${upgrade}`);
+  expect(readFileSync(join(root, "calls"), "utf8")).not.toContain("upgrade");
 });
 
 it.each(["missing", "equal", "older", "source", "failure", "still behind"])("keeps the warning for %s", (kind) => {

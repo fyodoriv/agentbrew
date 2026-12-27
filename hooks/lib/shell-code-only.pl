@@ -311,7 +311,7 @@ sub for_count {
       \A\s*\(\(\s*([A-Za-z_]\w*)\s*=\s*(0|[1-9]\d{0,8})\s*;
       \s*\1\s*(<=?)\s*([1-9]\d{0,8})\s*;
       \s*\1\s*\+=\s*([1-9]\d{0,8})\s*\)\)\s*;+\s*
-      do\s+sleep\s+\d+[smhd]?\s*;+\s*done(?=[\s;&|)]|\z)
+      do[\s;]+sleep\s+\d+[smhd]?\s*;+\s*done(?=[\s;&|)]|\z)
     }x) {
       my ($from, $op, $to, $step) = ($2, $3, $4, $5);
       my $last = $op eq '<' ? $to - 1 : $to;

@@ -12,7 +12,11 @@
 # A later success or denial by the user resolves the same tool and input.
 # A call that was refused (by a PreToolUse hook, a plugin, auto mode or a
 # permission rule) never ran: it is not a failure, and it resolves no earlier
-# failure (issues 2656 and 2746).
+# failure (issues 2656 and 2746). A call that never started (missing tool,
+# paused turn) counts the same. A Bash command made only of read-only checks
+# (grep, ls, diff, git show, gh pr checks and the like, with no output file and
+# no substitution) that exits 1 or 8 is not reported: it changed nothing and
+# the exit is a normal answer (issue 2686).
 # The reminder names only the tools and asks the agent to check
 # the outcome before retrying safe, authorized actions. `stop_hook_active`
 # allows the stop after the one reminder. A later Stop does not report the

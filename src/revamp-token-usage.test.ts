@@ -11,13 +11,15 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const date = (ago: number) => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10);
+const emptyDayWith = (total: number, totals = {}) => JSON.stringify({ daily: [], sessionCounts: { total }, totals });
 const searches = () => readFileSync(join(dir, "log"), "utf8").trim().split("\n").length;
 type Commit = [ago: number, message: string];
 interface Github {
   /** Merged pull requests of each repository: days before today. */
   merged?: number[];
   commits?: Commit[];
-  states?: Record<number, string>;
+  /** A number without a state is an issue; null is a number GitHub cannot return. */
+  states?: Record<number, string | null>;
 }
 
 // Answers the three GitHub reads: a merge search, the commit list and the pull request states.
@@ -38,7 +40,7 @@ if (args.includes("search/issues")) {
   console.log(JSON.stringify({ incomplete_results: mode === "partial", total_count, items: [] }));
 } else if (args.includes("graphql")) {
   const states = ${JSON.stringify(states)};
-  const found = [...args.matchAll(/p(\\d+):/g)].map(([, n]) => ["p" + n, { state: states[n] }]);
+  const found = [...args.matchAll(/p(\\d+):/g)].map(([, n]) => ["p" + n, states[n] === null ? null : { state: states[n] }]);
   console.log(JSON.stringify({ data: { repository: Object.fromEntries(found) } }));
 } else if (mode === "commits") process.exit(1);
 else process.stdout.write(${JSON.stringify(rows)});
@@ -47,7 +49,13 @@ else process.stdout.write(${JSON.stringify(rows)});
   );
 }
 
-function report(mode = "", json = true, repos = "fyodoriv/agentbrew fyodoriv/dotfiles", host?: string, sessions = 3) {
+function report(
+  mode = "",
+  json = true,
+  repos = "fyodoriv/agentbrew fyodoriv/dotfiles",
+  host?: string,
+  emptyDay = emptyDayWith(3),
+) {
   const daily = Array.from({ length: 15 }, (_, i) => i)
     .filter((n) => mode !== "gap" || n !== 1)
     .filter((n) => mode !== "earlier-gap" || n !== 4)
@@ -74,7 +82,7 @@ case "$*" in
  "report stats --since 7d --json --timezone UTC --until ${date(0)}T00:00:00Z") echo '{"tool_mix":{"total_calls":3}}' ;;
  "report stats --since 7d --json --timezone UTC --until ${date(7)}T00:00:00Z") echo '{"tool_mix":{"total_calls":2}}' ;;
  "report usage daily --since 14d --json --timezone UTC --until ${date(0)}T00:00:00Z "*) echo '${JSON.stringify(usage)}' ;;
- "report usage daily --since ${date(1)} --json --timezone UTC --until ${date(1)} "*) echo '{"daily":[],"sessionCounts":{"total":${sessions}}}' ;;
+ "report usage daily --since ${date(1)} --json --timezone UTC --until ${date(1)} "*) echo '${emptyDay}' ;;
  *) exit 1 ;;
 esac
 `,
@@ -204,10 +212,31 @@ test("counts a closed pull request that a merged train takes, once", () => {
 });
 
 test.each([
+  ["is an issue", undefined],
+  ["GitHub cannot return", null],
+] as const)("a taken number that %s makes the count unknown and is not cached", (_, state) => {
+  report(); // writes the fake archive
+  rmSync(join(dir, ".cache"), { recursive: true, force: true });
+  const commits: Commit[] = [[1, "Takes #7 and #9."]];
+  const states: Record<number, string | null> = { 7: "CLOSED" };
+  if (state === null) states[9] = null;
+  const [week] = usageWith({ commits, states });
+  expect(week).toMatchObject({ merged: null, tokensPerPR: null });
+  expect(week.warnings.join(" ")).toContain("#9");
+  expect(usageWith({ commits, states: { 7: "CLOSED", 9: "CLOSED" } })[0]).toMatchObject({ merged: 3 });
+});
+
+test.each(["planOnlySessions", "partlyCapturedSessions"])("a day with %s in its totals is not empty", (flag) => {
+  const day = emptyDayWith(0, { [flag]: 1 });
+  const [week] = JSON.parse(report("gap", true, "fyodoriv/agentbrew", undefined, day));
+  expect(week).toMatchObject({ total: null, tokensPerPR: null });
+});
+
+test.each([
   [0, { total: 99 }],
   [3, { total: null, tokensPerPR: null }],
 ])("a day without an archive row, with %i sessions, gives %o", (sessions, expected) => {
-  const output = JSON.parse(report("gap", true, "fyodoriv/agentbrew", undefined, sessions));
+  const output = JSON.parse(report("gap", true, "fyodoriv/agentbrew", undefined, emptyDayWith(sessions)));
   expect(output[0]).toMatchObject(expected);
 });
 

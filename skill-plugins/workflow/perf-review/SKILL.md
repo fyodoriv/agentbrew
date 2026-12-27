@@ -100,12 +100,18 @@ saves about 3 minutes per edit loop").
 
 ## 4. Write the Time review
 
-Keep it as short as the Stop hook asks, in the final message of the task:
+For a slow turn, end the final reply with the review below, without a code
+fence. Copy the first two lines from the Stop reminder. Before Stop, use
+`agent-perf.mjs turn --session <id> --json` with the current session ID.
+Use this turn's `toolMs` and the first `slowest` entry's `key` and `ms`.
+Drop fractional seconds. Use seconds below a minute, minutes and seconds
+below an hour, then hours and minutes. Keep zero units, as in `4m0s`.
+Use the longer reports to decide whether the step recurs.
 
 ```
-Time review: 18m in tools this task.
-Longest: npm run verify 3x (p50 4m10s), bats <path> 2m05s.
-Speedup: run the one changed test file while iterating; full gate once at the end (saves ~8m).
+Time review: 5m40s in tools.
+Longest: build 4m10s.
+Speedup: cache unchanged build outputs (saves about 2m per edit).
 Recurs: yes, every edit loop in this repo. Filed: <task id or link>.
 ```
 

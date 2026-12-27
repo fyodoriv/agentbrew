@@ -77,6 +77,49 @@ check "Test 1 action (fix and task policy)" "$(case "$REASON" in (*"Fix unblocke
 check "Test 1 privacy (no old canary)" "$(case "$REASON" in (*"SYNTHETIC_PRIVATE_CANARY"*) echo 1 ;; (*) echo 0 ;; esac)"
 check "Test 1d (reason ignores the previous turn)" "$(case "$REASON" in (*"old step"*) echo 1 ;; (*) echo 0 ;; esac)"
 
+# A review already in this reply must describe this turn, without hiding
+# attempts that never ran. No review text belongs in the decision log.
+turn reviewed
+row reviewed build 340000
+review=$'Time review: 5m40s in tools.\nLongest: build 5m40s\nSpeedup: cache fixture-marker outputs\nRecurs: yes, on each edit.'
+review_stop() {
+  HOOK_DECISIONS_LOG="$TMP/review.jsonl" run_hook "$(jq -cn --arg reply "$1" \
+    '{session_id:"reviewed",stop_hook_active:false,last_assistant_message:$reply}')"
+}
+OUT="$(review_stop "$review")"
+check "a complete review needs no reminder" "$([ -z "$OUT" ] && echo 0 || echo 1)"
+OUT="$(review_stop "${review/cache fixture-marker outputs/enable ccache}")"
+check "a two-word speedup counts" "$([ -z "$OUT" ] && echo 0 || echo 1)"
+for incomplete in 'Time review:' "${review/build/other}" "${review/5m40s/1s}" \
+  "${review/cache fixture-marker outputs/}" "${review/cache fixture-marker outputs/<one concrete change>}" \
+  "${review/cache fixture-marker outputs/pending review}" "${review/cache fixture-marker outputs/no change}" \
+  "${review/cache fixture-marker outputs/---}" \
+  "${review/cache fixture-marker outputs/TBD}" "${review%Recurs:*}" "${review/yes/pending}" \
+  $'```\n'"$review"$'\n```'; do
+  OUT="$(review_stop "$incomplete")"
+  printf '%s' "$OUT" | jq -es 'length == 1 and .[0].decision == "block" and (.[0].reason | contains("Longest: build 5m40s"))' >/dev/null
+  check "missing, stale or quoted evidence still blocks with measured advice" "$?"
+done
+for id in a b c; do attempt reviewed fetch "$id"; done
+OUT="$(review_stop "$review")"
+printf '%s' "$OUT" | jq -es 'length == 1 and .[0].decision == "block" and (.[0].reason | contains("3 tool calls never ran"))' >/dev/null
+check "a review cannot clear the blocked-call warning" "$?"
+jq -es 'any(.[]; .decision == "allow") and (tostring | contains("fixture-marker") | not)' "$TMP/review.jsonl" >/dev/null
+check "the log records the decision without the review" "$?"
+
+# Use the published example itself so changes to the skill exercise Stop.
+skill="$HERE/../../skill-plugins/workflow/perf-review/SKILL.md"
+example="$(awk '/^Time review:/ {show=1} show {print} /^Recurs:/ && show {exit}' "$skill")"
+turn reviewed
+row reviewed build 250000
+row reviewed checks 90000
+OUT="$(review_stop "$example")"
+check "the skill example satisfies the measured turn" "$([ -n "$example" ] && [ -z "$OUT" ] && echo 0 || echo 1)"
+row reviewed checks 30000
+OUT="$(review_stop "$example")"
+printf '%s' "$OUT" | jq -es 'length == 1 and .[0].decision == "block"' >/dev/null
+check "the same example blocks after the turn total changes" "$?"
+
 # Test 2: stop_hook_active → silent (the loop guard).
 OUT="$(run_hook '{"hook_event_name":"Stop","session_id":"long","stop_hook_active":true}')"
 check "Test 2 (stop_hook_active → no output)" "$([ -z "$OUT" ] && [ "$(cat "$TMP/rc")" = 0 ] && echo 0 || echo 1)"

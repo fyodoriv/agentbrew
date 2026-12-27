@@ -281,7 +281,22 @@ Both hooks are on by default for Claude Code and need `node` on the hook
   blocked call wastes a model round trip, so the reason suggests splitting
   compound Bash commands and meeting hook gates first. It asks for a Time review of at most 5 lines: what took longest, one
   concrete speedup, and whether it recurs. Fix unblocked in-scope speedups;
-  follow user and repository task policy for remaining work. The next stop has `stop_hook_active: true`, so the hook stays
+  follow user and repository task policy for remaining work.
+  A long turn can already end with the review. The hook checks the final
+  lines of the current Stop reply against the measured total and slowest step.
+  For example, if the build took the entire turn, the ending could be
+
+  ```text
+  Time review: 5m40s in tools.
+  Longest: build 5m40s
+  Speedup: cache unchanged build outputs
+  Recurs: yes, on each edit.
+  ```
+
+  The hook compares the reply in memory and logs only the decision and reason.
+  An incomplete review or a different measurement still prompts. A review
+  never clears the warning for calls that did not run.
+  The next stop has `stop_hook_active: true`, so the hook stays
   silent and cannot loop. When the review names calls that never ran, its row
   in the hook decision log says `(never ran)`, in a report-only week too, so
   you can count such reviews.

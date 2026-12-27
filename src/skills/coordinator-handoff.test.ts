@@ -93,7 +93,7 @@ describe("one issue per worker chat (#2687)", () => {
   });
 
   it("has every worker brief hand off at 3 compactions", () => {
-    expect(rule).toContain("Put this line in every worker brief");
+    expect(rule).toContain("Put this line in every worker chat brief");
     expect(rule).toMatch(/> After each compaction, .*coordinator-compactions.*3 compactions.*HANDOFF/);
   });
 

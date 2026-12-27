@@ -338,13 +338,14 @@ Each worker chat gets one issue. The review findings and red checks of that
 issue go back to the same chat. A new issue goes to a new worker chat, also
 when the old one is idle and its context looks useful.
 
-Put this line in every worker brief:
+Put this line in every worker chat brief. Leave it out of a native subagent
+brief: a subagent would read the count of the coordinator.
 
-> After each compaction, read your count with the coordinator-compactions command below. At 3 compactions, finish the step in hand, push, and report HANDOFF with what is left.
+> After each compaction, read your count with the coordinator-compactions command below. At 3 compactions, finish the step in hand, push, and report HANDOFF with what is left. If the command prints unknown, as on Kimi, add one line to the goal log after each compaction and count those lines.
 
-Copy the command from `## Coordinator handoff` into the brief. Then start a
-fresh worker for what is left. The 12-hour age limit there is for coordinators
-only.
+Copy the command from `## Coordinator handoff` into the brief. When a worker
+reports HANDOFF, start a fresh worker for what is left. The 12-hour age limit
+there is for coordinators only.
 
 Evidence: in the 14 days to 2026-12-27, sprint worker chats were most of the
 chats with 5 or more compactions. Their median was 10 compactions, although

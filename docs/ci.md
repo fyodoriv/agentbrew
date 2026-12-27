@@ -138,6 +138,12 @@ local package links must still point to their recorded targets.
 When an npm call times out, nothing was compared: the preflight exits 75 and
 says to retry, not to run `npm ci`.
 
+The promptfoo dependency tree uses npm overrides for `@hono/node-server`,
+`glob` and `minimatch`. Its current dependency ranges exclude the patched
+releases. When updating promptfoo, remove each override once
+`npm ls @hono/node-server glob minimatch --all` shows only patched versions
+without it, including the MCP filesystem server's dependencies.
+
 Before `npm ci`, hosted CI compares the npm lockfile with the first parent
 of GitHub's verified PR merge checkout or the validated previous push
 commit. A nightly or manual workflow run compares with `origin/main`.

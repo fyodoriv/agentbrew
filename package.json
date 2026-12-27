@@ -106,6 +106,9 @@
     "vitest": "4.1.12"
   },
   "overrides": {
+    "@hono/node-server": "2.1.6",
+    "glob": "14.0.6",
+    "minimatch": "11.0.8",
     "simple-git": "4.0.2",
     "jks-js": "$jks-js",
     "@opencode-ai/sdk@1.19.0": {

@@ -72,10 +72,17 @@ describe("run-goal CI fail-fast loop", () => {
       });
 
     const tooShort = invokeHook(2_700_000);
-    expect(tooShort.status, tooShort.stderr).toBe(2);
-    expect(tooShort.stderr).toContain("may run 3600 s");
+    expect(tooShort.status, tooShort.stderr).toBe(0);
+    expect(JSON.parse(tooShort.stdout).hookSpecificOutput.updatedInput.timeout).toBe(3_600_000);
     const enough = invokeHook(3_600_000);
     expect(enough.status, enough.stderr).toBe(0);
+    expect(enough.stdout).toBe("");
+
+    // No tool timeout is long enough for this default, so the call stays blocked.
+    writeFileSync(join(fixtureLib, "ci-watch-fail-fast.sh"), watcher.replace(/^TIMEOUT=\d+$/m, "TIMEOUT=9000"));
+    const tooLong = invokeHook(2_700_000);
+    expect(tooLong.status, tooLong.stderr).toBe(2);
+    expect(tooLong.stderr).toContain("may run 9000 s");
   });
 
   it("has one eval that starts the watcher with the tool timeout", () => {

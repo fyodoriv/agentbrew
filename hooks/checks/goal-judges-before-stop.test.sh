@@ -18,6 +18,8 @@
 # CPU count). GOAL_JUDGES_TEST_JOBS=1 runs the groups one after another.
 
 set -uo pipefail
+# A report-only week for the hook would turn each expected block into exit 0.
+export HOOK_REPORT_ONLY_FILE=/dev/null
 
 HERE="$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0")")"
 SCRIPT="$HERE/goal-judges-before-stop.sh"

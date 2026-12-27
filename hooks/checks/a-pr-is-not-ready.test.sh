@@ -18,6 +18,8 @@ FAIL_DETAILS=()
 # Most cases repeat one open point on purpose. No writable state folder means
 # no block limit for them; the limit cases below set a real folder.
 export HOOK_STOP_LIMIT_DIR=/dev/null/no-limit
+# A report-only week for the hook would turn each expected block into exit 0.
+export HOOK_REPORT_ONLY_FILE=/dev/null
 
 assert_exit_code() {
   local label="$1" expected="$2" actual="$3"

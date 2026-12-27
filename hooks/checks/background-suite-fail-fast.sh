@@ -90,7 +90,7 @@ if [[ "$CMD" == *ci-watch-fail-fast.sh* ]]; then
     # A limit from a variable is unknown, so no timeout is known to fit it.
     RE_VARIABLE_LIMIT='timeout([[:blank:]]+-[^[:blank:]]+([[:blank:]]+[0-9]+[smhd]?)?)*([=]|[[:blank:]]+)["]?[$]'
     if [[ "$CMD" =~ $RE_VARIABLE_LIMIT ]] || [ $((inner * 1000)) -gt "$MAX_BACKGROUND_MS" ] || __verdict_report_only "$HOOK_ID"; then
-      verdict_block "$HOOK_ID" "this background watcher may run $inner s, but the tool stops a background command after $((limit_ms / 1000)) s, so the wait ends before CI does. Run it again with the Bash tool timeout set to at least $((inner * 1000)) ms (the longest is $MAX_BACKGROUND_MS ms), with the watcher limit as a plain number."
+      verdict_block "$HOOK_ID" "this background watcher may run $inner s, but the tool stops a background command after $((limit_ms / 1000)) s, so the wait ends before CI does. Run it again with the Bash tool timeout set to at least $((inner * 1000)) ms (the longest is $MAX_BACKGROUND_MS ms), with the watcher's --timeout as a plain number, or lower it."
     fi
     RAISE_MS=$((inner * 1000))
   fi

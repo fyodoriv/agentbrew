@@ -1,7 +1,8 @@
 """Say whether a shell command leaves a process with no watch.
 
 Reads the command on stdin and prints one word: "none" (no detached start),
-"watched", "detached", or "unsure" (text that may run holds a start). It never
+"watched", "detached", "misplaced" (a watch cannot see the child), or
+"unsure" (text that may run holds a start). It never
 runs anything. Code is what the shell runs: top level, substitutions, the
 string of `bash -c` and `eval`, a heredoc fed to a shell. Every other quoted
 string and heredoc body is text. Input it cannot read raises, and the hook
@@ -913,7 +914,8 @@ def judge(source):
         elif seen and (kind == "pwatch" or shell == seen):
             return "watched"
     if seen:
-        return "detached"
+        # A check before the start or a wait in another shell cannot cover it.
+        return "misplaced" if any(kind != "detach" for kind, _ in lexer.order) else "detached"
     texts = [w.text for c in lexer.commands for w in c.words] + [body for c in lexer.commands for _, body in c.docs]
     if unread and any(SUSPECT.search(t) for t in texts):
         return "unsure"

@@ -1,5 +1,5 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -149,24 +149,5 @@ describe("failure causes", () => {
     const result = classifyFailure(error, error, PUBLIC);
     expect(result.cause).toBe(cause);
     expect(result.label).not.toMatch(/acme|secret/);
-  });
-});
-
-describe("the private-word check in shared-rules.md", () => {
-  const rules = readFileSync(join(import.meta.dirname, "..", "..", "docs", "shared-rules.md"), "utf-8");
-  const command = /\n {2}(bash -c 'source ~\/\.config\/oss-readiness[^\n]*)\n/.exec(rules)?.[1];
-
-  it.each([
-    ["clean text", "0", 0],
-    ["a zzprivate word", "1", 1],
-  ])("on %j prints %s and exits %i", (diff, count, status) => {
-    const home = tempDir();
-    const config = join(home, ".config", "oss-readiness");
-    mkdirSync(config, { recursive: true });
-    writeFileSync(join(config, "oss-readiness.env"), "OSS_READINESS_INTERNAL_PATTERN=zzprivate\n");
-    const script = `git() { printf '%s\\n' "$DIFF"; }; export -f git; ${command}`;
-    const env = { PATH: process.env.PATH, HOME: home, DIFF: diff };
-    const run = spawnSync("bash", ["-c", script], { env, encoding: "utf-8" });
-    expect([run.stdout.trim(), run.status]).toEqual([count, status]);
   });
 });

@@ -64,6 +64,12 @@ check_commands() {
   count 'Run heavy-run cargo test FILTER only in the foreground where the repo permits local tests. Otherwise use hosted CI.' "$1"
 }
 count() { [[ $(grep -cF -- "$1" "$CALLS" || true) == "$2" ]]; }
+check_wait() {
+  count 'Set one completion wait for at least 5 minutes.' "$1"
+  count 'If less time is available, use all of it.' "$1"
+  count 'Never exceed the tool limit, next checkpoint or deadline.' "$1"
+  count 'Never restart a job solely because a wait expired.' "$1"
+}
 run plan example/project
 [[ $(cat "$SPRINT_DIR/reset") == 1800001200 ]]
 # The issue list saw both as open. Issue 1 closed while it was queued.
@@ -79,6 +85,10 @@ count '--issue 2 ' 1
 count 'worktree create' 1
 count 'merge check the repo rules declare' 1
 count 'push and wait for the hosted checks' 1
+count 'Reuse the live job handle' 1
+check_wait 1
+count 'Keep first-failure alerts' 1
+count 'Verify target and status on wake' 1
 count 'Run the full local gate' 0
 run tick
 run tick
@@ -105,6 +115,10 @@ run resume
 run resume
 count 'agent launch' 1
 count 'CONTINUATION' 1
+count 'Reuse the live job handle' 2
+check_wait 2
+count 'Avoid repeated sleeps and short polls' 2
+count 'Timeout does not mean completion' 2
 count 'effort low' 1
 run broadcast 'checkpoint status'
 check_commands 2

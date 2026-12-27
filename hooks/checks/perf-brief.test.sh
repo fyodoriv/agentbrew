@@ -78,7 +78,7 @@ watcher=".claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh"
 mkdir -p "$HOME/$(dirname "$watcher")" "$TMP/bin" "$TMP/work/alpha/hooks" "$TMP/work/alpha/src/hooks"
 touch "$HOME/$watcher" "$TMP/bin/heavy-run" "$TMP/work/alpha/hooks/manifest.yaml" "$TMP/work/alpha/src/hooks/manifest.ts"
 export PATH="$TMP/bin:$PATH"
-printf '%s\n' '{"hooks":{"PreToolUse":[{"hooks":[{"command":"require-heavy-run block-local-tests detached-start-needs-watch no-git-add-all background-suite-fail-fast no-destructive-commands"}]}]}}' > "$HOME/.claude/settings.json"
+printf '%s\n' '{"hooks":{"PreToolUse":[{"hooks":[{"command":"require-heavy-run block-local-tests detached-start-needs-watch poll-loop-hint no-git-add-all background-suite-fail-fast no-destructive-commands"}]}]}}' > "$HOME/.claude/settings.json"
 jq -nc --arg ts "$NOW" 'range(100) | {project:"alpha",ts:$ts,sid:"s1",tool:"Bash",ms:80000,ok:true,key:("測"*70 + tostring),agent:null}' >> "$LOG"
 jq -nc --arg ts "$NOW" '{project:"alpha",ts:$ts,sid:"s1",tool:"Bash",ev:"attempt",id:"blocked",key:"step",agent:null}' >> "$LOG"
 OUT="$(printf '{"cwd":"%s"}' "$TMP/work/alpha" | bash "$SCRIPT" 2>/dev/null)"
@@ -87,6 +87,7 @@ if printf '%s' "$OUT" | jq -e --arg watcher "$watcher" '
   length <= 320 and startswith("Use: heavy-run") and
   test("hosted tests.*run_in_background: true.*git add <files>.*ci-watch-fail-fast") and
   contains($watcher) and contains("Blocked: 1") and
+  contains("waits >60s") and contains("no &") and contains("fd") and contains("git ls-tree") and
   (contains("Iteration:") or contains("Top steps:") | not)' >/dev/null; then
   check "busy project keeps all guard forms before statistics" 0
 else

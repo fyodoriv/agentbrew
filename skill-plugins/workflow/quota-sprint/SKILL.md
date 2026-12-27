@@ -74,6 +74,18 @@ If the backlog read fails, the check launches no workers. It still checks projec
 
 A deadline requests a checkpoint five minutes before reset. A checkpoint is asynchronous. The table limits projected usage over the next interval. The coordinator must keep subscription billing controls in place during an in-flight turn. Inspect uncertain receipts before retrying or resuming. Review green PRs centrally. After each merge, let the active watcher reap the worker or run `reap` with that worker’s saved run directory as `SPRINT_DIR`.
 
+## Waiting for a job
+
+Worker launches, continuations and stop-line briefs share the
+[wait rule](scripts/worker-wait.txt). Keep one verified handle for each
+live job and keep its first-failure alert. When independent work runs out,
+set one completion wait for at least five minutes. If the tool limit,
+next checkpoint or deadline comes sooner, use the full time to the earliest
+limit. Avoid repeated sleeps and short polls.
+On wake, verify the target and status. If the wait expires first, check
+that the job is still live before waiting again. Never restart it on timeout
+alone or count an expired wait as a pass.
+
 ## Stop lines outside a sprint
 
 A sprint paces itself. Every other worker start uses `scripts/stop_lines.py`,

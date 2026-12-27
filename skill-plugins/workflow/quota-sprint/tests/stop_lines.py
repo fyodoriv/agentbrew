@@ -135,6 +135,20 @@ class StopLines(unittest.TestCase):
         self.assertEqual(brief.count("<!-- stop-line:end -->"), 1)
         self.assertNotIn("--agent claude", brief)
 
+    def test_one_bounded_wait_rule_survives_a_worker_change(self):
+        self.meters(claude=10, codex=10)
+        for agent, args in (("claude", []), ("codex", ["--reviewer"])):
+            self.assertEqual(self.start(agent, *args).returncode, 0)
+            brief = self.brief.read_text()
+            self.assertEqual(brief.count("Reuse the live job handle"), 1)
+            self.assertIn("Keep first-failure alerts", brief)
+            self.assertIn("Set one completion wait for at least 5 minutes.", brief)
+            self.assertIn("If less time is available, use all of it.", brief)
+            self.assertIn("Never exceed the tool limit, next checkpoint or deadline.", brief)
+            self.assertIn("Never restart a job solely because a wait expired.", brief)
+            self.assertIn("Verify target and status on wake", brief)
+            self.assertIn("Timeout does not mean completion", brief)
+
     def test_a_reviewer_is_not_told_to_commit_or_push(self):
         self.meters(codex=10)
         self.start("codex", "--reviewer")

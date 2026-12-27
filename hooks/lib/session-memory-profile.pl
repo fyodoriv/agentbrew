@@ -6,10 +6,12 @@ use Fcntl qw(O_CREAT O_EXCL O_WRONLY);
 use File::Path qw(make_path);
 use HTTP::Tiny;
 use JSON::PP qw(decode_json);
-use Time::HiRes qw(alarm sleep);
+use Time::HiRes qw(alarm sleep time);
 
-# Two tries and the pause add at most 1.7 s to a chat start.
-my $try_seconds = 0.8;
+# The server answers one call at a time, so chats that start together queue.
+# The whole load waits at most this long, and only a fast failure is retried:
+# a call given up on still runs, so a second one would lengthen the queue.
+my $wait_seconds = 6;
 my $pause_seconds = 0.1;
 # About 750 tokens of English, under the 1,000 token limit for the start text.
 my $max_chars = 3000;
@@ -77,7 +79,7 @@ sub call_profile_tool {
 }
 
 sub profile {
-    my $http = HTTP::Tiny->new(timeout => 1);
+    my $http = HTTP::Tiny->new(timeout => $wait_seconds);
     my %headers = (
         'Content-Type' => 'application/json',
         Accept => 'application/json, text/event-stream',
@@ -104,9 +106,12 @@ sub profile {
 }
 
 my $text;
+my $deadline = time + $wait_seconds;
 for my $try (1, 2) {
+    my $left = $deadline - time;
+    last if $left <= 0;
     $text = eval {
-        alarm $try_seconds;
+        alarm $left;
         my $found = profile();
         alarm 0;
         $found;

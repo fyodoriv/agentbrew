@@ -91,6 +91,20 @@ class StopLines(unittest.TestCase):
         run = self.run_script("--agent", "claude", "--running")
         self.assertEqual((run.returncode, run.stdout.strip().split(": ")[1]), (3, "save a handoff then go on"))
 
+    def test_worker_gets_safe_commands_before_the_first_attempt(self):
+        self.meters(claude=10)
+        self.assertEqual(self.start("claude").returncode, 0)
+        brief = self.brief.read_text()
+        self.assertIn("run_in_background: true instead of nohup or &", brief)
+        self.assertIn("timeout: 2700000 ms", brief)
+        self.assertIn("ci-watch-fail-fast.sh RUN_ID --repo OWNER/REPO", brief)
+        self.assertIn("pytest -x", brief)
+        self.assertIn("vitest run --bail=1", brief)
+        self.assertIn("rustfmt --edition EDITION --config skip_children=true FILE.rs", brief)
+        self.assertIn("hosted-only tests and Clippy in CI", brief)
+        self.assertIn("heavy-run cargo test FILTER", brief)
+        self.assertNotIn("cargo fmt -- FILE", brief)
+
     def test_a_reused_brief_names_only_the_last_agent(self):
         self.meters(codex=10, claude=10)
         self.start("claude")

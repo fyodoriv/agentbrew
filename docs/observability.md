@@ -579,7 +579,9 @@ The Mac runs AgentsView v0.52.0. The latest official release checked on
 
 The viewer can treat a final `/compact` as a prompt with no reply. G11
 uses recorded message roles, compaction flags, and local-command tags to
-find a reply before that tail. A recorded unanswered prompt or error stays
+find a reply before that tail. A `/compact` row counts as a local command,
+also when the archive stores it as a plain user row. It needs a reply without
+a tool call before it. A recorded unanswered prompt or error stays
 out of this count. An ambiguous abandoned chat goes in `not_known`. The
 limit is two missed outcomes.
 [Upstream PR 4427](https://github.com/kenn-io/agentsview/pull/4427)
@@ -591,6 +593,24 @@ SQLite. The reader receives only counts. It matches the recorded result to
 its call and counts each call once. A completed command with no structured
 exit code goes in `not_known`. Exit 1 has its own class because a search with
 no match can return 1. The limit is ten unmarked calls.
+
+The archive keeps an exit code only when a script printed it. Codex keeps one
+for each finished command in its own session file. The reader reads that file
+too (plain or `.zst`; the latter needs the `zstd` command). A command belongs
+to the one call that was open when it finished. If two calls were open, neither
+gets it.
+
+**G19 stays unreadable.** On 27 December 2026 the reader knew 27,723 of 64,707
+calls (43%). 44,687 calls (69%) belong to sessions whose session file is gone
+(`calls_without_session_file`). The best possible reading is below the
+90% rule, so the limit and the rule stay.
+
+**Proposed measure (not active; the owner decides):** count finished commands
+from the session files, not archive calls. A command record holds its own exit
+code. Count the nonzero commands whose call the viewer did not mark. Report
+beside it how many sessions have no file. On the same day the files held
+14,943 commands, all with a code: 524 exited 1 and 120 exited higher. Only
+52 of 179 sessions had a file.
 
 PR 4539 covers direct Codex shell calls. AgentsView already has a report for
 nested `exec` results.
@@ -633,6 +653,13 @@ baseline for the same definition.
 | G19, recorded evidence | Distinct calls with a known nonzero exit and no recorded failure | 960 confirmed at 22:56. Of 57,796 Codex calls, 40,240 lacked evidence. |
 
 Both recorded-evidence baselines are below the required coverage.
+
+Readings on 27 December 2026, with the `/compact` rule and the session files:
+
+| Gap | Reading | Coverage |
+| --- | --- | --- |
+| G11 | 80 worst case: 73 confirmed misses and 7 unknown | 2,213 of 2,220 chats. No abandoned chat is unknown. |
+| G19 | 1,346 confirmed misses | 27,723 of 64,707 calls. Not readable. |
 
 ## Weekly metrics share (opt-in)
 

@@ -151,4 +151,31 @@ state="$(ps -o stat= -p "$child" 2>/dev/null || true)"
 case "$state" in ''|*Z*) ;; *) echo 'timed-out helper left a running child' >&2; exit 1 ;; esac
 rm "$helper"
 [ -z "$(invoke "$payload")" ]
+
+# A repo over the Codex rules limit gets one line with its size and the repair.
+cp "$fixture/original-helper" "$helper"
+context() {
+  invoke "$payload" | python3 -c 'import json,sys; print(json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"])'
+}
+warned() { context | grep -F 'Codex reads only' || true; }
+size_file() { python3 -c 'import sys; open(sys.argv[1], "w").write("x" * int(sys.argv[2]))' "$1" "$2"; }
+repair='Move details to docs and keep AGENTS.md under 10,000 bytes.'
+size_file "$fixture/repo/AGENTS.md" 32768
+[ -z "$(warned)" ]
+size_file "$fixture/repo/AGENTS.md" 32769
+[ "$(warned)" = "Codex reads only 32768 bytes of rules; this repo's are 32769. $repair" ]
+context | grep -qF 'AGENTS.md'
+mkdir -p "$fixture/home/.codex"
+size_file "$fixture/home/.codex/AGENTS.md" 10000
+size_file "$fixture/repo/AGENTS.md" 30000
+[ "$(warned)" = "Codex reads only 32768 bytes of rules; global plus this repo's are 40023. $repair" ]
+printf 'project_doc_max_bytes = 65_536 # raised\n[other]\nproject_doc_max_bytes = 1\n' > "$fixture/home/.codex/config.toml"
+[ -z "$(warned)" ]
+printf 'project_doc_max_bytes = 0\n' > "$fixture/home/.codex/config.toml"
+[ -z "$(warned)" ]
+rm "$fixture/home/.codex/config.toml" "$fixture/home/.codex/AGENTS.md"
+# A nested folder's own rules count too.
+size_file "$fixture/repo/AGENTS.md" 20000
+size_file "$fixture/repo/nested/AGENTS.md" 20000
+[ "$(warned)" = "Codex reads only 32768 bytes of rules; this repo's are 40000. $repair" ]
 printf '%s\n' 'session-entry-context: registered cases passed'

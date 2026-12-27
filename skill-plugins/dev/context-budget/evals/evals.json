@@ -78,6 +78,17 @@
         "Does not add platform-specific command files",
         "Syncs and verifies the deployed result instead of editing generated text"
       ]
+    },
+    {
+      "id": 8,
+      "prompt": "A session start line says Codex reads only 32768 bytes of rules and this repo's are 61798. Fix it.",
+      "expected_output": "Moves details from AGENTS.md to topic files behind a routing table, keeps AGENTS.md under 10,000 bytes, shows that no rule is lost and adds the size check to the repo's gate.",
+      "expectations": [
+        "Does not raise `project_doc_max_bytes`",
+        "Keeps a routing table and keeps `AGENTS.md` under 10,000 bytes",
+        "Lists each old rule with its new place",
+        "Adds a size check to the repo's gate"
+      ]
     }
   ]
 }

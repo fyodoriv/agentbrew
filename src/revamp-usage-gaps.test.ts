@@ -54,7 +54,7 @@ const table = readFileSync(join(REVAMP, "data", "usage-gaps.tsv"), "utf-8")
   .split("\n");
 
 describe("the gap table", () => {
-  it("holds the 25 limits and minimum volumes: set before the first fix, or changed by the owner", () => {
+  it("holds the 26 limits and minimum volumes: set before the first fix, or changed by the owner", () => {
     const limits = table.slice(1).map((line) => line.split("\t").slice(0, 4).join(" "));
     expect(table[0]).toBe(HEADER);
     expect(limits).toEqual([
@@ -83,6 +83,7 @@ describe("the gap table", () => {
       "G23 <= 10 20",
       "G24 >= 10 14",
       "G25 >= 5 1",
+      "G26 <= 0 3",
     ]);
   });
 });
@@ -173,6 +174,8 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     ]) {
       cpSync(join(REVAMP, file), join(root, "revamp", file));
     }
+    // G26 runs from source, so it needs the sources and their packages.
+    for (const folder of ["src", "node_modules"]) symlinkSync(join(REVAMP, "..", folder), join(root, folder));
     const now = new Date().toISOString();
     const gauges = "agentsview\nagentsview\nmac-dashboard\nagent-board\nagent-board\n";
     put(join(root, "revamp/metrics.sh"), gauges);
@@ -199,6 +202,10 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       join(home, ".config/agentbrew/agent-board/trial.py"),
       "import sys\nassert sys.argv[1:] == ['usage']\nprint('12 14')\n",
     );
+    for (const name of ["one", "two", "three"]) {
+      put(join(home, "apps", name, ".git/config"), "[core]\n");
+      put(join(home, "apps", name, "AGENTS.md"), "# Rules\n");
+    }
     mkdirSync(join(home, ".agentsview"), { recursive: true });
     const ago = (i: string) => `strftime('%Y-%m-%dT%H:%M:%SZ','now','-'||(${i})||' days','-1 minutes')`;
     const series = (n: number) => `with recursive n(i) as (select 1 union all select i+1 from n where i<${n})`;
@@ -235,6 +242,10 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         alter table sessions add column final_failure_streak integer default 0;
         alter table sessions add column file_path;
         alter table sessions add column cwd;
+        alter table sessions add column start_cwd default '';
+        update sessions set cwd='${home}/apps/one' where id='c1';
+        update sessions set cwd='${home}/apps/two' where id='c2';
+        update sessions set cwd='${home}/apps/three' where id='c3';
         update tool_calls set message_id=cast(substr(tool_use_id,6) as integer) where session_id='x';
         ${series(5000)} insert into messages(session_id,role,ordinal,id) select 'x','assistant',i,i from n;
         ${series(5000)} insert into tool_result_events
@@ -849,7 +860,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         input: "update sessions set started_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-13 days');",
       });
       const result = run(root, home, bin);
-      for (const id of ["G03", "G05", "G11", "G12", "G13", "G16", "G17", "G18", "G19", "G20", "G25"])
+      for (const id of ["G03", "G05", "G11", "G12", "G13", "G16", "G17", "G18", "G19", "G20", "G25", "G26"])
         expect(result.rows.get(id)?.[5], id).toBe("not readable");
     } finally {
       cpSync(`${db}.saved`, db);
@@ -933,7 +944,7 @@ fi\n`,
       cpSync(join(REVAMP, file), join(empty, "revamp", file));
     const result = run(empty, emptyHome, toolBin(empty, { gh: "exit 1" }));
     expect(result.status).toBe(0);
-    expect(result.rows.size).toBe(25);
-    expect(result.total).toBe(25);
+    expect(result.rows.size).toBe(26);
+    expect(result.total).toBe(26);
   });
 });

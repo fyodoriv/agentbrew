@@ -74,6 +74,14 @@ Automated measurement for **static config** (agentbrew lint, projected deployed 
 | Repo file token tree | Repomix `--token-count-tree` | Optional (`scripts/audit-context-tree.sh`) |
 | Transcript deep-dive | session-report skill, if installed | Manual invoke |
 
+## Repo rules over the Codex limit
+
+A session start line or usage gap G26 says that a repo's rules are over the
+limit. Move details to topic files, keep a routing table, keep `AGENTS.md`
+under 10,000 bytes, prove that no rule is lost and add the size check to the
+repo's gate. Do not raise `project_doc_max_bytes`. Full steps:
+`docs/measure-context-budget.md` in agentbrew, "Keep repo rules under the Codex limit".
+
 ## Recurring cadence
 
 See `RECURRING.md` → **context-budget-weekly-audit** (weekly). Automated refresh also runs on:

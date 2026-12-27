@@ -57,6 +57,12 @@ busy machine cannot fail them, and check the timeout cases separately.
 The hook keeps the memory reminder and reading rules first. It adds complete
 document entries until the next one would exceed 384 characters. Run the listed
 helper for the full list. Output JSON stays within 2,048 bytes.
+
+When the repo's rules are over Codex's `project_doc_max_bytes`, alone or with
+`~/.codex/AGENTS.md`, one more line gives the size, the limit and the repair.
+It does not count toward the 384 characters. It costs file size checks and one
+read of `~/.codex/config.toml`
+([repair steps](measure-context-budget.md#keep-repo-rules-under-the-codex-limit)).
 The capture file belongs to one hook
 invocation and is removed when the capture closes; no persistent state is kept.
 Run `agentbrew sync` and start a new session. For Codex, review the hook in

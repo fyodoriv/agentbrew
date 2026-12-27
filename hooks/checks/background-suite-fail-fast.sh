@@ -21,13 +21,13 @@
 #
 # Allowed: `pytest --maxfail=N`, `pytest -x`, `--bail`, `--fail-fast`, `--max-failures`, `bats --abort`
 # (only in the same bats command, as other tools use --abort for other things), or an env var whose
-# name has FAIL_FAST or STORM (a repo's own early stop), nextest's default, `cargo test` without
-# --no-fail-fast (it stops at the first test target that fails), and every foreground run.
+# name has FAIL_FAST or STORM (a repo's own early stop), nextest's default, and every foreground run.
 # Allowed CI reads: one-shot `gh pr checks`, `gh run view`, and the watcher itself.
 # A background watcher whose limit (`timeout N` wrapper, --timeout, or else the watcher's default)
 # is longer than the tool's background limit (tool_input.timeout, default 1800 s) would be stopped
 # first. The hook raises tool_input.timeout to fit (`updatedInput`, no permission decision), and
-# blocks only a limit over the longest tool timeout (7200 s).
+# blocks a limit over the longest tool timeout (7200 s) and a limit held in a variable, which it
+# cannot read.
 # Bypass: HOOK_BYPASS_BACKGROUND_SUITE_FAIL_FAST=1.
 # Test: bash background-suite-fail-fast.test.sh
 
@@ -87,8 +87,10 @@ if [[ "$CMD" == *ci-watch-fail-fast.sh* ]]; then
   limit_ms="$(json_get "$INPUT" '.tool_input.timeout')"
   case "$limit_ms" in '' | *[!0-9]*) limit_ms="${HOOK_BACKGROUND_LIMIT_MS:-1800000}" ;; esac
   if [ $((inner * 1000)) -gt "$limit_ms" ]; then
-    if [ $((inner * 1000)) -gt "$MAX_BACKGROUND_MS" ] || __verdict_report_only "$HOOK_ID"; then
-      verdict_block "$HOOK_ID" "this background watcher may run $inner s, but the tool stops a background command after $((limit_ms / 1000)) s, so the wait ends before CI does. The longest tool timeout is $MAX_BACKGROUND_MS ms. Lower the watcher's --timeout."
+    # A limit from a variable is unknown, so no timeout is known to fit it.
+    RE_VARIABLE_LIMIT='timeout([[:blank:]]+-[^[:blank:]]+([[:blank:]]+[0-9]+[smhd]?)?)*([=]|[[:blank:]]+)["]?[$]'
+    if [[ "$CMD" =~ $RE_VARIABLE_LIMIT ]] || [ $((inner * 1000)) -gt "$MAX_BACKGROUND_MS" ] || __verdict_report_only "$HOOK_ID"; then
+      verdict_block "$HOOK_ID" "this background watcher may run $inner s, but the tool stops a background command after $((limit_ms / 1000)) s, so the wait ends before CI does. Run it again with the Bash tool timeout set to at least $((inner * 1000)) ms (the longest is $MAX_BACKGROUND_MS ms), with the watcher limit as a plain number."
     fi
     RAISE_MS=$((inner * 1000))
   fi
@@ -106,12 +108,6 @@ _needs_limit() {
       verdict_block "$HOOK_ID" "cargo nextest stops on failure by default. Remove --no-fail-fast, --nff or --max-fail=all. With a profile, add --fail-fast or --max-fail=5. To run all tests, use the foreground."
     fi
     return 1
-  fi
-  # cargo test stops at the first test target that fails.
-  RE_CARGO_TEST='(^|[[:space:]/(])cargo([[:blank:]]+[+][^[:space:]]+)?[[:blank:]]+test([[:space:])]|$)'
-  if [[ "$1" =~ $RE_CARGO_TEST ]]; then
-    [[ "$1" =~ $RE_OPT_OUT ]]
-    return
   fi
   if grep -qE -- '(^|[[:space:]])-failfast(=true)?([[:space:]]|$)|--maxfail|(^|[[:space:]])-x([[:space:]]|$)|--exitfirst|--bail|--fail-fast|--max-failures|[A-Z_]*(FAIL_FAST|STORM)[A-Z_]*=' <<<"$1"; then
     return 1

@@ -13,7 +13,7 @@ check() { # label expected-exit command background [tool-timeout-ms] [expected-m
 }
 # The same suite commands are safe to run in the foreground (#2002).
 for suite in "heavy-run --no-pause npm run verify" "npx playwright test" "go test ./..." \
-             "npm t" "bun test" "node --test" "cargo test --no-fail-fast" \
+             "npm t" "bun test" "node --test" "cargo test" \
              "npx jest" "pnpm --filter app run test:unit" "bash -c 'npm t'"; do
   check "bg $suite" 2 "$suite" true
   check "fg $suite" 0 "$suite" false
@@ -71,6 +71,7 @@ check "bg nextest short profile" 2 "cargo nextest run -P ci" true
 check "bg nextest env profile" 2 "NEXTEST_PROFILE=ci cargo nextest run" true
 check "bg nextest explicit override" 0 "cargo nextest run --profile ci --fail-fast" true
 check "bg nextest numeric limit" 0 "cargo nextest run -P ci --max-fail 3" true
+check "bg cargo test still blocked" 2 "cargo test" true
 check "bg nextest does not exempt pytest" 2 "cargo nextest run && pytest" true
 check "bg nextest mention does not exempt pytest" 2 "pytest -k 'cargo nextest run'" true
 check "bg nextest limit belongs to nextest" 2 "cargo nextest run --fail-fast && pytest" true
@@ -141,12 +142,6 @@ check_raised() { # label expected-timeout-ms command [tool-timeout-ms]
     echo "FAIL $1: expected timeout $2, got rc=$got out='$out'"; FAIL=1
   fi
 }
-# cargo test stops at the first test target that fails, so it has a limit.
-check "bg cargo test ok" 0 "cargo test --locked" true
-check "bg heavy-run cargo test with toolchain ok" 0 "heavy-run cargo +stable test -p x" true
-check "bg cargo test without fail-fast blocked" 2 "heavy-run cargo test --no-fail-fast" true
-check "bg cargo test does not limit npm" 2 "cargo test && npm t" true
-
 # A background watcher must not outlive the tool's background limit (agentbrew#1656: a watcher with
 # a 2700 s limit was stopped at the tool's default 1800 s, before the macOS job ended).
 W="bash hooks/lib/ci-watch-fail-fast.sh"
@@ -214,8 +209,8 @@ check_raised "a short first watcher does not limit the second" 2700000 "timeout 
 check "a timeout around a file read is allowed" 0 "timeout 3600 cat hooks/lib/ci-watch-fail-fast.sh" true
 check "watcher name in an echo with an option is allowed" 0 'echo "hooks/lib/ci-watch-fail-fast.sh" --timeout 3600' true
 check "watcher name in another tool argument is allowed" 0 'some-tool hooks/lib/ci-watch-fail-fast.sh --timeout=3600' true
-check_raised "variable watcher limit uses the default" 2700000 'bash hooks/lib/ci-watch-fail-fast.sh --timeout "$WATCH_SECONDS" 1373'
-check_raised "variable wrapper limit uses the default" 2700000 'timeout "$WATCH_SECONDS" bash hooks/lib/ci-watch-fail-fast.sh 1373'
+check "variable watcher limit uses the default" 2 'bash hooks/lib/ci-watch-fail-fast.sh --timeout "$WATCH_SECONDS" 1373' true "" "may run 2700 s"
+check "variable wrapper limit uses the default" 2 'timeout "$WATCH_SECONDS" bash hooks/lib/ci-watch-fail-fast.sh 1373' true "" "may run 2700 s"
 check "shell syntax check is allowed" 0 'bash -n hooks/lib/ci-watch-fail-fast.sh' true
 check "combined shell syntax flags are allowed" 0 '/bin/sh -nx "hooks/lib/ci-watch-fail-fast.sh"' true
 check "watcher help is allowed" 0 "$W --help" true

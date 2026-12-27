@@ -1398,12 +1398,10 @@ Both check the command a launcher starts, including `heavy-run --no-pause npm ru
 If you chain commands, set a limit on each suite. A flag on the first
 command does not stop failures in the next one.
 
-`cargo test` needs no flag: it stops at the first test target that fails.
-With `--no-fail-fast` it is blocked.
-
 A background CI watcher can have a longer limit than the tool timeout. The
-hook then raises `timeout` in the tool input (`updatedInput`). It blocks only a
-watcher limit over 7200 seconds, the longest tool timeout.
+hook then raises `timeout` in the tool input (`updatedInput`). It blocks a
+watcher limit over 7200 seconds, the longest tool timeout, and a limit held in
+a variable, which it cannot read.
 
 Use a limit the runner supports, such as `go test -failfast ./...`,
 `npx playwright test --max-failures=1` or `bun test --bail`.

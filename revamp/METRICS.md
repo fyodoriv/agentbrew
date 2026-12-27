@@ -345,12 +345,19 @@ Tiles show each gauge by its plain label (the `LABELS` table in `posthog-dashboa
 
 ## Tokens per merged pull request
 
-Set `REVAMP_TOKEN_REPOS` to the space-separated owner/repo identifiers for the
-baseline repositories in your shell. Run `node revamp/token-usage.mjs` or add
-`--json` for the latest week first. Both weeks use complete UTC days.
-Choose from `fyodoriv/agentbrew`, `fyodoriv/dotfiles`, `fyodoriv/careerbrew`
-and `tasksmd/tasks.md`. Any other name makes both merge counts unknown.
-The command skips the entire merge cache and makes no GitHub requests.
+Run `node revamp/token-usage.mjs`, or add `--json` to get the latest week first.
+Both weeks use complete UTC days. The command reads these repositories:
+`fyodoriv/agentbrew`, `fyodoriv/dotfiles`, `fyodoriv/careerbrew` and
+`tasksmd/tasks.md`. Set `REVAMP_TOKEN_REPOS` to a space-separated subset to
+read fewer. Any other name makes both merge counts unknown. The command then
+skips the merge cache and makes no GitHub requests.
+
+A pull request counts as delivered in two cases:
+
+- GitHub merged it.
+- A commit on the default branch says `Takes #N`, and pull request N is closed
+  without a merge. A merge train writes this when it takes a pull request as
+  one commit. The commit's day sets the week, and each number counts once.
 
 AgentsView supplies daily new input, cache writes, cache reads and output.
 Add each once. The agent and model totals are separate views of that sum.
@@ -391,14 +398,25 @@ fixed. The 29 December reading is provisional until 30 December UTC.
 
 The report maps agent and model names to fixed public buckets. Custom
 labels count toward `other`. The report never prints repository names.
-Each complete UTC day needs exactly one row. An absent or repeated day
-makes that week unknown. An inactive day needs an explicit zero row.
+Each complete UTC day needs at most one row. For a day without a row, the
+command asks AgentsView for that day's session count. 0 sessions is a real
+zero. Any other answer leaves the week unknown, and so does a repeated row.
+An answer with plan-only or partly captured sessions is not a zero either.
 If AgentsView reports plan-only or partly captured sessions for the full
 window, both weeks are unknown because the counts have no dates.
 
 The search and cache always use `github.com`, even when `GH_HOST` points elsewhere.
-GitHub Search supplies merge dates from one paginated query per repository
-across both weeks. Reject incomplete pages, mismatched totals, duplicates
-and searches at the 1,000-result ceiling. Only verified dates and counts
-are cached for an hour. A failed search or a week without merges leaves
+GitHub Search supplies one merge count for each repository and week. GitHub
+lists at most 1,000 search rows, but the count stays exact past that, so the
+command asks for no rows and splits no range. Live check on 27 December 2026
+for `fyodoriv/careerbrew`: the 7 single-day counts for 20–26 December added up
+to the week's count (895 = 895). The counts of the two weeks from 13 December
+also added up to the 14-day count (309 + 895 = 1,204).
+
+A run makes at most 8 searches: one for each of 4 repositories and 2 ranges.
+GitHub allows 30 a minute. The commit list and the pull request states use the core
+and GraphQL limits. Incomplete or failed reads are refused.
+So is a `Takes #N` number that GitHub does not return as a pull request: the
+report names the number, shows the count as unknown and caches nothing. Only verified
+counts are cached for an hour. A failed read or a week without merges leaves
 tokens per merged PR unknown.

@@ -60,7 +60,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/owner-review-pr-needs-ask.sh", 0xb0a3ebb6ef2d714e),
     ("checks/owner-text-warnings.sh", 0x26df9b87679aed7e),
     ("checks/pending-internal-work-needs-ticket.sh", 0xf83ff80d975ee130),
-    ("checks/perf-task-review.sh", 0xe4df5a8d2bbc385d),
+    ("checks/perf-task-review.sh", 0xb8e84d8d1aec558a),
     ("checks/poll-loop-hint.sh", 0x0ea58475ee91c1de),
     ("checks/pr-merge-guard.sh", 0xbc75a8726d4671d1),
     ("checks/pr-merge-preflight.sh", 0x0230aff5a0bee0f1),

@@ -88,7 +88,12 @@ review_stop() {
 }
 OUT="$(review_stop "$review")"
 check "a complete review needs no reminder" "$([ -z "$OUT" ] && echo 0 || echo 1)"
+OUT="$(review_stop "${review/cache fixture-marker outputs/enable ccache}")"
+check "a two-word speedup counts" "$([ -z "$OUT" ] && echo 0 || echo 1)"
 for incomplete in 'Time review:' "${review/build/other}" "${review/5m40s/1s}" \
+  "${review/cache fixture-marker outputs/}" "${review/cache fixture-marker outputs/<one concrete change>}" \
+  "${review/cache fixture-marker outputs/pending review}" "${review/cache fixture-marker outputs/no change}" \
+  "${review/cache fixture-marker outputs/---}" \
   "${review/cache fixture-marker outputs/TBD}" "${review%Recurs:*}" "${review/yes/pending}" \
   $'```\n'"$review"$'\n```'; do
   OUT="$(review_stop "$incomplete")"
@@ -101,6 +106,19 @@ printf '%s' "$OUT" | jq -es 'length == 1 and .[0].decision == "block" and (.[0].
 check "a review cannot clear the blocked-call warning" "$?"
 jq -es 'any(.[]; .decision == "allow") and (tostring | contains("fixture-marker") | not)' "$TMP/review.jsonl" >/dev/null
 check "the log records the decision without the review" "$?"
+
+# Use the published example itself so changes to the skill exercise Stop.
+skill="$HERE/../../skill-plugins/workflow/perf-review/SKILL.md"
+example="$(awk '/^Time review:/ {show=1} show {print} /^Recurs:/ && show {exit}' "$skill")"
+turn reviewed
+row reviewed build 250000
+row reviewed checks 90000
+OUT="$(review_stop "$example")"
+check "the skill example satisfies the measured turn" "$([ -n "$example" ] && [ -z "$OUT" ] && echo 0 || echo 1)"
+row reviewed checks 30000
+OUT="$(review_stop "$example")"
+printf '%s' "$OUT" | jq -es 'length == 1 and .[0].decision == "block"' >/dev/null
+check "the same example blocks after the turn total changes" "$?"
 
 # Test 2: stop_hook_active → silent (the loop guard).
 OUT="$(run_hook '{"hook_event_name":"Stop","session_id":"long","stop_hook_active":true}')"

@@ -59,9 +59,10 @@ REASON="$(hook_jq -rs --argjson min "$MIN_SECS" --argjson minBlocked "$MIN_BLOCK
     (review_header | split("\n")) as $header |
     ($reply | split("\n") | map(rtrimstr("\r") | select(length > 0))) as $lines |
     (.slowest[0].key // "") != "" and
-    $lines[-4:-2] == $header and
-    ($lines[-2] // "" | test("^Speedup: [^[:space:]<]+( +[^[:space:]]+){2,}$")) and
-    ($lines[-2] // "" | test("^Speedup: (pending|tbd|none|n/a|nothing|todo)\\b"; "i") | not) and
+    $lines[-4] == $header[0] and
+    ($lines[-3] // "" | rtrimstr(".")) == $header[1] and
+    ($lines[-2] // "" | test("^Speedup: [^[:space:]<]") and (ltrimstr("Speedup: ") | test("[[:alnum:]]"))) and
+    ($lines[-2] // "" | test("^Speedup: (pending|tbd|none|n/a|nothing|todo|no change|not applicable)\\b"; "i") | not) and
     ($lines[-1] // "" | test("^Recurs: (yes|no)([.,]|$)"; "i"));
   (.[1].last_assistant_message | if type == "string" then . else "" end) as $reply |
   .[0] |

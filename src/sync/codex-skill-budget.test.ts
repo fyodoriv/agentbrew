@@ -11,11 +11,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { parse } from "@iarna/toml";
 import { describe, expect, it, vi } from "vitest";
 import { sweepOneTomlConfigForCatalogPins } from "../mcp/catalog-pin-sweep.js";
-import { measureCodexSkills } from "../measure/codex-skills.js";
+import { doctorCodexSkills, measureCodexSkills } from "../measure/codex-skills.js";
 import { syncBoardSandbox } from "./board-sandbox.js";
 import { planCodexBudget, previousSettings } from "./codex-skill-budget.js";
 import { applyCodexBudget, codexHome, discoveryHome } from "./codex-skill-inventory.js";
@@ -96,10 +96,11 @@ describe("Codex configuration ownership", () => {
       const system = join(source, "skills", ".system");
       mkdirSync(system, { recursive: true });
       mkdirSync(join(source, "skills", "demo"));
+      writeFileSync(join(source, "skills", "demo", "SKILL.md"), "demo");
       writeFileSync(join(system, "SKILL.md"), "original");
       const probe = discoveryHome(source, root);
       expect(existsSync(join(probe, "skills", ".system"))).toBe(false);
-      expect(realpathSync(join(probe, "skills", "demo"))).toBe(realpathSync(join(source, "skills", "demo")));
+      expect(realpathSync(join(probe, "skills", "demo"))).not.toBe(realpathSync(join(source, "skills", "demo")));
       mkdirSync(join(probe, "skills", ".system"));
       writeFileSync(join(probe, "skills", ".system", "SKILL.md"), "refreshed");
       expect(readFileSync(join(system, "SKILL.md"), "utf8")).toBe("original");
@@ -113,6 +114,66 @@ describe("Codex configuration ownership", () => {
     "[features]\nplugins = true # keep\n",
   ])("preserves the existing config prefix %s", (text) => {
     expect(planCodexBudget(text, [], []).text.startsWith(text)).toBe(true);
+  });
+
+  it("keeps dotted features after the original opening lines and before tables", () => {
+    const prefix = '# keep\r\nmodel = "demo"\r\nfeatures.plugins = true # keep\r\n';
+    const tail = "[other]\r\nx = 1\r\n";
+    const { text } = planCodexBudget(prefix + tail, [], []);
+    expect(text.startsWith(prefix)).toBe(true);
+    expect(text.endsWith(tail)).toBe(true);
+    expect(parse(text).features).toMatchObject({ plugins: true, omit_skill_descriptions: false });
+    expect(planCodexBudget(text, [], []).text).toBe(text);
+  });
+
+  it("only finds a generated built-in after it exists in the actual installation", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "codex-fresh-"));
+    try {
+      fakeDiscovery(
+        dir,
+        `
+        const path = root + "/skills/.system/sample/SKILL.md";
+        fs.mkdirSync(dirname(path),{recursive:true});
+        fs.writeFileSync(path,"generated");
+        console.log(JSON.stringify({id:1,result:{data:[{skills:[{name:"sample",path,scope:"system",enabled:true}]}]}}));
+      `,
+      );
+      const path = join(dir, "skills", ".system", "sample", "SKILL.md");
+      expect(await doctorCodexSkills("sample")).toEqual({ ok: false, message: "No matching skill." });
+      expect(existsSync(path)).toBe(false);
+      mkdirSync(join(dir, "skills", ".system", "sample"), { recursive: true });
+      writeFileSync(path, "installed");
+      expect(await doctorCodexSkills("sample")).toEqual({ ok: true, message: path });
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves installed skills and plugin metadata intact when discovery stops midway", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "codex-interrupted-"));
+    try {
+      const paths = ["skills/demo/SKILL.md", "plugins/cache/example/demo/1/.codex-plugin/plugin.json"];
+      for (const path of paths) {
+        mkdirSync(join(dir, path, ".."), { recursive: true });
+        writeFileSync(join(dir, path), "original");
+      }
+      const marker = join(dir, "interrupted");
+      fakeDiscovery(
+        dir,
+        `
+        for(const file of ${JSON.stringify(paths)}) fs.writeFileSync(root+"/"+file,"changed");
+        fs.writeFileSync(${JSON.stringify(marker)},root);
+        process.exit(1);
+      `,
+      );
+      expect((await doctorCodexSkills("demo")).ok).toBe(false);
+      expect(existsSync(readFileSync(marker, "utf8"))).toBe(false);
+      for (const path of paths) expect(readFileSync(join(dir, path), "utf8")).toBe("original");
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("keeps a path edited under the original generated marker", () => {
@@ -214,3 +275,18 @@ describe("Codex configuration ownership", () => {
     WRITER_TEST_TIMEOUT_MS,
   );
 });
+
+function fakeDiscovery(dir: string, body: string) {
+  writeFileSync(
+    join(dir, "codex"),
+    `#!/usr/bin/env node
+const fs=require("node:fs");
+const {dirname}=require("node:path");
+const root=process.env.CODEX_HOME;
+process.stdin.once("data",()=>{ ${body} });
+`,
+    { mode: 0o755 },
+  );
+  vi.stubEnv("CODEX_HOME", dir);
+  vi.stubEnv("PATH", `${dir}${delimiter}${process.env.PATH}`);
+}

@@ -1,6 +1,7 @@
 #!/bin/bash
 # At each Stop, save one row of numbers for every chat file that changed, before
 # Orca deletes the file. The sweep runs on its own and ends; the Stop never waits.
+# **Source rule**: docs/observability.md "Chat facts" (issue #2943: Orca deletes the chat files of removed workspaces)
 set -euo pipefail
 
 # A chat file lives for hours after its last stop, so one sweep in 10 minutes

@@ -944,7 +944,7 @@ fi\n`,
       cpSync(join(REVAMP, file), join(empty, "revamp", file));
     const result = run(empty, emptyHome, toolBin(empty, { gh: "exit 1" }));
     expect(result.status).toBe(0);
-    expect(result.rows.size).toBe(25);
-    expect(result.total).toBe(25);
+    expect(result.rows.size).toBe(26);
+    expect(result.total).toBe(26);
   });
 });

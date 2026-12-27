@@ -94,7 +94,7 @@ describe.skipIf(!hasSqlite)("repo rules reader", { timeout: 60_000 }, () => {
     const lines = read("--details").stdout.trim().split("\n");
     const row = (name: string) => lines.find((line) => line.endsWith(`\t${name}`))?.split("\t");
     expect(row("long")).toEqual(["over", "owned", "40000", expect.any(String), "32768", "long"]);
-    expect(row("together")).toEqual(["over", "owned", "30000", "40025", "32768", "together"]);
+    expect(row("together")).toEqual(["over", "owned", "30000", "40023", "32768", "together"]);
     expect(row("theirs")?.slice(0, 2)).toEqual(["over", "other"]);
     expect(row("small")?.slice(0, 3)).toEqual(["fits", "owned", "1000"]);
     expect(row("copy")?.slice(0, 2)).toEqual(["over", "scratch"]);

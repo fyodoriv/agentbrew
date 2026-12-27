@@ -115,8 +115,8 @@ sub rules_warning {
         last if $dir eq $root;
     }
     my $global = $size->("$home/.codex");
-    # 25 bytes is the separator that Codex puts between the two.
-    my $both = $project + $global + ($global && $project ? 25 : 0);
+    # 23 bytes is the separator that Codex puts between the two.
+    my $both = $project + $global + ($global && $project ? 23 : 0);
     return '' if $both <= $limit;
     my ($whose, $bytes) = $project > $limit ? ("this repo's", $project) : ("global plus this repo's", $both);
     return "Codex reads only $limit bytes of rules; $whose are $bytes. "

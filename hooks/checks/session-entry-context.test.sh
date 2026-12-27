@@ -168,7 +168,7 @@ context | grep -qF 'AGENTS.md'
 mkdir -p "$fixture/home/.codex"
 size_file "$fixture/home/.codex/AGENTS.md" 10000
 size_file "$fixture/repo/AGENTS.md" 30000
-[ "$(warned)" = "Codex reads only 32768 bytes of rules; global plus this repo's are 40025. $repair" ]
+[ "$(warned)" = "Codex reads only 32768 bytes of rules; global plus this repo's are 40023. $repair" ]
 printf 'project_doc_max_bytes = 65_536 # raised\n[other]\nproject_doc_max_bytes = 1\n' > "$fixture/home/.codex/config.toml"
 [ -z "$(warned)" ]
 printf 'project_doc_max_bytes = 0\n' > "$fixture/home/.codex/config.toml"

@@ -38,6 +38,8 @@ import type { AgentBrewState, AgentConfig, SkillFeature, SkillSourceDir, Source,
 import { AGENT_DEFINITIONS, DEFAULT_SUPPORTED_SKILL_FEATURES, VENDOR_NEUTRAL_SKILLS_DIR } from "../types.js";
 import { dormantCatalogOwnerPaths } from "../update-owner-preservation.js";
 import { expandHome } from "../utils.js";
+import { CODEX_CORE_SKILLS } from "./codex-skill-budget.js";
+import { syncCodexBudget } from "./codex-skill-inventory.js";
 import { protectedLocalSkillPaths, reconcileLocalSkillLinks } from "./local-skill-links.js";
 import { type NameClash, warnNameClashes } from "./name-clashes.js";
 import { getOrcaCodexHomes } from "./orca-codex-homes.js";
@@ -847,7 +849,24 @@ function logSyncSummary(
   );
 }
 
-const CODEX_CORE_SKILLS = ["load-project-context", "task-command-center", "context-budget", "wrap-up"];
+async function syncCodexTargets(
+  deployTargets: DeployTarget[],
+  options: SyncOptions | undefined,
+  state: AgentBrewState | undefined,
+  dryRun: boolean,
+  log: Logger,
+) {
+  for (const target of deployTargets) {
+    if (target.startupSkillLimit === undefined) continue;
+    await syncCodexBudget(
+      dirname(target.skillsDir),
+      [...(options?.requestedSkills ?? []), ...(state?.agentfileSkills ?? [])],
+      dryRun,
+      (message) => log.warn(message),
+    );
+  }
+}
+
 const CODEX_STARTUP_SKILL_LIMIT = 24;
 
 interface DeployTarget {
@@ -1266,6 +1285,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     saveManifest(manifest);
   }
 
+  await syncCodexTargets(deployTargets, options, _state, dryRun, log);
   warnSkillClashes(plan.clashes, log, quiet, options?.warnOnSkillNameClashes === true);
   if (!quiet) {
     warnOffSkillNames(_state, knownSourcePaths, dryRun, log);

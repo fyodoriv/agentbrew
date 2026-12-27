@@ -30,6 +30,22 @@ deployment. An all-folder declaration takes effect before path deduplication,
 so an older source with no selected names cannot hide it. Removing the last
 all-folder declaration restores the older source's selection unchanged.
 
+## Codex skill selection
+
+Sync budgets the combined startup list across native, shared, nested, built-in
+and plugin skills. It targets 12,000 characters with room for the finder.
+Pin a skill by listing it early in the Agentfile `skills:` list. Requested
+names take priority, followed by core workflows and then alphabetical order.
+Pins still need to fit. The native link limit above only controls deployment.
+
+Sync sets `features.omit_skill_descriptions = false` when unset. It adds marked
+`[[skills.config]]` entries for duplicate and surplus skill files. These switches
+disable direct invocation. Plugin files stay in place. Ask `$agentbrew-find-skill`
+for the exact name or run `agentbrew doctor --find <name>` to locate its instructions.
+Hand-written choices win, even when they prevent the list from fitting.
+Run `agentbrew doctor` to check a fresh session and `agentbrew sync` to repair it.
+Use a Codex version with `app-server` skill discovery and `debug prompt-input`.
+
 ## Turn a skill off
 
 Every installed skill adds its description to every chat. List the skills you

@@ -101,15 +101,18 @@ describe("registerOpsCommands", () => {
     });
   });
 
+  it("registers the Codex skill doctor", () => {
+    expect(
+      buildProgram()
+        .commands.find((command) => command.name() === "doctor")
+        ?.description(),
+    ).toContain("Codex");
+  });
+
   describe("deprecated aliases removed", () => {
     it("`log` is not a valid command", async () => {
       const program = buildProgram();
       await expect(program.parseAsync(["node", "test", "log"])).rejects.toThrow();
-    });
-
-    it("`doctor` is not a valid command", async () => {
-      const program = buildProgram();
-      await expect(program.parseAsync(["node", "test", "doctor"])).rejects.toThrow();
     });
 
     it("`check` is not a valid command", async () => {

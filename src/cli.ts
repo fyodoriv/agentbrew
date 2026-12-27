@@ -98,6 +98,7 @@ export const HELP_COMMAND_GROUPS: ReadonlyArray<{ title: string; names: readonly
       "setup",
       "env",
       "lint",
+      "doctor",
       "measure",
       "import",
       "export",

@@ -91,7 +91,6 @@ const REMOVED_COMMANDS: ReadonlyArray<RemovedCommand> = [
   { name: "add", pattern: /\bagentbrew add\b/g, replacement: "agentbrew install" },
   { name: "browse", pattern: /\bagentbrew browse\b/g, replacement: "agentbrew catalog" },
   { name: "update", pattern: /\bagentbrew update\b/g, replacement: "agentbrew sync --pull" },
-  { name: "doctor", pattern: /\bagentbrew doctor\b/g, replacement: "agentbrew status --fix" },
   { name: "check", pattern: /\bagentbrew check\b/g, replacement: "agentbrew status --fix" },
   { name: "rollback", pattern: /\bagentbrew rollback\b/g, replacement: "agentbrew sync --rollback" },
   { name: "clean", pattern: /\bagentbrew clean\b/g, replacement: "agentbrew remove" },

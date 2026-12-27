@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "@iarna/toml";
 import { describe, expect, it, vi } from "vitest";
+import { sweepOneTomlConfigForCatalogPins } from "../mcp/catalog-pin-sweep.js";
 import { measureCodexSkills } from "../measure/codex-skills.js";
+import { syncBoardSandbox } from "./board-sandbox.js";
 import { planCodexBudget, previousSettings } from "./codex-skill-budget.js";
 import { applyCodexBudget, codexHome } from "./codex-skill-inventory.js";
 import { buildDeployTargets } from "./skills-sync.js";
@@ -113,9 +115,9 @@ describe("Codex configuration ownership", () => {
     }
   });
 
-  it(
-    "preserves a concurrent config edit from another process",
-    async () => {
+  it.each(["skills", "board", "catalog"])(
+    "%s preserves a concurrent config edit from another process",
+    async (writerKind) => {
       const root = mkdtempSync(join(tmpdir(), "codex-writers-"));
       const config = join(root, "config.toml");
       writeFileSync(config, "# initial\n");
@@ -132,7 +134,13 @@ describe("Codex configuration ownership", () => {
       withCodexConfigLock(process.argv[1],()=>{
         process.stdout.write("locked");
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,300);
-        writeFileSync(process.argv[1],'model = "demo" # concurrent edit\\n');
+        writeFileSync(process.argv[1],[
+          'model = "demo" # concurrent edit',
+          '[mcp_servers.tasks-mcp]',
+          'command = "npx"',
+          'args = ["-y", "tasks-mcp@0.5.0"]',
+          ""
+        ].join("\\n"));
       });
     `,
           config,
@@ -142,11 +150,26 @@ describe("Codex configuration ownership", () => {
       try {
         const done = once(writer, "close");
         await Promise.race([once(writer.stdout, "data"), done]);
-        applyCodexBudget(root, [], [], false, () => {});
+        if (writerKind === "skills") applyCodexBudget(root, [], [], false, () => {});
+        if (writerKind === "board") {
+          syncBoardSandbox({
+            targets: [{ kind: "codex", path: config }],
+            manifest: { hashes: {} },
+            active: true,
+            dryRun: false,
+            folder: "/fixture/board",
+          });
+        }
+        if (writerKind === "catalog") sweepOneTomlConfigForCatalogPins(config, "mcp_servers", false);
         expect((await done)[0]).toBe(0);
         const text = readFileSync(config, "utf8");
         expect(text).toContain('model = "demo" # concurrent edit');
-        expect(text).toContain("omit_skill_descriptions = false");
+        if (writerKind === "skills") expect(text).toContain("omit_skill_descriptions = false");
+        if (writerKind === "board") expect(text).toContain('writable_roots = ["/fixture/board"]');
+        if (writerKind === "catalog") {
+          expect(text).toContain("tasks-mcp@");
+          expect(text).not.toContain("tasks-mcp@0.5.0");
+        }
         expect(text).not.toContain("# initial");
       } finally {
         writer.kill();

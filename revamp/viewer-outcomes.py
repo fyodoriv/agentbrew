@@ -57,16 +57,20 @@ def session_exits(path, since_ms=None):
 def read_session_files(db, since, events):
     """Load exit classes from Codex's session files; return the unowned command count."""
     db.execute("create temp table session_files(session_id primary key)")
+    db.execute("create temp table removed_folders(session_id primary key)")
     db.execute("create temp table file_exits(session_id, tool_use_id, kind, primary key (session_id, tool_use_id))")
     oldest = datetime.fromisoformat(since + "+00:00").timestamp()
     unowned = 0
-    for session, name, recent in db.execute(
-            "select id, file_path, started_at >= ? from sessions where agent = 'codex'", (since,)).fetchall():
+    for session, name, folder, recent in db.execute(
+            "select id, file_path, cwd, started_at >= ? from sessions where agent = 'codex'", (since,)).fetchall():
         if not name:
             continue
         path = Path(name)
         found = next((p for p in (path, Path(f"{name}.zst")) if p.is_file()), None)
         if found is None:
+            # Orca can delete a session's file when it removes the session's workspace.
+            if folder and not Path(folder).is_dir():
+                db.execute("insert into removed_folders values (?)", (session,))
             continue
         db.execute("insert into session_files values (?)", (session,))
         if (events or recent) and found.stat().st_mtime >= oldest:
@@ -135,7 +139,7 @@ def g19(db, since, events):
     # Extract only recorded exit fields from result envelopes in SQLite.
     # A completed command result with no exit field remains unknown.
     unowned = read_session_files(db, since, events)
-    volume, known, one, other, no_file = db.execute(f"""
+    volume, known, one, other, no_file, removed = db.execute(f"""
         with evidence as (
           select t.rowid as call_id, t.tool_name,
             lower(coalesce(t.observed_outcome, '')) in ('errored','error','failed','cancelled')
@@ -143,7 +147,9 @@ def g19(db, since, events):
             lower(coalesce(e.status, '')) in ('completed','success','ok') as completed,
             case when length(e.content) <= 1048576 and json_valid(e.content) then e.content else 'null' end as envelope,
             f.kind as file_kind, f.tool_use_id is not null as file_row,
-            s.id not in (select session_id from session_files) as no_file
+            -- 0 has a session file, 1 has none, 2 has none and its folder is removed.
+            case when s.id in (select session_id from session_files) then 0
+              when s.id in (select session_id from removed_folders) then 2 else 1 end as no_file
           from sessions s join tool_calls t on t.session_id = s.id
           left join messages m on m.id = t.message_id and m.session_id = s.id
           left join tool_result_events e on e.session_id = s.id and e.tool_call_message_ordinal = m.ordinal
@@ -179,12 +185,13 @@ def g19(db, since, events):
             or (completed and lower(tool_name) not in
               ('exec','exec_command','shell_command','write_stdin','shell','local_shell','bash',''))))), 0),
           coalesce(sum(kind = 1 and seen = 0), 0), coalesce(sum(kind = 2 and seen = 0), 0),
-          coalesce(sum(no_file), 0)
+          coalesce(sum(no_file > 0), 0), coalesce(sum(no_file = 2), 0)
         from exits
     """, {"since": since}).fetchone()
     return {"volume": volume, "known": known, "not_known": volume - known,
             "exit_one": one, "other_nonzero_exit": other, "viewer_misses": one + other,
-            "calls_without_session_file": no_file, "commands_without_owner": unowned}
+            "calls_without_session_file": no_file, "calls_without_file_in_removed_folder": removed,
+            "commands_without_owner": unowned}
 
 
 def enough_evidence(counts):

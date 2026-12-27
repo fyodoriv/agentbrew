@@ -609,6 +609,19 @@ session file is gone (`calls_without_session_file`). All 14,977 command records
 (sampled at 15:35 UTC) in the other files have an id of their own, not a call's id. So the limit and
 the 90% rule stay.
 
+**Why the files are gone.** Orca has a setting, **Delete Claude Code and Codex
+chats with workspaces** (in its agent settings, off by default). When it is on,
+removing a workspace permanently deletes the chats that ran in it: the Codex
+session file and Codex's own thread record. Orca also deletes the chats of
+workspaces that were removed before you turned it on. AgentsView keeps what it
+already read, but not the exit codes. `calls_without_file_in_removed_folder`
+counts the calls without a file whose session folder no longer exists. On
+27 December 2026 it was all 45,375 such calls of the last 14 days.
+
+To keep the files, turn that setting off. Deleted chats do not come back, so
+G19 recovers only as new sessions replace old ones. While the setting stays on,
+a session file lasts only as long as its workspace.
+
 **Proposed measure (not active; the owner decides):** count per session, not per
 call. Take the finished commands with a nonzero exit in the session file. Subtract
 the failures the viewer marked in that session, and stop at zero. The sum is a

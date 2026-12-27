@@ -227,6 +227,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         alter table messages add column has_tool_use integer default 0;
         alter table sessions add column final_failure_streak integer default 0;
         alter table sessions add column file_path;
+        alter table sessions add column cwd;
         update tool_calls set message_id=cast(substr(tool_use_id,6) as integer) where session_id='x';
         ${series(5000)} insert into messages(session_id,role,ordinal,id) select 'x','assistant',i,i from n;
         ${series(5000)} insert into tool_result_events
@@ -320,6 +321,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       viewer_misses: 2,
       upper_bound: 4,
       calls_without_session_file: 5000,
+      calls_without_file_in_removed_folder: 0,
       commands_without_owner: 0,
     });
     expect(JSON.parse(viewerSample("G19", "", "--since", daysAgo(0), "--details"))).toEqual({
@@ -331,6 +333,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       viewer_misses: 0,
       upper_bound: 0,
       calls_without_session_file: 0,
+      calls_without_file_in_removed_folder: 0,
       commands_without_owner: 0,
     });
   });
@@ -397,7 +400,28 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       viewer_misses: 1,
       upper_bound: 4,
       calls_without_session_file: 0,
+      calls_without_file_in_removed_folder: 0,
       commands_without_owner: 1,
+    });
+  });
+
+  it("G19 counts the calls whose session file went with a removed folder", () => {
+    const readFrom = (cwd: string) =>
+      JSON.parse(
+        viewerSample(
+          "G19",
+          `update sessions set file_path='${join(root, "rollout-removed.jsonl")}', cwd='${cwd}' where id='x';`,
+          "--details",
+        ),
+      );
+    expect(readFrom(join(root, "removed-workspace"))).toMatchObject({
+      calls_without_session_file: 5000,
+      calls_without_file_in_removed_folder: 5000,
+    });
+    // A folder that still exists does not explain a missing file.
+    expect(readFrom(root)).toMatchObject({
+      calls_without_session_file: 5000,
+      calls_without_file_in_removed_folder: 0,
     });
   });
 

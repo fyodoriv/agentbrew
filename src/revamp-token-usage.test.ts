@@ -11,7 +11,52 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const date = (ago: number) => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10);
-function report(mode = "", json = true, repos = "fyodoriv/agentbrew fyodoriv/dotfiles", host?: string) {
+const emptyDayWith = (total: number, totals = {}) => JSON.stringify({ daily: [], sessionCounts: { total }, totals });
+const searches = () => readFileSync(join(dir, "log"), "utf8").trim().split("\n").length;
+type Commit = [ago: number, message: string];
+interface Github {
+  /** Merged pull requests of each repository: days before today. */
+  merged?: number[];
+  commits?: Commit[];
+  /** A number without a state is an issue; null is a number GitHub cannot return. */
+  states?: Record<number, string | null>;
+}
+
+// Answers the three GitHub reads: a merge search, the commit list and the pull request states.
+function fakeGh(mode: string, { merged = [1, 8, 14], commits = [], states = {} }: Github = {}) {
+  const rows = commits.map(([ago, message]) => JSON.stringify([date(ago), message])).join("\n");
+  writeFileSync(
+    join(dir, "gh"),
+    `#!${process.execPath}
+const fs = require("fs");
+const args = process.argv.slice(2).join(" ");
+const mode = ${JSON.stringify(mode)};
+if (!args.includes("--hostname github.com")) process.exit(1);
+if (args.includes("search/issues")) {
+  fs.appendFileSync(process.env.HOME + "/log", "search\\n");
+  const [, from, through] = args.match(/merged:([\\d-]+)\\.\\.([\\d-]+)/);
+  const days = ${JSON.stringify(merged.map(date))}.filter((d) => d >= from && d <= through);
+  const total_count = mode === "big" ? 1000 : mode === "empty" ? 0 : days.length;
+  console.log(JSON.stringify({ incomplete_results: mode === "partial", total_count, items: [] }));
+} else if (args.includes("graphql")) {
+  const states = ${JSON.stringify(states)};
+  const found = [...args.matchAll(/p(\\d+):/g)].map(([, n]) => ["p" + n, states[n] === null ? null : { state: states[n] }]);
+  console.log(JSON.stringify({ data: { repository: Object.fromEntries(found) } }));
+  if (found.some(([, entry]) => entry === null)) process.exitCode = 1;
+} else if (mode === "commits") process.exit(1);
+else process.stdout.write(${JSON.stringify(rows)});
+`,
+    { mode: 0o755 },
+  );
+}
+
+function report(
+  mode = "",
+  json = true,
+  repos = "fyodoriv/agentbrew fyodoriv/dotfiles",
+  host?: string,
+  emptyDay = emptyDayWith(3),
+) {
   const daily = Array.from({ length: 15 }, (_, i) => i)
     .filter((n) => mode !== "gap" || n !== 1)
     .filter((n) => mode !== "earlier-gap" || n !== 4)
@@ -38,35 +83,28 @@ case "$*" in
  "report stats --since 7d --json --timezone UTC --until ${date(0)}T00:00:00Z") echo '{"tool_mix":{"total_calls":3}}' ;;
  "report stats --since 7d --json --timezone UTC --until ${date(7)}T00:00:00Z") echo '{"tool_mix":{"total_calls":2}}' ;;
  "report usage daily --since 14d --json --timezone UTC --until ${date(0)}T00:00:00Z "*) echo '${JSON.stringify(usage)}' ;;
+ "report usage daily --since ${date(1)} --json --timezone UTC --until ${date(1)} "*) echo '${emptyDay}' ;;
  *) exit 1 ;;
 esac
 `,
     { mode: 0o755 },
   );
-  const pages =
-    mode === "empty"
-      ? [{ incomplete_results: true, total_count: 0, items: [] }]
-      : [1, 8, 14].map((ago) => ({
-          incomplete_results: mode === "partial" && ago === 8,
-          total_count: mode === "cap" ? 1000 : mode === "short" ? 4 : 3,
-          items: [{ id: mode === "duplicate" ? 1 : ago, pull_request: { merged_at: `${date(ago)}T10:00:00Z` } }],
-        }));
-  writeFileSync(
-    join(dir, "gh"),
-    `#!/bin/sh
-echo query >> "$HOME/log"
-case "$*" in
- "api search/issues --hostname github.com "*--paginate*--slurp*"merged:${date(14)}..${date(1)}"*) ;;
- *) exit 1 ;;
-esac
-echo '${JSON.stringify(pages)}'
-`,
-    { mode: 0o755 },
-  );
+  fakeGh(mode);
   return execFileSync(process.execPath, ["revamp/token-usage.mjs", ...(json ? ["--json"] : [])], {
     encoding: "utf8",
     env: { HOME: dir, PATH: `${dir}:/usr/bin:/bin`, MODE: mode, REVAMP_TOKEN_REPOS: repos, GH_HOST: host },
   });
+}
+
+// Runs the report again with other GitHub answers, on the archive of the last report().
+function usageWith(github: Github) {
+  fakeGh("", github);
+  return JSON.parse(
+    execFileSync(process.execPath, ["revamp/token-usage.mjs", "--json"], {
+      encoding: "utf8",
+      env: { HOME: dir, PATH: `${dir}:/usr/bin:/bin`, MODE: "", REVAMP_TOKEN_REPOS: "fyodoriv/agentbrew" },
+    }),
+  );
 }
 
 test("asks for UTC weeks, excludes today and caches complete searches", () => {
@@ -97,7 +135,8 @@ test("asks for UTC weeks, excludes today and caches complete searches", () => {
       tokensPerPR: 40.25,
     },
   ]);
-  expect(readFileSync(join(dir, "log"), "utf8")).toBe("query\nquery\n");
+  // One search for each repository and week; the second and third runs read the cache.
+  expect(searches()).toBe(4);
 });
 
 test("counts context once per assistant turn and week without exposing labels", () => {
@@ -137,22 +176,72 @@ test("GH_HOST cannot redirect the public search or change its cache key", () => 
   const repo = "fyodoriv/agentbrew";
   expect(JSON.parse(report("", true, repo, "github.example.com"))[0].merged).toBe(1);
   expect(JSON.parse(report("", true, repo))[0].merged).toBe(1);
-  expect(readFileSync(join(dir, "log"), "utf8")).toBe("query\n");
+  expect(searches()).toBe(2);
 });
 
-test.each(["empty", "partial", "cap", "short", "duplicate"])("never caches %s searches", (mode) => {
+test.each(["partial", "commits"])("never caches %s reads", (mode) => {
   expect(JSON.parse(report(mode))[0]).toMatchObject({ merged: null, tokensPerPR: null });
   expect(JSON.parse(report())[0].merged).toBe(2);
 });
 
+test("a week without merges has no tokens per merged pull request", () => {
+  expect(JSON.parse(report("empty"))[0]).toMatchObject({ merged: 0, tokensPerPR: null });
+});
+
+test("counts a range with 1,000 rows or more, past the search row limit", () => {
+  expect(JSON.parse(report("big"))[0]).toMatchObject({ merged: 2000, warnings: [] });
+});
+
+test("reads the tracked repository list when the variable is not set", () => {
+  expect(JSON.parse(report("", true, ""))[0]).toMatchObject({ merged: 4, warnings: [] });
+  expect(searches()).toBe(8);
+});
+
+test("counts a closed pull request that a merged train takes, once", () => {
+  report(); // writes the fake archive
+  rmSync(join(dir, ".cache"), { recursive: true, force: true });
+  const output = usageWith({
+    commits: [
+      [1, "chore: train\n\nTakes #7 at abc123 as one commit (#1)."],
+      [2, "Takes #8 and #9."],
+      [9, "Takes #7 at abc123 as one commit (#1)."],
+    ],
+    states: { 7: "CLOSED", 8: "MERGED", 9: "CLOSED" },
+  });
+  // #8 is already in the merge search. #7 belongs to the week that first took it.
+  expect(output.map((w: { merged: number }) => w.merged)).toEqual([2, 3]);
+});
+
 test.each([
-  "missing",
-  "stale",
-  "gap",
-  "earlier-gap",
-  "planOnlySessions",
-  "partlyCapturedSessions",
-])("%s coverage cannot pass", (mode) => {
+  ["is an issue", undefined],
+  ["GitHub cannot return", null],
+] as const)("a taken number that %s makes the count unknown and is not cached", (_, state) => {
+  report(); // writes the fake archive
+  rmSync(join(dir, ".cache"), { recursive: true, force: true });
+  const commits: Commit[] = [[1, "Takes #7 and #9."]];
+  const states: Record<number, string | null> = { 7: "CLOSED" };
+  if (state === null) states[9] = null;
+  const [week] = usageWith({ commits, states });
+  expect(week).toMatchObject({ merged: null, tokensPerPR: null });
+  expect(week.warnings.join(" ")).toContain("#9");
+  expect(usageWith({ commits, states: { 7: "CLOSED", 9: "CLOSED" } })[0]).toMatchObject({ merged: 3 });
+});
+
+test.each(["planOnlySessions", "partlyCapturedSessions"])("a day with %s in its totals is not empty", (flag) => {
+  const day = emptyDayWith(0, { [flag]: 1 });
+  const [week] = JSON.parse(report("gap", true, "fyodoriv/agentbrew", undefined, day));
+  expect(week).toMatchObject({ total: null, tokensPerPR: null });
+});
+
+test.each([
+  [0, { total: 99 }],
+  [3, { total: null, tokensPerPR: null }],
+])("a day without an archive row, with %i sessions, gives %o", (sessions, expected) => {
+  const output = JSON.parse(report("gap", true, "fyodoriv/agentbrew", undefined, emptyDayWith(sessions)));
+  expect(output[0]).toMatchObject(expected);
+});
+
+test.each(["missing", "stale", "planOnlySessions", "partlyCapturedSessions"])("%s coverage cannot pass", (mode) => {
   const [week, prior] = JSON.parse(report(mode));
   expect(prior.total).toBe(mode.endsWith("gap") ? 161 : null);
   expect(week).toMatchObject({ total: null, meanContext: null, tokensPerPR: null });
@@ -200,17 +289,7 @@ insert into messages values
     ],
     { env: { HOME: dir, PATH: "/usr/bin:/bin" } },
   );
-  const items = [12, 9, 8, 6].map((ago) => ({ id: ago, pull_request: { merged_at: `${date(ago)}T10:00:00Z` } }));
-  writeFileSync(
-    join(dir, "gh"),
-    `#!/bin/sh
-case "$*" in
-  *"--hostname github.com "*"merged:${date(12)}..${date(6)}"*) echo '${JSON.stringify([{ incomplete_results: false, total_count: 4, items }])}' ;;
-  *) exit 1 ;;
-esac
-`,
-    { mode: 0o755 },
-  );
+  fakeGh("", { merged: [12, 9, 8, 6] });
   const args = [
     "revamp/token-usage.mjs",
     "--json",

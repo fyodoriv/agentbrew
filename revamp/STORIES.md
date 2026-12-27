@@ -55,7 +55,7 @@ S26 ends inside the plan. S27 and S28 end after the plan's end date of 8 Februar
 
 ## S29 review
 
-Export `REVAMP_TOKEN_REPOS` before running the story or daily report.
+The story and the daily report read the [default repositories](METRICS.md#tokens-per-merged-pull-request).
 Both round up to the next whole token. The baseline is about 17 million.
 On 18 January 2027, if the drop is under 10%, switch to one short chat per PR.
 Before accepting savings, compare first reviews requesting changes and red

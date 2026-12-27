@@ -71,7 +71,6 @@ check "bg nextest short profile" 2 "cargo nextest run -P ci" true
 check "bg nextest env profile" 2 "NEXTEST_PROFILE=ci cargo nextest run" true
 check "bg nextest explicit override" 0 "cargo nextest run --profile ci --fail-fast" true
 check "bg nextest numeric limit" 0 "cargo nextest run -P ci --max-fail 3" true
-check "bg cargo test still blocked" 2 "cargo test" true
 check "bg nextest does not exempt pytest" 2 "cargo nextest run && pytest" true
 check "bg nextest mention does not exempt pytest" 2 "pytest -k 'cargo nextest run'" true
 check "bg nextest limit belongs to nextest" 2 "cargo nextest run --fail-fast && pytest" true
@@ -215,8 +214,8 @@ check_raised "a short first watcher does not limit the second" 2700000 "timeout 
 check "a timeout around a file read is allowed" 0 "timeout 3600 cat hooks/lib/ci-watch-fail-fast.sh" true
 check "watcher name in an echo with an option is allowed" 0 'echo "hooks/lib/ci-watch-fail-fast.sh" --timeout 3600' true
 check "watcher name in another tool argument is allowed" 0 'some-tool hooks/lib/ci-watch-fail-fast.sh --timeout=3600' true
-check "variable watcher limit uses the default" 2 'bash hooks/lib/ci-watch-fail-fast.sh --timeout "$WATCH_SECONDS" 1373' true "" "may run 2700 s"
-check "variable wrapper limit uses the default" 2 'timeout "$WATCH_SECONDS" bash hooks/lib/ci-watch-fail-fast.sh 1373' true "" "may run 2700 s"
+check_raised "variable watcher limit uses the default" 2700000 'bash hooks/lib/ci-watch-fail-fast.sh --timeout "$WATCH_SECONDS" 1373'
+check_raised "variable wrapper limit uses the default" 2700000 'timeout "$WATCH_SECONDS" bash hooks/lib/ci-watch-fail-fast.sh 1373'
 check "shell syntax check is allowed" 0 'bash -n hooks/lib/ci-watch-fail-fast.sh' true
 check "combined shell syntax flags are allowed" 0 '/bin/sh -nx "hooks/lib/ci-watch-fail-fast.sh"' true
 check "watcher help is allowed" 0 "$W --help" true

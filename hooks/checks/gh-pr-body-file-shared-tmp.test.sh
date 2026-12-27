@@ -10,6 +10,8 @@ FAIL=0
 LAST_STDERR=""
 ROOT="$(mktemp -d)" || exit 2
 trap 'rm -rf "$ROOT"' EXIT
+export HOOK_DECISIONS_LOG="$ROOT/decisions.jsonl"
+unset HOOK_SESSION_ID
 
 # Set the hook's temp root and session ID to keep the cases machine-independent.
 SANDBOX_TMP=/tmp/claude-501
@@ -41,6 +43,7 @@ fi
 check "the body option in the block message passes" 0 "gh pr edit 12 $example"
 check_retry() {
   local operation="$1" flag="$2" retry
+  check "shared path blocks" 2 "$operation $flag /tmp/fixture-marker"
   check "repeated shared path still blocks" 2 "$operation $flag /tmp/fixture-marker"
   retry="$(printf '%s\n' "$LAST_STDERR" | awk '/^Example: / {sub(/^Example: /, ""); print; exit}')"
   if [[ "$retry" == "$flag /"* && "$LAST_STDERR" != *fixture-marker* && "$LAST_STDERR" != *"gh pr edit"* ]]; then

@@ -480,6 +480,7 @@ bash \"\$SCRIPT\"" false
 check "unclosed quote with an ampersand blocked" 2 "echo 'a & b" false
 # Every form that the block message shows passes, so one block is enough (#2713).
 for misplaced in 'wait; worker &' 'worker & bash -c "wait"'; do
+  check "misplaced watch blocks" 2 "$misplaced" false
   check "misplaced watch still blocks on retry" 2 "$misplaced" false
   msg="$(jq -nc --arg c "$misplaced" '{tool_name:"Bash",tool_input:{command:$c}}' | bash "$SCRIPT" 2>&1 >/dev/null)" || true
   case "$msg" in

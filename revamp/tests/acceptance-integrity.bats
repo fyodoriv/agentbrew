@@ -8319,9 +8319,7 @@ console.log(JSON.stringify({daily}));
 JS
 SH
   stub gh <<'SH'
-node -e 'console.log(JSON.stringify([{incomplete_results:false,total_count:1,items:[
-  {id:1,pull_request:{merged_at:new Date(Date.now()-4*86400000).toISOString()}}
-]}]))'
+case "$*" in *search/issues*) echo '{"incomplete_results":false,"total_count":1}' ;; esac
 SH
   run story_S29
   [ "$status" -eq 0 ]

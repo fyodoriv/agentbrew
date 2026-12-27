@@ -1,7 +1,14 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parse } from "@iarna/toml";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { measureCodexSkills } from "../measure/codex-skills.js";
-import { planCodexBudget } from "./codex-skill-budget.js";
+import { planCodexBudget, previousSettings } from "./codex-skill-budget.js";
+import { applyCodexBudget, codexHome } from "./codex-skill-inventory.js";
+import { buildDeployTargets } from "./skills-sync.js";
 
 describe("Codex startup", () => {
   it("budgets shared, native and plugin skills together and keeps pins and manual settings", () => {
@@ -66,4 +73,80 @@ enabled = true
     expect(report("- rose: (file: r0/rose/SKILL.md)").message).toContain("Run agentbrew sync");
     expect(report(good.repeat(300)).ok).toBe(false);
   });
+});
+
+describe("Codex configuration ownership", () => {
+  it("keeps a path edited under the original generated marker", () => {
+    const skill = {
+      name: "large",
+      path: "/fixture/large/SKILL.md",
+      description: "a".repeat(12000),
+      scope: "user",
+      enabled: true,
+    };
+    const generated = planCodexBudget("", [skill], []).text;
+    const edited = generated.replace('path = "/fixture/large/', 'path = "/fixture/manual/');
+    expect(edited).not.toBe(generated);
+    expect(previousSettings(edited).owned.size).toBe(0);
+    expect(planCodexBudget(edited, [], []).text).toBe(edited);
+  });
+
+  it("includes the doctor's custom directory once even through an alias", () => {
+    const root = mkdtempSync(join(tmpdir(), "codex-targets-"));
+    try {
+      const active = join(root, "active");
+      mkdirSync(active);
+      const alias = join(root, "alias");
+      symlinkSync(active, alias, "dir");
+      vi.stubEnv("CODEX_HOME", active);
+      const target = { name: "codex", skillsDir: join(root, "default", "skills") };
+      const dirs = buildDeployTargets([target], false).map((t) => t.skillsDir);
+      expect(dirs).toContain(join(codexHome(), "skills"));
+      expect(dirs).toContain(target.skillsDir);
+      const same = buildDeployTargets([{ ...target, skillsDir: join(alias, "skills") }], false);
+      expect(same.filter((t) => realpathSync(join(t.skillsDir, "..")) === realpathSync(active))).toHaveLength(1);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reads the settings written by another process while waiting for the lock", async () => {
+    const root = mkdtempSync(join(tmpdir(), "codex-writers-"));
+    const config = join(root, "config.toml");
+    writeFileSync(config, "# initial\n");
+    const writer = spawn(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "--input-type=module",
+        "-e",
+        `
+      import { withCodexConfigLock } from "./src/core/codex-config-lock.ts";
+      import { writeFileSync } from "node:fs";
+      withCodexConfigLock(process.argv[1],()=>{
+        process.stdout.write("locked");
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,300);
+        writeFileSync(process.argv[1],'model = "demo" # concurrent edit\\n');
+      });
+    `,
+        config,
+      ],
+      { timeout: 5000 },
+    );
+    try {
+      const done = once(writer, "close");
+      await Promise.race([once(writer.stdout, "data"), done]);
+      applyCodexBudget(root, [], [], false, () => {});
+      expect((await done)[0]).toBe(0);
+      const text = readFileSync(config, "utf8");
+      expect(text).toContain('model = "demo" # concurrent edit');
+      expect(text).toContain("omit_skill_descriptions = false");
+      expect(text).not.toContain("# initial");
+    } finally {
+      writer.kill();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 10000);
 });

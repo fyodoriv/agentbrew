@@ -491,12 +491,15 @@ async function judgeMerged(items, options, read = (pr) => pr) {
     const owner = options.authors[0];
     if (!head || !ownerTrain(pr, owner)) return { result, head, runs };
     const members = pr.mergedBy?.login === owner ? await trainHeads(options.repo, pr) : null;
-    return { result, members, runs };
+    // A train can itself be a member. Only its own checks can supply credit
+    // to other PRs, so keep this result unchanged when judging the outer train.
+    return { result, head, members, runs };
   });
   const trains = rows.filter((row) => row.members);
-  return rows.map(({ result, head, runs }) => {
-    if (!head) return result;
-    const matches = trains.filter((row) => row.members.has(head));
+  return rows.map((pr) => {
+    const { result, head, members, runs } = pr;
+    if (!head || (members && !result.checks)) return result;
+    const matches = trains.filter((row) => row !== pr && row.members.has(head));
     return matches.length ? { ...result, checks: memberChecks(runs, matches) } : result;
   });
 }

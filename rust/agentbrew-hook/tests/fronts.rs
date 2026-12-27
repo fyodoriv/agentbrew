@@ -894,3 +894,24 @@ fn a_stop_with_text_to_read_reaches_the_later_stop_scripts() {
         assert!(answer.rows.is_empty(), "{id}: {answer:?}");
     }
 }
+
+#[test]
+fn pin_check_reports_only_affected_fronts_without_running_scripts() {
+    let scratch = Scratch::new();
+    let dir = deployed_copy(&scratch);
+    let check = |sources: &[String]| {
+        let output = Command::new(BIN).args(["pins", "--check"]).arg(&dir).args(sources).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(check(&[]), "");
+    let overlay = scratch.path("override.sh");
+    fs::write(&overlay, "exit 2\n").unwrap();
+    assert_eq!(check(&[format!("no-git-add-all={}", overlay.display())]), "no-git-add-all\n");
+    fs::write(dir.join("no-git-add-all.sh"), "exit 2\n").unwrap();
+    assert_eq!(check(&[]), "no-git-add-all\n");
+    fs::write(dir.join("lib/verdict.sh"), "exit 2\n").unwrap();
+    let affected = check(&[]);
+    assert!(affected.lines().any(|id| id == "block-local-tests"));
+    assert_eq!(affected.lines().filter(|id| *id == "no-git-add-all").count(), 1);
+}

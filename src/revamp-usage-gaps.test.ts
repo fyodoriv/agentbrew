@@ -383,17 +383,19 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     const counts = viewerSample(
       "G19",
       `update sessions set file_path='${file}' where id='x';
+      update tool_calls set observed_outcome='failed' where tool_use_id='call-3';
       delete from tool_result_events where session_id='x' and tool_call_message_ordinal <= 6;`,
       "--details",
     );
+    // Call 3 is already marked: its late exit adds no miss, but call 4 would.
     expect(JSON.parse(counts)).toEqual({
       volume: 5000,
       known: 4997,
       not_known: 3,
-      exit_one: 1,
+      exit_one: 0,
       other_nonzero_exit: 1,
-      viewer_misses: 2,
-      upper_bound: 5,
+      viewer_misses: 1,
+      upper_bound: 4,
       calls_without_session_file: 0,
       commands_without_owner: 1,
     });
@@ -421,6 +423,49 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     );
     expect(JSON.parse(claude)).toMatchObject({ volume: 1, terminal_compact: 1, viewer_misses: 1 });
     expect(JSON.parse(codex)).toMatchObject({ volume: 1, other_nonzero_exit: 1, viewer_misses: 1 });
+  });
+
+  it("G19 with --events counts only the session file commands that ended after the cutoff", () => {
+    const file = join(root, "rollout-window.jsonl");
+    const command = (id: string, exit_code: number, daysOld: number) =>
+      JSON.stringify({
+        type: "event_msg",
+        payload: {
+          type: "item_completed",
+          completed_at_ms: Date.parse(daysAgo(daysOld)),
+          item: { type: "CommandExecution", id, exit_code },
+        },
+      });
+    const open = (id: number) =>
+      JSON.stringify({ type: "response_item", payload: { type: "custom_tool_call", call_id: `call-${id}` } });
+    put(
+      file,
+      [
+        ...[open(1), open(2)],
+        ...[command("call-1", 3, 1), command("call-2", 4, 0)],
+        ...[command("exec-before", 5, 1), command("exec-after", 5, 0)],
+      ].join("\n"),
+    );
+    const result = (call: number) =>
+      `('x','completed','{"chunk_id":"fixture"}','call-${call}',${call},0,'${daysAgo(0)}')`;
+    const counts = viewerSample(
+      "G19",
+      `update sessions set file_path='${file}' where id='x';
+      alter table tool_result_events add column timestamp;
+      delete from tool_result_events where session_id='x' and tool_call_message_ordinal <= 2;
+      insert into tool_result_events values ${result(1)}, ${result(2)};`,
+      "--events",
+      "--since",
+      daysAgo(0.5),
+      "--details",
+    );
+    expect(JSON.parse(counts)).toMatchObject({
+      volume: 2,
+      known: 1,
+      not_known: 1,
+      viewer_misses: 1,
+      commands_without_owner: 1,
+    });
   });
 
   function viewerGap(gap: string) {

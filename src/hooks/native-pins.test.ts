@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -28,20 +29,29 @@ beforeEach(() => {
   vi.stubEnv("BASH_ENV", "");
   vi.stubEnv("ENV", "");
   file(
-    "agentbrew-hook",
+    "old-hook",
     `#!/bin/sh
 case "$1" in
   --version) echo 1.9.0 ;;
   pins) if [ ! -f "$FIX/upgraded" ]; then echo review; echo verify; fi ;;
 esac`,
   );
+  symlinkSync("old-hook", join(root, "agentbrew-hook"));
   file(
     "brew",
     `#!/bin/sh
-echo "$HOMEBREW_NO_AUTO_UPDATE $*" >> "$FIX/calls"
+echo "$HOMEBREW_NO_AUTO_UPDATE $HOMEBREW_NO_INSTALL_CLEANUP $*" >> "$FIX/calls"
 case "$1" in
   --repository) echo "$FIX" ;;
   upgrade) [ -f "$FIX/fail" ] && exit 1
+    if [ -f "$FIX/remove" ]; then
+      /bin/rm "$FIX/agentbrew-hook" || exit 1
+      [ ! -f "$FIX/hang" ] || exec /bin/sleep 30
+      [ ! -f "$FIX/blocked" ] || /bin/mkdir "$FIX/agentbrew-hook"
+      [ -f "$FIX/broken" ] || exit 1
+      /bin/ln -s broken "$FIX/agentbrew-hook"
+      exit 0
+    fi
     : > "$FIX/upgraded" ;;
 esac`,
   );
@@ -70,7 +80,7 @@ it("warns on drift without touching brew during doctor and preview", () => {
 it("upgrades from newer local tap data and checks again", () => {
   expect(check("sync")).toBeUndefined();
   expect(readFileSync(join(root, "calls"), "utf8")).toBe(
-    "1 --repository fyodoriv/tap\n1 upgrade fyodoriv/tap/agentbrew-hook\n",
+    "1 1 --repository fyodoriv/tap\n1 1 upgrade fyodoriv/tap/agentbrew-hook\n",
   );
 });
 
@@ -96,4 +106,21 @@ it("gives the same single line for an older binary without pins", () => {
   expect(message).toContain(upgrade);
   expect(message).not.toContain("\n");
   expect(check("doctor")).toBe(message);
+});
+
+it.each(["failure", "hang", "broken"])("restores the working PATH link after %s", (kind) => {
+  vi.stubEnv("AGENTBREW_HOOK_BIN", undefined);
+  file("remove", "");
+  file(kind, "#!/bin/sh\nexit 1\n");
+  const warning = nativePinWarning(root, "sync", [], 500);
+  expect(warning).toContain("restored");
+  expect(warning).toContain(upgrade);
+  expect(warning).not.toContain("\n");
+  expect(execFileSync("agentbrew-hook", ["--version"], { encoding: "utf8" }).trim()).toBe("1.9.0");
+});
+
+it("stops sync with a repair command when the link cannot be restored", () => {
+  file("remove", "");
+  file("blocked", "");
+  expect(() => check("sync")).toThrow("brew reinstall fyodoriv/tap/agentbrew-hook");
 });

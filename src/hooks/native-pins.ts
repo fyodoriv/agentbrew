@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import semver from "semver";
 import { findNativeHookBinary } from "./native-entry.js";
@@ -12,8 +13,9 @@ function run(program: string, args: string[], timeout = 5000): string | undefine
   const result = spawnSync(program, args, {
     encoding: "utf8",
     timeout,
+    killSignal: "SIGKILL",
     stdio: ["ignore", "pipe", "ignore"],
-    env: { ...process.env, HOMEBREW_NO_AUTO_UPDATE: "1" },
+    env: { ...process.env, HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_INSTALL_CLEANUP: "1" },
   });
   return result.status === 0 ? result.stdout.trim() : undefined;
 }
@@ -37,18 +39,41 @@ function upgradeAvailable(binary: string): boolean {
   }
 }
 
-/** Only sync may upgrade. An unavailable check never prevents script deployment. */
+function restoreHook(link: string, target: string): string {
+  const temporary = `${link}.${randomUUID()}`;
+  try {
+    symlinkSync(target, temporary);
+    try {
+      renameSync(temporary, link);
+    } finally {
+      rmSync(temporary, { force: true });
+    }
+    if (semver.valid(run(link, ["--version"]))) return `Previous hook program restored. Retry: ${repair}`;
+  } catch {
+    // An unusable link must stop sync before it deploys more hooks.
+  }
+  throw new Error(`Cannot restore agentbrew-hook. Run: brew reinstall ${formula}`);
+}
+
+/** Only sync may upgrade. Keep the known working keg until the PATH link is verified. */
 export function nativePinWarning(
   dir: string,
   mode: "sync" | "preview" | "doctor",
   sources: string[] = [],
+  upgradeTimeoutMs = 120_000,
 ): string | undefined {
   const binary = findNativeHookBinary();
   if (!binary) return;
   const check = () => run(binary, ["pins", "--check", dir, ...sources]);
   let drift = check();
   if (drift && mode === "sync" && upgradeAvailable(binary)) {
-    if (run("brew", ["upgrade", formula], 120_000) !== undefined) drift = check();
+    // A standalone file has no separate keg to restore.
+    if (lstatSync(binary).isSymbolicLink()) {
+      const target = realpathSync(binary);
+      run("brew", ["upgrade", formula], upgradeTimeoutMs);
+      if (!semver.valid(run(binary, ["--version"]))) return restoreHook(binary, target);
+      drift = check();
+    }
   }
   if (drift === "") return;
   if (drift === undefined) return `Cannot verify native hook pins. Hooks may run slowly. Run: ${repair}`;

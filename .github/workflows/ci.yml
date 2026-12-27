@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: fdef75ae0e99e9b96992e42485bb6feb2792b5bd
+          ref: 49741ec6f53f6db224ac2d877484aafcc2b35a5b
           fetch-depth: 0
           persist-credentials: false
       - name: Reproduce the gap on the test-only commit

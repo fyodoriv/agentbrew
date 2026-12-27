@@ -315,8 +315,10 @@ fi
 echo $((blocks + 1)) >"$COUNTER"
 
 if [ -z "$MISSING" ]; then
-  verdict_block "$HOOK_ID" "The goal is finished, but its closeout is missing. Add these lines to $RETRO (Write tool, pre-approved) and say the same in your closing chat message: Accomplished: <what exactly you did, with PRs or commits>; Why useful: <what it changes for the owner>; Next task: <the one most useful next task and why>. Still missing:$CLOSEOUT_MISSING"
+  first=${CLOSEOUT_MISSING# }
+  verdict_block "$HOOK_ID" "The goal is finished, but its closeout is missing. Open $RETRO. Replace the first ${first%%:*}: line with a concrete answer, or add it if absent. Later duplicates do not count. Fill each missing field with the Write tool (pre-approved) and include the answers in your final reply. Still missing:$CLOSEOUT_MISSING"
 fi
 CLOSEOUT_NOTE=""
 [ -n "$CLOSEOUT_MISSING" ] && CLOSEOUT_NOTE=" The closeout lines are missing too (run-goal Final report):$CLOSEOUT_MISSING"
-verdict_block "$HOOK_ID" "The goal's retro is not done. Route every skill used (run-goal Phase 6), then save the Skills updated list with the Write tool to $RETRO (pre-approved): one line per skill starting with - <skill>: followed by its commit SHA or PR (#123 or URL). A met goal (Goal result: met) may say <skill>: goal met, no edit. A low-severity learning may say <skill>: weekly batch after you add its line to $BATCH (- YYYY-MM-DD <skill>: <change>). A skill with no local SKILL.md may say <skill>: host-served, no source. A task counts only with the quoted error of a write you tried (task <id>, write failed: <error>): with a standing approval, ship the update instead. Still missing:$MISSING.$CLOSEOUT_NOTE"
+first=${MISSING# }
+verdict_block "$HOOK_ID" "Open $RETRO and update the Skills updated list with the Write tool (pre-approved). Start with - ${first%% *}: followed by its commit SHA or PR. Repeat for each missing skill. Only for Goal result: met, a skill needing no change can say goal met, no edit. For weekly batch, first record the low-severity change in $BATCH (- YYYY-MM-DD <skill>: <change>). Use host-served, no source only without a local SKILL.md. A task alone cannot replace an approved update. For a failed write use task <id>, write failed: <error>. Still missing:$MISSING.$CLOSEOUT_NOTE"

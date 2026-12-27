@@ -415,6 +415,11 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
   const zero = "Exit code 1\n0";
   const refused =
     "PreToolUse:Bash hook error: [detached-start-needs-watch] this starts a detached process with no watch, so a refused or dead start looks like success.";
+  const pending = "Exit code 8\nhint: if you need to wait, use this instead of polling:\nbuild\tpending\t0";
+  const oid = "0".repeat(40);
+  const conflict = `Exit code 1\n${oid}\nfile.txt\n\nAuto-merging file.txt\nCONFLICT (content): Merge conflict in file.txt`;
+  const checker = "check-preregistration.mjs";
+  const finding = "Exit code 1\ndocument: Pivot: no numeric threshold";
   it.each<[string, string[], boolean]>([
     ["rg absent file", [noMatch, noMatch], false],
     ["rg 'foo|bar' file", [noMatch], false],
@@ -443,6 +448,24 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     ["nohup build &", [refused], true],
     ["rg missing-result", [], true],
     ["rg conflicting", [noMatch, refused], true],
+    ["for p in 1 2; do gh pr checks $p; done", [pending], false],
+    ["cd dir && timeout 600 gh pr checks 1 2>/dev/null", [pending], false],
+    ["for p in 1 2; do gh pr checks $p; build; done", [pending], true],
+    ["for p in 1 2; do gh pr checks $p; done", ["Exit code 8\nbuild fail"], true],
+    ["git merge-tree --write-tree --name-only main topic", [conflict], false],
+    ["cd dir; git fetch -q && git -C ../repo merge-tree --write-tree main topic 2>&1", [conflict], false],
+    ["git merge-tree --write-tree main topic", [`Exit code 1\n${oid}`], true],
+    ["git merge-tree --write-tree main topic && build", [conflict], true],
+    ["git merge-tree --write-tree main topic | build", [conflict], true],
+    ["cat gone; git merge-tree --write-tree main topic", [`${conflict}\ncat: gone: No such file or directory`], true],
+    ["build; git merge-tree --write-tree main topic", [`${conflict}\nfatal: bad object`], true],
+    ["git merge-tree --write-tree main topic", ["Exit code 128\nfatal: not something we can merge"], true],
+    [`cd dir && node ~/x/${checker} body.md`, [finding], false],
+    [`node "$S/${checker}" "$S/body.md" --self-grade`, [finding], false],
+    [`node ${checker} body.md`, ["Exit code 1\nError: Cannot find module"], true],
+    [`node ${checker} body.md; build`, [finding], true],
+    [`node ${checker} body.md`, ["Exit code 2\ncheck-preregistration: cannot read"], true],
+    [`build; node ${checker} body.md`, ["Exit code 1\nfatal: bad\ndocument: Pivot: no numeric threshold"], true],
   ])("G13 classifies %s", (command, outputs, failed) => {
     const sql = (value: string) => `'${value.replaceAll("'", "''")}'`;
     const results = outputs.map(

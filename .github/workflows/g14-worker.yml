@@ -1,0 +1,35 @@
+name: G14 worker memory fixtures
+on:
+  push:
+    branches: [probe/g14-worker-scope]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      AGENTBREW_EVENTS: '0'
+      DO_NOT_TRACK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 34ef7ef17f2a3293952108795cbfc31562efffc3
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - name: Reproduce the old overcount
+        run: |
+          command -v sqlite3 || sudo apt-get install -y sqlite3
+          git show HEAD^:revamp/data/usage-gaps.tsv > revamp/data/usage-gaps.tsv
+          status=0
+          npx vitest run src/revamp-usage-gaps.test.ts -t 'counts only resident stale workers' --reporter=json --outputFile="$RUNNER_TEMP/red.json" || status=$?
+          git show HEAD:revamp/data/usage-gaps.tsv > revamp/data/usage-gaps.tsv
+          test "$status" != 0
+          jq -e '.numFailedTests == 1 and any(.testResults[].assertionResults[]; .status == "failed" and (.title | contains("resident stale workers")) and (.failureMessages | join("") | test("expected .6. to be .1.")))' "$RUNNER_TEMP/red.json"
+      - name: Verify the worker census and report
+        if: always()
+        run: npx vitest run src/revamp-usage-gaps.test.ts src/revamp/daily-dashboards.test.ts src/revamp/s20-settings.test.ts

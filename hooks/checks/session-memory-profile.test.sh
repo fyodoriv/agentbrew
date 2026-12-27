@@ -14,7 +14,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 script = sys.argv[1]
 header = "=== BEHAVIORAL PROFILE (v1) ===\n"
-mode = {"text": "", "fail": 0, "hang": False, "calls": 0}
+mode = {"text": "", "fail": 0, "delay": 0, "calls": 0}
+# The real memory server answers one profile call at a time.
+busy = threading.Lock()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -27,8 +29,8 @@ class Handler(BaseHTTPRequestHandler):
             mode["calls"] += 1
             name = body["params"]["name"]
             mode["names"].append(name)
-            if mode["hang"]:
-                time.sleep(3)
+            with busy:
+                time.sleep(mode["delay"])
             if mode["fail"] >= mode["calls"]:
                 self.send_error(500)
                 return
@@ -47,7 +49,12 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
 
-server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+class Server(ThreadingHTTPServer):
+    # Room for every chat of a batch start.
+    request_queue_size = 64
+
+
+server = Server(("127.0.0.1", 0), Handler)
 server.handle_error = lambda *args: None
 threading.Thread(target=server.serve_forever, daemon=True).start()
 url = f"http://127.0.0.1:{server.server_port}/mcp"
@@ -63,8 +70,8 @@ def state(text):
         handle.write(text)
 
 
-def run(target=url, event="SessionStart", text=header + "- note\n", fail=0, hang=False, extra=None, tool="memory_bootstrap_profile"):
-    mode.update(text=text, fail=fail, hang=hang, calls=0, names=[], tool=tool)
+def run(target=url, event="SessionStart", text=header + "- note\n", fail=0, delay=0, extra=None, tool="memory_bootstrap_profile"):
+    mode.update(text=text, fail=fail, delay=delay, calls=0, names=[], tool=tool)
     env = {"HOME": home, "PATH": "/usr/bin:/bin", "SESSION_MEMORY_PROFILE_URL": target, **(extra or {})}
     payload = {"hook_event_name": event} if isinstance(event, str) else event
     started = time.monotonic()
@@ -111,13 +118,35 @@ assert mode["calls"] == 0, "a non-loopback URL override must be ignored"
 text = run(text=header + "x" * 20000)[0]
 assert len(text) < 3200, len(text)
 
-text, elapsed = run(hang=True)
-assert unavailable(text), text
-assert elapsed < 2.9, f"a hung server held the start for {elapsed:.1f}s"
+# A busy server answers late, not never: the start waits for the answer.
+text = run(delay=2)[0]
+assert "- note" in text and mode["calls"] == 1, f"a slow answer was dropped: {text}"
+
+# Workers start in batches, so eight calls queue behind each other.
+results = []
+mode.update(text=header + "- note\n", fail=0, delay=0.25, calls=0, names=[], tool="memory_bootstrap_profile")
+env = {"HOME": home, "PATH": "/usr/bin:/bin", "SESSION_MEMORY_PROFILE_URL": url}
+batch = [
+    subprocess.Popen(["/bin/bash", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+    for _ in range(8)
+]
+for chat in batch:
+    results.append(chat.communicate(b'{"hook_event_name": "SessionStart"}', timeout=60)[0])
+loaded = sum(b"- note" in out for out in results)
+assert loaded == 8, f"only {loaded} of 8 chats that start together got the profile"
+
 
 def start(source, session_id=chat_id):
     return {"hook_event_name": "SessionStart", "session_id": session_id, "source": source}
 
+
+# A load that fails leaves no receipt, so G16 does not count that chat.
+text, elapsed = run(event=start("startup"), delay=10)
+assert unavailable(text), text
+assert elapsed < 7.5, f"a hung server held the start for {elapsed:.1f}s"
+assert mode["calls"] == 1, "a retry would add load to a server that is already late"
+assert not os.path.exists(receipt_dir)
+time.sleep(4.5)  # the fixture server finishes the abandoned call
 
 assert unavailable(run(event=start("startup"), text=header + "No data available yet.\n")[0])
 for source in ("resume", "clear", "compact"):

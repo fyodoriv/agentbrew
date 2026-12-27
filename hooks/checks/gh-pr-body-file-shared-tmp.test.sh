@@ -8,6 +8,10 @@ SCRIPT="$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0")")/gh-pr-body
 PASS=0
 FAIL=0
 LAST_STDERR=""
+ROOT="$(mktemp -d)" || exit 2
+trap 'rm -rf "$ROOT"' EXIT
+export HOOK_DECISIONS_LOG="$ROOT/decisions.jsonl"
+unset HOOK_SESSION_ID
 
 # Set the hook's temp root and session ID to keep the cases machine-independent.
 SANDBOX_TMP=/tmp/claude-501
@@ -36,7 +40,25 @@ else
   FAIL=$((FAIL + 1))
   echo "FAIL block message names mktemp and the session scratchpad"
 fi
-check "the command in the block message passes" 0 "$example"
+check "the body option in the block message passes" 0 "gh pr edit 12 $example"
+check_retry() {
+  local operation="$1" flag="$2" retry
+  check "shared path blocks" 2 "$operation $flag /tmp/fixture-marker"
+  check "repeated shared path still blocks" 2 "$operation $flag /tmp/fixture-marker"
+  retry="$(printf '%s\n' "$LAST_STDERR" | awk '/^Example: / {sub(/^Example: /, ""); print; exit}')"
+  if [[ "$retry" == "$flag /"* && "$LAST_STDERR" != *fixture-marker* && "$LAST_STDERR" != *"gh pr edit"* ]]; then
+    PASS=$((PASS + 1))
+  else
+    FAIL=$((FAIL + 1))
+    echo "FAIL retry must preserve the operation and omit the rejected path"
+  fi
+  check "retry with the suggested file option passes" 0 "$operation $retry"
+}
+check_retry "gh issue comment 12" --body-file
+check_retry "gh release edit v1" --notes-file
+check_retry "gh api repos/o/r/issues" --input
+jq -es 'any(.[]; .hookId == "gh-pr-body-file-shared-tmp" and .decision == "block")' "$ROOT/decisions.jsonl" >/dev/null ||
+  { echo "FAIL synthetic decisions need a private fixture log"; FAIL=$((FAIL + 1)); }
 check "create with an unquoted path" 2 'gh pr create --title x --body-file $TMPDIR/pr-body.md'
 check "--body-file= with \${TMPDIR}" 2 'gh pr create --title x --body-file=${TMPDIR}/pr-body.md'
 check "\${TMPDIR:-/tmp} default form" 2 'gh pr create --body-file "${TMPDIR:-/tmp}/pr-body.md"'

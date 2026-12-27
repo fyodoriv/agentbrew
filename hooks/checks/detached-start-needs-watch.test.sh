@@ -479,6 +479,16 @@ bash \"\$SCRIPT\"" false
 # A command the parser cannot read is blocked.
 check "unclosed quote with an ampersand blocked" 2 "echo 'a & b" false
 # Every form that the block message shows passes, so one block is enough (#2713).
+for misplaced in 'wait; worker &' 'worker & bash -c "wait"'; do
+  check "misplaced watch blocks" 2 "$misplaced" false
+  check "misplaced watch still blocks on retry" 2 "$misplaced" false
+  msg="$(jq -nc --arg c "$misplaced" '{tool_name:"Bash",tool_input:{command:$c}}' | bash "$SCRIPT" 2>&1 >/dev/null)" || true
+  case "$msg" in
+    *'after the launch in the same shell'*'wait "$!"'*) ;;
+    *) echo "FAIL misplaced watch needs a same-shell retry"; FAIL=1 ;;
+  esac
+done
+check "waiting for this child in the launching shell works" 0 'worker & wait "$!"' false
 msg="$(jq -nc '{tool_name:"Bash",tool_input:{command:"nohup job &"}}' | bash "$SCRIPT" 2>&1 >/dev/null)" || true
 forms=0
 while IFS= read -r form; do

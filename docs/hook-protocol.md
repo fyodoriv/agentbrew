@@ -1328,7 +1328,10 @@ and loop bodies. For example, `worker & pid=$!; sleep 3 && kill -0 "$pid"`
 checks that the child is still running. A condition can skip the watch.
 The block message shows the Bash tool input for one job, including the
 background field, and examples for parallel jobs and servers. The hook's
-test checks each form in the message.
+test checks each form in the message. If the watch ran too early or a
+different shell would wait for the child, the refusal explains where to
+put the wait. For a short job, use `worker & wait "$!"` in the same shell.
+Run setup separately because the refusal stops the entire call.
 Confirm a PID, lock, or log line before reporting that the child started.
 
 In Bash and zsh, `|&` pipes both standard output and standard error to the
@@ -1701,8 +1704,11 @@ directory, `/tmp`, `/var/tmp`, and macOS `/var/folders/*/*/T` paths, including
 their `/private` forms. A random-looking name still points into shared storage.
 Use a literal absolute path in the session scratchpad. For a scratchpad inside
 a temp root, the hook checks the literal session ID in its path.
-The refusal shows a literal scratchpad example for the retry without
-repeating the rejected path.
+The refusal shows the replacement argument for that operation without
+repeating the rejected path. Keep the target and operation. Use
+`--body-file` for PRs or issues, `--notes-file` for releases and `--input`
+for API requests. The fixture writes its decisions to its own scratch log
+so repeated test posts cannot count as chat blocks.
 
 You can also create a fresh directory with `T=$(mktemp -d)`, write the file
 with an output redirect, a pipe into `tee`, or a copy with `cp`, and pass

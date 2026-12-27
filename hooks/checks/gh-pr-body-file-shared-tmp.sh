@@ -102,7 +102,7 @@ written_in_fresh_dir() {
 }
 
 check_path() {
-  local raw="$1" before="$2" path name suffix assign value after
+  local raw="$1" before="$2" retry_flag="$3" path name suffix assign value after
   # Match literal shell syntax.
   # shellcheck disable=SC2016
   local variable='^\$(\{([A-Za-z_][A-Za-z_0-9]*)\}|([A-Za-z_][A-Za-z_0-9]*))(/.*)?$'
@@ -128,14 +128,14 @@ check_path() {
               if [[ ! "$value" =~ $dry_run ]] && written_in_fresh_dir "$after" "$name" "$suffix"; then
                 return 0
               fi
-              block_path "$raw"
+              block_path "$retry_flag"
             fi
             path="$(unquote_path "$value")$suffix"
           fi
         fi
       fi
       # The hook and gh may see different values. Match the reference itself.
-      if [[ "$path" =~ $temp_variable ]]; then block_path "$raw"; fi
+      if [[ "$path" =~ $temp_variable ]]; then block_path "$retry_flag"; fi
       ;;
   esac
 
@@ -154,14 +154,15 @@ check_path() {
       fi
       ;;
   esac
-  block_path "$raw"
+  block_path "$retry_flag"
 }
 
 block_path() {
+  # The caller supplies a fixed option. Never echo a path from the command.
   verdict_block "$HOOK_ID" "A shared temporary path can make gh read another session's file.
-Write the body in your session's scratchpad. Retry the same gh operation with that file's literal absolute path.
-Example: gh pr edit 123 --body-file /path/to/your/session/scratchpad/pr-body.md
-Use your real PR number and scratchpad path in place of the example values. For a one-call temporary file, create a fresh mktemp -d folder, write the body there and call gh in the same Bash tool call.
+Nothing in this call ran. Write the content in your session's scratchpad. Keep the same gh operation and target. Replace the file argument with $1 and the file's literal absolute path.
+Example: $1 /path/to/your/session/scratchpad/content
+Use your actual scratchpad path. For a one-call temporary file, create a fresh mktemp -d folder, write the file there and call gh in the same Bash tool call.
 Bypass: HOOK_BYPASS_GH_PR_BODY_FILE_SHARED_TMP=1."
 }
 
@@ -170,14 +171,14 @@ check_arguments() {
   local start="(^|[;&|($NL])[[:blank:]]*([A-Za-z_][A-Za-z0-9_]*=$GH_WORD_RE+[[:blank:]]+)*"
   gh_in_command_position "$SHELL_CODE" "$subcommand" || return 0
   while gh_file_argument "$remaining" "$subcommand" "$options" "$start"; do
-    check_path "$GH_FILE_WORD" "$prior$GH_FILE_BEFORE"
+    check_path "$GH_FILE_WORD" "$prior$GH_FILE_BEFORE" "$3"
     prior="$prior${remaining%"$GH_FILE_REST"}"
     remaining="$GH_FILE_REST"
   done
 }
 
 INLINE_CAT='((--body|-b)(=|[[:blank:]]+)"?\$\((cat[[:blank:]]+|<[[:blank:]]*))'
-check_arguments '(pr|issue)[[:space:]]+(create|edit|comment|review|merge|close|reopen)' "($GH_BODY_FILE_FLAG_RE|$INLINE_CAT)"
-check_arguments 'release[[:space:]]+(create|edit)' '(--notes-file(=|[[:blank:]]+)|-F=?[[:blank:]]*)'
-check_arguments 'api' '(--input(=|[[:blank:]]+))'
+check_arguments '(pr|issue)[[:space:]]+(create|edit|comment|review|merge|close|reopen)' "($GH_BODY_FILE_FLAG_RE|$INLINE_CAT)" --body-file
+check_arguments 'release[[:space:]]+(create|edit)' '(--notes-file(=|[[:blank:]]+)|-F=?[[:blank:]]*)' --notes-file
+check_arguments 'api' '(--input(=|[[:blank:]]+))' --input
 verdict_allow "$HOOK_ID" "no shared temp file"

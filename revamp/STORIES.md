@@ -383,11 +383,33 @@ Run `--dashboards` outside an agent sandbox before each save. It prints the
 `Dashboards` block: a read time, whether both viewers answer
 (`dotfiles-mac-dashboard check`), the open usage gaps
 ([`usage-gaps.sh`](usage-gaps.sh)), the count of new secret findings by rule
-across all agents in the last 24 hours, the finished chats open for over
+across all agents in the last 24 hours, resident workers marked done for over
 24 hours and weekly tokens per merged PR. Unreadable values appear as
 `unknown`, never 0. The open gap total is also `unknown` when a viewer
 does not answer or the session archive cannot be read, because `usage-gaps.sh`
 counts an unreadable gap as open. The block holds no chat text, id or path.
+
+G05 counts Claude sessions started in the last 14 days with at least five
+compactions, including completed sessions. It measures context churn.
+It cannot tell whether a process still runs. The limit stays at three.
+
+G14 counts workers marked done for over 24 hours with a positive process
+footprint in Orca. The scope is a proxy for coordinator work. Require a
+CLI-created workspace and a folder with a [worker prefix](../skill-plugins/workflow/run-goal/references/orca-workers.md)
+(`sprint-`, `finish-`, `fin<N>-`, `audit-` or `review-`). A renamed worker can
+fall outside this group. This label never authorizes cleanup.
+The volume is the workspace census. The limit stays at zero.
+
+`python3 -I revamp/resident-workers.py --summary` prints the count and bytes
+for all resident chats past the cutoff and for the worker subset. It joins
+the worktree and chat or terminal identities in memory for one read.
+A sleeping terminal can stay listed as done after its process exits.
+An incomplete census or unattributed terminal makes the reading unknown.
+
+[Orca Chat UI](https://api.onorca.dev/docs/agents/native-chat) can stop idle
+agents and keep the conversation. The installed CLI has no worker-only
+setting for this. Closing all terminals removes resume records.
+Leave sleep to Orca. The report never changes a chat or setting.
 
 The reader and G12 check these directories in order and skip empty settings.
 They try `AGENT_VIEWER_DATA_DIR` first, then `AGENTSVIEW_DATA_DIR`,
@@ -443,7 +465,7 @@ Read 2026-01-31T09:00:00Z
 Viewers answer: yes
 Open usage gaps: 12
 New secret findings: 2 (github-pat 2)
-Finished chats open over 24 h: 3
+Resident workers done for over 24 h: 3
 Tokens per merged PR (7 days): 12500000
 Upkeep
 Current metrics and split fixes

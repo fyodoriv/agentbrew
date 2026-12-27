@@ -159,6 +159,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     for (const file of [
       "usage-gaps.sh",
       "memory-at-start.py",
+      "resident-workers.py",
       "tool-failures.py",
       "skill-retirement.py",
       "data/usage-gaps.tsv",
@@ -220,7 +221,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       ...(which("rg") ? {} : { rg: 'exec grep -E "$@"' }),
       "dotfiles-load-sampler": "echo 'last 336h: 16000 rows'; echo 'overload rows (load1 > 20): 100'",
       agentsview: `echo '{"findings":null}'`,
-      orca: `echo '{"result":{"truncated":false,"worktrees":[{"agents":[]}],"unattributedTerminalCount":0}}'`,
+      orca: `echo '{"result":{"truncated":false,"worktrees":[{"agents":[],"worktreeId":"w","sessions":[]}],"unattributedTerminalCount":0,"processMemoryMetric":"footprint"}}'`,
       gh: "for i in $(seq 20); do echo 1; done",
     });
     if (which("rg")) symlinkSync(which("rg"), join(bin, "rg"));
@@ -442,6 +443,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       { ...worker, path: "repo/other", worktreeId: "other" },
     ];
     const snapshot = {
+      processMemoryMetric: "footprint",
       unattributedTerminalCount: 0,
       worktrees: worktrees.map(({ worktreeId }) => ({
         worktreeId,
@@ -465,6 +467,10 @@ fi\n`,
       const { rows } = run(root, home, bin);
       expect(rows.get("G05")?.[2]).toBe("1");
       expect(rows.get("G14")?.[2]).toBe("1");
+      snapshot.worktrees[0].chats[0].memory = 0;
+      install();
+      expect(run(root, home, bin).rows.get("G14")?.slice(1, 3)).toEqual(["closed", "0"]);
+      snapshot.worktrees[0].chats[0].memory = 1024;
       snapshot.worktrees[0].sessions.push({ paneKey: "asleep", memory: 256 });
       install();
       expect(run(root, home, bin).rows.get("G14")?.[2]).toBe("2");

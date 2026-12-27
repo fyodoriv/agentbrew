@@ -1,4 +1,4 @@
-name: Skill retirement fixture
+name: Usage gap fixture
 
 on:
   workflow_dispatch:
@@ -7,26 +7,21 @@ permissions:
   contents: read
 
 jobs:
-  retirement:
+  usage-gaps:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 7
+    env:
+      AGENTBREW_EVENTS: "0"
+      DO_NOT_TRACK: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 49741ec6f53f6db224ac2d877484aafcc2b35a5b
-          fetch-depth: 0
+          ref: a58a2ab67757e5776713e794a5abbe98146caae7
           persist-credentials: false
-      - name: Reproduce the gap on the test-only commit
-        shell: bash
-        run: |
-          root="$RUNNER_TEMP/red/revamp/tests"
-          mkdir -p "$root"
-          git show 8063d9ef85438b8750c036d07cc4df3c7af94374:revamp/tests/skill-retirement.test.py >"$root/skill-retirement.test.py"
-          if python3 -I "$root/skill-retirement.test.py" >"$RUNNER_TEMP/red.log" 2>&1; then
-            echo "Test-only commit unexpectedly passed"
-            exit 1
-          fi
-          cat "$RUNNER_TEMP/red.log"
-          grep -F "No such file or directory" "$RUNNER_TEMP/red.log"
-      - name: Verify the repair with synthetic skill history
-        run: python3 -I revamp/tests/skill-retirement.test.py -v
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - name: Confirm the fixture tools are installed
+        run: command -v sqlite3 && command -v python3 && command -v jq
+      - run: npm ci
+      - run: node_modules/.bin/vitest run src/revamp-usage-gaps.test.ts --reporter=verbose

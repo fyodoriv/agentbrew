@@ -1613,6 +1613,16 @@ failure. A refusal is an error that starts with one of these texts:
   after the tool name (a permission rule)
 - `File is in a directory that is denied by your permission settings.`, also
   inside `<tool_use_error>` (a deny rule on a path)
+- `No such tool available` or `Tool call skipped:`, also after `Error:` or
+  inside `<tool_use_error>` (the host never started the call)
+
+A failed Bash command made only of read-only checks is not reported: it
+changed nothing, so there is nothing to retry. Such checks are search, list,
+compare and show commands (`grep`, `ls`, `diff`, `test`, `git show`,
+`gh pr checks` and the like), also in a chain, pipe or loop. Any other part
+keeps the failure reported. So do an output file, a command or process
+substitution, a heredoc and a background `&`. The list is `probe_segment` in
+`hooks/lib/retry-failed-before-stop.jq`.
 
 Without a
 known user turn, the hook allows the stop. It shows validated tool names

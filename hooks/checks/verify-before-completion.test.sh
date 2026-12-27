@@ -549,6 +549,8 @@ git -C "$HOSTED" remote add origin https://github.com/o/r.git
 gate_stop "workflows with Actions on: block" 2 "$GATE" true
 assert_exit_code "the block says that the repository has hosted CI" 0 \
   "$(grep -q 'has hosted CI' "$TMP/gate.err"; echo $?)"
+assert_exit_code "hosted gate directs the agent to the run for this commit" 0 \
+  "$(grep -q 'Use the run ID for HEAD, not the PR number' "$TMP/gate.err"; echo $?)"
 gate_stop "workflows with Actions off: the gate counts" 0 "$GATE" false
 assert_exit_code "gh reads the Actions setting of origin" 0 \
   "$(grep -q 'repos/o/r/actions/permissions' "$GH_LOG"; echo $?)"

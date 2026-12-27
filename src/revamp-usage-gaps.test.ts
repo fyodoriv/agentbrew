@@ -313,6 +313,31 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     });
   });
 
+  it("measures outcomes after the cutoff for chats that were already open", () => {
+    const after = ["--events", "--since", daysAgo(0.5), "--details"];
+    const now = new Date().toISOString();
+    const claude = viewerSample(
+      "G11",
+      `alter table sessions add column ended_at;
+      update sessions set ended_at='${now}',outcome='abandoned' where id='c2';
+      insert into messages values
+        ('c2','user',0,'a prompt',''),
+        ('c2','assistant',1,'an answer',''),
+        ('c2','user',2,'<command-name>/compact</command-name>','');`,
+      ...after,
+    );
+    const codex = viewerSample(
+      "G19",
+      `alter table tool_result_events add column timestamp;
+      insert into tool_result_events values
+        ('x','completed','Exit code: 4','before',1,0,'${daysAgo(1)}'),
+        ('x','completed','Exit code: 5','after',2,0,'${now}');`,
+      ...after,
+    );
+    expect(JSON.parse(claude)).toMatchObject({ volume: 1, terminal_compact: 1, viewer_misses: 1 });
+    expect(JSON.parse(codex)).toMatchObject({ volume: 1, other_nonzero_exit: 1, viewer_misses: 1 });
+  });
+
   function g13(input: string) {
     const isolated = join(root, "g13-home");
     const db = join(isolated, ".agentsview/sessions.db");

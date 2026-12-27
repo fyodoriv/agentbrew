@@ -258,8 +258,9 @@ fn report(late: &str, ids: &[String], event: &[u8], limit: &Limit) -> ExitCode {
     let tool = text_field(event, "tool_name");
     let advice = if late == "bash-hooks" && tool == "Bash" {
         "No step ran. Keep checks enabled. Send one step per call and check each result before continuing. \
-         For a long inline script, save it with the Write tool and run the file separately. \
-         If a single short step still times out, report the slow guard."
+         For a long inline script, save it with the Write tool, then run it alone: bash <script-file>. \
+         If one short step still times out, save the finding with the Write tool, then run: \
+         agentbrew report --title 'slow guard' --body-file <file> --dry-run"
     } else if tool == "Bash" {
         "Try again. If it is refused again, split a large command, and write files with the Write tool."
     } else {

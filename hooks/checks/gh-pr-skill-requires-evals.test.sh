@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2329 # run_case calls each setup_* by name; the trap calls cleanup
 
 set -euo pipefail
 
@@ -360,6 +361,7 @@ valid_body >"$TMP_BODY_FILE/repo/pr body.md"
 commit_all "$TMP_BODY_FILE/repo" "body file"
 run_hook "$TMP_BODY_FILE/repo" "gh pr create --body-file \"$TMP_BODY_FILE/repo/pr body.md\""
 assert_exit_code "adds-skill-with-body-file" 0 "$LAST_EXIT"
+# shellcheck disable=SC2016 # the hook must see the literal $BODY
 run_hook "$TMP_BODY_FILE/repo" 'gh pr create --body "$BODY"'
 assert_exit_code "unknown body with valid evals" 0 "$LAST_EXIT"
 
@@ -371,6 +373,7 @@ setup_modifies_existing_skill_without_evals "$TMP_MIXED/repo"
 commit_all "$TMP_MIXED/repo" "mixed add modify"
 run_hook "$TMP_MIXED/repo" "gh pr create --body \"$BODY\""
 assert_exit_code "mixed-add-and-modify-blocks-new-skill-without-evals" 2 "$LAST_EXIT"
+# shellcheck disable=SC2016 # the hook must see the literal $BODY
 run_hook "$TMP_MIXED/repo" 'gh pr create --body "$BODY"'
 assert_exit_code "unknown body still requires eval files" 2 "$LAST_EXIT"
 

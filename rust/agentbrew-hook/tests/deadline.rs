@@ -124,6 +124,8 @@ fn late_shell_guard(name: &str, command: &str) {
     assert!(message.contains("No step ran"));
     assert!(message.contains("one step per call"));
     assert!(message.contains("Write tool"));
+    assert!(message.contains("then run it alone: bash <script-file>"));
+    assert!(message.contains("agentbrew report --title 'slow guard' --body-file <file> --dry-run"));
     assert!(!message.contains("Try again"));
     assert!(!message.contains(command));
     assert_no_process_left(&scratch);

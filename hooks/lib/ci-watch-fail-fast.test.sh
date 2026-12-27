@@ -398,10 +398,11 @@ for origin in ssh://git@alias.example.com/fork/project.git git@alias.example.com
   BASH_MODE=(-e)
   REPO_ARGS="" CWD="$FIX/repo" run_case "SSH alias $origin" 0 "repo=$expected_repo run=1234567" -- 1234567
   BASH_MODE=()
-  grep -Fxq -- '-G -- alias.example.com' "$FIX/ssh-calls" &&
-    grep -Fq "repo view $expected_host/fork/project " "$FIX/calls" &&
-    grep -Fq "api -i repos/fork/project/actions/runs/1234567 " "$FIX/calls" ||
-    { echo "FAIL SSH alias: expected resolution of the named repo on the SSH host"; FAIL=1; }
+  if ! grep -Fxq -- '-G -- alias.example.com' "$FIX/ssh-calls" ||
+    ! grep -Fq "repo view $expected_host/fork/project " "$FIX/calls" ||
+    ! grep -Fq "api -i repos/fork/project/actions/runs/1234567 " "$FIX/calls"; then
+    echo "FAIL SSH alias: expected resolution of the named repo on the SSH host"; FAIL=1
+  fi
 done
 
 fresh alias_lookup_failed
@@ -901,10 +902,10 @@ done
 head_reads="$(grep -c '^pr view ' "$FIX/calls")"
 check_reads="$(grep -cE '^(pr checks |api -i graphql .*pullRequest\(number:)' "$FIX/calls")"
 echo "PR batch: $((head_reads + check_reads)) API calls for 10 PRs ($head_reads head lookups, $check_reads checks queries)"
-[ "$head_reads" = 10 ] && [ "$check_reads" = 1 ] && ! grep -q '^pr checks ' "$FIX/calls" || {
+if [ "$head_reads" != 10 ] || [ "$check_reads" != 1 ] || grep -q '^pr checks ' "$FIX/calls"; then
   echo "FAIL PR batch: expected one GraphQL checks query for the 10 PRs"
   FAIL=1
-}
+fi
 
 fresh prbatchred
 share="$FIX/cache/ci-watch-shared/github.com/o/r"
@@ -922,9 +923,9 @@ cat >"$FIX/rollup-1373.json" <<'JSON'
 }}}]}}
 JSON
 run_case "first failure in a batched PR" 1 "FAILED: required-status" "!FAILED: retry" "1 job(s) still running" -- 1373
-[ "$(grep -c '^api -i graphql .*pullRequest(number:' "$FIX/calls")" = 1 ] && ! grep -q '^pr checks ' "$FIX/calls" || {
+if [ "$(grep -c '^api -i graphql .*pullRequest(number:' "$FIX/calls")" != 1 ] || grep -q '^pr checks ' "$FIX/calls"; then
   echo "FAIL batched PR failure: the watcher did not use one batched read"; FAIL=1
-}
+fi
 
 fresh prbatchname
 share="$FIX/cache/ci-watch-shared/github.com/o/r"

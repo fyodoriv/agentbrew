@@ -53,9 +53,10 @@ export function riskyPatterns(repo, file = riskyFile) {
   });
 }
 
-async function restFiles(repo, number) {
-  const filter = ".[] | [.filename, .previous_filename] | @json";
-  const rows = await gh(["api", "--paginate", `repos/${repo}/pulls/${number}/files?per_page=100`, "--jq", filter]);
+async function restFiles(repo, number, commit = false) {
+  const filter = (commit ? ".files[]" : ".[]") + " | [.filename, .previous_filename] | @json";
+  const endpoint = commit ? `commits/${number}` : `pulls/${number}/files`;
+  const rows = await gh(["api", "--paginate", `repos/${repo}/${endpoint}?per_page=100`, "--jq", filter]);
   return rows
     .split("\n")
     .filter(Boolean)
@@ -130,10 +131,7 @@ function completeFiles(files, count) {
   );
 }
 
-export async function isRisky(pr, { repo, patterns, authors, fileCache }, base) {
-  const risky = (path) => patterns.some((re) => re.test(path));
-  const reviewed = await reviewedPaths(repo, base, pr.headRefOid, authors[0]);
-  if (reviewed) return reviewed.some(risky);
+async function fullFiles(pr, { repo, fileCache }) {
   const { changedFiles: count, number } = pr;
   if (!Number.isSafeInteger(count) || count < 0) throw new Error(`#${number}: No changed files read`);
   const cached = fileCache?.read(pr);
@@ -141,6 +139,14 @@ export async function isRisky(pr, { repo, patterns, authors, fileCache }, base) 
   if (!completeFiles(files, count))
     throw new Error(`#${number}: changed-file list is unreadable (expected ${count}, read ${files.length})`);
   if (!cached) fileCache?.write(pr, files);
+  return files;
+}
+
+export async function isRisky(pr, options, base) {
+  const risky = (path) => options.patterns.some((re) => re.test(path));
+  const reviewed = await reviewedPaths(options.repo, base, pr.headRefOid, options.authors[0]);
+  if (reviewed) return reviewed.some(risky);
+  const files = await fullFiles(pr, options);
   return files.some((pair) => pair.some((path) => path !== null && risky(path)));
 }
 
@@ -166,6 +172,7 @@ function currentReviews(pr, authors) {
     latest.set(fields["Review id"] || `comment ${index}`, {
       id: fields["Review id"],
       verdict: fields.Verdict,
+      approvedAt: Date.parse(comment.createdAt),
       base: fields.Base,
     });
   }
@@ -447,17 +454,46 @@ function mergedFileCache(repo) {
 
 // Read the commits introduced by each train once per report. Comparing immutable
 // heads excludes older changes already on the base, even after the branch moves.
-async function trainHeads(repo, pr) {
+async function trainHistory(repo, pr) {
   const { baseRefOid: base, headRefOid: head } = pr;
-  if (!sha.test(base) || !sha.test(head)) return new Set();
+  if (!sha.test(base) || !sha.test(head)) return null;
   const range = `repos/${repo}/compare/${base}...${head}?per_page=100`;
-  const commits = await gh(["api", "--paginate", range, "--jq", ".commits[].sha"]);
-  return new Set(
-    commits
-      .trim()
-      .split("\n")
-      .filter((oid) => sha.test(oid)),
-  );
+  const filter =
+    '.commits[] | [.sha,.parents[0].sha,(.parents|length),(.commit.message|split("\\n")[0]),.commit.committer.date,.parents[1].sha] | @tsv';
+  const commits = await gh(["api", "--paginate", range, "--jq", filter]);
+  const members = new Map();
+  for (const line of commits.split("\n")) {
+    const [oid, parent, count, subject, date, merged] = line.split("\t");
+    if (sha.test(oid)) members.set(oid, { oid, parent, count, subject, at: Date.parse(date), merged });
+  }
+  // Only the train's first-parent history can name a take or repair a member.
+  const taken = new Set();
+  const mainline = [];
+  for (let commit = members.get(head); commit; commit = members.get(commit.parent)) {
+    mainline.push(commit);
+    if (commit.count !== "1") continue;
+    const match = /^Take pull request #([1-9]\d*) as one commit(?: into train .+)?$/.exec(commit.subject);
+    if (match && Number.isSafeInteger(Number(match[1]))) taken.add(Number(match[1]));
+  }
+  return { members, mainline, taken };
+}
+
+// A later edit on the train must touch a member file after its approval.
+// Cache file reads on the commit object for this report only.
+async function repaired(pr, trains, options) {
+  for (const train of trains) {
+    if (train.result.review || train.result.checks) continue;
+    const merge = train.mainline.findIndex((commit) => commit.merged === pr.head);
+    if (merge < 1) continue;
+    for (const commit of train.mainline.slice(0, merge)) {
+      if (commit.count !== "1" || !(commit.at > pr.approvedAt && commit.at < train.approvedAt)) continue;
+      commit.files ??= restFiles(options.repo, commit.oid, true);
+      const files = await commit.files;
+      const paths = new Set((await fullFiles(pr.fileInfo, options)).flat().filter(Boolean));
+      if (files.some((pair) => pair.some((path) => paths.has(path)))) return true;
+    }
+  }
+  return false;
 }
 
 function memberChecks(runs, trains) {
@@ -479,9 +515,58 @@ function memberChecks(runs, trains) {
   return null;
 }
 
-// Only merged reports share checks. Keep each PR's own review and task, and
-// release comments and file lists after judging each batch.
-async function judgeMerged(items, options, read = (pr) => pr) {
+async function closedMembers(rows, options, since) {
+  const taken = new Set(rows.flatMap((row) => [...(row.taken ?? [])]));
+  const closed = new Map();
+  if (since && rows.some((row) => row.members)) {
+    const list = JSON.parse(
+      await gh([
+        "pr",
+        "list",
+        "--repo",
+        options.repo,
+        "--state",
+        "closed",
+        "--search",
+        `is:unmerged closed:>=${since}`,
+        "--limit",
+        "1000",
+        "--json",
+        "number,headRefOid",
+      ]),
+    );
+    if (list.length === 1000) throw new Error("Closed PR list may be incomplete");
+    for (const pr of list) closed.set(pr.number, pr.headRefOid);
+  }
+  for (const number of taken) if (!closed.has(number)) closed.set(number, null);
+  for (const row of rows) closed.delete(row.result.number);
+  return inBatches([...closed], async ([number, expected]) => {
+    const skipped = { number, notCounted: true, task: null, review: null, checks: null };
+    if (!taken.has(number)) return skipped;
+    const pr = await view(options.repo, number, `${prFields},state,mergedAt`);
+    if (
+      pr.number !== number ||
+      pr.state !== "CLOSED" ||
+      pr.mergedAt ||
+      pr.author?.is_bot ||
+      !sha.test(pr.headRefOid) ||
+      (expected && expected !== pr.headRefOid) ||
+      checkProblem(pr) ||
+      reviewProblem(currentReviews(pr, options.authors), false)
+    )
+      return skipped;
+    return {
+      number,
+      bot: false,
+      checks: null,
+      review: null,
+      task: await taskProblem(pr, options.repo, options.authors[0]),
+    };
+  });
+}
+
+// Only reports share checks. Release comments and file lists after each batch.
+async function judgeMerged(items, options, read = (pr) => pr, since) {
   const rows = await inBatches(items, async (item) => {
     const pr = await read(item);
     const result = await judge(pr, options);
@@ -489,30 +574,43 @@ async function judgeMerged(items, options, read = (pr) => pr) {
     const head = pr.mergedAt && sameRepo && !result.bot ? pr.headRefOid : null;
     const runs = countedRuns(pr.statusCheckRollup ?? []);
     const owner = options.authors[0];
-    if (!head || !ownerTrain(pr, owner)) return { result, head, runs };
-    const members = pr.mergedBy?.login === owner ? await trainHeads(options.repo, pr) : null;
+    const reviews = currentReviews(pr, options.authors);
+    const approvedAt = reviewProblem(reviews, false) ? NaN : Math.max(...reviews.map((review) => review.approvedAt));
+    const fileInfo = { number: pr.number, headRefOid: head, changedFiles: pr.changedFiles };
+    const row = { result, head, runs, approvedAt, fileInfo };
+    if (!head || !ownerTrain(pr, owner) || pr.mergedBy?.login !== owner) return row;
     // A train can itself be a member. Only its own checks can supply credit
     // to other PRs, so keep this result unchanged when judging the outer train.
-    return { result, head, members, runs };
+    return { ...row, ...(await trainHistory(options.repo, pr)) };
   });
   const trains = rows.filter((row) => row.members);
-  return rows.map((pr) => {
+  const results = await inBatches(rows, async (pr) => {
     const { result, head, members, runs } = pr;
-    if (!head || (members && !result.checks)) return result;
+    if (!head) return result;
     const matches = trains.filter((row) => row !== pr && row.members.has(head));
-    return matches.length ? { ...result, checks: memberChecks(runs, matches) } : result;
+    if (!matches.length) return result;
+    const checks = members && !result.checks ? null : memberChecks(runs, matches);
+    const covered =
+      !members && result.review && Number.isFinite(pr.approvedAt) && (await repaired(pr, matches, options));
+    return { ...result, checks, review: covered ? null : result.review };
   });
+  return results.concat(await closedMembers(rows, options, since));
 }
 
 async function checkMerged(repo, since) {
   const prs = await listMerged(repo, since);
   const options = { ...rule(repo), fileCache: mergedFileCache(repo) };
-  return judgeMerged(prs, options, async ({ number, headRefOid, mergedAt }) => {
-    const pr = await view(repo, number, `${prFields},baseRefOid,mergedBy`);
-    if (pr.number !== number || pr.headRefOid !== headRefOid)
-      throw new Error(`#${number}: merged head changed during the read`);
-    return { ...pr, mergedAt };
-  });
+  return judgeMerged(
+    prs,
+    options,
+    async ({ number, headRefOid, mergedAt }) => {
+      const pr = await view(repo, number, `${prFields},baseRefOid,mergedBy`);
+      if (pr.number !== number || pr.headRefOid !== headRefOid)
+        throw new Error(`#${number}: merged head changed during the read`);
+      return { ...pr, mergedAt };
+    },
+    since,
+  );
 }
 
 async function main([mode, repo, number, ...rest]) {

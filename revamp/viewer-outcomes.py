@@ -124,7 +124,9 @@ def main():
     parser.add_argument("gap", choices=("G11", "G19"))
     parser.add_argument("--since", type=cutoff, default=datetime.now(timezone.utc) - timedelta(days=14))
     parser.add_argument("--events", action="store_true", help="Use Claude end times and Codex result times.")
-    parser.add_argument("--details", action="store_true")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--details", action="store_true", help="Print separate evidence counts (the default).")
+    output.add_argument("--for-gap", action="store_true", help="Print the worst-case count and known volume.")
     args = parser.parse_args()
     # Archive timestamps use UTC with variable fractional precision.
     since = args.since.strftime("%Y-%m-%dT%H:%M:%S")
@@ -138,12 +140,14 @@ def main():
             counts = (g11 if args.gap == "G11" else g19)(db, since, args.events)
     except (OSError, sqlite3.Error):
         parser.exit(1, "viewer-outcomes: cannot read the local AgentsView archive.\n")
-    if args.details:
+    upper_bound = counts["viewer_misses"] + counts["not_known"]
+    if not args.for_gap:
+        counts["upper_bound"] = upper_bound
         print(json.dumps(counts))
     elif not enough_evidence(counts):
         return 1
     else:
-        print(counts["viewer_misses"], counts["known"])
+        print(upper_bound, counts["known"])
     return 0
 
 

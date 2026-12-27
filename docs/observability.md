@@ -584,8 +584,10 @@ python3 revamp/viewer-outcomes.py G19 --events --since 2026-12-27T03:30:00Z --de
 The reader opens the local archive in read-only mode and prints counts only.
 The gap table uses sessions started in the last 14 days. It needs the
 minimum number of known records and at least 90% coverage. For G11, this
-coverage rule also applies to abandoned chats on their own. Low coverage
-leaves the gap open. Use `--details` to see `known` and `not_known` counts.
+coverage rule also applies to abandoned chats on their own. The gap closes
+only when confirmed misses plus unknown outcomes are at or below the limit.
+The gap table shows that worst-case total. The reader shows `viewer_misses`
+and `not_known` separately, along with their sum in `upper_bound`.
 
 The event-time check uses Claude end times and Codex call or result times.
 It includes events from chats that started before the cutoff.

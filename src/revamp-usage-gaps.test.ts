@@ -270,7 +270,6 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         ('c5','assistant',1,'',''), ('c5','system',2,'compact_boundary',''),
         ('c6','assistant',1,'','');
       insert into messages(session_id,role,ordinal,content) values ('c6','user',2,'/compact');`,
-      "--details",
     );
     expect(JSON.parse(counts)).toEqual({
       volume: 1000,
@@ -281,6 +280,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       terminal_compact: 1,
       terminal_local_command: 1,
       viewer_misses: 2,
+      upper_bound: 3,
     });
   });
 
@@ -313,6 +313,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       exit_one: 1,
       other_nonzero_exit: 1,
       viewer_misses: 2,
+      upper_bound: 4,
     });
     expect(JSON.parse(viewerSample("G19", "", "--since", daysAgo(0), "--details"))).toEqual({
       volume: 0,
@@ -321,6 +322,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       exit_one: 0,
       other_nonzero_exit: 0,
       viewer_misses: 0,
+      upper_bound: 0,
     });
   });
 
@@ -348,18 +350,50 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     expect(JSON.parse(codex)).toMatchObject({ volume: 1, other_nonzero_exit: 1, viewer_misses: 1 });
   });
 
+  function viewerGap(gap: string) {
+    const only = join(root, `${gap}.tsv`);
+    put(only, [HEADER, table.find((line) => line.startsWith(`${gap}\t`)), ""].join("\n"));
+    return run(root, join(root, gap), bin, { REVAMP_GAPS_TABLE: only }).rows.get(gap)?.slice(1, 3);
+  }
+
   it.each<[string, string, number]>([
     ["G11", "update sessions set outcome='abandoned' where id='c1';", 1],
     ["G19", "delete from tool_result_events where session_id='x';", 5000],
   ])("%s keeps missing evidence from closing the gap", (gap, fixtures, missing) => {
     const counts = viewerSample(gap, fixtures, "--details");
     expect(JSON.parse(counts)).toMatchObject({ not_known: missing, viewer_misses: 0 });
-    const only = join(root, `${gap}.tsv`);
-    put(only, [HEADER, table.find((line) => line.startsWith(`${gap}\t`)), ""].join("\n"));
-    expect(run(root, join(root, gap), bin, { REVAMP_GAPS_TABLE: only }).rows.get(gap)?.slice(1, 3)).toEqual([
-      "open",
-      "-",
-    ]);
+    expect(viewerGap(gap)).toEqual(["open", "-"]);
+  });
+
+  it("G11 applies the limit even when 27 of 30 abandoned endings are known", () => {
+    const gap = "G11";
+    const sample = `update sessions set outcome='abandoned' where cast(substr(id,2) as integer) between 1 and 30;
+       insert into messages(session_id,role,ordinal,prompt_source)
+         select id,'user',0,'sdk' from sessions where outcome='abandoned' and cast(substr(id,2) as integer) <= 27;`;
+    viewerSample(gap, sample, "--details");
+    expect(viewerGap(gap)).toEqual(["open", "3"]);
+    viewerSample(gap, `${sample} update sessions set outcome='completed' where id='c30';`, "--details");
+    expect(viewerGap(gap)).toEqual(["closed", "2"]);
+  });
+
+  it("G19 applies the limit even when 5,000 successes are known", () => {
+    const gap = "G19";
+    const sample = `with recursive n(i) as (select 1 union all select i+1 from n where i<11)
+       insert into tool_calls(session_id,tool_name,observed_outcome,tool_use_id)
+         select 'x','exec','ok','unknown-'||i from n;`;
+    viewerSample(gap, sample, "--details");
+    expect(viewerGap(gap)).toEqual(["open", "11"]);
+    const oneMiss = `update tool_result_events set content='{"chunk_id":"fixture","exit_code":2}'
+        where session_id='x' and tool_call_message_ordinal=1;
+      delete from tool_calls where session_id='x' and tool_use_id='unknown-11';`;
+    viewerSample(gap, sample + oneMiss, "--details");
+    expect(viewerGap(gap)).toEqual(["open", "11"]);
+    viewerSample(
+      gap,
+      `${sample} delete from tool_calls where session_id='x' and tool_use_id='unknown-11';`,
+      "--details",
+    );
+    expect(viewerGap(gap)).toEqual(["closed", "10"]);
   });
 
   function g13(input: string) {

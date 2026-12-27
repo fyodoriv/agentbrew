@@ -226,6 +226,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         alter table messages add column is_compact_boundary integer default 0;
         alter table messages add column has_tool_use integer default 0;
         alter table sessions add column final_failure_streak integer default 0;
+        alter table sessions add column file_path;
         update tool_calls set message_id=cast(substr(tool_use_id,6) as integer) where session_id='x';
         ${series(5000)} insert into messages(session_id,role,ordinal,id) select 'x','assistant',i,i from n;
         ${series(5000)} insert into tool_result_events
@@ -263,7 +264,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
   it("G11 recognizes a reply followed by bookkeeping and preserves genuine abandonment", () => {
     const counts = viewerSample(
       "G11",
-      `update sessions set outcome='abandoned' where id in ('c1','c2','c3','c4','c6');
+      `update sessions set outcome='abandoned' where id in ('c1','c2','c3','c4','c6','c7');
       insert into messages(session_id,role,ordinal,source_subtype,prompt_source) values
         ('c1','assistant',1,'',''), ('c1','system',2,'compact_boundary',''), ('c1','system',3,'hook_success',''),
         ('c2','assistant',1,'',''), ('c2','user',2,'','sdk'), ('c2','system',3,'compact_boundary',''),
@@ -271,18 +272,20 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         ('c4','assistant',1,'',''), ('c4','user',2,'local_command',''),
         ('c5','assistant',1,'',''), ('c5','system',2,'compact_boundary',''),
         ('c6','assistant',1,'','');
-      insert into messages(session_id,role,ordinal,content) values ('c6','user',2,'/compact');`,
+      insert into messages(session_id,role,ordinal,content) values
+        ('c6','user',2,'/compact keep the plan'), ('c7','user',2,'/compact');
+      insert into messages(session_id,role,ordinal,has_tool_use) values ('c7','assistant',1,1);`,
     );
     expect(JSON.parse(counts)).toEqual({
       volume: 1000,
       known: 999,
       not_known: 1,
-      viewer_abandoned: 5,
+      viewer_abandoned: 6,
       abandoned_not_known: 1,
-      terminal_compact: 1,
+      terminal_compact: 2,
       terminal_local_command: 1,
-      viewer_misses: 2,
-      upper_bound: 3,
+      viewer_misses: 3,
+      upper_bound: 4,
     });
   });
 
@@ -316,6 +319,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       other_nonzero_exit: 1,
       viewer_misses: 2,
       upper_bound: 4,
+      calls_without_session_file: 5000,
     });
     expect(JSON.parse(viewerSample("G19", "", "--since", daysAgo(0), "--details"))).toEqual({
       volume: 0,
@@ -325,6 +329,48 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       other_nonzero_exit: 0,
       viewer_misses: 0,
       upper_bound: 0,
+      calls_without_session_file: 0,
+    });
+  });
+
+  it.each(["plain", "zstd"])("G19 reads exit codes the archive dropped from a %s Codex session file", (packing) => {
+    const file = join(root, `rollout-${packing}.jsonl`);
+    const item = (payload: object) => JSON.stringify({ type: "response_item", payload });
+    const open = (id: number) => item({ type: "custom_tool_call", call_id: `call-${id}` });
+    const close = (id: number) => item({ type: "custom_tool_call_output", call_id: `call-${id}` });
+    const command = (exit_code: number) =>
+      JSON.stringify({
+        type: "event_msg",
+        payload: { type: "item_completed", item: { type: "CommandExecution", exit_code } },
+      });
+    put(
+      file,
+      [
+        ...[open(1), command(0), command(2), close(1)],
+        ...[open(2), command(0), close(2)],
+        ...[open(3), command(1), close(3)],
+        // No command record, then one command that two open calls could own.
+        ...[open(4), close(4)],
+        ...[open(5), open(6), command(7), close(5), close(6)],
+        "not json CommandExecution",
+      ].join("\n"),
+    );
+    if (packing === "zstd") execFileSync("zstd", ["-q", "-f", "--rm", file]);
+    const counts = viewerSample(
+      "G19",
+      `update sessions set file_path='${file}' where id='x';
+      delete from tool_result_events where session_id='x' and tool_call_message_ordinal <= 6;`,
+      "--details",
+    );
+    expect(JSON.parse(counts)).toEqual({
+      volume: 5000,
+      known: 4997,
+      not_known: 3,
+      exit_one: 1,
+      other_nonzero_exit: 1,
+      viewer_misses: 2,
+      upper_bound: 5,
+      calls_without_session_file: 0,
     });
   });
 

@@ -68,6 +68,7 @@ describe("Codex hook policy scope", () => {
     expect(codex.map((hook) => hook.id)).toContain("no-git-add-all");
     expect(codex.filter((hook) => hook.matcher !== "Bash")).toMatchObject([
       { id: "tasks-md-backend-guard", event: "PreToolUse", matcher: "Bash|Write|Edit" },
+      { id: "chat-facts", event: "Stop" },
       { id: "session-entry-context", event: "SessionStart" },
       { id: "session-memory-profile", event: "SessionStart" },
     ]);

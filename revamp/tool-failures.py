@@ -12,32 +12,41 @@ UNSAFE = re.compile(r"""['"\\|<>#$()`]""")
 SEPARATOR = re.compile(r"&&|[;\n]")
 SETUP = re.compile(r"(?:cd|echo)(?:\s+.*)?|[A-Za-z_]\w*=\S*")
 COUNT = re.compile(r"(?:grep|rg)\s+(?:--count|-[iEHFhnsvwx]*c[iEHFhnsvwx]*)\s+\S.*")
-# `gh pr checks` is the call's last command: alone, under `timeout`, or the body end of a loop.
-CHECKS = re.compile(
-    r"(?:^|[;&|\n])\s*(?:do\s+)?(?:timeout\s+\d+\s+)?gh\s+pr\s+checks\b(?:[^;&|\n]|[0-9]>&[0-9])*(?:[;\n]\s*done\s*)?$"
+# The three answers below count only for a call with one real step. Before it,
+# accept `cd` to a literal folder, variable assignments and `timeout N`. Any other
+# compound, pipe or substitution can hide a failure, so the call stays one.
+WORD = r"""(?:'[^'\n]*'|"(?:[^"\\$`\n]|\$\{?\w+\}?)*"|\$\{?\w+\}?|[^\s'"\\|&;<>()`$#])+"""
+FOLDER = r"""(?:'[^'\n]*'|"[^"\\$`\n]*"|[^\s'"\\|&;<>()`$#*?]+)"""
+ASSIGN = rf"[A-Za-z_]\w*=(?:{WORD})?"
+ONE_STEP = re.compile(
+    rf"(?:(?:cd[ \t]+{FOLDER}|{ASSIGN})[ \t]*(?:&&|;|\n)\s*)*"
+    rf"(?:{ASSIGN}[ \t]+)*(?:timeout[ \t]+\d+[ \t]+)?"
+    rf"(?P<step>{WORD}(?:[ \t]+{WORD})*)(?:[ \t]+2>(?:&1|/dev/null))?"
 )
-MERGE = re.compile(r"git(?:\s+-C\s+\S+)?\s+merge-tree\s+--write-tree(?:\s+[^|<>&`()\s]+)+(?:\s+2>&1)?")
-CONFLICT = re.compile(r"(?ms)^[0-9a-f]{40,64}$.*^CONFLICT \(")
-PREREG = re.compile(
-    r"""node\s+(?:"[^"\n`]*check-preregistration\.mjs"|[^\s"'|<>&;`]*check-preregistration\.mjs)"""
-    r"""(?:\s+(?:"[^"\n`]*"|[^\s"'|<>&;`()]+))+(?:\s+2>&1)?"""
-)
-FINDING = re.compile(r"\S[^\n]*: (?:Hypothesis|Measurement|Success|Pivot|Anchor|Exempt): [^\n]+")
-# An earlier command in the same call failed. Keep such a call as a failure.
-TROUBLE = re.compile(
-    r"(?m)^(?:fatal:|error:|Traceback |\(eval\):|(?:cat|ls|cd|sed|grep|rg|head|tail): )"
-    r"|command not found|No such file or directory"
-)
+CHECKS = re.compile(r"gh[ \t]+pr[ \t]+checks(?=\s|$)")
+PENDING = re.compile(r"(?m)^[^\t\n]+\tpending\t")
+MERGE = re.compile(r"git(?:[ \t]+-C[ \t]+\S+)?[ \t]+merge-tree[ \t]+--write-tree[ \t]")
+# The whole output of a conflict starts with the tree id.
+CONFLICT = re.compile(r"(?s)\A[0-9a-f]{40,64}\n.*^CONFLICT \(", re.MULTILINE)
+PREREG = re.compile(r"""node[ \t]+["']?[^\s"']*check-preregistration\.mjs["']?(?=\s|$)""")
+# Every line of a failed check is a finding, a warning or an exempt block.
+REPORT = re.compile(r"[^\n]+?: (?:(?:Hypothesis|Measurement|Success|Pivot|Anchor|Exempt): .+|exempt \(.*\))")
+FINDING = re.compile(r"[^\n]+?: (?:Hypothesis|Measurement|Success|Pivot|Anchor|Exempt): (?!warning:).+")
+
+
+def one_step(command):
+    """The only real step of a call, or an empty string."""
+    match = ONE_STEP.fullmatch(command.strip())
+    return match["step"] if match else ""
 
 
 def finding(command, output):
-    """A status-1 answer of a tool that ran last: a merge conflict or a check finding."""
-    if TROUBLE.search(output):
-        return False
-    last = re.split(r"&&|[;\n]", command.strip())[-1].strip()
-    if PREREG.fullmatch(last):
-        return bool(FINDING.fullmatch(output.split("\n")[-1]))
-    return bool(MERGE.fullmatch(LITERAL.sub("ARG", last)) and CONFLICT.search(output))
+    """A status-1 answer of the only step: a merge conflict or a check finding."""
+    step = one_step(command)
+    if PREREG.match(step):
+        lines = output.split("\n")
+        return all(map(REPORT.fullmatch, lines)) and any(map(FINDING.fullmatch, lines))
+    return bool(MERGE.match(step) and CONFLICT.search(output))
 
 
 def expected(command, result):
@@ -45,7 +54,7 @@ def expected(command, result):
         return False
     status, _, output = result.partition("\n")
     if status == "Exit code 8":
-        return bool(CHECKS.search(command) and re.search(r"\bpending\b", output))
+        return bool(CHECKS.match(one_step(command)) and PENDING.search(output))
     if status != "Exit code 1":
         return False
     output = re.sub(r"\n?Shell cwd was reset to [^\n]*\s*$", "", output).strip()

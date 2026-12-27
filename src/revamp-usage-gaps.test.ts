@@ -463,7 +463,11 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     ["eval git merge-tree --write-tree main topic", [conflict], true],
     ["false; git merge-tree --write-tree main topic", [conflict], true],
     [`false; node ${checker} body.md`, [finding], true],
-    [`echo 'document: Pivot: missing' && false && node ${checker} body.md`, ["Exit code 1\ndocument: Pivot: missing"], true],
+    [
+      `echo 'document: Pivot: missing' && false && node ${checker} body.md`,
+      ["Exit code 1\ndocument: Pivot: missing"],
+      true,
+    ],
     ["echo pending && sh -c 'exit 8' && timeout 600 gh pr checks 1", [pending], true],
     ["gh pr checks 1", ["Exit code 8\npending"], true],
     [`node ${checker} TASKS.md`, [`${finding}\nnext-task: exempt (**Exempt**: typo)`], false],

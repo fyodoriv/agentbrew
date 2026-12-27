@@ -229,11 +229,15 @@ call. The script rounds a half up to one decimal place with whole numbers before
 the limit check, so every SQLite version gives the same rate.
 The viewer must be current within one day. No message text is queried.
 
-For shell errors, match the tool and result together. Exclude pending checks
-with status 8 when `gh pr checks` ran last, also under `timeout` or at the end of
-a loop body. Exclude two status-1 answers when that command ran last and no
-earlier error shows in the output: a `git merge-tree --write-tree` conflict, and
-a `check-preregistration.mjs` finding. Also exclude simple searches or predicates with an empty status-1 result,
+For shell errors, match the tool and result together. Three answers count only
+for a call with one real step: pending checks (status 8 with a pending row from
+`gh pr checks`), a `git merge-tree --write-tree` conflict and a
+`check-preregistration.mjs` finding (both status 1). Before that step, only `cd`
+to a literal folder, variable assignments and `timeout N` are allowed. A loop, a
+pipe, `||`, `sh -c`, `eval` or another command keeps the call a failure. Every
+line of the check output must be a finding, a warning or an exempt block.
+
+Also exclude simple searches or predicates with an empty status-1 result,
 and status-1 comparisons. A quoted pipe in a pattern is literal. For a zero
 count with status 1, accept only a standalone search or one preceded by simple
 directory changes, echoes or variable assignments. The entire cleaned output

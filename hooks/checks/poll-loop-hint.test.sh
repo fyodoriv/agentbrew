@@ -98,6 +98,12 @@ run_block "seq with a step over the limit" 'for i in $(seq 0 10 100); do sleep 1
 run_case "seq with a step at the limit" silent 'for i in $(seq 0 10 50); do sleep 10; done'
 run_block "C-style <= over the limit" 'for ((i=1; i<=13; i++)); do sleep 5; done'
 run_case "C-style < at the limit" silent 'for ((i=1; i<13; i++)); do sleep 5; done'
+run_case "stepped loop at the limit" silent 'for ((i=0; i<60; i+=10)); do sleep 10; done'
+run_case "stepped inclusive limit" silent 'for ((i=5; i<=55; i+=10)); do sleep 10; done'
+run_block "stepped loop partial final step" 'for ((i=0; i<61; i+=10)); do sleep 10; done'
+run_block "stepped loop plus another sleep" 'for ((i=0; i<60; i+=10)); do sleep 10; done; sleep 1'
+run_block "counter changes inside loop" 'for ((i=0; i<60; i+=10)); do sleep 10; i=0; done'
+run_block "different step variable" 'for ((i=0; i<60; j+=10)); do sleep 10; done'
 
 # The hook fails open: a missing parser never refuses, and the parser has a
 # time limit.

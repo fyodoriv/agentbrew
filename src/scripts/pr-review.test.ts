@@ -67,10 +67,13 @@ case "$1 $2" in
 'api repos/${repo}') echo '{"default_branch":"main"}' ;;
 'api repos/${repo}/compare/${base}...main?per_page=1') cat default-compare ;;
 'api repos/${repo}/compare/${base}...${head}?per_page=1') cat compare ;;
+'api repos/${repo}/compare/${"e".repeat(40)}...main?per_page=1') cat default-compare ;;
+'api repos/${repo}/compare/${"e".repeat(40)}...${"c".repeat(40)}?per_page=1') cat compare ;;
 'api --paginate')
   case "$3" in
     --slurp) cat trains 2>/dev/null || echo '[[]]' ;;
     repos/${repo}/commits/${"c".repeat(40)}?per_page=100) cat repair-files ;;
+    repos/${repo}/commits/${"f".repeat(40)}?per_page=100) cat earlier-files ;;
     repos/${repo}/compare/${base}...${"c".repeat(40)}?per_page=100) cat train-commits ;;
     repos/${repo}/compare/${base}...${"d".repeat(40)}?per_page=100) cat other-commits ;;
     */files*)
@@ -463,6 +466,14 @@ function oneCommit(over = {}, subject = take) {
   writeFileSync(join(dir, "train-commits"), `${tip}\t${base}\t1\t${subject}\n`);
 }
 
+it("keeps a member's own passing checks when its train fails", () => {
+  trainFixture({ statusCheckRollup: [ran("SUCCESS", 1)] }, { statusCheckRollup: [ran("FAILURE", 2)] });
+  for (const rows of [JSON.parse(merged().stdout), gaugeRows()]) {
+    expect(rows[0].checks).toBeNull();
+    expect(rows[1].checks).toBe("a check did not pass");
+  }
+});
+
 it("counts a closed one-commit member exactly once with its own green checks and last-head approval", () => {
   oneCommit();
   const expected = { number: 44, checks: null, review: null, task: null };
@@ -480,6 +491,19 @@ it.each([
   oneCommit(over);
   for (const rows of [JSON.parse(merged().stdout), gaugeRows()]) {
     expect(rows[2]).toMatchObject({ number: 44, notCounted: true, checks: null, review: null, task: null });
+  }
+});
+
+it("counts a risky one-commit member only after two distinct approvals", () => {
+  for (const comments of [[review("one")], [review("one"), review("one")]]) {
+    oneCommit({ ...risky, comments });
+    expect(JSON.parse(merged().stdout)[2].notCounted).toBe(true);
+    expect(gaugeRows()[2].notCounted).toBe(true);
+  }
+  oneCommit({ ...risky, comments: [review("one"), review("two")] });
+  for (const rows of [JSON.parse(merged().stdout), gaugeRows()]) {
+    expect(rows[2].notCounted).toBeUndefined();
+    expect(rows[2].review).toBeNull();
   }
 });
 
@@ -507,6 +531,51 @@ function repairedMember(over = {}, train = {}, path = "hooks/checks/x.sh", minut
   );
   writeFileSync(join(dir, "repair-files"), JSON.stringify([path, null]));
 }
+
+function earlierRepair() {
+  const fix = "f".repeat(40);
+  const later = "e".repeat(40);
+  const merge = "d".repeat(40);
+  writeFileSync(
+    join(dir, "train-commits"),
+    [
+      head,
+      `${merge}\t${base}\t2\tMerge pull request #42\t2026-12-22T19:01:30Z\t${head}`,
+      `${fix}\t${merge}\t1\tfix: repair\t2026-12-22T19:02:00Z`,
+      `${later}\t${fix}\t1\tdocs: note\t2026-12-22T19:02:10Z`,
+      `${tip}\t${later}\t1\tdocs: update\t2026-12-22T19:02:20Z`,
+    ].join("\n"),
+  );
+  writeFileSync(join(dir, "earlier-files"), JSON.stringify(["hooks/checks/x.sh", null]));
+}
+
+it("does not credit a repair already inside a trusted train review base", () => {
+  const after = "e".repeat(40);
+  const scoped = { ...review("one", { head: tip, base: after }), createdAt: "2026-12-22T19:03:00Z" };
+  writeFileSync(join(dir, "default-compare"), JSON.stringify({ status: "ahead", merge_base_commit: { sha: after } }));
+  writeFileSync(
+    join(dir, "compare"),
+    JSON.stringify({ status: "ahead", merge_base_commit: { sha: after }, files: [{ filename: "docs.md" }] }),
+  );
+  for (const comments of [[scoped], [scoped, { ...scoped, body: review("two", { head: tip }).body }]]) {
+    repairedMember({}, { comments }, "docs.md");
+    earlierRepair();
+    const [member, train] = gaugeRows();
+    expect(train.review).toBeNull();
+    expect(member.review).toContain("needs two reviews");
+  }
+});
+
+it("reads a member file list once across risk and multiple repair candidates in the gauges", () => {
+  repairedMember({}, {}, "docs.md");
+  earlierRepair();
+  expect(gaugeRows()[0].review).toBeNull();
+  expect(
+    readFileSync(join(dir, "calls"), "utf8")
+      .split("\n")
+      .filter((s) => s.includes("/pulls/42/files")),
+  ).toHaveLength(1);
+});
 
 it("credits a later repair in an approved train while keeping the member task and ready strict", () => {
   repairedMember({ closingIssuesReferences: [] });

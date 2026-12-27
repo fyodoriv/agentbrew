@@ -452,6 +452,25 @@ it("uses the newest green run per workflow and check in either train order", () 
   }
 });
 
+it("credits a nested train only for newer matching checks on a green outer train", () => {
+  const inner = {
+    headRefName: "train/inner",
+    isCrossRepository: false,
+    mergedBy: { login: "fyodoriv" },
+    baseRefOid: base,
+    ...risky,
+  };
+  trainFixture({ ...inner, statusCheckRollup: [ran("FAILURE", 1)] });
+  const expected = { checks: null, review: expect.stringContaining("needs two reviews") };
+  expect(JSON.parse(merged().stdout)[0]).toMatchObject(expected);
+  expect(gaugeRows()[0]).toMatchObject(expected);
+  expect(ready().stderr).toContain("a check did not pass");
+  trainFixture({ ...inner, statusCheckRollup: [ran("FAILURE", 3)] });
+  expect(gaugeRows()[0].checks).toBe("a check did not pass");
+  trainFixture({ ...inner, statusCheckRollup: [ran("SUCCESS", 1)] }, { statusCheckRollup: [ran("FAILURE", 2)] });
+  expect(gaugeRows()[0].checks).toBeNull();
+});
+
 it("still requires the member's own task and risky reviews", () => {
   trainFixture({ ...risky, closingIssuesReferences: [] });
   expect(JSON.parse(merged().stdout)[0]).toMatchObject({

@@ -27,19 +27,19 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 from board import (
-    PIN_SHA256,
     KEEP_DAYS,
+    PIN_SHA256,
     PIN_URL,
-    WEB_PINS,
-    WEB_URL,
     SEEDER,
     THREADS,
+    WEB_PINS,
+    WEB_URL,
     WRAPPER_MARK,
     BoardError,
     board_dir,
     brief,
-    home,
     has_secret,
+    home,
     load_upstream,
     off_reason,
     pin_ok,
@@ -255,7 +255,7 @@ def install_command() -> None:
 
 def turn_on(source: str, sync: bool) -> list[str]:
     """Install and turn on. Returns lines the user must see, only when something changed."""
-    if sys.version_info < (3, 10):
+    if sys.version_info < (3, 10):  # noqa: UP036 -- the guard an older Python must reach
         raise BoardError("agent-board needs Python 3.10 or newer.")
     files = hook_files()
     if not files:

@@ -2071,8 +2071,10 @@ before that limit.
   group is a guard when one of its checks has `verdict: block`. A hook that the
   built-in manifest does not know, such as a dotfiles or overlay hook, counts
   as a guard. When `bash-hooks` times out, no step ran. Submit one step per
-  call and check each result. Save a long inline script with the Write tool
-  before running it separately. Report a persistent timeout on a short step.
+  call and check each result. Save a long inline script with the Write tool,
+  then run it alone (`bash <script-file>`). If a short step still times out,
+  preview a report with `agentbrew report --title 'slow guard' --body-file
+  <file> --dry-run`.
 - **Other hooks:** exit 0 and one line that names the late check.
 - **Log:** one row with `decision` `block` or `warn` and a `reason` that starts
   with `late: `. `agentbrew metrics` counts these rows.

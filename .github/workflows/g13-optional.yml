@@ -1,0 +1,38 @@
+name: G13 optional input fixture
+on:
+  push:
+    branches: [probe/2705-optional-file-loop]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      AGENTBREW_EVENTS: '0'
+      DO_NOT_TRACK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 0e2db5c4cb5f4c28e17c3fdfc8fd6f4b9afe38c6
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - name: Reproduce the missing loop guidance
+        run: |
+          git show HEAD^:templates/AGENTS.md > templates/AGENTS.md
+          status=0
+          npx vitest run src/sync/instructions-content.test.ts -t 'skips empty optional files' --reporter=json --outputFile="$RUNNER_TEMP/red.json" || status=$?
+          git show HEAD:templates/AGENTS.md > templates/AGENTS.md
+          test "$status" != 0
+          jq -e '.numFailedTests == 1 and any(.testResults[].assertionResults[]; .status == "failed" and (.title | contains("skips empty optional files")) and (.failureMessages | join("") | contains("continue")))' "$RUNNER_TEMP/red.json"
+      - name: Check the delivered rule and the byte budget
+        if: always()
+        run: |
+          npx vitest run src/sync/instructions-content.test.ts src/sync/instructions-sync.test.ts src/shared-rules-measure-every-task-contract.test.ts -t 'templates/AGENTS.md|always-loaded AGENTS template'
+          bash -c 'for f in templates/AGENTS.md /dev/null; do [ -s "$f" ] && echo read; done' || echo "Prior loop exited $?"
+          bash -c 'for f in templates/AGENTS.md /dev/null; do [ -s "$f" ] || continue; echo read; done'
+          echo "Repaired loop exited $?"

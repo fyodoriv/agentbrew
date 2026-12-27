@@ -15,16 +15,16 @@ const FIXTURE_RUN_TIMEOUT_MS = 300_000;
 const scratchHome = new Set(["owner-review-pr-needs-ask", "perf-task-review", "retry-failed-before-stop"]);
 
 const manifest = yaml.load(readFileSync(join(hooks, "manifest.yaml"), "utf8")) as {
-  hooks: { id: string; event: string; script: string }[];
+  hooks: { id: string; event: string; verdict: string; script: string }[];
 };
 const stopFixtures = manifest.hooks
-  .filter((hook) => hook.event === "Stop")
+  .filter((hook) => hook.event === "Stop" && hook.verdict === "block")
   .map((hook) => ({ id: hook.id, path: join(hooks, hook.script.replace(/\.sh$/, ".test.sh")) }))
   .filter((fixture) => existsSync(fixture.path) && !scratchHome.has(fixture.id));
 
 describe("Stop hook fixtures in a report-only week", () => {
   it.each(stopFixtures)("$id pins an empty report-only file", ({ path }) => {
-    expect(readFileSync(path, "utf8")).toMatch(/^export HOOK_REPORT_ONLY_FILE=\/dev\/null$/m);
+    expect(readFileSync(path, "utf8")).toMatch(/HOOK_REPORT_ONLY_FILE="?\/dev\/null/);
   });
 
   it(

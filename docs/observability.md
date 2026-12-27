@@ -588,46 +588,48 @@ limit is two missed outcomes.
 
 ### G19 measures nonzero Codex exits the viewer missed
 
-G19 uses recorded failure status and extracts structured exit codes in
-SQLite. The reader receives only counts. It matches the recorded result to
-its call and counts each call once. A completed command with no structured
-exit code goes in `not_known`. Exit 1 has its own class because a search with
-no match can return 1. The limit is ten unmarked calls.
+G19 counts per session (owner answer of 27 December 2026). Codex keeps the exit
+code of each finished command in its own session file. The reader reads that
+file (plain or `.zst`; the latter needs the `zstd` command). For each session it
+takes the commands with a nonzero exit, subtracts the calls the viewer marked as
+failed in that session, and stops at zero. The gap is the sum over the sessions
+of the last 14 days. The limit is ten. No command needs an owning call.
 
-The archive keeps an exit code only when a script printed it. Codex keeps one
-for each finished command in its own session file. The reader reads that file
-too (plain or `.zst`; the latter needs the `zstd` command). A command belongs
-to a call only when its recorded id is that call's id. Order proves nothing:
-a background command can end after its call returned. A command with no such
-owner counts in `commands_without_owner` and proves nothing about a call.
-With `--events`, a command counts only when its recorded end time is in the window.
-A call with a missing exit code and no nonzero one stays in `not_known`.
+The sum is a floor. A mark on a call that ran no command (a failed patch, for
+example) also cancels one command failure in its session.
 
-**G19 stays unreadable.** On 27 December 2026 the reader knew 17,697 of 64,731
-calls (27%). Two things block the rest. 44,687 calls belong to sessions whose
-session file is gone (`calls_without_session_file`). All 14,977 command records
-(sampled at 15:35 UTC) in the other files have an id of their own, not a call's id. So the limit and
-the 90% rule stay.
+**Exit 1 counts.** A search with no match exits with 1, and so does a failed
+test or build. The file does not say which one it was. Leaving out exit 1 would
+hide real failures, so the gap counts it. `--details` shows it in its own
+column, `commands_exit_one`, beside `commands_other_nonzero_exit`.
 
-**Why the files are gone.** Orca has a setting, **Delete Claude Code and Codex
+**Minimum volume: 5,000 finished commands with an exit code**, from the session
+files. Fewer is `too little data`, so a window with no files cannot close the
+gap. When more than 10% of the finished commands have no exit code, the gap is
+`not readable`. `sessions_without_file` sits beside `sessions_with_file`: those
+sessions add no command, and their failures are not in the sum.
+
+**Why files are gone.** Orca has a setting, **Delete Claude Code and Codex
 chats with workspaces** (in its agent settings, off by default). When it is on,
 removing a workspace permanently deletes the chats that ran in it: the Codex
 session file and Codex's own thread record. Orca also deletes the chats of
 workspaces that were removed before you turned it on. AgentsView keeps what it
 already read, but not the exit codes. `calls_without_file_in_removed_folder`
 counts the calls without a file whose session folder no longer exists. On
-27 December 2026 it was all 45,375 such calls of the last 14 days.
+27 December 2026 it was all 45,375 such calls of the last 14 days. Deleted chats
+do not come back.
 
-To keep the files, turn that setting off. Deleted chats do not come back, so
-G19 recovers only as new sessions replace old ones. While the setting stays on,
-a session file lasts only as long as its workspace.
+**The exact per-call count is a detail.** `--details` still prints it
+(`viewer_misses`, `not_known`, `upper_bound`). It uses recorded failure status
+and the structured exit codes of each call, and counts each call once. A
+completed command with no structured exit code goes in `not_known`. A command in
+a session file belongs to a call only when its recorded id is that call's id:
+order proves nothing, because a background command can end after its call
+returned. A command with no such owner counts in `commands_without_owner`. On
+27 December 2026 this count knew only 17,697 of 64,731 calls, so it cannot gate
+the gap.
 
-**Proposed measure (not active; the owner decides):** count per session, not per
-call. Take the finished commands with a nonzero exit in the session file. Subtract
-the failures the viewer marked in that session, and stop at zero. The sum is a
-floor for unmarked failures. It needs no owner. Report beside it how many sessions
-have no file. On 27 December at 15:09 UTC the files held 14,943 commands, all with a code: 524
-exited 1 and 120 exited higher. Only 52 of 179 sessions had a file.
+With `--events`, a command counts only when its recorded end time is in the window.
 
 PR 4539 covers direct Codex shell calls. AgentsView already has a report for
 nested `exec` results.
@@ -648,11 +650,16 @@ python3 revamp/viewer-outcomes.py G19 --events --since 2026-12-27T03:30:00Z --de
 
 The reader opens the local archive in read-only mode and prints counts only.
 The gap table uses sessions started in the last 14 days. It needs the
-minimum number of known records and at least 90% coverage. For G11, this
-coverage rule also applies to abandoned chats on their own. The gap closes
-only when confirmed misses plus unknown outcomes are at or below the limit.
-The gap table shows that worst-case total. The reader shows `viewer_misses`
-and `not_known` separately, along with their sum in `upper_bound`.
+minimum volume and at least 90% coverage. For G11, this coverage rule also
+applies to abandoned chats on their own. G11 closes only when confirmed misses
+plus unknown outcomes are at or below the limit. The gap table shows that
+worst-case total. G19 uses the per-session sum above. The reader shows
+`viewer_misses` and `not_known` separately, along with their sum in
+`upper_bound`.
+
+G21 limits the agent history (Claude Code chats and the AgentsView archive) to
+25 GB. All of it stays searchable. Check the size each month with
+`bash revamp/usage-gaps.sh`.
 
 The event-time check uses Claude end times and Codex call or result times.
 It includes events from chats that started before the cutoff.
@@ -671,7 +678,7 @@ baseline for the same definition.
 
 Both recorded-evidence baselines are below the required coverage.
 
-Readings on 27 December 2026, with the `/compact` rule and the owner rule:
+Readings on 27 December 2026, with the `/compact` rule and the per-call owner rule:
 
 | Gap | Reading | Coverage |
 | --- | --- | --- |

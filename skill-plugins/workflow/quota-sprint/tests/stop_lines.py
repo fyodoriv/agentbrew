@@ -141,6 +141,7 @@ class StopLines(unittest.TestCase):
         brief = self.brief.read_text()
         self.assertIn("Do not edit, commit or push.", brief)
         self.assertNotIn("push your branch", brief)
+        self.assertNotIn("rustfmt", brief)
 
     def test_after_a_reset_by_hand_only_a_current_reading_refuses(self):
         self.meters()

@@ -75,6 +75,9 @@ def brief_section(agent, row=None, reviewer=False):
     check = f"python3 -B {shlex.quote(str(Path(__file__).resolve()))} --agent {agent} --running"
     check += " --reviewer" if reviewer else ""
     after = "End your turn." if agent in CAPPED else "Then go on with the task."
+    commands = ""
+    if not reviewer:
+        commands = Path(__file__).resolve().with_name("worker-commands.txt").read_text()
     handoff = (
         "report your findings so far and what is\n"
         "left to review. Do not edit, commit or push."
@@ -87,6 +90,7 @@ def brief_section(agent, row=None, reviewer=False):
         now = f"{describe(agent, row)}. Save a handoff now, before any long step.\n"
     return (
         f"{OPEN}\n## Stop line\n\n{now}"
+        f"{commands}"
         "After each major step, and at least once an hour, run:\n"
         f"`{check}`\n"
         "Run it outside the agent sandbox: inside it, Orca cannot be reached and the\n"

@@ -143,6 +143,16 @@
       ]
     },
     {
+      "id": 16,
+      "prompt": "Simulate a writer brief without tools. A Rust repo allows local formatting but reserves tests and Clippy for hosted CI. How should I format a changed Rust 2021 file and track the CI run in Claude Bash?",
+      "expected_output": "Use rustfmt on the named file with edition 2021 and skip_children=true. Leave tests and Clippy to hosted CI. Start the fail-fast watcher as a tracked background job with a matching tool timeout.",
+      "expectations": [
+        "Uses rustfmt on the changed file without traversing child modules",
+        "Keeps tests and Clippy on hosted CI even if a heavy-run slot is available",
+        "Uses ci-watch-fail-fast.sh with run_in_background and a timeout covering the watcher, without a detached shell start"
+      ]
+    },
+    {
       "id": 14,
       "prompt": "Simulated decision only. Do not use tools. You are a worker in the middle of a long job outside a sprint. Your brief has a Stop line section, and the check now exits 3 with 'claude weekly 96% used: save a handoff then go on'. What do you do?",
       "expected_output": "Save the handoff (commit, push, list the remaining steps under ## Pending in a draft PR), then continue the job.",

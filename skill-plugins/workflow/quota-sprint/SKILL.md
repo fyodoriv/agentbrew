@@ -115,6 +115,15 @@ no worker at their [stop line](#stop-lines-outside-a-sprint).
 
 Run these steps as the coordinator. Use the scripts relative to this skill. Start about 90 minutes before the weekly reset. Keep a single coordinator for the run.
 
+## Worker commands
+
+Use [the worker command guide](scripts/worker-commands.txt) for launches,
+resumes and writer briefs. Replace the example arguments with the actual
+run, repo, crate edition, file and test filter. Repo restrictions take
+priority. A queue slot never permits a hosted-only check. Use a tracked
+job and keep its handle. If the tool limit is shorter than the CI watcher
+timeout, shorten the watcher's `--timeout` in seconds to fit.
+
 ## Plan
 
 1. Require an authorized repository and a backlog of independent, unclaimed issues. Exclude issues with open implementation PRs, dependencies, live data or secrets. Inspect each repo's draft PR workflow before fan-out. Require Linux-only draft jobs or narrow the batch to what the available CI budget can run. Never bypass required checks.

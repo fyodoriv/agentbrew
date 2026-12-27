@@ -597,17 +597,17 @@ function shellPreflight(cwd, path = "", home = homedir(), startup = false) {
     (has("require-heavy-run") || has("bash-hooks")) &&
     path.split(delimiter).some((dir) => dir && existsSync(join(dir, "heavy-run")));
   if (heavy) add("heavy-run for Cargo tests/builds", "heavy-run <cmd>");
-  if (has("block-local-tests") && testsRunOnHostedCi(cwd)) add("push for CI tests", "push for hosted tests");
+  if (has("block-local-tests") && testsRunOnHostedCi(cwd)) add("push for CI tests", "no local tests; push");
   const detach = has("detached-start-needs-watch");
   const waits = has("poll-loop-hint");
   if (detach || waits) {
     const jobs = [detach && "jobs", waits && "waits >60s"].filter(Boolean).join("/");
     add(
       detach ? "run_in_background, not nohup/&" : "background waits over 60s",
-      `${jobs}: run_in_background: true${detach ? ", no &" : ""}`,
+      `${jobs}: run_in_background${detach ? ", no &" : ""}`,
     );
   }
-  if (has("no-git-add-all")) add("git add <files>");
+  if (has("no-git-add-all")) add("git add <files>", "git add <files>, no -A");
   if (has("background-suite-fail-fast")) {
     if (existsSync(join(home, CI_WATCHER))) {
       const watcher = `bash ~/${CI_WATCHER} PR --repo OWNER/REPO`;

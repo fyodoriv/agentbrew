@@ -1377,11 +1377,16 @@ agent when it skips one, or when a create printed no URL. Bypass:
 
 ### Foreground waits
 
-When `poll-loop-hint` refuses a long foreground wait, no step in that
-call ran. Run setup first and check the result. Start the wait separately
-with `run_in_background: true`. Use the fail-fast watcher for CI.
-Check the result before starting dependent work. A short local readiness
-check can use a tool timeout of at most 60 seconds.
+`poll-loop-hint` moves a long foreground wait to the background. It returns
+the same tool input with `run_in_background: true` as `updatedInput`, with no
+permission decision, so the normal permission check still runs. The same
+steps run. Wait for the completion notice before dependent work. `cd` and
+`export` from that call do not carry over. A short local readiness check can
+use a tool timeout of at most 60 seconds.
+
+The hook refuses instead when the command also runs a test suite, when
+`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, or when it cannot write the new
+input. Then no step ran.
 
 ### Background test suites
 
@@ -1392,6 +1397,13 @@ tool call sets `run_in_background: true` and runs a suite. It shares
 Both check the command a launcher starts, including `heavy-run --no-pause npm run verify`.
 If you chain commands, set a limit on each suite. A flag on the first
 command does not stop failures in the next one.
+
+`cargo test` needs no flag: it stops at the first test target that fails.
+With `--no-fail-fast` it is blocked.
+
+A background CI watcher can have a longer limit than the tool timeout. The
+hook then raises `timeout` in the tool input (`updatedInput`). It blocks only a
+watcher limit over 7200 seconds, the longest tool timeout.
 
 Use a limit the runner supports, such as `go test -failfast ./...`,
 `npx playwright test --max-failures=1` or `bun test --bail`.

@@ -54,7 +54,7 @@ const table = readFileSync(join(REVAMP, "data", "usage-gaps.tsv"), "utf-8")
   .split("\n");
 
 describe("the gap table", () => {
-  it("holds the 25 limits and minimum volumes that were set before the first fix", () => {
+  it("holds the 25 limits and minimum volumes: set before the first fix, or changed by the owner", () => {
     const limits = table.slice(1).map((line) => line.split("\t").slice(0, 4).join(" "));
     expect(table[0]).toBe(HEADER);
     expect(limits).toEqual([
@@ -78,7 +78,7 @@ describe("the gap table", () => {
       "G18 <= 12 7",
       "G19 <= 10 5000",
       "G20 <= 1 1",
-      "G21 <= 15 1",
+      "G21 <= 25 1",
       "G22 <= 100 1",
       "G23 <= 10 20",
       "G24 >= 10 14",
@@ -146,6 +146,11 @@ describe("usage-gaps.sh with a synthetic table", () => {
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 const allow = (days: number) =>
   `${JSON.stringify({ timestamp: daysAgo(days), hookId: "h", decision: "allow", sessionId: "s" })}\n`;
+const sessionCommand = (id: string, exit_code: number | null) =>
+  JSON.stringify({
+    type: "event_msg",
+    payload: { type: "item_completed", item: { type: "CommandExecution", id, exit_code } },
+  });
 const skillRecord = (summary: object | null) =>
   JSON.stringify({ summary, answers: Array.from({ length: 21 }, (_, i) => ({ skill: `s${i % 3}`, id: i })) });
 
@@ -183,6 +188,8 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       "console.log(JSON.stringify({sleepLoops:{groups:[]},toolMs:400*3600000,blocked:100,attempts:30000}))\n",
     );
     put(hookLog, allow(15) + allow(0));
+    const rollout = join(root, "rollout-all.jsonl");
+    put(rollout, Array.from({ length: 5000 }, (_, i) => sessionCommand(`exec-${i}`, 0)).join("\n"));
     put(join(home, ".codex/sessions/a.jsonl"), '{"used_percent":40.0,"window_minutes":10080}\n');
     put(join(home, ".cache/agentbrew/skill-eval/a.json"), skillRecord({}));
     put(join(home, ".local/state/revamp/metrics-last-sync"), `${Math.floor(Date.now() / 1000)}\n`);
@@ -232,6 +239,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         ${series(5000)} insert into messages(session_id,role,ordinal,id) select 'x','assistant',i,i from n;
         ${series(5000)} insert into tool_result_events
           select 'x','completed','{"chunk_id":"fixture","exit_code":0}','call-'||i,i,0 from n;
+        update sessions set file_path='${rollout}' where id='x';
         ${series(5)} insert into friction_digests select date('now') from n;
       `,
     });
@@ -255,7 +263,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     const isolated = join(root, gap);
     const db = join(isolated, ".agentsview/sessions.db");
     cpSync(join(home, ".agentsview/sessions.db"), db);
-    execFileSync("sqlite3", [db], { input });
+    execFileSync("sqlite3", [db], { input: `update sessions set file_path=null;\n${input}` });
     return execFileSync("python3", ["-I", join(root, "revamp/viewer-outcomes.py"), gap, ...args], {
       encoding: "utf8",
       env: { ...process.env, HOME: isolated },
@@ -323,6 +331,13 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       calls_without_session_file: 5000,
       calls_without_file_in_removed_folder: 0,
       commands_without_owner: 0,
+      sessions_with_file: 0,
+      sessions_without_file: 1,
+      commands: 0,
+      commands_exit_one: 0,
+      commands_other_nonzero_exit: 0,
+      commands_without_exit_code: 0,
+      unmarked_command_failures: 0,
     });
     expect(JSON.parse(viewerSample("G19", "", "--since", daysAgo(0), "--details"))).toEqual({
       volume: 0,
@@ -335,6 +350,13 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       calls_without_session_file: 0,
       calls_without_file_in_removed_folder: 0,
       commands_without_owner: 0,
+      sessions_with_file: 0,
+      sessions_without_file: 0,
+      commands: 0,
+      commands_exit_one: 0,
+      commands_other_nonzero_exit: 0,
+      commands_without_exit_code: 0,
+      unmarked_command_failures: 0,
     });
   });
 
@@ -402,6 +424,14 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       calls_without_session_file: 0,
       calls_without_file_in_removed_folder: 0,
       commands_without_owner: 1,
+      sessions_with_file: 1,
+      sessions_without_file: 0,
+      commands: 8,
+      commands_exit_one: 1,
+      commands_other_nonzero_exit: 2,
+      commands_without_exit_code: 2,
+      // One call is marked: 3 nonzero exits minus 1.
+      unmarked_command_failures: 2,
     });
   });
 
@@ -500,7 +530,6 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
 
   it.each<[string, string, number]>([
     ["G11", "update sessions set outcome='abandoned' where id='c1';", 1],
-    ["G19", "delete from tool_result_events where session_id='x';", 5000],
   ])("%s keeps missing evidence from closing the gap", (gap, fixtures, missing) => {
     const counts = viewerSample(gap, fixtures, "--details");
     expect(JSON.parse(counts)).toMatchObject({ not_known: missing, viewer_misses: 0 });
@@ -518,24 +547,57 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     expect(viewerGap(gap)).toEqual(["closed", "2"]);
   });
 
-  it("G19 applies the limit even when 5,000 successes are known", () => {
-    const gap = "G19";
-    const sample = `with recursive n(i) as (select 1 union all select i+1 from n where i<11)
-       insert into tool_calls(session_id,tool_name,observed_outcome,tool_use_id)
-         select 'x','exec','ok','unknown-'||i from n;`;
-    viewerSample(gap, sample, "--details");
-    expect(viewerGap(gap)).toEqual(["open", "11"]);
-    const oneMiss = `update tool_result_events set content='{"chunk_id":"fixture","exit_code":2}'
-        where session_id='x' and tool_call_message_ordinal=1;
-      delete from tool_calls where session_id='x' and tool_use_id='unknown-11';`;
-    viewerSample(gap, sample + oneMiss, "--details");
-    expect(viewerGap(gap)).toEqual(["open", "11"]);
-    viewerSample(
-      gap,
-      `${sample} delete from tool_calls where session_id='x' and tool_use_id='unknown-11';`,
+  /** Point a Codex session at a file with these exit codes. */
+  function codexFile(id: string, codes: (number | null)[]) {
+    const file = join(root, `rollout-${id}.jsonl`);
+    put(file, codes.map((code, i) => sessionCommand(`exec-${id}-${i}`, code)).join("\n"));
+    return `update sessions set file_path='${file}' where id='${id}';`;
+  }
+  const codexSession = (id: string) =>
+    `insert into sessions(id,agent,started_at) select '${id}','codex',started_at from sessions where id='x';`;
+  const successes = (count: number): number[] => Array(count).fill(0);
+
+  it("G19 counts per session, never below zero, and reports the sessions without a file", () => {
+    const marked = (session: string, call: string) =>
+      `insert into tool_calls(session_id,tool_name,observed_outcome,tool_use_id) values ('${session}','exec','failed','${call}');`;
+    const counts = viewerSample(
+      "G19",
+      [
+        ...["y", "z"].map(codexSession),
+        // Three nonzero exits, one of them exit 1, and one mark in this session.
+        codexFile("x", [0, 1, 2, 3, null]),
+        marked("x", "m1"),
+        // Two marks and no nonzero exit: they must not cancel the failures of x.
+        codexFile("y", [0]),
+        marked("y", "m2"),
+        marked("y", "m3"),
+      ].join("\n"),
       "--details",
     );
-    expect(viewerGap(gap)).toEqual(["closed", "10"]);
+    expect(JSON.parse(counts)).toMatchObject({
+      sessions_with_file: 2,
+      sessions_without_file: 1,
+      commands: 6,
+      commands_exit_one: 1,
+      commands_other_nonzero_exit: 2,
+      commands_without_exit_code: 1,
+      unmarked_command_failures: 2,
+    });
+  });
+
+  it.each<[string, (number | null)[], string[]]>([
+    ["at the limit, exit 1 included", [...successes(4990), ...Array(5).fill(1), ...Array(5).fill(2)], ["closed", "10"]],
+    ["over the limit on exit 1 alone", [...successes(4989), ...Array(11).fill(1)], ["open", "11"]],
+    ["too few commands", successes(4999), ["open", "0"]],
+    ["too few exit codes", [...successes(5000), ...Array(600).fill(null)], ["open", "-"]],
+  ])("G19 gap: %s", (_name, codes, expected) => {
+    viewerSample("G19", codexFile("x", codes), "--details");
+    expect(viewerGap("G19")).toEqual(expected);
+  });
+
+  it("G19 gap stays open when no session has a file", () => {
+    viewerSample("G19", "", "--details");
+    expect(viewerGap("G19")).toEqual(["open", "0"]);
   });
 
   function g13(input: string) {

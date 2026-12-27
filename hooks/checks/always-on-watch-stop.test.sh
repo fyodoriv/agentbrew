@@ -1,5 +1,7 @@
 #!/bin/bash
 set -euo pipefail
+# A report-only week for the hook would turn each expected block into exit 0.
+export HOOK_REPORT_ONLY_FILE=/dev/null
 here="${BASH_SOURCE[0]%/*}"
 python3 - "$here/always-on-watch-stop.sh" <<'PY'
 import json

@@ -18,6 +18,8 @@ trap 'rm -rf "$ROOT"' EXIT
 export RUN_GOAL_STATE_DIR="$ROOT/state"
 # A standalone run can inherit a chat's log and session ID.
 export HOOK_DECISIONS_LOG="$ROOT/decisions.jsonl"
+# A report-only week for the hook would turn each expected block into exit 0.
+export HOOK_REPORT_ONLY_FILE=/dev/null
 unset HOOK_SESSION_ID
 mkdir -p "$RUN_GOAL_STATE_DIR"
 

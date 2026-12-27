@@ -226,6 +226,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         alter table messages add column is_compact_boundary integer default 0;
         alter table messages add column has_tool_use integer default 0;
         alter table sessions add column final_failure_streak integer default 0;
+        alter table sessions add column file_path;
         update tool_calls set message_id=cast(substr(tool_use_id,6) as integer) where session_id='x';
         ${series(5000)} insert into messages(session_id,role,ordinal,id) select 'x','assistant',i,i from n;
         ${series(5000)} insert into tool_result_events
@@ -263,7 +264,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
   it("G11 recognizes a reply followed by bookkeeping and preserves genuine abandonment", () => {
     const counts = viewerSample(
       "G11",
-      `update sessions set outcome='abandoned' where id in ('c1','c2','c3','c4','c6');
+      `update sessions set outcome='abandoned' where id in ('c1','c2','c3','c4','c6','c7');
       insert into messages(session_id,role,ordinal,source_subtype,prompt_source) values
         ('c1','assistant',1,'',''), ('c1','system',2,'compact_boundary',''), ('c1','system',3,'hook_success',''),
         ('c2','assistant',1,'',''), ('c2','user',2,'','sdk'), ('c2','system',3,'compact_boundary',''),
@@ -271,18 +272,20 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         ('c4','assistant',1,'',''), ('c4','user',2,'local_command',''),
         ('c5','assistant',1,'',''), ('c5','system',2,'compact_boundary',''),
         ('c6','assistant',1,'','');
-      insert into messages(session_id,role,ordinal,content) values ('c6','user',2,'/compact');`,
+      insert into messages(session_id,role,ordinal,content) values
+        ('c6','user',2,'/compact keep the plan'), ('c7','user',2,'/compact');
+      insert into messages(session_id,role,ordinal,has_tool_use) values ('c7','assistant',1,1);`,
     );
     expect(JSON.parse(counts)).toEqual({
       volume: 1000,
       known: 999,
       not_known: 1,
-      viewer_abandoned: 5,
+      viewer_abandoned: 6,
       abandoned_not_known: 1,
-      terminal_compact: 1,
+      terminal_compact: 2,
       terminal_local_command: 1,
-      viewer_misses: 2,
-      upper_bound: 3,
+      viewer_misses: 3,
+      upper_bound: 4,
     });
   });
 
@@ -316,6 +319,8 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       other_nonzero_exit: 1,
       viewer_misses: 2,
       upper_bound: 4,
+      calls_without_session_file: 5000,
+      commands_without_owner: 0,
     });
     expect(JSON.parse(viewerSample("G19", "", "--since", daysAgo(0), "--details"))).toEqual({
       volume: 0,
@@ -325,6 +330,74 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       other_nonzero_exit: 0,
       viewer_misses: 0,
       upper_bound: 0,
+      calls_without_session_file: 0,
+      commands_without_owner: 0,
+    });
+  });
+
+  it("G19 keeps a call with a missing exit code unknown unless a nonzero exit proves a failure", () => {
+    const result = (call: number, chunk: object) =>
+      `('x','completed','${JSON.stringify({ chunk_id: "fixture", ...chunk })}','call-${call}',${call},0)`;
+    const counts = viewerSample(
+      "G19",
+      `delete from tool_result_events where session_id='x' and tool_call_message_ordinal <= 3;
+      update tool_calls set tool_name='wait' where tool_use_id='call-3';
+      insert into tool_result_events values
+        ${result(1, { exit_code: 0 })}, ${result(1, { session_id: 7 })},
+        ${result(2, { exit_code: 3 })}, ${result(2, { exit_code: null })},
+        ${result(3, { exit_code: 0 })}, ${result(3, { exit_code: null })};`,
+      "--details",
+    );
+    expect(JSON.parse(counts)).toMatchObject({ known: 4998, not_known: 2, other_nonzero_exit: 1, viewer_misses: 1 });
+  });
+
+  it.each(["plain", "zstd"])("G19 reads exit codes by recorded owner from a %s Codex session file", (packing) => {
+    const file = join(root, `rollout-${packing}.jsonl`);
+    const item = (payload: object) => JSON.stringify({ type: "response_item", payload });
+    const open = (id: number) => item({ type: "custom_tool_call", call_id: `call-${id}` });
+    const close = (id: number) => item({ type: "custom_tool_call_output", call_id: `call-${id}` });
+    const command = (id: string, exit_code: number | null) =>
+      JSON.stringify({
+        type: "event_msg",
+        payload: { type: "item_completed", item: { type: "CommandExecution", id, exit_code } },
+      });
+    put(
+      file,
+      [
+        // A nonzero exit proves a failure, also beside a missing one.
+        ...[open(1), command("call-1", 0), command("call-1", 2), command("call-1", null), close(1)],
+        ...[open(2), command("call-2", 0), close(2)],
+        // A background command ends after its call returned, while another call is open.
+        ...[open(3), close(3), open(4), command("call-3", 1), close(4)],
+        // The same without a recorded owner: the one open call does not get it.
+        ...[open(5), command("exec-fixture", 7), close(5)],
+        ...[open(6), command("call-6", 0), command("call-6", null), close(6)],
+        "not json CommandExecution",
+      ].join("\n"),
+    );
+    if (packing === "zstd") {
+      // Not skipped without it: the hosted runner must run this case.
+      expect(which("zstd"), "this test needs the zstd command on PATH").not.toBe("");
+      execFileSync("zstd", ["-q", "-f", "--rm", file]);
+    }
+    const counts = viewerSample(
+      "G19",
+      `update sessions set file_path='${file}' where id='x';
+      update tool_calls set observed_outcome='failed' where tool_use_id='call-3';
+      delete from tool_result_events where session_id='x' and tool_call_message_ordinal <= 6;`,
+      "--details",
+    );
+    // Call 3 is already marked: its late exit adds no miss, but call 4 would.
+    expect(JSON.parse(counts)).toEqual({
+      volume: 5000,
+      known: 4997,
+      not_known: 3,
+      exit_one: 0,
+      other_nonzero_exit: 1,
+      viewer_misses: 1,
+      upper_bound: 4,
+      calls_without_session_file: 0,
+      commands_without_owner: 1,
     });
   });
 
@@ -350,6 +423,49 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     );
     expect(JSON.parse(claude)).toMatchObject({ volume: 1, terminal_compact: 1, viewer_misses: 1 });
     expect(JSON.parse(codex)).toMatchObject({ volume: 1, other_nonzero_exit: 1, viewer_misses: 1 });
+  });
+
+  it("G19 with --events counts only the session file commands that ended after the cutoff", () => {
+    const file = join(root, "rollout-window.jsonl");
+    const command = (id: string, exit_code: number, daysOld: number) =>
+      JSON.stringify({
+        type: "event_msg",
+        payload: {
+          type: "item_completed",
+          completed_at_ms: Date.parse(daysAgo(daysOld)),
+          item: { type: "CommandExecution", id, exit_code },
+        },
+      });
+    const open = (id: number) =>
+      JSON.stringify({ type: "response_item", payload: { type: "custom_tool_call", call_id: `call-${id}` } });
+    put(
+      file,
+      [
+        ...[open(1), open(2)],
+        ...[command("call-1", 3, 1), command("call-2", 4, 0)],
+        ...[command("exec-before", 5, 1), command("exec-after", 5, 0)],
+      ].join("\n"),
+    );
+    const result = (call: number) =>
+      `('x','completed','{"chunk_id":"fixture"}','call-${call}',${call},0,'${daysAgo(0)}')`;
+    const counts = viewerSample(
+      "G19",
+      `update sessions set file_path='${file}' where id='x';
+      alter table tool_result_events add column timestamp;
+      delete from tool_result_events where session_id='x' and tool_call_message_ordinal <= 2;
+      insert into tool_result_events values ${result(1)}, ${result(2)};`,
+      "--events",
+      "--since",
+      daysAgo(0.5),
+      "--details",
+    );
+    expect(JSON.parse(counts)).toMatchObject({
+      volume: 2,
+      known: 1,
+      not_known: 1,
+      viewer_misses: 1,
+      commands_without_owner: 1,
+    });
   });
 
   function viewerGap(gap: string) {

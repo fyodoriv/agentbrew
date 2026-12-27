@@ -304,7 +304,7 @@ Two sources, both on this Mac:
 - **App time**: `/app/usage` in `~/Library/Application Support/Knowledge/knowledgeC.db`, for Orca, the Claude app, Ghostty and Terminal. It needs Full Disk Access and keeps about 28 days.
 - **Typed prompts**: Claude Code (`~/.claude/projects`) and Codex (`~/.codex/sessions`), main thread only.
 
-`owner-time snapshot` saves new rows to `~/.local/state/revamp/` (mode 600): `owner-app-time.tsv` and `owner-typed-prompts.tsv` (time, and `tooling` or `other`). No prompt text, title, file name or session id is saved. `metrics.sh` runs it first; it reads every transcript, so it takes about a minute. `owner-time weeks --json` prints the weekly minutes.
+`owner-time snapshot` saves new rows to `~/.local/state/revamp/` (mode 600): `owner-app-time.tsv` and `owner-typed-prompts.tsv` (time, and `tooling` or `other`). No prompt text, title, file name or session id is saved. `metrics.sh` runs it first; it reads every transcript, so it takes about a minute. `owner-time weeks --json` prints the weekly minutes. `owner-time snapshot --prompts` saves only the prompt rows and needs no Full Disk Access, because it reads the chat transcripts and never the app usage database.
 
 1. **App minutes per day**: merged time with one of the four apps in front.
 2. **Typed prompts**: Claude Code prompts marked `human` or `sdk`, or unmarked, including prompts queued mid-turn. Left out: meta lines, summaries, task and CI notifications, command output, interrupt markers, agent mail, and the first prompt of a worker session (folder `sprint-`, `port-`, `revamp-` or `verify-`). Where app time exists, a prompt must also fall in an app span, or within 2 minutes of one.

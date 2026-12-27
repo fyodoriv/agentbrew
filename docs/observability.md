@@ -529,11 +529,12 @@ python3 revamp/read-report.py --secret-review
 ```
 
 Replace a possibly exposed credential, then acknowledge the matching group
-with `python3 revamp/read-report.py --secret-mark seen RULE AGENT DATE COUNT`.
+with `python3 revamp/read-report.py --secret-mark seen RULE AGENT DATE GROUP_ID`.
 An acknowledgment keeps the finding open in G12. For a group you verified
-contains only false matches, use `false` in place of `seen`. The mark applies
-to the exact findings with that rule, agent, date, and count. A changed
-transcript or scanner version can surface a finding again.
+contains only false matches, use `false` in place of `seen`. Use the group ID
+printed during review. If any finding in the group changes, review the group
+again before marking it. Groups labeled `other` stay open and cannot be
+marked by this command.
 
 The check reads the viewer's redacted finding list. It uses metadata for
 the reminder and stores local review marks. It never displays matches or

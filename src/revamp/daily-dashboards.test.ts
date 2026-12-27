@@ -173,13 +173,15 @@ describe("daily report dashboards block", () => {
   it("keeps seen findings open and suppresses only the reviewed false match and revision", () => {
     const t = setup();
     const day = new Date().toISOString().slice(0, 10);
-    const review = ["github-pat", "claude", day, "1"];
     const command = (...args: string[]) => t.run("read-report.py", args);
     expect(command("--secret-gap").stdout.trim()).toBe("1 2");
     const listed = command("--secret-review");
     expect(listed.stdout).toContain("1 possible secret in chat history");
     expect(listed.stdout + listed.stderr).not.toMatch(/PRIVATE chat text|private-session-id|\/private\/path/);
-    expect(command("--secret-mark", "false", ...review.slice(0, -1), "2").status).toBe(1);
+    const id = listed.stdout.match(/^Group ID ([0-9a-f]{64})$/m)?.[1] ?? "";
+    expect(id).toHaveLength(64);
+    const review = ["github-pat", "claude", day, id];
+    expect(command("--secret-mark", "false", ...review.slice(0, -1), "0".repeat(64)).status).toBe(1);
     expect(command("--secret-mark", "seen", ...review).status).toBe(0);
     expect(command("--secret-gap").stdout.trim()).toBe("1 2");
     expect(command("--secret-mark", "false", ...review).status).toBe(0);
@@ -190,6 +192,30 @@ describe("daily report dashboards block", () => {
     expect(rows(t.block())).toContain("New secret findings: 0");
     t.set({ revision: 2 });
     expect(command("--secret-gap").stdout.trim()).toBe("1 2");
+  });
+
+  it("refuses to mark a changed transcript even when the group count stays the same", () => {
+    const t = setup();
+    const day = new Date().toISOString().slice(0, 10);
+    const command = (...args: string[]) => t.run("read-report.py", args);
+    // The reviewed baseline accepts a count when it provides no group ID.
+    const reviewed = command("--secret-review").stdout.match(/^Group ID ([0-9a-f]{64})$/m)?.[1] ?? "1";
+    t.set({ revision: 2 });
+    expect(command("--secret-gap").stdout.trim()).toBe("1 2");
+    const marked = command("--secret-mark", "false", "github-pat", "claude", day, reviewed);
+    expect(marked.status).toBe(1);
+    expect(reviewed).toHaveLength(64);
+    expect(marked.stderr).toContain("Finding group changed");
+    expect(command("--secret-gap").stdout.trim()).toBe("1 2");
+    expect(existsSync(join(t.root, "secret-triage.json"))).toBe(false);
+  });
+
+  it("explains why an unrecognized rule or agent stays open", () => {
+    const t = setup({ findings: [{ ...finding(1), rule_name: "unlisted-rule", agent: "unlisted-agent" }] });
+    const listed = t.run("read-report.py", ["--secret-review"]);
+    expect(listed.stdout).toContain("other from other");
+    expect(listed.stdout).toContain("Groups labeled other cannot be marked");
+    expect(listed.stdout).not.toMatch(/Group ID|unlisted-rule|unlisted-agent/);
   });
 
   it("prints numbers and rule names only and copies them from the saved page into the receipt", () => {

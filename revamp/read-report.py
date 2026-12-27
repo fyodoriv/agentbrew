@@ -188,6 +188,10 @@ def review_key(archive, coords, stamp, revision):
     return hashlib.sha256(json.dumps([str(archive), *coords, stamp, revision]).encode()).hexdigest()
 
 
+def group_id(keys):
+    return hashlib.sha256(json.dumps(sorted(keys)).encode()).hexdigest()
+
+
 def redacted_pages(data_dir, since):
     env = {**os.environ, "AGENT_VIEWER_DATA_DIR": str(data_dir), "AGENTSVIEW_DATA_DIR": str(data_dir)}
     cursor = 0
@@ -262,9 +266,13 @@ def secrets_command(args):
     now = datetime.datetime.now(datetime.timezone.utc)
     try:
         if args[0] == "--secret-mark":
-            action, rule, agent, day, number = args[1:]
-            date, expected = datetime.date.fromisoformat(day), int(number)
-            if action not in ("seen", "false") or rule not in RULES or agent not in SECRET_AGENTS or expected < 1:
+            action, rule, agent, day, reviewed = args[1:]
+            date = datetime.date.fromisoformat(day)
+            if "other" in (rule, agent):
+                print("Groups labeled other cannot be marked by this command.", file=sys.stderr)
+                return 1
+            if (action not in ("seen", "false") or rule not in RULES or agent not in SECRET_AGENTS
+                    or not re.fullmatch(r"[0-9a-f]{64}", reviewed)):
                 raise ValueError("invalid review")
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             with path.with_suffix(".lock").open("a") as lock:
@@ -272,14 +280,14 @@ def secrets_command(args):
                 marks = read_triage(path)
                 findings, _ = open_secret_findings(viewer_dir(), now, marks)
                 keys = [key for key, group in findings.items() if group == (rule, agent, date)]
-                if len(keys) != expected:
-                    print("Finding count changed. Run --secret-review again before marking.", file=sys.stderr)
+                if not keys or group_id(keys) != reviewed:
+                    print("Finding group changed. Run --secret-review again before marking.", file=sys.stderr)
                     return 1
                 marks.update(dict.fromkeys(keys, action))
                 with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
                     json.dump(marks, out)
                 os.replace(out.name, path)
-            print(f"Marked {expected} findings as {action}.")
+            print(f"Marked {len(keys)} findings as {action}.")
         else:
             marks = read_triage(path)
             findings, volume = open_secret_findings(viewer_dir(), now, marks)
@@ -287,12 +295,19 @@ def secrets_command(args):
                 print(len(findings), volume)
             else:
                 print(secret_reminder(len(findings)) if findings else "0 possible secrets in chat history.")
-                for key, (rule, agent, date) in sorted(findings.items(), key=lambda item: item[1]):
-                    seen = "yes" if marks.get(key) == "seen" else "no"
-                    print(f"{rule} from {agent}, {date}, {(now.date() - date).days} days old, seen {seen}.")
+                groups = collections.defaultdict(list)
+                for key, group in findings.items():
+                    groups[group].append(key)
+                for (rule, agent, date), keys in sorted(groups.items()):
+                    seen = sum(marks.get(key) == "seen" for key in keys)
+                    print(f"{rule} from {agent}, {date}, {(now.date() - date).days} days old, {seen} of {len(keys)} seen.")
+                    if "other" in (rule, agent):
+                        print("Groups labeled other cannot be marked by this command.")
+                    else:
+                        print(f"Group ID {group_id(keys)}")
                 if findings:
                     print("For a reviewed group, run python3 revamp/read-report.py "
-                          "--secret-mark seen|false RULE AGENT DATE COUNT. Use the number of matching findings.")
+                          "--secret-mark seen|false RULE AGENT DATE GROUP_ID. Use the ID shown in your review.")
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
         print("Secret findings unavailable. Check the local viewer, then retry.", file=sys.stderr)
         return 1

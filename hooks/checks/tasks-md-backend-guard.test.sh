@@ -80,6 +80,8 @@ run_case "Body file under a directory variable" Bash "$issues" "D=$issues"$'\n''
 run_case "Variable set twice" Bash "$issues" "B=missing.md; B='$issues/task body.md'; gh issue create -l tasks.md -F \"\$B\"" 2 'Pass --body-file'
 run_case "Variable from a command" Bash "$issues" 'B=$(mktemp); gh issue create -l tasks.md -F "$B"' 2 'Pass --body-file'
 run_case "Variable with blank fields" Bash "$issues" "B='$issues/blank.md'; gh issue create -l tasks.md -F \"\$B\"" 2 'Hypothesis'
+run_case "Prefix assignment does not fill the variable" Bash "$issues" "B='$issues/task body.md' gh issue create -l tasks.md -F \"\$B\"" 2 'Pass --body-file'
+run_case "Later assignment does not fill the variable" Bash "$issues" "gh issue create -l tasks.md -F \"\$B\"; B='$issues/task body.md'" 2 'Pass --body-file'
 run_case "Missing body" Bash "$issues" 'gh issue create --label bug -l tasks.md' 2 'Pass --body-file with the absolute path of an existing file'
 run_case "Missing body with the new alias" Bash "$issues" 'gh issue new --label tasks.md' 2 'Pass --body-file with the absolute path of an existing file'
 run_case "Expanded body needs an inspectable file" Bash "$issues" 'gh issue create -l tasks.md --body "$(cat body.md)"' 2 \

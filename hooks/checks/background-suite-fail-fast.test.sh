@@ -211,6 +211,8 @@ check "watcher name in an echo with an option is allowed" 0 'echo "hooks/lib/ci-
 check "watcher name in another tool argument is allowed" 0 'some-tool hooks/lib/ci-watch-fail-fast.sh --timeout=3600' true
 check "variable watcher limit uses the default" 2 'bash hooks/lib/ci-watch-fail-fast.sh --timeout "$WATCH_SECONDS" 1373' true "" "may run 2700 s"
 check "variable wrapper limit uses the default" 2 'timeout "$WATCH_SECONDS" bash hooks/lib/ci-watch-fail-fast.sh 1373' true "" "may run 2700 s"
+check "watcher limit from a backtick" 2 'bash hooks/lib/ci-watch-fail-fast.sh --timeout `echo 9000` 1373' true "" "may run 2700 s"
+check "wrapper signal and variable limit" 2 'timeout -s KILL $T bash hooks/lib/ci-watch-fail-fast.sh 1373' true "" "may run 2700 s"
 check "shell syntax check is allowed" 0 'bash -n hooks/lib/ci-watch-fail-fast.sh' true
 check "combined shell syntax flags are allowed" 0 '/bin/sh -nx "hooks/lib/ci-watch-fail-fast.sh"' true
 check "watcher help is allowed" 0 "$W --help" true

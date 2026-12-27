@@ -55,13 +55,26 @@ This short window predates the excerpt rule and cannot show its effect.
 1. **Start with a focused excerpt.** The shared instructions ask for up
    to 4,000 characters first. Save full logs privately, inspect the exit
    status and read any required ranges. A preview can hide the first
-   failure. Never rerun a write to recover its output. Over 35,969 Claude
-   and 17,376 Codex calls, the estimated excess beyond 4,000 characters
-   per result averaged 15,582 and 48,108 tokens per turn respectively.
-   If half stays out after follow-up reads, that saves about 7,791 and
-   24,054 tokens per turn (6.7% of pooled input). Extra turns reduce
-   that saving. This is guidance distributed by normal instructions sync,
-   with no enforced truncation.
+   failure. Never rerun a write to recover its output. Normal instructions
+   sync distributes this guidance without enforcing truncation.
+
+   The estimate uses local session files for 20–26 December 2026 UTC.
+   Select nondeleted parent sprint sessions in AgentsView with readable
+   files. Count all positive input readings in the week, including those
+   after resets. Count a split Claude response once by message ID and
+   each Codex usage record once. This excludes archive-only sessions
+   and goes beyond the three turn positions in the table.
+
+   | Agent | Calls | Recorded input tokens | Estimated excess tokens |
+   | --- | ---: | ---: | ---: |
+   | Claude | 35,969 | 7,169,005,439 | 560,485,755 |
+   | Codex | 17,376 | 3,266,443,548 | 835,927,546.5 |
+   | Both | 53,345 | 10,435,448,987 | 1,396,413,301.5 |
+
+   For each retained result on each call, add the characters above
+   4,000 divided by four. If half the excess stays out after follow-up
+   reads, the saving is `0.5 × 1,396,413,301.5 / 10,435,448,987 = 6.69%`
+   of pooled input. Extra turns reduce that saving.
 2. **Combine redundant waits.** Removing half the wait-only turns in
    the sample below would save about 384M tokens across that sample.
    Keep the first failure alert and final status or a worker can miss a red gate.

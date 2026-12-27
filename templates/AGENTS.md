@@ -4,7 +4,7 @@ Skills: `agentbrew status --verbose`. Preview: `agentbrew sync --dry-run`. Use s
 
 ## Shared memory
 
-Missing profile (OpenCode): call `memory_bootstrap_profile`. Use `memory_search` before context decisions and, once, a third fix try. Save once with `memory_commit_session`. Only on unknown-tool errors use `get_bootstrap_profile` or `commit_session_legacy` respectively. Timeout: retry once for reads only. Name failed tools, say "shared memory unavailable", and continue from current sources. Run `agentbrew memory doctor`. Deterministic CLI actions may proceed. Keep privacy settings. Date findings. Fix stale ones. Recall new saved findings before claiming persistence because an acknowledgment or counter is not proof. Keep deduplication enabled.
+Missing profile (OpenCode): call `memory_bootstrap_profile`. Use `memory_search` before context decisions and, once, a third fix try. Save once with `memory_commit_session`. Only on unknown-tool errors use `get_bootstrap_profile` or `commit_session_legacy` respectively. Timeout: retry once for reads only. Name failed tools, say "shared memory unavailable", and continue from current sources. Run `agentbrew memory doctor`. Deterministic CLI actions OK. Keep privacy settings. Date and update findings. Recall new saved findings before claiming persistence because an acknowledgment or counter is not proof. Keep deduplication enabled.
 
 [Headless saves](https://github.com/fyodoriv/agentbrew/blob/main/docs/shared-memory-research.md#headless-session-save). Require explicit approval and compatible owner policy. Never persist the grant.
 
@@ -16,7 +16,7 @@ Unsure of a path? Search with `fd` first.
 
 Read `task-command-center` before TASKS.md, Jira, Slack or multi-repo work. Use `detect-task-backend`. Edit TASKS.md only for file backends.
 
-- Every task: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`. Name user-facing events, tiles or metrics commands. See shared-rules **## Task queues**.
+- Every task carries its measurement: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`. Name user-facing event, tile or metrics command. See shared-rules **## Task queues**.
 
 ### User-facing language
 
@@ -29,7 +29,7 @@ If a tool with “Report problems and ideas” fails or surprises you, offer onc
 ### Fast, safe iterations
 
 Reuse a pass only if all inputs, including external state, are known and equal. Otherwise run uncached. Never put private inputs or guessable hashes in keys.
-Time steps per `perf-review` § During each iteration. Keep the required final gate. Confirm background starts. Use fail-fast limits and CI watcher. Take the shortest safe path.
+Time steps per `perf-review` § During each iteration. Keep the required final gate. Confirm background starts. Use fail-fast limits and CI watcher. Minimize steps safely.
 For large results, show up to 4,000 relevant chars first. Save full logs privately. Check exit status. Read needed ranges. Never repeat side effects to recover output.
 
 ### Git and delivery

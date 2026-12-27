@@ -191,6 +191,7 @@ describe("hosted workflows", () => {
       if?: string;
       outputs?: Record<string, string>;
       permissions?: Record<string, string>;
+      env?: Record<string, string>;
       strategy?: { "fail-fast": boolean; matrix: { include: { runner: string; target: string }[] } };
       steps: Step[];
     };
@@ -235,17 +236,27 @@ describe("hosted workflows", () => {
     expect(targets).toEqual(PLATFORMS.map((platform: { target: string }) => platform.target));
     // Both platforms build on Linux, so a release never waits for a Mac runner.
     expect(binaries.strategy?.matrix.include.map((entry) => entry.runner)).toEqual(["ubuntu-latest", "ubuntu-latest"]);
-    const crossTools = binaries.steps.find((step) => step.run?.includes("install-mac-cross-tools.sh"));
-    expect(crossTools?.if).toBe("endsWith(matrix.target, '-apple-darwin')");
-    const build =
-      binaries.steps.find((step) => step.name === "Build the archive and attach it to the release")?.run ?? "";
+    const step = (name: string) => binaries.steps.find((candidate) => candidate.name === name);
+    const find = step("Look for the attached archive");
+    const build = step("Build the archive");
+    const attach = step("Attach the archive to the release");
     // The formula pins the published bytes, so a rerun never replaces a
-    // complete upload: the step ends before the build and the upload.
-    expect(build).toContain('select(.state == "uploaded")');
-    expect(build.indexOf("already attached")).toBeGreaterThan(-1);
-    expect(build.indexOf("exit 0")).toBeLessThan(build.indexOf("build-agentbrew-hook.sh"));
-    expect(build.indexOf("build-agentbrew-hook.sh")).toBeLessThan(build.indexOf("gh release upload"));
-    expect(build).toContain('gh release upload "$TAG" "$archive" --clobber');
+    // complete upload. It also downloads no tools then, so a download site
+    // that is down cannot hold back the formula.
+    expect(find?.run).toContain('select(.state == "uploaded")');
+    expect(find?.run).toContain("attached=true");
+    expect(binaries.steps.indexOf(find as Step)).toBeLessThan(binaries.steps.indexOf(build as Step));
+    expect([build?.if, attach?.if]).toEqual(Array(2).fill("steps.asset.outputs.attached != 'true'"));
+    expect(build?.run).toContain("install-mac-cross-tools.sh");
+    expect(build?.run).toContain("build-agentbrew-hook.sh");
+    expect(attach?.run).toContain('gh release upload "$TAG"');
+    expect(attach?.run).toContain("--clobber");
+    // The build runs third-party programs, so it gets no write token, and its
+    // tool folders do not reach the upload step's PATH.
+    expect(binaries.env).not.toHaveProperty("GH_TOKEN");
+    expect(build?.env).toBeUndefined();
+    expect(build?.run).not.toContain("GITHUB_PATH");
+    expect([find?.env, attach?.env]).toEqual(Array(2).fill({ GH_TOKEN: "${{ github.token }}" }));
 
     const formula = jobs["hook-formula"] as Job;
     expect(formula.needs).toEqual(["release", "hook-binaries"]);

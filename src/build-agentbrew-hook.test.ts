@@ -27,7 +27,9 @@ function fake(bin: string, name: string, body: string): void {
 }
 
 /** A Linux host whose cargo "builds" a file that cannot run, stamped with `stamped`. */
-function linuxHost(stamped: string) {
+function linuxHost(stamped: string, signed = true) {
+  // The magic number of the CodeDirectory in a Mach-O code signature.
+  const signature = signed ? "\\372\\336\\014\\002" : "";
   const f = fixture("build-agentbrew-hook.sh");
   fake(f.bin, "uname", "echo Linux");
   fake(
@@ -36,7 +38,7 @@ function linuxHost(stamped: string) {
     `echo "$* target=$MACOSX_DEPLOYMENT_TARGET" >> "$CALLS"
 out="${f.root}/rust/agentbrew-hook/target/aarch64-apple-darwin/release"
 mkdir -p "$out"
-printf '\\317\\372\\355\\376\\0agentbrew-hook-version=${stamped};\\0' > "$out/agentbrew-hook"`,
+printf '\\317\\372\\355\\376\\0agentbrew-hook-version=${stamped};\\0${signature}' > "$out/agentbrew-hook"`,
   );
   return f;
 }
@@ -61,6 +63,15 @@ describe("build-agentbrew-hook.sh for Apple silicon on Linux", () => {
 
     expect(got.status).toBe(1);
     expect(got.stderr).toContain("expected '1.2.3'");
+    expect(existsSync(join(f.root, "out"))).toBe(false);
+  });
+
+  it("writes no archive when the file has no code signature", () => {
+    const f = linuxHost("1.2.3", false);
+    const got = f.run(["1.2.3", "aarch64-apple-darwin", join(f.root, "out")]);
+
+    expect(got.status).toBe(1);
+    expect(got.stderr).toContain("no code signature");
     expect(existsSync(join(f.root, "out"))).toBe(false);
   });
 });

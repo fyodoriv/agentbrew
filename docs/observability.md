@@ -678,6 +678,52 @@ Readings on 27 December 2026, with the `/compact` rule and the owner rule:
 | G11 | 81 worst case: 73 confirmed misses and 8 unknown | 2,212 of 2,220 chats. No abandoned chat is unknown. |
 | G19 | 1,002 confirmed misses | 17,697 of 64,731 calls. Not readable. |
 
+## Chat facts
+
+Orca can delete a chat file some hours after its workspace is removed (see "Why
+the files are gone" above). The exit codes and hook refusals go with it. The
+`chat-facts` Stop hook keeps them as numbers.
+
+**When.** At each stop of Claude Code or Codex, a short process reads every chat
+file that changed since the last run, then ends. Any stop covers all chats, so a
+chat that died without a stop gets its row at the next stop of another one. The
+stop never waits for it. Nothing runs on a schedule and nothing stays running.
+The first run reads every file that is still on disk (26 seconds for about 1,700
+chats on one Mac); a run with no changed file takes under 1 second.
+
+**Where.** `${XDG_STATE_HOME:-~/.local/state}/agentbrew/chat-facts.sqlite3`,
+table `facts`, readable by you only. It is never sent anywhere. Turn it off with
+`HOOK_BYPASS_CHAT_FACTS=1`, or add `chat-facts` to `disabled:` in the hooks
+overlay.
+
+| Column | Meaning |
+|---|---|
+| `session_id`, `agent`, `model` | The id that AgentsView uses, `claude` or `codex`, and the last model |
+| `day` | The day of the first record (UTC) |
+| `repo` | The repository name, never its path |
+| `commands` | Claude: `Bash` calls. Codex: finished commands |
+| `exit_1`, `exit_higher` | Commands that exited 1, or with a higher code |
+| `failures` | All failed tool calls, commands included; refusals are not failures |
+| `refusals` | Calls a hook, a permission rule or the user refused (Codex: hook only) |
+| `compactions` | Times the chat was compacted |
+| `tokens` | Claude: input, cache and output tokens of this file. Codex: its last recorded total |
+
+A subagent has its own file, so it has its own row. The table also keeps the size
+and time of each file, to skip a file that did not change.
+
+**Limits.** Only chats that still have a file get a row. A Codex file that Codex
+already compressed is not read. A new record format gives zeros, not an error.
+
+**Measure.** This prints the share of the AgentsView sessions of the last 7 days
+that have a row, and the size of the largest of those rows. From the agentbrew
+checkout, run:
+
+```sh
+python3 hooks/lib/chat-facts.py coverage
+```
+
+The goal is at least 95% of new sessions, at 1,024 bytes or less for each.
+
 ## Weekly metrics share (opt-in)
 
 The only data that can leave the machine. It is off by default, and it

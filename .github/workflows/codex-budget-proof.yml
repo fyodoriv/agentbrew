@@ -15,7 +15,7 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm ci
-      - run: npx vitest run src/sync/codex-skill-budget.test.ts src/commands/cli-ops.test.ts src/sync/skills-sync.test.ts
+      - run: npx vitest run src/sync/codex-skill-budget.test.ts src/commands/cli-ops.test.ts src/sync/skills-sync.test.ts src/sync-runner.test.ts
       - name: Exercise native discovery and rendering in a disposable fixture
         run: |
           npm install --prefix "$RUNNER_TEMP/native" @openai/codex@0.177.4

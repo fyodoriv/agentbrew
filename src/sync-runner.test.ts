@@ -584,6 +584,22 @@ describe("compact mode — no-op output (UX line budget)", () => {
 });
 
 describe("runSyncParallel sequential module handling", () => {
+  it("passes ordered pins to skills after the MCP settings write finishes", async () => {
+    const order: string[] = [];
+    const modules: SyncModule[] = [
+      {
+        name: "mcp",
+        fn: async () => {
+          await Promise.resolve();
+          order.push("mcp");
+        },
+      },
+      { name: "skills", fn: async (_, pins) => order.push(...(pins ?? [])) },
+    ];
+    await runSyncParallel(modules, { requestedSkills: ["zeta", "alpha"] });
+    expect(order).toEqual(["mcp", "zeta", "alpha"]);
+  });
+
   it("runs rules before instructions sequentially after parallel modules", async () => {
     const order: string[] = [];
     const modules: SyncModule[] = [

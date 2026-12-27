@@ -28,7 +28,10 @@ import type { AgentBrewState, SyncOptions } from "./types.js";
 import { refreshInstalledSkills } from "./update.js";
 import { expandHome } from "./utils.js";
 
-export type SyncModule = { name: string; fn: (shared?: { manifest?: Manifest }) => Promise<unknown> };
+export type SyncModule = {
+  name: string;
+  fn: (shared?: { manifest?: Manifest }, pins?: readonly string[]) => Promise<unknown>;
+};
 
 interface SyncRunnerOptions {
   skipGlobalAgentfile?: boolean;
@@ -235,19 +238,22 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
   return { virtualState, requestedSkills: requestedSkillsOf(checksSkills, ...applied) };
 }
 
-async function runWithPreparedState<T>(options: SyncRunnerOptions | undefined, fn: () => Promise<T>): Promise<T> {
+async function runWithPreparedState<T>(
+  options: SyncRunnerOptions | undefined,
+  fn: (pins: readonly string[]) => Promise<T>,
+): Promise<T> {
   const { virtualState, requestedSkills } = await prepareSync(options);
-  const result = await withStateOverride(virtualState, fn);
+  const result = await withStateOverride(virtualState, () => fn(requestedSkills));
   warnMissingSkills(requestedSkills);
   return result;
 }
 
 async function collectParallelResults(modules: SyncModule[], sharedManifest: Manifest): Promise<SyncErrorCollector> {
   const collector = new SyncErrorCollector();
-  // "models" shares target files with parallel modules (~/.claude/settings.json
-  // with hooks, ~/.codex/config.toml with mcp carve-outs), so it runs in
+  // Skills and models share target files with parallel modules (~/.claude/settings.json
+  // with hooks, ~/.codex/config.toml with mcp carve-outs), so they run in
   // the sequential phase where no concurrent read-modify-write can interleave.
-  const fileShareNames = new Set(["instructions", "rules", "models"]);
+  const fileShareNames = new Set(["instructions", "rules", "models", "skills"]);
   const parallelModules = modules.filter((m) => !fileShareNames.has(m.name));
 
   const parallelResults = await Promise.allSettled(parallelModules.map((m) => m.fn({ manifest: sharedManifest })));
@@ -264,8 +270,10 @@ async function runSequentialFileShareModules(
   modules: SyncModule[],
   sharedManifest: Manifest,
   collector: SyncErrorCollector,
+  pins: readonly string[],
 ): Promise<void> {
   const sequentialModules = [
+    modules.find((m) => m.name === "skills"),
     modules.find((m) => m.name === "rules"),
     modules.find((m) => m.name === "instructions"),
     modules.find((m) => m.name === "models"),
@@ -273,7 +281,7 @@ async function runSequentialFileShareModules(
 
   for (const mod of sequentialModules) {
     try {
-      await mod.fn({ manifest: sharedManifest });
+      await mod.fn({ manifest: sharedManifest }, pins);
     } catch (err) {
       collector.add(new SyncError(mod.name, errorMessage(err), { cause: err }));
     }
@@ -353,11 +361,12 @@ function reportSyncPreview(collector: SyncErrorCollector): void {
  */
 export async function runSyncWithErrorCollection(modules: SyncModule[], options?: SyncRunnerOptions): Promise<void> {
   const startedAt = Date.now();
-  await runWithPreparedState(options, async () => {
+  await runWithPreparedState(options, async (pins) => {
     const collector = new SyncErrorCollector();
     for (const { name, fn } of modules) {
       try {
-        await fn();
+        if (name === "skills" && pins.length) await fn(undefined, pins);
+        else await fn();
       } catch (error) {
         collector.add(new SyncError(name, errorMessage(error), { cause: error }));
       }
@@ -387,7 +396,7 @@ export async function runSyncWithErrorCollection(modules: SyncModule[], options?
  */
 export async function runSyncParallel(modules: SyncModule[], options?: SyncRunnerOptions): Promise<void> {
   const startedAt = Date.now();
-  await runWithPreparedState(options, async () => {
+  await runWithPreparedState(options, async (pins) => {
     // Load manifest once — all modules share this in-memory object.
     // Since Node.js is single-threaded, synchronous mutations to the object
     // from concurrent async modules are safe (no torn reads/writes).
@@ -411,7 +420,7 @@ export async function runSyncParallel(modules: SyncModule[], options?: SyncRunne
 
     // Run rules before instructions so instructions-sync's `deduplicateByHeading`
     // can fire against the managed section rules-sync just wrote.
-    await runSequentialFileShareModules(modules, sharedManifest, collector);
+    await runSequentialFileShareModules(modules, sharedManifest, collector, pins);
 
     if (options?.dryRun) {
       reportSyncPreview(collector);
@@ -462,7 +471,11 @@ export function buildSyncModules(
     { name: "rules", fn: (shared) => syncRules(options, shared) },
     { name: "commands", fn: (shared) => syncCommands(options, shared) },
     { name: "agents", fn: (shared) => syncAgentDefs(options, shared) },
-    { name: "skills", fn: (shared) => syncSkillsOrThrow({ ...options, ...skillOptions }, shared) },
+    {
+      name: "skills",
+      fn: (shared, pins) =>
+        syncSkillsOrThrow({ ...options, ...skillOptions, ...(pins?.length ? { requestedSkills: pins } : {}) }, shared),
+    },
     { name: "hooks", fn: (shared) => syncHooks(options, shared) },
     { name: "models", fn: (shared) => syncModels(options, shared) },
     { name: "instructions", fn: (shared) => syncInstructions(options, shared) },

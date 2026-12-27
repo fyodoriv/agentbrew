@@ -597,20 +597,23 @@ no match can return 1. The limit is ten unmarked calls.
 The archive keeps an exit code only when a script printed it. Codex keeps one
 for each finished command in its own session file. The reader reads that file
 too (plain or `.zst`; the latter needs the `zstd` command). A command belongs
-to the one call that was open when it finished. If two calls were open, neither
-gets it.
+to a call only when its recorded id is that call's id. Order proves nothing:
+a background command can end after its call returned. A command with no such
+owner counts in `commands_without_owner` and proves nothing about a call.
+A call with a missing exit code and no nonzero one stays in `not_known`.
 
-**G19 stays unreadable.** On 27 December 2026 the reader knew 27,723 of 64,707
-calls (43%). 44,687 calls (69%) belong to sessions whose session file is gone
-(`calls_without_session_file`). The best possible reading is below the
-90% rule, so the limit and the rule stay.
+**G19 stays unreadable.** On 27 December 2026 the reader knew 17,697 of 64,731
+calls (27%). Two things block the rest. 44,687 calls belong to sessions whose
+session file is gone (`calls_without_session_file`). All 14,977 command records
+in the other files have an id of their own, not a call's id. So the limit and
+the 90% rule stay.
 
-**Proposed measure (not active; the owner decides):** count finished commands
-from the session files, not archive calls. A command record holds its own exit
-code. Count the nonzero commands whose call the viewer did not mark. Report
-beside it how many sessions have no file. On the same day the files held
-14,943 commands, all with a code: 524 exited 1 and 120 exited higher. Only
-52 of 179 sessions had a file.
+**Proposed measure (not active; the owner decides):** count per session, not per
+call. Take the finished commands with a nonzero exit in the session file. Subtract
+the failures the viewer marked in that session, and stop at zero. The sum is a
+floor for unmarked failures. It needs no owner. Report beside it how many sessions
+have no file. On 27 December the files held 14,943 commands, all with a code: 524
+exited 1 and 120 exited higher. Only 52 of 179 sessions had a file.
 
 PR 4539 covers direct Codex shell calls. AgentsView already has a report for
 nested `exec` results.
@@ -654,12 +657,12 @@ baseline for the same definition.
 
 Both recorded-evidence baselines are below the required coverage.
 
-Readings on 27 December 2026, with the `/compact` rule and the session files:
+Readings on 27 December 2026, with the `/compact` rule and the owner rule:
 
 | Gap | Reading | Coverage |
 | --- | --- | --- |
-| G11 | 80 worst case: 73 confirmed misses and 7 unknown | 2,213 of 2,220 chats. No abandoned chat is unknown. |
-| G19 | 1,346 confirmed misses | 27,723 of 64,707 calls. Not readable. |
+| G11 | 81 worst case: 73 confirmed misses and 8 unknown | 2,212 of 2,220 chats. No abandoned chat is unknown. |
+| G19 | 1,002 confirmed misses | 17,697 of 64,731 calls. Not readable. |
 
 ## Weekly metrics share (opt-in)
 

@@ -11,7 +11,12 @@ import subprocess
 
 
 def session_exits(path):
-    """Map each call id in a Codex session file to the worst exit class of its commands."""
+    """Return ({call id: exit class}, unowned command count) for one Codex session file.
+
+    A command belongs to a call only when its recorded id is that call's id. Order
+    proves nothing: a background command can end after its own call returned. The
+    class is None when an exit code is missing and no nonzero exit proves a failure.
+    """
     try:
         if path.exists():
             text = path.read_text(errors="replace")
@@ -20,40 +25,40 @@ def session_exits(path):
             text = subprocess.run(["zstd", "-dcq", f"{path}.zst"], capture_output=True, check=True,
                                   timeout=20).stdout.decode(errors="replace")
     except (OSError, subprocess.SubprocessError):
-        return {}
-    running, shared, worst = {}, set(), {}
+        return {}, 0
+    calls, commands = set(), []
     for line in text.split("\n"):
         if '"call_id"' not in line and '"CommandExecution"' not in line:
             continue
         try:
             payload = json.loads(line)["payload"]
-            kind, call = payload["type"], payload.get("call_id")
-            if kind in ("function_call", "custom_tool_call"):
-                running[call] = None
-            elif kind in ("function_call_output", "custom_tool_call_output"):
-                code = running.pop(call, None)
-                if code is not None:
-                    worst[call] = code
-            elif kind == "item_completed" and payload["item"]["type"] == "CommandExecution":
-                code = payload["item"]["exit_code"]
-                if len(running) > 1:
-                    # Two open calls could own this command, so neither gets it.
-                    shared.update(running)
-                elif running and type(code) is int:
-                    call, = running
-                    code = code if code in (0, 1) else 2
-                    running[call] = code if running[call] is None else max(running[call], code)
-        except (ValueError, KeyError, TypeError):
+            if payload["type"] in ("function_call", "custom_tool_call"):
+                calls.add(payload["call_id"])
+            elif payload["type"] == "item_completed" and payload["item"]["type"] == "CommandExecution":
+                commands.append((payload["item"].get("id"), payload["item"].get("exit_code")))
+        except (ValueError, KeyError, TypeError, AttributeError):
             continue
-    return {call: code for call, code in worst.items() if call not in shared}
+    codes = {}
+    for owner, code in commands:
+        if owner in calls:
+            codes.setdefault(owner, []).append(code if type(code) is int else None)
+    exits = {}
+    for owner, found in codes.items():
+        classes = [code if code in (0, 1) else 2 for code in found if code is not None]
+        exits[owner] = max(classes, default=None)
+        if exits[owner] == 0 and None in found:
+            exits[owner] = None
+    return exits, sum(owner not in calls for owner, _ in commands)
 
 
-def read_session_files(db, since):
-    """Load exit classes from Codex's own session files into temporary tables."""
+def read_session_files(db, since, events):
+    """Load exit classes from Codex's session files; return the unowned command count."""
     db.execute("create temp table session_files(session_id primary key)")
     db.execute("create temp table file_exits(session_id, tool_use_id, kind, primary key (session_id, tool_use_id))")
     oldest = datetime.fromisoformat(since + "+00:00").timestamp()
-    for session, name in db.execute("select id, file_path from sessions where agent = 'codex'").fetchall():
+    unowned = 0
+    for session, name, recent in db.execute(
+            "select id, file_path, started_at >= ? from sessions where agent = 'codex'", (since,)).fetchall():
         if not name:
             continue
         path = Path(name)
@@ -61,9 +66,12 @@ def read_session_files(db, since):
         if found is None:
             continue
         db.execute("insert into session_files values (?)", (session,))
-        if found.stat().st_mtime >= oldest:
+        if (events or recent) and found.stat().st_mtime >= oldest:
+            exits, count = session_exits(path)
+            unowned += count
             db.executemany("insert or ignore into file_exits values (?, ?, ?)",
-                           ((session, call, code) for call, code in session_exits(path).items()))
+                           ((session, call, code) for call, code in exits.items()))
+    return unowned
 
 
 def g11(db, since, events):
@@ -123,7 +131,7 @@ def g19(db, since, events):
     cohort = "and (m.timestamp >= :since or e.timestamp >= :since)" if events else "and s.started_at >= :since"
     # Extract only recorded exit fields from result envelopes in SQLite.
     # A completed command result with no exit field remains unknown.
-    read_session_files(db, since)
+    unowned = read_session_files(db, since, events)
     volume, known, one, other, no_file = db.execute(f"""
         with evidence as (
           select t.rowid as call_id, t.tool_name,
@@ -131,7 +139,7 @@ def g19(db, since, events):
               or lower(coalesce(e.status, '')) in ('errored','error','failed','cancelled') as seen,
             lower(coalesce(e.status, '')) in ('completed','success','ok') as completed,
             case when length(e.content) <= 1048576 and json_valid(e.content) then e.content else 'null' end as envelope,
-            f.kind as file_kind,
+            f.kind as file_kind, f.tool_use_id is not null as file_row,
             s.id not in (select session_id from session_files) as no_file
           from sessions s join tool_calls t on t.session_id = s.id
           left join messages m on m.id = t.message_id and m.session_id = s.id
@@ -146,7 +154,7 @@ def g19(db, since, events):
           union all
           select call_id, tool_name, seen, completed, no_file,
             json_object('chunk_id', 'session file', 'exit_code', file_kind)
-          from evidence where file_kind is not null
+          from evidence where file_row
           union all
           select call_id, tool_name, seen, completed, no_file,
             case when block.type = 'object' and json_valid(block.value ->> '$.text')
@@ -157,19 +165,23 @@ def g19(db, since, events):
           select call_id, tool_name, max(seen) as seen, max(completed) as completed, max(no_file) as no_file,
             max(case when json_type(payload, '$.exit_code') = 'integer'
                        and json_type(payload, '$.chunk_id') = 'text'
-              then case payload ->> '$.exit_code' when 0 then 0 when 1 then 1 else 2 end end) as kind
+              then case payload ->> '$.exit_code' when 0 then 0 when 1 then 1 else 2 end end) as kind,
+            max(json_type(payload, '$.chunk_id') = 'text'
+              and coalesce(json_type(payload, '$.exit_code'), '') != 'integer') as missing
           from payloads group by call_id, tool_name
         )
         select count(*),
-          coalesce(sum(seen or kind is not null or (completed and lower(tool_name) not in
-            ('exec','exec_command','shell_command','write_stdin','shell','local_shell','bash',''))), 0),
+          -- A missing exit code leaves a call unknown unless a nonzero exit or a status proves failure.
+          coalesce(sum(seen or coalesce(kind > 0, 0) or (coalesce(missing, 0) = 0 and (kind is not null
+            or (completed and lower(tool_name) not in
+              ('exec','exec_command','shell_command','write_stdin','shell','local_shell','bash',''))))), 0),
           coalesce(sum(kind = 1 and seen = 0), 0), coalesce(sum(kind = 2 and seen = 0), 0),
           coalesce(sum(no_file), 0)
         from exits
     """, {"since": since}).fetchone()
     return {"volume": volume, "known": known, "not_known": volume - known,
             "exit_one": one, "other_nonzero_exit": other, "viewer_misses": one + other,
-            "calls_without_session_file": no_file}
+            "calls_without_session_file": no_file, "commands_without_owner": unowned}
 
 
 def enough_evidence(counts):

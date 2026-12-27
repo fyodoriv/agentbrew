@@ -305,6 +305,18 @@ sub for_count {
   my ($head) = @_;
   if ($head =~ /\A\s*\(\(/) {
     return 'unbounded' if $head =~ /\A\s*\(\(\s*;\s*;\s*\)\)/;
+    # A literal positive step can shorten the count. Only trust it when
+    # the body is a single sleep and cannot change the counter.
+    if ($head =~ m{
+      \A\s*\(\(\s*([A-Za-z_]\w*)\s*=\s*(0|[1-9]\d{0,8})\s*;
+      \s*\1\s*(<=?)\s*([1-9]\d{0,8})\s*;
+      \s*\1\s*\+=\s*([1-9]\d{0,8})\s*\)\)\s*;+\s*
+      do[\s;]+sleep\s+\d+[smhd]?\s*;+\s*done(?=[\s;&|)]|\z)
+    }x) {
+      my ($from, $op, $to, $step) = ($2, $3, $4, $5);
+      my $last = $op eq '<' ? $to - 1 : $to;
+      return 1 + int(($last - $from) / $step) if $last >= $from;
+    }
     return 1 unless $head =~ /\A\s*\(\(\s*\w+\s*=\s*(\d+)\s*;\s*\w+\s*(<=?)\s*(\d+)\s*;/;
     return range_count($1, $2 eq '<' ? $3 - 1 : $3);
   }

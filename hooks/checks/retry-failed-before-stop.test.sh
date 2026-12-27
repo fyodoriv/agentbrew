@@ -308,13 +308,13 @@ check "copied rows keep the block for a failed call ($OUT)" "$(printf '%s' "$OUT
 T22="$TMP/expected-nonzero.jsonl"
 {
   user "run the leak check"
-  call s1 Bash '{"command":"grep -c secret diff.txt"}'
+  call s1 Bash '{"command":"./count-findings.sh diff.txt"}'
   result s1 true "Exit code 1"
 } >"$T22"
 OUT="$(run_hook "$T22" false)"
 check "Test 22a first stop reports the failure ($OUT)" "$(printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null 2>&1 && echo 0 || echo 1)"
 {
-  call s2 Bash '{"command":"grep -c secret diff.txt || true"}'
+  call s2 Bash '{"command":"./count-findings.sh diff.txt || true"}'
   result s2 false "0"
 } >>"$T22"
 OUT="$(run_hook "$T22" false)" && [ -z "$OUT" ]
@@ -425,6 +425,52 @@ check "Test 25c a real failure still blocks after a permission refusal ($OUT)" "
 } >"$T25"
 OUT="$(run_hook "$T25" false)"
 check "Test 25b a real failure still blocks after a refused retry ($OUT)" "$(printf '%s' "$OUT" | jq -e '.decision=="block" and (.reason|contains("Bash") and (contains("Agent")|not))' >/dev/null 2>&1 && echo 0 || echo 1)"
+
+# Issue 2686 (G03): this reminder repeated most of all blocks. A read-only
+# check that exits non-zero changes nothing, so there is nothing to retry. A
+# call that never ran is no failure either.
+T_PROBE="$TMP/probe.jsonl"
+probe() { # $1 expect (quiet|block), $2 command, $3 result text
+  { user "look around"
+    call p1 Bash "$(jq -nc --arg c "$2" '{command:$c}')"
+    result p1 true "${3:-Exit code 1}"
+  } >"$T_PROBE"
+  rm -rf "$XDG_STATE_HOME/agentbrew/retry-failed-before-stop"
+  local out; out="$(run_hook "$T_PROBE" false)"
+  if [ "$1" = quiet ]; then check "probe stays quiet: $2 ($out)" "$([ -z "$out" ] && echo 0 || echo 1)"
+  else check "still blocks: $2" "$(printf '%s' "$out" | jq -e '.decision=="block"' >/dev/null 2>&1 && echo 0 || echo 1)"; fi
+}
+probe quiet 'grep -rn "a > b" src'
+probe quiet 'cd /x && rg -n "foo|bar" src 2>/dev/null | head -20'
+probe quiet 'ls missing-dir 2>&1'
+probe quiet 'git -C /x grep -n needle origin/main -- src'
+probe quiet 'git merge-tree --write-tree HEAD origin/main'
+probe quiet 'git show origin/main:no-such-file | head'
+probe quiet 'gh pr checks 12 -R owner/repo' 'Exit code 8'
+probe quiet 'diff -u a.txt b.txt; echo "rc=$?"; test -f c.txt'
+probe quiet $'for f in a b; do\n  grep -c needle "$f"\ndone'
+probe quiet "sed -n '1,40p' missing.txt"
+probe quiet 'F=a.txt; if grep -q x "$F"; then echo yes; else cat "$F"; fi'
+probe block 'make check'
+probe block 'grep -q x a.txt && ./deploy.sh'
+probe block 'grep x a.txt > out.txt'
+probe block 'cat a.txt | tee out.txt'
+probe block 'ls $(rm -f a.txt)'
+probe block 'echo `./deploy.sh`'
+probe block 'grep x a.txt & ./deploy.sh'
+probe block 'rg --pre ./run.sh x'
+probe block 'sort -o out.txt a.txt'
+probe block 'uniq a.txt out.txt'
+probe block "sed -i 's/a/b/' a.txt"
+probe block "sed -n 'w out.txt' a.txt"
+probe block 'git -c core.pager=./run.sh log'
+probe block 'git grep -O./run.sh x'
+probe block 'git diff --output=out.txt'
+probe block 'git push origin HEAD'
+probe block 'gh pr merge 12'
+probe block $'cat <<EOF | sh\n./deploy.sh\nEOF'
+probe quiet './deploy.sh' 'Tool call skipped: the turn paused'
+probe quiet 'make check' '<tool_use_error>Error: No such tool available: Bash</tool_use_error>'
 
 echo ""
 echo "retry-failed-before-stop.sh: $PASS passed, $FAIL failed"

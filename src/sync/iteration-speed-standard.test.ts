@@ -8,6 +8,13 @@ import { mergeInstructionsWithManagedSection } from "./instructions-content.js";
 const read = (path: string) => readFileSync(join(process.cwd(), path), "utf8");
 
 describe("safe iteration standard", () => {
+  it("bounds the first look at large results without losing evidence", () => {
+    const rendered = mergeInstructionsWithManagedSection(read("templates/AGENTS.md"), undefined);
+    expect(rendered).toContain("Large output: first show up to 4,000 chars of matches or summary.");
+    expect(rendered).toContain("Keep full logs private. Check exit status. Read needed ranges.");
+    expect(rendered).toContain("Never repeat side effects to recover output.");
+  });
+
   it("delivers the iteration rule through instruction merging", () => {
     const rendered = mergeInstructionsWithManagedSection(read("templates/AGENTS.md"), undefined);
     expect(rendered).toContain("### Fast, safe iterations");

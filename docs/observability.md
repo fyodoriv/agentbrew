@@ -515,6 +515,34 @@ machine.
   from real installs will be on the performance dashboard (link: to be added
   with the telemetry timing events).
 
+## Review secret findings locally
+
+The revamp daily report check warns on the Mac when G12 finds possible
+secrets in chat history. It gives the owner the count and next steps on
+standard error. That reminder stays outside the saved report block.
+
+Run this from the agentbrew checkout for the rule kind, age, agent, and
+whether each finding has been seen:
+
+```sh
+python3 revamp/read-report.py --secret-review
+```
+
+Replace a possibly exposed credential, then acknowledge the matching group
+with `python3 revamp/read-report.py --secret-mark seen RULE AGENT DATE GROUP_ID`.
+An acknowledgment keeps the finding open in G12. For a group you verified
+contains only false matches, use `false` in place of `seen`. Use the group ID
+printed during review. If any finding in the group changes, review the group
+again before marking it. Groups labeled `other` stay open and cannot be
+marked by this command.
+
+The check reads the viewer's redacted finding list. It uses metadata for
+the reminder and stores local review marks. It never displays matches or
+chat text. AgentsView v0.52.0 provides listing and rescanning. To request a
+rescan in the viewer, run `agentsview secrets scan`. Review candidates
+locally without revealing values.
+[AgentsView secret commands](https://github.com/kenn-io/agentsview/blob/v0.52.0/docs/commands.md)
+
 ## Daily failure count (owner Mac)
 
 The revamp daily report shows how many tool failure groups came back. The

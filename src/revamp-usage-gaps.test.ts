@@ -162,6 +162,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       "resident-workers.py",
       "tool-failures.py",
       "skill-retirement.py",
+      "read-report.py",
       "viewer-outcomes.py",
       "data/usage-gaps.tsv",
     ]) {

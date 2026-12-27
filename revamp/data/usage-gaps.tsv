@@ -10,7 +10,7 @@ G08	>=	5	1	The plan does not read the dashboards	c=$(cat revamp/metrics.sh scrip
 G09	<=	7	1	The plan's own numbers are old	s=$(cat ~/.local/state/revamp/metrics-last-sync) && [ -n "$s" ] && echo $(( ($(date +%s) - s) / 86400 )) 1
 G10	>=	3	50	Nobody knows which hook blocks are wrong	{ bash revamp/hook-false-blocks.sh report || true; } | awk -F'\t' 'NR>1 && $4=="ended" && $8==0 {print $6+$7}' | sort -rn | awk 'NR==3{v=$1} END{print NR, v+0}'
 G11	<=	2	1	Finished chats marked abandoned (worst case)	python3 revamp/viewer-outcomes.py G11 --for-gap
-G12	<=	0	1	Secrets in chat history reach nobody	dir="${AGENT_VIEWER_DATA_DIR:-${AGENTSVIEW_DATA_DIR:-$HOME/.agentsview}}" && export AGENT_VIEWER_DATA_DIR="$dir" AGENTSVIEW_DATA_DIR="$dir" && db="$dir/sessions.db" && [ "$(sqlite3 -readonly -cmd ".timeout 20000" "$db" "select julianday('now')-julianday(max(started_at))<=1 from sessions")" = 1 ] && d=$(jq -nr 'now-28*86400|strftime("%Y-%m-%d")') && j=$(agentsview secrets list --json --limit 500 --date-from "$d") && n=$(jq 'if has("findings") then (.findings // [] | length) else error("no findings") end' <<<"$j") && s=$(sqlite3 -readonly -separator " " -cmd ".timeout 20000" "$db" "select count(*) from sessions where started_at>=strftime('%Y-%m-%dT%H:%M:%SZ','now','-28 days')") && echo $n $s
+G12	<=	0	1	Secrets in chat history reach nobody	python3 -I revamp/read-report.py --secret-gap
 G13	<=	3	20000	Tool calls fail	python3 -I revamp/tool-failures.py
 G14	<=	0	1	Resident workers done for over 24 h	python3 -I revamp/resident-workers.py
 G15	<=	1	20000	Hooks refuse calls that agents could avoid	node ~/.config/agentbrew/scripts/agent-perf.mjs report --all --days 7 --json | jq -r '"\(1000*.blocked/.attempts|round/10) \(.attempts)"'

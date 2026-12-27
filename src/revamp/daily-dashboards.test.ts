@@ -44,6 +44,7 @@ function setup(
     pending?: string;
     inline?: boolean;
     mismatch?: boolean;
+    revision?: number;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "revamp-dashboards-"));
@@ -99,17 +100,19 @@ with sqlite3.connect(sys.argv[1]) as db:
     db.executescript("""
         DROP TABLE IF EXISTS sessions;
         DROP TABLE IF EXISTS secret_findings;
-        CREATE TABLE sessions(id, started_at, created_at, deleted_at, message_count, secrets_rules_version, agent);
+        CREATE TABLE sessions(id, started_at, created_at, deleted_at, message_count, secrets_rules_version, agent,
+                              transcript_revision integer default 1);
         CREATE TABLE secret_findings(session_id, rule_name, location_kind, message_ordinal, call_index,
                                      event_index, match_index, confidence, rules_version, redacted_match);
-        INSERT INTO sessions VALUES ('old', '2000-01-01', NULL, NULL, 1, '', 'old');
+        INSERT INTO sessions VALUES ('old', '2000-01-01', NULL, NULL, 1, '', 'old', 1);
     """)
-    db.execute("INSERT INTO sessions VALUES ('base', date('now'), NULL, NULL, 1, ?, 'base')", (stamp,))
+    db.execute("INSERT INTO sessions VALUES ('base', date('now'), NULL, NULL, 1, ?, 'base', 1)", (stamp,))
     if "pending" in data:
-        db.execute("INSERT INTO sessions VALUES ('waiting', '', date('now'), NULL, 1, ?, 'test')", (data["pending"],))
+        db.execute("INSERT INTO sessions VALUES ('waiting', '', date('now'), NULL, 1, ?, 'test', 1)", (data["pending"],))
     for item in data["findings"]:
         key = item["session_id"] + str(item["message_ordinal"])
-        db.execute("INSERT INTO sessions VALUES (?, date('now'), NULL, NULL, 1, ?, ?)", (key, stamp, item["agent"]))
+        db.execute("INSERT INTO sessions VALUES (?, date('now'), NULL, NULL, 1, ?, ?, ?)",
+                   (key, stamp, item["agent"], data.get("revision", 1)))
         db.execute("INSERT INTO secret_findings VALUES (?, ?, 'message', ?, NULL, NULL, 0, 'definite', ?, ?)",
                    (key, item["rule_name"], item["message_ordinal"], finding_stamp, item["redacted_match"]))
 `,
@@ -117,7 +120,18 @@ with sqlite3.connect(sys.argv[1]) as db:
       ],
       { input: JSON.stringify(all) },
     );
-    stub(join(bin, "agentsview"), `printf '%s' '${JSON.stringify({ findings: all.findings })}'`);
+    const findings = all.findings.map((item) => {
+      const row = item as ReturnType<typeof finding>;
+      return {
+        ...row,
+        session_id: row.session_id + row.message_ordinal,
+        rule_name: row.rule_name,
+        location_kind: "message",
+        match_index: 0,
+        confidence: "definite",
+      };
+    });
+    stub(join(bin, "agentsview"), `printf '%s' '${JSON.stringify({ findings })}'`);
   };
   set(fixture);
   const env = {
@@ -146,6 +160,64 @@ with sqlite3.connect(sys.argv[1]) as db:
 const rows = (block: string) => block.trim().split("\n").slice(2);
 
 describe("daily report dashboards block", () => {
+  it("warns about open findings outside the publishable block", () => {
+    const t = setup();
+    const result = t.run("read-report.py", ["--dashboards"]);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain("4 possible secrets in chat history");
+    expect(result.stderr).toContain("Replace the credential, then mark it as seen");
+    expect(result.stdout).not.toContain("possible secrets");
+    expect(result.stdout + result.stderr).not.toMatch(/PRIVATE chat text|private-session-id|\/private\/path/);
+  });
+
+  it("keeps seen findings open and suppresses only the reviewed false match and revision", () => {
+    const t = setup();
+    const day = new Date().toISOString().slice(0, 10);
+    const command = (...args: string[]) => t.run("read-report.py", args);
+    expect(command("--secret-gap").stdout.trim()).toBe("1 2");
+    const listed = command("--secret-review");
+    expect(listed.stdout).toContain("1 possible secret in chat history");
+    expect(listed.stdout + listed.stderr).not.toMatch(/PRIVATE chat text|private-session-id|\/private\/path/);
+    const id = listed.stdout.match(/^Group ID ([0-9a-f]{64})$/m)?.[1] ?? "";
+    expect(id).toHaveLength(64);
+    const review = ["github-pat", "claude", day, id];
+    expect(command("--secret-mark", "false", ...review.slice(0, -1), "0".repeat(64)).status).toBe(1);
+    expect(command("--secret-mark", "seen", ...review).status).toBe(0);
+    expect(command("--secret-gap").stdout.trim()).toBe("1 2");
+    expect(command("--secret-mark", "false", ...review).status).toBe(0);
+    expect(command("--secret-gap").stdout.trim()).toBe("0 2");
+    const ledger = readFileSync(join(t.root, "secret-triage.json"), "utf8");
+    expect(ledger).not.toMatch(/PRIVATE|private-session-id|\/private\/path/i);
+    t.seed();
+    expect(rows(t.block())).toContain("New secret findings: 0");
+    t.set({ revision: 2 });
+    expect(command("--secret-gap").stdout.trim()).toBe("1 2");
+  });
+
+  it("refuses to mark a changed transcript even when the group count stays the same", () => {
+    const t = setup();
+    const day = new Date().toISOString().slice(0, 10);
+    const command = (...args: string[]) => t.run("read-report.py", args);
+    // The reviewed baseline accepts a count when it provides no group ID.
+    const reviewed = command("--secret-review").stdout.match(/^Group ID ([0-9a-f]{64})$/m)?.[1] ?? "1";
+    t.set({ revision: 2 });
+    expect(command("--secret-gap").stdout.trim()).toBe("1 2");
+    const marked = command("--secret-mark", "false", "github-pat", "claude", day, reviewed);
+    expect(marked.status).toBe(1);
+    expect(reviewed).toHaveLength(64);
+    expect(marked.stderr).toContain("Finding group changed");
+    expect(command("--secret-gap").stdout.trim()).toBe("1 2");
+    expect(existsSync(join(t.root, "secret-triage.json"))).toBe(false);
+  });
+
+  it("explains why an unrecognized rule or agent stays open", () => {
+    const t = setup({ findings: [{ ...finding(1), rule_name: "unlisted-rule", agent: "unlisted-agent" }] });
+    const listed = t.run("read-report.py", ["--secret-review"]);
+    expect(listed.stdout).toContain("other from other");
+    expect(listed.stdout).toContain("Groups labeled other cannot be marked");
+    expect(listed.stdout).not.toMatch(/Group ID|unlisted-rule|unlisted-agent/);
+  });
+
   it("prints numbers and rule names only and copies them from the saved page into the receipt", () => {
     const t = setup({ tokens: 12345678.5 });
     t.seed();

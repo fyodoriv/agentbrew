@@ -1378,15 +1378,20 @@ agent when it skips one, or when a create printed no URL. Bypass:
 ### Foreground waits
 
 `poll-loop-hint` moves a long foreground wait to the background. It returns
-the same tool input with `run_in_background: true` as `updatedInput`, with no
-permission decision, so the normal permission check still runs. The same
-steps run. Wait for the completion notice before dependent work. `cd` and
+the same tool input with `run_in_background: true` and a `timeout` of the wait
+plus 1800 seconds as `updatedInput`, with no permission decision, so the normal
+permission check still runs. The same steps run. Wait for the completion notice before dependent work. `cd` and
 `export` from that call do not carry over. A short local readiness check can
 use a tool timeout of at most 60 seconds.
 
-The hook refuses instead when the command also runs a test suite, when
-`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, or when it cannot write the new
-input. Then no step ran.
+The hook refuses instead, and no step runs, when:
+
+- the wait has no known end: an `until` or `while` loop, `sleep infinity`, or a
+  sleep or loop count the command text does not show
+- the wait plus the margin is over 7200000 ms, the longest tool timeout
+- the command also runs a test suite or `ci-watch-fail-fast.sh`
+- the host is OpenCode, whose shell cannot run a call in the background
+- `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, or it cannot write the new input
 
 ### Background test suites
 
@@ -1400,8 +1405,8 @@ command does not stop failures in the next one.
 
 A background CI watcher can have a longer limit than the tool timeout. The
 hook then raises `timeout` in the tool input (`updatedInput`). It blocks a
-watcher limit over 7200 seconds, the longest tool timeout, and a limit held in
-a variable, which it cannot read.
+watcher limit over 7200 seconds, the longest tool timeout, and a limit from a
+variable or a command, which it cannot read.
 
 Use a limit the runner supports, such as `go test -failfast ./...`,
 `npx playwright test --max-failures=1` or `bun test --bail`.

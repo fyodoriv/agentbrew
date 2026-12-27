@@ -12,7 +12,9 @@ use warnings;
 
 # The refusal check has a time limit: SIGALRM ends it, and the hook then
 # lets the call pass.
-alarm 2 if @ARGV && $ARGV[0] eq '--sleep-seconds';
+alarm 2 if @ARGV && $ARGV[0] =~ /\A--sleep-(?:seconds|bound)\z/;
+# --sleep-bound is an upper limit: a count or pause the text does not show is `unbounded`.
+my $bound = @ARGV && $ARGV[0] eq '--sleep-bound';
 
 local $/;
 my $s = <STDIN>;
@@ -277,6 +279,7 @@ sub sleep_seconds {
   my $start = qr/(?:\)\s*|$position)/;
   my %scale = ('' => 1, s => 1, m => 60, h => 3600, d => 86400);
   my (@open, $total);
+  my $guess = $bound ? 'unbounded' : 1;
   $total = 0;
   while ($code =~ /${position}(done)(?=[\s;&|)<>}]|$)|${start}(?:(until|while|for)(?![\w-])|sleep[ \t]+([^\s;&|()<>}]+))/g) {
     my ($done, $loop, $pause) = ($1, $2, $3);
@@ -285,12 +288,15 @@ sub sleep_seconds {
       my $head = substr($code, pos($code));
       # `while read` walks its input; it does not poll.
       push @open, $loop eq 'for' ? for_count($head)
-        : $loop eq 'while' && $head =~ /\A\s+(?:[A-Za-z_]\w*=\S*\s+)*read\s/ ? 1
+        : $loop eq 'while' && $head =~ /\A\s+(?:[A-Za-z_]\w*=\S*\s+)*read\s/ ? $guess
         : 'unbounded';
       next;
     }
     return 'unbounded' if $pause eq 'infinity' || grep { $_ eq 'unbounded' } @open;
-    next unless $pause =~ /\A(\d*\.?\d+)([smhd]?)\z/;
+    unless ($pause =~ /\A(\d*\.?\d+)([smhd]?)\z/) {
+      return 'unbounded' if $bound;
+      next;
+    }
     my $seconds = $1 * $scale{$2};
     $seconds *= $_ for @open;
     $total += $seconds;
@@ -303,6 +309,7 @@ sub sleep_seconds {
 # show, such as a variable or a glob, counts as one.
 sub for_count {
   my ($head) = @_;
+  my $guess = $bound ? 'unbounded' : 1;
   if ($head =~ /\A\s*\(\(/) {
     return 'unbounded' if $head =~ /\A\s*\(\(\s*;\s*;\s*\)\)/;
     # A literal positive step can shorten the count. Only trust it when
@@ -317,10 +324,10 @@ sub for_count {
       my $last = $op eq '<' ? $to - 1 : $to;
       return 1 + int(($last - $from) / $step) if $last >= $from;
     }
-    return 1 unless $head =~ /\A\s*\(\(\s*\w+\s*=\s*(\d+)\s*;\s*\w+\s*(<=?)\s*(\d+)\s*;/;
+    return $guess unless $head =~ /\A\s*\(\(\s*\w+\s*=\s*(\d+)\s*;\s*\w+\s*(<=?)\s*(\d+)\s*;/;
     return range_count($1, $2 eq '<' ? $3 - 1 : $3);
   }
-  return 1 unless $head =~ /\A\s+\w+\s+in\s+([^;]*)/;
+  return $guess unless $head =~ /\A\s+\w+\s+in\s+([^;]*)/;
   my $list = $1;
   return range_count($1, $2) if $list =~ /\A\{(\d+)\.\.(\d+)\}\s*\z/;
   if ($list =~ /\A(?:\$\(|`)\s*seq\s+(\d+)(?:\s+(\d+))?(?:\s+(\d+))?\s*[)`]\s*\z/) {
@@ -328,7 +335,7 @@ sub for_count {
     return range_count($1, $2) unless defined $3;
     return $2 ? int(range_count($1, $3) / $2) : 1;
   }
-  return 1 if $list =~ /[\$`*?{]/;
+  return $guess if $list =~ /[\$`*?{]/;
   my @words = split ' ', $list;
   return scalar(@words) || 1;
 }
@@ -351,7 +358,7 @@ if ($gh) {
   }
 } elsif ($watcher) {
   print watcher_limit($ARGV[1]);
-} elsif (@ARGV && $ARGV[0] eq '--sleep-seconds') {
+} elsif (@ARGV && $ARGV[0] =~ /\A--sleep-(?:seconds|bound)\z/) {
   print sleep_seconds();
 } elsif (@ARGV && $ARGV[0] eq '--sleep-loop-signal') {
   # Same command-position heuristic as poll-loop-hint, not a shell grammar.

@@ -11,18 +11,21 @@
 # sleeps (issue 2719).
 #
 # **Moves to the background**: a command whose `sleep` calls can add up to more than 60
-# seconds, in a loop or not. An `until`/`while` loop has no fixed end, and a
-# `for` loop counts its count times sleep, for example
+# seconds, when the longest wait is known. A `for` loop counts its count times
+# sleep, for example
 #   sleep 600; gh pr checks 1
-#   until test -f build.done; do sleep 10; done
+#   for i in 1 2 3; do sleep 1m; done
 # A Bash `timeout` of 60000 ms or less caps the call, so it is left alone.
-# The hook returns the same tool input with `run_in_background: true`
-# (`updatedInput`, no permission decision). Refusing cost one more turn for the
-# same call (issue 2686).
+# The hook returns the same tool input with `run_in_background: true` and a
+# `timeout` of the wait plus 1800 s (`updatedInput`, no permission decision).
+# Refusing cost one more turn for the same call (issue 2686).
 #
-# **Refuses** that wait instead when it cannot move it: the command also runs a
-# test suite, background tasks are off (CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1),
-# or the rewrite cannot be written.
+# **Refuses** that wait instead when it cannot move it safely:
+#   - the wait has no known end, or does not fit in 7200000 ms with the margin
+#   - the command runs a test suite or ci-watch-fail-fast.sh, which has its own limit
+#   - the host is OpenCode, whose shell cannot run a call in the background
+#   - background tasks are off (CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1)
+#   - the rewrite cannot be written
 #
 # **Hints on** (`additionalContext`): a `while read` loop with 60 seconds of
 # sleep or less, an `until`/`while` sleep loop in a command with `&`, and one
@@ -47,6 +50,9 @@ source "$__HOOK_LIB_DIR/verdict.sh"
 
 readonly HOOK_ID="poll-loop-hint"
 readonly MAX_SECONDS=60
+readonly MAX_BACKGROUND_MS=7200000
+# Time for the rest of a moved command: the default background limit.
+readonly MARGIN_SECONDS=1800
 
 if [ "${HOOK_BYPASS_POLL_LOOP_HINT:-0}" = "1" ]; then
   verdict_bypass "$HOOK_ID" "HOOK_BYPASS_POLL_LOOP_HINT=1"
@@ -91,14 +97,31 @@ if [ "$LONG" = 1 ]; then
   esac
 fi
 if [ "$LONG" = 1 ]; then
+  # A moved call needs a time limit that fits. None fits a wait with no known end.
+  WAIT_SECONDS="$(printf '%s' "$COMMAND" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" --sleep-bound)" || WAIT_SECONDS=""
+  LIMIT_MS=""
+  case "$WAIT_SECONDS" in
+    "" | *[!0-9]*) ;;
+    *) if [ "$WAIT_SECONDS" -le $((MAX_BACKGROUND_MS / 1000 - MARGIN_SECONDS)) ]; then LIMIT_MS=$(((WAIT_SECONDS + MARGIN_SECONDS) * 1000)); fi ;;
+  esac
+  # Keep a longer limit that the call already names.
+  if [ -n "$LIMIT_MS" ]; then
+    case "$TIMEOUT_MS" in
+      "" | *[!0-9]*) ;;
+      *) if [ "$TIMEOUT_MS" -gt "$LIMIT_MS" ]; then LIMIT_MS=$((TIMEOUT_MS < MAX_BACKGROUND_MS ? TIMEOUT_MS : MAX_BACKGROUND_MS)); fi ;;
+    esac
+  fi
   # A test run keeps the refusal: background suites have their own limit rules.
   # shellcheck source=../lib/test-suite.sh
   source "$__HOOK_LIB_DIR/test-suite.sh"
-  if [ "${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:-}" != "1" ] && ! __verdict_report_only "$HOOK_ID" &&
+  # OpenCode's adapter only renames run_in_background, so the wait would stay in the foreground.
+  # The CI watcher may run longer than any margin here.
+  if [ -n "$LIMIT_MS" ] && [ "${CLAUDE_HOOKS_HOST:-}" != "opencode" ] && [[ "$COMMAND" != *ci-watch-fail-fast.sh* ]] &&
+    [ "${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:-}" != "1" ] && ! __verdict_report_only "$HOOK_ID" &&
     ! _has_test_run "$(printf '%s' "$COMMAND" | _strip_text)"; then
-    NOTE="[hook $HOOK_ID] Moved this call to the background, because a foreground wait over $MAX_SECONDS s holds the chat. Wait for the completion notice and check the output before dependent work. cd and export from this call do not carry over."
-    if MOVED="$(hook_jq -c --arg ctx "$NOTE" '{hookSpecificOutput: {hookEventName: "PreToolUse",
-        updatedInput: (.tool_input + {run_in_background: true}), additionalContext: $ctx}}' <<<"$INPUT")" && [ -n "$MOVED" ]; then
+    NOTE="[hook $HOOK_ID] Moved this call to the background, because a foreground wait over $MAX_SECONDS s holds the chat. It stops after $((LIMIT_MS / 1000)) s. Wait for the completion notice and check the output before dependent work. cd and export from this call do not carry over."
+    if MOVED="$(hook_jq -c --arg ctx "$NOTE" --argjson ms "$LIMIT_MS" '{hookSpecificOutput: {hookEventName: "PreToolUse",
+        updatedInput: (.tool_input + {run_in_background: true, timeout: $ms}), additionalContext: $ctx}}' <<<"$INPUT")" && [ -n "$MOVED" ]; then
       verdict_mutate "$HOOK_ID" "long foreground wait moved to the background" "$MOVED"
     fi
   fi

@@ -147,17 +147,18 @@ def task_body_file(value, cwd):
 def literal_variables(value, source):
     """Fill in $NAME from a literal assignment in the same command. Run nothing.
 
-    A name that is set twice, or set from a command or another name, stays as it is.
+    Only one earlier assignment that stands alone counts. Any other name stays as it is.
     """
     def filled(match):
         name = match.group(1) or match.group(2)
-        assigned = re.findall(
-            rf"(?:^|[;&|\n])[ \t]*(?:export[ \t]+)?{name}=(\"[^\"$`\\]*\"|'[^']*'|[^\s;&|$`\"'()<>\\]*)(?=$|[\s;&|])",
+        assigned = list(re.finditer(
+            rf"(?:^|[;\n])[ \t]*(?:export[ \t]+)?{name}=(\"[^\"$`\\]*\"|'[^']*'|[^\s;&|$`\"'()<>\\]*)(?=[ \t]*(?:$|[;\n]|&&))",
             source,
-        )
-        if len(assigned) != 1 or len(re.findall(rf"(?<![\w$]){name}=", source)) != 1:
+        ))
+        use = re.search(rf"\$\{{?{name}(?!\w)", source)
+        if len(assigned) != 1 or len(re.findall(rf"(?<![\w$]){name}=", source)) != 1 or not use or assigned[0].end() > use.start():
             return match.group(0)
-        word = assigned[0]
+        word = assigned[0].group(1)
         return word[1:-1] if word[:1] in {'"', "'"} else word
 
     return re.sub(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))", filled, value)

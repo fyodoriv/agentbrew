@@ -26,8 +26,8 @@
 # A background watcher whose limit (`timeout N` wrapper, --timeout, or else the watcher's default)
 # is longer than the tool's background limit (tool_input.timeout, default 1800 s) would be stopped
 # first. The hook raises tool_input.timeout to fit (`updatedInput`, no permission decision), and
-# blocks a limit over the longest tool timeout (7200 s) and a limit held in a variable, which it
-# cannot read.
+# blocks a limit over the longest tool timeout (7200 s) and a limit from a variable or a command,
+# which it cannot read.
 # Bypass: HOOK_BYPASS_BACKGROUND_SUITE_FAIL_FAST=1.
 # Test: bash background-suite-fail-fast.test.sh
 
@@ -87,8 +87,8 @@ if [[ "$CMD" == *ci-watch-fail-fast.sh* ]]; then
   limit_ms="$(json_get "$INPUT" '.tool_input.timeout')"
   case "$limit_ms" in '' | *[!0-9]*) limit_ms="${HOOK_BACKGROUND_LIMIT_MS:-1800000}" ;; esac
   if [ $((inner * 1000)) -gt "$limit_ms" ]; then
-    # A limit from a variable is unknown, so no timeout is known to fit it.
-    RE_VARIABLE_LIMIT='timeout([[:blank:]]+-[^[:blank:]]+([[:blank:]]+[0-9]+[smhd]?)?)*([=]|[[:blank:]]+)["]?[$]'
+    # A limit from a variable or a command is unknown, so no timeout is known to fit it.
+    RE_VARIABLE_LIMIT='timeout([[:blank:]]+((-s|--signal)[[:blank:]]+[^[:blank:]]+|-[^[:blank:]]+([[:blank:]]+[0-9]+[smhd]?)?))*([=]|[[:blank:]]+)["]?[0-9]*["]?[$`]'
     if [[ "$CMD" =~ $RE_VARIABLE_LIMIT ]] || [ $((inner * 1000)) -gt "$MAX_BACKGROUND_MS" ] || __verdict_report_only "$HOOK_ID"; then
       verdict_block "$HOOK_ID" "this background watcher may run $inner s, but the tool stops a background command after $((limit_ms / 1000)) s, so the wait ends before CI does. Run it again with the Bash tool timeout set to at least $((inner * 1000)) ms (the longest is $MAX_BACKGROUND_MS ms), with the watcher's --timeout as a plain number, or lower it."
     fi

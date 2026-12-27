@@ -350,8 +350,9 @@ the loop ends or the call times out. The opt-in hook `poll-loop-hint`
   counts only the iterations it runs, even when the sleep starts on the
   next line. A `for` list that the command text does not show (a variable
   or a glob) counts as one item. `while read` counts as one item too.
-- The call runs with `run_in_background: true`, and a note says to wait for
-  the completion notice. A refusal cost one more turn for the same call
+- The call runs with `run_in_background: true` and a time limit that fits the
+  wait, and a note says to wait for the completion notice. A wait with no known
+  end, such as an `until` loop, is refused. A refusal cost one more turn for the same call
   ([issue 2686](https://github.com/fyodoriv/agentbrew/issues/2686)).
   [When it refuses instead](hook-protocol.md#foreground-waits).
 - Only a hint (`additionalContext`) goes to a `while read` loop with 60

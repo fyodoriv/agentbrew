@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import yaml from "js-yaml";
 import { sync as atomicWrite } from "write-file-atomic";
+import { withCodexConfigLock } from "../core/codex-config-lock.js";
 import { expandHome } from "../utils.js";
 import { type CodexSkill, FINDER, planCodexBudget } from "./codex-skill-budget.js";
 
@@ -83,33 +84,48 @@ export async function syncCodexBudget(
   warn: (message: string) => void,
 ) {
   try {
-    const before = configText(home);
     const skills = await codexInventory(home);
-    const plan = planCodexBudget(before, skills.filter(usesPrompt), pins);
-    if (plan.conflict) warn("Codex owner settings may prevent full descriptions. Check agentbrew doctor.");
-    if (plan.plugins && plan.text !== before)
-      warn(
-        `Codex: ${dryRun ? "would disable" : "disabling"} ${plan.plugins} plugin skills in settings only. Plugin files stay in place.`,
-      );
-    if (dryRun) return;
-    if (before !== configText(home)) throw new Error("Codex settings changed during discovery");
-    if (plan.hidden.length) {
-      const folder = join(home, "skills", FINDER);
-      const path = join(folder, "SKILL.md");
-      if (!lstatSync(folder, { throwIfNoEntry: false })) {
-        mkdirSync(join(home, "skills"), { recursive: true });
-        mkdirSync(folder);
-        writeFileSync(path, finder, { flag: "wx" });
-      } else if (readFileSync(path, "utf8") !== finder) {
-        throw new Error("Finder already exists");
-      }
-    }
-    if (before !== plan.text) atomicWrite(join(home, "config.toml"), plan.text, { mode: 0o600 });
+    applyCodexBudget(home, skills.filter(usesPrompt), pins, dryRun, warn);
   } catch {
     warn("Could not apply the Codex skill budget. Check Codex availability, config.toml and finder ownership.");
   }
 }
 
+function ensureFinder(home: string) {
+  const folder = join(home, "skills", FINDER);
+  const path = join(folder, "SKILL.md");
+  if (!lstatSync(folder, { throwIfNoEntry: false })) {
+    mkdirSync(join(home, "skills"), { recursive: true });
+    mkdirSync(folder);
+    writeFileSync(path, finder, { flag: "wx" });
+  } else if (readFileSync(path, "utf8") !== finder) {
+    throw new Error("Finder already exists");
+  }
+}
+
+export function applyCodexBudget(
+  home: string,
+  skills: CodexSkill[],
+  pins: readonly string[],
+  dryRun: boolean,
+  warn: (message: string) => void,
+) {
+  const action = dryRun ? "would disable" : "disabling";
+  const update = () => {
+    const before = configText(home);
+    const plan = planCodexBudget(before, skills, pins);
+    if (plan.conflict) warn("Codex owner settings may prevent full descriptions. Check agentbrew doctor.");
+    if (plan.plugins && plan.text !== before)
+      warn(`Codex: ${action} ${plan.plugins} plugin skills in settings only. Plugin files stay in place.`);
+    if (dryRun) return;
+    if (plan.hidden.length) ensureFinder(home);
+    if (before !== configText(home)) throw new Error("Codex settings changed during update");
+    if (before !== plan.text) atomicWrite(join(home, "config.toml"), plan.text, { mode: 0o600 });
+  };
+  if (dryRun) update();
+  else withCodexConfigLock(join(home, "config.toml"), update);
+}
+
 export function codexHome() {
-  return expandHome(process.env.CODEX_HOME || "~/.codex");
+  return resolve(expandHome(process.env.CODEX_HOME || "~/.codex"));
 }

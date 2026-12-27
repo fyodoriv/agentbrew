@@ -38,7 +38,7 @@ import type { AgentBrewState, AgentConfig, SkillFeature, SkillSourceDir, Source,
 import { AGENT_DEFINITIONS, DEFAULT_SUPPORTED_SKILL_FEATURES, VENDOR_NEUTRAL_SKILLS_DIR } from "../types.js";
 import { dormantCatalogOwnerPaths } from "../update-owner-preservation.js";
 import { expandHome } from "../utils.js";
-import { syncCodexBudget } from "./codex-skill-inventory.js";
+import { codexHome, syncCodexBudget } from "./codex-skill-inventory.js";
 import { protectedLocalSkillPaths, reconcileLocalSkillLinks } from "./local-skill-links.js";
 import { type NameClash, warnNameClashes } from "./name-clashes.js";
 import { getOrcaCodexHomes } from "./orca-codex-homes.js";
@@ -869,19 +869,20 @@ function resolveDetectedAgents(
   stateAgents: Array<{ name: string; detected: boolean }>,
 ): Omit<AgentConfig, "detected">[] {
   const detectedNames = new Set(stateAgents.filter((a) => a.detected).map((a) => a.name));
-  if (detectedNames.size > 0) {
-    return AGENT_DEFINITIONS.filter((agent) => detectedNames.has(agent.name));
+  const selected = AGENT_DEFINITIONS.filter((agent) =>
+    detectedNames.size > 0 ? detectedNames.has(agent.name) : existsSync(dirname(expandHome(agent.skillsDir))),
+  );
+  if (process.env.CODEX_HOME && !selected.some((agent) => agent.name === "codex") && existsSync(codexHome())) {
+    const codex = AGENT_DEFINITIONS.find((agent) => agent.name === "codex");
+    if (codex) selected.push({ ...codex, skillsDir: join(codexHome(), "skills") });
   }
-  return AGENT_DEFINITIONS.filter((agent) => {
-    const parentDir = join(expandHome(agent.skillsDir), "..");
-    return existsSync(parentDir);
-  });
+  return selected;
 }
 
 /** Carve-out: shared (one DeployTarget per detected carve-out + the optional
  *  vendor-neutral `~/.agents/skills/` superset target — declares all features
  *  supported so nothing is needlessly skipped at the symlink-fan-out layer). */
-function buildDeployTargets(
+export function buildDeployTargets(
   filteredAgents: Omit<AgentConfig, "detected">[],
   vendorNeutralEnabled: boolean,
 ): DeployTarget[] {
@@ -893,7 +894,14 @@ function buildDeployTargets(
   }));
   const codex = filteredAgents.find((agent) => agent.name === "codex");
   if (codex) {
-    for (const { path, label } of getOrcaCodexHomes()) {
+    const key = (path: string) => (existsSync(path) ? realpathSync(path) : resolve(path));
+    const seen = new Set([key(dirname(expandHome(codex.skillsDir)))]);
+    const homes = getOrcaCodexHomes();
+    if (process.env.CODEX_HOME) homes.push({ path: codexHome(), label: "codex (active)" });
+    for (const { path, label } of homes) {
+      const id = key(path);
+      if (seen.has(id)) continue;
+      seen.add(id);
       const skillsDir = join(path, "skills");
       const stat = lstatSync(skillsDir, { throwIfNoEntry: false });
       if (stat && !stat.isDirectory()) continue;

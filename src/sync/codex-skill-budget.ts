@@ -24,9 +24,9 @@ export function previousSettings(text: string) {
   const owned = new Set<string>();
   const comments = new Set(parseTOML(text).comments.map((c) => c.range[0]));
   const clean = text.replace(
-    /^# agentbrew skill: ".*"\r?\n\[\[skills\.config\]\]\r?\npath = (".*")\r?\nenabled = false\r?\n/gm,
-    (block, path, offset) => {
-      if (!comments.has(offset)) return block;
+    /^# agentbrew skill: ".*"\r?\n# original path: (".*")\r?\n\[\[skills\.config\]\]\r?\npath = (".*")\r?\nenabled = false\r?\n/gm,
+    (block, originalPath, path, offset) => {
+      if (originalPath !== path || !comments.has(offset)) return block;
       owned.add(JSON.parse(path));
       return "";
     },
@@ -78,6 +78,7 @@ export function planCodexBudget(original: string, inventory: CodexSkill[], pins:
     if (text && !text.endsWith("\n")) text += eol;
     text += [
       `# agentbrew skill: ${JSON.stringify(skill.name)}`,
+      `# original path: ${JSON.stringify(skill.path)}`,
       "[[skills.config]]",
       `path = ${JSON.stringify(skill.path)}`,
       "enabled = false",

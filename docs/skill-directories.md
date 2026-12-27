@@ -43,6 +43,10 @@ Sync sets `features.omit_skill_descriptions = false` when unset. It adds marked
 `[[skills.config]]` entries for duplicate and surplus skill files. These switches
 disable direct invocation. Plugin files stay in place. Ask `$agentbrew-find-skill`
 for the exact name or run `agentbrew doctor --find <name>` to locate its instructions.
+Sync includes the active `CODEX_HOME` and skips aliases of a directory it already
+handles. Agentbrew locks each config while applying skill, model or MCP edits.
+The lock file stays beside the config. Closing the descriptor releases the lock.
+If you edit a generated path, sync keeps that entry as yours.
 Hand-written choices win, even when they prevent the list from fitting.
 Run `agentbrew doctor` to check a fresh session and `agentbrew sync` to repair it.
 Use a Codex version with `app-server` skill discovery and `debug prompt-input`.

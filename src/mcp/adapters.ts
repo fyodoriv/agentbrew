@@ -1,8 +1,8 @@
 // Pattern: Adapter (Gamma et al. 1994, Design Patterns). See VISION.md "Pattern conformance index".
-import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { sync as writeFileSync } from "write-file-atomic";
+import { withCodexConfigLock } from "../core/codex-config-lock.js";
 import { contentHash } from "../manifest.js";
 import { missingMemoryToolRules } from "../memory/codex-tool-policy.js";
 import { MEMORY_MCP_URL } from "../memory/constants.js";
@@ -562,16 +562,17 @@ class TomlAdapter extends JsonAdapter {
     changes: Map<string, JsonEntry | undefined>,
     headerReceipts?: CodexHeaderReceipts,
   ): void {
-    const text = this.readText(configPath);
-    const receipts = headerReceipts ?? readTomlHeaderReceipts(text);
-    for (const [name, entry] of changes) {
-      if (receipts && !entry?.url) delete receipts[name];
-    }
-    const edited = changes.size > 0 ? editTomlServers(text, mcpKey, changes) : text;
-    const next = receipts ? writeTomlHeaderReceipts(edited, receipts) : edited;
-    if (text === next) return;
-    mkdirSync(dirname(configPath), { recursive: true });
-    writeFileSync(configPath, next, { encoding: "utf-8", mode: existsSync(configPath) ? undefined : 0o600 });
+    withCodexConfigLock(configPath, () => {
+      const text = this.readText(configPath);
+      const receipts = headerReceipts ?? readTomlHeaderReceipts(text);
+      for (const [name, entry] of changes) {
+        if (receipts && !entry?.url) delete receipts[name];
+      }
+      const edited = changes.size > 0 ? editTomlServers(text, mcpKey, changes) : text;
+      const next = receipts ? writeTomlHeaderReceipts(edited, receipts) : edited;
+      if (text === next) return;
+      writeFileSync(configPath, next, { encoding: "utf-8", mode: existsSync(configPath) ? undefined : 0o600 });
+    });
   }
 
   override toEntry(server: McpServer, agentName: string): Record<string, unknown> {

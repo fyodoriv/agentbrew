@@ -6,6 +6,11 @@ import { makeMcpAgentDef } from "../test-utils/mcp-fixtures.js";
 import type { AgentBrewState, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 
+// The in-memory filesystem has no descriptors. The Codex budget test exercises the process lock.
+vi.mock("../core/codex-config-lock.js", () => ({
+  withCodexConfigLock: (_path: string, update: () => unknown) => update(),
+}));
+
 vi.mock("node:fs", () => ({
   existsSync: vi.fn(),
   mkdirSync: vi.fn(),

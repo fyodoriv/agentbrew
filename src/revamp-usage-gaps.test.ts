@@ -159,6 +159,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     for (const file of [
       "usage-gaps.sh",
       "memory-at-start.py",
+      "resident-workers.py",
       "tool-failures.py",
       "skill-retirement.py",
       "viewer-outcomes.py",
@@ -235,7 +236,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       ...(which("rg") ? {} : { rg: 'exec grep -E "$@"' }),
       "dotfiles-load-sampler": "echo 'last 336h: 16000 rows'; echo 'overload rows (load1 > 20): 100'",
       agentsview: `echo '{"findings":null}'`,
-      orca: `echo '{"result":{"worktrees":[{"agents":[]}]}}'`,
+      orca: `echo '{"result":{"truncated":false,"worktrees":[{"agents":[],"worktreeId":"w","sessions":[]}],"unattributedTerminalCount":0,"processMemoryMetric":"footprint"}}'`,
       gh: "for i in $(seq 20); do echo 1; done",
     });
     if (which("rg")) symlinkSync(which("rg"), join(bin, "rg"));
@@ -588,6 +589,64 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         expect(result.rows.get(id)?.[5], id).toBe("not readable");
     } finally {
       cpSync(`${db}.saved`, db);
+    }
+  });
+
+  it("counts only resident stale workers in G14 and completed compactions in G05", () => {
+    const stub = join(bin, "orca");
+    const before = readFileSync(stub, "utf-8");
+    const db = join(home, ".agentsview/sessions.db");
+    const done = { state: "done", stateStartedAt: Date.now() - 25 * 3600_000 };
+    const agents = [
+      { ...done, orcaSessionId: "live", structuredHostOwned: true },
+      { ...done, paneKey: "asleep" },
+      { ...done, paneKey: "recent", stateStartedAt: Date.now() },
+      { ...done, paneKey: "busy", state: "working" },
+    ];
+    const worker = { worktreeId: "w", path: "repo/sprint-test", cliCreated: true, agents };
+    const worktrees = [
+      worker,
+      { ...worker, cliCreated: false, worktreeId: "personal" },
+      { ...worker, path: "repo/other", worktreeId: "other" },
+    ];
+    const snapshot = {
+      processMemoryMetric: "footprint",
+      unattributedTerminalCount: 0,
+      worktrees: worktrees.map(({ worktreeId }) => ({
+        worktreeId,
+        chats: [{ agentSessionId: "live", memory: 1024 }],
+        sessions: ["recent", "busy"].map((paneKey) => ({ paneKey, memory: 256 })),
+      })),
+    };
+    const install = () =>
+      writeFileSync(
+        stub,
+        `#!/bin/bash
+if [ "$1" = diagnostics ]; then
+  echo '${JSON.stringify({ result: snapshot })}'
+else
+  echo '${JSON.stringify({ result: { truncated: false, worktrees } })}'
+fi\n`,
+      );
+    try {
+      execFileSync("sqlite3", [db, "update sessions set compaction_count=5 where id='c1'"]);
+      install();
+      const { rows } = run(root, home, bin);
+      expect(rows.get("G05")?.[2]).toBe("1");
+      expect(rows.get("G14")?.[2]).toBe("1");
+      snapshot.worktrees[0].chats[0].memory = 0;
+      install();
+      expect(run(root, home, bin).rows.get("G14")?.slice(1, 3)).toEqual(["closed", "0"]);
+      snapshot.worktrees[0].chats[0].memory = 1024;
+      snapshot.worktrees[0].sessions.push({ paneKey: "asleep", memory: 256 });
+      install();
+      expect(run(root, home, bin).rows.get("G14")?.[2]).toBe("2");
+      snapshot.unattributedTerminalCount = 1;
+      install();
+      expect(run(root, home, bin).rows.get("G14")?.[5]).toBe("not readable");
+    } finally {
+      writeFileSync(stub, before);
+      execFileSync("sqlite3", [db, "update sessions set compaction_count=0 where id='c1'"]);
     }
   });
 

@@ -57,10 +57,11 @@ RESULT="$(hook_python -S "$__HOOK_LIB_DIR/detached-start.py" <<<"$CMD" 2>/dev/nu
 case "$RESULT" in
   none) verdict_allow "$HOOK_ID" "no detach" ;;
   watched) verdict_allow "$HOOK_ID" "checks the child in the same call" ;;
+  misplaced) WHY='the watch is too early or in another shell. For a short background job, put the wait after the launch in the same shell, immediately after &: wait "$!"' ;;
   detached) WHY="this starts a detached process with no watch, so a refused or dead start looks like success" ;;
   *) WHY="cannot tell whether a quoted \`&\` or \`nohup\` here runs as code. If it is only text, write it to a file with the Write tool and pass the file. If it is a start" ;;
 esac
-verdict_block "$HOOK_ID" "$WHY.
-For one job, remove nohup, setsid, disown and the final & from the shell command. Set run_in_background on the Bash tool itself.
+verdict_block "$HOOK_ID" "Nothing in this call ran: $WHY.
+Run any setup separately first. For one job, remove nohup, setsid, disown, coproc and the final & from the shell command. Set run_in_background on the Bash tool itself.
 Example Bash input: {\"command\":\"job >job.log 2>&1\",\"run_in_background\":true}
 Replace job and job.log with your command and log file. For parallel jobs in one call, use \`a & b & wait\`. For a server this call uses, use \`cmd >log 2>&1 & pid=\$!; sleep 3; kill -0 \$pid && tail -5 log\`. Confirm a PID, lock or log line before reporting that the process started."

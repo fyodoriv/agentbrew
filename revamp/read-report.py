@@ -64,7 +64,7 @@ DASHBOARD_ROWS = (
     ("viewers_answer", "Viewers answer"),
     ("open_gaps", "Open usage gaps"),
     ("new_secret_findings", "New secret findings"),
-    ("stale_finished_chats", "Finished chats open over 24 h"),
+    ("stale_finished_chats", "Resident workers done for over 24 h"),
     ("tokens_per_merged_pr", "Tokens per merged PR (7 days)"),
 )
 VIEWERS = {1: "yes", 0: "no"}

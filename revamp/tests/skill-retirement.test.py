@@ -23,10 +23,10 @@ class RetirementTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.executescript("""
             create table sessions(id text, started_at text);
-            create table tool_calls(session_id text, skill_name text);
-            create table messages(session_id text, role text, content text, timestamp text);
+            create table tool_calls(session_id text, skill_name text, message_id integer);
+            create table messages(session_id text, role text, content text, timestamp text, id integer);
             insert into sessions values ('old','2026-11-26T10:00:00Z'), ('fresh','2026-12-26T10:00:00Z');
-            insert into tool_calls values ('old','retire-me'), ('fresh','plugin:keep-used');
+            insert into tool_calls values ('old','retire-me',null), ('fresh','plugin:keep-used',null);
         """)
 
     def command(self, *args):
@@ -52,6 +52,17 @@ class RetirementTest(unittest.TestCase):
         (skills / "broken").symlink_to(self.home / "gone", target_is_directory=True)
         config = self.home / ".config/agentbrew"
         config.mkdir(parents=True)
+        for name in ["staged-fixture", "shared-fixture", "foreign-alias"]:
+            staged = config / "installed-skills" / name
+            staged.mkdir(parents=True)
+            (staged / "SKILL.md").touch()
+            source = staged
+            if name != "staged-fixture":
+                shared_root = ".agents/skills" if name == "shared-fixture" else "unowned-aliases"
+                source = self.home / shared_root / name
+                source.parent.mkdir(parents=True)
+                source.symlink_to(staged, target_is_directory=True)
+            (skills / name).symlink_to(source, target_is_directory=True)
         (config / "manifest.json").write_text(json.dumps({"localSkillLinks": receipts}))
         self.keep = self.home / "keep.txt"
         self.keep.write_text("keep-guard\n")
@@ -61,10 +72,12 @@ class RetirementTest(unittest.TestCase):
         result = self.command("plan", "--keep-file", str(self.keep))
         self.assertEqual(result.returncode, 0, result.stderr)
         plan = json.loads(result.stdout)
-        self.assertEqual(plan["skillsOff"], {"retire-me": "no use in 28 days"})
-        self.assertEqual(plan["baseline"], {"installed": 5, "unused": 4, "percent": 80})
-        self.assertEqual(plan["projected"], {"installed": 4, "unused": 3, "percent": 75})
-        self.assertEqual(self.command("baseline").stdout.strip(), "80 1")
+        self.assertEqual(plan["skillsOff"], {
+            name: "no use in 28 days" for name in ["retire-me", "shared-fixture", "staged-fixture"]
+        })
+        self.assertEqual(plan["baseline"], {"installed": 8, "unused": 7, "percent": 87.5})
+        self.assertEqual(plan["projected"], {"installed": 5, "unused": 4, "percent": 80})
+        self.assertEqual(self.command("baseline").stdout.strip(), "87.5 1")
 
     def test_stale_or_empty_sources_do_not_read_as_zero(self):
         self.inventory()
@@ -81,18 +94,17 @@ class RetirementTest(unittest.TestCase):
         return json.loads(result.stdout)
 
     def test_audit_waits_for_full_window_and_ignores_pre_rollout_and_other_skills(self):
-        self.db.execute("insert into messages values ('old','user','/retire-me private text','2026-12-01T10:00:00Z')")
-        self.db.execute("insert into messages values ('fresh','user','/retire-me-longer private text','2026-12-26T10:00:00Z')")
+        self.db.execute("insert into messages values ('old','user','/retire-me private text','2026-12-01T10:00:00Z',1)")
+        self.db.execute("insert into messages values ('fresh','user','/retire-me-longer private text','2026-12-26T10:00:00Z',2)")
         self.assertEqual(self.audit("2026-12-14T10:00:00Z")["status"], "monitoring")
         self.assertEqual(self.audit("2026-12-12T10:00:00Z"), {"status": "passed", "requests": {}})
 
     def test_audit_counts_named_requests_and_reports_pivot_without_chat_text(self):
         self.db.executescript("""
-            insert into sessions values ('after','2026-12-24T10:00:00Z');
-            insert into tool_calls values ('fresh','plugin:retire-me');
-            insert into messages values ('fresh','user','/retire-me private text','2026-12-26T10:00:00Z');
-            insert into messages values ('after','user','/retire-me another private value','2026-12-24T10:00:00Z');
-            insert into messages values ('after','assistant','/retire-me','2026-12-24T10:01:00Z');
+            insert into tool_calls values ('fresh','plugin:retire-me',null), ('old','retire-me',3);
+            insert into messages values ('fresh','user','/retire-me private text','2026-12-26T10:00:00Z',1);
+            insert into messages values ('old','assistant','private tool call','2026-12-24T10:01:00Z',3);
+            insert into messages values ('fresh','assistant','/retire-me','2026-12-26T10:01:00Z',4);
         """)
         audit = self.audit("2026-12-12T10:00:00Z")
         self.assertEqual(audit, {"status": "pivot", "requests": {"retire-me": 2}})

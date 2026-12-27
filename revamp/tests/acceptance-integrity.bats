@@ -541,6 +541,11 @@ cat "$T/tap"; exit ${1:-1}
 EOF
 }
 
+@test "skill retirement uses synthetic receipts and request history" {
+  run python3 -I "$REAL_DIR/tests/skill-retirement.test.py"
+  [ "$status" -eq 0 ]
+}
+
 @test "runner integrity: missing bats exits non-zero and keeps the old verdicts" {
   echo keep >"$T/out.tsv"
   run bash "$REAL_DIR/run.sh" "$T/out.tsv"

@@ -1,4 +1,5 @@
-//! Transcript scans for the four Stop hooks that read one.
+//! Transcript scans for three of the Stop hooks that read one, and the row
+//! readers that `retry.rs` shares with them.
 //!
 //! Each scan answers one question: can the hook script find anything in this
 //! session transcript? `true` means "it cannot", and the front may then give
@@ -10,12 +11,12 @@
 use crate::json::{self, Value};
 
 /// Rows of a session file that are not blank, first to last.
-fn lines(text: &[u8]) -> impl DoubleEndedIterator<Item = &[u8]> {
+pub(crate) fn lines(text: &[u8]) -> impl DoubleEndedIterator<Item = &[u8]> {
     // Only the blanks that `jq` skips: a form feed is not one of them.
     text.split(|&b| b == b'\n').filter(|line| !line.iter().all(|b| matches!(b, b' ' | b'\t' | b'\r')))
 }
 
-fn holds(line: &[u8], word: &str) -> bool {
+pub(crate) fn holds(line: &[u8], word: &str) -> bool {
     line.windows(word.len()).any(|window| window == word.as_bytes())
 }
 
@@ -25,7 +26,7 @@ fn may_name(line: &[u8], words: &[&str]) -> bool {
     holds(line, "\\u00") || words.iter().any(|word| holds(line, word))
 }
 
-fn text(value: Option<&Value>) -> Option<&str> {
+pub(crate) fn text(value: Option<&Value>) -> Option<&str> {
     match value {
         Some(Value::Str(text)) => Some(text),
         _ => None,
@@ -33,7 +34,7 @@ fn text(value: Option<&Value>) -> Option<&str> {
 }
 
 /// `jq`'s `x // false`: anything but a missing value, `null` and `false`.
-fn truthy(value: Option<&Value>) -> bool {
+pub(crate) fn truthy(value: Option<&Value>) -> bool {
     !matches!(value, None | Some(Value::Null | Value::Bool(false)))
 }
 
@@ -56,11 +57,11 @@ fn any_blocks(row: &Value) -> impl Iterator<Item = &Value> {
 }
 
 /// `blocks` of `lib/transcript-rows.jq`: the items of a turn row.
-fn blocks(row: &Value) -> impl Iterator<Item = &Value> {
+pub(crate) fn blocks(row: &Value) -> impl Iterator<Item = &Value> {
     any_blocks(row).filter(|_| is_turn_row(row))
 }
 
-fn kind(block: &Value) -> &str {
+pub(crate) fn kind(block: &Value) -> &str {
     text(block.get("type")).unwrap_or("")
 }
 
@@ -85,7 +86,7 @@ fn is_host_row(row: &Value) -> bool {
 }
 
 /// `starts_turn`: a message from the person.
-fn starts_turn(row: &Value) -> bool {
+pub(crate) fn starts_turn(row: &Value) -> bool {
     if text(row.get("type")) != Some("user") || truthy(row.get("isMeta")) || is_host_row(row) {
         return false;
     }
@@ -121,7 +122,7 @@ fn is_code_path(path: &str) -> bool {
 }
 
 /// A user row whose `message` is not an object. The script's `jq` fails on it.
-fn breaks_turn_reader(row: &Value) -> bool {
+pub(crate) fn breaks_turn_reader(row: &Value) -> bool {
     text(row.get("type")) == Some("user") && !matches!(row.get("message"), None | Some(Value::Null | Value::Object(_)))
 }
 
@@ -150,33 +151,6 @@ pub fn no_code_edit_this_turn(transcript: &[u8]) -> bool {
     // that can hold a text `message`.
     rows.filter(|line| holds(line, "\"message\":\"") || holds(line, "\"message\": \""))
         .all(|line| json::parse(line).is_some_and(|row| !breaks_turn_reader(&row)))
-}
-
-/// The texts that mark a failed MCP call in `retry-failed-before-stop.jq`.
-const UNREACHABLE: [&str; 4] = ["not connected", "timed out", "econnrefused", "connection refused"];
-
-/// The text of a tool result, as the script's `text` function joins it.
-fn result_text(content: Option<&Value>) -> String {
-    match content {
-        Some(Value::Str(said)) => said.clone(),
-        Some(Value::Array(items)) => {
-            items.iter().map(|item| text(item.get("text")).unwrap_or("")).collect::<Vec<_>>().join(" ")
-        }
-        _ => String::new(),
-    }
-}
-
-/// retry-failed-before-stop: no tool result of this turn can count as failed.
-pub fn no_failed_call_this_turn(transcript: &[u8]) -> bool {
-    // The script reads only the rows that hold these bytes.
-    let mut rows = lines(transcript).rev().filter(|line| holds(line, "\"message\""));
-    turn_is(&mut rows, |row| {
-        blocks(row).filter(|block| kind(block) == "tool_result").all(|block| {
-            // The `i` flag of the script's pattern also reads U+017F as `s`.
-            let said = result_text(block.get("content")).replace('\u{17f}', "s").to_ascii_lowercase();
-            !truthy(block.get("is_error")) && !UNREACHABLE.iter().any(|mark| said.contains(mark))
-        })
-    })
 }
 
 /// The Bash commands of one row. `None` when one is not a string.
@@ -322,7 +296,7 @@ mod tests {
     fn an_empty_transcript_holds_nothing() {
         // A form feed is not a blank for `jq`.
         assert!(!no_owner_review_open(b"\x0c\n"));
-        for scan in [no_code_edit_this_turn, no_failed_call_this_turn, no_pr_command, no_owner_review_open] {
+        for scan in [no_code_edit_this_turn, no_pr_command, no_owner_review_open] {
             assert!(scan(b""));
             assert!(scan(b"\n \n"));
             assert!(!scan(b"{\"message\":1,\"name\":\"Bash\"\n"), "a half-written row");
@@ -347,32 +321,6 @@ mod tests {
         ] {
             assert!(!no_code_edit_this_turn(&file(&[user("go"), edit.clone(), host.clone()])), "{host}");
         }
-    }
-
-    #[test]
-    fn a_result_that_may_have_failed_is_left_to_the_script() {
-        let turn = |row: String| file(&[user("go"), bash("ls"), row]);
-        assert!(no_failed_call_this_turn(&turn(result("", "ok"))));
-        assert!(no_failed_call_this_turn(&turn(result(r#","is_error":false"#, "ok"))));
-        assert!(!no_failed_call_this_turn(&turn(result(r#","is_error":true"#, "boom"))));
-        assert!(!no_failed_call_this_turn(&turn(result("", "Connection Refused"))));
-        assert!(!no_failed_call_this_turn(&turn(result("", "not connected"))));
-        assert!(no_failed_call_this_turn(&file(&[result(r#","is_error":true"#, "old"), user("next")])));
-    }
-
-    #[test]
-    fn each_mark_of_an_unreachable_server_counts() {
-        for said in ["Request Timed Out", "connect ECONNREFUSED", "econnrefu\u{17f}ed", "connection refu\u{17f}ed"] {
-            assert!(!no_failed_call_this_turn(&file(&[user("go"), result("", said)])), "{said}");
-        }
-    }
-
-    #[test]
-    fn a_row_without_the_message_key_starts_no_turn_for_retry() {
-        let escaped = user("next").replace("\"message\"", "\"mess\\u0061ge\"");
-        let failed = result(r#","is_error":true"#, "boom");
-        let rows = [user("go"), bash("false"), failed, escaped, says("Done.")];
-        assert!(!no_failed_call_this_turn(&file(&rows)));
     }
 
     #[test]

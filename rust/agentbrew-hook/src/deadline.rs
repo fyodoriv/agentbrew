@@ -275,6 +275,7 @@ fn report(late: &str, ids: &[String], event: &[u8], limit: &Limit) -> ExitCode {
             event: EVENT.to_string(),
             session: text_field(event, "session_id"),
             log: true,
+            block: None,
         },
     );
     if refuse {

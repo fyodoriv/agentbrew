@@ -705,7 +705,7 @@ fn a_doubtful_failed_call_reaches_the_script() {
     fs::write(&table, "hook\tsince\tuntil\nretry-failed-before-stop\t2026-01-01\t2099-01-01\n").unwrap();
     let report_only = [("HOOK_REPORT_ONLY_FILE", table.to_str().unwrap())];
     let plain_failure = [tool_use("Bash", r#"{"command":"make"}"#), failed.clone()];
-    let cases: [(&[String], &[(&str, &str)]); 2] = [(&twice, &[]), (&plain_failure, &report_only)];
+    let cases = [(&twice[..], &[][..]), (&plain_failure[..], &report_only[..])];
     for (n, (turn, env)) in cases.into_iter().enumerate() {
         let rows: Vec<String> = std::iter::once(go.clone()).chain(turn.iter().cloned()).collect();
         let scratch = Scratch::new();
@@ -715,6 +715,18 @@ fn a_doubtful_failed_call_reaches_the_script() {
         assert!(answer.rows.is_empty() && answer.stdout.is_empty(), "{n}: {answer:?}");
         assert_eq!(reported(&scratch), "", "{n}");
     }
+    // The group runner prints nothing: the dispatcher asks the front again.
+    let rows: Vec<String> = std::iter::once(go).chain(plain_failure).collect();
+    let scratch = Scratch::new();
+    let event = stop_on(&scratch, "group.jsonl", &rows);
+    let mut command = Command::new(BIN);
+    command.args(["run-group", "retry-failed-before-stop"]);
+    let dir = checks_dir();
+    let env = [("AGENTBREW_HOOK_NATIVE", "only"), ("AGENTBREW_HOOK_SCRIPTS_DIR", dir.to_str().unwrap())];
+    let answer = run(command, &scratch, "group.jsonl.log", &env, event.as_bytes());
+    assert_eq!(answer.code, Some(UNDECIDED), "{answer:?}");
+    assert!(answer.rows.is_empty() && answer.stdout.is_empty(), "{answer:?}");
+    assert_eq!(reported(&scratch), "");
 }
 
 /// Blank rows do not change a scan, so only the size sends this one to the script.

@@ -1,8 +1,9 @@
 //! `agentbrew-hook run-group <id>...`: one dispatcher group, native first.
 //!
-//! The fronts answer the leading checks of the group in this process. A front
-//! only allows or bypasses, prints nothing and exits 0, so such a check needs
-//! nothing else. From the first check that needs its script, `dispatch.sh`
+//! The fronts answer the leading checks of the group in this process. An allow
+//! or a bypass prints nothing and exits 0, so such a check needs nothing else.
+//! A block goes to the dispatcher, which asks the front again and merges what
+//! it prints. From the first check that needs its script, `dispatch.sh`
 //! runs the rest, with this binary as its `--front`. So the order, the first
 //! block, the merged output and rewritten input stay the dispatcher's own.
 //! Contract: docs/hook-protocol.md "Native group runner".
@@ -25,7 +26,7 @@ fn answered(dir: &Path, ids: &[String], event: &[u8]) -> usize {
             let script = crate::script_path(dir, id);
             fronts::find(id)
                 .and_then(|front| native::ready(front, &script, env).map(|log| (front, log)))
-                .is_some_and(|(front, log)| native::answer(front, event, env, &log))
+                .is_some_and(|(front, log)| native::answer(front, event, env, &log, false))
         })
         .count()
 }

@@ -8,7 +8,8 @@
 # The binary's native front gets the event first. When the front steps aside
 # (exit 75), the hook script runs as if this file was not here. When the front
 # answers, the hook script runs too, and the two results must be the same:
-# exit code, stdout, stderr and decision-log rows (the timestamp apart). The
+# exit code, stdout, stderr, decision-log rows (the timestamp apart) and, for
+# retry-failed-before-stop, the state folder. The
 # caller always gets the result of the hook script.
 #
 # A fixture can empty PATH, so each tool has its full path. The files in the
@@ -28,8 +29,21 @@ run="$state/$$"
 : >"$run.nlog"
 : >"$run.rlog"
 
-AGENTBREW_HOOK_NATIVE=only AGENTBREW_HOOK_SCRIPTS_DIR="${real%/*}" HOOK_DECISIONS_LOG="$run.nlog" \
-  "$binary" run "$id" <"$run.in" >"$run.nout" 2>"$run.nerr"
+# The front of retry-failed-before-stop writes the calls it reports, and the
+# script must not read them. So the front gets a copy of that state folder.
+xdg="${XDG_STATE_HOME:-${HOME:-}/.local/state}"
+native_xdg="$xdg"
+if [ "$id" = retry-failed-before-stop ]; then
+  native_xdg="$run.state"
+  /bin/mkdir -p "$native_xdg/agentbrew"
+  [ ! -d "$xdg/agentbrew/$id" ] || /bin/cp -R "$xdg/agentbrew/$id" "$native_xdg/agentbrew/"
+fi
+
+(
+  [ "$native_xdg" = "$xdg" ] || export XDG_STATE_HOME="$native_xdg"
+  AGENTBREW_HOOK_NATIVE=only AGENTBREW_HOOK_SCRIPTS_DIR="${real%/*}" HOOK_DECISIONS_LOG="$run.nlog" \
+    exec "$binary" run "$id" <"$run.in" >"$run.nout" 2>"$run.nerr"
+)
 native_code=$?
 echo "$id" >>"$state/events"
 
@@ -57,6 +71,12 @@ for stream in out err; do
   fi
 done
 [ "$(rows "$run.nlog")" = "$(rows "$run.rlog")" ] || same=0
+if [ "$native_xdg" != "$xdg" ]; then
+  # Both must leave the same state, or none.
+  if [ -d "$xdg/agentbrew/$id" ] || [ -d "$native_xdg/agentbrew/$id" ]; then
+    /usr/bin/diff -r "$xdg/agentbrew/$id" "$native_xdg/agentbrew/$id" >/dev/null 2>&1 || same=0
+  fi
+fi
 
 if [ "$same" = 0 ]; then
   {

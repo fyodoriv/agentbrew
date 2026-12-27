@@ -356,7 +356,8 @@ Each is built by its milestone; until then the row is red.
 - X12: `new-project/scripts/scaffold.sh` must call `copier copy`. The check runs it with a recording `copier`.
 - X17: `dotfiles-doctor --module chezmoi --json` must run `chezmoi verify` and report its failure (`REVAMP_DOCTOR_CMD`).
 - X16: `gitleaks` with `dotfiles/.gitleaks.toml` (`REVAMP_GITLEAKS_CONFIG`) must pass clean text and catch a made-up token. The identity gate stays ours: `oss_readiness_scan_internal_refs` in `dotfiles/lib/oss-readiness.sh` must pass clean text and catch a made-up private name. The check never reads the real pattern file.
-- X26: `REVAMP_MEMORY_SERVICE_SRC` points at the pinned mcp-memory-service source; its macOS installer must run `--help`, and `agentbrew memory doctor` must pass. Unset is incomplete.
+- X08 accepts the mapped arguments directly or after the matching tracked dotfiles launcher in `launchagents/bin`. Its only lines must be `#!/bin/sh` and `exec "$@"`. Snapshot comparisons stay exact.
+- X26 uses `REVAMP_MEMORY_SERVICE_SRC` or looks under `${XDG_CACHE_HOME:-$HOME/.cache}/agentbrew/revamp-src/mcp-memory-service-<version>` for the pin in `src/memory/constants.ts`. A missing checkout gives the clone command and marks the check incomplete. The check never downloads it. The macOS installer must run `--help` and `agentbrew memory doctor` must pass.
 
 ### Publish the S20 report
 

@@ -766,6 +766,16 @@ need_snapshot() {
   grep -q . "$LAUNCHD_SNAPSHOT" || { incomplete "the LaunchAgent snapshot from before M7 is empty"; return; }
 }
 
+# Only the named dotfiles launcher may precede the exact mapped arguments.
+job_args_match() { # label actual expected
+  [ "$2" = "$3" ] && return 0
+  local name="${1#com.}" rel
+  rel="launchagents/bin/${name//./-}"
+  [ "$2" = "$(jq -c --arg start "$DOTFILES/$rel" '[$start] + .' <<<"$3")" ] || return 1
+  [ -f "$DOTFILES/$rel" ] && [ ! -L "$DOTFILES/$rel" ] && tracked "$DOTFILES" "$rel" &&
+    printf '%s\n' '#!/bin/sh' 'exec "$@"' | cmp -s - "$DOTFILES/$rel"
+}
+
 # The job definition on disk: the plist exists, with these watched paths and exactly
 # these arguments. A disabled job is checked this way too, without being started.
 job_defined() { # label paths args
@@ -777,14 +787,14 @@ job_defined() { # label paths args
   [ "$got" = "$(tr '|' '\n' <<<"$paths" | sort | paste -sd '|' -)" ] \
     || { red "$label: watched paths are '${got:-none}', expected '$paths'"; return; }
   got="$(plist_args "$plist")"
-  [ "$got" = "$want" ] || { red "$label: the plist runs ${got:-nothing}, expected $want"; return; }
+  job_args_match "$label" "$got" "$want" || { red "$label: the plist runs ${got:-nothing}, expected $want"; return; }
 }
 
 job_matches() { # label paths args -> the plist, its watched paths and the live arguments match
   local live want
   job_defined "$@" || return
   want="$(map_args "$3")"; live="$(launchd_live_args "$1")"
-  [ "$live" = "$want" ] || { red "$1: launchd runs ${live:-nothing}, expected $want"; return; }
+  job_args_match "$1" "$live" "$want" || { red "$1: launchd runs ${live:-nothing}, expected $want"; return; }
 }
 
 check_launchd_handover() {
@@ -1423,10 +1433,20 @@ check_topgrade_dispatch() {
 
 # -- X26: the upstream macOS installer imports and runs its help, and the daemon is healthy.
 check_memory_installer() {
-  [ -n "$MEMORY_SERVICE_SRC" ] || { incomplete "REVAMP_MEMORY_SERVICE_SRC (the pinned mcp-memory-service source) is not set"; return; }
-  local f="$MEMORY_SERVICE_SRC/scripts/installation/install_macos_service.py" out
+  local src="$MEMORY_SERVICE_SRC" version target out
+  if [ -z "$src" ]; then
+    version="$(sed -nE 's/^export const MEMORY_PINNED_SPEC = "mcp-memory-service\[sqlite\]==([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' "$AGENTBREW/src/memory/constants.ts")" &&
+      [ -n "$version" ] || { incomplete "cannot read MEMORY_PINNED_SPEC"; return; }
+    src="${XDG_CACHE_HOME:-$HOME/.cache}/agentbrew/revamp-src/mcp-memory-service-$version"
+    if [ ! -d "$src" ]; then
+      printf -v target '%q' "$src"
+      incomplete "Get the pinned source: git clone --depth 1 --branch v$version https://github.com/doobidoo/mcp-memory-service.git $target"
+      return
+    fi
+  fi
+  local f="$src/scripts/installation/install_macos_service.py"
   [ -r "$f" ] || { incomplete "no installer at $f"; return; }
-  out="$(cd "$MEMORY_SERVICE_SRC" && PYTHONPATH=. python3 "$f" --help 2>&1)" \
+  out="$(cd "$src" && PYTHONPATH=. python3 "$f" --help 2>&1)" \
     || { red "the macOS installer fails: $(last_line "$out")"; return; }
   ! grep -q 'No module named' <<<"$out" || { red "the macOS installer has a broken import"; return; }
   agentbrew memory doctor >/dev/null 2>&1 || { red "agentbrew memory doctor fails"; return; }

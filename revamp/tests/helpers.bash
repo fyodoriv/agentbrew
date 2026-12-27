@@ -161,6 +161,19 @@ incomplete() { echo "INCOMPLETE: $*" >&2; return 2; }
 missing() { red "$@"; }
 last_line() { printf '%s' "${1##*$'\n'}" | cut -c1-120; }
 
+# Read a producer to its end, check its status, then match. `producer | grep -q`
+# fails a match under pipefail, and `< <(producer)` hides a failed producer.
+# 0: a match. 1: no match. 2: the producer or grep failed.
+match_from() { # grep-args... :: producer...
+  local args=() out rc=0
+  while [ "$1" != :: ]; do args+=("$1"); shift; done
+  shift
+  out="$("$@")" || return 2
+  grep "${args[@]}" <<<"$out" || rc=$?
+  [ "$rc" -le 1 ] || rc=2
+  return "$rc"
+}
+
 # Run one story inside bats: print its lines so TAP carries the reason.
 check_story() {
   run "story_$1"
@@ -254,10 +267,10 @@ contribution_state() {
   out="$(gh pr view "$url" --json state,title,body,files,createdAt 2>&1)" || { echo "gh could not read $url: $(last_line "$out")"; return 2; }
   state="$(jq -r '.state // empty' <<<"$out" 2>/dev/null)"
   case "$state" in MERGED | CLOSED | OPEN) ;; *) echo "gh gave no PR state for $url"; return 2 ;; esac
-  grep -qiE -- "$feature" < <(jq -r '(.title // "") + " " + (.body // "")' <<<"$out") \
+  match_from -qiE -- "$feature" :: jq -r '(.title // "") + " " + (.body // "")' <<<"$out" \
     || { echo "$id: $url does not mention the feature ($feature)"; return 1; }
   jq -e '.files | type == "array"' <<<"$out" >/dev/null 2>&1 || { echo "gh gave no changed files for $url"; return 2; }
-  grep -qE -- "$paths" < <(jq -r '.files[].path // empty' <<<"$out") \
+  match_from -qE -- "$paths" :: jq -r '.files[].path // empty' <<<"$out" \
     || { echo "$id: $url changes no file that implements the feature (no path matches $paths)"; return 1; }
   [ "$state" = OPEN ] || { echo "$state"; return 0; }
   due="$(jq -r --argjson now "$STORY_NOW" --argjson d "$UPSTREAM_DEADLINE_DAYS" \
@@ -551,10 +564,19 @@ plist_fires_hourly() {
 }
 
 # -- X01: native git maintenance.
+# Every registered repo. git config exits 1 when there is none; any other status
+# is a failed read, so the caller stops before it changes a registration.
+maintenance_repos() { # [git config read flags]
+  local out rc=0
+  out="$(git config --global "$@" --get-all maintenance.repo 2>/dev/null)" || rc=$?
+  [ "$rc" -le 1 ] || { incomplete "cannot read the git maintenance registrations (git config exit $rc)"; return; }
+  printf '%s' "$out"
+}
+
 git_maintenance_registrations_ok() {
   local regs r want got line missing=""
-  regs="$(git config --global --includes --get-all maintenance.repo 2>/dev/null)" \
-    || { red "no repo is registered for git maintenance"; return; }
+  regs="$(maintenance_repos --includes)" || return
+  [ -n "$regs" ] || { red "no repo is registered for git maintenance"; return; }
   for r in "${TOOL_REPOS[@]}"; do
     want="$(cd "$r" 2>/dev/null && pwd -P)" || { incomplete "repo not found: $r"; return; }
     got=0
@@ -615,15 +637,18 @@ check_git_maintenance() {
 # with git_maintenance_add, which notes the registration as its own ("added" row).
 # The undo removes only those rows, so a repo that someone registered later stays.
 git_maintenance_record() {
-  local r
-  while IFS= read -r r; do [ -n "$r" ] && printf 'repo\t%s\n' "$r"; done < <(git config --global --get-all maintenance.repo 2>/dev/null)
+  local r regs
+  regs="$(maintenance_repos)" || return
+  while IFS= read -r r; do [ -n "$r" ] && printf 'repo\t%s\n' "$r"; done <<<"$regs"
   if [ -e "$HOME_DIR/Library/LaunchAgents/$GIT_SCHED_LABEL.plist" ]; then printf 'scheduler\tpresent\n'; else printf 'scheduler\tabsent\n'; fi
 }
 
 git_maintenance_add() { # record repo: register one repo for M8 and note it in the record
   [ -w "$1" ] || { incomplete "no writable git maintenance record at $1"; return; }
   # Already registered (before M8, or by someone else): not ours, so the undo keeps it.
-  ! grep -qxF "$2" < <(git config --global --get-all maintenance.repo 2>/dev/null) || return 0
+  local regs
+  regs="$(maintenance_repos)" || return
+  ! grep -qxF "$2" <<<"$regs" || return 0
   git config --global --add maintenance.repo "$2" || { red "cannot register $2 for git maintenance"; return; }
   printf 'added\t%s\n' "$2" >>"$1"
 }
@@ -636,10 +661,11 @@ git_maintenance_undo() { # record
   fi
   [ -r "$1" ] || { incomplete "no git maintenance record at $1"; return; }
   grep -q $'^scheduler\t' "$1" || { incomplete "the git maintenance record has no scheduler line"; return; }
-  local kind r
+  local kind r regs
   while IFS=$'\t' read -r kind r; do
     [ "$kind" = added ] && [ -n "$r" ] || continue
-    grep -qxF "$r" < <(git config --global --get-all maintenance.repo 2>/dev/null) || continue
+    regs="$(maintenance_repos)" || return
+    grep -qxF "$r" <<<"$regs" || continue
     git config --global --fixed-value --unset-all maintenance.repo "$r" \
       || { red "cannot remove the git maintenance registration M8 added: $r"; return; }
   done <"$1"
@@ -1224,13 +1250,14 @@ EOF
 # (Applications, the repos folder, Downloads). They must still be there.
 check_dock_tiles() {
   command -v defaults >/dev/null 2>&1 || { incomplete "defaults is not available"; return; }
-  local out f
+  local out f urls
   out="$(defaults read com.apple.dock persistent-others 2>&1)" || {
     grep -q 'does not exist' <<<"$out" || { incomplete "cannot read the Dock folder tiles: $(last_line "$out")"; return; }
     red "the Dock has no folder tiles"; return; }
+  urls="$(grep -F '_CFURLString' <<<"$out")" || [ $? -eq 1 ] || { incomplete "cannot search the Dock folder tiles"; return; }
   for f in "${DOCK_FOLDERS[@]}"; do
     f="${f/#\~/$HOME_DIR}"; f="${f%/}"
-    grep -qF -e "\"file://$f/\"" -e "\"file://$f\"" -e "\"$f/\"" -e "\"$f\"" < <(grep -F '_CFURLString' <<<"$out") \
+    grep -qF -e "\"file://$f/\"" -e "\"file://$f\"" -e "\"$f/\"" -e "\"$f\"" <<<"$urls" \
       || { red "the Dock has no folder tile for $f"; return; }
   done
 }
@@ -1279,7 +1306,9 @@ check_mas_exclusions() { # X14 after the topgrade change lands
   for id in "${MAS_EXCLUDED_IDS[@]}"; do
     grep -qx "$id" <<<"$vals" || { red "topgrade config does not exclude App Store id $id (outside comments)"; return; }
   done
-  ! grep -q 'dotfiles-mas-upgrade' < <(grep -v '^[[:space:]]*#' "$cfg") || { red "topgrade still calls dotfiles-mas-upgrade"; return; }
+  local active mas
+  active="$(grep -v '^[[:space:]]*#' "$cfg")" || [ $? -eq 1 ] || { incomplete "cannot read $cfg"; return; }
+  ! grep -q 'dotfiles-mas-upgrade' <<<"$active" || { red "topgrade still calls dotfiles-mas-upgrade"; return; }
   # Dry run of the mas step alone, with only the [mas] settings, in a scratch home.
   t="$(scratch)" || return; mkdir -p "$t/home/.config"
   python3 -I -c 'import sys, tomllib, json
@@ -1295,9 +1324,10 @@ print("\n".join(out))' "$cfg" >"$t/home/.config/topgrade.toml" 2>/dev/null || { 
   mkdir -p "$t/bin"; recording_mas "$t/bin"
   out="$(cd "$t" && env -u BASH_ENV -u ENV HOME="$t/home" PATH="$t/bin:$PATH" topgrade --dry-run --only mas --notify-end never --yes 2>&1)" || { red "topgrade dry run of the mas step failed"; return; }
   ! grep -qE 'mas upgrade[[:space:]]*$' <<<"$out" || { red "topgrade's mas step still upgrades every app"; return; }
-  grep -q 111111111 < <(grep -E 'mas upgrade' <<<"$out") || { red "topgrade's mas step did not dispatch the eligible app"; return; }
+  mas="$(grep -E 'mas upgrade' <<<"$out")" || [ $? -eq 1 ] || { incomplete "cannot search the topgrade dry run"; return; }
+  grep -q 111111111 <<<"$mas" || { red "topgrade's mas step did not dispatch the eligible app"; return; }
   for id in "${MAS_EXCLUDED_IDS[@]}"; do
-    ! grep -q "$id" < <(grep -E 'mas upgrade' <<<"$out") || { red "topgrade's mas step upgrades excluded id $id"; return; }
+    ! grep -q "$id" <<<"$mas" || { red "topgrade's mas step upgrades excluded id $id"; return; }
   done
 }
 
@@ -2045,7 +2075,10 @@ task_migration_ok() { # app repo -> 0 when every open task of the moved TASKS.md
   awk -F'\t' -v app="$app" '
     NF != 4 && !(app == "cashcast-public" && NF == 5 && $5 == "neutral") { exit 1 }
   ' <<<"$rows" || { red "$app has an invalid migration row format"; return; }
-  grep -qvE '^[1-9][0-9]*$' < <(cut -f4 <<<"$rows") && { red "$app has a migration row without an issue number"; return; }
+  local rc=0
+  match_from -qvE '^[1-9][0-9]*$' :: cut -f4 <<<"$rows" || rc=$?
+  [ "$rc" -ne 0 ] || { red "$app has a migration row without an issue number"; return; }
+  [ "$rc" -eq 1 ] || { incomplete "$app could not read the migration issue numbers"; return; }
   dup="$(cut -f4 <<<"$rows" | sort | uniq -d | head -1)"
   [ -z "$dup" ] || { red "$app maps two tasks to the same issue #$dup"; return; }
   need_cmd gh || return
@@ -2068,7 +2101,7 @@ task_migration_ok() { # app repo -> 0 when every open task of the moved TASKS.md
   fi
 }
 
-is_native_exe() { [ -n "$1" ] && grep -qE 'Mach-O.*executable' < <(file -L "$1" 2>/dev/null); }
+is_native_exe() { [ -n "$1" ] && match_from -qE 'Mach-O.*executable' :: file -L "$1" 2>/dev/null; }
 
 story_S08() {
   need_cmd brew || return
@@ -2123,9 +2156,11 @@ claude_hook_counts() {
 # or one from before run-dotfiles, or it has not run since the binary changed.
 s10_sync_hint() { # direct-dotfiles-count bash-group-count
   command -v agentbrew-hook >/dev/null 2>&1 || { echo "agentbrew-hook is not on PATH"; return; }
-  if [ "$1" -gt 0 ] && ! grep -qF 'agentbrew-hook run-dotfiles <id>' < <(agentbrew-hook --help 2>/dev/null); then
+  local help
+  help="$(agentbrew-hook --help 2>/dev/null)" || { echo "agentbrew-hook --help failed: repair the binary on PATH, then agentbrew sync --only hooks"; return; }
+  if [ "$1" -gt 0 ] && ! grep -qF 'agentbrew-hook run-dotfiles <id>' <<<"$help"; then
     echo "agentbrew-hook on PATH has no run-dotfiles: run brew upgrade fyodoriv/tap/agentbrew-hook, then agentbrew sync --only hooks"
-  elif [ "$2" -gt 0 ] && ! grep -qF 'agentbrew-hook run-group <id>...' < <(agentbrew-hook --help 2>/dev/null); then
+  elif [ "$2" -gt 0 ] && ! grep -qF 'agentbrew-hook run-group <id>...' <<<"$help"; then
     echo "agentbrew-hook on PATH has no run-group: run brew upgrade fyodoriv/tap/agentbrew-hook, then agentbrew sync --only hooks"
   else
     echo "run agentbrew sync --only hooks"
@@ -2146,7 +2181,7 @@ story_S10() {
   [ "$other" -eq 0 ] || { red "$other of $total eligible Claude hook commands do not run agentbrew-hook (direct scripts: $dotfiles dotfiles, $deploy deploy folder; dispatcher groups started by bash: $bashgroup; other agentbrew-hook forms: $form); $(s10_sync_hint "$dotfiles" "$bashgroup")"; return; }
   command -v agentbrew-hook >/dev/null 2>&1 || { red "agentbrew-hook is not on PATH"; return; }
   # An older binary exits 64 on run-group, so every check of the group is skipped.
-  [ "$group" -eq 0 ] || grep -qF 'agentbrew-hook run-group <id>...' < <(agentbrew-hook --help 2>/dev/null) \
+  [ "$group" -eq 0 ] || match_from -qF 'agentbrew-hook run-group <id>...' :: agentbrew-hook --help 2>/dev/null \
     || { red "$group of $total eligible Claude hook commands are run-group, and agentbrew-hook on PATH does not know run-group: run brew upgrade fyodoriv/tap/agentbrew-hook, then agentbrew sync --only hooks"; return; }
   out="$(agentbrew-hook bench --fixtures --json --max-load "$S10_MAX_LOAD" 2>&1)" || rc=$?
   # Exit 75: the machine is too busy (or its load is unknown), so no median is a fact.
@@ -2606,9 +2641,8 @@ restore_archive_holds() { # target archive sha256 -> 0 when the archive proves t
   local t="$1" ar="${2/#\~/$HOME_DIR}" sum="$3"
   [ -n "$2" ] && [ -f "$ar" ] || { RESTORE_WHY="no archive for $t"; return 1; }
   [ "$(shasum -a 256 "$ar" | cut -d' ' -f1)" = "$sum" ] || { RESTORE_WHY="the archive for $t does not match its checksum"; return 1; }
-  local list
-  # The whole listing first: an archive tar cannot read proves nothing.
-  list="$(tar -tf "$ar" 2>/dev/null)" && grep -qE "^(\./)?${t//./\\.}(/|$)" <<<"$list" \
+  # An archive tar cannot read to the end proves nothing.
+  match_from -qE "^(\./)?${t//./\\.}(/|$)" :: tar -tf "$ar" 2>/dev/null \
     || { RESTORE_WHY="$t is not in its archive"; return 1; }
 }
 story_S23() {

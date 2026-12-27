@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -70,11 +70,83 @@ describe("revamp story checks whose grep exits before its input ends", () => {
     expect(result.stdout.trim()).toBe("wanted is not in its archive");
   });
 
-  it("pipes nothing into an early-exit grep", () => {
-    const piped = readFileSync(HELPERS, "utf8")
-      .split("\n")
-      .filter((line) => /(^|[^|])\|\s*grep\s+-[a-zA-Z]*[qmL]/.test(line));
+  it("does not call a file native when file(1) prints a match and then fails", () => {
+    const dir = scratch({ file: "echo 'x: Mach-O 64-bit executable arm64'; exit 2" });
 
-    expect(piped).toEqual([]);
+    expect(run(dir, "is_native_exe /bin/ls").status).not.toBe(0);
+  });
+
+  it("does not trust the usage of a --help that fails", () => {
+    const usage = "agentbrew-hook run-dotfiles <id> agentbrew-hook run-group <id>...";
+    const dir = scratch({ "agentbrew-hook": `echo '${usage}'; exit 2` });
+
+    expect(run(dir, "s10_sync_hint 1 1").stdout).toContain("agentbrew-hook --help failed");
+  });
+
+  it("separates a match, no match and a failed producer", () => {
+    const dir = scratch({ broken: "echo wanted; exit 2", long: `echo wanted; ${LONG_TAIL}` });
+    const status = (args: string) => run(dir, `match_from ${args}`).status;
+
+    expect([status("-q wanted :: long"), status("-q absent :: long"), status("-q wanted :: broken")]).toEqual([
+      0, 1, 2,
+    ]);
+  });
+});
+
+describe("git maintenance registrations when git config cannot be read", () => {
+  /** A git whose registration read exits `status`; every other call is logged. */
+  function fakeGit(status: number): string {
+    return scratch({
+      git: `case "$*" in *--get-all*) exit ${status} ;; esac\necho "$*" >>"$HOME/writes"`,
+    });
+  }
+
+  function writes(dir: string): string {
+    const log = join(dir, "writes");
+    return existsSync(log) ? readFileSync(log, "utf8") : "";
+  }
+
+  function record(dir: string, rows: string): string {
+    const path = join(dir, "record.tsv");
+    writeFileSync(path, rows);
+    return path;
+  }
+
+  it("adds a registration when the read says there is none", () => {
+    const dir = fakeGit(1);
+    const path = record(dir, "");
+
+    expect(run(dir, 'git_maintenance_add "$1" /repo', path).status).toBe(0);
+    expect(writes(dir)).toContain("--add maintenance.repo /repo");
+  });
+
+  it("adds nothing and notes nothing after a failed read", () => {
+    const dir = fakeGit(128);
+    const path = record(dir, "");
+
+    const result = run(dir, 'git_maintenance_add "$1" /repo', path);
+
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("git config exit 128");
+    expect(writes(dir)).toBe("");
+    expect(readFileSync(path, "utf8")).toBe("");
+  });
+
+  it("removes nothing after a failed read", () => {
+    const dir = fakeGit(128);
+    const path = record(dir, "scheduler\tpresent\nadded\t/repo\n");
+
+    const result = run(dir, 'git_maintenance_undo "$1"', path);
+
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("git config exit 128");
+    expect(writes(dir)).toBe("");
+  });
+
+  it("writes no record after a failed read", () => {
+    const result = run(fakeGit(128), "git_maintenance_record");
+
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe("");
   });
 });

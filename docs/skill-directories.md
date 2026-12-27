@@ -93,12 +93,14 @@ Audit 14 days from the actual rollout time using the saved plan:
 python3 revamp/skill-retirement.py audit --plan "$HOME/skill-retirement.json" --since "$ROLLOUT_UTC"
 ```
 
-The audit reports `monitoring` until the archive covers the full window.
+The audit reports `monitoring` while the window is incomplete and no request
+has been recorded. A request can trigger `requested` or `pivot` before day 14.
 It counts recorded tool calls and explicit `/skill-name` requests, once per
 skill and session. It outputs counts and skill names only. Check requests
 made in ordinary prose separately. Restore requested skills. If there are
 two or more recorded requests within a week, restore the affected groups.
 Keep the plan and audit output on your machine.
+
 ## Ownership and removal
 
 Each declaration belongs to its Agentfile directory. The same folder can have

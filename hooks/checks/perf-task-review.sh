@@ -11,7 +11,8 @@
 # (default 3) blocked calls (attempted, never ran), block the stop once and
 # ask the agent for a short "Time review": what took longest, one concrete
 # speedup, and action on unblocked in-scope delays. `stop_hook_active` is true on
-# the stop that follows a block, so the hook never loops.
+# the stop that follows a block. A measured review in the current reply
+# can satisfy the time request before that first block.
 
 set -uo pipefail
 
@@ -46,13 +47,29 @@ TURN="$(node "$HELPER" turn --session "$SID" --stopped --json 2>/dev/null)"
 [ -n "$TURN" ] || verdict_bypass "$HOOK_ID" "no turn data"
 
 # shellcheck disable=SC2016
-REASON="$(hook_jq -r --argjson min "$MIN_SECS" --argjson minBlocked "$MIN_BLOCKED" --arg sid "$SID" '
+REASON="$(hook_jq -rs --argjson min "$MIN_SECS" --argjson minBlocked "$MIN_BLOCKED" '
   def dur: (. / 1000 | floor) as $s
     | if $s < 60 then "\($s)s" elif $s < 3600 then "\($s / 60 | floor)m\($s % 60)s"
       else "\($s / 3600 | floor)h\(($s % 3600) / 60 | floor)m" end;
+  # Only a final review in this Stop counts. Compare measured values as
+  # literal text. Never include the reply in the reason or the log.
+  def review_header:
+    "Time review: \(.toolMs | dur) in tools.\nLongest: \(.slowest[0].key) \(.slowest[0].ms | dur)";
+  def reviewed($reply):
+    (review_header | split("\n")) as $header |
+    ($reply | split("\n") | map(rtrimstr("\r") | select(length > 0))) as $lines |
+    (.slowest[0].key // "") != "" and
+    $lines[-4:-2] == $header and
+    ($lines[-2] // "" | test("^Speedup: [^[:space:]<]+( +[^[:space:]]+){2,}$")) and
+    ($lines[-2] // "" | test("^Speedup: (pending|tbd|none|n/a|nothing|todo)\\b"; "i") | not) and
+    ($lines[-1] // "" | test("^Recurs: (yes|no)([.,]|$)"; "i"));
+  (.[1].last_assistant_message | if type == "string" then . else "" end) as $reply |
+  .[0] |
   ((.toolMs // 0) >= ($min * 1000)) as $slow
+  | ($slow and (.slowest[0].ms | type == "number")) as $measured
   | ((.blocked // 0) >= $minBlocked) as $wasted
   | if ($slow or $wasted) | not then empty
+  elif $measured and ($wasted | not) and (try reviewed($reply) catch false) then "reviewed"
   else
     "Time review needed: "
     + (if $slow then "this turn spent \(.toolMs | dur) in tools (threshold \($min * 1000 | dur)). "
@@ -60,12 +77,15 @@ REASON="$(hook_jq -r --argjson min "$MIN_SECS" --argjson minBlocked "$MIN_BLOCKE
     + (if $wasted then "\(.blocked) tool calls never ran this turn (permission prompt, hook block, or denial): "
          + "\([.blockedKeys[] | "\(.key) \(.count)x"] | join(", ")). Each one cost a model round trip; "
          + "split compound Bash commands into simple ones and meet hook gates before the call. " else "" end)
-    + "Before you stop, add a short \"Time review\" (at most 5 lines): what took longest, one concrete speedup, "
-    + "and whether the slow step recurs. Fix unblocked in-scope speedups; follow user and repository task policy for remaining work. "
-    + "Details: node ~/.config/agentbrew/scripts/agent-perf.mjs report --session \($sid). Guide: the perf-review skill."
+    + "Fix unblocked in-scope speedups; follow user and repository task policy for remaining work. "
+    + "Guide: the perf-review skill. "
+    + (if $measured then "End your reply with these lines. Replace the placeholders.\n" + review_header
+         + "\nSpeedup: <one concrete change>\nRecurs: <yes or no>"
+       else "Add a short Time review naming the step, one concrete speedup and whether it recurs." end)
   end
-' <<<"$TURN" 2>/dev/null)"
+' <<<"$TURN"$'\n'"$INPUT" 2>/dev/null)"
 [ -n "$REASON" ] || verdict_allow "$HOOK_ID" "turn below review threshold"
+[ "$REASON" != reviewed ] || verdict_allow "$HOOK_ID" "time review already present"
 
 NOTE="asked for a time review"
 case "$REASON" in *"tool calls never ran"*) NOTE="$NOTE (never ran)" ;; esac

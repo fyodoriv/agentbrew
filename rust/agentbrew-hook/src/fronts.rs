@@ -1562,7 +1562,7 @@ pub const FRONTS: &[Front] = &[
     front!("owner-text-warnings", owner_text_warnings, ["owner-text-warnings.py"]),
     front!("pending-internal-work-needs-ticket", pending_internal_work_needs_ticket),
     front!("perf-task-review", perf_task_review),
-    front!("poll-loop-hint", poll_loop_hint, ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "shell-code-only.pl"]),
+    front!("poll-loop-hint", poll_loop_hint, ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "shell-code-only.pl", "test-suite.sh"]),
     front!("pr-merge-guard", pr_merge_guard, ["pr-merge-guard.py", "merge-guard.py", "destructive-command.py", "pr-review.mjs", "risky-paths.tsv"]),
     front!("pr-merge-preflight", pr_merge_preflight, ["pr-command-target.py"]),
     front!("pr-merge-review-record", pr_merge_review_record, ["merge-guard.py", "destructive-command.py", "pr-review.mjs", "pr-merge-guard.py", "risky-paths.tsv"]),

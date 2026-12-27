@@ -54,7 +54,6 @@ esac
 STUB
 chmod +x "$temp"/bin/*
 run() { bash "$here/sprint.sh" "$@"; }
-count() { [[ $(grep -cF -- "$1" "$CALLS" || true) == "$2" ]]; }
 check_commands() {
   count 'run_in_background: true instead of nohup or &' "$1"
   count 'timeout: 2700000 ms' "$1"
@@ -64,12 +63,14 @@ check_commands() {
   count 'hosted-only tests and Clippy in CI' "$1"
   count 'heavy-run cargo test FILTER' "$1"
 }
+count() { [[ $(grep -cF -- "$1" "$CALLS" || true) == "$2" ]]; }
 run plan example/project
 [[ $(cat "$SPRINT_DIR/reset") == 1800001200 ]]
 # The issue list saw both as open. Issue 1 closed while it was queued.
 grep -q $'example/project\trepo-id\t1$' "$SPRINT_DIR/queue"
 run launch
 run launch
+check_commands 1
 closed_creates=$(grep -cF -- '--issue 1 ' "$CALLS" || true)
 printf 'Closed issue worktree creates: %s\n' "$closed_creates"
 [[ $closed_creates == 0 ]]
@@ -78,7 +79,6 @@ count '--issue 2 ' 1
 count 'worktree create' 1
 count 'merge check the repo rules declare' 1
 count 'push and wait for the hosted checks' 1
-check_commands 1
 count 'Run the full local gate' 0
 run tick
 run tick
@@ -104,10 +104,10 @@ MESSAGE=STOPPED
 run resume
 run resume
 count 'agent launch' 1
-check_commands 2
 count 'CONTINUATION' 1
 count 'effort low' 1
 run broadcast 'checkpoint status'
+check_commands 2
 count 'agent send other' 0
 # A failed or unreadable lookup leaves the slot free for an open issue.
 checks="$temp/checks"

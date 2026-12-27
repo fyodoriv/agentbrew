@@ -130,7 +130,7 @@ the command to deploy from source.
 
 Hook definitions live in `hooks/manifest.yaml`; executable checks live in `hooks/checks/`. The runtime contract is documented in [`docs/hook-protocol.md`](hook-protocol.md). When adding a hook, add a shell fixture next to it when the behavior is deterministic and register the script in the manifest.
 
-`gh-pr-skill-requires-evals` enforces `templates/AGENTS.md` § "Skill PRs Must Ship Evals (IRON LAW)" on `gh pr create` / `gh pr edit`: new skill PRs must include same-PR `evals/evals.json` plus `## Skill eval results` and `## How to run these tests yourself` sections. Existing skill edits without eval changes warn only. Emergency bypass is `HOOK_BYPASS_GH_PR_SKILL_REQUIRES_EVALS=1`; file a follow-up task when using it.
+`gh-pr-skill-requires-evals` checks new skill PRs for `evals/evals.json` plus `## Skill eval results` and `## How to run these tests yourself`. If the hook refuses the body, correct the body file and run the PR step separately after setup succeeds. Existing skill edits without eval changes warn only. Emergency bypass is `HOOK_BYPASS_GH_PR_SKILL_REQUIRES_EVALS=1`. File a follow-up task when using it.
 
 `RECURRING.md` is a sibling of `TASKS.md` at the repo root holding calendar-driven work (quarterly reviews, weekly competitor sweeps). Tasks with a `**Cadence**:` field live there, not in `TASKS.md`; the next-task workflow consults both files but skips a recurring task until its cadence window opens. The validator in `src/docs/tasks-md-output-cadence.test.ts` enforces the split.
 

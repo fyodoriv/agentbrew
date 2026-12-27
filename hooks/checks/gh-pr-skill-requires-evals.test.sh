@@ -387,6 +387,8 @@ run_hook "$CP_REPO" "echo 'gh pr create --body \"$(missing_sections_body)\"'"
 assert_exit_code "echoed gh pr mention passes" 0 "$LAST_EXIT"
 run_hook "$CP_REPO" "cd \"$CP_REPO\" && GH_HOST=github.com gh pr create --body \"$(missing_sections_body)\""
 assert_exit_code "cd && GH_HOST=... gh pr create still blocks" 2 "$LAST_EXIT"
+assert_stderr_contains "correct the body before retrying" "Fix the body file before retrying" "$LAST_STDERR"
+assert_stderr_contains "retry only the PR step" "Run only the PR step" "$LAST_STDERR"
 
 for edit in '12 --add-label ready' '12 --title "feat: y"' '--add-label ready' '12 --add-reviewer alice'; do
   run_hook "$CP_REPO" "gh pr edit $edit"

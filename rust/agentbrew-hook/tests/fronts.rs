@@ -594,15 +594,10 @@ fn a_transcript_with_a_possible_finding_reaches_the_script() {
     let go = said("user", r#""go""#);
     let edit = tool_use("Edit", r#"{"file_path":"/w/a.ts","old_string":"1","new_string":"2"}"#);
     let pr = tool_use("Bash", r#"{"command":"gh pr create --title x --body 'needs owner review'"}"#);
-    let failed = vec![go.clone(), tool_use("Bash", r#"{"command":"false"}"#), tool_result(r#","is_error":true"#, "boom")];
     let waiting = vec![go.clone(), said("assistant", r#"[{"type":"text","text":"Ready for review."}]"#)];
     let numbered = tool_use("Bash", r#"{"command":"ls"}"#).replace(r#""id":"t1""#, r#""id":5"#);
-    let escaped = go.replace("\"message\"", "\"mess\\u0061ge\"");
-    let mut hidden = failed.clone();
-    hidden.extend([escaped, said("assistant", r#"[{"type":"text","text":"Done."}]"#)]);
     let plain = r#"{"type":"user","message":"hi"}"#.to_string();
-    let cases: [(&str, Vec<String>); 7] = [
-        ("retry-failed-before-stop", hidden),
+    let cases: [(&str, Vec<String>); 6] = [
         ("owner-review-pr-needs-ask", vec![go.clone(), numbered]),
         ("verify-before-completion", vec![plain]),
         ("verify-before-completion", vec![go.clone(), edit]),
@@ -643,7 +638,7 @@ fn a_failed_call_is_reported_by_the_front_as_the_script_reports_it() {
     };
     let bad = r#","is_error":true"#;
     let make = r#"{"command":"make check","timeout":5}"#;
-    let turns: [Vec<String>; 6] = [
+    let turns: [Vec<String>; 7] = [
         vec![call("a1", "Bash", make), result("a1", bad, "Exit code 2: boom \u{2717}")],
         vec![
             call("b1", "Bash", make),
@@ -671,6 +666,13 @@ fn a_failed_call_is_reported_by_the_front_as_the_script_reports_it() {
             result("f2", "", "ok"),
             call("f3", "bad name", "{}"),
             result("f3", bad, "boom"),
+        ],
+        // A row with an escaped "message" key does not start a new turn for either form.
+        vec![
+            call("g1", "Bash", make),
+            result("g1", bad, "Exit code 2"),
+            go.replace("\"message\"", "\"mess\\u0061ge\""),
+            said("assistant", r#"[{"type":"text","text":"Done."}]"#),
         ],
     ];
     for (n, turn) in turns.into_iter().enumerate() {

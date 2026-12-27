@@ -122,6 +122,10 @@ assert len(text) < 3200, len(text)
 text = run(delay=2)[0]
 assert "- note" in text and mode["calls"] == 1, f"a slow answer was dropped: {text}"
 
+# An error that arrives late is not retried: the server is already busy.
+assert unavailable(run(fail=1, delay=1.5)[0])
+assert mode["calls"] == 1, "a slow failure was retried"
+
 # Workers start in batches, so eight calls queue behind each other.
 results = []
 mode.update(text=header + "- note\n", fail=0, delay=0.25, calls=0, names=[], tool="memory_bootstrap_profile")

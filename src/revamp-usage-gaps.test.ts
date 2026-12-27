@@ -156,7 +156,13 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
   let bin = "";
 
   beforeAll(() => {
-    for (const file of ["usage-gaps.sh", "memory-at-start.py", "tool-failures.py", "data/usage-gaps.tsv"]) {
+    for (const file of [
+      "usage-gaps.sh",
+      "memory-at-start.py",
+      "tool-failures.py",
+      "skill-retirement.py",
+      "data/usage-gaps.tsv",
+    ]) {
       cpSync(join(REVAMP, file), join(root, "revamp", file));
     }
     const now = new Date().toISOString();

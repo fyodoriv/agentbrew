@@ -90,16 +90,43 @@ the line to delete by hand.
   `--no-prune` keeps. Sync names each path. Move it out of the skills folder.
 - Keep skills that guard rare but serious work, even with no recent use.
 
-To draft the list from 28 days of [AgentsView](https://github.com/wesm/agentsview)
-history, run this and remove the lines you want to keep:
+For a machine-wide retirement, use 28 days of
+[AgentsView](https://github.com/wesm/agentsview) history. From the agentbrew
+checkout, run the G17 measurement and save a private plan:
 
 ```bash
-db="file:$HOME/.agentsview/sessions.db?mode=ro"
-comm -23 <(ls ~/.claude/skills | sort) <(sqlite3 -readonly -cmd ".timeout 20000" "$db" \
-  "select distinct skill_name from tool_calls where skill_name is not null and session_id in
-   (select id from sessions where started_at>=strftime('%Y-%m-%dT%H:%M:%SZ','now','-28 days'))" |
-  sort) | sed 's/.*/  &: no use in 28 days/'
+python3 revamp/skill-retirement.py baseline
+umask 077
+python3 revamp/skill-retirement.py plan --keep-file "$HOME/.config/agentbrew/skill-keep.txt" > "$HOME/skill-retirement.json"
 ```
+
+Before making the plan, put one protected skill name per line in the keep
+file. Include skills that enforce rules, handle recovery, or guard rare work.
+The plan proposes unused Claude skill links whose target still matches an
+agentbrew deployment receipt or the exact catalog staging folder. It follows
+the same-name shared skill link to that folder. It includes each reason and
+shows the current and projected unused percentages. G17 measures real
+installed folders with a `SKILL.md` and uses 40% as the target.
+
+Review the private list. Remove any entries you choose to keep from the saved
+plan, then add the remaining entries to `skillsOff:` in your global Agentfile.
+Keep any existing entries. Preview with `agentbrew sync --dry-run`, apply with
+`agentbrew sync`, and record the rollout time in UTC. Run `baseline` again to
+measure what actually changed. To restore a skill, remove its one entry and sync.
+
+Audit 14 days from the actual rollout time using the saved plan:
+
+```bash
+python3 revamp/skill-retirement.py audit --plan "$HOME/skill-retirement.json" --since "$ROLLOUT_UTC"
+```
+
+The audit reports `monitoring` while the window is incomplete and no request
+has been recorded. A request can trigger `requested` or `pivot` before day 14.
+It counts recorded tool calls and explicit `/skill-name` requests, once per
+skill and session. It outputs counts and skill names only. Check requests
+made in ordinary prose separately. Restore requested skills. If there are
+two or more recorded requests within a week, restore the affected groups.
+Keep the plan and audit output on your machine.
 
 ## Ownership and removal
 

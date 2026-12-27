@@ -534,6 +534,7 @@ describe("leak check commands", () => {
 });
 
 describe("the documented leak check", () => {
+  const helper = 'bash "' + resolve(import.meta.dirname, "../templates/scripts/check-diff.sh") + '" origin/main';
   const guide = readFileSync(resolve(import.meta.dirname, "..", "docs/editing-rules.md"), "utf8");
   const command = guide.match(/bash -c 'source [\s\S]*?'(?: leak-check origin\/main)?/)?.[0] ?? "exit 99";
 
@@ -561,6 +562,18 @@ describe("the documented leak check", () => {
     expect(result.stderr).toContain("nosuchref");
     expect(result.status).not.toBe(0);
     expect(result.stdout).toBe("");
+  });
+
+  it.each([
+    ["HEAD", "zzfixtureword", 0, "0\n"],
+    ["HEAD", "^\\+x$", 1, "1\n"],
+    ["nosuchref", "zzfixtureword", 2, ""],
+    ["HEAD", "", 2, ""],
+    ["HEAD", "[", 2, ""],
+  ] as const)("checks the diff against %s with fixture pattern %s", (base, pattern, status, output) => {
+    const result = runCheck(base, pattern, helper);
+    expect(result.status).toBe(status);
+    expect(result.stdout).toBe(output);
   });
 
   it.each([

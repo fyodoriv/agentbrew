@@ -207,6 +207,9 @@ describe("attempts and blocked calls", () => {
       { ...ctx(), cwd: "/nowhere/alpha", home, path: bin },
     );
     expect(startup).toContain("Blocked: 1\nAgent time");
+    expect(startup).toContain("run_in_background: true, no &");
+    expect(startup).toContain("git ls-tree");
+    expect(startup).not.toContain("waits >60s");
     expect(startup).not.toMatch(/hosted tests|ci-watch-fail-fast/);
     const plain = brief();
     expect(plain).toContain("heavy-run for Cargo tests/builds");

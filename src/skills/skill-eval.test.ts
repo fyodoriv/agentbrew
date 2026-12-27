@@ -347,7 +347,7 @@ describe("the command", () => {
 
   /** A stand-in for the Ollama server: it logs each request and refuses a prompt that holds GARBAGE. */
   async function fakeOllama() {
-    const log = join(scratch, "ollama.log");
+    const log = join(mkdtempSync(join(scratch, "server-")), "ollama.log");
     const file = join(scratch, "ollama.mjs");
     writeFileSync(
       file,
@@ -363,7 +363,8 @@ const server = createServer((request, response) => {
       response.end(JSON.stringify({ error: "request (9000 tokens) exceeds the available context size (8192 tokens)" }));
       return;
     }
-    const content = JSON.stringify({ reason: "ok", pass: true, score: 1 });
+    const pass = !body.includes("SAVED_FAIL");
+    const content = JSON.stringify({ reason: "ok", pass, score: Number(pass) });
     response.end(JSON.stringify({ message: { content }, done: true }));
   });
 });
@@ -379,6 +380,202 @@ server.listen(0, "127.0.0.1", () => console.log(server.address().port));
         .map((line) => JSON.parse(line));
     return { url: `http://127.0.0.1:${port}`, requests, stop: () => server.kill() };
   }
+
+  const saved = ["with", "without"].map((arm, i) => ({
+    arm,
+    skill: "command",
+    id: 1,
+    repeat: 1,
+    prompt: "a",
+    answer: i ? "SAVED_PASS" : "SAVED_FAIL",
+    grades: [{ expectation: "says BANANA", pass: i === 0 }],
+  }));
+  const record = {
+    model: "unused",
+    grader: "ollama:chat:fake",
+    graderContext: 4096,
+    repeat: 1,
+    answers: saved.map(({ grades, ...answer }) => answer),
+    events: evaluationEvents(saved),
+    skipped: [],
+    gaps: [],
+  };
+  const old = join(scratch, "saved.json");
+  const replay = ["--regrade", old, "--skill-dir", dir];
+
+  it.each(["--grader", "--case", "--model", "--out", "--repeat"])("refuses %s during replay", (flag) => {
+    writeRecord(old, record);
+    const promptfoo = vi.fn(() => []);
+    expect(() => run([...replay, flag, "2"], { promptfoo })).toThrow(`--regrade cannot be combined with ${flag}`);
+    expect(promptfoo).not.toHaveBeenCalled();
+  });
+
+  it("warns once about changed grader settings, including missing context", () => {
+    const next = join(scratch, "other.json");
+    writeRecord(old, record);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      for (const [changes, fields] of [
+        [{}, []],
+        [{ grader: "ollama:chat:other" }, ["grader"]],
+        [{ graderContext: 8192 }, ["context"]],
+        [{ grader: "ollama:chat:other", graderContext: undefined }, ["grader", "context"]],
+      ] as const) {
+        warn.mockClear();
+        writeRecord(next, { ...record, ...changes });
+        run(["--compare", old, next]);
+        expect(warn).toHaveBeenCalledTimes(fields.length ? 1 : 0);
+        for (const field of fields) expect(warn.mock.calls[0][0]).toContain(field);
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps the last grader diagnostics without quoting inputs or arbitrary stderr", () => {
+    writeRecord(old, record);
+    const bin = join(scratch, "broken-grader");
+    writeFileSync(
+      bin,
+      `#!/bin/sh
+echo "Error: ENOENT" >&2
+echo "prompt: private question" >&2
+echo "answer: SAVED_FAIL" >&2
+echo "Error: connect ECONNREFUSED private text" >&2
+echo "Error: request timed out" >&2
+exit 7
+`,
+      { mode: 0o700 },
+    );
+    const promptfoo = (config: unknown, options: unknown) =>
+      runPromptfoo(config, { ...(options as Parameters<typeof runPromptfoo>[1]), bin });
+    const grade = () => run(replay, { promptfoo });
+    expect(grade).toThrow(/^promptfoo failed \(exit 7\)\nECONNREFUSED\nrequest timed out$/);
+  });
+
+  it(
+    "sends the same grader request for a fresh answer and its replay",
+    async () => {
+      const ollama = await fakeOllama();
+      const prompts: string[] = [];
+      const promptfoo = (config: unknown, options: unknown) => {
+        const { tests } = config as { tests: { vars: { task: string } }[] };
+        prompts.push(tests[0].vars.task);
+        return runPromptfoo(config, options as Parameters<typeof runPromptfoo>[1]);
+      };
+      const invoke = (argv: string[]) => {
+        vi.stubEnv("OLLAMA_BASE_URL", ollama.url);
+        expect(run(argv, { promptfoo }).code).toBe(0);
+      };
+      try {
+        invoke(["--skill-dir", dir, "--case", "1", "--grader", record.grader, "--out", old]);
+        const fresh = ollama.requests();
+        expect(fresh).toHaveLength(2);
+        expect(fresh[0]).toMatchObject({ model: "fake", options: { num_ctx: 8192, temperature: 0 } });
+        expect(JSON.stringify(fresh[0].messages)).toContain("says BANANA");
+        expect(JSON.stringify(fresh[0].messages)).toContain("NONE");
+        invoke(replay);
+        expect(prompts).toEqual(["a", "a"]);
+        expect(ollama.requests().slice(fresh.length)).toEqual(fresh);
+      } finally {
+        ollama.stop();
+      }
+    },
+    PROMPTFOO_RUN_LIMIT_MS,
+  );
+
+  it(
+    "regrades saved text with the recorded context and compares both directions without generating answers",
+    async () => {
+      const ollama = await fakeOllama();
+      const fake = fakeClaude("unused-claude");
+      const labels = join(scratch, "saved.labels.md");
+      writeFileSync(labels, "untouched");
+      writeRecord(old, record);
+      const original = readFileSync(old, "utf8");
+      try {
+        const env = { ...process.env, OLLAMA_BASE_URL: ollama.url, SKILL_EVAL_CLAUDE: fake.bin };
+        const child = spawnSync(process.execPath, [join(__dirname, "../../scripts/skill-eval.mjs"), ...replay], {
+          env,
+          encoding: "utf8",
+          timeout: 150_000,
+        });
+        expect(child.status, child.stderr).toBe(0);
+        expect(() => fake.calls()).toThrow(/ENOENT/);
+        const calls = ollama.requests();
+        expect(calls).toHaveLength(2);
+        for (const call of calls) expect(call).toMatchObject({ model: "fake", options: { num_ctx: 4096 } });
+        const next = child.stdout.match(/run record: (.+)/)?.[1] ?? "";
+        expect(next).toMatch(/^.*saved\.regrade-.+\.json$/);
+        const result = JSON.parse(readFileSync(next, "utf8"));
+        expect(result.answers).toEqual(record.answers);
+        expect(result.summary.total.gain_points).toBe(-100);
+        expect(readFileSync(old, "utf8")).toBe(original);
+        expect(readFileSync(labels, "utf8")).toBe("untouched");
+        const { printed } = run(["--compare", old, next]);
+        for (const name of ["command", "total"]) {
+          expect(printed).toContain(`${name}: met to unmet 1, unmet to met 1, expectation delta -200 points`);
+        }
+        expect(printed + child.stdout + child.stderr).not.toMatch(/SAVED_|BANANA/);
+        writeRecord(old, { ...record, answers: record.answers.map((a) => ({ ...a, answer: "changed" })) });
+        expect(() => run(["--compare", old, next])).toThrow(/command#1.*answer/);
+      } finally {
+        ollama.stop();
+      }
+    },
+    PROMPTFOO_RUN_LIMIT_MS,
+  );
+
+  it("refuses missing answers, changed checks and absent context before grading", () => {
+    const promptfoo = vi.fn(() => []);
+    const grade = () => run(replay, { promptfoo });
+    writeRecord(old, { ...record, answers: record.answers.slice(1) });
+    expect(grade).toThrow(/with command#1 repeat 1/);
+    writeRecord(old, {
+      ...record,
+      events: evaluationEvents(saved.map((a) => ({ ...a, grades: [{ expectation: "old", pass: true }] }))),
+    });
+    expect(grade).toThrow(/command#1.*check/);
+    writeRecord(old, { ...record, graderContext: undefined });
+    expect(grade).toThrow(/--use-default-context/);
+    expect(promptfoo).not.toHaveBeenCalled();
+    const stop = vi.fn(() => {
+      throw new Error("before grading");
+    });
+    expect(() => run([...replay, "--use-default-context"], { promptfoo: stop })).toThrow("before grading");
+    expect(stop).toHaveBeenCalledWith(
+      expect.objectContaining({
+        defaultTest: {
+          options: { provider: { id: record.grader, config: expect.objectContaining({ num_ctx: 8192 }) } },
+        },
+      }),
+      expect.anything(),
+    );
+    writeRecord(old, { ...record, grader: "hosted" });
+    expect(grade).toThrow(/local Ollama/);
+    expect(promptfoo).not.toHaveBeenCalled();
+  });
+
+  it("pairs shuffled repeats across skills and leaves ungraded checks out of the flip counts", () => {
+    const next = join(scratch, "shuffled.json");
+    const answers = ["alpha", "beta"].flatMap((skill) =>
+      [1, 2].flatMap((repeat) => saved.map((a) => ({ ...a, skill, repeat, answer: `${a.answer}-${repeat}` }))),
+    );
+    const changed = answers.map((a) => {
+      if (a.repeat === 1) return a;
+      const pass = a.skill === "alpha" ? false : null;
+      return { ...a, grades: [{ expectation: "says BANANA", pass }] };
+    });
+    const data = { ...record, repeat: 2, answers: answers.map(({ grades, ...answer }) => answer) };
+    writeRecord(old, { ...data, events: evaluationEvents(answers) });
+    writeRecord(next, { ...data, answers: [...data.answers].reverse(), events: evaluationEvents(changed) });
+    const { printed } = run(["--compare", old, next]);
+    expect(printed).toContain("alpha: met to unmet 1, unmet to met 0, expectation delta -50 points");
+    expect(printed).toMatch(/beta: met to unmet 0, unmet to met 0, .*ungraded 2/);
+    expect(printed).toContain(
+      "total: met to unmet 1, unmet to met 0, expectation delta -33.3 points, gain delta -25 points",
+    );
+  });
 
   it.each([
     "request (9000 tokens) exceeds the available context size (8192 tokens)",

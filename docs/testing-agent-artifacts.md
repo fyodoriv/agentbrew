@@ -138,6 +138,34 @@ npm run eval:skills -- --skill-dir ../other-repo/skills/my-skill --list
   real actions judge what the answer says it would do. Cases that need input
   files are skipped and listed. Do not quote an `unchecked` score as a result.
 
+### Grade the same answers again
+
+Use this when scores move between runs. Regrade each run separately to
+measure how often the grader changes its verdict on identical text.
+Run at night. The local grader can hold about 9.7 GB.
+
+```bash
+heavy-run npm run eval:skills -- --regrade record.json
+npm run eval:skills -- --compare record.json record.regrade-EXAMPLE.json
+```
+
+Use the new path printed by the first command. It creates a sibling record
+with an unchecked score. It leaves the original and the owner's labels alone.
+It skips the hosted model and its isolation check. It uses the recorded local
+Ollama grader and context. If the context is missing, add
+`--use-default-context` to accept today's default explicitly.
+
+Keep the original cases available. For an external skill, add
+`--skill-dir path/to/skill`. Missing answers, edited prompts or changed checks
+stop the run before grading. Only recorded cases run.
+
+Comparison needs no model. It matches the same answers by skill, case,
+arm and repeat. Each line counts flips in both directions across both arms.
+Point changes are the second run minus the first for the with-minus-without
+gap in expectations met and the gain in cases passed. Ungraded checks do
+not count as flips. When ungraded checks differ, the point changes can
+compare different sets of tries. The output contains no answer text or grader reasons.
+
 ### Check the grader against a person
 
 A score is a result only after the owner has compared the grader with their own

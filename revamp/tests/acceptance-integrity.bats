@@ -1105,6 +1105,48 @@ line(path, {"type": "event_msg", "timestamp": at("2026-11-23", "09:20").isoforma
   jq -e --argjson t "$later" '.prompts_through == $t' "$meta"
 }
 
+@test "owner-time: a chat folder whose changed files hold no readable message keeps the mark" {
+  owner_time_fixture
+  owner 'weeks("2026-11-23", 1)'
+  owner_time snapshot
+  local meta="$T/home/.local/state/revamp/owner-time-meta.json"
+  local first="$REVAMP_NOW_EPOCH" later=$((REVAMP_NOW_EPOCH + 86400)) source
+  export REVAMP_NOW_EPOCH="$later"
+  for source in Claude:.claude/projects/new Codex:.codex/sessions; do
+    mkdir -p "$T/home/.claude/projects/away" "$T/home/${source#*:}"
+    # Fixture chats from before the mark, then one new file in an unknown format.
+    TZ=UTC find "$T/home/.claude/projects" -name '*.jsonl' -exec touch -t 202612010000 {} +
+    printf '{"kind":"user","said":"synthetic"}\n' >"$T/home/${source#*:}/a.jsonl"
+    TZ=UTC touch -t 202612080000 "$T/home/${source#*:}/a.jsonl"
+    run owner_time snapshot
+    [ "$status" -eq 2 ] || { echo "$source: $status $output"; false; }
+    [[ "$output" == *"the ${source%%:*} chat folder has changed files but no readable message"* ]]
+    jq -e --argjson t "$first" '.prompts_through == $t' "$meta"
+    rm "$T/home/${source#*:}/a.jsonl"
+  done
+}
+
+@test "owner-time: changed chat files with no typed prompt do not keep the mark" {
+  owner_time_fixture
+  owner 'weeks("2026-11-23", 1)'
+  owner_time snapshot
+  local later=$((REVAMP_NOW_EPOCH + 86400))
+  export REVAMP_NOW_EPOCH="$later"
+  TZ=UTC find "$T/home/.claude/projects" -name '*.jsonl' -exec touch -t 202612010000 {} +
+  owner '
+user("system", f"{home}/notes", at("2026-12-07", "09:00"), "synthetic", turnOrigin="scheduled")
+line(f"{home}/.claude/projects/p/touched.jsonl", {"type": "summary"})
+path = f"{home}/.codex/sessions/2026/12/07/worker.jsonl"
+line(path, {"type": "session_meta", "payload": {"thread_source": "subagent", "cwd": "/tmp"}})
+line(path, {"type": "event_msg", "timestamp": at("2026-12-07", "09:00").isoformat(),
+            "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": "x"}]}}})
+'
+  run owner_time snapshot
+  [ "$status" -eq 0 ] || { echo "$status $output"; false; }
+  [[ "$output" == *"added 0 app rows and 0 prompt rows"* ]]
+  jq -e --argjson t "$later" '.prompts_through == $t' "$T/home/.local/state/revamp/owner-time-meta.json"
+}
+
 @test "owner-time: a prompt gap between snapshots makes affected weeks null" {
   owner_time_fixture
   owner 'weeks("2026-11-23", 2)'

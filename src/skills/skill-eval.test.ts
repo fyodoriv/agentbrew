@@ -347,7 +347,7 @@ describe("the command", () => {
 
   /** A stand-in for the Ollama server: it logs each request and refuses a prompt that holds GARBAGE. */
   async function fakeOllama() {
-    const log = join(scratch, "ollama.log");
+    const log = join(mkdtempSync(join(scratch, "server-")), "ollama.log");
     const file = join(scratch, "ollama.mjs");
     writeFileSync(
       file,
@@ -421,7 +421,7 @@ server.listen(0, "127.0.0.1", () => console.log(server.address().port));
         });
         expect(child.status, child.stderr).toBe(0);
         expect(() => fake.calls()).toThrow(/ENOENT/);
-        const calls = ollama.requests().slice(-2);
+        const calls = ollama.requests();
         expect(calls).toHaveLength(2);
         for (const call of calls) expect(call).toMatchObject({ model: "fake", options: { num_ctx: 4096 } });
         const next = child.stdout.match(/run record: (.+)/)?.[1] ?? "";
@@ -458,6 +458,42 @@ server.listen(0, "127.0.0.1", () => console.log(server.address().port));
     writeRecord(old, { ...record, graderContext: undefined });
     expect(grade).toThrow(/--use-default-context/);
     expect(promptfoo).not.toHaveBeenCalled();
+    const stop = vi.fn(() => {
+      throw new Error("before grading");
+    });
+    expect(() => run([...replay, "--use-default-context"], { promptfoo: stop })).toThrow("before grading");
+    expect(stop).toHaveBeenCalledWith(
+      expect.objectContaining({
+        defaultTest: {
+          options: { provider: { id: record.grader, config: expect.objectContaining({ num_ctx: 8192 }) } },
+        },
+      }),
+      expect.anything(),
+    );
+    writeRecord(old, { ...record, grader: "hosted" });
+    expect(grade).toThrow(/local Ollama/);
+    expect(promptfoo).not.toHaveBeenCalled();
+  });
+
+  it("pairs shuffled repeats across skills and leaves ungraded checks out of the flip counts", () => {
+    const next = join(scratch, "shuffled.json");
+    const answers = ["alpha", "beta"].flatMap((skill) =>
+      [1, 2].flatMap((repeat) => saved.map((a) => ({ ...a, skill, repeat, answer: `${a.answer}-${repeat}` }))),
+    );
+    const changed = answers.map((a) => {
+      if (a.repeat === 1) return a;
+      const pass = a.skill === "alpha" ? false : null;
+      return { ...a, grades: [{ expectation: "says BANANA", pass }] };
+    });
+    const data = { ...record, repeat: 2, answers: answers.map(({ grades, ...answer }) => answer) };
+    writeRecord(old, { ...data, events: evaluationEvents(answers) });
+    writeRecord(next, { ...data, answers: [...data.answers].reverse(), events: evaluationEvents(changed) });
+    const { printed } = run(["--compare", old, next]);
+    expect(printed).toContain("alpha: met to unmet 1, unmet to met 0, expectation delta -50 points");
+    expect(printed).toMatch(/beta: met to unmet 0, unmet to met 0, .*ungraded 2/);
+    expect(printed).toContain(
+      "total: met to unmet 1, unmet to met 0, expectation delta -33.3 points, gain delta -25 points",
+    );
   });
 
   it.each([

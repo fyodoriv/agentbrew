@@ -12,6 +12,8 @@
  * Usage: node scripts/skill-eval.mjs [--skill <name>]... [--skill-dir <path>]...
  *        [--case <id>] [--repeat <n>] [--model <id>] [--grader <provider>]
  *        [--out <file>] [--list]
+ *        --regrade <record.json> [--use-default-context] [--skill-dir <path>]...
+ *        --compare <record.json> <new.json>
  *
  * scripts/skill-eval-check.mjs compares the grader of a saved run with a person.
  */
@@ -20,6 +22,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkCase, compareRuns, localContext, readRun } from "./skill-eval-regrade.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PROVIDER = join(ROOT, "scripts", "skill-eval-provider.mjs");
@@ -235,14 +238,14 @@ export function answer({ arm, skillDir, prompt, model, allowedSkills, bin }) {
 /** Only an Ollama grader takes a context size from here. */
 const graderContext = (grader) => (grader.startsWith("ollama:") ? GRADER_CONTEXT : null);
 
-export function promptfooConfig(cases, { model, grader, allowedSkills, repeat = 1 }) {
+export function promptfooConfig(cases, { model, grader, allowedSkills, repeat = 1, context = GRADER_CONTEXT }) {
   // Ollama cuts a long prompt unless `truncate` is false, and drops its start
   // while it answers unless `shift` is false.
   const config = {
     temperature: 0,
     think: false,
     format: VERDICT_SCHEMA,
-    num_ctx: GRADER_CONTEXT,
+    num_ctx: context,
     truncate: false,
     passthrough: { shift: false },
   };
@@ -493,12 +496,10 @@ export function misfits(answers) {
 }
 
 /** Why the run has no score. An empty list means the score stands. */
-export function noScoreReasons(gaps, total, tooLong = []) {
+export function noScoreReasons(gaps, total, tooLong = [], context = GRADER_CONTEXT) {
   const ungraded = total.with.ungraded + total.without.ungraded;
   return [
-    ...(tooLong.length
-      ? [`${tooLong.length} judge prompt(s) do not fit the grader context of ${GRADER_CONTEXT} tokens`]
-      : []),
+    ...(tooLong.length ? [`${tooLong.length} judge prompt(s) do not fit the grader context of ${context} tokens`] : []),
     ...(gaps.length ? [`${gaps.length} answer(s) missing or failed`] : []),
     ...(ungraded > MAX_UNGRADED ? [`${ungraded} ungraded expectations, the limit is ${MAX_UNGRADED}`] : []),
     ...(!gaps.length && total.gain_points === null ? ["no try was graded whole in both arms"] : []),
@@ -506,11 +507,11 @@ export function noScoreReasons(gaps, total, tooLong = []) {
 }
 
 /** Write the run record. It is refused as a whole if any email address slipped into it. */
-export function writeRecord(out, record) {
+export function writeRecord(out, record, flag = "w") {
   const text = JSON.stringify(record, null, 2);
   if (foreignEmails(text).length) throw new Error("refused to save: the record holds an email address");
   mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, `${text}\n`);
+  writeFileSync(out, `${text}\n`, { flag, mode: 0o600 });
 }
 
 /** A count of zero or NaN would expect no answers, so the completeness check would pass empty. */
@@ -539,7 +540,10 @@ export function parseArgs(argv) {
   };
 }
 
-export function runPromptfoo(config, { repeat, dir, bin = join(ROOT, "node_modules", ".bin", "promptfoo") }) {
+export function runPromptfoo(
+  config,
+  { repeat, dir, quiet = false, bin = join(ROOT, "node_modules", ".bin", "promptfoo") },
+) {
   const configFile = join(dir, "promptfooconfig.json");
   const output = join(dir, "results.json");
   writeFileSync(configFile, JSON.stringify(config));
@@ -558,7 +562,7 @@ export function runPromptfoo(config, { repeat, dir, bin = join(ROOT, "node_modul
       "--no-table",
     ].concat(["-j", "1", "--repeat", String(repeat)]),
     {
-      stdio: ["ignore", "ignore", "inherit"],
+      stdio: ["ignore", "ignore", quiet ? "ignore" : "inherit"],
       env: {
         ...process.env,
         PROMPTFOO_CONFIG_DIR: dir,
@@ -576,7 +580,95 @@ export function runPromptfoo(config, { repeat, dir, bin = join(ROOT, "node_modul
   return JSON.parse(readFileSync(output, "utf-8")).results.results;
 }
 
+function regrade(argv, promptfoo) {
+  const file = argv[argv.indexOf("--regrade") + 1];
+  if (!file || file.startsWith("--")) throw new Error("--regrade takes a record");
+  const { record, answers } = readRun(file);
+  const context = localContext(record, argv.includes("--use-default-context"), GRADER_CONTEXT);
+  const { model, grader, repeat, skipped } = record;
+  const skills = new Map(
+    parseArgs(argv)
+      .skills.map(resolveSkill)
+      .map((s) => [s.name, s]),
+  );
+  const cases = new Map();
+  const tests = answers.map((a) => {
+    const key = `${a.skill}/${a.id}`;
+    if (!cases.has(key)) {
+      const skill = skills.get(a.skill) ?? resolveSkill(a.skill);
+      const loaded = loadCases(skill, { only: String(a.id) });
+      if (loaded.cases.length !== 1) throw new Error(`${a.skill}#${a.id}: missing or ambiguous case`);
+      cases.set(key, loaded.cases[0]);
+    }
+    const item = cases.get(key);
+    checkCase(a, item.prompt, item.expectations);
+    return item;
+  });
+
+  const dir = mkdtempSync(join(tmpdir(), "skill-regrade-"));
+  try {
+    const outputs = join(dir, "outputs.json");
+    writeFileSync(outputs, JSON.stringify(answers.map((a) => a.answer)));
+    const config = promptfooConfig(tests, { grader, context });
+    config.providers = [{ id: `file://${join(ROOT, "scripts", "skill-eval-regrade.mjs")}`, config: { outputs } }];
+    config.extensions = [];
+    config.tests.forEach((test, i) => {
+      test.vars.saved_index = i;
+    });
+    // Each saved try is a separate test. Results may return in any order.
+    const rows = promptfoo(config, { dir, repeat: 1, quiet: true });
+    const results = new Map(rows.map((row) => [Number(row.vars.saved_index), row]));
+    const graded = answers.map((a, i) => {
+      const row = results.get(i);
+      const name = `${a.arm} ${a.skill}#${a.id} repeat ${a.repeat}`;
+      if (row?.response?.output !== a.answer) throw new Error(`${name}: saved answer did not replay`);
+      const [{ grades }] = toAnswers([row]);
+      checkCase(
+        a,
+        row.vars.task,
+        grades.map((g) => g.expectation),
+      );
+      return { ...a, grades };
+    });
+    const summary = summarize(graded);
+    const noScore = noScoreReasons([], summary.total, misfits(graded), context);
+    const ranAt = new Date().toISOString();
+    const out = `${file.replace(/\.json$/, "")}.regrade-${ranAt.replace(/[:.]/g, "-")}.json`;
+    writeRecord(
+      out,
+      {
+        ranAt,
+        model,
+        grader,
+        graderContext: context,
+        repeat,
+        skipped,
+        noScore,
+        gaps: [],
+        summary: noScore.length ? null : summary,
+        answers: record.answers,
+        events: evaluationEvents(graded),
+      },
+      "wx",
+    );
+    if (noScore.length) console.log(`no score: ${noScore.join("; ")}`);
+    console.log(`run record: ${out}`);
+    return noScore.length ? 1 : 0;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 export function main(argv, { promptfoo = runPromptfoo } = {}) {
+  if (argv.includes("--compare")) {
+    if (argv.length !== 3 || argv[0] !== "--compare") throw new Error("--compare takes two records");
+    return compareRuns(readRun(argv[1]), readRun(argv[2]), summarize);
+  }
+  if (argv.includes("--regrade")) return regrade(argv, promptfoo);
+  return generate(argv, promptfoo);
+}
+
+function generate(argv, promptfoo) {
   const options = parseArgs(argv);
   if (!options.skills.length) throw new Error("name at least one --skill or --skill-dir");
   const loaded = options.skills.map((ref) => loadCases(resolveSkill(ref), options));

@@ -14,6 +14,9 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatSummary, seededRandom, summarize, writeRecord } from "./skill-eval.mjs";
 
+import { recordAnswers } from "./skill-eval-regrade.mjs";
+
+export { recordAnswers };
 export const SHEET_ANSWERS = 30;
 /** Percent of answers where the grader and the person agree: the Success and Pivot lines. */
 const AGREE_SUCCESS = 85;
@@ -24,26 +27,6 @@ const SPREAD_PIVOT = 10;
 const RUNS = 3;
 
 export const sheetPath = (record) => `${record.replace(/\.json$/, "")}.labels.md`;
-
-const answerKey = (arm, skill, id, repeat) => `${arm}/${skill}/${id}/${repeat}`;
-
-/** A saved record keeps verdicts in `events`. Put them back beside their answer, in expectation order. */
-export function recordAnswers(record) {
-  const grades = new Map();
-  for (const { attributes: at } of record.events) {
-    const key = answerKey(
-      at["skill_eval.arm"],
-      at["skill_eval.skill"],
-      at["skill_eval.case_id"],
-      at["skill_eval.repeat"],
-    );
-    const value = at["gen_ai.evaluation.score.value"];
-    const found = grades.get(key) ?? [];
-    found.push({ expectation: at["skill_eval.expectation"], pass: value === undefined ? null : value === 1 });
-    grades.set(key, found);
-  }
-  return record.answers.map((a) => ({ ...a, grades: grades.get(answerKey(a.arm, a.skill, a.id, a.repeat)) ?? [] }));
-}
 
 function shuffled(items, random) {
   const copy = [...items];

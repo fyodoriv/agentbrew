@@ -293,7 +293,7 @@ s05_pct() { # task|review
     rows="$(jq -c --arg repo "$repo" --arg since "$active" '[.[] | select(.repo == $repo and (.mergedAt // "") >= $since)]' <<<"$prs" | judge_prs "$repo")" || return 1
     all="$(json_concat "$all" "$rows")" || return 1
   done
-  v="$(jq -e --arg part "$1" '[.[] | select(.bot | not)] | if length == 0 then error("none")
+  v="$(jq -e --arg part "$1" '[.[] | select(.bot or .notCounted | not)] | if length == 0 then error("none")
     else (map(select(.[$part] == null)) | length) * 100 / length end' <<<"$all")" || return 1
   dec1 "$v"
 }

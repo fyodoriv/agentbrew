@@ -1824,10 +1824,11 @@ story_S05() {
   for repo in "${GH_REPOS[@]}"; do
     rows="$(REVAMP_APP_GH_OWNER="$APP_GH_OWNER" node "$REVAMP_DIR/pr-review.mjs" check-merged "$repo" "$since" 2>&1)" \
       || { incomplete "could not evaluate the PR evidence for $repo: $(last_line "$rows")"; return; }
-    rows="$(jq -r '.[] | [.number, (if .bot then "bot" else ([.task, .review, .checks] | map(values) | join("; ")) end)] | @tsv' <<<"$rows")" \
+    rows="$(jq -r '.[] | [.number, (if .bot then "bot" elif .notCounted then "not counted" else ([.task, .review, .checks] | map(values) | join("; ")) end)] | @tsv' <<<"$rows")" \
       || { incomplete "could not evaluate the PR evidence for $repo"; return; }
     while IFS=$'\t' read -r num probs; do
       [ -n "$num" ] || continue
+      if [ "$probs" = "not counted" ]; then echo "  $repo#$num: closed without qualifying train evidence, not counted" >&2; continue; fi
       if [ "$probs" = bot ]; then echo "  $repo#$num: opened by a bot, not counted" >&2; bots=$((bots + 1)); continue; fi
       total=$((total + 1))
       [ -z "$probs" ] || { echo "  $repo#$num: $probs" >&2; bad=$((bad + 1)); }

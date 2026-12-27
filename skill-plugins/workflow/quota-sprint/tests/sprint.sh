@@ -69,6 +69,9 @@ count '--issue 2 ' 1
 count 'worktree create' 1
 count 'merge check the repo rules declare' 1
 count 'push and wait for the hosted checks' 1
+count 'Reuse the live job handle' 1
+count 'Keep first-failure alerts' 1
+count 'Verify target and status on wake' 1
 count 'Run the full local gate' 0
 run tick
 run tick
@@ -95,6 +98,9 @@ run resume
 run resume
 count 'agent launch' 1
 count 'CONTINUATION' 1
+count 'Reuse the live job handle' 2
+count 'Avoid repeated sleeps and short polls' 2
+count 'Timeout does not mean completion' 2
 count 'effort low' 1
 run broadcast 'checkpoint status'
 count 'agent send other' 0

@@ -1,0 +1,48 @@
+name: G13 call prevention
+on:
+  push:
+    branches: [probe/2705-call-failures]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      AGENTBREW_EVENTS: '0'
+      DO_NOT_TRACK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 08072094bec5ed07db1ac66e5da057f271d0cb33
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - name: Reproduce missing forms and helper on the prior implementation
+        run: |
+          for file in templates/scripts/agent-perf.mjs hooks/checks/gh-pr-skill-requires-evals.sh; do
+            git show HEAD^:"$file" > "$file"
+          done
+          mv templates/scripts/check-diff.sh "$RUNNER_TEMP/check-diff.sh"
+          status=0
+          npx vitest run src/scripts/agent-perf.test.ts src/verify-changed.test.ts -t 'names the allowed forms|checks the diff against' > "$RUNNER_TEMP/red" 2>&1 || status=$?
+          test "$status" != 0
+          grep -E 'Tests +|failed .*passed' "$RUNNER_TEMP/red" | tail -3
+          for hook in perf-brief gh-pr-skill-requires-evals; do
+            status=0
+            bash hooks/checks/$hook.test.sh > "$RUNNER_TEMP/$hook" 2>&1 || status=$?
+            test "$status" != 0
+            grep -E 'busy project keeps|correct the body|retry only' "$RUNNER_TEMP/$hook"
+          done
+      - name: Verify repaired forms and helper
+        if: always()
+        run: |
+          for file in templates/scripts/agent-perf.mjs templates/scripts/check-diff.sh hooks/checks/gh-pr-skill-requires-evals.sh; do
+            git show HEAD:"$file" > "$file"
+          done
+          npx vitest run src/scripts/agent-perf.test.ts src/verify-changed.test.ts src/sync/helper-scripts.test.ts -t 'names the allowed forms|shell preflight|documented leak check|shipped helper scripts'
+          bash hooks/checks/perf-brief.test.sh
+          bash hooks/checks/gh-pr-skill-requires-evals.test.sh

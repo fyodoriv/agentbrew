@@ -1,4 +1,4 @@
-name: Viewer outcome gap fixtures
+name: Viewer evidence coverage
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 jobs:
-  viewer-outcomes:
+  coverage:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
@@ -16,25 +16,25 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: d5aff6fce613e2e4f8072fb1af6990016afaafbe
+          ref: 40dd1ea9877b1d95972ae45016e37fcd5e4d0798
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-      - name: Confirm the fixture tools are installed
-        run: command -v sqlite3 && command -v python3 && command -v jq
+      - run: command -v sqlite3 && command -v python3 && command -v jq
       - run: npm ci
-      - name: Reproduce the gap on the test-only commit
+      - name: Verify both missing-evidence regressions on the reviewed head
         shell: bash
         run: |
-          git switch --detach ece1f7a9d12760aca77fa9d4139e918c0588ccb7
-          if node_modules/.bin/vitest run src/revamp-usage-gaps.test.ts -t 'G11 recognizes|G19 counts' >"$RUNNER_TEMP/viewer-red.log" 2>&1; then
-            echo "The test-only commit unexpectedly passed"
+          git show d5aff6fce613e2e4f8072fb1af6990016afaafbe:revamp/viewer-outcomes.py >revamp/viewer-outcomes.py
+          if node_modules/.bin/vitest run src/revamp-usage-gaps.test.ts -t 'keeps missing evidence' >"$RUNNER_TEMP/viewer-red.log" 2>&1; then
+            echo "The reviewed reader unexpectedly passed"
             exit 1
           fi
           cat "$RUNNER_TEMP/viewer-red.log"
-          grep -F 'ENOENT' "$RUNNER_TEMP/viewer-red.log" | grep -F 'viewer-outcomes.py'
-          git switch --detach d5aff6fce613e2e4f8072fb1af6990016afaafbe
-      - name: Run the gap table and viewer outcome fixtures
+          grep -F 'G11 keeps missing evidence from closing the gap' "$RUNNER_TEMP/viewer-red.log"
+          grep -F 'G19 keeps missing evidence from closing the gap' "$RUNNER_TEMP/viewer-red.log"
+          git show HEAD:revamp/viewer-outcomes.py >revamp/viewer-outcomes.py
+      - name: Run the repaired gap table and viewer evidence fixtures
         run: node_modules/.bin/vitest run src/revamp-usage-gaps.test.ts --reporter=verbose

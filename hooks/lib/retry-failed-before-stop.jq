@@ -69,8 +69,7 @@ def same_action($f):
         + ". Verify any uncertain outcome first. If the result was expected, report it without retrying. "
         + (if ($repeated | length) > 0 then
              "Same input failed again for " + ($repeated | join(", "))
-             + ". Do not repeat the unchanged call. Fix the cause or report the blocker."
-           else
-             "Retry only if safe and authorized after fixing the cause. Otherwise report the blocker."
-           end)) }
+             + ". Do not repeat the unchanged call. "
+           else "" end)
+        + "Retry only after fixing the cause and only if the action is authorized and safe to repeat. Otherwise report the blocker.") }
   end

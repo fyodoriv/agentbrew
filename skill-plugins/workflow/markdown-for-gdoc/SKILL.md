@@ -1,7 +1,7 @@
 ---
 name: markdown-for-gdoc
 description: >
-  Use for Google Docs, GDoc edits, tables, diagrams, code blocks, paste-ready markdown,
+  Use for Google Docs work including GDoc edits, tables, diagrams, code blocks, paste-ready markdown,
   RFCs, design docs and PM/PD briefs. Keep styles, tables, lists and comment anchors. Never
   remove or resolve others' comments. Posting as the user requires per-action approval.
   Don't use for general markdown or GitHub-only docs.

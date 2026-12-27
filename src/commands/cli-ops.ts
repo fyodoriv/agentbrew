@@ -40,9 +40,13 @@ function printShareResult(result: ShareResult): void {
 export function registerOpsCommands(program: Command, version = "unknown"): void {
   program
     .command("doctor")
-    .description("Check the combined Codex startup skill list")
+    .description("Check native hook pins and the combined Codex startup skill list")
     .option("--find <name>", "Locate an installed Codex skill by exact name")
     .action(async ({ find }: { find?: string }) => {
+      const { nativePinWarning } = await import("../hooks/native-pins.js");
+      const { defaultDeployDir } = await import("../hooks/deploy.js");
+      const warning = nativePinWarning(defaultDeployDir(), "doctor");
+      if (warning) console.warn(warning);
       const { doctorCodexSkills } = await import("../measure/codex-skills.js");
       const result = await doctorCodexSkills(find);
       console.log(result.message);

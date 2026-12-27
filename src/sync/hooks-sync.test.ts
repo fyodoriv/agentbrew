@@ -41,6 +41,7 @@ vi.mock("../core/agent-runtime.js", async (importOriginal) => ({
 
 vi.mock("../hooks/deploy.js", () => ({
   DISPATCHER_SCRIPT: "dispatch.sh",
+  resolveHookScriptSource: vi.fn(() => "/overlay/fixture.sh"),
   defaultDeployDir: vi.fn(() => "/home/test/.claude/codeassist/hooks-scripts"),
   deployHookScripts: vi.fn(() => ({
     deployed: 0,
@@ -591,6 +592,27 @@ describe("applyClaudeCodePermissionDefaults", () => {
 // ── Sync engine ─────────────────────────────────────────────────────────────
 
 describe("syncHooks", () => {
+  it.each([true, false])("checks the resolved hook before deployment (preview: %s)", async (dryRun) => {
+    const pins = await import("../hooks/native-pins.js");
+    const check = vi.spyOn(pins, "nativePinWarning").mockReturnValue("slow hook warning");
+    mockLoadState.mockReturnValue({ agents: [], hooks: [] } as never);
+    mockLoadManagedHooks.mockReturnValueOnce({
+      managed: [],
+      resolved: { hooks: [{ id: "fixture" }] },
+    } as never);
+    try {
+      await syncHooks({ dryRun });
+      expect(check).toHaveBeenCalledWith(expect.any(String), dryRun ? "preview" : "sync", [
+        "fixture=/overlay/fixture.sh",
+      ]);
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining("slow hook warning"));
+      if (dryRun) expect(mockDeployHookScripts).not.toHaveBeenCalled();
+      else expect(check).toHaveBeenCalledBefore(mockDeployHookScripts);
+    } finally {
+      check.mockRestore();
+    }
+  });
+
   it.each([true, false])("scans undetected and project settings before pruning (readable: %s)", async (readable) => {
     mockLoadState.mockReturnValue({
       agents: [{ name: "codex", detected: false }],

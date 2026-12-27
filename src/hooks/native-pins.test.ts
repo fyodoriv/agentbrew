@@ -74,7 +74,8 @@ it("upgrades from newer local tap data and checks again", () => {
   );
 });
 
-it.each(["equal", "older", "source", "failure", "still behind"])("keeps the warning for %s", (kind) => {
+it.each(["missing", "equal", "older", "source", "failure", "still behind"])("keeps the warning for %s", (kind) => {
+  if (kind === "missing") rmSync(join(root, "Formula/agentbrew-hook.rb"));
   if (kind === "equal") release("1.9.0");
   if (kind === "older") release("1.8.0");
   if (kind === "source") file("Formula/agentbrew-hook.rb", 'version "2.0.0"\n  def install\n    system "make"\n  end');

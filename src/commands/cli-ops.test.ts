@@ -1,6 +1,10 @@
 import type { Command } from "commander";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("../measure/codex-skills.js", () => ({
+  doctorCodexSkills: vi.fn(() => ({ ok: true, message: "skills ready" })),
+}));
+
 vi.mock("../health.js", () => ({
   fix: vi.fn(),
 }));
@@ -99,6 +103,20 @@ describe("registerOpsCommands", () => {
         ifStaleMs: 6 * 60 * 60 * 1000,
       });
     });
+  });
+
+  it("reports native pin drift without making doctor a repair command", async () => {
+    const pins = await import("../hooks/native-pins.js");
+    const check = vi.spyOn(pins, "nativePinWarning").mockReturnValue("slow hook warning");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await buildProgram().parseAsync(["node", "test", "doctor"]);
+      expect(check).toHaveBeenCalledWith(expect.any(String), "doctor");
+      expect(warn).toHaveBeenCalledWith("slow hook warning");
+    } finally {
+      check.mockRestore();
+      warn.mockRestore();
+    }
   });
 
   it("registers the Codex skill doctor", () => {

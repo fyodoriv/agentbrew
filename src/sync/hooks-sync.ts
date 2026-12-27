@@ -10,10 +10,11 @@ import { readJsonFileStrict, throwConfigErrors } from "../core/json-strict-read.
 import { existingText, jsonTextFor } from "../core/json-text-edit.js";
 import type { Logger } from "../core/logger.js";
 import { findAgentbrewRepoRoot } from "../core/repo-root.js";
-import { defaultDeployDir, deployHookScripts } from "../hooks/deploy.js";
+import { defaultDeployDir, deployHookScripts, resolveHookScriptSource } from "../hooks/deploy.js";
 import { dispatcherEnabled, withDispatcher } from "../hooks/dispatch.js";
 import { loadManagedHooksFromManifest } from "../hooks/manifest.js";
 import { withNativeEntryPoint } from "../hooks/native-entry.js";
+import { nativePinWarning } from "../hooks/native-pins.js";
 import { defaultSourceRepoCandidates, staleRuntimeWarning } from "../hooks/stale-runtime.js";
 import type { Manifest } from "../manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
@@ -981,6 +982,11 @@ async function loadAndDeployManifestHooks(
   // Returning [] here would read as "no hooks" and prune every deployed hook
   // and script (#1911), so the error goes to the sync error collector instead.
   const { managed, resolved } = loadManagedHooksFromManifest(repoRoot, deployDir, { requireCanonical: true });
+  if (resolved.hooks.length > 0) {
+    const sources = resolved.hooks.map((hook) => `${hook.id}=${resolveHookScriptSource(repoRoot, hook)}`);
+    const warning = nativePinWarning(join(repoRoot, "hooks"), dryRun ? "preview" : "sync", sources);
+    if (warning) log.warn(warning);
+  }
   if (!dryRun) {
     const deployResult = deployHookScripts({
       repoRoot,

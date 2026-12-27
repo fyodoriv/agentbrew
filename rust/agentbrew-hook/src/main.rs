@@ -68,6 +68,9 @@ Usage:
                              median (default 5 runs each) and the load average.
                              --max-load refuses to run, with exit 75, when the
                              1-minute load average is above <n>.
+  agentbrew-hook pins --check <dir> [id=source ...]
+                             List deployed hooks with stale pins, or check the
+                             given sources against the libraries in <dir>/lib.
   agentbrew-hook --version   Print the version.
   agentbrew-hook --help      Print this help.
 
@@ -90,6 +93,7 @@ enum Action {
     RunGroup(Vec<String>),
     RunDotfiles(String),
     Bench(bench::Options),
+    Pins(PathBuf, Vec<(String, PathBuf)>),
 }
 
 /// What the arguments ask for, or why they are wrong.
@@ -107,6 +111,19 @@ fn parse_args(args: &[OsString]) -> Result<Action, String> {
             Ok(Action::RunGroup(ids.iter().map(ToString::to_string).collect()))
         }
         ["run-group", ..] => Err("run-group takes one or more hook ids".to_string()),
+        ["pins", "--check", dir, sources @ ..] if !dir.is_empty() => {
+            let mut files = Vec::new();
+            for source in sources {
+                let Some((id, path)) = source.split_once('=') else {
+                    return Err("expected id=source".into());
+                };
+                if !is_hook_id(id) || path.is_empty() {
+                    return Err("invalid hook source".into());
+                }
+                files.push((id.to_string(), PathBuf::from(path)));
+            }
+            Ok(Action::Pins(PathBuf::from(*dir), files))
+        }
         ["bench", flags @ ..] => parse_bench(flags).map(Action::Bench),
         [] => Err("no command given".to_string()),
         [other, ..] => Err(format!("unknown command: {other:?}")),
@@ -340,6 +357,26 @@ fn run_bench(options: &bench::Options) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn check_pins(dir: &Path, sources: &[(String, PathBuf)]) -> ExitCode {
+    if !dir.is_dir() {
+        return fail(EXIT_NOT_FOUND, "hook directory not found");
+    }
+    let lib = dir.join("lib");
+    for front in fronts::FRONTS {
+        let stale = if sources.is_empty() {
+            let script = script_path(dir, front.id);
+            script.exists() && !native::pins_match(front, &script)
+        } else {
+            let Some((_, path)) = sources.iter().find(|(id, _)| id == front.id) else { continue };
+            !native::pins_match_in(front, path, &lib)
+        };
+        if stale {
+            let _ = writeln!(io::stdout(), "{}", front.id);
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     match parse_args(&args) {
@@ -354,6 +391,7 @@ fn main() -> ExitCode {
         Ok(Action::Run(id)) => run(&id),
         Ok(Action::RunGroup(ids)) => group::run(&ids),
         Ok(Action::RunDotfiles(id)) => run_dotfiles(&id),
+        Ok(Action::Pins(dir, sources)) => check_pins(&dir, &sources),
         Ok(Action::Bench(options)) => run_bench(&options),
         Err(problem) => {
             let _ = writeln!(io::stderr(), "agentbrew-hook: {problem}\n\n{USAGE}");

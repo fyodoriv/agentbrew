@@ -265,7 +265,10 @@ Both hooks are on by default for Claude Code and need `node` on the hook
 
 - `perf-brief` (SessionStart) runs `agent-perf.mjs brief --startup --cwd <session cwd>`.
   The 320-character limit covers the whole message. Installed guard forms
-  come first, even without history. The blocked count comes next, followed
+  come first, even without history. For detached jobs and waits over
+  60 seconds, the brief recommends the Bash tool's background setting.
+  Check the working directory and locate paths before reading them.
+  The blocked count comes next, followed
   by complete timing lines. The hook adds the iteration hint only if it fits.
   Run `agent-perf.mjs brief` for the full report.
   Bypass: `HOOK_BYPASS_PERF_BRIEF=1`.

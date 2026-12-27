@@ -81,3 +81,26 @@ describe("coordinator handoff after 3 compactions (#2697)", () => {
     expect(prompts.filter((prompt) => prompt.includes("Worker B: its worktree holds uncommitted"))).toHaveLength(1);
   });
 });
+
+describe("one issue per worker chat (#2687)", () => {
+  const start = reference.indexOf("## One issue per worker chat");
+  const rule = reference.slice(start, reference.indexOf("\n## ", start + 3)).replace(/\s+/g, " ");
+
+  it("keeps fix rounds in the chat and sends a new issue to a new chat", () => {
+    expect(start).toBeGreaterThan(-1);
+    expect(rule).toContain("A new issue goes to a new worker chat");
+    expect(rule).toContain("review findings and red checks of that issue go back to the same chat");
+  });
+
+  it("has every worker brief hand off at 3 compactions", () => {
+    expect(rule).toContain("Put this line in every worker chat brief");
+    expect(rule).toMatch(/> After each compaction, .*coordinator-compactions.*3 compactions.*HANDOFF/);
+  });
+
+  it("keeps an eval for the next issue and for the worker handoff", () => {
+    const cases = loadEvals(join(skills, "run-goal")) as Array<{ prompt: string }>;
+    const prompts = cases.map((entry) => entry.prompt);
+    expect(prompts.filter((prompt) => prompt.includes("warm context for the next issue"))).toHaveLength(1);
+    expect(prompts.filter((prompt) => prompt.includes("You are a worker on one issue"))).toHaveLength(1);
+  });
+});

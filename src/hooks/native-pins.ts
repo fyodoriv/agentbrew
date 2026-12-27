@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import semver from "semver";
 import { findNativeHookBinary } from "./native-entry.js";
 
@@ -39,6 +39,22 @@ function upgradeAvailable(binary: string): boolean {
   }
 }
 
+// Resolve both ends so a linked Cellar works and a link out of a keg does not.
+function formulaTarget(binary: string): string | undefined {
+  try {
+    if (!lstatSync(binary).isSymbolicLink()) return;
+    const cellar = run("brew", ["--cellar"]);
+    if (!cellar || !isAbsolute(cellar)) return;
+    const target = realpathSync(binary);
+    const path = relative(realpathSync(cellar), target);
+    // Homebrew appends _N to the version for a formula revision.
+    if (/^agentbrew-hook\/\d+\.\d+\.\d+(?:_\d+)?\//.test(path)) return target;
+  } catch {
+    // Unknown ownership permits advice only.
+  }
+  return undefined;
+}
+
 function restoreHook(link: string, target: string): string {
   const temporary = `${link}.${randomUUID()}`;
   try {
@@ -67,9 +83,8 @@ export function nativePinWarning(
   const check = () => run(binary, ["pins", "--check", dir, ...sources]);
   let drift = check();
   if (drift && mode === "sync" && upgradeAvailable(binary)) {
-    // A standalone file has no separate keg to restore.
-    if (lstatSync(binary).isSymbolicLink()) {
-      const target = realpathSync(binary);
+    const target = formulaTarget(binary);
+    if (target) {
       run("brew", ["upgrade", formula], upgradeTimeoutMs);
       if (!semver.valid(run(binary, ["--version"]))) return restoreHook(binary, target);
       drift = check();

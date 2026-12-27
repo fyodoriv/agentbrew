@@ -2159,7 +2159,9 @@ Before deployment, sync passes the source hooks directory and
 `id=source` arguments for the resolved manifest, including overlay paths.
 A match skips Homebrew. On drift, sync reads the local tap without
 refreshing it. It attempts `brew upgrade fyodoriv/tap/agentbrew-hook`
-only for a newer binary-only formula and a linked executable. Sync disables
+only for a newer binary-only formula when the executable link resolves
+inside `<brew --cellar>/agentbrew-hook/<version>/`. Sync resolves the
+Cellar too. Other installations get advice only. Sync disables
 Homebrew cleanup, records the link target and verifies the program with
 `--version` even on failure or timeout. If the program no longer runs,
 sync restores the previous link and verifies it before continuing.

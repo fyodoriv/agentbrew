@@ -1113,6 +1113,19 @@ Use `git add -- src/a.ts` or `git add -p`, check `git diff --cached`, then
 run `git commit -m "fix: handle empty input"`. The hook reads literal shell
 arguments. It does not expand variables or resolve Git aliases.
 
+## git grep option order
+
+Enable `git-grep-option-order` to repair one repeated mistake.
+`git grep PATTERN -A8 -- path` fails with `unable to resolve revision: -A8`,
+because git takes options only before the pattern. The hook moves `-A`, `-B`,
+`-C` and `--*context=` to right after `grep` and tells the agent. It refuses
+nothing and grants no permission, so the host still checks the new command.
+
+It leaves quoted text, comments, words after `--` and any command with a
+heredoc as they are. Add `git-grep-option-order` to `enabled:` in the hooks
+overlay, then run `agentbrew sync`. Bypass:
+`HOOK_BYPASS_GIT_GREP_OPTION_ORDER=1`.
+
 ## Keep commit hooks enabled
 
 Enable `no-commit-no-verify` to block `git commit --no-verify` and `-n`,

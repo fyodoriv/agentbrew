@@ -64,3 +64,4 @@ PERF_GATE_BUILD_INPUT=rust/
 # The ceiling still applies. The next PR removes the line: the gate stops on
 # an allow line that the base has unchanged (same name and same reason).
 # A PR that changes scripts/perf-gate.mjs needs PERF_GATE_ALLOW=perf-gate:<reason>.
+hook-git-grep-order	200	bash hooks/checks/git-grep-option-order.sh	{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"},"cwd":"/tmp","session_id":"perf-gate","tool_use_id":"perf-gate"}

@@ -953,3 +953,15 @@ hooks:
     sourceRule: 'docs/shared-rules.md "Judge every draft sent as the user" and skill-plugins/workflow/review-pr/references/draft-judge.md (issue #1389)'
     agents: ["claude-code"]
     defaultEnabled: false  # opt in via the overlay `enabled:` after `ollama pull qwen3:4b`
+
+  - id: git-grep-option-order
+    description: Move git grep -A, -B, -C and --context options that follow the pattern to the front, where git accepts them
+    event: PreToolUse
+    matcher: Bash
+    script: checks/git-grep-option-order.sh
+    tier: deterministic
+    verdict: mutate
+    bypassEnvVar: HOOK_BYPASS_GIT_GREP_OPTION_ORDER
+    sourceRule: 'docs/hook-protocol.md "git grep option order" (issue 2914: failed tool calls)'
+    agents: ["claude-code"]
+    defaultEnabled: false

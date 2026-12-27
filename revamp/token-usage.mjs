@@ -16,11 +16,11 @@ const fields = ["inputTokens", "cacheCreationTokens", "cacheReadTokens", "output
 const count = (n) => Number.isSafeInteger(n) && n >= 0;
 const sum = (values) => values.reduce((a, b) => a + b, 0);
 
-async function read(program, args) {
+async function read(program, args, parse = JSON.parse) {
   try {
     const { stdout, stderr } = await run(program, args, { timeout: 120000, maxBuffer: 32 * 1024 * 1024 });
     if (/stale/i.test(stderr)) return { stale: true };
-    return JSON.parse(stdout);
+    return parse(stdout);
   } catch {
     return null;
   }
@@ -31,52 +31,90 @@ function archive(report, days, end, ...extra) {
   return read("agentsview", [...args, "--until", `${date(end)}T00:00:00Z`, ...extra]);
 }
 
-function validDates(dates, range) {
+const publicHost = "github.com";
+const github = (...args) => ["api", ...args, "--hostname", publicHost];
+
+// GitHub lists at most 1,000 search rows, but total_count stays exact past that. So ask for the count only.
+async function mergedCount(repo, { from, through }) {
+  const query = `q=repo:${repo} is:pr is:merged merged:${from}..${through}`;
+  const args = [...github("search/issues"), "--method", "GET", "-f", "per_page=1", "-f", query];
+  const found = await read("gh", args);
+  return found?.incomplete_results === false && count(found.total_count) ? found.total_count : null;
+}
+
+// A merge train takes a pull request as one commit and closes it. Its message says "Takes #N".
+const takes = /\bTakes\s+#\d+(?:(?:\s*,)?(?:\s+and)?\s*#\d+)*/g;
+
+async function namedByTrains(repo, { from, through }) {
+  const args = [...github(`repos/${repo}/commits`), "--method", "GET", "--paginate", "-f", "per_page=100"];
+  args.push("-f", `since=${from}T00:00:00Z`, "-f", `until=${through}T23:59:59Z`);
+  args.push(
+    "--jq",
+    '.[] | select(.commit.message | test("Takes")) | [.commit.committer.date[:10], .commit.message] | @json',
+  );
+  const commits = await read("gh", args, (text) => text.split("\n").filter(Boolean).map(JSON.parse));
+  if (!Array.isArray(commits)) return null;
+  const first = new Map();
+  for (const [day, message] of commits) {
+    for (const [, n] of (message.match(takes)?.join(" ") ?? "").matchAll(/#(\d+)/g)) {
+      if (!first.has(n) || day < first.get(n)) first.set(n, day);
+    }
+  }
+  return first;
+}
+
+// The merge search already counts a merged one. Keep only the closed pull requests.
+async function closedOnly(repo, named) {
+  const [owner, name] = repo.split("/");
+  const numbers = [...named.keys()];
+  const days = [];
+  for (let at = 0; at < numbers.length; at += 100) {
+    const batch = numbers.slice(at, at + 100);
+    const asks = batch.map((n) => `p${n}: issueOrPullRequest(number: ${n}) { ... on PullRequest { state } }`);
+    const query = `query=query { repository(owner: "${owner}", name: "${name}") { ${asks.join(" ")} } }`;
+    const found = (await read("gh", [...github("graphql"), "-f", query]))?.data?.repository;
+    if (!found) return null;
+    days.push(...batch.filter((n) => found[`p${n}`]?.state === "CLOSED").map((n) => named.get(n)));
+  }
+  return days;
+}
+
+/** Delivered pull requests of one repository in each range, or null when a read failed. */
+async function fetchDelivered(repo, ranges) {
+  const froms = ranges.map((r) => r.from).sort();
+  const throughs = ranges.map((r) => r.through).sort();
+  const [merged, named] = await Promise.all([
+    Promise.all(ranges.map((range) => mergedCount(repo, range))),
+    namedByTrains(repo, { from: froms[0], through: throughs.at(-1) }),
+  ]);
+  const taken = named && merged.every(count) ? await closedOnly(repo, named) : null;
   return (
-    Array.isArray(dates) &&
-    dates.length < 1000 &&
-    dates.every((d) => typeof d === "string" && d >= range.from && d <= range.through && /^\d{4}-\d\d-\d\d$/.test(d))
+    taken && ranges.map(({ from, through }, i) => merged[i] + taken.filter((d) => d >= from && d <= through).length)
   );
 }
 
-function completeDates(pages, range) {
-  const total = pages?.[0]?.total_count;
-  if (!Array.isArray(pages) || !count(total) || total >= 1000) return null;
-  if (!pages.every((p) => p?.incomplete_results === false && p.total_count === total && Array.isArray(p.items)))
-    return null;
-  const rows = pages.flatMap((p) => p.items);
-  const ids = rows.map((r) => r?.id);
-  if (ids.length !== total || !ids.every(count) || new Set(ids).size !== total) return null;
-  const dates = rows.map((r) => String(r.pull_request?.merged_at).slice(0, 10));
-  return validDates(dates, range) ? dates : null;
-}
-
-const publicHost = "github.com";
-
-async function merges(repo, range) {
-  const dir = join(homedir(), ".cache", "agentbrew", "merge-days-v2");
+async function delivered(repo, ranges) {
+  const dir = join(homedir(), ".cache", "agentbrew", "merge-counts-v1");
   const key = createHash("sha256")
-    .update(JSON.stringify([repo, range.from, range.through, publicHost, date(0)]))
+    .update(JSON.stringify([repo, ranges, publicHost, date(0)]))
     .digest("hex");
   const file = join(dir, key);
   try {
-    const { saved, dates, total } = JSON.parse(readFileSync(file, "utf8"));
+    const { saved, counts } = JSON.parse(readFileSync(file, "utf8"));
     const age = Date.now() - saved;
-    if (age >= 0 && age < 3600000 && validDates(dates, range) && dates.length === total) return dates;
+    if (age >= 0 && age < 3600000 && counts.length === ranges.length && counts.every(count)) return counts;
   } catch {
     // A cold or damaged cache needs a fresh query.
   }
-  const query = `q=repo:${repo} is:pr is:merged merged:${range.from}..${range.through}`;
-  const args = ["api", "search/issues", "--hostname", publicHost, "--paginate", "--slurp", "--method", "GET"];
-  const dates = completeDates(await read("gh", [...args, "-f", "per_page=100", "-f", query]), range);
-  if (!dates) return null;
+  const counts = await fetchDelivered(repo, ranges);
+  if (!counts) return null;
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(file, JSON.stringify({ saved: Date.now(), dates, total: dates.length }), { mode: 0o600 });
+    writeFileSync(file, JSON.stringify({ saved: Date.now(), counts }), { mode: 0o600 });
   } catch {
     // A read-only cache still allows a fresh result.
   }
-  return dates;
+  return counts;
 }
 
 const publicNames = {
@@ -125,11 +163,30 @@ function tokens(usage, inside, end, warnings) {
   return { ...kinds, total, agents, models };
 }
 
-function countMerges(dates, inside) {
-  return dates.length && dates.every(Array.isArray) ? dates.flat().filter(inside).length : null;
+// A day without a row is a real zero only when the archive counts 0 sessions on it.
+async function isEmptyDay(day) {
+  const args = ["report", "usage", "daily", "--since", day, "--json", "--timezone", "UTC", "--until", day];
+  const usage = await read("agentsview", [...args, "--offline", "--no-sync"]);
+  return Boolean(usage) && ![usage, usage.sessionCounts].some(partial) && usage.sessionCounts?.total === 0;
 }
 
-function week(end, usage, stats, repos) {
+async function addEmptyDays(usage) {
+  if (usage?.stale || !Array.isArray(usage?.daily)) return usage;
+  const seen = new Set(usage.daily.map((r) => r?.date));
+  const missing = Array.from({ length: 14 }, (_, i) => date(i + 1)).filter((d) => !seen.has(d));
+  const checked = await Promise.all(missing.map(isEmptyDay));
+  const zero = Object.fromEntries(fields.map((f) => [f, 0]));
+  const rows = missing
+    .filter((_, i) => checked[i])
+    .map((day) => ({ date: day, ...zero, agentBreakdowns: [], modelBreakdowns: [] }));
+  return { ...usage, daily: [...usage.daily, ...rows] };
+}
+
+function countMerges(repos, i) {
+  return repos.length && repos.every(Array.isArray) ? sum(repos.map((counts) => counts[i])) : null;
+}
+
+function week(end, usage, stats, merged) {
   const from = date(end + 7);
   const through = date(end + 1);
   const inside = (d) => d >= from && d <= through;
@@ -138,8 +195,7 @@ function week(end, usage, stats, repos) {
   const calls = stats?.stale || partial(stats) ? null : stats?.tool_mix?.total_calls;
   if (stats?.stale) warnings.push("The tool archive may be stale.");
   if (!count(calls)) warnings.push("Tool counts are missing.");
-  const merged = countMerges(repos, inside);
-  if (merged === null) warnings.push("Merge counts are missing. Check REVAMP_TOKEN_REPOS and GitHub's search limit.");
+  if (merged === null) warnings.push("Merge counts are missing. Check REVAMP_TOKEN_REPOS and gh access to each one.");
   if (merged === 0) warnings.push("No pull requests merged.");
   const meanContext =
     data.total !== null && count(calls) && calls > 0 ? (data.total - data.outputTokens) / calls : null;
@@ -147,11 +203,14 @@ function week(end, usage, stats, repos) {
   return { from, through, ...data, calls: count(calls) ? calls : null, meanContext, merged, tokensPerPR, warnings };
 }
 
-const publicRepos = new Set(["fyodoriv/agentbrew", "fyodoriv/dotfiles", "fyodoriv/careerbrew", "tasksmd/tasks.md"]);
-const repos = [...new Set(process.env.REVAMP_TOKEN_REPOS?.trim().split(/\s+/).filter(Boolean))];
+// The default list, and the only names that a GitHub request may carry.
+const publicRepos = ["fyodoriv/agentbrew", "fyodoriv/dotfiles", "fyodoriv/careerbrew", "tasksmd/tasks.md"];
+const chosen = [...new Set(process.env.REVAMP_TOKEN_REPOS?.trim().split(/\s+/).filter(Boolean))];
+const repos = chosen.length ? chosen : publicRepos;
 const turnReader = fileURLToPath(new URL("./turn-input.py", import.meta.url));
-function mergeDates(range) {
-  return repos.every((repo) => publicRepos.has(repo)) ? Promise.all(repos.map((repo) => merges(repo, range))) : [];
+function mergeCounts(ranges) {
+  const allowed = repos.every((repo) => publicRepos.includes(repo));
+  return allowed ? Promise.all(repos.map((repo) => delivered(repo, ranges))) : [];
 }
 
 function readTurns(ranges, folders) {
@@ -159,17 +218,19 @@ function readTurns(ranges, folders) {
 }
 
 async function weekly() {
-  const [usage, recent, prior, dates, means] = await Promise.all([
+  const ranges = [
+    { from: date(7), through: date(1) },
+    { from: date(14), through: date(8) },
+  ];
+  const [daily, recent, prior, counts, means] = await Promise.all([
     archive(["usage", "daily"], "14d", 0, "--breakdown", "--offline", "--no-sync"),
     archive(["stats"], "7d", 0),
     archive(["stats"], "7d", 7),
-    mergeDates({ from: date(14), through: date(1) }),
-    readTurns([
-      { from: date(7), through: date(1) },
-      { from: date(14), through: date(8) },
-    ]),
+    mergeCounts(ranges),
+    readTurns(ranges),
   ]);
-  const weeks = [week(0, usage, recent, dates), week(7, usage, prior, dates)];
+  const usage = await addEmptyDays(daily);
+  const weeks = [week(0, usage, recent, countMerges(counts, 0)), week(7, usage, prior, countMerges(counts, 1))];
   for (const [i, w] of weeks.entries())
     w.meanInputPerTurn = w.total === null ? null : (means?.[i]?.meanInputPerTurn ?? null);
   return weeks;
@@ -210,13 +271,10 @@ function options() {
 }
 
 async function trial({ ranges, folders }) {
-  const [dates, readings] = await Promise.all([
-    mergeDates({ from: ranges[0].from, through: ranges[1].through }),
-    readTurns(ranges, folders),
-  ]);
+  const [counts, readings] = await Promise.all([mergeCounts(ranges), readTurns(ranges, folders)]);
   return ranges.map(({ from, through }, i) => {
     const warnings = [];
-    const merged = countMerges(dates, (d) => d >= from && d <= through);
+    const merged = countMerges(counts, i);
     const data = readings?.[i];
     if (through >= date(0)) warnings.push("Provisional: this UTC range has not ended.");
     if (!data) warnings.push("Worker turn readings are missing.");

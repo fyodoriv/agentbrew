@@ -106,7 +106,7 @@ class RetirementTest(unittest.TestCase):
             insert into messages values ('old','assistant','private tool call','2026-12-24T10:01:00Z',3);
             insert into messages values ('fresh','assistant','/retire-me','2026-12-26T10:01:00Z',4);
         """)
-        audit = self.audit("2026-12-12T10:00:00Z")
+        audit = self.audit("2026-12-12T11:00:00Z")
         self.assertEqual(audit, {"status": "pivot", "requests": {"retire-me": 2}})
 
 

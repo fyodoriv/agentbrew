@@ -103,6 +103,7 @@ templates/scripts/* +            →  helper-scripts.ts            →  ~/.confi
   scripts/check-pr-vision-trace.mjs +                                 agentbrew-written files)
   scripts/stuck-watch-precheck.mjs
 Agentfile hooks                  →  hooks-sync.ts                →  ~/.claude/settings.json (hooks key)
+  (hooks/native-pins.ts)                                              sync checks resolved sources before deploy, doctor checks deployed scripts
   (hooks/native-entry.ts)                                             deployed scripts and direct dotfiles hooks use agentbrew-hook when supported
                                                                       when the binary is on PATH (Claude Code only)
 agent-perf.mjs statusline        →  statusline-sync.ts           →  ~/.claude/settings.json (statusLine; only absent or

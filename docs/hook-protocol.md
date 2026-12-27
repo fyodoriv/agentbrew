@@ -2150,6 +2150,29 @@ it, so they always expect the same command form.
 
 ### Native fronts
 
+`agentbrew-hook pins --check <dir>` prints affected hook IDs, one per
+line, for a deployed scripts directory. Empty output on success means
+the installed scripts with native support match. A changed shared library
+affects each hook that uses it. The command runs no scripts.
+
+Before deployment, sync passes the source hooks directory and
+`id=source` arguments for the resolved manifest, including overlay paths.
+A match skips Homebrew. On drift, sync reads the local tap without
+refreshing it. It attempts `brew upgrade fyodoriv/tap/agentbrew-hook`
+only for a newer binary-only formula when the executable link resolves
+inside `<brew --cellar>/agentbrew-hook/<version>/`. Sync resolves the
+Cellar too. Other installations get advice only. Sync disables
+Homebrew cleanup, records the link target and verifies the program with
+`--version` even on failure or timeout. If the program no longer runs,
+sync restores the previous link and verifies it before continuing.
+If recovery fails, sync stops with a reinstall command. Otherwise it
+reports a recovery or checks the pins again.
+If drift remains, the scripts still run and sync prints the count and
+repair command. A binary without the check gets advice without a guessed
+count. A checkout ahead of the release may need to wait for the next one.
+`agentbrew doctor` checks deployed files. Neither doctor nor a sync preview
+runs Homebrew for this check.
+
 Most tool calls are harmless, and a hook script ends them on an early
 `verdict_allow` or `verdict_bypass`: the tool is not Bash, the command has no
 `git add`, the file is not a test file. A native front is that early part of

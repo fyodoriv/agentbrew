@@ -269,11 +269,16 @@ fn matches_pin(path: &Path, pin: &Pin) -> bool {
 /// True when the script and its libraries are the files the front was checked against.
 pub fn pins_match(front: &Front, script: &Path) -> bool {
     let Some(dir) = script.parent() else { return false };
+    // The deploy layout keeps `lib/` beside the scripts; the source layout one up.
+    let lib = if dir.join("lib").is_dir() { dir.join("lib") } else { dir.join("../lib") };
+    pins_match_in(front, script, &lib)
+}
+
+/// Sync can take the script from an overlay but always deploys the canonical libraries.
+pub fn pins_match_in(front: &Front, script: &Path, lib: &Path) -> bool {
     if !matches_pin(script, &front.script) {
         return false;
     }
-    // The deploy layout keeps `lib/` beside the scripts; the source layout one up.
-    let lib = if dir.join("lib").is_dir() { dir.join("lib") } else { dir.join("../lib") };
     LOG_LIBS.iter().chain(front.libs).all(|pin| {
         let name = pin.name.rsplit('/').next().unwrap_or(pin.name);
         matches_pin(&lib.join(name), pin)

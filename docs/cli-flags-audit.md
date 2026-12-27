@@ -29,7 +29,7 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--builtins` | knob | Narrows coverage to in-repo skills; the default counts every skill. |
 | `--bundle` | knob | Names an export bundle to import; input, not behavior. |
 | `--bundles` | knob | Filters browse output to bundles. |
-| `--check` | debug | Read-only preview of an update or sync; the default does the work. |
+| `--check` | debug | Read-only preview of an update or sync. The native hook command `pins --check <dir>` compares scripts and libraries without running them. |
 | `--ci` | knob | CI exit-code mode; a human run should not exit 1 on drift. |
 | `--cli` | knob | Filters browse output to CLI tools. The default shows every catalog section. |
 | `--command` | knob | Supplies the server command; input, not behavior. |

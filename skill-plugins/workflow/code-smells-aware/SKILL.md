@@ -1,15 +1,11 @@
 ---
 name: code-smells-aware
 description: >
-  Write TypeScript / React code that passes the code-smells static-analysis
-  tool's 50+ audits across 8 categories — Component Health, Render Performance,
-  Coupling, Type Safety, Security & Dependencies, Accessibility, Test Quality,
-  Maintainability. Inlines the audit thresholds with research-backed rationale,
-  documents the verify command (`npx code-smells@0.2.11`), and specifies the iteration
-  loop so a single run catches your own regressions before the human (or CI)
-  does. Use whenever writing or modifying code in a TS/React repo. Don't use
-  for non-JS/TS repos (graceful skip), pure styling work (use ui-ux-rankings or
-  hallmark, if installed), or PR review of someone else's code (use requesting-code-review, if installed).
+  Use whenever writing or modifying code in a TS/React (TypeScript or React) repo. Apply
+  code-smells audit thresholds for performance, coupling, type safety, security,
+  accessibility, tests and maintainability and verify before CI. Don't use for non-JS/TS
+  repos, pure styling (ui-ux-rankings or hallmark) or reviewing another author's PR
+  (requesting-code-review).
 ---
 
 ## Role

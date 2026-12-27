@@ -1,17 +1,12 @@
 ---
 name: prefer-reuse-over-reinvent
 description: >
-  Apply the "GET, don't IMPLEMENT" decision discipline before writing any new
-  tool, script, lint, or workflow. Use whenever you're about to start a new
-  feature, a new CI script, a new sync engine, a new catalog, a new abstraction,
-  or any code that smells like it might already exist upstream. Also use when
-  reviewing a task description that starts with "implement X" — the right
-  question is "how do I GET this outcome?" not "how do I implement this in
-  our tool?" Don't use for purely local fixes that are clearly bespoke to the
-  current project (e.g. a README typo). Also use to research replacing a
-  maintained repo by adopting one best-fit open-source project and becoming a
-  contributor, with scheduled updates and a thin mediator as a fallback. Also
-  use for "find an existing open-source tool that does X" research.
+  Apply "GET, don't IMPLEMENT". Before any new tool, feature, script, lint, workflow, sync
+  engine, catalog or abstraction, ask "how do I GET this outcome?" before
+  "how do I implement this in our tool?" Use for "implement X",
+  "find an existing open-source tool that does X" or replacing a maintained repo by
+  adopting and contributing upstream with a thin mediator if needed. Don't use for bespoke
+  local fixes such as typos.
 ---
 
 ## When to invoke

@@ -1,15 +1,11 @@
 ---
 name: review-pr
 description: >
-  Review a GitHub pull request end to end: a fresh run folder per review, a
-  correctness pass plus any team checklists, a verify pass that drops each
-  serious finding without a concrete failure at the PR head, earlier threads
-  re-checked, CI and merge state triaged, and a draft that the user approves
-  before anything is posted. Use when the user says "review PR 123", "review
-  this pull request", "re-review", "/review-pr", or "why is this PR red". Don't
-  use for checking your own work before you merge it (use
-  requesting-code-review, if installed) or for answering review feedback on your own PR (use
-  receiving-code-review, if installed).
+  Review a GitHub PR for "review PR 123", "review this pull request", "re-review",
+  "/review-pr" or "why is this PR red". Use a fresh folder, apply team checklists, verify
+  serious findings at the head, recheck threads and CI, and get approval before posting.
+  Don't use for your own pre-merge review (requesting-code-review) or feedback on your PR
+  (receiving-code-review).
 argument-hint: "<PR URL or number> [owner/repo]"
 ---
 

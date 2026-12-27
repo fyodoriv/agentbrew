@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import { findSkillDirInCache, parseFrontmatter } from "./index-source.js";
 
 // A fixed cohort lets unrelated skills join the catalog without using its budget.
+const originalCatalogChars = 28_761;
+const originalCohortChars = 12_106;
 const routes = [
   ["ui-ux-rankings", "UX audit", "web-quality-audit"],
   ["companion-skill-curate", "check for skill updates", "agentbrew-add-skill"],
@@ -25,7 +27,7 @@ const routes = [
 ];
 
 function description(name: string): string {
-  const folder = findSkillDirInCache(process.cwd(), name);
+  const folder = findSkillDirInCache(join(import.meta.dirname, "../../skill-plugins"), name);
   if (!folder) throw new Error(`Missing skill: ${name}`);
   return parseFrontmatter(readFileSync(join(folder, "SKILL.md"), "utf8")).description ?? "";
 }
@@ -39,6 +41,6 @@ describe("S29 skill descriptions", () => {
 
   it("saves at least 20% of the original built-in description total", () => {
     const chars = routes.reduce((total, [name]) => total + description(name).length, 0);
-    expect(12106 - chars).toBeGreaterThanOrEqual(Math.ceil(28761 * 0.2));
+    expect(originalCohortChars - chars).toBeGreaterThanOrEqual(Math.ceil(originalCatalogChars * 0.2));
   });
 });

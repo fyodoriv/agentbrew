@@ -1,16 +1,10 @@
 ---
 name: markdown-for-gdoc
 description: >
-  Rules for working with Google Docs from an agent context. Covers (1) writing
-  markdown that renders correctly when pasted into a GDoc (diagrams, tables,
-  code blocks, headings, links, formatting) and (2) editing an existing GDoc
-  surgically without destroying paragraph styles, table widths, comment
-  anchors, or list nesting. Also covers audience-first information architecture
-  for PM/PD product documents and the absolute comment-protocol rules (preserve
-  others' comments, never resolve them, never post under user's identity
-  without per-action approval). Use when authoring RFCs or design
-  docs for Google Docs, or when an agent must modify an existing GDoc. Don't
-  use for general markdown or GitHub-only documents.
+  Use for Google Docs, GDoc edits, tables, diagrams, code blocks, paste-ready markdown,
+  RFCs, design docs and PM/PD briefs. Keep styles, tables, lists and comment anchors. Never
+  remove or resolve others' comments. Posting as the user requires per-action approval.
+  Don't use for general markdown or GitHub-only docs.
 ---
 
 ## When to invoke

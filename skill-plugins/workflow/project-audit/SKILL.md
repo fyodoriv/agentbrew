@@ -1,14 +1,11 @@
 ---
 name: project-audit
 description: >
-  Deep audit of any project across five lenses: no-brainer fixes, stability gaps, dependency
-  modernization, documentation drift, and quality gaps (untested code, silent operations,
-  untested failure behavior, unmeasured tasks). Produces actionable tasks in TASKS.md.
-  Auto-detects repo tooling and adapts to any language/framework. Use when asked to "find work",
-  "audit the project", "what should we improve", or "look for tasks", and when the task queue
-  is empty. Works in any repo.
-  Don't use for implementing fixes (use writing-plans), reviewing a specific PR (use requesting-code-review),
-  or evaluating architecture direction and strategic fit (use strategic-review).
+  Audit any repo for fixes, stability, dependencies, stale docs and quality gaps such as
+  missing tests, silent failures or unmeasured tasks. File tasks for "find work", "audit
+  the project", "what should we improve", "look for tasks" or an empty queue. Don't use to
+  implement (writing-plans), review a PR (requesting-code-review) or assess direction
+  (strategic-review).
 ---
 
 ## When to invoke

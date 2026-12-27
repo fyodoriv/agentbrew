@@ -1,19 +1,10 @@
 ---
 name: companion-skill-curate
 description: >
-  Read-only companion lane — audit the agent skill collection across all
-  sources, find duplicates and near-duplicates, check for outdated source
-  repos (new commits since the last fetch), and discover new candidate
-  skills on the web (agentskills.io, github topics like
-  `claude-code-skills`, awesome-* lists, the trailofbits/skills repo).
-  Files TASKS.md entries with concrete `agentbrew install` /
-  `agentbrew catalog --sources fetch` / `agentbrew uninstall` commands the worker
-  or user can execute. Use when called by `companion-researcher` or
-  when the user says "find new skills", "audit the skill catalog",
-  "any duplicate skills", "what skills should we add", or "check for
-  skill updates". Don't use to install skills directly (use
-  `agentbrew-add-skill`), create or improve skills from scratch (use
-  Anthropic `skill-creator` or Superpowers `writing-skills`, if installed).
+  Read-only companion-researcher lane. Find new skills, duplicates and stale sources and
+  file tasks for "find new skills", "audit the skill catalog", "any duplicate skills",
+  "what skills should we add" or "check for skill updates". Don't use to install
+  (agentbrew-add-skill) or author skills (skill-creator or writing-skills).
 argument-hint: "[--workspace path] [--scope inventory|duplicates|updates|discovery|all] [--max-discovery 5]"
 triggers:
   - user

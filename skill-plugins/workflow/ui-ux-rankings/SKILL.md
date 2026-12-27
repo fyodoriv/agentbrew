@@ -1,16 +1,13 @@
 ---
 name: ui-ux-rankings
 description: >
-  Measure and improve a web page's UI and UX with many rankings at once, one round per ranking:
-  axe-core WCAG 2.2, the Vercel Web Interface Guidelines, target size, text and state contrast,
-  keyboard, Reduce motion and dark scheme, readability, Nielsen's heuristics, task time (KLM),
-  Lighthouse, performance at real scale, and a design panel that rates the look as ten design-award
-  sites would, plus a principal-engineer judge panel scored by issues, and a whole-site usefulness
-  audit. Use for "rate my UI", "judge this page", "UX audit", "audit every page of my site for
-  usefulness", "make it look modern", "iterate on the UI until it
-  scores N", before shipping a page, and before building or reshaping any UI (build to its comfort
-  budget from the start). Don't use for one Lighthouse run alone (use web-quality-audit) or for
-  creative direction from scratch (use hallmark, if installed).
+  Use before building, reshaping or shipping UI. Set a comfort budget and score axe-core
+  WCAG 2.2, keyboard, contrast, target size, Reduce motion, dark scheme, readability,
+  Nielsen heuristics, KLM, Lighthouse, Vercel guidelines, scale, design, engineering and
+  whole-site usefulness. Triggers include "rate my UI", "judge this page", "UX audit",
+  "audit every page of my site for usefulness", "make it look modern" and "iterate on the
+  UI until it scores N". Don't use for Lighthouse alone (web-quality-audit) or new creative
+  direction (hallmark).
 ---
 
 # UI and UX rankings

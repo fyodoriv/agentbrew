@@ -1,14 +1,10 @@
 ---
 name: companion-docs-sync
 description: >
-  Read-only companion lane — sync README, AGENTS.md, CHANGELOG, and docs/
-  against the actual implementation. Diffs claims against code, files
-  TASKS.md entries for drift you can't fix without code knowledge, and
-  rewrites docs only when the file is clean (no worker activity). Use
-  when called by `companion-researcher` or when the user asks "are the
-  docs in sync", "audit docs for drift", or "refresh README claims".
-  Don't use to write new docs from scratch (use `write-vision` for a vision doc)
-  or to fix code (use `writing-plans` if installed, `systematic-debugging`).
+  Docs-only companion-researcher lane for "are the docs in sync", "audit docs for drift" or
+  "refresh README claims". Compare README, AGENTS.md, CHANGELOG and docs to code. File
+  tasks for unclear drift. Edit only clean docs outside active work. Don't use to create
+  docs (write-vision for vision) or fix code (writing-plans or systematic-debugging).
 argument-hint: "[--repo path] [--worker-active-file /tmp/companion-worker-active-<repo-slug>.txt]"
 triggers:
   - user

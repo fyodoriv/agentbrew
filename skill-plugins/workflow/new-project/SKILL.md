@@ -1,6 +1,11 @@
 ---
 name: new-project
-description: Starts a new software repo with an agent-ready setup on day one, for one of three profiles - a developer tool, a personal AI assistant (career, business, tutor, interview prep), or a private side project. Interviews the user, picks the stack (TypeScript, Python, or Rust), scaffolds AGENTS.md, vision, metrics, observability, user stories with e2e tests, a one-line setup, a timed gate with a weekly speed review, tasks, and profile files, then scores the result with a deterministic checker until it reaches 100%. Use when the user says "new project", "start a repo", "bootstrap", "scaffold", "set up a new assistant", or "create a side project". Don't use for an existing repo's docs (follow docs/agent-guide-baseline.md in agentbrew), for a single Agentfile (use agentfile-init), or for a throwaway spike (use prototype, if installed).
+description: >
+  Set up an agent-ready developer tool, personal AI assistant or side project. Interview,
+  scaffold and score the repo. Use for "new project", "start a repo", "bootstrap",
+  "scaffold", "set up a new assistant" or "create a side project". Don't use for existing
+  repo docs (docs/agent-guide-baseline.md), a single Agentfile (agentfile-init) or a
+  throwaway spike (prototype).
 ---
 
 # New project

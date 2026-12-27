@@ -1,16 +1,11 @@
 ---
 name: companion-competitor-watch
 description: >
-  Read-only companion lane — refresh competitor research for a project.
-  Identifies competitors from VISION.md and the repo's existing competitor
-  directory (`docs/competition/`, `docs/competitors/`, or `competitors/`),
-  checks their latest releases, scans recent blog posts and changelogs, and
-  updates `<COMPETITOR_DIR>/<NAME>.md` with new findings. Files P3 TASKS.md
-  entries for "competitor X now has feature Y we don't". Use when called
-  by `companion-researcher` or when the user asks "what are competitors
-  doing", "refresh competitor research", or "scan the market". Don't use
-  to propose features (use `strategic-review`, if installed) or rewrite VISION.md (use
-  `write-vision`).
+  Use with companion-researcher (no source edits) for "what are competitors doing",
+  "refresh competitor research" or "scan the market". Check releases, changelogs and blogs.
+  Update competition docs and file gap tasks like "competitor X now has feature Y we don't".
+  Don't use for feature proposals
+  (strategic-review) or vision rewrites (write-vision).
 argument-hint: "[--repo path] [--competitors comma,separated] [--max-age-days 30] [--dir path]"
 triggers:
   - user

@@ -1,18 +1,11 @@
 ---
 name: companion-researcher
 description: >
-  Read-only companion mode for a second agent session running alongside an
-  active worker. Picks safe parallel work — documentation sync, test gap
-  analysis, competitor research, task grooming, and skill-catalog curation
-  — that NEVER touches source files the worker might edit. Delegates to
-  `companion-docs-sync`, `companion-test-gaps`, `companion-competitor-watch`,
-  `companion-task-groom`, and `companion-skill-curate` sub-skills via
-  subagents. Loops across the repos under the workspace until the
-  user stops it. Use when the user says "companion mode", "work in
-  parallel", "help in the background while X works", or launches a second
-  session on an active repo. Don't use for fixing bugs, implementing
-  features, or any work that edits source code (use writing-plans if installed / systematic-debugging
-  instead).
+  Read-only second session alongside an active worker. Use for "companion mode", "work in
+  parallel" or "help in the background while X works". Delegate companion-docs-sync,
+  companion-test-gaps, companion-competitor-watch, companion-task-groom and
+  companion-skill-curate until stopped. Don't use for source edits, features or bug fixes
+  (writing-plans or systematic-debugging).
 argument-hint: "[--workspace path] [--worker-repo name] [--lanes docs,tests,competitors,tasks,skills] [--exclude-repos name,...]"
 triggers:
   - user

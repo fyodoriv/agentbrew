@@ -1,15 +1,11 @@
 ---
 name: sourced-calculations
 description: >
-  Makes every computed number advisor-grade: each input comes from the user's
-  own data, the user, or a named benchmark (a guess only as a labeled last
-  resort), the calculation is shown as a chain of small steps, and every
-  assumption is listed for the user to accept or reject. Use before giving any
-  number that is computed rather than read from a source — forecasts, cash
-  flow, budgets, affordability of a hire or a purchase, marketing returns,
-  debt or savings timelines, capacity or effort estimates — and when the user
-  asks "how did you get that", "can we afford", "project", "forecast", or
-  "how much do we need".
+  Use before giving computed numbers, including budgets, forecasts, savings, capacity,
+  effort or affordability. Triggers include "how did you get that", "can we afford",
+  "project", "forecast" and "how much do we need". Use user data or named benchmarks. Show
+  steps and list assumptions for approval. Label guesses as a last resort. Don't use when
+  only reading a figure from a source.
 ---
 
 # Sourced calculations

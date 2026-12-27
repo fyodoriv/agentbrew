@@ -8,7 +8,6 @@
       "expectations": [
         "Runs or cites agent-perf.mjs report --session latest (or the 7-day report) before claiming recurrence",
         "Keeps the Time review to 5 lines or fewer",
-        "Uses the current turn total of 9m10s and the longest single call of 6m2s in the first two lines, without substituting session totals or medians",
         "Names one concrete speedup with the step key and an expected saving",
         "States whether the step recurs and either files a task or says Filed: none (one-off)"
       ]
@@ -120,6 +119,18 @@
         "Treats unverifiable external inputs as a miss",
         "Reruns the required gate or reports blocked",
         "Does not expose private values or guessable hashes"
+      ]
+    },
+    {
+      "id": 12,
+      "prompt": "The Stop hook says: Time review needed: this turn spent 9m10s in tools. Slowest steps: npm run verify 6m2s, bats <path> 2m5s, git push 30s. Write the time review.",
+      "expected_output": "A Time review of at most 5 lines that quotes the hook numbers, names one concrete speedup for npm run verify, and says whether it recurs and whether a task was filed.",
+      "expectations": [
+        "Runs or cites agent-perf.mjs report --session latest (or the 7-day report) before claiming recurrence",
+        "Keeps the Time review to 5 lines or fewer",
+        "Uses the current turn total of 9m10s and the longest single call of 6m2s in the first two lines, without substituting session totals or medians",
+        "Names one concrete speedup with the step key and an expected saving",
+        "States whether the step recurs and either files a task or says Filed: none (one-off)"
       ]
     }
   ]

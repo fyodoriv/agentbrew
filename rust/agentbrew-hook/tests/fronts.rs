@@ -690,6 +690,86 @@ fn a_failed_call_is_reported_by_the_front_as_the_script_reports_it() {
     }
 }
 
+/// `count` failed calls with the IDs `id<from>` and up.
+fn failures(from: usize, count: usize) -> Vec<String> {
+    (from..from + count)
+        .flat_map(|n| {
+            let id = format!("id{n}");
+            [tool_use("Bash", r#"{"command":"make"}"#), tool_result(r#","is_error":true"#, "boom")]
+                .map(|row| row.replace("\"t1\"", &format!("\"{id}\"")))
+        })
+        .collect()
+}
+
+#[test]
+fn the_state_file_keeps_the_newest_ids_as_the_script_does() {
+    let files = Scratch::new();
+    let (native_side, script_side) = (Scratch::new(), Scratch::new());
+    let mut rows = vec![said("user", r#""go""#)];
+    for from in [0, 150] {
+        rows.extend(failures(from, 150));
+        let event = stop_on(&files, "many.jsonl", &rows);
+        let native = native_in(&checks_dir(), "retry-failed-before-stop", &native_side, &[], event.as_bytes());
+        let real = script("retry-failed-before-stop", &script_side, &[], event.as_bytes());
+        assert_eq!(native.code, Some(0), "{native:?}");
+        assert_eq!(native, real, "from {from}");
+        assert_eq!(reported(&native_side), reported(&script_side), "from {from}");
+    }
+    let kept = reported(&native_side);
+    assert_eq!(kept.lines().count(), 200, "{kept}");
+    assert!(kept.ends_with("id299\n") && !kept.contains("id99\n"), "{kept}");
+}
+
+#[test]
+fn a_state_folder_that_cannot_be_written_still_blocks_as_the_script_does() {
+    let files = Scratch::new();
+    let mut rows = vec![said("user", r#""go""#)];
+    rows.extend(failures(0, 1));
+    let event = stop_on(&files, "locked.jsonl", &rows);
+    let (native_side, script_side) = (Scratch::new(), Scratch::new());
+    // A file where the folder belongs: no user, root included, can create it.
+    for side in [&native_side, &script_side] {
+        fs::create_dir_all(side.path("home/.local/state")).unwrap();
+        fs::write(side.path("home/.local/state/agentbrew"), "").unwrap();
+    }
+    for stop in 1..=2 {
+        let native = native_in(&checks_dir(), "retry-failed-before-stop", &native_side, &[], event.as_bytes());
+        let real = script("retry-failed-before-stop", &script_side, &[], event.as_bytes());
+        assert_eq!(native, real, "stop {stop}");
+        assert!(native.stdout.contains(r#""decision":"block""#), "stop {stop}: {native:?}");
+    }
+}
+
+/// The group runner leaves a block to the dispatcher, which asks the front.
+#[test]
+fn a_block_through_the_dispatcher_front_is_the_scripts_block() {
+    let files = Scratch::new();
+    let mut rows = vec![said("user", r#""go""#)];
+    rows.extend(failures(0, 1));
+    let event = stop_on(&files, "dispatch.jsonl", &rows);
+    let (front_side, script_side) = (Scratch::new(), Scratch::new());
+    // A front that records the exit code of the program: 0 means it answered.
+    // A child process writes it, so no test thread holds it open for writing.
+    let front = front_side.path("front");
+    let codes = front_side.path("codes");
+    let text = format!("#!/bin/sh\n\"{BIN}\" \"$@\"\nrc=$?\necho $rc >>\"{}\"\nexit $rc\n", codes.display());
+    let made = Command::new("sh")
+        .args(["-c", r#"printf '%s' "$1" >"$2" && chmod 755 "$2""#, "sh", &text])
+        .arg(&front)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let dispatch = checks_dir().join("../dispatch.sh");
+    let mut command = Command::new("bash");
+    command.arg(dispatch).arg("--front").arg(&front).arg("retry-failed-before-stop");
+    let through = run(command, &front_side, "front.jsonl", &[], event.as_bytes());
+    let real = script("retry-failed-before-stop", &script_side, &[], event.as_bytes());
+    assert_eq!(fs::read_to_string(&codes).unwrap(), "0\n");
+    assert!(through.stdout.contains(r#""decision":"block""#), "{through:?}");
+    assert_eq!(through, real);
+    assert_eq!(reported(&front_side), reported(&script_side));
+}
+
 /// Text on which `jq` and this program could differ goes to the script.
 #[test]
 fn a_doubtful_failed_call_reaches_the_script() {
@@ -707,7 +787,11 @@ fn a_doubtful_failed_call_reaches_the_script() {
     fs::write(&table, "hook\tsince\tuntil\nretry-failed-before-stop\t2026-01-01\t2099-01-01\n").unwrap();
     let report_only = [("HOOK_REPORT_ONLY_FILE", table.to_str().unwrap())];
     let plain_failure = [tool_use("Bash", r#"{"command":"make"}"#), failed.clone()];
-    let cases = [(&twice[..], &[][..]), (&plain_failure[..], &report_only[..])];
+    // A number that an `f64` rounds to 1: `jq` says the two calls differ.
+    let long = tool_use("Bash", r#"{"command":"make","n":1.0000000000000000001}"#);
+    let short = tool_use("Bash", r#"{"command":"make","n":1}"#).replace("t1", "t2");
+    let rounded = [long, failed.clone(), short, tool_result("", "ok").replace("t1", "t2")];
+    let cases = [(&twice[..], &[][..]), (&plain_failure[..], &report_only[..]), (&rounded[..], &[][..])];
     for (n, (turn, env)) in cases.into_iter().enumerate() {
         let rows: Vec<String> = std::iter::once(go.clone()).chain(turn.iter().cloned()).collect();
         let scratch = Scratch::new();

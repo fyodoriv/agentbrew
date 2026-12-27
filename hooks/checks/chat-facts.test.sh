@@ -99,7 +99,13 @@ with TemporaryDirectory(prefix="chat-facts-") as scratch:
     columns = ("session_id agent model day repo commands exit_1 exit_higher "
                "failures refusals compactions tokens").split()
 
-    def run(extra=None):
+    lock = root / "state/agentbrew/chat-facts.lock"
+
+    def run(extra=None, minutes_since_last=11):
+        # The hook starts a sweep only when the last one is 10 minutes old.
+        if lock.exists():
+            then = time.time() - 60 * minutes_since_last
+            os.utime(lock, (then, then))
         return subprocess.run(["bash", hook], input=json.dumps({"hook_event_name": "Stop"}),
                               env=dict(env, **(extra or {})), capture_output=True, text=True, timeout=60)
 
@@ -134,8 +140,10 @@ with TemporaryDirectory(prefix="chat-facts-") as scratch:
 
     write(claude, [{"type": "user", "timestamp": "2026-11-02T09:00:00Z", "cwd": str(repo),
                     "message": {"content": "x"}}, assistant("m9", [use("again")], 1), result("again")])
+    done = run(minutes_since_last=9)
+    check("a stop within 10 minutes starts no sweep", (done.returncode, rows()), (0, want))
     run()
-    check("a changed file updates its row", rows()["11111111-aaaa"][4:], (1, 0, 0, 0, 0, 0, 7))
+    check("an old lock starts a sweep; a changed file updates its row", rows()["11111111-aaaa"][4:], (1, 0, 0, 0, 0, 0, 7))
 
     database.unlink()
     done = run({"CHAT_FACTS_FOREGROUND": "0"})

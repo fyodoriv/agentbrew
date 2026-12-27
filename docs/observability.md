@@ -684,9 +684,10 @@ Orca can delete a chat file some hours after its workspace is removed (see "Why
 the files are gone" above). The exit codes and hook refusals go with it. The
 `chat-facts` Stop hook keeps them as numbers.
 
-**When.** At each stop of Claude Code or Codex, a short process reads every chat
-file that changed since the last run, then ends. Any stop covers all chats, so a
-chat that died without a stop gets its row at the next stop of another one. The
+**When.** At a stop of Claude Code or Codex, a short process reads every chat
+file that changed since the last run, then ends. A stop starts none when the last
+one started less than 10 minutes ago. Any stop covers all chats, so a chat that
+died without a stop gets its row at a later stop of another one. The
 stop never waits for it. Nothing runs on a schedule and nothing stays running.
 The first run reads every file that is still on disk (26 seconds for about 1,700
 chats on one Mac); a run with no changed file takes under 1 second.

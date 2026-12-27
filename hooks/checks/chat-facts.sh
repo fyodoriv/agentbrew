@@ -3,6 +3,13 @@
 # Orca deletes the file. The sweep runs on its own and ends; the Stop never waits.
 set -euo pipefail
 
+# A chat file lives for hours after its last stop, so one sweep in 10 minutes
+# loses no row. Check first: a skipped stop then loads no library.
+lock="${XDG_STATE_HOME:-$HOME/.local/state}/agentbrew/chat-facts.lock"
+if [ "${HOOK_BYPASS_CHAT_FACTS:-0}" != 1 ] && [ -f "$lock" ] && [ -n "$(find "$lock" -mmin -10 2>/dev/null)" ]; then
+  exit 0
+fi
+
 hook_dir="${BASH_SOURCE[0]%/*}"
 if [ -d "$hook_dir/lib" ]; then lib="$hook_dir/lib"; else lib="$hook_dir/../lib"; fi
 # shellcheck source=../lib/stdin-json.sh

@@ -175,11 +175,12 @@ def open_table():
 def sweep():
     folder = state_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    with open(folder / "chat-facts.lock", "w") as lock:
+    with open(folder / "chat-facts.lock", "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            return  # Another sweep is running; the next Stop reads what it misses.
+            return  # Another sweep is running; a later one reads what it misses.
+        os.utime(lock.fileno())  # The hook reads this time as the last start.
         db = open_table()
         seen = {row[0]: row[1:] for row in db.execute("select session_id, file_size, file_mtime_ns from facts")}
         insert = f"insert or replace into facts values ({', '.join('?' * len(COLUMNS + SEEN))})"

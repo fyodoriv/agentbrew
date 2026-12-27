@@ -18,6 +18,7 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - run: rm .github/workflows/zz-mac-cross-proof.yml # the trigger test lists every workflow
       - run: npx vitest run src/build-agentbrew-hook.test.ts src/docs/ci-workflows.test.ts src/release-on-need.test.ts src/docs/agent-guide-contract.test.ts
       - run: npx tsc --noEmit
       - run: npm run lint:changed

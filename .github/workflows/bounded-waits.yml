@@ -1,0 +1,39 @@
+name: Bounded foreground waits
+on:
+  push:
+    branches: [probe/2869-bounded-waits]
+permissions:
+  contents: read
+jobs:
+  poll-loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      HOOK_FIXTURE_FILTER: poll-loop-hint.test.sh
+      AGENTBREW_EVENTS: '0'
+      DO_NOT_TRACK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ed6a34ef63826f81550899cb08b1a8a8568c9c4a
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check both refusals on the base parser
+        run: |
+          parser=hooks/lib/shell-code-only.pl
+          git show HEAD^2:"$parser" > "$parser"
+          status=0
+          bash hooks/checks/poll-loop-hint.test.sh > "$RUNNER_TEMP/red" 2>&1 || status=$?
+          git show HEAD:"$parser" > "$parser"
+          cat "$RUNNER_TEMP/red"
+          test "$status" != 0
+          grep 'stepped loop at the limit: expected exit 0, got 2' "$RUNNER_TEMP/red"
+          grep 'stepped inclusive limit: expected exit 0, got 2' "$RUNNER_TEMP/red"
+      - name: Check the repaired script
+        if: always()
+        run: bash hooks/checks/poll-loop-hint.test.sh
+      - name: Check native parity
+        if: always()
+        run: |
+          cargo build --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml
+          HOOK_FIXTURES_NATIVE=rust/agentbrew-hook/target/debug/agentbrew-hook bash scripts/run-hook-fixtures.sh

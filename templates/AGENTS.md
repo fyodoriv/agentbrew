@@ -1,6 +1,6 @@
 # Global Agent Context
 
-Skills: `agentbrew status --verbose`. Preview: `agentbrew sync --dry-run`. Use shared rules, skills, overlays and repo guides. Extend skills first. Link the owner.
+Skill sources: `agentbrew status --verbose`. Preview: `agentbrew sync --dry-run`. Use shared rules, skills, overlays and repo guides. Extend skills first. Link the owner.
 
 ## Shared memory
 
@@ -29,14 +29,14 @@ If a tool with “Report problems and ideas” fails or surprises you, offer onc
 ### Fast, safe iterations
 
 Reuse a pass only if all inputs, including external state, are known and equal. Otherwise run uncached. Never put private inputs or guessable hashes in keys.
-Time steps per `perf-review` § During each iteration. Keep the required final gate. Confirm background starts. Use fail-fast limits and CI watcher. Minimize steps safely.
+Time steps per `perf-review` § During each iteration. Keep required final gate. Confirm background starts. Use fail-fast limits and CI watcher.
 For large results, show up to 4,000 relevant chars first. Save full logs privately. Check exit status. Read needed ranges. Never repeat side effects to recover output.
 
 ### Git and delivery
 
-Work locally. Salvage-first git hygiene: inventory, classify, preserve useful work. Get explicit consent for destructive acts (`reset --hard`, `clean -fd`, force-push), protected-branch pushes and public comments/reviews. No push/PR/issue/release/comment outside the current repo without request or standing approval.
+Do current-repo work locally. Salvage-first git hygiene: inventory, classify, preserve useful work. Get explicit confirmation before destructive operations (`reset --hard`, `clean -fd`, force-push), protected-branch pushes and public comments/reviews. No push/PR/issue/release/comment outside the current repo without request or standing approval.
 
-Never publish under the user's identity without explicit approval for the exact action this session. Standing approvals: shared-rules **## Git and delivery**. PR bodies must open with `## Summary` and two or three plain-language sentences of rationale, then a `## Details` bullet list, `## Docs`, validation and attribution.
+Never publish under the user's identity without explicit approval for the exact action in the current session. Standing approvals: shared-rules **## Git and delivery**. PR bodies must open with `## Summary` and two or three plain-language sentences of rationale, then a `## Details` bullet list, `## Docs`, validation and attribution.
 
 ### Pipeline-managed repos
 
@@ -53,6 +53,6 @@ SSO: shared Chrome 9223 (attach-first) or one locked `temp-browser`. Poll 120 s,
 
 ### Verification + security
 
-Verify with fresh proof. Test agent artifacts or give `Agent artifact test exemption: <reason>`. Defensive security only. Never expose secrets. Update docs in the PR. Deliver ready work at wrap-up. Log pending work in a leak-checked draft PR and task. For cloud work needing local access, push and file commands in the default-branch task backend.
+Get fresh proof. Test agent artifacts or give `Agent artifact test exemption: <reason>`. Defensive security only. Never expose secrets. Update docs in the PR. Deliver ready work at wrap-up. Log pending work in a leak-checked draft PR and task. Cloud needs local access? Push and file commands in the default-branch task backend.
 
 Read `~/.config/agentbrew/shared-rules.md` for delivery, verification and **## Ambition with models**. Reuse: GET → WRAP → CONTRIBUTE → ABSORB. Budgets: `context-budget`.

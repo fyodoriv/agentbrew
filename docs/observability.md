@@ -600,19 +600,20 @@ too (plain or `.zst`; the latter needs the `zstd` command). A command belongs
 to a call only when its recorded id is that call's id. Order proves nothing:
 a background command can end after its call returned. A command with no such
 owner counts in `commands_without_owner` and proves nothing about a call.
+With `--events`, a command counts only when its recorded end time is in the window.
 A call with a missing exit code and no nonzero one stays in `not_known`.
 
 **G19 stays unreadable.** On 27 December 2026 the reader knew 17,697 of 64,731
 calls (27%). Two things block the rest. 44,687 calls belong to sessions whose
 session file is gone (`calls_without_session_file`). All 14,977 command records
-in the other files have an id of their own, not a call's id. So the limit and
+(sampled at 15:35 UTC) in the other files have an id of their own, not a call's id. So the limit and
 the 90% rule stay.
 
 **Proposed measure (not active; the owner decides):** count per session, not per
 call. Take the finished commands with a nonzero exit in the session file. Subtract
 the failures the viewer marked in that session, and stop at zero. The sum is a
 floor for unmarked failures. It needs no owner. Report beside it how many sessions
-have no file. On 27 December the files held 14,943 commands, all with a code: 524
+have no file. On 27 December at 15:09 UTC the files held 14,943 commands, all with a code: 524
 exited 1 and 120 exited higher. Only 52 of 179 sessions had a file.
 
 PR 4539 covers direct Codex shell calls. AgentsView already has a report for

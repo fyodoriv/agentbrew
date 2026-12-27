@@ -10,12 +10,13 @@ import sqlite3
 import subprocess
 
 
-def session_exits(path):
+def session_exits(path, since_ms=None):
     """Return ({call id: exit class}, unowned command count) for one Codex session file.
 
     A command belongs to a call only when its recorded id is that call's id. Order
     proves nothing: a background command can end after its own call returned. The
     class is None when an exit code is missing and no nonzero exit proves a failure.
+    With since_ms, only commands with a recorded end time from then on count.
     """
     try:
         if path.exists():
@@ -35,6 +36,8 @@ def session_exits(path):
             if payload["type"] in ("function_call", "custom_tool_call"):
                 calls.add(payload["call_id"])
             elif payload["type"] == "item_completed" and payload["item"]["type"] == "CommandExecution":
+                if since_ms is not None and not payload.get("completed_at_ms", 0) >= since_ms:
+                    continue
                 commands.append((payload["item"].get("id"), payload["item"].get("exit_code")))
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
@@ -67,7 +70,7 @@ def read_session_files(db, since, events):
             continue
         db.execute("insert into session_files values (?)", (session,))
         if (events or recent) and found.stat().st_mtime >= oldest:
-            exits, count = session_exits(path)
+            exits, count = session_exits(path, oldest * 1000 if events else None)
             unowned += count
             db.executemany("insert or ignore into file_exits values (?, ?, ?)",
                            ((session, call, code) for call, code in exits.items()))

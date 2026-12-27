@@ -1175,6 +1175,70 @@ sys.exit(child.wait(timeout=60))' "$REAL_DIR/bin/owner-time" "$T/home/.local/sta
   [[ "$output" == *"added 1 app rows"* ]]
 }
 
+@test "owner-time: snapshot --prompts reads no app data and never moves the app mark" {
+  owner_time_fixture
+  owner 'weeks("2026-11-23", 1)'
+  owner_time snapshot
+  local state="$T/home/.local/state/revamp"
+  local first="$REVAMP_NOW_EPOCH" later=$((REVAMP_NOW_EPOCH + 86400)) app_meta
+  app_meta="$(jq -cS '{app_through, app_since, holes}' "$state/owner-time-meta.json")"
+  # Neither the app database nor the saved app rows can be read.
+  echo broken >"$T/home/Library/Application Support/Knowledge/knowledgeC.db"
+  echo damaged >"$state/owner-app-time.tsv"
+  export REVAMP_NOW_EPOCH="$later"
+  run owner_time snapshot --prompts
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == "owner-time: added "*" prompt rows" ]]
+  jq -e --argjson t "$later" --argjson old "$first" '.prompts_through == $t and .app_through == $old' \
+    "$state/owner-time-meta.json"
+  [ "$(jq -cS '{app_through, app_since, holes}' "$state/owner-time-meta.json")" = "$app_meta" ]
+  [ "$(cat "$state/owner-app-time.tsv")" = damaged ]
+}
+
+@test "owner-time: a first snapshot --prompts makes no app store and no app mark" {
+  owner_time_fixture
+  owner 'weeks("2026-11-23", 1)'
+  rm -rf "$T/home/Library/Application Support/Knowledge"
+  run owner_time snapshot --prompts
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  local state="$T/home/.local/state/revamp"
+  [ ! -e "$state/owner-app-time.tsv" ]
+  [ -s "$state/owner-typed-prompts.tsv" ]
+  jq -e '.prompts_through and (has("app_through") | not) and (has("app_since") | not)' "$state/owner-time-meta.json"
+}
+
+@test "owner-time: a failed snapshot --prompts keeps both marks" {
+  owner_time_fixture
+  owner 'weeks("2026-11-23", 1)'
+  owner_time snapshot
+  local meta="$T/home/.local/state/revamp/owner-time-meta.json" saved
+  saved="$(jq -cS '{prompts_through, app_through}' "$meta")"
+  export REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 86400))
+  mv "$T/home/.claude/projects" "$T/away"
+  run owner_time snapshot --prompts
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"the Claude chat folder is missing"* ]]
+  [ "$(jq -cS '{prompts_through, app_through}' "$meta")" = "$saved" ]
+}
+
+@test "owner-time: snapshot --prompts waits for the same file lock" {
+  owner_time_fixture
+  owner 'weeks("2026-11-23", 1)'
+  mkdir -p "$T/home/.local/state/revamp"
+  run python3 -c 'import fcntl, subprocess, sys
+with open(sys.argv[2], "w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    child = subprocess.Popen([sys.argv[1], "snapshot", "--prompts"])
+    try:
+        child.wait(timeout=3)
+        sys.exit("the snapshot did not wait")
+    except subprocess.TimeoutExpired:
+        pass
+sys.exit(child.wait(timeout=60))' "$REAL_DIR/bin/owner-time" "$T/home/.local/state/revamp/owner-time.lock"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"prompt rows"* ]]
+}
+
 # ------------------------------------------------- upkeep-report (bin/, #1627)
 
 dated_repo() { # path root-date: a fresh repo whose only commit is dated root-date

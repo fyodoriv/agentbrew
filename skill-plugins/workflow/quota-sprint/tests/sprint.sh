@@ -70,6 +70,10 @@ check_wait() {
   count 'Never exceed the tool limit, next checkpoint or deadline.' "$1"
   count 'Never restart a job solely because a wait expired.' "$1"
 }
+check_compactions() {
+  count 'coordinator-compactions shell block in' "$1"
+  count 'at 3 compactions, finish the step in hand, push, write what is left under ## Pending and end with STOPPED.' "$1"
+}
 run plan example/project
 [[ $(cat "$SPRINT_DIR/reset") == 1800001200 ]]
 # The issue list saw both as open. Issue 1 closed while it was queued.
@@ -77,6 +81,7 @@ grep -q $'example/project\trepo-id\t1$' "$SPRINT_DIR/queue"
 run launch
 run launch
 check_commands 1
+check_compactions 1
 closed_creates=$(grep -cF -- '--issue 1 ' "$CALLS" || true)
 printf 'Closed issue worktree creates: %s\n' "$closed_creates"
 [[ $closed_creates == 0 ]]
@@ -117,6 +122,7 @@ count 'agent launch' 1
 count 'CONTINUATION' 1
 count 'Reuse the live job handle' 2
 check_wait 2
+check_compactions 2
 count 'Avoid repeated sleeps and short polls' 2
 count 'Timeout does not mean completion' 2
 count 'effort low' 1

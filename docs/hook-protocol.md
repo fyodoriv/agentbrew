@@ -1628,6 +1628,17 @@ failure. A refusal is an error that starts with one of these texts:
   after the tool name (a permission rule)
 - `File is in a directory that is denied by your permission settings.`, also
   inside `<tool_use_error>` (a deny rule on a path)
+- `No such tool available` or `Tool call skipped:`, also after `Error:` or
+  inside `<tool_use_error>` (the host never started the call)
+
+A Bash command made only of read-only checks that exits 1 or 8 is not
+reported. It changed nothing, and the exit is a normal answer (no match,
+files differ, checks pending). Another exit code still counts. Such checks are search, list,
+compare and show commands (`grep`, `ls`, `diff`, `test`, `git show`,
+`gh pr checks` and the like), also in a chain, pipe or loop. Any other part
+keeps the failure reported. So do an output file, a command or process
+substitution, a heredoc and a background `&`. The list is `probe_segment` in
+`hooks/lib/retry-failed-before-stop.jq`.
 
 Without a
 known user turn, the hook allows the stop. It shows validated tool names
@@ -1808,7 +1819,8 @@ that follows the commit as a separate command still needs its own check.
 
 ## Timing and safety
 
-- Deterministic hooks should complete in under 2 seconds.
+- Deterministic hooks should complete in under 2 seconds. The exception is
+  `session-memory-profile`: it waits up to 6 s for a busy memory server.
 - A blocking hook fixture should finish well within the deployed timeout.
   Set a shorter deadline in the fixture. Report a missing decision as a
   test failure. Measure the external commands you expect the hook to use

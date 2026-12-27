@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Owner minutes on tooling per ISO week (story S21, #2059). Method: METRICS.md.
 
-  owner-time snapshot       save new app rows and one row per typed prompt
-  owner-time weeks --json   print the minutes of each week
+  owner-time snapshot             save new app rows and one row per typed prompt
+  owner-time snapshot --prompts   save only the prompt rows; the app data and
+                                  its mark stay as they are
+  owner-time weeks --json         print the minutes of each week
 
 Saved rows hold times, the app bundle id and tooling/other. Never prompt text,
 titles, file names or session ids. REVAMP_HOME replaces the home folder and
@@ -462,18 +464,17 @@ def knowledge():
                                 if isinstance(s, (int, float)) and isinstance(e, (int, float))]
 
 
-def snapshot():
+def snapshot(apps=True):
     """One snapshot at a time: a second one waits, then adds to the first."""
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     with os.fdopen(os.open(LOCK, os.O_WRONLY | os.O_CREAT, 0o600), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return save_rows()
+        return save_rows(apps)
 
 
-def save_rows():
-    meta, saved_apps, saved_prompts = read_meta(), app_rows(), prompt_rows()
-    failed, added_apps, added_prompts = [], 0, 0
-
+def save_apps(meta):
+    """Save the new app usage rows. It needs Full Disk Access."""
+    saved_apps, added_apps = app_rows(), 0
     try:
         oldest, rows = knowledge()
         through = meta.get("app_through") or max(saved_apps.values(), default=None)
@@ -491,7 +492,14 @@ def save_rows():
         first_known = [meta.get("app_since"), oldest, min((s for s, _ in saved_apps), default=None)]
         meta["app_since"] = min(t for t in first_known if t is not None)
     except SourceError as error:
-        failed.append(str(error))
+        return added_apps, [str(error)]
+    return added_apps, []
+
+
+def save_rows(apps):
+    meta, saved_prompts = read_meta(), prompt_rows()
+    added_apps, failed = save_apps(meta) if apps else (0, [])
+    added_prompts = 0
 
     problems, bad = [], []
     previous_sources = set(meta.get("prompt_sources", []))
@@ -541,7 +549,8 @@ def save_rows():
         meta["prompts_through"] = NOW
 
     write_private(META, json.dumps(meta) + "\n")
-    print(f"owner-time: added {added_apps} app rows and {added_prompts} prompt rows")
+    added = f"{added_apps} app rows and " if apps else ""
+    print(f"owner-time: added {added}{added_prompts} prompt rows")
     if bad:
         print(f"owner-time: skipped {len(bad)} bad transcript records", file=sys.stderr)
     for reason in failed:
@@ -674,15 +683,15 @@ def week_minutes():
 
 def main(argv):
     try:
-        if argv == ["snapshot"]:
-            return snapshot()
+        if argv in (["snapshot"], ["snapshot", "--prompts"]):
+            return snapshot(apps=argv == ["snapshot"])
         if argv == ["weeks", "--json"]:
             print(json.dumps(week_minutes()))
             return 0
     except (SourceError, OSError) as error:
         print(f"owner-time: {error}", file=sys.stderr)
         return 2
-    print("usage: owner-time snapshot | owner-time weeks --json", file=sys.stderr)
+    print("usage: owner-time snapshot [--prompts] | owner-time weeks --json", file=sys.stderr)
     return 64
 
 

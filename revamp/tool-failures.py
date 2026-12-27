@@ -1,6 +1,7 @@
 """G13: print the Claude failure percentage and volume, without call text."""
 
 import re
+import shlex
 import sqlite3
 from pathlib import Path
 
@@ -23,30 +24,38 @@ ONE_STEP = re.compile(
     rf"(?:{ASSIGN}[ \t]+)*(?:timeout[ \t]+\d+[ \t]+)?"
     rf"(?P<step>{WORD}(?:[ \t]+{WORD})*)(?:[ \t]+2>(?:&1|/dev/null))?"
 )
-CHECKS = re.compile(r"gh[ \t]+pr[ \t]+checks(?=\s|$)")
+OPERATORS = {"&&", "||", ";", ";;", "&", "|", "|&", "(", ")", "<", ">", ">>"}
 PENDING = re.compile(r"(?m)^[^\t\n]+\tpending\t")
-MERGE = re.compile(r"git(?:[ \t]+-C[ \t]+\S+)?[ \t]+merge-tree[ \t]+--write-tree[ \t]")
 # The whole output of a conflict starts with the tree id.
 CONFLICT = re.compile(r"(?s)\A[0-9a-f]{40,64}\n.*^CONFLICT \(", re.MULTILINE)
-PREREG = re.compile(r"""node[ \t]+["']?[^\s"']*check-preregistration\.mjs["']?(?=\s|$)""")
 # Every line of a failed check is a finding, a warning or an exempt block.
 REPORT = re.compile(r"[^\n]+?: (?:(?:Hypothesis|Measurement|Success|Pivot|Anchor|Exempt): .+|exempt \(.*\))")
 FINDING = re.compile(r"[^\n]+?: (?:Hypothesis|Measurement|Success|Pivot|Anchor|Exempt): (?!warning:).+")
 
 
 def one_step(command):
-    """The only real step of a call, or an empty string."""
+    """The words of the only real step of a call, or an empty list."""
+    # The pattern sees operators and substitutions joined to a word; shlex does not.
     match = ONE_STEP.fullmatch(command.strip())
-    return match["step"] if match else ""
+    if not match:
+        return []
+    try:
+        words = shlex.split(match["step"])
+    except ValueError:
+        return []
+    return [] if OPERATORS.intersection(words) else words
 
 
 def finding(command, output):
     """A status-1 answer of the only step: a merge conflict or a check finding."""
-    step = one_step(command)
-    if PREREG.match(step):
+    words = one_step(command)
+    if words[:1] == ["node"] and words[1:2] and words[1].endswith("check-preregistration.mjs"):
         lines = output.split("\n")
         return all(map(REPORT.fullmatch, lines)) and any(map(FINDING.fullmatch, lines))
-    return bool(MERGE.match(step) and CONFLICT.search(output))
+    if words[:1] != ["git"]:
+        return False
+    args = words[3:] if words[1:2] == ["-C"] else words[1:]
+    return args[:2] == ["merge-tree", "--write-tree"] and len(args) > 2 and bool(CONFLICT.search(output))
 
 
 def expected(command, result):
@@ -54,7 +63,7 @@ def expected(command, result):
         return False
     status, _, output = result.partition("\n")
     if status == "Exit code 8":
-        return bool(CHECKS.match(one_step(command)) and PENDING.search(output))
+        return one_step(command)[:3] == ["gh", "pr", "checks"] and bool(PENDING.search(output))
     if status != "Exit code 1":
         return False
     output = re.sub(r"\n?Shell cwd was reset to [^\n]*\s*$", "", output).strip()

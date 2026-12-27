@@ -485,6 +485,8 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     [`node ${checker} body.md; build`, [finding], true],
     [`node ${checker} body.md`, ["Exit code 2\ncheck-preregistration: cannot read"], true],
     [`build; node ${checker} body.md`, ["Exit code 1\nfatal: bad\ndocument: Pivot: no numeric threshold"], true],
+    [`node "my tools/${checker}" body.md`, [finding], false],
+    ['git -C "my repo" merge-tree --write-tree main topic', [conflict], false],
   ])("G13 classifies %s", (command, outputs, failed) => {
     const sql = (value: string) => `'${value.replaceAll("'", "''")}'`;
     const results = outputs.map(

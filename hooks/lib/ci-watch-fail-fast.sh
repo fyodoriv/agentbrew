@@ -223,6 +223,12 @@ release_read_lock() {
   rm "$1" 2>/dev/null && rmdir "$2" 2>/dev/null
 }
 
+# A check name can look like the marker, but a check row has tab-separated fields.
+is_pr_change() {
+  local pattern='^#pr-changed [[:alnum:]]+$'
+  [[ "$1" =~ $pattern ]]
+}
+
 # Read GitHub for all watchers of one answer, or take what another one read.
 # One reader holds the lock. A reader that died, or is older than one pause, is
 # replaced. A failed read is never saved, and its lock is free for the backoff.
@@ -268,7 +274,7 @@ share_read() { # file lock max-age last-id need-pending fetch...
           if [[ "$out" == *$'\tpending\t'* && "$out" != *$'\tfail\t'* ]]; then
             save_answer "$unbound_file" "$stamp" "$id" "${out#*$'\n'}"
           fi
-        elif [[ "$out" != '#pr-changed '* ]]; then
+        elif ! is_pr_change "$out"; then
           save_answer "$file" "$stamp" "$id" "$out"
         fi
       fi
@@ -850,7 +856,7 @@ while :; do
     LAST_ID="${GH_OUTPUT%%$'\n'*}"
     LAST_ID="${LAST_ID#'#saved '}"
     if [[ "$GH_OUTPUT" == *$'\n'* ]]; then GH_OUTPUT="${GH_OUTPUT#*$'\n'}"; else GH_OUTPUT=""; fi
-    if [[ "$GH_OUTPUT" == '#pr-changed '* ]]; then stop_changed_pr "${GH_OUTPUT#'#pr-changed '}"; fi
+    if is_pr_change "$GH_OUTPUT"; then stop_changed_pr "${GH_OUTPUT#'#pr-changed '}"; fi
     if [ "${GH_OUTPUT%%$'\n'*}" = '#pr-unbound' ]; then
       unbound=1
       GH_OUTPUT="${GH_OUTPUT#'#pr-unbound'}"

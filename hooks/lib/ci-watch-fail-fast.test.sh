@@ -926,6 +926,15 @@ run_case "first failure in a batched PR" 1 "FAILED: required-status" "!FAILED: r
   echo "FAIL batched PR failure: the watcher did not use one batched read"; FAIL=1
 }
 
+fresh prbatchname
+share="$FIX/cache/ci-watch-shared/github.com/o/r"
+mkdir -p "$share"
+touch "$share/pr-1374.want.$$"
+jq '.commits.nodes[0].commit.statusCheckRollup.contexts.nodes |= [.[0] | .name = "#pr-changed abc"]' \
+  "$ROOT/prbatchred/rollup-1373.json" >"$FIX/rollup-1373.json"
+run_case "check named like a head change" 1 "FAILED: #pr-changed abc" "!Start a new watch" -- 1373
+[ -f "$share/pr-1373-abc123.snap" ] || { echo "FAIL check name: missing snapshot"; FAIL=1; }
+
 # An incomplete first page cannot give a green or hide a failure on page two.
 fresh prbatchpage
 share="$FIX/cache/ci-watch-shared/github.com/o/r"

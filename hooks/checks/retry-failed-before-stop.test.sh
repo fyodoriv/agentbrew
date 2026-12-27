@@ -452,6 +452,8 @@ probe quiet $'for f in a b; do\n  grep -c needle "$f"\ndone'
 probe quiet "sed -n '1,40p' missing.txt"
 probe quiet 'F=a.txt; if grep -q x "$F"; then echo yes; else cat "$F"; fi'
 probe block 'make check'
+probe block 'grep -n x missing.log' 'Exit code 2'
+probe block 'gh pr view 12' 'No such file or directory'
 probe block 'grep -q x a.txt && ./deploy.sh'
 probe block 'grep x a.txt > out.txt'
 probe block 'cat a.txt | tee out.txt'

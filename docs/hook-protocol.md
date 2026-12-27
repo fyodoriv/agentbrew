@@ -1616,8 +1616,9 @@ failure. A refusal is an error that starts with one of these texts:
 - `No such tool available` or `Tool call skipped:`, also after `Error:` or
   inside `<tool_use_error>` (the host never started the call)
 
-A failed Bash command made only of read-only checks is not reported: it
-changed nothing, so there is nothing to retry. Such checks are search, list,
+A Bash command made only of read-only checks that exits 1 or 8 is not
+reported. It changed nothing, and the exit is a normal answer (no match,
+files differ, checks pending). Another exit code still counts. Such checks are search, list,
 compare and show commands (`grep`, `ls`, `diff`, `test`, `git show`,
 `gh pr checks` and the like), also in a chain, pipe or loop. Any other part
 keeps the failure reported. So do an output file, a command or process

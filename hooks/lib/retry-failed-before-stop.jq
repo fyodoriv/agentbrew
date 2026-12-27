@@ -30,8 +30,8 @@ def refusal:
     + "|(?:<tool_use_error>)?Tool call skipped:"
     + "|(?:<tool_use_error>)?File is in a directory that is denied by your permission settings\\.)");
 # A Bash command made only of read-only checks (search, list, compare, show)
-# changes nothing, so its non-zero exit leaves nothing to retry (issue 2686).
-# Anything this list does not name still counts.
+# changes nothing. With a normal answer exit it leaves nothing to retry (issue
+# 2686). Any other exit, and anything this list does not name, still counts.
 def probe_segment:
   gsub("^\\s+|\\s+$"; "")
   | sub("^(?:(?:if|then|elif|else|while|until|do|!)(?:\\s+|$))+"; "")
@@ -83,6 +83,8 @@ def same_action($f):
     | { id: $r.tool_use_id,
         denied: ($t | test("\\buser (?:doesn.t want to proceed|denied)\\b|\\btool use was rejected by the user\\b"; "i")),
         refused: (($r.is_error // false) and ($t | refusal)),
+        # Exit 1 is the "no match" or "differs" answer; 8 is pending checks.
+        normal: ($t | test("\\AExit code [18](?![0-9])")),
         failed: (($r.is_error // false) or
           (($unique_calls[$r.tool_use_id].name | type == "string" and startswith("mcp__"))
            and ($t | test("not connected|timed out|ECONNREFUSED|connection refused"; "i")))) } ] as $results
@@ -90,8 +92,8 @@ def same_action($f):
 | [ $calls | to_entries[] | .key as $i | .value as $c
     | select($unique_calls[$c.id] != null)
     | $unique_results[$c.id] as $r
-    | select($r != null) | { i: $i, id: $c.id, name: $c.name, input: $c.input, failed: $r.failed, denied: $r.denied, refused: $r.refused } ] as $done
-| [ $done[] | select(.failed and ((.denied or .refused or read_only_probe) | not)) | . as $f
+    | select($r != null) | { i: $i, id: $c.id, name: $c.name, input: $c.input, failed: $r.failed, denied: $r.denied, refused: $r.refused, normal: $r.normal } ] as $done
+| [ $done[] | select(.failed and ((.denied or .refused or (.normal and read_only_probe)) | not)) | . as $f
     | select(any($reported | split("\n")[]; . == $f.id) | not)
     | select(any($done[];
         .i > $f.i and same_action($f) and (.denied or (.failed | not))) | not) ]

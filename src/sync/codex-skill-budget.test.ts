@@ -75,6 +75,8 @@ enabled = true
   });
 });
 
+const WRITER_TEST_TIMEOUT_MS = 10_000;
+
 describe("Codex configuration ownership", () => {
   it("keeps a path edited under the original generated marker", () => {
     const skill = {
@@ -111,18 +113,20 @@ describe("Codex configuration ownership", () => {
     }
   });
 
-  it("reads the settings written by another process while waiting for the lock", async () => {
-    const root = mkdtempSync(join(tmpdir(), "codex-writers-"));
-    const config = join(root, "config.toml");
-    writeFileSync(config, "# initial\n");
-    const writer = spawn(
-      process.execPath,
-      [
-        "--import",
-        "tsx",
-        "--input-type=module",
-        "-e",
-        `
+  it(
+    "preserves a concurrent config edit from another process",
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), "codex-writers-"));
+      const config = join(root, "config.toml");
+      writeFileSync(config, "# initial\n");
+      const writer = spawn(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "--input-type=module",
+          "-e",
+          `
       import { withCodexConfigLock } from "./src/core/codex-config-lock.ts";
       import { writeFileSync } from "node:fs";
       withCodexConfigLock(process.argv[1],()=>{
@@ -131,22 +135,24 @@ describe("Codex configuration ownership", () => {
         writeFileSync(process.argv[1],'model = "demo" # concurrent edit\\n');
       });
     `,
-        config,
-      ],
-      { timeout: 5000 },
-    );
-    try {
-      const done = once(writer, "close");
-      await Promise.race([once(writer.stdout, "data"), done]);
-      applyCodexBudget(root, [], [], false, () => {});
-      expect((await done)[0]).toBe(0);
-      const text = readFileSync(config, "utf8");
-      expect(text).toContain('model = "demo" # concurrent edit');
-      expect(text).toContain("omit_skill_descriptions = false");
-      expect(text).not.toContain("# initial");
-    } finally {
-      writer.kill();
-      rmSync(root, { recursive: true, force: true });
-    }
-  }, 10000);
+          config,
+        ],
+        { timeout: 5000 },
+      );
+      try {
+        const done = once(writer, "close");
+        await Promise.race([once(writer.stdout, "data"), done]);
+        applyCodexBudget(root, [], [], false, () => {});
+        expect((await done)[0]).toBe(0);
+        const text = readFileSync(config, "utf8");
+        expect(text).toContain('model = "demo" # concurrent edit');
+        expect(text).toContain("omit_skill_descriptions = false");
+        expect(text).not.toContain("# initial");
+      } finally {
+        writer.kill();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+    WRITER_TEST_TIMEOUT_MS,
+  );
 });

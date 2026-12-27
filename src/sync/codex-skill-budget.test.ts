@@ -1,6 +1,15 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "@iarna/toml";
@@ -9,7 +18,7 @@ import { sweepOneTomlConfigForCatalogPins } from "../mcp/catalog-pin-sweep.js";
 import { measureCodexSkills } from "../measure/codex-skills.js";
 import { syncBoardSandbox } from "./board-sandbox.js";
 import { planCodexBudget, previousSettings } from "./codex-skill-budget.js";
-import { applyCodexBudget, codexHome } from "./codex-skill-inventory.js";
+import { applyCodexBudget, codexHome, discoveryHome } from "./codex-skill-inventory.js";
 import { buildDeployTargets } from "./skills-sync.js";
 
 describe("Codex startup", () => {
@@ -80,6 +89,32 @@ enabled = true
 const WRITER_TEST_TIMEOUT_MS = 10_000;
 
 describe("Codex configuration ownership", () => {
+  it("isolates native refresh from the installed built-ins", () => {
+    const root = mkdtempSync(join(tmpdir(), "codex-discovery-"));
+    try {
+      const source = join(root, "fixture");
+      const system = join(source, "skills", ".system");
+      mkdirSync(system, { recursive: true });
+      mkdirSync(join(source, "skills", "demo"));
+      writeFileSync(join(system, "SKILL.md"), "original");
+      const probe = discoveryHome(source, root);
+      expect(existsSync(join(probe, "skills", ".system"))).toBe(false);
+      expect(realpathSync(join(probe, "skills", "demo"))).toBe(realpathSync(join(source, "skills", "demo")));
+      mkdirSync(join(probe, "skills", ".system"));
+      writeFileSync(join(probe, "skills", ".system", "SKILL.md"), "refreshed");
+      expect(readFileSync(join(system, "SKILL.md"), "utf8")).toBe("original");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    'model = "demo"\n# keep\n[other]\nx = 1\n',
+    "[features]\nplugins = true # keep\n",
+  ])("preserves the existing config prefix %s", (text) => {
+    expect(planCodexBudget(text, [], []).text.startsWith(text)).toBe(true);
+  });
+
   it("keeps a path edited under the original generated marker", () => {
     const skill = {
       name: "large",

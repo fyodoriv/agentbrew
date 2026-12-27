@@ -99,8 +99,8 @@ OUT="$(run_hook "$T3" false)"
 check "Test 3c MCP text failure → block ($OUT)" "$(printf '%s' "$OUT" | jq -es '.[0] | .decision=="block" and (.reason|contains("mcp__example__status"))' >/dev/null 2>&1 && echo 0 || echo 1)"
 
 {
-  user "search the log"
-  call c4 Bash '{"command":"grep -n upstream deploy.log"}'
+  user "run the checks"
+  call c4 Bash '{"command":"make check"}'
   result c4 true "No such file or directory"
 } >"$T3"
 OUT="$(run_hook "$T3" false)"

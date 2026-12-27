@@ -2,15 +2,10 @@
 name: watch-issues
 limits: ["no-questions-when-unattended"]
 description: >
-  Keep watching a set of repos and fix new work as soon as it appears: each
-  pass lists new open GitHub issues (including safe reports users file with
-  agentbrew report), new unblocked tasks (TASKS.md or the declared issue
-  backend), and your own red or
-  conflicting PRs, then ships each one through the repo's delivery rules and
-  repeats on a schedule. Use when the user says "watch for new issues", "keep
-  implementing new tasks", "keep on the lookup", "/watch-issues", or when a
-  goal's queue is empty and the user wants the work to continue. Don't use for
-  one task (use next-task) or a one-repo overnight marathon (use grind).
+  Monitor repos and ship new issues, safe reports, unblocked tasks and fixes to your
+  failing or conflicting PRs. Use for "watch for new issues", "keep implementing new
+  tasks", "keep on the lookup", "/watch-issues" or continued work after a goal queue
+  empties. Don't use for one task (next-task) or a single-repo marathon (grind).
 argument-hint: "[repo paths; default: ~/.config/watch-issues/repos, else this repo]"
 ---
 

@@ -1,14 +1,10 @@
 ---
 name: write-vision
 description: >
-  Writes or rewrites a project's docs/VISION.md to aggressively articulate its
-  market niche, apply the delegate→contribute→absorb strategy to each competitor,
-  and define the durable permanent scope — the residue of what the ecosystem
-  won't absorb. Produces a vision doc that's short enough to read before every
-  feature PR and sharp enough to accept or reject that PR by reading only itself.
-  Use for new projects that need a VISION.md, or to overhaul an existing one
-  when the strategic picture has shifted (new competitor, user-count change,
-  ecosystem consolidation). Don't use for code-level bugs (use project-audit, if installed),
+  Write or revise docs/VISION.md for a new project or a shift in users,
+  competitors or market. Define the niche, permanent scope and the
+  delegate→contribute→absorb strategy for each competitor.
+  Don't use for code-level bugs (use project-audit, if installed),
   one-shot strategic analysis with no durable output (use strategic-review, if installed),
   or single-feature breakdown (use writing-plans, if installed).
 ---

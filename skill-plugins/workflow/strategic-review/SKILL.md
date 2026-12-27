@@ -1,13 +1,11 @@
 ---
 name: strategic-review
 description: >
-  Deep strategic review of a project's architecture, direction, and fitness. Scans code for
-  structural signals first, then asks targeted strategic questions, then produces a strategic
-  analysis document with architecture recommendations, pivot signals, and build/buy/kill analysis.
-  Use when asked "should we pivot?", "what architecture changes are needed?", "strategic review",
-  "is this the right direction?", or "what's the big picture?". Works in any repo.
-  Don't use for finding code-level bugs or tasks (use project-audit), implementing changes
-  (use writing-plans), or reviewing a specific PR (use requesting-code-review).
+  Assess project direction and architecture, including build/buy/kill decisions, for
+  "should we pivot?", "what architecture changes are needed?", "strategic review", "is this
+  the right direction?" or "what's the big picture?". Don't use for bugs or tasks
+  (project-audit), implementation (writing-plans) or a specific PR
+  (requesting-code-review).
 ---
 
 ## Role

@@ -2,14 +2,10 @@
 name: grind
 limits: ["no-questions-when-unattended"]
 description: >
-  Autonomous sweep-then-implement loop: run a full-sweep audit, merge findings
-  into TASKS.md, then pick and ship tasks one by one (commit, push, PR, merge).
-  After every batch of tasks (or when the queue empties), sweep again to find
-  new work. Designed for long marathons under Claude Code's native `/loop` or
-  `/goal`: state lives in TASKS.md and git, so a fresh or compacted context
-  picks up where the last one stopped.
-  Use when asked to "grind", "marathon", "sweep and implement", "keep working",
-  or "run autonomously". Don't use for a single task (just say "next task").
+  Repeat a full-sweep audit and ship tasks one by one from the repo queue across /loop or
+  /goal sessions. Sweep again after each batch. Use for "grind", "marathon", "sweep and
+  implement", "keep working" or "run autonomously". Don't use for a single task ("next
+  task").
 argument-hint: "[batch-size: number of tasks between sweeps, default 10]"
 triggers:
   - user

@@ -1,14 +1,10 @@
 ---
 name: task-command-center
 description: >
-  End-to-end workflow for TASKS.md items, Jira epics/tickets, Slack threads, or multi-repo
-  initiatives: intake → command-center docs worktree → implementation plan → dry-run spike
-  worktree → execute. Also reconciles ongoing Google Doc comments and updates into a docs PR
-  plus a Jira epic and children while separating immutable product contracts from dynamic
-  engineering guidance. Use when starting or refreshing non-trivial work that spans docs,
-  tickets, and code. Don't use for a single-ticket ship with no shared docs hub, pure planning
-  without a docs hub (use writing-plans, if installed), throwaway design spikes without a command center (use
-  prototype), or session entry alone (load-project-context).
+  Use for TASKS.md, Jira tickets or epics, Slack threads or multi-repo work spanning docs,
+  tickets and code. Set up or refresh a docs hub, reconcile Google Doc comments, plan and
+  execute with worktrees. Don't use for a single ticket without a hub, pure planning,
+  standalone spikes or session entry (load-project-context).
 ---
 
 # task-command-center

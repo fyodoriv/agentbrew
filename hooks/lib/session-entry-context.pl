@@ -88,13 +88,55 @@ $listing = decode('UTF-8', $listing, FB_QUIET);
 $listing =~ s/\Aload-project-context \@ [^\n]*\n//;
 exit 0 unless $listing =~ /\S/;
 
+# Codex cuts rules over project_doc_max_bytes and says nothing. Sizes only:
+# `agentbrew measure context` and usage gap G26 hold the full count.
+sub rules_warning {
+    my $limit = 32768;
+    if (open my $config, '<', "$home/.codex/config.toml") {
+        while (my $line = <$config>) {
+            last if $line =~ /^\s*\[/;
+            if ($line =~ /^\s*project_doc_max_bytes\s*=\s*([0-9_]+)/) {
+                ($limit = $1) =~ tr/_//d;
+                last;
+            }
+        }
+    }
+    return '' if $limit == 0;
+    my $size = sub {
+        for my $name ('AGENTS.override.md', 'AGENTS.md') {
+            return -s _ if -f "$_[0]/$name" && -s _;
+        }
+        return 0;
+    };
+    # Codex reads one file per folder, from the repo root down to the chat.
+    my $project = 0;
+    for (my $dir = abs_path($cwd); ; $dir = dirname($dir)) {
+        $project += $size->($dir);
+        last if $dir eq $root;
+    }
+    my $global = $size->("$home/.codex");
+    # 25 bytes is the separator that Codex puts between the two.
+    my $both = $project + $global + ($global && $project ? 25 : 0);
+    return '' if $both <= $limit;
+    my ($whose, $bytes) = $project > $limit ? ("this repo's", $project) : ("global plus this repo's", $both);
+    return "Codex reads only $limit bytes of rules; $whose are $bytes. "
+        . 'Move details to docs and keep AGENTS.md under 10,000 bytes.';
+}
+
 # The helper puts its reading rules after a blank line. Reserve them up
 # front so they survive even when the capture did not reach that line.
 my $text = q{Use memory_search before decisions. Reminder only.
 At repo root run bash ~/.config/agentbrew/scripts/load-project-context.sh. Read all listed files. Over 500 lines: TOC, first/last 100 lines and needed sections. Directories: index or first 3 files. Follow Markdown links and @imports to depth 2.};
+# The size line is extra: it takes no room from the document list.
+my $room = 384;
+my $warning = rules_warning();
+if ($warning ne '') {
+    $text .= "\n$warning";
+    $room += 1 + length($warning);
+}
 for my $entry (split /\n/, $listing) {
     last if $entry =~ /^\s*$/;
-    last if length($text) + 1 + length($entry) > 384;
+    last if length($text) + 1 + length($entry) > $room;
     $text .= "\n$entry";
 }
 my $output = JSON::PP->new->utf8->encode({

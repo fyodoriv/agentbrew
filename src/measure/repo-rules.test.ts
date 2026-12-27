@@ -35,8 +35,7 @@ describe.skipIf(!hasSqlite)("repo rules reader", { timeout: 60_000 }, () => {
     rmSync(db, { force: true });
     mkdirSync(dirname(db), { recursive: true });
     const values = rows.map(
-      ([folder, days]) =>
-        `('${folder}', '', strftime('%Y-%m-%dT%H:%M:%SZ','now','-${days} days','-1 minutes'))`,
+      ([folder, days]) => `('${folder}', '', strftime('%Y-%m-%dT%H:%M:%SZ','now','-${days} days','-1 minutes'))`,
     );
     execFileSync("sqlite3", [db], {
       input: `create table sessions(cwd, start_cwd, started_at); insert into sessions values ${values.join(",")};`,
@@ -65,6 +64,9 @@ describe.skipIf(!hasSqlite)("repo rules reader", { timeout: 60_000 }, () => {
     put(join(at("side"), "AGENTS.md"), "x".repeat(50_000));
     mkdirSync(join(at("long"), "nested"), { recursive: true });
     mkdirSync(join(home, "plain"), { recursive: true });
+    // A copy outside the home folder, under a temp folder.
+    put(join(scratch, "copy/.git/config"), "[core]\n");
+    put(join(scratch, "copy/AGENTS.md"), "x".repeat(40_000));
   });
 
   const used: [string, number][] = [
@@ -77,6 +79,7 @@ describe.skipIf(!hasSqlite)("repo rules reader", { timeout: 60_000 }, () => {
     [at("old"), 20],
     [at("removed"), 1],
     [join(home, "plain"), 1],
+    [join(scratch, "copy"), 1],
   ];
 
   it("counts the owned repos over the limit, alone or with the global rules", () => {
@@ -94,6 +97,7 @@ describe.skipIf(!hasSqlite)("repo rules reader", { timeout: 60_000 }, () => {
     expect(row("together")).toEqual(["over", "owned", "30000", "40025", "32768", "together"]);
     expect(row("theirs")?.slice(0, 2)).toEqual(["over", "other"]);
     expect(row("small")?.slice(0, 3)).toEqual(["fits", "owned", "1000"]);
+    expect(row("copy")?.slice(0, 2)).toEqual(["over", "scratch"]);
     expect(row("side")).toBeUndefined();
     expect(row("old")).toBeUndefined();
     expect(lines.at(-1)).toBe("folders not found: 1");

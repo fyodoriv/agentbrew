@@ -12,7 +12,32 @@ UNSAFE = re.compile(r"""['"\\|<>#$()`]""")
 SEPARATOR = re.compile(r"&&|[;\n]")
 SETUP = re.compile(r"(?:cd|echo)(?:\s+.*)?|[A-Za-z_]\w*=\S*")
 COUNT = re.compile(r"(?:grep|rg)\s+(?:--count|-[iEHFhnsvwx]*c[iEHFhnsvwx]*)\s+\S.*")
-CHECKS = re.compile(r"(?:^|[;&|\n])\s*gh\s+pr\s+checks\b(?:[^;&|\n]|[0-9]>&[0-9])*$")
+# `gh pr checks` is the call's last command: alone, under `timeout`, or the body end of a loop.
+CHECKS = re.compile(
+    r"(?:^|[;&|\n])\s*(?:do\s+)?(?:timeout\s+\d+\s+)?gh\s+pr\s+checks\b(?:[^;&|\n]|[0-9]>&[0-9])*(?:[;\n]\s*done\s*)?$"
+)
+MERGE = re.compile(r"git(?:\s+-C\s+\S+)?\s+merge-tree\s+--write-tree(?:\s+[^|<>&`()\s]+)+(?:\s+2>&1)?")
+CONFLICT = re.compile(r"(?ms)^[0-9a-f]{40,64}$.*^CONFLICT \(")
+PREREG = re.compile(
+    r"""node\s+(?:"[^"\n`]*check-preregistration\.mjs"|[^\s"'|<>&;`]*check-preregistration\.mjs)"""
+    r"""(?:\s+(?:"[^"\n`]*"|[^\s"'|<>&;`()]+))+(?:\s+2>&1)?"""
+)
+FINDING = re.compile(r"\S[^\n]*: (?:Hypothesis|Measurement|Success|Pivot|Anchor|Exempt): [^\n]+")
+# An earlier command in the same call failed. Keep such a call as a failure.
+TROUBLE = re.compile(
+    r"(?m)^(?:fatal:|error:|Traceback |\(eval\):|(?:cat|ls|cd|sed|grep|rg|head|tail): )"
+    r"|command not found|No such file or directory"
+)
+
+
+def finding(command, output):
+    """A status-1 answer of a tool that ran last: a merge conflict or a check finding."""
+    if TROUBLE.search(output):
+        return False
+    last = re.split(r"&&|[;\n]", command.strip())[-1].strip()
+    if PREREG.fullmatch(last):
+        return bool(FINDING.fullmatch(output.split("\n")[-1]))
+    return bool(MERGE.fullmatch(LITERAL.sub("ARG", last)) and CONFLICT.search(output))
 
 
 def expected(command, result):
@@ -24,6 +49,8 @@ def expected(command, result):
     if status != "Exit code 1":
         return False
     output = re.sub(r"\n?Shell cwd was reset to [^\n]*\s*$", "", output).strip()
+    if finding(command, output):
+        return True
     masked = LITERAL.sub("ARG", command.strip())
     if UNSAFE.search(masked):
         return False

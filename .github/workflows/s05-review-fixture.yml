@@ -14,8 +14,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 454bb85445d3733328af7b7765724c8b797c87fa
-          fetch-depth: 5
+          ref: e066859eb11bd8937b3b1074c492bb34168f0340
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -23,11 +23,11 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Reproduce the uncovered failures with the old judge
         run: |
-          git show HEAD~4:hooks/lib/pr-review.mjs > hooks/lib/pr-review.mjs
+          git show HEAD^:hooks/lib/pr-review.mjs > hooks/lib/pr-review.mjs
           status=0
           npx vitest run src/scripts/pr-review.test.ts > "$RUNNER_TEMP/old-judge" 2>&1 || status=$?
           git show HEAD:hooks/lib/pr-review.mjs > hooks/lib/pr-review.mjs
-          grep -E 'nested train|one-commit member|later repair|Tests .*failed' "$RUNNER_TEMP/old-judge"
+          grep -E 'passing checks when|risky one-commit|trusted train review base|member file list once|Tests .*failed' "$RUNNER_TEMP/old-judge"
           test "$status" = 1
       - name: Verify the new judge
         if: always()

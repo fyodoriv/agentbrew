@@ -16,13 +16,18 @@ const fields = ["inputTokens", "cacheCreationTokens", "cacheReadTokens", "output
 const count = (n) => Number.isSafeInteger(n) && n >= 0;
 const sum = (values) => values.reduce((a, b) => a + b, 0);
 
-async function read(program, args, parse = JSON.parse) {
+// gh exits 1 when GraphQL lacks one entry, and still prints the rest. keepFailed reads that answer.
+async function read(program, args, parse = JSON.parse, keepFailed = false) {
   try {
     const { stdout, stderr } = await run(program, args, { timeout: 120000, maxBuffer: 32 * 1024 * 1024 });
     if (/stale/i.test(stderr)) return { stale: true };
     return parse(stdout);
-  } catch {
-    return null;
+  } catch (error) {
+    try {
+      return keepFailed ? parse(error.stdout) : null;
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -64,6 +69,7 @@ async function namedByTrains(repo, { from, through }) {
 }
 
 // The merge search already counts a merged one. Keep only the closed pull requests.
+// A number without a pull request state makes the answer unknown: return the reason as text.
 async function closedOnly(repo, named) {
   const [owner, name] = repo.split("/");
   const numbers = [...named.keys()];
@@ -72,14 +78,17 @@ async function closedOnly(repo, named) {
     const batch = numbers.slice(at, at + 100);
     const asks = batch.map((n) => `p${n}: issueOrPullRequest(number: ${n}) { ... on PullRequest { state } }`);
     const query = `query=query { repository(owner: "${owner}", name: "${name}") { ${asks.join(" ")} } }`;
-    const found = (await read("gh", [...github("graphql"), "-f", query]))?.data?.repository;
-    if (!found) return null;
+    const answer = await read("gh", [...github("graphql"), "-f", query], JSON.parse, true);
+    const found = answer?.data?.repository;
+    if (!found) return "GitHub did not return the pull requests that train commits take.";
+    const bad = batch.filter((n) => !found[`p${n}`]?.state).map((n) => `#${n}`);
+    if (bad.length) return `A train commit takes ${bad.join(", ")}: GitHub returned no pull request for it.`;
     days.push(...batch.filter((n) => found[`p${n}`]?.state === "CLOSED").map((n) => named.get(n)));
   }
   return days;
 }
 
-/** Delivered pull requests of one repository in each range, or null when a read failed. */
+/** Delivered pull requests of one repository in each range. Null or a reason when unknown. */
 async function fetchDelivered(repo, ranges) {
   const froms = ranges.map((r) => r.from).sort();
   const throughs = ranges.map((r) => r.through).sort();
@@ -88,9 +97,8 @@ async function fetchDelivered(repo, ranges) {
     namedByTrains(repo, { from: froms[0], through: throughs.at(-1) }),
   ]);
   const taken = named && merged.every(count) ? await closedOnly(repo, named) : null;
-  return (
-    taken && ranges.map(({ from, through }, i) => merged[i] + taken.filter((d) => d >= from && d <= through).length)
-  );
+  if (!Array.isArray(taken)) return taken;
+  return ranges.map(({ from, through }, i) => merged[i] + taken.filter((d) => d >= from && d <= through).length);
 }
 
 async function delivered(repo, ranges) {
@@ -107,7 +115,7 @@ async function delivered(repo, ranges) {
     // A cold or damaged cache needs a fresh query.
   }
   const counts = await fetchDelivered(repo, ranges);
-  if (!counts) return null;
+  if (!Array.isArray(counts)) return counts;
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     writeFileSync(file, JSON.stringify({ saved: Date.now(), counts }), { mode: 0o600 });
@@ -167,7 +175,9 @@ function tokens(usage, inside, end, warnings) {
 async function isEmptyDay(day) {
   const args = ["report", "usage", "daily", "--since", day, "--json", "--timezone", "UTC", "--until", day];
   const usage = await read("agentsview", [...args, "--offline", "--no-sync"]);
-  return Boolean(usage) && ![usage, usage.sessionCounts].some(partial) && usage.sessionCounts?.total === 0;
+  return (
+    Boolean(usage) && ![usage, usage.sessionCounts, usage.totals].some(partial) && usage.sessionCounts?.total === 0
+  );
 }
 
 async function addEmptyDays(usage) {
@@ -185,6 +195,8 @@ async function addEmptyDays(usage) {
 function countMerges(repos, i) {
   return repos.length && repos.every(Array.isArray) ? sum(repos.map((counts) => counts[i])) : null;
 }
+
+const mergeReasons = (counts) => [...new Set(counts.filter((c) => typeof c === "string"))];
 
 function week(end, usage, stats, merged) {
   const from = date(end + 7);
@@ -231,8 +243,10 @@ async function weekly() {
   ]);
   const usage = await addEmptyDays(daily);
   const weeks = [week(0, usage, recent, countMerges(counts, 0)), week(7, usage, prior, countMerges(counts, 1))];
-  for (const [i, w] of weeks.entries())
+  for (const [i, w] of weeks.entries()) {
     w.meanInputPerTurn = w.total === null ? null : (means?.[i]?.meanInputPerTurn ?? null);
+    w.warnings.push(...mergeReasons(counts));
+  }
   return weeks;
 }
 
@@ -278,7 +292,7 @@ async function trial({ ranges, folders }) {
     const data = readings?.[i];
     if (through >= date(0)) warnings.push("Provisional: this UTC range has not ended.");
     if (!data) warnings.push("Worker turn readings are missing.");
-    if (merged === null) warnings.push("Merge counts are missing.");
+    if (merged === null) warnings.push("Merge counts are missing.", ...mergeReasons(counts));
     const turns = data?.turns ?? null;
     return {
       from,

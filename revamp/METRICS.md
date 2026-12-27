@@ -401,14 +401,22 @@ labels count toward `other`. The report never prints repository names.
 Each complete UTC day needs at most one row. For a day without a row, the
 command asks AgentsView for that day's session count. 0 sessions is a real
 zero. Any other answer leaves the week unknown, and so does a repeated row.
+An answer with plan-only or partly captured sessions is not a zero either.
 If AgentsView reports plan-only or partly captured sessions for the full
 window, both weeks are unknown because the counts have no dates.
 
 The search and cache always use `github.com`, even when `GH_HOST` points elsewhere.
 GitHub Search supplies one merge count for each repository and week. GitHub
 lists at most 1,000 search rows, but the count stays exact past that, so the
-command asks for no rows. A run makes at most 8 searches of the 30 a minute
-that GitHub allows. The commit list and the pull request states use the core
-and GraphQL limits. Incomplete or failed reads are refused. Only verified
+command asks for no rows and splits no range. Live check on 27 December 2026
+for `fyodoriv/careerbrew`: the 7 single-day counts for 20–26 December added up
+to the week's count (895 = 895). The counts of the two weeks from 13 December
+also added up to the 14-day count (309 + 895 = 1,204).
+
+A run makes at most 8 searches: one for each of 4 repositories and 2 ranges.
+GitHub allows 30 a minute. The commit list and the pull request states use the core
+and GraphQL limits. Incomplete or failed reads are refused.
+So is a `Takes #N` number that GitHub does not return as a pull request: the
+report names the number, shows the count as unknown and caches nothing. Only verified
 counts are cached for an hour. A failed read or a week without merges leaves
 tokens per merged PR unknown.

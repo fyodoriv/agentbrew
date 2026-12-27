@@ -42,6 +42,7 @@ if (args.includes("search/issues")) {
   const states = ${JSON.stringify(states)};
   const found = [...args.matchAll(/p(\\d+):/g)].map(([, n]) => ["p" + n, states[n] === null ? null : { state: states[n] }]);
   console.log(JSON.stringify({ data: { repository: Object.fromEntries(found) } }));
+  if (found.some(([, entry]) => entry === null)) process.exitCode = 1;
 } else if (mode === "commits") process.exit(1);
 else process.stdout.write(${JSON.stringify(rows)});
 `,

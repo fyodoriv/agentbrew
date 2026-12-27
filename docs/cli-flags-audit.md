@@ -43,6 +43,7 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--dry-run` | debug | Preview without writes; the default applies the change. |
 | `--env` | knob | Supplies server env vars; input, not behavior. |
 | `--exclude-project` | knob | Names AgentsView projects for `metrics` to leave out of the failure causes; by default all count. |
+| `--find` | knob | Looks up one skill by exact name. By default, `doctor` checks the whole Codex startup list. |
 | `--finished-at` | knob | Supplies the assessment completion time. The recorder cannot infer it from its own start time. |
 | `--fix` | disruptive | Lets `status` rewrite agent configs; `status` stays read-only by default. |
 | `--force` | disruptive | Re-runs work that is already done or overwrites; unsafe as a default. |

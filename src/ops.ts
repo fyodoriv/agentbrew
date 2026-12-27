@@ -15,6 +15,7 @@ import {
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import chalk from "chalk";
 import { sync as atomicWrite } from "write-file-atomic";
+import { withCodexConfigLock } from "./core/codex-config-lock.js";
 import { logSkipped } from "./core/logger.js";
 import { AGENTS_DIR, BACKUPS_DIR, CANONICAL_INSTRUCTIONS_PATH, COMMANDS_DIR, SHARED_RULES_PATH } from "./paths.js";
 import { getOrcaCodexHomes } from "./sync/orca-codex-homes.js";
@@ -126,12 +127,16 @@ function restoreConfigFile(source: string, { path, root }: ConfigTarget, externa
   if (external && target !== join(realRoot, relative(root, path))) {
     throw new Error("External config target redirects to a different path");
   }
-  const existing = statSync(target, { throwIfNoEntry: false });
-  if (existing && !existing.isFile()) throw new Error("Config target is not a regular file");
-  mkdirSync(dirname(target), { recursive: true });
-  // Replace the file entry so a hard link cannot redirect its contents.
-  const mode = existing?.mode ?? statSync(source).mode;
-  atomicWrite(target, readFileSync(source), { mode });
+  const restore = () => {
+    const existing = statSync(target, { throwIfNoEntry: false });
+    if (existing && !existing.isFile()) throw new Error("Config target is not a regular file");
+    mkdirSync(dirname(target), { recursive: true });
+    // Replace the file entry so a hard link cannot redirect its contents.
+    const mode = existing?.mode ?? statSync(source).mode;
+    atomicWrite(target, readFileSync(source), { mode });
+  };
+  if (basename(path) === "config.toml") withCodexConfigLock(target, restore);
+  else restore();
 }
 
 function restoreSnapshotFile(

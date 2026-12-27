@@ -706,22 +706,18 @@ describe("syncSkills", () => {
     expect(readlinkSync(join(ampSkillsDir, "debug"))).toBe(join(minskySkillsDir, "debug"));
   });
 
-  it("reserves Codex startup slots for requested and core skills", () => {
+  it("keeps all compatible links available for Codex name lookup", () => {
     const names = [...Array.from({ length: 30 }, (_, i) => `extra-${i}`), "wrap-up", "requested"];
     const skills = new Map(names.map((name) => [name, { name, sourcePath: name, sourceLabel: "dev", features: [] }]));
-    const [codex, other] = computeSkillsDiff(
-      skills,
-      [
-        { label: "codex", skillsDir: "/codex/skills", startupSkillLimit: 24 },
-        { label: "other", skillsDir: "/other/skills" },
-      ],
-      ["requested"],
-    );
+    const [codex, other] = computeSkillsDiff(skills, [
+      { label: "codex", skillsDir: "/codex/skills", codex: true },
+      { label: "other", skillsDir: "/other/skills" },
+    ]);
     const linked = codex.symlinks.map((link) => link.name);
-    expect(linked).toHaveLength(24);
+    expect(linked).toHaveLength(names.length);
     expect(linked).toContain("requested");
     expect(linked).toContain("wrap-up");
-    expect(codex.skipped.map((entry) => entry.name)).toHaveLength(names.length - 24);
+    expect(codex.skipped).toHaveLength(0);
     expect(other.symlinks).toHaveLength(names.length);
   });
 

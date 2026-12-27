@@ -1213,11 +1213,18 @@ See [docs/COMPETITION.md](docs/COMPETITION.md) for the full analysis. Run `npm r
 
 ## CLI reference
 
+Run `agentbrew doctor` to check the real Codex startup list outside a project.
+It reports description coverage, duplicates, characters and the largest installed sources.
+Run `agentbrew sync` to repair the list. See [Codex skill selection](docs/skill-directories.md#codex-skill-selection)
+for pins, lookup and settings ownership.
+
 ```
 agentbrew                              The one start command: state, what needs you, Next: command
                                        (auto-init on first run in a terminal; reads only after that)
 agentbrew config [--json]              Each setting with its value, source, and allowed values
 agentbrew config set <key> <value>     Check one setting and save it to state.yaml
+agentbrew doctor                       Check Codex skill descriptions and budget
+agentbrew doctor --find <name>         Locate an installed skill by name
 agentbrew actions [--json]             Every action with its arguments and notes (for agents)
 agentbrew audit-skills [--json] [--into <repo>]
                                        Local skills/commands no source owns: merge, merge?, or adopt

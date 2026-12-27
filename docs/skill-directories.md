@@ -11,8 +11,9 @@ Run `agentbrew sync --dry-run` to preview, then `agentbrew sync` to deploy.
 Every skill found by the existing skill scanner is selected, including future
 additions. The scanner uses skill folder basenames, not frontmatter names.
 It scans direct children and `skills/`, with its existing bounded recursive
-fallback when neither layout contains skills. Agent feature limits still apply. Codex and its Orca homes receive up to 24 compatible managed skill links per native directory. Sync prioritizes requested skills, then core workflow skills, then the remaining names in alphabetical order. Use `agentbrew sync --only skills --dry-run --verbose` to see omitted names. The shared vendor-neutral directory and host-installed plugins have separate owners.
-No new renderer or host-specific copy path is used.
+fallback when neither layout contains skills. Agent feature limits still apply. Codex and its Orca homes keep compatible links
+for [on-demand lookup](#codex-skill-selection). The shared directory and
+host-installed plugins have separate owners.
 
 For Codex workers, set `[skills]` with `include_instructions = false` in
 `~/.codex/config.toml` or in a trusted project's `.codex/config.toml`.
@@ -29,6 +30,32 @@ explicit selections. `skillDirectories:` opts a local folder into all-skill
 deployment. An all-folder declaration takes effect before path deduplication,
 so an older source with no selected names cannot hide it. Removing the last
 all-folder declaration restores the older source's selection unchanged.
+
+## Codex skill selection
+
+Sync and doctor copy skill and plugin metadata into a temporary directory.
+An interrupted probe cannot write through links to the installed files.
+Lookup returns only installed files. On a fresh setup, sync reserves space
+for built-ins before Codex installs them.
+Sync budgets the combined startup list across native, shared, nested, built-in
+and plugin skills. It targets 12,000 characters with room for the finder.
+Pin a skill by listing it early in the Agentfile `skills:` list. Requested
+names take priority, followed by core workflows and then alphabetical order.
+Pins still need to fit.
+
+Sync sets `features.omit_skill_descriptions = false` when unset. It adds marked
+`[[skills.config]]` entries for duplicate and surplus skill files. These switches
+disable direct invocation. Plugin files stay in place. Ask `$agentbrew-find-skill`
+for the exact name or run `agentbrew doctor --find <name>` to locate its instructions.
+Sync includes the active `CODEX_HOME` and skips aliases of a directory it already
+handles. Agentbrew locks each config while applying skill, model, board or MCP edits.
+Catalog updates and snapshot restores use the same lock. Restoring a snapshot
+still replaces the file with the saved version.
+The lock file stays beside the config. Closing the descriptor releases the lock.
+If you edit a generated path, sync keeps that entry as yours.
+Hand-written choices win, even when they prevent the list from fitting.
+Run `agentbrew doctor` to check a fresh session and `agentbrew sync` to repair it.
+Use a Codex version with `app-server` skill discovery and `debug prompt-input`.
 
 ## Turn a skill off
 

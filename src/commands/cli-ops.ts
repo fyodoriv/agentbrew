@@ -39,6 +39,17 @@ function printShareResult(result: ShareResult): void {
 
 export function registerOpsCommands(program: Command, version = "unknown"): void {
   program
+    .command("doctor")
+    .description("Check the combined Codex startup skill list")
+    .option("--find <name>", "Locate an installed Codex skill by exact name")
+    .action(async ({ find }: { find?: string }) => {
+      const { doctorCodexSkills } = await import("../measure/codex-skills.js");
+      const result = await doctorCodexSkills(find);
+      console.log(result.message);
+      if (!result.ok) reportFinding();
+    });
+
+  program
     .command("fix", { hidden: true })
     .description("Repair drift — invoked by auto-sync schedulers (LaunchAgent, cron, systemd)")
     .action(async () => {

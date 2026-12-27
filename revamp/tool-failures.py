@@ -8,15 +8,17 @@ from pathlib import Path
 
 # Mask literal arguments before looking for shell operators. Decline unknown
 # syntax, including substitutions, redirects, pipelines and unmatched quotes.
-LITERAL = re.compile(r"'[^'\n]*'|" r'"(?:[^"\\$`\n]|\$[A-Za-z_]\w*)*"')
+LITERAL = re.compile(r"'[^'\n]*'|" r'"(?:[^"\\$`\n]|\$[A-Za-z_]\w*(?!\w))*"')
 UNSAFE = re.compile(r"""['"\\|<>#$()`]""")
 SEPARATOR = re.compile(r"&&|[;\n]")
 SETUP = re.compile(r"(?:cd|echo)(?:\s+.*)?|[A-Za-z_]\w*=\S*")
 COUNT = re.compile(r"(?:grep|rg)\s+(?:--count|-[iEHFhnsvwx]*c[iEHFhnsvwx]*)\s+\S.*")
+# A variable ends only at its real end. Another end lets the pattern split a name
+# in many ways, and a failed match then takes exponential time.
 # The three answers below count only for a call with one real step. Before it,
 # accept `cd` to a literal folder, variable assignments and `timeout N`. Any other
 # compound, pipe or substitution can hide a failure, so the call stays one.
-WORD = r"""(?:'[^'\n]*'|"(?:[^"\\$`\n]|\$\{?\w+\}?)*"|\$\{?\w+\}?|[^\s'"\\|&;<>()`$#])+"""
+WORD = r"""(?:'[^'\n]*'|"(?:[^"\\$`\n]|\$(?:\{\w+\}|\w+(?!\w)))*"|\$(?:\{\w+\}|\w+(?!\w))|[^\s'"\\|&;<>()`$#])+"""
 FOLDER = r"""(?:'[^'\n]*'|"[^"\\$`\n]*"|[^\s'"\\|&;<>()`$#*?]+)"""
 ASSIGN = rf"[A-Za-z_]\w*=(?:{WORD})?"
 ONE_STEP = re.compile(

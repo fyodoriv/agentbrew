@@ -499,6 +499,23 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     ).toBe(failed ? "100.0 1" : "0.0 1");
   });
 
+  it.each([
+    ["bare", (words: string) => `echo ${words} | cat`],
+    ["quoted", (words: string) => `echo "${words}" | cat`],
+    ["assigned", (words: string) => `A=${words} | cat`],
+    ["unclosed", (words: string) => `echo "${words}`],
+  ])("G13 classifies 40 %s variables in under a second", (_, command) => {
+    const words = Array.from({ length: 40 }, (_, i) => `$LONG_VARIABLE_${i}`).join("/");
+    const input = JSON.stringify({ command: command(words) }).replaceAll("'", "''");
+    const started = Date.now();
+    expect(
+      g13(`insert into tool_calls(session_id,tool_name,skill_name,observed_outcome,tool_use_id,input_json)
+      values ('c1','Bash',null,'errored','t','${input}');
+      insert into tool_result_events values ('c1','errored','Exit code 1','t',0,0);`),
+    ).toBe("100.0 1");
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
   it("G13 rounds 610 failures in 20000 calls up to 3.1 percent on every SQLite version", () => {
     const result = g13(`with recursive n(i) as (select 1 union all select i+1 from n where i<20000)
       insert into tool_calls(session_id,tool_name,skill_name,observed_outcome,tool_use_id,input_json)

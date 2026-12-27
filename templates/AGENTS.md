@@ -1,22 +1,22 @@
 # Global Agent Context
 
-Find skill sources with `agentbrew status --verbose`. Preview with `agentbrew sync --dry-run`. Use shared rules, workflow skills, overlays, and repo guides. Extend skills first. Link the owner.
+Skills: `agentbrew status --verbose`. Preview: `agentbrew sync --dry-run`. Use shared rules, skills, overlays and repo guides. Extend skills first. Link the owner.
 
 ## Shared memory
 
-Missing profile (OpenCode): call `memory_bootstrap_profile`. Use `memory_search` before context decisions and, once, a third fix try. Save once with `memory_commit_session`. Only on explicit unknown-tool replies, try `get_bootstrap_profile` or `commit_session_legacy` respectively. On timeout, retry once only for reads. Name failed tools, say "shared memory unavailable", and continue from current sources. Run `agentbrew memory doctor`. Deterministic CLI actions may proceed. Keep privacy settings. Date findings and fix stale ones. Recall new saved findings before claiming persistence because an acknowledgment or counter is not proof. Keep deduplication enabled.
+Missing profile (OpenCode): call `memory_bootstrap_profile`. Use `memory_search` before context decisions and, once, a third fix try. Save once with `memory_commit_session`. Only on unknown-tool errors use `get_bootstrap_profile` or `commit_session_legacy` respectively. Timeout: retry once for reads only. Name failed tools, say "shared memory unavailable", and continue from current sources. Run `agentbrew memory doctor`. Deterministic CLI actions may proceed. Keep privacy settings. Date findings. Fix stale ones. Recall new saved findings before claiming persistence because an acknowledgment or counter is not proof. Keep deduplication enabled.
 
-Headless saves need explicit authorization and compatible owner policy. Use the [invocation-only recipe](https://github.com/fyodoriv/agentbrew/blob/main/docs/shared-memory-research.md#headless-session-save). Never persist the grant.
+[Headless saves](https://github.com/fyodoriv/agentbrew/blob/main/docs/shared-memory-research.md#headless-session-save). Require explicit approval and compatible owner policy. Never persist the grant.
 
 ## Project entry
 
-For nontrivial work run `bash ~/.config/agentbrew/scripts/load-project-context.sh` from repo root. Follow links 2 deep. Use `agentfile-init` as needed. Inventory via `wrap-up`. Resume `## Pending` first.
+Nontrivial work: `bash ~/.config/agentbrew/scripts/load-project-context.sh` at repo root. Follow links 2 deep. `agentfile-init` if needed. Inventory: `wrap-up`. Resume `## Pending` first.
 
 Unsure of a path? Search with `fd` first.
 
 Read `task-command-center` before TASKS.md, Jira, Slack or multi-repo work. Use `detect-task-backend`. Edit TASKS.md only for file backends.
 
-- Every task carries its measurement: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`. Name user-facing events, tiles or metrics commands. See shared-rules **## Task queues**.
+- Every task: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`. Name user-facing events, tiles or metrics commands. See shared-rules **## Task queues**.
 
 ### User-facing language
 
@@ -30,16 +30,17 @@ If a tool with “Report problems and ideas” fails or surprises you, offer onc
 
 Reuse a pass only if all inputs, including external state, are known and equal. Otherwise run uncached. Never put private inputs or guessable hashes in keys.
 Time steps per `perf-review` § During each iteration. Keep the required final gate. Confirm background starts. Use fail-fast limits and CI watcher. Take the shortest safe path.
+For large results, show up to 4,000 relevant chars first. Save full logs privately. Check exit status. Read needed ranges. Never repeat side effects to recover output.
 
 ### Git and delivery
 
-Do current-repo work locally. Salvage-first git hygiene: inventory, classify, preserve useful work. Get explicit confirmation before destructive operations (`reset --hard`, `clean -fd`, force-push), protected-branch pushes and public comments/reviews. No push/PR/issue/release/comment outside the current repo without request or standing approval.
+Work locally. Salvage-first git hygiene: inventory, classify, preserve useful work. Get explicit consent for destructive acts (`reset --hard`, `clean -fd`, force-push), protected-branch pushes and public comments/reviews. No push/PR/issue/release/comment outside the current repo without request or standing approval.
 
-Never publish under the user's identity without explicit approval for the exact action in the current session. Standing approvals: shared-rules **## Git and delivery**. PR bodies must open with `## Summary` and two or three plain-language sentences of rationale, then a `## Details` bullet list, `## Docs`, validation and attribution.
+Never publish under the user's identity without explicit approval for the exact action this session. Standing approvals: shared-rules **## Git and delivery**. PR bodies must open with `## Summary` and two or three plain-language sentences of rationale, then a `## Details` bullet list, `## Docs`, validation and attribution.
 
 ### Pipeline-managed repos
 
-With `.worktrees/` or orchestration, only the orchestrator may commit source without the expected `pipeline-token` trailer. Docs/task queues may still be edited.
+With `.worktrees/` or orchestration, only the orchestrator may omit the source commit `pipeline-token` trailer. Docs/task queues may still be edited.
 
 ### Browser work
 

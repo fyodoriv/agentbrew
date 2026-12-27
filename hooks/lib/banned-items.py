@@ -144,6 +144,26 @@ def task_body_file(value, cwd):
     return None
 
 
+def literal_variables(value, source):
+    """Fill in $NAME from a literal assignment in the same command. Run nothing.
+
+    Only one earlier assignment that stands alone counts. Any other name stays as it is.
+    """
+    def filled(match):
+        name = match.group(1) or match.group(2)
+        assigned = list(re.finditer(
+            rf"(?:^|[;\n])[ \t]*(?:export[ \t]+)?{name}=(\"[^\"$`\\]*\"|'[^']*'|[^\s;&|$`\"'()<>\\]*)(?=[ \t]*(?:$|[;\n]|&&))",
+            source,
+        ))
+        use = re.search(rf"\$\{{?{name}(?!\w)", source)
+        if len(assigned) != 1 or len(re.findall(rf"(?<![\w$]){name}=", source)) != 1 or not use or assigned[0].end() > use.start():
+            return match.group(0)
+        word = assigned[0].group(1)
+        return word[1:-1] if word[:1] in {'"', "'"} else word
+
+    return re.sub(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))", filled, value)
+
+
 def has_task_field(body, field):
     inline = rf"^[ \t>*-]*\*{{0,2}}{field}\*{{0,2}}[ \t]*:[ \t]*\*{{0,2}}[ \t]*[^ \t\r\n*_]"
     next_field = rf"[ \t>*-]*\*{{0,2}}(?:{'|'.join(TASK_FIELDS)})\*{{0,2}}[ \t]*:"
@@ -177,7 +197,7 @@ def missing_task_issue_fields(source, cwd):
         if "tasks.md" not in labels:
             continue
         if body_file:
-            body = task_body_file(body_file, cwd)
+            body = task_body_file(literal_variables(body_file, source), cwd)
         # A heredoc can supply the body only when the command runs. Inspect
         # the submitted text without executing any shell expansion.
         if body is None:

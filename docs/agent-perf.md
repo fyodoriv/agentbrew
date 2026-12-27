@@ -15,7 +15,7 @@ agents can see which steps are slow and which slow steps repeat.
 | `~/.config/agentbrew/scripts/agent-perf.mjs` | Reads the log: `report`, `brief`, `statusline`, `turn`. |
 | Hook `perf-brief` (SessionStart) | Shows installed guard forms first, then blocked calls and project timing when space permits. |
 | Hook `perf-task-review` (Stop, opt-in) | Asks for a "Time review" after a long turn. Enable it in the hooks overlay `enabled:` list. |
-| Hook `poll-loop-hint` (PreToolUse Bash, opt-in) | Refuses a foreground command that can `sleep` over 60 seconds, and names a background wait. Enable it in the hooks overlay `enabled:` list. |
+| Hook `poll-loop-hint` (PreToolUse Bash, opt-in) | Moves a foreground command that can `sleep` over 60 seconds to the background. Enable it in the hooks overlay `enabled:` list. |
 | Claude Code `statusLine` | Shows session time, tool time, and the slowest step. |
 | Skill `perf-review` | Tells an agent how to read the report and when to file a speedup task. |
 
@@ -343,16 +343,18 @@ most expensive recurring step: an agent that polls with `sleep` waits until
 the loop ends or the call times out. The opt-in hook `poll-loop-hint`
 (PreToolUse, Bash) does not read the log. It fires before such a call.
 
-- It refuses a command whose `sleep` calls can add up to more than 60
-  seconds, in a loop or not. Any `until` or `while` sleep loop is refused,
+- It moves to the background a command whose `sleep` calls can add up to more than 60
+  seconds, in a loop or not. Any `until` or `while` sleep loop counts as long,
   and a `for` loop counts iterations times sleep. For a C-style loop
   with only a sleep in its body, a fixed positive step such as `i+=10`
   counts only the iterations it runs, even when the sleep starts on the
   next line. A `for` list that the command text does not show (a variable
   or a glob) counts as one item. `while read` counts as one item too.
-- The refusal explains that no step ran. Finish setup first. Start the
-  wait separately with `run_in_background: true`. Use the fail-fast watcher
-  for CI. Check the result before continuing dependent work.
+- The call runs with `run_in_background: true` and a time limit that fits the
+  wait, and a note says to wait for the completion notice. A wait with no known
+  end, such as an `until` loop, is refused. A refusal cost one more turn for the same call
+  ([issue 2686](https://github.com/fyodoriv/agentbrew/issues/2686)).
+  [When it refuses instead](hook-protocol.md#foreground-waits).
 - Only a hint (`additionalContext`) goes to a `while read` loop with 60
   seconds of sleep or less, and to an `until` or `while` loop in a command
   with `&` or in a call with a Bash `timeout` of 60000 ms or less. A `for`
@@ -360,7 +362,7 @@ the loop ends or the call times out. The opt-in hook `poll-loop-hint`
 - To wait a short time for a local server, set the tool `timeout` to 60000 ms
   or less.
 - A command that the parser cannot read within 2 seconds passes.
-- It never refuses `run_in_background: true` calls or commands that detach
+- It never moves or refuses `run_in_background: true` calls or commands that detach
   with `&`. Sleeps of 60 seconds or less in total outside loops pass.
   Long single sleeps were added after waits moved to them: they took about
   7 tool hours in the 10 hours after loops were refused (issue 2719).

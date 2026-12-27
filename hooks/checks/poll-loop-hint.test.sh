@@ -1,7 +1,8 @@
 #!/bin/bash
 # Test fixture for checks/poll-loop-hint.sh
 #
-# A command that can sleep over 60 seconds in the foreground exits 2 (refused).
+# A command that can sleep over 60 seconds in the foreground is moved to the
+# background (updatedInput). It is refused when the hook cannot move it.
 # A shorter until/while sleep loop exits 0 with the hint as PreToolUse
 # additionalContext; every other case exits 0 and prints nothing.
 
@@ -37,6 +38,27 @@ run_case() {
   fi
 }
 
+# run_moved <label> <command> [tool timeout ms]
+# The whole tool input comes back with run_in_background and a time limit of at
+# most 7200000 ms, and no permission decision, so the normal permission check still runs.
+run_moved() {
+  local label="$1" cmd="$2" ms="${3:-}" input out rc=0
+  input="$(jq -nc --arg cmd "$cmd" --arg ms "$ms" \
+    '{command:$cmd,description:"d"} + (if $ms == "" then {} else {timeout:($ms|tonumber)} end)')"
+  out="$(jq -nc --argjson i "$input" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:$i}' |
+    bash "$SCRIPT" 2>/dev/null)" || rc=$?
+  if [ "$rc" = 0 ] && printf '%s' "$out" | jq -e --argjson i "$input" \
+      '.hookSpecificOutput | .hookEventName == "PreToolUse"
+        and .updatedInput == ($i + {run_in_background:true, timeout:.updatedInput.timeout})
+        and .updatedInput.timeout >= 1800000 and .updatedInput.timeout <= 7200000
+        and (has("permissionDecision") | not)
+        and (.additionalContext | test("background") and test("completion notice") and test("cd and export"))' >/dev/null 2>&1; then
+    PASS=$((PASS + 1))
+  else
+    FAIL=$((FAIL + 1)); FAIL_DETAILS+=("$label: expected a move to the background, got rc=$rc, out: $out")
+  fi
+}
+
 # run_block <label> <command> [tool timeout ms]
 run_block() {
   local label="$1" cmd="$2" ms="${3:-}" err rc=0
@@ -62,7 +84,7 @@ run_block() {
 # G15: interpreter data is not a wait. Only the actual wait needs to move.
 run_case "isolated interpreter data" silent "python3 -I -c 'label = \"sleep 90\"'"
 run_case "independent steps without a wait" silent "true && true"
-run_block "long wait between steps" "true && sleep 90 && true"
+run_moved "long wait between steps" "true && sleep 90 && true"
 run_case "separate background wait" silent "sleep 90" true
 
 # Loops with no fixed end, or over 60 seconds in total → refused.
@@ -72,10 +94,10 @@ run_block "multi-line loop after cd" $'cd ~/x && until tail -3 log | grep -E "do
 run_block "while true with sleep later in body" 'while true; do test -f out.txt && break; echo waiting; sleep 5; done'
 run_block "sleep after an inner for loop ends" 'while true; do for f in *.log; do wc -l "$f"; done; sleep 5; done'
 run_block "do on its own line" $'until make\ndo sleep 5\ndone'
-run_block "for over a seq" 'for i in $(seq 1 40); do gh pr checks 5 && break; sleep 30; done'
-run_block "for over a brace range" $'for i in {1..10}\ndo\n  sleep 10\ndone'
-run_block "for over words" 'for i in 1 2 3; do sleep 1m; done'
-run_block "C-style for" 'for ((i=0; i<30; i++)); do sleep 5; done'
+run_moved "for over a seq" 'for i in $(seq 1 40); do gh pr checks 5 && break; sleep 30; done'
+run_moved "for over a brace range" $'for i in {1..10}\ndo\n  sleep 10\ndone'
+run_moved "for over words" 'for i in 1 2 3; do sleep 1m; done'
+run_moved "C-style for" 'for ((i=0; i<30; i++)); do sleep 5; done'
 run_block "one long sleep in a for over a variable" 'for pr in $PRS; do sleep 300; done'
 run_block "2>&1 is not a background job" 'until make 2>&1; do sleep 5; done && echo ok'
 run_block "a tool timeout over 60 seconds" 'until test -f x; do sleep 5; done' 600000
@@ -94,18 +116,18 @@ run_case "detached for loop" silent 'for i in $(seq 100); do sleep 60; done >log
 run_block "sleep in a case arm" 'while true; do case "$(cat st)" in ok) break;; *) sleep 30;; esac; done'
 run_block "sleep infinity" 'for i in 1; do sleep infinity; done'
 run_block "endless C-style for" 'for ((;;)); do sleep 1; done'
-run_block "seq with a step over the limit" 'for i in $(seq 0 10 100); do sleep 10; done'
+run_moved "seq with a step over the limit" 'for i in $(seq 0 10 100); do sleep 10; done'
 run_case "seq with a step at the limit" silent 'for i in $(seq 0 10 50); do sleep 10; done'
-run_block "C-style <= over the limit" 'for ((i=1; i<=13; i++)); do sleep 5; done'
+run_moved "C-style <= over the limit" 'for ((i=1; i<=13; i++)); do sleep 5; done'
 run_case "C-style < at the limit" silent 'for ((i=1; i<13; i++)); do sleep 5; done'
 run_case "stepped loop at the limit" silent 'for ((i=0; i<60; i+=10)); do sleep 10; done'
 run_case "multiline stepped loop at the limit" silent $'for ((i=0; i<60; i+=10)); do\n  sleep 10\ndone'
-run_block "multiline stepped loop over the limit" $'for ((i=0; i<61; i+=10)); do\n  sleep 10\ndone'
+run_moved "multiline stepped loop over the limit" $'for ((i=0; i<61; i+=10)); do\n  sleep 10\ndone'
 run_case "stepped inclusive limit" silent 'for ((i=5; i<=55; i+=10)); do sleep 10; done'
-run_block "stepped loop partial final step" 'for ((i=0; i<61; i+=10)); do sleep 10; done'
-run_block "stepped loop plus another sleep" 'for ((i=0; i<60; i+=10)); do sleep 10; done; sleep 1'
-run_block "counter changes inside loop" 'for ((i=0; i<60; i+=10)); do sleep 10; i=0; done'
-run_block "different step variable" 'for ((i=0; i<60; j+=10)); do sleep 10; done'
+run_moved "stepped loop partial final step" 'for ((i=0; i<61; i+=10)); do sleep 10; done'
+run_moved "stepped loop plus another sleep" 'for ((i=0; i<60; i+=10)); do sleep 10; done; sleep 1'
+run_moved "counter changes inside loop" 'for ((i=0; i<60; i+=10)); do sleep 10; i=0; done'
+run_moved "different step variable" 'for ((i=0; i<60; j+=10)); do sleep 10; done'
 
 # The hook fails open: a missing parser never refuses, and the parser has a
 # time limit.
@@ -130,16 +152,55 @@ if [ "$rc" != 0 ] && [ $((SECONDS - started)) -le 6 ]; then PASS=$((PASS + 1)); 
   FAIL=$((FAIL + 1)); FAIL_DETAILS+=("parser time limit: rc=$rc"); fi
 
 # A long sleep outside a loop costs the same time (issue 2719).
-run_block "single long sleep" 'sleep 600; gh pr checks 1'
-run_block "long sleep after cd" 'cd ~/x && sleep 2m && tail log'
-run_block "short sleeps that add up" 'sleep 45; gh pr checks 1; sleep 45'
+run_moved "single long sleep" 'sleep 600; gh pr checks 1'
+run_moved "long sleep after cd" 'cd ~/x && sleep 2m && tail log'
+run_moved "short sleeps that add up" 'sleep 45; gh pr checks 1; sleep 45'
 run_block "sleep infinity without a loop" 'sleep infinity'
-run_block "long sleep after a loop ends" 'while read -r f; do echo "$f"; done < list.txt; sleep 90'
-run_block "long sleep with a tool timeout over 60 seconds" 'sleep 90' 600000
+run_moved "long sleep after a loop ends" 'while read -r f; do echo "$f"; done < list.txt; sleep 90'
+run_moved "long sleep with a tool timeout over 60 seconds" 'sleep 90' 600000
 run_case "long sleep capped by the tool timeout" silent 'timeout 30 sleep 600'
 run_case "long sleep detached with &" silent 'sleep 600 &'
 run_case "long sleep in the background" silent 'sleep 600; gh pr checks 1' true
 run_case "long sleep as text" silent 'echo "sleep 600"'
+
+# The hook keeps the refusal when it cannot move the call safely.
+# A test run in the background has its own limits, so a person must split it.
+run_block "wait then a test run" 'sleep 90 && npm test'
+run_block "test run inside a wait loop" 'until npx vitest run src/a.test.ts; do sleep 30; done'
+export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
+run_block "background tasks switched off" 'sleep 90; gh pr checks 1'
+unset CLAUDE_CODE_DISABLE_BACKGROUND_TASKS
+# A report-only week moves nothing: the call runs as written.
+report="$(mktemp "${TMPDIR:-/tmp}/poll-loop-hint-report.XXXXXX")"
+printf 'hook\tsince\tuntil\npoll-loop-hint\t2000-01-01\t2999-01-01\n' >"$report"
+export HOOK_REPORT_ONLY_FILE="$report"
+run_case "report-only week" silent 'sleep 90'
+unset HOOK_REPORT_ONLY_FILE
+rm -f "$report"
+
+# A moved call gets a time limit that fits the wait, plus 1800 s for the rest.
+run_limit() { # <label> <command> <expected timeout ms> [tool timeout ms]
+  local got
+  got="$(jq -nc --arg cmd "$2" --arg ms "${4:-}" \
+    '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:({command:$cmd} + (if $ms == "" then {} else {timeout:($ms|tonumber)} end))}' |
+    bash "$SCRIPT" 2>/dev/null | jq -r '.hookSpecificOutput.updatedInput.timeout')"
+  if [ "$got" = "$3" ]; then PASS=$((PASS + 1)); else
+    FAIL=$((FAIL + 1)); FAIL_DETAILS+=("$1: expected timeout $3, got '$got'"); fi
+}
+run_limit "short wait" 'sleep 90' 1890000
+run_limit "an hour of waiting" 'sleep 3600; git log -1' 5400000
+run_limit "the longest wait that fits" 'sleep 5400; git log -1' 7200000
+run_limit "a longer limit of the call stays" 'sleep 90' 7000000 7000000
+run_block "a wait that does not fit" 'sleep 5401; git log -1'
+run_block "a loop that does not fit" 'for i in $(seq 100); do sleep 60; done'
+run_block "a for loop over a command" 'for f in $(ls); do sleep 90; done'
+run_block "a sleep from a variable" 'sleep 90; sleep "$REST"'
+# The watcher has its own limit, which the move cannot fit.
+run_block "wait then the CI watcher" 'sleep 90; bash hooks/lib/ci-watch-fail-fast.sh 1'
+# OpenCode only renames run_in_background, so the wait would stay in the foreground.
+export CLAUDE_HOOKS_HOST=opencode
+run_block "OpenCode cannot move a call" 'sleep 90'
+unset CLAUDE_HOOKS_HOST
 
 # Short loops and short sleeps → allowed.
 run_case "short for loop" silent 'for i in 1 2 3; do curl -sf localhost:3000 && break; sleep 5; done'

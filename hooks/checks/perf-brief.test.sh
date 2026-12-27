@@ -85,9 +85,9 @@ OUT="$(printf '{"cwd":"%s"}' "$TMP/work/alpha" | bash "$SCRIPT" 2>/dev/null)"
 if printf '%s' "$OUT" | jq -e --arg watcher "$watcher" '
   .hookSpecificOutput.additionalContext |
   length <= 320 and startswith("Use: heavy-run") and
-  test("hosted tests.*run_in_background: true.*git add <files>.*ci-watch-fail-fast") and
+  test("no local tests; push.*run_in_background, no &.*git add <files>, no -A.*ci-watch-fail-fast") and
   contains($watcher) and contains("Blocked: 1") and
-  contains("waits >60s") and contains("no &") and contains("fd") and contains("git ls-tree") and
+  contains("waits >60s") and contains("fd") and contains("git ls-tree") and
   (contains("Iteration:") or contains("Top steps:") | not)' >/dev/null; then
   check "busy project keeps all guard forms before statistics" 0
 else

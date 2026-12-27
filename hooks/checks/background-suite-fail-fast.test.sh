@@ -132,41 +132,52 @@ for read in \
   check "no wait: $read" 0 "$read" false
 done
 
+# A watcher that may outlive the tool limit keeps running: the hook raises the timeout.
+check_raised() { # label expected-timeout-ms command [tool-timeout-ms]
+  local input out got
+  input=$(jq -nc --arg c "$3" --argjson t "${4:-null}" '{command:$c,run_in_background:true,description:"d"} + if $t == null then {} else {timeout:$t} end')
+  out=$(jq -nc --argjson i "$input" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:$i}' | bash "$SCRIPT" 2>/dev/null); got=$?
+  if [ "$got" != 0 ] || ! jq -e --argjson i "$input" --argjson ms "$2" \
+      '.hookSpecificOutput | .updatedInput == ($i + {timeout:$ms}) and (has("permissionDecision") | not)' <<<"$out" >/dev/null 2>&1; then
+    echo "FAIL $1: expected timeout $2, got rc=$got out='$out'"; FAIL=1
+  fi
+}
 # A background watcher must not outlive the tool's background limit (agentbrew#1656: a watcher with
 # a 2700 s limit was stopped at the tool's default 1800 s, before the macOS job ended).
 W="bash hooks/lib/ci-watch-fail-fast.sh"
-check "bg watcher wrapper over default blocked" 2 "timeout 2700 $W 1373 --repo fyodoriv/agentbrew" true
+check_raised "bg watcher wrapper over default blocked" 2700000 "timeout 2700 $W 1373 --repo fyodoriv/agentbrew"
 check "bg watcher wrapper with tool limit ok" 0 "timeout 2700 $W 1373 --repo fyodoriv/agentbrew" true 2700000
-check "bg watcher wrapper over tool limit blocked" 2 "timeout 2700 $W --rest 1373" true 600000
-check "bg watcher flag over default blocked" 2 "$W 1373 --timeout 3600" true
-check "bg watcher flag= over default blocked" 2 "$W --timeout=3600 1373" true
+check_raised "bg watcher wrapper over tool limit blocked" 2700000 "timeout 2700 $W --rest 1373" 600000
+check_raised "bg watcher flag over default blocked" 3600000 "$W 1373 --timeout 3600"
+check_raised "bg watcher flag= over default blocked" 3600000 "$W --timeout=3600 1373"
 check "bg watcher flag with tool limit ok" 0 "$W 1373 --timeout 3600" true 3600000
 check "bg watcher short flag ok" 0 "$W 1373 --timeout=600" true
 check "bg watcher short wrapper ok" 0 "timeout 1800 $W 1373" true
-check "bg watcher minutes wrapper blocked" 2 "timeout 45m $W 1373" true
+check_raised "bg watcher minutes wrapper blocked" 2700000 "timeout 45m $W 1373"
 check "bg watcher wrapper capped by flag ok" 0 "timeout 3600 $W 1373 --timeout 900" true
 check "fg watcher wrapper ok" 0 "timeout 2700 $W 1373" false
 check "other command timeout not matched" 0 "timeout 2700 sleep 1; $W 1373 --timeout 600" true
 # agentbrew#1861: a timeout belongs to its own command.
-check "wrapper on previous line ignored" 2 "timeout 600 git fetch
-$W 1373" true
-check "flag on following line ignored" 2 "$W 1373
-some-tool --timeout 60" true
-check "wrapper before semicolon ignored" 2 "timeout 600 git fetch; $W 1373" true
-check "diagnostic uses watcher flag" 2 "$W 1373 --timeout 900
-some-tool --timeout 3600" true 600000 "may run 900 s"
+check_raised "wrapper on previous line ignored" 2700000 "timeout 600 git fetch
+$W 1373"
+check_raised "flag on following line ignored" 2700000 "$W 1373
+some-tool --timeout 60"
+check_raised "wrapper before semicolon ignored" 2700000 "timeout 600 git fetch; $W 1373"
+check_raised "raise uses the watcher flag" 900000 "$W 1373 --timeout 900
+some-tool --timeout 3600" 600000
+check "watcher over the longest tool limit blocked" 2 "$W 1373 --timeout 9000" true 600000 "may run 9000 s"
 check "watcher flag on continued line applies" 0 "$W 1373 "$'\\\n'"  --timeout 600" true
 # agentbrew#1791: a plain watcher has the same 2700 s default limit as the wrapped one, so it gets the same verdict.
-check "bg plain watcher over default blocked" 2 "$W 1373 --repo fyodoriv/agentbrew" true
+check_raised "bg plain watcher over default blocked" 2700000 "$W 1373 --repo fyodoriv/agentbrew"
 check "bg plain watcher with tool limit ok" 0 "$W 1373 --repo fyodoriv/agentbrew" true 2700000
-check "bg plain rest watcher over default blocked" 2 "cd repo && $W --rest 1373" true
+check_raised "bg plain rest watcher over default blocked" 2700000 "cd repo && $W --rest 1373"
 # agentbrew#1803: a watcher on a later line, after an env prefix, or in a subshell is still a watcher.
-check "bg watcher on second line blocked" 2 "cd repo
-$W 1373 --repo x/y" true
-check "bg watcher after env blocked" 2 "env GH_X=1 $W 1373" true
-check "bg watcher after var prefix blocked" 2 "GH_X=1 GH_Y=2 $W 1373" true
-check "bg watcher in subshell blocked" 2 "($W 1373)" true
-check "bg watcher in command substitution blocked" 2 "out=\$($W 1373)" true
+check_raised "bg watcher on second line blocked" 2700000 "cd repo
+$W 1373 --repo x/y"
+check_raised "bg watcher after env blocked" 2700000 "env GH_X=1 $W 1373"
+check_raised "bg watcher after var prefix blocked" 2700000 "GH_X=1 GH_Y=2 $W 1373"
+check_raised "bg watcher in subshell blocked" 2700000 "($W 1373)"
+check_raised "bg watcher in command substitution blocked" 2700000 "out=\$($W 1373)"
 check "bg watcher on second line with tool limit ok" 0 "cd repo
 $W 1373" true 2700000
 check "bg read of watcher on second line not a watcher" 0 "cd repo
@@ -174,8 +185,8 @@ cat hooks/lib/ci-watch-fail-fast.sh" true
 check "bg watcher test file not a watcher" 0 "bash hooks/lib/ci-watch-fail-fast.test.sh" true
 check "bg read of watcher not a watcher" 0 "cat hooks/lib/ci-watch-fail-fast.sh" true
 check "fg plain watcher ok" 0 "$W 1373 --repo fyodoriv/agentbrew" false
-msg=$(jq -nc --arg c "timeout 2700 $W 1373" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c,run_in_background:true}}' | bash "$SCRIPT" 2>&1 >/dev/null)
-for want in '2700 s' '1800 s' '2700000' '--timeout'; do
+msg=$(jq -nc --arg c "$W 1373 --timeout 9000" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c,run_in_background:true}}' | bash "$SCRIPT" 2>&1 >/dev/null)
+for want in '9000 s' '1800 s' '7200000' '--timeout'; do
   grep -Fq -- "$want" <<<"$msg" || { echo "FAIL: background limit message lacks: $want"; FAIL=1; }
 done
 
@@ -190,16 +201,18 @@ for watcher_call in \
   'echo start | bash hooks/lib/ci-watch-fail-fast.sh 1373' \
   'if true; then bash hooks/lib/ci-watch-fail-fast.sh 1373; fi' \
   '{ bash hooks/lib/ci-watch-fail-fast.sh 1373; }'; do
-  check "bg watcher form: $watcher_call" 2 "$watcher_call" true "" "background watcher may run"
+  check_raised "bg watcher form: $watcher_call" 2700000 "$watcher_call"
 done
 check "quoted watcher uses its own limit" 0 'sh "hooks/lib/ci-watch-fail-fast.sh" --timeout=600 1373' true
 check "watcher respects a short wrapper with options" 0 "timeout -k 10 600 $W 1373" true
-check "a short first watcher does not limit the second" 2 "timeout 600 $W 1373 && $W 1374" true
+check_raised "a short first watcher does not limit the second" 2700000 "timeout 600 $W 1373 && $W 1374"
 check "a timeout around a file read is allowed" 0 "timeout 3600 cat hooks/lib/ci-watch-fail-fast.sh" true
 check "watcher name in an echo with an option is allowed" 0 'echo "hooks/lib/ci-watch-fail-fast.sh" --timeout 3600' true
 check "watcher name in another tool argument is allowed" 0 'some-tool hooks/lib/ci-watch-fail-fast.sh --timeout=3600' true
 check "variable watcher limit uses the default" 2 'bash hooks/lib/ci-watch-fail-fast.sh --timeout "$WATCH_SECONDS" 1373' true "" "may run 2700 s"
 check "variable wrapper limit uses the default" 2 'timeout "$WATCH_SECONDS" bash hooks/lib/ci-watch-fail-fast.sh 1373' true "" "may run 2700 s"
+check "watcher limit from a backtick" 2 'bash hooks/lib/ci-watch-fail-fast.sh --timeout `echo 9000` 1373' true "" "may run 2700 s"
+check "wrapper signal and variable limit" 2 'timeout -s KILL $T bash hooks/lib/ci-watch-fail-fast.sh 1373' true "" "may run 2700 s"
 check "shell syntax check is allowed" 0 'bash -n hooks/lib/ci-watch-fail-fast.sh' true
 check "combined shell syntax flags are allowed" 0 '/bin/sh -nx "hooks/lib/ci-watch-fail-fast.sh"' true
 check "watcher help is allowed" 0 "$W --help" true

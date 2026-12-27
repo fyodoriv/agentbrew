@@ -60,6 +60,7 @@ run_case "Outside a git repo" Write "$no_git" "$no_git/TASKS.md" 0
 fields=(Hypothesis Measurement Success Pivot Anchor)
 complete="$(printf -- '- **%s**: qualified value\n' "${fields[@]}")"
 printf '%s\n' "$complete" > "$issues/task body.md"
+printf '%s\n' 'no fields' > "$issues/blank.md"
 run_case "Ordinary GitHub issue" Bash "$issues" 'gh issue create --label bug --body ""' 0
 run_case "Ordinary label with a comma" Bash "$issues" "gh issue create --label '\"bug,tasks.md\"'" 0
 run_case "Label in prose" Bash "$issues" 'gh issue create --body "example --label tasks.md"' 0
@@ -74,6 +75,13 @@ run_case "Complete task file" Bash "$issues" 'gh issue create --label=tasks.md -
 run_case "Complete absolute task file" Bash "$issues" "gh -R owner/repo issue create -ltasks.md -F '$issues/task body.md'" 0
 run_case "Complete absolute file after cd" Bash "$issues" "cd nested && gh issue create -l tasks.md -F '$issues/task body.md'" 0
 run_case "Relative file after cd" Bash "$issues" 'cd nested && gh issue create -l tasks.md -F "task body.md"' 2 'Pass --body-file with the absolute path of an existing file'
+run_case "Body file in a variable" Bash "$issues" "BODY='$issues/task body.md'; gh issue create -l tasks.md --body-file \"\$BODY\"" 0
+run_case "Body file under a directory variable" Bash "$issues" "D=$issues"$'\n''gh issue create -l tasks.md --body-file "${D}/task body.md"' 0
+run_case "Variable set twice" Bash "$issues" "B=missing.md; B='$issues/task body.md'; gh issue create -l tasks.md -F \"\$B\"" 2 'Pass --body-file'
+run_case "Variable from a command" Bash "$issues" 'B=$(mktemp); gh issue create -l tasks.md -F "$B"' 2 'Pass --body-file'
+run_case "Variable with blank fields" Bash "$issues" "B='$issues/blank.md'; gh issue create -l tasks.md -F \"\$B\"" 2 'Hypothesis'
+run_case "Prefix assignment does not fill the variable" Bash "$issues" "B='$issues/task body.md' gh issue create -l tasks.md -F \"\$B\"" 2 'Pass --body-file'
+run_case "Later assignment does not fill the variable" Bash "$issues" "gh issue create -l tasks.md -F \"\$B\"; B='$issues/task body.md'" 2 'Pass --body-file'
 run_case "Missing body" Bash "$issues" 'gh issue create --label bug -l tasks.md' 2 'Pass --body-file with the absolute path of an existing file'
 run_case "Missing body with the new alias" Bash "$issues" 'gh issue new --label tasks.md' 2 'Pass --body-file with the absolute path of an existing file'
 run_case "Expanded body needs an inspectable file" Bash "$issues" 'gh issue create -l tasks.md --body "$(cat body.md)"' 2 \

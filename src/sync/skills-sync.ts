@@ -38,6 +38,7 @@ import type { AgentBrewState, AgentConfig, SkillFeature, SkillSourceDir, Source,
 import { AGENT_DEFINITIONS, DEFAULT_SUPPORTED_SKILL_FEATURES, VENDOR_NEUTRAL_SKILLS_DIR } from "../types.js";
 import { dormantCatalogOwnerPaths } from "../update-owner-preservation.js";
 import { expandHome } from "../utils.js";
+import { codexHome, syncCodexBudget } from "./codex-skill-inventory.js";
 import { protectedLocalSkillPaths, reconcileLocalSkillLinks } from "./local-skill-links.js";
 import { type NameClash, warnNameClashes } from "./name-clashes.js";
 import { getOrcaCodexHomes } from "./orca-codex-homes.js";
@@ -575,7 +576,6 @@ export function collectSkills(
 export function computeSkillsDiff(
   filteredSkills: Map<string, CollectedSkill>,
   targets: DeployTarget[],
-  requestedSkills: readonly string[] = [],
 ): SkillTargetDiff[] {
   return targets.map((target) => {
     const symlinks: Array<{ name: string; sourcePath: string }> = [];
@@ -591,16 +591,6 @@ export function computeSkillsDiff(
           reason: `unsupported ${suffix}: ${missing.join(", ")}`,
           missingFeatures: missing,
         });
-      }
-    }
-    if (target.startupSkillLimit !== undefined && symlinks.length > target.startupSkillLimit) {
-      const priorities = new Map([...new Set([...requestedSkills, ...CODEX_CORE_SKILLS])].map((name, i) => [name, i]));
-      symlinks.sort(
-        (a, b) =>
-          (priorities.get(a.name) ?? Infinity) - (priorities.get(b.name) ?? Infinity) || a.name.localeCompare(b.name),
-      );
-      for (const { name } of symlinks.splice(target.startupSkillLimit)) {
-        skipped.push({ name, reason: "startup skill limit", missingFeatures: [] });
       }
     }
     return { label: target.label, skillsDir: target.skillsDir, symlinks, skipped };
@@ -847,11 +837,26 @@ function logSyncSummary(
   );
 }
 
-const CODEX_CORE_SKILLS = ["load-project-context", "task-command-center", "context-budget", "wrap-up"];
-const CODEX_STARTUP_SKILL_LIMIT = 24;
+async function syncCodexTargets(
+  deployTargets: DeployTarget[],
+  options: SyncOptions | undefined,
+  state: AgentBrewState | undefined,
+  dryRun: boolean,
+  log: Logger,
+) {
+  for (const target of deployTargets) {
+    if (!target.codex) continue;
+    await syncCodexBudget(
+      dirname(target.skillsDir),
+      [...(options?.requestedSkills ?? []), ...(state?.agentfileSkills ?? [])],
+      dryRun,
+      (message) => log.warn(message),
+    );
+  }
+}
 
 interface DeployTarget {
-  startupSkillLimit?: number;
+  codex?: boolean;
   label: string;
   skillsDir: string;
   supportedSkillFeatures?: SkillFeature[];
@@ -864,31 +869,39 @@ function resolveDetectedAgents(
   stateAgents: Array<{ name: string; detected: boolean }>,
 ): Omit<AgentConfig, "detected">[] {
   const detectedNames = new Set(stateAgents.filter((a) => a.detected).map((a) => a.name));
-  if (detectedNames.size > 0) {
-    return AGENT_DEFINITIONS.filter((agent) => detectedNames.has(agent.name));
+  const selected = AGENT_DEFINITIONS.filter((agent) =>
+    detectedNames.size > 0 ? detectedNames.has(agent.name) : existsSync(dirname(expandHome(agent.skillsDir))),
+  );
+  if (process.env.CODEX_HOME && !selected.some((agent) => agent.name === "codex") && existsSync(codexHome())) {
+    const codex = AGENT_DEFINITIONS.find((agent) => agent.name === "codex");
+    if (codex) selected.push({ ...codex, skillsDir: join(codexHome(), "skills") });
   }
-  return AGENT_DEFINITIONS.filter((agent) => {
-    const parentDir = join(expandHome(agent.skillsDir), "..");
-    return existsSync(parentDir);
-  });
+  return selected;
 }
 
 /** Carve-out: shared (one DeployTarget per detected carve-out + the optional
  *  vendor-neutral `~/.agents/skills/` superset target — declares all features
  *  supported so nothing is needlessly skipped at the symlink-fan-out layer). */
-function buildDeployTargets(
+export function buildDeployTargets(
   filteredAgents: Omit<AgentConfig, "detected">[],
   vendorNeutralEnabled: boolean,
 ): DeployTarget[] {
   const targets: DeployTarget[] = filteredAgents.map((agent) => ({
     label: agent.name,
-    startupSkillLimit: agent.name === "codex" ? CODEX_STARTUP_SKILL_LIMIT : undefined,
+    codex: agent.name === "codex",
     skillsDir: expandHome(agent.skillsDir),
     supportedSkillFeatures: agent.supportedSkillFeatures,
   }));
   const codex = filteredAgents.find((agent) => agent.name === "codex");
   if (codex) {
-    for (const { path, label } of getOrcaCodexHomes()) {
+    const key = (path: string) => (existsSync(path) ? realpathSync(path) : resolve(path));
+    const seen = new Set([key(dirname(expandHome(codex.skillsDir)))]);
+    const homes = getOrcaCodexHomes();
+    if (process.env.CODEX_HOME) homes.push({ path: codexHome(), label: "codex (active)" });
+    for (const { path, label } of homes) {
+      const id = key(path);
+      if (seen.has(id)) continue;
+      seen.add(id);
       const skillsDir = join(path, "skills");
       const stat = lstatSync(skillsDir, { throwIfNoEntry: false });
       if (stat && !stat.isDirectory()) continue;
@@ -896,7 +909,7 @@ function buildDeployTargets(
         label,
         skillsDir,
         supportedSkillFeatures: codex.supportedSkillFeatures,
-        startupSkillLimit: CODEX_STARTUP_SKILL_LIMIT,
+        codex: true,
         preserveExisting: true,
       });
     }
@@ -926,7 +939,7 @@ interface SkillsPlan {
 /** Carve-out: shared (read and pure diff phases of {@link syncSkills};
  *  {@link findSkillCopies} reuses them, so `status` checks the same targets
  *  sync writes). Returns null when no agent is detected. */
-function planSkillsSync(state: AgentBrewState | undefined, requestedSkills: readonly string[] = []): SkillsPlan | null {
+function planSkillsSync(state: AgentBrewState | undefined): SkillsPlan | null {
   const sources = getSkillSources();
   const detectedAgents = resolveDetectedAgents(state?.agents ?? []);
   if (detectedAgents.length === 0) return null;
@@ -960,7 +973,7 @@ function planSkillsSync(state: AgentBrewState | undefined, requestedSkills: read
   const vendorNeutralEnabled = process.env.AGENTBREW_VENDOR_NEUTRAL !== "0";
   const deployTargets = buildDeployTargets(filteredAgents, vendorNeutralEnabled);
 
-  const diffs = computeSkillsDiff(allSkills, deployTargets, [...requestedSkills, ...(state?.agentfileSkills ?? [])]);
+  const diffs = computeSkillsDiff(allSkills, deployTargets);
 
   // Collect all known skill source paths so cleanSymlinks can identify agentbrew-managed symlinks
   const knownSourcePaths = new Set<string>();
@@ -1060,7 +1073,7 @@ export function findRequestedSkillsNotDeployed(
   state: AgentBrewState | undefined,
   requested: readonly string[],
 ): MissingSkill[] | null {
-  const plan = planSkillsSync(state, requested);
+  const plan = planSkillsSync(state);
   if (!plan) return null;
   const off = offSkillKeys(state);
   const folders = [...plan.deployTargets.map((target) => target.skillsDir), join(process.cwd(), ".claude", "skills")];
@@ -1179,7 +1192,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
 
   // ── Read and pure diff phases ───────────────────────────────────────────
   const _state = ctx?.state ? ctx.state.load() : loadState();
-  const plan = planSkillsSync(_state, options?.requestedSkills);
+  const plan = planSkillsSync(_state);
 
   if (!plan) {
     if (!quiet) log.warn("No agents detected — skipping skills sync.");
@@ -1266,6 +1279,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     saveManifest(manifest);
   }
 
+  await syncCodexTargets(deployTargets, options, _state, dryRun, log);
   warnSkillClashes(plan.clashes, log, quiet, options?.warnOnSkillNameClashes === true);
   if (!quiet) {
     warnOffSkillNames(_state, knownSourcePaths, dryRun, log);

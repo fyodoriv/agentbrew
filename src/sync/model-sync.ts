@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import TOML from "@iarna/toml";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
+import { withCodexConfigLock } from "../core/codex-config-lock.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
 import { existingText, jsonTextFor } from "../core/json-text-edit.js";
@@ -133,6 +134,11 @@ function syncSingleTarget(target: ModelTarget, run: ModelPlan): TargetOutcome {
   const filePath = expandHome(target.modelConfig.file);
   if (!existsSync(filePath)) return { kind: "skipped", reason: "config file not found" };
 
+  const update = () => editModelConfig(target, run, model, filePath);
+  return target.modelConfig.format === "toml" && !run.dryRun ? withCodexConfigLock(filePath, update) : update();
+}
+
+function editModelConfig(target: ModelTarget, run: ModelPlan, model: string, filePath: string): TargetOutcome {
   const config = readConfigFile(filePath, target.modelConfig.format);
   if (!config) return { kind: "skipped", reason: "config file is not a key/value object" };
 

@@ -127,6 +127,7 @@ export const COMMAND_NAMES: ReadonlySet<string> = new Set([
   "completions",
   "config",
   "contribute",
+  "doctor",
   "env",
   "export",
   "fix",

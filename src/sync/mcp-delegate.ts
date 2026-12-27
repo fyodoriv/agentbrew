@@ -66,10 +66,13 @@ import { execFileSync } from "node:child_process";
 import { accessSync, constants, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
+import { loadAgentDefinitions } from "../core/agents.js";
+import { withCodexConfigLock } from "../core/codex-config-lock.js";
 import { errorMessage } from "../core/errors.js";
 import { logSkipped } from "../core/logger.js";
-import { buildMcpmClientList } from "../core/mcp-agent-map.js";
+import { buildMcpmClientList, toMcpmClient } from "../core/mcp-agent-map.js";
 import type { McpServer } from "../types.js";
+import { expandHome } from "../utils.js";
 
 /** Resolve the mcpm binary at call time so tests can swap it via env.
  *  Production reads `mcpm` from PATH; tests override via
@@ -337,6 +340,25 @@ interface DelegateMcpClientEditResult {
   perClient: McpClientEditPerClient[];
 }
 
+// The helper process reads and replaces the registered client config itself.
+function runClientEdit(
+  bin: string,
+  client: string,
+  action: "--add-server" | "--remove-server",
+  serverName: string,
+): string {
+  const edit = () =>
+    execFileSync(bin, ["client", "edit", client, action, serverName, "--force"], {
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 60_000,
+      encoding: "utf-8",
+    });
+  if (client !== toMcpmClient("codex")) return edit();
+  const path = loadAgentDefinitions().find((agent) => agent.name === "codex")?.mcpConfig;
+  if (!path) throw new Error("Missing Codex MCP config path");
+  return withCodexConfigLock(expandHome(path), edit);
+}
+
 /**
  * Run `mcpm client edit <client> --add-server <serverName> --force` for
  * every intersection client so mcpm wires the server into each client's
@@ -379,11 +401,7 @@ export function delegateMcpClientEdit(opts: DelegateMcpClientEditOptions): Deleg
   const perClient: McpClientEditPerClient[] = [];
   for (const client of clients) {
     try {
-      const stdout = execFileSync(bin, ["client", "edit", client, "--add-server", serverName, "--force"], {
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 60_000,
-        encoding: "utf-8",
-      });
+      const stdout = runClientEdit(bin, client, "--add-server", serverName);
       perClient.push({ client, ok: true, stdout });
     } catch (e) {
       logSkipped(`sync/mcp-delegate/clientEdit(${bin} ${client}): ${errorMessage(e)}`, e);
@@ -452,11 +470,7 @@ function captureSubprocessError(e: unknown): { stdout: string; stderr: string } 
  *  biome's cognitive-complexity cap. */
 function runClientRemove(bin: string, client: string, serverName: string): McpClientEditPerClient {
   try {
-    const stdout = execFileSync(bin, ["client", "edit", client, "--remove-server", serverName, "--force"], {
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 60_000,
-      encoding: "utf-8",
-    });
+    const stdout = runClientEdit(bin, client, "--remove-server", serverName);
     return { client, ok: true, stdout };
   } catch (e) {
     logSkipped(`sync/mcp-delegate/clientEditRemove(${bin} ${client}): ${errorMessage(e)}`, e);

@@ -58,6 +58,13 @@ if [ "$got" != "$version" ]; then
   exit 1
 fi
 
+# An Apple silicon Mac kills an unsigned program, and Linux has no codesign:
+# look for the magic number of the signature's CodeDirectory.
+if [ "$cross" = true ] && ! LC_ALL=C grep -q -a $'\xfa\xde\x0c\x02' "$bin"; then
+  echo "build-agentbrew-hook: the binary has no code signature" >&2
+  exit 1
+fi
+
 mkdir -p "$out"
 archive="$out/agentbrew-hook-$version-$target.tar.gz"
 tar -czf "$archive" -C "$(dirname "$bin")" agentbrew-hook

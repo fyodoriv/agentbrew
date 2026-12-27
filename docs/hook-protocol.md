@@ -507,7 +507,10 @@ appends one JSON line to `~/.cache/agentbrew/hook-decisions.jsonl`.
   the hook's `INPUT` variable. Name the stdin variable `INPUT` in new hooks.
 - `agentbrew metrics` counts only rows with a `sessionId`. Rows from older
   hooks or fixture runs without one are skipped.
-- A hook test that reads its rows must set `HOOK_DECISIONS_LOG`.
+- A hook test that reads its rows must set `HOOK_DECISIONS_LOG`. The
+  goal-wait fixture keeps its log beside its scratch state and clears
+  the inherited `HOOK_SESSION_ID`. Its synthetic blocks stay out of
+  chat counts even when a caller exports a log path.
 - The log is best effort. A verdict helper prints its message before it
   writes the row. The logger creates missing parent directories on demand.
   If the path is unusable, the verdict keeps its original message and exit
@@ -962,7 +965,9 @@ after `RUN_GOAL_WAIT_MAX_AGE` seconds (default 7200) with neither. Bypass: `HOOK
 final `Goal result:` line (anything but `in progress`), it needs non-empty
 `Accomplished:`, `Why useful:` and `Next task:` lines. Bold labels and list
 markers are fine; a placeholder (`<...>`, pending, TBD, none, nothing, n/a)
-fails. It shares the three-block limit with the skills check.
+fails. Replace the first matching field. A later duplicate cannot fix it.
+The hook names the first skill that still needs evidence or the first
+incomplete field. Both checks share the same three-block limit.
 
 `goal-retro-before-stop` (Stop) closes the goal. While the session's
 contract file exists, it blocks Stop until `<session_id>.retro.md` has one
@@ -1551,7 +1556,8 @@ The hook reads these facts, not the chat:
   seconds, well inside the hook's time limit.
 
 When the hook cannot read that state, it blocks and says what it could not
-read.
+read. Repeating the same local gate gives no new proof. For hosted CI,
+use the run ID for the edited commit as described below.
 
 When the transcript repeats a Bash call ID, the hook strips one leading
 `cd <path> &&` from each copy and counts it as one call if each copy names
@@ -1609,6 +1615,10 @@ Without a
 known user turn, the hook allows the stop. It shows validated tool names
 and prompts the agent to
 verify uncertain outcomes before repeating an authorized, safe action.
+If the same tool and structured input failed earlier in this turn, the
+reminder tells the agent to fix the cause or report the blocker. It compares
+inputs in memory only. A fresh failed call still blocks. Expected nonzero
+results can be explained without running the call again.
 The reminder runs once for each failed call. `stop_hook_active` allows the
 next stop, and later stops skip the calls already reported. A good result can
 exit non-zero (`grep -c` with no match), and no retry of it can succeed. The

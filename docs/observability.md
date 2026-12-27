@@ -543,59 +543,68 @@ python3 revamp/record-report.py --friction
 
 ## Viewer outcome limits (owner Mac)
 
-The session viewer ([agentsview](https://github.com/kenn-io/agentsview)) has two
-mistakes that change our numbers. Both were measured on 25 December 2026 with
-viewer v0.52.0, over 14 days, with the private project folders left out. Both
-also happen with made-up sessions in an empty HOME. Run the checks with
-`DB="file:$HOME/.agentsview/sessions.db?mode=ro"`.
+The Mac runs AgentsView v0.52.0. The latest official release checked on
+27 December 2026 was v0.53.0. Both fixes below merged after that tag.
+[Official releases](https://github.com/kenn-io/agentsview/releases)
 
-### A chat that ends on `/compact` is marked abandoned
+### G11 measures finished chats marked abandoned
 
-- **Cause:** the viewer reads `/compact` as a prompt that got no answer. The
-  start hook's text that follows it is stored as a system row, which the outcome
-  ignores.
-- **On 25 December:** 76 chats marked wrong, out of 77 Claude chats marked
-  abandoned.
-- **Upstream:** fixed by [PR 4427](https://github.com/kenn-io/agentsview/pull/4427),
-  merged after v0.53.0. No release has it yet (checked 25 December, by reading
-  the code, not by running it). Update the viewer when the next release ships.
-  A chat whose transcript file is gone keeps the old outcome until it leaves the
-  14 days.
-- **Check:** 2 or fewer after the update. The query counts chats whose last
-  stored user row is the start hook's text.
+The viewer can treat a final `/compact` as a prompt with no reply. G11
+uses recorded message roles, compaction flags, and local-command tags to
+find a reply before that tail. A recorded unanswered prompt or error stays
+out of this count. An ambiguous abandoned chat goes in `not_known`. The
+limit is two missed outcomes.
+[Upstream PR 4427](https://github.com/kenn-io/agentsview/pull/4427)
 
-```sh
-sqlite3 -readonly -cmd ".timeout 20000" "$DB" "select count(*) from (select (select content from messages m where m.session_id=s.id and m.role='user' order by ordinal desc limit 1) c from sessions s where s.agent='claude' and s.outcome='abandoned' and s.started_at>=strftime('%Y-%m-%dT%H:%M:%SZ','now','-14 days')) where c like 'Hook name: SessionStart%'"
-```
+### G19 measures nonzero Codex exits the viewer missed
 
-### A failed command inside Codex `exec` is not marked failed
+G19 uses recorded failure status and extracts structured exit codes in
+SQLite. The reader receives only counts. It matches the recorded result to
+its call and counts each call once. A completed command with no structured
+exit code goes in `not_known`. Exit 1 has its own class because a search with
+no match can return 1. The limit is ten unmarked calls.
 
-- **Cause:** a Codex script runs commands through `exec`. The exit code is in
-  the printed result, and the viewer marks the call completed.
-- **On 25 December:** 721 calls with a non-zero exit that are not marked failed.
-  A non-zero exit is not always a failure: a search with no match exits 1.
-- **Upstream:** [PR 4539](https://github.com/kenn-io/agentsview/pull/4539) counts
-  the exit code of direct Codex shell calls, and says it does not cover `exec`.
-  The report for that gap is a draft on
-  [issue 2704](https://github.com/fyodoriv/agentbrew/issues/2704).
-- **Until then:** do not use the viewer's success rate for Codex. Count with this
-  query. It sees an exit code only when the script printed the result.
+PR 4539 covers direct Codex shell calls. AgentsView already has a report for
+nested `exec` results.
+[Upstream PR 4539](https://github.com/kenn-io/agentsview/pull/4539) ·
+[Upstream issue 5217](https://github.com/kenn-io/agentsview/issues/5217)
+
+### Measure the gaps
+
+From the agentbrew checkout, run:
 
 ```sh
-sqlite3 -readonly -cmd ".timeout 20000" "$DB" "select count(distinct t.id)
-from sessions s
-join tool_calls t on t.session_id=s.id
-join messages m on m.id=t.message_id
-join tool_result_events e on e.session_id=s.id
-  and e.tool_call_message_ordinal=m.ordinal and e.call_index=coalesce(t.call_index,0),
-  json_each(case when json_valid(e.content) then e.content else '[]' end) j,
-  json_tree(case when j.type='object' and json_valid(json_extract(j.value,'\$.text'))
-    then json_extract(j.value,'\$.text') else '{}' end) k
-where s.agent='codex'
-  and s.started_at>=strftime('%Y-%m-%dT%H:%M:%SZ','now','-14 days')
-  and e.status not in ('errored','error','failed','cancelled')
-  and k.key='exit_code' and k.value<>0"
+python3 revamp/viewer-outcomes.py G11 --details
+python3 revamp/viewer-outcomes.py G19 --details
+# Sessions started after the Mac's 26 December hook rollout, at 22:30 EST.
+python3 revamp/viewer-outcomes.py G11 --events --since 2026-12-27T03:30:00Z --details
+python3 revamp/viewer-outcomes.py G19 --events --since 2026-12-27T03:30:00Z --details
 ```
+
+The reader opens the local archive in read-only mode and prints counts only.
+The gap table uses sessions started in the last 14 days. It needs the
+minimum number of known records and at least 90% coverage. For G11, this
+coverage rule also applies to abandoned chats on their own. The gap closes
+only when confirmed misses plus unknown outcomes are at or below the limit.
+The gap table shows that worst-case total. The reader shows `viewer_misses`
+and `not_known` separately, along with their sum in `upper_bound`.
+
+The event-time check uses Claude end times and Codex call or result times.
+It includes events from chats that started before the cutoff.
+
+### Baselines
+
+These readings use different definitions. Compare new readings with the
+baseline for the same definition.
+
+| Series | Definition | Baseline on 26 December 2026 (EST) |
+| --- | --- | --- |
+| G11, earlier | Abandoned chats whose last user text began with the SessionStart hook marker | 77 at 22:22 |
+| G11, recorded evidence | Abandoned chats with a recorded terminal compaction or local command after a reply | 0 confirmed at 22:56. Of 2,308 Claude chats, 78 lacked evidence, including 77 of 79 abandoned chats. |
+| G19, earlier | Unmarked result rows with nonzero exit text | 383 at 22:22 |
+| G19, recorded evidence | Distinct calls with a known nonzero exit and no recorded failure | 960 confirmed at 22:56. Of 57,796 Codex calls, 40,240 lacked evidence. |
+
+Both recorded-evidence baselines are below the required coverage.
 
 ## Weekly metrics share (opt-in)
 

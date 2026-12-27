@@ -522,6 +522,7 @@ describe("leak check commands", () => {
 
   it.each([
     "scripts/verify-changed.sh",
+    "templates/scripts/check-diff.sh",
     "docs/editing-rules.md",
     ".github/workflows/oss-readiness.yml",
     "src/skills/run-goal-export-goals.test.ts",
@@ -534,12 +535,14 @@ describe("leak check commands", () => {
 });
 
 describe("the documented leak check", () => {
+  const helper = `bash "${resolve(import.meta.dirname, "../templates/scripts/check-diff.sh")}" origin/main`;
   const guide = readFileSync(resolve(import.meta.dirname, "..", "docs/editing-rules.md"), "utf8");
   const command = guide.match(/bash -c 'source [\s\S]*?'(?: leak-check origin\/main)?/)?.[0] ?? "exit 99";
 
-  function runCheck(base: string, pattern: string, check = command) {
+  function runCheck(base: string, pattern: string, check = command, unstaged?: string) {
     const root = repoWithChange("notes.txt");
     git(root, "add", "--", "notes.txt");
+    if (unstaged !== undefined) writeFileSync(join(root, "notes.txt"), unstaged);
     const home = mkdtempSync(join(tmpdir(), "documented-leak-home-"));
     roots.push(home);
     const config = join(home, ".config", "oss-readiness");
@@ -551,6 +554,12 @@ describe("the documented leak check", () => {
     return spawnSync("bash", ["-c", check.replace("origin/main", base)], { cwd: root, env, encoding: "utf8" });
   }
 
+  it.each(["^\\+x$", "^-x$"])("detects a staged line removed in the worktree (%s)", (pattern) => {
+    const result = runCheck("HEAD", pattern, helper, "");
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("1\n");
+  });
+
   it("prints no count if the documented git diff fails", () => {
     const legacy = runCheck("nosuchref", "zzfixtureword", "git diff origin/main | grep -icE zzfixtureword");
     expect(legacy.stderr).toContain("nosuchref");
@@ -561,6 +570,19 @@ describe("the documented leak check", () => {
     expect(result.stderr).toContain("nosuchref");
     expect(result.status).not.toBe(0);
     expect(result.stdout).toBe("");
+  });
+
+  it.each([
+    ["HEAD", "zzfixtureword", 0, "0\n"],
+    ["HEAD", "^\\+x$", 1, "1\n"],
+    ["HEAD HEAD", "^\\+x$", 0, "0\n"],
+    ["nosuchref", "zzfixtureword", 2, ""],
+    ["HEAD", "", 2, ""],
+    ["HEAD", "[", 2, ""],
+  ] as const)("checks the diff against %s with fixture pattern %s", (base, pattern, status, output) => {
+    const result = runCheck(base, pattern, helper);
+    expect(result.status).toBe(status);
+    expect(result.stdout).toBe(output);
   });
 
   it.each([

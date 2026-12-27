@@ -1640,6 +1640,12 @@ keeps the failure reported. So do an output file, a command or process
 substitution, a heredoc and a background `&`. The list is `probe_segment` in
 `hooks/lib/retry-failed-before-stop.jq`.
 
+`agentbrew-hook` gives the same block without the script. It reads the turn,
+the refusals, the read-only commands and the reported call IDs itself
+(`rust/agentbrew-hook/src/retry.rs`). The script stays for a machine without
+the program, and for each case the program cannot read the same way. A change
+to one list goes into both.
+
 Without a
 known user turn, the hook allows the stop. It shows validated tool names
 and prompts the agent to
@@ -2062,8 +2068,10 @@ A dispatcher command starts `bash` for every tool call, also when a
 run-group <id>...` runs the group itself:
 
 1. It reads the event once. It asks the front of each check, in order, in its
-   own process. A front only allows or bypasses, prints nothing and exits 0,
-   so an answered check needs nothing else. Its log row is the script's row.
+   own process. An allow or a bypass prints nothing and exits 0, so such a
+   check needs nothing else. Its log row is the script's row. A check whose
+   front would block counts as not answered here: the dispatcher asks the front
+   again and merges what it prints.
 2. When every check has an answer, it exits 0. No `bash` starts.
 3. At the first check with no answer, it starts
    `bash <scripts folder>/dispatch.sh --front <itself> <the rest>` and passes
@@ -2125,7 +2133,8 @@ writes the check it runs to the file in `AGENTBREW_HOOK_PROGRESS`. The code is
 `rust/agentbrew-hook/`; it has no dependencies.
 
 `agentbrew-hook run <id>` first asks the hook's [native front](#native-fronts)
-for a verdict. A front gives only the cheap allow and bypass verdicts. For
+for a verdict. A front gives only the cheap allow and bypass verdicts, and
+the block of `retry-failed-before-stop`. For
 every other event the binary runs
 `bash <scripts folder>/<id>.sh` in its own place, or as its parent when the
 command has a time limit ([Late hooks](#late-hooks)). The script gets the same stdin, stdout,
@@ -2208,13 +2217,13 @@ Most tool calls are harmless, and a hook script ends them on an early
 one hook, written in Rust (`rust/agentbrew-hook/src/fronts.rs`). The binary
 answers such a call itself and starts no `bash`, `jq`, `perl` or `python`.
 
-- **A front never blocks, warns or changes a command.** It exits 0 and
-  appends the same [decision-log](#decision-log) row as the script: same
-  keys, same order, same reason text. Every block, warning and mutation stays
-  in the shell script. So a front cannot add a false block, and it needs no
-  [report-only week](#report-only-week).
+- **A front exits 0 and appends the same [decision-log](#decision-log) row as
+  the script:** same keys, same order, same reason text. It never warns or
+  changes a command. One front blocks (below). Every other block, warning and
+  mutation stays in the shell script.
 - **Any doubt goes to the script.** The front steps aside, and the script
-  runs on the same event, when: the event can end in a block or a warning;
+  runs on the same event, when: the event can end in a warning, or in a block
+  that the front does not give;
   the hook's `HOOK_BYPASS_*` switch is set; the event is not one JSON object;
   a value the hook reads is not a string, or holds text outside printable
   ASCII, tab and newline; or `HOOK_TOOL_NAME`, `HOOK_EVENT_NAME`,
@@ -2236,6 +2245,8 @@ answers such a call itself and starts no `bash`, `jq`, `perl` or `python`.
   | `owner-review-pr-needs-ask` | every row |
   | `retry-failed-before-stop` | the rows of this turn that hold the bytes `"message"`, as its script |
   | `verify-before-completion` | the rows of this turn, and earlier rows with a text `message` |
+
+  `retry-failed-before-stop` is more than a scan: see the next point.
 
   A transcript over 64 MB goes to the script.
 - **A front is bound to the files it was checked against.**
@@ -2263,9 +2274,15 @@ answers such a call itself and starts no `bash`, `jq`, `perl` or `python`.
   session. The [benchmark](#benchmark) lists a hook without a front as `bash`.
   `perf-record` stays in bash because it matches redaction rules as POSIX
   regular expressions, and the crate has no dependency that can.
-- **Blocks stay in bash.** A native block would need a
-  [report-only week](#report-only-week) for each hook first. A block is rare,
-  so its script start costs little.
+- **One native block.** `retry-failed-before-stop` blocks often, and its
+  script start was the slow part, so its front gives the block too. It prints
+  the script's message and writes the script's state file. The parity checks
+  compare both on every fixture, so it needs no
+  [report-only week](#report-only-week) of its own. It leaves to the script: a
+  hook in its report-only week, a number in a tool input that is not a whole
+  number, and a command with text outside plain ASCII outside its quotes.
+- **Other blocks stay in bash.** A new native block needs the same parity on
+  fixtures that reach the block.
 
 **When you change a hook script that has a front,** or a `hooks/lib` file
 that such a script names, the Rust test
@@ -2283,7 +2300,8 @@ These checks compare each front with its script:
 - `rust/agentbrew-hook/tests/fronts.rs` runs each front and its script on the
   same events. Exit code, stdout, stderr and decision-log rows (the timestamp
   apart) must be the same. It also holds, per hook, commands and edits that
-  can end in a block; the front must step aside for each.
+  can end in a block; the front must step aside for each, except the
+  [one native block](#native-fronts), which must equal the script's.
 - `HOOK_FIXTURES_NATIVE=<binary> bash scripts/run-hook-fixtures.sh` runs every
   `hooks/checks/*.test.sh` from a scratch tree in which
   `scripts/hook-native-parity.sh` stands in for each hook script. It gives
@@ -2297,7 +2315,7 @@ These checks compare each front with its script:
 The `Rust agentbrew-hook` workflow runs them on a pull request that changes
 the crate, a hook script or a `hooks/lib` file.
 
-**What this does not do yet.** The slow paths (a real `git add`, a `gh pr`
+**What this does not do yet.** The other slow paths (a real `git add`, a `gh pr`
 body, a Stop with a transcript) still start `bash`. Porting block logic into
 the binary needs each hook's false-block count first
 ([#1802](https://github.com/fyodoriv/agentbrew/issues/1802)), so it is a

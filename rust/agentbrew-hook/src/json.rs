@@ -169,7 +169,13 @@ impl Reader<'_> {
             }
         }
         let text = std::str::from_utf8(&self.bytes[start..self.at]).ok()?;
-        text.parse().ok().map(Value::Number)
+        let number: f64 = text.parse().ok()?;
+        // `jq` keeps the number as written. One that an `f64` may not hold
+        // becomes NaN, so no comparison here can call it equal to another.
+        let mantissa = text.split(['e', 'E']).next()?;
+        let long = mantissa.bytes().filter(u8::is_ascii_digit).count() > 15;
+        let underflow = number == 0.0 && mantissa.bytes().any(|b| matches!(b, b'1'..=b'9'));
+        Some(Value::Number(if long || underflow { f64::NAN } else { number }))
     }
 
     fn hex4(&mut self) -> Option<u32> {

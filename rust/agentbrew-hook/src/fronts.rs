@@ -1,5 +1,5 @@
 //! The native front of each hook: its allow and bypass paths that need no
-//! child process.
+//! child process, and the one block of retry-failed-before-stop (`retry.rs`).
 //!
 //! Each function follows its script in `hooks/checks/` line by line up to the
 //! first step that needs `perl`, `python`, `git` or a transcript. From there
@@ -14,10 +14,11 @@
 //! fixture event.
 
 use crate::json::Value;
-use crate::native::{pin, silent, Cx, Decision, Front, Step, Stop, Vars};
-use crate::scan;
+use crate::native::{pin, silent, Block, Cx, Decision, Front, Step, Stop, Vars};
+use crate::{retry, scan};
 use std::fs;
 use std::io::Read;
+use std::path::Path;
 
 fn done<T>(decision: Decision) -> Step<T> {
     Err(Stop::Done(decision))
@@ -1037,16 +1038,26 @@ fn perf_task_review(cx: &Cx) -> Step<Decision> {
     Ok(vars.bypass("agent-perf.mjs not deployed"))
 }
 
+/// The count of reported call IDs that the state file keeps.
+const KEEP_IDS: usize = 200;
+
 /// A larger transcript goes to the script, so a scan has a bounded size.
 const SCAN_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// Steps aside unless `clear` rules out every finding in the transcript.
 fn scan_transcript(path: &str, clear: fn(&[u8]) -> bool) -> Step<()> {
+    if clear(&read_transcript(path)?) {
+        return Ok(());
+    }
+    fallback()
+}
+
+fn read_transcript(path: &str) -> Step<Vec<u8>> {
     let mut bytes = Vec::new();
     // One byte over the limit shows a file that is too large, or still growing.
     let read = fs::File::open(path).and_then(|file| file.take(SCAN_LIMIT + 1).read_to_end(&mut bytes));
-    if read.is_ok() && bytes.len() as u64 <= SCAN_LIMIT && clear(&bytes) {
-        return Ok(());
+    if read.is_ok() && bytes.len() as u64 <= SCAN_LIMIT {
+        return Ok(bytes);
     }
     fallback()
 }
@@ -1058,8 +1069,58 @@ fn retry_failed_before_stop(cx: &Cx) -> Step<Decision> {
         return Ok(vars.bypass("stop_hook_active"));
     }
     let Some(path) = transcript_file(cx)? else { return Ok(vars.bypass("no transcript")) };
-    scan_transcript(&path, scan::no_failed_call_this_turn)?;
-    Ok(vars.allow("no unreported failures"))
+    let state = env_or_home(cx, "XDG_STATE_HOME", ".local/state")?;
+    let file = format!("{state}/agentbrew/retry-failed-before-stop/{}", cksum_name(path.as_bytes()));
+    let seen = seen_calls(&file)?;
+    let Some(report) = retry::check(&read_transcript(&path)?, &seen)? else {
+        return Ok(vars.allow("no unreported failures"));
+    };
+    // The report-only week of a block is the script's to log.
+    let table = env_or_home(cx, "HOOK_REPORT_ONLY_FILE", ".config/agentbrew/hook-report-only.tsv")?;
+    if is_file(&table) {
+        let table = fs::read(&table).map_err(|_| Stop::Fallback)?;
+        if table.windows(24).any(|part| part == b"retry-failed-before-stop") {
+            return fallback();
+        }
+    }
+    // The newest IDs, after the ones already there.
+    let ids = report.ids.iter().map(String::as_str).filter(|id| !id.contains('\n'));
+    let all: Vec<&str> = seen.split('\n').chain(ids).filter(|id| !id.is_empty()).collect();
+    let state = all[all.len().saturating_sub(KEEP_IDS)..].iter().map(|id| format!("{id}\n")).collect();
+    let block = Block { file: file.into(), state, reason: report.reason };
+    Ok(vars.block("asked to check unresolved tool failures", block))
+}
+
+/// The state file: the call IDs already reported. A missing file is empty.
+fn seen_calls(file: &str) -> Step<String> {
+    if !Path::new(file).exists() {
+        return Ok(String::new());
+    }
+    if !is_file(file) {
+        return fallback();
+    }
+    let seen = fs::read_to_string(file).map_err(|_| Stop::Fallback)?;
+    // `grep` in the script reads a file with a NUL byte as binary.
+    if seen.contains('\0') {
+        return fallback();
+    }
+    Ok(seen)
+}
+
+/// The name the script builds with `cksum | tr`: the POSIX CRC and the length.
+fn cksum_name(bytes: &[u8]) -> String {
+    let add = |crc: u32, byte: u8| {
+        (0..8).fold(crc ^ (u32::from(byte) << 24), |crc, _| {
+            (crc << 1) ^ if crc & 0x8000_0000 == 0 { 0 } else { 0x04c1_1db7 }
+        })
+    };
+    let mut crc = bytes.iter().fold(0, |crc, &byte| add(crc, byte));
+    let mut length = bytes.len();
+    while length > 0 {
+        crc = add(crc, (length & 0xff) as u8);
+        length >>= 8;
+    }
+    format!("{}-{}", !crc, bytes.len())
 }
 
 /// The count of blocks of owner-review-pr-needs-ask, which the script removes
@@ -1585,6 +1646,12 @@ pub fn find(id: &str) -> Option<&'static Front> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_state_file_name_is_the_one_of_cksum() {
+        assert_eq!(cksum_name(b""), "4294967295-0");
+        assert_eq!(cksum_name(b"123456789"), "930766865-9");
+    }
     use crate::bench::json_str;
     use std::collections::HashMap;
     use std::ffi::OsString;

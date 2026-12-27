@@ -1,9 +1,10 @@
 //! Native fronts: the binary gives a hook's cheap allow and bypass verdicts
 //! itself, so the common tool call starts no `bash`.
 //!
-//! A front never blocks, warns or mutates. It answers only when the hook
-//! script would log the same allow or bypass row and exit 0. For every other
-//! event it steps aside and the script runs on the same stdin. A front is also
+//! A front never warns or changes a command, and one front blocks:
+//! retry-failed-before-stop ([`Block`]). It answers only when the hook script
+//! would print the same, log the same row and exit 0. For every other event it
+//! steps aside and the script runs on the same stdin. A front is also
 //! bound to the exact script and library files it was checked against
 //! (`pins.rs`): when a deployed file differs, the script runs.
 //! Contract: docs/hook-protocol.md "Native fronts".
@@ -63,6 +64,35 @@ pub struct Decision {
     pub session: String,
     /// False for a hook that exits 0 without a decision row.
     pub log: bool,
+    /// What a block writes and prints. Only [`answer`] acts on it, so a front
+    /// that is only asked leaves no trace.
+    pub block: Option<Box<Block>>,
+}
+
+/// A Stop block, and the state file that keeps it from blocking twice.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Block {
+    pub file: PathBuf,
+    /// The new content of `file`.
+    pub state: String,
+    /// The text for the agent.
+    pub reason: String,
+}
+
+impl Block {
+    /// The state first, then the message, as the script does. A state write
+    /// failure only means one more reminder later.
+    fn act(&self) {
+        if let (Some(dir), Some(name)) = (self.file.parent(), self.file.file_name()) {
+            let mut part = name.to_os_string();
+            part.push(format!(".{}", std::process::id()));
+            let part = dir.join(part);
+            let _ = fs::create_dir_all(dir)
+                .and_then(|()| fs::write(&part, &self.state))
+                .and_then(|()| fs::rename(&part, &self.file));
+        }
+        let _ = writeln!(io::stdout(), "{{\"decision\":\"block\",\"reason\":{}}}", jq_str(&self.reason));
+    }
 }
 
 /// Why a front stops early: the script must decide, or the verdict is ready.
@@ -92,6 +122,7 @@ impl Vars {
             event: self.event.clone(),
             session: self.session.clone(),
             log: true,
+            block: None,
         }
     }
 
@@ -101,6 +132,10 @@ impl Vars {
 
     pub fn bypass(&self, reason: impl Into<String>) -> Decision {
         self.decide("bypass", reason)
+    }
+
+    pub fn block(&self, reason: &'static str, block: Block) -> Decision {
+        Decision { block: Some(Box::new(block)), ..self.decide("block", reason) }
     }
 }
 
@@ -113,6 +148,7 @@ pub fn silent() -> Decision {
         event: String::new(),
         session: String::new(),
         log: false,
+        block: None,
     }
 }
 
@@ -304,7 +340,7 @@ pub fn attempt(front: &Front, script: &Path) -> Attempt {
         return Attempt::Fallback(Some(raw));
     }
     let stdin = front.reads_stdin.then_some(());
-    if answer(front, &raw, env, &log) {
+    if answer(front, &raw, env, &log, true) {
         return Attempt::Exit(0);
     }
     Attempt::Fallback(stdin.map(|()| raw))
@@ -320,10 +356,17 @@ pub fn ready(front: &Front, script: &Path, env: EnvFn) -> Option<PathBuf> {
 }
 
 /// Runs a [`ready`] front on the event. True when it answered: its row is in
-/// the log and the hook's exit code is 0.
-pub fn answer(front: &Front, raw: &[u8], env: EnvFn, log: &Path) -> bool {
+/// the log and the hook's exit code is 0. Without `may_print`, a block is no
+/// answer and leaves no trace.
+pub fn answer(front: &Front, raw: &[u8], env: EnvFn, log: &Path, may_print: bool) -> bool {
     match (front.run)(&Cx::new(env, raw)) {
         Ok(decision) | Err(Stop::Done(decision)) => {
+            if let Some(block) = &decision.block {
+                if !may_print {
+                    return false;
+                }
+                block.act();
+            }
             if decision.log {
                 // The `hookId` a script logs is its own name.
                 append_log(log, &log_line(front.id, &decision, now_secs()));

@@ -594,22 +594,16 @@ fn a_transcript_with_a_possible_finding_reaches_the_script() {
     let go = said("user", r#""go""#);
     let edit = tool_use("Edit", r#"{"file_path":"/w/a.ts","old_string":"1","new_string":"2"}"#);
     let pr = tool_use("Bash", r#"{"command":"gh pr create --title x --body 'needs owner review'"}"#);
-    let failed = vec![go.clone(), tool_use("Bash", r#"{"command":"false"}"#), tool_result(r#","is_error":true"#, "boom")];
     let waiting = vec![go.clone(), said("assistant", r#"[{"type":"text","text":"Ready for review."}]"#)];
     let numbered = tool_use("Bash", r#"{"command":"ls"}"#).replace(r#""id":"t1""#, r#""id":5"#);
-    let escaped = go.replace("\"message\"", "\"mess\\u0061ge\"");
-    let mut hidden = failed.clone();
-    hidden.extend([escaped, said("assistant", r#"[{"type":"text","text":"Done."}]"#)]);
     let plain = r#"{"type":"user","message":"hi"}"#.to_string();
-    let cases: [(&str, Vec<String>); 8] = [
-        ("retry-failed-before-stop", hidden),
+    let cases: [(&str, Vec<String>); 6] = [
         ("owner-review-pr-needs-ask", vec![go.clone(), numbered]),
         ("verify-before-completion", vec![plain]),
         ("verify-before-completion", vec![go.clone(), edit]),
         ("a-pr-is-not-ready", vec![go.clone(), pr.clone()]),
         ("owner-review-pr-needs-ask", vec![go, pr]),
         ("owner-review-pr-needs-ask", waiting),
-        ("retry-failed-before-stop", failed),
     ];
     for (n, (id, rows)) in cases.iter().enumerate() {
         let event = stop_on(&files, &format!("finding-{n}.jsonl"), rows);
@@ -618,6 +612,207 @@ fn a_transcript_with_a_possible_finding_reaches_the_script() {
         assert_eq!(answer.code, Some(UNDECIDED), "{id} {n}: {answer:?}");
         assert!(answer.rows.is_empty(), "{id} {n}: {answer:?}");
     }
+}
+
+/// The reported call IDs of every transcript, as one text.
+fn reported(scratch: &Scratch) -> String {
+    let dir = scratch.path("home/.local/state/agentbrew/retry-failed-before-stop");
+    let Ok(entries) = fs::read_dir(&dir) else { return String::new() };
+    let mut files: Vec<PathBuf> = entries.map(|entry| entry.unwrap().path()).collect();
+    files.sort();
+    files
+        .iter()
+        .map(|file| format!("{}:{}", file.file_name().unwrap().to_string_lossy(), fs::read_to_string(file).unwrap()))
+        .collect()
+}
+
+#[test]
+fn a_failed_call_is_reported_by_the_front_as_the_script_reports_it() {
+    let files = Scratch::new();
+    let go = said("user", r#""go""#);
+    let call = |id: &str, name: &str, input: &str| {
+        said("assistant", &format!(r#"[{{"type":"tool_use","id":"{id}","name":"{name}","input":{input}}}]"#))
+    };
+    let result = |id: &str, extra: &str, text: &str| {
+        said("user", &format!(r#"[{{"type":"tool_result","tool_use_id":"{id}"{extra},"content":{}}}]"#, js(text)))
+    };
+    let bad = r#","is_error":true"#;
+    let make = r#"{"command":"make check","timeout":5}"#;
+    let turns: [Vec<String>; 7] = [
+        vec![call("a1", "Bash", make), result("a1", bad, "Exit code 2: boom \u{2717}")],
+        vec![
+            call("b1", "Bash", make),
+            result("b1", bad, "Exit code 2"),
+            call("b2", "Bash", make),
+            result("b2", bad, "Exit code 2"),
+        ],
+        vec![call("c1", "mcp__x__status", "{}"), result("c1", "", "Request Timed Out")],
+        vec![
+            call("d1", "Edit", r#"{"file_path":"/w/a.ts"}"#),
+            result("d1", bad, "String not found"),
+            call("d2", "Bash", r#"{"command":"make lint"}"#),
+            result("d2", bad, "Permission to use Bash has been denied."),
+        ],
+        vec![
+            call("e1", "Bash", r#"{"command":"grep -rn \"a > b\" src | head -3"}"#),
+            result("e1", bad, "Exit code 1"),
+            call("e2", "Bash", r#"{"command":"./deploy.sh > out.txt"}"#),
+            result("e2", bad, "Exit code 1"),
+        ],
+        vec![
+            call("f1", "Bash", make),
+            result("f1", bad, "Exit code 2"),
+            call("f2", "Bash", make),
+            result("f2", "", "ok"),
+            call("f3", "bad name", "{}"),
+            result("f3", bad, "boom"),
+        ],
+        // A row with an escaped "message" key does not start a new turn for either form.
+        vec![
+            call("g1", "Bash", make),
+            result("g1", bad, "Exit code 2"),
+            go.replace("\"message\"", "\"mess\\u0061ge\""),
+            said("assistant", r#"[{"type":"text","text":"Done."}]"#),
+        ],
+    ];
+    for (n, turn) in turns.into_iter().enumerate() {
+        let rows: Vec<String> = std::iter::once(go.clone()).chain(turn).collect();
+        let event = stop_on(&files, &format!("failed-{n}.jsonl"), &rows);
+        let (native_side, script_side) = (Scratch::new(), Scratch::new());
+        // The second Stop finds the calls already reported.
+        for stop in 1..=2 {
+            let native = native_in(&checks_dir(), "retry-failed-before-stop", &native_side, &[], event.as_bytes());
+            let real = script("retry-failed-before-stop", &script_side, &[], event.as_bytes());
+            assert_eq!(native, real, "turn {n}, stop {stop}");
+            assert_eq!(native.stdout.contains(r#""decision":"block""#), stop == 1, "turn {n}: {native:?}");
+            assert_eq!(reported(&native_side), reported(&script_side), "turn {n}, stop {stop}");
+        }
+    }
+}
+
+/// `count` failed calls with the IDs `id<from>` and up.
+fn failures(from: usize, count: usize) -> Vec<String> {
+    (from..from + count)
+        .flat_map(|n| {
+            let id = format!("id{n}");
+            [tool_use("Bash", r#"{"command":"make"}"#), tool_result(r#","is_error":true"#, "boom")]
+                .map(|row| row.replace("\"t1\"", &format!("\"{id}\"")))
+        })
+        .collect()
+}
+
+#[test]
+fn the_state_file_keeps_the_newest_ids_as_the_script_does() {
+    let files = Scratch::new();
+    let (native_side, script_side) = (Scratch::new(), Scratch::new());
+    let mut rows = vec![said("user", r#""go""#)];
+    for from in [0, 150] {
+        rows.extend(failures(from, 150));
+        let event = stop_on(&files, "many.jsonl", &rows);
+        let native = native_in(&checks_dir(), "retry-failed-before-stop", &native_side, &[], event.as_bytes());
+        let real = script("retry-failed-before-stop", &script_side, &[], event.as_bytes());
+        assert_eq!(native.code, Some(0), "{native:?}");
+        assert_eq!(native, real, "from {from}");
+        assert_eq!(reported(&native_side), reported(&script_side), "from {from}");
+    }
+    let kept = reported(&native_side);
+    assert_eq!(kept.lines().count(), 200, "{kept}");
+    assert!(kept.ends_with("id299\n") && !kept.contains("id99\n"), "{kept}");
+}
+
+#[test]
+fn a_state_folder_that_cannot_be_written_still_blocks_as_the_script_does() {
+    let files = Scratch::new();
+    let mut rows = vec![said("user", r#""go""#)];
+    rows.extend(failures(0, 1));
+    let event = stop_on(&files, "locked.jsonl", &rows);
+    let (native_side, script_side) = (Scratch::new(), Scratch::new());
+    // A file where the folder belongs: no user, root included, can create it.
+    for side in [&native_side, &script_side] {
+        fs::create_dir_all(side.path("home/.local/state")).unwrap();
+        fs::write(side.path("home/.local/state/agentbrew"), "").unwrap();
+    }
+    for stop in 1..=2 {
+        let native = native_in(&checks_dir(), "retry-failed-before-stop", &native_side, &[], event.as_bytes());
+        let real = script("retry-failed-before-stop", &script_side, &[], event.as_bytes());
+        assert_eq!(native, real, "stop {stop}");
+        assert!(native.stdout.contains(r#""decision":"block""#), "stop {stop}: {native:?}");
+    }
+}
+
+/// The group runner leaves a block to the dispatcher, which asks the front.
+#[test]
+fn a_block_through_the_dispatcher_front_is_the_scripts_block() {
+    let files = Scratch::new();
+    let mut rows = vec![said("user", r#""go""#)];
+    rows.extend(failures(0, 1));
+    let event = stop_on(&files, "dispatch.jsonl", &rows);
+    let (front_side, script_side) = (Scratch::new(), Scratch::new());
+    // A front that records the exit code of the program: 0 means it answered.
+    // A child process writes it, so no test thread holds it open for writing.
+    let front = front_side.path("front");
+    let codes = front_side.path("codes");
+    let text = format!("#!/bin/sh\n\"{BIN}\" \"$@\"\nrc=$?\necho $rc >>\"{}\"\nexit $rc\n", codes.display());
+    let made = Command::new("sh")
+        .args(["-c", r#"printf '%s' "$1" >"$2" && chmod 755 "$2""#, "sh", &text])
+        .arg(&front)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let dispatch = checks_dir().join("../dispatch.sh");
+    let mut command = Command::new("bash");
+    command.arg(dispatch).arg("--front").arg(&front).arg("retry-failed-before-stop");
+    let through = run(command, &front_side, "front.jsonl", &[], event.as_bytes());
+    let real = script("retry-failed-before-stop", &script_side, &[], event.as_bytes());
+    assert_eq!(fs::read_to_string(&codes).unwrap(), "0\n");
+    assert!(through.stdout.contains(r#""decision":"block""#), "{through:?}");
+    assert_eq!(through, real);
+    assert_eq!(reported(&front_side), reported(&script_side));
+}
+
+/// Text on which `jq` and this program could differ goes to the script.
+#[test]
+fn a_doubtful_failed_call_reaches_the_script() {
+    let go = said("user", r#""go""#);
+    let failed = tool_result(r#","is_error":true"#, "boom");
+    let float = tool_use("Bash", r#"{"command":"make","timeout":1.5}"#);
+    let twice = [
+        float.clone(),
+        failed.clone(),
+        float.replace("t1", "t2"),
+        failed.replace("t1", "t2"),
+    ];
+    let week = Scratch::new();
+    let table = week.path("report-only.tsv");
+    fs::write(&table, "hook\tsince\tuntil\nretry-failed-before-stop\t2026-01-01\t2099-01-01\n").unwrap();
+    let report_only = [("HOOK_REPORT_ONLY_FILE", table.to_str().unwrap())];
+    let plain_failure = [tool_use("Bash", r#"{"command":"make"}"#), failed.clone()];
+    // A number that an `f64` rounds to 1: `jq` says the two calls differ.
+    let long = tool_use("Bash", r#"{"command":"make","n":1.0000000000000000001}"#);
+    let short = tool_use("Bash", r#"{"command":"make","n":1}"#).replace("t1", "t2");
+    let rounded = [long, failed.clone(), short, tool_result("", "ok").replace("t1", "t2")];
+    let cases = [(&twice[..], &[][..]), (&plain_failure[..], &report_only[..]), (&rounded[..], &[][..])];
+    for (n, (turn, env)) in cases.into_iter().enumerate() {
+        let rows: Vec<String> = std::iter::once(go.clone()).chain(turn.iter().cloned()).collect();
+        let scratch = Scratch::new();
+        let event = stop_on(&scratch, "doubt.jsonl", &rows);
+        let answer = native_in(&checks_dir(), "retry-failed-before-stop", &scratch, env, event.as_bytes());
+        assert_eq!(answer.code, Some(UNDECIDED), "{n}: {answer:?}");
+        assert!(answer.rows.is_empty() && answer.stdout.is_empty(), "{n}: {answer:?}");
+        assert_eq!(reported(&scratch), "", "{n}");
+    }
+    // The group runner prints nothing: the dispatcher asks the front again.
+    let rows: Vec<String> = std::iter::once(go).chain(plain_failure).collect();
+    let scratch = Scratch::new();
+    let event = stop_on(&scratch, "group.jsonl", &rows);
+    let mut command = Command::new(BIN);
+    command.args(["run-group", "retry-failed-before-stop"]);
+    let dir = checks_dir();
+    let env = [("AGENTBREW_HOOK_NATIVE", "only"), ("AGENTBREW_HOOK_SCRIPTS_DIR", dir.to_str().unwrap())];
+    let answer = run(command, &scratch, "group.jsonl.log", &env, event.as_bytes());
+    assert_eq!(answer.code, Some(UNDECIDED), "{answer:?}");
+    assert!(answer.rows.is_empty() && answer.stdout.is_empty(), "{answer:?}");
+    assert_eq!(reported(&scratch), "");
 }
 
 /// Blank rows do not change a scan, so only the size sends this one to the script.

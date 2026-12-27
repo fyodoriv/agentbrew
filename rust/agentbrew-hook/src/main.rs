@@ -16,6 +16,7 @@ mod json;
 mod native;
 mod pins;
 mod registered;
+mod retry;
 mod scan;
 
 use std::env;
@@ -73,8 +74,9 @@ agentbrew-hook: one native entry point for agentbrew's agent hooks
 
 Usage:
   agentbrew-hook run <id>    Run the hook <id> on the hook event from stdin. The
-                             binary gives a cheap allow or bypass verdict itself;
-                             for every other event it runs the script <id>.sh.
+                             binary gives a cheap allow or bypass verdict itself,
+                             and the block of retry-failed-before-stop; for every
+                             other event it runs the script <id>.sh.
                              The output and exit code are the hook's own.
   agentbrew-hook run-group <id>...
                              Run the checks of one dispatcher group in order.

@@ -40,8 +40,12 @@ function showDescriptions(text: string, settings: Settings, eol: string) {
   const table = parseTOML(text).body[0].body.find(
     (t) => t.type === "TOMLTable" && t.resolvedKey.length === 1 && t.resolvedKey[0] === "features",
   );
-  if (!table) return `features.${line}${eol}${text}`;
-  const end = text.indexOf("\n", table.range[0]);
+  if (!table) {
+    if (settings.features) return `features.${line}${eol}${text}`;
+    const gap = text && !text.endsWith("\n") ? eol : "";
+    return `${text}${gap}[features]${eol}${line}${eol}`;
+  }
+  const end = text.indexOf("\n", table.range[1]);
   if (end < 0) return text + eol + line + eol;
   return text.slice(0, end + 1) + line + eol + text.slice(end + 1);
 }

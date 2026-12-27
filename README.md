@@ -1223,7 +1223,8 @@ agentbrew                              The one start command: state, what needs 
                                        (auto-init on first run in a terminal; reads only after that)
 agentbrew config [--json]              Each setting with its value, source, and allowed values
 agentbrew config set <key> <value>     Check one setting and save it to state.yaml
-agentbrew doctor [--find <name>]       Check Codex skill descriptions and budget, or locate a skill by name
+agentbrew doctor                       Check Codex skill descriptions and budget
+agentbrew doctor --find <name>         Locate an installed skill by name
 agentbrew actions [--json]             Every action with its arguments and notes (for agents)
 agentbrew audit-skills [--json] [--into <repo>]
                                        Local skills/commands no source owns: merge, merge?, or adopt

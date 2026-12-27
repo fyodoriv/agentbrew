@@ -531,6 +531,11 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
   const zero = "Exit code 1\n0";
   const refused =
     "PreToolUse:Bash hook error: [detached-start-needs-watch] this starts a detached process with no watch, so a refused or dead start looks like success.";
+  const pending = "Exit code 8\nhint: if you need to wait, use this instead of polling:\nbuild\tpending\t0";
+  const oid = "0".repeat(40);
+  const conflict = `Exit code 1\n${oid}\nfile.txt\n\nAuto-merging file.txt\nCONFLICT (content): Merge conflict in file.txt`;
+  const checker = "check-preregistration.mjs";
+  const finding = "Exit code 1\ndocument: Pivot: no numeric threshold";
   it.each<[string, string[], boolean]>([
     ["rg absent file", [noMatch, noMatch], false],
     ["rg 'foo|bar' file", [noMatch], false],
@@ -542,7 +547,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     ["echo start; grep -c pattern file", ["Exit code 1\nstart\n0"], true],
     ["git show missing-ref | grep -c pattern", ["Exit code 1\nfatal: bad revision 'missing-ref'\n0"], true],
     ["grep -c pattern file", ["Exit code 1\nfatal: upstream failed\n0"], true],
-    ["gh pr checks 1", ["Exit code 8\nbuild pending"], false],
+    ["gh pr checks 1", ["Exit code 8\nbuild\tpending\t0"], false],
     ["rg missing", ["Exit code 2\nmissing file"], true],
     ["diff left right", ["Exit code 2"], true],
     ["test -f marker && false", [noMatch], true],
@@ -559,6 +564,45 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     ["nohup build &", [refused], true],
     ["rg missing-result", [], true],
     ["rg conflicting", [noMatch, refused], true],
+    ["for p in 1 2; do gh pr checks $p; done", [pending], true],
+    ["cd dir && timeout 600 gh pr checks 1 2>/dev/null", [pending], false],
+    ["for p in 1 2; do gh pr checks $p; build; done", [pending], true],
+    ["for p in 1 2; do gh pr checks $p; done", ["Exit code 8\nbuild fail"], true],
+    ["git merge-tree --write-tree --name-only main topic", [conflict], false],
+    ["cd dir; B=main; timeout 60 git -C ../repo merge-tree --write-tree $B topic 2>&1", [conflict], false],
+    ["cd dir; git fetch -q && git merge-tree --write-tree main topic", [conflict], true],
+    ["cd $(build) && git merge-tree --write-tree main topic", [conflict], true],
+    ["value=$(build); git merge-tree --write-tree main topic", [conflict], true],
+    ["false || git merge-tree --write-tree main topic", [conflict], true],
+    ["echo main | git merge-tree --write-tree --stdin", [conflict], true],
+    ["sh -c 'git merge-tree --write-tree main topic'", [conflict], true],
+    ["eval git merge-tree --write-tree main topic", [conflict], true],
+    ["false; git merge-tree --write-tree main topic", [conflict], true],
+    [`false; node ${checker} body.md`, [finding], true],
+    [
+      `echo 'document: Pivot: missing' && false && node ${checker} body.md`,
+      ["Exit code 1\ndocument: Pivot: missing"],
+      true,
+    ],
+    ["echo pending && sh -c 'exit 8' && timeout 600 gh pr checks 1", [pending], true],
+    ["gh pr checks 1", ["Exit code 8\npending"], true],
+    [`node ${checker} TASKS.md`, [`${finding}\nnext-task: exempt (**Exempt**: typo)`], false],
+    [`node ${checker} TASKS.md`, [`${finding}\nsh: build failed`], true],
+    [`node ${checker} TASKS.md`, ["Exit code 1\ndocument: Anchor: warning: prefer a primary source"], true],
+    ["git merge-tree --write-tree main topic", [`Exit code 1\n${oid}`], true],
+    ["git merge-tree --write-tree main topic && build", [conflict], true],
+    ["git merge-tree --write-tree main topic | build", [conflict], true],
+    ["cat gone; git merge-tree --write-tree main topic", [`${conflict}\ncat: gone: No such file or directory`], true],
+    ["build; git merge-tree --write-tree main topic", [`${conflict}\nfatal: bad object`], true],
+    ["git merge-tree --write-tree main topic", ["Exit code 128\nfatal: not something we can merge"], true],
+    [`cd dir && node ~/x/${checker} body.md`, [finding], false],
+    [`node "$S/${checker}" "$S/body.md" --self-grade`, [finding], false],
+    [`node ${checker} body.md`, ["Exit code 1\nError: Cannot find module"], true],
+    [`node ${checker} body.md; build`, [finding], true],
+    [`node ${checker} body.md`, ["Exit code 2\ncheck-preregistration: cannot read"], true],
+    [`build; node ${checker} body.md`, ["Exit code 1\nfatal: bad\ndocument: Pivot: no numeric threshold"], true],
+    [`node "my tools/${checker}" body.md`, [finding], false],
+    ['git -C "my repo" merge-tree --write-tree main topic', [conflict], false],
   ])("G13 classifies %s", (command, outputs, failed) => {
     const sql = (value: string) => `'${value.replaceAll("'", "''")}'`;
     const results = outputs.map(
@@ -569,6 +613,23 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       values ('c1','Bash',null,'errored','t',${sql(JSON.stringify({ command }))});
       ${results.join("")}`),
     ).toBe(failed ? "100.0 1" : "0.0 1");
+  });
+
+  it.each([
+    ["bare", (words: string) => `echo ${words} | cat`],
+    ["quoted", (words: string) => `echo "${words}" | cat`],
+    ["assigned", (words: string) => `A=${words} | cat`],
+    ["unclosed", (words: string) => `echo "${words}`],
+  ])("G13 classifies 40 %s variables in under a second", (_, command) => {
+    const words = Array.from({ length: 40 }, (_, i) => `$LONG_VARIABLE_${i}`).join("/");
+    const input = JSON.stringify({ command: command(words) }).replaceAll("'", "''");
+    const started = Date.now();
+    expect(
+      g13(`insert into tool_calls(session_id,tool_name,skill_name,observed_outcome,tool_use_id,input_json)
+      values ('c1','Bash',null,'errored','t','${input}');
+      insert into tool_result_events values ('c1','errored','Exit code 1','t',0,0);`),
+    ).toBe("100.0 1");
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 
   it("G13 rounds 610 failures in 20000 calls up to 3.1 percent on every SQLite version", () => {

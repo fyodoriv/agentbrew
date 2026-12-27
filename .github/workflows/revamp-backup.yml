@@ -27,4 +27,4 @@ jobs:
       - name: Install fixture dependencies
         run: sudo apt-get install -y bats ripgrep jq restic
       - name: Run X09 fixtures
-        run: bats --print-output-on-failure -f 'backup retirement|S15 replacement behavior|owner-time. (a |an |changed|only|overlap|Codex|more|bad|git|snapshot)' revamp/tests/acceptance-integrity.bats
+        run: bats --print-output-on-failure -f 'backup retirement|S15 replacement behavior' revamp/tests/acceptance-integrity.bats

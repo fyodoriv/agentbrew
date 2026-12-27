@@ -426,9 +426,9 @@ check "Test 25c a real failure still blocks after a permission refusal ($OUT)" "
 OUT="$(run_hook "$T25" false)"
 check "Test 25b a real failure still blocks after a refused retry ($OUT)" "$(printf '%s' "$OUT" | jq -e '.decision=="block" and (.reason|contains("Bash") and (contains("Agent")|not))' >/dev/null 2>&1 && echo 0 || echo 1)"
 
-# Issue 2686 (G03): this reminder repeated most of all blocks. A read-only
-# check that exits non-zero changes nothing, so there is nothing to retry. A
-# call that never ran is no failure either.
+# Issues 2686 and 2936 (G03): this reminder repeated most of all blocks. A
+# failed read changes nothing, so there is nothing to retry, whatever its exit
+# code. A call that never ran is no failure either.
 T_PROBE="$TMP/probe.jsonl"
 probe() { # $1 expect (quiet|block), $2 command, $3 result text
   { user "look around"
@@ -452,8 +452,9 @@ probe quiet $'for f in a b; do\n  grep -c needle "$f"\ndone'
 probe quiet "sed -n '1,40p' missing.txt"
 probe quiet 'F=a.txt; if grep -q x "$F"; then echo yes; else cat "$F"; fi'
 probe block 'make check'
-probe block 'grep -n x missing.log' 'Exit code 2'
-probe block 'gh pr view 12' 'No such file or directory'
+probe quiet 'grep -n x missing.log' 'Exit code 2'
+probe quiet 'gh pr view 12' 'error connecting to api.github.com'
+probe quiet 'git log origin/missing' 'Exit code 128'
 probe block 'grep -q x a.txt && ./deploy.sh'
 probe block 'grep x a.txt > out.txt'
 probe block 'cat a.txt | tee out.txt'
@@ -473,6 +474,18 @@ probe block 'gh pr merge 12'
 probe block $'cat <<EOF | sh\n./deploy.sh\nEOF'
 probe quiet './deploy.sh' 'Tool call skipped: the turn paused'
 probe quiet 'make check' '<tool_use_error>Error: No such tool available: Bash</tool_use_error>'
+
+# Issue 2936: the file and search tools only read. A failed change still blocks.
+for tool in Read Grep Glob Edit; do
+  { user "look around"
+    call r1 "$tool" '{"file_path":"/x/missing.md"}'
+    result r1 true "File does not exist."
+  } >"$T_PROBE"
+  rm -rf "$XDG_STATE_HOME/agentbrew/retry-failed-before-stop"
+  OUT="$(run_hook "$T_PROBE" false)"
+  if [ "$tool" != Edit ]; then check "failed $tool stays quiet ($OUT)" "$([ -z "$OUT" ] && echo 0 || echo 1)"
+  else check "failed $tool blocks" "$(printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null 2>&1 && echo 0 || echo 1)"; fi
+done
 
 echo ""
 echo "retry-failed-before-stop.sh: $PASS passed, $FAIL failed"

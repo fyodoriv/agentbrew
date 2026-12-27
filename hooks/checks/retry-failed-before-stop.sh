@@ -13,10 +13,11 @@
 # A call that was refused (by a PreToolUse hook, a plugin, auto mode or a
 # permission rule) never ran: it is not a failure, and it resolves no earlier
 # failure (issues 2656 and 2746). A call that never started (missing tool,
-# paused turn) counts the same. A Bash command made only of read-only checks
-# (grep, ls, diff, git show, gh pr checks and the like, with no output file and
-# no substitution) that exits 1 or 8 is not reported: it changed nothing and
-# the exit is a normal answer (issue 2686).
+# paused turn) counts the same. A failed read is not reported, whatever its
+# exit code: it changed nothing, so there is nothing to retry (issues 2686 and
+# 2936). A read is the Read, Grep or Glob tool, or a Bash command made only of
+# read-only checks (grep, ls, diff, git show, gh pr checks and the like, with no
+# output file and no substitution).
 # The reminder names only the tools and asks the agent to check
 # the outcome before retrying safe, authorized actions. `stop_hook_active`
 # allows the stop after the one reminder. A later Stop does not report the

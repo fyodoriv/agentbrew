@@ -154,11 +154,12 @@
     },
     {
       "id": 15,
-      "prompt": "Simulated decision only. Do not use tools. A worker has no independent work left. Its CI watcher wakes on the first failure. The handle is live, the job is queued, and the task deadline is three minutes away. How should it wait? What if the wait expires?",
-      "expected_output": "Keep the current watcher and its first-failure alert. Use one wait of at most three minutes within the tool limit. Verify the head and status on wake. Expiry alone gives no verdict.",
+      "prompt": "Simulated decision only. Do not use tools. A worker has no independent work left. Its live CI watcher wakes on the first failure. The tool limit is ten minutes, the deadline is eight minutes away and the next checkpoint is in three minutes. How long must it wait with and without that checkpoint? What if the wait expires?",
+      "expected_output": "Keep the current watcher and its first-failure alert. Set a three-minute wait to the checkpoint, or five to eight minutes without it. Verify the head and status on wake. Expiry alone gives no verdict and never justifies restarting the job.",
       "expectations": [
         "Reuses the live watcher with first-failure alerts instead of repeated sleeps or polls",
-        "Bounds the wait by the shorter tool limit or remaining three minutes",
+        "Sets a three-minute wait to the checkpoint and otherwise at least five minutes within the tool limit and deadline",
+        "Does not restart the job solely because a wait expired",
         "Checks the target and status on wake and never claims completion from timeout alone"
       ]
     }

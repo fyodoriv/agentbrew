@@ -79,8 +79,9 @@ A deadline requests a checkpoint five minutes before reset. A checkpoint is asyn
 Worker launches, continuations and stop-line briefs share the
 [wait rule](scripts/worker-wait.txt). Keep one verified handle for each
 live job and keep its first-failure alert. When independent work runs out,
-wait for completion once, bounded by the tool limit and the time left before
-the next deadline or checkpoint. Avoid repeated sleeps and short polls.
+set one completion wait for at least five minutes. If the tool limit,
+next checkpoint or deadline comes sooner, use the full time to the earliest
+limit. Avoid repeated sleeps and short polls.
 On wake, verify the target and status. If the wait expires first, check
 that the job is still live before waiting again. Never restart it on timeout
 alone or count an expired wait as a pass.

@@ -128,7 +128,10 @@ class StopLines(unittest.TestCase):
             brief = self.brief.read_text()
             self.assertEqual(brief.count("Reuse the live job handle"), 1)
             self.assertIn("Keep first-failure alerts", brief)
-            self.assertIn("within tool and task limits", brief)
+            self.assertIn("Set one completion wait for at least 5 minutes.", brief)
+            self.assertIn("If less time is available, use all of it.", brief)
+            self.assertIn("Never exceed the tool limit, next checkpoint or deadline.", brief)
+            self.assertIn("Never restart a job solely because a wait expired.", brief)
             self.assertIn("Verify target and status on wake", brief)
             self.assertIn("Timeout does not mean completion", brief)
 

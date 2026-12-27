@@ -202,6 +202,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         create table tool_result_events(session_id, status, content, tool_use_id, tool_call_message_ordinal, call_index);
         create index calls_by_session on tool_calls(session_id);
         create index results_by_call on tool_result_events(session_id, tool_use_id);
+        create index results_by_slot on tool_result_events(session_id, tool_call_message_ordinal, call_index);
         create table friction_digests(date);
         ${series(1000)} insert into sessions select 'c'||i, 'claude', ${ago("i%7")}, 0, 'completed', 'p', '', 40 from n;
         insert into sessions values ('x', 'codex', ${ago("1")}, 0, 'completed', 'p', '', 1);
@@ -211,9 +212,22 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         insert into tool_result_events select id, '', '=== BEHAVIORAL PROFILE (v1) ===' || char(10) || '- note', id, 2, 0
           from sessions where agent='claude';
         ${series(20000)} insert into tool_calls select 'c1', 'Bash', null, 'ok', null from n;
-        ${series(5000)} insert into tool_calls select 'x', 'exec', null, 'ok', null from n;
-        insert into tool_result_events values ('x', 'completed', 'ok', null, 0, 0);
+        ${series(5000)} insert into tool_calls select 'x', 'exec', null, 'ok', 'call-'||i from n;
         alter table tool_calls add column input_json;
+        alter table tool_calls add column message_id;
+        alter table tool_calls add column call_index integer default 0;
+        alter table messages add column id;
+        alter table messages add column timestamp;
+        alter table messages add column source_subtype;
+        alter table messages add column prompt_source;
+        alter table messages add column is_system integer default 0;
+        alter table messages add column is_compact_boundary integer default 0;
+        alter table messages add column has_tool_use integer default 0;
+        alter table sessions add column final_failure_streak integer default 0;
+        update tool_calls set message_id=cast(substr(tool_use_id,6) as integer) where session_id='x';
+        ${series(5000)} insert into messages(session_id,role,ordinal,id) select 'x','assistant',i,i from n;
+        ${series(5000)} insert into tool_result_events
+          select 'x','completed','{"chunk_id":"fixture","exit_code":0}','call-'||i,i,0 from n;
         ${series(5)} insert into friction_digests select date('now') from n;
       `,
     });
@@ -247,33 +261,25 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
   it("G11 recognizes a reply followed by bookkeeping and preserves genuine abandonment", () => {
     const counts = viewerSample(
       "G11",
-      `update sessions set outcome='abandoned' where id in ('c1','c2','c3','c4');
-      insert into messages values
-        ('c1','user',0,'a prompt',''),
-        ('c1','assistant',1,'an answer',''),
-        ('c1','user',2,'/compact',''),
-        ('c1','user',3,'Hook name: SessionStart',''),
-        ('c1','system',4,'status',''),
-        ('c2','user',0,'a prompt',''),
-        ('c2','assistant',1,'an answer',''),
-        ('c2','user',2,'an unanswered prompt',''),
-        ('c2','user',3,'/compact',''),
-        ('c3','user',0,'a prompt',''),
-        ('c3','assistant',1,'API Error: synthetic failure',''),
-        ('c3','user',2,'/compact',''),
-        ('c4','user',0,'a prompt',''),
-        ('c4','assistant',1,'an answer',''),
-        ('c4','user',2,'Hook name: SessionStart',''),
-        ('c5','user',0,'a prompt',''),
-        ('c5','assistant',1,'an answer',''),
-        ('c5','user',2,'<command-name>/compact</command-name>','');`,
+      `update sessions set outcome='abandoned' where id in ('c1','c2','c3','c4','c6');
+      insert into messages(session_id,role,ordinal,source_subtype,prompt_source) values
+        ('c1','assistant',1,'',''), ('c1','system',2,'compact_boundary',''), ('c1','system',3,'hook_success',''),
+        ('c2','assistant',1,'',''), ('c2','user',2,'','sdk'), ('c2','system',3,'compact_boundary',''),
+        ('c3','assistant',1,'api_error',''), ('c3','system',2,'compact_boundary',''),
+        ('c4','assistant',1,'',''), ('c4','user',2,'local_command',''),
+        ('c5','assistant',1,'',''), ('c5','system',2,'compact_boundary',''),
+        ('c6','assistant',1,'','');
+      insert into messages(session_id,role,ordinal,content) values ('c6','user',2,'/compact');`,
       "--details",
     );
     expect(JSON.parse(counts)).toEqual({
       volume: 1000,
-      viewer_abandoned: 4,
+      known: 999,
+      not_known: 1,
+      viewer_abandoned: 5,
+      abandoned_not_known: 1,
       terminal_compact: 1,
-      terminal_start_hook: 1,
+      terminal_local_command: 1,
       viewer_misses: 2,
     });
   });
@@ -288,25 +294,30 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       ]);
     const counts = viewerSample(
       "G19",
-      `insert into tool_result_events values
-        ('x','completed','${nested(2)}','a',1,0),
-        ('x','completed','${nested(2)}','a',1,0),
+      `delete from tool_result_events where session_id='x' and tool_call_message_ordinal <= 6;
+      insert into tool_result_events values
+        ('x','completed','${nested(2)}','call-1',1,0),
+        ('x','completed','${nested(2)}','call-1',1,0),
         ('x','completed','${nested(1)}',null,2,0),
-        ('x','completed','${nested(0)}',null,2,1),
-        ('x','completed','${nested(4)}','b',3,0),
-        ('x','errored','not available','b',3,0),
-        ('x','completed','log: exited with code 5','c',4,0),
-        ('x','completed','Exit code: 6','d',5,0);`,
+        ('x','completed','${nested(0)}',null,3,0),
+        ('x','completed','${nested(4)}','call-4',4,0),
+        ('x','errored','not available','call-4',4,0),
+        ('x','completed','log: exited with code 5','call-5',5,0),
+        ('x','completed','Exit code: 6','call-6',6,0);`,
       "--details",
     );
     expect(JSON.parse(counts)).toEqual({
       volume: 5000,
+      known: 4998,
+      not_known: 2,
       exit_one: 1,
-      other_nonzero_exit: 2,
-      viewer_misses: 3,
+      other_nonzero_exit: 1,
+      viewer_misses: 2,
     });
     expect(JSON.parse(viewerSample("G19", "", "--since", daysAgo(0), "--details"))).toEqual({
       volume: 0,
+      known: 0,
+      not_known: 0,
       exit_one: 0,
       other_nonzero_exit: 0,
       viewer_misses: 0,
@@ -320,22 +331,35 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       "G11",
       `alter table sessions add column ended_at;
       update sessions set ended_at='${now}',outcome='abandoned' where id='c2';
-      insert into messages values
-        ('c2','user',0,'a prompt',''),
-        ('c2','assistant',1,'an answer',''),
-        ('c2','user',2,'<command-name>/compact</command-name>','');`,
+      insert into messages(session_id,role,ordinal,source_subtype) values
+        ('c2','assistant',1,''), ('c2','system',2,'compact_boundary');`,
       ...after,
     );
     const codex = viewerSample(
       "G19",
       `alter table tool_result_events add column timestamp;
+      delete from tool_result_events where session_id='x' and tool_call_message_ordinal <= 2;
       insert into tool_result_events values
-        ('x','completed','Exit code: 4','before',1,0,'${daysAgo(1)}'),
-        ('x','completed','Exit code: 5','after',2,0,'${now}');`,
+        ('x','completed','{"chunk_id":"fixture","exit_code":4}','call-1',1,0,'${daysAgo(1)}'),
+        ('x','completed','{"chunk_id":"fixture","exit_code":5}','call-2',2,0,'${now}');`,
       ...after,
     );
     expect(JSON.parse(claude)).toMatchObject({ volume: 1, terminal_compact: 1, viewer_misses: 1 });
     expect(JSON.parse(codex)).toMatchObject({ volume: 1, other_nonzero_exit: 1, viewer_misses: 1 });
+  });
+
+  it.each<[string, string, number]>([
+    ["G11", "update sessions set outcome='abandoned' where id='c1';", 1],
+    ["G19", "delete from tool_result_events where session_id='x';", 5000],
+  ])("%s keeps missing evidence from closing the gap", (gap, fixtures, missing) => {
+    const counts = viewerSample(gap, fixtures, "--details");
+    expect(JSON.parse(counts)).toMatchObject({ not_known: missing, viewer_misses: 0 });
+    const only = join(root, `${gap}.tsv`);
+    put(only, [HEADER, table.find((line) => line.startsWith(`${gap}\t`)), ""].join("\n"));
+    expect(run(root, join(root, gap), bin, { REVAMP_GAPS_TABLE: only }).rows.get(gap)?.slice(1, 3)).toEqual([
+      "open",
+      "-",
+    ]);
   });
 
   function g13(input: string) {
@@ -389,14 +413,16 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       (output) => `insert into tool_result_events values ('c1','errored',${sql(output)},'t',0,0);`,
     );
     expect(
-      g13(`insert into tool_calls values ('c1','Bash',null,'errored','t',${sql(JSON.stringify({ command }))});
+      g13(`insert into tool_calls(session_id,tool_name,skill_name,observed_outcome,tool_use_id,input_json)
+      values ('c1','Bash',null,'errored','t',${sql(JSON.stringify({ command }))});
       ${results.join("")}`),
     ).toBe(failed ? "100.0 1" : "0.0 1");
   });
 
   it("G13 rounds 610 failures in 20000 calls up to 3.1 percent on every SQLite version", () => {
     const result = g13(`with recursive n(i) as (select 1 union all select i+1 from n where i<20000)
-      insert into tool_calls select 'c1','Bash',null,case when i<=610 then 'errored' else 'ok' end,i,null from n;`);
+      insert into tool_calls(session_id,tool_name,skill_name,observed_outcome,tool_use_id,input_json)
+      select 'c1','Bash',null,case when i<=610 then 'errored' else 'ok' end,i,null from n;`);
     expect(result).toBe("3.1 20000");
   });
 
@@ -440,7 +466,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         update tool_result_events set status = 'errored' where tool_use_id = 'c2';
         update tool_result_events set content = '=== BEHAVIORAL PROFILE (v1) ===' || char(10) || 'No data available yet.'
           where tool_use_id = 'c3';
-        insert into messages values ('c5', 'user', 0, 'first prompt', 'user'),
+        insert into messages(session_id,role,ordinal,content,source_type) values ('c5', 'user', 0, 'first prompt', 'user'),
           ('c5', 'user', 1, 'second prompt', 'user');`,
     });
     try {
@@ -465,9 +491,10 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
   it("counts a first-turn profile when another tool runs first", () => {
     const db = join(home, ".agentsview/sessions.db");
     execFileSync("sqlite3", [db], {
-      input: `insert into messages values ('c7', 'user', 0, 'first prompt', 'user'),
+      input: `insert into messages(session_id,role,ordinal,content,source_type) values ('c7', 'user', 0, 'first prompt', 'user'),
         ('c7', 'assistant', 1, 'tool call', 'assistant'), ('c7', 'user', 2, '', 'user');
-        insert into tool_calls values ('c7', 'Read', null, 'ok', 'earlier-tool', null);
+        insert into tool_calls(session_id,tool_name,skill_name,observed_outcome,tool_use_id)
+        values ('c7', 'Read', null, 'ok', 'earlier-tool');
         insert into tool_result_events values ('c7', '', 'tool output', 'earlier-tool', 1, 0);
         update tool_result_events set tool_call_message_ordinal = 3 where tool_use_id = 'c7';`,
     });

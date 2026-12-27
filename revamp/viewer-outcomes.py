@@ -6,107 +6,107 @@ from datetime import datetime, timedelta, timezone
 from itertools import groupby
 import json
 from pathlib import Path
-import re
 import sqlite3
-
-
-# Recognize a tool status at the start of a retained result block. Do not
-# search command output for a sentence about an exit code.
-EXIT_HEADER = re.compile(r"^(?:Exit code:? |Process exited with code )(-?[0-9]{1,9})(?:\r?\n|$)")
-MAX_RESULT = 1024 * 1024
-
-
-def decode(text):
-    try:
-        return json.loads(text)
-    except (ValueError, RecursionError):
-        return None
-
-
-def command_exit(text, value):
-    if (isinstance(value, dict) and isinstance(value.get("chunk_id"), str)
-            and isinstance(value.get("output"), str) and type(value.get("exit_code")) is int):
-        return value["exit_code"]
-    match = EXIT_HEADER.match(text)
-    return int(match[1]) if match else 0
-
-
-def exit_class(content):
-    if not isinstance(content, str) or len(content) > MAX_RESULT:
-        return 0
-    value = decode(content)
-    codes = [command_exit(content, value)]
-    if isinstance(value, list):
-        for block in value:
-            if isinstance(block, dict) and block.get("type") in ("text", "input_text"):
-                raw = block.get("text")
-                if isinstance(raw, str):
-                    codes.append(command_exit(raw, decode(raw)))
-    return max((0 if code == 0 else 1 if code == 1 else 2 for code in codes), default=0)
 
 
 def g11(db, since, events):
     clock = "s.ended_at" if events else "s.started_at"
-    volume, abandoned = db.execute(f"""
-        select count(*), coalesce(sum(outcome = 'abandoned'), 0) from sessions s
+    volume, abandoned, classified = db.execute(f"""
+        select count(*), coalesce(sum(outcome = 'abandoned'), 0),
+               coalesce(sum(outcome in ('completed', 'errored')), 0)
+        from sessions s
         where agent = 'claude' and {clock} >= ?
     """, (since,)).fetchone()
-    # Some archives store startup hook records as user messages. Only
-    # classify a terminal tail if removing it exposes an actual reply.
+    # Do not infer a local command from an untyped user row after a compaction.
     rows = db.execute(f"""
         select s.id, case
-          when m.role = 'user' and (trim(m.content) = '/compact'
-            or ltrim(m.content) like '<command-name>/compact</command-name>%') then 'compact'
-          when m.role = 'user' and m.content like 'Hook name: SessionStart%' then 'hook'
-          when m.role = 'assistant' and trim(m.content) <> ''
-            and lower(ltrim(m.content)) not like 'api error:%' then 'reply'
-          else 'other' end as class
+          when m.is_compact_boundary = 1 or m.source_subtype = 'compact_boundary' then 'compact'
+          when m.source_subtype = 'local_command' then 'local'
+          when m.is_system = 1 or m.role in ('system', 'tool')
+            or m.source_subtype = 'tool_result' then 'skip'
+          when m.role = 'user' and (m.prompt_source = 'sdk'
+            or m.source_subtype = 'accepted_plan') then 'prompt'
+          when m.role = 'assistant' and (m.source_subtype = 'api_error'
+            or s.final_failure_streak > 0) then 'error'
+          when m.role = 'assistant' and coalesce(m.has_tool_use, 0) = 0 then 'reply'
+          else 'unknown' end
         from sessions s join messages m on m.session_id = s.id
         where s.agent = 'claude' and s.outcome = 'abandoned' and {clock} >= ?
-          and m.role in ('user', 'assistant')
         order by s.id, m.ordinal desc
     """, (since,))
-    compact = hooks = 0
+    compact = local = known_abandoned = 0
     for _, tail in groupby(rows, key=lambda row: row[0]):
-        has_compact = has_hook = False
+        has_compact = has_local = False
         for _, kind in tail:
-            if kind == "compact":
+            if kind == "skip":
+                continue
+            elif kind == "compact":
                 has_compact = True
-            elif kind == "hook":
-                has_hook = True
+            elif kind == "local":
+                has_local = True
             else:
-                if kind == "reply":
+                if kind in ("prompt", "error"):
+                    known_abandoned += 1
+                elif kind == "reply" and (has_compact or has_local):
+                    known_abandoned += 1
                     compact += has_compact
-                    hooks += has_hook and not has_compact
+                    local += has_local and not has_compact
                 break
-    return {"volume": volume, "viewer_abandoned": abandoned, "terminal_compact": compact,
-            "terminal_start_hook": hooks, "viewer_misses": compact + hooks}
+    known = classified + known_abandoned
+    return {"volume": volume, "known": known, "not_known": volume - known,
+            "viewer_abandoned": abandoned, "abandoned_not_known": abandoned - known_abandoned,
+            "terminal_compact": compact, "terminal_local_command": local, "viewer_misses": compact + local}
 
 
 def g19(db, since, events):
-    clock = "e.timestamp" if events else "s.started_at"
-    db.create_function("exit_class", 1, exit_class, deterministic=True)
-    volume, one, other = db.execute(f"""
-        with calls as (
-          select max(exit_class(e.content)) as kind,
-                 max(lower(coalesce(e.status, '')) in ('errored', 'error', 'failed', 'cancelled')) as seen
-          from sessions s join tool_result_events e on e.session_id = s.id
-          where s.agent = 'codex' and {clock} >= ?
-          group by e.session_id, case
-            when e.tool_use_id <> '' then 'id:' || e.tool_use_id
-            when e.tool_call_message_ordinal is not null
-              then printf('slot:%d:%d', e.tool_call_message_ordinal, coalesce(e.call_index, 0))
-            else 'row:' || e.rowid end
+    result_window = "and e.timestamp >= :since" if events else ""
+    cohort = "and (m.timestamp >= :since or e.timestamp >= :since)" if events else "and s.started_at >= :since"
+    # Extract only recorded exit fields from result envelopes in SQLite.
+    # A completed command result with no exit field remains unknown.
+    volume, known, one, other = db.execute(f"""
+        with evidence as (
+          select t.rowid as call_id, t.tool_name,
+            lower(coalesce(t.observed_outcome, '')) in ('errored','error','failed','cancelled')
+              or lower(coalesce(e.status, '')) in ('errored','error','failed','cancelled') as seen,
+            lower(coalesce(e.status, '')) in ('completed','success','ok') as completed,
+            case when length(e.content) <= 1048576 and json_valid(e.content) then e.content else 'null' end as envelope
+          from sessions s join tool_calls t on t.session_id = s.id
+          left join messages m on m.id = t.message_id and m.session_id = s.id
+          left join tool_result_events e on e.session_id = s.id and e.tool_call_message_ordinal = m.ordinal
+            and e.call_index = coalesce(t.call_index, 0)
+            and (nullif(e.tool_use_id, '') is null or nullif(t.tool_use_id, '') is null or e.tool_use_id = t.tool_use_id)
+            {result_window}
+          where s.agent = 'codex' {cohort}
+        ), payloads as (
+          select call_id, tool_name, seen, completed, envelope as payload from evidence
+          union all
+          select call_id, tool_name, seen, completed,
+            case when block.type = 'object' and json_valid(block.value ->> '$.text')
+              then block.value ->> '$.text' else 'null' end
+          from evidence, json_each(case when json_type(envelope) = 'array' then envelope else '[]' end) block
+          where case when block.type = 'object' then block.value ->> '$.type' end in ('text','input_text')
+        ), exits as (
+          select call_id, tool_name, max(seen) as seen, max(completed) as completed,
+            max(case when json_type(payload, '$.exit_code') = 'integer'
+                       and json_type(payload, '$.chunk_id') = 'text'
+              then case payload ->> '$.exit_code' when 0 then 0 when 1 then 1 else 2 end end) as kind
+          from payloads group by call_id, tool_name
         )
-        select count(*), coalesce(sum(kind = 1 and seen = 0), 0),
-                         coalesce(sum(kind = 2 and seen = 0), 0) from calls
-    """, (since,)).fetchone()
-    if not events:
-        volume, = db.execute("""
-            select count(*) from tool_calls
-            where session_id in (select id from sessions where agent = 'codex' and started_at >= ?)
-        """, (since,)).fetchone()
-    return {"volume": volume, "exit_one": one, "other_nonzero_exit": other, "viewer_misses": one + other}
+        select count(*),
+          coalesce(sum(seen or kind is not null or (completed and lower(tool_name) not in
+            ('exec','exec_command','shell_command','write_stdin','shell','local_shell','bash',''))), 0),
+          coalesce(sum(kind = 1 and seen = 0), 0), coalesce(sum(kind = 2 and seen = 0), 0)
+        from exits
+    """, {"since": since}).fetchone()
+    return {"volume": volume, "known": known, "not_known": volume - known,
+            "exit_one": one, "other_nonzero_exit": other, "viewer_misses": one + other}
+
+
+def enough_evidence(counts):
+    return (
+        counts["known"] * 10 >= counts["volume"] * 9
+        and counts.get("abandoned_not_known", 0) * 10 <= counts.get("viewer_abandoned", 0)
+    )
 
 
 def cutoff(value):
@@ -140,8 +140,10 @@ def main():
         parser.exit(1, "viewer-outcomes: cannot read the local AgentsView archive.\n")
     if args.details:
         print(json.dumps(counts))
+    elif not enough_evidence(counts):
+        return 1
     else:
-        print(counts["viewer_misses"], counts["volume"])
+        print(counts["viewer_misses"], counts["known"])
     return 0
 
 

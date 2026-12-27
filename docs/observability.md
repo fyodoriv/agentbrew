@@ -549,19 +549,20 @@ The Mac runs AgentsView v0.52.0. The latest official release checked on
 
 ### G11 measures finished chats marked abandoned
 
-The viewer can treat a final `/compact` as a prompt with no reply. Some
-archives also store the startup hook text as a user row. G11 sets both tail
-records aside and looks for a prior reply. A genuine unanswered prompt or
-an API error stays out of this count. The limit is two missed outcomes.
+The viewer can treat a final `/compact` as a prompt with no reply. G11
+uses recorded message roles, compaction flags, and local-command tags to
+find a reply before that tail. A recorded unanswered prompt or error stays
+out of this count. An ambiguous abandoned chat goes in `not_known`. The
+limit is two missed outcomes.
 [Upstream PR 4427](https://github.com/kenn-io/agentsview/pull/4427)
 
 ### G19 measures nonzero Codex exits the viewer missed
 
-G19 reads known command result fields and exit status headers. It counts each
-call once, skips calls already marked failed, and ignores exit codes quoted
-inside output. It can detect nested `exec` results when the script printed the
-result and the archive retained it. Exit 1 has its own class because a search
-with no match can return 1. The limit is ten unmarked calls.
+G19 uses recorded failure status and extracts structured exit codes in
+SQLite. The reader receives only counts. It matches the recorded result to
+its call and counts each call once. A completed command with no structured
+exit code goes in `not_known`. Exit 1 has its own class because a search with
+no match can return 1. The limit is ten unmarked calls.
 
 PR 4539 covers direct Codex shell calls. AgentsView already has a report for
 nested `exec` results.
@@ -580,11 +581,28 @@ python3 revamp/viewer-outcomes.py G11 --events --since 2026-12-27T03:30:00Z --de
 python3 revamp/viewer-outcomes.py G19 --events --since 2026-12-27T03:30:00Z --details
 ```
 
-The reader uses the local archive in read-only mode and prints counts only.
-The gap table uses sessions started in the last 14 days and keeps its limits
-and minimum volumes. The separate event-time check includes Claude chats
-that ended and Codex calls with results after the cutoff, even if their chats
-started earlier. Compare it only after enough events have arrived.
+The reader opens the local archive in read-only mode and prints counts only.
+The gap table uses sessions started in the last 14 days. It needs the
+minimum number of known records and at least 90% coverage. For G11, this
+coverage rule also applies to abandoned chats on their own. Low coverage
+leaves the gap open. Use `--details` to see `known` and `not_known` counts.
+
+The event-time check uses Claude end times and Codex call or result times.
+It includes events from chats that started before the cutoff.
+
+### Baselines
+
+These readings use different definitions. Compare new readings with the
+baseline for the same definition.
+
+| Series | Definition | Baseline on 26 December 2026 (EST) |
+| --- | --- | --- |
+| G11, earlier | Abandoned chats whose last user text began with the SessionStart hook marker | 77 at 22:22 |
+| G11, recorded evidence | Abandoned chats with a recorded terminal compaction or local command after a reply | 0 confirmed at 22:56. Of 2,308 Claude chats, 78 lacked evidence, including 77 of 79 abandoned chats. |
+| G19, earlier | Unmarked result rows with nonzero exit text | 383 at 22:22 |
+| G19, recorded evidence | Distinct calls with a known nonzero exit and no recorded failure | 960 confirmed at 22:56. Of 57,796 Codex calls, 40,240 lacked evidence. |
+
+Both recorded-evidence baselines are below the required coverage.
 
 ## Weekly metrics share (opt-in)
 

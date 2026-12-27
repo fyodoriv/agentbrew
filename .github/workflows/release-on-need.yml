@@ -217,20 +217,16 @@ jobs:
     name: "Release on need: agentbrew-hook binary (${{ matrix.target }})"
     needs: release
     # Only when an archive is missing, so a run with nothing to build starts
-    # no macOS runner.
+    # no build job.
     if: ${{ !cancelled() && needs.release.outputs.hook_build == 'true' }}
     strategy:
       # One platform's failure must not stop the other's upload.
       fail-fast: false
-      # At most 2 of the account's 5 macOS slots per run (#2233).
-      max-parallel: 2
       matrix:
         include:
-          # The build script runs the binary, so each target needs its own
-          # platform. This is the one macOS job outside macos-nightly.yml:
-          # one short build per release, never on the pull-request path.
-          # The macOS build has no hosted test before the first release.
-          - runner: macos-latest
+          # Both build on Linux: a release never waits for a hosted Mac runner.
+          # The nightly runs a Linux-built Mac file on a real Mac.
+          - runner: ubuntu-latest
             target: aarch64-apple-darwin
           - runner: ubuntu-latest
             target: x86_64-unknown-linux-musl
@@ -250,6 +246,12 @@ jobs:
           # The released commit, even when main has moved on.
           ref: ${{ needs.release.outputs.tag }}
           persist-credentials: false
+
+      - name: Install the Mac cross tools
+        if: endsWith(matrix.target, '-apple-darwin')
+        run: |
+          paths="$(bash scripts/install-mac-cross-tools.sh "$RUNNER_TEMP/cross")"
+          echo "$paths" >> "$GITHUB_PATH"
 
       - name: Build the archive and attach it to the release
         run: |

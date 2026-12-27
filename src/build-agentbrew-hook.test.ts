@@ -16,7 +16,8 @@ function fixture(script: string): { root: string; bin: string; run: (args: strin
   const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: join(root, "calls") };
   delete env.BASH_ENV;
   delete env.ENV;
-  const run = (args: string[]) => spawnSync("bash", [join(root, "scripts", script), ...args], { env, encoding: "utf8" });
+  const run = (args: string[]) =>
+    spawnSync("bash", [join(root, "scripts", script), ...args], { env, encoding: "utf8" });
   return { root, bin, run };
 }
 

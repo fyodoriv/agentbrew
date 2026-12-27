@@ -5,7 +5,7 @@ name: macOS nightly
 # one (src/docs/ci-workflows.test.ts fails if one does). On a pull request,
 # macOS coverage is the local gate on the owner's Mac. This workflow is never
 # a required check. GitHub Free runs at most 5 macOS jobs at once for the
-# whole account, so this repo holds at most 2 (one here, one release build)
+# whole account, so this repo holds at most 1 (its jobs run one after another)
 # and starts at 05:xx UTC; careerbrew uses 07:xx and dotfiles 09:xx. See
 # docs/ci.md.
 #
@@ -156,3 +156,44 @@ jobs:
       - name: Run the negative controls
         # Tests run in parallel inside the one file; GNU parallel is not needed.
         run: bats --jobs 4 --no-parallelize-across-files --print-output-on-failure revamp/tests/acceptance-integrity.bats
+
+  hook-mac-build:
+    # The release builds the Apple silicon agentbrew-hook file on Linux. This
+    # builds main's file the same way, for the real Mac run below.
+    name: Build the Mac agentbrew-hook file on Linux
+    if: ${{ !inputs.gate_timeout_probe }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the release archive
+        run: |
+          paths="$(bash scripts/install-mac-cross-tools.sh "$RUNNER_TEMP/cross")"
+          while read -r dir; do PATH="$dir:$PATH"; done <<< "$paths"
+          rustup target add aarch64-apple-darwin
+          bash scripts/build-agentbrew-hook.sh 0.0.0 aarch64-apple-darwin "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hook-mac-archive
+          path: ${{ runner.temp }}/out/*.tar.gz
+          if-no-files-found: error
+
+  hook-mac-run:
+    name: Run the Linux-built agentbrew-hook on a Mac
+    # Last, so the nightly holds one macOS slot at a time (#2233).
+    needs: [verify, revamp-controls, hook-mac-build]
+    if: ${{ !cancelled() && needs.hook-mac-build.result == 'success' }}
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hook-mac-archive
+          path: ${{ runner.temp }}/out
+      - name: Check the signature and run it
+        run: |
+          tar -xzf "$RUNNER_TEMP"/out/*.tar.gz -C "$RUNNER_TEMP"
+          codesign --verify --verbose=2 "$RUNNER_TEMP/agentbrew-hook"
+          test "$("$RUNNER_TEMP/agentbrew-hook" --version)" = 0.0.0

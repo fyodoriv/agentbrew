@@ -6,8 +6,9 @@ name: macOS rerun
 # queue limit and land as cancelled with 0 steps; until now the only recovery
 # was a manual `gh run rerun` hours later (#1576).
 #
-# This workflow watches the only two workflows that run a macOS job, pinned
-# with the reason in src/docs/ci-workflows.test.ts. It reruns each cancelled
+# This workflow watches the workflow that runs macOS jobs (and the release,
+# which has none now: it cross-builds on Linux), pinned with the reason in
+# src/docs/ci-workflows.test.ts. It reruns each cancelled
 # with-0-steps macOS job once, by itself, and only when the job's check-run
 # annotation says no runner acquired it — a deliberate cancel carries no such
 # annotation, so work someone stopped is never restarted. Exactly once: a run

@@ -363,7 +363,8 @@ const server = createServer((request, response) => {
       response.end(JSON.stringify({ error: "request (9000 tokens) exceeds the available context size (8192 tokens)" }));
       return;
     }
-    const content = JSON.stringify({ reason: "ok", pass: true, score: 1 });
+    const pass = !body.includes("SAVED_FAIL");
+    const content = JSON.stringify({ reason: "ok", pass, score: Number(pass) });
     response.end(JSON.stringify({ message: { content }, done: true }));
   });
 });
@@ -379,6 +380,85 @@ server.listen(0, "127.0.0.1", () => console.log(server.address().port));
         .map((line) => JSON.parse(line));
     return { url: `http://127.0.0.1:${port}`, requests, stop: () => server.kill() };
   }
+
+  const saved = ["with", "without"].map((arm, i) => ({
+    arm,
+    skill: "command",
+    id: 1,
+    repeat: 1,
+    prompt: "a",
+    answer: i ? "SAVED_PASS" : "SAVED_FAIL",
+    grades: [{ expectation: "says BANANA", pass: i === 0 }],
+  }));
+  const record = {
+    model: "unused",
+    grader: "ollama:chat:fake",
+    graderContext: 4096,
+    repeat: 1,
+    answers: saved.map(({ grades, ...answer }) => answer),
+    events: evaluationEvents(saved),
+    skipped: [],
+    gaps: [],
+  };
+  const old = join(scratch, "saved.json");
+  const replay = ["--regrade", old, "--skill-dir", dir];
+
+  it(
+    "regrades saved text with the recorded context and compares both directions without generating answers",
+    async () => {
+      const ollama = await fakeOllama();
+      const fake = fakeClaude("unused-claude");
+      const labels = join(scratch, "saved.labels.md");
+      writeFileSync(labels, "untouched");
+      writeRecord(old, record);
+      const original = readFileSync(old, "utf8");
+      try {
+        const env = { ...process.env, OLLAMA_BASE_URL: ollama.url, SKILL_EVAL_CLAUDE: fake.bin };
+        const child = spawnSync(process.execPath, [join(__dirname, "../../scripts/skill-eval.mjs"), ...replay], {
+          env,
+          encoding: "utf8",
+          timeout: 150_000,
+        });
+        expect(child.status, child.stderr).toBe(0);
+        expect(() => fake.calls()).toThrow(/ENOENT/);
+        const calls = ollama.requests().slice(-2);
+        expect(calls).toHaveLength(2);
+        for (const call of calls) expect(call).toMatchObject({ model: "fake", options: { num_ctx: 4096 } });
+        const next = child.stdout.match(/run record: (.+)/)?.[1] ?? "";
+        expect(next).toMatch(/^.*saved\.regrade-.+\.json$/);
+        const result = JSON.parse(readFileSync(next, "utf8"));
+        expect(result.answers).toEqual(record.answers);
+        expect(result.summary.total.gain_points).toBe(-100);
+        expect(readFileSync(old, "utf8")).toBe(original);
+        expect(readFileSync(labels, "utf8")).toBe("untouched");
+        const { printed } = run(["--compare", old, next]);
+        for (const name of ["command", "total"]) {
+          expect(printed).toContain(`${name}: met to unmet 1, unmet to met 1, expectation delta -200 points`);
+        }
+        expect(printed + child.stdout + child.stderr).not.toMatch(/SAVED_|BANANA/);
+        writeRecord(old, { ...record, answers: record.answers.map((a) => ({ ...a, answer: "changed" })) });
+        expect(() => run(["--compare", old, next])).toThrow(/command#1.*answer/);
+      } finally {
+        ollama.stop();
+      }
+    },
+    PROMPTFOO_RUN_LIMIT_MS,
+  );
+
+  it("refuses missing answers, changed checks and absent context before grading", () => {
+    const promptfoo = vi.fn(() => []);
+    const grade = () => run(replay, { promptfoo });
+    writeRecord(old, { ...record, answers: record.answers.slice(1) });
+    expect(grade).toThrow(/with command#1 repeat 1/);
+    writeRecord(old, {
+      ...record,
+      events: evaluationEvents(saved.map((a) => ({ ...a, grades: [{ expectation: "old", pass: true }] }))),
+    });
+    expect(grade).toThrow(/command#1.*check/);
+    writeRecord(old, { ...record, graderContext: undefined });
+    expect(grade).toThrow(/--use-default-context/);
+    expect(promptfoo).not.toHaveBeenCalled();
+  });
 
   it.each([
     "request (9000 tokens) exceeds the available context size (8192 tokens)",

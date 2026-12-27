@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 2f1194cca1acfb9b4b65261615e0fd987dd32b08
+          ref: 7f6e86a613f89be7873b09b205625ec286f9cad4
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -24,17 +24,17 @@ jobs:
           node-version-file: .node-version
       - run: command -v sqlite3 && command -v python3 && command -v jq
       - run: npm ci
-      - name: Reproduce the missing reminder and review actions
+      - name: Reproduce the same-count revision bug
         shell: bash
         run: |
-          git switch --detach c9fd31b59cd11e7ae67d4246daf0911061171350
-          if node_modules/.bin/vitest run src/revamp/daily-dashboards.test.ts -t 'warns about open findings|keeps seen findings open' >"$RUNNER_TEMP/reminders-red.log" 2>&1; then
-            echo "The test-only commit unexpectedly passed"
+          git show 2f1194cca1acfb9b4b65261615e0fd987dd32b08:revamp/read-report.py >revamp/read-report.py
+          if node_modules/.bin/vitest run src/revamp/daily-dashboards.test.ts -t "refuses to mark a changed transcript" >"$RUNNER_TEMP/reminders-red.log" 2>&1; then
+            echo "The reviewed reader unexpectedly passed"
             exit 1
           fi
           cat "$RUNNER_TEMP/reminders-red.log"
-          grep -F "warns about open findings" "$RUNNER_TEMP/reminders-red.log"
-          grep -F "keeps seen findings open" "$RUNNER_TEMP/reminders-red.log"
-          git switch --detach 2f1194cca1acfb9b4b65261615e0fd987dd32b08
+          grep -F "refuses to mark a changed transcript" "$RUNNER_TEMP/reminders-red.log"
+          grep -E "expected [[:punct:]]?0 to be 1" "$RUNNER_TEMP/reminders-red.log"
+          git show HEAD:revamp/read-report.py >revamp/read-report.py
       - name: Run the daily report and gap fixtures
         run: node_modules/.bin/vitest run src/revamp/daily-dashboards.test.ts src/revamp-usage-gaps.test.ts

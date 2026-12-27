@@ -85,6 +85,7 @@ def brief_section(agent, row=None, reviewer=False):
     now = ""
     if row is not None and row["used"] >= HANDOFF:
         now = f"{describe(agent, row)}. Save a handoff now, before any long step.\n"
+    wait = Path(__file__).resolve().with_name("worker-wait.txt").read_text().strip()
     return (
         f"{OPEN}\n## Stop line\n\n{now}"
         "After each major step, and at least once an hour, run:\n"
@@ -92,6 +93,7 @@ def brief_section(agent, row=None, reviewer=False):
         "Run it outside the agent sandbox: inside it, Orca cannot be reached and the\n"
         "meter can read as unreadable.\n"
         f"When it exits 3, save a handoff: {handoff} {after}\n"
+        f"\n{wait}\n"
         f"{CLOSE}\n"
     )
 

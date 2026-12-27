@@ -4,8 +4,8 @@ description: >
   Review a GitHub PR for "review PR 123", "review this pull request", "re-review",
   "/review-pr" or "why is this PR red". Use a fresh folder, apply team checklists, verify
   serious findings at the head, recheck threads and CI, and get approval before posting.
-  Don't use for your own pre-merge review (requesting-code-review) or feedback on your PR
-  (receiving-code-review).
+  Don't use for your own pre-merge review or feedback on your PR
+  (receiving-code-review if installed).
 argument-hint: "<PR URL or number> [owner/repo]"
 ---
 

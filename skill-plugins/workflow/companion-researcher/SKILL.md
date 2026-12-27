@@ -4,8 +4,7 @@ description: >
   Read-only second session alongside an active worker. Use for "companion mode", "work in
   parallel" or "help in the background while X works". Delegate companion-docs-sync,
   companion-test-gaps, companion-competitor-watch, companion-task-groom and
-  companion-skill-curate until stopped. Don't use for source edits, features or bug fixes
-  (writing-plans or systematic-debugging).
+  companion-skill-curate until stopped. Don't use for source edits, features or bug fixes.
 argument-hint: "[--workspace path] [--worker-repo name] [--lanes docs,tests,competitors,tasks,skills] [--exclude-repos name,...]"
 triggers:
   - user

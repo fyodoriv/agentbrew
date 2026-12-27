@@ -24,20 +24,20 @@ Built-in skill baselines: `docs/skill-baselines.json`. Rule ids and thresholds: 
 ## Skill descriptions at startup
 
 The S29 comparison counts characters in trimmed, YAML-decoded descriptions
-in `skill-plugins/*/*/SKILL.md`. The total fell from 28,761 to 22,854
+in `skill-plugins/*/*/SKILL.md`. The total fell from 28,761 to 22,641
 characters. The [routing test](../src/catalog/skill-description-budget.test.ts)
 checks the edited group against the original budget and keeps a trigger
 and an exclusion for each skill. Keep selection cues in the description.
 Put procedures in the body, which agents can read after selection.
 
-The whole catalog saves about 1,477 tokens at four characters per token.
+The whole catalog saves about 1,530 tokens at four characters per token.
 To estimate worker exposure, match skill names in the first available
 list before the first model call, allowing plugin prefixes. Count the
 description length difference once per matching skill per session.
 For sprint sessions started 20–26 December 2026 UTC with readable local
-records, the matched differences were 45,942 characters across 40 Claude
-sessions and 131,342 across 38 Codex sessions. That projects to about
-287 and 864 tokens per start respectively. A host may clip a description
+records, the matched differences were 26,115 characters across 19 Claude
+sessions and 64,570 across 17 Codex sessions. That projects to about
+344 and 950 tokens per start respectively. A host may clip a description
 or fill freed space with another skill. These estimates do not measure
 live savings or prove that agents still select the right skill.
 

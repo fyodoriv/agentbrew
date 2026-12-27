@@ -26,6 +26,10 @@ def refusal:
     + "|Permission to use [A-Za-z_][A-Za-z0-9_.:-]*(?: with command [\\s\\S]*?)? has been denied"
     + "|(?:<tool_use_error>)?File is in a directory that is denied by your permission settings\\.)");
 def unique_by_id: group_by(.id) | map(select(length == 1) | .[0]) | INDEX(.id);
+def same_action($f):
+  .name == $f.name and (.name | valid_tool_name)
+  and ($f.input | type == "object") and (.input | type == "object")
+  and .input == $f.input;
 
 # Input runs newest first. A true marker proves we found a real prompt.
 # Restore row order without reversing the blocks within a message.
@@ -53,13 +57,19 @@ def unique_by_id: group_by(.id) | map(select(length == 1) | .[0]) | INDEX(.id);
 | [ $done[] | select(.failed and ((.denied or .refused) | not)) | . as $f
     | select(any($reported | split("\n")[]; . == $f.id) | not)
     | select(any($done[];
-        .i > $f.i and .name == $f.name and (.name | valid_tool_name)
-        and ($f.input | type == "object") and (.input | type == "object")
-        and .input == $f.input and (.denied or (.failed | not))) | not) ]
+        .i > $f.i and same_action($f) and (.denied or (.failed | not))) | not) ]
 | if length == 0 then empty else
+    # A retry gets a fresh ID. Use earlier failures for advice only.
+    ([ .[] | . as $f | select(any($done[];
+        .i < $f.i and .failed and ((.denied or .refused) | not) and same_action($f)))
+      | .name | safe_name ] | unique) as $repeated |
     { ids: map(.id),
       reason: ("Unresolved tool failures this turn: "
         + (map(.name | safe_name) | unique | join(", "))
-        + ". Retry only authorized actions that are safe to repeat. "
-        + "Verify an uncertain outcome first, or report what is unresolved.") }
+        + ". Verify any uncertain outcome first. If the result was expected, report it without retrying. "
+        + (if ($repeated | length) > 0 then
+             "Same input failed again for " + ($repeated | join(", "))
+             + ". Do not repeat the unchanged call. "
+           else "" end)
+        + "Retry only after fixing the cause and only if the action is authorized and safe to repeat. Otherwise report the blocker.") }
   end

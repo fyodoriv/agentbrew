@@ -16,6 +16,9 @@ ROOT="$(mktemp -d "${TMPDIR:-/tmp}/gwnb.XXXXXX")" || { echo "mktemp failed" >&2;
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "no temp folder" >&2; exit 2; }
 trap 'rm -rf "$ROOT"' EXIT
 export RUN_GOAL_STATE_DIR="$ROOT/state"
+# A standalone run can inherit a chat's log and session ID.
+export HOOK_DECISIONS_LOG="$ROOT/decisions.jsonl"
+unset HOOK_SESSION_ID
 mkdir -p "$RUN_GOAL_STATE_DIR"
 
 expect() {
@@ -92,6 +95,8 @@ done
 
 touch "$RUN_GOAL_STATE_DIR/s1.contract.md"
 expect "waiting on CI with nothing in the background blocks" 2 "$(run s1 "$WAIT")"
+expect "the idle wait logs its block only in the fixture folder" 1 \
+  "$(jq -s '[.[] | select(.hookId == "goal-wait-needs-background" and .sessionId == "s1" and .decision == "block")] | length' "$ROOT/decisions.jsonl")"
 expect "the first block is counted" 1 "$(blocks s1)"
 expect "a second identical Stop blocks again" 2 "$(run s1 "$WAIT")"
 expect "after two blocks the hook gives up" 0 "$(run s1 "$WAIT")"

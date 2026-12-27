@@ -95,6 +95,8 @@ expect "an error text with 'did not' still allows" 0 "$(run taskdidnot)"
 msg=$(jq -cn --arg s taskdated --arg p "$TX" '{hook_event_name:"Stop",session_id:$s,transcript_path:$p}' | bash "$SCRIPT" 2>&1 >/dev/null)
 case "$msg" in *"task <id>, write failed: <error>"*) ok=0 ;; *) ok=1 ;; esac
 expect "the block message shows the task form" 0 "$ok"
+case "$msg" in *"Start with - run-goal:"*) ok=0 ;; *) ok=1 ;; esac
+expect "a bare task points to the skill that needs evidence" 0 "$ok"
 touch "$RUN_GOAL_STATE_DIR/taskprose.contract.md"
 printf -- '- write-changelog: fixed, commit 4a0ac04\n- run-goal: added the task step, commit 1fcff84\n' >"$RUN_GOAL_STATE_DIR/taskprose.retro.md"
 expect "prose about a task with a commit allows" 0 "$(run taskprose)"
@@ -347,6 +349,11 @@ printf -- '%b' "${SKILLS_OK}Goal result: met (3/3 met)\nAccomplished: merged PR 
 out="$(jq -cn --arg p "$TX" '{hook_event_name:"Stop",session_id:"close1",transcript_path:$p}' | bash "$SCRIPT" 2>&1)"
 case "$out" in *"missing: Next task:"*) r=1 ;; *) r=0 ;; esac
 expect "closeout without Next task blocks and names only it" 1 "$r"
+case "$out" in *"Replace the first Next task:"*) r=1 ;; *) r=0 ;; esac
+expect "closeout explains how to fix the first matching field" 1 "$r"
+printf 'Next task: TBD\nNext task: follow up\n' >>"$RUN_GOAL_STATE_DIR/close1.retro.md"
+rm -f "$RUN_GOAL_STATE_DIR/close1.stopblocks"
+expect "an appended field cannot hide an earlier placeholder" 2 "$(run close1)"
 rm -f "$RUN_GOAL_STATE_DIR/close1.stopblocks"
 printf -- '%b' "${SKILLS_OK}Goal result: met (3/3 met)\n**Accomplished**: merged PR #9 that adds X\n- **Why useful:** the owner no longer does Y by hand\nNext task: Z, because it unblocks W\n" >"$RUN_GOAL_STATE_DIR/close1.retro.md"
 expect "closeout with bold labels and list markers allows" 0 "$(run close1)"

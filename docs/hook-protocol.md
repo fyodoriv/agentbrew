@@ -507,7 +507,10 @@ appends one JSON line to `~/.cache/agentbrew/hook-decisions.jsonl`.
   the hook's `INPUT` variable. Name the stdin variable `INPUT` in new hooks.
 - `agentbrew metrics` counts only rows with a `sessionId`. Rows from older
   hooks or fixture runs without one are skipped.
-- A hook test that reads its rows must set `HOOK_DECISIONS_LOG`.
+- A hook test that reads its rows must set `HOOK_DECISIONS_LOG`. The
+  goal-wait fixture keeps its log beside its scratch state and clears
+  the inherited `HOOK_SESSION_ID`. Its synthetic blocks stay out of
+  chat counts even when a caller exports a log path.
 - The log is best effort. A verdict helper prints its message before it
   writes the row. The logger creates missing parent directories on demand.
   If the path is unusable, the verdict keeps its original message and exit
@@ -962,7 +965,9 @@ after `RUN_GOAL_WAIT_MAX_AGE` seconds (default 7200) with neither. Bypass: `HOOK
 final `Goal result:` line (anything but `in progress`), it needs non-empty
 `Accomplished:`, `Why useful:` and `Next task:` lines. Bold labels and list
 markers are fine; a placeholder (`<...>`, pending, TBD, none, nothing, n/a)
-fails. It shares the three-block limit with the skills check.
+fails. Replace the first matching field. A later duplicate cannot fix it.
+The hook names the first skill that still needs evidence or the first
+incomplete field. Both checks share the same three-block limit.
 
 `goal-retro-before-stop` (Stop) closes the goal. While the session's
 contract file exists, it blocks Stop until `<session_id>.retro.md` has one
@@ -1323,7 +1328,10 @@ and loop bodies. For example, `worker & pid=$!; sleep 3 && kill -0 "$pid"`
 checks that the child is still running. A condition can skip the watch.
 The block message shows the Bash tool input for one job, including the
 background field, and examples for parallel jobs and servers. The hook's
-test checks each form in the message.
+test checks each form in the message. If the watch ran too early or a
+different shell would wait for the child, the refusal explains where to
+put the wait. For a short job, use `worker & wait "$!"` in the same shell.
+Run setup separately because the refusal stops the entire call.
 Confirm a PID, lock, or log line before reporting that the child started.
 
 In Bash and zsh, `|&` pipes both standard output and standard error to the
@@ -1551,7 +1559,8 @@ The hook reads these facts, not the chat:
   seconds, well inside the hook's time limit.
 
 When the hook cannot read that state, it blocks and says what it could not
-read.
+read. Repeating the same local gate gives no new proof. For hosted CI,
+use the run ID for the edited commit as described below.
 
 When the transcript repeats a Bash call ID, the hook strips one leading
 `cd <path> &&` from each copy and counts it as one call if each copy names
@@ -1609,6 +1618,10 @@ Without a
 known user turn, the hook allows the stop. It shows validated tool names
 and prompts the agent to
 verify uncertain outcomes before repeating an authorized, safe action.
+If the same tool and structured input failed earlier in this turn, the
+reminder tells the agent to fix the cause or report the blocker. It compares
+inputs in memory only. A fresh failed call still blocks. Expected nonzero
+results can be explained without running the call again.
 The reminder runs once for each failed call. `stop_hook_active` allows the
 next stop, and later stops skip the calls already reported. A good result can
 exit non-zero (`grep -c` with no match), and no retry of it can succeed. The
@@ -1691,8 +1704,11 @@ directory, `/tmp`, `/var/tmp`, and macOS `/var/folders/*/*/T` paths, including
 their `/private` forms. A random-looking name still points into shared storage.
 Use a literal absolute path in the session scratchpad. For a scratchpad inside
 a temp root, the hook checks the literal session ID in its path.
-The refusal shows a literal scratchpad example for the retry without
-repeating the rejected path.
+The refusal shows the replacement argument for that operation without
+repeating the rejected path. Keep the target and operation. Use
+`--body-file` for PRs or issues, `--notes-file` for releases and `--input`
+for API requests. The fixture writes its decisions to its own scratch log
+so repeated test posts cannot count as chat blocks.
 
 You can also create a fresh directory with `T=$(mktemp -d)`, write the file
 with an output redirect, a pipe into `tee`, or a copy with `cp`, and pass

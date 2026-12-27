@@ -4,7 +4,7 @@ description: >
   Docs-only companion-researcher lane for "are the docs in sync", "audit docs for drift" or
   "refresh README claims". Compare README, AGENTS.md, CHANGELOG and docs to code. File
   tasks for unclear drift. Edit only clean docs outside active work. Don't use to create
-  docs (write-vision for vision) or fix code (writing-plans or systematic-debugging).
+  docs (write-vision for vision) or fix code.
 argument-hint: "[--repo path] [--worker-active-file /tmp/companion-worker-active-<repo-slug>.txt]"
 triggers:
   - user

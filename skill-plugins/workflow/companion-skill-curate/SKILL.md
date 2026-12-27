@@ -4,7 +4,7 @@ description: >
   Read-only companion-researcher lane. Find new skills, duplicates and stale sources and
   file tasks for "find new skills", "audit the skill catalog", "any duplicate skills",
   "what skills should we add" or "check for skill updates". Don't use to install
-  (agentbrew-add-skill) or author skills (skill-creator or writing-skills).
+  (agentbrew-add-skill) or author skills.
 argument-hint: "[--workspace path] [--scope inventory|duplicates|updates|discovery|all] [--max-discovery 5]"
 triggers:
   - user

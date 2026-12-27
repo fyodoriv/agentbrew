@@ -4,8 +4,7 @@ description: >
   Use with companion-researcher (no source edits) for "what are competitors doing",
   "refresh competitor research" or "scan the market". Check releases, changelogs and blogs.
   Update competition docs and file gap tasks like "competitor X now has feature Y we don't".
-  Don't use for feature proposals
-  (strategic-review) or vision rewrites (write-vision).
+  Don't use for feature proposals or vision rewrites (write-vision).
 argument-hint: "[--repo path] [--competitors comma,separated] [--max-age-days 30] [--dir path]"
 triggers:
   - user

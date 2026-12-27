@@ -154,7 +154,7 @@ describe("daily report dashboards block", () => {
       "Viewers answer: yes",
       "Open usage gaps: 12",
       "New secret findings: 1 (github-pat 1)",
-      "Finished chats open over 24 h: 3",
+      "Resident workers done for over 24 h: 3",
       "Tokens per merged PR (7 days): 12345679",
     ]);
     expect(block).not.toMatch(/private/i);

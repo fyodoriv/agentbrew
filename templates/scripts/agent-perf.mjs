@@ -598,7 +598,15 @@ function shellPreflight(cwd, path = "", home = homedir(), startup = false) {
     path.split(delimiter).some((dir) => dir && existsSync(join(dir, "heavy-run")));
   if (heavy) add("heavy-run for Cargo tests/builds", "heavy-run <cmd>");
   if (has("block-local-tests") && testsRunOnHostedCi(cwd)) add("push for CI tests", "push for hosted tests");
-  if (has("detached-start-needs-watch")) add("run_in_background, not nohup/&", "run_in_background: true");
+  const detach = has("detached-start-needs-watch");
+  const waits = has("poll-loop-hint");
+  if (detach || waits) {
+    const jobs = [detach && "jobs", waits && "waits >60s"].filter(Boolean).join("/");
+    add(
+      detach ? "run_in_background, not nohup/&" : "background waits over 60s",
+      `${jobs}: run_in_background: true${detach ? ", no &" : ""}`,
+    );
+  }
   if (has("no-git-add-all")) add("git add <files>");
   if (has("background-suite-fail-fast")) {
     if (existsSync(join(home, CI_WATCHER))) {
@@ -608,9 +616,9 @@ function shellPreflight(cwd, path = "", home = homedir(), startup = false) {
     add("background tests add --bail=50/--maxfail=50", "--bail=50/--maxfail=50");
   }
   if (has("no-destructive-commands") || has("bash-hooks")) {
-    add("check git status and diff; ask before destructive Git", "check status/diff, ask before destructive Git");
+    add("check git status and diff; ask before destructive Git", "ask before destructive Git");
   }
-  if (startup && forms.length) return `Use: ${forms.join("; ")}. Check cwd and inputs. Use session scratch.`;
+  if (startup && forms.length) return `Use: ${forms.join("; ")}. Check cwd. Paths: fd, git ls-tree. Session scratch.`;
   return forms.length ? `Shell preflight: Check cwd and input paths. Use session scratch. ${forms.join("; ")}.` : "";
 }
 

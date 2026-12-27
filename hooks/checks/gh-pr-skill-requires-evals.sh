@@ -121,7 +121,7 @@ if [ -n "$ADDED_SKILL_DIRS" ] && ! gh_pr_edit_without_body "$COMMAND"; then
   BODY_TEXT="$(gh_pr_body_text "$COMMAND" "$REPO_DIR")" || BODY_STATUS=$?
   # An unknown expansion skips only the headings. Still verify the eval files.
   if [ "$BODY_STATUS" != 2 ] && ! has_skill_eval_sections "$BODY_TEXT"; then
-    verdict_block "$HOOK_ID" "Skill PRs Must Ship Evals (IRON LAW): add both PR sections '## Skill eval results' and '## How to run these tests yourself'. Use the skill-author skill to generate and run evals."
+    verdict_block "$HOOK_ID" "No step ran. Fix the body file before retrying. Use skill-author to run evals. Add '## Skill eval results' and '## How to run these tests yourself'. Run only the PR step with --body-file after setup succeeds."
   fi
 fi
 

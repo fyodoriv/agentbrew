@@ -349,6 +349,22 @@ RC=$?
 check "Test 24a report-only week does not block ($RC $OUT)" "$([ "$RC" = 0 ] && [ -z "$OUT" ] && echo 0 || echo 1)"
 check "Test 24b it logs would-block for the session" "$(jq -es 'length == 1 and .[0].decision == "would-block" and .[0].sessionId == "s" and (.[0].reason | contains("mcp__claude-in-chrome__tabs_context_mcp"))' "$TMP/log.jsonl" >/dev/null 2>&1 && echo 0 || echo 1)"
 
+# New IDs must still block. Only identical failed inputs get repeat advice.
+REPEAT="$TMP/repeat.jsonl"
+user "check" >"$REPEAT"
+for id in first different again; do
+  input='{"item":"sample"}'
+  [ "$id" != different ] || input='{"item":"other"}'
+  call "$id" Query "$input" >>"$REPEAT"
+  result "$id" true "failed" >>"$REPEAT"
+  OUT="$(run_hook "$REPEAT" false)"
+  printf '%s' "$OUT" | jq -e --arg id "$id" '
+    .decision == "block" and (.reason | contains("sample") | not) and
+    ((.reason | contains("Do not repeat the unchanged call")) == ($id == "again"))
+  ' >/dev/null
+  check "failed action $id blocks with the right next step" "$?"
+done
+
 # Issue 2656: a guard refusal is not a failure to retry. No retry can succeed.
 T25="$TMP/guard-refusal.jsonl"
 n=0

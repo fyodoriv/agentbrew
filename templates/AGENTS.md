@@ -1,10 +1,10 @@
 # Global Agent Context
 
-Skill sources: `agentbrew status --verbose`. Preview: `agentbrew sync --dry-run`. Use shared rules, skills, overlays and repo guides. Extend skills first. Link the owner.
+Skill sources: `agentbrew status --verbose`. Preview: `agentbrew sync --dry-run`. Extend skills first. Link the owning rule, skill, overlay or guide.
 
 ## Shared memory
 
-Missing profile (OpenCode): call `memory_bootstrap_profile`. Use `memory_search` before context decisions and, once, a third fix try. Save once with `memory_commit_session`. Only on unknown-tool errors use `get_bootstrap_profile` or `commit_session_legacy` respectively. Timeout: retry once for reads only. Name failed tools, say "shared memory unavailable", and continue from current sources. Run `agentbrew memory doctor`. Deterministic CLI actions OK. Keep privacy settings. Date and update findings. Recall new saved findings before claiming persistence because an acknowledgment or counter is not proof. Keep deduplication enabled.
+Missing profile (OpenCode): call `memory_bootstrap_profile`. Use `memory_search` before context decisions and, once, a third fix try. Save once with `memory_commit_session`. Only on unknown-tool errors use `get_bootstrap_profile` or `commit_session_legacy` respectively. Timeout: retry once for reads only. Name failed tools, say "shared memory unavailable", continue from current sources. Run `agentbrew memory doctor`. Deterministic CLI actions OK. Keep privacy settings. Date, update findings. Recall new saved findings before claiming persistence; an acknowledgment or counter is not proof. Keep deduplication enabled.
 
 [Headless saves](https://github.com/fyodoriv/agentbrew/blob/main/docs/shared-memory-research.md#headless-session-save). Require explicit approval and compatible owner policy. Never persist the grant.
 
@@ -13,10 +13,11 @@ Missing profile (OpenCode): call `memory_bootstrap_profile`. Use `memory_search`
 Nontrivial work: `bash ~/.config/agentbrew/scripts/load-project-context.sh` at repo root. Follow links 2 deep. `agentfile-init` if needed. Inventory: `wrap-up`. Resume `## Pending` first.
 
 Unsure of a path? Search with `fd` first.
+In optional file loops use `[ -s "$f" ] || continue`. Propagate read errors.
 
 Read `task-command-center` before TASKS.md, Jira, Slack or multi-repo work. Use `detect-task-backend`. Edit TASKS.md only for file backends.
 
-- Every task carries its measurement: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`. Name user-facing event, tile or metrics command. See shared-rules **## Task queues**.
+- Every task carries its measurement: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`. Name event, tile or metrics command. See shared-rules **## Task queues**.
 
 ### User-facing language
 
@@ -53,6 +54,6 @@ SSO: shared Chrome 9223 (attach-first) or one locked `temp-browser`. Poll 120 s,
 
 ### Verification + security
 
-Get fresh proof. Test agent artifacts or give `Agent artifact test exemption: <reason>`. Defensive security only. Never expose secrets. Update docs in the PR. Deliver ready work at wrap-up. Log pending work in a leak-checked draft PR and task. Cloud needs local access? Push and file commands in the default-branch task backend.
+Get fresh proof. Test agent artifacts or give `Agent artifact test exemption: <reason>`. Defensive security only. Never expose secrets. Update docs in the PR. Deliver ready work at wrap-up. Log the rest in a leak-checked draft PR and task. Cloud lacks local access? Push and file commands in default-branch task backend.
 
 Read `~/.config/agentbrew/shared-rules.md` for delivery, verification and **## Ambition with models**. Reuse: GET → WRAP → CONTRIBUTE → ABSORB. Budgets: `context-budget`.

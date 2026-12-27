@@ -293,7 +293,12 @@ if [ "$VERIFY_CMDS" = "0" ]; then
     verdict_allow "$HOOK_ID" "verified by a check of the edited repository for $CODE_EDITS code edit(s)"
   fi
   CHAT="$(json_get "$INPUT" '.session_id')"
-  verdict_stop_block "$HOOK_ID" "${CHAT:-$TRANSCRIPT_PATH}" "edit $LAST_EDIT" "Verify Before Completion: found $CODE_EDITS code edit(s) and no successful check result. Use the gate in the project guide. For a hosted gate, read the exact run once it ends with bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id>.$GATE_NOTE"
+  if [ -n "$GATE_NOTE" ]; then
+    NEXT="$GATE_NOTE Do not repeat that gate."
+  else
+    NEXT=" After the last edit, run a permitted project check on its own without a pipe. Wait for a passing result."
+  fi
+  verdict_stop_block "$HOOK_ID" "${CHAT:-$TRANSCRIPT_PATH}" "edit $LAST_EDIT" "Verify Before Completion: found $CODE_EDITS code edit(s) and no successful check result.$NEXT For hosted CI, start bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id> in the background from the edited worktree. Use the run ID for HEAD, not the PR number. Read the final result before claiming success."
 fi
 
 verdict_allow "$HOOK_ID" "verified ($VERIFY_CMDS verify cmd(s) for $CODE_EDITS code edit(s))"

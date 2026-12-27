@@ -16,6 +16,9 @@ ROOT="$(mktemp -d "${TMPDIR:-/tmp}/gwnb.XXXXXX")" || { echo "mktemp failed" >&2;
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "no temp folder" >&2; exit 2; }
 trap 'rm -rf "$ROOT"' EXIT
 export RUN_GOAL_STATE_DIR="$ROOT/state"
+# A standalone run can inherit a chat's log and session ID.
+export HOOK_DECISIONS_LOG="$ROOT/decisions.jsonl"
+unset HOOK_SESSION_ID
 mkdir -p "$RUN_GOAL_STATE_DIR"
 
 expect() {

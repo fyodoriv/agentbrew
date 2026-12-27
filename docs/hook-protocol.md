@@ -507,7 +507,10 @@ appends one JSON line to `~/.cache/agentbrew/hook-decisions.jsonl`.
   the hook's `INPUT` variable. Name the stdin variable `INPUT` in new hooks.
 - `agentbrew metrics` counts only rows with a `sessionId`. Rows from older
   hooks or fixture runs without one are skipped.
-- A hook test that reads its rows must set `HOOK_DECISIONS_LOG`.
+- A hook test that reads its rows must set `HOOK_DECISIONS_LOG`. The
+  goal-wait fixture keeps its log beside its scratch state and clears
+  the inherited `HOOK_SESSION_ID`. Its synthetic blocks stay out of
+  chat counts even when a caller exports a log path.
 - The log is best effort. A verdict helper prints its message before it
   writes the row. The logger creates missing parent directories on demand.
   If the path is unusable, the verdict keeps its original message and exit

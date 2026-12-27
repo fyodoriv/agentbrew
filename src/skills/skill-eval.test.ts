@@ -403,6 +403,87 @@ server.listen(0, "127.0.0.1", () => console.log(server.address().port));
   const old = join(scratch, "saved.json");
   const replay = ["--regrade", old, "--skill-dir", dir];
 
+  it.each(["--grader", "--case", "--model", "--out", "--repeat"])("refuses %s during replay", (flag) => {
+    writeRecord(old, record);
+    const promptfoo = vi.fn(() => []);
+    expect(() => run([...replay, flag, "2"], { promptfoo })).toThrow(`--regrade cannot be combined with ${flag}`);
+    expect(promptfoo).not.toHaveBeenCalled();
+  });
+
+  it("warns once about changed grader settings, including missing context", () => {
+    const next = join(scratch, "other.json");
+    writeRecord(old, record);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      for (const [changes, fields] of [
+        [{}, []],
+        [{ grader: "ollama:chat:other" }, ["grader"]],
+        [{ graderContext: 8192 }, ["context"]],
+        [{ grader: "ollama:chat:other", graderContext: undefined }, ["grader", "context"]],
+      ] as const) {
+        warn.mockClear();
+        writeRecord(next, { ...record, ...changes });
+        run(["--compare", old, next]);
+        expect(warn).toHaveBeenCalledTimes(fields.length ? 1 : 0);
+        for (const field of fields) expect(warn.mock.calls[0][0]).toContain(field);
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps the last grader diagnostics without quoting inputs or arbitrary stderr", () => {
+    writeRecord(old, record);
+    const bin = join(scratch, "broken-grader");
+    writeFileSync(
+      bin,
+      `#!/bin/sh
+echo "Error: ENOENT" >&2
+echo "prompt: private question" >&2
+echo "answer: SAVED_FAIL" >&2
+echo "Error: connect ECONNREFUSED private text" >&2
+echo "Error: request timed out" >&2
+exit 7
+`,
+      { mode: 0o700 },
+    );
+    const promptfoo = (config: unknown, options: unknown) =>
+      runPromptfoo(config, { ...(options as Parameters<typeof runPromptfoo>[1]), bin });
+    const grade = () => run(replay, { promptfoo });
+    expect(grade).toThrow(/^promptfoo failed \(exit 7\)\nECONNREFUSED\nrequest timed out$/);
+  });
+
+  it(
+    "sends the same grader request for a fresh answer and its replay",
+    async () => {
+      const ollama = await fakeOllama();
+      const prompts: string[] = [];
+      const promptfoo = (config: unknown, options: unknown) => {
+        const { tests } = config as { tests: { vars: { task: string } }[] };
+        prompts.push(tests[0].vars.task);
+        return runPromptfoo(config, options as Parameters<typeof runPromptfoo>[1]);
+      };
+      const invoke = (argv: string[]) => {
+        vi.stubEnv("OLLAMA_BASE_URL", ollama.url);
+        expect(run(argv, { promptfoo }).code).toBe(0);
+      };
+      try {
+        invoke(["--skill-dir", dir, "--case", "1", "--grader", record.grader, "--out", old]);
+        const fresh = ollama.requests();
+        expect(fresh).toHaveLength(2);
+        expect(fresh[0]).toMatchObject({ model: "fake", options: { num_ctx: 8192, temperature: 0 } });
+        expect(JSON.stringify(fresh[0].messages)).toContain("says BANANA");
+        expect(JSON.stringify(fresh[0].messages)).toContain("NONE");
+        invoke(replay);
+        expect(prompts).toEqual(["a", "a"]);
+        expect(ollama.requests().slice(fresh.length)).toEqual(fresh);
+      } finally {
+        ollama.stop();
+      }
+    },
+    PROMPTFOO_RUN_LIMIT_MS,
+  );
+
   it(
     "regrades saved text with the recorded context and compares both directions without generating answers",
     async () => {

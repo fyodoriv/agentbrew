@@ -1,7 +1,7 @@
 name: Rust agentbrew-hook
 
 # Tests the native hook entry point and its native fronts, and builds its
-# Linux release archive.
+# Linux and Apple silicon release archives.
 # Docs: docs/hook-protocol.md "Native entry point" and "Native fronts".
 on:
   pull_request:
@@ -9,6 +9,7 @@ on:
     paths:
       - rust/agentbrew-hook/**
       - scripts/build-agentbrew-hook.sh
+      - scripts/install-mac-cross-tools.sh
       # A native front holds the hash of its hook script and of each library
       # file the script names; the parity runs compare the two on real events.
       - hooks/checks/**
@@ -56,3 +57,10 @@ jobs:
           test "$("$RUNNER_TEMP/agentbrew-hook" --version)" = 0.0.0
           # A static binary runs on any Linux distribution.
           file "$RUNNER_TEMP/agentbrew-hook" | grep -E 'static(ally|-pie) linked'
+      # The release builds the Mac file on this runner kind too.
+      - name: Build the Apple silicon release archive on Linux
+        run: |
+          paths="$(bash scripts/install-mac-cross-tools.sh "$RUNNER_TEMP/cross")"
+          while read -r dir; do PATH="$dir:$PATH"; done <<< "$paths"
+          rustup target add aarch64-apple-darwin
+          bash scripts/build-agentbrew-hook.sh 0.0.0 aarch64-apple-darwin "$RUNNER_TEMP/out-mac"

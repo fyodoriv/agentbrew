@@ -217,20 +217,16 @@ jobs:
     name: "Release on need: agentbrew-hook binary (${{ matrix.target }})"
     needs: release
     # Only when an archive is missing, so a run with nothing to build starts
-    # no macOS runner.
+    # no build job.
     if: ${{ !cancelled() && needs.release.outputs.hook_build == 'true' }}
     strategy:
       # One platform's failure must not stop the other's upload.
       fail-fast: false
-      # At most 2 of the account's 5 macOS slots per run (#2233).
-      max-parallel: 2
       matrix:
         include:
-          # The build script runs the binary, so each target needs its own
-          # platform. This is the one macOS job outside macos-nightly.yml:
-          # one short build per release, never on the pull-request path.
-          # The macOS build has no hosted test before the first release.
-          - runner: macos-latest
+          # Both build on Linux: a release never waits for a hosted Mac runner.
+          # The nightly runs a Linux-built Mac file on a real Mac.
+          - runner: ubuntu-latest
             target: aarch64-apple-darwin
           - runner: ubuntu-latest
             target: x86_64-unknown-linux-musl
@@ -239,7 +235,6 @@ jobs:
     permissions:
       contents: write
     env:
-      GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.release.outputs.tag }}
       VERSION: ${{ needs.release.outputs.version }}
@@ -251,20 +246,39 @@ jobs:
           ref: ${{ needs.release.outputs.tag }}
           persist-credentials: false
 
-      - name: Build the archive and attach it to the release
+      - name: Look for the attached archive
+        id: asset
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           asset="agentbrew-hook-$VERSION-$TARGET.tar.gz"
           published="$(gh release view "$TAG" --json assets --jq '.assets[] | select(.state == "uploaded") | .name')"
           if grep -qxF "$asset" <<< "$published"; then
             # The formula pins these bytes, so a rerun never replaces them.
             echo "$asset is already attached to $TAG." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+            echo "attached=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # No token here: the build runs third-party programs.
+      - name: Build the archive
+        if: steps.asset.outputs.attached != 'true'
+        run: |
+          if [[ "$TARGET" == *-apple-darwin ]]; then
+            paths="$(bash scripts/install-mac-cross-tools.sh "$RUNNER_TEMP/cross")"
+            while read -r dir; do PATH="$dir:$PATH"; done <<< "$paths"
           fi
           rustup target add "$TARGET"
-          archive="$(bash scripts/build-agentbrew-hook.sh "$VERSION" "$TARGET" "$RUNNER_TEMP/out")"
-          # --clobber removes only a half-uploaded file: a complete one ended
-          # this step above.
-          gh release upload "$TAG" "$archive" --clobber
+          bash scripts/build-agentbrew-hook.sh "$VERSION" "$TARGET" "$RUNNER_TEMP/out"
+
+      - name: Attach the archive to the release
+        if: steps.asset.outputs.attached != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          asset="agentbrew-hook-$VERSION-$TARGET.tar.gz"
+          # --clobber removes only a half-uploaded file: a complete one skips
+          # this step.
+          gh release upload "$TAG" "$RUNNER_TEMP/out/$asset" --clobber
           echo "Attached $asset to $TAG." >> "$GITHUB_STEP_SUMMARY"
 
   hook-formula:

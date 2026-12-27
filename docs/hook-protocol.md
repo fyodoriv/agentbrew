@@ -2390,7 +2390,7 @@ heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Carg
 The `Rust agentbrew-hook` workflow runs them on pull requests that change the
 crate, a hook script or a `hooks/lib` file. It also runs the hook fixtures
 against the binary ([Native fronts](#native-fronts)) and builds the Linux
-archive.
+and Apple silicon archives.
 
 **Install.** Each release that the `Release on need` workflow makes carries
 the binary, for macOS on Apple silicon and for Linux on x86-64. The first one
@@ -2411,7 +2411,15 @@ Two jobs of the release workflow ship it, after the GitHub Release exists:
   lacks an archive.
   `scripts/build-agentbrew-hook.sh <version> <rust-target> <out-dir>` builds
   the archive (`aarch64-apple-darwin` or `x86_64-unknown-linux-musl`) and
-  checks the binary reports `<version>`. The job attaches the archive to the
+  checks the binary reports `<version>`. Both platforms build on Linux, so a
+  release never waits for a hosted Mac runner. For the Mac file,
+  `scripts/install-mac-cross-tools.sh` installs Zig and `cargo-zigbuild`,
+  each pinned by version and SHA-256. Zig signs the file ad hoc. Linux cannot
+  run it, so the script reads its version mark
+  (`agentbrew-hook-version=<version>;`) and checks that the file holds a code
+  signature. The
+  [macOS nightly](ci.md#what-runs-where) checks the signature and runs a
+  Linux-built file on a real Mac. The job attaches the archive to the
   release. It never replaces a complete archive, because the formula pins
   that file's SHA-256. It does replace a half-uploaded one.
 - `agentbrew-hook Homebrew formula` downloads the published archives.

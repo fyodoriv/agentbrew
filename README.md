@@ -1439,7 +1439,7 @@ GitHub Actions releases `main` on its own when a release is needed
   in `fyodoriv/homebrew-tap`, pinned to the published asset's `sha256`. A failed tap write
   fails the job. Without the secret (a fork, say), it prints a notice and succeeds.
 - **agentbrew-hook**: two more jobs ship the [native hook entry point](docs/hook-protocol.md#native-entry-point).
-  One builds its archive on each platform (macOS on Apple silicon, Linux on x86-64) and attaches it to the release.
+  One builds an archive for each platform (macOS on Apple silicon, Linux on x86-64), both on Linux, and attaches it to the release.
   The other writes `Formula/agentbrew-hook.rb` to the tap from the published archives, so
   `brew install fyodoriv/tap/agentbrew-hook` installs that release.
   With the binary on `PATH`, `agentbrew sync` writes Claude Code hook commands that run it;

@@ -34,6 +34,28 @@ const VERSION: &str = match option_env!("AGENTBREW_HOOK_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+/// `scripts/build-agentbrew-hook.sh` cannot run a file it cross-builds, so it
+/// reads the file's version from these bytes: `agentbrew-hook-version=<v>;`.
+#[used]
+static VERSION_MARK: [u8; VERSION_MARK_LEN] = version_mark();
+const VERSION_MARK_PREFIX: &[u8] = b"agentbrew-hook-version=";
+const VERSION_MARK_LEN: usize = VERSION_MARK_PREFIX.len() + VERSION.len() + 1;
+
+const fn version_mark() -> [u8; VERSION_MARK_LEN] {
+    let mut mark = [b';'; VERSION_MARK_LEN];
+    let mut i = 0;
+    while i < VERSION_MARK_PREFIX.len() {
+        mark[i] = VERSION_MARK_PREFIX[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while j < VERSION.len() {
+        mark[i + j] = VERSION.as_bytes()[j];
+        j += 1;
+    }
+    mark
+}
+
 /// Overrides the folder that holds the deployed hook scripts.
 const SCRIPTS_DIR_ENV: &str = "AGENTBREW_HOOK_SCRIPTS_DIR";
 
@@ -496,6 +518,11 @@ mod tests {
     fn own_error_codes_never_mean_block() {
         assert_ne!(EXIT_USAGE, 2);
         assert_ne!(EXIT_NOT_FOUND, 2);
+    }
+
+    #[test]
+    fn the_version_mark_holds_the_version() {
+        assert_eq!(VERSION_MARK, *format!("agentbrew-hook-version={VERSION};").as_bytes());
     }
 
     #[test]

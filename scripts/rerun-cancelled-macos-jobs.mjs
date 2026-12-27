@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 // or unreadable means no rerun; the reason lands in the plan JSON.
 //
 // The caller scopes which runs reach this script: macos-rerun.yml watches the
-// two workflows that own macOS jobs (pinned in src/docs/ci-workflows.test.ts)
+// nightly and the release (pinned in src/docs/ci-workflows.test.ts)
 // and macos-rerun.test.ts pins this decision. The script trusts a job's
 // labels, not its workflow, to say it needs a macOS runner.
 

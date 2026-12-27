@@ -220,6 +220,20 @@ def oldest_chat(root, problems=None):
     return min(changed, default=None)
 
 
+def changed_since(name, mark, problems):
+    """The chat files of one tool that hold prompts and changed after the mark."""
+    root, changed = CHATS[name], set()
+    for path in jsonl_files(root, problems):
+        if name == "Claude" and len(path.relative_to(root).parts) != 2:
+            continue  # prompts are read from main chat files only
+        try:
+            if path.stat().st_mtime > mark:
+                changed.add(path)
+        except OSError:
+            problems.append("a transcript file")
+    return changed
+
+
 def prompt_text(content):
     """The text of a user message, or None for a tool result."""
     if isinstance(content, str):
@@ -271,8 +285,9 @@ def claude_prompt(record):
     return [i for i in ids if i and isinstance(i, str)], when, keep
 
 
-def claude_prompts(problems, bad):
-    """{time: tooling} for the typed prompts of every Claude Code session."""
+def claude_prompts(problems, bad, readable):
+    """{time: tooling} for the typed prompts of every Claude Code session.
+    A file with a readable message, typed or not, goes into readable."""
     root = CHATS["Claude"]
     sessions = {}
     for path in jsonl_files(root, problems):
@@ -296,6 +311,7 @@ def claude_prompts(problems, bad):
                             worker = bool(WORKER.search(cwd))
                         found = claude_prompt(record)
                         if found:
+                            readable.add(path)
                             mine.append(found)
                             if first is None:
                                 first = found if worker else False
@@ -349,8 +365,9 @@ def codex_calls(payload, cwd):
     return [], []
 
 
-def codex_prompts(problems, bad):
-    """{time: tooling}. Subagent threads add to their session's evidence only."""
+def codex_prompts(problems, bad, readable):
+    """{time: tooling}. Subagent threads add to their session's evidence only.
+    A file with a readable message, typed or not, goes into readable."""
     tooling, prompts, workers = {}, [], {}
     for path in jsonl_files(CHATS["Codex"], problems):
         session, main, cwd = str(path), True, ""
@@ -371,12 +388,18 @@ def codex_prompts(problems, bad):
                     tooling[session] = any(tooling_command(c, w) for c, w in commands) \
                         or any(tooling_file(p, cwd) for p in paths)
                 when = epoch(record.get("timestamp"))
-                if not main or when is None:
+                if when is None:
                     continue
                 item = payload.get("item") or {}
-                if payload.get("type") == "item_completed" and item.get("type") == "UserMessage":
+                user_item = payload.get("type") == "item_completed" and item.get("type") == "UserMessage"
+                user_plain = payload.get("type") == "message" and payload.get("role") == "user"
+                if (user_item or user_plain) and prompt_text((item if user_item else payload).get("content")) is not None:
+                    readable.add(path)
+                if not main:
+                    continue
+                if user_item:
                     items.append((when, prompt_text(item.get("content")) or ""))
-                elif payload.get("type") == "message" and payload.get("role") == "user":
+                elif user_plain:
                     text = prompt_text(payload.get("content")) or ""
                     if not text.startswith(CODEX_INJECTED):
                         plain.append((when, text))
@@ -504,9 +527,17 @@ def save_rows(apps):
     problems, bad = [], []
     previous_sources = set(meta.get("prompt_sources", []))
     sources = previous_sources.copy()
-    found, first_prompt, missing = {}, {}, []
+    found, first_prompt, missing, unread = {}, {}, [], []
+    previous = meta.get("prompts_through")
     for name, read in (("Claude", claude_prompts), ("Codex", codex_prompts)):
-        rows = read(problems, bad)
+        readable = set()
+        rows = read(problems, bad, readable)
+        if previous is not None:
+            # A changed record format reads as no message at all. Worker chats
+            # and system turns have messages, so a week with no typed prompt passes.
+            changed = changed_since(name, previous, problems)
+            if changed and not changed & readable:
+                unread.append(name)
         if rows:
             sources.add(name)
             first_prompt[name] = min(rows)
@@ -528,9 +559,8 @@ def save_rows(apps):
     if saved_prompts:
         write_private(PROMPT_STORE, "time\tclass\n" + "".join(
             f"{t:.3f}\t{'tooling' if c else 'other'}\n" for t, c in sorted(saved_prompts.items())))
-    previous = meta.get("prompts_through")
     gaps = []
-    if found and not problems and not missing and previous is not None:
+    if found and not problems and not missing and not unread and previous is not None:
         for name in previous_sources:
             # A recently updated chat file can still hold older prompts.
             first = first_prompt.get(name, NOW)
@@ -543,7 +573,9 @@ def save_rows(apps):
     if problems:
         failed.append(f"could not read {len(problems)} transcript files or folders")
     failed += [f"the {name} chat folder is missing; an earlier snapshot read prompts from it" for name in missing]
-    if found and not problems and not missing:
+    failed += [f"the {name} chat folder has changed files but no readable message; "
+               "its record format may have changed" for name in unread]
+    if found and not problems and not missing and not unread:
         if gaps:
             meta["prompt_holes"] = merged(meta.get("prompt_holes", []) + gaps)
         meta["prompts_through"] = NOW

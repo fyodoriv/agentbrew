@@ -1,0 +1,33 @@
+name: Mac cross proof (temporary)
+on:
+  push:
+    branches: [feat/hook-mac-build-on-linux]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build both strip variants
+        run: |
+          paths="$(bash scripts/install-mac-cross-tools.sh "$RUNNER_TEMP/cross")"
+          while read -r p; do PATH="$p:$PATH"; done <<< "$paths"
+          rustup target add aarch64-apple-darwin
+          export MACOSX_DEPLOYMENT_TARGET=11.0
+          mkdir "$RUNNER_TEMP/proof"
+          for strip in true false; do
+            CARGO_PROFILE_RELEASE_STRIP="$strip" CARGO_TARGET_DIR="$RUNNER_TEMP/t-$strip" AGENTBREW_HOOK_VERSION=9.8.7 \
+              cargo zigbuild --locked --offline --release --target aarch64-apple-darwin \
+              --manifest-path rust/agentbrew-hook/Cargo.toml
+            cp "$RUNNER_TEMP/t-$strip/aarch64-apple-darwin/release/agentbrew-hook" "$RUNNER_TEMP/proof/hook-strip-$strip"
+          done
+          ls -l "$RUNNER_TEMP/proof"
+          file "$RUNNER_TEMP/proof"/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-proof
+          path: ${{ runner.temp }}/proof

@@ -156,8 +156,11 @@ and Codex chat, so the agent makes no tool call for it. It also runs after a
 clear or a compaction, which drop the earlier text.
 
 - It runs only when `state.yaml` has `memory.enabled: true`.
-- It asks the loopback server for `memory_bootstrap_profile`, with one retry.
-  Each try has 0.8 s, so a hung server delays the start by under 2 s.
+- It asks the loopback server for `memory_bootstrap_profile` and waits up to
+  6 s. The server answers one call at a time, so chats that start together
+  queue. A hung server delays the start by that long.
+- A failure within 1 s gets one retry inside the same 6 s. A later one gets
+  none: the server is busy, and a second call would lengthen its queue.
 - It passes at most 3,000 characters, marked as saved notes, not instructions.
 - With no profile, the chat gets one line: shared memory unavailable.
 - A profile delivered at new-chat startup leaves one empty local receipt in

@@ -475,21 +475,34 @@ async function trainHistory(repo, pr) {
     const match = /^Take pull request #([1-9]\d*) as one commit(?: into train .+)?$/.exec(commit.subject);
     if (match && Number.isSafeInteger(Number(match[1]))) taken.add(Number(match[1]));
   }
-  return { members, mainline, taken };
+  return { members, mainline, taken, base };
+}
+
+// The train's first-parent history runs newest first. A scoped review
+// covers an edit only when its base is provably before that edit.
+function coversRepair(train, commit) {
+  const older = train.mainline.slice(train.mainline.indexOf(commit) + 1);
+  const covering = train.reviews.filter(
+    (review) =>
+      review.approvedAt > commit.at &&
+      (!review.base || review.base === train.base || older.some(({ oid }) => oid === review.base)),
+  );
+  return !reviewProblem(covering, true);
 }
 
 // A later edit on the train must touch a member file after its approval.
 // Cache file reads on the commit object for this report only.
 async function repaired(pr, trains, options) {
+  let paths;
   for (const train of trains) {
     if (train.result.review || train.result.checks) continue;
     const merge = train.mainline.findIndex((commit) => commit.merged === pr.head);
     if (merge < 1) continue;
     for (const commit of train.mainline.slice(0, merge)) {
-      if (commit.count !== "1" || !(commit.at > pr.approvedAt && commit.at < train.approvedAt)) continue;
+      if (commit.count !== "1" || !(commit.at > pr.approvedAt) || !coversRepair(train, commit)) continue;
       commit.files ??= restFiles(options.repo, commit.oid, true);
       const files = await commit.files;
-      const paths = new Set((await fullFiles(pr.fileInfo, options)).flat().filter(Boolean));
+      paths ??= new Set((await fullFiles(pr.fileInfo, options)).flat().filter(Boolean));
       if (files.some((pair) => pair.some((path) => paths.has(path)))) return true;
     }
   }
@@ -552,7 +565,7 @@ async function closedMembers(rows, options, since) {
       !sha.test(pr.headRefOid) ||
       (expected && expected !== pr.headRefOid) ||
       checkProblem(pr) ||
-      reviewProblem(currentReviews(pr, options.authors), false)
+      (await riskAwareReview(pr, options))
     )
       return skipped;
     return {
@@ -565,8 +578,16 @@ async function closedMembers(rows, options, since) {
   });
 }
 
-// Only reports share checks. Release comments and file lists after each batch.
+// Only reports share checks. Reuse the gauge's file reads within this report.
 async function judgeMerged(items, options, read = (pr) => pr, since) {
+  if (!options.fileCache) {
+    const files = new Map();
+    const key = (pr) => `${pr.number}:${pr.headRefOid}`;
+    options = {
+      ...options,
+      fileCache: { read: (pr) => files.get(key(pr)), write: (pr, paths) => files.set(key(pr), paths) },
+    };
+  }
   const rows = await inBatches(items, async (item) => {
     const pr = await read(item);
     const result = await judge(pr, options);
@@ -581,7 +602,7 @@ async function judgeMerged(items, options, read = (pr) => pr, since) {
     if (!head || !ownerTrain(pr, owner) || pr.mergedBy?.login !== owner) return row;
     // A train can itself be a member. Only its own checks can supply credit
     // to other PRs, so keep this result unchanged when judging the outer train.
-    return { ...row, ...(await trainHistory(options.repo, pr)) };
+    return { ...row, reviews, ...(await trainHistory(options.repo, pr)) };
   });
   const trains = rows.filter((row) => row.members);
   const results = await inBatches(rows, async (pr) => {
@@ -589,7 +610,7 @@ async function judgeMerged(items, options, read = (pr) => pr, since) {
     if (!head) return result;
     const matches = trains.filter((row) => row !== pr && row.members.has(head));
     if (!matches.length) return result;
-    const checks = members && !result.checks ? null : memberChecks(runs, matches);
+    const checks = result.checks && memberChecks(runs, matches);
     const covered =
       !members && result.review && Number.isFinite(pr.approvedAt) && (await repaired(pr, matches, options));
     return { ...result, checks, review: covered ? null : result.review };

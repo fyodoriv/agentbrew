@@ -327,7 +327,9 @@ the loop ends or the call times out. The opt-in hook `poll-loop-hint`
 
 - It refuses a command whose `sleep` calls can add up to more than 60
   seconds, in a loop or not. Any `until` or `while` sleep loop is refused,
-  and a `for` loop counts its count times sleep. A `for` list that the command text does not show (a variable or a
+  and a `for` loop counts iterations times sleep. For a C-style loop
+  with only a sleep in its body, a fixed positive step such as `i+=10`
+  counts only the iterations it runs. A `for` list that the command text does not show (a variable or a
   glob) counts as one item. `while read` counts as one item too.
 - The refusal explains that no step ran. Finish setup first. Start the
   wait separately with `run_in_background: true`. Use the fail-fast watcher

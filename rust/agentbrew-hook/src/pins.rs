@@ -113,7 +113,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/retry-failed-before-stop.jq", 0xd42ef5c20264124f),
     ("lib/risky-paths.tsv", 0x0ab605607bd058ca),
     ("lib/review_ask_event.py", 0xf69daebbffe1b4ed),
-    ("lib/shell-code-only.pl", 0x9f547115f055621e),
+    ("lib/shell-code-only.pl", 0xe9afb98b93bdd188),
     ("lib/skill-scoped-limits.py", 0xe0a91a672cb77693),
     ("lib/stdin-json.sh", 0x0c3a3a2aae2742a7),
     ("lib/strip-agent-attribution.sh", 0xf3216d1e75a769e1),

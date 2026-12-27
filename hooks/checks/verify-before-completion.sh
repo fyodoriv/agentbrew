@@ -298,7 +298,7 @@ if [ "$VERIFY_CMDS" = "0" ]; then
   else
     NEXT=" After the last edit, run a permitted project check on its own without a pipe. Wait for a passing result."
   fi
-  verdict_stop_block "$HOOK_ID" "${CHAT:-$TRANSCRIPT_PATH}" "edit $LAST_EDIT" "Verify Before Completion: found $CODE_EDITS code edit(s) and no successful check result.$NEXT For hosted CI, start $__HOOK_LIB_DIR/ci-watch-fail-fast.sh in the background from the edited worktree. Use the run ID for HEAD, not the PR number. Read the final result before claiming success."
+  verdict_stop_block "$HOOK_ID" "${CHAT:-$TRANSCRIPT_PATH}" "edit $LAST_EDIT" "Verify Before Completion: found $CODE_EDITS code edit(s) and no successful check result.$NEXT For hosted CI, start bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id> in the background from the edited worktree. Use the run ID for HEAD, not the PR number. Read the final result before claiming success."
 fi
 
 verdict_allow "$HOOK_ID" "verified ($VERIFY_CMDS verify cmd(s) for $CODE_EDITS code edit(s))"

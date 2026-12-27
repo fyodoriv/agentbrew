@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 40dd1ea9877b1d95972ae45016e37fcd5e4d0798
+          ref: 5387f73c6c82d427e9544bdca5941e830bd6fe0c
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -24,17 +24,21 @@ jobs:
           node-version-file: .node-version
       - run: command -v sqlite3 && command -v python3 && command -v jq
       - run: npm ci
-      - name: Verify both missing-evidence regressions on the reviewed head
+      - name: Reproduce early closure on the reviewed head
         shell: bash
         run: |
-          git show d5aff6fce613e2e4f8072fb1af6990016afaafbe:revamp/viewer-outcomes.py >revamp/viewer-outcomes.py
-          if node_modules/.bin/vitest run src/revamp-usage-gaps.test.ts -t 'keeps missing evidence' >"$RUNNER_TEMP/viewer-red.log" 2>&1; then
-            echo "The reviewed reader unexpectedly passed"
+          for file in revamp/viewer-outcomes.py revamp/data/usage-gaps.tsv; do
+            git show 40dd1ea9877b1d95972ae45016e37fcd5e4d0798:"$file" >"$file"
+          done
+          if node_modules/.bin/vitest run src/revamp-usage-gaps.test.ts -t "applies the limit even when" >"$RUNNER_TEMP/viewer-red.log" 2>&1; then
+            echo "The reviewed implementation unexpectedly passed"
             exit 1
           fi
           cat "$RUNNER_TEMP/viewer-red.log"
-          grep -F 'G11 keeps missing evidence from closing the gap' "$RUNNER_TEMP/viewer-red.log"
-          grep -F 'G19 keeps missing evidence from closing the gap' "$RUNNER_TEMP/viewer-red.log"
-          git show HEAD:revamp/viewer-outcomes.py >revamp/viewer-outcomes.py
+          grep -F "G11 applies the limit even when" "$RUNNER_TEMP/viewer-red.log"
+          grep -F "G19 applies the limit even when" "$RUNNER_TEMP/viewer-red.log"
+          for file in revamp/viewer-outcomes.py revamp/data/usage-gaps.tsv; do
+            git show HEAD:"$file" >"$file"
+          done
       - name: Run the repaired gap table and viewer evidence fixtures
         run: node_modules/.bin/vitest run src/revamp-usage-gaps.test.ts --reporter=verbose

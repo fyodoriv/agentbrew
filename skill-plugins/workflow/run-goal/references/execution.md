@@ -368,8 +368,11 @@ start it again after the edits; never report its result for the new code.
 - Fetch the base branch and diff it against your start point before the
   first edit and again before the PR. One goal built a Python and Rust
   pair while main deleted the Python half; the PR could not merge.
-- Run a formatter only on the files you changed (`cargo fmt -- FILE`,
-  `ruff format FILE`). A repo-wide run rewrote many untouched files.
+- Format only changed files. Use `rustfmt --edition EDITION --config skip_children=true FILE.rs`
+  with the crate edition, or `ruff format FILE` for Python. Cargo fmt can
+  traverse the crate and miss modules declared by macros. Leave hosted-only
+  tests and Clippy to CI. Where allowed, queue local Cargo checks through
+  `heavy-run` even for one test.
 - Write logs to the session scratchpad or a `mktemp` name, never a fixed
   `$TMPDIR` name: another session overwrote a shared `$TMPDIR/gate.log` and
   its failure looked like ours; a fixed `$TMPDIR/dry.txt` once showed another

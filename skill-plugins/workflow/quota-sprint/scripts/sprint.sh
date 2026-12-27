@@ -15,7 +15,19 @@ die() { echo "$*" >&2; exit 1; }
 mkdir lock || die "Another command owns this sprint. Inspect the coordinator before clearing lock."
 trap 'rmdir lock' EXIT
 timer=$(command -v timeout || command -v gtimeout) || die "Install GNU timeout"
-orca_call() { "$timer" 30 orca "$@" --json; }
+orca_call() {
+  # Only new and resumed workers get the guide. Never change broadcast text.
+  case "$1 $2" in
+    "worktree create"|"agent launch")
+      local args=("$@") guide
+      [[ ${args[$#-2]} == --prompt ]] || die "Expected a final worker prompt"
+      guide=$(<"$here/worker-commands.txt")
+      args[$#-1]+=" $guide"
+      set -- "${args[@]}"
+      ;;
+  esac
+  "$timer" 30 orca "$@" --json
+}
 gh_call() { "$timer" 30 gh "$@"; }
 now() { date +%s; }
 cap=${MAX_WORKERS:-35}

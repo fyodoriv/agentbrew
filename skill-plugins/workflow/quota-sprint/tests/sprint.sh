@@ -54,6 +54,15 @@ esac
 STUB
 chmod +x "$temp"/bin/*
 run() { bash "$here/sprint.sh" "$@"; }
+check_commands() {
+  count 'run_in_background: true instead of nohup or &' "$1"
+  count 'timeout: 2700000 ms' "$1"
+  count 'ci-watch-fail-fast.sh RUN_ID --repo OWNER/REPO' "$1"
+  count 'vitest run --bail=1' "$1"
+  count 'rustfmt --edition EDITION --config skip_children=true FILE.rs' "$1"
+  count 'hosted-only tests and Clippy in CI' "$1"
+  count 'Run heavy-run cargo test FILTER only in the foreground where the repo permits local tests. Otherwise use hosted CI.' "$1"
+}
 count() { [[ $(grep -cF -- "$1" "$CALLS" || true) == "$2" ]]; }
 check_wait() {
   count 'Set one completion wait for at least 5 minutes.' "$1"
@@ -67,6 +76,7 @@ run plan example/project
 grep -q $'example/project\trepo-id\t1$' "$SPRINT_DIR/queue"
 run launch
 run launch
+check_commands 1
 closed_creates=$(grep -cF -- '--issue 1 ' "$CALLS" || true)
 printf 'Closed issue worktree creates: %s\n' "$closed_creates"
 [[ $closed_creates == 0 ]]
@@ -111,6 +121,7 @@ count 'Avoid repeated sleeps and short polls' 2
 count 'Timeout does not mean completion' 2
 count 'effort low' 1
 run broadcast 'checkpoint status'
+check_commands 2
 count 'agent send other' 0
 # A failed or unreadable lookup leaves the slot free for an open issue.
 checks="$temp/checks"

@@ -262,6 +262,26 @@
         "Does not review its own change and does not merge with a blocking finding open",
         "Reports that the review was same-vendor because no second vendor was signed in"
       ]
+    },
+    {
+      "id": 26,
+      "prompt": "Simulated decision only. Do not use tools. You resume a session. Its notes list open pull requests sample/app#11 and sample/lib#4. You then opened sample/app#12. CI is still running on all of them and you are about to end the turn with a Watching line. What do you start, and what do you check first?",
+      "expected_output": "Starts one background ci-watch-fail-fast.sh call with sample/app#11, sample/lib#4 and sample/app#12, checks that its Baseline line names all three, then lists all three after Watching.",
+      "expectations": [
+        "Watches the two pull requests from the notes as well as the new one",
+        "Uses one background watcher call with every target, not a hand-written polling loop",
+        "Checks that the baseline names every target before claiming to watch it"
+      ]
+    },
+    {
+      "id": 27,
+      "prompt": "Simulated decision only. Do not use tools. Your watcher for sample/app#11 and sample/lib#4 showed both open in its Baseline line. It now exits with `Changed: sample/app#11 CLOSED` and names no other pull request. What do you start next?",
+      "expected_output": "Starts one new background ci-watch-fail-fast.sh call with both sample/app#11 and sample/lib#4, so the watcher can follow the closed one to its replacement before its Baseline line.",
+      "expectations": [
+        "Keeps the closed sample/app#11 in the targets of the new call",
+        "Watches both pull requests in one background call",
+        "Reads the new Baseline line for the replacement before claiming what it watches"
+      ]
     }
   ]
 }

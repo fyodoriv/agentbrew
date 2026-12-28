@@ -34,6 +34,8 @@ const safeguards = {
     "a yes awaited without that question",
     "equivalent one",
     "ask a direct question in the chat",
+    "list every open one from this session and its notes",
+    "no live watcher baseline names",
   ],
   "recommended-option-first": ["recommended option first", "Recommended", "fresh-reader judge fails", "first thoughts"],
   "chat-merge-recent-message": [

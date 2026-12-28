@@ -190,6 +190,13 @@ Before you add, claim, or close a task, detect each repo's backend
   careerbrew's `/work` watch phase): `bash <skill-dir>/scripts/watch-repos.sh 300 owner/repo@branch...`
   prints the start state, then one line per change. It is read-only, and a
   failed read counts as no change.
+- To watch pull requests, take every open one from this session and from the
+  notes it resumed, not only the ones opened now. Put all of them in one
+  background call: `bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh owner/repo#1 other/repo#2`.
+  Check that its `Baseline:` line names each one before you write `Watching:`.
+  It exits on the first change. After a change,
+  start it again with every target that did not merge, closed ones too. It
+  follows a closed PR to its "Replaced by" PR only before the `Baseline:` line.
 - Unattended, for one repo: `/goal` or `/loop` with the `grind` skill.
 - Stop when the user says so, or when every repo is skipped for the same
   reason twice in a row (for example, signed out of `gh`). Report that reason.

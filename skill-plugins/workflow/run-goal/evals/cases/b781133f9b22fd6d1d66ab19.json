@@ -1,0 +1,10 @@
+{
+  "id": "b781133f9b22fd6d1d66ab19",
+  "prompt": "Simulated intake only. /goal refresh all tooling with update-tooling. The plugin list includes an installed overlay. The plugin cache exists, but there is no source checkout. Can you update it?",
+  "expected_output": "Compares each overlay in the plugin list with local source checkouts. Reports the missing checkout and offers to clone it from its configured source. Continues with available checkouts.",
+  "expectations": [
+    "Checks each listed overlay for a local source checkout",
+    "Reports which checkout is missing and offers to clone it",
+    "Does not count an installed plugin cache as a checkout or claim the overlay was refreshed"
+  ]
+}

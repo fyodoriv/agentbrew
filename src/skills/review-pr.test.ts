@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
@@ -48,6 +48,55 @@ function json(path: string) {
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "review-pr-"));
   mkdirSync(join(root, "home"));
+});
+
+describe("component exports", () => {
+  it("fails helpers imported only by tests and respects component globs", () => {
+    const script = join(SKILL, "scripts", "component-exports.mjs");
+    const check = (globs = "") =>
+      spawnSync(process.execPath, [script, "HEAD"], {
+        cwd: root,
+        env: env({ REVIEW_PR_COMPONENT_GLOBS: globs }),
+        encoding: "utf8",
+      });
+    const git = (...args: string[]) => {
+      const result = spawnSync("git", args, { cwd: root, env: env(), encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+    };
+    git("init", "-q");
+    git("-c", "user.name=Fixture", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "base");
+    mkdirSync(join(root, "ui"));
+    writeFileSync(join(root, "ui/Card.tsx"), "export const label = () => 1; export function Card() {}");
+    writeFileSync(join(root, "Card.spec.ts"), 'import { label as format, Card } from "./ui/Card";');
+    git("add", "ui/Card.tsx", "Card.spec.ts");
+    const isolated = join(root, "component-exports.mjs");
+    writeFileSync(isolated, readFileSync(script));
+    // Keep an ancestor checkout's TypeScript out of the missing-dependency case.
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "typescript", exports: {} }));
+    const missing = spawnSync(process.execPath, [isolated, "HEAD"], {
+      cwd: root,
+      env: env({ REVIEW_PR_COMPONENT_GLOBS: "", NODE_NO_WARNINGS: "1" }),
+      encoding: "utf8",
+    });
+    expect(missing.status).toBe(2);
+    expect(missing.stderr.trim()).toMatch(/^.*TypeScript.*$/);
+    writeFileSync(join(root, "absent.ts"), "");
+    git("add", "absent.ts");
+    unlinkSync(join(root, "absent.ts"));
+    const result = check();
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stdout).toContain("ui/Card.tsx:1");
+    expect(result.stdout).toContain("label");
+    expect(check("*.jsx").status).toBe(0);
+    expect(check("ui/*.tsx").status).toBe(1);
+    writeFileSync(join(root, "page.ts"), 'import { label } from "./ui/Card.js";');
+    git("add", "page.ts");
+    expect(check().status).toBe(0);
+    writeFileSync(join(root, "ui/Text.jsx"), "function trim() {} export { trim };");
+    writeFileSync(join(root, "Text.test.js"), 'import { trim } from "./ui/Text";');
+    git("add", "ui/Text.jsx", "Text.test.js");
+    expect(check().stdout).toContain("ui/Text.jsx:1");
+  });
 });
 
 describe("review-run.mjs run folder", () => {

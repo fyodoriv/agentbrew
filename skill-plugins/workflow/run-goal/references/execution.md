@@ -776,3 +776,14 @@ A goal that publishes a repo from one fresh root commit (the old history stays p
   exact text before the write, not after it. In one run, notes written first
   and judged later were all rewritten by the owner. Report that goal as
   `partly met`: a rewrite by the owner is guidance, not a judge verdict.
+
+## Tooling updates
+
+For `update-tooling`:
+
+- Match each plugin overlay to a source checkout. Report missing checkouts and
+  offer to clone them. A plugin cache does not count.
+- Just before `dotfiles-sync`, check the applied checkout against its remote
+  default branch, and include untracked files in the status.
+- Skip the sync and report why if the checkout is dirty, off that branch or
+  unverified. Preserve local work and continue independent checks.

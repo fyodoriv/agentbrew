@@ -16,7 +16,9 @@ from unittest.mock import patch
 lib = Path(sys.argv[1])
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
-    gh = root / "gh"
+    fake = root / "fixture"
+    (fake / "bin").mkdir(parents=True)
+    gh = fake / "bin/gh"
     gh.write_text("""#!/usr/bin/env python3
 import json
 import os
@@ -44,9 +46,20 @@ print(json.dumps({"data": {
     "r1": pr(9, "OPEN", "FAILURE" if n == 6 else "PENDING")}}))
 """)
     gh.chmod(0o700)
-    env = dict(os.environ, ALWAYS_ON_DIR=tmp, ALWAYS_ON_PROJECTS="sample",
+    # Model the endpoint wrapper even on hosts without dotfiles.
+    endpoint = root / "dotfiles"
+    (endpoint / "bin").mkdir(parents=True)
+    (endpoint / "lib").mkdir()
+    (endpoint / "lib/dotfiles-endpoint-paths.sh").write_text(
+        'dotfiles_prepend_endpoint_tool_paths() { export PATH="$1:$PATH"; }\n')
+    wrapper = endpoint / "bin/gh"
+    wrapper.write_text('#!/bin/sh\ntouch "$HOME/wrapper-called"\nexit 3\n')
+    wrapper.chmod(0o700)
+    env = dict(os.environ, HOME=tmp, DOTFILES_DIR=str(endpoint), ALWAYS_ON_DIR=tmp, ALWAYS_ON_PROJECTS="sample",
                CLAUDE_CODE_SESSION_ID="sample", HOOK_REPORT_ONLY_FILE="/dev/null",
-               PATH=tmp + os.pathsep + os.environ["PATH"])
+               PATH=os.pathsep.join((str(gh.parent), str(wrapper.parent), os.environ["PATH"])))
+    # Pin both lookup paths before the watcher sources stdin-json.sh.
+    env["DOTFILES_DIR"] = str(fake)
     for name in ("BASH_ENV", "ENV", "ALWAYS_ON_STOP_GUARD", "CLAUDE_SESSION_ID"):
         env.pop(name, None)
     (root / "sample.project").write_text("sample")
@@ -125,7 +138,8 @@ print(json.dumps({"data": {
         finally:
             if proc.poll() is None:
                 proc.kill()
-    calls = (root / "calls").read_text().splitlines()
+    calls = (gh.parent / "calls").read_text().splitlines()
+    assert not (root / "wrapper-called").exists()
     assert len(calls) == 7, calls
     for i, query in enumerate(calls):
         assert query.count("repository(") == 2 and ("123" if i < 2 else "124") in query, query

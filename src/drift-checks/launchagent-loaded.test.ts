@@ -10,12 +10,22 @@ const launchd = vi.hoisted(() => ({
   /** Labels that only `launchctl print gui/<uid>/<label>` finds, as over SSH. */
   printed: new Set<string>(),
   disabled: new Set<string>(),
+  /** Verbs that exit 1, and verbs that launchctl cannot run. */
+  failing: new Set<string>(),
+  unavailable: new Set<string>(),
+  /** Every probe runs to its limit and its retry, then times out. */
+  hangs: false,
 }));
 vi.mock("../core/launchctl.js", () => ({
   launchdTargetsThisHome: () => launchd.ownHome,
   runLaunchctl: vi.fn(() => ""),
-  probeLaunchctl: vi.fn((args: string[]) => {
-    if (!launchd.answers) return undefined;
+  probeLaunchctl: vi.fn((args: string[], timeoutMs: number) => {
+    if (launchd.hangs) {
+      vi.setSystemTime(Date.now() + 4 * timeoutMs);
+      throw new Error("launchctl timed out");
+    }
+    if (!launchd.answers || launchd.unavailable.has(args[0] ?? "")) return undefined;
+    if (launchd.failing.has(args[0] ?? "")) return { status: 1, stdout: "" };
     if (args[0] === "list") {
       return { status: 0, stdout: ["PID\tStatus\tLabel", ...[...launchd.listed].map((l) => `-\t0\t${l}`)].join("\n") };
     }
@@ -52,12 +62,22 @@ function writePlist(label: string, extra = ""): string {
 
 const unloaded = () => checkLaunchAgentPathDrift().filter((item) => item.detail.includes("not loaded"));
 
+/** The plists whose job state launchd could not tell. */
+function unknown(): string[] {
+  const paths: string[] = [];
+  checkLaunchAgentPathDrift(paths);
+  return paths;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   Object.defineProperty(process, "platform", { value: "darwin" });
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
-  Object.assign(launchd, { ownHome: true, answers: true });
+  vi.useRealTimers();
+  Object.assign(launchd, { ownHome: true, answers: true, hangs: false });
+  launchd.failing.clear();
+  launchd.unavailable.clear();
   launchd.listed.clear();
   launchd.printed.clear();
   launchd.disabled.clear();
@@ -112,6 +132,47 @@ describe("a written agentbrew job that launchd did not load (#3081)", () => {
     launchd.printed.add(EXAMPLE);
 
     expect(unloaded()).toEqual([]);
+  });
+
+  it.each(["failing", "unavailable"] as const)("says unknown, not unloaded, when print-disabled is %s", (how) => {
+    const path = writePlist(EXAMPLE);
+    launchd[how].add("print-disabled");
+
+    expect(unloaded()).toEqual([]);
+    expect(unknown()).toEqual([path]);
+  });
+
+  it.each(["list", "print"])("says unknown when %s gives no answer", (verb) => {
+    const path = writePlist(EXAMPLE);
+    launchd.failing.add(verb);
+
+    expect(unloaded()).toEqual([]);
+    expect(unknown()).toEqual([path]);
+  });
+
+  it("has nothing unknown when every job is loaded", () => {
+    writePlist(EXAMPLE);
+    launchd.listed.add(EXAMPLE);
+
+    expect(unknown()).toEqual([]);
+  });
+
+  it("matches a job by the Label in its plist, not by its file name", () => {
+    writeFileSync(join(dir, "com.agentbrew.renamed.plist"), `<key>Label</key><string>${EXAMPLE}</string>`);
+    launchd.listed.add(EXAMPLE);
+
+    expect(unloaded()).toEqual([]);
+  });
+
+  it("spends at most 5 s on all probes of one check", () => {
+    writePlist(EXAMPLE);
+    writePlist(CHECK);
+    vi.useFakeTimers();
+    launchd.hangs = true;
+    const started = Date.now();
+
+    expect(unknown()).toHaveLength(2);
+    expect(Date.now() - started).toBeLessThanOrEqual(5_000);
   });
 
   it.each([

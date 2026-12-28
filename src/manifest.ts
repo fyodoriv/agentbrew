@@ -55,6 +55,8 @@ export interface Manifest {
    *  never makes reachable does not cost every sync its mcpm spawns (#580).
    *  See `src/mcp/mcpm-bridge-fingerprint.ts`. */
   mcpmBridgeFingerprint?: string;
+  /** Servers whose last mcpm setup failed; `status` names them. */
+  mcpmBridgeFailed?: { server: string; clients: string[] }[];
 }
 
 export function contentHash(content: string): string {

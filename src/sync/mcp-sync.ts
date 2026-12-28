@@ -865,7 +865,9 @@ async function logSyncSummary(
  * detected intersection client. State is authoritative; mcpm's community
  * registry must never replace a user-selected command, URL, or environment.
  */
-function bridgeOneServer(server: McpServer, detectedAgents: string[]): "bridged" | "failed" {
+/** The mcpm clients that did not get the server. Empty means all of them did. */
+function bridgeOneServer(server: McpServer, detectedAgents: string[]): string[] {
+  const everyClient = () => buildMcpmClientList(detectedAgents).clients;
   const registerResult = delegateMcpNew({
     serverName: server.name,
     command: server.command,
@@ -874,11 +876,34 @@ function bridgeOneServer(server: McpServer, detectedAgents: string[]): "bridged"
     url: server.url,
     headers: server.headers,
   });
-  if (!registerResult.ok) return "failed";
-  if (!mcpServerConfigEquals(server, readMcpmServer(server.name))) return "failed";
+  if (!registerResult.ok) return everyClient();
+  if (!mcpServerConfigEquals(server, readMcpmServer(server.name))) return everyClient();
 
   const editResult = delegateMcpClientEdit({ serverName: server.name, agents: detectedAgents });
-  return editResult.ok && editResult.perClient.length > 0 ? "bridged" : "failed";
+  if (editResult.perClient.length === 0) return everyClient();
+  return editResult.perClient.filter((result) => !result.ok).map((result) => result.client);
+}
+
+/** Bridge each changed server and list the clients that did not get it. */
+function bridgeChangedServers(changed: McpServer[], detectedAgents: string[], log: Logger) {
+  const bridged: string[] = [];
+  const failed: NonNullable<Manifest["mcpmBridgeFailed"]> = [];
+  for (const server of changed) {
+    // Codex connects to the shared daemon directly so its native timeouts apply.
+    const clientsForServer = isManagedMemoryServer(server)
+      ? detectedAgents.filter((name) => name !== "codex" && MCP_INTERSECTION_AGENTS.has(name))
+      : detectedAgents;
+    if (clientsForServer.length === 0) continue;
+    const clients = bridgeOneServer(server, clientsForServer);
+    if (clients.length === 0) {
+      bridged.push(server.name);
+      continue;
+    }
+    const failure = { server: server.name, clients };
+    failed.push(failure);
+    log.warn(`  mcpm could not set up '${failure.server}' for: ${failure.clients.join(", ")}.`);
+  }
+  return { bridged, failed };
 }
 
 /** Carve-out: bridge (mcpm intersection — sync-time bridge for {@link MCP_INTERSECTION_AGENTS}). */
@@ -917,19 +942,13 @@ function bridgeStateMcpToMcpm(
   const changed = servers.filter(
     (server) => unreachable.has(server.name) || !mcpServerConfigEquals(server, readMcpmServer(server.name)),
   );
+  // A server outside `changed` is registered and reachable, so it has no fault to keep.
+  delete manifest.mcpmBridgeFailed;
   if (changed.length === 0) return;
 
-  const bridged: string[] = [];
-  for (const server of changed) {
-    // Codex connects to the shared daemon directly so its native timeouts apply.
-    const clientsForServer = isManagedMemoryServer(server)
-      ? detectedAgents.filter((name) => name !== "codex" && MCP_INTERSECTION_AGENTS.has(name))
-      : detectedAgents;
-    if (clientsForServer.length === 0) continue;
-    const outcome = bridgeOneServer(server, clientsForServer);
-    if (outcome === "bridged") bridged.push(server.name);
-  }
+  const { bridged, failed } = bridgeChangedServers(changed, detectedAgents, log);
   delete manifest.mcpmBridgeAttemptedMissing;
+  if (failed.length > 0) manifest.mcpmBridgeFailed = failed;
 
   if (!options.quiet && bridged.length > 0) {
     const clientNames = clients.join(", ");

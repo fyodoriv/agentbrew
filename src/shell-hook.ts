@@ -88,15 +88,17 @@ function addToRcFile(rcPath: string, sourceLine: string): boolean {
   return true;
 }
 
-/** Remove agentbrew guard and source lines from an rc file. Returns true if modified. */
+/** Remove the lines agentbrew wrote to an rc file, and name other hook lines it keeps. */
 function removeFromRcFile(rcPath: string): boolean {
   if (!existsSync(rcPath)) return false;
   const content = readFileSync(rcPath, "utf-8");
   if (!content.includes(GUARD)) return false;
-  const cleaned = content
-    .split("\n")
-    .filter((line) => !line.includes(GUARD) && !line.includes("shell-hook.sh") && !line.includes("shell-hook.fish"))
-    .join("\n");
+  const written = new Set([GUARD, ...[HOOK_PATH, FISH_HOOK_PATH].map((path) => `source "${expandHome(path)}"`)]);
+  const kept = content.split("\n").filter((line) => !written.has(line.trimEnd()));
+  for (const line of kept.filter((text) => /shell-hook\.(sh|fish)/.test(text))) {
+    console.log(chalk.yellow(`  Kept in ${rcPath} (agentbrew did not write it): ${line.trim()}`));
+  }
+  const cleaned = kept.join("\n");
   writeFileAtomicSync(rcPath, cleaned, "utf-8");
   return true;
 }

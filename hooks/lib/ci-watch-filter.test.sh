@@ -17,4 +17,10 @@ reject 'CI_WATCH_CASE is forbidden in CI' CI=true CI_WATCH_CASE=
 reject 'no case matches: typo' -u CI -u GITHUB_ACTIONS CI_WATCH_CASE=typo
 
 output="$(env -u CI -u GITHUB_ACTIONS CI_WATCH_CASE=prbatchpage bash "$suite")"
-[ "$output" = 'ci-watch-fail-fast: passed prbatchpage' ] || { echo "$output"; exit 1; }
+[ "$output" = 'ci-watch-fail-fast: running prbatchpage
+ci-watch-fail-fast: all passed' ] || { echo "$output"; exit 1; }
+
+output="$(env -u CI -u GITHUB_ACTIONS CI_WATCH_CASE='hourly-*' bash "$suite")"
+[ "$output" = 'ci-watch-fail-fast: running hourly-run
+ci-watch-fail-fast: running hourly-pr
+ci-watch-fail-fast: all passed' ] || { echo "$output"; exit 1; }

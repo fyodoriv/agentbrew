@@ -351,6 +351,14 @@ can set it. Never run it on a hosted runner.
 If the hosted gate fails where the local gate passed, find the environment
 difference before you trust the local status again.
 
+### Focus a watcher fixture
+
+For a local run, use `CI_WATCH_CASE=green bash hooks/lib/ci-watch-fail-fast.test.sh`.
+Use the name after `selected` or a quoted shell pattern such as `'prbatch*'`.
+Each match runs the whole fixture, including its follow-up checks.
+An unmatched pattern fails. Leave the variable unset to run every fixture.
+Hosted CI rejects the variable even when it is empty.
+
 ### Ad hoc test runs (hook `block-local-tests`)
 
 Outside the hosted and local gates, run lint, typecheck and build on your machine.

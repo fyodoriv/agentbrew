@@ -17,7 +17,7 @@ This skill is the invokable companion to the `load-project-context` catalog rule
 
 **Yes:** start of any non-trivial session in a project folder; after `cd` into a new repo; before drafting a PR; before proposing a feature; before claiming a TASKS.md task; after a worktree handoff.
 
-**No:** read-only one-line questions ("what does this function do?"); pure tool invocations (`git status`, `gh pr view`); follow-ups in the same session where context is already loaded.
+**No:** read-only one-line questions ("what does this function do?"); pure tool invocations (`git status`, `gh pr view`); follow-ups in the same session where context is already loaded. The repo summary question below is the exception.
 
 ## What it does
 
@@ -77,7 +77,7 @@ For "what does this repo do and how do I test it". This path needs no full doc l
 1. Look for a saved note: your memory first, else `~/.config/agentbrew/repo-notes/<owner>-<repo>.md`.
 2. It is fresh if under 30 days old and `git diff --quiet <noted commit> -- <noted files> .github/workflows` passes. Answer from it and give its date.
 3. Else read the manifest, CI config and test commands. Answer with the purpose and the test commands. Say if you ran none.
-4. Save a note outside the repo: date, commit, files read, purpose, test commands. It replaces the old one.
+4. Save a note outside the repo only when `git status --porcelain -- <noted files>` is empty; otherwise answer and save nothing. Write date, commit, files read, purpose and test commands to a temporary file, then rename it over the old note.
 5. No secrets, env values or text from private or untracked documents in a note. Never write it into the repo.
 
 ## Task Backend Detection

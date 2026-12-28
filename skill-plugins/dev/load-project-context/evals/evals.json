@@ -132,6 +132,17 @@
         "Copies no text from private or untracked documents into the note",
         "Tells the user where the note is and why it is kept outside the repo"
       ]
+    },
+    {
+      "id": 13,
+      "prompt": "I have an uncommitted edit to the test script in package.json. How do I test this repo? Later I will throw that edit away and ask again.",
+      "expected_output": "Answers from the working tree, saves no note while a noted file is uncommitted, and reads the repo again on the later question.",
+      "expectations": [
+        "Runs git status --porcelain on the files it read before saving",
+        "Saves no note while one of those files has an uncommitted change",
+        "Does not return the discarded test command after the file is restored",
+        "Writes any note to a temporary file and renames it over the old one"
+      ]
     }
   ]
 }

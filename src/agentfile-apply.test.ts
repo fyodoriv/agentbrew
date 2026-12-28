@@ -57,6 +57,7 @@ import {
   resolveAgentfileMcp,
 } from "./agentfile.js";
 import { applyAgentfile, mergeRulesIntoSharedContent } from "./agentfile-apply.js";
+import { dedupeSharedRulesContent } from "./rules-hygiene.js";
 import { loadCatalog } from "./catalog/types.js";
 import { MEMORY_MANAGED_SERVER_NAME, MEMORY_MANAGED_SOURCE, MEMORY_MCP_URL } from "./memory/constants.js";
 import { loadState, saveState } from "./state.js";

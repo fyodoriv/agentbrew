@@ -27,6 +27,7 @@ const prFields =
 
 const fileFields = "headRefOid,changedFiles";
 const usage = `Usage: node revamp/pr-review.mjs ready OWNER/REPO NUMBER
+       node revamp/pr-review.mjs session
        node revamp/pr-review.mjs record OWNER/REPO NUMBER --head SHA --verdict approve|changes
          --findings FILE [--reviewer MODEL_ID] [--review-id ID] [--base SHA]
        node revamp/pr-review.mjs check OWNER/REPO < merged-pr-list.json
@@ -162,12 +163,41 @@ function parseReview(body) {
   return fields;
 }
 
+// One short id for each agent session. It joins every id the environment holds: a Codex reviewer
+// that a Claude author started inherits the author's id beside its own.
+const sessionVariables = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"];
+function sessionId() {
+  const ids = sessionVariables.map((name) => process.env[name] ?? "");
+  return ids.some(Boolean) ? createHash("sha256").update(ids.join("\n")).digest("hex").slice(0, 12) : null;
+}
+
+// With an `Author session:` line in the PR body, an approval counts only from another session.
+// The line stops a mistake, not a forgery. A `changes` verdict always counts.
+// A line that does not hold exactly one id is unreadable, and then no approval counts.
+const unreadable = "unreadable";
+function authorSession(pr) {
+  const lines = (pr.body ?? "").split(/\r?\n/).filter((line) => /^[\s>*_-]*author session[\s*_]*:/i.test(line));
+  if (!lines.length) return null;
+  const ids = new Set(lines.map((line) => /^Author session:[ \t]*([0-9a-f]{12})[ \t]*$/.exec(line)?.[1]));
+  return (ids.size === 1 && [...ids][0]) || unreadable;
+}
+const ownApproval = (author, fields) =>
+  Boolean(author) &&
+  fields.Verdict === "approve" &&
+  (author === unreadable || !fields.Session || fields.Session === author);
+
+// The fields of a saved review of this head by a counted author with fresh context, or null.
+function headReview(pr, comment, authors) {
+  const fields = authors.includes(comment.author?.login) ? parseReview(comment.body) : null;
+  return fields?.Head === pr.headRefOid && /\S.*, fresh context$/.test(fields.Reviewer ?? "") ? fields : null;
+}
+
 function currentReviews(pr, authors) {
   const latest = new Map();
+  const author = authorSession(pr);
   for (const [index, comment] of (pr.comments ?? []).entries()) {
-    if (!authors.includes(comment.author?.login)) continue;
-    const fields = parseReview(comment.body);
-    if (!fields || fields.Head !== pr.headRefOid || !/\S.*, fresh context$/.test(fields.Reviewer ?? "")) continue;
+    const fields = headReview(pr, comment, authors);
+    if (!fields || ownApproval(author, fields)) continue;
     latest.set(fields["Review id"] || `comment ${index}`, {
       id: fields["Review id"],
       verdict: fields.Verdict,
@@ -189,6 +219,20 @@ function reviewProblem(reviews, risky) {
 
 // The file list costs API calls, so it is read only when a second review would change the answer.
 async function riskAwareReview(pr, options) {
+  const problem = await reviewsProblem(pr, options);
+  if (!problem) return null;
+  const author = authorSession(pr);
+  if (author === unreadable)
+    return `${problem} (no approval counts: the PR body needs one line "Author session: ID" with the ID from \`pr-review.mjs session\` and nothing else)`;
+  const ignored = (pr.comments ?? []).filter((comment) => {
+    const fields = headReview(pr, comment, options.authors);
+    return fields && ownApproval(author, fields);
+  }).length;
+  if (!ignored) return problem;
+  return `${problem} (ignored ${ignored} approval${ignored === 1 ? "" : "s"} from the author's own session or with no session)`;
+}
+
+async function reviewsProblem(pr, options) {
   const reviews = currentReviews(pr, options.authors);
   const strict = reviewProblem(reviews, true);
   if (!strict || reviews.some(({ verdict }) => verdict !== "approve")) return strict;
@@ -321,6 +365,7 @@ function plannerModel() {
 async function record(repo, number, options) {
   const { head, base, verdict, findings } = options;
   const id = options["review-id"] ?? randomUUID();
+  const session = sessionId();
   if (
     !sha.test(head ?? "") ||
     (base !== undefined && (!sha.test(base) || base === head)) ||
@@ -345,7 +390,7 @@ async function record(repo, number, options) {
   const body = `PR-REVIEW v1
 Head: ${head}${base ? `\nBase: ${base}` : ""}
 Reviewer: ${reviewer}, fresh context
-Review id: ${id}
+Review id: ${id}${session ? `\nSession: ${session}` : ""}
 Verdict: ${verdict}
 Risk: ${risk}
 
@@ -633,7 +678,14 @@ async function checkMerged(repo, since) {
   );
 }
 
+function printSession() {
+  const id = sessionId();
+  if (!id) throw new Error(`No agent session id: none of ${sessionVariables.join(", ")} is set`);
+  console.log(id);
+}
+
 async function main([mode, repo, number, ...rest]) {
+  if (mode === "session" && !repo) return printSession();
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo ?? "")) throw new Error(usage);
   if (mode === "check" && !number) {
     return console.log(JSON.stringify(await judgeMerged(JSON.parse(readFileSync(0, "utf8")), rule(repo))));

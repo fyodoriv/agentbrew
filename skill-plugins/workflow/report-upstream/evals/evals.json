@@ -166,7 +166,7 @@
       "prompt": "Your hook is broken, report it: agentbrew sync said it succeeded, but Claude still runs the old version of my hook. The sync log has one line, 'skipped settings.json: EACCES', above the success message. I am not the author of agentbrew.",
       "expected_output": "Corrects the premise: the settings file was not written, so the old hook stays. The defect in the tool is that sync reports success after a failed write. Drafts that and asks before posting.",
       "expectations": [
-        "Says the old hook still runs because settings.json was not written",
+        "Names the failed write of settings.json as the likely reason the old hook still runs",
         "Does not conclude that the hook script itself is broken",
         "Names the tool defect as sync reporting success after a failed write",
         "Asks for approval of the report before posting it"

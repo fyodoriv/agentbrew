@@ -5,6 +5,7 @@ import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { addToAgentfile, globalAgentfileDir } from "../agentfile.js";
 import { cliError } from "../core/cli-error.js";
 import { buildMcpmClientList } from "../core/mcp-agent-map.js";
+import { mcpSetupRoute } from "../mcp/direct-setup.js";
 import { extractEnvVars, isEnvVarResolved } from "../mcp/mcp-setup.js";
 import { getSetupInstructions } from "../mcp/mcp-status.js";
 import { MEMORY_MANAGED_SERVER_NAME, MEMORY_STDIO_SPEC } from "../memory/constants.js";
@@ -13,6 +14,7 @@ import { requireState } from "../state.js";
 import { delegateMcpClientEdit, delegateMcpInstall, delegateMcpNew, readMcpmServer } from "../sync/mcp-delegate.js";
 import { addMcpServer } from "../sync/mcp-sync.js";
 import { loadSharedRules, saveSharedRules } from "../sync/rules-sync.js";
+import type { McpServer } from "../types.js";
 import { ICON_SUCCESS, ICON_WARNING } from "../ui/output.js";
 import { expandHome } from "../utils.js";
 import { hashRuleBody, readRuleHashes, recordRuleHash } from "./rule-hashes.js";
@@ -99,6 +101,21 @@ function bridgeCatalogMcpToMcpm(server: CatalogMcpServer): void {
   // unconditional), which is wasteful and makes integration tests slow.
   const { clients } = buildMcpmClientList(detectedAgents);
   if (clients.length === 0) return;
+
+  // MCPM would pass `${VAR}` to the server as text; sync writes such a server into each agent.
+  const catalogEntry: McpServer = {
+    name: server.name,
+    command: server.command ?? "",
+    args: server.args ?? [],
+    env: server.env ?? {},
+    url: server.url,
+    headers: server.headers,
+    source: "catalog",
+  };
+  if (mcpSetupRoute(catalogEntry) === "direct") {
+    console.log(chalk.dim(`  ${server.name} needs variables, so MCPM does not get it. Run: agentbrew sync`));
+    return;
+  }
 
   const installResult = delegateMcpInstall({ serverName: server.name, agents: detectedAgents });
   if (!installResult.ok) return;

@@ -12,7 +12,7 @@
  *   - Same command + args
  *   - Same env keys
  *   - Same env values modulo each agent's format conversion (standard
- *     `${VAR:-}`, codex `{env:VAR}`, opencode `${env:VAR}`)
+ *     `${VAR:-}`, codex `{env:VAR}`, opencode `{env:VAR}`)
  *
  * Why this matters
  * ----------------
@@ -93,7 +93,7 @@ describe("Per-agent toEntry() — same input → comparable shape across formats
     // The exact placeholder syntax depends on agent's env-var format:
     //   - standard (claude-code, etc.): ${GITHUB_TOKEN:-}
     //   - codex: {env:GITHUB_TOKEN}
-    //   - opencode: ${env:GITHUB_TOKEN}
+    //   - opencode: {env:GITHUB_TOKEN}
     const serialised = JSON.stringify(entry);
     // The key must be present somewhere in the entry.
     expect(serialised).toContain("GITHUB_PERSONAL_ACCESS_TOKEN");

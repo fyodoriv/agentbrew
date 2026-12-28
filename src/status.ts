@@ -17,6 +17,7 @@ import { redactUrlCredentials } from "./core/redact-url.js";
 import { checkMcpEnvVarsDrift } from "./drift.js";
 import { readDesktopMcpFailures } from "./drift-checks/claude-desktop-mcp.js";
 import { type MissingDeclaredHook, missingDeclaredHooks } from "./drift-checks/declared-hooks.js";
+import { checkMcpmLiteralPlaceholders } from "./drift-checks/mcp.js";
 import { loadManifestFile, overlayManifestPath } from "./hooks/manifest.js";
 import { silentLintCounts } from "./lint.js";
 import { formatUnmanagedPinLines, outdatedPinsInUnmanagedAgents } from "./mcp/catalog-pin-sweep.js";
@@ -819,6 +820,10 @@ function printCompactModelLine(state: NonNullable<ReturnType<typeof requireState
 
 /** Print MCP readiness line — shows how many servers need env var setup. */
 function printMcpReadiness(): void {
+  // MCPM gives ${VAR} to the server as text, so such a server starts with a wrong value.
+  for (const item of checkMcpmLiteralPlaceholders()) {
+    console.log(`  MCPM file:    ${chalk.yellow(item.agent)} ${chalk.dim(`— ${item.detail}; run \`agentbrew sync\``)}`);
+  }
   const envDrift = checkMcpEnvVarsDrift();
   if (envDrift.length === 0) return;
   const total = getConfigServers().length;

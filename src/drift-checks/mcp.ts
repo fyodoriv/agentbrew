@@ -6,6 +6,7 @@ import { MCP_INTERSECTION_AGENTS } from "../core/mcp-agent-map.js";
 import { loadManifest } from "../manifest.js";
 import { getAdapter } from "../mcp/adapters.js";
 import { sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
+import { placeholderNames } from "../mcp/direct-setup.js";
 import { validateMcpEnvVars } from "../mcp/mcp-setup.js";
 import { sweepPlaywrightIsolated } from "../mcp/playwright-isolated-sweep.js";
 import { isQuarantined } from "../mcp/quarantine.js";
@@ -13,6 +14,7 @@ import { sweepMcpConfigs } from "../mcp/resilient-sweep.js";
 import { MEMORY_MANAGED_SERVER_NAME } from "../memory/constants.js";
 import { isManagedMemoryServer } from "../memory/enable.js";
 import { loadState } from "../state.js";
+import { listMcpmServerNames, readMcpmServer } from "../sync/mcp-delegate.js";
 import type { AgentConfig, McpServer } from "../types.js";
 import { AGENT_DEFINITIONS } from "../types.js";
 import { expandHome } from "../utils.js";
@@ -39,6 +41,17 @@ export function checkMcpEnvVarsDrift(): DriftItem[] {
     type: "mcp-env-vars" as const,
     detail: `missing env vars: ${w.missingVars.join(", ")} — Run: agentbrew setup`,
   }));
+}
+
+/** Servers in the MCPM file that hold `${VAR}` text. MCPM passes it on unexpanded. */
+export function checkMcpmLiteralPlaceholders(): DriftItem[] {
+  return [...listMcpmServerNames()].sort().flatMap((name) => {
+    const server = readMcpmServer(name);
+    const vars = server ? placeholderNames(server) : [];
+    if (vars.length === 0) return [];
+    const list = vars.map((variable) => `\${${variable}}`).join(", ");
+    return [{ agent: name, type: "mcp-env-vars" as const, detail: `the MCPM file holds the text ${list}` }];
+  });
 }
 
 /**

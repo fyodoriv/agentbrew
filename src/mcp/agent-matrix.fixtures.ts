@@ -26,7 +26,7 @@
  * | json (standard)  | yes          | yes       |
  * | yaml (goose)     | yes          | yes       |
  * | overlay-desktop   | yes          | **no** — sweep doesn't handle its `servers` array shape yet (scout task) |
- * | opencode         | no (`${env:VAR}`) | no — placeholder syntax preserved by design |
+ * | opencode         | no (`{env:VAR}`)  | no — placeholder syntax preserved by design |
  * | toml (codex)     | no (`{env:VAR}`)  | no — placeholder syntax preserved by design |
  *
  * VS Code-globalStorage agents (cline, roo-code) and VS Code-settings agents

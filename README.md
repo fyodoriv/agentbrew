@@ -1318,7 +1318,9 @@ It matches sources by URL and agents and MCP servers by name. A pull keeps
 entries added by another command and skips entries removed during the pull.
 If both commands edit the same field, the last save wins. On macOS and Linux,
 a lock covers the read, backup and write. Windows uses atomic replacement
-without that lock, so writes that overlap during the save can still race.
+without that lock, so writes that overlap during the save can still race. A system with no working
+lock tool (a BusyBox `flock`, an older macOS `lockf`) saves the same way. A
+lock that another command holds still stops the save.
 
 ## Development
 

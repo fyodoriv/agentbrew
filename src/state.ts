@@ -138,6 +138,26 @@ function mergeConcurrentEdits(state: AgentBrewState, baseline: string | null): v
   refreshFields(state, before, local, latest);
 }
 
+/**
+ * Run one change of state.yaml under its lock. A system with no working lock
+ * tool (BusyBox `flock`, an older `lockf`) still saves. A busy lock refuses.
+ */
+function withStateLock(update: () => void): void {
+  // Windows supports atomic replacement but lacks the Unix descriptor lock.
+  if (process.platform === "win32") {
+    update();
+    return;
+  }
+  try {
+    withConfigLock(STATE_FILE, update, "state.yaml", 2000);
+  } catch (error) {
+    const status = error instanceof Error ? error.cause : undefined;
+    if (status !== "unavailable" && status !== "unsupported") throw error;
+    logSkipped("state/lock", error);
+    update();
+  }
+}
+
 const diskIO: StateIO = {
   read(): AgentBrewState | undefined {
     if (!existsSync(STATE_FILE)) return undefined;
@@ -165,9 +185,7 @@ const diskIO: StateIO = {
         });
         writeFileSync(STATE_FILE, content, { encoding: "utf-8", mode: 0o600 });
       };
-      // Windows supports atomic replacement but lacks the Unix descriptor lock.
-      if (process.platform === "win32") persist();
-      else withConfigLock(STATE_FILE, persist, "state.yaml", 2000);
+      withStateLock(persist);
     } catch (error) {
       const reason = errorMessage(error);
       console.error(chalk.red(`\n✗ Failed to write state.yaml: ${reason}`));

@@ -80,6 +80,8 @@ describe("templates/rules — SSO background parallel work", () => {
       cwd,
       env: {
         NODE: process.execPath,
+        PORT: "9333",
+        SESSION: "test-watch",
         PATH: process.env.PATH,
         TARGET_URL: target,
         TARGET_ORIGIN: new URL(target).origin,

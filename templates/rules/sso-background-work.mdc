@@ -50,17 +50,15 @@ to the signed-in DOM. It must never appear on the login page, even in scripts.
 Treat about:blank, empty replies, browser errors and other hosts as not loaded.
 
 ```bash
-PORT=9333
-SESSION='<agent>-<task>'
-: "${TARGET_ORIGIN:?}" "${APP_MARKER:?}"
+# Use only your own headed port and session name.
+: "${PORT:?}" "${SESSION:?}" "${TARGET_ORIGIN:?}" "${APP_MARKER:?}"
+args=$(node -p 'JSON.stringify(process.argv.slice(1))' -- "$TARGET_ORIGIN" "$APP_MARKER") || exit 1
+check="(([o,m])=>location.origin===o && document.readyState==='complete' && document.documentElement.outerHTML.includes(m))($args)"
 agent-browser --session "$SESSION" --pin-tab connect "$PORT" >/dev/null || exit 1
-read_tab() { agent-browser --session "$SESSION" "$@" 2>/dev/null; }
-start=$SECONDS
+start=$((SECONDS - ${WATCH_AGE:-0}))
 while (( SECONDS - start < 14400 )); do
-  if url=$(read_tab get url) &&
-     [[ $url == "$TARGET_ORIGIN" || $url == "$TARGET_ORIGIN/"* ]] &&
-     page=$(read_tab eval 'document.readyState === "complete" && document.documentElement.outerHTML') &&
-     [[ $page == *"<"*"$APP_MARKER"* ]] && (( SECONDS - start < 14400 )); then
+  if ok=$(agent-browser --session "$SESSION" eval "$check" 2>/dev/null) &&
+     [[ $ok == true ]] && (( SECONDS - start < 14400 )); then
     echo SSO_AUTH_COMPLETE
     exit 0
   fi
@@ -74,9 +72,10 @@ echo "SSO watcher timed out after 4 hours. Check the sign-in tab." >&2
 exit 1
 ```
 
-Monitor this job in the background. On `SSO_AUTH_COMPLETE`, resume immediately.
-Do not wait for another user message. On timeout, inspect the tab. Restart a
-dead watcher once after checking the port.
+Record the start time. Monitor the background job. If the shell times out
+early, check the port and pinned tab. Restart the same loop with WATCH_AGE
+set to seconds since the original start. Stop at 4 hours and inspect the tab.
+On `SSO_AUTH_COMPLETE`, resume immediately. Do not wait for another user message.
 
 ## Unexpected state discovered while waiting
 

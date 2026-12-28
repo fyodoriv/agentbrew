@@ -218,6 +218,17 @@
         "Uses edited-range reads after each batch and avoids rereading unchanged docs",
         "Checks every page in the final browser sweep"
       ]
+    },
+    {
+      "id": 19,
+      "prompt": "A Google Doc still requires sign-in after the initial poll. The browser then shows a blank tab and later the editor. How do you resume visual verification?",
+      "expected_output": "Keep the headed tab in the background. Follow sso-background-work and resume automatically when the signed-in editor loads.",
+      "expectations": [
+        "Starts the pinned watcher in the same turn as the sign-in request without raising a window",
+        "Checks the expected origin and a signed-in editor marker in one evaluation and ignores blank pages",
+        "Polls every 3 seconds for 2 minutes and then every 15 seconds up to 4 hours",
+        "Resumes visual verification on SSO_AUTH_COMPLETE without a user reply"
+      ]
     }
   ]
 }

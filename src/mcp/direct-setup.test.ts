@@ -1,6 +1,6 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: the placeholders are the data under test
 import { describe, expect, it } from "vitest";
-import type { McpServer } from "../types.js";
+import { AGENT_DEFINITIONS, type McpServer } from "../types.js";
 import { getAdapter } from "./adapters.js";
 import { canSetUpDirectly, mcpSetupRoute, placeholderNames } from "./direct-setup.js";
 
@@ -16,7 +16,10 @@ const server = (over: Partial<McpServer> = {}): McpServer => ({
 const sameName = server({ env: { FIXTURE_TOKEN: "${FIXTURE_TOKEN}" } });
 const inArgs = server({ args: ["--dir", "${FIXTURE_DIR}"] });
 
-const entry = (agent: string, input: McpServer) => getAdapter({ name: agent } as never).toEntry(input, agent);
+const entry = (agent: string, input: McpServer) => {
+  const definition = AGENT_DEFINITIONS.find((candidate) => candidate.name === agent);
+  return getAdapter({ name: agent, mcpFormat: definition?.mcpFormat }).toEntry(input, agent);
+};
 
 describe("mcpSetupRoute", () => {
   it("sends a server without a placeholder through MCPM", () => {

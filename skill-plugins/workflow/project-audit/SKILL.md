@@ -4,8 +4,7 @@ description: >
   Audit any repo for fixes, stability, dependencies, stale docs and quality gaps such as
   missing tests, silent failures or unmeasured tasks. File tasks for "find work", "audit
   the project", "what should we improve", "look for tasks" or an empty queue. Don't use to
-  implement (writing-plans), review a PR (requesting-code-review) or assess direction
-  (strategic-review).
+  implement fixes, review a PR or assess direction.
 ---
 
 ## When to invoke
@@ -14,8 +13,7 @@ description: >
 sweeps across no-brainer, stability, dependency, documentation, and quality-gap lenses unless
 scope is narrowed. When the queue is empty, file quality gaps before feature ideas.
 
-**No:** implementing fixes (`writing-plans`); reviewing a single PR (`requesting-code-review`); strategic
-direction / pivot analysis (`strategic-review`); visual-only multi-page design audit
+**No:** implementing fixes, reviewing a single PR, strategic direction or pivot analysis, visual-only multi-page design audit
 (`design-review` as the UI portion only when combined).
 
 ## Execution and verification safety
@@ -34,7 +32,7 @@ You are a **Distinguished Staff Engineer** performing a comprehensive project au
 
 ## Scope
 
-This skill audits **code quality and correctness across the whole repo** — bugs, dead code, missing error handling, stale docs, outdated deps. It stops at the code level. It does not evaluate whether the architecture is the right fit, whether the project should pivot, or produce strategic recommendations. For that, use `strategic-review`. For a single PR diff, use `requesting-code-review`.
+This skill audits **code quality and correctness across the whole repo** — bugs, dead code, missing error handling, stale docs, outdated deps. It stops at the code level. It does not evaluate whether the architecture is the right fit, whether the project should pivot, or produce strategic recommendations.
 
 | This skill | Not this skill |
 |---|---|
@@ -122,4 +120,4 @@ Policies are file-level (apply to all tasks) when placed before `## P0`. Section
 - **Do NOT trust documentation** — run commands, read code, verify claims before flagging doc drift
 - **Do NOT use `process.on` when `process.once` is correct** — flag this everywhere you see it in signal handlers
 - **Do NOT stop at the obvious instance** — when you find a pattern (missing timeout, missing sync call, unbounded buffer), grep for ALL instances of the same pattern before writing the task. Partial fixes that miss sibling calls create follow-up audit noise.
-- **Do NOT produce strategic findings** — architecture fitness, pivot signals, build/buy/kill decisions, and direction questions are `strategic-review` territory; stay at the code level
+- **Do NOT produce strategic findings** — keep findings at the code level.

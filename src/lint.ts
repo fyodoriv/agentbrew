@@ -16,6 +16,7 @@ import { errorMessage } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
 import { MCP_INTERSECTION_AGENTS } from "./core/mcp-agent-map.js";
 import { detectSecretsInServers } from "./core/secret-detector.js";
+import { bareSkillMentions } from "./docs/optional-skill-mentions.js";
 import {
   explainGlobalInstructionsSize,
   type InstructionsOwnerKind,
@@ -47,6 +48,7 @@ import {
   sectionTokenBudgetForHeading,
   stripManagedSharedRulesBlocks,
 } from "./rules-hygiene.js";
+import { offSkillKeys } from "./skills-off.js";
 import { getStatePath, loadState } from "./state.js";
 import { DEFAULT_TOKEN_WARNING_THRESHOLD, estimateTokens, measureSections } from "./sync/instructions-content.js";
 import {
@@ -638,7 +640,20 @@ export function lintRuleOwnership(cwd = process.cwd()): { errors: number; warnin
 /** Fail when a rule names a built-in skill that sync would not deploy; warn for other skills. */
 function lintRuleSkillNames(): { errors: number; warnings: number } {
   const catalogNames = loadCatalog().skills.map((skill) => skill.name);
-  const missing = findRuleSkillsNotDeployed(loadState() ?? undefined, catalogNames);
+  const state = loadState() ?? undefined;
+  const missing = findRuleSkillsNotDeployed(state, catalogNames);
+  const root = process.env.AGENTBREW_DIR ?? resolve(join(import.meta.dirname, ".."));
+  let pointerWarnings = 0;
+  try {
+    for (const pointer of bareSkillMentions(root, [...offSkillKeys(state)].filter(Boolean))) {
+      console.log(`  ${ICON_WARNING} skillsOff: add an "if installed" fallback at ${pointer}`);
+      pointerWarnings++;
+    }
+  } catch (error) {
+    logSkipped("lint/skills-off-pointers", error);
+    console.log(`  ${ICON_WARNING} Could not check instructions for skillsOff pointers`);
+    pointerWarnings++;
+  }
   let errors = 0;
   for (const name of missing) {
     const builtIn = isBuiltInSkill(name);
@@ -646,7 +661,7 @@ function lintRuleSkillNames(): { errors: number; warnings: number } {
     const icon = builtIn ? ICON_ERROR : ICON_WARNING;
     console.log(`  ${icon} rules name the skill \`${name}\`, but no source installs it — agentbrew install ${name}`);
   }
-  return { errors, warnings: missing.length - errors };
+  return { errors, warnings: pointerWarnings + missing.length - errors };
 }
 
 /** Validate skill sources are accessible. */

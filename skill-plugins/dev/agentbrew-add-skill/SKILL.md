@@ -5,6 +5,7 @@ description: >
   repos, local folders, and catalog installs. Use when the user says "add a
   skill", "install skill", or "I want all agents to have X". Don't use for
   creating skills from scratch (use Anthropic skill-creator or Superpowers writing-skills, if installed).
+  Otherwise start with a SKILL.md and a trigger example.
 ---
 
 ## Preflight: duplicates, conflicts, pins

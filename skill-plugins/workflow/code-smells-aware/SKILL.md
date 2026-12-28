@@ -411,9 +411,7 @@ audits for legitimate reasons.
 
 - **`ui-ux-rankings`** — measure and fix a page's UI and UX after this skill
   flags a styling-shaped issue.
-- **`hallmark`** (if installed) — design direction for new pages.
 - **`systematic-debugging`** — when an audit fires and you can't tell why.
-- **`requesting-code-review`** (if installed) — review before merge.
 
 ## Quick reference
 

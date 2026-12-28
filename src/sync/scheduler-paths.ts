@@ -263,8 +263,9 @@ function stableSchedulerCli(cliJs: string): string {
   } catch (e) {
     logSkipped("sync/scheduler-paths/realpath-argv1", e);
   }
-  const runtimeDir = expandHome("~/.local/share/agentbrew-runtimes/");
-  if (!real.startsWith(runtimeDir) && !isLinkedWorktree(dirname(dirname(real)))) return cliJs;
+  const runtimeDir = expandHome("~/.local/share/agentbrew-runtimes");
+  const runtimeRoot = existsSync(runtimeDir) ? realpathOrSelf(runtimeDir) : runtimeDir;
+  if (!real.startsWith(`${runtimeRoot}/`) && !isLinkedWorktree(dirname(dirname(real)))) return cliJs;
   return STABLE_CLI_CANDIDATES().find((candidate) => existsSync(candidate)) ?? cliJs;
 }
 

@@ -1,7 +1,16 @@
 // A sync and the memory commands remove no entry of a person (#3075).
 // Real files in the scratch HOME of this test file (vitest.isolated-home.ts).
 
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -82,6 +91,30 @@ describe("hooks at the first sync of Claude Code", () => {
     expect(written).not.toContain("old-check.sh");
     expect(written).toContain(desired);
   });
+
+  it("keeps a hook of the person on a second sync when no agent receives a hook", async () => {
+    prepare(own);
+    const unused = { event: "PreToolUse" as const, matcher: "Bash", type: "command" as const, command: desired };
+    saveState(baseState({ hooks: [{ ...unused, agents: ["no-such-agent"], source: "agentfile" }] }));
+    const manifest: Manifest = { hashes: {} };
+    await syncHooks({ quiet: true }, { manifest });
+    await syncHooks({ quiet: true }, { manifest });
+    expect(readFileSync(settings, "utf-8")).toContain(own);
+  });
+
+  it("removes its old hook after a first sync that could not read the settings", async () => {
+    const old = `bash ${home(".claude", "codeassist", "hooks-scripts", "old-check.sh")}`;
+    prepare(old);
+    const readable = readFileSync(settings, "utf-8");
+    writeFileSync(settings, "{ not json");
+    const manifest: Manifest = { hashes: {}, managedHookKeys: ["PreToolUse:Bash"] };
+    await expect(syncHooks({ quiet: true }, { manifest })).rejects.toThrow();
+    writeFileSync(settings, readable);
+    await syncHooks({ quiet: true }, { manifest });
+    const written = readFileSync(settings, "utf-8");
+    expect(written).not.toContain("old-check.sh");
+    expect(written).toContain(desired);
+  });
 });
 
 describe("broken skill links", () => {
@@ -121,6 +154,22 @@ describe("broken skill links", () => {
     expect(existsSync(stale)).toBe(false);
     expect(isLink(stale)).toBe(false);
     expect(lines.join("\n").split(mine).length - 1).toBe(1);
+  });
+
+  it("leaves a broken link of the person that has the name of a wanted skill", async () => {
+    prepare();
+    mkdirSync(home("my-source", "review"), { recursive: true });
+    writeFileSync(home("my-source", "review", "SKILL.md"), "---\nname: review\ndescription: fixture\n---\n");
+    const clash = join(skills(), "review");
+    symlinkSync(home("elsewhere", "review"), clash);
+    const lines: string[] = [];
+    for (const method of ["log", "warn", "error"] as const) {
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => void lines.push(args.join(" ")));
+    }
+    const result = await syncSkills({});
+    expect(result.failed).toBe(0);
+    expect(readlinkSync(clash)).toBe(home("elsewhere", "review"));
+    expect(lines.join("\n").split(clash).length - 1).toBe(1);
   });
 });
 

@@ -112,6 +112,25 @@ chat draft|One two three four five six seven eight nine ten eleven twelve thirte
 chat draft|One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty one two three four five six.|25
 CASES
 unset AGENTBREW_DRAFT_GLOSSARY
+chat_case "chat draft" "The build passed." ""
+export AGENTBREW_DRAFT_CHECKS
+AGENTBREW_DRAFT_CHECKS="$(hook_jq -nc --arg path "$TMP/run.json" --argjson pid "$$" \
+  '[{topic:"build",file:$path},{topic:"export",pid:$pid}]')"
+while IFS='|' read -r state tool text repair; do
+  printf '{"status":"%s"}\n' "$state" >"$TMP/run.json"
+  chat_case "$tool" "$text" "$repair"
+done <<'CASES'
+in_progress|chat draft|The build passed.|Wait
+queued|mcp__chat__save_draft|Build is green.|Wait
+running|chat send|Status update: build finished.|Wait
+running|chat draft|Can you check the build?|
+running|chat draft|The rebuild passed.|
+running|chat draft|The import finished.|
+completed|chat draft|The build passed.|
+completed|mcp__slack__send_message|The export finished.|Wait
+unknown|chat draft|The build passed.|Refresh
+CASES
+unset AGENTBREW_DRAFT_CHECKS
 check "chat drafts make no model calls" 0 "$(calls)"
 
 # 1. Ordinary Bash and Edit calls never reach the model.

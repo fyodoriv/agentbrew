@@ -156,6 +156,28 @@ For example, write “I'll post after the tests pass” or “We will update by 
 The check recognizes first-person promises with “will” or “’ll”.
 It accepts dates, times and clauses that start with “when”, “once” or “after”.
 
+### Hold a status report while work runs
+
+Set `AGENTBREW_DRAFT_CHECKS` to a JSON list in the hook environment.
+It defaults to `[]`. Give each entry a literal topic and either a process ID
+or an absolute path to a local JSON status file.
+
+```json
+[{"topic":"export","pid":12345},{"topic":"build","file":"/tmp/example-run.json"}]
+```
+
+Use a topic that identifies the work, such as a run number.
+Have the job or watcher refresh its file before drafting.
+For example, save the output of `gh run view RUN_ID --json status`.
+The hook makes no network requests. It cannot detect stale snapshots.
+Remove process IDs when jobs end to avoid reuse.
+
+A statement such as “The build passed” waits while the matching run is
+queued, waiting, requested, pending, running, open or `in_progress`.
+Use `completed`, `success`, `failed`, `cancelled`, `closed` or `done` for a final state.
+Missing or unknown states hold the report until you refresh the file.
+Questions and reports about other topics pass this check.
+
 ## Local-model judges
 
 Claude Code can use Ollama to check long Stop replies, questions from

@@ -149,11 +149,11 @@ def glossary():
 def plain_language(sentence, terms, explained):
     if len(sentence.split()) > 25:
         return "Split this sentence into sentences of at most 25 words."
-    prose = re.sub(r"https?://\\S+|<[^>]+>|[@#][\\w-]+|\x60[^\x60]+\x60", " ", sentence)
+    prose = re.sub(r"https?://\S+|<[^>]+>|[@#][\w-]+|\x60[^\x60]+\x60", " ", sentence)
     for term, replacement in terms.items():
-        if re.search(r"(?<!\\w)" + re.escape(term) + r"(?!\\w)", prose, re.I):
+        if re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", prose, re.I):
             return f"Replace '{term}' with '{replacement}'."
-    for match in re.finditer(r"(?<![\\w-])[A-Z]{3,}(?![\\w-])", prose):
+    for match in re.finditer(r"(?<![\w-])[A-Z]{3,}(?![\w-])", prose):
         term = match[0]
         if term in explained:
             continue
@@ -161,7 +161,7 @@ def plain_language(sentence, terms, explained):
         words = re.findall(r"[A-Za-z]+", before)
         initials = "".join(word[0].upper() for word in words[-len(term):])
         if (before.endswith("(") and after.startswith(")") and initials == term
-                or re.match(r"\\s+\\([a-zA-Z][^()]* [^()]+\\)", after)):
+                or re.match(r"\s+\([a-zA-Z][^()]* [^()]+\)", after)):
             explained.add(term)
         else:
             return f"Spell out {term} on first use."
@@ -193,14 +193,67 @@ def promise_timing(sentence):
         return "Say when you will act. Add a time, date or trigger to this promise."
 
 
+STATUS = re.compile(
+    r"\b(?:status|update|done|complete[ds]?|finished|ended|passed|failed|green|red|"
+    r"ready|succeeded|shipped|deployed|merged|fixed|resolved|running|in progress)\b", re.I
+)
+
+
+def running(check):
+    if "pid" in check:
+        pid = check["pid"]
+        if type(pid) is not int or pid <= 0 or "file" in check:
+            raise ValueError
+        try:
+            os.kill(pid, 0)  # Check existence without sending a signal.
+        except ProcessLookupError:
+            return False
+        return True
+    path = Path(check["file"])
+    if not path.is_absolute() or not path.is_file() or path.stat().st_size > 65536:
+        raise ValueError
+    state = json.loads(path.read_text(encoding="utf-8"))["status"]
+    if state in ("queued", "pending", "requested", "waiting", "in_progress", "running", "open"):
+        return True
+    if state in ("completed", "success", "failed", "cancelled", "closed", "done"):
+        return False
+    raise ValueError
+
+
+def status_hold(text):
+    if not os.getenv("AGENTBREW_DRAFT_CHECKS"):
+        return
+    reports = [s for s in re.split(r"(?<=[.!?])\s+|\n+", text.strip())
+               if STATUS.search(s) and not s.endswith("?")]
+    if not reports:
+        return
+    try:
+        checks = json.loads(os.environ["AGENTBREW_DRAFT_CHECKS"])
+        if not isinstance(checks, list):
+            raise ValueError
+        for check in checks:
+            topic = check["topic"]
+            if not isinstance(topic, str) or not topic.strip():
+                raise ValueError
+            pattern = re.compile(r"(?<!\w)" + re.escape(topic) + r"(?!\w)", re.I)
+            if any(pattern.search(s) for s in reports) and running(check):
+                return f"Wait for {topic} to finish. Check the result and rewrite the status."
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        return "Refresh the local status record or fix AGENTBREW_DRAFT_CHECKS before reporting."
+
+
 def check_chat(text):
+    hold = status_hold(text)
+    if hold:
+        print(hold)
+        sys.exit(2)
     try:
         terms = glossary()
     except (OSError, ValueError, RuntimeError):
         print("Fix the draft glossary. Use a readable JSON object of terms and replacements.")
         sys.exit(2)
     explained = set()
-    for sentence in re.split(r"(?<=[.!?])\\s+|\\n+", text.strip()):
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text.strip()):
         reason = plain_language(sentence, terms, explained) or promise_timing(sentence)
         if reason:
             print(reason, sentence)

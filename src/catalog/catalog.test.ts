@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MEMORY_DAEMON_ENVIRONMENT, MEMORY_PINNED_SPEC, MEMORY_STDIO_SPEC, MEMORY_UVX_ARGS } from "../memory/constants.js";
+import {
+  MEMORY_DAEMON_ENVIRONMENT,
+  MEMORY_PINNED_SPEC,
+  MEMORY_STDIO_SPEC,
+  MEMORY_UVX_ARGS,
+} from "../memory/constants.js";
 import type { AgentConfig, McpServer, SkillSourceDir, Source } from "../types.js";
 
 vi.mock("node:child_process", () => ({

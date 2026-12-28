@@ -22,7 +22,7 @@ vi.mock("node:child_process", () => ({
   })),
 }));
 vi.mock("../core/launchctl.js", () => ({
-  probeLaunchctl: () => ({ stdout: "1\t0\tcom.ollama.ollama\n" }),
+  probeLaunchctl: () => ({ stdout: "1\t0\tcom.ollama.ollama\n20\t0\tcom.agentbrew.ollama\n" }),
   runLaunchctl: vi.fn(),
 }));
 vi.mock("./ollama-app-owner.js", async (original) => ({
@@ -42,5 +42,7 @@ describe("bootstrapOpencode when the Ollama app owns startup", () => {
     expect(error).toHaveBeenCalledWith(expect.stringContaining("2 competing processes"));
     expect(app.defer.mock.invocationCallOrder[0]).toBeLessThan(error.mock.invocationCallOrder[0]);
     process.exitCode = 0;
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("com.agentbrew.ollama manages PID 20"));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("11434"));
   });
 });

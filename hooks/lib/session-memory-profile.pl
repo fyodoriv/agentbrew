@@ -43,17 +43,21 @@ sub remove_copy {
     rmdir $copy_dir;
 }
 
-my ($in_memory, $enabled);
-if (open my $state, '<', "$state_dir/state.yaml") {
+# True or false for on or off. A state file that exists but cannot be read says
+# nothing about memory, so the answer is undef.
+sub memory_enabled {
+    open my $state, '<', "$state_dir/state.yaml" or return $!{ENOENT} ? 0 : undef;
+    my ($in_memory, $enabled) = (0, 0);
     while (my $line = <$state>) {
         if ($line =~ /^\S/) { $in_memory = $line =~ /^memory:\s*$/ }
         elsif ($in_memory && $line =~ /^\s+enabled:\s*true\s*$/) { $enabled = 1 }
     }
+    return $enabled;
 }
-# A state file that exists but cannot be read says nothing about memory.
-elsif (!$!{ENOENT}) { exit 0 }
+
+my $enabled = memory_enabled();
 if (!$enabled) {
-    remove_copy();
+    remove_copy() if defined $enabled;
     exit 0;
 }
 
@@ -142,15 +146,19 @@ sub save_copy {
     sysopen my $out, $temp, O_WRONLY | O_CREAT | O_EXCL, 0600 or return;
     utf8::encode($text);
     my $written = print {$out} $text;
-    unlink $temp if !(close($out) && $written && rename($temp, $copy));
+    # Memory may be turned off while the server answers. `memory disable` saves
+    # the setting and then removes this folder, the temporary file included, so
+    # a check between the write and the rename needs no lock.
+    unlink $temp if !(close($out) && $written && memory_enabled() && rename($temp, $copy));
 }
 
 # The text and the time of the last good answer, unless it is too old.
 sub read_copy {
     return if !length $copy_dir;
-    my $saved = (stat $copy)[9];
-    return if !defined($saved) || time - $saved > $copy_days * 86400;
+    # The time comes from the open file: a rename cannot pair it with other text.
     open my $in, '<', $copy or return;
+    my $saved = (stat $in)[9];
+    return if !defined($saved) || time - $saved > $copy_days * 86400;
     local $/;
     my $text = <$in>;
     return if !defined($text) || !utf8::decode($text) || !is_profile($text);

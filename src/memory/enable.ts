@@ -112,10 +112,16 @@ export function enableMemory(state: AgentBrewState, options: { adoptExisting?: b
   return { enabled: true, launchAgent };
 }
 
+/**
+ * Remove the last good profile that the start hook keeps
+ * (hooks/lib/session-memory-profile.pl). Call it after the off setting is saved.
+ */
+export function removeMemoryProfileCopy(): void {
+  rmSync(expandHome("~/.local/state/agentbrew/memory-profile"), { recursive: true, force: true });
+}
+
 export function disableMemory(state: AgentBrewState): void {
   uninstallMemoryLaunchAgents();
-  // The start hook keeps the last good profile here (hooks/lib/session-memory-profile.pl).
-  rmSync(expandHome("~/.local/state/agentbrew/memory-profile"), { recursive: true, force: true });
   disableMemoryInState(state);
 }
 

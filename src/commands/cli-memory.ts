@@ -14,6 +14,7 @@ import {
   getMemoryPackSearchPaths,
   isMemoryEnabled,
   type MemoryEnableResult,
+  removeMemoryProfileCopy,
 } from "../memory/enable.js";
 import { buildMemoryStatusJson, runMemoryDoctor, runMemoryReadinessDoctor } from "../memory/health.js";
 import { invokeMemory, invokeMemoryMaintenance } from "../memory/invoke.js";
@@ -567,6 +568,7 @@ export function registerMemoryCommands(program: Command): void {
       if (!state) return;
       disableMemory(state);
       saveState(state);
+      removeMemoryProfileCopy();
       if (options.json) printJson({ enabled: false });
       else console.log("Memory disabled — local data preserved.");
     });

@@ -356,7 +356,14 @@ latest() {
   printf '%b' "${SKILLS_OK}Goal result: met\nAccomplished: Fixed the parser\nWhy useful: Stops false blocks\nNext task: Check the release\nGoal result: met\n$1\n" >"$RUN_GOAL_STATE_DIR/latest.retro.md"
   run latest
 }
-for weak in 'none yet' 'TBD later' 'n/a - none' 'none, because'; do
+for useful in 'Nothing slips through any more, so the work is safe.' 'None of the old alerts fires any more' 'Pending checks now finish faster'; do
+  expect "accept a sentence starting with ${useful%% *}" 0 "$(latest "Accomplished: Fixed parser\nWhy useful: $useful\nNext task: Run checks")"
+done
+for marks in '- -' 'fixed -' '- 42'; do
+  expect "marks are not words: $marks" 2 "$(latest "Accomplished: $marks\nWhy useful: Saves time\nNext task: Run checks")"
+done
+expect "digits count in words" 0 "$(latest 'Accomplished: Fixed #42\nWhy useful: Saves time\nNext task: Run checks')"
+for weak in 'nothing so far' 'pending for now' 'none yet' 'TBD later' 'n/a - none' 'none, because'; do
   expect "reject $weak in newest section" 2 "$(latest "Accomplished: Fixed the parser\nWhy useful: Saves review time\nNext task: $weak")"
   check_label=0
   grep -q 'Still missing: Next task:' "$ROOT/latest.out" && check_label=1

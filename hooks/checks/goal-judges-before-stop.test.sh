@@ -1255,7 +1255,7 @@ check "give-up appends the partly met line and keeps the notes" \
 group_round10() {
 goal tickets "Goal result: met"
 contract="$RUN_GOAL_STATE_DIR/tickets.contract.md"
-echo 'Outcome: PROJ-101/102/103/104' >>"$contract"
+echo 'Outcome: PROJ-101/102/103/104 and AB-101/102/103' >>"$contract"
 prompt tickets ja >/dev/null
 expect "ticket range allows a judge prompt" 0 "$?"
 goal guide "Goal result: met"
@@ -1269,7 +1269,7 @@ prompt fit fit >"$ROOT/fit.prompt" 2>"$ROOT/fit.warning"
 expect "a mismatched rubric never blocks" 0 "$?"
 check "warn on a hook rubric for scripts" grep -q 'WARN.*fit' "$ROOT/fit.warning"
 check "prompt explains test wrapper and exit code" grep -q 'test wrapper.*tail.*exit code' <(prompt guide ja)
-for anchor in '7/7/5' 'judge 8/10' 'PROJ-101/102/103 and 7/7/5'; do
+for anchor in 'R-7/7/5' 'R2-7/7/5' '7/7/5' 'judge 8/10' 'PROJ-101/102/103 and 7/7/5'; do
   goal anchor "Goal result: met"
   echo "Outcome: $anchor" >>"$RUN_GOAL_STATE_DIR/anchor.contract.md"
   prompt anchor ja >/dev/null 2>&1

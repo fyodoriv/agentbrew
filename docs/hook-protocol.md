@@ -820,6 +820,9 @@ between arguments. Markdown headings and shebangs still count. This is a
 text comparison. It can misread multiline strings and significant indentation.
 Older tokens have no code hash to compare.
 
+If a rubric names a different kind of work from all the judged paths,
+the prompt script warns on stderr. The warning stays out of the signed prompt.
+
 Each judge call's prompt must equal the
 output of `hooks/lib/goal-judge-prompt.sh <contract> <id>` (no added text)
 and must leave `subagent_type` out or set it to `general-purpose` (no

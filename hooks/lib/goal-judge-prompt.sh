@@ -157,9 +157,9 @@ fi
 # Warn only for explicit, disjoint kinds. Keep stderr out of the signed prompt.
 awk -v id="$ID" '
   function kind(s) {
-    if (s ~ /(^|[ /])hooks?([ /]|$)/) return "hooks"
-    if (s ~ /(^|[ /])scripts?([ /]|$)/) return "scripts"
-    if (s ~ /(^|[ /])docs?([ /]|$)|\.md$/) return "docs"
+    if (s ~ /(^|[ \/])hooks?([ \/]|$)/) return "hooks"
+    if (s ~ /(^|[ \/])scripts?([ \/]|$)/) return "scripts"
+    if (s ~ /(^|[ \/])docs?([ \/]|$)|\.md$/) return "docs"
   }
   NR == FNR { if (tolower($0) ~ /^applies:/) applies = tolower($0); next }
   { k = kind(tolower($0)); if (!k || index(applies, substr(k, 1, length(k)-1))) skip = 1 }

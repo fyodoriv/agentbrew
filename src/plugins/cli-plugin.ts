@@ -20,7 +20,7 @@ import { SignerCommitBusyError } from "./signer-commit-fence.js";
 import { revokeSigner, trustSigner } from "./signers.js";
 import { applyAdd, listPlugins, planAdd, removePlugin, rollbackPlugin } from "./store.js";
 import { applyUpdate, planUpdate } from "./update.js";
-import { pluginSkillShadows, pluginUpdateChoices } from "./update-guidance.js";
+import { pluginSkillShadows, pluginUpdateChoices, refreshReleaseTag } from "./update-guidance.js";
 
 function fail(error: unknown): void {
   console.error(chalk.red(`✗ ${redactUrlCredentials(error instanceof Error ? error.message : String(error))}`));
@@ -152,6 +152,8 @@ export function registerPluginCommands(program: Command): void {
           process.exitCode = 1;
           return;
         }
+        const current = listPlugins().find((plugin) => plugin.name === name);
+        refreshReleaseTag(current);
         const plan = planUpdate(name, ref);
         console.log(plan.diff);
         const tty = process.stdin.isTTY === true;

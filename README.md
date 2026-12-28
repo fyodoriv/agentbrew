@@ -1051,7 +1051,9 @@ leaves it untouched. Run the command again after the other writer finishes.
 
 `agentbrew plugin update` without a name or tag lists installed names and
 installed refs, then makes a bounded, non-interactive lookup for each highest
-version-sorted remote tag. Those tags are unverified hints; install still
+stable semantic version. This skips prereleases and unrelated tags.
+A named update saves the same hint before validation, even if the update
+fails a capability check. The hints are unverified. Installation still
 checks signatures and capabilities. Offline lookups keep the installed list
 and mark tag information unavailable. An unknown name suggests a close
 registered name, including a matching source repo name.

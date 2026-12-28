@@ -252,6 +252,29 @@ describe("plugin commands re-emit the Claude Code plugin copy (#447)", () => {
 });
 
 describe("plugin update guidance", () => {
+  it("keeps the highest stable release visible when a named update fails its hook check", async () => {
+    addPlugin(`${f.dir}@v1.0.0`, { yes: true, signer: KEY.pub });
+    const manifest = { ...MANIFEST, version: "1.1.0", contributes: { hooks: "hooks.json" } };
+    f.release("v1.1.0", {
+      "agentbrew-plugin.yaml": yaml.dump(manifest),
+      "hooks.json": JSON.stringify({ hooks: { PostToolUse: [{ matcher: "Bash", hooks: [] }] } }),
+    });
+    for (const tag of ["v2.0.0", "v2.0.0-rc1", "v3.0.0-beta", "vendor-snapshot"]) f.release(tag, {});
+    const program = new Command().exitOverride();
+    registerPluginCommands(program);
+    await program.parseAsync(["node", "agentbrew", "plugin", "update", "acme", "v1.1.0", "--yes"]);
+    expect(process.exitCode).toBe(3);
+    expect(vi.mocked(console.error).mock.calls.flat().join("\n")).toContain(
+      "capability not declared: hook PostToolUse:Bash",
+    );
+    expect(readLock().plugins?.[0]?.ref).toBe("v1.0.0");
+    rmSync(f.dir, { recursive: true, force: true });
+    saveState(defaultState());
+    const { status } = await import("../status.js");
+    await status();
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain("highest known tag v2.0.0 (unverified)");
+  });
+
   it("lists installed names and the newest remote tag when arguments are missing", async () => {
     const relativeSource = relative(pluginsRoot(), f.dir);
     addPlugin(`${relativeSource}@v1.0.0`, { yes: true, signer: KEY.pub });

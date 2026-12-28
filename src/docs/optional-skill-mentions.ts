@@ -42,7 +42,7 @@ function mentionPattern(names: string[]): RegExp {
       `\\b${word}\\s+skill\\b`,
     );
   }
-  return new RegExp(patterns.join("|"), "i");
+  return new RegExp(patterns.join("|"), "gi");
 }
 
 const FALLBACK = /\b(?:if|when)\b[^.|]{0,60}\binstalled\b/i;
@@ -72,12 +72,13 @@ export function bareMentions(text: string, mention = mentionPattern(OPTIONAL_SKI
     if (REPO_CONDITION.test(block.text)) return [];
     let offset = 0;
     return block.text.split(/(?<=[.!?;])(?=\s)/).flatMap((sentence) => {
-      const match = mention.exec(sentence);
       const start = offset;
       offset += sentence.length;
-      if (!match || FALLBACK.test(sentence)) return [];
-      const line = block.line + block.text.slice(0, start + match.index).split("\n").length - 1;
-      return [{ line, text: match[0] }];
+      if (FALLBACK.test(sentence)) return [];
+      return Array.from(sentence.matchAll(mention), (match) => {
+        const line = block.line + block.text.slice(0, start + match.index).split("\n").length - 1;
+        return { line, text: match[0] };
+      });
     });
   });
 }

@@ -313,6 +313,19 @@ esac
     expect(calls.indexOf("config set autoRepair on")).toBeLessThan(calls.indexOf("init "));
   });
 
+  it("a repeat run keeps an earlier no to the repair job, and --auto-repair undoes it", () => {
+    const { home, log, run } = sandbox();
+    const state = join(home, ".config", "agentbrew", "state.yaml");
+    mkdirSync(dirname(state), { recursive: true });
+    writeFileSync(state, "autoRepair: 'off'\n");
+    const result = run("run", "--yes");
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(readFileSync(log, "utf-8")).not.toContain("config set autoRepair");
+    writeFileSync(state, "autoRepair: 'off'\n");
+    expect(run("run", "--yes", "--auto-repair").status).toBe(0);
+    expect(readFileSync(log, "utf-8")).toContain("config set autoRepair on");
+  });
+
   it("restores the exact previous settings by itself when verification fails", () => {
     const { home, log, run } = sandbox("lint");
     const result = run("run", "--yes");
@@ -471,6 +484,7 @@ if [ "$1" = clone ]; then
     mkdir -p "$3/$(dirname "$f")" && cp "$f" "$3/$f"
   done
 fi
+[ "$3" = pull ] && echo 'echo NEW-RELEASE' >> "$2/scripts/install.sh"
 exit 0
 `,
     );
@@ -479,6 +493,8 @@ exit 0
       const result = spawnSync("bash", ["-c", line], { env, encoding: "utf-8" });
       expect(result.status, `${paste} paste: ${result.stdout}${result.stderr}`).toBe(0);
       expect(result.stdout).toContain("agentbrew is installed");
+      // Only the second paste pulls, and it runs what the pull brought.
+      expect(result.stdout.includes("NEW-RELEASE"), `${paste} paste`).toBe(paste === "second");
     }
   });
 
@@ -495,20 +511,33 @@ exit 0
     expect(result.stdout).not.toContain("Critical error");
   });
 
-  it("installs when an override puts agent files outside HOME, and names them", () => {
-    const { root, env, runEnv } = sandbox();
-    const result = runEnv({ ...env, CLAUDE_CONFIG_DIR: join(root, "elsewhere") }, "run", "--yes");
-    expect(result.status, result.stdout).toBe(0);
-    expect(result.stdout).toContain(`check it by hand: ${join(root, "elsewhere", "settings.json")}`);
+  /** A Claude folder outside HOME, with settings of the person's own. */
+  function claudeOutsideHome(failOn?: "lint") {
+    const onInit = 'echo changed > "$CLAUDE_CONFIG_DIR/settings.json"; echo new > "$CLAUDE_CONFIG_DIR/CLAUDE.md"';
+    const box = sandbox(failOn, onInit);
+    const outside = join(box.root, "elsewhere");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "settings.json"), "original\n");
+    const run = (...args: string[]) => box.runEnv({ ...box.env, CLAUDE_CONFIG_DIR: outside }, ...args);
+    return { run, outside };
+  }
+
+  it("a failed install restores agent files that an override puts outside HOME", () => {
+    const { run, outside } = claudeOutsideHome("lint");
+    const result = run("run", "--yes");
+    expect(result.status, result.stdout).toBe(1);
+    expect(result.stdout).toContain("back to how it was");
+    expect(readFileSync(join(outside, "settings.json"), "utf-8")).toBe("original\n");
+    expect(existsSync(join(outside, "CLAUDE.md"))).toBe(false);
   });
 
-  it("does not say 'back to how it was' when an override puts agent files outside HOME", () => {
-    const { root, env, runEnv } = sandbox("lint");
-    const result = runEnv({ ...env, CLAUDE_CONFIG_DIR: join(root, "elsewhere") }, "run", "--yes");
-    expect(result.status).toBe(1);
-    expect(result.stdout).toContain("Critical error during verification");
-    expect(result.stdout).toContain(`check it by hand: ${join(root, "elsewhere", "settings.json")}`);
-    expect(result.stdout).not.toContain("back to how it was");
+  it("`restore` also undoes a finished install outside HOME", () => {
+    const { run, outside } = claudeOutsideHome();
+    expect(run("run", "--yes").status).toBe(0);
+    const restored = run("restore");
+    expect(restored.status, restored.stdout + restored.stderr).toBe(0);
+    expect(readFileSync(join(outside, "settings.json"), "utf-8")).toBe("original\n");
+    expect(existsSync(join(outside, "CLAUDE.md"))).toBe(false);
   });
 
   it("a restore brings back the content behind a linked file, folder and parent folder", () => {

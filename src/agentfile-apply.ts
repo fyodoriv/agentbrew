@@ -27,7 +27,7 @@ import { MEMORY_MANAGED_SERVER_NAME } from "./memory/constants.js";
 import { ensureMemoryMcpServer, mergeMemoryPackPaths } from "./memory/enable.js";
 import { resolveMemoryPackPaths } from "./memory/pack-paths.js";
 import { SHARED_RULES_PATH } from "./paths.js";
-import { stripRulesDuplicatingExisting } from "./rules-hygiene.js";
+import { dedupeAgentfileRulesBlocks, stripRulesDuplicatingExisting } from "./rules-hygiene.js";
 import { offSkillKeys } from "./skills-off.js";
 import {
   backsHandInstalledSkill,
@@ -37,11 +37,10 @@ import {
 import { loadState, saveState } from "./state.js";
 import { indexOfMarkerAtLineStart } from "./sync/marker-utils.js";
 import {
-  compactSharedLines,
   hashAgentfileRuleBody,
-  type RuleState,
+  reapplyRuleOwners,
   recordMemoryPackOwners,
-  restoreSharedLines,
+  ruleHashes,
 } from "./sync/stale-agentfile-artifacts.js";
 import type { AgentBrewState, ManagedHook, McpServer } from "./types.js";
 import { ICON_SUCCESS } from "./ui/output.js";
@@ -345,11 +344,9 @@ export function mergeRulesIntoSharedContent(
   existing: string,
   rulesContent: string,
   sourceId: string,
-  state: RuleState = {},
 ): { content: string; changed: boolean } {
-  const expanded = restoreSharedLines(state, existing);
-  const merged = replaceRuleBlock(expanded, rulesContent, sourceId);
-  const content = compactSharedLines(state, existing, merged);
+  const merged = dedupeAgentfileRulesBlocks(replaceRuleBlock(existing, rulesContent, sourceId));
+  const content = merged.removed.length ? `${merged.content.trimEnd()}\n` : merged.content;
   return { content, changed: content !== existing };
 }
 
@@ -415,14 +412,13 @@ function mergeAgentfileRules(
   const rulesPath = expandHome(SHARED_RULES_PATH);
   const existing = existsSync(rulesPath) ? readFileSync(rulesPath, "utf-8") : "";
   const id = agentfileRulesSourceId(baseDir);
-  const { content, changed } = mergeRulesIntoSharedContent(existing, rulesContent, id, state);
-  if (content.includes(`<!-- agentfile-rules: ${id} -->`)) {
+  const merged = mergeRulesIntoSharedContent(existing, rulesContent, id);
+  const content = merged.changed ? reapplyRuleOwners(state, existing, merged.content, id) : existing;
+  if (rulesContent) {
     state.agentfileRuleOwners = { ...state.agentfileRuleOwners, [id]: resolve(baseDir) };
-    const bodyStart = content.indexOf(`<!-- agentfile-rules: ${id} -->`) + `<!-- agentfile-rules: ${id} -->`.length;
-    const bodyEnd = content.indexOf(`<!-- /agentfile-rules: ${id} -->`, bodyStart);
     state.agentfileRuleHashes = {
       ...state.agentfileRuleHashes,
-      [id]: hashAgentfileRuleBody(content.slice(bodyStart, bodyEnd)),
+      [id]: ruleHashes(content).get(id) ?? hashAgentfileRuleBody(""),
     };
     const isFile = directoryOrPath.endsWith(".yaml") || directoryOrPath.endsWith(".yml");
     const file = resolve(isFile ? directoryOrPath : standardAgentfilePath(directoryOrPath));
@@ -431,7 +427,7 @@ function mergeAgentfileRules(
   } else {
     delete state.agentfileRuleSources?.[id];
   }
-  if (!changed) return false;
+  if (content === existing) return false;
   if (dryRun) return true;
 
   writeFileAtomicSync(rulesPath, content, "utf-8");
@@ -887,16 +883,15 @@ export function applyAgentfile(
     : [];
   const { skillDirsChanged, commandDirs, agentDirs, skillsToInstall, requestedSkills } =
     prepareSelectedAgentfileDirectories(agentfile, state, baseDir, pruneOwnedDirs, options);
-  const ruleOwnership = () =>
-    JSON.stringify([
-      state.agentfileRuleOwners,
-      state.agentfileRuleHashes,
-      state.agentfileRuleRefs,
-      state.agentfileRuleSources,
-    ]);
-  const previousRuleOwners = ruleOwnership();
+  const previousRuleOwners = JSON.stringify([
+    state.agentfileRuleOwners,
+    state.agentfileRuleHashes,
+    state.agentfileRuleSources,
+  ]);
   const rulesUpdated = rulesSelected && mergeAgentfileRules(agentfile, baseDir, dryRun, state, directoryOrPath);
-  const ruleOwnersChanged = previousRuleOwners !== ruleOwnership();
+  const ruleOwnersChanged =
+    previousRuleOwners !==
+    JSON.stringify([state.agentfileRuleOwners, state.agentfileRuleHashes, state.agentfileRuleSources]);
   const excludedAgents = mergeAgentfileExcludeAgents(agentfile, state);
   const workStepsChanged = !options?.scopeAgentfileContent && dropLegacyWorkSteps(state);
   const aiderReadSkillsUpdated =

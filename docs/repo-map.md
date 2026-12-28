@@ -96,8 +96,8 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       managedMcpServers and honor `--no-prune`.
 Agentfile rules                  →  agentfile-apply.ts           →  Merge and cleanup use the same whole-rule check in
                                                                       rules-hygiene.ts. Only the first copy ships.
-                                                                      state.yaml records omitted line positions and hashes
-                                                                      so another owner retains the rule after removal.
+                                                                      After a change, replay unchanged Agentfiles in block
+                                                                      order. Skip missing sources and hand-edited blocks.
 shared-rules.md                  →  rules-sync.ts                →  Managed section written by agentbrew. Agents in
                                                                       `HEADED_RULE_AGENTS` (native-rules.ts) get a heading.
                                                                       Status checks the same writer.

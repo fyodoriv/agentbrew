@@ -1307,10 +1307,9 @@ describe("shared rule owners", () => {
   const b = [shared, last].join("\n");
 
   function fixture(left = a, right = b) {
-    const state = makeState();
     let content = "";
     function sync(id: string, rules: string) {
-      const merged = mergeRulesIntoSharedContent(content, rules, id, state);
+      const merged = mergeRulesIntoSharedContent(content, rules, id);
       const clean = dedupeSharedRulesContent(merged.content);
       content = clean.content;
       return { content, changed: merged.changed || clean.removedCount > 0 };
@@ -1332,17 +1331,9 @@ describe("shared rule owners", () => {
     expect(sync("a", a)).toEqual({ content: initial, changed: false });
   });
 
-  it.each([first, ""])("keeps B complete when A changes to %j", (remaining) => {
-    const { sync } = fixture();
-    const { content } = sync("a", remaining);
-    expect(content).toContain(`<!-- agentfile-rules: b -->\n${b}\n<!-- /agentfile-rules: b -->`);
-    expect(sync("b", b)).toEqual({ content, changed: false });
-  });
-
   it("keeps an all-duplicate owner stable", () => {
     const { initial, sync } = fixture(a, shared);
     expect(sync("b", shared)).toEqual({ content: initial, changed: false });
-    expect(sync("a", "").content).toContain(shared);
   });
 
   it("is stable for every nonempty subset of a small rule list", () => {

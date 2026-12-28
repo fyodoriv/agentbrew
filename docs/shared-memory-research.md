@@ -275,7 +275,8 @@ read. If one does, the command exits 1 and nothing changes. If another writer ho
 for more than 10 s, the command exits 1 with `memory database is busy; nothing
 changed; backup kept at <path>; retry`. Upstream has no tool to edit metadata for many records, so this is a
 direct database update inside the protected-backup path. Daily backup rotation
-keeps only the newest few, so copy the repair backup if you want to keep it.
+keeps the newest few (and older copies with more active rows), so copy the repair
+backup if you want to keep it.
 
 The scan covers every memory type. Upstream's profile reads only some types,
 so a record of another type is listed even when it cannot fail the profile.

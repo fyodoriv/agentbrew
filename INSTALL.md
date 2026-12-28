@@ -50,6 +50,14 @@ Show the person the output in your own short words:
 - that a backup is made first and restored by itself on a critical error,
 - how to undo later (`bash <DIR>/scripts/install.sh restore`).
 
+The backup holds each file and folder that the agent definitions
+(`src/core/agents.yaml`) name, the shell rc files and agentbrew's own files. For a link it holds the link and the
+content behind it. A
+restore moves what it replaces, files made after the backup included, into the
+backup folder; it does not delete them. Only your user can read the backup
+folders. It names each path it does not cover (an override such as
+`CLAUDE_CONFIG_DIR` can put one outside the home folder).
+
 If the plan lists a missing tool, help install it first, then show the plan
 again. For an old Node.js, the plan names the version it found and one
 upgrade command for the version manager in use (Volta, fnm, nvm, mise, or

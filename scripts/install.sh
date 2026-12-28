@@ -31,13 +31,11 @@ BIN_DIR="${AGENTBREW_INSTALL_BIN_DIR:-$HOME/.local/bin}"
 # The CLI that setup/heal/verify call. Tests point this at a stub.
 AGENTBREW_CMD="${AGENTBREW_INSTALL_CLI:-$REPO_DIR/dist/cli.js}"
 
-# Everything agentbrew setup may write. Paths are relative to $HOME.
-BACKUP_PATHS=(
-  .claude/settings.json .claude/CLAUDE.md .claude/skills .claude/commands
-  .config/opencode/commands .gemini/commands .config/amp/commands .firebender/commands
-  .claude/agents .claude/codeassist .claude.json
-  .codex/AGENTS.md .codex/config.toml .codex/skills
-  .config/agentbrew .gemini/settings.json .gemini/GEMINI.md
+# What agentbrew writes that no agent definition names. Relative to $HOME.
+# The files of each agent come from src/core/agents.yaml (see agent_paths).
+EXTRA_PATHS=(
+  .claude/codeassist .claude/plugins/installed_plugins.json .claude/plugins/known_marketplaces.json
+  .config/agentbrew .config/mcpm .config/opencode/plugin .aider.conf.yml
   .zshrc .bashrc .bash_profile .config/fish/config.fish
   .local/bin/agentbrew
 )
@@ -156,7 +154,7 @@ cmd_plan() {
   say "  - A network connection (npm and GitHub)."
   step "What will happen"
   say "  1. Back up your current agent settings to $BACKUP_ROOT/<time>/"
-  say "     (Claude Code, Codex, Gemini settings, skills, rules; shell rc files)."
+  say "     (the settings, skills and rules of every supported agent; shell rc files)."
   say "  2. Build agentbrew in $REPO_DIR (npm ci, npm run build)."
   say "  3. Link the 'agentbrew' command into $BIN_DIR."
   say "  4. Run 'agentbrew init': detect your agents, install the recommended skills,"
@@ -192,19 +190,141 @@ cmd_plan() {
 }
 
 # Backup ids are timestamps, so the glob's sort order is oldest first.
+# A second backup in one second ends in -02, -03. Sort the bare names: a glob
+# with a trailing slash puts "<time>-02/" before "<time>/".
 latest_backup() {
-  local d last=""
-  for d in "$BACKUP_ROOT"/*/; do [ -d "$d" ] && last="$(basename "$d")"; done
-  printf '%s' "$last"
+  local d
+  for d in "$BACKUP_ROOT"/*/; do [ -d "$d" ] && basename "$d"; done | LC_ALL=C sort | tail -n 1
+}
+
+# Each file and folder that the agent definitions name, relative to $HOME. Plain
+# awk: the backup runs before the build, so node modules may not exist yet.
+agent_paths() {
+  local code=".config/Code/User"
+  [ "$(uname -s)" = Darwin ] && code="Library/Application Support/Code/User"
+  awk -v code="$code" '
+    /^ *(skillsDir|rulesFile|commandsDir|agentsDir|hooksFile|mcpConfig|file): +~\// {
+      sub(/^ *[A-Za-z]+: +~\//, ""); sub(/ +#.*$/, ""); print
+    }
+    /^ *extensionId:/ { ext = $2 }
+    /^ *filename:/ { print code "/globalStorage/" ext "/settings/" $2 }
+    /^ *mcpConfigVscodeMcp: *true/ { print code "/mcp.json" }
+  ' "$REPO_DIR/src/core/agents.yaml"
+}
+
+# Where an env override of src/core/agents.ts moves a definition path to.
+# Fails when no override applies.
+override_path() {
+  local base="" rest=""
+  case "$1" in
+    .claude/*) base="${CLAUDE_CONFIG_DIR:-}"; rest="${1#.claude}" ;;
+    .copilot/*) base="${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/copilot}"; rest="${1#.copilot}" ;;
+  esac
+  case "$base" in /*) printf '%s%s\n' "$base" "$rest" ;; *) return 1 ;; esac
+}
+
+# All paths to back up, relative to $HOME. A path that an override moves out of
+# $HOME is printed as an absolute path: the backup cannot hold it.
+backup_paths() {
+  local rel moved home orca="Library/Application Support/orca"
+  {
+    agent_paths
+    printf '%s\n' "${EXTRA_PATHS[@]}"
+  } | while IFS= read -r rel; do
+    printf '%s\n' "$rel"
+    if moved="$(override_path "$rel")"; then printf '%s\n' "${moved#"$HOME"/}"; fi
+    # Orca keeps more Codex homes; sync writes the Codex files into each one.
+    case "$rel" in
+      .codex/*)
+        for home in "$HOME/$orca/codex-runtime-home/home" "$HOME/$orca/codex-accounts"/*/home; do
+          [ -d "$home" ] && printf '%s/%s\n' "${home#"$HOME"/}" "${rel#.codex/}"
+        done
+        ;;
+    esac
+  done | awk '!seen[$0]++'
+}
+
+# The path that a chain of links ends at. It can be a path with no file yet.
+link_end() {
+  local path="$1" next hops=0
+  while [ -L "$path" ]; do
+    hops=$((hops + 1))
+    [ "$hops" -le 40 ] || return 1
+    next="$(readlink "$path")" || return 1
+    case "$next" in /*) path="$next" ;; *) path="$(dirname "$path")/$next" ;; esac
+  done
+  printf '%s' "$path"
+}
+
+# A linked folder that holds $HOME, the backups or this clone is too wide to
+# copy and to put back.
+holds_more_than_settings() {
+  local target inner
+  target="$(cd -P "$1" && pwd -P)" || return 0
+  for inner in "$HOME" "$BACKUP_ROOT" "$REPO_DIR"; do
+    inner="$(cd -P "$inner" && pwd -P)" || return 0
+    case "$inner/" in "${target%/}"/*) return 0 ;; esac
+  done
+  return 1
+}
+
+# tar keeps a link as a link, but a change goes into the file behind it. Keep a
+# copy of that file or folder too: one "kind number target" line in links.txt.
+backup_link_target() {
+  local dir="$1" rel="$2" n="$3" target
+  if ! target="$(link_end "$HOME/$rel")"; then
+    printf '%s\n' "$HOME/$rel" >> "$dir/uncovered.txt"
+  elif [ ! -e "$target" ]; then
+    printf 'none\t%s\t%s\n' "$n" "$target" >> "$dir/links.txt"
+  elif [ -d "$target" ] && holds_more_than_settings "$target"; then
+    printf '%s\n' "$target" >> "$dir/uncovered.txt"
+  elif [ -d "$target" ]; then
+    cp -Rp "$target" "$dir/targets/$n" && printf 'dir\t%s\t%s\n' "$n" "$target" >> "$dir/links.txt"
+  else
+    cp -p "$target" "$dir/targets/$n" && printf 'file\t%s\t%s\n' "$n" "$target" >> "$dir/links.txt"
+  fi
+}
+
+# Put back the content behind each link. What is there now moves to folder $2
+# first, except a file: it is written in place.
+restore_link_targets() {
+  local dir="$1" aside="$2" kind n target
+  [ -f "$dir/links.txt" ] || return 0
+  while IFS=$'\t' read -r kind n target; do
+    if [ "$kind" = file ] && [ ! -d "$target" ]; then
+      cmp -s "$dir/targets/$n" "$target" && continue
+      mkdir -p "$(dirname "$target")" && cp -p "$dir/targets/$n" "$target" || return 1
+      continue
+    fi
+    if [ -e "$target" ] || [ -L "$target" ]; then
+      mkdir -p "$aside/link-targets" && mv "$target" "$aside/link-targets/$n" || return 1
+    fi
+    case "$kind" in
+      file) cp -p "$dir/targets/$n" "$target" || return 1 ;;
+      dir) cp -Rp "$dir/targets/$n" "$target" || return 1 ;;
+    esac
+  done < "$dir/links.txt"
 }
 
 do_backup() {
-  local id dir rel plist existing=()
-  id="$(date +%Y%m%d-%H%M%S)"
-  dir="$BACKUP_ROOT/$id"
-  mkdir -p "$dir" || return 1
+  local id base dir rel plist existing=() all=() links=0 count=1
+  # The backup holds settings that can have tokens: only the user may read it.
+  mkdir -p "$BACKUP_ROOT" && chmod 700 "$BACKUP_ROOT" || return 1
+  base="$(date +%Y%m%d-%H%M%S)"
+  id="$base"
+  # Never write into a backup that is there already.
+  until dir="$BACKUP_ROOT/$id" && mkdir -m 700 "$dir" 2>/dev/null; do
+    [ -e "$dir" ] || return 1
+    count=$((count + 1))
+    id="$base-$(printf '%02d' "$count")"
+  done
   : > "$dir/absent.txt"
-  for rel in "${BACKUP_PATHS[@]}"; do
+  : > "$dir/uncovered.txt"
+  while IFS= read -r rel; do all+=("$rel"); done < <(backup_paths)
+  # A list without the agent files would call a partial backup a full one.
+  [ -n "$(agent_paths)" ] || return 1
+  for rel in "${all[@]}"; do
+    case "$rel" in /*) printf '%s\n' "$rel" >> "$dir/uncovered.txt"; continue ;; esac
     if [ -e "$HOME/$rel" ] || [ -L "$HOME/$rel" ]; then existing+=("$rel"); else printf '%s\n' "$rel" >> "$dir/absent.txt"; fi
   done
   if [ -d "$LAUNCH_AGENTS_DIR" ]; then
@@ -214,6 +334,14 @@ do_backup() {
     done
     while IFS= read -r rel; do [ -n "$rel" ] && existing+=("$rel"); done < "$dir/launchagents.txt"
   fi
+  : > "$dir/links.txt"
+  mkdir -p "$dir/targets" || return 1
+  for rel in ${existing[@]+"${existing[@]}"}; do
+    # The launcher is a link to a build, not to a setting.
+    [ -L "$HOME/$rel" ] && [ "$rel" != .local/bin/agentbrew ] || continue
+    links=$((links + 1))
+    backup_link_target "$dir" "$rel" "$links" || return 1
+  done
   if [ "${#existing[@]}" -gt 0 ]; then
     (cd "$HOME" && tar -czf "$dir/files.tar.gz" "${existing[@]}") || return 1
   else
@@ -223,6 +351,21 @@ do_backup() {
   printf 'created=%s\nrepo=%s\n' "$id" "$REPO_DIR" > "$dir/manifest.txt"
   BACKUP_ID="$id"
   say "  ✓ Backed up ${#existing[@]} item(s) to $dir"
+  name_uncovered "$dir"
+}
+
+# Name each path the backup does not hold. Fails when there is one.
+name_uncovered() {
+  local path
+  [ -s "$1/uncovered.txt" ] || return 0
+  while IFS= read -r path; do say "  ! Not covered by the backup, check it by hand: $path"; done < "$1/uncovered.txt"
+  return 1
+}
+
+# Move $HOME/$1 into folder $2: a restore must not destroy what was made after the backup.
+set_aside() {
+  [ -e "$HOME/$1" ] || [ -L "$HOME/$1" ] || return 0
+  mkdir -p "$2/$(dirname "$1")" && mv "$HOME/$1" "$2/$1"
 }
 
 # The account's home folder from the user directory. On macOS this lookup goes
@@ -265,19 +408,28 @@ do_restore() {
       fi
     done
   fi
-  # Remove what did not exist before, then put back what did.
+  # Move away what did not exist before, then put back what did.
+  local aside
+  aside="$dir/set-aside/$(date +%s)-$$"
   while IFS= read -r rel; do
-    [ -n "$rel" ] && rm -rf "${HOME:?}/$rel"
+    [ -z "$rel" ] || set_aside "$rel" "$aside" || return 1
   done < "$dir/absent.txt"
   if [ "$preserve_launcher" = 1 ]; then
     exclude=(--exclude .local/bin/agentbrew)
   fi
   while IFS= read -r rel; do
     if [ "$preserve_launcher" = 1 ] && [ "$rel" = .local/bin/agentbrew ]; then continue; fi
-    [ -n "$rel" ] && rm -rf "${HOME:?}/$rel"
+    # A folder can hold files made after the backup: move it, never delete it.
+    [ -z "$rel" ] || set_aside "$rel" "$aside" || return 1
   done < "$dir/present.txt"
-  (cd "$HOME" && tar ${exclude[@]+"${exclude[@]}"} -xzf "$dir/files.tar.gz") || return 1
+  # -P: a parent folder can be a link (~/.claude in a dotfiles repo). Without it
+  # tar refuses to write through the link, after the files are already removed.
+  (cd "$HOME" && tar ${exclude[@]+"${exclude[@]}"} -xPzf "$dir/files.tar.gz") || return 1
+  restore_link_targets "$dir" "$aside" || return 1
   say "  ✓ Restored your settings from backup $id"
+  [ ! -d "$aside" ] || say "  - What the restore replaced, new files included, was moved to $aside"
+  RESTORE_COMPLETE=1
+  name_uncovered "$dir" || RESTORE_COMPLETE=0
 }
 
 # ── Install receipt (state-dir scope; kept until the user deletes it) ─────
@@ -388,7 +540,11 @@ critical() {
   say ""
   say "✗ Critical error during $1. Restoring your previous settings..."
   if do_restore "$BACKUP_ID" "${2:-0}"; then
-    say "Your machine is back to how it was before the install."
+    if [ "$RESTORE_COMPLETE" -eq 1 ]; then
+      say "Your machine is back to how it was before the install."
+    else
+      say "The backed-up files are restored. The paths named above are not in the backup."
+    fi
   else
     say "Automatic restore failed. Restore by hand: bash $REPO_DIR/scripts/install.sh restore $BACKUP_ID"
   fi

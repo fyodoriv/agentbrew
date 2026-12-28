@@ -314,7 +314,7 @@ describe("registerInstallCommand", () => {
           command: "npx",
           args: ["-y", "@modelcontextprotocol/server-github"],
         }),
-        { create: true },
+        { create: true, replace: true },
       );
       expect(mockAutoSync).toHaveBeenCalledOnce();
     });
@@ -350,6 +350,7 @@ describe("registerInstallCommand", () => {
           command: "npx",
           args: ["-y", "@my/mcp-server"],
         }),
+        { replace: true },
       );
       expect(mockAddMcpServer).not.toHaveBeenCalled();
     });
@@ -382,7 +383,7 @@ describe("registerInstallCommand", () => {
       expect(mockAddToAgentfile).toHaveBeenCalledWith(
         "/fake/config/agentbrew",
         expect.objectContaining({ args: ["-y", "pkg"] }),
-        { create: true },
+        { create: true, replace: true },
       );
     });
 
@@ -548,7 +549,7 @@ describe("registerInstallCommand", () => {
       expect(mockAddToAgentfile).toHaveBeenCalledWith(
         "/fake/config/agentbrew",
         expect.objectContaining({ name: "srv", command: "npx" }),
-        { create: true },
+        { create: true, replace: true },
       );
     });
 
@@ -683,6 +684,7 @@ describe("registerInstallCommand", () => {
           command: "npx",
           args: ["@my/mcp-pkg"],
         }),
+        { replace: true },
       );
       expect(mockAddMcpServer).not.toHaveBeenCalled();
     });

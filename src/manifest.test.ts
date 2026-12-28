@@ -206,6 +206,45 @@ describe("the records survive a damaged or stopped sync (#3051)", () => {
     rmSync(stored);
   });
 
+  it("never saves over a manifest that was damaged after the load, and names it", () => {
+    mkdirSync(dirname(stored), { recursive: true });
+    saveManifest({ hashes: { "/other": "kept" } });
+    const loaded = loadManifest();
+    writeFileSync(stored, '{"hashes": {"a"');
+
+    for (const manifest of [loaded, { hashes: {} }]) expect(() => saveManifest(manifest)).toThrow(stored);
+
+    expect(readFileSync(stored, "utf-8")).toBe('{"hashes": {"a"');
+    rmSync(stored);
+  });
+
+  it("keeps a removal of a file that the same run wrote", () => {
+    const path = join(testDir, "written-then-removed.md");
+    const manifest = loadManifest();
+
+    writeIfChanged(path, "deployed", manifest);
+    removeFromManifest(path, manifest);
+    saveManifest(manifest);
+
+    expect(loadManifest().hashes).not.toHaveProperty([path]);
+    rmSync(stored);
+  });
+
+  it("takes a list of records from the run that changed it, without copies", () => {
+    saveManifest({ hashes: {}, mcpmBridgeFailed: [{ server: "a", clients: ["x"] }] });
+    const manifest = loadManifest();
+    const failed = [
+      { server: "a", clients: ["x"] },
+      { server: "b", clients: ["y"] },
+    ];
+    manifest.mcpmBridgeFailed = failed;
+
+    saveManifest(manifest);
+
+    expect(loadManifest().mcpmBridgeFailed).toEqual(failed);
+    rmSync(stored);
+  });
+
   it("records each hash on disk with its file, before the final save", () => {
     saveManifest({ hashes: { "/other": "kept" } });
     const path = join(testDir, "written.md");

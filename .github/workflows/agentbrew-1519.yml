@@ -1,0 +1,18 @@
+name: Goal Stop regression
+on:
+  push:
+    branches: [fix/1519-goal-stop]
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: bash hooks/checks/goal-wait-needs-background.test.sh
+      - if: always()
+        run: bash hooks/checks/goal-retro-before-stop.test.sh
+      - if: always()
+        run: bash hooks/checks/goal-judges-before-stop.test.sh giveup2

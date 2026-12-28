@@ -1209,9 +1209,11 @@ expect "each Stop parses the full transcript once" 1 "$(wc -l <"$ROOT/jq-count.l
 # Split from group_giveup so the groups finish in about the same time (issue #1410).
 group_giveup2() {
 goal giveup "- Goal result: met (3/3 met)"; panel giveup 9 5 9
-for i in 1 2 3 4 5; do expect "give-up block $i" 2 "$(run giveup)"; done
-expect "sixth Stop allows after downgrading" 0 "$(run giveup)"
-check "give-up rewrites the claim to partly met" grep -q '^Goal result: partly met (judge consensus not reached: jb scored 5/10' "$RUN_GOAL_STATE_DIR/giveup.retro.md"
+expect "missing consensus blocks" 2 "$(run giveup)"
+printf 'changed\n' >>"$ROOT/work-giveup/new.txt"
+expect "changed judged files get a fresh reminder" 2 "$(run giveup)"
+expect "unchanged Stop allows after downgrading" 0 "$(run giveup)"
+check "give-up rewrites the claim to partly met" grep -q '^Goal result: partly met (judge consensus not reached:' "$RUN_GOAL_STATE_DIR/giveup.retro.md"
 check "give-up resets the block counter" test ! -e "$RUN_GOAL_STATE_DIR/giveup.judgeblocks"
 expect "a downgraded goal keeps passing" 0 "$(run giveup)"
 # A give-up reason cut at 300 characters inside a bracket must not read as a

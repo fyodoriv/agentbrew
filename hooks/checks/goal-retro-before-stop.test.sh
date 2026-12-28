@@ -109,11 +109,21 @@ expect "listing the new skill allows again" 0 "$(run s1)"
 touch "$RUN_GOAL_STATE_DIR/s2.contract.md"
 printf -- '- run-goal: task run-goal-eval-123, write failed: read-only file system\n' >"$RUN_GOAL_STATE_DIR/s2.retro.md"
 expect "skill read via SKILL.md must be listed" 2 "$(run s2)"
-expect "second block" 2 "$(run s2)"
-expect "third block" 2 "$(run s2)"
-expect "gives up after three blocks" 0 "$(run s2)"
+expect "unchanged missing skill allows" 0 "$(run s2)"
+printf 'Updated scope\n' >>"$RUN_GOAL_STATE_DIR/s2.contract.md"
+expect "changed contract gets a fresh reminder" 2 "$(run s2)"
+expect "same contract allows again" 0 "$(run s2)"
 expect "contract kept after giving up" 1 "$(has s2.contract.md)"
 expect "stays given up on the next Stop" 0 "$(run s2)"
+
+touch "$RUN_GOAL_STATE_DIR/guard.contract.md"
+refusal() {
+  printf -- '- write-changelog: fixed, commit 4a0ac04\n- run-goal: task %s, write not attempted: %s\n' "$1" "$2" >"$RUN_GOAL_STATE_DIR/guard.retro.md"
+  run guard
+}
+expect "rule without issue link blocks" 2 "$(refusal abc 'owner prohibits writes')"
+expect "empty rule blocks" 2 "$(refusal https://github.com/example/project/issues/42 '')"
+expect "issue and refusal allow without trying the write" 0 "$(refusal https://github.com/example/project/issues/42 'owner prohibits writes')"
 
 # Issue #305: a goal that waits on background workers ends turns mid-goal.
 # The retro belongs at the end, so the hook must not block while a launched
@@ -398,7 +408,7 @@ expect "blocked goal with full closeout allows" 0 "$(run close5)"
 touch "$RUN_GOAL_STATE_DIR/close6.contract.md"
 for _ in 1 2 3; do run close6 >/dev/null; done
 printf -- '%b' "${SKILLS_OK}Goal result: met\n" >"$RUN_GOAL_STATE_DIR/close6.retro.md"
-expect "closeout gives up after three blocks like the skills check" 0 "$(run close6)"
+expect "closeout same contract allows again like the skills check" 0 "$(run close6)"
 TX="$TX_SAVE"
 
 # Issue #2120: the host ends a native goal with a goal_status row (met or

@@ -330,6 +330,23 @@ check "attached repo selector before pr create (#1842)" 0 "gh --repo=o/r pr crea
 check "repo selector with a real detach (#1842)" 2 "gh --repo=o/r pr create --title 'Build & test' --body-file body.md &" false
 check "repo selector before clone with git options (#1842)" 2 "gh -R o/r repo clone o/r -- --upload-pack='sleep 1 &'" false
 check "quoted ampersand next to a substitution ok (#1432)" 0 'echo "$(pwd) a & b" | sed "s/a & b/x/"' false
+# Git commands that only move, remove, name or download take a quoted `&` as text (#3076).
+check "git mv of a name with an ampersand ok" 0 'git mv "docs/Q&A.md" docs/qa.md' false
+check "git rm of a name with an ampersand ok" 0 'git rm "docs/Q&A.md"' false
+check "git config user.name with an ampersand ok" 0 'git config user.name "Smith & Sons"' false
+check "git config --global user.email with an ampersand ok" 0 'git config --global user.email "a&b@example.com"' false
+check "git clone of a URL with a query ok" 0 'git clone "https://example.com/r.git?a=1&b=2"' false
+check "git clone with a depth and a query URL ok" 0 'git clone --depth 1 "https://example.com/r.git?a=1&b=2" dir' false
+check "git mv with a real detach" 2 'git mv "a&b" c &' false
+check "git mv inside sh -c with a real detach" 2 "sh -c 'git mv a b; sleep 1 &'" false
+check "git config program key with a detach" 2 "git config core.editor 'sleep 1 &'" false
+check "git config ssh command with a detach" 2 "git config --global core.sshCommand 'sleep 1 &'" false
+check "git config unknown form stays blocked" 2 "git config --file f user.name 'a & b'" false
+check "git clone upload-pack stays blocked" 2 "git clone --upload-pack='sleep 1 &' /tmp/r" false
+check "git clone short upload-pack stays blocked" 2 "git clone -u 'sleep 1 &' /tmp/r" false
+check "git clone config stays blocked" 2 "git clone -c core.sshCommand='sleep 1 &' u" false
+check "git clone ext transport stays blocked" 2 "git clone 'ext::sh -c sleep% 1% &'" false
+check "git clone URL with a shell tail stays blocked" 2 "git clone -u 'https://x;sleep 1 &' /tmp/r" false
 msg="$(jq -nc '{tool_name:"Bash",tool_input:{command:"tmux send-keys \u0027a & b\u0027"}}' | bash "$SCRIPT" 2>&1 >/dev/null)" || true
 case "$msg" in *"Write tool"*run_in_background*) ;; *) echo "FAIL a doubtful quoted ampersand names the fix (#1438)"; FAIL=1 ;; esac
 # A heredoc fed to a shell stays code next to another heredoc (#1863).

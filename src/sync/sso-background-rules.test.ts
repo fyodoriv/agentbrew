@@ -17,11 +17,13 @@ describe("templates/rules — SSO background parallel work", () => {
     { replies: [target], polls: 1, status: 0 },
     { replies: ["about:blank"], polls: 40, status: 1 },
     { replies: ["https://app.example.com.invalid/?next=app.example.com"], polls: 40, status: 1 },
-    { replies: ["empty-page", "login", "eval-error", target], polls: 4, status: 0 },
+    { replies: ["empty-page", "login", "eval-error", "no-marker", "error-text", target], polls: 6, status: 0 },
+    { replies: ["login"], polls: 40, status: 1 },
   ])("runs the watcher on $replies", ({ replies, polls, status }) => {
     const script = ssoBackground.split("```bash\n")[1].split("```")[0];
     const browser = `
       replies=("$@")
+      PATH=/missing
       i=0
       sleep() {
         [[ $1 == 3 ]] && (( ++i <= 40 )) || exit 99
@@ -36,15 +38,17 @@ describe("templates/rules — SSO background parallel work", () => {
             case "$reply" in
               failed) echo "$TARGET_URL"; return 1 ;;
               error) echo "browser error" ;;
-              empty-page|login|eval-error) echo "$TARGET_URL" ;;
+              empty-page|login|eval-error|no-marker|error-text) echo "$TARGET_URL" ;;
               *) echo "$reply" ;;
             esac ;;
           *"get title") echo App ;;
           *eval*)
             case "$reply" in
               empty-page) echo "" ;;
-              login) echo '<button>Sign in</button>' ;;
-              eval-error) return 1 ;;
+              login) echo '<main>Dashboard<button>Sign in</button></main>' ;;
+              eval-error) echo '<main>Dashboard</main>'; return 1 ;;
+              no-marker) echo '<main>Loading</main>' ;;
+              error-text) echo 'Dashboard unavailable' ;;
               *) echo '<main>Dashboard</main>' ;;
             esac ;;
         esac
@@ -52,7 +56,7 @@ describe("templates/rules — SSO background parallel work", () => {
       exec 3>&2
     `;
     const result = spawnSync("bash", ["-c", browser + script, "watch", ...replies], {
-      env: { PATH: process.env.PATH, TARGET_URL: target },
+      env: { PATH: process.env.PATH, TARGET_URL: target, TARGET_ORIGIN: new URL(target).origin, APP_MARKER: "Dashboard" },
       encoding: "utf8",
       timeout: 4000,
     });

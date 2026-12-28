@@ -622,6 +622,28 @@ gate_stop "a stalled gh blocks" 2 "$GATE" stall
 assert_exit_code "a stalled gh ends within the hook limit" 0 "$((SECONDS - started < 12 ? 0 : 1))"
 assert_exit_code "one gh call for one stalled repository" 1 "$(wc -l <"$GH_LOG" | tr -d ' ')"
 
+# Issue #3098 case 1: a passing test of any language with counted edits.
+for command in "swift test" "xcodebuild test -scheme App" "xcodebuild -scheme App test" \
+  "./gradlew test" "./gradlew clean :app:test" "mvn test" "mvn -q clean verify" "dotnet test" "rspec" \
+  "bundle exec rspec spec/a_spec.rb" "vendor/bin/phpunit" "phpunit" "sbt test" "ctest" \
+  "bun test" "deno test" "npx eslint src" "npx playwright test" "poetry run pytest" "tox" \
+  "ruff check ." "mypy src" "go vet ./..." "cargo nextest run" "npm run lint && npm test" \
+  "heavy-run npm run lint 2>&1 && heavy-run npm test"; do
+  check_result "$command passed" 0 "$command" test false "0 failures"
+  check_result "$command failed" 2 "$command" test true "Exit code 1"
+done
+for command in "echo passed" "npm test && echo passed" "echo passed && npm test" "npm run lint & npm test" \
+  "npm run lint && npm test || true" "npm run lint && npm test | tail -2" "npm test &&" \
+  "swift test list" "xcodebuild -list" "xcodebuild build" "./gradlew test -x test" "./gradlew help --task test" \
+  "mvn test -DskipTests" "dotnet test -t" "rspec -v" "phpunit --list-suites" "ctest -N" "tox -l" \
+  "ruff check --fix ." "npx eslint --fix src" "go vet -n ./..." "cargo nextest run --no-run" "deno test --no-run"; do
+  check_result "$command is not a check" 2 "$command" test false "passed"
+done
+printf '%s\n' "$EDIT_TS" >"$TMP/names.jsonl"
+printf '{"hook_event_name":"Stop","transcript_path":"%s"}' "$TMP/names.jsonl" | bash "$SCRIPT" >/dev/null 2>"$TMP/names.err"
+assert_exit_code "the block names what counts" 0 \
+  "$(grep -q 'swift test' "$TMP/names.err" && grep -q 'npm' "$TMP/names.err"; echo $?)"
+
 echo ""
 echo "verify-before-completion.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

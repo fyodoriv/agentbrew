@@ -33,18 +33,62 @@ def uv_flags:
   "(?:--(?:project|directory|python|extra|group|only-group|no-group|package|with|with-editable|with-requirements|env-file)|-p)" +
   "(?:\\s+|=)(?!-)[A-Za-z0-9_./~+@:,=%\\[\\]-]+))*";
 
-def local_gate:
+# A word that turns a run into a listing, a dry run, a fix or a skip of the tests.
+def unless_flag($flags): "(?![^\\n]*\\s(?:" + $flags + ")(?:[=\\s]|$))";
+
+# Every command that counts as a check: the one list. `name` is the text the
+# stop message prints (null when an earlier name covers the entry).
+def known_checks: [
+  {name: "npm/yarn/pnpm test or run test|verify|build|check|lint|typecheck|checkup",
+   re: "(?:npm|yarn|pnpm)\\s+(?:test|run\\s+(?:test|verify|build|check|lint|typecheck|checkup(?=\\s|$)))\\b"},
+  {name: "npx vitest|jest|tsc|biome, tsc --noEmit", re: "(?:npx\\s+(?:vitest|jest|tsc|biome)|tsc\\s+--noEmit)\\b"},
+  {name: "npx eslint",
+   re: ("npx\\s+eslint" + unless_flag("--fix|--init|--print-config|--env-info|--inspect-config") + "(?=\\s|$)")},
+  {name: "npx playwright test", re: "npx\\s+playwright\\s+test(?=\\s|$)"},
+  {name: "bun test, deno test", re: ("(?:bun|deno)" + unless_flag("--no-run") + "\\s+test(?=\\s|$)")},
+  {name: "pytest, python -m pytest|unittest", re: ("(?:pytest\\b|" + python_check + "(?=\\s|$))")},
+  {name: "poetry run or uv run pytest|ruff check",
+   re: ("uv\\s+run" + uv_flags + "\\s+(?:pytest|ruff\\s+check|pyright|" + python_check + "(?=\\s|$))\\b")},
+  {name: null,
+   re: ("poetry\\s+run\\s+(?:pytest|mypy|ruff\\s+check" + unless_flag("--fix|--fix-only") + "|" + python_check + ")(?=\\s|$)")},
+  {name: "tox",
+   re: ("tox" + unless_flag("-l|-a|--listenvs|--listenvs-all|--notest|--showconfig|list|config|quickstart|devenv") + "(?=\\s|$)")},
+  {name: "ruff check, mypy", re: ("(?:ruff\\s+check|mypy)" + unless_flag("--fix|--fix-only") + "(?=\\s|$)")},
+  {name: "go test, go vet", re: ("(?:go\\s+test\\b|go\\s+vet" + unless_flag("-n") + "(?=\\s|$))")},
   # Accept plain Clippy arguments so quoting or expansion cannot hide --fix.
-  (test("^cargo\\s+clippy(?:\\s+[A-Za-z0-9_./~+@:,=%-]+)*\\s*$") and
-    (test("\\s--fix(?:[=\\s]|$)") | not)) or
-  test("^(?:" +
-    "(?:npm|yarn|pnpm)\\s+(?:test|run\\s+(?:test|verify|build|check|lint|typecheck|checkup(?=\\s|$)))|" +
-    "npx\\s+(?:vitest|jest|tsc|biome)|tsc\\s+--noEmit|pytest|shellcheck|bats|" +
-    "go\\s+test|cargo\\s+(?:test|check)|(?:bash\\s+)?(?:\\./)?scripts/check\\.sh|" +
-    "(?:make\\s+(?:test|check|lint|lint-full|test-all|test-changed|verify|ci)|node\\s+--test|" + python_check + "|" +
-    "bash\\s+(?:(?:\\./)?scripts/(?:run-hook-fixtures|verify|verify-changed|local-gate|checkup)\\.sh|[A-Za-z0-9_./~+@%-]+\\.test\\.sh))(?=\\s|$)|" +
-    "uv\\s+run" + uv_flags + "\\s+(?:pytest|ruff\\s+check|pyright|" + python_check + "(?=\\s|$))" +
-    ")\\b");
+  {name: "cargo test|check|clippy|nextest run",
+   re: ("(?:cargo\\s+(?:test|check)\\b|cargo\\s+clippy" + unless_flag("--fix") + "(?:\\s+[A-Za-z0-9_./~+@:,=%-]+)*\\s*$|" +
+        "cargo\\s+nextest\\s+run" + unless_flag("--no-run") + "(?=\\s|$))")},
+  {name: "swift test",
+   re: ("swift\\s+test" + unless_flag("list|--list-tests|--show-bin-path|--show-codecov-path|--show-code-coverage-path") + "(?=\\s|$)")},
+  {name: "xcodebuild test",
+   re: ("xcodebuild" + unless_flag("-showBuildSettings|-showTestPlans|-showdestinations|-list|-enumerate-tests") +
+        "\\s+(?:[^\\n]*\\s)?test(?:-without-building)?(?=\\s|$)")},
+  {name: "gradlew test",
+   re: ("(?:\\./)?gradlew?" + unless_flag("-x|--exclude-task|-m") +
+        "\\s+(?:(?:clean|-\\S+)\\s+)*(?::?[A-Za-z0-9_-]+:)*(?:test|check)(?=\\s|$)")},
+  {name: "mvn test",
+   re: ("(?:\\./)?mvnw?(?![^\\n]*(?:skipTests|maven\\.test\\.skip))" +
+        "\\s+(?:(?:clean|(?:-f|-pl|-P)\\s+[^\\s-]\\S*|-\\S+)\\s+)*(?:test|verify|integration-test)(?=\\s|$)")},
+  {name: "dotnet test", re: ("dotnet\\s+test" + unless_flag("-t|--list-tests") + "(?=\\s|$)")},
+  {name: "rspec", re: ("(?:bundle\\s+exec\\s+|(?:\\./)?bin/)?rspec" + unless_flag("-v|--init") + "(?=\\s|$)")},
+  {name: "phpunit",
+   re: ("(?:php\\s+)?(?:(?:\\./)?vendor/bin/)?phpunit" +
+        unless_flag("--list-suites|--list-groups|--list-test-files|--generate-configuration|--migrate-configuration|--check-version|--atleast-version") +
+        "(?=\\s|$)")},
+  {name: "sbt test", re: "sbt(?:\\s+clean)?\\s+\"?test(?:Only)?(?=[\\s\"]|$)"},
+  {name: "ctest", re: ("ctest" + unless_flag("-N|--show-only|--print-labels") + "(?=\\s|$)")},
+  {name: "make test|check|lint|verify|ci",
+   re: "make\\s+(?:test|check|lint|lint-full|test-all|test-changed|verify|ci)(?=\\s|$)\\b"},
+  {name: "node --test, bats, shellcheck", re: "(?:node\\s+--test(?=\\s|$)|bats\\b|shellcheck\\b)"},
+  {name: "bash <file>.test.sh, or scripts/check.sh|verify.sh|run-hook-fixtures.sh",
+   re: ("(?:(?:bash\\s+)?(?:\\./)?scripts/check\\.sh\\b|" +
+        "bash\\s+(?:(?:\\./)?scripts/(?:run-hook-fixtures|verify|verify-changed|local-gate|checkup)\\.sh|[A-Za-z0-9_./~+@%-]+\\.test\\.sh)(?=\\s|$))")}
+];
+
+def local_gate: test("^(?:" + ([known_checks[].re] | join("|")) + ")");
+
+def check_names: [known_checks[].name | strings] | join("; ");
 
 # The folders that `uv run` flags point to. The hook checks that they are in
 # the repository of the edits.
@@ -76,16 +120,33 @@ def without_leading_cd:
 def cd_folder:
   if type == "string" then first(capture(leading_cd).dir) // "" else "" end;
 
-def gate:
-  (type == "string" and test(trailing_cut)) as $cut |
-  if $cut then sub(trailing_cut; "") else . end |
+# One command without its `2>&1`, leading variables, `timeout` and `heavy-run`.
+# Null when it is not a string, holds a shell operator, or only lists or helps.
+def simple_command:
   if type == "string" then sub("[ \\t]+2>&1[ \\t]*\\z"; "") else . end |
   if type != "string" or test("[;&|\\n\\r]|\\s(?:--help|-h|--version|-V|--dry-run|--list|--list-tests|--list-only|--collect-only|--co|--fixtures|--fixtures-per-test|--setup-plan|--markers|--show-files|--show-settings|--exit-zero)(?:[=\\s]|$)") then null
   else
     sub("^\\s*(?:[A-Za-z_][A-Za-z0-9_]*=\\S+\\s+)*"; "") |
     sub("^(?:timeout\\s+\\S+\\s+|heavy-run\\s+(?:--(?:exclusive|no-pause)\\s+)?)+";
-      "") |
-    if test("^gh\\s+run\\s+watch\\s+[0-9]+(?:\\s|$)") and
+      "")
+  end;
+
+# `a && b` passes only when each part passed, so it counts when each part is a
+# listed check. Any other operator stays refused.
+def chain_gate:
+  [split("&&")[] | sub("\\s+\\z"; "") | simple_command] as $parts |
+  if all($parts[]; . != null and local_gate) then
+    ([$parts[] | uv_folders[]] as $folders | if $folders == [] then {} else {at: $folders} end)
+  else null end;
+
+def gate:
+  (type == "string" and test(trailing_cut)) as $cut |
+  if $cut then sub(trailing_cut; "") else . end |
+  if type == "string" and test("&&") then (if $cut then null else chain_gate end)
+  else
+    simple_command |
+    if . == null then null
+    elif test("^gh\\s+run\\s+watch\\s+[0-9]+(?:\\s|$)") and
        test("\\s--exit-status(?:=true)?(?:\\s|$)") and
        (test("\\s--exit-status=(?!true(?:\\s|$))") | not) then
       {run: capture("^gh\\s+run\\s+watch\\s+(?<id>[0-9]+)").id}
@@ -93,9 +154,9 @@ def gate:
       {run: capture("\\s(?<id>[0-9]{6,})(?:\\s|$)").id}
     elif local_gate then
       uv_folders as $folders | if $folders == [] then {} else {at: $folders} end
-    else first({repo: repo_gate}) // null end
-  end |
-  if $cut and (.run? == null) then null else . end;
+    else first({repo: repo_gate}) // null end |
+    if $cut and (.run? == null) then null else . end
+  end;
 
 def result_text:
   if type == "string" then .
@@ -124,9 +185,12 @@ def passed($gate):
   ($gate.run == null or
     ($text | test("(?m)^Run [^\\r\\n]* \\(" + $gate.run + "\\) (?:has already )?completed with \\x27success\\x27\\s*$")));
 
-if ($ARGS.named.mode // "") == "edited-paths" then
+if ($ARGS.named.mode // "") == "check-names" then check_names
+elif ($ARGS.named.mode // "") == "edited-paths" then
   transcript_rows | blocks | code_edit_path
 else
+# `last` names the latest counted edit: it tells one open point from the next.
+# A count cannot: it drops when the folder of an edit is removed.
 # `last` names the latest counted edit: it tells one open point from the next.
 # A count cannot: it drops when the folder of an edit is removed.
 reduce transcript_rows as $row

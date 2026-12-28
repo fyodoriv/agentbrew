@@ -1769,6 +1769,14 @@ A trailing `2>&1` preserves the exit status. The hook skips malformed
 JSON lines. If the host is still writing the last line, earlier edits and
 check results still count.
 
+`known_checks` in [the parser](../hooks/lib/verification-results.jq) is the
+one list of commands that count. It covers the usual test, lint and type
+commands of JavaScript, Python, Go, Rust, Swift, Java, Kotlin, C#, Ruby,
+PHP, Scala and C, and the stop message names them. Checks joined with `&&`
+count when each part is on the list. A pipe, `;`, `||`, a single `&`, a
+listing or dry-run flag, a fix flag or a flag that skips the tests does not
+count.
+
 For hook changes,
 run `bash scripts/run-hook-fixtures.sh` or a single fixture such as
 `bash hooks/checks/verify-before-completion.test.sh`.

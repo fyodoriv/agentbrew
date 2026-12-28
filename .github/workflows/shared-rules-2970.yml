@@ -17,4 +17,4 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm ci
-      - run: npx vitest run src/agentfile-apply.test.ts src/rules-hygiene.test.ts src/sync/stale-agentfile-artifacts.test.ts
+      - run: npx vitest run src/agentfile-apply.test.ts src/rules-hygiene.test.ts src/sync/stale-agentfile-artifacts.test.ts src/sync/owned-agentfile-rules.test.ts src/sync/rules-sync.test.ts

@@ -172,6 +172,25 @@ describe("status", () => {
     }
   });
 
+  it.each([
+    undefined,
+    { verbose: true },
+  ])("names a damaged manifest and still shows the rest in %j status", async (options) => {
+    mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    mockExistsSync.mockImplementation((path) => String(path).endsWith("manifest.json"));
+    mockReadFileSync.mockImplementation((path) => (String(path).endsWith("manifest.json") ? "{" : ""));
+
+    try {
+      await status(options);
+
+      const output = stripVTControlCharacters(vi.mocked(console.log).mock.calls.flat().join("\n"));
+      expect(output).toMatch(/manifest\.json: not a valid manifest.*\n.*\S/);
+    } finally {
+      mockExistsSync.mockReturnValue(false);
+      mockReadFileSync.mockReturnValue("");
+    }
+  });
+
   it("lists both registered skill folders in verbose status", async () => {
     mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
     mockGetSkillSources.mockReturnValue([

@@ -38,6 +38,7 @@ import { defaultState, saveState } from "../state.js";
 import { fixtureGit, fixtureKey, type PluginFixture, pluginFixture } from "../test-utils/plugin-fixture.js";
 import { marketplaceDir } from "./claude-native.js";
 import { registerPluginCommands } from "./cli-plugin.js";
+import { pluginUpdateWarnings, rememberTag } from "./known-tags.js";
 import { revokeSigner, trustSigner } from "./signers.js";
 import { addPlugin, applyAdd, planAdd, pluginDir, pluginsRoot } from "./store.js";
 
@@ -251,9 +252,37 @@ describe("plugin commands re-emit the Claude Code plugin copy (#447)", () => {
 });
 
 describe("plugin update guidance", () => {
+  it("keeps the highest stable release visible when a named update fails its hook check", async () => {
+    addPlugin(`${f.dir}@v1.0.0`, { yes: true, signer: KEY.pub });
+    const manifest = { ...MANIFEST, version: "1.1.0", contributes: { hooks: "hooks.json" } };
+    f.release("v1.1.0", {
+      "agentbrew-plugin.yaml": yaml.dump(manifest),
+      "hooks.json": JSON.stringify({ hooks: { PostToolUse: [{ matcher: "Bash", hooks: [] }] } }),
+    });
+    for (const tag of ["v2.0.0", "v2.0.0-rc1", "v3.0.0-beta", "vendor-snapshot"]) f.release(tag, {});
+    const program = new Command().exitOverride();
+    registerPluginCommands(program);
+    await program.parseAsync(["node", "agentbrew", "plugin", "update", "acme", "v1.1.0", "--yes"]);
+    expect(process.exitCode).toBe(3);
+    expect(vi.mocked(console.error).mock.calls.flat().join("\n")).toContain(
+      "capability not declared: hook PostToolUse:Bash",
+    );
+    expect(readLock().plugins?.[0]?.ref).toBe("v1.0.0");
+    rmSync(f.dir, { recursive: true, force: true });
+    saveState(defaultState());
+    const { status } = await import("../status.js");
+    await status();
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain("highest known tag v2.0.0 (unverified)");
+  });
+
   it("lists installed names and the newest remote tag when arguments are missing", async () => {
     const relativeSource = relative(pluginsRoot(), f.dir);
     addPlugin(`${relativeSource}@v1.0.0`, { yes: true, signer: KEY.pub });
+    saveState(defaultState());
+    const { status } = await import("../status.js");
+    await status();
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).not.toContain("highest known tag");
+    vi.mocked(console.log).mockClear();
     f.release("v2.0.0", { "README.md": "new version\n" });
     const program = new Command().exitOverride();
     registerPluginCommands(program);
@@ -264,6 +293,21 @@ describe("plugin update guidance", () => {
     expect(output).toContain("v2.0.0");
     expect(output).toContain("unverified");
     expect(output).toContain("agentbrew plugin update <name> <ref>");
+    rmSync(f.dir, { recursive: true, force: true });
+    await status();
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toMatch(/acme.*v1.0.0.*highest known tag.*v2.0.0/);
+  });
+
+  it("ignores current pins, older tags, unknown refs and hints for another source", () => {
+    const entry = addPlugin(`${f.dir}@v1.0.0`, { yes: true, signer: KEY.pub });
+    rememberTag(entry, "v1.10.0");
+    expect(pluginUpdateWarnings([{ ...entry, ref: "v1.9.0" }])).toHaveLength(1);
+    for (const ref of ["v1.10.0", "v2.0.0", "preview"]) {
+      expect(pluginUpdateWarnings([{ ...entry, ref }])).toEqual([]);
+    }
+    expect(pluginUpdateWarnings([{ ...entry, source: "another-source" }])).toEqual([]);
+    rememberTag(entry, undefined);
+    expect(pluginUpdateWarnings([entry])).toEqual([]);
   });
 
   it("suggests the registered name for an unknown plugin", async () => {

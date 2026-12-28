@@ -126,7 +126,12 @@ describe("action parity: CLI and agents (agentbrew has no UI)", () => {
   ])("gives one line of migration advice for %s", async (path, replacement) => {
     expect(byName.has(path.replaceAll(" ", "."))).toBe(false);
     const writeErr = vi.fn();
-    const program = buildProgram().exitOverride().configureOutput({ writeErr });
+    const program = buildProgram();
+    let group = program.exitOverride().configureOutput({ writeErr });
+    for (const word of path.split(" ").slice(0, -1)) {
+      group = group.commands.find((cmd) => cmd.name() === word) as Command;
+      group.exitOverride().configureOutput({ writeErr });
+    }
     await expect(program.parseAsync(path.split(" "), { from: "user" })).rejects.toThrow("unknown command");
     expect(writeErr).toHaveBeenCalledTimes(1);
     expect(writeErr.mock.calls[0][0].trim().split("\n")).toEqual([expect.stringContaining(`Use ${replacement}`)]);

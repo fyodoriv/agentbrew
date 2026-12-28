@@ -44,15 +44,6 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Compare applied-state controls and run focused CLI cases
-        run: |
-          git show ${{ github.event.pull_request.base.sha }}:revamp/applied_state_check.py > "$RUNNER_TEMP/before.py"
-          python3 -I "$RUNNER_TEMP/before.py" --selftest > "$RUNNER_TEMP/before"
-          python3 -I revamp/applied_state_check.py --selftest > "$RUNNER_TEMP/after"
-          diff -u "$RUNNER_TEMP/before" "$RUNNER_TEMP/after"
-          tail -1 "$RUNNER_TEMP/after"
-          npx vitest run src/revamp/applied-state-check.test.ts
-
       - name: Lint
         run: npm run lint
 

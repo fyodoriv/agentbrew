@@ -96,12 +96,17 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       managedMcpServers and honor `--no-prune`.
 Agentfile rules                  →  agentfile-apply.ts           →  Merge and cleanup use the same whole-rule check in
                                                                       rules-hygiene.ts. Only the first copy ships.
-                                                                      After a change, replay unchanged Agentfiles in block
-                                                                      order. Skip missing sources and hand-edited blocks.
+                                                                      Replay unchanged Agentfiles in block order only when
+                                                                      a merge or cleanup changes the shared rules. A sync
+                                                                      with no such change skips replay. Skip missing sources
+                                                                      and hand-edited blocks.
                                                                       If a handwritten copy hides a managed rule, deleting
                                                                       that copy restores the rule on the next replay while
-                                                                      its unchanged source still declares it. Replay respects
-                                                                      a managed block you delete yourself. To drop a rule
+                                                                      its unchanged source still declares it. Older versions
+                                                                      kept the old hash when they hid a rule. Replay treats
+                                                                      that like a block you deleted yourself. To restore it,
+                                                                      remove the handwritten copy and run `agentbrew sync`
+                                                                      in the repo that declares the rule. To drop a rule
                                                                       for good, remove it from each source Agentfile or
                                                                       referenced rules file and sync those sources.
 shared-rules.md                  →  rules-sync.ts                →  Managed section written by agentbrew. Agents in

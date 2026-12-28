@@ -20,18 +20,22 @@ describe("stale Agentfile ownership", () => {
   const rule =
     "Run the tests before publishing a release and record the results in the release notes for the next maintainer.";
 
-  function replayFixture(id: string) {
+  function ownedRule(id: string) {
     const root = join(homedir(), id);
     const file = join(root, "Agentfile.yaml");
     mkdirSync(root);
     writeFileSync(file, `rules: ${rule}\n`);
     const hash = hashAgentfileRuleBody(rule);
-    const state = {
+    return {
       ...defaultState(),
       agentfileRuleOwners: { [id]: root },
       agentfileRuleHashes: { [id]: hash },
       agentfileRuleSources: { [id]: { file, hash } },
     };
+  }
+
+  function replayFixture(id: string) {
+    const state = ownedRule(id);
     return (content: string) => reapplyRuleOwners(state, content, content);
   }
 
@@ -52,6 +56,20 @@ describe("stale Agentfile ownership", () => {
     const afterDeletion = replay("");
     expect(afterDeletion).toBe("");
     expect(replay(afterDeletion)).toBe(afterDeletion);
+  });
+
+  it("recovers a rule suppressed with an old hash when its owner is applied directly", () => {
+    const state = ownedRule("legacy");
+    expect(reapplyRuleOwners(state, "", "")).toBe("");
+    saveState(state);
+    const path = join(homedir(), ".config/agentbrew/shared-rules.md");
+    writeFileSync(path, "");
+    const owner = relative(process.cwd(), state.agentfileRuleOwners.legacy);
+    const apply = () => applyAgentfile(owner, { quiet: true, includeSkillInstallReport: false });
+    expect(apply()?.rulesUpdated).toBe(true);
+    expect(readFileSync(path, "utf-8")).toContain(block("legacy", rule));
+    expect(apply()?.rulesUpdated).toBe(false);
+    rmSync(path);
   });
 
   it("prunes artifacts whose recorded checkout is gone, retaining unknown and live owners", () => {

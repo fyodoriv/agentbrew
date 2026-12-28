@@ -318,7 +318,7 @@ function observeCheckup(producer: Producer, runTwice: boolean, control?: CallerC
       const doctor = isAgentbrew ? join(bin, "npx") : join(repo, "scripts/doctor.sh");
       const gate = join(repo, isAgentbrew ? "scripts/verify.sh" : "scripts/check.sh");
       const child = { doctor, gate, metrics: join(repo, "scripts/metrics.sh") }[control];
-      writeScript(child, port(control) + 'kill -TERM "$$"\n');
+      writeScript(child, port(control) + 'echo "step output"\nkill -TERM "$$"\n');
     } else if (control === "missing-launcher") {
       const discovery = spawnSync("/bin/bash", ["-c", "command -v agentbrew"], { cwd: repo, env, stdio: "ignore" });
       if (discovery.status !== 1) throw new Error("fixture missing launcher isolation");
@@ -367,6 +367,7 @@ function observeCheckup(producer: Producer, runTwice: boolean, control?: CallerC
       const workStart = output.indexOf(isAgentbrew ? "## 0. Open work" : "== Open work");
       const ports = readFileSync(trace, "utf8").trim().split("\n");
       const reportExists = existsSync(report);
+      const interruptedLog = interruptChild ? /^checkup: .* interrupted .* log: (.+)$/mu.exec(output)?.[1] : undefined;
       const assessmentCompleted =
         !run.error &&
         !run.signal &&
@@ -401,6 +402,13 @@ function observeCheckup(producer: Producer, runTwice: boolean, control?: CallerC
         evidence: {
           ports,
           reportExists,
+          ...(interruptChild
+            ? {
+                logSaved:
+                  interruptedLog?.startsWith(temp + "/") &&
+                  readFileSync(interruptedLog, "utf8").includes("step output"),
+              }
+            : {}),
           workStart,
           ...(launcher === undefined
             ? {}
@@ -460,6 +468,9 @@ describe.each(["agentbrew", "fixture-project"] as const)("%s checkup interruptio
     const ports = ["show", "open-work", "doctor", "gate", "metrics"];
     expect(attempt.evidence.ports).toEqual(ports.slice(0, ports.indexOf(step) + 1));
     expect(attempt.receipt.exit).toBe(143);
+    expect(attempt.evidence.stdout).toContain(`checkup: ${step} interrupted (status 143), log: <scratch>/`);
+    expect(attempt.evidence.logSaved).toBe(true);
+    expect(attempt.evidence.reportExists).toBe(false);
   }, 30_000);
 });
 

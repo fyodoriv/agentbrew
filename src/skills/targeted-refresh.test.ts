@@ -25,6 +25,8 @@ const worker = fileURLToPath(new URL("./targeted-refresh-state-fixture.ts", impo
 const workerArgs = ["--import", import.meta.resolve("tsx")];
 const workerLimit = 8_000;
 const STATE_CASE_TIMEOUT_MS = 45_000;
+/** A recovery case runs the command three times. */
+const RECOVERY_CASE_TIMEOUT_MS = 60_000;
 
 function refreshHome() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ab-skill-refresh-")));
@@ -210,7 +212,7 @@ describe("install sample --refresh", () => {
     } finally {
       rmSync(f.home, { recursive: true, force: true });
     }
-  }, 60000);
+  }, RECOVERY_CASE_TIMEOUT_MS);
   it(
     "reports the full path of a busy refresh lock",
     () => {

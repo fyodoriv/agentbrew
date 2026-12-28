@@ -14,6 +14,9 @@ import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it } from "vitest";
 
+/** One interrupted checkup starts a real shell with fake tools. */
+const INTERRUPTED_CHECKUP_TIMEOUT_MS = 30_000;
+
 interface CheckupRecord {
   finished_at: string;
   result: "green" | "degraded" | "blocked";
@@ -471,7 +474,7 @@ describe.each(["agentbrew", "fixture-project"] as const)("%s checkup interruptio
     expect(attempt.evidence.stdout).toContain(`checkup: ${step} interrupted (status 143), log: <scratch>/`);
     expect(attempt.evidence.logSaved).toBe(true);
     expect(attempt.evidence.reportExists).toBe(false);
-  }, 30_000);
+  }, INTERRUPTED_CHECKUP_TIMEOUT_MS);
 });
 
 describe.runIf(process.env.CHECKUP_RUN_OBSERVATION === "1")("checkup run record", () => {

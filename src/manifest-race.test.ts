@@ -1,11 +1,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { contentHash, type Manifest } from "./manifest.js";
+import { tryLockPluginDescriptor } from "./plugins/file-descriptor-lock.js";
 
 /** Two real processes load the same manifest, change their copies, then save. */
 
@@ -19,12 +20,14 @@ const { contentHash, loadManifest, saveManifest } = await import(${JSON.stringif
 let manifest;
 process.stdout.write("ready\\n");
 for await (const line of createInterface({ input: process.stdin })) {
-  const { step, record = {}, remove = [], servers } = JSON.parse(line);
+  const { step, record = {}, remove = [], servers, set = {}, unset = [] } = JSON.parse(line);
   if (step === "load") manifest = loadManifest();
   else {
     for (const [path, content] of Object.entries(record)) manifest.hashes[path] = contentHash(content);
     for (const path of remove) delete manifest.hashes[path];
     if (servers) manifest.managedMcpServers = servers;
+    Object.assign(manifest, set);
+    for (const field of unset) delete manifest[field];
     saveManifest(manifest);
   }
   process.stdout.write("done\\n");
@@ -105,6 +108,61 @@ describe("two syncs that overlap (#3061)", () => {
     const result = readStored();
     expect(Object.keys(result.hashes).sort()).toEqual(["/added", "/kept"]);
     expect(result.managedMcpServers?.sort()).toEqual(["from-first", "from-second", "stays"]);
+  }, 60_000);
+
+  it("keeps the other run's additions when a run removes a whole map or list", async () => {
+    const [first, second] = runs;
+    const before = { claude: ["a"] };
+    seed({
+      hashes: {},
+      managedHookIdsByAgent: before,
+      managedHookKeysByAgent: before,
+      mcpmBridgeAttemptedMissing: ["a"],
+    });
+    await Promise.all(runs.map((run) => run.send({ step: "load" })));
+    const added = { claude: ["a"], cursor: ["b"] };
+    const fields = ["managedHookIdsByAgent", "managedHookKeysByAgent", "mcpmBridgeAttemptedMissing"];
+
+    await first.send({
+      step: "save",
+      set: { managedHookIdsByAgent: added, managedHookKeysByAgent: added, mcpmBridgeAttemptedMissing: ["a", "b"] },
+    });
+    await second.send({ step: "save", unset: fields });
+
+    expect(readStored()).toEqual({
+      hashes: {},
+      managedHookIdsByAgent: { cursor: ["b"] },
+      managedHookKeysByAgent: { cursor: ["b"] },
+      mcpmBridgeAttemptedMissing: ["b"],
+    });
+  }, 60_000);
+
+  it("keeps a removed map entry removed when the other run removed the whole map", async () => {
+    const [first, second] = runs;
+    seed({ hashes: {}, managedHookIdsByAgent: { claude: ["a"] } });
+    await Promise.all(runs.map((run) => run.send({ step: "load" })));
+
+    await first.send({ step: "save", unset: ["managedHookIdsByAgent"] });
+    await second.send({ step: "save", set: { managedHookIdsByAgent: { claude: ["a"], cursor: ["b"] } } });
+
+    expect(readStored().managedHookIdsByAgent).toEqual({ cursor: ["b"] });
+  }, 60_000);
+
+  it("writes nothing while another process keeps the lock", async () => {
+    const [first] = runs;
+    seed({ hashes: { "/kept": "old" } });
+    await first.send({ step: "load" });
+    const fd = openSync(`${stored()}.agentbrew.lock`, "a");
+    try {
+      expect(tryLockPluginDescriptor(fd)).toBe("locked");
+      await first.send({ step: "save", record: { "/added": "new" } });
+      expect(Object.keys(readStored().hashes)).toEqual(["/kept"]);
+    } finally {
+      closeSync(fd);
+    }
+
+    await first.send({ step: "save" });
+    expect(Object.keys(readStored().hashes).sort()).toEqual(["/added", "/kept"]);
   }, 60_000);
 
   it("keeps the hash that matches the file when both runs wrote it", async () => {

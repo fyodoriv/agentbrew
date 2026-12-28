@@ -121,10 +121,11 @@ export function saveManifest(manifest: Manifest): void {
 
 /**
  * Hold the lock for one read and write. The kernel frees it when a process
- * dies. Without a lock (no lock tool, or still busy after its time limit) the
- * save still runs: the join alone leaves only a very short window.
+ * dies. A busy lock gets a second wait, then the save gives up with an error: a
+ * write beside a running one could drop records. With no lock tool the save
+ * still runs: the join alone leaves only a very short window.
  */
-function withManifestLock(update: () => void): void {
+function withManifestLock(update: () => void, waits = 2): void {
   let entered = false;
   try {
     withCodexConfigLock(MANIFEST_PATH, () => {
@@ -133,6 +134,11 @@ function withManifestLock(update: () => void): void {
     });
   } catch (e) {
     if (entered) throw e;
+    if (e instanceof Error && e.cause === "busy") {
+      if (waits > 1) return withManifestLock(update, waits - 1);
+      console.error(`agentbrew: deploy records not saved. Another process still holds ${MANIFEST_PATH}.agentbrew.lock.`);
+      throw e;
+    }
     logSkipped("manifest/lock", e);
     update();
   }
@@ -146,13 +152,15 @@ function joinManifests(base: Manifest, mine: Manifest, stored: Manifest): Manife
   const joined = joinEntries(ours, theirs, (key) => {
     const [was, own, other] = [before[key], ours[key], theirs[key]];
     // The status line is one value; its parts never mix.
-    if (key === "managedStatusLine" || !isRecord(own) || !isRecord(other)) return joinValue(was, own, other);
+    if (key === "managedStatusLine" || !isMap(own, other)) return joinValue(was, own, other);
     const previous = isRecord(was) ? was : {};
-    return joinEntries(own, other, (entry) =>
+    const [ownMap, otherMap] = [own ?? {}, other ?? {}] as Record<string, unknown>[];
+    const map = joinEntries(ownMap, otherMap, (entry) =>
       key === "hashes"
-        ? joinHash(entry, previous[entry], own[entry], other[entry])
-        : joinValue(previous[entry], own[entry], other[entry]),
+        ? joinHash(entry, previous[entry], ownMap[entry], otherMap[entry])
+        : joinValue(previous[entry], ownMap[entry], otherMap[entry]),
     );
+    return dropIfEmptied(map, Object.keys(map).length, own, other);
   });
   return joined as unknown as Manifest;
 }
@@ -167,15 +175,29 @@ function joinEntries(
   return Object.fromEntries(keys.map((key) => [key, pick(key)]).filter(([, value]) => value !== undefined));
 }
 
+/** A map on one side, and a map or nothing on the other. */
+function isMap(mine: unknown, theirs: unknown): boolean {
+  const sides = [mine, theirs];
+  return sides.some(isRecord) && sides.every((side) => side === undefined || isRecord(side));
+}
+
+/** A run drops a whole map or list with its last entry. An empty join of such a side stays dropped. */
+function dropIfEmptied<T>(joined: T, size: number, mine: unknown, theirs: unknown): T | undefined {
+  return size === 0 && (mine === undefined || theirs === undefined) ? undefined : joined;
+}
+
 /** A value this run left alone keeps the stored one; so a removal stays removed.
  *  Lists of names are sets: apply what this run added and took out. */
 function joinValue(base: unknown, mine: unknown, theirs: unknown): unknown {
   if (isDeepStrictEqual(mine, base)) return theirs;
-  if (!Array.isArray(mine) || !Array.isArray(theirs)) return mine;
+  const sides = [mine, theirs];
+  if (!sides.some(Array.isArray) || !sides.every((side) => side === undefined || Array.isArray(side))) return mine;
+  const [own, other] = [mine ?? [], theirs ?? []] as unknown[][];
   const was: unknown[] = Array.isArray(base) ? base : [];
-  const removed = new Set(was.filter((item) => !mine.includes(item)));
-  const added = mine.filter((item) => !was.includes(item));
-  return [...new Set([...theirs.filter((item) => !removed.has(item)), ...added])];
+  const removed = new Set(was.filter((item) => !own.includes(item)));
+  const added = own.filter((item) => !was.includes(item));
+  const list = [...new Set([...other.filter((item) => !removed.has(item)), ...added])];
+  return dropIfEmptied(list, list.length, mine, theirs);
 }
 
 /** When two runs wrote one file, the hash that matches the file is the true one. */

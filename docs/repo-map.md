@@ -168,7 +168,8 @@ keeps its previous managed hook keys and IDs so a retry can remove stale hooks.
 A save therefore applies only what its run changed, on top of the file on disk,
 under the lock file `manifest.json.agentbrew.lock`. A removal stays removed.
 When both runs wrote one file, the hash that matches the file wins. The kernel
-frees the lock when a process dies. Without a lock the save still runs.
+frees the lock when a process dies. A save that finds the lock busy waits twice,
+then reports an error and writes nothing. With no lock tool the save still runs.
 
 ### On-demand MCP servers
 

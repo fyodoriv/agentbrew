@@ -53,6 +53,9 @@ cases = [
     ("C33", 0, {"config": True, "unsafe": True}),
     ("C34", 2, {"config": True, "folder": "other", "detector": True}),
     ("C35", 0, {"config": True, "project": "other", "detector": True}),
+    ("C36", 0, {"config": True, "folder": "example-project", "bad_detector": True}),
+    ("C37", 2, {"config": True, "watch": "cron=test", "stamp_age": 120, "age": "60"}),
+    ("C38", 0, {"config": True, "watch": "cron=test", "stamp_age": 120, "age": 60, "env_age": "300"}),
 ]
 
 
@@ -123,7 +126,14 @@ def run_case(root, name, expected, options):
             folder.mkdir()
             event["cwd"] = str(folder)
         if options.get("detector"):
-            settings["ALWAYS_ON_PROJECT_COMMAND"] = ["/bin/echo", "example-project"]
+            settings["ALWAYS_ON_PROJECT_COMMAND"] = [sys.executable, "-I", "-c",
+                "import sys; assert sys.argv[1].endswith('/other'); print('example-project')"]
+        if options.get("bad_detector"):
+            settings["ALWAYS_ON_PROJECT_COMMAND"] = ["/bin/false"]
+        if "age" in options:
+            settings["ALWAYS_ON_CRON_MAX_AGE"] = options["age"]
+        if "env_age" in options:
+            environment["ALWAYS_ON_CRON_MAX_AGE"] = options["env_age"]
         config.write_text(json.dumps(settings))
         config.chmod(0o666 if options.get("unsafe") else 0o600)
         if options.get("override"):

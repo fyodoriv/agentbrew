@@ -14,7 +14,9 @@ readonly HOOK_ID="always-on-watch-stop"
 export HOOK_EVENT_NAME=Stop
 
 [ "${ALWAYS_ON_STOP_GUARD:-}" = off ] && verdict_bypass "$HOOK_ID" "disabled"
-[ -n "${ALWAYS_ON_DIR:-}" ] && [ -n "${ALWAYS_ON_PROJECTS:-}" ] || verdict_bypass "$HOOK_ID" "not enrolled"
+if [ -z "${ALWAYS_ON_DIR:-}" ] || [ -z "${ALWAYS_ON_PROJECTS:-}" ]; then
+  [ -f "${HOME:-}/.config/agentbrew/always-on-watch.json" ] || verdict_bypass "$HOOK_ID" "not enrolled"
+fi
 
 if ! decision="$(hook_python -S "$lib/always-on-watch-stop.py" 2>/dev/null)"; then
   verdict_bypass "$HOOK_ID" "watch evidence unavailable"

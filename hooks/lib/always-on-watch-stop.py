@@ -121,6 +121,41 @@ def latest_user_request(path):
     return None
 
 
+def watch_config():
+    home = os.environ.get("HOME", "")
+    if not os.path.isabs(home):
+        return {}
+    path = os.path.join(home, ".config/agentbrew/always-on-watch.json")
+    try:
+        stream, info = trusted_file(path)
+        with stream:
+            if info.st_size > 16384:
+                return {}
+            config = json.loads(stream.read(16384))
+            verify_current_file(stream, info, path)
+        return config if isinstance(config, dict) else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def detect_project(event, command):
+    cwd = event.get("cwd")
+    if not isinstance(cwd, str) or not os.path.isabs(cwd):
+        return None
+    if command is None:
+        return os.path.basename(os.path.normpath(cwd))
+    if not (isinstance(command, list) and command and all(isinstance(arg, str) for arg in command)
+            and os.path.isabs(command[0])):
+        return None
+    import subprocess
+    try:
+        result = subprocess.run(command + [cwd], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=1, check=True)
+    except subprocess.SubprocessError:
+        return None
+    return result.stdout.decode("utf-8").strip()
+
+
 def should_remind(event):
     if not isinstance(event, dict) or event.get("hook_event_name") != "Stop":
         return False
@@ -129,11 +164,15 @@ def should_remind(event):
     session = event.get("session_id")
     if not isinstance(session, str) or not SESSION.fullmatch(session):
         return False
-    directory = os.environ.get("ALWAYS_ON_DIR", "")
-    projects = {value.strip() for value in os.environ.get("ALWAYS_ON_PROJECTS", "").split(",") if value.strip()}
+    config = watch_config()
+    directory = os.environ.get("ALWAYS_ON_DIR", config.get("ALWAYS_ON_DIR", ""))
+    names = os.environ.get("ALWAYS_ON_PROJECTS", config.get("ALWAYS_ON_PROJECTS", ""))
+    if not isinstance(directory, str) or not isinstance(names, str):
+        return False
+    projects = {value.strip() for value in names.split(",") if value.strip()}
     if not os.path.isabs(directory) or not projects:
         return False
-    max_age = int(os.environ.get("ALWAYS_ON_CRON_MAX_AGE", "300"))
+    max_age = int(str(os.environ.get("ALWAYS_ON_CRON_MAX_AGE", config.get("ALWAYS_ON_CRON_MAX_AGE", 2100))))
     if max_age <= 0:
         return False
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -142,7 +181,10 @@ def should_remind(event):
         if info.st_uid != os.geteuid() or info.st_mode & 0o022:
             return False
         project = stamp(fd, session, "project")
-        if project is None or project[0] not in projects or not IDENTIFIER.fullmatch(project[0]):
+        project_id = project[0] if project is not None else None
+        if project is None and config:
+            project_id = detect_project(event, config.get("ALWAYS_ON_PROJECT_COMMAND"))
+        if project_id not in projects or not IDENTIFIER.fullmatch(project_id):
             return False
         if stamp(fd, session, "wrapup") is not None or watch_active(stamp(fd, session, "watch"), max_age):
             return False

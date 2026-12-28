@@ -1664,7 +1664,7 @@ pub const FRONTS: &[Front] = &[
     front!("env-correct-urls", env_correct_urls, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("gdoc-comment-preservation", gdoc_comment_preservation),
     front!("gdoc-surgical-edit-only", gdoc_surgical_edit_only),
-    front!("generated-targets", generated_targets),
+    front!("generated-targets", generated_targets, ["generated-targets.jq"]),
     front!(
         "gh-pr-agent-artifacts-require-tests",
         gh_pr_agent_artifacts_require_tests,

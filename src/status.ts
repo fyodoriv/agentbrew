@@ -7,7 +7,7 @@ import { catalogRuleDrift } from "./catalog/install-other.js";
 import { type InstalledSkillClash, installedSkillClashes } from "./catalog/skill-owners.js";
 import { SOURCE_LEASE_RECOVERY_URL } from "./catalog/source-checkout-lease.js";
 import { loadCatalog } from "./catalog/types.js";
-import { checkCliBuildDrift } from "./cli-build-health.js";
+import { checkCliBuildDrift, checkPathBuildDrift } from "./cli-build-health.js";
 import { type AgentRuntime, inspectAgentRuntime, unmanagedAgentSkills } from "./core/agent-runtime.js";
 import { checkEnvHygiene } from "./core/env-sanitize.js";
 import { loadSyncErrors } from "./core/errors.js";
@@ -460,7 +460,7 @@ function printMcpFailingLine(prefix: string, unhealthy: ReturnType<typeof unheal
 }
 
 function printCliBuildSummary(prefix: string): void {
-  for (const item of checkCliBuildDrift()) {
+  for (const item of [...checkCliBuildDrift(), ...checkPathBuildDrift()]) {
     console.log(`${prefix}CLI build:    ${chalk.red("stale")} ${chalk.dim(item.detail)}`);
   }
 }

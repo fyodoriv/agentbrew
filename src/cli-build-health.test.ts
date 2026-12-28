@@ -15,7 +15,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { BUILD_INFO_FILE, BUILD_INPUTS, builtCliRoot, checkCliBuildDrift, checkPathBuildDrift, rebuildCli } from "./cli-build-health.js";
+import {
+  BUILD_INFO_FILE,
+  BUILD_INPUTS,
+  builtCliRoot,
+  checkCliBuildDrift,
+  checkPathBuildDrift,
+  rebuildCli,
+} from "./cli-build-health.js";
 
 let root: string;
 
@@ -297,4 +304,24 @@ it("reports every stale PATH link with a repair command and skips a current inst
     expect(item.detail).toContain("npm install --global --prefix");
     expect(item.detail).toContain(prefix);
   }
+});
+
+it("uses hook evidence for an unversioned link and ignores an unrelated wrapper", () => {
+  const hook = (id: string) =>
+    `  - id: ${id}\n    description: d\n    event: Stop\n    script: checks/${id}.sh\n    tier: deterministic\n    verdict: block\n`;
+  const old = `version: 1\nhooks:\n${hook("old")}`;
+  commitFile("hooks/manifest.yaml", old + hook("added"));
+  const copy = join(root, "copy");
+  recordBuild(null, copy);
+  writeFileSync(join(copy, "package.json"), JSON.stringify({ name: "agentbrew" }));
+  mkdirSync(join(copy, "hooks"));
+  writeFileSync(join(copy, "hooks/manifest.yaml"), old);
+  const cli = join(copy, "dist/cli.js");
+  writeFileSync(cli, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  symlinkSync(cli, join(copy, "agentbrew"));
+  writeFileSync(join(root, "agentbrew"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const drift = checkPathBuildDrift(`${root}:${copy}`, [root]);
+  expect(drift).toHaveLength(1);
+  expect(drift[0].detail).toContain(join(copy, "agentbrew"));
+  expect(drift[0].detail).toContain("ln -sfn");
 });

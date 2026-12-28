@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,8 +14,10 @@ vi.mock("./pack-ledger.js", () => ({
   listInstalledPackLedgers: vi.fn(() => [...ledgers.values()]),
 }));
 
+import { MEMORY_DB_BUSY } from "./db-guard.js";
 import { createFetchMemoryMcpClient, type MemoryMcpClient } from "./mcp-client.js";
 import { loadMemoryPackFromDir } from "./pack-contract.js";
+import { readPackLedger } from "./pack-ledger.js";
 import {
   contentFingerprint,
   planPackReconcile,
@@ -22,6 +25,7 @@ import {
   recordTags,
   uninstallPack,
 } from "./pack-reconcile.js";
+import { memoryDbLockPath } from "./paths.js";
 
 const fixtureDir = join(fileURLToPath(new URL(".", import.meta.url)), "fixtures/example-pack");
 
@@ -322,6 +326,30 @@ describe("paged memory packs", () => {
     expect(await uninstallPack(client, packId)).toEqual({ deleted: 3, dryRun: true });
     expect(await uninstallPack(client, packId, { confirm: true })).toEqual({ deleted: 3, dryRun: false });
     expect(rows).toHaveLength(0);
+  });
+
+  it("deletes nothing when the ledger does not parse", async () => {
+    const { client, rows } = pagedServer(3);
+    vi.mocked(readPackLedger).mockImplementationOnce(() => {
+      throw new Error("ledger does not parse");
+    });
+    await expect(uninstallPack(client, packId, { confirm: true })).rejects.toThrow("ledger does not parse");
+    expect(rows).toHaveLength(3);
+  });
+
+  it("changes nothing while another process holds the database lock", async () => {
+    const { client, rows } = pagedServer(3);
+    mkdirSync(dirname(memoryDbLockPath()), { recursive: true });
+    symlinkSync(String(process.ppid), memoryDbLockPath());
+    try {
+      await expect(uninstallPack(client, packId, { confirm: true })).rejects.toThrow(MEMORY_DB_BUSY);
+      await expect(reconcileInstalledPack(client, fixtureDir)).rejects.toThrow(MEMORY_DB_BUSY);
+      expect(rows).toHaveLength(3);
+      expect(client.memoryStore).not.toHaveBeenCalled();
+      expect(await uninstallPack(client, packId)).toEqual({ deleted: 3, dryRun: true });
+    } finally {
+      rmSync(memoryDbLockPath(), { force: true });
+    }
   });
 
   it("keeps the ledger without deleting a pack-tagged row missing its record tag", async () => {

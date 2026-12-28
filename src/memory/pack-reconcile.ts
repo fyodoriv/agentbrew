@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { acquireMemoryDbLock, MEMORY_DB_BUSY } from "./db-guard.js";
 import { McpToolError, type MemoryMcpClient, MemoryStoreSimilarError } from "./mcp-client.js";
 import {
   filterSupersededTags,
@@ -235,10 +236,32 @@ async function applyPackRecordActions(
   return { records: nextRecords, actions: applied };
 }
 
+/** Keeps an install and an uninstall of a pack from changing its rows at the same time. */
+async function withStoreLock<T>(work: () => Promise<T>): Promise<T> {
+  const release = acquireMemoryDbLock();
+  if (!release) throw new Error(MEMORY_DB_BUSY);
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+
+type ReconcileOptions = { dryRun?: boolean; ledger?: PackInstallLedger };
+
 export async function reconcileInstalledPack(
   client: MemoryMcpClient,
   packDir: string,
-  options: { dryRun?: boolean; ledger?: PackInstallLedger } = {},
+  options: ReconcileOptions = {},
+): Promise<PackReconcileResult> {
+  const reconcile = () => reconcilePack(client, packDir, options);
+  return options.dryRun ? reconcile() : withStoreLock(reconcile);
+}
+
+async function reconcilePack(
+  client: MemoryMcpClient,
+  packDir: string,
+  options: ReconcileOptions,
 ): Promise<PackReconcileResult> {
   const pack = loadMemoryPackFromDir(packDir);
   const ledger = options.ledger ?? readPackLedger(pack.manifest.id);
@@ -265,12 +288,16 @@ export async function reconcileInstalledPack(
 }
 
 export async function reconcileAllInstalledPacks(client: MemoryMcpClient): Promise<PackReconcileResult[]> {
-  const results: PackReconcileResult[] = [];
-  for (const ledger of listInstalledPackLedgers()) {
-    if (!existsSync(ledger.packPath)) continue;
-    results.push(await reconcileInstalledPack(client, ledger.packPath, { ledger }));
-  }
-  return results;
+  if (listInstalledPackLedgers().length === 0) return [];
+  return withStoreLock(async () => {
+    const results: PackReconcileResult[] = [];
+    // Listed again under the lock: an uninstall may have removed one.
+    for (const ledger of listInstalledPackLedgers()) {
+      if (!existsSync(ledger.packPath)) continue;
+      results.push(await reconcileInstalledPack(client, ledger.packPath, { ledger }));
+    }
+    return results;
+  });
 }
 
 export function discoverPacks(searchPaths: string[]): DiscoveredPack[] {
@@ -305,6 +332,17 @@ export async function uninstallPack(
   client: MemoryMcpClient,
   packId: string,
   options: { confirm?: boolean; dryRun?: boolean } = {},
+): Promise<{ deleted: number; dryRun: boolean }> {
+  // A ledger that does not parse stops the command here, before any row is deleted.
+  readPackLedger(packId);
+  const remove = () => removePackRows(client, packId, options);
+  return options.dryRun || !options.confirm ? remove() : withStoreLock(remove);
+}
+
+async function removePackRows(
+  client: MemoryMcpClient,
+  packId: string,
+  options: { confirm?: boolean; dryRun?: boolean },
 ): Promise<{ deleted: number; dryRun: boolean }> {
   // The ledger is written last, so an install that stopped halfway has rows and no ledger (#3063).
   const rows = await fetchPackExistingRows(client, packId);

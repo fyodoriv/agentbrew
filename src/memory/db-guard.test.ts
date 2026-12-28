@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { lutimesSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, lutimesSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -170,5 +170,15 @@ describe("a reused process number (#3062)", () => {
     } finally {
       other.kill();
     }
+  });
+
+  it("takes an old lock with its own number as a new lock, not as one it holds", () => {
+    holdLock(process.pid);
+    const beforeTheRestart = new Date(Date.now() - 3_600_000);
+    lutimesSync(memoryDbLockPath(), beforeTheRestart, beforeTheRestart);
+    const release = acquireMemoryDbLock();
+    expect(lstatSync(memoryDbLockPath()).mtimeMs).toBeGreaterThan(beforeTheRestart.getTime());
+    release?.();
+    expect(lstatSync(memoryDbLockPath(), { throwIfNoEntry: false })).toBeUndefined();
   });
 });

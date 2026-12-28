@@ -214,6 +214,11 @@ export function acquireMemoryUpgradeLocks(home = homedir()): (() => void) | unde
   }
 }
 
+/** Its own number on an older link is an earlier process, so the age counts too. */
+function holdsOwnLock(path: string, holder: number): boolean {
+  return holder === process.pid && lockHolderAlive(path, holder);
+}
+
 function acquireDbLockPath(path: string): (() => void) | undefined {
   mkdirSync(dirname(path), { recursive: true });
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -231,7 +236,7 @@ function acquireDbLockPath(path: string): (() => void) | undefined {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
       throw error;
     }
-    if (holder === process.pid) return () => {};
+    if (holdsOwnLock(path, holder)) return () => {};
     if (!recoverMemoryDbLock(path, holder)) return undefined;
   }
   return undefined;

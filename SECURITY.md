@@ -178,4 +178,6 @@ ref counts as an extra ref. Neither mode checks uncommitted changes.
 Exit 0 means the audit passed. Exit 1 means findings or a failed first-release
 check. Exit 2 means the audit could not finish. Check the settings, scanner,
 clone completeness and limits (120 seconds for commands and 128 MiB per
-captured stream or report). Stop publication on either nonzero result.
+captured stream or report). The audit reads history in text mode, which
+expands binary files. So a history with large binaries can pass the 128 MiB
+limit, and the audit then exits 2. Stop publication on either nonzero result.

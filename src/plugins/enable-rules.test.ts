@@ -59,9 +59,9 @@ function firstLine(name: string): string {
 const count = (text: string, part: string): number => text.split(part).length - 1;
 
 /** The `git config` processes that one call of `plugin rules` output starts. */
-function gitConfigCalls(): number {
+function gitConfigCalls(only?: string): number {
   vi.mocked(spawnSync).mockClear();
-  pluginRulesFor("claude-code", REPO);
+  pluginRulesFor("claude-code", REPO, only);
   return vi.mocked(spawnSync).mock.calls.filter(([command, args]) => command === "git" && args?.[0] === "config")
     .length;
 }
@@ -166,6 +166,13 @@ describe("contributes.enableRules", () => {
     install("acme", ["agent-attribution-footer"]);
     install("beta", ["judged-drafts"]);
     expect(gitConfigCalls()).toBe(1);
+  });
+
+  it("renders a rule body only for the block that the hook of a plugin prints", () => {
+    install("acme", ["judged-drafts"]);
+    install("beta", ["agent-attribution-footer"]);
+    expect(gitConfigCalls("acme")).toBe(0);
+    expect(gitConfigCalls("beta")).toBe(1);
   });
 
   it("delivers each rule once when Claude Code runs the hook of each plugin", async () => {

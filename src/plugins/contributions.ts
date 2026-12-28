@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { PluginLockEntry } from "../lock.js";
 import { readLock } from "../lock.js";
 import { frontMatter } from "./capabilities.js";
-import { enabledRuleBodies, enabledRuleLines } from "./enabled-rules.js";
+import { enabledRuleBodies, enabledRuleLines, type RuleBody } from "./enabled-rules.js";
 import { type PluginManifest, readManifest } from "./manifest.js";
 import { repoAllowed } from "./scope.js";
 import { pluginDir, pluginDrift } from "./store.js";
@@ -59,24 +59,22 @@ function stripFrontMatter(text: string): string {
  * applies.
  */
 export function pluginRulesFor(agentName: string, repoId: string | undefined, only?: string): string {
-  const blocks = new Map<string, string>();
+  const blocks = new Map<string, () => string>();
   const coreRulesOf = enabledRuleBodies();
   const plugins = activePlugins();
   for (const plugin of plugins) {
     if (!repoAllowed(repoId, plugin.manifest.capabilities?.repos)) continue;
-    const rules = rulesForAgent(plugin, agentName);
+    const rules: RuleBody[] = rulesForAgent(plugin, agentName).map((text) => () => text);
     const declared = plugin.manifest.capabilities?.agents ?? [];
     if (declared.some((a) => agentMatches(a, agentName))) rules.push(...coreRulesOf(plugin.manifest));
     if (rules.length === 0) continue;
     const name = plugin.entry.name;
-    blocks.set(
-      name,
-      `<!-- plugin: ${name} ${plugin.entry.version} -->\n${rules.join("\n\n")}\n<!-- /plugin: ${name} -->`,
-    );
+    const text = () => rules.map((rule) => rule()).join("\n\n");
+    blocks.set(name, () => `<!-- plugin: ${name} ${plugin.entry.version} -->\n${text()}\n<!-- /plugin: ${name} -->`);
   }
   // Claude Code runs the hook of each plugin, so each run prints its own block.
-  if (only && plugins.some((p) => p.entry.name === only)) return blocks.get(only) ?? "";
-  return [...blocks.values()].join("\n\n");
+  if (only && plugins.some((p) => p.entry.name === only)) return blocks.get(only)?.() ?? "";
+  return [...blocks.values()].map((block) => block()).join("\n\n");
 }
 
 function rulesForAgent(plugin: ActivePlugin, agentName: string): string[] {

@@ -18,6 +18,9 @@ export const interrupted = "Refresh interrupted. Check refresh-pending and run i
 const lock = join(refreshRoot, "skill-writer.lock");
 export const busy = `Check ${lock} and configuration permissions, then retry when no refresh is running.`;
 
+/** A refusal whose message tells the user what to repair. */
+export class RefreshRefusal extends Error {}
+
 export function warnInterruptedRefresh(command: string, options: Record<string, unknown>): void {
   if (command === "install" && (options.refresh || options.recoverRefresh)) return;
   if (existsSync(pending)) console.warn(`Warning: ${interrupted}`);
@@ -32,7 +35,13 @@ export function hasPending(): boolean {
 // Never reclaim a prior invocation's lock from its age or PID.
 export function acquireRefreshLock(): () => void {
   const root = statSync(refreshRoot);
-  if (root.uid !== process.getuid?.() || root.mode & 0o022) throw new Error(busy);
+  if (root.uid !== process.getuid?.()) throw new Error(busy);
+  // Linux with umask 002 makes this folder 0775.
+  if (root.mode & 0o022) {
+    throw new RefreshRefusal(
+      `Group or others can write to ${refreshRoot}. Run chmod g-w,o-w '${refreshRoot}', then retry.`,
+    );
+  }
   mkdirSync(lock, { mode: 0o700 });
   const fd = openSync(lock, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   const held = fstatSync(fd);

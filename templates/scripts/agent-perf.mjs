@@ -291,13 +291,30 @@ function triedCalls(rows) {
   return { tried, seen };
 }
 
-/** Main-thread calls in scope that ran, one per call: background launches and long calls too. */
-function mainRanCallIds(rows) {
+/** Calls whose completion row landed in another project than their attempt row. */
+function movedCalls(pairRows) {
+  const triedIn = new Map();
+  for (const row of pairRows) {
+    if (row.ev === "attempt" && hasId(row)) triedIn.set(callId(row), row.project);
+  }
+  const elsewhere = (row) => triedIn.has(callId(row)) && triedIn.get(callId(row)) !== row.project;
+  return new Set(pairRows.filter((row) => hasId(row) && isCompletion(row) && elsewhere(row)).map(callId));
+}
+
+/**
+ * Main-thread calls in scope that ran, one per call: background launches and
+ * long calls too. A call that moved counts where its attempt row is, which is
+ * also where it would count as blocked.
+ */
+function mainRanCallIds(rows, pairRows) {
+  const moved = movedCalls(pairRows);
   const mainRan = new Set();
   rows.forEach((row, i) => {
     if (!isMainThread(row)) return;
     const call = hasId(row) ? callId(row) : `row\u0000${i}`;
-    if (isCompletion(row) || (row.ev === "attempt" && row.bg === true)) mainRan.add(call);
+    if (isCompletion(row)) {
+      if (!moved.has(call)) mainRan.add(call);
+    } else if (row.ev === "attempt" && (row.bg === true || moved.has(call))) mainRan.add(call);
   });
   return mainRan;
 }
@@ -326,7 +343,7 @@ function callOutcomes(pairRows) {
 function countBlocked(tried, { done, denied }, runningSince) {
   const byKey = new Map();
   let subagentBlocked = 0;
-  const mainBlockedTs = [];
+  let blocked = 0;
   for (const [call, { key, main, ts }] of tried) {
     if (done.has(call)) continue;
     if (!main) {
@@ -334,13 +351,13 @@ function countBlocked(tried, { done, denied }, runningSince) {
       continue;
     }
     if (!denied.has(call) && Date.parse(ts) > runningSince) continue;
-    mainBlockedTs.push(Date.parse(ts));
+    blocked += 1;
     byKey.set(key, (byKey.get(key) ?? 0) + 1);
   }
   const blockedKeys = [...byKey.entries()]
     .map(([key, count]) => ({ key, count }))
     .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
-  return { subagentBlocked, blocked: mainBlockedTs.length, blockedKeys, mainBlockedTs };
+  return { subagentBlocked, blocked, blockedKeys };
 }
 
 /**
@@ -360,15 +377,14 @@ export function pairCalls(rows, pairRows = rows, { runningSince = Infinity } = {
   const { tried, seen } = triedCalls(rows);
   const outcomes = callOutcomes(pairRows);
   const recorded = [...seen].filter((call) => outcomes.attempted.has(call)).length;
-  const { subagentBlocked, blocked, blockedKeys, mainBlockedTs } = countBlocked(tried, outcomes, runningSince);
+  const { subagentBlocked, blocked, blockedKeys } = countBlocked(tried, outcomes, runningSince);
   return {
     attempts: [...tried.values()].filter((call) => call.main).length,
     subagentBlocked,
     callsWithId: seen.size,
     blocked,
     blockedKeys,
-    mainBlockedTs,
-    mainRanCalls: [...mainRanCallIds(rows)].filter((call) => !outcomes.denied.has(call)).length,
+    mainRanCalls: [...mainRanCallIds(rows, pairRows)].filter((call) => !outcomes.denied.has(call)).length,
     captureRate: seen.size === 0 ? null : recorded / seen.size,
   };
 }
@@ -486,7 +502,7 @@ export function parseArgs(argv) {
 }
 
 /** Build the `report` object. */
-export function buildReport(opts, { dir = perfDir(), nowMs = Date.now(), cwd = process.cwd() } = {}) {
+export function buildReport(opts, { dir = perfDir(), nowMs = Date.now(), cwd = process.cwd() } = {}, pairOpts = {}) {
   const days = Number(opts.days) > 0 ? Number(opts.days) : 7;
   const project = opts.all ? null : opts.project || projectForDir(opts.cwd || cwd);
   const filterProject = (rows) => (project ? rows.filter((row) => row.project === project) : rows);
@@ -510,7 +526,7 @@ export function buildReport(opts, { dir = perfDir(), nowMs = Date.now(), cwd = p
   const all = filterProject(loaded);
   const current = all.filter((row) => Date.parse(row.ts) >= sinceMs);
   const previous = all.filter((row) => Date.parse(row.ts) < sinceMs);
-  const now = summarize(current, loaded);
+  const now = summarize(current, loaded, pairOpts);
   const before = summarize(previous, loaded);
   const beforeByKey = new Map(before.keys.map((k) => [k.key, k]));
   return {
@@ -900,12 +916,27 @@ function readSettings(path) {
   }
 }
 
-/** Every word of a hook command that names a file: quotes stripped, ~ and $HOME expanded. */
+/** Shell characters that can sit against a path with no space. */
+const SHELL_PUNCTUATION = /[;()&<>|`]+/;
+
+/** A command word as a path: quotes stripped, ~ and $HOME expanded. */
+const asPath = (word, home) => word.replace(/^["']|["']$/g, "").replace(/^(~|\$HOME|\$\{HOME\})(?=\/)/, home);
+
+const namesScript = (word) => /\.(sh|mjs|js|py)$/.test(word) || (word.includes("/") && fileDigest(word) !== "missing");
+
+/**
+ * Every script a hook command names. A word with shell punctuation that is not
+ * itself a file is read as its parts; a /dev/ redirect target is not a script.
+ */
 function scriptPaths(command, home) {
-  return command
-    .split(/\s+/)
-    .map((word) => word.replace(/^["']|["']$/g, "").replace(/^(~|\$HOME|\$\{HOME\})(?=\/)/, home))
-    .filter((word) => /\.(sh|mjs|js|py)$/.test(word) || (word.includes("/") && fileDigest(word) !== "missing"));
+  return command.split(/\s+/).flatMap((word) => {
+    const whole = asPath(word, home);
+    if (!SHELL_PUNCTUATION.test(word) || fileDigest(whole) !== "missing") return namesScript(whole) ? [whole] : [];
+    return word
+      .split(SHELL_PUNCTUATION)
+      .map((part) => asPath(part, home))
+      .filter((part) => !part.startsWith("/dev/") && namesScript(part));
+  });
 }
 
 /** JSON with sorted keys, so field order never changes the hash. */
@@ -980,10 +1011,10 @@ export function blockedPctCommand(opts, write, warn, ctx = {}, env = process.env
     warn("Refused: the guard list changed since the hash was frozen. No number printed.");
     return 3;
   }
-  const full = buildReport(opts, ctx);
-  const cutoff = (ctx.nowMs ?? Date.now()) - IN_FLIGHT_MS;
-  const blocked = (full.mainBlockedTs ?? []).filter((ts) => !(ts > cutoff)).length;
-  const report = { calls: full.mainRanCalls ?? full.calls, blocked };
+  // A young attempt may still run; a denied one is final (see countBlocked).
+  const runningSince = (ctx.nowMs ?? Date.now()) - IN_FLIGHT_MS;
+  const full = buildReport(opts, ctx, { runningSince });
+  const report = { calls: full.mainRanCalls, blocked: full.blocked };
   const pct = blockedPct(report);
   if (pct === null) {
     warn("No tool calls in scope. No number printed.");
@@ -1068,10 +1099,15 @@ const COMMANDS = new Map([
 export function main(argv = process.argv.slice(2)) {
   const opts = parseArgs(argv);
   const command = opts._[0];
+  // Else `--days --blocked-pct` reads the next flag as the value and prints a full report.
+  if (argv.some((arg, i) => arg === "--days" && (argv[i + 1] ?? "--").startsWith("--"))) {
+    writeErr("--days needs a value");
+    return 2;
+  }
   const run = COMMANDS.get(command);
   if (run) return run(opts);
   writeErr(USAGE);
-  return command === undefined || command === "help" || command === "--help" ? 0 : 2;
+  return command === "help" || command === "--help" ? 0 : 2;
 }
 
 function isEntryPoint() {

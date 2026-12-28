@@ -1037,3 +1037,96 @@ describe("blocked-pct bet measure", () => {
     expect(run({ project: "alpha", blockedPct: true, guardsHash: h }, env).code).toBe(4);
   });
 });
+
+describe("blocked-pct gaps (issue 1512)", () => {
+  function guardEnv(command = "bash ~/guard.sh", scriptBody = "exit 2\n") {
+    const home = join(base, "home");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    writeFileSync(join(home, "guard.sh"), scriptBody);
+    const hooks = { PreToolUse: [{ matcher: "Bash", hooks: [{ command }] }] };
+    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ hooks }));
+    return { HOME: home } as NodeJS.ProcessEnv;
+  }
+
+  function measure(project: string) {
+    const env = guardEnv();
+    const out: string[] = [];
+    blockedPctCommand(
+      { project, blockedPct: true, guardsHash: guardsHash(env) },
+      (line: string) => out.push(line),
+      () => {},
+      ctx(),
+      env,
+    );
+    return out;
+  }
+
+  const cli = (args: string[]) =>
+    spawnSync("node", [HELPER, ...args], {
+      encoding: "utf8",
+      env: { ...process.env, XDG_STATE_HOME: join(base, "state") },
+    });
+
+  it.each([
+    "bash ~/guard.sh; exit 0",
+    "(bash ~/guard.sh)",
+    "bash ~/guard.sh>/dev/null",
+    "echo `bash ~/guard.sh`",
+  ])("hashes a script with attached shell punctuation: %s", (command) => {
+    const before = guardsHash(guardEnv(command));
+    expect(guardsHash(guardEnv(command, "exit 0\n"))).not.toBe(before);
+  });
+
+  it("counts a fresh denied call as blocked", () => {
+    const fresh = { ts: at(5 * 60_000) };
+    writeRows(
+      [1, 2, 3, 4, 5].flatMap((i): Row[] => [
+        tool("npm test", 10, { ...fresh, id: `ran${i}` }),
+        attempt("git push", `no${i}`, fresh),
+        { ...attempt("git push", `no${i}`, fresh), ev: "denied" },
+      ]),
+    );
+
+    expect(measure("alpha")).toEqual(["blocked 5 of 10 calls", "50.0"]);
+  });
+
+  it("exits 2 when --days has no value", () => {
+    for (const args of [
+      ["report", "--all", "--days", "--json"],
+      ["report", "--all", "--days"],
+    ]) {
+      const result = cli(args);
+      expect(result.status).toBe(2);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("--days needs a value");
+    }
+  });
+
+  it("counts a call that completes in another project once, in the project of its attempt", () => {
+    writeRows([
+      attempt("cd <path>", "x1"),
+      tool("cd <path>", 800, { id: "x1", project: "beta" }),
+      attempt("Edit:ts", "x2"),
+      tool("npm test", 10, { id: "y1", project: "beta" }),
+    ]);
+
+    expect(measure("alpha")).toEqual(["blocked 1 of 2 calls", "50.0"]);
+    expect(measure("beta")).toEqual(["blocked 0 of 1 calls", "0.0"]);
+    expect(buildReport({ all: true }, ctx())).toMatchObject({ mainRanCalls: 2, blocked: 1 });
+  });
+
+  it("documents that a completion row with no id can never count as blocked", () => {
+    const doc = readFileSync(join(REPO_ROOT, "docs", "agent-perf.md"), "utf8");
+    expect(doc).toContain(
+      "A completion row with no `id` counts as a call that ran, but it can never count as blocked.",
+    );
+  });
+
+  it("exits 2 with usage when no command is given, and 0 for help", () => {
+    const bare = cli([]);
+    expect(bare.status).toBe(2);
+    expect(bare.stderr).toContain("Usage:");
+    expect(cli(["help"]).status).toBe(0);
+    expect(cli(["--help"]).status).toBe(0);
+  });
+});

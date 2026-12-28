@@ -468,7 +468,7 @@ still reaches stderr and the helper attempts to log the decision.
 ## Stop block limit
 
 A Stop block starts another turn. A hook that cannot be satisfied would do
-that without end, so the first two hooks below stop at three blocks for one open point.
+that without end, so each hook below stops at three blocks for one open point.
 The fourth Stop goes through. The person sees a `Stop limit reached`
 warning (`systemMessage`), and the decision log gets a `warn` row that
 starts with `gave up`. The hosted gate still stops a bad merge.
@@ -477,10 +477,12 @@ starts with `gave up`. The hosted gate still stops a bad merge.
 |---|---|---|
 | `verify-before-completion` | code edits with no passed check | a new code edit |
 | `a-pr-is-not-ready` | one PR, one problem (failing, behind, conflicts), one head commit | a push, another problem or another PR |
-| `goal-retro-before-stop` | one reminder for an unfinished retro | changed contract, retro or missing items |
+| `goal-retro-before-stop` | an unfinished retro | a passing retro or a new goal |
 
-A passed retro clears the `goal-retro-before-stop` count. A skill used after
-that opens a new point, so one long goal can see more than three blocks.
+`goal-retro-before-stop` reminds once for unchanged evidence. It warns
+and allows on a repeat. Changes to the contract, retro or missing items
+can trigger another reminder, up to three blocks per goal. A passing
+retro clears the count so a skill used later can open a new point.
 
 `verdict_stop_block` in `hooks/lib/verdict.sh` counts the blocks of the
 first two hooks. It keeps one small file per chat and hook under
@@ -1021,7 +1023,7 @@ An explicit rule can prohibit even a first attempt. Cite
 `run-goal: task https://github.com/example/project/issues/42, write not attempted: owner forbids edits`.
 For an actual refusal, cite the issue and `write failed: <guard error>`.
 Never retry a prohibited operation. A bare task ID is insufficient.
-The hook saves a checksum of the contract, retro and missing items.
+The hook saves the block count and a checksum of the evidence.
 It warns and allows on a repeat. It never deletes the contract: a
 retro often passes mid-goal (an earlier version deleted it on the first
 passing Stop, so a goal lost its contract four times in one run and a skill

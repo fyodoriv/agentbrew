@@ -3,7 +3,7 @@
 #
 # **Hook**: goal-retro-before-stop
 # **Event**: Stop
-# **Verdict**: block (one reminder per unchanged retro)
+# **Verdict**: block (one reminder per state, at most three blocks until the retro passes)
 # **Closeout**: a final Goal result also needs Accomplished:, Why useful:
 # and Next task: lines (see "Closeout" below).
 # **Source rule**: skill-plugins/workflow/run-goal/SKILL.md Phase 6 (live retros skipped run-goal 1 of 2 times)
@@ -47,9 +47,10 @@
 # **State** (session-file scope, shared with goal-set-loads-run-goal and
 # goal-contract-before-edit): the hook acts only while
 # `<session_id>.contract.md` exists (a goal with a saved contract). It saves
-# the last missing state in `<session_id>.stopblocks`. On success it clears the counter,
-# so a skill used later opens a new point; after a repeat it leaves the
-# last state in place, warns and allows. It never
+# the block count and last checksum in `<session_id>.stopblocks`. Repeats
+# warn and allow. Even if the files change on every Stop, the hook blocks
+# at most three times per goal. A passing retro resets the count so a skill
+# used later can open a new point. The hook never
 # deletes the contract: a retro often passes mid-goal, and a later skill must
 # still be listed. goal-set-loads-run-goal clears both files when this
 # session sets a different goal or clears its goal.
@@ -88,6 +89,7 @@ source "$__HOOK_LIB_DIR/stdin-json.sh"
 source "$__HOOK_LIB_DIR/verdict.sh"
 
 readonly HOOK_ID="goal-retro-before-stop"
+readonly MAX_BLOCKS=3
 
 if [ "${HOOK_BYPASS_GOAL_RETRO_BEFORE_STOP:-0}" = "1" ]; then
   verdict_bypass "$HOOK_ID" "HOOK_BYPASS_GOAL_RETRO_BEFORE_STOP=1"
@@ -313,18 +315,27 @@ if [ -z "$MISSING" ] && [ -z "$CLOSEOUT_MISSING" ]; then
   verdict_allow "$HOOK_ID" "retro lists every skill used"
 fi
 
-# Only persist a checksum. Chat replies and the Stop count do not
-# change the contract, the retro or the list of outstanding work.
+# Older counters contain only the count. A missing checksum allows a
+# fresh reminder only if this goal still has a block left.
+blocks=0
+previous=""
+if [ -f "$COUNTER" ]; then
+  read -r blocks previous <"$COUNTER" || true
+  case "$blocks" in "" | *[!0-9]*) blocks=0 ;; esac
+fi
+if [ "$blocks" -ge "$MAX_BLOCKS" ]; then
+  verdict_stop_give_up "$HOOK_ID" "gave up after $MAX_BLOCKS blocks; missing:$MISSING$CLOSEOUT_MISSING"
+fi
 state="$({
   cksum <"$CONTRACT"
   if [ -f "$BATCH" ] && [ -f "$RETRO" ] && grep -qi "weekly batch" "$RETRO"; then cksum <"$BATCH"; fi
   if [ -f "$RETRO" ]; then cksum <"$RETRO"; fi
   printf '%s\n' "$MISSING" "$CLOSEOUT_MISSING"
 } | cksum)"
-if [ -f "$COUNTER" ] && grep -Fxq "$state" "$COUNTER"; then
+if [ "$previous" = "$state" ]; then
   verdict_stop_give_up "$HOOK_ID" "gave up after one reminder; missing:$MISSING$CLOSEOUT_MISSING"
 fi
-printf '%s\n' "$state" >"$COUNTER"
+printf '%s %s\n' "$((blocks + 1))" "$state" >"$COUNTER"
 
 if [ -z "$MISSING" ]; then
   first=${CLOSEOUT_MISSING# }

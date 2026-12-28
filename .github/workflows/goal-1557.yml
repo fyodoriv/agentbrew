@@ -19,8 +19,13 @@ jobs:
           bash before/hooks/checks/goal-retro-before-stop.test.sh || echo "baseline retro status $?"
           bash before/hooks/checks/goal-judges-before-stop.test.sh round10 models || echo "baseline judges status $?"
           git fetch --depth=1 origin 71243ae9c2c66b6c348bec8bbae422209a5a3109
-          git show FETCH_HEAD:hooks/checks/goal-judges-before-stop.sh >before/hooks/checks/goal-judges-before-stop.sh
-          bash before/hooks/checks/goal-judges-before-stop.test.sh models || echo "historical status $?"
+          mkdir historical
+          git archive FETCH_HEAD hooks | tar -C historical -xf -
+          dir=historical/hooks/checks
+          sed '/^expect "no contract allows"/,$d' "$dir/goal-judges-before-stop.test.sh" >"$dir/check.sh"
+          sed -n '/^goal twofam /,/^expect "tabs separate/p' hooks/checks/goal-judges-before-stop.test.sh >>"$dir/check.sh"
+          echo 'printf "%s\\n" "${FAIL_DETAILS[@]}"; test "$PASS" = 1 && test "$FAIL" = 1' >>"$dir/check.sh"
+          bash "$dir/check.sh"
       - name: Retro
         run: |
           if TMPDIR=/dev/null bash hooks/checks/goal-retro-before-stop.test.sh >failure.log 2>&1; then exit 1; fi

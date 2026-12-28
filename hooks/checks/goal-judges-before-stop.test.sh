@@ -778,7 +778,7 @@ expect "RUN_GOAL_JUDGE_MODELS=1 still bans the runner's model" 2 "$(run onemodel
 goal twofam "Goal result: met (3/3 met)"; judge twofam ja 9 sonnet; judge twofam jb 9 haiku; judge twofam jc 9 sonnet
 oversee twofam
 expect "two cheap families (sonnet, haiku) pass by default" 0 "$(run twofam)"
-expect "tabs separate allowed families" 0 "$(run twofam $'RUN_GOAL_JUDGE_ALLOWED_FAMILIES=sonnet\thaiku')"
+expect "tabs separate allowed families" 0 "$(RUN_GOAL_JUDGE_ALLOWED_FAMILIES=$'sonnet\thaiku' run twofam)"
 expect "RUN_GOAL_JUDGE_MODELS=3 asks for a third family" 2 "$(run twofam RUN_GOAL_JUDGE_MODELS=3)"
 goal opusj "Goal result: met (3/3 met)"; judge opusj ja 9 sonnet; judge opusj jb 9 haiku; judge opusj jc 9 opus; oversee opusj
 expect "an Opus judge blocks (expensive model)" 2 "$(run opusj)"

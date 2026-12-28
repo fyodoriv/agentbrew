@@ -20,22 +20,23 @@ const root = mkdtempSync(join(tmpdir(), "deploy-only-"));
 const overlay = overlayManifestPath();
 mkdirSync(dirname(overlay), { recursive: true });
 mkdirSync(join(root, "hooks", "checks"), { recursive: true });
-writeFileSync(
-  join(root, "hooks", "manifest.yaml"),
-  `version: 1
-hooks:
-  - id: sample
-    description: Sample check
-    event: PreToolUse
-    matcher: Bash
-    script: checks/sample.sh
-    tier: deterministic
-    verdict: block
-`,
-);
+function writeChecks(...ids: string[]): void {
+  const hooks = ids.map((id) => ({
+    id,
+    description: "Sample check",
+    event: "PreToolUse",
+    matcher: "Bash",
+    script: "checks/sample.sh",
+    tier: "deterministic",
+    verdict: "block",
+  }));
+  writeFileSync(join(root, "hooks", "manifest.yaml"), JSON.stringify({ version: 1, hooks }));
+}
+
 const script = "#!/bin/bash\nexit 0\n";
-writeFileSync(join(root, "hooks", "checks", "sample.sh"), script);
 beforeEach(() => {
+  writeChecks("sample");
+  writeFileSync(join(root, "hooks", "checks", "sample.sh"), script);
   vi.stubEnv("AGENTBREW_REPO_ROOT", root);
   saveState({
     agents: ["claude-code", "codex"].map((name) => ({ name, detected: true, skillsDir: join(root, name, "skills") })),
@@ -71,15 +72,20 @@ it("removes the registration and keeps the script through repeated pruning", asy
 });
 
 it.each(["deploy_only", "disabled"])("warns about blocking hooks in %s during sync and doctor", async (list) => {
-  writeFileSync(overlay, `version: 1\n${list}: [sample]\n`);
-  const warning = expect.stringMatching(new RegExp(`blocking hook.*sample.*${list}`, "i"));
+  writeChecks("sample", "second");
+  writeFileSync(overlay, `version: 1\n${list}: [sample, second]\n`);
+  const checkWarnings = (messages: string[]) => {
+    const warnings = messages.filter((line) => /blocking hook/i.test(line));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(new RegExp(`^.*${list}.*sample, second.*$`));
+  };
   const logger = { ...createLogger(true), warn: vi.fn() };
   await syncHooks({ dryRun: true }, { logger });
-  expect(logger.warn).toHaveBeenCalledWith(warning);
+  checkWarnings(logger.warn.mock.calls.flat());
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
     await buildTestProgram(registerOpsCommands).parseAsync(["node", "test", "doctor"]);
-    expect(warn).toHaveBeenCalledWith(warning);
+    checkWarnings(warn.mock.calls.flat());
   } finally {
     warn.mockRestore();
   }
@@ -99,9 +105,15 @@ it("names the selected hook in status", async () => {
   }
 });
 
-it("identifies an unknown deploy_only id", () => {
-  writeFileSync(overlay, "version: 1\ndeploy_only: [typo]\n");
-  expect(() => resolveManifest(root)).toThrow(/deploy_only.*unknown.*typo/);
+it("warns about retired IDs and still updates the selected script", async () => {
+  writeFileSync(overlay, "version: 1\ndeploy_only: [retired, sample]\n");
+  const logger = { ...createLogger(true), warn: vi.fn() };
+  const updated = script.replace("exit 0", "exit 2");
+  writeFileSync(join(root, "hooks", "checks", "sample.sh"), updated);
+  await syncHooks({ prune: true }, { logger });
+  expect(logger.warn).toHaveBeenCalledWith(expect.stringMatching(/deploy_only.*unknown.*retired/i));
+  expect(resolveManifest(root).deployOnly).toEqual(["sample"]);
+  expect(readFileSync(join(defaultDeployDir(), "sample.sh"), "utf8")).toBe(updated);
 });
 
 it.each(["disabled", "enabled"])("explains a conflict with %s in one line", (list) => {

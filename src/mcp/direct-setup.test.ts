@@ -65,6 +65,25 @@ describe("direct entry per agent format", () => {
     expect(written.env).toBeUndefined();
   });
 
+  it.each([
+    ["without env_vars", {}],
+    ["with the old literal placeholder", { env_vars: ["FIXTURE_TOKEN"], env: { FIXTURE_TOKEN: "${FIXTURE_TOKEN}" } }],
+  ])("codex repairs an existing entry %s", (_what, old) => {
+    const adapter = getAdapter({ name: "codex", mcpFormat: "toml" });
+    const desired = entry("codex", sameName);
+    const entries = { fixture: { command: "npx", args: ["-y", "fixture-mcp"], ...structuredClone(old) } };
+    expect(adapter.entriesMatch(entries.fixture, desired)).toBe(false);
+    adapter.applyUpdate(entries, "fixture", desired);
+    expect(entries.fixture).toEqual(desired);
+    expect(adapter.entriesMatch(entries.fixture, desired)).toBe(true);
+  });
+
+  it("codex keeps a value the user typed for a forwarded variable", () => {
+    const adapter = getAdapter({ name: "codex", mcpFormat: "toml" });
+    const typed = { command: "npx", args: ["-y", "fixture-mcp"], env: { FIXTURE_TOKEN: "typed-fixture" } };
+    expect(adapter.entriesMatch(typed, entry("codex", sameName))).toBe(true);
+  });
+
   it("roo-code gets ${env:VAR} in args", () => {
     expect(entry("roo-code", inArgs).args).toEqual(["--dir", "${env:FIXTURE_DIR}"]);
   });

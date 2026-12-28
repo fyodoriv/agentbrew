@@ -62,7 +62,7 @@ import {
   mcpServerConfigEquals,
   readMcpmServer,
 } from "./mcp-delegate.js";
-import { handOverDirectServers } from "./mcp-handover.js";
+import { blockedForNativeSync, handOverDirectServers } from "./mcp-handover.js";
 import { getOrcaMcpHomes, readOrcaBotTools, selectOrcaMcpServers } from "./orca-codex-homes.js";
 
 /**
@@ -1059,17 +1059,25 @@ function fanOutMcpWrites(
     managedNames.has(MEMORY_MANAGED_SERVER_NAME) &&
     !servers.some((server) => server.name === MEMORY_MANAGED_SERVER_NAME);
   const nativeHttpTargets = mcpmAvailable ? getNativeHttpTargetAgents(stateAgents) : [];
+  const refused = blockedForNativeSync(mcpmAvailable ? [] : targetAgents, direct, warn);
   return [
     // Stdio-only clients cannot load remote servers (see `STDIO_ONLY_MCP_AGENTS`).
-    ...targetAgents.map((agent) =>
-      syncSingleAgent(agent, STDIO_ONLY_MCP_AGENTS.has(agent.name) ? stdioServers : servers, {
-        dryRun,
-        prune,
-        managedNames,
-        manifest,
-        warn,
-      }),
-    ),
+    ...targetAgents.map((agent) => {
+      const skip = refused.get(agent.name);
+      const offered = STDIO_ONLY_MCP_AGENTS.has(agent.name) ? stdioServers : servers;
+      return syncSingleAgent(
+        agent,
+        offered.filter((server) => !skip?.has(server.name)),
+        {
+          dryRun,
+          prune,
+          managedNames,
+          manifest,
+          warn,
+          canPrune: (name) => !skip?.has(name),
+        },
+      );
+    }),
     ...orca.targets.map(({ configPath, label }) => ({
       name: label,
       ...syncWithAdapter(orcaCodexMcpAdapter, configPath, orca.servers, "codex", {
@@ -1093,6 +1101,7 @@ function fanOutMcpWrites(
           dryRun,
           prune,
           warn,
+          receipts: directLaunchReceipts(manifest),
           write: (agent, server) =>
             syncSingleAgent(agent, [server], { dryRun, prune: false, managedNames, manifest, warn }),
         })
@@ -1122,6 +1131,12 @@ function fanOutMcpWrites(
         : [];
     }),
   ];
+}
+
+function directLaunchReceipts(manifest: Manifest | undefined): Record<string, string> {
+  if (!manifest) return {};
+  manifest.directMcpLaunches ??= {};
+  return manifest.directMcpLaunches;
 }
 
 function planOrcaMcpSync(

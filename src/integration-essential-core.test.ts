@@ -73,6 +73,7 @@ vi.mock("./sync/mcp-delegate.js", () => ({
   delegateMcpNew: vi.fn(() => ({ ok: false })),
   readMcpmServer: vi.fn(() => undefined),
   listMcpmServerNames: vi.fn(() => new Set<string>()),
+  readMcpmServers: vi.fn(() => []),
   mcpServerConfigEquals: vi.fn(() => true),
 }));
 

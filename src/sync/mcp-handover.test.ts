@@ -28,6 +28,7 @@ const claudePath = () => expandHome(claude.mcpConfig ?? "");
 
 let root: string;
 let warnings: string[];
+let receipts: Record<string, string>;
 
 const definitionPath = () => join(root, "servers.json");
 const uninstallLog = () => join(root, "calls.log");
@@ -37,8 +38,19 @@ const writeClaude = (mcpServers: Record<string, unknown>) =>
   writeFileSync(claudePath(), JSON.stringify({ mcpServers }));
 const claudeEntries = () => JSON.parse(readFileSync(claudePath(), "utf-8")).mcpServers;
 
-function run(options: { prune?: boolean; dryRun?: boolean; failWrite?: boolean; agent?: AgentConfig } = {}) {
-  return handOverDirectServers([options.agent ?? claude], [server], {
+interface RunOptions {
+  prune?: boolean;
+  dryRun?: boolean;
+  failWrite?: boolean;
+  agent?: AgentConfig;
+  input?: McpServer;
+  /** A second writer, right after the direct entry is written. */
+  meanwhile?: () => void;
+}
+
+function run(options: RunOptions = {}) {
+  return handOverDirectServers([options.agent ?? claude], [options.input ?? server], {
+    receipts,
     dryRun: options.dryRun ?? false,
     prune: options.prune ?? true,
     warn: (line) => warnings.push(line),
@@ -50,6 +62,7 @@ function run(options: { prune?: boolean; dryRun?: boolean; failWrite?: boolean; 
       const entries = adapter.readEntries(path, "mcpServers");
       entries[input.name] = adapter.toEntry(input, agent.name);
       adapter.writeEntries(path, entries, "mcpServers");
+      options.meanwhile?.();
       return { added: 1, updated: 0, pruned: 0 };
     },
   });
@@ -58,6 +71,7 @@ function run(options: { prune?: boolean; dryRun?: boolean; failWrite?: boolean; 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "agentbrew-handover-"));
   warnings = [];
+  receipts = {};
   const fakeMcpm = join(root, "mcpm.sh");
   writeFileSync(fakeMcpm, `#!/bin/sh\necho "$@" >> "${uninstallLog()}"\n`);
   chmodSync(fakeMcpm, 0o755);
@@ -115,6 +129,32 @@ describe("handOverDirectServers", () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain("Next step:");
     expect(warnings[0]).not.toContain("\n");
+  });
+
+  it.each([
+    ["command", { command: "my-server", args: ["-y", "fixture-mcp"] }],
+    ["arguments", { command: "npx", args: ["-y", "my-fork"] }],
+  ])("keeps a same-name entry with the user's own %s when no old entry exists", (_what, own) => {
+    writeClaude({ fixture: own });
+    run();
+    expect(claudeEntries()).toEqual({ fixture: own });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("Next step:");
+  });
+
+  it("updates an entry agentbrew wrote when the server's arguments change", () => {
+    run();
+    run({ input: { ...server, args: ["-y", "fixture-mcp@2"] } });
+    expect(claudeEntries().fixture.args).toEqual(["-y", "fixture-mcp@2"]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("keeps an old entry that a second writer edits before the delete", () => {
+    const edited = { ...wrapper, env: { EXTRA: "1" } };
+    run({ meanwhile: () => writeClaude({ ...claudeEntries(), mcpm_fixture: edited }) });
+    expect(claudeEntries().mcpm_fixture).toEqual(edited);
+    expect(existsSync(uninstallLog())).toBe(false);
+    expect(warnings).toHaveLength(1);
   });
 
   it("leaves a client that cannot expand the variable on MCPM, with one line", () => {

@@ -95,6 +95,8 @@ mcpm gives the text `${VAR}` to the server as it is. The server then starts with
 
 Sync hands over an old `mcpm_<name>` entry that AgentBrew wrote. It writes the direct entry, reads it back, then removes the old one. The mcpm definition goes when no client points at it. An entry you changed stays, and sync prints the next step. With `--no-prune`, the old entry stays.
 
+A same-name entry with your own command, arguments or URL also stays. Without mcpm, native sync does not write or prune the clients marked "Not set up" above for these servers.
+
 `agentbrew status` shows an `MCPM file:` line for each server that still holds `${…}` text there.
 
 ### Remote HTTPS MCPs bypass mcpm

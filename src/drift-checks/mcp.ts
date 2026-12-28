@@ -14,7 +14,7 @@ import { sweepMcpConfigs } from "../mcp/resilient-sweep.js";
 import { MEMORY_MANAGED_SERVER_NAME } from "../memory/constants.js";
 import { isManagedMemoryServer } from "../memory/enable.js";
 import { loadState } from "../state.js";
-import { listMcpmServerNames, readMcpmServer } from "../sync/mcp-delegate.js";
+import { readMcpmServers } from "../sync/mcp-delegate.js";
 import type { AgentConfig, McpServer } from "../types.js";
 import { AGENT_DEFINITIONS } from "../types.js";
 import { expandHome } from "../utils.js";
@@ -45,13 +45,14 @@ export function checkMcpEnvVarsDrift(): DriftItem[] {
 
 /** Servers in the MCPM file that hold `${VAR}` text. MCPM passes it on unexpanded. */
 export function checkMcpmLiteralPlaceholders(): DriftItem[] {
-  return [...listMcpmServerNames()].sort().flatMap((name) => {
-    const server = readMcpmServer(name);
-    const vars = server ? placeholderNames(server) : [];
-    if (vars.length === 0) return [];
-    const list = vars.map((variable) => `\${${variable}}`).join(", ");
-    return [{ agent: name, type: "mcp-env-vars" as const, detail: `the MCPM file holds the text ${list}` }];
-  });
+  return readMcpmServers()
+    .sort((left, right) => left.name.localeCompare(right.name))
+    .flatMap((server) => {
+      const vars = placeholderNames(server);
+      if (vars.length === 0) return [];
+      const list = vars.map((variable) => `\${${variable}}`).join(", ");
+      return [{ agent: server.name, type: "mcp-env-vars" as const, detail: `the MCPM file holds the text ${list}` }];
+    });
 }
 
 /**

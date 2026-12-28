@@ -529,6 +529,31 @@ function toCodexRemoteEntry(server: McpServer, url: string): Record<string, unkn
   return entry;
 }
 
+/** Codex accepts a name or a `{ name, source }` table. */
+type CodexEnvVar = string | { name: string };
+
+const envVarName = (item: CodexEnvVar): string => (typeof item === "string" ? item : item.name);
+
+const codexEnvVars = (entry: JsonEntry): CodexEnvVar[] =>
+  Array.isArray(entry.env_vars) ? (entry.env_vars as CodexEnvVar[]) : [];
+
+/** True when every forwarded name is listed and no `env` value hides it. */
+function codexForwards(existing: JsonEntry, desired: JsonEntry): boolean {
+  const listed = new Set(codexEnvVars(existing).map(envVarName));
+  const env = asRecord(existing.env);
+  return codexEnvVars(desired).every((item) => listed.has(envVarName(item)) && !(envVarName(item) in env));
+}
+
+/** An old `K = "${K}"` value would reach the server as literal text. */
+function dropForwardedPlaceholders(entry: JsonEntry): void {
+  const env = { ...asRecord(entry.env) };
+  for (const name of codexEnvVars(entry).map(envVarName)) {
+    if (containsPlaceholder(env[name])) delete env[name];
+  }
+  if (Object.keys(env).length > 0) entry.env = env;
+  else delete entry.env;
+}
+
 /** Keep a value the user typed for a forwarded variable, and their own `env_vars`. */
 function withUserCodexEnv(existing: JsonEntry, desired: JsonEntry): JsonEntry {
   if (!Array.isArray(desired.env_vars)) return desired;
@@ -536,8 +561,9 @@ function withUserCodexEnv(existing: JsonEntry, desired: JsonEntry): JsonEntry {
     ([key, value]) => (desired.env_vars as string[]).includes(key) && !containsPlaceholder(value),
   );
   const typed = new Set(literal.map(([key]) => key));
-  const own = Array.isArray(existing.env_vars) ? (existing.env_vars as string[]) : [];
-  const names = [...new Set([...own, ...(desired.env_vars as string[])])].filter((name) => !typed.has(name));
+  const own = codexEnvVars(existing);
+  const added = (desired.env_vars as string[]).filter((name) => !own.some((item) => envVarName(item) === name));
+  const names = [...own, ...added].filter((item) => !typed.has(envVarName(item)));
   const env = { ...asRecord(desired.env), ...Object.fromEntries(literal) };
   return { ...desired, env_vars: names, ...(Object.keys(env).length > 0 ? { env } : {}) };
 }
@@ -599,12 +625,13 @@ class TomlAdapter extends JsonAdapter {
   }
 
   override entriesMatch(existing: Record<string, unknown>, desired: Record<string, unknown>): boolean {
+    const merged = withUserCodexEnv(existing, desired);
     const matches =
       "url" in desired
         ? codexRemoteFieldsMatch(existing, desired) &&
           (existing.bearer_token_env_var === desired.bearer_token_env_var ||
             (!Object.hasOwn(existing, "http_headers_helper") && !codexManagesAuthorization(desired)))
-        : super.entriesMatch(existing, withUserCodexEnv(existing, desired));
+        : super.entriesMatch(existing, merged) && codexForwards(existing, merged);
     if (!matches) assertCodexHelperUpdateAllowed(existing, preserveCodexRemoteHeaders(existing, desired));
     return matches;
   }
@@ -620,6 +647,7 @@ class TomlAdapter extends JsonAdapter {
       assertCodexHelperUpdateAllowed(existing, entry);
     }
     applyCodexEntryUpdate(entries, serverName, existing ? withUserCodexEnv(existing, entry) : entry);
+    dropForwardedPlaceholders(entries[serverName]);
   }
 
   override discoverServers(configPath: string, mcpKey: string): McpServer[] {

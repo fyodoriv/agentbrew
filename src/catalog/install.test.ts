@@ -57,6 +57,7 @@ vi.mock("../sync/mcp-delegate.js", () => ({
   // mocked so the sync-time bridge in `syncMcpServers` doesn't read
   // the user's real `~/.config/mcpm/servers.json` during tests.
   listMcpmServerNames: vi.fn(() => new Set<string>()),
+  readMcpmServers: vi.fn(() => []),
 }));
 
 vi.mock("../sync/rules-sync.js", () => ({

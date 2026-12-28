@@ -165,25 +165,25 @@ export function addToAgentfile(
   return true;
 }
 
-/** Remove an MCP server from the Agentfile by name. */
-export function removeFromAgentfile(directory: string, serverName: string): boolean {
+/** Remove an MCP server, or with `kind` a skill, from the Agentfile by name. */
+export function removeFromAgentfile(directory: string, name: string, kind: "mcp" | "skills" = "mcp"): boolean {
   const filePath = findAgentfilePath(directory);
   if (!filePath) return false;
 
   const raw = safeLoadYaml(filePath);
-  if (!raw || !Array.isArray(raw.mcp)) return false;
+  const list = raw?.[kind];
+  if (!raw || !Array.isArray(list)) return false;
 
-  const before = raw.mcp.length;
-  const filtered = (raw.mcp as (string | Record<string, unknown>)[]).filter((entry) => {
-    if (typeof entry === "string") return entry !== serverName;
+  const filtered = (list as (string | Record<string, unknown>)[]).filter((entry) => {
+    if (typeof entry === "string") return entry !== name;
     if (typeof entry === "object" && entry !== null && "name" in entry)
-      return (entry as { name: string }).name !== serverName;
+      return (entry as { name: string }).name !== name;
     return true;
   });
 
-  if (filtered.length === before) return false;
-  if (filtered.length === 0) delete raw.mcp;
-  else raw.mcp = filtered;
+  if (filtered.length === list.length) return false;
+  if (filtered.length === 0) delete raw[kind];
+  else raw[kind] = filtered;
 
   writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
   return true;

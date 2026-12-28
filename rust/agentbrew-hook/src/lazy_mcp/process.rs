@@ -20,6 +20,14 @@ extern "C" {
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
+// A first npx download can take this long. A shorter limit repeats it in the direct start.
+const LOOKUP_LIMIT: Duration = Duration::from_secs(30);
+
+/// True after TERM, HUP, INT or the loss of the client process.
+pub fn stopped() -> bool {
+    STOP.load(SeqCst)
+}
+
 extern "C" fn stop(_: i32) {
     STOP.store(true, SeqCst);
 }
@@ -57,6 +65,10 @@ pub fn watch(tx: SyncSender<Event>) {
 pub struct Server(pub Child, Option<mpsc::Sender<()>>);
 
 impl Server {
+    pub fn terminate(&self) {
+        signal_group(self.0.id() as i32, 15);
+    }
+
     pub fn close_input(&mut self) {
         if self.1.is_some() {
             return;
@@ -129,7 +141,7 @@ fn installed(args: &[OsString], dir: &Path) -> Option<Command> {
         let mut path = String::new();
         let _ = tx.send(out.read_to_string(&mut path).map(|_| path));
     });
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + LOOKUP_LIMIT;
     while lookup.0.try_wait().ok()?.is_none() {
         if Instant::now() >= deadline || STOP.load(SeqCst) {
             signal_group(lookup.0.id() as i32, 15);

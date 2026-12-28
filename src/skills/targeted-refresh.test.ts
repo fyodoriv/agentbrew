@@ -236,6 +236,23 @@ describe("install sample --refresh", () => {
     },
     STATE_CASE_TIMEOUT_MS,
   );
+  it(
+    "names the config folder and the repair when others can write to it",
+    () => {
+      const f = refreshHome();
+      try {
+        chmodSync(f.config, 0o775);
+        const result = f.run();
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(`chmod g-w,o-w '${f.config}'`);
+        expect(result.content).toBe("old");
+        expect(readdirSync(f.config)).not.toContain("skill-writer.lock");
+      } finally {
+        rmSync(f.home, { recursive: true, force: true });
+      }
+    },
+    STATE_CASE_TIMEOUT_MS,
+  );
   it.each(["ambiguous", "alias", "missing", "edited", "dirty", "offline", "interrupted", "duplicate path"])(
     "refuses %s and retains the installed bytes",
     (fault) => {

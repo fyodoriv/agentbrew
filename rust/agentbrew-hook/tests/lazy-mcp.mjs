@@ -19,6 +19,8 @@ if (process.argv[2] === "fake") {
     if (id === undefined) continue;
     if (method === "initialize") {
       assert(["2025-06-18", "2025-11-25"].includes(params.protocolVersion));
+      // The cwd is the scratch home of one test.
+      if (existsSync("stall")) await new Promise(() => {});
       await delay(25);
     } else assert(ready);
     if (method === "tools/call" && params?.delay) await delay(params.delay);

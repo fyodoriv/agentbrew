@@ -25,6 +25,7 @@ import { resolveSchedulerNode } from "./scheduler-paths.js";
  * tsup copies them to `dist/scripts/` for the built CLI.
  */
 export const HELPER_SCRIPT_SOURCES: Readonly<Record<string, string>> = {
+  "agent-browser-window.mjs": join("templates", "scripts", "agent-browser-window.mjs"),
   "agent-perf.mjs": join("templates", "scripts", "agent-perf.mjs"),
   "check-diff.sh": join("templates", "scripts", "check-diff.sh"),
   "competitor-spot-check.sh": join("templates", "scripts", "competitor-spot-check.sh"),

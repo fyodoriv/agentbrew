@@ -59,7 +59,9 @@ function hookPluginName(root = process.env.CLAUDE_PLUGIN_ROOT): string | undefin
     };
     return manifest.name;
   } catch {
-    return undefined; // Not a plugin folder: print every block.
+    // Not a readable plugin folder: print every block. Its rules can then arrive
+    // twice in one session. That is the safe side: no rule goes missing.
+    return undefined;
   }
 }
 

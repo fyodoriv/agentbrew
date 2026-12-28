@@ -183,6 +183,11 @@ PROMISE = re.compile(
     r"\b(?:i|we)(?:['’]ll|\s+will)\s+(?!(?:not|never)\b)[a-z]+", re.I
 )
 PROMISE_CLAUSE = re.compile(PROMISE.pattern + r"[^,;]*?(?=[,;]|\b(?:and|but)\b|$)", re.I)
+# In a promise sentence, a trigger clause about the future is not a claim.
+PAST = re.compile(
+    r"\b(?:was|were|done|completed|finished|ended|passed|failed|succeeded|shipped|deployed|merged|fixed|resolved)\b", re.I
+)
+TRIGGER_CLAUSE = re.compile(r"\b(?:when|once|after|if)\b[^,;]*?(?=[,;]|\b(?:and|but)\b|$)", re.I)
 MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 DAY = r"\d{1,2}(?:st|nd|rd|th)?"
 TIMING = re.compile(
@@ -236,11 +241,18 @@ def running(check):
     raise ValueError
 
 
+def claimed(sentence):
+    if not PROMISE.search(sentence):
+        return sentence
+    rest = PROMISE_CLAUSE.sub(" ", sentence)
+    return TRIGGER_CLAUSE.sub(lambda m: m[0] if PAST.search(m[0]) else " ", rest)
+
+
 def status_hold(sentences):
     if not os.getenv("AGENTBREW_DRAFT_CHECKS"):
         return
     # Match both the topic and the status outside promises in the same sentence.
-    statements = (PROMISE_CLAUSE.sub(" ", s) for s in sentences if not s.endswith("?"))
+    statements = (claimed(s) for s in sentences if not s.endswith("?"))
     reports = [s for s in statements if STATUS.search(s)]
     if not reports:
         return

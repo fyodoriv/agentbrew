@@ -1,0 +1,17 @@
+name: Watcher fixture proof
+on:
+  push:
+    branches: [feat/watcher-filter-rustfmt]
+permissions:
+  contents: read
+jobs:
+  watcher:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: bash hooks/lib/ci-watch-filter.test.sh
+      - run: time env -u CI -u GITHUB_ACTIONS CI_WATCH_CASE=green bash hooks/lib/ci-watch-fail-fast.test.sh
+      - run: time bash hooks/lib/ci-watch-fail-fast.test.sh

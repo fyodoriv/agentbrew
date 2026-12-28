@@ -793,6 +793,11 @@ when their targets are offline. If the plugin lock is unreadable, status names
 the file and still checks links to known non-plugin sources. Fix the lock
 and run status again to include plugin sources.
 
+If a plugin install stops during replacement, a `.replaced-<name>-…` folder
+may hold your only copy. `agentbrew status` prints the exact removal command
+for each such folder. Check the installed copy before you run the command.
+Status leaves the folder in place.
+
 When memory is enabled, `agentbrew sync` adds it to the global MCP configuration
 for detected OpenHands and Kimi Code (`kimi-cli`) installations.
 [S22](revamp/STORIES.md#required-agents) checks `openhands mcp list` and

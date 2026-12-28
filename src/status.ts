@@ -36,6 +36,7 @@ import { COMMANDS_DIR } from "./paths.js";
 import { enabledRuleReport } from "./plugins/contributions.js";
 import { pluginUpdateWarnings } from "./plugins/known-tags.js";
 import { inspectNativePublicationStatus, type NativePublicationStatus } from "./plugins/native-publication-lock.js";
+import { pluginsRoot } from "./plugins/store.js";
 import { collectShadowingSkills, skillAgents } from "./shadowing-skills.js";
 import { matchOffNames, offSkillKeys } from "./skills-off.js";
 import { getStatePath, loadState, requireState } from "./state.js";
@@ -467,7 +468,25 @@ function printMcpFailingLine(prefix: string, unhealthy: ReturnType<typeof unheal
   );
 }
 
+// A checkout left by swapPluginDir may be the only copy. Never remove it here.
+function printKeptPluginFolders(): void {
+  const root = pluginsRoot();
+  if (!existsSync(root)) return;
+  try {
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !/^\.replaced-[a-z0-9][a-z0-9-]{0,63}-\d+-\d+$/.test(entry.name)) continue;
+      const path = join(root, entry.name).replaceAll("'", "'\\''");
+      console.log(
+        `  ${ICON_WARNING} Kept plugin folder. After checking the installed copy, delete with: rm -r -- '${path}'`,
+      );
+    }
+  } catch (error) {
+    logSkipped("status/keptPluginFolders", error);
+  }
+}
+
 function printPluginAndLinkWarnings(state: AgentbrewState): void {
+  printKeptPluginFolders();
   const links = checkBrokenSymlinks();
   for (const { agent, detail } of links) console.log(`  ${ICON_WARNING} ${agent}: ${chalk.yellow(detail)}`);
   try {

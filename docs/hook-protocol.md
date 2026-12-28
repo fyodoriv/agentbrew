@@ -857,7 +857,20 @@ the latest round can pass, and a goal gets `RUN_GOAL_JUDGE_ROUNDS` (2) full roun
 or `Task` results and their background notifications (user, `attachment`,
 or `queue-operation` rows) count. A result with two verdict blocks counts
 for none; two launches of one judge on one state are a re-roll, even when
-the first run was stopped before its verdict. The prompt drops contract lines
+the first run was stopped before its verdict. A usage guard error tied to
+the Agent or Task request means it never launched. Retry on the same state.
+If only one family is allowed and the minimum is higher, the refusal names
+both settings.
+
+List file paths separated by commas after `Judged paths:`. Ticket ranges
+such as `PROJ-101/102/103` need a key starting with at least two capital
+letters. Earlier scores such as `7/7/5` and `R-7/7/5`
+still block. The prompt warns on stderr when a rubric explicitly targets
+a different kind of work (hooks, scripts or docs). The warning leaves the
+prompt unchanged. Judges use the repo test wrapper and avoid piping tests
+through `tail` so they can see the exit code.
+
+The prompt drops contract lines
 about judge scores and the contract's `## After judging` section, so a target
 cannot anchor a judge and no judge scores a step that can only follow its
 verdict. A plain criterion such as "At least 3 judges read the README" stays
@@ -973,11 +986,14 @@ clears the count. A launch is finished when a task notice names it (in a `user`,
 `attachment` or `queue-operation` row), when TaskStop or KillShell stopped it, or
 after `RUN_GOAL_WAIT_MAX_AGE` seconds (default 7200) with neither. Bypass: `HOOK_BYPASS_GOAL_WAIT_NEEDS_BACKGROUND=1`.
 
-`goal-retro-before-stop` also checks the closeout. When the retro has a
-final `Goal result:` line (anything but `in progress`), it needs non-empty
-`Accomplished:`, `Why useful:` and `Next task:` lines. Bold labels and list
-markers are fine; a placeholder (`<...>`, pending, TBD, none, nothing, n/a)
-fails. Replace the first matching field. A later duplicate cannot fix it.
+For closeout, `goal-retro-before-stop` reads only the latest `Goal result:`
+section. An `in progress` result needs no closeout. Otherwise give
+`Accomplished:`, `Why useful:` and `Next task:` at least two words each
+on the label line. Labels ignore case, bold markers and list markers.
+Replace the first matching field. A later duplicate cannot fix it.
+Each word needs a letter or digit. Placeholders such as `TBD later` and
+`none yet` fail. A sentence like `Nothing gets lost` passes. If there is
+no next task, explain why, as in `Next task: none, because all checks passed`.
 The hook names the first skill that still needs evidence or the first
 incomplete field. Both checks share the same three-block limit.
 

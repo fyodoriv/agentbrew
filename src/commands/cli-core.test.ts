@@ -234,6 +234,11 @@ describe("registerCoreCommands", () => {
       expect(mockStatus).not.toHaveBeenCalled();
     });
 
+    it("forwards explicit approval for cache repairs", async () => {
+      await buildProgram().parseAsync(["node", "test", "status", "--fix", "--yes"]);
+      expect(mockHealthCheck).toHaveBeenCalledWith(expect.objectContaining({ autoFix: true, yes: true }));
+    });
+
     it("calls healthCheck with ci when --ci is passed", async () => {
       const program = buildProgram();
       await program.parseAsync(["node", "test", "status", "--ci"]);

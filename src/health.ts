@@ -327,6 +327,7 @@ async function displayInteractiveDrift(sections: DriftSections, autoFix: boolean
  */
 export async function healthCheck(options?: {
   autoFix?: boolean;
+  yes?: boolean;
   ci?: boolean;
   json?: boolean;
   verbose?: boolean;
@@ -340,6 +341,11 @@ export async function healthCheck(options?: {
     if (ci) console.log("drift=0 status=error reason=not-initialized");
     process.exitCode = 1;
     return;
+  }
+
+  if (autoFix) {
+    const { repairCacheDirs } = await import("./repair-cache-dirs.js");
+    await repairCacheDirs(state, { yes: options?.yes, interactive: !ci && !options?.json });
   }
 
   const mcpDrift = checkMcpDrift();

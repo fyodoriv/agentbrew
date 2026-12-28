@@ -21,4 +21,4 @@ jobs:
           node-version-file: .node-version
       - run: node scripts/check-lockfile-integrity.mjs --github-actions
       - run: npm ci
-      - run: npx vitest run src/core/state-manager.test.ts src/repair-cache-dirs.test.ts src/commands/cli-core.test.ts
+      - run: npx vitest run src/core/state-manager.test.ts src/repair-cache-dirs.test.ts src/commands/cli-core.test.ts src/health.test.ts

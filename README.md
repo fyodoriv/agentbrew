@@ -293,6 +293,8 @@ If a catalog install reports that setup is missing, it exits with status 1. Run 
 
 The first `agentbrew rules init` can seed shared rules from an existing agent’s rules file. Review `~/.config/agentbrew/shared-rules.md` before you deploy it to other agents.
 
+**A removed skill leaves your global Agentfile.** `agentbrew remove <skill>` also takes the name off the `skills:` list. A skill that ships with agentbrew keeps its folder: the command adds it to `skillsOff:` there, and deleting that line turns it on again. For other skills, a skill folder or `recommended: true` can still provide the skill. The command then says so. To keep the skill off, add it under `skillsOff:`.
+
 **A removed MCP server stays removed.** `agentbrew remove <server>` records the name in `declinedMcpServers` in `state.yaml`. The recommended set and project Agentfiles (a repo's `Agentfile.yaml`, applied when you sync from that repo) skip it. Your global Agentfile or an explicit `--agentfile` can normally add it back. Run `agentbrew install <server>` to clear the removal.
 A removal also clears the remote HTTPS entries that sync wrote into agent configs. An entry with another URL stays, and the output names it. A removal of a server with variables also keeps your own same-name entry in those apps, as sync does. If `mcpm` cannot set up a server, sync and `agentbrew status` name the server and the clients.
 
@@ -891,6 +893,8 @@ bash scripts/measure-context-budget.sh   # cron/launchd wrapper
 agentbrew lint                     # actionable static failures (duplicate headings, section budgets)
 bunx ccusage claude daily --json   # optional Claude runtime (skipped gracefully if missing)
 ```
+
+`agentbrew lint` fails when the install lacks its built-in skills folder (`skill-plugins/dev`). Reinstall agentbrew then.
 
 `agentbrew lint` warns about instructions that rely on a skill disabled by [`skillsOff`](docs/skill-directories.md#turn-a-skill-off). It reports the file and line so you can remove the pointer or add an "if installed" fallback.
 

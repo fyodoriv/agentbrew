@@ -4,6 +4,7 @@ import { ExitPromptError } from "@inquirer/core";
 import { confirm } from "@inquirer/prompts";
 import chalk from "chalk";
 import { getStateSources } from "./agentfile.js";
+import { addSkillOffToAgentfile, globalAgentfileDir } from "./agentfile-mutate.js";
 import { logSkipped } from "./core/logger.js";
 import { loadManifest, removeFromManifest, saveManifest } from "./manifest.js";
 import { COMMANDS_DIR, INSTALLED_SKILLS_DIR } from "./paths.js";
@@ -25,6 +26,8 @@ interface CleanResult {
   skillsRemoved: number;
   commandsRemoved: number;
   sourceRemoved: boolean;
+  /** A built-in skill that `skillsOff:` now keeps off. */
+  turnedOff?: boolean;
 }
 
 function getCommandsSourceDir(): string {
@@ -94,15 +97,22 @@ function cleanCommandFromAgents(name: string, dryRun: boolean, manifest: ReturnT
   return removed;
 }
 
-/** Remove a skill from the skill-plugins source directory. */
-function cleanSkillSource(name: string, dryRun: boolean): boolean {
-  const skillDir = join(getSkillPluginsDir(), name);
-  if (!existsSync(skillDir)) return false;
-
-  if (!dryRun) {
-    rmSync(skillDir, { recursive: true });
+/**
+ * A folder in `skill-plugins/dev` belongs to agentbrew itself: a file of the npm
+ * package, or a tracked folder of a checkout. It stays on disk. The skill is
+ * turned off for this machine instead, through `skillsOff:`.
+ */
+function turnOffBuiltInSkill(name: string, dryRun: boolean): boolean {
+  if (!existsSync(join(getSkillPluginsDir(), name))) return false;
+  const stays = `'${name}' ships with agentbrew, so its folder stays.`;
+  if (dryRun) {
+    console.log(`  ${chalk.blue("~")} ${stays} Would add it to skillsOff in your global Agentfile.`);
+    return true;
   }
-  return true;
+  const file = addSkillOffToAgentfile(globalAgentfileDir(), name);
+  if (file) console.log(`  ${ICON_SUCCESS} ${stays} Turned it off in skillsOff: ${file}`);
+  else console.warn(`  ${stays} Could not edit your global Agentfile: add ${name} under skillsOff: in it.`);
+  return file !== undefined;
 }
 
 /** Remove a skill from the installed-skills staging directory. */
@@ -221,15 +231,14 @@ function cleanSkill(
   result: CleanResult,
 ): void {
   const agentCount = cleanSkillFromAgents(name, dryRun, manifest);
-  const sourceRemoved = cleanSkillSource(name, dryRun);
+  const turnedOff = turnOffBuiltInSkill(name, dryRun);
   const stagingRemoved = cleanInstalledSkill(name, dryRun);
   const stateSourcesUpdated = removeFromSourceState(name, dryRun);
 
-  if (agentCount > 0 || sourceRemoved || stagingRemoved) {
+  if (agentCount > 0 || stagingRemoved) {
     const parts: string[] = [];
     if (agentCount > 0) parts.push(`${agentCount} agent(s)`);
     if (stagingRemoved) parts.push("staging");
-    if (sourceRemoved) parts.push("source");
     if (stateSourcesUpdated > 0) parts.push(`${stateSourcesUpdated} source state(s)`);
     const icon = dryRun ? chalk.blue("~") : ICON_SUCCESS;
     const verb = dryRun ? "would remove" : "removed";
@@ -237,7 +246,8 @@ function cleanSkill(
   }
 
   result.skillsRemoved = agentCount;
-  result.sourceRemoved = result.sourceRemoved || sourceRemoved || stagingRemoved;
+  result.sourceRemoved = result.sourceRemoved || stagingRemoved;
+  result.turnedOff = turnedOff;
 }
 
 /** Remove a command from all agents and print result. */
@@ -289,7 +299,7 @@ function resolveCleanTypes(name: string, options?: CleanOptions): CleanItemType[
 
 /** Print final summary after cleaning. */
 function printCleanSummary(result: CleanResult, dryRun: boolean): void {
-  const total = result.skillsRemoved + result.commandsRemoved + (result.sourceRemoved ? 1 : 0);
+  const total = result.skillsRemoved + result.commandsRemoved + (result.sourceRemoved || result.turnedOff ? 1 : 0);
   if (total > 0) {
     const verb = dryRun ? "Would remove" : "Done.";
     console.log(chalk.bold(`\n${verb}`), `${total} item(s) cleaned.\n`);

@@ -768,9 +768,16 @@ describe("commands lifecycle", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("lint", () => {
+  /** An install folder with the built-in skills folder that every package has. */
+  function fakeInstall(name: string): string {
+    const root = join(TEST_HOME, name);
+    mkdirSync(join(root, "skill-plugins", "dev"), { recursive: true });
+    return root;
+  }
+
   it("returns true when instructions source exists", () => {
     // Set AGENTBREW_DIR so lint can find config
-    const agentBrewDir = join(TEST_HOME, "agentbrew-repo");
+    const agentBrewDir = fakeInstall("agentbrew-repo");
     mkdirSync(join(agentBrewDir, "templates"), { recursive: true });
     writeFileSync(join(agentBrewDir, "templates", "AGENTS.md"), "# Instructions");
     process.env.AGENTBREW_DIR = agentBrewDir;
@@ -785,14 +792,19 @@ describe("lint", () => {
   });
 
   it("returns false when instructions source is missing", () => {
-    process.env.AGENTBREW_DIR = join(TEST_HOME, "nonexistent-repo");
+    // Only the instructions source is absent, so no other check can fail it.
+    const agentBrewDir = fakeInstall("no-instructions-repo");
+    process.env.AGENTBREW_DIR = agentBrewDir;
 
     const log = captureLog();
     const result = lint();
+    const output = log.calls();
     log.reset();
 
     expect(result).toBe(false);
+    expect(output).not.toContain("built-in skills folder is missing");
     delete process.env.AGENTBREW_DIR;
+    rmSync(agentBrewDir, { recursive: true });
   });
 });
 

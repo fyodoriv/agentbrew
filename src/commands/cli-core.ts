@@ -115,6 +115,20 @@ export function registerCoreCommands(program: Command): void {
       printWorkspaceStatus(options);
     });
 
+  const warnIfSkillIsBack = async (removed: string, name: string): Promise<void> => {
+    if (removed !== "skill") return;
+    const { detectItemTypes } = await import("../clean.js");
+    const { offSkillKeys } = await import("../skills-off.js");
+    const { loadState } = await import("../state.js");
+    // A built-in skill keeps its folder. Off is what removed means for it.
+    if (offSkillKeys(loadState()).has(name.toLowerCase())) return;
+    if (!detectItemTypes(name).includes("skill")) return;
+    console.warn(
+      `The sync brought the skill ${name} back: a skill folder or \`recommended: true\` still provides it. ` +
+        `To keep it off, add it under \`skillsOff:\` in your Agentfile.`,
+    );
+  };
+
   program
     .command("remove [name]")
     .alias("uninstall")
@@ -148,8 +162,10 @@ export function registerCoreCommands(program: Command): void {
       // everything from the Agentfile — the exact opposite of what the user
       // asked for. See fix/install-remove-unknown-no-sync.
       if (removed && !options.dryRun && !process.exitCode) {
-        if (removed !== "command-source") removeFromAgentfile(globalAgentfileDir(), name);
+        if (removed === "skill") removeFromAgentfile(globalAgentfileDir(), name, "skills");
+        else if (removed !== "command-source") removeFromAgentfile(globalAgentfileDir(), name);
         await autoSync();
+        await warnIfSkillIsBack(removed, name);
       }
     });
 

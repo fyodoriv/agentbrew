@@ -20,10 +20,9 @@ jobs:
       - run: command -v rg || sudo apt-get install -y ripgrep
       - name: Green
         run: npx vitest run src/agentfile src/sync src/mcp src/commands src/init src/integration src/drift src/lint src/add-source
-      - name: Red without the fix
+      - name: The other red files on the base
         if: always()
         run: |
-          git checkout 05933f1fb -- src/agentfile-mutate.ts src/mcp/catalog-pin-sweep.ts src/mcp/playwright-isolated-sweep.ts src/sync/mcp-sync.ts
-          if npx vitest run src/agentfile-comments.test.ts src/agentfile-lock.test.ts src/sync/mcp-sync-personal.test.ts; then
-            echo "The new tests passed without the fix." && exit 1
-          fi
+          git worktree add ../base 05933f1fb
+          cd ../base && npm ci
+          npx vitest run src/drift.test.ts src/sync/helper-scripts-behavior.test.ts

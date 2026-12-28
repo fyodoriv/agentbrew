@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentConfig, McpServer, SkillSourceDir, Source } from "../types.js";
 
-// This suite stubs mkdir and copy. Real writer contention runs in targeted-refresh.test.ts.
-vi.mock("../skills/refresh-admission.js", () => ({ withSkillWriter: (write: () => unknown) => write() }));
-
 vi.mock("node:child_process", () => ({
   execFileSync: vi.fn(),
 }));

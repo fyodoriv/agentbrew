@@ -60,9 +60,10 @@ that directory follow the new version. It skips sync and prune and leaves the
 source checkout and shared lockfile alone. It requires Linux or macOS with
 system Python 3 and a filesystem that supports atomic directory exchange.
 
-Only skill writers take the directory lock. Each write releases it on exit.
-If a crash leaves `skill-writer.lock` behind, confirm all skill writers have
-stopped before moving that lock directory aside. Other commands remain available.
+Only targeted refresh and recovery take the directory lock. Avoid other skill
+changes during either operation. Ordinary commands warn about an interrupted
+refresh and continue. If a crash leaves `skill-writer.lock` behind, confirm
+that no refresh or recovery is running before moving the reported folder aside.
 
 If interrupted, check the skill name in `refresh-pending/record.json` in the
 agentbrew configuration directory. Run `agentbrew install debug --recover-refresh`

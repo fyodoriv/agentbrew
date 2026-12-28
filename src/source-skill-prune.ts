@@ -2,7 +2,6 @@ import { existsSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { getStateSources } from "./agentfile.js";
 import { INSTALLED_SKILLS_DIR } from "./paths.js";
-import { withSkillWriter } from "./skills/refresh-admission.js";
 import type { AgentBrewState } from "./types.js";
 import { expandHome } from "./utils.js";
 
@@ -79,5 +78,5 @@ export function removeInstalledSkillStaging(name: string, dryRun: boolean): void
   const skillDir = resolve(stagingRoot, name);
   if (dirname(skillDir) !== stagingRoot) throw new Error("Refusing a skill path outside its staging directory.");
   if (dryRun || !existsSync(skillDir)) return;
-  withSkillWriter(() => rmSync(skillDir, { recursive: true }));
+  rmSync(skillDir, { recursive: true });
 }

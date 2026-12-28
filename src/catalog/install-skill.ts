@@ -9,7 +9,6 @@ import { detectSourceType } from "../git-source-url.js";
 import { lockSource } from "../lock.js";
 import { INSTALLED_SKILLS_DIR, INSTALLED_SKILLS_LABEL } from "../paths.js";
 import { copySkillDirectory, projectSkillRelativePath } from "../skills/copy-skill-directory.js";
-import { withSkillWriter } from "../skills/refresh-admission.js";
 import { sameSkillTree } from "../skills/same-skill-tree.js";
 import { recordSourceSha } from "../skills/skill-versions.js";
 import { loadState, saveState } from "../state.js";
@@ -54,7 +53,7 @@ export function copySkillFromCache(cachePath: string, skillName: string): string
 
   const destination = join(installedSkillsPath, skillName);
 
-  withSkillWriter(() => copySkillDirectory(skillDir, destination));
+  copySkillDirectory(skillDir, destination);
   return destination;
 }
 
@@ -359,11 +358,9 @@ async function installCachedSkill(
   }
 
   let installedSource = resolved.source;
-  const copied = withSkillWriter(() =>
-    copySkillDirectory(skillDir, destination, skill.preserveExisting, () => {
-      installedSource = registerInstalledSkill(resolved.source, skill);
-    }),
-  );
+  const copied = copySkillDirectory(skillDir, destination, skill.preserveExisting, () => {
+    installedSource = registerInstalledSkill(resolved.source, skill);
+  });
   if (!copied) {
     console.log(keptMessage);
     return;

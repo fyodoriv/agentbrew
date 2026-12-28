@@ -7,7 +7,6 @@ import { getStateSources } from "./agentfile.js";
 import { logSkipped } from "./core/logger.js";
 import { loadManifest, removeFromManifest, saveManifest } from "./manifest.js";
 import { COMMANDS_DIR, INSTALLED_SKILLS_DIR } from "./paths.js";
-import { withSkillWriter } from "./skills/refresh-admission.js";
 import { loadState, saveState } from "./state.js";
 import { formatSuggestion } from "./suggest.js";
 import { AGENT_DEFINITIONS } from "./types.js";
@@ -317,7 +316,7 @@ export async function clean(name: string, options?: CleanOptions): Promise<Clean
     if (!(await confirmClean(types, name))) return result;
   }
 
-  if (types.includes("skill")) withSkillWriter(() => cleanSkill(name, dryRun, manifest, result), dryRun);
+  if (types.includes("skill")) cleanSkill(name, dryRun, manifest, result);
   if (types.includes("command")) cleanCommand(name, dryRun, manifest, result);
 
   if (!dryRun) saveManifest(manifest);

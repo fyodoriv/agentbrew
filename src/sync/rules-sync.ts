@@ -19,13 +19,16 @@ import { AGENT_DEFINITIONS } from "../types.js";
 import { ICON_INFO, ICON_SUCCESS } from "../ui/output.js";
 import { expandHome } from "../utils.js";
 import { refreshCatalogTemplateRules } from "./catalog-template-rules.js";
-import { describeMarkerPairing, indexOfMarkerAtLineStart } from "./marker-utils.js";
+import {
+  assertSafeRulesContent,
+  describeMarkerPairing,
+  END_MARKER,
+  indexOfMarkerAtLineStart,
+  START_MARKER,
+} from "./marker-utils.js";
 import { nativeRules } from "./native-rules.js";
 import { getOrcaCodexHomes } from "./orca-codex-homes.js";
 import { cleanupStaleAgentfileArtifacts, refreshAgentfileRuleHashesAfterRewrite } from "./stale-agentfile-artifacts.js";
-
-const START_MARKER = "<!-- agentbrew:start -->";
-const END_MARKER = "<!-- agentbrew:end -->";
 
 // ── Pure types ──────────────────────────────────────────────────────────────
 
@@ -71,7 +74,12 @@ export function computeRulesDiff(
     );
     if (unpaired !== undefined) return { agentName: target.agentName, action: "error" as const, error: unpaired };
     const merged = headed?.get(target.agentName) ?? mergedRules;
-    const updated = replaceManagedSection(target.existingContent, merged);
+    let updated: string;
+    try {
+      updated = replaceManagedSection(target.existingContent, merged);
+    } catch (error) {
+      return { agentName: target.agentName, action: "error" as const, error: errorMessage(error) };
+    }
     if (updated !== target.existingContent) {
       return { agentName: target.agentName, action: "updated" as const, newContent: updated };
     }
@@ -95,6 +103,7 @@ export function getRulesTargets(): RulesTarget[] {
 
 /** Carve-out: shared (managed-section markers wrap every carve-out's rules file). */
 export function wrapManaged(content: string): string {
+  assertSafeRulesContent(content);
   return `${START_MARKER}\n${content}\n${END_MARKER}`;
 }
 

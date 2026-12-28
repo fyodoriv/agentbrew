@@ -64,6 +64,8 @@ _is_test_run() {
   done
   [ "${#w[@]}" -gt 0 ] || return 1
   local tool="${w[0]##*/}" a
+  # Each launcher recurses, leaving the resolved command for _has_test_run.
+  suite="$tool ${w[*]:1}"
   case "$tool" in
     npm|pnpm|yarn)
       # Global flags (and the values of the common ones) may come first.
@@ -125,8 +127,9 @@ _is_test_run() {
       return 0 ;;
     pytest|jest|jest@*|bats) return 0 ;;
     python|python[0-9]*)
-      [[ " ${w[*]:1} " == *" -m pytest "* ]] && return 0
-      return 1 ;;
+      [[ " ${w[*]:1} " == *" -m pytest "* ]] || return 1
+      suite="${suite#* -m }"
+      return 0 ;;
     cargo)
       case "${w[1]:-}" in test|nextest) return 0 ;; esac
       return 1 ;;
@@ -150,12 +153,12 @@ _is_test_run() {
 
 # An optional predicate selects suites that need action in this hook.
 _has_test_run() {
-  local seg
+  local seg suite
   # An empty {} is an xargs or find placeholder, not a brace group.
   while IFS= read -r seg; do
     [[ "$seg" =~ [^[:space:]] ]] || continue
     _is_test_run "$seg" || continue
-    if [ -z "${2:-}" ] || "$2" "$seg"; then return 0; fi
+    if [ -z "${2:-}" ] || "$2" "$seg" "$suite"; then return 0; fi
   done < <(sed 's/{}/ARG/g' <<< "$1" | tr ';&|(){}' '\n')
   return 1
 }

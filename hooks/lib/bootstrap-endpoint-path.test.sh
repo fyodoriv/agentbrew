@@ -105,9 +105,9 @@ fixture="$LOG_TMP/endpoint"
 mkdir -p "$fixture/bin" "$fixture/lib"
 cat > "$fixture/lib/dotfiles-endpoint-paths.sh" <<'SH'
 dotfiles_prepend_endpoint_tool_paths() { export PATH="$1:$PATH"; }
-dotfiles_resolve_jq() { /usr/bin/which jq; }
-dotfiles_resolve_find() { /usr/bin/which find; }
-dotfiles_resolve_python() { /usr/bin/which python3; }
+dotfiles_resolve_jq() { echo jq >> "$DOTFILES_DIR/lookups"; /usr/bin/which jq; }
+dotfiles_resolve_find() { echo find >> "$DOTFILES_DIR/lookups"; /usr/bin/which find; }
+dotfiles_resolve_python() { echo "$3" >> "$DOTFILES_DIR/lookups"; /usr/bin/which python3; }
 dotfiles_resolve_fnm_node_bin() {
   echo fnm >> "$DOTFILES_DIR/calls"
   /usr/bin/dirname "$(command -v node)"
@@ -130,6 +130,26 @@ for run in 1 2 3 4 5; do
     FAIL_DETAILS+=("expected one bootstrap and broad staging refusal, got $(wc -l < "$fixture/calls") and exit $rc")
   fi
 done
+
+# An inherited marker must still prepare PATH. Valid programs need no lookup.
+: > "$fixture/calls"
+: > "$fixture/lookups"
+if env -i HOME="$LOG_TMP" DOTFILES_DIR="$fixture" PATH="$PATH" \
+    AGENTBREW_ENDPOINT_BOOTSTRAPPED=1 DOTFILES_JQ="$(command -v jq)" \
+    DOTFILES_FIND="$(command -v find)" DOTFILES_PYTHON3="$(command -v python3)" \
+    DOTFILES_PYTHON3_13="$(command -v python3)" bash -c '
+      source "$1"
+      [[ ":$PATH:" == *":$DOTFILES_DIR/bin:"* ]]
+      DOTFILES_JQ=/usr/bin/true
+      source "$1"
+      [[ "$DOTFILES_JQ" == */jq ]]
+    ' bash "$LIB_DIR/bootstrap-endpoint-path.sh" &&
+    [ "$(cat "$fixture/calls")" = $'fnm\nfnm' ] && [ "$(cat "$fixture/lookups")" = jq ]; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("expected PATH setup and repair of a replaced jq")
+fi
 
 echo ""
 echo "bootstrap-endpoint-path.test.sh: $PASS passed, $FAIL failed"

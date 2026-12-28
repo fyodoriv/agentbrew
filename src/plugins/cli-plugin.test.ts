@@ -280,6 +280,8 @@ describe("plugin update guidance", () => {
     addPlugin(`${relativeSource}@v1.0.0`, { yes: true, signer: KEY.pub });
     saveState(defaultState());
     const { status } = await import("../status.js");
+    vi.mocked(console.log).mockClear();
+    vi.mocked(console.error).mockClear();
     await status();
     expect(vi.mocked(console.log).mock.calls.flat().join("\n")).not.toContain("highest known tag");
     vi.mocked(console.log).mockClear();

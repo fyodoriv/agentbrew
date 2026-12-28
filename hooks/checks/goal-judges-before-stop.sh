@@ -704,8 +704,8 @@ PROWS="$(printf '%s\n' "$ROWS" | awk -F'\t' '$1=="P"')"
 # A full round judges every judge; a state that judged fewer is a focused
 # re-judge of the failing judge(s), counted against its own cap.
 # Earlier scopes supply only full rounds on the same contract.
-read -r NR_ROUNDS NR_FOCUSED <<<"$(printf '%s\n' "$ROWS" | awk -F'\t' -v nj="${NJ:-0}" -v judges_list="$JUDGES" '
-  BEGIN { n=split(judges_list, ids, "\n"); for (i=1; i<=n; i++) named[ids[i]]=1 }
+read -r NR_ROUNDS NR_FOCUSED <<<"$(printf '%s\n' "$ROWS" | JUDGES_LIST="$JUDGES" awk -F'\t' -v nj="${NJ:-0}" '
+  BEGIN { n=split(ENVIRON["JUDGES_LIST"], ids, "\n"); for (i=1; i<=n; i++) named[ids[i]]=1 }
   $1 == "H" && $2 >= nj { full++ }
   $1 == "P" && ($3 in named) && !seen[$5 FS $3]++ { judges[$5]++ }
   END {

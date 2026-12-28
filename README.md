@@ -1100,28 +1100,7 @@ the number of winning copies that differ or could not be compared. Use
 - `agentbrew sync` fails closed when a plugin checkout differs from its lock entry, including an uncommitted change.
 - On every `agentbrew sync`, skills and commands are read straight from the locked plugin checkout; nothing is copied into `shared-rules.md` or `state.yaml`, and removing a plugin removes them on the next sync. A plugin that drifted from its lock contributes nothing.
 - Plugin rules are repo-scoped and never written to global rules files. `agentbrew plugin rules --agent <name> [--cwd <dir>]` prints the rules for one agent in one checkout. The repo is the checkout's `origin` remote as `host/path`. It must match `capabilities.repos.include` and not `exclude`; the default is nowhere. Public hosts (`github.com`, `gitlab.com`, `bitbucket.org`, `codeberg.org`) are excluded unless an include pattern names that host. Agents without a session-start hook get no plugin rules.
-
-### Compare a plugin with the public base
-
-Run `agentbrew plugin port-sync <plugin-folder>` from the root of the public
-base checkout. List pairs in an optional `port-sync.yaml` beside the plugin's
-`agentbrew-plugin.yaml`. Keep the manifest unchanged so older installs still
-accept it. Each path is relative to its own checkout.
-
-```yaml
-port_sync:
-  - plugin: rules/local.md
-    base: rules/shared.md
-```
-
-The command compares bytes and prints only differing pairs as
-`rules/local.md <> rules/shared.md`. It changes neither checkout.
-Use regular files and forward slashes. Symlinks and parent paths are rejected.
-
-- Exit 0 means every pair matches, the list is empty or `port-sync.yaml` is absent.
-- Exit 1 means files differ.
-- Exit 2 means the manifest or pair list is invalid, or a pair could not be read.
-  Other readable pairs are still compared.
+- `agentbrew plugin port-sync <plugin-folder>` compares plugin files with the public base and changes neither checkout. See [compare a plugin](docs/install-details.md#compare-a-plugin-with-the-public-base).
 
 ## Migrating from team overlays (1.0)
 
@@ -1401,35 +1380,7 @@ A hidden command needs a reason in `NOT_ACTIONS`. Some commands are scheduled fo
 - command size caps, and `.mdc` rule template scope/size checks
 - one owner per rule: repeated or conflicting rules, links to missing files or headings, retired tool names, byte budgets, and drift between deployed copies (`agentbrew lint --rules-only` runs only this; see [`docs/rule-ownership.md`](docs/rule-ownership.md))
 - rule skill names: an error when a rule names a built-in skill that sync would not deploy, a warning for another skill
-
-### Pin local rules and find retired commands
-
-Run `agentbrew lint` or `agentbrew lint --rules-only` from the repository
-root. Both look for `.agentbrew-lint.json` only in the current directory.
-They skip parent directories. Without the file, neither command prints
-additional output.
-
-```json
-{
-  "pins": [
-    { "file": "shared-rules", "sentence": "Add a CLI verb only when it helps." },
-    { "file": "skills/example/SKILL.md", "sentence": "Check the result." }
-  ],
-  "retiredCommands": ["example old"]
-}
-```
-
-Use `shared-rules` for the local shared rules or a relative path inside
-the repository for a rule or skill. Copy the exact text, including case
-and punctuation. A missing file or sentence fails lint. Keep private pins
-out of version control and public logs. Either list can be omitted.
-
-For retired commands, install ripgrep (`rg`). Use command words separated
-by spaces, without options. Lint reports matching file names and line
-numbers with the exact search to rerun. Save that output with the
-retirement review. The search includes hidden files, respects ignore
-rules and skips Git metadata, `CHANGELOG.md` and the list itself. Check matches in prose
-and examples too. A match or a failed search fails lint.
+- local rule pins and retired commands: list them in `.agentbrew-lint.json` ([pin local rules](docs/rule-ownership.md#pin-local-rules-and-find-retired-commands))
 
 ## Status and roadmap
 

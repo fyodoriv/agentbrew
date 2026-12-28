@@ -22,8 +22,10 @@ vi.mock("./agentfile.js", async (original) => ({
   generateAgentfile: vi.fn(() => undefined),
 }));
 
+import { detectAgents } from "./agents.js";
 import { init, initForce } from "./init.js";
 import { getStatePath, invalidateState, loadState } from "./state.js";
+import { checkGitAvailable } from "./utils.js";
 
 const path = getStatePath();
 const directory = dirname(path);
@@ -68,6 +70,25 @@ describe.each([
     invalidateState();
     expect(loadState()?.agents?.[0]?.name).toBe("claude-code");
     expect(process.exitCode).toBeUndefined();
+  });
+});
+
+describe.each([
+  ["no agent is installed", () => vi.mocked(detectAgents).mockReturnValueOnce([])],
+  ["git is missing", () => vi.mocked(checkGitAvailable).mockReturnValueOnce(false)],
+])("a damaged state.yaml when %s", (_case, remove) => {
+  it.each([
+    ["init --force", () => initForce(skip)],
+    ["init", () => init(command)],
+  ])("stays in place and %s fails", async (_command, run) => {
+    writeFileSync(path, "agents: [unclosed\n");
+    remove();
+
+    await run();
+
+    expect(readFileSync(path, "utf8")).toBe("agents: [unclosed\n");
+    expect(kept("state.yaml.damaged-")).toEqual([]);
+    expect(process.exitCode).toBe(1);
   });
 });
 

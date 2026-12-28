@@ -244,6 +244,22 @@ describe("source checkout lease ownership", () => {
     expect(existsSync(lockPath(checkout.path))).toBe(false);
   });
 
+  it("keeps the owner record that another run wrote first", () => {
+    const checkout = target();
+    const directory = lockPath(checkout.path);
+    testMkdir.intercept = (path) => {
+      if (path !== directory) return false;
+      testMkdir.intercept = undefined;
+      mkdirSync(directory, { mode: 0o700 });
+      writeFileSync(join(directory, "owner"), "successor", { mode: 0o600 });
+      return true;
+    };
+
+    expect(() => withSourceCheckoutLeaseSync(checkout, () => {})).toThrow("EEXIST");
+
+    expect(readFileSync(join(directory, "owner"), "utf8")).toBe("successor");
+  });
+
   it.each([
     ["no owner record", undefined],
     ["an empty owner record", ""],

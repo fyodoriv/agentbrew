@@ -4,9 +4,19 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MCP_BUILD_DIR, publicationLease } from "./git-candidate.js";
 
+// A run that stopped before its first write can find that another run now owns the folder.
+const successor = vi.hoisted(() => ({ arrives: false }));
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
-  return { ...fs, writeFileSync: vi.fn(fs.writeFileSync) };
+  const mkdirSync = (...args: Parameters<typeof fs.mkdirSync>) => {
+    const made = fs.mkdirSync(...args);
+    if (successor.arrives && String(args[0]).endsWith("mcp-git-publication.lock")) {
+      successor.arrives = false;
+      fs.writeFileSync(`${String(args[0])}/owner`, "successor", { mode: 0o600 });
+    }
+    return made;
+  };
+  return { ...fs, mkdirSync, writeFileSync: vi.fn(fs.writeFileSync) };
 });
 vi.mock("../plugins/file-descriptor-lock.js", () => ({ tryLockPluginDescriptor: () => "locked" }));
 
@@ -61,6 +71,14 @@ describe.skipIf(process.platform === "win32")("MCP publication lease", () => {
     },
     WAITS_FOR_LEASE_MS,
   );
+
+  it("keeps the owner record that another run wrote first", async () => {
+    successor.arrives = true;
+
+    await expect(publicationLease()).rejects.toThrow("EEXIST");
+
+    expect(readFileSync(owner, "utf8")).toBe("successor");
+  });
 
   it("removes its own lease when the owner write finds the disk full", async () => {
     vi.mocked(writeFileSync).mockImplementationOnce(() => {

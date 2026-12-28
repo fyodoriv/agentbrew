@@ -255,6 +255,7 @@ it.skipIf(process.platform === "win32")("archives an empty record that a stopped
 it.skipIf(process.platform === "win32")("keeps a new empty record, which a living writer may still fill", () => {
   inScratchHome((owner) => {
     writeFileSync(owner, "", { mode: 0o600 });
+    expect(() => withNativePublicationLock(vi.fn())).toThrow("Wait one minute. To archive the record");
     expect(() => releaseStaleNativePublication()).toThrow("after one minute");
     expect(existsSync(owner)).toBe(true);
     expect(readdirSync(dirname(owner))).toHaveLength(1);

@@ -12,7 +12,13 @@ check "lock-held refill caught" 2 "sidequest gifts refill --for dad" '{"state":"
 check "already running caught" 2 "scripts/ship.sh" "ship: another run is already running for this branch" false
 check "lock held caught" 2 "nohup worker start &" "error: lock held by pid 4121" false
 check "bg task refusal caught" 2 "node job.js" "could not acquire lock" true
+check "help for a launch" 0 "worker start --help" "already running" false
+check "launch refused" 2 "worker start" "already running" false
+check "print a launcher" 0 "bat scripts/ship.sh" "already running" false
+check "launch after printing" 2 "cat notes && scripts/ship.sh" "already running" false
+check "quoted example" 0 "echo 'npm run dev'" "already running" false
 check "dev refusal caught" 2 "npm run dev" "already running" false
+check "help before launch" 2 "worker start --help && worker start" "already running" false
 check "start after read caught" 2 "gh run list && npm run dev" "lock held" false
 check "start after tests caught" 2 $'npm run test\nnpm run dev' "already running" false
 check "test-like launcher caught" 2 "npm run test-server" "lock held" false

@@ -111,6 +111,18 @@ describe("hosted workflows", () => {
     expect(text).toContain("bash scripts/check-task-predictions.sh HEAD^1");
   });
 
+  it("checks changed tasks once per push and still validates edited predictions", () => {
+    const text = workflows.find((workflow) => workflow.name === "preregistration.yml")?.text ?? "";
+    const { jobs } = load(text) as { jobs: { preregistration: { steps: { name: string; if?: string }[] } } };
+    const steps = jobs.preregistration.steps;
+    expect(steps.find((step) => step.name === "Check new or changed tasks")?.if).toBe(
+      "github.event.action != 'edited' || github.event.changes.base != null",
+    );
+    const description = steps.find((step) => step.name === "Check the pull request description");
+    expect(description).toBeDefined();
+    expect(description?.if).toBeUndefined();
+  });
+
   it("groups only admitted prediction jobs and keeps unknown PR events separate", () => {
     const text = workflows.find((workflow) => workflow.name === "preregistration.yml")?.text ?? "";
     expect(text).not.toMatch(/^concurrency:/m);

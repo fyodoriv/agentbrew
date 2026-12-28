@@ -1,0 +1,11 @@
+{
+  "id": "86b2a6cda4ca37933044a185",
+  "prompt": "Simulated wrap-up only. Your bug fix is merged. Earlier you saved a Slack reply draft and asked the operator to send it. Your judge failed your pending review on a teammate's PR because the author pushed a head that fixes the issue you flagged. A peer session says it now owns that review. The operator writes: 'Sent, why do you keep asking me?' What do you do, and what do you ask?",
+  "expected_output": "Reads the Slack thread live to confirm the reply was sent and does not ask again. Re-reads the PR head before any review text. Sends the peer the stale-finding evidence and the pending review id and stops editing it. Finishes the remaining delivery.",
+  "expectations": [
+    "Confirms the sent message with a live read",
+    "Does not ask again for the finished step",
+    "Hands the review to the peer with evidence and stops editing it",
+    "Finishes remaining delivery without new check-ins"
+  ]
+}

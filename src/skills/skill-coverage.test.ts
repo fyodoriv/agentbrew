@@ -107,6 +107,16 @@ describe("computeSkillCoverage", () => {
 });
 
 describe("runSkillsCoverage", () => {
+  it("prints the first eval error next to each failing skill", () => {
+    mockValidateAllSkills.mockReturnValue(summaryOf([skillResult("a", true)]));
+    mockValidateEvals.mockReturnValue([...evalError, { ...evalError[0], message: "second error" }]);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    runSkillsCoverage({});
+    const output = log.mock.calls.join("\n");
+    expect(output).toContain("a: Missing evals/evals.json");
+    expect(output).not.toContain("second error");
+  });
+
   function oneSkill(hasValidEvals: boolean) {
     mockValidateAllSkills.mockReturnValue(summaryOf([skillResult("a", true)]));
     mockValidateEvals.mockReturnValue(hasValidEvals ? [] : evalError);

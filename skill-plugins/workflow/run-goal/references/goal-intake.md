@@ -145,6 +145,10 @@ The metric is session lessons with a test or eval: baseline 0, target all.
 
 ## Special cases
 
+- **A decision goal** ("pick the best N"): ask in the first question round which
+  items are fixed (a holding to keep, a tool to stay on, a deadline) and what
+  horizon the answer must improve on, with "nothing is fixed" as the default.
+  Put the answer in the contract and in each judge's prompt.
 - **A judged score on data quality** ("judges rate it 8/10"): in intake, list
   which rubric axes depend on the data sources. Examples: a store with no
   ratings of its own, a page that never states a field, links that refuse

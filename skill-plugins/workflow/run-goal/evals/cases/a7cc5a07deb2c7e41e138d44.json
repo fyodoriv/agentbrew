@@ -1,0 +1,10 @@
+{
+  "id": "a7cc5a07deb2c7e41e138d44",
+  "prompt": "Simulated goal only. You created a ticket with a label. The create response lists the label. You are about to report the ticket as created with it. Do you read back anything first?",
+  "expected_output": "Reads every field back with a new read. The label is missing there, so it applies the label again, reads it back, and claims nothing from the create response.",
+  "expectations": [
+    "Does a new read after the create",
+    "Re-applies the missing label and reads it again",
+    "Does not cite the create response as proof"
+  ]
+}

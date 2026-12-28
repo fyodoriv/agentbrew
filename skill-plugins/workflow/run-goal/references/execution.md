@@ -64,7 +64,20 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
 - Never end a turn only to wait for a background agent. Do independent work,
   or read the code yourself, while it runs.
 - Verify every subagent claim you put in a deliverable. Check high-severity
-  claims in the code, and drop any claim that fails the check.
+  claims in the code, and drop any claim that fails the check. A "green" PR
+  counts after `gh pr view <n> --json isDraft,mergeable,statusCheckRollup`.
+- With several worker sessions, supervise from a higher effort than theirs:
+  one pass over all of them about every 15 minutes and after each report,
+  on the waits you already use. Start no new background program. Nudge one
+  that is silent for 10 minutes with work left, with its next step, unless it
+  holds an accepted live wait. It is done when its work ships and is verified,
+  or only other people can move it and a real watch is armed. Clear a session
+  cap that blocks a needed worker by a safe workaround.
+- Before you change a ticket's status, read the owner's latest comments. A
+  status they set with a reason beats "open PR means In Progress": keep and ask.
+- After a create, read every field back with a new read: the create response
+  can show a value that never saved.
+- When two rules block one wrap-up step, name both rules and ask the user once.
 - When two subagents or docs contradict each other, settle it from the
   primary source (code at a SHA, the tracker record). List the losing docs
   as stale findings in the deliverable.
@@ -403,6 +416,9 @@ follows an uncertain send result, verify what happened before attempting
 the same send again. If delivery is still unknown, keep the retry pending.
 If a sent message needs a correction, leave the sent message as it is and
 write a new draft for the user to review.
+When the user says a step is done (a draft sent), confirm it with a live read
+and do not ask again. A review a peer session took over is theirs: send your
+evidence and stop editing.
 
 ## Mid-goal changes
 
@@ -500,6 +516,9 @@ write a new draft for the user to review.
 - Read a few frames from the output before you report the video done.
 
 ## Hosted checks
+
+A check stuck at "scheduled" or "pending" can hide a failed build: read the
+CI job itself, and rebuild it.
 
 - Record the full required check list for the target branch. Use branch rules
   and workflow triggers as the source. The last merged pull request on that

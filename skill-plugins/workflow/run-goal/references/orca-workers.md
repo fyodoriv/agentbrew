@@ -109,7 +109,7 @@ workers: they stay on cheap model families
 
 A job that hits a weekly limit is cut in the middle. So each worker start reads
 the meter first, with the `quota-sprint` skill's readers. Define `stop_line` in
-the same shell, and run it outside the agent sandbox, like the Orca calls.
+the same shell, and run it outside the agent sandbox.
 
 ```sh
 # orca-stop-line
@@ -283,10 +283,10 @@ Use the `orchestration` skill's placement rules for folders and other repos.
 From a launch of 12 Codex research workers (2026-12-06). The Orca app owns
 the `orca-cli` skill stub, so these lessons live here.
 
-- **Run Orca calls outside the agent sandbox.** Run `worker-start`,
-  `"$orca" worktree create`, and `"$orca" agent list` outside it. Inside it
-  they cannot reach Orca and fail (`runtime_access_denied`, EPERM). Do not
-  retry them in the sandbox.
+- **Try Orca calls in the sandbox first.** Run `worker-start`,
+  `"$orca" worktree create`, and `"$orca" agent list` there: `agentbrew sync`
+  allows the Orca socket. On `runtime_access_denied` (EPERM), run that call
+  outside.
 - **Match workers by worktree path, not name.** `"$orca" agent list --json`
   can return `null` names. Keep the worktree path from each `worker-start`
   result, and find each worker by that path.
@@ -414,7 +414,7 @@ Then:
 
 1. Write the handoff with the `handoff` skill, and follow its coordinator
    list.
-2. Start the fresh chat, outside the agent sandbox. Run the `orca-models`
+2. Start the fresh chat. Run the `orca-models`
    block first; for a Claude coordinator:
    `"$orca" agent launch --agent claude --model "${plannerModel:?no worker model}" --effort "${plannerEffort:?no worker effort}" --prompt "First run $orca orchestration run-use --id <run id>. Then read <handoff path> and continue as coordinator" --json`.
    A Codex coordinator passes `--agent codex` and no model or effort.
@@ -477,7 +477,7 @@ changed only because npm had rewritten `package-lock.json`.
 - **Run the script on every pass and at goal end.** Preview first, then remove:
   `bash <run-goal source>/scripts/orca-worktree-gc.sh --repo <repo> [--repo <repo> ...]`
   and again with `--go`. Pass every repo the goal touched. Run it outside the
-  agent sandbox, because the Orca CLI cannot be reached inside it.
+  agent sandbox: it removes worktrees.
 - **What it removes:** a worktree that is not a main worktree, has no working
   or waiting agent, has no rebase, merge or cherry-pick in progress, sits on a
   branch (a detached HEAD stays), has every commit on origin (or equal to a PR

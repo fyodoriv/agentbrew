@@ -952,6 +952,18 @@ class MacQueue(unittest.TestCase):
 
 
 class Readers(unittest.TestCase):
+    def test_kimi_leap_day(self):
+        reset = 1835444880  # 2028-02-29 13:48 UTC
+        rows = usage.parse_kimi(
+            "5-hour: 80% quota left; resets Tue Feb 29 13:48 UTC\n"
+            "Monthly: 70% quota left; resets Tue Feb 29 13:48 UTC",
+            reset - 3600,
+        )
+        self.assertEqual(
+            [(r["used"], r["reset"]) for r in rows[:2]],
+            [(20, reset), (30, reset)],
+        )
+
     def test_kimi(self):
         now = 1797082287
         rows = usage.parse_kimi(

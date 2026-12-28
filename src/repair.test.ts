@@ -244,9 +244,9 @@ describe("fix", () => {
     try {
       process.exitCode = undefined;
       mockLoadState.mockReturnValue(makeState() as never);
-      mockCheckCommandsDrift.mockReturnValueOnce([
-        { agent: "codex", type: "commands", detail: "native command reference missing" },
-      ]);
+      const kept = { agent: "codex", type: "commands", detail: "native command reference missing" } as const;
+      // Once for the check before the repair, once for the check after it.
+      mockCheckCommandsDrift.mockReturnValueOnce([kept]).mockReturnValueOnce([kept]);
       await fix();
       expect(process.exitCode).toBe(1);
     } finally {

@@ -100,7 +100,7 @@ describe("cli entry point", () => {
     writeFileSync(statePath, "agents: []\nsources: []\nmcpServers: []\ncatalogVersion: 0.1.0\n");
     try {
       const { stdout } = await cli("sync", "--dry-run", "--only", "mcp");
-      expect(stdout).toContain("No MCP servers to sync.");
+      expect(stdout).toContain("Would apply: 0 added, 0 updated");
     } finally {
       rmSync(statePath, { force: true });
     }

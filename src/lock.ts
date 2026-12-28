@@ -5,6 +5,7 @@ import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileSync } from "write-file-atomic";
 import { SOURCE_LEASE_RECOVERY_URL } from "./catalog/source-checkout-lease.js";
+import { withConfigLock } from "./core/codex-config-lock.js";
 import { logSkipped } from "./core/logger.js";
 import { redactUrlCredentials } from "./core/redact-url.js";
 import { readYamlFile, UnreadableFileError } from "./core/unreadable-file.js";
@@ -103,11 +104,38 @@ export function writeLock(lock: LockFile): void {
   writeFileSync(LOCK_FILE, header + content, "utf-8");
 }
 
+/**
+ * Run one read and write of the lock file while no other command can do the
+ * same, so neither drops the other's change. Not re-entrant: never nest it.
+ * Where no kernel lock can be taken, it runs as before; a busy lock stops.
+ */
+export function withLockFile<T>(update: () => T): T {
+  let entered = false;
+  try {
+    return withConfigLock(
+      LOCK_FILE,
+      () => {
+        entered = true;
+        return update();
+      },
+      "agentbrew.lock",
+      5000,
+    );
+  } catch (e) {
+    if (entered || (e as Error).cause === "busy") throw e;
+    logSkipped("lock/file-lock", e);
+    return update();
+  }
+}
+
 /** Lock a source at a specific SHA after install. */
 export function lockSource(source: Source, skillNames?: string[]): LockEntry | undefined {
   const sha = source.commitSha ?? getGitHeadSha(source);
   if (!sha) return undefined;
+  return withLockFile(() => pinSource(source, sha, skillNames));
+}
 
+function pinSource(source: Source, sha: string, skillNames?: string[]): LockEntry {
   const lock = readLock();
   const existing = lock.locked.find((entry) => entry.source === source.url);
 
@@ -147,6 +175,23 @@ export function updateLock(
   sourceUrl?: string,
   knownShas?: ReadonlyMap<string, string>,
 ): UpdateLockResult[] {
+  // Look the SHAs up before the file lock: `git ls-remote` can take long.
+  const shas = knownShas ?? headShas(readLock(), sources, sourceUrl);
+  return withLockFile(() => repinSources(sources, sourceUrl, shas));
+}
+
+/** The current SHA of each locked source that this update looks at, by URL. */
+function headShas(lock: LockFile, sources: Source[], sourceUrl?: string): Map<string, string | undefined> {
+  const locked = new Set(lock.locked.map((entry) => entry.source));
+  const targets = sources.filter((s) => locked.has(s.url) && (!sourceUrl || s.url === sourceUrl));
+  return new Map(targets.map((s) => [s.url, getGitHeadSha(s)]));
+}
+
+function repinSources(
+  sources: Source[],
+  sourceUrl: string | undefined,
+  shas: ReadonlyMap<string, string | undefined>,
+): UpdateLockResult[] {
   const lock = readLock();
   const results: UpdateLockResult[] = [];
 
@@ -160,7 +205,7 @@ export function updateLock(
       continue;
     }
 
-    const newSha = knownShas ? knownShas.get(source.url) : getGitHeadSha(source);
+    const newSha = shas.get(source.url);
     if (!newSha) {
       results.push({ source: entry.source, status: "error" });
       continue;

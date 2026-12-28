@@ -1,5 +1,5 @@
 /** `plugin update` with a semantic diff: step 11 of #208. */
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import yaml from "js-yaml";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,9 +16,24 @@ const { home, previousHome } = vi.hoisted(() => {
   return { home: dir, previousHome: previous };
 });
 
-import { readLock } from "../lock.js";
+// Stands in for a second command that runs while this one fetches a plugin.
+const meanwhile = vi.hoisted(() => ({ run: undefined as (() => void) | undefined }));
+vi.mock("./manifest.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./manifest.js")>();
+  return {
+    ...actual,
+    readManifest: (dir: string) => {
+      const run = meanwhile.run;
+      meanwhile.run = undefined;
+      run?.();
+      return actual.readManifest(dir);
+    },
+  };
+});
+
+import { lockSource, readLock } from "../lock.js";
 import { fixtureKey, type PluginFixture, pluginFixture } from "../test-utils/plugin-fixture.js";
-import { addPlugin, rollbackPlugin } from "./store.js";
+import { addPlugin, pluginDir, removePlugin, rollbackPlugin } from "./store.js";
 import { planUpdate, updatePlugin } from "./update.js";
 
 const KEY = fixtureKey();
@@ -124,5 +139,31 @@ describe("updatePlugin", () => {
     f.release("v2", { "agentbrew-plugin.yaml": yaml.dump(manifest) });
     expect(() => updatePlugin("acme", "v2", { yes: true, capabilityApproved: false })).toThrow(/capabilit/i);
     expect(updatePlugin("acme", "v2", { yes: true, capabilityApproved: true }).ref).toBe("v2");
+  });
+});
+
+describe("another command runs while rollback fetches", () => {
+  beforeEach(() => {
+    f.release("v2", { "rules/style.md": "Changed.\n" });
+    updatePlugin("acme", "v2", { yes: true, capabilityApproved: false });
+  });
+
+  it("keeps a pin that the other command saved", () => {
+    meanwhile.run = () => {
+      lockSource({ url: "other/repo", type: "github", commitSha: "a".repeat(40), skillsInstalled: [] } as never);
+    };
+
+    expect(rollbackPlugin("acme").ref).toBe("v1");
+
+    expect(readLock().locked.map((entry) => entry.source)).toContain("other/repo");
+  });
+
+  it("does not bring back a plugin that the other command removed", () => {
+    meanwhile.run = () => removePlugin("acme");
+
+    expect(() => rollbackPlugin("acme")).toThrow(/changed/);
+
+    expect(readLock().plugins ?? []).toEqual([]);
+    expect(existsSync(pluginDir("acme"))).toBe(false);
   });
 });

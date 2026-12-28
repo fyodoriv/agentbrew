@@ -10,7 +10,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { type PluginLockEntry, readLock, writeLock } from "../lock.js";
+import { type PluginLockEntry, readLock, withLockFile, writeLock } from "../lock.js";
 import { hookEvents } from "./capabilities.js";
 import { enabledRuleNames, unknownRuleWarnings } from "./enabled-rules.js";
 import { type PluginManifest, readManifest } from "./manifest.js";
@@ -155,14 +155,17 @@ export function applyUpdate(plan: UpdatePlan, options: UpdateOptions): PluginLoc
     if (plan.capabilitiesChanged && !options.capabilityApproved) {
       throw new Error("Update not applied: the capabilities changed and need your explicit approval at the terminal.");
     }
-    const lock = readLock();
-    const current = lock.plugins?.find((p) => p.name === plan.name) as PluginLockEntry;
-    const entry: PluginLockEntry = { ...plan.entry, previous: { ...current, previous: undefined } };
-    rmSync(pluginDir(plan.name), { recursive: true, force: true });
-    renameSync(plan.staged.dir, pluginDir(plan.name));
-    lock.plugins = (lock.plugins ?? []).map((p) => (p.name === plan.name ? entry : p));
-    writeLock(lock);
-    return entry;
+    return withLockFile(() => {
+      const lock = readLock();
+      const current = lock.plugins?.find((p) => p.name === plan.name);
+      if (!current) throw new Error(unknownPluginMessage(plan.name, lock.plugins ?? []));
+      const entry: PluginLockEntry = { ...plan.entry, previous: { ...current, previous: undefined } };
+      rmSync(pluginDir(plan.name), { recursive: true, force: true });
+      renameSync(plan.staged.dir, pluginDir(plan.name));
+      lock.plugins = (lock.plugins ?? []).map((p) => (p.name === plan.name ? entry : p));
+      writeLock(lock);
+      return entry;
+    });
   } finally {
     plan.discard();
   }

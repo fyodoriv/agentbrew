@@ -177,7 +177,7 @@ describe("optional judged delivery safeguards", () => {
 
     expect(judge).toContain("link to the message being answered, never a description");
     expect(judge).toContain("open every attachment on that message yourself");
-    expect(judge).toContain("Reject if you did not open one");
+    expect(judge).toContain("Reject if any attachment stayed unopened");
     expect(rule("judged-drafts")).toContain("open every attachment");
 
     expect(judge).toContain("real mention in the chat tool's format");

@@ -17,7 +17,7 @@ has not seen the reasoning.
 
 1. Every person the draft asks is a member of the target conversation. A
    non-member is named in plain text with "I'll ping them directly", and the
-   ask goes to them in its own message. A member is named with a real mention
+   ask goes to them in its own message. A member the message must notify gets a real mention
    in the chat tool's format, id from the member list: plain text notifies no one.
 2. Every ticket, PR, and issue id is a link with the id as its label, for
    example `[ABC-123](https://tracker.example.com/browse/ABC-123)`.
@@ -37,8 +37,8 @@ has not seen the reasoning.
    a reader already acted on the original, or for a nudge or follow-up on a later calendar day
    in the user's timezone. Check both in the source.
 9. For a reply, open every attachment on that message yourself.
-   Reject if you did not open one, or the draft is about something other than
-   what it shows.
+   Reject if any attachment stayed unopened, or the draft is about something
+   other than what it shows.
 
 ## Judge answer
 

@@ -2079,10 +2079,10 @@ rules:
     recommended: false
     content: |
       Ask only people in the target conversation; send anyone else a separate message.
-      Name members with a real mention, not plain text.
+      Give members you must notify a real mention, not plain text.
       Write every ticket, PR, and issue id as a labeled link.
       Before answering a message, open every attachment on it.
-      Before saving any draft or submitting a pending PR review, an independent judge
+      Before saving or showing any draft, or submitting a pending PR review, an independent judge
       subagent must APPROVE it, as review-pr/references/draft-judge.md says.
       Reject a new test suite, manifest, script, or CI step when an existing one can do the job.
 

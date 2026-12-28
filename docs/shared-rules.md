@@ -230,13 +230,13 @@ these three axes when a task allows it:
 - Put the answer first. Use short paragraphs, short, direct sentences, and active
   voice. Keep one idea per sentence or bullet. Use headings, bullets, or numbered
   steps when they improve scanning. Surface blockers and the next action.
+- Keep collapsible sections open, above all where a person must act. A judge fails one closed without a reason.
 - Keep required technical terms. Define an uncommon abbreviation on first use.
 - **Asks carry full context:** every question or ask to the user (a question, a blocker, a "Needed from you" line) explains, in plain words, each term, file, flag, step, or internal name it names: what it is, why it needs the user, each option and what it changes for the user, and where to do it. Assume the user has not seen the code or the term. The [fresh-reader review](#fresh-reader-review) fails an ask that does not.
 - Preserve required artifact formats and verbatim code, commands, logs, JSON, or
   user text. Apply this rule to agent-authored prose around them.
-- Apply the rule to a code comment only when the code needs a comment. Do not add
-  a comment only to satisfy this rule.
-- Be concise and direct. Say what you are doing before long-running or risky
+- Never add a code comment only to satisfy this rule.
+- Say what you are doing before long-running or risky
   commands.
 - Do not give concrete time estimates.
 - **One comment per place on a PR:** never post two comments in a row in the same place on a PR (the conversation, or one review thread) unless 24 hours have passed. Edit your last comment instead.
@@ -261,6 +261,7 @@ Run this review in addition to all required reality and functional checks.
 
 - At goal start, after the goal contract, create a plan Artifact in the task outputs before execution. Update the same Artifact at every milestone and reuse it on resume. Include evidence, blockers, and next actions. If the Artifact tool is unavailable or the content is private, use one private local HTML report, share its path, and state the output limitation; do not block the goal or claim publication.
 - A long run ends with a published Artifact, not a long chat message and not a loose HTML file. A long run is a goal run, a nightly or overnight run, a checkup or health pass, or any multi-hour job.
+- One topic keeps one page, also after a few people have it: rewrite it at the same link and add a short change list, never update blocks.
 - The Artifact shows what was done, the blockers, and what to do next. Never put secrets or personal data in it.
 - Pick the type with the Artifact tool's quickstart. Numbers that a recurring run refreshes (a checkup, a metrics pass, a goals ledger) go to a Dashboard Artifact; update the same dashboard each run and save its URL in the tool's state folder. A one-off run gets a regular Artifact page.
 - Only without an Artifact tool (an app's own CLI, cron, CI) or for private data, write one self-contained HTML file and give its full path.

@@ -1497,6 +1497,31 @@ watcher.
 Set `ALWAYS_ON_DIR` to an absolute user-owned directory. Set
 `ALWAYS_ON_PROJECTS` to a comma-separated list of project IDs. Keep the
 directory and stamps free of group and other-user write permission.
+
+An overlay can instead write `always-on-watch.json` in the user's
+`.config/agentbrew` directory. The hook reads a regular, user-owned file
+of at most 16 KiB with no group or other-user write permission.
+Environment variables override the directory, project list and cron age
+shown below, including empty values. The detector command is file-only.
+
+```json
+{
+  "ALWAYS_ON_DIR": "/var/run/example-watch",
+  "ALWAYS_ON_PROJECTS": "example-project,second-example",
+  "ALWAYS_ON_CRON_MAX_AGE": 2100
+}
+```
+
+The project stamp takes priority. Without a stamp, the hook can match
+the last folder name in the Stop event's absolute `cwd` against the list
+only if the file supplies the directory or project list. When both come
+from the environment, a stamp is required even if the file sets the age.
+To replace folder matching, add `"ALWAYS_ON_PROJECT_COMMAND": ["/opt/bin/watch-project"]`
+to the file. Use an absolute executable and optional fixed arguments.
+The hook appends the folder as one argument, without a shell. The detector
+must print one listed ID and exit successfully within one second.
+It receives no transcript or event on stdin. Failure allows Stop.
+
 For each enrolled session, use its native session ID as the filename
 prefix and these suffixes.
 
@@ -1508,7 +1533,8 @@ prefix and these suffixes.
 
 Write each stamp to a temporary file and rename it into place. Write a
 new watch stamp after confirming the watch. A cron stamp remains
-valid for `ALWAYS_ON_CRON_MAX_AGE` seconds, which defaults to 300. A PID
+valid for `ALWAYS_ON_CRON_MAX_AGE` seconds. The default of 2100 allows
+five minutes of delay on a 30-minute schedule. A PID
 stamp checks for a process at that PID. Refresh it if the watcher restarts.
 
 A wrap-up stamp, an explicit stop in the latest user text,

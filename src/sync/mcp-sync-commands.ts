@@ -11,7 +11,12 @@ import { requireState, saveState } from "../state.js";
 import type { AgentConfig, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 import { delegateMcpUninstall, isMcpmAvailable } from "./mcp-delegate.js";
-import { getMcpTargetAgents, getNativeHttpTargetAgents, syncMcpServers } from "./mcp-sync.js";
+import {
+  getMcpTargetAgents,
+  getNativeHttpTargetAgents,
+  requiresNativeHttpTransport,
+  syncMcpServers,
+} from "./mcp-sync.js";
 
 interface AddMcpServerOptions {
   /** Candidate publication reports success only after its final readback. */
@@ -213,5 +218,27 @@ export async function removeMcpServer(name: string, ctx?: Context): Promise<void
     mcpAgents.push(...getNativeHttpTargetAgents(state.agents).filter((a) => !mcpAgents.some((b) => b.name === a.name)));
   }
   pruneServerFromAgents(name, mcpAgents, log);
+  // Sync writes a remote HTTPS server into intersection clients itself; mcpm does not remove it.
+  if (mcpmAvailable && removed && requiresNativeHttpTransport(removed)) {
+    const others = getNativeHttpTargetAgents(state.agents).filter((a) => !mcpAgents.some((b) => b.name === a.name));
+    pruneNativeHttpEntries(removed, others, log);
+  }
   log.log("");
+}
+
+/** Remove only entries that still hold the URL agentbrew wrote; name the ones it keeps. */
+function pruneNativeHttpEntries(server: McpServer, agents: AgentConfig[], log: Logger): void {
+  const owned = agents.filter((agent) => {
+    if (!agent.mcpConfig) return false;
+    try {
+      const entries = getAdapter(agent).readEntries(expandHome(agent.mcpConfig), agent.mcpKey ?? "mcpServers");
+      const entry = entries[server.name];
+      if (!entry || entry.url === server.url) return true;
+      log.warn(`  ${agent.name} — kept '${server.name}': its URL differs from the one agentbrew wrote.`);
+    } catch (err) {
+      log.log(`  ${log.red("✗")} ${agent.name} — ${log.red(errorMessage(err))}`);
+    }
+    return false;
+  });
+  pruneServerFromAgents(server.name, owned, log);
 }

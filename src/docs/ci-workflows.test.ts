@@ -476,7 +476,7 @@ describe("hosted workflows", () => {
 
   it("ci.yml runs the same gate as a local checkout", () => {
     const text = workflows.find((w) => w.name === "ci.yml")?.text ?? "";
-    expect(text).toMatch(/run: npm run verify -- --without-hook-fixtures$/m);
+    expect(text).toContain("run: npm run verify -- --without-hook-fixtures verify");
     expect(text).toMatch(/persist-credentials: false/);
     expect(text).toMatch(/cancel-in-progress:/);
     const nightly = workflows.find((w) => w.name === "macos-nightly.yml")?.text ?? "";
@@ -515,10 +515,11 @@ describe("hosted workflows", () => {
     expect(hooks?.if).toBe("${{ !github.event.pull_request.draft }}");
     const steps = hooks?.steps ?? [];
     expect(steps.map((step) => step.run)).toContain("bash scripts/run-hook-fixtures.sh");
+    expect(steps.map((step) => step.run)).toContain("npm run verify -- --without-hook-fixtures hooks");
     // A restored gate cache would let scripts/verify.sh print "cached" for a changed hook.
     expect(steps.filter((step) => step.uses?.startsWith("actions/cache"))).toEqual([]);
     expect(JSON.stringify({ env: hooks?.env, steps })).not.toContain("AGENTBREW_GATE_CACHE_DIR");
-    expect(text).toMatch(/run: npm run verify -- --without-hook-fixtures$/m);
+    expect(text).toContain("run: npm run verify -- --without-hook-fixtures verify");
   });
 
   // The hosted full gate is the merge check (#2097): in six hours of the
@@ -538,6 +539,7 @@ describe("hosted workflows", () => {
     expect(ci.on).toHaveProperty("schedule");
     // A draft runs neither job, under another name: a skipped required check counts as passed.
     expect(ci.on.pull_request?.types).toContain("ready_for_review");
+    expect(Object.keys(ci.jobs)).toEqual(["verify", "hooks"]);
     expect(Object.values(ci.jobs).map((job) => [job.name, job.if])).toEqual(
       [
         ["Draft, not run", "Linux verification"],

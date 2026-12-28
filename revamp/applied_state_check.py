@@ -43,13 +43,24 @@ def split_comments(text, mark):
     while i < len(text):
         c = text[i]
         if quote:
-            if c == '\\' and quote == '"':
+            if c == '\\' and quote[0] == '"':
                 code.append(text[i:i + 2])
                 i += 2
                 continue
-            quote = None if c == quote else quote
+            if text.startswith(quote, i):
+                end = i + len(quote)
+                # TOML permits one or two content quotes just before the closing three.
+                if len(quote) == 3:
+                    while end < len(text) and text[end] == c:
+                        end += 1
+                code.append(text[i:end])
+                i, quote = end, None
+                continue
         elif c in '"\'':
-            quote = c
+            quote = c * 3 if mark == '#' and text.startswith(c * 3, i) else c
+            code.append(quote)
+            i += len(quote)
+            continue
         elif text.startswith(mark, i) or (mark == '//' and text.startswith('/*', i)):
             block = text.startswith('/*', i)
             end = text.find('*/', i + 2) + 2 if block else text.find('\n', i)
@@ -108,20 +119,25 @@ def compare(a, b):
 def read_spec(path):
     rows = []
     try:
-        lines = open(path, encoding='utf-8').read().split('\n')
-    except (OSError, UnicodeDecodeError) as e:
-        raise UsageError('cannot read seed spec %s: %s' % (path, e)) from None
-    for n, line in enumerate(lines, 1):
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+    except OSError as e:
+        raise UsageError('cannot read seed spec: %s.' % e.strerror) from None
+    except UnicodeDecodeError:
+        raise UsageError('seed spec must be UTF-8.') from None
+    if not text.strip():
+        raise UsageError('seed spec is empty.')
+    for n, line in enumerate(text.split('\n'), 1):
         if line.strip() and not line.startswith('#'):
             where = 'seed spec line %d: ' % n
             cols = line.split('\t')
             if len(cols) != 3:
-                raise UsageError(where + 'want 3 tab-separated columns, got %d' % len(cols))
+                raise UsageError(where + 'expected 3 tab-separated columns, got %d.' % len(cols))
             rel, kind, val = cols
             if kind not in ('key', 'comment'):
-                raise UsageError(where + 'kind must be key or comment, got ' + repr(kind))
+                raise UsageError(where + 'kind must be key or comment.')
             if os.path.splitext(rel)[1] not in PARSED:
-                raise UsageError(where + 'path must end in ' + ', '.join(PARSED) + ', got ' + repr(rel))
+                raise UsageError(where + 'path must end in ' + ', '.join(PARSED) + '.')
             rows.append((rel, kind, tuple(val.split('/')) if kind == 'key' else val))
     return rows
 

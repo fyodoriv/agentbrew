@@ -16,8 +16,8 @@
 #   Without --repo: GH_REPO, a recognized git origin, then gh repo view.
 #   A new PR has no check runs for a while: "no checks reported" counts as
 #   pending for --no-checks-grace seconds (default 600), then as a gh error.
-#   After such a wait, green also needs --checks-settle seconds (default 60)
-#   with no new check, because the first check can register before CI.
+#   After an empty or single-check read, green needs --checks-settle seconds
+#   (default 60) without a new check, because CI can register later.
 #   While GitHub gives the same answer, the pause doubles from --interval
 #   (default 20) up to 120 seconds, or stays at a larger --interval (#2765).
 #   At a used-up hourly limit the watcher waits for the reset that the headers
@@ -840,7 +840,7 @@ echo "ci-watch-fail-fast: repo=$REPO $RECEIPT mode=$([ "$REST" = 1 ] && echo res
 
 ERRORS=0
 LAST_ALL_PASS=""
-WAITED=0 # 1 once a read found no checks at all
+NEEDS_SETTLE=0
 SEEN=$'\n'
 GREW=0 # when the PR last listed a new check
 MAX_PAUSE=$((INTERVAL > 120 ? INTERVAL : 120))
@@ -869,8 +869,9 @@ while :; do
      [[ "$GH_OUTPUT" == *"no checks reported on the "* ]]; then
     ERRORS=0
     LAST_ALL_PASS=""
-    WAITED=1
+    NEEDS_SETTLE=1
   elif [ "$read_ok" = 0 ]; then
+    LAST_ALL_PASS=""
     ERRORS=$((ERRORS + 1))
     if [ "$ERRORS" -ge 3 ]; then echo "ci-watch-fail-fast: gh failed 3 times in a row: $GH_OUTPUT" >&2; exit 3; fi
   else
@@ -891,6 +892,8 @@ while :; do
         GREW=$SECONDS
       fi
     done <<<"$GH_OUTPUT"
+
+    if [ "$MODE" = pr ] && [ "$total" -le 1 ]; then NEEDS_SETTLE=1; fi
 
     # No jobs yet is normal in the queue. Never signal a failure or
     # completion as pending, even while fetching the failed job's log.
@@ -937,10 +940,13 @@ while :; do
         echo "Fold every failure above into one fix, then push once."
         exit 1
       fi
-      # A PR can list only fast checks right after a push: require two
-      # all-pass reads with the same check count before calling it green.
-      if [ "$MODE" = run ] || { [ "$LAST_ALL_PASS" = "$total" ] &&
-           { [ "$WAITED" = 0 ] || [ $((SECONDS - GREW)) -ge "$CHECKS_SETTLE" ]; }; }; then
+      # A replacement job can keep the count unchanged. Compare the full
+      # rows in a stable order so a reordered response still confirms green.
+      if [ "$MODE" = pr ]; then
+        all_pass="$(LC_ALL=C sort <<<"$GH_OUTPUT")" || exit 3
+      fi
+      if [ "$MODE" = run ] || { [ "$LAST_ALL_PASS" = "$all_pass" ] &&
+           { [ "$NEEDS_SETTLE" = 0 ] || [ $((SECONDS - GREW)) -ge "$CHECKS_SETTLE" ]; }; }; then
         if [ "$MODE" = run ]; then
           wf="$WORKFLOW"
         [ -n "$wf" ] || wf="$(gh run view "$TARGET" --repo "$REPO" --json workflowName -q .workflowName 2>/dev/null)"
@@ -951,7 +957,7 @@ while :; do
         fi
         exit 0
       fi
-      LAST_ALL_PASS="$total"
+      LAST_ALL_PASS="$all_pass"
     else
       LAST_ALL_PASS=""
     fi

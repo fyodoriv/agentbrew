@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { logSkipped } from "../core/logger.js";
 import { AGENT_DEFINITIONS, type AgentConfig } from "../types.js";
 import { expandHome } from "../utils.js";
+import { entryGate, type SweepGate } from "./catalog-pin-sweep.js";
 import { readMcpJsonStrict, reportMcpConfigReadFailure, writeMcpJson } from "./mcp.js";
 
 /**
@@ -56,6 +57,7 @@ export interface PlaywrightIsolatedFileResult {
 }
 
 export interface PlaywrightIsolatedSweepOptions {
+  mayChange?: SweepGate;
   /** When true, only count findings — do not write. Used by drift checks and lint. */
   dryRun?: boolean;
   /** Filter to agents currently detected — when omitted, all agents with mcpConfig are scanned. */
@@ -83,6 +85,8 @@ function isPlaywrightMcpEntry(entry: unknown): entry is { command: string; args:
 
 interface PlaywrightSlice {
   basePath: string;
+  name: string;
+  nested: boolean;
   entry: Record<string, unknown>;
 }
 
@@ -101,6 +105,8 @@ function collectTopLevelSlices(config: Record<string, unknown>, mcpKey: string, 
     if (isPlaywrightMcpEntry(entry)) {
       slices.push({
         basePath: `${mcpKey}.${serverName}`,
+        name: serverName,
+        nested: false,
         entry: entry as Record<string, unknown>,
       });
     }
@@ -119,6 +125,8 @@ function collectProjectSlices(config: Record<string, unknown>, mcpKey: string, s
       if (isPlaywrightMcpEntry(entry)) {
         slices.push({
           basePath: `projects.${projectPath}.${mcpKey}.${serverName}`,
+          name: serverName,
+          nested: true,
           entry: entry as Record<string, unknown>,
         });
       }
@@ -137,6 +145,7 @@ export function sweepOneJsonConfigForPlaywrightIsolated(
   path: string,
   mcpKey: string,
   dryRun: boolean,
+  gate: (name: string, entry: unknown, nested: boolean) => boolean = () => true,
 ): { fixedCount: number; findings: PlaywrightIsolatedFinding[] } {
   if (!existsSync(path)) return { fixedCount: 0, findings: [] };
   let config: Record<string, unknown>;
@@ -146,18 +155,13 @@ export function sweepOneJsonConfigForPlaywrightIsolated(
     reportMcpConfigReadFailure("mcp/playwright-isolated-sweep/read", e);
     return { fixedCount: 0, findings: [] };
   }
-  const slices = collectPlaywrightSlices(config, mcpKey);
-  const findings: PlaywrightIsolatedFinding[] = [];
-  for (const slice of slices) {
-    const args = slice.entry.args as string[];
-    if (!hasIsolatedFlag(args)) findings.push({ path: slice.basePath });
-  }
+  const slices = collectPlaywrightSlices(config, mcpKey).filter(
+    ({ name, entry, nested }) => !hasIsolatedFlag(entry.args as string[]) && gate(name, entry, nested),
+  );
+  const findings: PlaywrightIsolatedFinding[] = slices.map(({ basePath }) => ({ path: basePath }));
   if (findings.length === 0 || dryRun) return { fixedCount: 0, findings };
 
-  for (const slice of slices) {
-    const args = slice.entry.args as string[];
-    if (!hasIsolatedFlag(args)) slice.entry.args = [...args, "--isolated"];
-  }
+  for (const { entry } of slices) entry.args = [...(entry.args as string[]), "--isolated"];
   try {
     writeMcpJson(path, config);
     return { fixedCount: findings.length, findings };
@@ -177,7 +181,7 @@ export function sweepOneJsonConfigForPlaywrightIsolated(
  *   per-project drift.
  */
 export function sweepPlaywrightIsolated(options: PlaywrightIsolatedSweepOptions = {}): PlaywrightIsolatedFileResult[] {
-  const { dryRun = false, detected } = options;
+  const { dryRun = false, detected, mayChange } = options;
   const detectedNames = detected ? new Set(detected.filter((a) => a.detected).map((a) => a.name)) : undefined;
   const results: PlaywrightIsolatedFileResult[] = [];
   for (const agent of AGENT_DEFINITIONS) {
@@ -186,7 +190,12 @@ export function sweepPlaywrightIsolated(options: PlaywrightIsolatedSweepOptions 
     if (detectedNames && !detectedNames.has(agent.name)) continue;
     const path = expandHome(agent.mcpConfig);
     const mcpKey = agent.mcpKey ?? "mcpServers";
-    const { fixedCount, findings } = sweepOneJsonConfigForPlaywrightIsolated(path, mcpKey, dryRun);
+    const { fixedCount, findings } = sweepOneJsonConfigForPlaywrightIsolated(
+      path,
+      mcpKey,
+      dryRun,
+      entryGate(mayChange, agent.name),
+    );
     if (findings.length === 0) continue;
     results.push({ path, agentName: agent.name, fixedCount, findings });
   }

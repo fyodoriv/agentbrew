@@ -18,6 +18,7 @@ import { createTestContext } from "../core/context.js";
 import { saveManifest } from "../manifest.js";
 import { findOrcaMcpDuplicates } from "../mcp/orca-ownership.js";
 import { loadState, saveState } from "../state.js";
+import { entryRecord } from "./mcp-ownership.js";
 import { syncMcpServers } from "./mcp-sync.js";
 import { syncRules } from "./rules-sync.js";
 import { syncSkills } from "./skills-sync.js";
@@ -290,7 +291,13 @@ describe("sync for Codex in Orca", () => {
       configPath,
       `${config}\n[mcp_servers.tasks-mcp]\ncommand = "npx"\nargs = ["-y", "tasks-mcp@latest"]\n`,
     );
-    saveManifest({ hashes: {}, managedMcpServers: ["tasks-mcp"] });
+    // The sweeps repair only what agentbrew can show it wrote.
+    const written = entryRecord({ command: "npx", args: ["-y", "tasks-mcp@latest"] });
+    saveManifest({
+      hashes: {},
+      managedMcpServers: ["tasks-mcp"],
+      mcpEntryOwners: { "codex (Orca runtime)/tasks-mcp": written },
+    });
     const state = loadState()!;
     state.mcpServers!.push({
       name: "playwright",

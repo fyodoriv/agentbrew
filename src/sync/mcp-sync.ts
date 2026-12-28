@@ -15,7 +15,7 @@ import { detectSecretsInServers } from "../core/secret-detector.js";
 import type { Manifest } from "../manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
 import { getAdapter, OpenCodeAdapter, orcaCodexMcpAdapter, planCodexRemoteUpdate } from "../mcp/adapters.js";
-import { type CatalogPinSweepOptions, sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
+import { type CatalogPinSweepOptions, type SweepGate, sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
 import { canSetUpDirectly, mcpSetupRoute } from "../mcp/direct-setup.js";
 import {
   type EndpointRepairFileResult,
@@ -64,7 +64,7 @@ import {
   readMcpmServer,
 } from "./mcp-delegate.js";
 import { blockedForNativeSync, handOverDirectServers } from "./mcp-handover.js";
-import { createMcpOwnership, holdsOnly, type McpOwnership } from "./mcp-ownership.js";
+import { createMcpOwnership, holdsOnly, launchOf, type McpOwnership } from "./mcp-ownership.js";
 import { getOrcaMcpHomes, readOrcaBotTools, selectOrcaMcpServers } from "./orca-codex-homes.js";
 
 /**
@@ -1402,8 +1402,9 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
       agentName: label,
       serverNames: orcaPinNames,
     }));
-    runPostSyncCatalogPinSweep(state.agents, log, quiet, orcaConfigs);
-    runPostSyncPlaywrightIsolatedSweep(state.agents, log, quiet);
+    const mayChange = sweepGate(ownership, managedNames, state);
+    runPostSyncCatalogPinSweep(state.agents, log, quiet, { extraTomlConfigs: orcaConfigs, mayChange });
+    runPostSyncPlaywrightIsolatedSweep(state.agents, log, quiet, mayChange);
     const cleanup = { managedNames, ownership, prune, quiet };
     runPostSyncEndpointRepairSweep(servers, quarantined, log, cleanup);
     runPostSyncMcpmHygieneSweep(state.agents, servers, quarantined, log, cleanup);
@@ -1491,14 +1492,30 @@ function runStdioOnlyRemotePrune(
   }
 }
 
+/**
+ * A sweep changes an entry that agentbrew wrote, or one that runs what state
+ * asks for: then the pin or the flag changes only agentbrew's own launch.
+ * agentbrew writes no project entry, so no record covers one.
+ */
+function sweepGate(ownership: McpOwnership, managed: ReadonlySet<string>, state: AgentBrewState): SweepGate {
+  return (agent, name, entry, nested) => {
+    const server = state.mcpServers?.find((candidate) => candidate.name === name);
+    const wanted = server && { command: server.command, args: server.args, url: server.url || undefined };
+    if (wanted && launchOf(entry as Record<string, unknown>) === launchOf(wanted)) return true;
+    if (!nested) return ownership.mayRemove(agent, name, entry);
+    if (managed.has(name)) ownership.keep(agent, name);
+    return false;
+  };
+}
+
 function runPostSyncCatalogPinSweep(
   agents: AgentConfig[],
   log: Logger,
   quiet: boolean,
-  extraTomlConfigs: CatalogPinSweepOptions["extraTomlConfigs"],
+  options: Pick<CatalogPinSweepOptions, "extraTomlConfigs" | "mayChange">,
 ): void {
   try {
-    const results = sweepCatalogPins({ detected: agents, extraTomlConfigs });
+    const results = sweepCatalogPins({ detected: agents, ...options });
     const totalFixed = results.reduce((sum, result) => sum + result.fixedCount, 0);
     if (totalFixed === 0 || quiet) return;
     log.log(
@@ -1531,9 +1548,14 @@ function runPostSyncResilientSweep(agents: AgentConfig[], log: Logger, quiet: bo
 
 /** Post-sync sweep that appends `--isolated` to every Playwright MCP entry that lacks it.
  *  See `src/mcp/playwright-isolated-sweep.ts` for the full rationale. */
-function runPostSyncPlaywrightIsolatedSweep(agents: AgentConfig[], log: Logger, quiet: boolean): void {
+function runPostSyncPlaywrightIsolatedSweep(
+  agents: AgentConfig[],
+  log: Logger,
+  quiet: boolean,
+  mayChange: SweepGate,
+): void {
   try {
-    const results = sweepPlaywrightIsolated({ detected: agents });
+    const results = sweepPlaywrightIsolated({ detected: agents, mayChange });
     const totalFixed = results.reduce((sum, r) => sum + r.fixedCount, 0);
     if (totalFixed === 0 || quiet) return;
     log.log(

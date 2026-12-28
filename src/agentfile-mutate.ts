@@ -1,11 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { loadAgentfile } from "./agentfile.js";
-import { assertAgentfileReadable, readAgentfileMapping } from "./agentfile-readable.js";
+import { editAgentfile } from "./agentfile-edit.js";
+import { assertAgentfileReadable } from "./agentfile-readable.js";
 import { loadCatalog } from "./catalog/types.js";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 import { heldOutside, isOneFolderName } from "./core/folder-name.js";
@@ -151,35 +152,25 @@ export function addToAgentfile(
   server: McpServer,
   options?: { create?: boolean; replace?: boolean },
 ): boolean {
-  let filePath = findAgentfilePath(directory);
-  if (!filePath) {
-    if (options?.create) {
-      filePath = ensureAgentfile(directory, server.name);
-    } else {
-      return false;
-    }
-  }
-
-  // First: it stops on a damaged file or section, which the load below does not.
-  const raw = readAgentfileMapping(filePath);
-  const agentfile = loadAgentfile(directory);
-  if (!agentfile) return false;
-
+  const locate = () =>
+    findAgentfilePath(directory) ?? (options?.create ? ensureAgentfile(directory, server.name) : undefined);
   const nameOf = (entry: unknown) => (typeof entry === "string" ? entry : (entry as { name?: string } | null)?.name);
-  const present = (agentfile.mcp ?? []).some((entry) => nameOf(entry) === server.name);
-  if (present && !options?.replace) return false;
+  const written = editAgentfile(locate, (raw) => {
+    const agentfile = loadAgentfile(directory);
+    if (!agentfile) return undefined;
+    const present = (agentfile.mcp ?? []).some((entry) => nameOf(entry) === server.name);
+    if (present && !options?.replace) return undefined;
 
-  // Parse, modify, serialize
-  const list: unknown[] = Array.isArray(raw.mcp) ? [...raw.mcp] : [];
-  const at = list.findIndex((entry) => nameOf(entry) === server.name);
-  const newEntry = buildEntry(server);
-  if (at === -1) list.push(newEntry);
-  else if (isDeepStrictEqual(list[at], newEntry)) return false;
-  else list[at] = newEntry;
-  raw.mcp = list;
-  writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
-  if (directory === globalAgentfileDir()) noteLiteralHeaders(server);
-  return true;
+    const list: unknown[] = Array.isArray(raw.mcp) ? [...raw.mcp] : [];
+    const at = list.findIndex((entry) => nameOf(entry) === server.name);
+    const newEntry = buildEntry(server);
+    if (at === -1) list.push(newEntry);
+    else if (isDeepStrictEqual(list[at], newEntry)) return undefined;
+    else list[at] = newEntry;
+    return { key: "mcp", next: list };
+  });
+  if (written && directory === globalAgentfileDir()) noteLiteralHeaders(server);
+  return written;
 }
 
 /**
@@ -192,46 +183,40 @@ export function removeFromAgentfile(
   kind: "mcp" | "skills" | "sources" = "mcp",
   dryRun = false,
 ): boolean {
-  const filePath = findAgentfilePath(directory);
-  if (!filePath) return false;
+  let listed = false;
+  editAgentfile(
+    () => findAgentfilePath(directory),
+    (raw) => {
+      const list = raw[kind];
+      if (!Array.isArray(list)) return undefined;
+      const filtered = (list as (string | Record<string, unknown>)[]).filter((entry) => {
+        // A relative `sources:` entry names a folder next to the Agentfile, as the sync reads it.
+        if (kind === "sources" && typeof entry === "string" && /^\.\.?\//.test(entry))
+          return entry !== name && join(directory, entry) !== name;
+        if (typeof entry === "string") return entry !== name;
+        if (typeof entry === "object" && entry !== null && "name" in entry)
+          return (entry as { name: string }).name !== name;
+        return true;
+      });
+      listed = filtered.length < list.length;
+      if (!listed || dryRun) return undefined;
+      return { key: kind, next: filtered.length === 0 ? undefined : filtered };
+    },
+  );
+  return listed;
+}
 
-  const raw = readAgentfileMapping(filePath);
-  const list = raw[kind];
-  if (!Array.isArray(list)) return false;
-
-  const filtered = (list as (string | Record<string, unknown>)[]).filter((entry) => {
-    // A relative `sources:` entry names a folder next to the Agentfile, as the sync reads it.
-    if (kind === "sources" && typeof entry === "string" && /^\.\.?\//.test(entry))
-      return entry !== name && join(directory, entry) !== name;
-    if (typeof entry === "string") return entry !== name;
-    if (typeof entry === "object" && entry !== null && "name" in entry)
-      return (entry as { name: string }).name !== name;
-    return true;
+/** Add one string to a list section of the Agentfile, unless it is there. */
+function addToList(locate: () => string | undefined, key: "skills" | "sources", value: string): boolean {
+  return editAgentfile(locate, (raw) => {
+    const list = Array.isArray(raw[key]) ? (raw[key] as string[]) : [];
+    return list.includes(value) ? undefined : { key, next: [...list, value] };
   });
-
-  if (filtered.length === list.length) return false;
-  if (dryRun) return true;
-  if (filtered.length === 0) delete raw[kind];
-  else raw[kind] = filtered;
-
-  writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
-  return true;
 }
 
 /** Add a skill name to the Agentfile's `skills:` section. */
 export function addSkillToAgentfile(directory: string, skillName: string): boolean {
-  let filePath = findAgentfilePath(directory);
-  if (!filePath) {
-    filePath = ensureAgentfile(directory);
-  }
-
-  const raw = readAgentfileMapping(filePath);
-  const skills = Array.isArray(raw.skills) ? (raw.skills as string[]) : [];
-  if (skills.includes(skillName)) return false;
-
-  raw.skills = [...skills, skillName];
-  writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
-  return true;
+  return addToList(() => findAgentfilePath(directory) ?? ensureAgentfile(directory), "skills", skillName);
 }
 
 /**
@@ -241,14 +226,19 @@ export function addSkillToAgentfile(directory: string, skillName: string): boole
  */
 export function addSkillOffToAgentfile(directory: string, name: string): string | undefined {
   try {
-    const filePath = ensureAgentfile(directory);
-    const raw = (yaml.load(readFileSync(filePath, "utf-8")) as Record<string, unknown> | undefined) ?? {};
-    const off = Object.keys(parseSkillsOff(raw) ?? {});
-    if (off.some((entry) => entry.toLowerCase() === name.toLowerCase())) return filePath;
-    raw.skillsOff = Array.isArray(raw.skillsOff)
-      ? [...raw.skillsOff, name]
-      : { ...(raw.skillsOff as Record<string, string> | null), [name]: "removed with agentbrew remove" };
-    writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
+    let filePath: string | undefined;
+    const locate = () => {
+      filePath = ensureAgentfile(directory);
+      return filePath;
+    };
+    editAgentfile(locate, (raw) => {
+      const off = Object.keys(parseSkillsOff(raw) ?? {});
+      if (off.some((entry) => entry.toLowerCase() === name.toLowerCase())) return undefined;
+      const next = Array.isArray(raw.skillsOff)
+        ? [...raw.skillsOff, name]
+        : { ...(raw.skillsOff as Record<string, string> | null), [name]: "removed with agentbrew remove" };
+      return { key: "skillsOff", next };
+    });
     return filePath;
   } catch (e) {
     logSkipped("agentfile-mutate/skillsOff", e);
@@ -258,16 +248,7 @@ export function addSkillOffToAgentfile(directory: string, name: string): string 
 
 /** Add a source URL to the Agentfile. */
 export function addSourceToAgentfile(directory: string, sourceUrl: string): boolean {
-  const filePath = findAgentfilePath(directory);
-  if (!filePath) return false;
-
-  const raw = readAgentfileMapping(filePath);
-  const sources = Array.isArray(raw.sources) ? (raw.sources as string[]) : [];
-  if (sources.includes(sourceUrl)) return false;
-
-  raw.sources = [...sources, sourceUrl];
-  writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
-  return true;
+  return addToList(() => findAgentfilePath(directory), "sources", sourceUrl);
 }
 
 /**
@@ -275,20 +256,15 @@ export function addSourceToAgentfile(directory: string, sourceUrl: string): bool
  * Creates an Agentfile if none exists. Then syncs to per-project agent configs.
  */
 export function installToProject(directory: string, server: McpServer, options?: { replace?: boolean }): void {
-  // Create Agentfile if it doesn't exist
-  const existing = findAgentfilePath(directory);
-  if (!existing) {
-    writeFileAtomicSync(join(directory, "Agentfile.yaml"), "# Agentfile — project agent config\n", "utf-8");
-  }
-
   // First: a damaged file stops with its line number. The load finds the other faults.
-  readAgentfileMapping(findAgentfilePath(directory) ?? join(directory, "Agentfile.yaml"));
-  if (!loadAgentfile(directory)) {
+  assertAgentfileReadable(directory);
+  if (findAgentfilePath(directory) && !loadAgentfile(directory)) {
     console.error(chalk.red(`  ${server.name} was not added: the Agentfile does not load.`));
     process.exitCode = 1;
     return;
   }
-  if (!addToAgentfile(directory, server, options)) {
+  // `create` makes the file under the lock, so two first installs keep both entries.
+  if (!addToAgentfile(directory, server, { ...options, create: true })) {
     console.log(`  ${server.name} is already in the Agentfile. Nothing was changed.`);
     return;
   }

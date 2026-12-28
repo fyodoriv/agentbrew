@@ -30,7 +30,17 @@ export interface CatalogPinFileResult {
   findings: CatalogPinFinding[];
 }
 
+/** False keeps an entry as it is. `nested` is a project's own entry, not a top-level one. */
+export type SweepGate = (agentName: string, entryName: string, entry: unknown, nested: boolean) => boolean;
+
+type EntryGate = (entryName: string, entry: unknown, nested: boolean) => boolean;
+
+export function entryGate(mayChange: SweepGate | undefined, agentName: string): EntryGate | undefined {
+  return mayChange && ((name, entry, nested) => mayChange(agentName, name, entry, nested));
+}
+
 export interface CatalogPinSweepOptions {
+  mayChange?: SweepGate;
   dryRun?: boolean;
   detected?: AgentConfig[];
   extraTomlConfigs?: readonly { path: string; agentName: string; serverNames: ReadonlySet<string> }[];
@@ -274,11 +284,17 @@ function pinSlice(name: string, entry: unknown, basePath: string, pins: CatalogP
   };
 }
 
-function collectServerSlices(servers: unknown, basePath: string, pins: CatalogPin[], slices: CatalogPinSlice[]): void {
+function collectServerSlices(
+  servers: unknown,
+  basePath: string,
+  pins: CatalogPin[],
+  slices: CatalogPinSlice[],
+  allowed: (name: string, entry: unknown) => boolean,
+): void {
   if (!isRecord(servers)) return;
   for (const [name, entry] of Object.entries(servers)) {
     const slice = pinSlice(name, entry, basePath, pins);
-    if (slice) slices.push(slice);
+    if (slice && allowed(name, entry)) slices.push(slice);
   }
 }
 
@@ -286,14 +302,16 @@ function collectCatalogPinSlices(
   config: Record<string, unknown>,
   mcpKey: string,
   pins: CatalogPin[],
+  gate: EntryGate = () => true,
 ): CatalogPinSlice[] {
   const slices: CatalogPinSlice[] = [];
-  collectServerSlices(config[mcpKey], mcpKey, pins, slices);
+  collectServerSlices(config[mcpKey], mcpKey, pins, slices, (name, entry) => gate(name, entry, false));
   const projects = config.projects;
   if (!isRecord(projects)) return slices;
   for (const [projectPath, projectConfig] of Object.entries(projects)) {
     if (!isRecord(projectConfig)) continue;
-    collectServerSlices(projectConfig[mcpKey], `projects.${projectPath}.${mcpKey}`, pins, slices);
+    const path = `projects.${projectPath}.${mcpKey}`;
+    collectServerSlices(projectConfig[mcpKey], path, pins, slices, (name, entry) => gate(name, entry, true));
   }
   return slices;
 }
@@ -302,16 +320,18 @@ export function sweepOneJsonConfigForCatalogPins(
   path: string,
   mcpKey: string,
   dryRun: boolean,
+  gate?: EntryGate,
 ): { fixedCount: number; findings: CatalogPinFinding[] } {
-  return sweepOneObjectConfigForCatalogPins(path, mcpKey, dryRun, JSON_HANDLER);
+  return sweepOneObjectConfigForCatalogPins(path, mcpKey, dryRun, JSON_HANDLER, gate);
 }
 
 export function sweepOneYamlConfigForCatalogPins(
   path: string,
   mcpKey: string,
   dryRun: boolean,
+  gate?: EntryGate,
 ): { fixedCount: number; findings: CatalogPinFinding[] } {
-  return sweepOneObjectConfigForCatalogPins(path, mcpKey, dryRun, YAML_HANDLER);
+  return sweepOneObjectConfigForCatalogPins(path, mcpKey, dryRun, YAML_HANDLER, gate);
 }
 
 function sweepOneObjectConfigForCatalogPins<T extends Record<string, unknown>>(
@@ -319,6 +339,7 @@ function sweepOneObjectConfigForCatalogPins<T extends Record<string, unknown>>(
   mcpKey: string,
   dryRun: boolean,
   handler: CatalogPinFormatHandler<T>,
+  gate?: EntryGate,
 ): { fixedCount: number; findings: CatalogPinFinding[] } {
   if (!existsSync(path)) return { fixedCount: 0, findings: [] };
   const pins = getCatalogPins();
@@ -330,7 +351,7 @@ function sweepOneObjectConfigForCatalogPins<T extends Record<string, unknown>>(
     reportMcpConfigReadFailure(`${handler.logTag}/read`, e);
     return { fixedCount: 0, findings: [] };
   }
-  const slices = collectCatalogPinSlices(config, mcpKey, pins);
+  const slices = collectCatalogPinSlices(config, mcpKey, pins, gate);
   const findings = slices.flatMap(({ basePath, changes }) =>
     changes.map(({ from, to }) => ({ path: basePath, from, to })),
   );
@@ -365,10 +386,13 @@ export function sweepOneTomlConfigForCatalogPins(
   mcpKey: string,
   dryRun: boolean,
   serverNames?: ReadonlySet<string>,
+  gate?: EntryGate,
 ): { fixedCount: number; findings: CatalogPinFinding[] } {
   if (!existsSync(path)) return { fixedCount: 0, findings: [] };
   const findings: CatalogPinFinding[] = [];
-  const update = () => updateTomlPins(path, mcpKey, dryRun, serverNames, findings);
+  const allowed: EntryGate = (name, entry, nested) =>
+    (serverNames?.has(name) ?? true) && (gate?.(name, entry, nested) ?? true);
+  const update = () => updateTomlPins(path, mcpKey, dryRun, allowed, findings);
   try {
     return dryRun ? update() : withCodexConfigLock(path, update);
   } catch (e) {
@@ -377,24 +401,18 @@ export function sweepOneTomlConfigForCatalogPins(
   }
 }
 
-function updateTomlPins(
-  path: string,
-  mcpKey: string,
-  dryRun: boolean,
-  serverNames: ReadonlySet<string> | undefined,
-  findings: CatalogPinFinding[],
-) {
+function updateTomlPins(path: string, mcpKey: string, dryRun: boolean, gate: EntryGate, findings: CatalogPinFinding[]) {
   const pins = getCatalogPins();
   const before = readFileSync(path, "utf-8");
   const servers = parse(before)[mcpKey];
   if (!isRecord(servers)) return { fixedCount: 0, findings };
   const changes = new Map<string, TomlArgPin[]>();
   for (const [name, entry] of Object.entries(servers)) {
-    if (!isRecord(entry) || (serverNames && !serverNames.has(name))) continue;
+    if (!isRecord(entry)) continue;
     const shape = getCommandShape(entry);
     if (!shape) continue;
     const pinsForServer = findLaunchPins(shape, pins);
-    if (!pinsForServer.length) continue;
+    if (!pinsForServer.length || !gate(name, entry, false)) continue;
     changes.set(
       name,
       pinsForServer.map(({ index, from, to }) => ({
@@ -412,7 +430,7 @@ function updateTomlPins(
 }
 
 export function sweepCatalogPins(options: CatalogPinSweepOptions = {}): CatalogPinFileResult[] {
-  const { dryRun = false, detected, extraTomlConfigs = [] } = options;
+  const { dryRun = false, detected, extraTomlConfigs = [], mayChange } = options;
   const detectedNames = detected
     ? new Set(detected.filter((agent) => agent.detected).map((agent) => agent.name))
     : undefined;
@@ -424,21 +442,28 @@ export function sweepCatalogPins(options: CatalogPinSweepOptions = {}): CatalogP
     const mcpKey = agent.mcpKey ?? "mcpServers";
     const sweepFn = pickCatalogPinSweepFn(agent.mcpFormat);
     if (!sweepFn) continue;
-    const { fixedCount, findings } = sweepFn(path, mcpKey, dryRun);
+    const { fixedCount, findings } = sweepFn(path, mcpKey, dryRun, entryGate(mayChange, agent.name));
     if (findings.length === 0) continue;
     results.push({ path, agentName: agent.name, fixedCount, findings });
   }
-  return results.concat(sweepExtraTomlConfigs(extraTomlConfigs, dryRun));
+  return results.concat(sweepExtraTomlConfigs(extraTomlConfigs, dryRun, mayChange));
 }
 
 function sweepExtraTomlConfigs(
   targets: NonNullable<CatalogPinSweepOptions["extraTomlConfigs"]>,
   dryRun: boolean,
+  mayChange?: SweepGate,
 ): CatalogPinFileResult[] {
   const results: CatalogPinFileResult[] = [];
   for (const { path, agentName, serverNames } of targets) {
     if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
-    const { fixedCount, findings } = sweepOneTomlConfigForCatalogPins(path, "mcp_servers", dryRun, serverNames);
+    const { fixedCount, findings } = sweepOneTomlConfigForCatalogPins(
+      path,
+      "mcp_servers",
+      dryRun,
+      serverNames,
+      entryGate(mayChange, agentName),
+    );
     if (findings.length > 0) results.push({ path, agentName, fixedCount, findings });
   }
   return results;
@@ -447,13 +472,18 @@ function sweepExtraTomlConfigs(
 function pickCatalogPinSweepFn(
   format: AgentConfig["mcpFormat"],
 ):
-  | ((path: string, mcpKey: string, dryRun: boolean) => { fixedCount: number; findings: CatalogPinFinding[] })
+  | ((
+      path: string,
+      mcpKey: string,
+      dryRun: boolean,
+      gate?: EntryGate,
+    ) => { fixedCount: number; findings: CatalogPinFinding[] })
   | undefined {
   switch (format ?? "json") {
     case "yaml":
       return sweepOneYamlConfigForCatalogPins;
     case "toml":
-      return sweepOneTomlConfigForCatalogPins;
+      return (path, mcpKey, dryRun, gate) => sweepOneTomlConfigForCatalogPins(path, mcpKey, dryRun, undefined, gate);
     default:
       return sweepOneJsonConfigForCatalogPins;
   }

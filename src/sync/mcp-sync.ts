@@ -64,7 +64,7 @@ import {
   readMcpmServer,
 } from "./mcp-delegate.js";
 import { blockedForNativeSync, handOverDirectServers } from "./mcp-handover.js";
-import { createMcpOwnership, losesNothing, type McpOwnership } from "./mcp-ownership.js";
+import { createMcpOwnership, holdsOnly, type McpOwnership } from "./mcp-ownership.js";
 import { getOrcaMcpHomes, readOrcaBotTools, selectOrcaMcpServers } from "./orca-codex-homes.js";
 
 /**
@@ -213,6 +213,7 @@ export function pruneManagedRemoteEntries(
   agent: AgentConfig,
   managedNames: ReadonlySet<string>,
   dryRun: boolean,
+  mayRemove: (name: string) => boolean = () => true,
 ): string[] {
   if (!agent.mcpConfig) return [];
   const configPath = expandHome(agent.mcpConfig);
@@ -221,7 +222,8 @@ export function pruneManagedRemoteEntries(
   const mcpKey = agent.mcpKey ?? "mcpServers";
   const entries = adapter.readEntries(configPath, mcpKey);
   const removed = Object.keys(entries).filter(
-    (name) => managedNames.has(name) && typeof entries[name]?.url === "string" && entries[name].url !== "",
+    (name) =>
+      managedNames.has(name) && typeof entries[name]?.url === "string" && entries[name].url !== "" && mayRemove(name),
   );
   if (removed.length === 0 || dryRun) return removed;
   for (const name of removed) delete entries[name];
@@ -511,15 +513,35 @@ function prepareCodexHeaderPlan(
   };
 }
 
-/** Carve-out: shared. Drops each update that would take something from a person's own entry. */
+/** Carve-out: shared. The entry a fresh write of `server` gives in this app. */
+function freshEntry(
+  server: McpServer,
+  agentName: string,
+  adapter: Pick<McpFormatAdapter, "toEntry" | "applyUpdate">,
+): Record<string, unknown> {
+  const fresh: Record<string, Record<string, unknown>> = {};
+  applyDiffToEntries(
+    fresh,
+    [{ type: "add", serverName: server.name, entry: adapter.toEntry(server, agentName) }],
+    adapter,
+  );
+  return fresh[server.name] ?? {};
+}
+
+/** Carve-out: shared. Drops each update of an entry that agentbrew cannot show it wrote. */
 function keepPersonalEntries(
   diff: McpAgentDiff,
   entries: Record<string, Record<string, unknown>>,
   servers: readonly McpServer[],
-  adapter: Pick<McpFormatAdapter, "applyUpdate">,
-  options: { ownership?: McpOwnership; target: string; wroteHeaders?: (name: string) => boolean },
+  adapter: Pick<McpFormatAdapter, "toEntry" | "applyUpdate">,
+  options: {
+    agentName: string;
+    ownership?: McpOwnership;
+    target: string;
+    wroteHeaders?: (name: string) => boolean;
+  },
 ): { diff: McpAgentDiff; kept: Set<string> } {
-  const { ownership, target, wroteHeaders } = options;
+  const { agentName, ownership, target, wroteHeaders } = options;
   const kept = new Set<string>();
   if (!ownership) return { diff, kept };
   const actions = diff.actions.filter((action) => {
@@ -528,30 +550,36 @@ function keepPersonalEntries(
     const server = servers.find((candidate) => candidate.name === name);
     if (action.type !== "update" || !existing || !server) return true;
     if (ownership.owns(target, name) || wroteHeaders?.(name)) return true;
-    const next = { [name]: structuredClone(existing) };
-    applyDiffToEntries(next, [structuredClone(action)], adapter);
-    if (losesNothing(existing, next[name], server)) return true;
+    const wanted = freshEntry(server, agentName, adapter);
+    if (holdsOnly(existing, wanted)) return true;
     kept.add(name);
-    ownership.keep(target, name);
+    ownership.keep(target, name, wanted);
     return false;
   });
   return { diff: { ...diff, actions, updated: diff.updated - kept.size }, kept };
 }
 
-/** Carve-out: shared. After a verified write, every wanted entry that was not kept is agentbrew's. */
+/** Carve-out: shared. After a verified write, claims what agentbrew added or what holds nothing else. */
 function recordOwned(
   ownership: McpOwnership | undefined,
   write: {
-    dryRun: boolean;
+    agentName: string;
     target: string;
     servers: readonly McpServer[];
-    kept: ReadonlySet<string>;
+    actions: readonly McpDiffAction[];
     entries: Record<string, unknown>;
+    adapter: Pick<McpFormatAdapter, "toEntry" | "applyUpdate">;
   },
 ): void {
-  if (write.dryRun) return;
-  const written = write.servers.map((server) => server.name).filter((name) => !write.kept.has(name));
-  ownership?.record(write.target, written, Object.keys(write.entries));
+  if (!ownership) return;
+  const added = new Set(write.actions.filter((action) => action.type === "add").map((action) => action.serverName));
+  for (const server of write.servers) {
+    const entry = write.entries[server.name];
+    if (!entry) continue;
+    if (added.has(server.name) || holdsOnly(entry, freshEntry(server, write.agentName, write.adapter))) {
+      ownership.claim(write.target, server.name);
+    }
+  }
 }
 
 /** Carve-out: shared (every carve-out's per-agent native write goes through this). */
@@ -595,14 +623,13 @@ export function syncWithAdapter(
       prune: options?.prune,
       forcePruneNames: options?.forcePruneNames,
       managedNames: options?.managedNames,
-      // Wrapper keys come from `mcpm client edit`, which leaves no record here.
       canPrune: (name, entry) =>
-        (!ownership || name.startsWith(MCPM_PREFIX) || ownership.owns(target, name)) &&
-        (options?.canPrune?.(name, entry) ?? true),
+        (options?.canPrune?.(name, entry) ?? true) && (ownership?.mayRemove(target, name, entry) ?? true),
       planCodexRemote: codexHeaders?.plan,
       warn: options?.warn,
     });
     ({ diff, kept } = keepPersonalEntries(diff, entries, servers, adapter, {
+      agentName,
       ownership,
       target,
       wroteHeaders: codexHeaders?.wrote,
@@ -635,7 +662,7 @@ export function syncWithAdapter(
     }
   }
 
-  recordOwned(ownership, { dryRun, target, servers, kept, entries });
+  recordOwned(ownership, { agentName, target, servers, actions: diff.actions, entries, adapter });
 
   return { added: diff.added, updated: diff.updated, pruned: diff.pruned };
 }
@@ -1001,11 +1028,7 @@ function bridgeStateMcpToMcpm(
   // The reconcile drops a stale bare entry before the client edit. That is a removal, so it needs prune.
   const unreachable = reconcileIntersectionClientEntries(AGENT_DEFINITIONS, detectedAgents, servers, {
     prune: options.prune,
-    mayPrune: (agent, name) => {
-      if (options.ownership.owns(agent, name)) return true;
-      options.ownership.keep(agent, name);
-      return false;
-    },
+    mayPrune: (agent, name) => options.ownership.mayRemove(agent, name),
   });
   const changed = servers.filter(
     (server) => unreachable.has(server.name) || !mcpServerConfigEquals(server, readMcpmServer(server.name)),
@@ -1339,7 +1362,10 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // client instead — see `requiresNativeHttpTransport`.
   // A server that needs a variable also skips mcpm — see `mcpSetupRoute`.
   const viaMcpm = servers.filter((server) => !requiresNativeHttpTransport(server) && mcpSetupRoute(server) === "mcpm");
-  const ownership = createMcpOwnership(manifest, [...state.agents, ...orcaTargetAgents(orca.targets)], !dryRun);
+  const ownership = createMcpOwnership(manifest, [...state.agents, ...orcaTargetAgents(orca.targets)], {
+    managed: managedNames,
+    persist: !dryRun,
+  });
   if (mcpmAvailable) {
     bridgeStateMcpToMcpm(viaMcpm, state.agents, log, { dryRun, quiet, prune, ownership }, manifest);
   }
@@ -1355,7 +1381,6 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
       ownership,
     }),
   );
-  for (const line of ownership.keptLines()) log.warn(line);
   warnUnconfiguredAgents(state.agents, log, { quiet, dryRun });
   warnOpenCodeDroppedEnv(detectedAgents, servers, log, quiet);
   runStdioOnlyRemotePrune(state.agents, ownership, managedNames, log, { dryRun, quiet, prune });
@@ -1388,15 +1413,15 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     }));
     runPostSyncCatalogPinSweep(state.agents, log, quiet, orcaConfigs);
     runPostSyncPlaywrightIsolatedSweep(state.agents, log, quiet);
-    // A sweep must not remove a name that a person holds.
-    const sweepNames = new Set([...managedNames].filter((name) => !ownership.keptNames().has(name)));
-    const cleanup = { managedNames: sweepNames, prune, quiet };
+    const cleanup = { managedNames, ownership, prune, quiet };
     runPostSyncEndpointRepairSweep(servers, quarantined, log, cleanup);
     runPostSyncMcpmHygieneSweep(state.agents, servers, quarantined, log, cleanup);
     recordMcpmBridgeFingerprint(manifest, viaMcpm, state.agents, mcpmAvailable);
     releaseNamesAfterFanOut(managedNames, state, orca.targets, agentResults, unparsable);
     persistManagedNames(manifest, managedNames, before);
   }
+  ownership.commit();
+  for (const line of ownership.keptLines()) log.warn(line);
 
   if (!quiet) {
     const externalNames = state.externalMcpServers?.length ? new Set(state.externalMcpServers) : undefined;
@@ -1464,8 +1489,9 @@ function runStdioOnlyRemotePrune(
   if (!options.prune) return;
   for (const agent of getMcpmIntersectionAgents(agents).filter((a) => STDIO_ONLY_MCP_AGENTS.has(a.name))) {
     try {
-      const owned = new Set([...managedNames].filter((name) => ownership.owns(agent.name, name)));
-      const removed = pruneManagedRemoteEntries(agent, owned, options.dryRun);
+      const removed = pruneManagedRemoteEntries(agent, managedNames, options.dryRun, (name) =>
+        ownership.mayRemove(agent.name, name),
+      );
       if (removed.length === 0 || options.quiet) continue;
       const verb = options.dryRun ? "Would remove" : "Removed";
       log.log(log.dim(`  ${verb} remote MCP entries from ${agent.name}: ${removed.join(", ")}`));
@@ -1532,6 +1558,7 @@ function runPostSyncPlaywrightIsolatedSweep(agents: AgentConfig[], log: Logger, 
 }
 
 interface PostSyncCleanupOptions {
+  ownership: McpOwnership;
   managedNames: ReadonlySet<string>;
   prune: boolean;
   quiet: boolean;
@@ -1542,7 +1569,7 @@ function runPostSyncEndpointRepairSweep(
   servers: McpServer[],
   quarantined: McpServer[],
   log: Logger,
-  { managedNames, prune, quiet }: PostSyncCleanupOptions,
+  { managedNames, ownership, prune, quiet }: PostSyncCleanupOptions,
 ): void {
   try {
     const stateServerNames = new Set(servers.map((server) => server.name));
@@ -1554,6 +1581,7 @@ function runPostSyncEndpointRepairSweep(
     const results = sweepMcpEndpointRepairs({
       stateServerNames,
       managedEntryKeys,
+      mayRemove: ownership.mayRemove,
       prune,
       quarantinedEntryKeys: quarantinedEntryKeys(quarantined),
     });
@@ -1617,7 +1645,7 @@ function runPostSyncMcpmHygieneSweep(
   servers: McpServer[],
   quarantined: McpServer[],
   log: Logger,
-  { managedNames, prune, quiet }: PostSyncCleanupOptions,
+  { managedNames, ownership, prune, quiet }: PostSyncCleanupOptions,
 ): void {
   try {
     const stateServerNames = new Set(servers.map((server) => server.name));
@@ -1627,8 +1655,8 @@ function runPostSyncMcpmHygieneSweep(
           agents,
           servers,
           quarantined,
-          stateServerNames,
           brokenRegistryServers.filter((name) => managedNames.has(name)),
+          ownership,
         )
       : [];
     // The hand-over owns the wrappers of direct servers: it keeps the ones you changed.
@@ -1639,6 +1667,7 @@ function runPostSyncMcpmHygieneSweep(
       stateServerNames,
       managedNames: new Set([...managedNames].filter((name) => !handedOver.has(mcpmBareName(name) ?? name))),
       prune,
+      mayRemove: ownership.mayRemove,
       agentDefinitions: AGENT_DEFINITIONS,
       brokenRegistryServers,
     });
@@ -1674,20 +1703,29 @@ function uninstallManagedMcpmServers(
   agents: AgentConfig[],
   servers: McpServer[],
   quarantined: McpServer[],
-  stateServerNames: ReadonlySet<string>,
   managedBrokenRegistryServers: readonly string[],
+  ownership: McpOwnership,
 ): string[] {
+  const stateServerNames = new Set(servers.map((server) => server.name));
   const detectedAgents = agents.filter((agent) => agent.detected).map((agent) => agent.name);
   return [
-    ...uninstallBrokenMcpmRegistryServers(detectedAgents, false, stateServerNames, managedBrokenRegistryServers),
+    ...uninstallBrokenMcpmRegistryServers(
+      detectedAgents,
+      false,
+      stateServerNames,
+      managedBrokenRegistryServers.filter(ownership.mayUninstall),
+    ),
     ...uninstallQuarantinedMcpmServers(
       detectedAgents,
-      quarantined.map((server) => server.name),
+      quarantined.map((server) => server.name).filter(ownership.mayUninstall),
       false,
     ),
     ...uninstallNativeOnlyMcpmServers(
       detectedAgents,
-      servers.filter(requiresNativeHttpTransport).map((server) => server.name),
+      servers
+        .filter(requiresNativeHttpTransport)
+        .map((server) => server.name)
+        .filter(ownership.mayUninstall),
       false,
     ),
   ];

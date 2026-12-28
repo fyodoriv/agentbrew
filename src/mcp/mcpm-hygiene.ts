@@ -53,6 +53,8 @@ export interface McpmHygieneSweepOptions {
   dryRun?: boolean;
   prune?: boolean;
   managedNames?: ReadonlySet<string>;
+  /** Asked before each removal. */
+  mayRemove?: (agent: string, name: string, entry: unknown) => boolean;
   detected?: AgentConfig[];
   stateServerNames?: ReadonlySet<string>;
   /** Pass from callers that already import agent definitions. The lazy
@@ -341,8 +343,12 @@ export function sweepMcpmHygiene(options: McpmHygieneSweepOptions = {}): McpmHyg
     agentDefinitions,
     brokenRegistryServers = BROKEN_MCPM_REGISTRY_SERVERS,
   } = options;
-  const collectRemovals = (servers: Record<string, unknown>) =>
-    prune ? collectHygieneRemovals(servers, stateServerNames, managedNames, brokenRegistryServers) : [];
+  const collectRemovals = (agent: string) => (servers: Record<string, unknown>) =>
+    prune
+      ? collectHygieneRemovals(servers, stateServerNames, managedNames, brokenRegistryServers).filter(
+          (name) => options.mayRemove?.(agent, name, servers[name]) ?? true,
+        )
+      : [];
   const detectedNames = detected
     ? new Set(detected.filter((agent) => agent.detected).map((agent) => agent.name))
     : undefined;
@@ -355,7 +361,13 @@ export function sweepMcpmHygiene(options: McpmHygieneSweepOptions = {}): McpmHyg
     if (!handler) continue;
     const path = expandHome(agent.mcpConfig);
     const mcpKey = agent.mcpKey ?? "mcpServers";
-    const { removedKeys, fixedGithub, fixedMemory } = sweepOneConfig(path, mcpKey, collectRemovals, dryRun, handler);
+    const { removedKeys, fixedGithub, fixedMemory } = sweepOneConfig(
+      path,
+      mcpKey,
+      collectRemovals(agent.name),
+      dryRun,
+      handler,
+    );
     if (removedKeys.length === 0 && !fixedGithub && !fixedMemory) continue;
     results.push({ path, agentName: agent.name, removedKeys, fixedGithub, fixedMemory });
   }

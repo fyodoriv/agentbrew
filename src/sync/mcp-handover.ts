@@ -14,11 +14,12 @@ import { contentHash } from "../manifest.js";
 import { getAdapter } from "../mcp/adapters.js";
 import { matchesCatalogPinnedLaunch } from "../mcp/catalog-pin-sweep.js";
 import { canSetUpDirectly, placeholderNames } from "../mcp/direct-setup.js";
-import { applyResilientToValue, toCanonical } from "../mcp/env-vars.js";
+import { applyResilientToValue } from "../mcp/env-vars.js";
 import { MCPM_PREFIX } from "../mcp/mcpm-hygiene.js";
 import { AGENT_DEFINITIONS, type AgentConfig, type McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 import { delegateMcpUninstall, mcpServerConfigEquals, readMcpmServer } from "./mcp-delegate.js";
+import { isOwnWrapper, launchOf } from "./mcp-ownership.js";
 
 export interface HandoverWrite {
   added: number;
@@ -37,16 +38,6 @@ interface HandoverOptions {
   receipts: Record<string, string>;
 }
 
-/** The exact shape `mcpm client edit --add-server` writes. */
-function isOwnWrapper(entry: Record<string, unknown>, name: string): boolean {
-  return Object.entries(entry).every(([key, value]) => {
-    if (key === "command") return value === "mcpm";
-    if (key === "args") return JSON.stringify(value) === JSON.stringify(["run", name]);
-    if (key === "type") return value === "stdio";
-    return key === "env" && Object.keys(value ?? {}).length === 0;
-  });
-}
-
 /** False when the user edited the MCPM definition. A missing one counts as ours. */
 function isOwnDefinition(server: McpServer): boolean {
   const stored = readMcpmServer(server.name);
@@ -58,12 +49,6 @@ function isOwnDefinition(server: McpServer): boolean {
 /** True when agentbrew wrote both the old entry and the definition it runs. */
 function isOwnSetup(entry: Record<string, unknown>, server: McpServer): boolean {
   return isOwnWrapper(entry, server.name) && isOwnDefinition(server);
-}
-
-/** What an entry runs, whatever the placeholder spelling. */
-function launchOf(entry: Record<string, unknown>): string {
-  const launch = JSON.stringify([entry.command ?? null, entry.args ?? [], entry.url ?? null]);
-  return toCanonical(launch).replaceAll(":-}", "}");
 }
 
 /** False for a same-name entry whose command, arguments or URL the user chose. */

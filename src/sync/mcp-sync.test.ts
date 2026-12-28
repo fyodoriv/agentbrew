@@ -5,6 +5,7 @@ import { contentHash, type Manifest } from "../manifest.js";
 import { makeMcpAgentDef } from "../test-utils/mcp-fixtures.js";
 import type { AgentBrewState, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
+import { entryRecord } from "./mcp-ownership.js";
 
 // The in-memory filesystem has no descriptors. The Codex budget test exercises the process lock.
 vi.mock("../core/codex-config-lock.js", () => ({
@@ -144,6 +145,12 @@ function makeServer(overrides: Partial<McpServer> = {}): McpServer {
     source: "user",
     ...overrides,
   };
+}
+
+/** The manifest of an install whose earlier sync wrote this Codex entry. */
+function wroteEarlier(path: string, name: string): Manifest {
+  const entry = adapters.getAdapter({ name: "codex", mcpFormat: "toml" }).readEntries(path, "mcp_servers")[name];
+  return { hashes: {}, mcpEntryOwners: { [`codex/${name}`]: entryRecord(entry) } };
 }
 
 describe("syncMcpServers", () => {
@@ -290,7 +297,7 @@ describe("syncMcpServers", () => {
     mockExistsSync.mockReturnValue(true);
     mockWritableConfigFiles();
 
-    const ctx = { ...createTestContext(state), manifest: { hashes: {} } satisfies Manifest };
+    const ctx = { ...createTestContext(state), manifest: wroteEarlier(path, "memory") };
     await syncMcpServers({ quiet: true }, ctx);
     const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
     const entries = adapter.readEntries(path, "mcp_servers");
@@ -336,7 +343,7 @@ describe("syncMcpServers", () => {
     mockExistsSync.mockReturnValue(true);
     mockWritableConfigFiles();
 
-    const ctx = { ...createTestContext(state), manifest: { hashes: {} } satisfies Manifest };
+    const ctx = { ...createTestContext(state), manifest: wroteEarlier(path, "memory") };
     await syncMcpServers({ quiet: true }, ctx);
 
     const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
@@ -407,7 +414,7 @@ describe("syncMcpServers", () => {
     configFiles[path] = `[mcp_servers.memory]\nurl = "${memory.url}"\nrequired = true\nstartup_timeout_ms = 10000\n`;
     mockExistsSync.mockReturnValue(true);
     mockWritableConfigFiles();
-    const ctx = { ...createTestContext(state), manifest: { hashes: {} } };
+    const ctx = { ...createTestContext(state), manifest: wroteEarlier(path, "memory") };
     await syncMcpServers({ quiet: true }, ctx);
 
     const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
@@ -514,7 +521,8 @@ describe("syncMcpServers", () => {
       mcpServers: [makeServer({ name: "remote", url: "https://example.com/new" })],
       catalogVersion: "0.1.0",
     };
-    await syncMcpServers({ quiet: true }, createTestContext(state));
+    const mcpEntryOwners = { "codex/remote": entryRecord({ url: "https://example.com/old" }) };
+    await syncMcpServers({ quiet: true }, { ...createTestContext(state), manifest: { hashes: {}, mcpEntryOwners } });
     expect(configFiles[path]).toBe(before.replace("/old", "/new"));
   });
 
@@ -670,10 +678,12 @@ describe("syncMcpServers", () => {
     ].join("\n");
     mockExistsSync.mockReturnValue(true);
     mockWritableConfigFiles();
-
-    await syncMcpServers({ quiet: true }, createTestContext(state));
-
     const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
+    const written = entryRecord(adapter.readEntries(path, "mcp_servers").remote);
+    const manifest: Manifest = { hashes: {}, mcpEntryOwners: { "codex/remote": written } };
+
+    await syncMcpServers({ quiet: true }, { ...createTestContext(state), manifest });
+
     expect(adapter.readEntries(path, "mcp_servers").remote).toEqual({
       url: server.url,
       env_http_headers: { Authorization: "AUTH_FIXTURE", "X-Team": "TEAM_FIXTURE" },
@@ -703,7 +713,7 @@ describe("syncMcpServers", () => {
     ].join("\n");
     mockExistsSync.mockReturnValue(true);
     mockWritableConfigFiles();
-    const ctx = { ...createTestContext(state), manifest: { hashes: {} } satisfies Manifest };
+    const ctx = { ...createTestContext(state), manifest: wroteEarlier(path, "remote") };
     const warn = vi.fn();
     ctx.logger.warn = warn;
     const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
@@ -800,7 +810,7 @@ describe("syncMcpServers no-prune: removal paths outside the per-client diff", (
       "/claude_desktop_config.json",
       { mcpServers: { figma, "test-server": stdio } },
       { prune },
-      { hashes: {}, managedMcpServers: ["figma"] },
+      { hashes: {}, mcpEntryOwners: { "claude-desktop/figma": entryRecord(figma) } },
     );
 
     const servers = after.mcpServers as Record<string, unknown>;
@@ -830,7 +840,7 @@ describe("syncMcpServers no-prune: removal paths outside the per-client diff", (
       "/.claude.json",
       { mcpServers: { "test-server": stale } },
       { prune },
-      { hashes: {} },
+      { hashes: {}, mcpEntryOwners: { "claude-code/test-server": entryRecord(stale) } },
     );
 
     const servers = after.mcpServers as Record<string, unknown>;
@@ -907,7 +917,11 @@ describe("syncMcpServers post-sync ownership", () => {
       catalogVersion: "0.1.0",
     });
     const isClaudeConfig = (path: unknown) => String(path).endsWith("/.claude.json");
-    const manifest: Manifest = { hashes: {}, managedMcpServers: ["retired", "jira-mcp"] };
+    const manifest: Manifest = {
+      hashes: {},
+      managedMcpServers: ["retired", "jira-mcp"],
+      mcpEntryOwners: { "claude-code/jira-mcp": entryRecord(staleJira) },
+    };
 
     await mockExistsSync.withImplementation(isClaudeConfig, () =>
       mockReadFileSync.withImplementation(
@@ -923,9 +937,8 @@ describe("syncMcpServers post-sync ownership", () => {
     );
 
     expect.soft(config.mcpServers).toEqual(prune ? userEntries : { ...userEntries, "jira-mcp": staleJira });
-    expect
-      .soft(config.projects[project].mcpServers)
-      .toEqual(prune ? { mydev: userEntries.mydev } : { retired, mydev: userEntries.mydev });
+    // agentbrew writes no project entry, so it removes none.
+    expect.soft(config.projects[project].mcpServers).toEqual({ retired, mydev: userEntries.mydev });
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining(missingScript));
   });
 });

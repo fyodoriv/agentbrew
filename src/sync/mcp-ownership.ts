@@ -1,100 +1,192 @@
 /**
  * Which MCP config entries agentbrew wrote, per app (#3084).
  *
- * A same-name entry that agentbrew did not write stays. An update that loses
- * nothing from it is safe, so agentbrew takes that entry over silently.
+ * agentbrew changes or removes an entry only when it can show that it wrote it
+ * there: the saved content hash of `<app>/<name>` equals the entry. An entry
+ * that holds nothing beyond what agentbrew would write now is taken over.
  */
 import { existsSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { logSkipped } from "../core/logger.js";
-import type { Manifest } from "../manifest.js";
+import { contentHash, type Manifest } from "../manifest.js";
 import { getAdapter } from "../mcp/adapters.js";
-import { matchesCatalogPinnedLaunch } from "../mcp/catalog-pin-sweep.js";
 import { toCanonical } from "../mcp/env-vars.js";
-import { isManagedMemoryServer } from "../memory/enable.js";
-import type { AgentConfig, McpServer } from "../types.js";
+import { MCPM_PREFIX } from "../mcp/mcpm-hygiene.js";
+import type { AgentConfig } from "../types.js";
 import { expandHome } from "../utils.js";
 
 type Target = Pick<AgentConfig, "name" | "mcpConfig" | "mcpKey" | "mcpFormat">;
+type Entry = Record<string, unknown>;
 
 /** Sync-run scope: one instance per `syncMcpServers` call. */
 export interface McpOwnership {
   owns(target: string, name: string): boolean;
-  /** Notes a kept entry, for one line per name at the end of the sync. */
-  keep(target: string, name: string): void;
-  /** Records what agentbrew owns in one app after a verified write. */
-  record(target: string, written: readonly string[], present: readonly string[]): void;
-  keptNames(): ReadonlySet<string>;
+  /** agentbrew added this entry, or it holds nothing of a person's. */
+  claim(target: string, name: string): void;
+  /** Notes an update left out, with the entry agentbrew would have written. */
+  keep(target: string, name: string, wanted?: Entry): void;
+  /** True when agentbrew may remove the entry. A refusal of a managed name is reported. */
+  mayRemove(target: string, name: string, entry?: unknown): boolean;
+  /** False when some app holds a changed `mcpm_<name>` wrapper, which an uninstall would remove. */
+  mayUninstall(name: string): boolean;
+  /** Saves the hashes of the files as this run leaves them. */
+  commit(): void;
   keptLines(): string[];
 }
 
-/** A manifest from before the records knows only names. Its entries in the apps of today are agentbrew's. */
-function seedOwners(targets: readonly Target[], managed: ReadonlySet<string>): Record<string, string[]> {
-  const owners: Record<string, string[]> = {};
-  for (const target of targets) {
-    const path = expandHome(target.mcpConfig ?? "");
-    if (!target.mcpConfig || !existsSync(path)) continue;
-    try {
-      const entries = getAdapter(target).readEntries(path, target.mcpKey ?? "mcpServers");
-      owners[target.name] = Object.keys(entries).filter((name) => managed.has(name));
-    } catch (error) {
-      // An unreadable file gets no write either.
-      logSkipped(`sync/mcp-ownership/seed(${target.name})`, error);
-    }
-  }
-  return owners;
+/** The exact shape `mcpm client edit --add-server` writes. */
+export function isOwnWrapper(entry: Entry, name: string): boolean {
+  return Object.entries(entry).every(([key, value]) => {
+    if (key === "command") return value === "mcpm";
+    if (key === "args") return JSON.stringify(value) === JSON.stringify(["run", name]);
+    if (key === "type") return value === "stdio";
+    return key === "env" && Object.keys(value ?? {}).length === 0;
+  });
 }
 
-/** `persist` is false on a dry run, which must leave the manifest as it is. */
-export function createMcpOwnership(manifest: Manifest, targets: readonly Target[], persist: boolean): McpOwnership {
-  const owners = {
-    ...(manifest.mcpEntryOwners ?? seedOwners(targets, new Set(manifest.managedMcpServers))),
-  };
-  if (persist) manifest.mcpEntryOwners = owners;
-  const kept = new Map<string, Set<string>>();
-  return {
-    owns: (target, name) => owners[target]?.includes(name) ?? false,
-    keep(target, name) {
-      kept.set(name, (kept.get(name) ?? new Set()).add(target));
-    },
-    record(target, written, present) {
-      const inFile = new Set(present);
-      owners[target] = [...new Set([...(owners[target] ?? []), ...written])].filter((name) => inFile.has(name)).sort();
-    },
-    keptNames: () => new Set(kept.keys()),
-    keptLines: () =>
-      [...kept].map(
-        ([name, apps]) =>
-          `  MCP "${name}": kept your own entry in ${[...apps].join(", ")}. To give the name to agentbrew, rename or delete "${name}" there, then run agentbrew sync.`,
-      ),
-  };
+/** What an entry runs, whatever the placeholder spelling. */
+export function launchOf(entry: Entry): string {
+  return spelled([entry.command ?? null, entry.args ?? [], entry.url ?? null]);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: unknown): value is Entry {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Placeholder spellings (`${VAR}` and `${VAR:-}`) are the same value. */
-const spelled = (value: unknown): string => toCanonical(JSON.stringify(value) ?? "").replaceAll(":-}", "}");
-
-/** True when every value of `before` is still in `after`. */
-function survives(before: unknown, after: unknown): boolean {
-  if (isRecord(before) && isRecord(after)) {
-    return Object.entries(before).every(([key, value]) => survives(value, after[key]));
-  }
-  return isDeepStrictEqual(before, after) || spelled(before) === spelled(after);
+function spelled(value: unknown): string {
+  const sorted = JSON.stringify(value, (_key, item) =>
+    isRecord(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item,
+  );
+  return toCanonical(sorted ?? "").replaceAll(":-}", "}");
 }
 
-/** True when writing `next` over an entry agentbrew did not record takes nothing from a person. */
-export function losesNothing(
-  existing: Record<string, unknown>,
-  next: Record<string, unknown>,
-  server: McpServer,
-): boolean {
-  // The loopback memory daemon is agentbrew's own, so its entry is too.
-  if (isManagedMemoryServer(server) && existing.url === server.url) return true;
-  // An older catalog pin of the same launch is agentbrew's shape.
-  const olderPin =
-    existing.command === server.command && matchesCatalogPinnedLaunch(server.command, existing.args, server.args);
-  return survives(olderPin ? { ...existing, args: next.args } : existing, next);
+/** True when every value of `entry` is also in `wanted`: nothing in it is a person's. */
+export function holdsOnly(entry: unknown, wanted: unknown): boolean {
+  if (isRecord(entry) && isRecord(wanted)) {
+    return Object.entries(entry).every(([key, value]) => holdsOnly(value, wanted[key]));
+  }
+  return isDeepStrictEqual(entry, wanted) || spelled(entry) === spelled(wanted);
+}
+
+/** The entries of one app; undefined when the file cannot be read, so it gets no claim. */
+function readEntriesOf(target: Target): Record<string, Entry> | undefined {
+  if (!target.mcpConfig) return undefined;
+  const path = expandHome(target.mcpConfig);
+  if (!existsSync(path)) return {};
+  try {
+    return getAdapter(target).readEntries(path, target.mcpKey ?? "mcpServers");
+  } catch (error) {
+    logSkipped(`sync/mcp-ownership/read(${target.name})`, error);
+    return undefined;
+  }
+}
+
+/** The record that shows agentbrew wrote this exact entry. */
+export function entryRecord(entry: Entry): string {
+  return contentHash(spelled(entry));
+}
+
+/** A saved hash, or the launch receipt of a direct server, equals this entry. */
+function proves(manifest: Manifest, key: string, entry: Entry): boolean {
+  if (manifest.mcpEntryOwners?.[key] === entryRecord(entry)) return true;
+  return manifest.directMcpLaunches?.[key] === contentHash(launchOf(entry));
+}
+
+/** An app with no record is not read: nothing in it can be proven. */
+function hasRecords(records: Record<string, string> | undefined, target: Target): boolean {
+  return Object.keys(records ?? {}).some((key) => key.startsWith(`${target.name}/`));
+}
+
+function provenNames(target: Target, manifest: Manifest): Set<string> {
+  if (!hasRecords(manifest.mcpEntryOwners, target) && !hasRecords(manifest.directMcpLaunches, target)) return new Set();
+  const entries = Object.entries(readEntriesOf(target) ?? {});
+  const proven = entries.filter(([name, entry]) => proves(manifest, `${target.name}/${name}`, entry));
+  return new Set(proven.map(([name]) => name));
+}
+
+/** Records of one app follow its file: a rehash for our entries, none for a missing one. */
+function saveApp(records: Record<string, string>, target: Target, ours: ReadonlySet<string>): void {
+  if (ours.size === 0 && !hasRecords(records, target)) return;
+  const entries = readEntriesOf(target);
+  if (!entries) return;
+  const prefix = `${target.name}/`;
+  for (const key of Object.keys(records)) {
+    if (key.startsWith(prefix) && !entries[key.slice(prefix.length)]) delete records[key];
+  }
+  for (const name of ours) {
+    const entry = entries[name];
+    if (entry) records[`${prefix}${name}`] = entryRecord(entry);
+  }
+}
+
+/** `persist` is false on a dry run, which must leave the manifest as it is. */
+export function createMcpOwnership(
+  manifest: Manifest,
+  targets: readonly Target[],
+  { managed, persist }: { managed: ReadonlySet<string>; persist: boolean },
+): McpOwnership {
+  const ours = new Map(targets.map((target) => [target.name, provenNames(target, manifest)]));
+  /** Server name to app to the entry agentbrew wanted there. */
+  const kept = new Map<string, Map<string, Entry | undefined>>();
+  const owns = (target: string, name: string): boolean => ours.get(target)?.has(name) ?? false;
+  const claim = (target: string, name: string): void => {
+    ours.set(target, (ours.get(target) ?? new Set()).add(name));
+  };
+  const keep = (target: string, name: string, wanted?: Entry): void => {
+    const apps = kept.get(name) ?? new Map<string, Entry | undefined>();
+    kept.set(name, apps.set(target, wanted ?? apps.get(target)));
+  };
+
+  /** A later sweep can bring a kept entry to what agentbrew wants. Then it is no clash. */
+  const settle = (target: Target): void => {
+    if (![...kept.values()].some((apps) => apps.has(target.name))) return;
+    const entries = readEntriesOf(target) ?? {};
+    for (const [name, apps] of kept) {
+      const wanted = apps.get(target.name);
+      if (!wanted || !entries[name] || !holdsOnly(entries[name], wanted)) continue;
+      claim(target.name, name);
+      apps.delete(target.name);
+    }
+  };
+
+  const mayRemove = (target: string, name: string, entry?: unknown): boolean => {
+    const wrapped = name.startsWith(MCPM_PREFIX) ? name.slice(MCPM_PREFIX.length) : undefined;
+    // A cleanup sweep also visits apps outside `targets`, so it passes the entry to check.
+    const proven = () => owns(target, name) || (isRecord(entry) && proves(manifest, `${target}/${name}`, entry));
+    const allowed = wrapped && isRecord(entry) ? isOwnWrapper(entry, wrapped) : proven();
+    if (!allowed && managed.has(wrapped ?? name)) keep(target, name);
+    return allowed;
+  };
+
+  return {
+    owns,
+    claim,
+    keep,
+    mayRemove,
+    mayUninstall(name) {
+      const wrapper = `${MCPM_PREFIX}${name}`;
+      return targets
+        .map((target) => {
+          const entry = readEntriesOf(target)?.[wrapper];
+          return !entry || mayRemove(target.name, wrapper, entry);
+        })
+        .every(Boolean);
+    },
+    commit() {
+      const records = { ...manifest.mcpEntryOwners };
+      for (const target of targets) {
+        settle(target);
+        saveApp(records, target, ours.get(target.name) ?? new Set());
+      }
+      if (persist) manifest.mcpEntryOwners = records;
+    },
+    keptLines: () =>
+      [...kept]
+        .filter(([, apps]) => apps.size > 0)
+        .map(
+          ([name, apps]) =>
+            `  MCP "${name}": kept your own entry in ${[...apps.keys()].join(", ")}. To give the name to agentbrew, rename or delete "${name}" there, then run agentbrew sync.`,
+        ),
+  };
 }

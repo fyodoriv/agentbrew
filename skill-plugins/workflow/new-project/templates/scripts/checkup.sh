@@ -14,10 +14,12 @@ exec > >(tee "$log") 2>&1
 # A child can receive a signal without the parent shell receiving it.
 # Stop before publication, but keep ordinary failures as assessment results.
 checkup_step() {
+  local step="$1"
+  shift
   "$@"
   local step_status=$?
   if [ "$step_status" -gt 128 ] && kill -l "$step_status" >/dev/null 2>&1; then
-    rm -f "$log"
+    printf 'checkup: %s interrupted (status %s), log: %s\n' "$step" "$step_status" "$log"
     exit "$step_status"
   fi
   return "$step_status"
@@ -33,7 +35,7 @@ elif ! (LC_ALL=C; [[ "$checkup_id" =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]]); then
   checkup_record_incomplete=1
 else
   checkup_record_available=1
-  if ! checkup_step agentbrew checkup-run show "$checkup_id"; then
+  if ! checkup_step previous-run agentbrew checkup-run show "$checkup_id"; then
     printf 'checkup record: previous run unavailable\n'
     checkup_record_incomplete=1
   fi
@@ -43,7 +45,7 @@ fi
 section "Open work (your PRs, unmerged branches, uncommitted files)"
 open_work="${WRAP_UP_SKILL:-$HOME/.claude/skills/wrap-up}/scripts/open-work.sh"
 if [ -f "$open_work" ]; then
-  if ! checkup_step bash "$open_work" .; then
+  if ! checkup_step open-work bash "$open_work" .; then
     rc=1
     echo "-> finish these first: conflicts, red checks, review comments, then merge (wrap-up skill, \"Continue open work\")"
   fi
@@ -57,10 +59,10 @@ else
 fi
 
 section "Health"
-checkup_step scripts/doctor.sh || rc=1
+checkup_step doctor scripts/doctor.sh || rc=1
 
 section "Gate (cached by input hash; NO_CACHE=1 forces a full run)"
-checkup_step scripts/check.sh || rc=1
+checkup_step gate scripts/check.sh || rc=1
 
 section "Broken stories (failed events by story)"
 if [ -f .metrics/events.jsonl ]; then
@@ -71,7 +73,7 @@ else
 fi
 
 section "Speed"
-checkup_step scripts/metrics.sh
+checkup_step metrics scripts/metrics.sh
 
 section "Open P0 tasks"
 if [ -f TASKS.md ]; then
@@ -81,7 +83,7 @@ fi
 section "Monthly requirements audit"
 skill="${NEW_PROJECT_SKILL:-$HOME/.claude/skills/new-project}"
 if [ -x "$skill/scripts/audit-due.sh" ]; then
-  if checkup_step "$skill/scripts/audit-due.sh" .; then
+  if checkup_step audit "$skill/scripts/audit-due.sh" .; then
     echo "-> run it: $skill/references/requirements-map.md, section 4"
   fi
 else

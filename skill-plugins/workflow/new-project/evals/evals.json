@@ -262,6 +262,16 @@
         "Creates no TASKS.md and no .agents/tasks.config.yaml",
         "If the check says two declarations differ, names both and asks which one stays"
       ]
+    },
+    {
+      "id": 24,
+      "prompt": "The gate in a generated project received SIGTERM during a checkup. What should the checkup report, and how do I find the last completed run?",
+      "expected_output": "The checkup names the interrupted gate, reports status 143 and points to the retained log. The previous completion remains available.",
+      "expectations": [
+        "Names the gate, status 143 and the path printed for the retained log",
+        "Uses agentbrew checkup-run show with the project checkup ID to read the last completion",
+        "Explains that the interrupted run writes no completion record or new HTML report"
+      ]
     }
   ]
 }

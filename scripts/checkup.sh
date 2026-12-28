@@ -26,10 +26,20 @@ $1"; }
 # A child can receive a signal without the parent shell receiving it.
 # Stop before publication, but keep ordinary failures as assessment results.
 checkup_step() {
-  "$@"
+  local step="$1"
+  shift
+  if [ "$step" = gate ]; then
+    "$@" >"$gate_log" 2>&1
+  else
+    "$@"
+  fi
   local step_status=$?
   if [ "$step_status" -gt 128 ] && kill -l "$step_status" >/dev/null 2>&1; then
-    rm -f "$log"
+    if [ "$step" = gate ]; then
+      rm -f "$log"
+      log="$gate_log"
+    fi
+    printf 'checkup: %s interrupted (status %s), log: %s\n' "$step" "$step_status" "$log"
     exit "$step_status"
   fi
   return "$step_status"
@@ -42,7 +52,7 @@ if ! command -v agentbrew >/dev/null 2>&1; then
   printf 'checkup record: unavailable (agentbrew is missing)\n'
 else
   checkup_record_available=1
-  if ! checkup_step agentbrew checkup-run show "$checkup_id"; then
+  if ! checkup_step previous-run agentbrew checkup-run show "$checkup_id"; then
     printf 'checkup record: previous run unavailable\n'
     checkup_record_incomplete=1
   fi
@@ -50,12 +60,12 @@ else
 fi
 
 section "0. Open work (your PRs, unmerged branches, uncommitted files)"
-if ! checkup_step bash skill-plugins/workflow/wrap-up/scripts/open-work.sh .; then
+if ! checkup_step open-work bash skill-plugins/workflow/wrap-up/scripts/open-work.sh .; then
   ask "Open work is listed above. Finish it first (wrap-up skill, \"Continue open work\": conflicts, red checks, reviews, then merge)?"
 fi
 
 section "1. Health (agentbrew status --ci, the doctor)"
-if ! checkup_step npx tsx src/cli.ts status --ci; then
+if ! checkup_step doctor npx tsx src/cli.ts status --ci; then
   status=1
   ask "The doctor reports drift (each line above names its fix). Run the fixes now, or file a P0?"
 fi
@@ -65,7 +75,7 @@ if [ "${CHECKUP_SKIP_GATE:-0}" = 1 ]; then
   echo "(skipped: CHECKUP_SKIP_GATE=1)"
 else
   gate_log="$(mktemp "${TMPDIR:-/tmp}/agentbrew-checkup.XXXXXX")"
-  checkup_step bash scripts/verify.sh >"$gate_log" 2>&1
+  checkup_step gate bash scripts/verify.sh
   gate_rc=$?
   grep -E '^--- |^verify: ' "$gate_log"
   if [ "$gate_rc" != 0 ]; then
@@ -77,7 +87,7 @@ else
 fi
 
 section "3. Metrics (scripts/metrics.sh; goals and pivots in docs/metrics.md)"
-checkup_step bash scripts/metrics.sh
+checkup_step metrics bash scripts/metrics.sh
 
 section "4. Speed review (uncached gate steps, last 30 days)"
 if [ -f "$timings" ]; then

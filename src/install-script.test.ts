@@ -1,5 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import yaml from "js-yaml";
@@ -450,5 +461,35 @@ esac
     expect(result.status).toBe(1);
     expect(result.stdout).toContain(`check it by hand: ${join(root, "elsewhere", "settings.json")}`);
     expect(result.stdout).not.toContain("back to how it was");
+  });
+
+  it("a restore brings back the content behind a linked file, folder and parent folder", () => {
+    const { root, home, run } = sandbox(
+      undefined,
+      `echo changed >> "$HOME/.zshrc"; echo changed > "$HOME/.codex/config.toml"; echo new > "$HOME/.claude/commands/new.md"; echo new > "$HOME/.bashrc"`,
+    );
+    const dotfiles = join(root, "dotfiles");
+    mkdirSync(join(dotfiles, "commands"), { recursive: true });
+    mkdirSync(join(dotfiles, "codex"));
+    writeFileSync(join(dotfiles, "zshrc"), "# linked zshrc\n");
+    writeFileSync(join(dotfiles, "commands", "mine.md"), "my command\n");
+    writeFileSync(join(dotfiles, "codex", "config.toml"), "# mine\n");
+    rmSync(join(home, ".zshrc"));
+    symlinkSync("../dotfiles/zshrc", join(home, ".zshrc"));
+    symlinkSync(join(dotfiles, "commands"), join(home, ".claude", "commands"));
+    symlinkSync(join(dotfiles, "codex"), join(home, ".codex"));
+    symlinkSync(join(dotfiles, "bashrc"), join(home, ".bashrc"));
+
+    expect(run("run", "--yes").status).toBe(0);
+    const restored = run("restore");
+    expect(restored.status, restored.stdout + restored.stderr).toBe(0);
+
+    expect(readlinkSync(join(home, ".zshrc"))).toBe("../dotfiles/zshrc");
+    expect(readlinkSync(join(home, ".codex"))).toBe(join(dotfiles, "codex"));
+    expect(readFileSync(join(dotfiles, "zshrc"), "utf-8")).toBe("# linked zshrc\n");
+    expect(readFileSync(join(dotfiles, "codex", "config.toml"), "utf-8")).toBe("# mine\n");
+    expect(readdirSync(join(dotfiles, "commands"))).toEqual(["mine.md"]);
+    // The link had no file behind it before the install.
+    expect(existsSync(join(dotfiles, "bashrc"))).toBe(false);
   });
 });

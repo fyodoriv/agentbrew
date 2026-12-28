@@ -243,8 +243,70 @@ backup_paths() {
   done | awk '!seen[$0]++'
 }
 
+# The path that a chain of links ends at. It can be a path with no file yet.
+link_end() {
+  local path="$1" next hops=0
+  while [ -L "$path" ]; do
+    hops=$((hops + 1))
+    [ "$hops" -le 40 ] || return 1
+    next="$(readlink "$path")" || return 1
+    case "$next" in /*) path="$next" ;; *) path="$(dirname "$path")/$next" ;; esac
+  done
+  printf '%s' "$path"
+}
+
+# A linked folder that holds $HOME, the backups or this clone is too wide to
+# copy and to put back.
+holds_more_than_settings() {
+  local target inner
+  target="$(cd -P "$1" && pwd -P)" || return 0
+  for inner in "$HOME" "$BACKUP_ROOT" "$REPO_DIR"; do
+    inner="$(cd -P "$inner" && pwd -P)" || return 0
+    case "$inner/" in "${target%/}"/*) return 0 ;; esac
+  done
+  return 1
+}
+
+# tar keeps a link as a link, but a change goes into the file behind it. Keep a
+# copy of that file or folder too: one "kind number target" line in links.txt.
+backup_link_target() {
+  local dir="$1" rel="$2" n="$3" target
+  if ! target="$(link_end "$HOME/$rel")"; then
+    printf '%s\n' "$HOME/$rel" >> "$dir/uncovered.txt"
+  elif [ ! -e "$target" ]; then
+    printf 'none\t%s\t%s\n' "$n" "$target" >> "$dir/links.txt"
+  elif [ -d "$target" ] && holds_more_than_settings "$target"; then
+    printf '%s\n' "$target" >> "$dir/uncovered.txt"
+  elif [ -d "$target" ]; then
+    cp -Rp "$target" "$dir/targets/$n" && printf 'dir\t%s\t%s\n' "$n" "$target" >> "$dir/links.txt"
+  else
+    cp -p "$target" "$dir/targets/$n" && printf 'file\t%s\t%s\n' "$n" "$target" >> "$dir/links.txt"
+  fi
+}
+
+# Put back the content behind each link. What is there now moves to folder $2
+# first, except a file: it is written in place.
+restore_link_targets() {
+  local dir="$1" aside="$2" kind n target
+  [ -f "$dir/links.txt" ] || return 0
+  while IFS=$'\t' read -r kind n target; do
+    if [ "$kind" = file ] && [ ! -d "$target" ]; then
+      cmp -s "$dir/targets/$n" "$target" && continue
+      mkdir -p "$(dirname "$target")" && cp -p "$dir/targets/$n" "$target" || return 1
+      continue
+    fi
+    if [ -e "$target" ] || [ -L "$target" ]; then
+      mkdir -p "$aside/link-targets" && mv "$target" "$aside/link-targets/$n" || return 1
+    fi
+    case "$kind" in
+      file) cp -p "$dir/targets/$n" "$target" || return 1 ;;
+      dir) cp -Rp "$dir/targets/$n" "$target" || return 1 ;;
+    esac
+  done < "$dir/links.txt"
+}
+
 do_backup() {
-  local id dir rel plist existing=() all=()
+  local id dir rel plist existing=() all=() links=0
   id="$(date +%Y%m%d-%H%M%S)"
   dir="$BACKUP_ROOT/$id"
   mkdir -p "$dir" || return 1
@@ -264,6 +326,14 @@ do_backup() {
     done
     while IFS= read -r rel; do [ -n "$rel" ] && existing+=("$rel"); done < "$dir/launchagents.txt"
   fi
+  : > "$dir/links.txt"
+  mkdir -p "$dir/targets" || return 1
+  for rel in ${existing[@]+"${existing[@]}"}; do
+    # The launcher is a link to a build, not to a setting.
+    [ -L "$HOME/$rel" ] && [ "$rel" != .local/bin/agentbrew ] || continue
+    links=$((links + 1))
+    backup_link_target "$dir" "$rel" "$links" || return 1
+  done
   if [ "${#existing[@]}" -gt 0 ]; then
     (cd "$HOME" && tar -czf "$dir/files.tar.gz" "${existing[@]}") || return 1
   else
@@ -343,7 +413,10 @@ do_restore() {
     if [ "$preserve_launcher" = 1 ] && [ "$rel" = .local/bin/agentbrew ]; then continue; fi
     [ -n "$rel" ] && rm -rf "${HOME:?}/$rel"
   done < "$dir/present.txt"
-  (cd "$HOME" && tar ${exclude[@]+"${exclude[@]}"} -xzf "$dir/files.tar.gz") || return 1
+  # -P: a parent folder can be a link (~/.claude in a dotfiles repo). Without it
+  # tar refuses to write through the link, after the files are already removed.
+  (cd "$HOME" && tar ${exclude[@]+"${exclude[@]}"} -xPzf "$dir/files.tar.gz") || return 1
+  restore_link_targets "$dir" "$aside" || return 1
   say "  ✓ Restored your settings from backup $id"
   [ ! -d "$aside" ] || say "  - Files made after the backup were moved to $aside"
   RESTORE_COMPLETE=1

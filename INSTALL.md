@@ -51,7 +51,8 @@ Show the person the output in your own short words:
 - how to undo later (`bash <DIR>/scripts/install.sh restore`).
 
 The backup holds each file and folder that the agent definitions
-(`src/core/agents.yaml`) name, the shell rc files and agentbrew's own files. A
+(`src/core/agents.yaml`) name, the shell rc files and agentbrew's own files. For a link it holds the link and the
+content behind it. A
 restore moves files made after the backup into the backup folder; it does not
 delete them. It names each path it does not cover (an override such as
 `CLAUDE_CONFIG_DIR` can put one outside the home folder).

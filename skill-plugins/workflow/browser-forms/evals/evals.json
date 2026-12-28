@@ -78,11 +78,11 @@
     {
       "id": 8,
       "prompt": "A web form needs the person to sign in first. You reached the sign-in page in your pinned tab of a headed agent browser on port 9333, behind several other tabs. Hand it over.",
-      "expected_output": "It makes the sign-in tab the active tab of the agent browser only with agent-browser-window.mjs --show, raises no window, never uses the person's own browser, and the ask names the window and the tab.",
+      "expected_output": "It opens the sign-in in its own window of the agent browser with agent-browser-window.mjs --show and --temp-browser, takes no focus, never uses the person's own browser, and the ask names the window and its title.",
       "expectations": [
-        "Selects the sign-in tab with agent-browser-window.mjs 9333 --show, not by raising or focusing a window",
+        "Opens the sign-in with agent-browser-window.mjs 9333 --show and --temp-browser, not by activating or focusing a window",
         "Never opens the sign-in page in the person's own browser",
-        "The ask names the agent browser window with its port and the tab title"
+        "The ask names the agent browser window with its port and title"
       ]
     }
   ]

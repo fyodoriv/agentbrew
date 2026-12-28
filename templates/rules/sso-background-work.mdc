@@ -26,11 +26,11 @@ Treat the page as SSO-blocked when any of these match:
 1. **Record blocker state** (one short note): target URL, current URL, CDP port (`9223`, or the temporary browser port), tab you opened, next verification step (e.g. page-zero on `/releases`)
 2. **Leave the tab open** in the shared agents Chrome — do not close/kill Chrome
 3. Run the **initial** attach-first poll from `sso-browser-isolation` (up to 120s). If auth completes, continue the blocked task immediately
-4. If still on auth, open the target in a stable headed SSO session of the agent browser, never in the user's own browser. Make that sign-in the active tab there: `node ~/.config/agentbrew/scripts/agent-browser-window.mjs "$PORT" --show "<sign-in URL>"` (exit 3: headless, use a headed session). Other work stays in **background tabs only**. **Never raise, activate, or `open -a` a browser window**, or take app focus.
+4. If still on auth, open the target in a stable headed SSO session of the agent browser, never in the user's own browser. Open the target in its own window there, without focus: `node ~/.config/agentbrew/scripts/agent-browser-window.mjs "$PORT" --show "<target URL>"` (temporary browser: add `--temp-browser`; exit 3: headless). Other work stays in **background tabs only**. **Never raise, activate, or `open -a` a browser window**, or take app focus.
 5. **Verify the page before mentioning it to the user.** Confirm the expected auth URL/title through CDP and take and inspect a fresh browser-content screenshot showing the sign-in controls. Never claim a CDP tab is visible to the user; say which browser and tab it is in.
 6. If the page is wrong or the session died, reopen the same stable headed session and verify again before asking. After a second failure, report that the handoff is unavailable; do not ask the user to authenticate.
 7. **Present the SSO screenshot in chat before asking.** Save it as `~/apps/agent-scratch/screenshots/sso-handoff-<purpose>-browser.png` (`AGENT_SCREENSHOT_DIR`) and embed it in the **same turn** as the sign-in request (markdown image to the absolute PNG path). Never ask for SSO without a screenshot attached in that message.
-8. **Tell the user exactly what is needed**: which page needs sign-in and which browser it is in, by window and tab: “SSO is blocking `<target>`. Sign in at tab “<title>” in the agent browser window (port <port>). I will resume automatically.” The user switches to it themselves. Do not ask them to repeat a completed step.
+8. **Tell the user exactly what is needed**: which page needs sign-in and which browser it is in, by window and tab title: “SSO is blocking `<target>`. Sign in at window “<title>” of the agent browser (port <port>). I will resume automatically.” The user switches to it themselves. Do not ask them to repeat a completed step.
 9. Confirm the **background auth listener** is running in this turn. Keep working in parallel.
 
 ## Parallel productive work
@@ -106,7 +106,7 @@ timeout—**do not keep waiting**:
 
 ## User SSO handoff
 
-- After the initial 120-second attach-first poll, make the sign-in the active tab (step 4). Request sign-in only after the CDP URL/title, an inspected browser-content screenshot, and the **chat-embedded screenshot** (step 7) agree. Use the step 8 wording.
+- After the initial 120-second attach-first poll, open the sign-in window (step 4). Request sign-in only after the CDP URL/title, an inspected browser-content screenshot, and the **chat-embedded screenshot** (step 7) agree. Use the step 8 wording.
 - **Forbidden:** raising, activating, or focusing any window; and a sign-in request with no screenshot embedded in the same chat message.
 - Default: **prompt + background listener**, not idle foreground polling.
 - Only ask for an action the user must perform (password, authenticator, approval); do not ask them to navigate, inspect, or manually verify application state that the agent can handle.

@@ -28,6 +28,7 @@ vi.mock("../catalog/index-source.js", async (importOriginal) => {
   };
 });
 
+import { applyAgentfile } from "../agentfile.js";
 import { saveState } from "../state.js";
 import { autoSync } from "../sync-runner.js";
 import { registerCoreCommands } from "./cli-core.js";
@@ -92,6 +93,8 @@ describe("an install of a source that fails", () => {
 
 describe("a source folder that is typed as a relative path", () => {
   it("is saved as an absolute path, and `remove` finds it by the typed text", async () => {
+    // No other source, so that applying the Agentfile reaches no network.
+    writeFileSync(agentfile(), "# Agentfile\n");
     const folder = join(process.cwd(), "local", "skills");
     mkdirSync(join(folder, "greet"), { recursive: true });
     writeFileSync(join(folder, "greet", "SKILL.md"), "---\nname: greet\ndescription: greet\n---\nhi\n");
@@ -105,6 +108,10 @@ describe("a source folder that is typed as a relative path", () => {
     await agentbrew("remove", "./local/skills", "--yes");
 
     expect(process.exitCode).toBeUndefined();
+    expect(savedSources()).toEqual([]);
+    expect(readFileSync(agentfile(), "utf8")).not.toContain("local/skills");
+
+    applyAgentfile(configDir(), { quiet: true, authoritative: true });
     expect(savedSources()).toEqual([]);
   });
 });

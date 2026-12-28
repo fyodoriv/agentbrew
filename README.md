@@ -1375,6 +1375,35 @@ A hidden command needs a reason in `NOT_ACTIONS`. Some commands are scheduled fo
 - one owner per rule: repeated or conflicting rules, links to missing files or headings, retired tool names, byte budgets, and drift between deployed copies (`agentbrew lint --rules-only` runs only this; see [`docs/rule-ownership.md`](docs/rule-ownership.md))
 - rule skill names: an error when a rule names a built-in skill that sync would not deploy, a warning for another skill
 
+### Pin local rules and find retired commands
+
+Run `agentbrew lint` or `agentbrew lint --rules-only` from the repository
+root. Both look for `.agentbrew-lint.json` only in the current directory.
+They skip parent directories. Without the file, neither command prints
+additional output.
+
+```json
+{
+  "pins": [
+    { "file": "shared-rules", "sentence": "Add a CLI verb only when it helps." },
+    { "file": "skills/example/SKILL.md", "sentence": "Check the result." }
+  ],
+  "retiredCommands": ["example old"]
+}
+```
+
+Use `shared-rules` for the local shared rules or a relative path inside
+the repository for a rule or skill. Copy the exact text, including case
+and punctuation. A missing file or sentence fails lint. Keep private pins
+out of version control and public logs. Either list can be omitted.
+
+For retired commands, install ripgrep (`rg`). Use command words separated
+by spaces, without options. Lint reports matching file names and line
+numbers with the exact search to rerun. Save that output with the
+retirement review. The search includes hidden files, respects ignore
+rules and skips Git metadata, `CHANGELOG.md` and the list itself. Check matches in prose
+and examples too. A match or a failed search fails lint.
+
 ## Status and roadmap
 
 Three documents live next to each other and should be read together:

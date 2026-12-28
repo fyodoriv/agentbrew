@@ -4,19 +4,34 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const lock = vi.hoisted(() => ({ status: "locked" as "locked" | "busy" }));
 vi.mock("./plugins/file-descriptor-lock.js", () => ({ tryLockPluginDescriptor: () => lock.status }));
-vi.mock("./agents.js", () => ({
+vi.mock("./agents.js", async (original) => ({
+  ...(await original<typeof import("./agents.js")>()),
   detectAgents: vi.fn(() => [{ name: "claude-code", detected: true, skillsDir: "x", mcpConfig: "y" }]),
   discoverAllSkills: vi.fn(() => new Map()),
 }));
-vi.mock("./mcp/mcp.js", () => ({ discoverMcpServers: vi.fn(() => []) }));
-vi.mock("./core/agent-runtime.js", () => ({ checkHookPrerequisites: vi.fn() }));
+vi.mock("./mcp/mcp.js", async (original) => ({
+  ...(await original<typeof import("./mcp/mcp.js")>()),
+  discoverMcpServers: vi.fn(() => []),
+}));
+vi.mock("./core/agent-runtime.js", async (original) => ({
+  ...(await original<typeof import("./core/agent-runtime.js")>()),
+  checkHookPrerequisites: vi.fn(),
+}));
 vi.mock("./utils.js", async (original) => ({
   ...(await original<typeof import("./utils.js")>()),
   checkGitAvailable: vi.fn(() => true),
   checkPathConflicts: vi.fn(() => []),
 }));
-vi.mock("./sync/auto-sync.js", () => ({ installAutoSync: vi.fn(), isAutoSyncInstalled: vi.fn(() => true) }));
-vi.mock("./shell-hook.js", () => ({ installShellHook: vi.fn(), isShellHookInstalled: vi.fn(() => true) }));
+vi.mock("./sync/auto-sync.js", async (original) => ({
+  ...(await original<typeof import("./sync/auto-sync.js")>()),
+  installAutoSync: vi.fn(),
+  isAutoSyncInstalled: vi.fn(() => true),
+}));
+vi.mock("./shell-hook.js", async (original) => ({
+  ...(await original<typeof import("./shell-hook.js")>()),
+  installShellHook: vi.fn(),
+  isShellHookInstalled: vi.fn(() => true),
+}));
 vi.mock("./agentfile.js", async (original) => ({
   ...(await original<typeof import("./agentfile.js")>()),
   generateAgentfile: vi.fn(() => undefined),

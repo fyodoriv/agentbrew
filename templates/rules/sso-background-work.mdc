@@ -16,7 +16,7 @@ Coordinate with `sso-browser-isolation` (attach-first, poll loop) and `page-zero
 
 Treat the page as SSO-blocked when any of these match:
 
-- **URL**: `accounts.google.com`, or any host in `SSO_HOSTS` (space-separated host substrings; the org overlay supplies them) / page-zero `ssoBlocked`
+- **URL**: `accounts.google.com`, a host in `SSO_HOSTS`, or page-zero `ssoBlocked`. The overlay supplies space-separated host substrings for detection only.
 - **Title / snapshot**: Sign-in, Login, authenticator, verification, approve
 - **page-zero-errors**: exit 2 with SSO redirect / `ssoBlocked`
 - **Empty snapshot** on a URL that should render an authenticated app shell
@@ -43,10 +43,11 @@ Switch to work that does **not** require that page:
 
 ## Background auth listener (mandatory after user handoff)
 
-In the same turn, watch the pinned tab every **2–5 seconds** for up to 40 polls. Set TARGET_ORIGIN
-to the app origin (scheme and host, optional port, no slash) and APP_MARKER to
-a token unique to the signed-in app. Treat about:blank, empty replies, browser
-errors and other hosts as not loaded.
+Start in the same turn. Poll the pinned tab every 3 seconds for 2 minutes,
+then every 15 seconds until 4 hours have elapsed. Set TARGET_ORIGIN to the app
+origin (scheme and host, optional port, no slash). Choose an APP_MARKER unique
+to the signed-in DOM. It must never appear on the login page, even in scripts.
+Treat about:blank, empty replies, browser errors and other hosts as not loaded.
 
 ```bash
 PORT=9333
@@ -54,18 +55,22 @@ SESSION='<agent>-<task>'
 : "${TARGET_ORIGIN:?}" "${APP_MARKER:?}"
 agent-browser --session "$SESSION" --pin-tab connect "$PORT" >/dev/null || exit 1
 read_tab() { agent-browser --session "$SESSION" "$@" 2>/dev/null; }
-shopt -s nocasematch
-for ((poll=0; poll<40; poll++)); do
+start=$SECONDS
+while (( SECONDS - start < 14400 )); do
   if url=$(read_tab get url) &&
      [[ $url == "$TARGET_ORIGIN" || $url == "$TARGET_ORIGIN/"* ]] &&
      page=$(read_tab eval 'document.readyState === "complete" && document.documentElement.outerHTML') &&
-     [[ $page == *"<"*"$APP_MARKER"* ]] &&
-     [[ ! $page =~ sign.?in|login|authenticator|verification|approve ]]; then
+     [[ $page == *"<"*"$APP_MARKER"* ]] && (( SECONDS - start < 14400 )); then
     echo SSO_AUTH_COMPLETE
     exit 0
   fi
-  sleep 3 || exit 1
+  elapsed=$((SECONDS - start))
+  delay=$((elapsed < 120 ? 3 : 15))
+  remaining=$((14400 - elapsed))
+  (( remaining > 0 )) || break
+  sleep "$((delay < remaining ? delay : remaining))" || exit 1
 done
+echo "SSO watcher timed out after 4 hours. Check the sign-in tab." >&2
 exit 1
 ```
 

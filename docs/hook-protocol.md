@@ -1711,6 +1711,9 @@ by tool ID. A `PENDING` result with a review ID or the MCP text
 `pending pull request created` opens a reminder. Submitting or deleting the
 review clears it when the transcript records the action. A completed
 `AskUserQuestion` that names the PR after creation also clears it.
+The Bash reader checks each simple command in order. It skips comments
+and heredoc bodies. An incomplete quote or heredoc leaves the call out.
+An API creation needs a single JSON result that identifies the review.
 Use `HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK=1` to bypass this check.
 
 The native `skill-scoped-limits` check (opt in) checks explicit targets in

@@ -422,7 +422,7 @@ fn unquote(command: &str) -> String {
     out
 }
 
-fn after_double_quote(said: &str) -> Option<&str> {
+pub(crate) fn after_double_quote(said: &str) -> Option<&str> {
     let mut chars = said.char_indices();
     while let Some((at, c)) = chars.next() {
         match c {

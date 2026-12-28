@@ -20,44 +20,86 @@ fn number(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
-// Select a command head without interpreting quoted text or heredoc data.
-fn command_words(command: &str) -> Vec<&str> {
-    let mut start = 0;
-    let mut quote = None;
-    let mut chars = command.char_indices();
-    let mut heredoc = false;
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '\\' if quote != Some('\'') => {
-                chars.next();
-            }
-            _ if quote == Some(c) => quote = None,
-            _ if quote.is_some() => {}
-            '\'' | '"' => quote = Some(c),
-            '<' if command[i..].starts_with("<<") => heredoc = true,
-            '|' | ';' | '\n' | '&' if c != '&' || command[i..].starts_with("&&") => {
-                let part = &command[start..i];
-                let mut words = part.split_whitespace();
-                if matches!(
-                    (words.next(), words.next()),
-                    (Some("gh"), Some("api" | "pr"))
-                        | (Some("git"), Some("branch"))
-                        | (Some("record" | "scripts/record" | "./scripts/record"), _)
-                ) {
-                    return part.split_whitespace().collect();
-                }
-                if c == '\n' && heredoc {
-                    return Vec::new();
-                }
-                if c == '&' {
-                    chars.next();
-                }
-                start = i + if c == '&' { 2 } else { 1 };
-            }
-            _ => {}
+// Finish parsing before changing the ledger. Unclosed quotes and missing
+// heredoc terminators make the whole call ambiguous.
+fn simple_commands(mut rest: &str) -> Option<Vec<Vec<&str>>> {
+    let mut commands = Vec::new();
+    let mut words = Vec::new();
+    let mut docs = Vec::new();
+    while !rest.is_empty() {
+        rest = rest.trim_start_matches([' ', '\t']);
+        if rest.is_empty() {
+            break;
         }
+        if rest.starts_with('#') {
+            rest = &rest[rest.find('\n').unwrap_or(rest.len())..];
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("<<") {
+            let tabs = after.starts_with('-');
+            rest = after.strip_prefix('-').unwrap_or(after).trim_start_matches([' ', '\t']);
+            let end = rest.find([' ', '\t', '\n', ';', '|', '>', '<']).unwrap_or(rest.len());
+            let raw = &rest[..end];
+            let delimiter = raw.trim_matches(['\'', '"']);
+            if delimiter.is_empty()
+                || !delimiter.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                || !(raw == delimiter || raw == format!("'{delimiter}'") || raw == format!("\"{delimiter}\""))
+            {
+                return None;
+            }
+            docs.push((delimiter, tabs));
+            rest = &rest[end..];
+            continue;
+        }
+        if rest.starts_with([';', '|', '\n']) || rest.starts_with("&&") {
+            if rest.starts_with("||") {
+                return None;
+            }
+            if !words.is_empty() {
+                commands.push(std::mem::take(&mut words));
+            }
+            let newline = rest.starts_with('\n');
+            rest = &rest[if rest.starts_with("&&") { 2 } else { 1 }..];
+            if newline {
+                for (delimiter, tabs) in docs.drain(..) {
+                    loop {
+                        if rest.is_empty() {
+                            return None;
+                        }
+                        let (line, tail) = rest.split_once('\n').unwrap_or((rest, ""));
+                        rest = tail;
+                        if (if tabs { line.trim_start_matches('\t') } else { line }) == delimiter {
+                            break;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        let start = rest;
+        while let Some(c) = rest.chars().next() {
+            let after = &rest[c.len_utf8()..];
+            rest = match c {
+                ' ' | '\t' | '\n' | ';' | '|' => break,
+                '&' if after.starts_with('&') => break,
+                '&' if !start[..start.len() - rest.len()].ends_with('>') => return None,
+                '<' if after.starts_with('<') => break,
+                '\'' => after.split_once('\'')?.1,
+                '"' => crate::retry::after_double_quote(after)?,
+                '\\' => &after[after.chars().next()?.len_utf8()..],
+                '(' | ')' | '`' => return None,
+                _ => after,
+            };
+        }
+        words.push(&start[..start.len() - rest.len()]);
     }
-    command[start..].split_whitespace().collect()
+    if !docs.is_empty() {
+        return None;
+    }
+    if !words.is_empty() {
+        commands.push(words)
+    }
+    Some(commands)
 }
 
 fn targets(questions: &Value, bare: bool) -> Vec<String> {
@@ -193,27 +235,44 @@ impl Ledger {
             }
         } else if name == "Bash" {
             let cmd = field(input, "command").replace("\\\n", "");
-            let args = command_words(&cmd);
-            let (target, state) = match args.as_slice() {
-                ["gh", "api", args @ ..] if !error => return self.api(args, result),
-                ["gh", "pr", "view", target, ..] => {
-                    let n = target.rsplit('/').next().unwrap_or_default();
-                    if !number(n) {
-                        return;
-                    }
-                    let state = text(result.get("state")).unwrap_or(raw);
-                    (format!("pr {n}"), state)
-                }
-                ["record" | "scripts/record" | "./scripts/record", kind, target, "--", _, ..] => {
-                    (format!("{kind} {}", target.trim_start_matches('#')), raw)
-                }
-                ["git", "branch", "--list", branch] => {
-                    (format!("branch {branch}"), if raw.is_empty() { "unknown" } else { "live" })
-                }
-                _ => return,
-            };
-            self.probes.insert(target, status(state, error));
+            let Some(commands) = simple_commands(&cmd) else { return };
+            // A single response cannot identify which of several review writes created it.
+            let creates = commands
+                .iter()
+                .filter(|args| {
+                    args.starts_with(&["gh", "api"])
+                        && args.iter().any(|word| word.trim_matches(['\'', '"']).ends_with("/reviews"))
+                })
+                .count();
+            let ambiguous = creates > 1 || matches!(content, Value::Array(a) if a.len() != 1);
+            let result =
+                if ambiguous && field(result, "state").eq_ignore_ascii_case("pending") { &Value::Null } else { result };
+            for args in commands {
+                self.shell_command(&args, result, raw, error);
+            }
         }
+    }
+
+    fn shell_command(&mut self, args: &[&str], result: &Value, raw: &str, error: bool) {
+        let (target, state) = match args {
+            ["gh", "api", args @ ..] if !error => return self.api(args, result),
+            ["gh", "pr", "view", target, ..] => {
+                let n = target.rsplit('/').next().unwrap_or_default();
+                if !number(n) {
+                    return;
+                }
+                let state = text(result.get("state")).unwrap_or(raw);
+                (format!("pr {n}"), state)
+            }
+            ["record" | "scripts/record" | "./scripts/record", kind, target, "--", _, ..] => {
+                (format!("{kind} {}", target.trim_start_matches('#')), raw)
+            }
+            ["git", "branch", "--list", branch] => {
+                (format!("branch {branch}"), if raw.is_empty() { "unknown" } else { "live" })
+            }
+            _ => return,
+        };
+        self.probes.insert(target, status(state, error));
     }
 }
 

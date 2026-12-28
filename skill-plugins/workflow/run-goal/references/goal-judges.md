@@ -589,8 +589,10 @@ of each judge of a final report.
 - `review-ask-post`: FAIL a "done" report when someone helped with a result that
   is confirmed live, and the original request thread has no thanks or
   confirmation, sent or saved as a draft for the user.
-- `session-watch-state`: FAIL a turn whose title color does not match its live
-  state, or that waits on others with no live watch.
+- `session-watch-state`: FAIL a turn whose color, in its status line or title,
+  does not match its live state, or that waits on others with no watch. Pass any
+  of these: a check in this turn, a live monitor or a schedule. Do not fail a
+  host for a title, monitor or schedule that it does not have.
 
 ## Where it fails open
 

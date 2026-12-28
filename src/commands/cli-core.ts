@@ -166,6 +166,7 @@ export function registerCoreCommands(program: Command): void {
       // asked for. See fix/install-remove-unknown-no-sync.
       if (removed && !options.dryRun && !process.exitCode) {
         if (removed === "skill") removeFromAgentfile(globalAgentfileDir(), name, "skills");
+        else if (removed === "source") removeFromAgentfile(globalAgentfileDir(), name, "sources");
         else if (removed !== "command-source") removeFromAgentfile(globalAgentfileDir(), name);
         await autoSync();
         await warnIfSkillIsBack(removed, name);

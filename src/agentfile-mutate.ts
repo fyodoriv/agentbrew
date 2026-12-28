@@ -182,13 +182,13 @@ export function addToAgentfile(
 }
 
 /**
- * Remove an MCP server, or with `kind` a skill, from the Agentfile by name.
+ * Remove an MCP server, or with `kind` a skill or a source, from the Agentfile.
  * True when the file lists it. `dryRun` writes nothing.
  */
 export function removeFromAgentfile(
   directory: string,
   name: string,
-  kind: "mcp" | "skills" = "mcp",
+  kind: "mcp" | "skills" | "sources" = "mcp",
   dryRun = false,
 ): boolean {
   const filePath = findAgentfilePath(directory);
@@ -199,6 +199,9 @@ export function removeFromAgentfile(
   if (!Array.isArray(list)) return false;
 
   const filtered = (list as (string | Record<string, unknown>)[]).filter((entry) => {
+    // A relative `sources:` entry names a folder next to the Agentfile, as the sync reads it.
+    if (kind === "sources" && typeof entry === "string" && /^\.\.?\//.test(entry))
+      return entry !== name && join(directory, entry) !== name;
     if (typeof entry === "string") return entry !== name;
     if (typeof entry === "object" && entry !== null && "name" in entry)
       return (entry as { name: string }).name !== name;

@@ -114,6 +114,15 @@ Orca app-support folder          →  sandbox-sync.ts              →  ~/.claud
   (called from hooks-sync.ts)                                         add-only, macOS, when Orca is installed)
 ```
 
+`src/sync/marker-utils.ts` skips marker examples inside backtick or tilde
+code fences. In shared rules, put line-start marker examples inside a closed
+fence. Use the same character and at least the opening length to close it.
+
+If an older sync copied the end of a section, sync can report an unclosed
+fence or a repeated marker with the file and line. It leaves the file unchanged.
+Back up the file, compare the copies, and keep any personal edits. Close open
+fences and leave one real marker pair outside examples before syncing again.
+
 These modules write `~/.claude/settings.json` through `src/core/json-text-edit.ts`.
 It edits only the values that changed, so the person's own text keeps its exact bytes
 (escapes such as `\u000a`, one-line arrays, CRLF line ends).

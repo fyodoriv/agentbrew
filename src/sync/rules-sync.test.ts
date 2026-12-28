@@ -921,24 +921,34 @@ describe("fenced rules markers (#1907)", () => {
     expect(extractManagedSection(first)).toBe(rules);
   });
 
-  it("updates only the real section below a fenced pair", () => {
-    const example = ["~~~md", START_MARKER, "sample", END_MARKER, "~~~", "keep"].join("\r\n");
+  it.each([
+    START_MARKER,
+    END_MARKER,
+    wrapManaged("sample"),
+  ])("updates only the real section below fenced %s", (sample) => {
+    const example = ["~~~md", "```", "~~~ still code", sample, "~~~~", "keep"].join("\r\n");
     const before = `${example}\n${wrapManaged("old")}\nafter`;
     expect(sync("fresh", before).newContent).toBe(`${example}\n${wrapManaged("fresh")}\nafter`);
   });
 
-  it.each([
-    "intro\n~~~md",
-    "intro\n```\n" + START_MARKER,
-    wrapManaged("example") + "\n```\ntail\n" + END_MARKER,
-  ])("leaves an open fence or copied tail untouched", (existing) => {
+  it.each(["intro\n~~~md", ["intro", "```", START_MARKER].join("\n")])("leaves an open fence untouched", (existing) => {
     const diff = sync("fresh", existing);
     expect(diff.action).toBe("error");
     expect(diff.error).toMatch(/rules\.md:\d+.*fence/i);
     expect(diff.newContent).toBeUndefined();
   });
 
+  it.each([1, 2, 3])("preserves a damaged file with %i extra copies of the tail", (copies) => {
+    const tail = ["", "```", "tail", END_MARKER].join("\n");
+    const original = wrapManaged(["```md", END_MARKER, "```", "tail"].join("\n"));
+    const diff = sync("fresh", `${original}${tail.repeat(copies)}\nkeep my edits`);
+    expect(diff.action).toBe("error");
+    expect(diff.error).toMatch(/rules\.md:\d+.*(fence|repeated marker).*unchanged/i);
+    expect(diff.newContent).toBeUndefined();
+  });
+
   it.each([START_MARKER, END_MARKER, wrapManaged("nested"), "~~~md"])("refuses unsafe source %s", (rules) => {
+    expect(() => wrapManaged(rules)).toThrow(/shared-rules\.md:1/);
     const diff = sync(rules, "keep");
     expect(diff.action).toBe("error");
     expect(diff.newContent).toBeUndefined();

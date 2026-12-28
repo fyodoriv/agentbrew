@@ -5,18 +5,51 @@ export const END_MARKER = "<!-- agentbrew:end -->";
 export const INSTRUCTIONS_START_MARKER = "<!-- agentbrew:instructions:start -->";
 export const INSTRUCTIONS_END_MARKER = "<!-- agentbrew:instructions:end -->";
 
-/**
- * Find the index of a marker string only when it appears at the start of a line.
- * Prevents false positives when the marker string appears inside prose text
- * (e.g., in backticks or inline documentation about what the markers are).
- */
+interface Fence {
+  marks: string;
+  offset: number;
+}
+
+/** A closer must use the opening character, be at least as long and have no trailing text. */
+function nextFence(line: string, offset: number, open?: Fence): Fence | undefined {
+  const match = /^ {0,3}(`{3,}|~{3,})(.*)/.exec(line);
+  if (!match) return open;
+  const [, marks, info] = match;
+  if (open) return marks.startsWith(open.marks) && /^[ \t]*$/.test(info) ? undefined : open;
+  if (marks[0] === "`" && info.includes("`")) return undefined;
+  return { marks, offset };
+}
+
+function scanMarkers(content: string, startMarker: string, endMarker?: string) {
+  const starts: number[] = [];
+  const ends: number[] = [];
+  let fence: Fence | undefined;
+  let offset = 0;
+  // Split on LF alone so offsets still include the CR in CRLF files.
+  for (const line of content.split("\n")) {
+    fence = nextFence(line, offset, fence);
+    if (!fence && line.startsWith(startMarker)) starts.push(offset);
+    if (!fence && endMarker && line.startsWith(endMarker)) ends.push(offset);
+    offset += line.length + 1;
+  }
+  return { startIdx: starts[0] ?? -1, endIdx: ends[0] ?? -1, duplicate: starts[1] ?? ends[1] ?? -1, fence };
+}
+
+/** Only match a line-start marker outside fenced examples. */
 export function indexOfMarkerAtLineStart(content: string, marker: string): number {
-  let searchFrom = 0;
-  while (true) {
-    const idx = content.indexOf(marker, searchFrom);
-    if (idx === -1) return -1;
-    if (idx === 0 || content[idx - 1] === "\n") return idx;
-    searchFrom = idx + 1;
+  return scanMarkers(content, marker).startIdx;
+}
+
+/** A nested delimiter or open fence would hide the real end on the next sync. */
+export function assertSafeRulesContent(content: string): void {
+  const { startIdx, endIdx, fence } = scanMarkers(content, START_MARKER, END_MARKER);
+  if (fence)
+    throw new Error(`shared-rules.md:${lineNumberAt(content, fence.offset)}: Close the code fence before syncing.`);
+  const marker = startIdx === -1 ? endIdx : startIdx;
+  if (marker !== -1) {
+    throw new Error(
+      `shared-rules.md:${lineNumberAt(content, marker)}: Put example markers inside a code fence before syncing.`,
+    );
   }
 }
 
@@ -40,8 +73,13 @@ export function describeMarkerPairing(
   endMarker: string,
   path: string,
 ): string | undefined {
-  const startIdx = indexOfMarkerAtLineStart(content, startMarker);
-  const endIdx = indexOfMarkerAtLineStart(content, endMarker);
+  const { startIdx, endIdx, duplicate, fence } = scanMarkers(content, startMarker, endMarker);
+  if (fence) {
+    return `${path}:${lineNumberAt(content, fence.offset)}: Unclosed code fence. Review any copied text and close the fence before syncing. File unchanged.`;
+  }
+  if (duplicate !== -1) {
+    return `${path}:${lineNumberAt(content, duplicate)}: Repeated marker. Review any copied text and keep one marker pair before syncing. File unchanged.`;
+  }
   if (startIdx === -1 && endIdx === -1) return undefined;
   if (startIdx === -1) {
     return `${path}:${lineNumberAt(content, endIdx)}: "${endMarker}" has no matching "${startMarker}". Add the missing marker or remove this one, then sync again.`;

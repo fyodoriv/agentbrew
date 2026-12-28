@@ -100,6 +100,34 @@ describe("action parity: CLI and agents (agentbrew has no UI)", () => {
     }
   });
 
+  it("guides agents through infrequent setup and recovery actions", () => {
+    const doc = readFileSync(join(ROOT, "commands", "agentbrew.md"), "utf-8");
+    for (const name of [
+      "mcp.status",
+      "memory.disable",
+      "memory.pack.list",
+      "memory.pack.install",
+      "memory.pack.verify",
+      "memory.pack.uninstall",
+      "rules.remove",
+      "agents.list",
+      "agents.add-source",
+      "hook.remove",
+    ]) {
+      expect(doc.includes(`\`${byName.get(name)?.command}`), name).toBe(true);
+    }
+  });
+
+  it.each(["completions generate", "completions uninstall", "memory stop-dashboard", "memory pack update"])(
+    "rejects retired action %s",
+    async (path) => {
+      expect(await validateAgentbrewCommand(["agentbrew", ...path.split(" ")])).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("unknown command"),
+      });
+    },
+  );
+
   it("marks every command that /agentbrew runs only after a yes", () => {
     const doc = readFileSync(join(ROOT, "commands", "agentbrew.md"), "utf-8");
     const asked = [...doc.matchAll(/^ {3}- `(agentbrew [^`]+)`/gmu)].map((m) => m[1]);

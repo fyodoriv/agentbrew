@@ -153,6 +153,18 @@ if [ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ]; then
   [ -z "$PATHS" ] || [ "$PATHS" = "$saved" ] || printf '%s\n' "$PATHS" >"$PATHS_FILE" 2>/dev/null || true
 fi
 
+# Warn only for explicit, disjoint kinds. Keep stderr out of the signed prompt.
+awk -v id="$ID" '
+  function kind(s) {
+    if (s ~ /(^|[ /])hooks?([ /]|$)/) return "hooks"
+    if (s ~ /(^|[ /])scripts?([ /]|$)/) return "scripts"
+    if (s ~ /(^|[ /])docs?([ /]|$)|\.md$/) return "docs"
+  }
+  NR == FNR { if (tolower($0) ~ /^applies:/) applies = tolower($0); next }
+  { k = kind(tolower($0)); if (!k || index(applies, substr(k, 1, length(k)-1))) skip = 1 }
+  END { if (!skip && kind(applies)) print "WARN: check rubric fit for " id " against the judged paths" }
+' "$FILE" - <<<"$PATHS" >&2
+
 cat <<EOF
 GOAL-JUDGE-PROMPT v2
 Judge-Id: $ID
@@ -186,6 +198,7 @@ Rules:
 - Report the score per rubric line, the blockers worst first, the follow-ups, then the top three fixes, most valuable first.
 - When your score is under $MIN, end the report (before the verdict block) with a section headed "Path to $MIN:". List every fix that would raise your score to at least $MIN, numbered, each with the check that proves it: a command and the output it must show. This is a promise to the runner, so it must not be a guess: if every item is fixed, its check shows it, and nothing you already passed regresses, you score at least $MIN next round. Next round, add a new deduction only for a regression or for code that changed since, and say which.
 - Budget: finish within 10 minutes and about 20 tool calls; send your report by minute 8. Time limits are hard: run every command as \`timeout 120 <command>\`, never start background jobs, monitors, or sleeps, and never wait for one. A check that needs longer is unverified: name it and the command that would settle it.
+- Run tests through the repo's test wrapper. Never pipe a test command through tail because it hides the exit code.
 - Do not re-run a long test suite. Use the runner's recorded result in the judged paths (command, exit code, last lines); spot-check it with the narrowest test that shows the defect.
 - An overseer agent reviews your report after you: report only defects you reproduced, in scope of the owner request and the contract.
 

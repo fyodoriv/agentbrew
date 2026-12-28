@@ -292,22 +292,36 @@ for skill in $SKILLS; do
   MISSING="$MISSING $skill"
 done
 
-# **Closeout** (every finished goal): once the retro holds a final Goal
-# result (any `Goal result:` line that is not `in progress`), it also needs
-# the closeout the owner reads first: `Accomplished:` (what exactly was done),
-# `Why useful:` (why it mattered), and `Next task:` (the one most useful next
-# task). Markdown bold and a leading list marker are fine. An empty value or
-# a placeholder (`<...>`, pending, TBD, none, nothing, n/a) does not count.
+# Only the first value of each field in the latest result counts.
 CLOSEOUT_MISSING=""
-if [ -f "$RETRO" ] && awk '{ l = tolower($0); gsub(/\*/, "", l) } l ~ /^[-[:space:]]*goal result:/ && l !~ /^[-[:space:]]*goal result:[[:space:]]*in progress/ { f = 1 } END { exit !f }' "$RETRO"; then
-  for label in "Accomplished" "Why useful" "Next task"; do
-    value="$(sed -E 's/\*//g; s/^[-[:space:]]*//' "$RETRO" | sed -nE "s/^$label:[[:space:]]*//p" | head -n 1)"
-    value="$(sed -E 's/[[:space:].]*$//' <<<"$value")"
-    empty=0
-    [ -n "$value" ] || empty=1
-    if grep -qiE '^(<.*>|pending|tbd|none|nothing|n/a|-+|—+|–+)$' <<<"$value"; then empty=1; fi
-    [ "$empty" = 0 ] || CLOSEOUT_MISSING="$CLOSEOUT_MISSING $label:"
-  done
+if [ -f "$RETRO" ]; then
+  CLOSEOUT_MISSING="$(awk '
+    function concrete(v, next_task) {
+      sub(/[[:space:].]+$/, "", v)
+      if (next_task && sub(/^none,[[:space:]]+because[[:space:]]+/, "", v))
+        return v ~ /[[:alnum:]]/ && v !~ /^(<.*>|pending|tbd|none|nothing|n\/a)([^[:alnum:]_]|$)/
+      if (v ~ /^(<.*>|pending|tbd|none|nothing|n\/a)([^[:alnum:]_]|$)/ || v ~ /^(-+|—+|–+)$/) return 0
+      return v ~ /[^[:space:]]+[[:space:]]+[^[:space:]]+/
+    }
+    {
+      line = tolower($0)
+      gsub(/\*/, "", line)
+      sub(/^[-[:space:]]*/, "", line)
+      if (line ~ /^goal result:/) {
+        final = line !~ /^goal result:[[:space:]]*in progress/
+        delete fields
+      } else if (final && line ~ /^(accomplished|why useful|next task):/) {
+        key = substr(line, 1, index(line, ":") - 1)
+        sub(/^[^:]+:[[:space:]]*/, "", line)
+        if (!(key in fields)) fields[key] = line
+      }
+    }
+    END {
+      if (!final) exit
+      if (!concrete(fields["accomplished"])) printf " Accomplished:"
+      if (!concrete(fields["why useful"])) printf " Why useful:"
+      if (!concrete(fields["next task"], 1)) printf " Next task:"
+    }' "$RETRO")"
 fi
 
 if [ -z "$MISSING" ] && [ -z "$CLOSEOUT_MISSING" ]; then
@@ -339,7 +353,7 @@ printf '%s %s\n' "$((blocks + 1))" "$state" >"$COUNTER"
 
 if [ -z "$MISSING" ]; then
   first=${CLOSEOUT_MISSING# }
-  verdict_block "$HOOK_ID" "The goal is finished, but its closeout is missing. Open $RETRO. Replace the first ${first%%:*}: line with a concrete answer, or add it if absent. Later duplicates do not count. Fill each missing field with the Write tool (pre-approved) and include the answers in your final reply. Still missing:$CLOSEOUT_MISSING"
+  verdict_block "$HOOK_ID" "The goal is finished, but its closeout is missing. Open the latest Goal result: in $RETRO. Replace the first ${first%%:*}: line with at least two words on that line, or add it if absent. Later duplicates do not count. Fill each missing field with the Write tool (pre-approved) and include the answers in your final reply. Still missing:$CLOSEOUT_MISSING"
 fi
 CLOSEOUT_NOTE=""
 [ -n "$CLOSEOUT_MISSING" ] && CLOSEOUT_NOTE=" The closeout lines are missing too (run-goal Final report):$CLOSEOUT_MISSING"

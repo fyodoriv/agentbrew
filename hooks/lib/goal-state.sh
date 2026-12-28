@@ -238,12 +238,14 @@ CTEXT="$(shopt -s nocasematch; while IFS= read -r l || [ -n "$l" ]; do
   fi
   printf '%s\n' "$l"
 done <"$CONTRACT")"
+# Mask a complete ticket range, including any fourth or later suffix.
+CTEXT="$(sed -E 's/(^|[^[:alnum:]_])([A-Z][A-Z0-9]*-)[0-9]+(\/[0-9]+){2,}/\1\2tickets/g' <<<"$CTEXT")"
 if grep -qiE "$STEER|scored [0-9]|[0-9]+/[0-9]+/[0-9]+|(lowest|judge|round [0-9]+) (score )?[0-9]+/10" <<<"$CTEXT"; then
   echo "goal-state: the contract steers or anchors the judges ($(grep -iE "$STEER|scored [0-9]|[0-9]+/[0-9]+/[0-9]+|(lowest|judge|round [0-9]+) (score )?[0-9]+/10" <<<"$CTEXT" | head -1 | cut -c1-80)); every judge reads it, so keep instructions to judges and earlier scores out of it (put round history in the retro)" >&2
   exit 2
 fi
 while IFS= read -r p; do
-  [ -e "${p/#\~/$HOME}" ] || { echo "goal-state: judged path missing: ${p/#\~/$HOME}" >&2; exit 2; }
+  [ -e "${p/#\~/$HOME}" ] || { echo "goal-state: judged path missing: ${p/#\~/$HOME}. Judged paths must be a comma-separated list of file paths" >&2; exit 2; }
 done <<<"$PATHS"
 
 # Hash cache (issue #1409): one file per judged path beside the contract

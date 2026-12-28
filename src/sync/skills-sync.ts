@@ -371,6 +371,12 @@ function skillSourceTargets(): (target: string) => boolean {
   };
 }
 
+/** Share sync's ownership rule with status. Cache source roots for one scan. */
+export function managedSkillLinks(): (entryPath: string) => boolean {
+  const isSourceTarget = skillSourceTargets();
+  return (entryPath) => isSourceTarget(symlinkTargetPath(entryPath, dirname(entryPath)));
+}
+
 /** Carve-out: shared (per-entry user-data preserver; isolating this keeps
  *  {@link cleanSymlinks} under biome's cognitive-complexity limit).
  *  Removes agentbrew's symlinks (working or broken) and `.agentbrew-filtered`

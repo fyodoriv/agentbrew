@@ -49,6 +49,7 @@ vi.mock("./sync/skills-sync.js", () => ({
   syncSkills: vi.fn(),
   getSkillSources: vi.fn(() => []),
   cleanBrokenSymlinksGlobally: vi.fn(() => 0),
+  managedSkillLinks: () => () => true,
 }));
 
 vi.mock("./sync/hooks-sync.js", async (importOriginal) => {

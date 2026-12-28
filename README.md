@@ -779,6 +779,10 @@ moved folders, links, the ledger and the `SessionEnd` hook.
 
 ## Drift detection
 
+`agentbrew status` reports a broken skill link only when it points into a
+known skill source. Sync keeps personal links outside those sources, even
+when their targets are offline.
+
 When memory is enabled, `agentbrew sync` adds it to the global MCP configuration
 for detected OpenHands and Kimi Code (`kimi-cli`) installations.
 [S22](revamp/STORIES.md#required-agents) checks `openhands mcp list` and

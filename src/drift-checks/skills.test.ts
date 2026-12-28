@@ -6,7 +6,7 @@ import { checkBrokenSymlinks } from "./skills.js";
 
 // Real files under the scratch HOME that vitest.isolated-home.ts sets per test file.
 describe("checkBrokenSymlinks with a symlinked skills folder (#1920)", () => {
-  it("flags only the link that the OS cannot follow", () => {
+  it("flags only a dangling link into a managed source", () => {
     const home = homedir();
     const realSkillsDir = join(home, "dotfiles", "claude", "skills");
     mkdirSync(realSkillsDir, { recursive: true });

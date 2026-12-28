@@ -1,5 +1,6 @@
 """Synthetic checks for the fetch queue and its wrap-up caller."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -17,7 +18,9 @@ case "$3" in
   symbolic-ref) echo origin/main; exit ;;
   branch) echo main; exit ;;
   rev-list) echo 0; exit ;;
-  config) echo 'ssh -F config'; exit ;;
+  config)
+    [ "$5" = core.sshCommand ] || exit 1
+    echo 'ssh -F config'; exit ;;
   fetch) ;;
   *) exit 0 ;;
 esac
@@ -94,6 +97,33 @@ class Fetch(unittest.TestCase):
     def test_usage(self):
         for args in [[], ["--jobs", "0", "a"], ["--timeout", "x", "a"], ["--unknown"]]:
             self.assertEqual(self.invoke(HELPER, *args).returncode, 2)
+
+    def test_shared_single_branch(self):
+        self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+        def git(*args):
+            result = self.invoke("git", *args)
+            result.check_returncode()
+            return result.stdout
+
+        git("init", "-q", "-b", "main")
+        git("config", "user.name", "Fixture")
+        git("config", "user.email", "test@example.com")
+        git("commit", "-qm", "seed", "--allow-empty")
+        git("clone", "-q", "--single-branch", ".", "clone")
+        for name in ("first", "second"):
+            git("-C", "clone", "worktree", "add", "-q", "--detach", f"../{name}")
+        git("commit", "-qm", "advance remote", "--allow-empty")
+        git("branch", "excluded")
+        trace = self.cwd / "trace.json"
+        self.env["GIT_TRACE2_EVENT"] = str(trace)
+        result = self.invoke(HELPER, "second", "clone", "first")
+        self.assertEqual(result.stdout.splitlines(), ["ok second", "ok clone", "ok first"])
+        events = [json.loads(line) for line in trace.read_text().splitlines()]
+        fetches = [e for e in events if e["event"] == "start" and "fetch" in e["argv"]]
+        self.assertEqual(len(fetches), 1)
+        self.assertEqual(git("-C", "first", "rev-parse", "origin/main"), git("rev-parse", "HEAD"))
+        self.assertNotIn("origin/excluded", git("-C", "clone", "branch", "-r"))
 
     def test_refs(self):
         self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")

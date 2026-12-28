@@ -19,7 +19,12 @@ describe("run-goal Orca quota use (#1624)", () => {
     try {
       const orca = join(dir, "orca");
       const limits = {
-        claude: { status: "ok", session: null, weekly: { usedPercent: 41, resetsAt: 1830000000000 } },
+        claude: {
+          status: "ok",
+          session: null,
+          weekly: { usedPercent: 41, resetsAt: 1830000000000 },
+          fableWeekly: { usedPercent: 63, resetsAt: 1830000000000 },
+        },
         codex: { status: "error", monthly: { usedPercent: 7, resetsAt: null } },
         gemini: { status: "ok" },
       };
@@ -28,6 +33,7 @@ describe("run-goal Orca quota use (#1624)", () => {
       const out = execFileSync("bash", ["-c", block], { env: { ...process.env, orca }, encoding: "utf-8" });
       expect(out.trim().split("\n")).toEqual([
         "claude weekly: used=41% resets=2027-12-28T13:20:00Z status=ok",
+        "claude fableWeekly: used=63% resets=2027-12-28T13:20:00Z status=ok",
         "codex monthly: used=7% resets=unknown status=error",
         "kimi: unreadable (absent)",
       ]);

@@ -480,7 +480,7 @@ again at the retro. Run it outside the agent sandbox.
 "$orca" account list --json | jq -r '
   .result.rateLimits | {claude, codex, kimi} | to_entries[]
   | .key as $agent | (.value // {}) as $v
-  | [$v | {session, weekly, monthly} | to_entries[] | select(.value.usedPercent != null)] as $windows
+  | [$v | {session, weekly, monthly, fableWeekly} | to_entries[] | select(.value.usedPercent != null)] as $windows
   | if ($windows | length) == 0 then "\($agent): unreadable (\($v.status // "absent"))"
     else $windows[]
       | "\($agent) \(.key): used=\(.value.usedPercent)% resets=\(.value.resetsAt | if . then . / 1000 | floor | todate else "unknown" end) status=\($v.status)"

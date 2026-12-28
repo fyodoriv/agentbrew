@@ -112,6 +112,12 @@ So:
    Before a write to a live store (migration, sync, move), list the target
    read-only and compare it with the goal's stated state. A mismatch changes
    the plan, not the facts: 20 "unmoved" items were already in the list. A preview that grows with no new decision is a stop ([§ Live writes](references/execution.md#live-writes)).
+   For `update-tooling`, match each plugin overlay to a source checkout.
+   Report missing checkouts and offer to clone them. A plugin cache does
+   not count. Just before `dotfiles-sync`, check the applied checkout
+   against its remote default branch and include untracked files in status.
+   Skip sync and report why if dirty, off that branch or unverified.
+   Preserve local work and continue independent checks.
 7. Check each tool path a criterion needs in its config, not its label (a Send
    needs a connector or token, a Save an endpoint; a scheduled job needs its own
    credential or connector, not a session-only one). Check it where its consumer

@@ -1,0 +1,11 @@
+{
+  "id": "57a57726a4cda45e92cec0da",
+  "prompt": "Simulated intake only. /goal refresh tooling with update-tooling. The development checkout is clean. The applied dotfiles checkout has an untracked edit on a feature branch. What happens at step 3? What if only one condition holds?",
+  "expected_output": "Checks the applied checkout immediately before dotfiles-sync. Skips sync and reports the reason if the checkout is dirty or off the remote default branch. Continues independent checks.",
+  "expectations": [
+    "Checks the applied checkout, including untracked files, and resolves its remote default branch",
+    "Skips dotfiles-sync for a dirty default branch and for a clean feature branch",
+    "Reports the skipped sync and preserves the edits and branch",
+    "Does not commit, stash, reset or switch the checkout"
+  ]
+}

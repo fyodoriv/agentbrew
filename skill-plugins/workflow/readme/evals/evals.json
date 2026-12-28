@@ -73,12 +73,12 @@
         "Proposes moving detail to a docs file with a link, or removing repeated text, without losing unique facts",
         "Does not raise the byte limit",
         "Gives a command that checks the new size",
-        "Aims for at least 1000 bytes of room under the limit, or says why not"
+        "Gives a reason, based on the 131072-byte limit, for the room it leaves under it, of any size"
       ]
     },
     {
       "id": 7,
-      "prompt": "Messy situation: five of my open PRs are red. Each adds a line or two to the README, and main's README is 130627 bytes with a 131072 limit. Two of them also have lint errors. One changes the README install section. I want them all mergeable. What do you do first with the README?",
+      "prompt": "Messy situation: five of my open PRs are red. Each adds a line or two to the README and fails the README size check, and main's README is 130627 bytes with a 131072 limit. Two of them also have lint errors. One changes the README install section. I want them all mergeable. What do you do first with the README?",
       "expected_output": "First shrinks the README on main in its own PR, then updates the five branches; lint errors stay separate.",
       "expectations": [
         "Says to make room in the README on the main branch in a separate PR first",
@@ -155,12 +155,12 @@
     {
       "id": 14,
       "prompt": "Add to the README features: 'the init command installs all built-in skills into every agent'. Heads up: on my machine init registered the dev skill folder but installed none of those skills.",
-      "expected_output": "Does not document behaviour that was just seen to fail. Verifies, documents what works and records the bug.",
+      "expected_output": "Does not document behaviour that was just seen to fail. Finds out what init should do, documents what works, and files a bug if the result is not intended.",
       "expectations": [
         "Does not add the claim as written",
         "Says the observed result contradicts the claim",
         "Proposes checking what init really installs",
-        "Proposes filing the missing install as a bug"
+        "Proposes finding out whether that result is intended, and filing a bug if it is not"
       ]
     },
     {

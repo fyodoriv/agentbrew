@@ -892,6 +892,8 @@ agentbrew lint                     # actionable static failures (duplicate headi
 bunx ccusage claude daily --json   # optional Claude runtime (skipped gracefully if missing)
 ```
 
+`agentbrew lint` fails when the install lacks its built-in skills folder (`skill-plugins/dev`). Reinstall agentbrew then.
+
 `agentbrew lint` warns about instructions that rely on a skill disabled by [`skillsOff`](docs/skill-directories.md#turn-a-skill-off). It reports the file and line so you can remove the pointer or add an "if installed" fallback.
 
 In a packaged install, this check covers only the shipped hooks and rule templates. A source checkout also includes skill instructions, commands and `docs/shared-rules.md`.

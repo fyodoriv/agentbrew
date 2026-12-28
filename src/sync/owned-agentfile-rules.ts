@@ -9,6 +9,7 @@ import { agentfileRulesFile, agentfileRulesSourceId, mergeRulesIntoSharedContent
 import { AGENTFILE_NAMES } from "../core/agentfile-names.js";
 import { logSkipped } from "../core/logger.js";
 import { SHARED_RULES_PATH } from "../paths.js";
+import { dedupeSharedRulesContent } from "../rules-hygiene.js";
 import { loadState, saveState } from "../state.js";
 import type { AgentBrewState } from "../types.js";
 import { expandHome } from "../utils.js";
@@ -72,7 +73,9 @@ function refreshOwner(content: string, state: AgentBrewState, id: string, root: 
     return content;
   }
   const merged = mergeRulesIntoSharedContent(content, read.rules, id);
-  if (!merged.changed) return content;
+  // Sync dedupes after this step: a rule that dedupe removes again is no change.
+  const deduped = (text: string) => dedupeSharedRulesContent(text).content.trim();
+  if (!merged.changed || deduped(merged.content) === deduped(content)) return content;
   if (state.agentfileRuleHashes?.[id] !== hashAgentfileRuleBody(body)) {
     keep(read.file, "the block was edited by hand");
     return content;

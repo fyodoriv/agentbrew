@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
@@ -7,7 +7,7 @@ import { logSkipped } from "../core/logger.js";
 import { runSystemctlUser, userSchedulersTargetThisHome } from "../core/user-scheduler.js";
 import { ICON_SUCCESS } from "../ui/output.js";
 import { expandHome } from "../utils.js";
-import { AUTO_SYNC_INTERVAL_MINUTES, getAgentBrewBin, getLogDir, getNodeBinDir } from "./scheduler-paths.js";
+import { AUTO_SYNC_INTERVAL_MINUTES, buildFixArgs, getLogDir, getNodeBinDir } from "./scheduler-paths.js";
 
 function getSystemdUserDir(): string {
   return expandHome("~/.config/systemd/user");
@@ -21,15 +21,21 @@ function getSystemdTimerPath(): string {
   return join(getSystemdUserDir(), "agentbrew-check.timer");
 }
 
+/** One quoted ExecStart word; systemd expands `%` and `$` unless doubled. */
+function unitWord(value: string): string {
+  const escaped = value.replace(/["\\]/gu, "\\$&").replaceAll("%", "%%").replaceAll("$", "$$$$");
+  return `"${escaped}"`;
+}
+
 function buildSystemdService(): string {
-  const bin = getAgentBrewBin();
+  const [node, cli, verb] = buildFixArgs();
   const nodeBinDir = getNodeBinDir();
   return `[Unit]
 Description=agentbrew auto-repair sync
 
 [Service]
 Type=oneshot
-ExecStart=${bin} fix
+ExecStart=${unitWord(node)} ${unitWord(cli)} ${verb}
 Environment=PATH=${nodeBinDir}:/usr/local/bin:/usr/bin:/bin:%h/.local/bin
 `;
 }
@@ -59,8 +65,14 @@ export function hasSystemctl(): boolean {
   }
 }
 
-/** Install the Linux systemd user timer that runs drift repair periodically. */
-export async function installSystemdTimer(): Promise<void> {
+/** Remove unit files that systemd could not enable, so they do not count as a job. */
+export function removeSystemdUnits(): void {
+  const wantsLink = join(getSystemdUserDir(), "timers.target.wants", "agentbrew-check.timer");
+  for (const path of [wantsLink, getSystemdTimerPath(), getSystemdServicePath()]) rmSync(path, { force: true });
+}
+
+/** Install the Linux systemd user timer. False when systemd could not enable it. */
+export async function installSystemdTimer(): Promise<boolean> {
   const serviceDir = getSystemdUserDir();
   const logDir = getLogDir();
   mkdirSync(serviceDir, { recursive: true });
@@ -72,7 +84,7 @@ export async function installSystemdTimer(): Promise<void> {
   if (!userSchedulersTargetThisHome()) {
     console.log(chalk.yellow("systemd units written; systemd not changed, because HOME is not your home folder."));
     console.log(`  Timer: ${getSystemdTimerPath()}`);
-    return;
+    return true;
   }
 
   try {
@@ -83,10 +95,12 @@ export async function installSystemdTimer(): Promise<void> {
     console.log(`  Service: ${getSystemdServicePath()}`);
     console.log(`  Timer: ${getSystemdTimerPath()}`);
     console.log(`  Logs: ${logDir}/`);
+    return true;
   } catch (e) {
     logSkipped("sync/systemd/log", e);
-    console.error(chalk.yellow("systemd units created but could not be enabled."));
+    console.error(chalk.yellow("systemd units created but could not be enabled, so the timer is not running."));
     console.log("  Enable manually: systemctl --user enable --now agentbrew-check.timer");
+    return false;
   }
 }
 

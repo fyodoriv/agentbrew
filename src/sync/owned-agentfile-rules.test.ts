@@ -143,12 +143,14 @@ describe("sync refreshes the rules of an owned Agentfile in another folder", () 
     writeAgentfile(OVERLAY, `rules: |\n  ${NEW}\n  ${common}\n`);
 
     await sync();
-    const bytes = shared();
     const second = await sync();
+    const bytes = shared();
+    const third = await sync();
 
     expect(shared()).toBe(bytes);
+    expect(shared()).toContain(NEW);
     expect(shared().split(common)).toHaveLength(2);
-    expect(second).not.toContain("Agentfile rules");
+    expect(`${second}\n${third}`).not.toContain("Agentfile rules");
     rmSync(other, { recursive: true, force: true });
   });
 });

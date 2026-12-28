@@ -8,7 +8,7 @@ import { loadAgentfile } from "./agentfile.js";
 import { assertAgentfileReadable, readAgentfileMapping } from "./agentfile-readable.js";
 import { loadCatalog } from "./catalog/types.js";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
-import { isOneFolderName } from "./core/folder-name.js";
+import { heldOutside, isOneFolderName } from "./core/folder-name.js";
 import { logSkipped } from "./core/logger.js";
 import { literalSecretFields, literalSensitiveHeaders } from "./core/secret-detector.js";
 import { copySkillDirectory, projectSkillRelativePath } from "./skills/copy-skill-directory.js";
@@ -319,13 +319,17 @@ export function installSkillToProject(
 export function removeFromProject(directory: string, name: string, options?: { dryRun?: boolean }): boolean {
   const dryRun = options?.dryRun ?? false;
   const server = removeFromAgentfile(directory, name, "mcp", dryRun);
-  const skill = removeFromAgentfile(directory, name, "skills", dryRun);
+  // One item per run, the server first, as the global `remove` does.
+  const skill = !server && removeFromAgentfile(directory, name, "skills", dryRun);
   const done = dryRun ? `${chalk.blue("~")} Would remove` : `${ICON_SUCCESS} Removed`;
   if (server || skill) console.log(`  ${done} ${name} from Agentfile`);
+  if (server && removeFromAgentfile(directory, name, "skills", true))
+    console.log(`  The skill ${name} is still listed. Run the command again to remove it.`);
   const copy = projectSkillRelativePath(name);
   if (skill && isOneFolderName(name) && existsSync(join(directory, copy))) {
-    if (!dryRun) rmSync(join(directory, copy), { recursive: true });
-    console.log(`  ${done} ${copy}`);
+    const kept = heldOutside(directory, join(directory, copy));
+    if (!kept && !dryRun) rmSync(join(directory, copy), { recursive: true });
+    console.log(kept ? `  Kept ${copy}: a link puts it outside the project.` : `  ${done} ${copy}`);
   }
   return server || skill;
 }

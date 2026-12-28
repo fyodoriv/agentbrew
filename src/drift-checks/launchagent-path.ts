@@ -13,6 +13,7 @@ import {
   resolveSchedulerNode,
 } from "../sync/scheduler-paths.js";
 import { expandHome } from "../utils.js";
+import { checkUnloadedJobs, type WrittenJob } from "./launchagent-loaded.js";
 import type { DriftItem } from "./types.js";
 
 const AGENTBREW_LA_PREFIX = "com.agentbrew.";
@@ -188,13 +189,16 @@ function checkRepairQueueDrift(plistPath: string, content: string, home: string)
 /**
  * Detect stale environment on com.agentbrew.* LaunchAgents — PATH missing the
  * node bin dir or dotfiles/bin, or no locale — and a Node path on the
- * auto-repair plist that is gone or does not survive upgrades.
+ * auto-repair plist that is gone or does not survive upgrades. Also report a
+ * written job that launchd did not load; `unknownJobs` collects the plists
+ * whose job state launchctl could not tell.
  */
-export function checkLaunchAgentPathDrift(): DriftItem[] {
+export function checkLaunchAgentPathDrift(unknownJobs?: string[]): DriftItem[] {
   if (process.platform !== "darwin") return [];
 
   const home = expandHome("~");
   const items: DriftItem[] = [];
+  const written: WrittenJob[] = [];
 
   // With auto-repair off, `agentbrew fix` leaves the check job alone, so its drift could never clear.
   const skipCheckJob = autoRepairOptedOut();
@@ -206,6 +210,7 @@ export function checkLaunchAgentPathDrift(): DriftItem[] {
     } catch {
       continue;
     }
+    written.push({ path: plistPath, content });
     const pathValue = extractPlistPath(content);
     if (!pathValue) continue;
 
@@ -231,5 +236,5 @@ export function checkLaunchAgentPathDrift(): DriftItem[] {
     }
   }
 
-  return items;
+  return [...items, ...checkUnloadedJobs(written, unknownJobs)];
 }

@@ -380,6 +380,55 @@ describe("fix", () => {
       expect(vi.mocked(console.log).mock.calls.join("\n")).not.toContain("Fixed 1");
       expect(process.exitCode).toBe(1);
     });
+
+    // installLaunchAgent only warns, so the drift check after it must say the job is unloaded (#3081).
+    it("does not count the auto-repair job as fixed while it stays unloaded, and exits 1", async () => {
+      Object.defineProperty(process, "platform", { value: "darwin" });
+      mockLoadState.mockReturnValue(makeState() as never);
+      const plist = "/home/user/Library/LaunchAgents/com.agentbrew.check.plist";
+      const stale = { agent: "launchagent", type: "launchagent", detail: `${plist}: PATH missing node` } as const;
+      const unloadedJob = {
+        agent: "launchagent",
+        type: "launchagent",
+        detail: `${plist}: the job is not loaded — run agentbrew fix`,
+      } as const;
+      mockCollectDrift.mockReturnValueOnce([stale]);
+      vi.mocked(checkLaunchAgentPathDrift).mockReturnValueOnce([stale]).mockReturnValueOnce([unloadedJob]);
+      process.exitCode = undefined;
+
+      await fix();
+
+      expect(vi.mocked(console.log).mock.calls.join("\n")).not.toContain("Fixed 1");
+      expect(vi.mocked(console.error).mock.calls.join("\n")).toContain("the job is not loaded");
+      expect(process.exitCode).toBe(1);
+    });
+
+    it("does not claim success when launchd cannot say after the repair (#3081)", async () => {
+      Object.defineProperty(process, "platform", { value: "darwin" });
+      mockLoadState.mockReturnValue(makeState() as never);
+      const plist = "/home/user/Library/LaunchAgents/com.agentbrew.check.plist";
+      const unloadedJob = {
+        agent: "launchagent",
+        type: "launchagent",
+        detail: `${plist}: the job is not loaded — run agentbrew fix`,
+      } as const;
+      mockCollectDrift.mockReturnValueOnce([unloadedJob]);
+      vi.mocked(checkLaunchAgentPathDrift)
+        .mockReturnValueOnce([unloadedJob])
+        .mockImplementationOnce((unknown) => {
+          unknown?.push(plist);
+          return [];
+        });
+      process.exitCode = undefined;
+
+      await fix();
+
+      const output = vi.mocked(console.log).mock.calls.join("\n");
+      expect(output).not.toMatch(/Fixed 1|All drift resolved/);
+      expect(output).toContain(`${plist}: launchd gave no answer`);
+      expect(mockSaveRepairLog).toHaveBeenCalledWith([]);
+      expect(process.exitCode).toBe(1);
+    });
   });
 
   it("returns early when state is missing", async () => {

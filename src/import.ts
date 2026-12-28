@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import chalk from "chalk";
 import { getStateServers } from "./agentfile.js";
 import { logSkipped } from "./core/logger.js";
+import { redactArgs } from "./core/secret-detector.js";
 import { getAdapter } from "./mcp/adapters.js";
 import { requireState, saveState } from "./state.js";
 import type { AgentBrewState, AgentConfig, McpServer } from "./types.js";
@@ -32,7 +33,7 @@ function printImportResults(agentName: string, imported: McpServer[], skipped: s
   console.log(chalk.bold(`\nImport from ${agentName}\n`));
   if (imported.length > 0) {
     for (const server of imported) {
-      console.log(`  ${chalk.green("+")} ${server.name} — ${server.command} ${server.args.join(" ")}`);
+      console.log(`  ${chalk.green("+")} ${server.name} — ${redactArgs([server.command, ...server.args]).join(" ")}`);
     }
   }
   if (skipped.length > 0) {

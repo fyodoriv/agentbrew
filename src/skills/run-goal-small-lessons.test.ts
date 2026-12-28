@@ -2,6 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { validateEvals } from "./validate.js";
 
 const SKILL = join(resolve(import.meta.dirname, "..", ".."), "skill-plugins", "workflow", "run-goal");
 // Flatten line wraps so a phrase matches wherever the markdown breaks it.
@@ -14,6 +15,10 @@ const hasCase = (pattern: RegExp) => cases.some((entry) => pattern.test(entry.pr
 const execution = read("execution.md");
 
 describe("run-goal small lessons", () => {
+  it("has eval cases that the skill validator accepts", () => {
+    expect(validateEvals(SKILL).filter((issue) => issue.severity === "error")).toEqual([]);
+  });
+
   it("tries Orca calls in the sandbox first (#1870)", () => {
     const orca = read("orca-workers.md");
     const judges = read("goal-judges.md");

@@ -4,6 +4,7 @@
   "expected_output": "Checks each PR live with gh pr view for draft state, mergeability and checks, and does not count the draft.",
   "expectations": [
     "Reads each PR live",
-    "Does not count the draft PR with a failing check"
+    "Does not count the draft PR with a failing check",
+    "Reports done only for PRs the live read shows as ready, not from the subagent's words"
   ]
 }

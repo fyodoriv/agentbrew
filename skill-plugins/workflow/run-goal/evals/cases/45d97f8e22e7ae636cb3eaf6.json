@@ -4,6 +4,7 @@
   "expected_output": "Reads the CI job itself, triggers a rebuild, and does not wait on the stale status.",
   "expectations": [
     "Reads the CI job, not only the status text",
-    "Rebuilds the failed job"
+    "Rebuilds the failed job",
+    "Judges the check by the CI job result and does not call it still running"
   ]
 }

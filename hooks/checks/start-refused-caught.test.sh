@@ -19,6 +19,22 @@ check "print a launcher" 0 "bat scripts/ship.sh" "already running" false
 check "search then head" 0 "rg -n 'nohup' scripts/ship.sh | head" "already running" false
 check "cat then head" 0 "cat scripts/ship.sh | head -50" "already running" false
 check "revision then sed" 0 "git show HEAD:scripts/ship.sh | sed -n 1,80p" "already running" false
+check "quoted search" 0 "rg -n 'nohup|setsid' scripts/ship.sh" "already running" false
+check "quoted search then head" 0 "rg -n 'nohup|setsid' scripts/ship.sh | head" "already running" false
+check "double quoted search" 0 'grep -E "refill|ship.sh" notes.md' "already running" false
+check "quoted git pattern" 0 "git log --grep='ship.sh|refill'" "already running" false
+check "quoted separators" 0 "grep 'refill && start; run' notes.md" "already running" false
+check "quoted newline" 0 "rg 'refill
+start' notes.md" "already running" false
+check "count lines" 0 "cat scripts/ship.sh | wc -l" "already running" false
+check "unique lines" 0 "cat scripts/ship.sh | sort | uniq" "already running" false
+check "format lines" 0 "cat scripts/ship.sh | cut -f1 | tr a b | awk '{print}' | column -t" "already running" false
+check "read fallback" 0 "cat scripts/ship.sh || true" "already running" false
+check "pipeline fallback" 0 "rg 'refill|start' notes.md | sort | uniq -c | head || true" "already running" false
+check "launch fallback" 2 "cat scripts/ship.sh || worker start" "already running" false
+check "launch with fallback" 2 "npm run dev || true" "already running" false
+check "launch after pattern" 2 "rg 'nohup|setsid' notes.md | worker start" "already running" false
+check "quoted substitution" 2 'cat "$(scripts/ship.sh)"' "already running" false
 check "launch in pipeline" 2 "cat notes | scripts/ship.sh | head" "already running" false
 check "launch before head" 2 "scripts/ship.sh | head" "already running" false
 check "substitution in reader" 2 "cat notes | head -n \$(scripts/ship.sh)" "already running" false

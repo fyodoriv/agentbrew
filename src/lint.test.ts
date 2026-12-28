@@ -249,6 +249,9 @@ describe("lint", () => {
   });
 
   it("own-content mode passes a long file and a literal token the person wrote", () => {
+    const instructions = join(testDir, "AGENTS.md");
+    writeFileSync(instructions, "# Agents\n");
+    vi.mocked(getInstructionsSourcePath).mockReturnValue(instructions);
     const canonical = join(testDir, "canonical.md");
     writeFileSync(canonical, "x".repeat(28_001));
     vi.mocked(getCanonicalInstructionsPath).mockReturnValue(canonical);

@@ -521,16 +521,12 @@ describe("hosted workflows", () => {
     expect(text).toMatch(/run: npm run verify -- --without-hook-fixtures$/m);
   });
 
-  // The hosted full gate is the merge check (#2097): in six hours of the
-  // local-gate route (#2080) no PR got a passing result, while hosted runs
-  // finished in under an hour. Both jobs run on every pull request, and no
-  // job waits for a runner only to combine their results.
-  it("runs the full gate on pull requests in two jobs with no summary job", () => {
+  it("requires every Linux part to succeed even after a skip or cancellation", () => {
     const text = workflows.find((w) => w.name === "ci.yml")?.text ?? "";
     const ci = load(text) as {
       on: Record<string, { branches?: string[]; types?: string[] } | null>;
       concurrency: { group: string };
-      jobs: Record<string, { name?: string; if?: string; needs?: unknown }>;
+      jobs: Record<string, { name: string; if: string; needs?: string[]; steps: { run?: string }[] }>;
     };
     expect(ci.on.pull_request?.branches).toEqual(["main"]);
     expect(ci.on.pull_request?.types).toContain("synchronize");
@@ -538,16 +534,18 @@ describe("hosted workflows", () => {
     expect(ci.on).toHaveProperty("schedule");
     // A draft runs neither job, under another name: a skipped required check counts as passed.
     expect(ci.on.pull_request?.types).toContain("ready_for_review");
-    expect(Object.values(ci.jobs).map((job) => [job.name, job.if])).toEqual(
-      [
-        ["Draft, not run", "Linux verification"],
-        ["Draft, fixtures not run", "Linux hook fixtures"],
-      ].map(([draft, name]) => [
-        `\${{ github.event.pull_request.draft && '${draft}' || '${name}' }}`,
-        "${{ !github.event.pull_request.draft }}",
-      ]),
+    const { verify, hooks } = ci.jobs;
+    const parts = ["checks", "left", "right", "hooks"];
+    expect(verify.needs).toEqual(parts);
+    expect(verify.if).toBe("${{ always() && !github.event.pull_request.draft }}");
+    expect(verify.name).toBe("${{ github.event.pull_request.draft && 'Draft, not run' || 'Linux verification' }}");
+    expect(hooks.name).toBe(
+      "${{ github.event.pull_request.draft && 'Draft, fixtures not run' || 'Linux hook fixtures' }}",
     );
-    expect(Object.values(ci.jobs).filter((job) => job.needs)).toEqual([]);
+    for (const part of parts) {
+      expect(ci.jobs[part].if).toBe("${{ !github.event.pull_request.draft }}");
+      expect(verify.steps[0].run).toContain(`needs.${part}.result`);
+    }
     // A main push must not cancel the nightly run, which shares main's ref.
     expect(ci.concurrency.group).toContain("github.event_name == 'schedule' && 'nightly'");
   });

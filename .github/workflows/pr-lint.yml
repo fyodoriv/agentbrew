@@ -49,3 +49,5 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit
+
+      - run: npx vitest run src/docs/ci-workflows.test.ts

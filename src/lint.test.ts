@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -64,6 +65,7 @@ beforeEach(() => {
   mkdirSync(mockHome, { recursive: true });
 
   process.env.AGENTBREW_DIR = join(testDir, "agentbrew-repo");
+  mkdirSync(join(testDir, "agentbrew-repo", "skill-plugins", "dev"), { recursive: true });
 
   // expandHome: replace ~ prefix with unique per-test mockHome
   vi.mocked(expandHome).mockImplementation((p: string) => p.replace(/^~/, mockHome));
@@ -162,6 +164,41 @@ describe("lint", () => {
     vi.mocked(findRuleSkillsNotDeployed).mockReturnValueOnce(["demo-built-in"]);
     expect(lint()).toBe(false);
   });
+
+  it("fails when the built-in skills folder is missing", () => {
+    const agentsMdPath = join(testDir, "AGENTS.md");
+    writeFileSync(agentsMdPath, "# Instructions");
+    vi.mocked(getInstructionsSourcePath).mockReturnValue(agentsMdPath);
+    rmSync(join(testDir, "agentbrew-repo", "skill-plugins"), { recursive: true });
+
+    expect(lint()).toBe(false);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("built-in skills folder is missing"));
+  });
+
+  const NPM_PACK_TIMEOUT_MS = 60_000;
+
+  it(
+    "ships every built-in skill in the packed npm archive",
+    () => {
+      const root = join(import.meta.dirname, "..");
+      // A dry run lists the archive without network access and without build scripts.
+      const output = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts", "--offline"], {
+        cwd: root,
+        encoding: "utf-8",
+        env: { ...process.env, npm_config_cache: join(testDir, "npm-cache") },
+      });
+      // npm prints a list, or in newer versions a map by package name.
+      const [archive] = Object.values(JSON.parse(output)) as Array<{ files: Array<{ path: string }> }>;
+      const packed = new Set(archive?.files.map((file) => file.path));
+      const skills = readdirSync(join(root, "skill-plugins", "dev"))
+        .map((name) => `skill-plugins/dev/${name}/SKILL.md`)
+        .filter((path) => existsSync(join(root, path)));
+
+      expect(skills.length).toBeGreaterThan(0);
+      expect(skills.filter((skill) => !packed.has(skill))).toEqual([]);
+    },
+    NPM_PACK_TIMEOUT_MS,
+  );
 
   it("returns true when all config is valid", () => {
     const agentsMdPath = join(testDir, "AGENTS.md");

@@ -9,8 +9,10 @@ import { editAgentfile } from "./agentfile-edit.js";
 import { assertAgentfileReadable } from "./agentfile-readable.js";
 import { loadCatalog } from "./catalog/types.js";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
+import { logSkipped } from "./core/logger.js";
 import { literalSecretFields, literalSensitiveHeaders } from "./core/secret-detector.js";
 import { copySkillDirectory, projectSkillRelativePath } from "./skills/copy-skill-directory.js";
+import { parseSkillsOff } from "./skills-off.js";
 import { loadState, saveState } from "./state.js";
 import type { AgentBrewState, McpServer } from "./types.js";
 import { ICON_SUCCESS } from "./ui/output.js";
@@ -170,20 +172,21 @@ export function addToAgentfile(
   return written;
 }
 
-/** Remove an MCP server from the Agentfile by name. */
-export function removeFromAgentfile(directory: string, serverName: string): boolean {
+/** Remove an MCP server, or with `kind` a skill, from the Agentfile by name. */
+export function removeFromAgentfile(directory: string, name: string, kind: "mcp" | "skills" = "mcp"): boolean {
   return editAgentfile(
     () => findAgentfilePath(directory),
     (raw) => {
-      if (!Array.isArray(raw.mcp)) return undefined;
-      const filtered = (raw.mcp as (string | Record<string, unknown>)[]).filter((entry) => {
-        if (typeof entry === "string") return entry !== serverName;
+      const list = raw[kind];
+      if (!Array.isArray(list)) return undefined;
+      const filtered = (list as (string | Record<string, unknown>)[]).filter((entry) => {
+        if (typeof entry === "string") return entry !== name;
         if (typeof entry === "object" && entry !== null && "name" in entry)
-          return (entry as { name: string }).name !== serverName;
+          return (entry as { name: string }).name !== name;
         return true;
       });
-      if (filtered.length === raw.mcp.length) return undefined;
-      return { key: "mcp", next: filtered.length === 0 ? undefined : filtered };
+      if (filtered.length === list.length) return undefined;
+      return { key: kind, next: filtered.length === 0 ? undefined : filtered };
     },
   );
 }
@@ -199,6 +202,33 @@ function addToList(locate: () => string | undefined, key: "skills" | "sources", 
 /** Add a skill name to the Agentfile's `skills:` section. */
 export function addSkillToAgentfile(directory: string, skillName: string): boolean {
   return addToList(() => findAgentfilePath(directory) ?? ensureAgentfile(directory), "skills", skillName);
+}
+
+/**
+ * Turn a skill off for this machine: add it to `skillsOff:` of the Agentfile,
+ * in the form (map or list) that the file already uses. Returns the file, or
+ * undefined when the file cannot be read, so it is never overwritten blind.
+ */
+export function addSkillOffToAgentfile(directory: string, name: string): string | undefined {
+  try {
+    let filePath: string | undefined;
+    const locate = () => {
+      filePath = ensureAgentfile(directory);
+      return filePath;
+    };
+    editAgentfile(locate, (raw) => {
+      const off = Object.keys(parseSkillsOff(raw) ?? {});
+      if (off.some((entry) => entry.toLowerCase() === name.toLowerCase())) return undefined;
+      const next = Array.isArray(raw.skillsOff)
+        ? [...raw.skillsOff, name]
+        : { ...(raw.skillsOff as Record<string, string> | null), [name]: "removed with agentbrew remove" };
+      return { key: "skillsOff", next };
+    });
+    return filePath;
+  } catch (e) {
+    logSkipped("agentfile-mutate/skillsOff", e);
+    return undefined;
+  }
 }
 
 /** Add a source URL to the Agentfile. */

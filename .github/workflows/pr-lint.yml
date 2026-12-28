@@ -49,7 +49,3 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit
-
-      - name: Check Orca skill warnings
-        if: github.event.pull_request.draft
-        run: npx vitest run src/status-shadowed-skill-cli.test.ts

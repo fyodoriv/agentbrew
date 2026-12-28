@@ -1679,7 +1679,8 @@ exit. A second watcher cannot overwrite a live session receipt. The next
 watch in that session can reuse the unlocked file.
 
 See `hooks/checks/always-on-watch-stop.test.sh` and
-`hooks/lib/ci-watch-targets.test.sh` for the covered cases.
+`hooks/lib/ci-watch-targets.test.sh` for the covered cases. The watcher fixture sets
+its own HOME and DOTFILES_DIR so endpoint wrappers cannot call GitHub.
 
 ## Check closeout before Stop
 

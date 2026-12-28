@@ -65,7 +65,8 @@ jobs:
       - run: HOMEBREW_NO_AUTO_UPDATE=1 brew install bats-core ripgrep
       - run: npx vitest run src/revamp/daily-dashboards.test.ts src/file-tools-trial.test.ts src/scripts/pr-review.test.ts src/skills/worker-profile.test.ts
       - if: ${{ !cancelled() }}
-        run: bats --print-output-on-failure -f 'metrics: every gauge|S29 has a status-only' revamp/tests/acceptance-integrity.bats
+        run: |
+          bats --print-output-on-failure -f 'metrics: every gauge|S29 has a status-only' revamp/tests/acceptance-integrity.bats
 
   verify:
     name: verify (macos-latest)

@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -134,6 +134,15 @@ describe("sync error persistence", () => {
     } catch {
       // cleanup best effort
     }
+  });
+
+  it("saves a path under the home folder with ~ (#3112)", () => {
+    const collector = new SyncErrorCollector();
+    collector.add(new SyncError("mcp", `cannot parse ${join(homedir(), "private-notes", "mcp.json")}`));
+
+    saveSyncErrors(collector);
+
+    expect(loadSyncErrors()?.errors[0]?.message).toBe("[mcp] cannot parse ~/private-notes/mcp.json");
   });
 
   it("saveSyncErrors persists errors and loadSyncErrors reads them back", () => {

@@ -4,6 +4,7 @@ import { applyAgentfile } from "./agentfile.js";
 import { clearSyncErrors, errorMessage, SyncError, SyncErrorCollector, saveSyncErrors } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
 import { collectDrift, formatDriftSummary } from "./drift.js";
+import { USER_ADDITION_TYPES } from "./drift-fixes.js";
 import type { Manifest } from "./manifest.js";
 import { loadManifest, saveManifest } from "./manifest.js";
 import { maybeMeasureContextBudgetAfterSync } from "./measure/context-budget.js";
@@ -209,7 +210,8 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
   } else if (!options?.skipGlobalAgentfile) {
     try {
       globalResult = applyAgentfile(globalDir, {
-        quiet: true,
+        // A preview prints what the global Agentfile would change.
+        quiet: !dryRun,
         authoritative: true,
         includeSkillInstallReport: installAgentfileItems,
         dryRun,
@@ -306,7 +308,6 @@ async function runSequentialFileShareModules(
  * Mirrors the split in `health.ts` where `userAddedDrift` is reported in a
  * separate section from `syncDrift` and never feeds the auto-repair loop.
  */
-const NON_DRIFT_TYPES: ReadonlySet<string> = new Set(["skills-user-added", "commands-user-added", "mcp-user-added"]);
 
 /** Report any remaining drift after a successful sync. */
 function reportPostSyncDrift(): void {
@@ -314,7 +315,7 @@ function reportPostSyncDrift(): void {
     // Filter out user-additions before counting — those are informational and
     // belong in `agentbrew status`'s `User additions` section, not in the
     // post-sync drift footer that prompts users to run `agentbrew status --fix`.
-    const drift = collectDrift().filter((d) => !NON_DRIFT_TYPES.has(d.type));
+    const drift = collectDrift().filter((d) => !USER_ADDITION_TYPES.has(d.type));
     if (drift.length > 0) {
       const breakdown = formatDriftSummary(drift);
       console.log(chalk.yellow(`\n  ⚠ ${drift.length} drift issue(s) remain after sync ${breakdown}`));

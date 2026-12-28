@@ -89,6 +89,37 @@ describe("a same-name MCP entry that a person wrote", () => {
   });
 });
 
+describe("the sweeps after a sync", () => {
+  const theirs = { command: "npx", args: ["-y", "@playwright/mcp@0.0.1"] };
+  const playwright: McpServer = {
+    name: "playwright",
+    command: "npx",
+    args: ["-y", "@playwright/mcp@0.0.87", "--isolated"],
+    env: {},
+    source: "user",
+  };
+
+  it("leave a person's own entry and name it", async () => {
+    writeConfig({ playwright: theirs });
+
+    const warnings = await sync([playwright], { hashes: {} });
+
+    expect(readConfig().playwright).toEqual(theirs);
+    expect(warnings).toEqual([expect.stringContaining('MCP "playwright"')]);
+  });
+
+  it("leave a project's own entry", async () => {
+    const projects = { "/fixture/project": { mcpServers: { playwright: theirs } } };
+    mkdirSync(dirname(CONFIG), { recursive: true });
+    writeFileSync(CONFIG, JSON.stringify({ mcpServers: {}, projects }));
+
+    const warnings = await sync([playwright], { hashes: {} });
+
+    expect(JSON.parse(readFileSync(CONFIG, "utf-8")).projects).toEqual(projects);
+    expect(warnings).toEqual([expect.stringContaining('MCP "playwright"')]);
+  });
+});
+
 describe("entries that agentbrew wrote", () => {
   const equal = { command: "node", args: ["/opt/example/notes.js"] };
 

@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import chalk from "chalk";
 import type { Command } from "commander";
 import { addSource } from "../add-source.js";
@@ -24,7 +25,6 @@ export async function applyAgentfileAndInstall(
     agentfileBaseDir?: string;
   },
 ): Promise<string[]> {
-  const { resolve } = await import("node:path");
   const { applyAgentfile } = await import("../agentfile.js");
   const resolved = resolve(agentfilePath);
   const installRequestedItems = options?.installRequestedItems ?? true;
@@ -300,6 +300,16 @@ async function handleLegacyFlagInstall(
   return true;
 }
 
+/** Add a source, then list it in the Agentfile and sync. A failed source does neither. */
+async function addAndListSource(source: string, options: InstallOptions): Promise<void> {
+  if (!(await addSource(source, { yes: options.yes }))) {
+    process.exitCode = 1;
+    return;
+  }
+  addSourceToAgentfile(globalAgentfileDir(), source);
+  await autoSync();
+}
+
 /** Handle install of a source repo path (GitHub shorthand or URL). Returns true if handled. */
 async function handleSourceRepoInstall(name: string, options: InstallOptions): Promise<boolean> {
   if (!isSourceRepoPath(name)) return false;
@@ -310,25 +320,23 @@ async function handleSourceRepoInstall(name: string, options: InstallOptions): P
     return true;
   }
   assertAgentfileReadable(globalAgentfileDir());
-  await addSource(name, { yes: options.yes });
-  addSourceToAgentfile(globalAgentfileDir(), name);
-  await autoSync();
+  await addAndListSource(name, options);
   return true;
 }
 
 /** Handle install of a local folder path. Returns true if handled. */
 async function handleLocalFolderInstall(name: string, options: InstallOptions): Promise<boolean> {
   if (!isLocalFolderPath(name)) return false;
+  // The sync reads `./` from the folder of the Agentfile, so save the folder it means here.
+  const source = name.startsWith("./") ? resolve(name) : name;
 
   if (options.dryRun) {
     console.log(chalk.bold("\nDry run — install\n"));
-    console.log(`  ${chalk.blue("~")} Would add local source: ${chalk.cyan(name)}\n`);
+    console.log(`  ${chalk.blue("~")} Would add local source: ${chalk.cyan(source)}\n`);
     return true;
   }
   assertAgentfileReadable(globalAgentfileDir());
-  await addSource(name, { yes: options.yes });
-  addSourceToAgentfile(globalAgentfileDir(), name);
-  await autoSync();
+  await addAndListSource(source, options);
   return true;
 }
 

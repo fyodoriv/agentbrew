@@ -15,7 +15,7 @@ import { detectSecretsInServers } from "../core/secret-detector.js";
 import type { Manifest } from "../manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
 import { getAdapter, OpenCodeAdapter, orcaCodexMcpAdapter, planCodexRemoteUpdate } from "../mcp/adapters.js";
-import { type CatalogPinSweepOptions, sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
+import { type CatalogPinSweepOptions, type SweepGate, sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
 import { canSetUpDirectly, mcpSetupRoute } from "../mcp/direct-setup.js";
 import {
   type EndpointRepairFileResult,
@@ -64,7 +64,7 @@ import {
   readMcpmServer,
 } from "./mcp-delegate.js";
 import { blockedForNativeSync, handOverDirectServers } from "./mcp-handover.js";
-import { createMcpOwnership, holdsOnly, type McpOwnership } from "./mcp-ownership.js";
+import { createMcpOwnership, holdsOnly, launchOf, type McpOwnership } from "./mcp-ownership.js";
 import { getOrcaMcpHomes, readOrcaBotTools, selectOrcaMcpServers } from "./orca-codex-homes.js";
 
 /**
@@ -603,7 +603,7 @@ export function syncWithAdapter(
     ownership?: McpOwnership;
     target?: string;
   },
-): { added: number; updated: number; pruned: number; error?: string; unparsable?: ConfigError } {
+): { added: number; updated: number; pruned: number; changes?: string[]; error?: string; unparsable?: ConfigError } {
   const dryRun = options?.dryRun ?? false;
   const mcpKey = options?.mcpKey ?? "mcpServers";
   const expanded = expandHome(configPath);
@@ -666,7 +666,15 @@ export function syncWithAdapter(
 
   recordOwned(ownership, { agentName, target, servers, actions: diff.actions, entries, adapter });
 
-  return { added: diff.added, updated: diff.updated, pruned: diff.pruned };
+  return { added: diff.added, updated: diff.updated, pruned: diff.pruned, ...previewChanges(diff, dryRun) };
+}
+
+const CHANGE_MARK = { add: "+", update: "~", prune: "-" } as const;
+
+/** A preview names each change. Names only: an entry holds env values. */
+function previewChanges(diff: McpAgentDiff, dryRun: boolean): { changes?: string[] } {
+  if (!dryRun || diff.actions.length === 0) return {};
+  return { changes: diff.actions.map(({ type, serverName }) => `${CHANGE_MARK[type]}${serverName}`) };
 }
 
 const MCP_PERMISSION_PATTERN = /^mcp__(.+)__\*$/;
@@ -827,7 +835,7 @@ function syncDetectedMcpPermissions(
 
 /** Carve-out: shared (per-agent output line; same shape across all carve-outs). */
 function logAgentResult(
-  result: { name: string; added: number; updated: number; pruned: number },
+  result: { name: string; added: number; updated: number; pruned: number; changes?: string[] },
   log: Logger,
   options: { verbose: boolean; dryRun: boolean },
 ): void {
@@ -838,12 +846,13 @@ function logAgentResult(
   if (!options.verbose && changes.length === 0) return;
   const summary = changes.length > 0 ? changes.join(", ") : "up to date";
   const icon = options.dryRun ? log.blue("~") : log.green("✓");
-  log.log(`  ${icon} ${result.name} — ${summary}`);
+  const names = result.changes ? ` (${result.changes.join(", ")})` : "";
+  log.log(`  ${icon} ${result.name} — ${summary}${names}`);
 }
 
 /** Carve-out: shared (aggregates per-carve-out results into the final summary). */
 function aggregateAndLogResults(
-  agentResults: Array<{ name: string; added: number; updated: number; pruned: number; error?: string }>,
+  agentResults: Array<Parameters<typeof logAgentResult>[0] & { error?: string }>,
   log: Logger,
   options: { quiet: boolean; verbose: boolean; dryRun: boolean },
 ) {
@@ -926,10 +935,28 @@ async function logSyncSummary(
     `${log.bold(options.dryRun ? "\nWould apply:" : "\nDone.")} ${parts.join(", ")} across ${agentCount} agents.\n`,
   );
 
-  // Warn about user-added servers in agent configs that aren't in agentbrew state
-  if (!options.dryRun) {
-    await logUnmanagedServers(servers, log, options.discover, options.externalNames);
-  }
+  // Warn about user-added servers in agent configs that aren't in agentbrew state.
+  // --discover asked for the list, so print it in a preview and in compact output too.
+  if (options.discover) await logDiscovered(servers, options.externalNames);
+  else if (!options.dryRun) await logUnmanagedServers(servers, log, false, options.externalNames);
+}
+
+async function reportNoServers(
+  log: Logger,
+  discover: boolean,
+  servers: McpServer[],
+  state: { externalMcpServers?: string[] },
+): Promise<void> {
+  log.log("No MCP servers to sync.");
+  if (discover) await logDiscovered(servers, externalServerNames(state));
+}
+
+function logDiscovered(servers: McpServer[], externalNames?: Set<string>): Promise<void> {
+  return logUnmanagedServers(servers, createContext({ quiet: false }).logger, true, externalNames);
+}
+
+function externalServerNames(state: { externalMcpServers?: string[] }): Set<string> | undefined {
+  return state.externalMcpServers?.length ? new Set(state.externalMcpServers) : undefined;
 }
 
 /**
@@ -1328,7 +1355,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // per-agent, so no code path downstream can reintroduce them.
   const { active, quarantined } = partitionQuarantined(allServers);
   if (active.length === 0 && !prune) {
-    if (!quiet) log.log("No MCP servers to sync.");
+    if (!quiet) await reportNoServers(log, discover, allServers, state);
     // The last server can leave state here, so its name is released here too.
     releaseNamesWithoutServers(state, ctx, dryRun);
     throwMemorySyncError(memoryError);
@@ -1402,8 +1429,9 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
       agentName: label,
       serverNames: orcaPinNames,
     }));
-    runPostSyncCatalogPinSweep(state.agents, log, quiet, orcaConfigs);
-    runPostSyncPlaywrightIsolatedSweep(state.agents, log, quiet);
+    const mayChange = sweepGate(ownership, managedNames, state);
+    runPostSyncCatalogPinSweep(state.agents, log, quiet, { extraTomlConfigs: orcaConfigs, mayChange });
+    runPostSyncPlaywrightIsolatedSweep(state.agents, log, quiet, mayChange);
     const cleanup = { managedNames, ownership, prune, quiet };
     runPostSyncEndpointRepairSweep(servers, quarantined, log, cleanup);
     runPostSyncMcpmHygieneSweep(state.agents, servers, quarantined, log, cleanup);
@@ -1414,7 +1442,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   for (const line of ownership.keptLines()) log.warn(line);
 
   if (!quiet) {
-    const externalNames = state.externalMcpServers?.length ? new Set(state.externalMcpServers) : undefined;
+    const externalNames = externalServerNames(state);
     await logSyncSummary(totals, { dryRun, discover, externalNames }, detectedAgents.length, servers, log);
   }
   throwMcpSyncFailures(agentResults, unparsable, memoryError);
@@ -1491,14 +1519,30 @@ function runStdioOnlyRemotePrune(
   }
 }
 
+/**
+ * A sweep changes an entry that agentbrew wrote, or one that runs what state
+ * asks for: then the pin or the flag changes only agentbrew's own launch.
+ * agentbrew writes no project entry, so no record covers one.
+ */
+function sweepGate(ownership: McpOwnership, managed: ReadonlySet<string>, state: AgentBrewState): SweepGate {
+  return (agent, name, entry, nested) => {
+    const server = state.mcpServers?.find((candidate) => candidate.name === name);
+    const wanted = server && { command: server.command, args: server.args, url: server.url || undefined };
+    if (wanted && launchOf(entry as Record<string, unknown>) === launchOf(wanted)) return true;
+    if (!nested) return ownership.mayRemove(agent, name, entry);
+    if (managed.has(name)) ownership.keep(agent, name);
+    return false;
+  };
+}
+
 function runPostSyncCatalogPinSweep(
   agents: AgentConfig[],
   log: Logger,
   quiet: boolean,
-  extraTomlConfigs: CatalogPinSweepOptions["extraTomlConfigs"],
+  options: Pick<CatalogPinSweepOptions, "extraTomlConfigs" | "mayChange">,
 ): void {
   try {
-    const results = sweepCatalogPins({ detected: agents, extraTomlConfigs });
+    const results = sweepCatalogPins({ detected: agents, ...options });
     const totalFixed = results.reduce((sum, result) => sum + result.fixedCount, 0);
     if (totalFixed === 0 || quiet) return;
     log.log(
@@ -1531,9 +1575,14 @@ function runPostSyncResilientSweep(agents: AgentConfig[], log: Logger, quiet: bo
 
 /** Post-sync sweep that appends `--isolated` to every Playwright MCP entry that lacks it.
  *  See `src/mcp/playwright-isolated-sweep.ts` for the full rationale. */
-function runPostSyncPlaywrightIsolatedSweep(agents: AgentConfig[], log: Logger, quiet: boolean): void {
+function runPostSyncPlaywrightIsolatedSweep(
+  agents: AgentConfig[],
+  log: Logger,
+  quiet: boolean,
+  mayChange: SweepGate,
+): void {
   try {
-    const results = sweepPlaywrightIsolated({ detected: agents });
+    const results = sweepPlaywrightIsolated({ detected: agents, mayChange });
     const totalFixed = results.reduce((sum, r) => sum + r.fixedCount, 0);
     if (totalFixed === 0 || quiet) return;
     log.log(

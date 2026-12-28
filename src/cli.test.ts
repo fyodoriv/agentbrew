@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -91,6 +91,19 @@ describe("cli entry point", () => {
   afterAll(() => {
     if (previousNoAutoInit === undefined) delete process.env.AGENTBREW_NO_AUTO_INIT;
     else process.env.AGENTBREW_NO_AUTO_INIT = previousNoAutoInit;
+  });
+
+  it("sync --dry-run prints its preview without --verbose (#3112)", async () => {
+    const dir = join(homedir(), ".config", "agentbrew");
+    mkdirSync(dir, { recursive: true });
+    const statePath = join(dir, "state.yaml");
+    writeFileSync(statePath, "agents: []\nsources: []\nmcpServers: []\ncatalogVersion: 0.1.0\n");
+    try {
+      const { stdout } = await cli("sync", "--dry-run", "--only", "mcp");
+      expect(stdout).toContain("Would apply: 0 added, 0 updated");
+    } finally {
+      rmSync(statePath, { force: true });
+    }
   });
 
   it("the spawned CLI prints the package version", { timeout: CLI_SPAWN_TIMEOUT_MS + 5_000 }, async () => {

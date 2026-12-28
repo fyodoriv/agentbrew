@@ -368,3 +368,20 @@ export function checkUserAddedMcpServers(): DriftItem[] {
 
   return drift;
 }
+
+export function isAgentDetected(agentName: string): boolean {
+  return loadState()?.agents.some((agent) => agent.name === agentName && agent.detected) ?? false;
+}
+
+/** True when a detected agent still has this server in its config file. */
+export function isMcpServerDeployed(agentName: string, serverName: string): boolean {
+  const agent = loadState()?.agents.find((a) => a.name === agentName && a.detected);
+  if (!agent?.mcpConfig) return false;
+  try {
+    const entries = getAdapter(agent).readEntries(expandHome(agent.mcpConfig), agent.mcpKey ?? "mcpServers");
+    return Object.hasOwn(entries, serverName);
+  } catch (error) {
+    logSkipped("drift/mcp-stale/read", error);
+    return false;
+  }
+}

@@ -81,6 +81,10 @@ vi.mock("./skills/validate.js", () => ({
   validateAllSkills: vi.fn(() => ({ total: 0, valid: 0, withErrors: 0, withWarnings: 0, results: [] })),
 }));
 
+vi.mock("./cli-build-health.js", () => ({
+  checkCliBuildDrift: vi.fn(() => []),
+}));
+
 vi.mock("./drift-checks/launchagent-path.js", () => ({
   checkLaunchAgentPathDrift: vi.fn(() => []),
 }));
@@ -99,7 +103,7 @@ vi.mock("./drift.js", () => ({
   checkModelsDrift: vi.fn(() => []),
   checkSkillsValidity: vi.fn(() => []),
   checkMcpEnvVarsDrift: vi.fn(() => []),
-  collectDrift: vi.fn(() => []),
+  collectDrift: vi.fn(),
   formatDriftSummary: vi.fn(() => "(summary)"),
 }));
 
@@ -116,6 +120,7 @@ vi.mock("./core/events.js", () => ({
   storyForModule: vi.fn(() => "US08"),
 }));
 
+import { checkCliBuildDrift } from "./cli-build-health.js";
 import { saveSyncErrors } from "./core/errors.js";
 import { recordEvent } from "./core/events.js";
 import {
@@ -196,6 +201,20 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   mockGetLogDir.mockReturnValue("/tmp/agentbrew-logs");
   mockDedupeSharedRulesFile.mockReturnValue({ content: "# Rules\n", removedCount: 0, removed: [] });
+  // The repair reads one list. Compose it from the single checks, so a test can set any one of them.
+  mockCollectDrift.mockImplementation((options) => [
+    ...checkMcpDrift(),
+    ...checkMcpPermissionDrift(),
+    ...checkRulesDrift(),
+    ...checkSkillsDrift(),
+    ...checkBrokenSymlinks(),
+    ...checkCommandsDrift(),
+    ...checkInstructionsDrift(),
+    ...checkHooksDrift(),
+    ...checkLaunchAgentPathDrift(options?.unknownJobs),
+    ...checkAgentDefsDrift(),
+    ...checkModelsDrift(),
+  ]);
 });
 
 describe("fix", () => {
@@ -225,14 +244,73 @@ describe("fix", () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it.each([
+    "mcp-stale",
+    "claude-plugin",
+  ] as const)("does not say all drift is resolved while a %s finding stays (#3112)", async (type) => {
+    const left = { agent: "kiro", type, detail: `fixture ${type} finding` };
+    mockLoadState.mockReturnValue(makeState() as never);
+    mockCollectDrift.mockReturnValueOnce([]).mockReturnValueOnce([left]);
+
+    await fix();
+
+    expect(vi.mocked(console.log).mock.calls.join("\n")).not.toContain("All drift resolved");
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(left.detail));
+    expect(mockSaveRepairLog).toHaveBeenCalledWith([]);
+  });
+
+  it("does not say all drift is resolved while the CLI build is stale (#3112)", async () => {
+    const stale = { agent: "agentbrew", type: "cli-build", detail: "fixture build is stale" } as const;
+    mockLoadState.mockReturnValue(makeState() as never);
+    vi.mocked(checkCliBuildDrift).mockReturnValueOnce([stale]);
+
+    await fix();
+
+    expect(vi.mocked(console.log).mock.calls.join("\n")).not.toContain("All drift resolved");
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(stale.detail));
+  });
+
+  it("saves the error of a heal pass that throws (#3112)", async () => {
+    mockLoadState.mockReturnValue(makeState() as never);
+    vi.mocked(runMcpHealCycle).mockRejectedValueOnce(new Error("fixture heal failed"));
+    process.exitCode = undefined;
+
+    await fix();
+
+    const [collector] = vi.mocked(saveSyncErrors).mock.calls[0] ?? [];
+    expect(collector?.errors.map((error) => (error as { module?: string }).module)).toEqual(["mcp-heal"]);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("saves the error of a LaunchAgent repair that throws (#3112)", async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    try {
+      mockLoadState.mockReturnValue(makeState() as never);
+      vi.mocked(checkLaunchAgentPathDrift).mockReturnValueOnce([
+        { agent: "agentbrew", type: "launchagent", detail: "fixture job uses an old Node" },
+      ]);
+      // The first call is the check before the repair; the next one decides whether to repair.
+      mockCollectDrift.mockReturnValueOnce([]).mockReturnValueOnce([]);
+      vi.mocked(repairAgentbrewLaunchAgentPaths).mockRejectedValueOnce(new Error("fixture plist is read-only"));
+
+      await fix();
+
+      const [collector] = vi.mocked(saveSyncErrors).mock.calls[0] ?? [];
+      expect(collector?.errors.map((error) => (error as { module?: string }).module)).toEqual(["launchagent"]);
+    } finally {
+      Object.defineProperty(process, "platform", { value: originalPlatform });
+    }
+  });
+
   it("fails the scheduler exit when a repairable native command remains", async () => {
     const previousExit = process.exitCode;
     try {
       process.exitCode = undefined;
       mockLoadState.mockReturnValue(makeState() as never);
-      mockCheckCommandsDrift.mockReturnValueOnce([
-        { agent: "codex", type: "commands", detail: "native command reference missing" },
-      ]);
+      const kept = { agent: "codex", type: "commands", detail: "native command reference missing" } as const;
+      // Once for the check before the repair, once for the check after it.
+      mockCheckCommandsDrift.mockReturnValueOnce([kept]).mockReturnValueOnce([kept]);
       await fix();
       expect(process.exitCode).toBe(1);
     } finally {
@@ -282,7 +360,7 @@ describe("fix", () => {
       expect(collector?.errors.map((error) => error.message)).toEqual([
         "[rules] cannot read the rules file /x (EACCES)",
       ]);
-      expect(selected).toEqual(["rules", "skills"]);
+      expect(selected).toEqual(expect.arrayContaining(["rules", "skills"]));
       expect(vi.mocked(recordEvent)).toHaveBeenCalledWith(expect.objectContaining({ event: "repair", ok: false }));
       expect(process.exitCode).toBe(1);
     } finally {
@@ -290,9 +368,39 @@ describe("fix", () => {
     }
   });
 
+  it("runs every other step when one step cannot read its file (#3112)", async () => {
+    mockLoadState.mockReturnValue(makeState() as never);
+    mockSyncMcpServers.mockRejectedValueOnce(new Error("cannot parse /fixture/mcp.json"));
+    mockSyncModels.mockRejectedValueOnce(new Error("cannot parse /fixture/settings.json"));
+
+    await fix();
+
+    for (const later of [mockSyncRules, syncSkills, mockSyncAgentDefs, mockSyncHooks, runMcpHealCycle]) {
+      expect(later).toHaveBeenCalledOnce();
+    }
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("/fixture/mcp.json"));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("/fixture/settings.json"));
+    const [collector, selected] = vi.mocked(saveSyncErrors).mock.calls[0] ?? [];
+    expect(collector?.errors.map((error) => (error as { module?: string }).module)).toEqual(["mcp", "models"]);
+    expect(selected).toEqual(expect.arrayContaining(["mcp", "rules", "skills", "models"]));
+    expect(recordEvent).toHaveBeenCalledWith(expect.objectContaining({ event: "repair", ok: false }));
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("does not call drift fixed when the pass leaves it (#3112)", async () => {
+    const pin = { agent: "kiro", type: "mcp-catalog-pin", detail: "fixture pin is old" } as const;
+    mockLoadState.mockReturnValue(makeState() as never);
+    mockCollectDrift.mockReturnValueOnce([pin]).mockReturnValueOnce([pin]);
+
+    await fix();
+
+    expect(mockSaveRepairLog).toHaveBeenCalledWith([]);
+    expect(process.exitCode).toBe(1);
+  });
+
   it("records one content-free repair event with the drift counts", async () => {
     mockLoadState.mockReturnValue(makeState() as never);
-    mockCollectDrift.mockReturnValue([
+    mockCollectDrift.mockReturnValueOnce([
       { agent: "kiro", type: "mcp", detail: "missing server: a" },
       { agent: "kiro", type: "rules", detail: "no managed section" },
     ]);
@@ -315,7 +423,7 @@ describe("fix", () => {
 
   it("a repair that clears 2 drift items records 10 estimated seconds saved", async () => {
     mockLoadState.mockReturnValue(makeState() as never);
-    mockCollectDrift.mockReturnValue([
+    mockCollectDrift.mockReturnValueOnce([
       { agent: "kiro", type: "mcp", detail: "missing server: a" },
       { agent: "kiro", type: "rules", detail: "no managed section" },
     ]);
@@ -609,7 +717,7 @@ describe("fix", () => {
   it("logs repaired drift when some issues are fixed", async () => {
     mockLoadState.mockReturnValue(makeState());
     // Before: 2 issues. After: 1 remains. So 1 was repaired.
-    mockCollectDrift.mockReturnValue([
+    mockCollectDrift.mockReturnValueOnce([
       { agent: "amp", type: "mcp", detail: "missing server: foo" },
       { agent: "claude-code", type: "rules", detail: "stale section" },
     ]);
@@ -628,7 +736,7 @@ describe("fix", () => {
     // and survive every repair loop. See the User additions display path in
     // health.ts and AUTO_FIXABLE_TYPES in repair.ts.
     mockLoadState.mockReturnValue(makeState());
-    mockCollectDrift.mockReturnValue([
+    mockCollectDrift.mockReturnValueOnce([
       { agent: "claude-code", type: "skills-user-added", detail: "user-created skill: my-custom" },
       { agent: "amp", type: "commands-user-added", detail: "user-created command: my-cmd.md" },
       { agent: "warp", type: "mcp-user-added", detail: "user-added server: my-proxy" },
@@ -655,7 +763,7 @@ describe("fix", () => {
   it("only auto-fixable drift types count toward the Fixed N issue(s) line", async () => {
     mockLoadState.mockReturnValue(makeState());
     // Before: 1 real drift + 2 user-added items = 3 total collected
-    mockCollectDrift.mockReturnValue([
+    mockCollectDrift.mockReturnValueOnce([
       { agent: "amp", type: "mcp", detail: "missing server: foo" },
       { agent: "claude-code", type: "skills-user-added", detail: "user-created skill: my-skill" },
       { agent: "amp", type: "commands-user-added", detail: "user-created command: my.md" },
@@ -727,7 +835,7 @@ describe("fix", () => {
         type: testCase.name as never,
         detail: testCase.detail,
       };
-      mockCollectDrift.mockReturnValue([persistentItem]);
+      mockCollectDrift.mockReturnValueOnce([persistentItem]);
       testCase.mockFn().mockReturnValue([persistentItem]);
 
       await fix();

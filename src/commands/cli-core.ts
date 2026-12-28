@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import chalk from "chalk";
 import type { Command } from "commander";
 import { cliMissingArg } from "../core/cli-error.js";
@@ -52,13 +53,17 @@ export function registerCoreCommands(program: Command): void {
     .action(async (options: { force?: boolean; skipInstall?: boolean; skipSync?: boolean; fromState?: boolean }) => {
       if (options.fromState) {
         const { generateAgentfile, writeAgentfile } = await import("../agentfile.js");
-        const content = generateAgentfile();
-        if (!content) {
+        const { withAgentfileLock } = await import("../agentfile-edit.js");
+        // Read the state under the lock, so an install at the same moment is not written over.
+        const path = withAgentfileLock(() => {
+          const content = generateAgentfile();
+          return content ? writeAgentfile(process.cwd(), content) : undefined;
+        });
+        if (!path) {
           console.log(chalk.yellow("No state to export. Run `agentbrew init` first."));
           process.exitCode = 1;
           return;
         }
-        const path = writeAgentfile(process.cwd(), content);
         console.log(`  ${ICON_SUCCESS} Agentfile written to ${path}`);
         console.log(chalk.dim("  Check it for secrets, then commit it to share your agent setup with your team.\n"));
         return;
@@ -129,6 +134,16 @@ export function registerCoreCommands(program: Command): void {
     );
   };
 
+  const dropFromGlobalAgentfile = async (removed: string, name: string): Promise<void> => {
+    const { globalAgentfileDir, removeFromAgentfile } = await import("../agentfile.js");
+    if (removed === "skill") removeFromAgentfile(globalAgentfileDir(), name, "skills");
+    else if (removed === "source") {
+      // `install ./folder` saves the absolute path. Take out that text and the typed one.
+      for (const source of new Set([name, name.startsWith("./") ? resolve(name) : name]))
+        removeFromAgentfile(globalAgentfileDir(), source, "sources");
+    } else if (removed !== "command-source") removeFromAgentfile(globalAgentfileDir(), name);
+  };
+
   program
     .command("remove [name]")
     .alias("uninstall")
@@ -146,15 +161,15 @@ export function registerCoreCommands(program: Command): void {
         );
         return;
       }
-      const { globalAgentfileDir, removeFromAgentfile, removeFromProject } = await import("../agentfile.js");
+      const { remove, removeProjectItem } = await import("../remove.js");
       if (options.project) {
-        removeFromProject(process.cwd(), name);
+        await removeProjectItem(name, options);
         return;
       }
       // Before `remove` changes state: this command writes the Agentfile last.
       const { assertAgentfileReadable } = await import("../agentfile-readable.js");
+      const { globalAgentfileDir } = await import("../agentfile.js");
       if (!options.dryRun) assertAgentfileReadable(globalAgentfileDir());
-      const { remove } = await import("../remove.js");
       const { autoSync } = await import("../sync-runner.js");
       const removed = await remove(name, { dryRun: options.dryRun, yes: options.yes });
       // Skip autoSync + Agentfile mutation if remove() signalled "not found"
@@ -162,8 +177,7 @@ export function registerCoreCommands(program: Command): void {
       // everything from the Agentfile — the exact opposite of what the user
       // asked for. See fix/install-remove-unknown-no-sync.
       if (removed && !options.dryRun && !process.exitCode) {
-        if (removed === "skill") removeFromAgentfile(globalAgentfileDir(), name, "skills");
-        else if (removed !== "command-source") removeFromAgentfile(globalAgentfileDir(), name);
+        await dropFromGlobalAgentfile(removed, name);
         await autoSync();
         await warnIfSkillIsBack(removed, name);
       }

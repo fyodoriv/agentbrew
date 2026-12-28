@@ -295,6 +295,10 @@ The first `agentbrew rules init` can seed shared rules from an existing agent’
 
 **A removed skill leaves your global Agentfile.** `agentbrew remove <skill>` also takes the name off the `skills:` list. A skill that ships with agentbrew keeps its folder: the command adds it to `skillsOff:` there, and deleting that line turns it on again. For other skills, a skill folder or `recommended: true` can still provide the skill. The command then says so. To keep the skill off, add it under `skillsOff:`.
 
+**A removed source stays removed.** `agentbrew remove <source>` also takes the address out of `sources:` in your global Agentfile, so the sync that follows does not add it again.
+
+**A name is one folder name.** A skill or command name such as `.`, `..` or `a/b` matches nothing, so `remove` asks nothing and deletes nothing. A command source still takes its full path. With `--project`, such an entry still leaves the project Agentfile, so you can remove a bad entry. No folder is deleted.
+
 **A removed MCP server stays removed.** `agentbrew remove <server>` records the name in `declinedMcpServers` in `state.yaml`. The recommended set and project Agentfiles (a repo's `Agentfile.yaml`, applied when you sync from that repo) skip it. Your global Agentfile or an explicit `--agentfile` can normally add it back. Run `agentbrew install <server>` to clear the removal.
 A removal also clears the remote HTTPS entries that sync wrote into agent configs. An entry with another URL stays, and the output names it. A removal of a server with variables also keeps your own same-name entry in those apps, as sync does. If `mcpm` cannot set up a server, sync and `agentbrew status` name the server and the clients.
 
@@ -380,6 +384,8 @@ If another gate runs a check, [set `deploy_only` in the machine hook overlay](do
 
 **Scopes.** `install` is global by default (applies to every agent). Use `--local` / `--project` to install into the current repo's `.agentbrew/skills/` — ideal for project-specific conventions or team-shared skills. Skills go to `.agentbrew/skills/`; MCP servers (including `install <name> -- <cmd>` and `@scope/pkg`) go to the project `Agentfile.yaml`. Rules, CLI tools, Claude Code plugins, skills found only in a registered source, source repos, `--from`, and `--recommended` have no project scope yet: with `--local` they exit 1 and install nothing.
 
+**A failed install saves nothing.** When a source cannot be added (a wrong name, no network, a folder that does not exist), `install` changes no file and exits 1. A relative folder such as `./local/skills` is saved as an absolute path, and `agentbrew remove ./local/skills` from the same folder finds it.
+
 **Delegated skill install networking.** Remote skill sources install through Vercel's `skills` CLI. If a proxy blocks it, agentbrew falls back to its native scanner. See [skill install networking](docs/install-details.md#skill-install-networking).
 
 #### Fallback failure modes
@@ -388,7 +394,9 @@ Symptoms, causes, and fixes: [fallback failure modes](docs/install-details.md#fa
 
 ## Agentfile
 
-A declarative manifest — like `Brewfile` for Homebrew. Catalog items use shorthand names; custom servers use the full spec. Both sync identically. The built-in catalog pins npm server packages to exact versions. Sync applies catalog pins before writing known packages declared with `npx` or `npm exec` and repairs floating launches already in client configs. For `npm exec` and its alias `npm x`, sync pins both positional packages and packages passed with `--package`. It keeps the executable and its arguments. If a package is selected more than once and one selector already uses a version the policy keeps, sync leaves those selectors alone. If a catalog pin is the only change to a launcher, sync keeps the other settings on that entry.
+A declarative manifest — like `Brewfile` for Homebrew. Catalog items use shorthand names; custom servers use the full spec. Both sync identically. The built-in catalog pins npm server packages to exact versions. Sync applies catalog pins before writing known packages declared with `npx` or `npm exec` and repairs floating launches already in client configs. For `npm exec` and its alias `npm x`, sync pins both positional packages and packages passed with `--package`. It keeps the executable and its arguments. If a package is selected more than once and one selector already uses a version the policy keeps, sync leaves those selectors alone. If a catalog pin is the only change to a launcher, sync keeps the other settings on that entry. In client configs, sync repairs only the servers it manages and launches that match the manifest. A person's own entry stays, and sync names it.
+
+A command that adds or removes an entry changes only the lines of that list, so comments, anchors and quotes stay. If a layout cannot be edited that way, the command warns and rewrites the file. Commands lock the Agentfile while they change it. Where the system has no kernel lock, they change it without one.
 
 ```yaml
 # Agentfile.yaml
@@ -443,7 +451,7 @@ agentbrew init --from-state              # generate an Agentfile from the curren
 agentbrew agentfile merge base.yaml overlay.yaml --output ~/.config/agentbrew/Agentfile.yaml
 ```
 
-**Global vs. project.** The global Agentfile (`~/.config/agentbrew/Agentfile.yaml`) is authoritative — items you remove from it are removed from state on next sync. MCP servers that `agentbrew init` found already set up in your agents stay, unless the Agentfile listed them and later dropped them. When `install` creates the global Agentfile, the new file also lists the servers you added earlier, with their `env` and `headers` values, and only you can read that new file (mode 600). The project Agentfile (`./Agentfile.yaml`) is additive — it can add items for that repo but never removes the global config. `install` and `remove` always update the global file (like `npm install` updating `package.json`); pass `--project` for project scope.
+**Global vs. project.** The global Agentfile (`~/.config/agentbrew/Agentfile.yaml`) is authoritative — items you remove from it are removed from state on next sync. MCP servers that `agentbrew init` found already set up in your agents stay, unless the Agentfile listed them and later dropped them. When `install` creates the global Agentfile, the new file also lists the servers you added earlier, with their `env` and `headers` values, and only you can read that new file (mode 600). The project Agentfile (`./Agentfile.yaml`) is additive — it can add items for that repo but never removes the global config. `install` and `remove` always update the global file (like `npm install` updating `package.json`); pass `--project` for project scope. `agentbrew remove <name> --project` takes an MCP server or a skill off the project Agentfile. For a skill it also deletes the copy in `.agentbrew/skills/`, after a question (`--yes` skips it). `--dry-run` writes nothing, and a name the file does not list ends with exit code 1. When a server and a skill share the name, one run takes off the server and the next one the skill. A skill copy that a link puts outside the project is kept.
 
 `agentbrew init` keeps your own settings. It writes a server by its catalog name only while the settings equal the catalog's, and in full otherwise. A server with a literal secret stays out of the file it writes: your agents and the saved state keep it, and `init` names the server and the fields, never the value. To list it, write it under `mcp:` with a `${NAME}` reference for each value. `init` and `import` show secret-looking arguments as `***`. When a short name under `mcp:` is no longer in the catalog, sync keeps your saved server and prints a warning with the next step.
 

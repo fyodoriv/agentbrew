@@ -36,16 +36,18 @@ if ! grep -qE 'nohup|setsid|disown|&[[:space:]]*($|;)|refill|ship\.sh|claude -p|
   && [ "$(json_get "$INPUT" '.tool_input.run_in_background')" != "true" ]; then
   verdict_allow "$HOOK_ID" "not a start"
 fi
-if grep -qE '^[[:space:]]*(rg|grep|cat|less|head|tail|sed|jq|git (log|show|diff|grep))[[:space:]]' <<<"$CMD"; then
-  verdict_allow "$HOOK_ID" "a read"
-fi
-# A log or test name can quote a refusal. Keep checking compound commands
-# because a later command can start a real job.
-ci_read='gh[[:space:]]+run[[:space:]]+(view|list|watch)'
-test_script='(npm|pnpm|yarn|bun)[[:space:]]+run[[:space:]]+test'
-if [[ "$CMD" =~ ^[[:space:]]*($ci_read|$test_script)([[:space:]]|$) &&
-      "$CMD" != *[$'\n;&|`']* && "$CMD" != *\$\(* ]]; then
-  verdict_allow "$HOOK_ID" "CI read or test script"
+# Only exempt standalone reads. A second command or substitution can launch.
+if [[ "$CMD" != *[$'\n;&|`']* && "$CMD" != *'$('* && "$CMD" != *'<('* && "$CMD" != *'>('* ]]; then
+  reader='(rg|grep|cat|bat|batcat|less|head|tail|sed|jq|echo|printf|git (log|show|diff|grep))'
+  ci_read='gh[[:space:]]+run[[:space:]]+(view|list|watch)'
+  test_script='(npm|pnpm|yarn|bun)[[:space:]]+run[[:space:]]+test'
+  if [[ "$CMD" =~ ^[[:space:]]*($reader|$ci_read|$test_script)([[:space:]]|$) ]]; then
+    verdict_allow "$HOOK_ID" "a read or test script"
+  fi
+  # After --, a launcher can pass the flag to a child.
+  if [[ "$CMD" =~ [[:space:]]--help[[:space:]]*$ && ! "$CMD" =~ [[:space:]]--[[:space:]] ]]; then
+    verdict_allow "$HOOK_ID" "launcher help"
+  fi
 fi
 OUT="$(hook_jq -r '[.tool_response.stdout?, .tool_response.stderr?, (.tool_response|strings)?] | map(select(.)) | join("\n")
   # A tool-activity record names the state of a tool call, not of a start.

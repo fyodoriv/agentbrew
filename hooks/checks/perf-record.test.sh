@@ -170,6 +170,23 @@ check "wrapped secret and raw path absent" "$(grep -Eq "$TOKEN|/fixture/private|
 run_hook "$(bash_payload "not-heavy-run npm run verify")" >/dev/null
 check "lookalike wrapper is not stripped" "$(last_row | jq -e '.key=="not-heavy-run npm"' >/dev/null && echo 0 || echo 1)"
 
+# A lint key should only include time from a direct lint call.
+lint_key() {
+  run_hook "$(bash_payload "$1")" >/dev/null
+  check "$1 → $2" "$(last_row | jq -e --arg key "$2" '.key==$key and .ms==5' >/dev/null && echo 0 || echo 1)"
+}
+lint_key "npx biome check src" "npx biome"
+lint_key "cd src && npm run lint:changed | tail" "npm run lint:changed"
+lint_key "npx biome check src && npm run lint:changed" "compound npx biome"
+lint_key "npm run lint:changed; npx vitest run" "compound npm run lint:changed"
+lint_key "heavy-run npm run lint:changed" "heavy-run npm run lint:changed"
+lint_key "env -u UNUSED /bin/heavy-run --no-pause npx biome check src" "heavy-run npx biome"
+lint_key "heavy-run npx biome check src && npm test" "compound npx biome"
+lint_key "npx biome check heavy-run" "npx biome"
+lint_key "heavy-run --status" "heavy-run --status"
+lint_key "npm run lint:changed && sleep 1" "compound npm run lint:changed"
+lint_key "for f in src; do npx biome check src; done" "for npx biome"
+
 # Count only the hook's helpers. Forward to real tools so row checks still run.
 mkdir "$TMP/bin"
 REAL_JQ="$(command -v jq)"

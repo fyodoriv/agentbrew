@@ -59,6 +59,7 @@ function buildFullSpec(server: McpServer): Record<string, unknown> {
   if (server.args.length > 0) entry.args = server.args;
   if (Object.keys(server.env).length > 0) entry.env = server.env;
   if (server.url) entry.url = server.url;
+  if (server.headers && Object.keys(server.headers).length > 0) entry.headers = server.headers;
   return entry;
 }
 

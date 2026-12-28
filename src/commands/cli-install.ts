@@ -121,6 +121,7 @@ async function handleDashDashInstall(name: string | undefined, options: InstallO
       env,
       source: "user",
       url: options.url,
+      headers,
     });
     return true;
   }
@@ -130,7 +131,7 @@ async function handleDashDashInstall(name: string | undefined, options: InstallO
   });
   addToAgentfile(
     globalAgentfileDir(),
-    { name, command: serverCommand, args: serverArgs, env, source: "user" },
+    { name, command: serverCommand, args: serverArgs, env, url: options.url, headers, source: "user" },
     { create: true },
   );
   await autoSync();
@@ -244,7 +245,7 @@ async function executeLegacyInstall(name: string, options: InstallOptions, allAr
   await addMcpServer(name, options.command ?? "", allArgs, env, { url: options.url, headers });
   addToAgentfile(
     globalAgentfileDir(),
-    { name, command: options.command ?? "", args: allArgs, env, source: "user", url: options.url },
+    { name, command: options.command ?? "", args: allArgs, env, url: options.url, headers, source: "user" },
     { create: true },
   );
   await autoSync();

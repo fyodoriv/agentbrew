@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MEMORY_PINNED_SPEC, MEMORY_STDIO_SPEC, MEMORY_UVX_ARGS } from "../memory/constants.js";
+import { MEMORY_DAEMON_ENVIRONMENT, MEMORY_PINNED_SPEC, MEMORY_STDIO_SPEC, MEMORY_UVX_ARGS } from "../memory/constants.js";
 import type { AgentConfig, McpServer, SkillSourceDir, Source } from "../types.js";
 
 vi.mock("node:child_process", () => ({
@@ -656,6 +656,7 @@ describe("memory in catalog", () => {
     expect(memory!.env).toEqual({
       MCP_MEMORY_STORAGE_BACKEND: "sqlite_vec",
       MCP_HYBRID_FUSION_METHOD: "rrf",
+      MCP_MEMORY_ONNX_PROVIDERS: MEMORY_DAEMON_ENVIRONMENT.MCP_MEMORY_ONNX_PROVIDERS,
     });
     expect(memory!.category).toBe("memory");
   });

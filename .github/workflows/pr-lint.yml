@@ -1,19 +1,7 @@
-name: PR lint
-
-# The cheap hosted checks on a pull request: lint and typecheck. ci.yml runs
-# the full gate on each pull request; oss-readiness.yml runs the leak scan.
-# See docs/ci.md.
-#
-# Safety: no secrets, read-only token, and steps never print the environment.
-
+name: Checkup review proof
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main]
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  push:
+    branches: [test/checkup-1458-review]
 
 permissions:
   contents: read
@@ -24,7 +12,7 @@ env:
 
 jobs:
   lint:
-    name: Lint and typecheck
+    name: Interrupted checkups and project template
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -39,13 +27,25 @@ jobs:
           node-version-file: .node-version
 
       - name: Check lockfile integrity before install
-        run: node scripts/check-lockfile-integrity.mjs --github-actions
+        run: node scripts/check-lockfile-integrity.mjs --base origin/main
 
       - name: Install
         run: npm ci
 
-      - name: Lint
-        run: npm run lint
+      - name: Confirm the diagnostic regression before the repair
+        run: |
+          for file in scripts/checkup.sh skill-plugins/workflow/new-project/templates/scripts/checkup.sh; do
+            git show "cca4eabeebb1fc4f7d34a5b871a2990ee3512114:$file" > "$file"
+          done
+          if npx vitest run src/checkup-run.test.ts -t 'receives SIGTERM' --reporter=json --outputFile="$RUNNER_TEMP/red.json"; then
+            exit 1
+          fi
+          jq -e '[.testResults[].assertionResults[] | select(.status=="failed") | .failureMessages[0]] | length==6 and all(.[]; contains("interrupted (status 143)"))' "$RUNNER_TEMP/red.json"
 
-      - name: Typecheck
-        run: npx tsc --noEmit
+      - name: Verify the reviewed head
+        run: |
+          for file in scripts/checkup.sh skill-plugins/workflow/new-project/templates/scripts/checkup.sh; do
+            git show "274e139ee182a1b7427ab201f0170212e33664c6:$file" > "$file"
+          done
+          git diff --exit-code 274e139ee182a1b7427ab201f0170212e33664c6 -- scripts skill-plugins src
+          npx vitest run src/checkup-run.test.ts src/skills/new-project-contract.test.ts

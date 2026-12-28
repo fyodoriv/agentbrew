@@ -64,18 +64,22 @@ function documentReply(method, params, socket, scenario) {
   return {};
 }
 
+// The page navigated by itself, so the browser refuses the reload of the old load.
+function refusedReload(socket, raw, scenario) {
+  const { id, method, params, sessionId } = JSON.parse(raw);
+  if (scenario !== "moved" || method !== "Page.reload" || params.loaderId !== "doc") return false;
+  for (const data of [{ frameId: "main", name: "init" }, { name: "load" }, { name: "networkIdle" }]) {
+    const lifecycle = { sessionId, method: "Page.lifecycleEvent", params: { ...data, loaderId: "self" } };
+    socket.send(JSON.stringify(lifecycle));
+  }
+  socket.send(JSON.stringify({ sessionId, id, error: { message: "loader changed" } }));
+  return true;
+}
+
 function reply(socket, raw, calls, scenario) {
   const { id, method, params, sessionId } = JSON.parse(raw);
   calls.push(method);
-  // The page navigated by itself, so the browser refuses the reload of the old load.
-  if (scenario === "moved" && method === "Page.reload" && params.loaderId === "doc") {
-    for (const data of [{ frameId: "main", name: "init" }, { name: "load" }, { name: "networkIdle" }]) {
-      const lifecycle = { sessionId, method: "Page.lifecycleEvent", params: { ...data, loaderId: "self" } };
-      socket.send(JSON.stringify(lifecycle));
-    }
-    socket.send(JSON.stringify({ sessionId, id, error: { message: "loader changed" } }));
-    return;
-  }
+  if (refusedReload(socket, raw, scenario)) return;
   if (method === "Page.captureScreenshot" && scenario === "timeout") return;
   const send = (data) => socket.send(JSON.stringify({ sessionId, ...data }));
   const event = (method, params) => send({ method, params });

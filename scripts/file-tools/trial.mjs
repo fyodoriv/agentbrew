@@ -14,11 +14,13 @@ import { tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { codexArgs, codexPlan, parseCodex } from "./codex.mjs";
 import { captureTree, replayTree } from "./replay.mjs";
 import { plan, tasks } from "./tasks.mjs";
 
 const earliest = Date.parse("2026-12-27T10:00:00-05:00");
-const metrics = ["input", "uncached", "cacheReads", "cacheWrites", "steps", "ms"];
+const codexMetrics = ["input", "cacheReads", "output", "steps", "ms"];
+const claudeMetrics = ["input", "uncached", "cacheReads", "cacheWrites", "steps", "ms"];
 const number = (n) => Number.isSafeInteger(n) && n >= 0;
 export const slotDirectory = () => join(userInfo().homedir, ".cache", "agentbrew", "file-tools-trial", "slots");
 
@@ -34,12 +36,15 @@ export function measure({ usage, num_turns }) {
 }
 
 function readSlot(dir, item, i) {
+  const metrics = item.repeat ? codexMetrics : claudeMetrics;
   const failed = { ...item, pass: false, replayed: false, ...Object.fromEntries(metrics.map((key) => [key, null])) };
   try {
     const path = join(dir, String(i));
     if (!lstatSync(path).isFile()) return failed;
     const row = JSON.parse(readFileSync(path, "utf8"));
     if (
+      row.repeat !== item.repeat ||
+      (item.repeat && row.cacheReads > row.input) ||
       row.task !== item.task ||
       row.tools !== item.tools ||
       typeof row.pass !== "boolean" ||
@@ -53,7 +58,7 @@ function readSlot(dir, item, i) {
     return failed;
   }
 }
-export const report = (dir) => plan.map((item, i) => readSlot(dir, item, i));
+export const report = (dir, schedule = plan) => schedule.map((item, i) => readSlot(dir, item, i));
 
 function reserve(path) {
   try {
@@ -65,19 +70,19 @@ function reserve(path) {
   }
 }
 
-function checkWindow(now) {
+function checkWindow(now, schedule) {
   if (!(now > earliest)) throw Error("Trial window has not opened");
-  if (plan.length !== 40) throw Error("Unexpected call budget");
+  if (schedule.length !== (schedule === codexPlan ? 90 : 40)) throw Error("Unexpected call budget");
 }
 
 // Each exclusive file is a pilot-wide reservation, even if the process dies.
-export async function run(dir, now, attempt) {
-  checkWindow(now);
+export async function run(dir, now, attempt, schedule = plan) {
+  checkWindow(now, schedule);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = lstatSync(dir);
   if (!stat.isDirectory() || stat.uid !== process.getuid() || stat.mode & 0o077)
     throw Error("Private slot directory required");
-  for (const [i, item] of plan.entries()) {
+  for (const [i, item] of schedule.entries()) {
     const path = join(dir, String(i));
     if (!reserve(path)) continue;
     const result = await attempt(item, i);
@@ -86,7 +91,7 @@ export async function run(dir, now, attempt) {
       pass: result.pass && result.replayed,
       replayed: result.replayed,
       ms: result.ms,
-      ...measure(result),
+      ...(item.repeat ? Object.fromEntries(codexMetrics.map((k) => [k, result[k]])) : measure(result)),
     };
     const temp = `${path}.partial`;
     writeFileSync(temp, `${JSON.stringify(row)}\n`, { flag: "wx", mode: 0o600 });
@@ -95,6 +100,7 @@ export async function run(dir, now, attempt) {
 }
 
 export function summary(rows) {
+  const metrics = rows[0]?.repeat ? codexMetrics : claudeMetrics;
   const totals = [...new Set(rows.map((row) => row.tools))].map((tools) => {
     const group = rows.filter((row) => row.tools === tools);
     const total = (key) => (group.every((r) => number(r[key])) ? group.reduce((sum, r) => sum + r[key], 0) : null);
@@ -112,7 +118,7 @@ export function summary(rows) {
   }));
 }
 
-// Only the Git operations use a clean environment. Claude uses the normal Mac login.
+// Only Git uses a clean environment. The CLIs use their normal login.
 function localGit(cwd, [cmd, ...args]) {
   return spawnSync(cmd, args, {
     cwd,
@@ -167,7 +173,7 @@ async function parseStream(lines, arm) {
   return result;
 }
 
-async function readResult(child, arm, prompt) {
+async function readResult(child, arm, prompt, parse) {
   const closed = new Promise((resolve) => {
     child.on("error", () => resolve(null));
     child.once("close", resolve);
@@ -176,7 +182,7 @@ async function readResult(child, arm, prompt) {
   child.stdin.on("error", () => child.kill("SIGKILL"));
   child.stdin.end(prompt);
   try {
-    const result = await parseStream(lines, arm);
+    const result = await parse(lines, arm);
     return { status: await closed, result };
   } catch (error) {
     child.kill("SIGKILL");
@@ -185,36 +191,41 @@ async function readResult(child, arm, prompt) {
   }
 }
 
-export async function attemptTask({ task, tools }, launch = spawn) {
+function claudeArgs(tools) {
+  const args = [
+    "-p",
+    "--model",
+    "claude-sonnet-5-6",
+    "--effort",
+    "medium",
+    "--setting-sources",
+    "",
+    "--strict-mcp-config",
+    "--no-session-persistence",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--settings",
+    '{"enableArtifact":false}',
+    "--permission-mode",
+    "acceptEdits",
+    "--allowedTools",
+    ...permissions,
+  ];
+  if (tools !== "default") args.push("--tools", tools);
+  return args;
+}
+
+export async function attemptTask({ task, tools, repeat }, launch = spawn) {
   const [, input, instruction, expected] = tasks.find((t) => t[0] === task);
   const cwd = mkdtempSync(join(tmpdir(), "file-trial-"));
   try {
     if (localGit(cwd, ["git", "init", "-q", "--template="]).status !== 0)
       throw Error("Cannot initialize the trial repository");
     writeFileSync(join(cwd, "sample.txt"), `${input}\n`);
-    const args = [
-      "-p",
-      "--model",
-      "claude-sonnet-5-6",
-      "--effort",
-      "medium",
-      "--setting-sources",
-      "",
-      "--strict-mcp-config",
-      "--no-session-persistence",
-      "--output-format",
-      "stream-json",
-      "--verbose",
-      "--settings",
-      '{"enableArtifact":false}',
-      "--permission-mode",
-      "acceptEdits",
-      "--allowedTools",
-      ...permissions,
-    ];
-    if (tools !== "default") args.push("--tools", tools);
+    const args = repeat ? codexArgs(tools) : claudeArgs(tools);
     const start = performance.now();
-    const child = launch("claude", args, {
+    const child = launch(repeat ? "codex" : "claude", args, {
       cwd,
       stdio: ["pipe", "pipe", "ignore"],
       timeout: 180000,
@@ -224,10 +235,15 @@ export async function attemptTask({ task, tools }, launch = spawn) {
       child,
       tools,
       `Edit only sample.txt in this folder. ${instruction} End with a newline. Do not create other files.`,
+      repeat ? parseCodex : parseStream,
     );
     const ms = Math.round(performance.now() - start);
     if (!lstatSync(join(cwd, ".git")).isDirectory()) throw Error("Trial repository missing");
     const replayed = replayTree(captureTree(localGit, cwd), `${expected}\n`, result.session_id);
+    if (repeat) {
+      const { input, cacheReads, output, steps } = result;
+      return { pass: status === 0 && replayed, replayed, ms, input, cacheReads, output, steps };
+    }
     const pass = status === 0 && result.is_error === false && result.subtype === "success" && replayed;
     return { pass, replayed, ms, usage: result.usage, num_turns: result.num_turns };
   } finally {
@@ -236,15 +252,27 @@ export async function attemptTask({ task, tools }, launch = spawn) {
 }
 
 async function main(args) {
-  if (!args.length) return console.log(JSON.stringify(plan));
+  const codex = args[0] === "--codex";
+  if (codex) args.shift();
+  const schedule = codex ? codexPlan : plan;
+  if (!args.length) return console.log(JSON.stringify(schedule));
   if (args.length !== 1 || !["--run", "--report"].includes(args[0])) throw Error("Use --run or --report");
-  const slots = slotDirectory();
+  const slots = codex ? join(slotDirectory(), "..", "codex") : slotDirectory();
   try {
-    if (args[0] === "--run") await run(slots, Date.now(), (item) => attemptTask(item));
+    if (args[0] === "--run") {
+      const worker = () => run(slots, Date.now(), (item) => attemptTask(item), schedule);
+      const results = await Promise.allSettled(Array.from({ length: codex ? 4 : 1 }, worker));
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure) throw failure.reason;
+    }
   } finally {
-    const rows = report(slots);
-    console.table(rows);
-    console.table(summary(rows));
+    const rows = report(slots, schedule);
+    const display = (items) =>
+      console.table(
+        codex ? items.map(({ ms, ...row }) => ({ ...row, seconds: ms === null ? null : ms / 1000 })) : items,
+      );
+    display(rows);
+    display(summary(rows));
   }
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main(process.argv.slice(2));

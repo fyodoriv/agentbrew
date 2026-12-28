@@ -1364,7 +1364,8 @@ expect "a judge prompt with a changed Rubric-SHA header does not count" 2 "$(run
 }
 
 group_hosted() {
-  local hosted="bash '$(cd "$HERE/../lib" && pwd -P)/goal-judge-hosted.sh'"
+  local hosted
+  hosted="bash '$(cd "$HERE/../lib" && pwd -P)/goal-judge-hosted.sh'" || return 1
   goal single "Goal result: met"; panel single 9 9 9
   expect "ordinary Claude families still pass by default" 0 "$(run single)"
   expect "cached Claude families are only one vendor" 2 "$(run single RUN_GOAL_JUDGE_VENDORS=2)"

@@ -103,6 +103,13 @@ describe("lintRuleConflicts", () => {
     expect(ids([bad])).toEqual([RULE_CONFLICT.MISSING_ANCHOR, RULE_CONFLICT.MISSING_ANCHOR]);
   });
 
+  it("accepts a dated removal and lists the accepted words for a live reference", () => {
+    const source = { path: "rules.md", content: "Devin support was removed on 2026-10-08." };
+    expect(ids([source])).toEqual([]);
+    const [finding] = lintRuleConflicts([{ ...source, content: "Use Devin." }]);
+    expect(finding.message).toContain("removed, retired, archived, frozen, deprecated, history");
+  });
+
   it("fails on a retired tool named as if it were current", () => {
     const live: RuleSource = { path: "rules.md", content: "Never add a Devin footer to commits.\n" };
     const history: RuleSource = { path: "rules.md", content: "Windsurf and Devin were removed on 2026-10-08.\n" };

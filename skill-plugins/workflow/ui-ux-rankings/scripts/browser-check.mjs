@@ -135,7 +135,9 @@ async function reload(page, events, limit, frameId, loaderId) {
   try {
     await page("Page.reload", { ignoreCache: true, loaderId });
     return loaderId;
-  } catch {
+  } catch (error) {
+    const now = events.initial.get(frameId);
+    if (!now || now === loaderId) throw error;
     // The page navigated by itself: reload its new load, one time only.
     const moved = await waitForLoad(events, limit(), { frameId, previous: loaderId });
     await page("Page.reload", { ignoreCache: true, loaderId: moved });
@@ -151,9 +153,8 @@ async function loadPage(page, url, events, signal, loadLimit) {
   await waitForLoad(events, first, { id: loaderId });
   await page("Log.clear");
   await page("Runtime.discardConsoleEntries");
-  const second = limit();
   const previous = await reload(page, events, limit, frameId, loaderId);
-  await waitForLoad(events, second, { frameId, previous });
+  await waitForLoad(events, limit(), { frameId, previous });
 }
 
 async function cleanup(call, targetId) {

@@ -19,6 +19,7 @@ import { readDesktopMcpFailures } from "./drift-checks/claude-desktop-mcp.js";
 import { type MissingDeclaredHook, missingDeclaredHooks } from "./drift-checks/declared-hooks.js";
 import { checkMcpmLiteralPlaceholders } from "./drift-checks/mcp.js";
 import { loadManifestFile, overlayManifestPath } from "./hooks/manifest.js";
+import { loadManifest } from "./manifest.js";
 import { silentLintCounts } from "./lint.js";
 import { formatUnmanagedPinLines, outdatedPinsInUnmanagedAgents } from "./mcp/catalog-pin-sweep.js";
 import { knownGitCheckoutLag } from "./mcp/git-checkout-lag.js";
@@ -818,8 +819,18 @@ function printCompactModelLine(state: NonNullable<ReturnType<typeof requireState
   console.log(`  Model:        ${chalk.green(label)} default${overrideNote}`);
 }
 
+/** Name the servers whose last mcpm setup failed, with the clients that miss them. */
+function printMcpmBridgeFailures(): void {
+  const registered = new Set(getConfigServers().map((server) => server.name));
+  for (const { server, clients } of loadManifest().mcpmBridgeFailed ?? []) {
+    if (!registered.has(server)) continue;
+    console.log(`  MCPM bridge:  ${chalk.yellow(server)} ${chalk.dim(`— not set up for ${clients.join(", ")}`)}`);
+  }
+}
+
 /** Print MCP readiness line — shows how many servers need env var setup. */
 function printMcpReadiness(): void {
+  printMcpmBridgeFailures();
   // MCPM gives ${VAR} to the server as text, so such a server starts with a wrong value.
   for (const item of checkMcpmLiteralPlaceholders()) {
     console.log(`  MCPM file:    ${chalk.yellow(item.agent)} ${chalk.dim(`— ${item.detail}; run \`agentbrew sync\``)}`);
@@ -949,6 +960,7 @@ async function statusVerbose(state: NonNullable<ReturnType<typeof requireState>>
   printHostLines(state, "  ");
   printVerboseModelSection(state);
   printVerboseServersSection(state);
+  printMcpmBridgeFailures();
   for (const { name, behind } of knownGitCheckoutLag()) {
     console.log(`  Cached MCP checkout ${JSON.stringify(name)} — ${behind} behind its saved upstream`);
   }

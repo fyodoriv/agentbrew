@@ -920,16 +920,26 @@ function bridgeStateMcpToMcpm(
   if (changed.length === 0) return;
 
   const bridged: string[] = [];
+  // A failure stays on record until mcpm accepts that server again.
+  const retried = new Set(changed.map((server) => server.name));
+  const failed = (manifest.mcpmBridgeFailed ?? []).filter((failure) => !retried.has(failure.server));
   for (const server of changed) {
     // Codex connects to the shared daemon directly so its native timeouts apply.
     const clientsForServer = isManagedMemoryServer(server)
       ? detectedAgents.filter((name) => name !== "codex" && MCP_INTERSECTION_AGENTS.has(name))
       : detectedAgents;
     if (clientsForServer.length === 0) continue;
-    const outcome = bridgeOneServer(server, clientsForServer);
-    if (outcome === "bridged") bridged.push(server.name);
+    if (bridgeOneServer(server, clientsForServer) === "bridged") {
+      bridged.push(server.name);
+      continue;
+    }
+    const failure = { server: server.name, clients: buildMcpmClientList(clientsForServer).clients };
+    failed.push(failure);
+    log.warn(`  mcpm could not set up '${failure.server}' for: ${failure.clients.join(", ")}.`);
   }
   delete manifest.mcpmBridgeAttemptedMissing;
+  if (failed.length > 0) manifest.mcpmBridgeFailed = failed;
+  else delete manifest.mcpmBridgeFailed;
 
   if (!options.quiet && bridged.length > 0) {
     const clientNames = clients.join(", ");

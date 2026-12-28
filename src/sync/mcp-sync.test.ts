@@ -1361,6 +1361,31 @@ describe("syncMcpServers — bridgeStateMcpToMcpm", () => {
     expect(mockDelegateMcpClientEdit).toHaveBeenCalledTimes(1);
   });
 
+  it("records a failed bridge step with the clients, and clears it when it succeeds", async () => {
+    mockMcpServerConfigEquals.mockReturnValue(false);
+    mockDelegateMcpNew.mockReturnValue({ ok: false, stdout: "" });
+    mockLoadState.mockReturnValue({
+      agents: [{ name: "claude-code", detected: true, skillsDir: "x", mcpConfig: "~/.claude.json" }],
+      sources: [],
+      mcpServers: [makeServer({ name: "time" })],
+      catalogVersion: "0.1.0",
+    });
+    const manifest: Manifest = { hashes: {} };
+
+    await syncMcpServers(undefined, { manifest });
+
+    expect(manifest.mcpmBridgeFailed).toEqual([{ server: "time", clients: ["claude-code"] }]);
+
+    mockMcpServerConfigEquals.mockReturnValue(true);
+    mockDelegateMcpNew.mockReturnValue({ ok: true, stdout: "" });
+    delete manifest.mcpmBridgeFingerprint;
+    mockReadFileSync.mockReturnValue("{}");
+
+    await syncMcpServers(undefined, { manifest });
+
+    expect(manifest.mcpmBridgeFailed).toBeUndefined();
+  });
+
   it("registers exact state definitions and edits clients when claude-code is detected", async () => {
     mockMcpServerConfigEquals.mockReturnValueOnce(false).mockReturnValueOnce(false);
     mockLoadState.mockReturnValue({

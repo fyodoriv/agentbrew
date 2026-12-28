@@ -2015,7 +2015,7 @@ group_allowspace() {
 
 group_evidence() {
   local s usage p st c first
-  for s in absent body xml trailing zero valid foreground quoted notification embedded; do
+  for s in absent body xml trailing zero valid foreground quoted notification launched embedded; do
     goal "$s" "Goal result: met"
     case "$s" in
       absent) usage="" ;;
@@ -2026,25 +2026,29 @@ group_evidence() {
       valid) usage=$'\n<usage>total_tokens: 240\ntool_uses: 3\nduration_ms: 102</usage>' ;;
       foreground) usage=$'\n<usage>subagent_tokens: 51160\ntool_uses: 1\nduration_ms: 2368</usage>' ;;
       quoted) usage=$'\nThe report mentions <task-notification>.'"$HARNESS_USAGE" ;;
-      notification) usage="" ;;
+      notification|launched) usage="" ;;
       embedded) usage="$HARNESS_USAGE" ;;
     esac
     OUSAGE="$usage" panel "$s" 9 9 9
-    if [ "$s" = notification ] || [ "$s" = embedded ]; then
+    if [ "$s" = notification ] || [ "$s" = launched ] || [ "$s" = embedded ]; then
       local trailer=""
       [ "$s" != notification ] || trailer='<usage><subagent_tokens>104441</subagent_tokens><tool_uses>12</tool_uses><duration_ms>80879</duration_ms></usage>'
-      jq -cs --arg trailer "$trailer" '
+      [ "$s" != launched ] || trailer="$HARNESS_USAGE"
+      jq -cs --arg trailer "$trailer" --arg kind "$s" '
         .[-1].message.content[0] as $r |
-        .[:-1][], {type:"user",message:{content:
+        .[:-1][],
+        (if $kind == "launched" then .[-1] | .message.content[0].content = "Async agent launched successfully." else empty end),
+        {type:"user",message:{content:
           "<task-notification><tool-use-id>\($r.tool_use_id)</tool-use-id><result>\($r.content[0].text)</result>\($trailer)</task-notification>"}}' \
         "$ROOT/$s.jsonl" >"$ROOT/note" && mv "$ROOT/note" "$ROOT/$s.jsonl"
     fi
-    if [ "$s" = valid ] || [ "$s" = notification ] || [ "$s" = foreground ] || [ "$s" = quoted ]; then
-      expect "$s: a final harness usage note counts" 0 "$(run "$s")"
-    else
-      expect "reject $s usage even for unchanged scores" 2 "$(run "$s")"
-      check "$s counts as zero tools" grep -q 'no verified tool calls' "$ROOT/$s.out"
-    fi
+    case "$s" in
+      valid|notification|launched|foreground|quoted)
+        expect "$s: a final harness usage note counts" 0 "$(run "$s")" ;;
+      *)
+        expect "reject $s usage even for unchanged scores" 2 "$(run "$s")"
+        check "$s counts as zero tools" grep -q 'no verified tool calls' "$ROOT/$s.out" ;;
+    esac
   done
   goal frozen "Goal result: met"
   c="$RUN_GOAL_STATE_DIR/frozen.contract.md"

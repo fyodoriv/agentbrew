@@ -167,8 +167,8 @@ PATHS="${PATHS#$'\n'}"
 # Paths frozen at goal start by goal-judge-prompt.sh (the .paths file beside
 # the contract) stay judged after a later contract edit, and paths the
 # contract adds are appended, so the state hashes what the judges are shown.
-PFILE="${CONTRACT%.contract.md}.paths"
-if [ "$PFILE" != "$CONTRACT" ] && [ -s "$PFILE" ]; then
+PFILE="${CONTRACT%.contract.md}.paths"; OFILE="${CONTRACT%.contract.md}.owner.md"
+if [ "$PFILE" != "$CONTRACT" ] && [ -s "$PFILE" ] && [ ! "$OFILE" -nt "$PFILE" ]; then
   PATHS="$(printf '%s\n%s\n' "$(sed -E 's/^- //' "$PFILE")" "$(sed "s|^~|$HOME|" <<<"$PATHS")" | awk 'NF && !seen[$0]++')"
 fi
 # Use the same frozen and newly added paths as the state token.

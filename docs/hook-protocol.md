@@ -743,10 +743,10 @@ bracketed reason, a count (`3/5 met`, `3 of 5 criteria met`), or one
 is a claim: `partly met, ready to merge` and `blocked on 2FA and done` are
 claims. A count where every item is met (`5 of 5 met`) is also a
 claim. An overseer ruling that raises a score needs a reason of 20 or
-more characters. An overseer whose usage note shows no tool calls cannot
-change a score; the judge's score stands. Judged paths freeze at goal start
-in `<session id>.paths`; later prompts append paths the contract adds but
-never drop one. Every file an Edit, Write, MultiEdit, or NotebookEdit
+more characters. A missing usage note or zero tool calls blocks the
+overseer report even when every score stays the same. The first judge
+prompt saves `<session id>.paths` even without an owner file. Later prompts
+can add paths. A newer owner file starts a fresh list. Every file an Edit, Write, MultiEdit, or NotebookEdit
 call changed since this goal started must sit under a judged path
 (`goal-state.sh --unjudged`); a changed file left out blocks, and the block
 names it. Files outside a git work tree, ignored by git, gone, or in the

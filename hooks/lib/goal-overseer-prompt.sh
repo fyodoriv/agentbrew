@@ -68,7 +68,7 @@ PATHS="${PATHS#$'\n'}"
 # the contract added since, so a contract edited mid-goal cannot narrow what
 # the overseer checks, and new evidence still reaches it.
 PATHS_FILE="${CONTRACT%.contract.md}.paths"
-if [ "$PATHS_FILE" != "$CONTRACT" ] && [ -s "$PATHS_FILE" ]; then
+if [ "$PATHS_FILE" != "$CONTRACT" ] && [ -s "$PATHS_FILE" ] && [ ! "$OWNER_FILE" -nt "$PATHS_FILE" ]; then
   PATHS="$(printf '%s\n%s\n' "$(<"$PATHS_FILE")" "$PATHS" | awk 'NF && !seen[$0]++')"
 fi
 

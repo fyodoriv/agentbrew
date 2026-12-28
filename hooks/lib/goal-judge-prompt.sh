@@ -134,8 +134,10 @@ PATHS="${PATHS#$'\n'}"
 PATHS_FILE="${CONTRACT%.contract.md}.paths"
 if [ "$PATHS_FILE" != "$CONTRACT" ]; then
   contract_paths="$PATHS"
-  if [ -s "$PATHS_FILE" ]; then
-    PATHS="$(printf '%s\n%s\n' "$(<"$PATHS_FILE")" "$PATHS" | awk 'NF && !seen[$0]++')"
+  saved=""
+  if [ -s "$PATHS_FILE" ] && [ ! "$OWNER_FILE" -nt "$PATHS_FILE" ]; then
+    saved="$(<"$PATHS_FILE")"
+    PATHS="$(printf '%s\n%s\n' "$saved" "$PATHS" | awk 'NF && !seen[$0]++')"
     if [ "$PATHS" != "$contract_paths" ]; then
       printf 'goal-judge-prompt: using frozen judged paths from %s\n' "$PATHS_FILE" >&2
     fi
@@ -143,8 +145,6 @@ if [ "$PATHS_FILE" != "$CONTRACT" ]; then
   if [ ! -s "$PATHS_FILE" ]; then
     sed 's/^- //' <<<"$PATHS" | perl "$LIB/goal-bash-scope.pl" prompt "${CONTRACT%.contract.md}.gitbase" 2>/dev/null || true
   fi
-  saved=""
-  [ ! -f "$PATHS_FILE" ] || { saved="$(<"$PATHS_FILE")"; } 2>/dev/null
   if [ -n "$PATHS" ] && [ "$PATHS" != "$saved" ]; then
     printf '%s\n' "$PATHS" >"$PATHS_FILE.tmp.$$" && mv -f "$PATHS_FILE.tmp.$$" "$PATHS_FILE" || {
       rm -f "$PATHS_FILE.tmp.$$"

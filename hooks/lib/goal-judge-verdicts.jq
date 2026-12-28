@@ -109,12 +109,12 @@ def f($k): "[ \t>*_-]*" + $k + "[*_]*:[*_ \t]*([^\r\n<*_][^\r\n<]*?)[*_ \t]*(?:\
 # The harness appends usage to a foreground result or puts it outside
 # the result in a task notification. Match the entire trailer in either case.
 def overseer_tools:
-  (if contains("<task-notification>") then
+  (if startswith("<task-notification>") then
      split("</result>") | last | capture("^(?<note>\\s*<usage>[\\s\\S]*</usage>)\\s*</task-notification>\\s*\\z").note
    else . end
    | capture("(?:^|\\n)\\s*<usage>\\s*(?:" +
-       "(?:<total_tokens>[0-9]+</total_tokens>\\s*)?<tool_uses>(?<xml>[0-9]+)</tool_uses>(?:\\s*<duration_ms>[0-9]+</duration_ms>)?" +
-       "|(?:total_tokens:[ \\t]*[0-9]+\\s+)?tool_uses:[ \\t]*(?<plain>[0-9]+)(?:\\s+duration_ms:[ \\t]*[0-9]+)?" +
+       "(?:<(?<token>[a-zA-Z0-9_]+_tokens)>[0-9]+</\\k<token>>\\s*)?<tool_uses>(?<xml>[0-9]+)</tool_uses>(?:\\s*<duration_ms>[0-9]+</duration_ms>)?" +
+       "|(?:[a-zA-Z0-9_]+_tokens:[ \\t]*[0-9]+\\s+)?tool_uses:[ \\t]*(?<plain>[0-9]+)(?:\\s+duration_ms:[ \\t]*[0-9]+)?" +
        ")\\s*</usage>\\s*\\z")
    | (.xml // .plain) | select(test("^[1-9][0-9]*$"))) // "0";
 def judge_verdicts:
@@ -294,7 +294,9 @@ else
        | (($aid != "" and ($sent | index($aid)) != null)
           or ($call.name != "" and ($sent | index($call.name)) != null))) as $msg
     | ($outs[$id] // "") as $out
-    | ($out | overseer_tools) as $tools
+    # Use the last message alone. An async launch result precedes the notification.
+    | (([ $notes[] | select(.id == $id) | .text ] | last) // $rtext[$id] // ""
+       | overseer_tools) as $tools
     | (["O", $id, $call.state, $call.model, $call.typeok, (if $msg then "1" else "0" end), $tools, ($call.prompt | @base64)] | @tsv),
       ( ($out | [splits("GOAL-OVERSEER-VERDICT")] | if length > 1 then last else "" end)
         | ( [ scan("(?m)^[ \t>*_-]*Ruling[ \t]+([A-Za-z0-9_.-]+)[*_]*:[*_ \t]*([0-9]+(?:\\.[0-9]+)?)[ \t]*/[ \t]*10[*_ \t]*(?:[-:\u2013\u2014][ \t]*)?([^\n]*)") ][]

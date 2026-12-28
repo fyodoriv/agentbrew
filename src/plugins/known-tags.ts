@@ -8,7 +8,9 @@ import { listPlugins, pluginsRoot } from "./store.js";
 
 // Keep unverified hints outside the signed checkout and lock. Never store a remote URL.
 function hintPath(entry: PluginLockEntry): string {
-  const key = createHash("sha256").update(JSON.stringify([entry.name, entry.source])).digest("hex");
+  const key = createHash("sha256")
+    .update(JSON.stringify([entry.name, entry.source]))
+    .digest("hex");
   return join(pluginsRoot(), `.known-tag-${key}`);
 }
 

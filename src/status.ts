@@ -461,6 +461,10 @@ function printMcpFailingLine(prefix: string, unhealthy: ReturnType<typeof unheal
   );
 }
 
+function printPluginUpdateWarnings(): void {
+  for (const warning of pluginUpdateWarnings()) console.log(`  ${ICON_WARNING} ${chalk.yellow(warning)}`);
+}
+
 function printCliBuildSummary(prefix: string): void {
   for (const item of checkCliBuildDrift()) {
     console.log(`${prefix}CLI build:    ${chalk.red("stale")} ${chalk.dim(item.detail)}`);
@@ -835,7 +839,7 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
   printMcpReadiness();
   printMcpHealthSummary("  ");
   printCliBuildSummary("  ");
-  for (const warning of pluginUpdateWarnings()) console.log(`  ${ICON_WARNING} ${chalk.yellow(warning)}`);
+  printPluginUpdateWarnings();
   for (const item of checkRetiredModsDrift()) {
     console.log(`  Mods:         ${chalk.yellow(item.detail)}`);
   }
@@ -915,7 +919,7 @@ async function statusVerbose(state: NonNullable<ReturnType<typeof requireState>>
   printMcpHealthSummary("  ");
   printMcpHealChurnLines("  ");
   printCliBuildSummary("  ");
-  for (const warning of pluginUpdateWarnings()) console.log(`  ${ICON_WARNING} ${chalk.yellow(warning)}`);
+  printPluginUpdateWarnings();
   for (const item of checkRetiredModsDrift()) {
     console.log(`  Mods:         ${chalk.yellow(item.detail)}`);
   }

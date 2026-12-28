@@ -37,11 +37,11 @@ function answer(over: Record<string, unknown> = {}, file = "pr") {
   writeFileSync(join(dir, `${file}-files`), files.map(({ path }) => JSON.stringify([path, null])).join("\n"));
 }
 
-function run(args: string[], input?: string, entry = script) {
+function run(args: string[], input?: string, entry = script, ids: Record<string, string> = {}) {
   return spawnSync(process.execPath, [entry, ...args], {
     encoding: "utf8",
     input,
-    env: { PATH: `${dir}:/usr/bin:/bin`, HOME: dir, OSS_READINESS_INTERNAL_PATTERN: "made-up-private-name" },
+    env: { PATH: `${dir}:/usr/bin:/bin`, HOME: dir, OSS_READINESS_INTERNAL_PATTERN: "made-up-private-name", ...ids },
   });
 }
 
@@ -784,4 +784,58 @@ it.each([
   setup();
   expect(record("No findings.", []).stderr).toContain(message);
   expect(existsSync(join(dir, "comment"))).toBe(false);
+});
+
+const withSession = (id: string, session?: string, verdict = "approve") => {
+  const made = review(id, { verdict });
+  return { ...made, body: made.body.replace("\nVerdict:", `${session ? `\nSession: ${session}` : ""}\nVerdict:`) };
+};
+const authored = (comments: unknown[], over = {}) =>
+  answer({ body: "## Summary\n\nAuthor session: aaaaaaaaaaaa\n", comments, ...over });
+
+it("refuses an approval from the author's own session, or one that names no session", () => {
+  for (const session of ["aaaaaaaaaaaa", undefined]) {
+    authored([withSession("one", session)]);
+    const result = ready();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("ignored 1 approval from the author's own session or with no session");
+  }
+  authored([withSession("one", "bbbbbbbbbbbb")]);
+  expect(ready()).toMatchObject({ status: 0, stdout: `${head}\n` });
+});
+
+it("counts no own approval toward the two reviews of a risky PR", () => {
+  authored([withSession("one", "aaaaaaaaaaaa"), withSession("two", "bbbbbbbbbbbb")], risky);
+  expect(ready().stderr).toContain("needs two reviews");
+});
+
+it("keeps a changes verdict when the author approves under the same review id", () => {
+  authored([
+    withSession("one", "bbbbbbbbbbbb", "changes"),
+    withSession("one", "aaaaaaaaaaaa"),
+    withSession("two", "cccccccccccc"),
+  ]);
+  expect(ready().stderr).toContain("does not approve");
+});
+
+it("refuses a review of the commit before the last push, also from another session", () => {
+  authored([withSession("one", "bbbbbbbbbbbb")], { headRefOid: "c".repeat(40) });
+  expect(ready().stderr).toContain("no review of the merged head");
+});
+
+it("prints one session id per agent session, and records it", () => {
+  const as = (args: string[], ids: Record<string, string>) => run(args, undefined, script, ids);
+  const author = as(["session"], { CLAUDE_CODE_SESSION_ID: "s1" });
+  expect(author.stdout).toMatch(/^[0-9a-f]{12}\n$/);
+  expect(as(["session"], { CLAUDE_CODE_SESSION_ID: "s2" }).stdout).not.toBe(author.stdout);
+  // A Codex reviewer that a Claude worker started inherits the worker's id.
+  expect(as(["session"], { CLAUDE_CODE_SESSION_ID: "s1", CODEX_THREAD_ID: "t1" }).stdout).not.toBe(author.stdout);
+  expect(as(["session"], {}).status).toBe(1);
+  writeFileSync(join(dir, "findings"), "No findings.");
+  const args = ["record", repo, "42", "--head", head, "--verdict", "approve", "--reviewer", "claude-opus-5-6"];
+  expect(as([...args, "--findings", join(dir, "findings")], { CLAUDE_CODE_SESSION_ID: "s1" }).status).toBe(0);
+  const body = readFileSync(join(dir, "comment"), "utf8");
+  expect(body).toContain(`\nSession: ${author.stdout.trim()}\nVerdict: approve\n`);
+  answer({ body: `Author session: ${author.stdout}`, comments: [{ author: { login: "fyodoriv" }, body }] });
+  expect(ready().stderr).toContain("ignored 1 approval");
 });

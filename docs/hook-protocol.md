@@ -1466,7 +1466,7 @@ agents that run without that sandbox. Bypass once with
 `doc-hygiene` is on by default. After a Write or Edit to a `*.md` file it
 warns, once per edit, about text the edit added:
 
-- a relative link whose target file does not exist;
+- a relative link whose target file or folder does not exist;
 - in a skill, rule, `AGENTS.md` or `CLAUDE.md`: a PR number, a branch name or
   a `## Status` heading (shared-rules "Timeless committed content").
 
@@ -1545,7 +1545,13 @@ file. It catches mistakes, not evasion: a custom wrapper that runs argument
 text, and a start inside an interpreter's heredoc script, can get through.
 
 `start-refused-caught` checks the output for signs that a launch failed,
-such as "lock held" or "already running". It skips standalone `gh run view`,
+such as "lock held" or "already running". A standalone read, printed
+example or launcher help request can quote a refusal. A pipeline is exempt
+only when every stage reads. Quoted search patterns can contain separators.
+For example, `rg 'nohup|setsid' scripts/ship.sh | sort | uniq || true` is a read.
+The hook still checks a launch before a filter or a trailing `|| true`. A launch after
+a read still counts, as does a launcher passing `-- --help` to a child.
+It skips standalone `gh run view`,
 `gh run list`, `gh run watch` and `run test` scripts from npm, pnpm, Yarn
 or Bun. Logs and test names can quote those messages. A command such as
 `gh run list && npm run dev` still gets checked. A tool-activity record
@@ -2241,7 +2247,13 @@ coverage.
   reviewer edits. They still check edits with `--body`, `-b`,
   `--body-file` or `-F`, even when the file cannot be read.
 - `gh-pr-skill-requires-evals` checks `skill-plugins/<plugin>/<skill>/SKILL.md`
-  for every plugin, including `workflow`. New skills must include
+  for every plugin, including `workflow`. It compares with `--base` or `-B`,
+  the current branch's `gh-merge-base` on create, or the PR base from
+  `gh pr view` on edit. It prefers the origin ref over the local branch.
+  If the base is unavailable, it keeps the default branch check.
+  For a chain like `cd folder && gh pr create --base parent`, the parser
+  cannot select `parent`. Run `gh pr` separately from the target directory.
+  New skills must include
   `evals/evals.json` in the same PR. Edits to existing skills without
   eval changes trigger a warning.
 

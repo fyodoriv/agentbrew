@@ -311,6 +311,39 @@ setup_unrelated_pr() {
 }
 
 BODY="$(valid_body)"
+make_tmp
+stack="$LAST_TMP/repo"
+new_repo "$stack"
+write_skill "$stack" inherited
+commit_all "$stack" inherited
+git -C "$stack" branch parent
+setup_unrelated_pr "$stack"
+commit_all "$stack" docs
+run_hook "$stack" "gh pr create --base parent --body docs"
+assert_exit_code "ignore skill inherited from parent" 0 "$LAST_EXIT"
+run_hook "$stack" "cd folder && gh pr create --base parent --body docs"
+assert_exit_code "compound command retains default comparison" 2 "$LAST_EXIT"
+assert_stderr_contains "explain compound base fallback" "Run gh pr separately" "$LAST_STDERR"
+run_hook "$stack" "gh pr create --body 'mentions --base parent'"
+assert_exit_code "body cannot select parent" 2 "$LAST_EXIT"
+run_hook "$stack" "gh pr create --base='parent' --body docs"
+assert_exit_code "quoted base" 0 "$LAST_EXIT"
+git -C "$stack" config branch.feature.gh-merge-base parent
+run_hook "$stack" "gh pr create --body docs"
+assert_exit_code "configured branch base" 0 "$LAST_EXIT"
+git -C "$stack" config --unset branch.feature.gh-merge-base
+mkdir "$LAST_TMP/bin"
+printf '%s\n' '#!/bin/sh' 'test "$*" = "pr view 42 --json baseRefName --jq .baseRefName" && echo parent' >"$LAST_TMP/bin/gh"
+chmod +x "$LAST_TMP/bin/gh"
+run_hook "$stack" "gh pr edit 42 --body docs" PATH="$LAST_TMP/bin:$PATH"
+assert_exit_code "edit uses existing PR base" 0 "$LAST_EXIT"
+write_skill "$stack" added
+commit_all "$stack" added
+run_hook "$stack" "gh pr create -B parent --body docs"
+assert_exit_code "new skill still needs evals" 2 "$LAST_EXIT"
+run_hook "$stack" "gh pr edit 42 --body docs" PATH="$LAST_TMP/bin:$PATH"
+assert_exit_code "edited PR still needs evals" 2 "$LAST_EXIT"
+
 run_case "adds-skill-with-evals" 0 setup_adds_skill_with_assertions_evals "$BODY"
 
 make_tmp

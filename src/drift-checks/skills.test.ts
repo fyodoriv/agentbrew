@@ -6,7 +6,7 @@ import { checkBrokenSymlinks } from "./skills.js";
 
 // Real files under the scratch HOME that vitest.isolated-home.ts sets per test file.
 describe("checkBrokenSymlinks with a symlinked skills folder (#1920)", () => {
-  it("flags only the link that the OS cannot follow", () => {
+  it("flags only a dangling link into a managed source", () => {
     const home = homedir();
     const realSkillsDir = join(home, "dotfiles", "claude", "skills");
     mkdirSync(realSkillsDir, { recursive: true });
@@ -17,11 +17,13 @@ describe("checkBrokenSymlinks with a symlinked skills folder (#1920)", () => {
     symlinkSync(realSkillsDir, join(home, ".claude", "skills"));
     // Relative targets resolve against the real folder, not ~/.claude/skills.
     symlinkSync("../../my-skills/mine", join(realSkillsDir, "mine"));
-    symlinkSync("../../my-skills/gone", join(realSkillsDir, "gone"));
+    symlinkSync("../../my-skills/offline", join(realSkillsDir, "offline"));
+    symlinkSync("../../../.agents/skills/gone", join(realSkillsDir, "gone"));
 
     const details = checkBrokenSymlinks().map((item) => item.detail);
 
     expect(details).toContain("broken symlink: gone");
+    expect(details).not.toContain("broken symlink: offline");
     expect(details).not.toContain("broken symlink: mine");
   });
 });

@@ -575,7 +575,7 @@ describe("checkBrokenSymlinks", () => {
     });
     mockReaddirSync.mockReturnValue(["my-skill"] as unknown as ReturnType<typeof readdirSync>);
     mockLstatSync.mockReturnValue({ isSymbolicLink: () => true } as ReturnType<typeof lstatSync>);
-    mockReadlinkSync.mockReturnValue("/broken/target" as unknown as ReturnType<typeof readlinkSync>);
+    mockReadlinkSync.mockReturnValue(`${homedir()}/.agents/skills/stale` as unknown as ReturnType<typeof readlinkSync>);
 
     const result = checkBrokenSymlinks();
     expect(result.some((d) => d.detail.includes("broken symlink: my-skill"))).toBe(true);
@@ -1449,7 +1449,7 @@ describe("checkBrokenSymlinks — vendor-neutral and IO errors", () => {
     });
     mockReaddirSync.mockReturnValue(["bad-link"] as unknown as ReturnType<typeof readdirSync>);
     mockLstatSync.mockReturnValue({ isSymbolicLink: () => true } as ReturnType<typeof lstatSync>);
-    mockReadlinkSync.mockReturnValue("/nonexistent/target" as unknown as ReturnType<typeof readlinkSync>);
+    mockReadlinkSync.mockReturnValue(`${homedir()}/.agents/skills/stale` as unknown as ReturnType<typeof readlinkSync>);
     mockExistsSync.mockImplementation((p) => {
       const s = String(p);
       if (s === vendorSkills) return true;
@@ -1546,7 +1546,7 @@ describe("checkBrokenSymlinks — skips unreadable entries", () => {
       }
       return { isSymbolicLink: () => true } as ReturnType<typeof lstatSync>;
     });
-    mockReadlinkSync.mockReturnValue("/nowhere" as unknown as ReturnType<typeof readlinkSync>);
+    mockReadlinkSync.mockReturnValue(`${homedir()}/.agents/skills/stale` as unknown as ReturnType<typeof readlinkSync>);
     mockExistsSync.mockImplementation((p) => {
       const s = String(p);
       if (s === vendorSkills) return true;

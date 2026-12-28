@@ -28,6 +28,7 @@ jobs:
       - name: Check the pull request description
         run: node skill-plugins/workflow/pre-register/scripts/check-preregistration.mjs "$GITHUB_EVENT_PATH" --pull-request-event
       - name: Check new or changed tasks
+        if: github.event.action != 'edited' || github.event.changes.base != null || hashFiles('TASKS.md') != ''
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git rev-parse --verify HEAD^2 > /dev/null

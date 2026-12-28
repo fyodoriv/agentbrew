@@ -87,6 +87,12 @@ describe("continuous source sync", () => {
     expect(fixture.run.mock.calls.filter(([bin]) => bin === "osascript")).toHaveLength(0);
   });
 
+  it("gives a sync more time than its single steps take (#3051)", async () => {
+    change(join(process.env.HOME!, ".config/agentbrew/shared-rules.md"));
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(syncRuns()[0]![2].timeout).toBeGreaterThanOrEqual(600_000);
+  });
+
   it("does not sync again when sync writes its bookkeeping", async () => {
     change(join(process.env.HOME!, ".config/agentbrew/shared-rules.md"));
     await vi.advanceTimersByTimeAsync(2500);

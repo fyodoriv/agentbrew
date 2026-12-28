@@ -69,6 +69,16 @@ function homebrewOptNode(execPath: string): string | undefined {
   return match ? `${match[1]}/opt/${match[2]}/bin/node` : undefined;
 }
 
+/** A file in a Homebrew keg by its `opt` path, which `brew upgrade` keeps valid:
+ *  `<prefix>/Cellar/<formula>/<version>/x` becomes `<prefix>/opt/<formula>/x`.
+ *  Another path, or a keg that `opt` does not point at, comes back unchanged. */
+export function stableHomebrewPath(path: string): string {
+  const match = /^(.+)\/Cellar\/([^/]+)\/[^/]+\/(.+)$/u.exec(path);
+  if (!match) return path;
+  const opt = `${match[1]}/opt/${match[2]}/${match[3]}`;
+  return existsSync(opt) && realpathOrSelf(opt) === realpathOrSelf(path) ? opt : path;
+}
+
 /** fnm's default alias for an fnm-installed Node: `<fnm>/node-versions/<v>/installation/bin/node`
  *  becomes `<fnm>/aliases/default/bin/node` (on Windows, `installation\node.exe`).
  *  fnm moves that alias when the default changes. */
@@ -273,7 +283,7 @@ function stableSchedulerCli(cliJs: string): string {
   }
   const runtimeDir = expandHome("~/.local/share/agentbrew-runtimes");
   const runtimeRoot = existsSync(runtimeDir) ? realpathOrSelf(runtimeDir) : runtimeDir;
-  const own = isPerShellPath(cliJs) ? real : cliJs;
+  const own = stableHomebrewPath(isPerShellPath(cliJs) ? real : cliJs);
   if (!real.startsWith(`${runtimeRoot}/`) && !isLinkedWorktree(dirname(dirname(real)))) return own;
   return STABLE_CLI_CANDIDATES().find((candidate) => existsSync(candidate)) ?? own;
 }

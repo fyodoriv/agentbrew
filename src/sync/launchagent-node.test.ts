@@ -49,6 +49,7 @@ import { autoSyncStatus } from "./auto-sync.js";
 import { installLaunchAgent } from "./launchagent.js";
 
 let root: string;
+const vitestEntry = process.argv[1] as string;
 
 function plistPath(): string {
   return join(homedir(), "Library", "LaunchAgents", "com.agentbrew.check.plist");
@@ -73,9 +74,12 @@ beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
   delete process.env.XPC_SERVICE_NAME;
+  // A job whose cli.js is gone is drift, so the installs here need a built entry.
+  process.argv[1] = fakeNode(join(root, "app", "dist", "cli.js"));
 });
 
 afterEach(() => {
+  process.argv[1] = vitestEntry;
   delete process.env.AGENTBREW_NODE_BIN;
   delete process.env.XPC_SERVICE_NAME;
 });
@@ -283,11 +287,7 @@ describe("auto-sync LaunchAgent Node path (#356)", () => {
       mkdirSync(join(root, "homebrew", "opt"), { recursive: true });
       symlinkSync("../Cellar/agentbrew/1.0.0", join(root, "homebrew", "opt", "agentbrew"));
       process.env.AGENTBREW_NODE_BIN = fakeNode(join(root, "bin", "node"));
-      const original = process.argv[1];
       process.argv[1] = cli;
-      onTestFinished(() => {
-        process.argv[1] = original as string;
-      });
 
       await installLaunchAgent();
 

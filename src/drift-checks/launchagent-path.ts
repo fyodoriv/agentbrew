@@ -11,6 +11,7 @@ import {
   launchAgentPathHasRequiredPrefixes,
   resolveDotfilesBinPath,
   resolveSchedulerNode,
+  stableHomebrewPath,
 } from "../sync/scheduler-paths.js";
 import { expandHome } from "../utils.js";
 import { checkUnloadedJobs, type WrittenJob } from "./launchagent-loaded.js";
@@ -142,6 +143,31 @@ function checkPlistNodeDrift(plistPath: string, content: string): DriftItem[] {
   return drift(`${plistPath}: runs ${program}, which a Node upgrade deletes; use ${stable} — run ${fix}`);
 }
 
+/** The Node drift of a plist, or else the drift of the cli.js that Node runs:
+ *  one fix command rewrites both, so one item is enough. */
+function checkPlistProgramDrift(plistPath: string, content: string): DriftItem[] {
+  const node = checkPlistNodeDrift(plistPath, content);
+  return node.length > 0 ? node : checkPlistCliDrift(plistPath, content);
+}
+
+/** A Homebrew install keeps cli.js in a versioned Cellar folder that `brew upgrade` deletes. */
+function checkPlistCliDrift(plistPath: string, content: string): DriftItem[] {
+  const cli = extractPlistProgramArguments(content).find((arg) => isAbsolute(arg) && arg.endsWith("/dist/cli.js"));
+  if (!cli) return [];
+  const stable = existsSync(cli) ? stableHomebrewPath(cli) : undefined;
+  if (stable === cli) return [];
+  const memory = isMemoryPlist(plistPath);
+  const fix = memory ? "agentbrew memory fix" : "agentbrew fix";
+  const why = stable ? `a brew upgrade deletes; use ${stable}` : "no longer exists";
+  return [
+    {
+      agent: "launchagent",
+      type: memory ? "memory-launchagent" : "launchagent",
+      detail: `${plistPath}: runs ${cli}, which ${why} — run ${fix}`,
+    },
+  ];
+}
+
 /**
  * The nightly memory job writes stage markers only when its plist sets the
  * trace (#1089). A plist written before the trace existed stays silent until
@@ -224,7 +250,7 @@ export function checkLaunchAgentPathDrift(unknownJobs?: string[]): DriftItem[] {
       });
     }
 
-    items.push(...checkPlistNodeDrift(plistPath, content));
+    items.push(...checkPlistProgramDrift(plistPath, content));
     items.push(...checkMaintainTraceDrift(plistPath, content));
 
     if (!plistHasLocale(content)) {

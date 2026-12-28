@@ -10,6 +10,10 @@ import sqlite3
 import subprocess
 
 
+# G11: a chat with no outcome is open while its last event is newer than this.
+OPEN_FOR = timedelta(hours=6)
+
+
 def session_exits(path, since_ms=None):
     """Return ({call id: exit class}, unowned command count, exit codes) for one Codex session file.
 
@@ -89,14 +93,19 @@ def read_session_files(db, since, events):
     return unowned
 
 
-def g11(db, since, events):
+def g11(db, since, events, now):
     clock = "s.ended_at" if events else "s.started_at"
-    volume, abandoned, classified = db.execute(f"""
+    # A chat with no outcome and a recent last event is open, not an unknown ending.
+    idle_from = (now - OPEN_FOR).isoformat(timespec="milliseconds")
+    volume, abandoned, classified, still_open = db.execute(f"""
         select count(*), coalesce(sum(outcome = 'abandoned'), 0),
-               coalesce(sum(outcome in ('completed', 'errored')), 0)
+               coalesce(sum(outcome in ('completed', 'errored')), 0),
+               coalesce(sum(coalesce(outcome, '') not in ('completed', 'errored', 'abandoned')
+                 and julianday(s.ended_at) > julianday(?)), 0)
         from sessions s
         where agent = 'claude' and {clock} >= ?
-    """, (since,)).fetchone()
+    """, (idle_from, since)).fetchone()
+    volume -= still_open
     # Do not infer a local command from an untyped user row after a compaction.
     rows = db.execute(f"""
         select s.id, case
@@ -137,7 +146,7 @@ def g11(db, since, events):
                 break
     known = classified + known_abandoned
     return {"volume": volume, "known": known, "not_known": volume - known,
-            "viewer_abandoned": abandoned, "abandoned_not_known": abandoned - known_abandoned,
+            "open": still_open, "viewer_abandoned": abandoned, "abandoned_not_known": abandoned - known_abandoned,
             "terminal_compact": compact, "terminal_local_command": local, "viewer_misses": compact + local}
 
 
@@ -266,6 +275,8 @@ def main():
     parser.add_argument("gap", choices=("G11", "G19"))
     parser.add_argument("--since", type=cutoff, default=datetime.now(timezone.utc) - timedelta(days=14))
     parser.add_argument("--events", action="store_true", help="Use Claude end times and Codex result times.")
+    parser.add_argument("--now", type=cutoff, default=datetime.now(timezone.utc),
+                        help="The time that decides which Claude chats are open.")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--details", action="store_true", help="Print separate evidence counts (the default).")
     output.add_argument("--for-gap", action="store_true", help="Print the gap table's count and volume.")
@@ -279,7 +290,8 @@ def main():
             fresh, = db.execute("select julianday('now') - julianday(max(started_at)) between 0 and 1 from sessions").fetchone()
             if not fresh:
                 return 1
-            counts = (g11 if args.gap == "G11" else g19)(db, since, args.events)
+            counts = (g11(db, since, args.events, args.now) if args.gap == "G11"
+                      else g19(db, since, args.events))
     except (OSError, sqlite3.Error):
         parser.exit(1, "viewer-outcomes: cannot read the local AgentsView archive.\n")
     if not args.for_gap:

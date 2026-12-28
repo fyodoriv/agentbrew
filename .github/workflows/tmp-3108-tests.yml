@@ -1,0 +1,23 @@
+name: tmp 3108 tests
+on:
+  push:
+    branches: [fix/agentfile-edit-keeps-content]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - name: Changed suites
+        run: npx vitest run src/agentfile-lock src/init.test src/commands/cli-core
+      - name: Red without the repair
+        run: |
+          git checkout HEAD~2 -- src/init.ts src/commands/cli-core.ts
+          if npx vitest run src/agentfile-lock; then exit 1; fi

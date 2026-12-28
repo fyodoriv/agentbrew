@@ -170,8 +170,9 @@ function reloadLaunchAgentPlist(plistPath: string): boolean {
  * node + dotfiles/bin prefixes or that sets no locale. Skips
  * com.agentbrew.check — installLaunchAgent rewrites that plist wholesale.
  */
-export async function repairAgentbrewLaunchAgentPaths(): Promise<number> {
-  if (process.platform !== "darwin") return 0;
+export async function repairAgentbrewLaunchAgentPaths(): Promise<{ repaired: number; failed: string[] }> {
+  const failed: string[] = [];
+  if (process.platform !== "darwin") return { repaired: 0, failed };
 
   const home = expandHome("~");
   const checkPlist = getLaunchAgentPath();
@@ -199,15 +200,14 @@ export async function repairAgentbrewLaunchAgentPaths(): Promise<number> {
 
     writeFileAtomicSync(plistPath, updated, "utf-8");
     if (!reloadLaunchAgentPlist(plistPath)) {
-      console.error(chalk.yellow(`Rewrote ${plistPath}, but the job could not be loaded.`));
-      console.log(`  Load manually: launchctl load "${plistPath}"`);
+      failed.push(plistPath);
       continue;
     }
     repaired++;
     console.log(`${ICON_SUCCESS} Repaired environment in ${plistPath}`);
   }
 
-  return repaired;
+  return { repaired, failed };
 }
 
 /** Install the macOS LaunchAgent that runs drift repair every 30 minutes. */

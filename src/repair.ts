@@ -228,12 +228,17 @@ async function runFix(started: number): Promise<void> {
   // "fixed" by the diff below. See sync-idempotent-and-complete issue 4.
   await step("hooks", () => syncHooks({ quiet: true }));
   await step("models", () => syncModels({ quiet: true }));
+  let unloaded: string[] = [];
   if (process.platform === "darwin" && checkLaunchAgentPathDrift().length > 0) {
     await step("launchagent", async () => {
       try {
         // The check job itself only when the user wants it; the other agentbrew jobs always.
         if (!autoRepairOptedOut(state)) await installLaunchAgent();
-        await repairAgentbrewLaunchAgentPaths();
+        unloaded = (await repairAgentbrewLaunchAgentPaths()).failed;
+        for (const plist of unloaded) {
+          const message = `${plist}: rewritten, but the job did not load. Run: launchctl load "${plist}"`;
+          repairErrors.add(new SyncError("launchagent", message));
+        }
       } catch (e) {
         logSkipped("repair/installLaunchAgent", e);
       }
@@ -283,7 +288,12 @@ async function runFix(started: number): Promise<void> {
 
   // Log what was repaired (drift that existed before but not after)
   const remainingKeys = new Set(remainingItems.map((d) => `${d.agent}:${d.type}:${d.detail}`));
-  const repairedDrift = driftBefore.filter((d) => !remainingKeys.has(`${d.agent}:${d.type}:${d.detail}`));
+  // A job that did not load is not fixed, although its rewritten plist passes the drift check.
+  const repairedDrift = driftBefore.filter(
+    (d) =>
+      !remainingKeys.has(`${d.agent}:${d.type}:${d.detail}`) &&
+      !unloaded.some((plist) => d.detail.startsWith(`${plist}:`)),
+  );
   const repaired: RepairAction[] = repairedDrift.map((d) => ({ type: d.type, agent: d.agent, detail: d.detail }));
   saveRepairLog(repaired);
   recordEvent({

@@ -1512,6 +1512,10 @@ substitutions, and a heredoc or pipe that feeds a shell, also one that `su`,
 and then runs. When the script name is a variable, a glob or a pipe, a text
 file such as `body.md` counts only if the call can be seen to pick it.
 
+A quoted `&` is also text for `git mv`, `git rm`, `git config user.name` or
+`user.email`, and `git clone` of an `http(s)` URL. Other `git config` keys,
+and `git clone` with `-u` or `--upload-pack`, stay blocked.
+
 A quoted PR title and a heredoc written to a PR body file can contain
 a prose ampersand. The hook accepts `--repo` or `-R` before or after
 `pr create`. It still checks programs named by `git fetch --upload-pack`

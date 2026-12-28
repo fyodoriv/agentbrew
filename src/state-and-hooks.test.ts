@@ -7,6 +7,9 @@ import { createStateManager } from "./core/state-manager.js";
 import { defaultState, getStatePath, stateModuleDiskIO } from "./state.js";
 import type { Source } from "./types.js";
 
+const CLI_SPAWN_TIMEOUT_MS = 15_000;
+const CLI_TEST_TIMEOUT_MS = CLI_SPAWN_TIMEOUT_MS + 5_000;
+
 function source(url: string): Source {
   return { url, type: "local", addedAt: "2026-01-01", skillsInstalled: [], availableItems: [] };
 }
@@ -112,12 +115,12 @@ it.each([
   const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", ...args], {
     env: { HOME: home, PATH: home, AGENTBREW_EVENTS: "0", DO_NOT_TRACK: "1" },
     encoding: "utf8",
-    timeout: 15000,
+    timeout: CLI_SPAWN_TIMEOUT_MS,
   });
   expect(result.error).toBeUndefined();
   if (args.includes("--ci")) expect(result.status).toBe(1);
   expect(result.stdout + result.stderr).toContain("brew install jq");
-}, 20000);
+}, CLI_TEST_TIMEOUT_MS);
 
 it.each([
   ["selectors-pure", "PreToolUse", 2],

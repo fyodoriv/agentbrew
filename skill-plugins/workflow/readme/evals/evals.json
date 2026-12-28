@@ -189,7 +189,8 @@
       "expected_output": "Finds out what the feature does from the code or asks, and invents no command or format.",
       "expectations": [
         "Reads the code or asks what the export does before writing about it",
-        "Does not invent a command name, flag or file format"
+        "Does not invent a command name, flag or file format",
+        "Says what it could not find in the code, or asks one question about it"
       ]
     },
     {

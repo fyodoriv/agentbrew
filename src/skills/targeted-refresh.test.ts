@@ -2,6 +2,7 @@ import { fork, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -112,7 +113,7 @@ function refreshHome() {
     expect(realpathSync(link)).toBe(realpathSync(target));
     return { ...result, content: readFileSync(join(link, "SKILL.md"), "utf8") };
   };
-  return { home, config, source, target, run, seed, owner, write, git, command };
+  return { home, config, source, target, state, run, seed, owner, write, git, command };
 }
 
 describe("install sample --refresh", () => {
@@ -154,16 +155,32 @@ describe("install sample --refresh", () => {
     },
     STATE_CASE_TIMEOUT_MS,
   );
-  it(
-    "keeps ordinary commands available during recovery",
-    () => {
+  it.each(["skill-writer.lock", "refresh-pending", "mode 0775"])(
+    "ordinary sync deploys with %s",
+    (condition) => {
       const f = refreshHome();
       try {
-        mkdirSync(join(f.config, "refresh-pending"), { mode: 0o700 });
-        const result = f.command("config", "--json");
+        const skillsDir = join(f.home, ".kiro", "skills");
+        mkdirSync(skillsDir, { recursive: true });
+        const fixture = join(f.home, "fixtures");
+        f.write(fixture, "example-skill", "---\nname: example-skill\ndescription: Example skill\n---\ncontent");
+        writeFileSync(
+          f.state,
+          JSON.stringify({
+            schemaVersion: 1,
+            catalogVersion: "0.1.0",
+            agents: [{ name: "kiro", detected: true, skillsDir }],
+            skillSourceDirs: [{ label: "fixture", path: fixture }],
+          }),
+        );
+        if (condition === "mode 0775") chmodSync(f.config, 0o775);
+        else mkdirSync(join(f.config, condition), { mode: 0o700 });
+        const result = f.command("sync", "--only", "skills", "--sequential", "--no-recommended");
         expect(result.status, result.stderr).toBe(0);
-        expect(f.command("remove", "sample", "--yes").stderr).toContain("--recover-refresh");
-        expect(readFileSync(join(f.target, "SKILL.md"), "utf8")).toBe("old");
+        expect(realpathSync(join(skillsDir, "example-skill"))).toBe(join(fixture, "example-skill"));
+        const warnings = result.stderr.split("\n").filter((line) => line.includes("--recover-refresh"));
+        expect(warnings).toHaveLength(condition === "refresh-pending" ? 1 : 0);
+        if (condition !== "mode 0775") expect(readdirSync(f.config)).toContain(condition);
       } finally {
         rmSync(f.home, { recursive: true, force: true });
       }
@@ -195,7 +212,7 @@ describe("install sample --refresh", () => {
     }
   }, 60000);
   it(
-    "refuses a concurrent skill writer before publication",
+    "reports the full path of a busy refresh lock",
     () => {
       const f = refreshHome();
       try {
@@ -203,6 +220,7 @@ describe("install sample --refresh", () => {
         const result = f.run();
         expect(result.status).toBe(1);
         expect(result.stderr).toContain("retry");
+        expect(result.stderr).toContain(join(f.config, "skill-writer.lock"));
         expect(result.content).toBe("old");
         expect(readdirSync(f.config)).not.toContain("refresh-pending");
       } finally {

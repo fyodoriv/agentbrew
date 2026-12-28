@@ -369,8 +369,12 @@ retry, a hook skips its check with no error. When both attempts fail this
 way, `json_get` prints a `json_get ERROR` line to stderr and returns the
 `jq` exit status, never a false empty value. `json_get_default` and
 `json_has` pass that status on. To test this, override `hook_jq`
-after you source `stdin-json.sh`. Do not use a fake `jq` on `PATH`: the
-bootstrap picks `jq` again.
+after you source `stdin-json.sh`. The endpoint bootstrap reuses absolute
+executable paths in `DOTFILES_JQ`, `DOTFILES_FIND`, `DOTFILES_PYTHON3` and
+`DOTFILES_PYTHON3_13`. The jq path must end in `/jq`.
+When logging loads it again in the same shell,
+it skips setup if PATH is unchanged and all those programs still exist.
+An exported marker alone cannot skip setup.
 The managed command hook default is 15 seconds. Codex SessionEnd and
 Interrupt keep their three-second limit.
 

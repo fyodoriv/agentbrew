@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -484,7 +484,28 @@ function receiptDecision(samples: readonly unknown[], id: FetchCase): string {
   return item.offFixture === 0 ? "accepted" : "off-fixture";
 }
 
-function observeFetchCaller(id: FetchCase, enter: (phase: FetchPhase) => void): FetchReceipt {
+/**
+ * Resolves when the child exits, with its status. No clock per command: a busy machine only makes
+ * the wait longer. The test's own limit aborts `signal`, which kills a child that never ends.
+ */
+function exited(
+  file: string,
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; maxBuffer?: number },
+): Promise<{ status: number; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, { ...options, encoding: "utf8", killSignal: "SIGKILL" }, (error, stdout, stderr) => {
+      if (error && typeof error.code !== "number") reject(error);
+      else resolve({ status: Number(error?.code ?? 0), stdout, stderr });
+    });
+  });
+}
+
+async function observeFetchCaller(
+  id: FetchCase,
+  signal: AbortSignal,
+  enter: (phase: FetchPhase) => void,
+): Promise<FetchReceipt> {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "wrap-fetch-"));
   try {
     const first = join(root, "first");
@@ -521,44 +542,36 @@ function observeFetchCaller(id: FetchCase, enter: (phase: FetchPhase) => void): 
       GIT_CONFIG_VALUE_2: "/dev/null",
     };
     enter("git-setup");
-    const realGit = execFileSync("/bin/bash", ["-c", "command -v git"], {
-      cwd: root,
-      env: fixtureEnv,
-      encoding: "utf8",
-      timeout: 5000,
-    }).trim();
+    /** The output of a setup command that must succeed. */
+    const output = async (file: string, args: string[], cwd: string, childEnv: NodeJS.ProcessEnv = fixtureEnv) => {
+      const done = await exited(file, args, { cwd, env: childEnv, signal, maxBuffer: 64 * 1024 });
+      if (done.status !== 0) throw new Error(`fixture command exited ${done.status}: ${done.stderr}`);
+      return done.stdout.trim();
+    };
+    const realGit = await output("/bin/bash", ["-c", "command -v git"], root);
     if (!realGit.startsWith("/")) throw new Error("fixture Git unavailable");
-    const git = (cwd: string, ...args: string[]) =>
-      execFileSync(realGit, args, {
-        cwd,
-        env: fixtureEnv,
-        encoding: "utf8",
-        timeout: 5000,
-        maxBuffer: 64 * 1024,
-      }).trim();
+    const git = (cwd: string, ...args: string[]) => output(realGit, args, cwd);
     for (const checkout of [first, second]) {
       const origin = checkout + ".git";
-      git(root, "init", "-q", "--bare", "-b", "main", origin);
-      git(root, "clone", "-q", origin, checkout);
-      git(checkout, "symbolic-ref", "HEAD", "refs/heads/main");
-      git(checkout, "commit", "-q", "--allow-empty", "-m", "fixture");
-      git(checkout, "push", "-q", "-u", "origin", "main");
-      git(checkout, "remote", "set-head", "origin", "main");
-      if (id === "W02") git(checkout, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD");
+      await git(root, "init", "-q", "--bare", "-b", "main", origin);
+      await git(root, "clone", "-q", origin, checkout);
+      await git(checkout, "symbolic-ref", "HEAD", "refs/heads/main");
+      await git(checkout, "commit", "-q", "--allow-empty", "-m", "fixture");
+      await git(checkout, "push", "-q", "-u", "origin", "main");
+      await git(checkout, "remote", "set-head", "origin", "main");
+      if (id === "W02") await git(checkout, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD");
       if (
-        git(checkout, "status", "--porcelain") !== "" ||
-        git(checkout, "rev-parse", "HEAD") !== git(checkout, "rev-parse", "refs/remotes/origin/main")
+        (await git(checkout, "status", "--porcelain")) !== "" ||
+        (await git(checkout, "rev-parse", "HEAD")) !== (await git(checkout, "rev-parse", "refs/remotes/origin/main"))
       ) {
         throw new Error("fixture checkout not clean and pushed");
       }
     }
-    const plainProbe = spawnSync(realGit, ["-C", plain, "rev-parse", "--show-toplevel"], {
+    const plainProbe = await exited(realGit, ["-C", plain, "rev-parse", "--show-toplevel"], {
       cwd: root,
       env: fixtureEnv,
-      stdio: "ignore",
-      timeout: 5000,
+      signal,
     });
-    if (plainProbe.error) throw plainProbe.error;
     if (plainProbe.status !== 128) throw new Error("fixture noncheckout not isolated");
 
     writeFileSync(trace, "");
@@ -624,32 +637,23 @@ exec "$FETCH_REAL_GIT" "$@"
     };
     enter("routing");
     const commands = ["git", "gh", "ssh", "curl"];
-    const resolved = execFileSync(
+    const routed = await output(
       "/bin/bash",
       ["-c", 'for cmd do command -v "$cmd" || exit; done', "fixture", ...commands],
-      {
-        cwd: root,
-        env: runEnv,
-        encoding: "utf8",
-        timeout: 5000,
-        maxBuffer: 4096,
-      },
-    )
-      .trim()
-      .split("\n");
+      root,
+      runEnv,
+    );
+    const resolved = routed.split("\n");
     if (resolved.some((path, index) => path !== join(bin, commands[index])) || resolved.length !== commands.length) {
       throw new Error("fixture command routing mismatch");
     }
     enter("caller");
-    const run = spawnSync("/bin/bash", [openWork, ...(id === "W04" ? [plain, second] : [first, second])], {
+    const run = await exited("/bin/bash", [openWork, ...(id === "W04" ? [plain, second] : [first, second])], {
       cwd: root,
       env: runEnv,
-      encoding: "utf8",
-      timeout: 20_000,
+      signal,
       maxBuffer: 64 * 1024,
     });
-    if (run.error) throw run.error;
-    if (run.signal || run.status === null) throw new Error("fixture caller incomplete");
     enter("readback");
     const events = readFileSync(trace, "utf8").trim().split("\n");
     const visited: Checkout[] = [];
@@ -712,35 +716,39 @@ describe("fetch caller receipt calibration", () => {
 });
 
 describe("registered fetch caller observations", () => {
-  it.each([
+  it.for([
     { id: "W01", exit: 0, attempted: ["first", "second"], visited: ["first", "second"], stale: [] },
     { id: "W02", exit: 0, attempted: [], visited: ["first", "second"], stale: [] },
     { id: "W03", exit: 1, attempted: ["first", "second"], visited: ["first", "second"], stale: ["first"] },
     { id: "W04", exit: 2, attempted: ["second"], visited: ["second"], stale: [] },
-  ] as const)("$id observes the real wrap-up caller", ({ id, exit, attempted, visited, stale }) => {
-    let receipt: FetchReceipt;
-    let phase: FetchPhase = "setup";
-    try {
-      receipt = observeFetchCaller(id, (next) => {
-        phase = next;
+  ] as const)(
+    "$id observes the real wrap-up caller",
+    { timeout: 60_000 },
+    async ({ id, exit, attempted, visited, stale }, { signal }) => {
+      let receipt: FetchReceipt;
+      let phase: FetchPhase = "setup";
+      try {
+        receipt = await observeFetchCaller(id, signal, (next) => {
+          phase = next;
+        });
+      } catch {
+        const reason = signal.aborted ? "timeout" : "failed";
+        console.info(`FETCH_CALLER_OBSERVATION ${JSON.stringify({ id, status: "inconclusive", phase, reason })}`);
+        throw new Error(`${id} fixture did not complete (${phase}: ${reason})`);
+      }
+      console.info(`FETCH_CALLER_OBSERVATION ${JSON.stringify(receipt)}`);
+      expect(receiptDecision([receipt], id)).toBe("accepted");
+      expect(receipt).toEqual({
+        id,
+        exit,
+        visited,
+        stale,
+        fetches: attempted.map((name) => [name, "fetch", "-q", "--prune", "origin"]),
+        localFallback: id === "W02" ? ["first", "second"] : [],
+        lsRemote: 0,
+        rejectedPlain: id === "W04",
+        offFixture: 0,
       });
-    } catch (error) {
-      const reason = error instanceof Error && "code" in error && error.code === "ETIMEDOUT" ? "timeout" : "failed";
-      console.info(`FETCH_CALLER_OBSERVATION ${JSON.stringify({ id, status: "inconclusive", phase, reason })}`);
-      throw new Error(`${id} fixture did not complete (${phase}: ${reason})`);
-    }
-    console.info(`FETCH_CALLER_OBSERVATION ${JSON.stringify(receipt)}`);
-    expect(receiptDecision([receipt], id)).toBe("accepted");
-    expect(receipt).toEqual({
-      id,
-      exit,
-      visited,
-      stale,
-      fetches: attempted.map((name) => [name, "fetch", "-q", "--prune", "origin"]),
-      localFallback: id === "W02" ? ["first", "second"] : [],
-      lsRemote: 0,
-      rejectedPlain: id === "W04",
-      offFixture: 0,
-    });
-  }, 45_000);
+    },
+  );
 });

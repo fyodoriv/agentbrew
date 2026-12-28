@@ -116,6 +116,32 @@ upstream_feedback() {
 
 no_fill_markers() { ! grep -rIl --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=target --exclude-dir=dist --exclude-dir=.metrics -w 'FILL' . ; }
 
+# The task backend comes from the helper that `agentbrew sync` installs: it runs the
+# same resolver as detect-task-backend, so this script reads no declaration itself.
+tasks_label="[tasks] task backend declared (Agentfile.yaml, .agents/tasks.config.yaml or TASKS.md)"
+tasks_result=false
+helper="${HOME:-}/.config/agentbrew/scripts/load-project-context.sh"
+backend=""
+backend_rc=3
+# An older helper has no such option, so do not call it.
+if grep -q -- '--declared-task-backend' "$helper" 2>/dev/null; then
+  backend="$(bash "$helper" --declared-task-backend "$dir" 2>&1)"
+  backend_rc=$?
+  backend="${backend##*$'\n'}" # A parse warning comes first.
+fi
+case "$backend_rc:$backend" in
+  0:github-issues | 0:jira | 0:tasks-md) tasks_result=true ;;
+  0:none) [ ! -e "$dir/TASKS.md" ] || tasks_result=true ;;
+  2:?*) tasks_label="[tasks] task backend: $backend" ;;
+  *)
+    if (cd "$dir" && has_any TASKS.md .agents/tasks.config.yaml); then
+      tasks_result=true
+    else
+      tasks_label="$tasks_label; run agentbrew sync so an Agentfile.yaml declaration can be read"
+    fi
+    ;;
+esac
+
 # Common: every profile. Each label starts with the required area it proves.
 check "[agents] AGENTS.md exists and is under 10000 bytes" agents_small
 check "[agents] AGENTS.md has the baseline sections in order" agents_sections_in_order
@@ -141,7 +167,7 @@ check "[actions] every action runs in the web UI and through an agent: the READM
 check "[checkup] scripts/checkup.sh lists open PRs and branches first" sh -c 'grep -qE "open-work|gh pr list" scripts/checkup.sh'
 check "[caching] check.sh skips unchanged steps by input hash (NO_CACHE=1 forces a full run)" \
   sh -c 'grep -q "NO_CACHE" scripts/check.sh && grep -q "cache" scripts/check.sh'
-check "[tasks] task backend declared (TASKS.md or .agents/tasks.config.yaml)" has_any TASKS.md .agents/tasks.config.yaml
+check "$tasks_label" "$tasks_result"
 check "[decisions] docs/decisions/ holds an ADR" sh -c 'ls docs/decisions/*.md >/dev/null 2>&1'
 check "[agents] Agentfile.yaml declares agent dependencies" test -f Agentfile.yaml
 check "[secrets] .gitignore ignores .env and .metrics/" sh -c 'grep -qE "^/?\.env" .gitignore && grep -qE "^/?\.metrics" .gitignore'

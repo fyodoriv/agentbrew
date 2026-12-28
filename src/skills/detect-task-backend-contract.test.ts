@@ -150,7 +150,7 @@ describe("detect-task-backend skill contract", () => {
       'hide bad config as "missing"',
       "const agentfilePath = join(repoPath, name);",
       'const tasksConfigPath = join(repoPath, ".agents", "tasks.config.yaml");',
-      "return { backend: DEFAULT_BACKEND };",
+      "return declaredTaskBackend(repoPath) ?? { backend: DEFAULT_BACKEND };",
     ]);
     rejectTerms(resolverSource, [".tasksmd.json"]);
   });

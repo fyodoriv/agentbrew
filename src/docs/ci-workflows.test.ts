@@ -111,12 +111,14 @@ describe("hosted workflows", () => {
     expect(text).toContain("bash scripts/check-task-predictions.sh HEAD^1");
   });
 
-  it("checks changed tasks once per push and still validates edited predictions", () => {
+  it("checks the description even on title edits and skips only redundant task checks", () => {
     const text = workflows.find((workflow) => workflow.name === "preregistration.yml")?.text ?? "";
-    expect(text).toContain(
-      "&& (github.event.action != 'edited' || github.event.changes.body != null || github.event.changes.base != null)",
+    const { jobs } = load(text) as {
+      jobs: { preregistration: { if: string; steps: { name: string; if?: string }[] } };
+    };
+    expect(jobs.preregistration.if).toBe(
+      "github.event.pull_request.state != 'closed' && (github.event.pull_request.state == 'open' || github.ref != 'refs/heads/main')",
     );
-    const { jobs } = load(text) as { jobs: { preregistration: { steps: { name: string; if?: string }[] } } };
     const steps = jobs.preregistration.steps;
     expect(steps.find((step) => step.name === "Check new or changed tasks")?.if).toBe(
       "github.event.action != 'edited' || github.event.changes.base != null || hashFiles('TASKS.md') != ''",

@@ -16,6 +16,12 @@ check "help for a launch" 0 "worker start --help" "already running" false
 check "forwarded help still launches" 2 "npm run dev -- --help" "already running" false
 check "launch refused" 2 "worker start" "already running" false
 check "print a launcher" 0 "bat scripts/ship.sh" "already running" false
+check "search then head" 0 "rg -n 'nohup' scripts/ship.sh | head" "already running" false
+check "cat then head" 0 "cat scripts/ship.sh | head -50" "already running" false
+check "revision then sed" 0 "git show HEAD:scripts/ship.sh | sed -n 1,80p" "already running" false
+check "launch in pipeline" 2 "cat notes | scripts/ship.sh | head" "already running" false
+check "launch before head" 2 "scripts/ship.sh | head" "already running" false
+check "substitution in reader" 2 "cat notes | head -n \$(scripts/ship.sh)" "already running" false
 check "launch after printing" 2 "cat notes && scripts/ship.sh" "already running" false
 check "quoted example" 0 "echo 'npm run dev'" "already running" false
 check "dev refusal caught" 2 "npm run dev" "already running" false

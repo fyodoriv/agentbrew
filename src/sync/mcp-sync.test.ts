@@ -66,6 +66,7 @@ vi.mock("./mcp-delegate.js", () => ({
   delegateMcpNew: vi.fn(() => ({ ok: false })),
   isMcpmAvailable: vi.fn(() => true),
   listMcpmServerNames: vi.fn(() => new Set()),
+  readMcpmServers: vi.fn(() => []),
   mcpServerConfigEquals: vi.fn((left, right) => JSON.stringify(left) === JSON.stringify(right)),
   readMcpmServer: vi.fn(() => undefined),
 }));
@@ -1233,6 +1234,23 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     const calls = (console.log as ReturnType<typeof vi.fn>).mock.calls.flat().join(" ");
     expect(calls).toContain("mcpm not found");
     expect(calls).not.toContain("mcpm-managed");
+  });
+
+  it("does not write a variable a client cannot fill, and keeps that client's entry on prune", async () => {
+    const own = { command: "npx", args: ["typed-fixture"] };
+    const desktopPath = (path: unknown) => String(path).includes("claude_desktop_config");
+    mockReadFileSync.mockImplementation(
+      (path) => configFiles[String(path)] ?? JSON.stringify({ mcpServers: desktopPath(path) ? { needs: own } : {} }),
+    );
+    const state = claudeOnly([makeServer({ name: "needs", args: ["--dir", "${FIXTURE_DIR}"] })]);
+    state.agents.push(makeMcpAgentDef("claude-desktop"));
+    mockLoadState.mockReturnValue(state);
+
+    await syncMcpServers({ prune: true });
+
+    const desktop = mockWriteFileSync.mock.calls.filter((call) => desktopPath(call[0]));
+    for (const call of desktop) expect(JSON.parse(String(call[1])).mcpServers.needs).toEqual(own);
+    expect(mockWriteFileSync.mock.calls.some((call) => String(call[0]).includes(".claude.json"))).toBe(true);
   });
 
   it("still skips read-only yaml intersection clients (goose)", () => {

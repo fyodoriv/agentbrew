@@ -16,6 +16,7 @@ import type { Manifest } from "../manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
 import { getAdapter, OpenCodeAdapter, orcaCodexMcpAdapter, planCodexRemoteUpdate } from "../mcp/adapters.js";
 import { type CatalogPinSweepOptions, sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
+import { canSetUpDirectly, mcpSetupRoute } from "../mcp/direct-setup.js";
 import {
   type EndpointRepairFileResult,
   type EndpointRepairKind,
@@ -28,6 +29,7 @@ import { computeMcpmBridgeFingerprint } from "../mcp/mcpm-bridge-fingerprint.js"
 import {
   BROKEN_MCPM_REGISTRY_SERVERS,
   MCPM_PREFIX,
+  mcpmBareName,
   reconcileIntersectionClientEntries,
   sweepMcpmHygiene,
   uninstallBrokenMcpmRegistryServers,
@@ -60,6 +62,7 @@ import {
   mcpServerConfigEquals,
   readMcpmServer,
 } from "./mcp-delegate.js";
+import { blockedForNativeSync, handOverDirectServers } from "./mcp-handover.js";
 import { getOrcaMcpHomes, readOrcaBotTools, selectOrcaMcpServers } from "./orca-codex-homes.js";
 
 /**
@@ -170,11 +173,13 @@ export function verifyMcpServerPublication(server: McpServer, stateAgents: Agent
   const delegated = mcpmAvailable ? getMcpmIntersectionAgents(stateAgents) : [];
   let checkedTargets = 0;
   let failedTargets = 0;
-  if (delegated.length > 0) {
+  const direct = !requiresNativeHttpTransport(server) && mcpSetupRoute(server) === "direct";
+  const readers = direct ? delegated.filter((agent) => canSetUpDirectly(server, agent.name)) : delegated;
+  if (delegated.length > 0 && !direct) {
     checkedTargets++;
     if (!mcpServerConfigEquals(server, readMcpmServer(server.name))) failedTargets++;
   }
-  for (const agent of [...native, ...delegated]) {
+  for (const agent of [...native, ...readers]) {
     checkedTargets++;
     try {
       if (!publicationTargetMatches(server, agent)) failedTargets++;
@@ -1046,6 +1051,7 @@ function fanOutMcpWrites(
 ): ReturnType<typeof syncSingleAgent>[] {
   const { dryRun, prune, managedNames, mcpmAvailable, manifest, warn } = options;
   const nativeOnly = servers.filter(requiresNativeHttpTransport);
+  const direct = servers.filter((server) => !requiresNativeHttpTransport(server) && mcpSetupRoute(server) === "direct");
   const stdioServers = servers.filter((server) => !requiresNativeHttpTransport(server));
   const memory = servers.find(isManagedMemoryServer);
   const pruneCodexMemory =
@@ -1053,17 +1059,25 @@ function fanOutMcpWrites(
     managedNames.has(MEMORY_MANAGED_SERVER_NAME) &&
     !servers.some((server) => server.name === MEMORY_MANAGED_SERVER_NAME);
   const nativeHttpTargets = mcpmAvailable ? getNativeHttpTargetAgents(stateAgents) : [];
+  const refused = blockedForNativeSync(mcpmAvailable ? [] : targetAgents, direct, warn);
   return [
     // Stdio-only clients cannot load remote servers (see `STDIO_ONLY_MCP_AGENTS`).
-    ...targetAgents.map((agent) =>
-      syncSingleAgent(agent, STDIO_ONLY_MCP_AGENTS.has(agent.name) ? stdioServers : servers, {
-        dryRun,
-        prune,
-        managedNames,
-        manifest,
-        warn,
-      }),
-    ),
+    ...targetAgents.map((agent) => {
+      const skip = refused.get(agent.name);
+      const offered = STDIO_ONLY_MCP_AGENTS.has(agent.name) ? stdioServers : servers;
+      return syncSingleAgent(
+        agent,
+        offered.filter((server) => !skip?.has(server.name)),
+        {
+          dryRun,
+          prune,
+          managedNames,
+          manifest,
+          warn,
+          canPrune: (name) => !skip?.has(name),
+        },
+      );
+    }),
     ...orca.targets.map(({ configPath, label }) => ({
       name: label,
       ...syncWithAdapter(orcaCodexMcpAdapter, configPath, orca.servers, "codex", {
@@ -1082,6 +1096,16 @@ function fanOutMcpWrites(
         mcpKey: "mcp_servers",
       }),
     })),
+    ...(mcpmAvailable && direct.length > 0
+      ? handOverDirectServers(getMcpmIntersectionAgents(stateAgents), direct, {
+          dryRun,
+          prune,
+          warn,
+          receipts: directLaunchReceipts(manifest),
+          write: (agent, server) =>
+            syncSingleAgent(agent, [server], { dryRun, prune: false, managedNames, manifest, warn }),
+        })
+      : []),
     // The other entries in intersection clients belong to mcpm.
     ...nativeHttpTargets.flatMap((agent) => {
       if (agent.name === "codex" && (memory || pruneCodexMemory)) {
@@ -1107,6 +1131,12 @@ function fanOutMcpWrites(
         : [];
     }),
   ];
+}
+
+function directLaunchReceipts(manifest: Manifest | undefined): Record<string, string> {
+  if (!manifest) return {};
+  manifest.directMcpLaunches ??= {};
+  return manifest.directMcpLaunches;
 }
 
 function planOrcaMcpSync(
@@ -1181,7 +1211,8 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
 
   // Remote HTTPS servers are withheld from mcpm and written natively to every
   // client instead — see `requiresNativeHttpTransport`.
-  const viaMcpm = servers.filter((server) => !requiresNativeHttpTransport(server));
+  // A server that needs a variable also skips mcpm — see `mcpSetupRoute`.
+  const viaMcpm = servers.filter((server) => !requiresNativeHttpTransport(server) && mcpSetupRoute(server) === "mcpm");
   if (mcpmAvailable) bridgeStateMcpToMcpm(viaMcpm, state.agents, log, { dryRun, quiet, prune }, manifest);
 
   const agentResults = await Promise.all(
@@ -1464,9 +1495,13 @@ function runPostSyncMcpmHygieneSweep(
           brokenRegistryServers.filter((name) => managedNames.has(name)),
         )
       : [];
+    // The hand-over owns the wrappers of direct servers: it keeps the ones you changed.
+    const handedOver = new Set(
+      servers.filter((s) => !requiresNativeHttpTransport(s) && mcpSetupRoute(s) === "direct").map((s) => s.name),
+    );
     const results = sweepMcpmHygiene({
       stateServerNames,
-      managedNames,
+      managedNames: new Set([...managedNames].filter((name) => !handedOver.has(mcpmBareName(name) ?? name))),
       prune,
       agentDefinitions: AGENT_DEFINITIONS,
       brokenRegistryServers,

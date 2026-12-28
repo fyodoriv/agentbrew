@@ -159,20 +159,29 @@ export function mcpServerConfigEquals(left: McpServer, right: McpServer | undefi
  * provide the diagnostic detail for the user.
  */
 export function readMcpmServer(serverName: string): McpServer | undefined {
+  const entry = readMcpmFile()[serverName];
+  return entry ? toMcpServer(entry) : undefined;
+}
+
+/** Every server in the MCPM file, from one read. */
+export function readMcpmServers(): McpServer[] {
+  return Object.entries(readMcpmFile())
+    .filter(([, entry]) => entry)
+    .map(([name, entry]) => ({ ...toMcpServer(entry), name }));
+}
+
+function readMcpmFile(): Record<string, McpmServerEntry> {
   const configPath = join(mcpmConfigDir(), "servers.json");
-  if (!existsSync(configPath)) return undefined;
-
-  let parsed: Record<string, McpmServerEntry>;
+  if (!existsSync(configPath)) return {};
   try {
-    parsed = JSON.parse(readFileSync(configPath, "utf-8")) as Record<string, McpmServerEntry>;
+    return JSON.parse(readFileSync(configPath, "utf-8")) as Record<string, McpmServerEntry>;
   } catch (e) {
-    logSkipped(`sync/mcp-delegate/readMcpmServer/parse(${configPath})`, e);
-    return undefined;
+    logSkipped(`sync/mcp-delegate/readMcpmFile/parse(${configPath})`, e);
+    return {};
   }
+}
 
-  const entry = parsed[serverName];
-  if (!entry) return undefined;
-
+function toMcpServer(entry: McpmServerEntry): McpServer {
   return {
     name: entry.name,
     command: entry.command ?? "",

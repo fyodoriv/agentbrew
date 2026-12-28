@@ -821,6 +821,11 @@ Agent-session env, drift fix lines, stale builds, the `Auto-repair` states, the 
 
 [How sync repairs endpoints](docs/user-stories/06-drift-detection.md#mcp-endpoint-repair).
 
+### Servers that need a variable bypass mcpm
+
+mcpm does not expand `${VAR}`, so sync writes such a server directly into each client.
+[Which clients get it](docs/user-stories/06-drift-detection.md#servers-that-need-a-variable-bypass-mcpm).
+
 ### Remote HTTPS MCPs bypass mcpm
 
 [OAuth and TLS settings](docs/user-stories/06-drift-detection.md#remote-https-mcps-bypass-mcpm).

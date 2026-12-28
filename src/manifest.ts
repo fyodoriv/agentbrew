@@ -19,6 +19,9 @@ export interface Manifest {
   /** Set of MCP server names that agentbrew has deployed. Used by prune to
    *  distinguish agentbrew-managed servers from user-added ones. */
   managedMcpServers?: string[];
+  /** `<agent>/<server>` to a hash of the launch written for a server that skips
+   *  MCPM. A different launch in that client is the user's own and is kept. */
+  directMcpLaunches?: Record<string, string>;
   /** Legacy receipts, read when the Codex config has no receipts of its own. */
   codexMcpHeaders?: Record<string, CodexHeaderReceipts>;
   /** Set of "event:matcher" keys for hooks that agentbrew has deployed.

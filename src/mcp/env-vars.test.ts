@@ -56,7 +56,7 @@ describe("fromCanonical", () => {
   });
 
   it("converts to opencode format", () => {
-    expect(fromCanonical("${MY_KEY}", "opencode")).toBe("${env:MY_KEY}");
+    expect(fromCanonical("${MY_KEY}", "opencode")).toBe("{env:MY_KEY}");
   });
 
   it("converts to codex format", () => {
@@ -104,7 +104,7 @@ describe("fromCanonical", () => {
   });
 
   it("opencode format converts ${VAR:-default} stripping default", () => {
-    expect(fromCanonical("${MY_KEY:-fallback}", "opencode")).toBe("${env:MY_KEY}");
+    expect(fromCanonical("${MY_KEY:-fallback}", "opencode")).toBe("{env:MY_KEY}");
   });
 
   it("codex format converts ${VAR:-default} stripping default", () => {

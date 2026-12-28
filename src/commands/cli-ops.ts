@@ -79,8 +79,11 @@ export function registerOpsCommands(program: Command, version = "unknown"): void
     .command("lint")
     .description("Validate all config files (state, Agentfile, MCP configs, rules, skills)")
     .option("--rules-only", "Only check rule ownership: duplicates, conflicts, missing paths, byte budgets")
-    .action((options: { rulesOnly?: boolean }) => {
-      const valid = options.rulesOnly ? lintRuleOwnership().errors === 0 : lint();
+    .option("--own-content-warns", "Pass when the only errors are in your own files (the installer uses this)")
+    .action((options: { rulesOnly?: boolean; ownContentWarns?: boolean }) => {
+      const valid = options.rulesOnly
+        ? lintRuleOwnership().errors === 0
+        : lint({ ownContentWarns: options.ownContentWarns });
       if (!valid) reportFinding();
     });
 

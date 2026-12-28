@@ -1,6 +1,5 @@
 # agentbrew
 
-[![npm version](https://img.shields.io/npm/v/agentbrew.svg)](https://www.npmjs.com/package/agentbrew)
 [![license](https://img.shields.io/npm/l/agentbrew.svg)](LICENSE)
 
 **One CLI that syncs skills, MCP servers, rules, and commands across every AI coding agent on your machine.**
@@ -18,15 +17,10 @@ The agent explains what will change, asks your preferences, backs up your curren
 Or set it up in one line (clone, back up, install, heal, verify; it ends with the doctor, `agentbrew status --ci`):
 
 ```bash
-git clone https://github.com/fyodoriv/agentbrew.git ~/agentbrew && bash ~/agentbrew/scripts/install.sh run  # ends with the doctor
+git clone https://github.com/fyodoriv/agentbrew.git ~/agentbrew || git -C ~/agentbrew pull --ff-only && bash ~/agentbrew/scripts/install.sh run --yes
 ```
 
-Or try it without a clone:
-
-```bash
-npx agentbrew              # try it — detects agents, installs recommended set, schedules drift repair
-npm install -g agentbrew   # or install globally for faster startup + tab completion
-```
+Pasting it again updates the clone. With Homebrew instead: `brew install fyodoriv/tap/agentbrew`. `--yes` accepts the plan that `install.sh plan` prints.
 
 Requires Node.js 20.11+ and git. Shell hooks also require `jq`. Run
 `brew install jq` on macOS or `sudo apt install jq` on Debian or Ubuntu.
@@ -183,11 +177,11 @@ The maintainer reads the totals and averages (the dashboard is private) and uses
 
 **The privacy promise.** Never a path, file name, host name, user name, argument, message, or content. No IP-based location. No person profile. PostHog sees the IP address of each request, like any web server. The location lookup (GeoIP) is off, and no location is stored. Every name that is sent (command, error code, sync module, drift type) comes from a fixed list in the code. The code that enforces this is `src/core/events.ts` and `src/core/telemetry.ts`.
 
-**Say no, or change your answer.** Any one of these:
+**Say no, or change your answer.** Any one of these (`--no-telemetry` records no at install, with no question):
 
 ```bash
 agentbrew telemetry off                        # records no; `agentbrew telemetry on` records yes
-bash scripts/install.sh run --yes --no-telemetry   # records no at install, with no question
+bash scripts/install.sh run --yes --no-telemetry
 export AGENTBREW_TELEMETRY=0                   # at install: records no. Later: blocks every send
 export DO_NOT_TRACK=1                          # the same; any value except empty or 0
 ```
@@ -1254,7 +1248,7 @@ agentbrew setup --all [--yes] [--dry-run] [--force] [--dir <dir>]
 agentbrew plugin <subcommand>          Manage signed company plugins
 agentbrew hook install --shell         Install shell hook for project detection
 agentbrew hook uninstall --shell       Remove the shell hook lines agentbrew wrote
-agentbrew upgrade [--check]            Check for / install CLI updates
+agentbrew upgrade [--check]            Name the command that gets the newest release
 agentbrew env {check|sanitize}         Review env vars that could leak across sessions
 agentbrew completions install [shell]  Install shell completions (bash, zsh, fish)
 agentbrew completions uninstall [shell] Remove the installed completion script

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { select } from "@inquirer/prompts";
 import chalk from "chalk";
@@ -9,7 +9,13 @@ import { redactUrlCredentials } from "../core/redact-url.js";
 import { COMMANDS_DIR } from "../paths.js";
 import { loadState, requireState, saveState } from "../state.js";
 import { formatSuggestion } from "../suggest.js";
-import { loadSharedRules } from "../sync/rules-sync.js";
+import {
+  extractManagedSection,
+  getRulesTargets,
+  getSharedRulesPath,
+  loadSharedRules,
+  saveSharedRules,
+} from "../sync/rules-sync.js";
 import { indexSourceNow } from "../sync/soft-update.js";
 import type { AgentBrewState, Source } from "../types.js";
 import { ICON_INFO, ICON_SUCCESS } from "../ui/output.js";
@@ -674,7 +680,7 @@ function logRuleStatus(rule: CatalogRule, status: ReturnType<typeof addRuleToSha
     // tracked by `checkRulesDrift` under the `[rules]` drift type.
     console.log(`  ${ICON_SUCCESS} ${rule.name} — already in shared-rules.md`);
   } else {
-    console.log(`  ${ICON_INFO} ${rule.name} — skipped (no shared-rules.md)`);
+    console.log(`  ${ICON_INFO} ${rule.name} — skipped (no shared-rules.md; run \`agentbrew rules init\`)`);
   }
 }
 
@@ -759,6 +765,21 @@ function refreshRecommendedRules(catalog: Catalog, dryRun: boolean, force: boole
   }
 }
 
+/**
+ * A new machine has no shared-rules.md, so create it. Not when an agent file
+ * already holds a managed block: an almost empty file would replace it on sync.
+ */
+function ensureSharedRules(): boolean {
+  if (existsSync(expandHome(getSharedRulesPath()))) return true;
+  const managed = getRulesTargets().some(({ path }) => {
+    const file = expandHome(path);
+    return existsSync(file) && extractManagedSection(readFileSync(file, "utf-8")) !== undefined;
+  });
+  if (managed) return false;
+  saveSharedRules("# Shared Agent Rules\n");
+  return true;
+}
+
 async function installRecommended(catalog: Catalog, dryRun = false, refreshRules = false): Promise<void> {
   const items: RecommendedItems = {
     skills: catalog.skills.filter((s) => s.recommended),
@@ -790,6 +811,7 @@ async function installRecommended(catalog: Catalog, dryRun = false, refreshRules
   // the summary-line message ("N skills already installed") still fires.
   // MCP / CLI tools / rules only get invoked for pending entries because
   // the underlying installers are unconditionally chatty when called.
+  const rulesBlocked = pending.rules.length > 0 && !ensureSharedRules();
   const failed = await installPendingRecommended(items, pending);
 
   flushInstallSummary();
@@ -798,6 +820,12 @@ async function installRecommended(catalog: Catalog, dryRun = false, refreshRules
     process.exitCode = 1;
     console.error(chalk.red(`\n✗ Recommended setup incomplete. ${failed.length} item(s) failed: ${failed.join(", ")}`));
     console.log(chalk.dim("  Fix the errors above, then run `agentbrew install --recommended` again.\n"));
+    return;
+  }
+  if (rulesBlocked) {
+    console.log(
+      chalk.yellow("\n! Rules not installed: run `agentbrew rules init`, then `agentbrew install --recommended`.\n"),
+    );
     return;
   }
   console.log(chalk.bold("\n✓ Recommended setup complete.\n"));

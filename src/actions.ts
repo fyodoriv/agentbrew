@@ -72,7 +72,6 @@ export const CONFIRM: Readonly<Record<string, string>> = {
   install: "downloads skills or MCP servers that every agent will run (preview: --dry-run)",
   remove: "removes the item from every agent (preview: --dry-run)",
   import: "adds servers to every agent; with --replace it overwrites existing items (preview: --dry-run)",
-  upgrade: "replaces the installed agentbrew CLI with a download from npm (check first: --check)",
   "mcp.add": "adds a server every agent will start; with --git it clones and builds code",
   "mcp.update":
     "builds a new git-installed runtime; --fresh-runtime starts new cache-local state and retains the old directory",

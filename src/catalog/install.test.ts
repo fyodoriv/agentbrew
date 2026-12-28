@@ -63,6 +63,9 @@ vi.mock("../sync/mcp-delegate.js", () => ({
 vi.mock("../sync/rules-sync.js", () => ({
   loadSharedRules: vi.fn(() => undefined),
   saveSharedRules: vi.fn(),
+  getSharedRulesPath: vi.fn(() => "/nonexistent/shared-rules.md"),
+  getRulesTargets: vi.fn(() => []),
+  extractManagedSection: vi.fn(),
 }));
 
 vi.mock("../sync/soft-update.js", async (importOriginal) => ({

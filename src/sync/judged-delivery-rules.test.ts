@@ -226,7 +226,7 @@ describe("optional judged delivery safeguards", () => {
     expect(watch.indexOf("at each turn")).toBeGreaterThanOrEqual(0);
     expect(watch.indexOf("at each turn")).toBeLessThan(watch.indexOf("background monitor"));
     expect(watch).toContain("When the host has one");
-    expect(goals).toContain("Pass any of these: a check in this turn, a live monitor or a schedule");
+    expect(goals).toContain("a check in this turn, a live monitor or a schedule covers every item that it waits on");
   });
 
   it("requires judges to reject additions when an existing one can do the job", () => {

@@ -16,7 +16,9 @@ const block = (id: string, body: string) =>
   `<!-- agentfile-rules: ${id} -->\n${body}\n<!-- /agentfile-rules: ${id} -->\n`;
 
 describe("stale Agentfile ownership", () => {
-  const rule = "Run tests before publishing.";
+  // Handwritten paragraphs must reach the deduplication threshold.
+  const rule =
+    "Run the tests before publishing a release and record the results in the release notes for the next maintainer.";
 
   function replayFixture(id: string) {
     const root = join(homedir(), id);
@@ -47,8 +49,9 @@ describe("stale Agentfile ownership", () => {
     const replay = replayFixture("deleted");
     const existing = block("deleted", rule);
     expect(replay(existing)).toContain(existing);
-    expect(replay("")).toBe("");
-    expect(replay("")).toBe("");
+    const afterDeletion = replay("");
+    expect(afterDeletion).toBe("");
+    expect(replay(afterDeletion)).toBe(afterDeletion);
   });
 
   it("prunes artifacts whose recorded checkout is gone, retaining unknown and live owners", () => {

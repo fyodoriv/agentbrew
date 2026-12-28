@@ -7,7 +7,6 @@ import re
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 
 
@@ -43,6 +42,17 @@ def replacement(pr, repo):
     return None
 
 
+def check_error(message):
+    # Do not echo GitHub output. It can contain private PR text.
+    text = message.lower()
+    if re.search(r"rate[ _-]?limit|http 429", text):
+        raise RuntimeError("GitHub rate limit reached. Resume after the limit resets.")
+    if re.search(r"could not resolve to a repository|not_found|http 404", text):
+        raise RuntimeError("GitHub repository or PR missing or inaccessible.")
+    if re.search(r"tls:|x509:|certificate verify failed", text):
+        raise RuntimeError("TLS verification failed while contacting GitHub.")
+
+
 def read(targets, timeout):
     parts = []
     for index, name in enumerate(targets):
@@ -55,10 +65,14 @@ def read(targets, timeout):
     query = "query={" + " ".join(parts) + "}" + FIELDS
     result = subprocess.run(
         ["gh", "api", "graphql", "-f", query], stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL, timeout=timeout, check=True,
+        stderr=subprocess.PIPE, timeout=timeout,
     )
+    if result.returncode:
+        check_error(result.stderr.decode(errors="replace"))
+        result.check_returncode()
     payload = json.loads(result.stdout)
     if payload.get("errors"):
+        check_error(json.dumps(payload["errors"]))
         raise ValueError("partial GraphQL result")
     snapshot = {}
     redirects = {}
@@ -84,7 +98,7 @@ def read(targets, timeout):
 
 def receipt(targets):
     directory = os.environ.get("ALWAYS_ON_DIR")
-    session = os.environ.get("CLAUDE_SESSION_ID")
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CLAUDE_SESSION_ID")
     if not directory or not session:
         return None
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", session):
@@ -95,11 +109,21 @@ def receipt(targets):
     if info.st_uid != os.geteuid() or info.st_mode & 0o022:
         raise ValueError("untrusted watch directory")
     # The lock lasts exactly as long as this process, including abrupt exits.
-    stream = tempfile.NamedTemporaryFile(dir=directory, delete=False)
-    fcntl.flock(stream, fcntl.LOCK_EX)
+    path = os.path.join(directory, session + ".pr-watch")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    stream = os.fdopen(fd, "wb")
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        stream.close()
+        raise ValueError("untrusted watch receipt")
+    try:
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        stream.close()
+        raise ValueError("session already watching PRs. Include all targets in one call.") from None
+    stream.truncate(0)
     stream.write((" ".join(targets) + "\n").encode())
     stream.flush()
-    os.replace(stream.name, os.path.join(directory, session + ".pr-watch"))
     return stream
 
 
@@ -111,6 +135,7 @@ def watch(interval, timeout, names):
     targets = list(dict.fromkeys(map(target, names)))
     deadline = time.monotonic() + timeout
     pause = max(1, interval)
+    quiet = pause
     failures = 0
     baseline = None
     seen = set()
@@ -140,7 +165,8 @@ def watch(interval, timeout, names):
                     changed = {t: current[t] for t in targets if current[t] != baseline[t]}
                     print("Changed: " + describe(changed), flush=True)
                     return 1 if any(s.endswith((" FAILURE", " ERROR")) for s in changed.values()) else 0
-                delay = pause
+                delay = quiet
+                quiet = min(quiet * 2, max(interval, 120))
             time.sleep(max(0, min(delay, deadline - time.monotonic())))
         return 124
     finally:
@@ -151,6 +177,6 @@ def watch(interval, timeout, names):
 if __name__ == "__main__":
     try:
         sys.exit(watch(int(sys.argv[1]), int(sys.argv[2]), sys.argv[3:]))
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, RuntimeError) as error:
         print(f"ci-watch-fail-fast: {error}", file=sys.stderr)
         sys.exit(3)

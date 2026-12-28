@@ -38,8 +38,14 @@ jobs:
         with:
           node-version-file: .node-version
 
-      - name: Reproduce PR watch coverage
-        run: bash hooks/lib/ci-watch-targets.test.sh
+      - name: Check PR watch coverage on watcher changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff --quiet "$BASE_SHA" HEAD -- hooks/lib/ci-watch-targets.* hooks/lib/ci-watch-fail-fast.sh hooks/lib/always-on-watch-stop.py hooks/checks/always-on-watch-stop.sh; then
+            bash hooks/lib/ci-watch-targets.test.sh
+            bash hooks/checks/always-on-watch-stop.test.sh
+          fi
 
       - name: Check lockfile integrity before install
         run: node scripts/check-lockfile-integrity.mjs --github-actions

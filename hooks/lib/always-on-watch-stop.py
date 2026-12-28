@@ -85,9 +85,11 @@ def claimed_targets(event):
     lines = re.findall(r"^\s*Watching:([^\n]*)", text, re.I | re.M)
     if not lines:
         return None
-    return set(re.findall(
-        r"[a-z0-9-]+/[a-z0-9_.-]+#[1-9][0-9]*\b", " ".join(lines).lower()
-    ))
+    claims = re.sub(
+        r"https://github\.com/([a-z0-9-]+/[a-z0-9_.-]+)/pull/([1-9][0-9]*)\b",
+        r"\1#\2", " ".join(lines).lower(),
+    )
+    return set(re.findall(r"[a-z0-9-]+/[a-z0-9_.-]+#[1-9][0-9]*\b", claims))
 
 
 def covers_claim(directory, session, targets):
@@ -177,15 +179,13 @@ def should_remind(event):
         project = stamp(fd, session, "project")
         if project is None or project[0] not in projects or not IDENTIFIER.fullmatch(project[0]):
             return False
-        targets = claimed_targets(event)
-        if targets is not None:
-            return not covers_claim(fd, session, targets)
         if stamp(fd, session, "wrapup") is not None or watch_active(stamp(fd, session, "watch"), max_age):
             return False
         request = latest_user_request(event.get("transcript_path"))
-        if request is None:
+        targets = claimed_targets(event)
+        if not targets and request is None:
             return False
-        first_sentence = re.split(r"(?<=[.!?])\s+", request, maxsplit=1)[0]
+        first_sentence = re.split(r"(?<=[.!?])\s+", request or "", maxsplit=1)[0]
         if STOP_REQUEST.search(first_sentence):
             return False
 
@@ -194,7 +194,9 @@ def should_remind(event):
             return False
         if project != stamp(fd, session, "project") or watch_active(stamp(fd, session, "watch"), max_age):
             return False
-        return stamp(fd, session, "wrapup") is None
+        if stamp(fd, session, "wrapup") is not None:
+            return False
+        return not targets or not covers_claim(fd, session, targets)
     finally:
         os.close(fd)
 

@@ -2015,7 +2015,7 @@ group_allowspace() {
 
 group_evidence() {
   local s usage p st c first
-  for s in absent body xml trailing zero valid notification embedded; do
+  for s in absent body xml trailing zero valid foreground quoted notification embedded; do
     goal "$s" "Goal result: met"
     case "$s" in
       absent) usage="" ;;
@@ -2024,21 +2024,23 @@ group_evidence() {
       trailing) usage=$'\n<usage><tool_uses>9</tool_uses></usage>\nMore text' ;;
       zero) usage=$'\ntool_uses: 9\n<usage><tool_uses>0</tool_uses></usage>' ;;
       valid) usage=$'\n<usage>total_tokens: 240\ntool_uses: 3\nduration_ms: 102</usage>' ;;
+      foreground) usage=$'\n<usage>subagent_tokens: 51160\ntool_uses: 1\nduration_ms: 2368</usage>' ;;
+      quoted) usage=$'\nThe report mentions <task-notification>.'"$HARNESS_USAGE" ;;
       notification) usage="" ;;
       embedded) usage="$HARNESS_USAGE" ;;
     esac
     OUSAGE="$usage" panel "$s" 9 9 9
     if [ "$s" = notification ] || [ "$s" = embedded ]; then
       local trailer=""
-      [ "$s" != notification ] || trailer="$HARNESS_USAGE"
+      [ "$s" != notification ] || trailer='<usage><subagent_tokens>104441</subagent_tokens><tool_uses>12</tool_uses><duration_ms>80879</duration_ms></usage>'
       jq -cs --arg trailer "$trailer" '
         .[-1].message.content[0] as $r |
         .[:-1][], {type:"user",message:{content:
           "<task-notification><tool-use-id>\($r.tool_use_id)</tool-use-id><result>\($r.content[0].text)</result>\($trailer)</task-notification>"}}' \
         "$ROOT/$s.jsonl" >"$ROOT/note" && mv "$ROOT/note" "$ROOT/$s.jsonl"
     fi
-    if [ "$s" = valid ] || [ "$s" = notification ]; then
-      expect "a final harness usage note counts" 0 "$(run "$s")"
+    if [ "$s" = valid ] || [ "$s" = notification ] || [ "$s" = foreground ] || [ "$s" = quoted ]; then
+      expect "$s: a final harness usage note counts" 0 "$(run "$s")"
     else
       expect "reject $s usage even for unchanged scores" 2 "$(run "$s")"
       check "$s counts as zero tools" grep -q 'no verified tool calls' "$ROOT/$s.out"
@@ -2060,6 +2062,17 @@ group_evidence() {
   first="$(bash "$STATE_SH" "$c")"
   echo changed >"$ROOT/work-frozen/app.txt"
   check "the state still covers the original path" test "$first" != "$(bash "$STATE_SH" "$c")"
+
+  # A new owner starts a new goal even if the previous paths file remains.
+  touch -t 202001010000 "$RUN_GOAL_STATE_DIR/frozen.paths"
+  echo "Check the new work" >"$RUN_GOAL_STATE_DIR/frozen.owner.md"
+  first="$(bash "$STATE_SH" "$c")"
+  echo changed-again >"$ROOT/work-frozen/app.txt"
+  expect "a new goal ignores the old path in its state" "$first" "$(bash "$STATE_SH" "$c")"
+  for p in "$(GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$c" "$ROOT/frozen.jsonl")" "$(prompt frozen ja "$st")"; do
+    check "the new goal still includes its own path" grep -Fxq -- "- $ROOT/extra" <<<"$p"
+    expect "a new owner clears the old path" 0 "$(grep -Fxc -- "- $ROOT/work-frozen" <<<"$p")"
+  done
 }
 
 group_otherjudges() {

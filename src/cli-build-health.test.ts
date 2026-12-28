@@ -325,3 +325,17 @@ it("uses hook evidence for an unversioned link and ignores an unrelated wrapper"
   expect(drift[0].detail).toContain(join(copy, "agentbrew"));
   expect(drift[0].detail).toContain("ln -sfn");
 });
+
+it("recognizes a literal exec wrapper without executing it and excludes the running build", () => {
+  const built = commitFile("src/cli.ts", "old");
+  git("update-ref", "refs/remotes/origin/main", commitFile("src/cli.ts", "new"));
+  const copy = join(root, "old build");
+  recordBuild(built, copy);
+  writeFileSync(join(copy, "package.json"), JSON.stringify({ name: "agentbrew" }));
+  const cli = join(copy, "dist/cli.js");
+  writeFileSync(cli, "throw Error('do not execute')");
+  const wrapper = join(root, "agentbrew");
+  writeFileSync(wrapper, `#!/bin/sh\nexec node "${cli}" "$@"\n`, { mode: 0o755 });
+  expect(checkPathBuildDrift(root, [root])[0]?.detail).toContain(wrapper);
+  expect(checkPathBuildDrift(root, [root], copy)).toEqual([]);
+});

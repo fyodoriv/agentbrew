@@ -15,3 +15,4 @@ jobs:
           node-version-file: .node-version
       - run: npm ci
       - run: npx vitest run src/cli-build-health.test.ts
+      - run: npx biome check src/cli-build-health{,.test}.ts src/status.ts

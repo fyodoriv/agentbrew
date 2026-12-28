@@ -8,7 +8,7 @@
 
 /// A file below `hooks/`, then its FNV-1a hash (`native::fnv1a`).
 pub const REVIEWED: &[(&str, u64)] = &[
-    ("checks/a-pr-is-not-ready.sh", 0x1730fb6f1338d8e8),
+    ("checks/a-pr-is-not-ready.sh", 0xcf129be9d7064d0b),
     ("checks/always-on-watch-stop.sh", 0xb8be4a08b3046334),
     ("checks/async-human-comms-blocks.sh", 0x97d617c8bd4b0191),
     ("checks/background-suite-fail-fast.sh", 0x32a57a98b763af72),

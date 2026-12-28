@@ -2908,7 +2908,8 @@ An executable suffix, uncertain syntax, or expandable heredoc still follows
 the conservative path.
 A PR is red when a check run ends with `FAILURE`, `TIMED_OUT`,
 `STARTUP_FAILURE` or `ACTION_REQUIRED`, or a commit status reports
-`FAILURE` or `ERROR`.
+`FAILURE` or `ERROR`. For a PR that is behind, the message names its real
+base branch.
 The status query has a 5-second limit. It uses `timeout`, then `gtimeout`.
 On a Mac without coreutils, it uses a `perl` alarm, so a red PR still blocks.
 If the query times out, the hook warns with the PR number and lets the

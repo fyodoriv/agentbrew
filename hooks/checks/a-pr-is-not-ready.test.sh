@@ -187,6 +187,24 @@ for check in '{"__typename":"StatusContext","state":"PENDING"}' '{"__typename":"
     "$(run_mocked "$(stop_input "$T_READY")" "{\"statusCheckRollup\":[$check],\"mergeStateStatus\":\"CLEAN\"}")"
 done
 
+# Issue #3098 case 5: the behind message names the base branch of the PR.
+behind_text() { # $1 = JSON of the base branch field, with its comma
+  env -u BASH_ENV -u ENV DOTFILES_DIR="$TMP" PATH="$TMP/bin:$PATH" \
+    MOCK_GH_OUTPUT="{$1\"statusCheckRollup\":[],\"mergeStateStatus\":\"BEHIND\"}" \
+    bash -c "printf '%s' '$(stop_input "$T_READY")' | bash '$SCRIPT' 2>&1 >/dev/null"
+}
+: >"$TMP/gh.args"
+text="$(MOCK_GH_ARGS="$TMP/gh.args" behind_text '"baseRefName":"feat/one",')"
+assert_exit_code "behind names the base branch" 0 \
+  "$([[ "$text" == *"BEHIND feat/one"* && "$text" == *"git rebase origin/feat/one"* && "$text" != *origin/main* ]]; echo $?)"
+assert_exit_code "the query asks for the base branch" 0 "$(grep -q baseRefName "$TMP/gh.args"; echo $?)"
+# A name that a shell could run, or no name, gives a placeholder.
+for field in '"baseRefName":"a$(id)",' ''; do
+  text="$(behind_text "$field")"
+  assert_exit_code "unsafe or missing base: $field" 0 \
+    "$([[ "$text" == *"git rebase origin/<base-branch>"* && "$text" != *'$(id)'* ]]; echo $?)"
+done
+
 # Test 7: Stop + PR green + CLEAN → allow (exit 0)
 assert_exit_code "Test 7 (green + clean → allow)" 0 \
   "$(run_mocked "$(stop_input "$T_READY")" '{"statusCheckRollup":[{"conclusion":"SUCCESS"}],"mergeStateStatus":"CLEAN","mergeable":"MERGEABLE"}')"
@@ -251,7 +269,7 @@ stalled_output="$(stop_input "$T_READY" | env -u BASH_ENV -u ENV \
 assert_exit_code "Test 10d (no timeout binary, stalled gh → warn)" 0 "$?"
 if [ $((SECONDS - started)) -lt 20 ]; then PASS=$((PASS + 1)); else
   FAIL=$((FAIL + 1)); FAIL_DETAILS+=("Test 10d: stalled gh held the hook for $((SECONDS - started))s"); fi
-if [ "$(cat "$TMP/stalled-gh.args")" = 'pr view 123 --repo octo/repo --json state,mergeable,mergeStateStatus,statusCheckRollup,headRefOid' ] &&
+if [ "$(cat "$TMP/stalled-gh.args")" = 'pr view 123 --repo octo/repo --json state,mergeable,mergeStateStatus,statusCheckRollup,headRefOid,baseRefName' ] &&
   [[ "$stalled_output" == *"[hook a-pr-is-not-ready WARN] Couldn't fetch PR #123 status"* ]]; then
   PASS=$((PASS + 1))
 else

@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -604,7 +605,7 @@ describe("registerInstallCommand", () => {
     it("calls addSource for relative path", async () => {
       const program = buildInstallProgram();
       await program.parseAsync(["node", "test", "install", "./my-skills"]);
-      expect(mockAddSource).toHaveBeenCalledWith("./my-skills", { yes: undefined });
+      expect(mockAddSource).toHaveBeenCalledWith(join(process.cwd(), "my-skills"), { yes: undefined });
       expect(mockAutoSync).toHaveBeenCalledOnce();
     });
 

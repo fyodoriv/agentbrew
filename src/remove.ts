@@ -1,5 +1,5 @@
 import { lstatSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { ExitPromptError } from "@inquirer/core";
 import { confirm } from "@inquirer/prompts";
 import chalk from "chalk";
@@ -44,7 +44,11 @@ function resolveItem(name: string): ResolvedItem | "ambiguous-path" | undefined 
 
   const servers = getConfigServers();
   const mcpMatch = servers.find((s) => s.name === name);
-  const sourceMatch = getStateSources(state).find((s) => s.url === name);
+  const sources = getStateSources(state);
+  // `install ./folder` saves the absolute path, so the same text finds it again.
+  const sourceMatch =
+    sources.find((s) => s.url === name) ??
+    (name.startsWith("./") ? sources.find((s) => s.url === resolve(name)) : undefined);
   const commandSourceMatch = state.commandSourceDirs?.some((source) => source.path === name);
   if (commandSourceMatch && (mcpMatch || sourceMatch)) return "ambiguous-path";
   if (mcpMatch) return { type: "mcp", name: mcpMatch.name };

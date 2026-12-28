@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import chalk from "chalk";
 import type { Command } from "commander";
 import { addSource } from "../add-source.js";
@@ -24,7 +25,6 @@ export async function applyAgentfileAndInstall(
     agentfileBaseDir?: string;
   },
 ): Promise<string[]> {
-  const { resolve } = await import("node:path");
   const { applyAgentfile } = await import("../agentfile.js");
   const resolved = resolve(agentfilePath);
   const installRequestedItems = options?.installRequestedItems ?? true;
@@ -327,14 +327,16 @@ async function handleSourceRepoInstall(name: string, options: InstallOptions): P
 /** Handle install of a local folder path. Returns true if handled. */
 async function handleLocalFolderInstall(name: string, options: InstallOptions): Promise<boolean> {
   if (!isLocalFolderPath(name)) return false;
+  // The sync reads `./` from the folder of the Agentfile, so save the folder it means here.
+  const source = name.startsWith("./") ? resolve(name) : name;
 
   if (options.dryRun) {
     console.log(chalk.bold("\nDry run — install\n"));
-    console.log(`  ${chalk.blue("~")} Would add local source: ${chalk.cyan(name)}\n`);
+    console.log(`  ${chalk.blue("~")} Would add local source: ${chalk.cyan(source)}\n`);
     return true;
   }
   assertAgentfileReadable(globalAgentfileDir());
-  await addAndListSource(name, options);
+  await addAndListSource(source, options);
   return true;
 }
 

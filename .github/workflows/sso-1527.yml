@@ -1,0 +1,30 @@
+name: SSO watcher proof
+on:
+  push:
+    branches: [fix/sso-target-host]
+permissions:
+  contents: read
+jobs:
+  watcher:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - run: node scripts/check-lockfile-integrity.mjs --github-actions
+      - run: npm ci
+      - name: Confirm delayed sign-in fails on the reviewed watcher
+        run: |
+          rule=templates/rules/sso-background-work.mdc
+          git show 205825c0ccf6fecded3ac1685d190d8d1c2f3f8d:"$rule" > "$rule"
+          if npx vitest run src/sync/sso-background-rules.test.ts -t 'signs in after 30 minutes' > baseline.log 2>&1; then
+            exit 1
+          fi
+          grep -m1 AssertionError baseline.log
+          git show HEAD:"$rule" > "$rule"
+      - run: npx vitest run src/sync/sso-background-rules.test.ts src/skills/run-goal-retro-fast-check.test.ts

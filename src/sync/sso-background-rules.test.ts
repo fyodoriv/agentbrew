@@ -14,23 +14,31 @@ describe("templates/rules — SSO background parallel work", () => {
   const target = "https://app.example.com/home";
   it.each([
     { replies: ["about:blank", "", "error", "failed", "https://accounts.google.com", target], polls: 6, status: 0 },
+    { replies: ["signs in after 30 minutes"], polls: 153, status: 0 },
     { replies: [target], polls: 1, status: 0 },
-    { replies: ["about:blank"], polls: 40, status: 1 },
-    { replies: ["https://app.example.com.invalid/?next=app.example.com"], polls: 40, status: 1 },
+    { replies: ["about:blank"], polls: 992, status: 1 },
+    { replies: ["https://app.example.com.invalid/?next=app.example.com"], polls: 992, status: 1 },
     { replies: ["empty-page", "login", "eval-error", "no-marker", "error-text", target], polls: 6, status: 0 },
-    { replies: ["login"], polls: 40, status: 1 },
+    { replies: ["login"], polls: 992, status: 1 },
   ])("runs the watcher on $replies", ({ replies, polls, status }) => {
     const script = ssoBackground.split("```bash\n")[1].split("```")[0];
     const browser = `
       replies=("$@")
       PATH=/missing
+      unset SECONDS
+      SECONDS=0
       i=0
       sleep() {
-        [[ $1 == 3 ]] && (( ++i <= 40 )) || exit 99
+        (( $1 == (SECONDS < 120 ? 3 : 15) )) || exit 98
+        (( SECONDS += $1, ++i, SECONDS <= 14400 )) || exit 99
       }
       agent-browser() {
         local reply=\${replies[i]:-}
         if (( i >= \${#replies[@]} )); then reply=\${replies[0]}; fi
+        if [[ $reply == "signs in after 30 minutes" ]]; then
+          reply=https://accounts.google.com
+          (( SECONDS >= 1800 )) && reply=$TARGET_URL
+        fi
         case "$*" in
           *connect*) return 0 ;;
           *"get url")
@@ -45,11 +53,11 @@ describe("templates/rules — SSO background parallel work", () => {
           *eval*)
             case "$reply" in
               empty-page) echo "" ;;
-              login) echo '<main>Dashboard<button>Sign in</button></main>' ;;
+              login) echo '<main><input type="password"></main>' ;;
               eval-error) echo '<main>Dashboard</main>'; return 1 ;;
               no-marker) echo '<main>Loading</main>' ;;
               error-text) echo 'Dashboard unavailable' ;;
-              *) echo '<main>Dashboard</main>' ;;
+              *) echo '<main>Dashboard<button>Approve</button><a>Login history</a></main>' ;;
             esac ;;
         esac
       }
@@ -63,17 +71,18 @@ describe("templates/rules — SSO background parallel work", () => {
         APP_MARKER: "Dashboard",
       },
       encoding: "utf8",
-      timeout: 4000,
+      timeout: 15000,
     });
     expect(result.error).toBeUndefined();
-    expect(result.stderr).toBe("poll\n".repeat(polls));
+    const timeout = status === 1 ? "SSO watcher timed out after 4 hours. Check the sign-in tab.\n" : "";
+    expect(result.stderr).toBe("poll\n".repeat(polls) + timeout);
     expect(result.status).toBe(status);
     expect(result.stdout).toBe(status === 0 ? "SSO_AUTH_COMPLETE\n" : "");
-  });
+  }, 20000);
 
   it("sso-background-work.mdc requires background + parallel work, not idle polling", () => {
     expect(ssoBackground).toMatch(/do not sit idle/i);
-    expect(ssoBackground).toMatch(/2–5 seconds|2-5/i);
+    expect(ssoBackground).toMatch(/3 seconds/i);
     expect(ssoBackground).toMatch(/9223/);
     expect(ssoBackground).toMatch(/page-zero-errors/);
   });
@@ -102,7 +111,7 @@ describe("templates/rules — SSO background parallel work", () => {
   it("listens to headed page HTML and resumes immediately after auth", () => {
     expect(ssoBackground).toMatch(/background auth listener/i);
     expect(ssoBackground).toMatch(/document\.documentElement\.outerHTML/);
-    expect(ssoBackground).toMatch(/every \*\*2–5 seconds\*\*/);
+    expect(ssoBackground).toMatch(/then every 15 seconds/);
     expect(ssoBackground).toMatch(/SSO_AUTH_COMPLETE/);
     expect(ssoBackground).toMatch(/do not wait for another user message/i);
     expect(ssoBackground).not.toMatch(/every 30–60 seconds/i);

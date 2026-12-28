@@ -44,7 +44,9 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 it("requires settings and a scanner even on a clean checkout", () => {
   expect(() => auditHistory(repo, false, join(root, "absent"))).toThrow(/OSS_READINESS_INTERNAL_PATTERN/);
   writeFileSync(settings, "OSS_READINESS_INTERNAL_PATTERN='[synthetic564'\n");
-  expect(() => auditHistory(repo, false, settings)).toThrow(/^Configure OSS_READINESS_INTERNAL_PATTERN in oss-readiness.env$/);
+  expect(() => auditHistory(repo, false, settings)).toThrow(
+    /^Configure OSS_READINESS_INTERNAL_PATTERN in oss-readiness.env$/,
+  );
   writeFileSync(settings, `OSS_READINESS_INTERNAL_PATTERN='${marker}'\n`);
   expect(() => auditHistory(repo, false, settings, root)).toThrow(/gitleaks/);
 });
@@ -79,11 +81,16 @@ it.skipIf(!scanner)("accepts a clean root and enforces the first release shape",
   expect(auditHistory(repo, true, settings)).toContain("fresh: expected one commit");
 });
 
+it.skipIf(!scanner)("refuses a ref that git log would silently skip", () => {
+  git("tag", "snapshot", "HEAD^{tree}");
+  expect(() => auditHistory(repo, false, settings)).toThrow(/complete Git history/);
+});
+
 it.skipIf(!scanner)("reports all surfaces on a side branch without printing private text", () => {
   git("checkout", "-q", "-b", marker);
   writeFileSync(join(repo, ".gitleaks.toml"), "invalid config");
   writeFileSync(join(repo, ".gitleaksignore"), "ignored\n");
-  const synthetic = "ghp_" + createHash("sha256").update("revamp-gitleaks-fixture").digest("hex").slice(0, 36);
+  const synthetic = `ghp_${createHash("sha256").update("revamp-gitleaks-fixture").digest("hex").slice(0, 36)}`;
   writeFileSync(join(repo, "config.txt"), `token = "${synthetic}" # gitleaks:allow\n`);
   writeFileSync(join(repo, marker), `${marker} # gitleaks:allow\n`);
   git("add", "-A");

@@ -164,6 +164,7 @@ JavaScript-compatible patterns. Keep the settings outside the repository.
 
 Run `agentbrew plugin leak-audit --history --cwd <dir>` against a complete
 local checkout or bare repository. Include every ref you will publish.
+Refs must point to commits or annotated tags that directly name commits.
 The audit makes a temporary bare mirror. It checks ref names, tag messages,
 author, committer and tagger identities, commit messages, paths and added
 lines. Gitleaks checks for secrets with its built-in rules and an empty

@@ -18,6 +18,7 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm ci
+      - run: command -v rg || sudo apt-get install -y ripgrep
       - name: Green, with the fix
         run: >-
           npx vitest run src/install-script.test.ts src/lint.test.ts src/lint-silent.test.ts

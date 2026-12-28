@@ -861,8 +861,7 @@ export function silentLintCounts(): { errors: number; warnings: number } {
   console.warn = mute;
   console.error = mute;
   try {
-    const { errors, warnings } = lintCounts();
-    return { errors, warnings };
+    return lintCounts();
   } finally {
     console.log = saved.log;
     console.warn = saved.warn;
@@ -871,7 +870,12 @@ export function silentLintCounts(): { errors: number; warnings: number } {
 }
 
 /** Run every lint check, print the results, and return the error and warning counts. */
-export function lintCounts(): { errors: number; warnings: number; ownContent: number } {
+export function lintCounts(): { errors: number; warnings: number } {
+  const { errors, warnings } = runLint();
+  return { errors, warnings };
+}
+
+function runLint(): { errors: number; warnings: number; ownContent: number } {
   let errors = 0;
   let warnings = 0;
 
@@ -935,7 +939,7 @@ export function lintCounts(): { errors: number; warnings: number; ownContent: nu
  * (a literal token, long instructions) are not a broken install.
  */
 export function lint(options: { ownContentWarns?: boolean } = {}): boolean {
-  const { errors, ownContent } = lintCounts();
+  const { errors, ownContent } = runLint();
   if (errors === 0) return true;
   if (!options.ownContentWarns || errors > ownContent) return false;
   console.log(

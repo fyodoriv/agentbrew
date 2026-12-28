@@ -253,15 +253,16 @@ describe("lint", () => {
     writeFileSync(canonical, "x".repeat(28_001));
     vi.mocked(getCanonicalInstructionsPath).mockReturnValue(canonical);
     const stateFile = join(testDir, "state.yaml");
-    writeFileSync(stateFile, "dummy");
     vi.mocked(getStatePath).mockReturnValue(stateFile);
     const env = { GITHUB_TOKEN: "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij" };
-    vi.mocked(loadState).mockReturnValue({
+    const state = {
       agents: [],
       sources: [],
-      mcpServers: [{ name: "my-server", command: "echo", args: [], env, source: "user" }],
+      mcpServers: [{ name: "my-server", command: "echo", args: [], env, source: "user" as const }],
       catalogVersion: "0.1.0",
-    });
+    };
+    writeFileSync(stateFile, JSON.stringify(state));
+    vi.mocked(loadState).mockReturnValue(state);
     try {
       expect(lint()).toBe(false);
       expect(lint({ ownContentWarns: true })).toBe(true);

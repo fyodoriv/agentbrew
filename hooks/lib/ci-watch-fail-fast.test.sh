@@ -774,7 +774,8 @@ if selected listenquiet; then
   begin=$SECONDS
   run_case "30 unchanged minutes with events" 124 "timed out after 1800s" -- --interval 20 --timeout 1800 1373
   reads="$(grep -c '^pr checks ' "$FIX/calls")"
-  [ "$reads" -le 8 ] || { echo "FAIL events: $reads reads in 30 unchanged minutes, want at most 8"; FAIL=1; }
+  # One extra read near the deadline can still start a green confirmation.
+  [ "$reads" -le 9 ] || { echo "FAIL events: $reads reads in 30 unchanged minutes, want at most 9"; FAIL=1; }
   check_total events 1800 $((SECONDS - begin))
   grep -Fq 'event subscription create --resource https://github.com/o/r/pull/1373 --event com.github.pull_request.check_suite.status.changed.v1' "$FIX/calls" ||
     { echo "FAIL events: wrong subscription call"; FAIL=1; }

@@ -25,7 +25,7 @@ const modelId = new RegExp(
 const prFields =
   "number,title,body,author,headRefOid,headRefName,isCrossRepository,closingIssuesReferences,comments,changedFiles,statusCheckRollup";
 
-const fileFields = "headRefOid,changedFiles";
+const fileFields = "headRefOid,changedFiles,body";
 const usage = `Usage: node revamp/pr-review.mjs ready OWNER/REPO NUMBER
        node revamp/pr-review.mjs session
        node revamp/pr-review.mjs record OWNER/REPO NUMBER --head SHA --verdict approve|changes
@@ -166,6 +166,7 @@ function parseReview(body) {
 // One short id for each agent session. It joins every id the environment holds: a Codex reviewer
 // that a Claude author started inherits the author's id beside its own.
 const sessionVariables = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"];
+const validSession = (id) => /^[0-9a-f]{12}$/.test(id ?? "");
 function sessionId() {
   const ids = sessionVariables.map((name) => process.env[name] ?? "");
   return ids.some(Boolean) ? createHash("sha256").update(ids.join("\n")).digest("hex").slice(0, 12) : null;
@@ -184,7 +185,7 @@ function authorSession(pr) {
 const ownApproval = (author, fields) =>
   Boolean(author) &&
   fields.Verdict === "approve" &&
-  (author === unreadable || !fields.Session || fields.Session === author);
+  (author === unreadable || !validSession(fields.Session) || fields.Session === author);
 
 // The fields of a saved review of this head by a counted author with fresh context, or null.
 function headReview(pr, comment, authors) {
@@ -229,7 +230,7 @@ async function riskAwareReview(pr, options) {
     return fields && ownApproval(author, fields);
   }).length;
   if (!ignored) return problem;
-  return `${problem} (ignored ${ignored} approval${ignored === 1 ? "" : "s"} from the author's own session or with no session)`;
+  return `${problem} (ignored ${ignored} approval${ignored === 1 ? "" : "s"} from the author's own session or with no session or an invalid ID)`;
 }
 
 async function reviewsProblem(pr, options) {
@@ -362,6 +363,16 @@ function plannerModel() {
   }
 }
 
+function checkRecordSession(pr, verdict, session) {
+  if (session !== null && !validSession(session))
+    throw new Error("Expected 12 lowercase hex digits for the session ID");
+  const author = authorSession(pr);
+  if (verdict === "approve" && author === unreadable)
+    throw new Error("Fix Author session: use one ID from `pr-review.mjs session` (12 lowercase hex digits)");
+  if (verdict === "approve" && author && !session)
+    throw new Error("No reviewer session ID. Run record in the agent session that reviewed the change.");
+}
+
 async function record(repo, number, options) {
   const { head, base, verdict, findings } = options;
   const id = options["review-id"] ?? randomUUID();
@@ -382,6 +393,7 @@ async function record(repo, number, options) {
   const list = readFileSync(findings, "utf8").trim();
   if (!list) throw new Error("The findings file is empty; say what was checked");
   const pr = await view(repo, number, fileFields);
+  checkRecordSession(pr, verdict, session);
   const moved = (current) => {
     if (current !== head) throw new Error(`The head moved to ${current}; review that commit`);
   };

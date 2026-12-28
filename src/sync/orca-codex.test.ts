@@ -284,6 +284,8 @@ describe("sync for Codex in Orca", () => {
     mkdirSync(codex, { recursive: true });
     const configPath = join(runtime, "config.toml");
     const codexConfigPath = join(codex, "config.toml");
+    // An earlier test in this file leaves entries that no record covers: they would be kept.
+    rmSync(codexConfigPath, { force: true });
     writeFileSync(
       configPath,
       `${config}\n[mcp_servers.tasks-mcp]\ncommand = "npx"\nargs = ["-y", "tasks-mcp@latest"]\n`,

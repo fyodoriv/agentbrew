@@ -159,11 +159,14 @@ function reloadLaunchAgentPlist(plistPath: string): boolean {
   } catch (e) {
     logSkipped("sync/launchagent/reload-unload", e);
   }
-  if (!launchctlSucceeds(["load", plistPath])) return false;
+  const label = basename(plistPath, ".plist");
+  const domain = `gui/${userInfo().uid}`;
+  // A job the user disabled stays unloaded, and that is not a failure.
+  if (!launchctlSucceeds(["load", plistPath])) return isJobDisabled(domain, label);
   // `launchctl load` exits 0 even when launchd refuses the job, so confirm it is loaded.
   // Under a scratch HOME nothing was loaded, so there is nothing to confirm.
-  const label = basename(plistPath, ".plist");
-  return !launchdTargetsThisHome() || launchctlSucceeds(["print", `gui/${userInfo().uid}/${label}`]);
+  if (!launchdTargetsThisHome() || launchctlSucceeds(["print", `${domain}/${label}`])) return true;
+  return isJobDisabled(domain, label);
 }
 
 /** Write a plist and reload its job. Returns why it failed, so one bad plist never stops the others. */
@@ -278,7 +281,7 @@ export async function installLaunchAgent(): Promise<void> {
     console.log("  Auto-repair runs every 30 minutes.");
     console.log(`  Plist: ${plistPath}`);
     console.log(`  Logs: ${logDir}/`);
-  } else if (isLaunchAgentDisabled(domain)) {
+  } else if (isJobDisabled(domain, LAUNCHAGENT_LABEL)) {
     console.error(
       chalk.yellow(`LaunchAgent written, but launchd has ${LAUNCHAGENT_LABEL} disabled, so it will not run.`),
     );
@@ -309,14 +312,14 @@ function launchctlSucceeds(args: string[]): boolean {
   }
 }
 
-function isLaunchAgentDisabled(domain: string): boolean {
+function isJobDisabled(domain: string, label: string): boolean {
   try {
     const output = runLaunchctl(["print-disabled", domain], {
       encoding: "utf-8",
       stdio: "pipe",
       timeout: LAUNCHCTL_TIMEOUT_MS,
     });
-    return isLabelDisabledInLaunchctlOutput(String(output), LAUNCHAGENT_LABEL);
+    return isLabelDisabledInLaunchctlOutput(String(output), label);
   } catch (e) {
     logSkipped("sync/launchagent/print-disabled", e);
     return false;

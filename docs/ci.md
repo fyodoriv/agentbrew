@@ -208,6 +208,31 @@ git show 2d486de9:package-lock.json | jq -r '
    (.value.cpu // [] | join(",")), (.value.optional // false)] | @tsv'
 ```
 
+## Parallel Linux verification
+
+The two required jobs share Vitest. Both must pass on the PR head.
+`Linux hook fixtures` runs all hook fixtures, builds the CLI and runs the
+uncached tests with paths sorting before `src/i`. `Linux verification`
+runs the rest of the gate, including both cacheable suites. Local and
+macOS gates keep the full plan.
+
+The last 20 green PR runs had a median of 716 seconds for verification
+and 1177 runner seconds in total. In [run 4814](https://github.com/fyodoriv/agentbrew/actions/runs/52208792098),
+the transferred tests took about 150 seconds including setup and imports.
+The extra build took about 3 seconds. A separate result job waited 581
+seconds for a runner in [run 4832](https://github.com/fyodoriv/agentbrew/actions/runs/52211568441).
+
+`scripts/verify-test-part.mjs` uses Vitest discovery with the normal
+exclusions. It compares the combined groups with the full list, rejects
+duplicates and checks each runner's selection. A new path joins one
+group automatically.
+
+Use `gh run view <id> --json jobs` for 20 green PR runs after merge.
+Measure from the first job start to the last job end. Sum job durations
+separately. Rebalance if median elapsed time exceeds 620 seconds or
+median runner seconds increase by more than 5%. Require zero missing
+or duplicate files.
+
 ## Step cache (like nx)
 
 `scripts/verify.sh` records steps that pass, keyed on their inputs. Reuse in
@@ -224,7 +249,7 @@ The Linux gate can reuse passing results for the runtime and skill-tool
 test shards in `scripts/verify-test-shards.sh`. Their keys include
 the reviewed inputs, test configuration and setup, lockfile, tool versions
 and runner image. The workflow enables reuse after a fresh `npm ci`. Local
-and macOS gates run these shards fresh. The `test-all` step runs the remaining
+and macOS gates run these shards fresh. Across both jobs, the `test-all` steps run the remaining
 tests every time, including new tests and tests with unresolved inputs such as
 repository history, built artifacts or live services. When a scoped suite adds
 an input, add its path to the shard and extend its invalidation test. Move the
@@ -235,7 +260,7 @@ save it. The save key uses the runner image and a digest of the pass marker
 names. A run that restores the same marker set skips the save.
 
 Hosted CI allows 40 minutes for the verification step and 45 minutes for the
-job. Open the run's `gate-log-<runner>-attempt-<number>` artifact to see UTC
+verification job. The hook job has a 20-minute limit and uploads its test trace as `gate-log-ubuntu-latest-hooks-attempt-N`. Open the run's `gate-log-<runner>-attempt-<number>` artifact to see UTC
 timestamps and outcomes for each gate step. If a step was interrupted, its
 end row gives the time the runner recorded the interruption. A runner that
 stops or uses the full job budget may be unable to upload the trace.

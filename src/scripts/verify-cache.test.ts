@@ -77,6 +77,29 @@ function scratchRepo(stepCommand = "bash count.sh", childEnv = gitEnv) {
   return { repo, run, runs, git };
 }
 
+it("partitions new Vitest files and rejects duplicate or missing selections", () => {
+  const { repo } = scratchRepo();
+  const vitest = join(repo, "node_modules/vitest");
+  mkdirSync(vitest, { recursive: true });
+  writeFileSync(
+    join(vitest, "vitest.mjs"),
+    `const files = process.env.VERIFY_TEST_FILES?.split(" ") ??
+      ["src/a.test.ts", "src/fresh.test.ts", "src/z.test.ts"];
+    if (process.env.DROP && process.env.VERIFY_TEST_FILES) files.pop();
+    console.log(JSON.stringify(files.map(file => ({ file }))));`,
+  );
+  const select = (part: string, cached: string, drop = "") =>
+    spawnSync(process.execPath, [join(ROOT, "scripts/verify-test-part.mjs"), part, cached], {
+      cwd: repo,
+      encoding: "utf8",
+      env: { ...gitEnv, DROP: drop },
+    });
+  expect(select("hooks", "src/a.test.ts").stdout.trim()).toBe("src/fresh.test.ts");
+  expect(select("verify", "src/a.test.ts").stdout.trim()).toBe("src/z.test.ts");
+  expect(select("hooks", "src/a.test.ts src/a.test.ts").stderr).toContain("exactly once");
+  expect(select("verify", "src/a.test.ts", "1").stderr).toContain("differs from the planned part");
+});
+
 describe("verification runtime", () => {
   function pathOverride(repo: string, tool = "node") {
     const alternate = join(repo, "alternate-runtime");

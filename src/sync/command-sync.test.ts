@@ -9,6 +9,12 @@ vi.mock("node:fs", () => ({
   unlinkSync: vi.fn(),
 }));
 
+// Every file read is faked here, so the plugin lock is faked too.
+vi.mock("../lock.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lock.js")>()),
+  readLock: () => ({ locked: [] }),
+}));
+
 vi.mock("write-file-atomic", () => ({
   sync: vi.fn(),
 }));

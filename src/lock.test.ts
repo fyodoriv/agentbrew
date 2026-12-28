@@ -26,6 +26,9 @@ vi.mock("./skills/skill-versions.js", () => ({
   recordSourceSha: () => {},
 }));
 
+// The busy wait alone takes several seconds.
+const BUSY_LOCK_TIMEOUT_MS = 20_000;
+
 let lockModule: typeof import("./lock.js");
 
 describe("lock", () => {
@@ -70,12 +73,21 @@ describe("lock", () => {
       expect(lock.locked[0].skills).toEqual(["debug"]);
     });
 
-    it("handles malformed lock file gracefully", () => {
-      mkdirSync(lockDir, { recursive: true });
-      writeFileSync(lockFile, "not valid yaml: [", "utf-8");
+    it("stops on a lock file with a YAML error, and names the file and the line", () => {
+      writeFileSync(lockFile, "locked: []\n<<<<<<< HEAD\n", "utf-8");
 
-      const lock = lockModule.readLock();
-      expect(lock.locked).toEqual([]);
+      expect(() => lockModule.readLock()).toThrow(/agentbrew\.lock, line \d+: .*Nothing was changed/);
+    });
+
+    it.each([
+      "plugins: []\n",
+      "locked: 3\n",
+      "locked: []\nplugins: none\n",
+      "half a li",
+    ])("stops on a lock file without its lists: %j", (content) => {
+      writeFileSync(lockFile, content, "utf-8");
+
+      expect(() => lockModule.readLock()).toThrow(/Nothing was changed/);
     });
   });
 
@@ -100,6 +112,41 @@ describe("lock", () => {
       expect(content).toContain("test/repo");
       expect(content).toContain("abc123");
     });
+  });
+
+  describe("a damaged lock file", () => {
+    const damaged = "locked:\n  - source: kept/repo\n<<<<<<< HEAD\n";
+
+    it("is not saved over by a new pin or a re-lock", () => {
+      writeFileSync(lockFile, damaged, "utf-8");
+      const source: Source = { url: "test/repo", type: "github", skillsInstalled: ["debug"] } as Source;
+
+      expect(() => lockModule.lockSource(source)).toThrow(/Nothing was changed/);
+      expect(() => lockModule.updateLock([source])).toThrow(/Nothing was changed/);
+      expect(readFileSync(lockFile, "utf-8")).toBe(damaged);
+    });
+  });
+
+  // Two commands that both read, then both write, would drop one change.
+  describe("while another command holds the lock file", () => {
+    it(
+      "saves nothing",
+      async () => {
+        const { withConfigLock } = await import("./core/codex-config-lock.js");
+        writeFileSync(lockFile, "locked: []\n", "utf-8");
+        const source = { url: "test/repo", type: "github", skillsInstalled: [] } as unknown as Source;
+
+        withConfigLock(
+          lockFile,
+          () => expect(() => lockModule.lockSource(source)).toThrow(/Cannot lock/),
+          "the test",
+          1000,
+        );
+
+        expect(readFileSync(lockFile, "utf-8")).toBe("locked: []\n");
+      },
+      BUSY_LOCK_TIMEOUT_MS,
+    );
   });
 
   describe("lockSource", () => {

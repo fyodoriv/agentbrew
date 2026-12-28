@@ -113,6 +113,7 @@ describe("continuous source sync", () => {
       "state.yaml",
       "state.yaml.bak",
       "state.yaml.agentbrew.lock",
+      "agentbrew.lock.agentbrew.lock",
       "repair-log.json",
       "memory-packs/fixture.json",
     ]) {

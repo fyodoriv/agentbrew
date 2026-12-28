@@ -2,6 +2,7 @@ import chalk from "chalk";
 import type { Command } from "commander";
 import { addSource } from "../add-source.js";
 import { addSourceToAgentfile, addToAgentfile, globalAgentfileDir, installToProject } from "../agentfile.js";
+import { assertAgentfileReadable } from "../agentfile-readable.js";
 import { install, refuseLocalInstall } from "../catalog/install.js";
 import { isLocalFolderPath, isNpxScopedPackage, isSourceRepoPath } from "../cli-helpers.js";
 import { cliMissingArg } from "../core/cli-error.js";
@@ -136,6 +137,7 @@ async function handleDashDashInstall(name: string | undefined, options: InstallO
     installToProject(process.cwd(), { ...server, source: "user" }, { replace: true });
     return true;
   }
+  assertAgentfileReadable(globalAgentfileDir());
   await addMcpServer(name, serverCommand, serverArgs, env, {
     url: options.url,
     headers: Object.keys(headers).length > 0 ? headers : undefined,
@@ -167,6 +169,7 @@ async function handleNpxShorthand(name: string, options: InstallOptions): Promis
     return true;
   }
   const { addMcpServer } = await import("../sync/mcp-sync-commands.js");
+  assertAgentfileReadable(globalAgentfileDir());
   await addMcpServer(shortName, "npx", ["-y", name], {});
   addToAgentfile(
     globalAgentfileDir(),
@@ -251,6 +254,7 @@ async function executeLegacyInstall(name: string, options: InstallOptions, allAr
   const env = options.env ? parseKeyValuePairs(options.env) : {};
   const headers = options.headers ? parseKeyValuePairs(options.headers) : {};
   const { addMcpServer } = await import("../sync/mcp-sync-commands.js");
+  assertAgentfileReadable(globalAgentfileDir());
   await addMcpServer(name, options.command ?? "", allArgs, env, { url: options.url, headers });
   addToAgentfile(
     globalAgentfileDir(),
@@ -305,6 +309,7 @@ async function handleSourceRepoInstall(name: string, options: InstallOptions): P
     console.log(`  ${chalk.blue("~")} Would add source: ${chalk.cyan(redactUrlCredentials(name))}\n`);
     return true;
   }
+  assertAgentfileReadable(globalAgentfileDir());
   await addSource(name, { yes: options.yes });
   addSourceToAgentfile(globalAgentfileDir(), name);
   await autoSync();
@@ -320,6 +325,7 @@ async function handleLocalFolderInstall(name: string, options: InstallOptions): 
     console.log(`  ${chalk.blue("~")} Would add local source: ${chalk.cyan(name)}\n`);
     return true;
   }
+  assertAgentfileReadable(globalAgentfileDir());
   await addSource(name, { yes: options.yes });
   addSourceToAgentfile(globalAgentfileDir(), name);
   await autoSync();

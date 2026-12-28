@@ -2,6 +2,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
+import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { findExecutable } from "../core/agent-runtime.js";
 import { errorMessage } from "../core/errors.js";
 import { type Logger, logSkipped } from "../core/logger.js";
@@ -130,7 +131,8 @@ function updateExistingConfig(configPath: string, wanted: string[], dryRun: bool
   if (next === undefined || !onlyReadChanged(text, next, [...entries, ...additions])) {
     return { status: "manual", hint: manualHint(configPath, additions) };
   }
-  if (!dryRun) writeFileSync(configPath, next);
+  // A new file moved into place: a stop part way leaves the old config whole.
+  if (!dryRun) writeFileAtomicSync(configPath, next);
   return { status: "added", added: additions };
 }
 

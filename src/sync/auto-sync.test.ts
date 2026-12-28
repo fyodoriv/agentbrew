@@ -11,6 +11,13 @@ vi.mock("node:fs", () => ({
   writeFileSync: vi.fn(),
 }));
 
+// Every file read is faked here, so the plugin lock is faked too.
+const mockReadLock = vi.hoisted(() => vi.fn(() => ({ locked: [] })));
+vi.mock("../lock.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lock.js")>()),
+  readLock: mockReadLock,
+}));
+
 vi.mock("write-file-atomic", () => ({
   sync: vi.fn(),
 }));
@@ -296,6 +303,18 @@ describe("watchAndSync", () => {
       expect.objectContaining({ ignoreInitial: true }),
     );
     expect(mockChokidarOn).toHaveBeenCalledWith("all", expect.any(Function));
+  });
+
+  it("keeps watching when the lock file cannot be read", async () => {
+    const chokidar = await import("chokidar");
+    vi.mocked(chokidar.default.watch).mockClear();
+    mockExistsSync.mockReturnValue(true);
+    mockReadLock.mockImplementationOnce(() => {
+      throw new Error("Cannot read agentbrew.lock");
+    });
+    void watchAndSync();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(chokidar.default.watch).toHaveBeenCalled();
   });
 });
 

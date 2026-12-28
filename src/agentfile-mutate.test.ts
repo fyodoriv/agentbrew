@@ -55,6 +55,8 @@ import {
 import { loadCatalog } from "./catalog/types.js";
 import type { McpServer } from "./types.js";
 
+const BROKEN = "skills:\n  - kept\n<<<<<<< HEAD\n";
+const STOPPED = /Agentfile\.yaml, line \d+: .*Nothing was changed/;
 const mockExistsSync = vi.mocked(existsSync);
 const mockReadFileSync = vi.mocked(readFileSync);
 const mockWriteFileSync = vi.mocked(writeFileAtomicSync);
@@ -227,11 +229,12 @@ describe("removeFromAgentfile", () => {
     expect(removeFromAgentfile("/project", "nonexistent")).toBe(false);
   });
 
-  it("returns false when Agentfile YAML is corrupted", () => {
+  it("stops and writes nothing when the Agentfile has a YAML error", () => {
     mockExistsSync.mockImplementation((p) => typeof p === "string" && p.endsWith("Agentfile.yaml"));
-    mockReadFileSync.mockReturnValue("{{invalid yaml" as unknown as ReturnType<typeof readFileSync>);
+    mockReadFileSync.mockReturnValue(BROKEN as unknown as ReturnType<typeof readFileSync>);
 
-    expect(removeFromAgentfile("/project", "test")).toBe(false);
+    expect(() => removeFromAgentfile("/project", "test")).toThrow(STOPPED);
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
   });
 });
 
@@ -262,13 +265,12 @@ describe("addSkillToAgentfile", () => {
     expect(writtenContent).toContain("refactor");
   });
 
-  it("treats corrupted YAML as empty and adds skill", () => {
+  it("stops and writes nothing when the Agentfile has a YAML error", () => {
     mockExistsSync.mockImplementation((p) => typeof p === "string" && p.endsWith("Agentfile.yaml"));
-    mockReadFileSync.mockReturnValue("{{invalid yaml" as unknown as ReturnType<typeof readFileSync>);
+    mockReadFileSync.mockReturnValue(BROKEN as unknown as ReturnType<typeof readFileSync>);
 
-    const result = addSkillToAgentfile("/project", "debug");
-    expect(result).toBe(true);
-    expect(mockWriteFileSync).toHaveBeenCalled();
+    expect(() => addSkillToAgentfile("/project", "debug")).toThrow(STOPPED);
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
   });
 });
 
@@ -296,13 +298,20 @@ describe("addSourceToAgentfile", () => {
     expect(mockWriteFileSync).toHaveBeenCalled();
   });
 
-  it("treats corrupted YAML as empty and adds source", () => {
+  it("stops and writes nothing when the Agentfile has a YAML error", () => {
     mockExistsSync.mockImplementation((p) => typeof p === "string" && p.endsWith("Agentfile.yaml"));
-    mockReadFileSync.mockReturnValue("{{invalid yaml" as unknown as ReturnType<typeof readFileSync>);
+    mockReadFileSync.mockReturnValue(BROKEN as unknown as ReturnType<typeof readFileSync>);
 
-    const result = addSourceToAgentfile("/project", "https://new-source.com");
-    expect(result).toBe(true);
-    expect(mockWriteFileSync).toHaveBeenCalled();
+    expect(() => addSourceToAgentfile("/project", "https://new-source.com")).toThrow(STOPPED);
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
+  });
+
+  it.each(["just a line of text\n", "- one\n- two\n"])("stops on a file that is not a mapping: %j", (content) => {
+    mockExistsSync.mockImplementation((p) => typeof p === "string" && p.endsWith("Agentfile.yaml"));
+    mockReadFileSync.mockReturnValue(content as unknown as ReturnType<typeof readFileSync>);
+
+    expect(() => addSourceToAgentfile("/project", "https://new-source.com")).toThrow(/Nothing was changed/);
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
   });
 });
 
@@ -345,6 +354,16 @@ describe("installSkillToProject", () => {
       recursive: true,
       force: true,
     });
+  });
+
+  it("copies nothing when the project Agentfile has a YAML error", () => {
+    mockExistsSync.mockImplementation((p) => typeof p === "string" && p.endsWith("Agentfile.yaml"));
+    mockReadFileSync.mockReturnValue(BROKEN as unknown as ReturnType<typeof readFileSync>);
+    vi.mocked(cpSync).mockClear();
+
+    expect(() => installSkillToProject("/project", "my-skill", "/source/skills/my-skill")).toThrow(STOPPED);
+    expect(vi.mocked(cpSync)).not.toHaveBeenCalled();
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
   });
 });
 

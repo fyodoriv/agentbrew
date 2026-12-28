@@ -13,7 +13,7 @@ import { logSkipped } from "./core/logger.js";
 import { redactUrlCredentials } from "./core/redact-url.js";
 import { isOwnTestFixture } from "./core/repo-root.js";
 import { detectSourceType } from "./git-source-url.js";
-import { lockSource } from "./lock.js";
+import { lockSource, readLock } from "./lock.js";
 import { COMMANDS_DIR } from "./paths.js";
 import { recordSourceSha } from "./skills/skill-versions.js";
 import { requireState, saveState } from "./state.js";
@@ -551,6 +551,8 @@ export async function addSource(source: string, options: AddSourceOptions): Prom
     await listSourceItems(source);
     return;
   }
+  // The install ends with a pin, so a damaged lock file stops it here.
+  readLock();
 
   const sourceType = detectSourceType(source);
   if (!validateLocalSource(source, sourceType)) return;

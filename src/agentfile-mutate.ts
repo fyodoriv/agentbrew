@@ -1,29 +1,19 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { loadAgentfile } from "./agentfile.js";
+import { assertAgentfileReadable, readAgentfileMapping } from "./agentfile-readable.js";
 import { loadCatalog } from "./catalog/types.js";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
-import { logSkipped } from "./core/logger.js";
 import { literalSecretFields, literalSensitiveHeaders } from "./core/secret-detector.js";
 import { copySkillDirectory, projectSkillRelativePath } from "./skills/copy-skill-directory.js";
 import { loadState, saveState } from "./state.js";
 import type { AgentBrewState, McpServer } from "./types.js";
 import { ICON_SUCCESS } from "./ui/output.js";
 import { expandHome } from "./utils.js";
-
-/** Safely parse YAML from a file path. Returns empty object on parse error. */
-function safeLoadYaml(filePath: string): Record<string, unknown> {
-  try {
-    return (yaml.load(readFileSync(filePath, "utf-8")) as Record<string, unknown> | undefined) ?? {};
-  } catch (e) {
-    logSkipped("agentfile-mutate/yaml.load", e);
-    return {};
-  }
-}
 
 /** The directory where the global Agentfile lives. */
 export function globalAgentfileDir(): string {
@@ -167,6 +157,8 @@ export function addToAgentfile(
     }
   }
 
+  // First: it stops on a damaged file or section, which the load below does not.
+  const raw = readAgentfileMapping(filePath);
   const agentfile = loadAgentfile(directory);
   if (!agentfile) return false;
 
@@ -175,7 +167,6 @@ export function addToAgentfile(
   if (present && !options?.replace) return false;
 
   // Parse, modify, serialize
-  const raw = safeLoadYaml(filePath);
   const list: unknown[] = Array.isArray(raw.mcp) ? [...raw.mcp] : [];
   const at = list.findIndex((entry) => nameOf(entry) === server.name);
   const newEntry = buildEntry(server);
@@ -193,8 +184,8 @@ export function removeFromAgentfile(directory: string, serverName: string): bool
   const filePath = findAgentfilePath(directory);
   if (!filePath) return false;
 
-  const raw = safeLoadYaml(filePath);
-  if (!raw || !Array.isArray(raw.mcp)) return false;
+  const raw = readAgentfileMapping(filePath);
+  if (!Array.isArray(raw.mcp)) return false;
 
   const before = raw.mcp.length;
   const filtered = (raw.mcp as (string | Record<string, unknown>)[]).filter((entry) => {
@@ -219,7 +210,7 @@ export function addSkillToAgentfile(directory: string, skillName: string): boole
     filePath = ensureAgentfile(directory);
   }
 
-  const raw = safeLoadYaml(filePath);
+  const raw = readAgentfileMapping(filePath);
   const skills = Array.isArray(raw.skills) ? (raw.skills as string[]) : [];
   if (skills.includes(skillName)) return false;
 
@@ -233,7 +224,7 @@ export function addSourceToAgentfile(directory: string, sourceUrl: string): bool
   const filePath = findAgentfilePath(directory);
   if (!filePath) return false;
 
-  const raw = safeLoadYaml(filePath);
+  const raw = readAgentfileMapping(filePath);
   const sources = Array.isArray(raw.sources) ? (raw.sources as string[]) : [];
   if (sources.includes(sourceUrl)) return false;
 
@@ -268,6 +259,8 @@ export function installSkillToProject(
   sourcePath: string,
   preserveExisting?: boolean,
 ): void {
+  // Before the copy: a refresh removes the old skill folder first.
+  assertAgentfileReadable(directory);
   const relativePath = projectSkillRelativePath(skillName);
   const copied = copySkillDirectory(sourcePath, join(directory, relativePath), preserveExisting, () => {
     addSkillToAgentfile(directory, skillName);

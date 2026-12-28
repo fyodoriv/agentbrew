@@ -34,7 +34,12 @@ Run `agentbrew sync`. Sync installs and updates `sample.sh` in the hook
 scripts directory and keeps it during pruning. It removes any previous
 managed registration for that check and leaves it out of the dispatcher.
 `agentbrew status` lists the configured IDs. In `--json` output, look for
-`deployOnlyHooks`.
+`deployOnlyHooks`. Drift checks still compare the deployed script with its
+source, even when no agent registers it.
+
+**Blocking checks.** `agentbrew sync` and `agentbrew doctor` warn by ID
+when `deploy_only` or `disabled` removes a blocking check from agent
+registration. Verify that your gate runs the check and enforces its result.
 
 - Use `enabled` to register an opt-in hook.
 - Use `disabled` to omit a canonical hook and its script. It takes precedence over `enabled`.

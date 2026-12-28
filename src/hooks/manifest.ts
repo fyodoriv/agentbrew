@@ -7,9 +7,7 @@
  * canonical entry; canonical entries with `id` listed in overlay
  * `disabled:` are skipped. IDs in `deploy_only:` keep their scripts
  * without a registration. Entries with `defaultEnabled: false` are
- * opt-in: their script deploys, but
- * they are wired into agent hooks files only when the overlay lists
- * their `id` under `enabled:`.
+ * opt-in. Their scripts deploy even when the hooks are off.
  *
  * Output: an array of `ManagedHook` records ready for the existing
  * `syncHooks()` pipeline at `src/sync/hooks-sync.ts`. The script files
@@ -102,6 +100,7 @@ export interface ResolvedManifest {
   /** Hook IDs that the overlay `enabled:` list turned on. */
   enabledByOverlay: string[];
   deployOnly: string[];
+  safetyWarnings?: string[];
   /** Hook IDs in `hooks` with `defaultEnabled: false` and no overlay `enabled:` entry: deployed, not wired. */
   offByDefault: string[];
   /** Hook IDs in overlay that REPLACED a canonical entry. */
@@ -281,12 +280,19 @@ function resolveDeployOnly(
   return [...deployOnly];
 }
 
+function blockingHookWarnings(hooks: ManifestHookEntry[], ids: string[], list: string): string[] {
+  return hooks
+    .filter((hook) => hook.verdict === "block" && ids.includes(hook.id))
+    .map((hook) => `Warning: blocking hook '${hook.id}' is in ${list}. Agents will not run it automatically.`);
+}
+
 /**
  * Resolve the canonical manifest layered with optional overlay.
  *
  * Merge rules:
  *   - overlay entries with matching `id` REPLACE canonical entries
  *   - overlay `disabled:` list of IDs removes those entries
+ *   - overlay `deploy_only:` keeps scripts in the list but skips registration
  *   - new IDs in overlay get ADDED to the final list
  *   - `defaultEnabled: false` entries (after overrides) stay in the list
  *     but are reported in `offByDefault` unless overlay `enabled:` names them
@@ -312,7 +318,8 @@ export function resolveManifest(
   const overrides: string[] = [];
   const canonicalIds = new Set<string>();
 
-  for (const entry of canonical?.hooks ?? []) {
+  const canonicalHooks = canonical?.hooks ?? [];
+  for (const entry of canonicalHooks) {
     canonicalIds.add(entry.id);
     if (disabled.has(entry.id)) continue;
     const override = overlayById.get(entry.id);
@@ -339,6 +346,10 @@ export function resolveManifest(
     disabledByOverlay: [...disabled],
     enabledByOverlay: [...enabled],
     deployOnly,
+    safetyWarnings: [
+      ...blockingHookWarnings(hooks, deployOnly, "deploy_only"),
+      ...blockingHookWarnings(canonicalHooks, [...disabled], "disabled"),
+    ],
     offByDefault,
     overrides,
   };

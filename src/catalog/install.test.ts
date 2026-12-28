@@ -651,6 +651,24 @@ describe("installMcpServer — bridge to mcpm", () => {
     });
   });
 
+  it("keeps passthroughs in state and bypasses registry overrides for MCPM", async () => {
+    mockLoadState.mockReturnValue(makeState({ agents: [makeAgent("cline", true)] }));
+    mockDelegateMcpNew.mockReturnValueOnce({ ok: true });
+    await install("sentry");
+    expect(mockAddMcpServer).toHaveBeenCalledWith(
+      "sentry",
+      expect.any(String),
+      expect.any(Array),
+      {
+        SENTRY_AUTH_TOKEN: "${SENTRY_AUTH_TOKEN}",
+      },
+      {},
+    );
+    expect(mockDelegateMcpInstall).not.toHaveBeenCalled();
+    expect(mockDelegateMcpNew).toHaveBeenCalledWith(expect.objectContaining({ serverName: "sentry", env: {} }));
+    expect(mockDelegateMcpClientEdit).toHaveBeenCalled();
+  });
+
   it("skips client edit when mcpm install fails (e.g. server not in mcpm catalog)", async () => {
     // mcpm doesn't know about team-overlay servers and custom catalog
     // additions — install fails, so the client-edit step has nothing to

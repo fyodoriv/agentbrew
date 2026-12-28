@@ -22,6 +22,7 @@ import { readMcpmServer } from "../sync/mcp-delegate.js";
 import type { AgentConfig, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 import { readMcpJson } from "./mcp.js";
+import { mcpmEnv } from "./mcpm-env.js";
 import { MCPM_PREFIX } from "./mcpm-hygiene.js";
 
 function readClientEntries(agent: Omit<AgentConfig, "detected">, servers: readonly McpServer[]): unknown {
@@ -54,7 +55,7 @@ export function computeMcpmBridgeFingerprint(
       name: server.name,
       command: server.command,
       args: server.args,
-      env: server.env,
+      env: server.url ? server.env : mcpmEnv(server.env ?? {}),
       url: server.url,
       headers: server.headers,
     })),

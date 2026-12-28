@@ -381,6 +381,16 @@ describe("delegateMcpUninstall — subprocess behavior", () => {
 // non-interactively to register a user-defined server with mcpm.
 
 describe("delegateMcpNew — argv construction", () => {
+  it("repairs stale MCPM overrides without dropping aliases, defaults or embedded references", () => {
+    const env = { KEY: "${KEY}", ALIAS: "${OTHER}", MODE: "${MODE:-test}", PATH_HINT: "prefix-${PATH_HINT}" };
+    const desired = { name: "mixed", command: "node", args: [], env, source: "catalog" };
+    expect(mcpServerConfigEquals(desired, desired)).toBe(false);
+    expect(mcpServerConfigEquals(desired, desired, "native")).toBe(true);
+    const { KEY, ...overrides } = env;
+    expect(mcpServerConfigEquals(desired, { ...desired, env: overrides })).toBe(true);
+    expect(env.KEY).toBe(KEY);
+  });
+
   it("keeps passthroughs and resolved values out of the MCPM env file across the catalog", () => {
     const catalog = yaml.load(readFileSync(join(import.meta.dirname, "../catalog.yaml"), "utf8")) as Catalog;
     const bin = join(testRoot, "mcpm");
@@ -406,7 +416,9 @@ require("node:fs").writeFileSync(process.env.AGENTBREW_MCPM_CONFIG_DIR + "/serve
         expect(delegateMcpNew({ serverName: name, command: "node", env }).ok).toBe(true);
         const saved = readMcpmServer(name);
         expect(JSON.stringify(saved?.env)).not.toMatch(/\$\{|resolved-fixture/);
-        expect(mcpServerConfigEquals({ name, command: "node", args: [], env: env ?? {} }, saved)).toBe(true);
+        expect(
+          mcpServerConfigEquals({ name, command: "node", args: [], env: env ?? {}, source: "catalog" }, saved),
+        ).toBe(true);
         if (name === "mixed") expect(saved?.env).toEqual({ MODE: "test" });
       }
     } finally {

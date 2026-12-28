@@ -7,6 +7,7 @@ import { cliError } from "../core/cli-error.js";
 import { buildMcpmClientList } from "../core/mcp-agent-map.js";
 import { extractEnvVars, isEnvVarResolved } from "../mcp/mcp-setup.js";
 import { getSetupInstructions } from "../mcp/mcp-status.js";
+import { mcpmEnv } from "../mcp/mcpm-env.js";
 import { MEMORY_MANAGED_SERVER_NAME, MEMORY_STDIO_SPEC } from "../memory/constants.js";
 import { COMMANDS_DIR } from "../paths.js";
 import { requireState } from "../state.js";
@@ -100,8 +101,10 @@ function bridgeCatalogMcpToMcpm(server: CatalogMcpServer): void {
   const { clients } = buildMcpmClientList(detectedAgents);
   if (clients.length === 0) return;
 
-  const installResult = delegateMcpInstall({ serverName: server.name, agents: detectedAgents });
-  if (!installResult.ok) return;
+  // Registry installation can restore overrides that the catalog entry omits.
+  const env = server.command && server.env ? mcpmEnv(server.env) : server.env;
+  const needsOverridesRemoved = env !== server.env;
+  if (!needsOverridesRemoved && !delegateMcpInstall({ serverName: server.name, agents: detectedAgents }).ok) return;
 
   // mcpm install exits 0 even when the server isn't in mcpm's public
   // registry — it prints "Error: Server '<name>' not found in registry."
@@ -112,12 +115,12 @@ function bridgeCatalogMcpToMcpm(server: CatalogMcpServer): void {
   // get the server wired. This is what made team-overlay MCPs
   // (registry.npmjs.example.com) invisible to mcpm-delegated clients
   // even though `agentbrew install` reported success.
-  if (!readMcpmServer(server.name)) {
+  if (needsOverridesRemoved || !readMcpmServer(server.name)) {
     const newResult = delegateMcpNew({
       serverName: server.name,
       command: server.command,
       args: server.args,
-      env: server.env,
+      env,
       url: server.url,
       headers: server.headers,
     });
@@ -125,7 +128,7 @@ function bridgeCatalogMcpToMcpm(server: CatalogMcpServer): void {
       console.log(chalk.yellow(`  ⚠ Could not register ${server.name} with mcpm — intersection clients won't see it.`));
       return;
     }
-    console.log(chalk.dim(`  Registered ${server.name} with mcpm via 'mcpm new' (not in public registry).`));
+    console.log(chalk.dim(`  Registered ${server.name} with mcpm via 'mcpm new'.`));
   }
 
   const editResult = delegateMcpClientEdit({ serverName: server.name, agents: detectedAgents });

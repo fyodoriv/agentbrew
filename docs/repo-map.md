@@ -143,6 +143,31 @@ If a hook settings write fails, `agentbrew sync` records an error that names the
 file and exits with code 1. Other hook targets can still sync. The failed target
 keeps its previous managed hook keys and IDs so a retry can remove stale hooks.
 
+### MCP environment variables
+
+MCPM passes stdio environment overrides to the server as literal text.
+For `X: "${X}"`, agentbrew keeps the original in state and omits the override
+from MCPM. Catalog installs use `mcpm new` directly for these entries. Sync
+compares the filtered definition with the stored one so it can repair old
+overrides. Aliases, defaults, embedded references and fixed values stay intact.
+This path never looks up a secret.
+
+Omission allows inheritance only when the launcher forwards the variable.
+[MCPM 2.15.0 filtered the test variable](https://github.com/fyodoriv/agentbrew/pull/1099).
+If a server still reports a missing variable, use a client that supports
+runtime references. Keep credentials out of configuration files.
+
+Native clients keep their existing output from `src/mcp/env-vars.ts`.
+Support for a reference does not imply support for shell defaults.
+
+| Target | Runtime support |
+| --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/mcp), [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/), [Kiro](https://kiro.dev/docs/mcp/security/), [Amp](https://ampcode.com/docs/customize/mcp) | Expand `${NAME}` references. |
+| [VS Code / Copilot](https://code.visualstudio.com/docs/agents/reference/mcp-configuration), [OpenCode](https://opencode.ai/docs/config) | Use `${env:NAME}` in VS Code settings and `{env:NAME}` in OpenCode. |
+| [Codex](https://developers.openai.com/codex/config-reference/) | Forwards named stdio variables through `env_vars`. Do not assume shell expansion in `env`. |
+| Claude Desktop, Cline, Roo Code, OpenHands, Kimi CLI | The JSON writer preserves references. Expansion of the emitted default syntax is unverified. |
+| Goose | The YAML adapter is read-only. MCPM launches use the rule above. |
+
 ### Deterministic hooks
 
 Before deployment, `hooks-sync.ts` calls `hooks/stale-runtime.ts` to compare

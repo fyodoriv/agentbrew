@@ -816,8 +816,14 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     });
     try {
       put(join(receipts, receiptOnly), "");
-      put(join(receipts, both), "");
+      put(join(receipts, both), "copy\n");
       expect(run(root, home, bin).rows.get("G16")?.slice(1, 3)).toEqual(["closed", "99.7"]);
+      // An empty receipt is from before copies existed, so it was a fresh answer.
+      const split = spawnSync("python3", ["-I", join(root, "revamp/memory-at-start.py")], {
+        encoding: "utf8",
+        env: { ...process.env, HOME: home },
+      });
+      expect(split.stderr.trim()).toBe("receipts: 1 fresh, 1 copy");
     } finally {
       rmSync(receipts, { recursive: true, force: true });
       execFileSync("sqlite3", [db], {

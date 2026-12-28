@@ -40,6 +40,7 @@ vi.mock("../memory/db-guard.js", () => ({
 vi.mock("../memory/enable.js", () => ({
   enableMemory: vi.fn(() => ({ enabled: true, launchAgent: { installed: false } })),
   disableMemory: vi.fn(),
+  removeMemoryProfileCopy: vi.fn(),
   isMemoryEnabled: vi.fn(() => false),
   getMemoryPackSearchPaths: vi.fn((_state, extra) => extra),
 }));
@@ -121,7 +122,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync, writeSync } from "node:fs
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { rotateMemoryBackup, verifySqliteBackup, writeMemoryBackup } from "../memory/backup.js";
-import { enableMemory } from "../memory/enable.js";
+import { enableMemory, removeMemoryProfileCopy } from "../memory/enable.js";
 import { runMemoryDoctor } from "../memory/health.js";
 import { invokeMemoryMaintenance } from "../memory/invoke.js";
 import { installMemoryLaunchAgents, kickstartMemoryDaemon, memoryLaunchAgentSupported } from "../memory/launchagent.js";
@@ -332,6 +333,14 @@ describe("memory command exit codes", () => {
 });
 
 describe("registerMemoryCommands", () => {
+  it("removes the saved profile only after the off setting is saved", async () => {
+    await buildProgram().parseAsync(["node", "test", "memory", "disable"]);
+    // A start hook checks the saved setting before it writes the copy.
+    expect(vi.mocked(removeMemoryProfileCopy).mock.invocationCallOrder[0]).toBeGreaterThan(
+      vi.mocked(saveState).mock.invocationCallOrder.at(-1) as number,
+    );
+  });
+
   it("does not save or claim enablement when an upgrade is refused", async () => {
     vi.mocked(enableMemory).mockReturnValueOnce({
       enabled: false,

@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { lintMdcBloat } from "../agent-bloat-lint.js";
 
 const REPO_ROOT = join(import.meta.dirname, "..", "..");
@@ -15,7 +16,7 @@ describe("templates/rules — SSO background parallel work", () => {
   it.each([
     { replies: ["about:blank", "", "error", "failed", "https://accounts.google.com", target], polls: 6, status: 0 },
     { replies: ["signs in after 30 minutes"], polls: 153, status: 0 },
-    { replies: [target], polls: 1, status: 0 },
+    { replies: ["quoted marker"], polls: 1, status: 0 },
     { replies: ["about:blank"], polls: 992, status: 1 },
     { replies: ["https://app.example.com.invalid/?next=app.example.com"], polls: 992, status: 1 },
     { replies: ["empty-page", "login", "eval-error", "no-marker", "error-text", target], polls: 6, status: 0 },
@@ -24,6 +25,7 @@ describe("templates/rules — SSO background parallel work", () => {
     const script = ssoBackground.split("```bash\n")[1].split("```")[0];
     const browser = `
       replies=("$@")
+      node() { "$NODE" "$@"; }
       PATH=/missing
       unset SECONDS
       SECONDS=0
@@ -41,43 +43,56 @@ describe("templates/rules — SSO background parallel work", () => {
         fi
         case "$*" in
           *connect*) return 0 ;;
-          *"get url")
-            echo poll >&3
-            case "$reply" in
-              failed) echo "$TARGET_URL"; return 1 ;;
-              error) echo "browser error" ;;
-              empty-page|login|eval-error|no-marker|error-text) echo "$TARGET_URL" ;;
-              *) echo "$reply" ;;
-            esac ;;
-          *"get title") echo App ;;
-          *eval*)
-            case "$reply" in
-              empty-page) echo "" ;;
-              login) echo '<main><input type="password"></main>' ;;
-              eval-error) echo '<main>Dashboard</main>'; return 1 ;;
-              no-marker) echo '<main>Loading</main>' ;;
-              error-text) echo 'Dashboard unavailable' ;;
-              *) echo '<main>Dashboard<button>Approve</button><a>Login history</a></main>' ;;
-            esac ;;
+          *"get url") echo "$TARGET_URL"; echo separate-read >&3; return ;;
+          *eval*) echo poll >&3 ;;
+          *) return 1 ;;
         esac
+        local url=$TARGET_URL html='<main data-testid="app-shell">Approve Login history</main>'
+        case "$reply" in
+          failed|eval-error) echo true; return 1 ;;
+          error|error-text) echo 'browser error'; return ;;
+          empty-page|"") return ;;
+          login) html='<input type="password">' ;;
+          no-marker) html='<main>Loading</main>' ;;
+          about:*|https:*) url=$reply ;;
+        esac
+        # Reuse identical evaluations across simulated hours.
+        local key="$url $html \${!#}" cached
+        if [[ -f result ]] && read -r cached < key && [[ $cached == "$key" ]]; then
+          echo "$(<result)"
+          return
+        fi
+        node -e '
+          const [url, outerHTML, expression] = process.argv.slice(1);
+          const location = new URL(url);
+          const document = {readyState: "complete", documentElement: {outerHTML}};
+          const value = require("node:vm").runInNewContext(expression, {location, document});
+          console.log(JSON.stringify(value));
+        ' "$url" "$html" "\${!#}" > result || return 1
+        echo "$key" > key
+        echo "$(<result)"
       }
       exec 3>&2
     `;
+    const cwd = mkdtempSync(join(tmpdir(), "sso-watch-"));
+    onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
     const result = spawnSync("bash", ["-c", browser + script, "watch", ...replies], {
+      cwd,
       env: {
+        NODE: process.execPath,
         PATH: process.env.PATH,
         TARGET_URL: target,
         TARGET_ORIGIN: new URL(target).origin,
-        APP_MARKER: "Dashboard",
+        APP_MARKER: 'data-testid="app-shell"',
       },
       encoding: "utf8",
       timeout: 15000,
     });
     expect(result.error).toBeUndefined();
+    expect(result.stdout).toBe(status === 0 ? "SSO_AUTH_COMPLETE\n" : "");
     const timeout = status === 1 ? "SSO watcher timed out after 4 hours. Check the sign-in tab.\n" : "";
     expect(result.stderr).toBe("poll\n".repeat(polls) + timeout);
     expect(result.status).toBe(status);
-    expect(result.stdout).toBe(status === 0 ? "SSO_AUTH_COMPLETE\n" : "");
   }, 20000);
 
   it("sso-background-work.mdc requires background + parallel work, not idle polling", () => {

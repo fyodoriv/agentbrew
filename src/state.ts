@@ -101,7 +101,8 @@ function mergeEntries<T extends object>(
 }
 
 function mergeConcurrentEdits(state: AgentBrewState, baseline: string | null): void {
-  if (baseline === null && !existsSync(STATE_FILE)) return;
+  // No file means nothing to merge, also when it was removed after the load.
+  if (!existsSync(STATE_FILE)) return;
   const outcome = readStateContents(true);
   if (
     outcome.kind !== "loaded" ||

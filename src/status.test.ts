@@ -63,7 +63,8 @@ vi.mock("./state.js", () => {
   return { loadState, requireState: loadState, getStatePath: vi.fn(() => "/mock/.config/agentbrew/state.yaml") };
 });
 
-vi.mock("./core/errors.js", () => ({
+vi.mock("./core/errors.js", async () => ({
+  ...(await vi.importActual<typeof import("./core/errors.js")>("./core/errors.js")),
   loadSyncErrors: vi.fn(() => undefined),
 }));
 

@@ -60,6 +60,16 @@ it("keeps the first writer's settings if the file appeared after load", () => {
   expect(stateModuleDiskIO.read()?.sources).toEqual(expect.arrayContaining([source("/first"), source("/second")]));
 });
 
+it("saves everything when the file was removed after the load", () => {
+  stateModuleDiskIO.write({ ...defaultState(), sources: [source("/one")] });
+  const manager = createStateManager(stateModuleDiskIO);
+  const snapshot = manager.load()!;
+  rmSync(getStatePath());
+  snapshot.catalogVersion = "2";
+  expect(manager.save(snapshot)).toBeUndefined();
+  expect(stateModuleDiskIO.read()).toMatchObject({ sources: [source("/one")], catalogVersion: "2" });
+});
+
 it("preserves concurrent edits on a direct retry after a rejected write", () => {
   stateModuleDiskIO.write(defaultState());
   const write = vi.fn(stateModuleDiskIO.write).mockReturnValueOnce(false);

@@ -3,6 +3,7 @@
 
 import re
 import sqlite3
+import sys
 from pathlib import Path
 
 
@@ -52,10 +53,18 @@ def main():
         """).fetchall()
     if not chats:
         return 1
-    covered = sum(
-        bool(called or (CHAT_ID.fullmatch(chat_id) and (receipts / chat_id).is_file()))
-        for chat_id, called in chats
-    )
+    covered = 0
+    kinds = {"fresh": 0, "copy": 0}
+    for chat_id, called in chats:
+        receipt = receipts / chat_id if CHAT_ID.fullmatch(chat_id) else None
+        if receipt and receipt.is_file():
+            # An empty receipt is from before the saved copy, so it was fresh.
+            kinds["copy" if receipt.read_text().strip() == "copy" else "fresh"] += 1
+            covered += 1
+        elif called:
+            covered += 1
+    # usage-gaps.sh reads "value volume" from stdout, so the split goes to stderr.
+    print(f"receipts: {kinds['fresh']} fresh, {kinds['copy']} copy", file=sys.stderr)
     print(f"{100 * covered / len(chats):.1f} {len(chats)}")
     return 0
 

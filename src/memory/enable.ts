@@ -1,4 +1,6 @@
+import { rmSync } from "node:fs";
 import type { AgentBrewState, McpServer } from "../types.js";
+import { expandHome } from "../utils.js";
 import { MEMORY_MANAGED_SERVER_NAME, MEMORY_MANAGED_SOURCE, MEMORY_MCP_URL } from "./constants.js";
 import { installMemoryLaunchAgents, memoryLaunchAgentSupported, uninstallMemoryLaunchAgents } from "./launchagent.js";
 
@@ -112,6 +114,8 @@ export function enableMemory(state: AgentBrewState, options: { adoptExisting?: b
 
 export function disableMemory(state: AgentBrewState): void {
   uninstallMemoryLaunchAgents();
+  // The start hook keeps the last good profile here (hooks/lib/session-memory-profile.pl).
+  rmSync(expandHome("~/.local/state/agentbrew/memory-profile"), { recursive: true, force: true });
   disableMemoryInState(state);
 }
 

@@ -2129,7 +2129,7 @@ coverage.
 ## Timing and safety
 
 - Deterministic hooks should complete in under 2 seconds. The exception is
-  `session-memory-profile`: it waits up to 6 s for a busy memory server.
+  `session-memory-profile`: it waits up to 2 s for a busy memory server.
 - A blocking hook fixture should finish well within the deployed timeout.
   Set a shorter deadline in the fixture. Report a missing decision as a
   test failure. Measure the external commands you expect the hook to use

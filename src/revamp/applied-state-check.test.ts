@@ -5,11 +5,18 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 // The sync cutover gate (issue #1636): revamp/applied_state_check.py.
-const CHECK = join(import.meta.dirname, "..", "..", "revamp", "applied_state_check.py");
+const CHECK = join(
+  import.meta.dirname,
+  "..",
+  "..",
+  "revamp",
+  "applied_state_check.py",
+);
 const roots: string[] = [];
 
 afterEach(() => {
-  for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of roots.splice(0))
+    rmSync(dir, { recursive: true, force: true });
 });
 
 function run(args: string[]) {
@@ -38,7 +45,9 @@ describe("applied-state check for the sync cutover", () => {
   it("self-test catches every negative control and passes the positive ones", () => {
     const r = run(["--selftest"]);
     expect(r.stderr).toBe("");
-    expect(r.stdout).toContain("negative controls detected: 12 of 12; positive controls equal: 2 of 2");
+    expect(r.stdout).toContain(
+      "negative controls detected: 12 of 12; positive controls equal: 2 of 2",
+    );
     expect(r.stdout).not.toContain("WRONG");
     expect(r.status).toBe(0);
   });
@@ -52,13 +61,45 @@ describe("applied-state check for the sync cutover", () => {
     expect(r.status).toBe(0);
   });
 
+  it.each([
+    "'single # literal'",
+    String.raw`"escaped \" # basic"`,
+    "'''It's'''",
+    "'''first ' and ''\n# inside\nlast'''''",
+    '"""first " and ""\n# inside\nlast""""',
+    String.raw`"""escaped \""" # inside
+last"""`,
+  ])("tracks only real comments around %s", (value) => {
+    const { root, spec } = scratch();
+    const text = `model = ${value}\n`;
+    const a = home(root, "a", text + "# hand comment\n");
+    const b = home(root, "b", text);
+    const check = (...homes: string[]) => run(["--seed-spec", spec, ...homes]);
+    expect(check(a, a).status).toBe(0);
+    for (const [left, right, lost] of [
+      [a, b, "B"],
+      [b, a, "A"],
+    ]) {
+      const r = check(left, right);
+      expect(r.status).toBe(1);
+      expect(r.stdout).toBe(
+        `.codex/config.toml\n${lost} .codex/config.toml:# hand comment\n`,
+      );
+    }
+    writeFileSync(spec, ".codex/config.toml\tkey\tmodel\n");
+    expect(check(a, b).stdout).toBe(".codex/config.toml\n");
+  });
+
   it("fails when both writers drop the same hand-written comment", () => {
     const { root, spec } = scratch();
     const a = home(root, "a", 'model = "m"\n');
     const b = home(root, "b", 'model = "m"\n');
     const r = run(["--seed-spec", spec, a, b]);
     expect(r.stdout.split("\n")).toEqual(
-      expect.arrayContaining(["A .codex/config.toml:# hand comment", "B .codex/config.toml:# hand comment"]),
+      expect.arrayContaining([
+        "A .codex/config.toml:# hand comment",
+        "B .codex/config.toml:# hand comment",
+      ]),
     );
     expect(r.status).toBe(1);
   });
@@ -90,14 +131,26 @@ describe("applied-state check for the sync cutover", () => {
 
   it("compares TOML date values instead of crashing", () => {
     const { root, spec } = scratch();
-    const a = home(root, "a", '# hand comment\nmodel = "m"\nseen = 2026-11-01\n');
-    const same = home(root, "b", '# hand comment\nseen = 2026-11-01\nmodel = "m"\n');
+    const a = home(
+      root,
+      "a",
+      '# hand comment\nmodel = "m"\nseen = 2026-11-01\n',
+    );
+    const same = home(
+      root,
+      "b",
+      '# hand comment\nseen = 2026-11-01\nmodel = "m"\n',
+    );
     const ok = run(["--seed-spec", spec, a, same]);
     expect(ok.stderr).toBe("");
     expect(ok.stdout.trim()).toBe("identical, every seed item kept");
     expect(ok.status).toBe(0);
     // A date and the same text as a string are different TOML values.
-    const str = home(root, "c", '# hand comment\nmodel = "m"\nseen = "2026-11-01"\n');
+    const str = home(
+      root,
+      "c",
+      '# hand comment\nmodel = "m"\nseen = "2026-11-01"\n',
+    );
     const diff = run(["--seed-spec", spec, a, str]);
     expect(diff.stderr).toBe("");
     expect(diff.stdout.trim()).toBe(".codex/config.toml");
@@ -115,27 +168,42 @@ describe("applied-state check for the sync cutover", () => {
   });
 
   it.each([
-    ["a spec row for a file that is not JSON or TOML", "AGENTS.md\tcomment\t# rules\n"],
+    [
+      "a spec row for a file that is not JSON or TOML",
+      "AGENTS.md\tcomment\t# rules\n",
+    ],
     ["a spec row with a wrong kind", ".claude.json\tvalue\tx\n"],
     ["a spec row with too few tabs", ".claude.json\tkey\n"],
     ["a spec row with too many tabs", ".claude.json\tkey\ta\tb\n"],
   ])("exits 2 with a one-line reason for %s", (_name, row) => {
     const { root } = scratch();
     const spec = join(root, "bad.tsv");
-    writeFileSync(spec, row);
+    writeFileSync(spec, "# header\n\n" + row);
     const a = home(root, "a", 'model = "m"\n');
     const b = home(root, "b", 'model = "m"\n');
     const r = run(["--seed-spec", spec, a, b]);
     expect(r.stdout).toBe("");
     expect(r.stderr.trim().split("\n")).toHaveLength(1);
-    expect(r.stderr).toContain("seed spec line 1");
+    expect(r.stderr).toContain("seed spec line 3");
+    expect(r.stderr).not.toContain(row.trim());
     expect(r.status).toBe(2);
+  });
+
+  it("rejects an empty seed spec with one usage error", () => {
+    const { root, spec } = scratch();
+    writeFileSync(spec, "");
+    const a = home(root, "a", 'model = "m"\n');
+    const r = run(["--seed-spec", spec, a, a]);
+    expect(r.status).toBe(2);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/^applied_state_check: seed spec is empty\.\n$/);
   });
 
   it("exits 2 when the seed spec file does not exist", () => {
     const { root } = scratch();
     const a = home(root, "a", 'model = "m"\n');
     const r = run(["--seed-spec", join(root, "nope.tsv"), a, a]);
+    expect(r.stderr).toContain("cannot read seed spec");
     expect(r.stderr.trim().split("\n")).toHaveLength(1);
     expect(r.status).toBe(2);
   });

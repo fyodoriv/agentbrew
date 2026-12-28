@@ -1,6 +1,12 @@
 // Node 22+. Keep the connection local and never print page or protocol data.
+
+import { createHash } from "node:crypto";
 import { once } from "node:events";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { shotList } from "./judge.mjs";
 
 async function connect(port, receive) {
   const controller = new AbortController();
@@ -83,18 +89,58 @@ async function cleanup(call, targetId) {
   throw Error();
 }
 
-async function check() {
+// Runs in the owned page. Only return geometry, never document content.
+function position(index) {
+  const pages = document.querySelectorAll(".kix-page, [data-page-number]");
+  const item = pages[index];
+  if (!item) return null;
+  item.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  const { x, y, width, height } = item.getBoundingClientRect();
+  if (x < 0 || y < 0 || x + width > innerWidth || y + height > innerHeight || !width || !height) return null;
+  return { total: pages.length, clip: { x, y, width, height, scale: 1 } };
+}
+
+async function capture(page, dir, signal) {
+  await mkdir(dir, { mode: 0o700 });
+  const seen = new Set();
+  let total;
+  for (let index = 0; index < (total ?? 1); index++) {
+    signal.throwIfAborted();
+    const { result } = await page("Runtime.evaluate", {
+      expression: `(${position})(${index})`,
+      returnByValue: true,
+    });
+    const { clip, total: count } = result.value;
+    total ??= count;
+    if (!Number.isSafeInteger(total) || total < 1 || count !== total) throw Error();
+    await delay(250, undefined, { signal });
+    const { data } = await page("Page.captureScreenshot", { format: "png", clip, fromSurface: true });
+    const image = Buffer.from(data, "base64");
+    const digest = createHash("sha256").update(image).digest("hex");
+    if (seen.has(digest) || !image.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) throw Error();
+    seen.add(digest);
+    await writeFile(join(dir, `page-${String(index + 1).padStart(4, "0")}.png`), image, { flag: "wx", mode: 0o600 });
+  }
+}
+
+function options() {
   const {
     positionals: [port, url],
     values,
   } = parseArgs({
     allowPositionals: true,
     options: {
+      shots: { type: "string" },
       allow: { type: "string", multiple: true, default: [] },
       "sign-in": { type: "string", multiple: true, default: [] },
     },
   });
   if (!/^\d+$/.test(port) || !["http:", "https:"].includes(new URL(url).protocol)) throw Error();
+  return { port, url, values };
+}
+
+async function check() {
+  const { port, url, values } = options();
   const findings = {};
   const sessions = new Set();
   const loads = new Set(),
@@ -125,7 +171,7 @@ async function check() {
   const cancel = () => controller.abort();
   process.once("SIGINT", cancel);
   process.once("SIGTERM", cancel);
-  const timeout = setTimeout(cancel, 30000);
+  const timeout = setTimeout(cancel, values.shots ? 120000 : 30000);
   try {
     ({ targetId } = await call("Target.createTarget", { url: "about:blank", background: true }));
     if (!targetId) throw Error();
@@ -134,12 +180,20 @@ async function check() {
     await enable(main);
     await page("Page.enable");
     await page("Page.setLifecycleEventsEnabled", { enabled: true });
+    if (values.shots)
+      await page("Emulation.setDeviceMetricsOverride", {
+        width: 1600,
+        height: 1800,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
     const { loaderId, errorText } = await page("Page.navigate", { url });
     if (!loaderId || errorText) throw Error();
     while (!loads.has(loaderId) || !idle.has(loaderId)) {
       controller.signal.throwIfAborted();
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
+    if (values.shots) await capture(page, values.shots, controller.signal);
     controller.signal.throwIfAborted();
   } finally {
     clearTimeout(timeout);
@@ -152,6 +206,7 @@ async function check() {
       close();
     }
   }
+  if (values.shots) console.log(shotList(values.shots));
   console.log(JSON.stringify(findings));
   process.exitCode = Object.keys(findings).length ? 1 : 0;
 }

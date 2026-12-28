@@ -177,6 +177,9 @@ wide tables and check bold with
 
 ## Visual verification loop (ABSOLUTE)
 
+For paginated Docs, run `node scripts/browser-check.mjs PORT URL --shots NEW_DIR` from the installed `ui-ux-rankings` skill with the agent browser's debug port and exact tab URL.
+Inspect the numbered PNGs in order and compare the page count. Discard partial output on exit 2. Never switch focus or send keys.
+
 MCP `read_document` / markdown export **misrepresents** GDocs — list
 nesting, heading levels, bold boundaries, and empty numbered items often
 look fine in export but wrong in the live doc. **Never** tell the user a

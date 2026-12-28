@@ -124,7 +124,7 @@ function deepScanSkillDirs(rootPath: string, maxDepth = 6): string[] {
  *  and obs-as-code (`src/scaffold/<agent>/skills/<skill>/`). The same deep-scan
  *  fallback exists in `catalog/index-source.ts` `scanDirectoryForSkills`; both code
  *  paths agree on which directories count as a skill. */
-function scanSkillDirs(sourcePath: string): string[] {
+export function scanSkillDirs(sourcePath: string): string[] {
   if (!existsSync(sourcePath)) return [];
   const dirs = [sourcePath];
   const skillsSubdir = join(sourcePath, "skills");
@@ -156,7 +156,7 @@ function scanSkillDirs(sourcePath: string): string[] {
 
 /** Carve-out: shared (legacy `format: tasks-md` source layout — read by every
  *  carve-out's deploy phase regardless of which agent owns the source dir). */
-function scanTasksMdSkills(commandsDir: string): string[] {
+export function scanTasksMdSkills(commandsDir: string): string[] {
   if (!existsSync(commandsDir)) return [];
   const skills: string[] = [];
   try {

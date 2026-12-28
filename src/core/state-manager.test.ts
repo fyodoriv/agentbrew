@@ -634,6 +634,7 @@ describe("validateState", () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain("stale");
     expect(warnings[0]).toContain("every skill");
+    expect(warnings[0]).toContain("agentbrew status --fix");
   });
 
   it("does not warn when a tracked source owns the cached skillSourceDirs path", () => {

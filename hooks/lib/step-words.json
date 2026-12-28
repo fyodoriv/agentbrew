@@ -1,0 +1,67 @@
+{
+  "silent": ["echo", "printf", "print", "say", "logger", "read", "export", "alias", "set"],
+  "interpreters": ["bash", "sh", "zsh", "node", "python", "python3", "ruby", "perl", "tsx", "deno", "bun"],
+  "packageManagers": ["npm", "pnpm", "yarn", "bun"],
+  "taskRunners": ["make", "just", "pnpm", "yarn", "bun"],
+  "scriptWords": [
+    "all", "audit", "bench", "build", "changed", "check", "checkup", "ci", "clean", "compile", "coverage", "deploy",
+    "dev", "docs", "doctor", "e2e", "fix", "format", "gate", "generate", "install", "integration", "lint", "perf",
+    "prepare", "preview", "release", "serve", "setup", "smoke", "start", "test", "tests", "type", "typecheck",
+    "types", "unit", "verify", "watch"
+  ],
+  "subcommands": {
+    "bash": ["-c", "-n", "-x"],
+    "grep": ["-E", "-F", "-c", "-i", "-l", "-n", "-o", "-q", "-r", "-rn", "-v"],
+    "head": ["-c", "-n"],
+    "ls": ["-a", "-l", "-la", "-lt"],
+    "python": ["-c", "-m"],
+    "python3": ["-c", "-m"],
+    "rg": ["-c", "-i", "-l", "-n", "-o"],
+    "sed": ["-i", "-n"],
+    "tail": ["-c", "-f", "-n"],
+    "agent-board": ["inbox", "post", "read", "search"],
+    "agent-browser": ["click", "close", "eval", "fill", "open", "screenshot", "snapshot", "tab", "wait"],
+    "agentbrew": [
+      "agentfile", "catalog", "doctor", "install", "mcp", "memory", "metrics", "plugin", "report", "rules",
+      "skills", "status", "sync", "update"
+    ],
+    "brew": ["bundle", "cleanup", "doctor", "info", "install", "list", "outdated", "services", "uninstall", "update", "upgrade"],
+    "bun": ["add", "build", "install", "remove", "run", "test", "x"],
+    "cargo": ["add", "bench", "build", "check", "clean", "clippy", "doc", "fmt", "install", "metadata", "nextest", "run", "test", "tree", "update"],
+    "deno": ["check", "fmt", "lint", "run", "task", "test"],
+    "docker": ["build", "compose", "exec", "images", "inspect", "logs", "ps", "pull", "push", "rm", "run", "stop"],
+    "gh": [
+      "alias", "api", "auth", "browse", "cache", "codespace", "config", "extension", "gist", "issue", "label", "org",
+      "pr", "project", "release", "repo", "ruleset", "run", "search", "secret", "status", "variable", "workflow"
+    ],
+    "git": [
+      "add", "am", "apply", "archive", "bisect", "blame", "branch", "bundle", "cat-file", "check-ignore", "checkout",
+      "cherry-pick", "clean", "clone", "commit", "commit-tree", "config", "count-objects", "describe", "diff",
+      "diff-tree", "fetch", "for-each-ref", "format-patch", "fsck", "gc", "grep", "hash-object", "init", "log",
+      "ls-files", "ls-remote", "ls-tree", "maintenance", "merge", "merge-base", "merge-tree", "mv", "name-rev",
+      "notes", "prune", "pull", "push", "range-diff", "read-tree", "rebase", "reflog", "remote", "reset", "restore",
+      "rev-list", "rev-parse", "revert", "rm", "shortlog", "show", "sparse-checkout", "stash", "status", "submodule",
+      "switch", "symbolic-ref", "tag", "update-index", "update-ref", "worktree", "write-tree"
+    ],
+    "go": ["build", "fmt", "generate", "get", "install", "mod", "run", "test", "vet"],
+    "kubectl": ["apply", "describe", "exec", "get", "logs", "rollout"],
+    "launchctl": ["bootout", "bootstrap", "kickstart", "list", "print"],
+    "npm": ["audit", "build", "ci", "exec", "install", "link", "ls", "outdated", "pack", "publish", "run", "start", "test", "uninstall", "update", "view"],
+    "npx": ["biome", "eslint", "jest", "knip", "playwright", "prettier", "tsc", "tsx", "vite", "vitest"],
+    "orca": ["repo", "terminal", "worktree"],
+    "pip": ["freeze", "install", "list", "show", "uninstall"],
+    "pip3": ["freeze", "install", "list", "show", "uninstall"],
+    "playwright": ["install", "test"],
+    "pnpm": ["add", "build", "exec", "install", "remove", "run", "test", "update"],
+    "ps": ["aux", "ax"],
+    "rustup": ["component", "show", "target", "toolchain", "update"],
+    "tmux": ["attach", "capture-pane", "kill-session", "ls", "new-session", "send-keys"],
+    "uv": ["add", "build", "lock", "pip", "run", "sync", "tool", "venv"],
+    "vitest": ["bench", "list", "related", "run", "watch"],
+    "yarn": ["add", "build", "install", "remove", "run", "test", "upgrade"]
+  },
+  "afterRun": {
+    "gh": ["cancel", "delete", "download", "list", "rerun", "view", "watch"],
+    "uv": ["mypy", "pytest", "python", "python3", "ruff"]
+  }
+}

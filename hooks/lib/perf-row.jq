@@ -10,8 +10,10 @@
 #   3. the row as JSON, without its leading "{" and without "project"
 # Other events produce no output.
 #
-# Privacy: the row keeps only a step key. Each kept word must match
-# word_ok; a path keeps only a script file name; anything else is <arg>.
+# Privacy: the row keeps only a step key. After the program name it keeps
+# only known words ($words, from step-words.json) and plain long flags; a
+# path keeps only a script file name; anything else is <arg>.
+# src/metrics/step-key.ts holds the same rule for saved rows and --share.
 
 def word_ok: test("^(-{1,2})?[A-Za-z0-9][A-Za-z0-9._:@+-]{0,39}$");
 
@@ -54,6 +56,30 @@ def cmd_word:
       | if ($base | word_ok) then ($base | clean_word) else "<path>" end
     else clean_word end;
 
+def script_file: test("^[A-Za-z0-9][A-Za-z0-9._-]{0,39}\\.(sh|bash|mjs|cjs|js|ts|py|rb)$");
+def listed($list): . as $w | ($list // []) | index([$w]) != null;
+def safe_marker: . == "<arg>" or . == "<path>" or . == "<redacted>";
+def long_flag: length <= 32 and test("^--[a-z][a-z0-9]*(-[a-z0-9]+)*$");
+def script_name: . as $w | [$w | splits("[:-]")] | all(listed($words[0].scriptWords));
+
+# $b, the word after the program $a, or <arg>.
+def second_word($a; $b):
+  $words[0] as $k
+  | if ($a | listed($k.silent)) then "<arg>"
+    elif ($b | safe_marker or long_flag or listed($k.subcommands[$a]))
+      or (($a | listed($k.taskRunners)) and ($b | script_name))
+      or (($a | listed($k.interpreters)) and ($b | script_file))
+      or ($a == "sleep" and ($b | test("^[0-9]{1,5}[smhd]?$")))
+      or (($a == "head" or $a == "tail") and ($b | test("^-[0-9]{1,5}$")))
+    then $b else "<arg>" end;
+
+# $c, the word after "$a run", or <arg>.
+def third_word($a; $c):
+  $words[0] as $k
+  | if ($c | safe_marker or long_flag or listed($k.afterRun[$a]))
+      or (($a | listed($k.packageManagers)) and ($c | script_name))
+    then $c else "<arg>" end;
+
 def lint_key: . == "npx biome" or . == "npm run lint:changed";
 
 def simple_key:
@@ -68,8 +94,9 @@ def simple_key:
       | if ($w | length) == 0 then "Bash"
         else ($w[0] | cmd_word) as $a
           | if ($w | length) == 1 then $a
-            else ($w[1] | unquote | clean_word) as $b
-              | if $b == "run" and ($w | length) > 2 then "\($a) run \($w[2] | clean_word)" else "\($a) \($b)" end
+            else second_word($a; $w[1] | unquote | clean_word) as $b
+              | if $b == "run" and ($w | length) > 2 then "\($a) run \(third_word($a; $w[2] | clean_word))"
+                else "\($a) \($b)" end
             end
         end
     end;

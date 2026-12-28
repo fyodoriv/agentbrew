@@ -28,6 +28,8 @@ HOOK_DIR="${BASH_SOURCE[0]%/*}"
 ROW_JQ="$HOOK_DIR/lib/perf-row.jq"
 [ -f "$ROW_JQ" ] || ROW_JQ="$HOOK_DIR/../lib/perf-row.jq"
 [ -f "$ROW_JQ" ] || exit 0
+WORDS="${ROW_JQ%/*}/step-words.json"
+[ -f "$WORDS" ] || exit 0
 
 JQ="${DOTFILES_JQ:-}"
 [ -n "$JQ" ] || JQ="$(command -v jq 2>/dev/null)"
@@ -47,7 +49,7 @@ if [ -f "$CODE_ONLY" ] && command -v perl >/dev/null 2>&1; then
     SLEEP_LOOP="$(printf '%s' "$COMMAND" | perl "$CODE_ONLY" --sleep-loop-signal 2>/dev/null)" || SLEEP_LOOP="unknown-v1"
   fi
 fi
-OUT="$(printf '%s' "$INPUT" | "$JQ" --arg sleep_loop "$SLEEP_LOOP" -r -f "$ROW_JQ" 2>/dev/null)" || exit 0
+OUT="$(printf '%s' "$INPUT" | "$JQ" --arg sleep_loop "$SLEEP_LOOP" --slurpfile words "$WORDS" -r -f "$ROW_JQ" 2>/dev/null)" || exit 0
 [ -n "$OUT" ] || exit 0
 
 CWD="${OUT%%$'\n'*}"

@@ -23,6 +23,7 @@ import { logSkipped } from "../core/logger.js";
 import { HELPER_SCRIPTS_DIR } from "../paths.js";
 import { expandHome } from "../utils.js";
 import { collectFailureCauses, type FailureCauses, failureLines } from "./failures.js";
+import { safeStepKey, splitStepKey } from "./step-key.js";
 
 const DAY_MS = 86_400_000;
 
@@ -296,16 +297,18 @@ export function renderUsageText(m: UsageMetrics): string {
 }
 
 /**
- * Step key for the share snapshot. The perf hook already turns arguments into
- * `<arg>`/`<path>`, but a script or file name can still name a private
- * project, so keep only plain command words (at most three).
+ * Step key for the share snapshot: the saved-key rule, and no script or
+ * program name that can name a private project.
  */
 export function shareStepKey(key: string): string {
-  const words: string[] = [];
-  for (const token of key.split(/\s+/).slice(0, 3)) {
-    words.push(/^(<arg>|<path>|-{0,2}[a-z][a-z0-9-]*)$/.test(token) ? token : "<arg>");
-  }
-  return words.join(" ") || "<arg>";
+  const { prefixes, command } = splitStepKey(safeStepKey(key));
+  const [program = "", ...args] = command;
+  const words = [
+    ...prefixes,
+    /^(<arg>|<path>|[a-z][a-z0-9-]*)$/.test(program) ? program : "<arg>",
+    ...args.map((word) => (word === "<redacted>" || /\.[a-z]+$/.test(word) ? "<arg>" : word)),
+  ];
+  return words.join(" ");
 }
 
 function shareSteps(steps: StepStat[]): StepStat[] {

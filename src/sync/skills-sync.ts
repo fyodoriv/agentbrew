@@ -361,6 +361,9 @@ function skillSourceTargets(): (target: string) => boolean {
       ...getSkillSources().map((source) => source.path),
       ...(loadState()?.sources ?? []).map(sourceRootPath),
       expandHome(INSTALLED_SKILLS_DIR),
+      // Another installer links through the shared folder. Such a link breaks
+      // when agentbrew removes the entry there, for example for `skillsOff:`.
+      expandHome(VENDOR_NEUTRAL_SKILLS_DIR),
       // Git sources, also removed ones (CACHE_DIR in catalog/index-source.ts).
       expandHome("~/.cache/agentbrew/sources"),
     ];

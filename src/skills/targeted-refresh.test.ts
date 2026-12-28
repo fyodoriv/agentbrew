@@ -2,10 +2,8 @@ import { fork, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
-  closeSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -96,25 +94,82 @@ function refreshHome() {
     }
     return hash.digest("hex");
   };
-  const run = (...args: string[]) => {
+  const command = (...args: string[]) => {
     const cli = fileURLToPath(new URL("../cli.ts", import.meta.url));
-    const before = digest();
-    const flags = args.length ? args : ["--refresh"];
-    const result = spawnSync(process.execPath, [...workerArgs, cli, "install", "sample", ...flags], {
+    return spawnSync(process.execPath, [...workerArgs, cli, ...args], {
       cwd: home,
       env,
       encoding: "utf8",
       timeout: 15000,
     });
+  };
+  const run = (...args: string[]) => {
+    const before = digest();
+    const flags = args.length ? args : ["--refresh"];
+    const result = command("install", "sample", ...flags);
     expect(result.error).toBeUndefined();
     expect(digest()).toBe(before);
-    expect(realpathSync(link)).toBe(target);
+    expect(realpathSync(link)).toBe(realpathSync(target));
     return { ...result, content: readFileSync(join(link, "SKILL.md"), "utf8") };
   };
-  return { home, config, source, target, run, seed, owner, write, git };
+  return { home, config, source, target, run, seed, owner, write, git, command };
 }
 
 describe("install sample --refresh", () => {
+  it.each(["advanced source", "Finder metadata", "linked config"])(
+    "refreshes with %s",
+    (scenario) => {
+      const f = refreshHome();
+      try {
+        if (scenario === "advanced source") f.seed([{ ...f.owner, commitSha: f.git("rev-parse", "HEAD") }]);
+        if (scenario === "Finder metadata") writeFileSync(join(f.target, ".DS_Store"), "metadata");
+        if (scenario === "linked config") {
+          const dir = join(f.home, "managed");
+          renameSync(f.config, dir);
+          symlinkSync(dir, f.config);
+        }
+        const result = f.run();
+        expect(result.content, result.stderr).toBe("new");
+        expect(result.status).toBe(0);
+      } finally {
+        rmSync(f.home, { recursive: true, force: true });
+      }
+    },
+    STATE_CASE_TIMEOUT_MS,
+  );
+  it(
+    "reports a linked skill directory explicitly",
+    () => {
+      const f = refreshHome();
+      try {
+        const dir = join(f.home, "original");
+        renameSync(f.target, dir);
+        symlinkSync(dir, f.target);
+        const result = f.run();
+        expect(result.stderr).toMatch(/symbolic link/);
+        expect(result.content).toBe("old");
+      } finally {
+        rmSync(f.home, { recursive: true, force: true });
+      }
+    },
+    STATE_CASE_TIMEOUT_MS,
+  );
+  it(
+    "keeps ordinary commands available during recovery",
+    () => {
+      const f = refreshHome();
+      try {
+        mkdirSync(join(f.config, "refresh-pending"), { mode: 0o700 });
+        const result = f.command("config", "--json");
+        expect(result.status, result.stderr).toBe(0);
+        expect(f.command("clean", "sample").stderr).toContain("--recover-refresh");
+        expect(readFileSync(join(f.target, "SKILL.md"), "utf8")).toBe("old");
+      } finally {
+        rmSync(f.home, { recursive: true, force: true });
+      }
+    },
+    STATE_CASE_TIMEOUT_MS,
+  );
   it.each(["before", "after", "edited"])("checks both trees on recovery %s exchange", (phase) => {
     const f = refreshHome();
     try {
@@ -123,7 +178,7 @@ describe("install sample --refresh", () => {
       if (!backup) throw new Error("Missing saved copy");
       const pending = join(f.config, "refresh-pending");
       renameSync(join(f.config, backup), pending);
-      rmSync(join(f.config, "refresh-sample.json"));
+      rmSync(join(f.config, "refresh-sample.json"), { force: true });
       if (phase === "before") {
         renameSync(f.target, join(f.home, "new"));
         renameSync(join(pending, "copy"), f.target);
@@ -140,22 +195,19 @@ describe("install sample --refresh", () => {
       rmSync(f.home, { recursive: true, force: true });
     }
   }, 60000);
-  it.runIf(process.platform === "linux")(
-    "refuses a concurrent shared writer before publication",
+  it(
+    "refuses a concurrent skill writer before publication",
     () => {
       const f = refreshHome();
-      const fd = openSync(f.config, "r");
       try {
-        expect(
-          spawnSync("/usr/bin/flock", ["-s", "-n", "3"], { stdio: ["ignore", "ignore", "ignore", fd] }).status,
-        ).toBe(0);
+        mkdirSync(join(f.config, "skill-writer.lock"), { mode: 0o700 });
         const result = f.run();
         expect(result.status).toBe(1);
         expect(result.stderr).toContain("retry");
         expect(result.content).toBe("old");
         expect(readdirSync(f.config)).not.toContain("refresh-pending");
       } finally {
-        closeSync(fd);
+        expect(readdirSync(f.config)).toContain("skill-writer.lock");
         rmSync(f.home, { recursive: true, force: true });
       }
     },

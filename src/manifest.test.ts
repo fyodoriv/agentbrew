@@ -197,7 +197,8 @@ describe("the records survive a damaged or stopped sync (#3051)", () => {
 
   it("stops on a damaged manifest and leaves it unchanged", () => {
     mkdirSync(dirname(stored), { recursive: true });
-    for (const damaged of ['{"hashes": {"a"', "", "null", "[]"]) {
+    const wrongHashes = ['{"hashes":[]}', '{"hashes":null}', '{"hashes":"x"}', '{"hashes":{"/a":1}}'];
+    for (const damaged of ['{"hashes": {"a"', "", "null", "[]", ...wrongHashes]) {
       writeFileSync(stored, damaged);
       expect(() => loadManifest()).toThrow(stored);
       expect(readFileSync(stored, "utf-8")).toBe(damaged);

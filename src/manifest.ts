@@ -92,8 +92,14 @@ export function loadManifest(): Manifest {
   } catch (cause) {
     throw damagedManifest(cause);
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw damagedManifest();
-  return { hashes: {}, ...parsed };
+  if (!isRecord(parsed)) throw damagedManifest();
+  const { hashes = {} } = parsed;
+  if (!isRecord(hashes) || !Object.values(hashes).every((hash) => typeof hash === "string")) throw damagedManifest();
+  return { ...parsed, hashes: hashes as Record<string, string> };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function damagedManifest(cause?: unknown): ConfigError {

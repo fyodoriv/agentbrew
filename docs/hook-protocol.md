@@ -1660,7 +1660,7 @@ follows “Replaced by” or “Superseded by” references in a closed PR's
 recent comments or body. It reads the new set together. Failed or
 incomplete reads retry with a growing pause until `--timeout`. Quiet
 reads also double the pause up to 120 seconds by default. A rate limit,
-missing repository or TLS verification error stops the watch with exit 3.
+missing repository or PR, or TLS verification error stops the watch with exit 3.
 The first change in PR state, head or aggregate check state ends the
 watch. A red change exits 1. Other changes exit 0. Timeout exits 124.
 

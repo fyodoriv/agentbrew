@@ -47,7 +47,7 @@ def check_error(message):
     text = message.lower()
     if re.search(r"rate[ _-]?limit|http 429", text):
         raise RuntimeError("GitHub rate limit reached. Resume after the limit resets.")
-    if re.search(r"could not resolve to a repository|not_found|http 404", text):
+    if re.search(r"could not resolve to a (?:repository|pullrequest)|not_found|http 404", text):
         raise RuntimeError("GitHub repository or PR missing or inaccessible.")
     if re.search(r"tls:|x509:|certificate verify failed", text):
         raise RuntimeError("TLS verification failed while contacting GitHub.")

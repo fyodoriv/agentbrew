@@ -82,7 +82,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/bootstrap-endpoint-path.sh", 0x70faf171a192b47e),
     ("lib/ci-watch-fail-fast.sh", 0x2630e8af5901a3f0),
     ("lib/ci-watch-pr-rows.jq", 0xd6e83393aea3ce41),
-    ("lib/ci-watch-targets.py", 0x3b3b44512ba1f031),
+    ("lib/ci-watch-targets.py", 0xf5082a60d4493401),
     ("lib/closeout-before-stop.py", 0xa1a29e4f612f573e),
     ("lib/destructive-command.py", 0xf874d7b97aecbca5),
     ("lib/detached-start.py", 0x1338169734c56a05),

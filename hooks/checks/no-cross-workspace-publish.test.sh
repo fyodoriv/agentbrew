@@ -58,7 +58,8 @@ run_hook() {
   input="$(jq -nc --arg cmd "$command" --arg cwd "$WORKSPACE" --arg sid "${SESSION:-sample}" \
     '{session_id:$sid,hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$cwd,tool_input:{command:$cmd}}')"
   printf '%s' "$input" |
-    env -u AGENT_PUBLIC_WRITE_APPROVAL -u CLAUDE_PROJECT_DIR HOME="$EMPTY_HOME" \
+    env -u AGENT_PUBLIC_WRITE_APPROVAL -u CLAUDE_PROJECT_DIR -u GH_HOST -u GH_REPO \
+      HOME="$EMPTY_HOME" GH_CONFIG_DIR="$TMP_ROOT/gh" \
       AGENT_GH_ALLOWLIST_FILE="$TMP_ROOT/no-allowlist.txt" "$@" bash "$SCRIPT" >/dev/null 2>"$TMP_ROOT/verdict" || rc=$?
   echo "$rc"
 }
@@ -214,7 +215,28 @@ printf '   \n  # Local settings\n' >> "$policy"
 assert_exit_code "blank settings lines" 0 "$(run_hook 'git push origin topic')"
 mv "$TMP_ROOT/initial" "$policy"
 
+mkdir "$WORKSPACE/alternate" "$WORKSPACE/plain" "$TMP_ROOT/gh"
+git -C "$WORKSPACE/alternate" init -q
+git -C "$WORKSPACE/alternate" remote add origin https://other.example.com/me/app.git
+assert_exit_code "default host for a named repository" 2 \
+  "$(run_hook 'cd alternate && gh pr comment 1 -R team/app')"
+printf '%s\n' 'git.example.com:' '  git_protocol: https' > "$TMP_ROOT/gh/hosts.yml"
+assert_exit_code "sole configured host" 2 "$(run_hook 'cd alternate && gh pr comment 1 -R me/app')"
+assert_exit_code "explicit host takes precedence" 0 \
+  "$(run_hook 'cd alternate && GH_HOST=github.com gh pr comment 1 -R me/app')"
+assert_exit_code "qualified repository takes precedence" 0 \
+  "$(run_hook 'cd alternate && gh pr comment 1 -R github.com/me/app')"
+printf '%s\n' 'other.example.com:' '  git_protocol: https' >> "$TMP_ROOT/gh/hosts.yml"
+assert_exit_code "multiple hosts use the public default" 2 \
+  "$(run_hook 'cd alternate && gh issue create --repo team/app')"
+assert_exit_code "repository creation needs a full name" 2 "$(run_hook 'cd plain && gh repo create sample')"
+assert_exit_code "diagnostic asks for owner/name" 0 "$(grep -Fq 'owner/name' "$TMP_ROOT/verdict"; echo $?)"
+
 for cmd in 'git status' 'git push origin topic' 'git commit -m "gh pr create -R locked/app"' \
+  'gh api -X PUT notifications' 'gh api -X PATCH notifications/threads/1' 'gh api -X POST gists' \
+  'cd sub && gh repo deploy-key list' 'cd sub && gh release verify-asset v1 asset' \
+  'gh pr comment 1 --body "$(printf sample)" -R me/app' \
+  $'gh issue create --body-file - -R me/app <<\'END\'\ngh pr create -R locked/app\nEND' \
   'gh api -X PATCH user -f name=example' 'gh api -X PUT /user/following/example' \
   'gh repo edit --description locked/app me/app' \
   'gh pr comment -b https://github.com/locked/app/pull/1 3' \
@@ -232,6 +254,13 @@ for cmd in 'git status' 'git push origin topic' 'git commit -m "gh pr create -R 
   assert_exit_code "$cmd" 0 "$(run_hook "$cmd")"
 done
 for cmd in 'gh pr create -R locked/app' 'gh -R locked/app pr merge 2' \
+  'gh pr comment 1 --body "$(printf sample)" -R locked/app' \
+  'gh issue create --title $(printf sample) --repo team/app' \
+  'gh pr comment 1 --body "$(printf "%s" "$(printf sample)")" -R locked/app' \
+  'printf "%s" "$(gh pr merge 2 -R locked/app)"' \
+  $'gh pr comment 1 --body "$(cat <<END\nsample (text)\nEND\n)" --repo locked/app' \
+  $'gh issue create --body-file - <<END -R team/app\nsample\nEND' \
+  'cd sub && gh repo deploy-key add sample.pub' \
   'gh repo edit --description "sample project" locked/app' \
   'gh repo delete --yes locked/app' 'gh repo delete --yes https://github.com/locked/app' \
   'gh pr merge --squash --subject "sample" https://github.com/locked/app/pull/1' \

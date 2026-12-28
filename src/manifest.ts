@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { sync as writeFileSync } from "write-file-atomic";
+import { ConfigError } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
 import type { CodexHeaderReceipts } from "./types.js";
 
@@ -78,13 +79,43 @@ export function isUserModified(filePath: string, manifest: Manifest): boolean {
   }
 }
 
+/**
+ * Read the manifest. A missing file is empty. A damaged one throws: read as
+ * empty it would be saved over, and every deployed file would then count as
+ * the person's own and stop updating.
+ */
 export function loadManifest(): Manifest {
   if (!existsSync(MANIFEST_PATH)) return { hashes: {} };
+  let parsed: unknown;
   try {
-    return JSON.parse(readFileSync(MANIFEST_PATH, "utf-8")) as Manifest;
+    parsed = JSON.parse(readFileSync(MANIFEST_PATH, "utf-8"));
+  } catch (cause) {
+    throw damagedManifest(cause);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw damagedManifest();
+  return { hashes: {}, ...parsed };
+}
+
+function damagedManifest(cause?: unknown): ConfigError {
+  return new ConfigError(
+    MANIFEST_PATH,
+    "not a valid manifest, so agentbrew stopped and left it unchanged. Restore it from a backup, or move it aside: agentbrew then keeps deployed files that differ from its own as yours.",
+    { cause },
+  );
+}
+
+/**
+ * Put one written file's hash on disk at once. A sync that is stopped before
+ * its final save must not leave its own files looking like the person's edits.
+ */
+export function recordWrittenFile(path: string, hash: string, manifest: Manifest): void {
+  manifest.hashes[path] = hash;
+  try {
+    const stored = loadManifest();
+    stored.hashes[path] = hash;
+    saveManifest(stored);
   } catch (e) {
-    logSkipped("manifest/parse", e);
-    return { hashes: {} };
+    logSkipped("manifest/record", e);
   }
 }
 
@@ -121,7 +152,7 @@ export function writeIfChanged(path: string, content: string, manifest?: Manifes
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content, "utf-8");
 
-  if (manifest) manifest.hashes[path] = hash;
+  if (manifest) recordWrittenFile(path, hash, manifest);
   return true;
 }
 

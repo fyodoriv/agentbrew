@@ -162,6 +162,16 @@ If a hook settings write fails, `agentbrew sync` records an error that names the
 file and exits with code 1. Other hook targets can still sync. The failed target
 keeps its previous managed hook keys and IDs so a retry can remove stale hooks.
 
+### Deploy records
+
+`src/manifest.ts` owns `~/.config/agentbrew/manifest.json`. Two syncs can overlap.
+A save therefore applies only what its run changed, on top of the file on disk,
+under the lock file `manifest.json.agentbrew.lock`. A removal stays removed.
+When both runs wrote one file, the hash that matches the file wins. The kernel
+frees the lock when a process dies. A save that finds the lock busy waits twice,
+then reports an error and writes nothing. With no lock tool the save still runs.
+A damaged manifest stops the save with a `ConfigError` and stays unchanged.
+
 ### On-demand MCP servers
 
 For a pinned `npx -y` entry, set `lazyBin` to the package executable

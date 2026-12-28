@@ -2,12 +2,18 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { sync as writeFileSync } from "write-file-atomic";
+import { withConfigLock } from "./core/codex-config-lock.js";
 import { ConfigError } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
 import type { CodexHeaderReceipts } from "./types.js";
 
 const MANIFEST_PATH = join(homedir(), ".config", "agentbrew", "manifest.json");
+
+/** Module scope, one entry per manifest object: what it held when this process
+ *  last loaded or saved it. A save applies only the changes since then. */
+const lastSeen = new WeakMap<Manifest, Manifest>();
 
 export interface Manifest {
   /** Manifest-scoped destination and source of each successfully deployed skill link. */
@@ -87,7 +93,14 @@ export function isUserModified(filePath: string, manifest: Manifest): boolean {
  * the person's own and stop updating.
  */
 export function loadManifest(): Manifest {
-  if (!existsSync(MANIFEST_PATH)) return { hashes: {} };
+  const manifest = readStoredManifest() ?? { hashes: {} };
+  lastSeen.set(manifest, structuredClone(manifest));
+  return manifest;
+}
+
+/** The manifest on disk now; undefined when there is none, ConfigError when it is damaged. */
+function readStoredManifest(): Manifest | undefined {
+  if (!existsSync(MANIFEST_PATH)) return undefined;
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(MANIFEST_PATH, "utf-8"));
@@ -119,21 +132,147 @@ function damagedManifest(cause?: unknown): ConfigError {
 export function recordWrittenFile(path: string, hash: string, manifest: Manifest): void {
   manifest.hashes[path] = hash;
   try {
-    const stored = loadManifest();
-    stored.hashes[path] = hash;
-    saveManifest(stored);
+    mkdirSync(dirname(MANIFEST_PATH), { recursive: true });
+    withManifestLock(() => {
+      const stored = readStoredManifest() ?? { hashes: {} };
+      stored.hashes[path] = hash;
+      writeStoredManifest(stored);
+    });
+    // Now saved, so a later removal in this run counts as one.
+    const base = lastSeen.get(manifest);
+    if (base) base.hashes[path] = hash;
   } catch (e) {
     logSkipped("manifest/record", e);
   }
 }
 
+/**
+ * Save the changes this run made, on top of what is on disk now. Another sync
+ * can save between this run's load and save; its records stay (#3061).
+ */
 export function saveManifest(manifest: Manifest): void {
   try {
     mkdirSync(dirname(MANIFEST_PATH), { recursive: true });
-    writeFileSync(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, { encoding: "utf-8", mode: 0o600 });
+    withManifestLock(() => {
+      const base = lastSeen.get(manifest);
+      // Read for every save: a damaged file is never saved over.
+      const stored = readStoredManifest();
+      writeStoredManifest(base && stored ? joinManifests(base, manifest, stored) : manifest);
+    });
+    lastSeen.set(manifest, structuredClone(manifest));
   } catch (e) {
+    if (e instanceof ConfigError) throw e;
     logSkipped("manifest/save", e);
   }
+}
+
+function writeStoredManifest(manifest: Manifest): void {
+  writeFileSync(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, { encoding: "utf-8", mode: 0o600 });
+}
+
+/**
+ * Hold the lock for one read and write. The kernel frees it when a process
+ * dies. A busy lock gets a second wait, then the save gives up with an error: a
+ * write beside a running one could drop records. With no lock tool the save
+ * still runs: the join alone leaves only a very short window.
+ */
+function withManifestLock(update: () => void, waits = 2): void {
+  let entered = false;
+  try {
+    const locked = () => {
+      entered = true;
+      update();
+    };
+    withConfigLock(MANIFEST_PATH, locked, "deploy records", 3000);
+  } catch (e) {
+    if (entered) throw e;
+    if (e instanceof Error && e.cause === "busy") {
+      if (waits > 1) {
+        withManifestLock(update, waits - 1);
+        return;
+      }
+      console.error(
+        `agentbrew: deploy records not saved. Another process still holds ${MANIFEST_PATH}.agentbrew.lock.`,
+      );
+      throw e;
+    }
+    logSkipped("manifest/lock", e);
+    update();
+  }
+}
+
+/** Three-way join: per field, and per entry for the path and agent maps. */
+function joinManifests(base: Manifest, mine: Manifest, stored: Manifest): Manifest {
+  const before = base as unknown as Record<string, unknown>;
+  const ours = mine as unknown as Record<string, unknown>;
+  const theirs = stored as unknown as Record<string, unknown>;
+  const joined = joinEntries(ours, theirs, (key) => {
+    const [was, own, other] = [before[key], ours[key], theirs[key]];
+    // The status line is one value; its parts never mix.
+    if (key === "managedStatusLine" || !isMap(own, other)) return joinValue(was, own, other);
+    const previous = isRecord(was) ? was : {};
+    const [ownMap, otherMap] = [own ?? {}, other ?? {}] as Record<string, unknown>[];
+    const map = joinEntries(ownMap, otherMap, (entry) =>
+      key === "hashes"
+        ? joinHash(entry, previous[entry], ownMap[entry], otherMap[entry])
+        : joinValue(previous[entry], ownMap[entry], otherMap[entry]),
+    );
+    return dropIfEmptied(map, Object.keys(map).length, own, other);
+  });
+  return joined as unknown as Manifest;
+}
+
+/** Build a record from the keys of both sides; an undefined result drops the key. */
+function joinEntries(
+  mine: Record<string, unknown>,
+  theirs: Record<string, unknown>,
+  pick: (key: string) => unknown,
+): Record<string, unknown> {
+  const keys = [...new Set([...Object.keys(theirs), ...Object.keys(mine)])];
+  return Object.fromEntries(keys.map((key) => [key, pick(key)]).filter(([, value]) => value !== undefined));
+}
+
+/** A map on one side, and a map or nothing on the other. */
+function isMap(mine: unknown, theirs: unknown): boolean {
+  const sides = [mine, theirs];
+  return sides.some(isRecord) && sides.every((side) => side === undefined || isRecord(side));
+}
+
+/** A run drops a whole map or list with its last entry. An empty join of such a side stays dropped. */
+function dropIfEmptied<T>(joined: T, size: number, mine: unknown, theirs: unknown): T | undefined {
+  return size === 0 && (mine === undefined || theirs === undefined) ? undefined : joined;
+}
+
+function isNameList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+/** A value this run left alone keeps the stored one; so a removal stays removed.
+ *  Lists of names are sets: apply what this run added and took out. */
+function joinValue(base: unknown, mine: unknown, theirs: unknown): unknown {
+  if (isDeepStrictEqual(mine, base)) return theirs;
+  const sides = [mine, theirs];
+  // A list of records, such as mcpmBridgeFailed, is one run's whole result.
+  if (!sides.some(isNameList) || !sides.every((side) => side === undefined || isNameList(side))) return mine;
+  const [own, other] = [mine ?? [], theirs ?? []] as unknown[][];
+  const was: unknown[] = Array.isArray(base) ? base : [];
+  const removed = new Set(was.filter((item) => !own.includes(item)));
+  const added = own.filter((item) => !was.includes(item));
+  const list = [...new Set([...other.filter((item) => !removed.has(item)), ...added])];
+  return dropIfEmptied(list, list.length, mine, theirs);
+}
+
+/** When two runs wrote one file, the hash that matches the file is the true one. */
+function joinHash(path: string, base: unknown, mine: unknown, theirs: unknown): unknown {
+  if (mine !== theirs && mine !== undefined && theirs !== undefined && existsSync(path)) {
+    try {
+      const onDisk = contentHash(readFileSync(path, "utf-8"));
+      if (onDisk === mine || onDisk === theirs) return onDisk;
+    } catch (e) {
+      logSkipped("manifest/readDeployed", e);
+    }
+  }
+  return joinValue(base, mine, theirs);
 }
 
 /**

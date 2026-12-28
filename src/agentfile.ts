@@ -824,6 +824,7 @@ export {
   addSourceToAgentfile,
   addToAgentfile,
   ensureAgentfile,
+  findAgentfilePath,
   globalAgentfileDir,
   installSkillToProject,
   installToProject,

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import chalk from "chalk";
@@ -8,6 +8,7 @@ import { loadAgentfile } from "./agentfile.js";
 import { assertAgentfileReadable, readAgentfileMapping } from "./agentfile-readable.js";
 import { loadCatalog } from "./catalog/types.js";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
+import { isOneFolderName } from "./core/folder-name.js";
 import { logSkipped } from "./core/logger.js";
 import { literalSecretFields, literalSensitiveHeaders } from "./core/secret-detector.js";
 import { copySkillDirectory, projectSkillRelativePath } from "./skills/copy-skill-directory.js";
@@ -181,8 +182,16 @@ export function addToAgentfile(
   return true;
 }
 
-/** Remove an MCP server, or with `kind` a skill, from the Agentfile by name. */
-export function removeFromAgentfile(directory: string, name: string, kind: "mcp" | "skills" = "mcp"): boolean {
+/**
+ * Remove an MCP server, or with `kind` a skill or a source, from the Agentfile.
+ * True when the file lists it. `dryRun` writes nothing.
+ */
+export function removeFromAgentfile(
+  directory: string,
+  name: string,
+  kind: "mcp" | "skills" | "sources" = "mcp",
+  dryRun = false,
+): boolean {
   const filePath = findAgentfilePath(directory);
   if (!filePath) return false;
 
@@ -191,6 +200,9 @@ export function removeFromAgentfile(directory: string, name: string, kind: "mcp"
   if (!Array.isArray(list)) return false;
 
   const filtered = (list as (string | Record<string, unknown>)[]).filter((entry) => {
+    // A relative `sources:` entry names a folder next to the Agentfile, as the sync reads it.
+    if (kind === "sources" && typeof entry === "string" && /^\.\.?\//.test(entry))
+      return entry !== name && join(directory, entry) !== name;
     if (typeof entry === "string") return entry !== name;
     if (typeof entry === "object" && entry !== null && "name" in entry)
       return (entry as { name: string }).name !== name;
@@ -198,6 +210,7 @@ export function removeFromAgentfile(directory: string, name: string, kind: "mcp"
   });
 
   if (filtered.length === list.length) return false;
+  if (dryRun) return true;
   if (filtered.length === 0) delete raw[kind];
   else raw[kind] = filtered;
 
@@ -310,12 +323,19 @@ export function installSkillToProject(
 }
 
 /**
- * Remove an MCP server from the project Agentfile only (not global state).
+ * Remove an MCP server or a skill from the project Agentfile only (not global
+ * state). A skill also loses its copy in `.agentbrew/skills/`.
  */
-export function removeFromProject(directory: string, serverName: string): boolean {
-  const removed = removeFromAgentfile(directory, serverName);
-  if (removed) {
-    console.log(`  ${ICON_SUCCESS} Removed ${serverName} from Agentfile`);
+export function removeFromProject(directory: string, name: string, options?: { dryRun?: boolean }): boolean {
+  const dryRun = options?.dryRun ?? false;
+  const server = removeFromAgentfile(directory, name, "mcp", dryRun);
+  const skill = removeFromAgentfile(directory, name, "skills", dryRun);
+  const done = dryRun ? `${chalk.blue("~")} Would remove` : `${ICON_SUCCESS} Removed`;
+  if (server || skill) console.log(`  ${done} ${name} from Agentfile`);
+  const copy = projectSkillRelativePath(name);
+  if (skill && isOneFolderName(name) && existsSync(join(directory, copy))) {
+    if (!dryRun) rmSync(join(directory, copy), { recursive: true });
+    console.log(`  ${done} ${copy}`);
   }
-  return removed;
+  return server || skill;
 }

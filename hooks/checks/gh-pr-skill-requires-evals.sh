@@ -145,6 +145,10 @@ path_changed_in_diff() {
   awk -F '\t' -v p="$path" '$NF == p { found = 1 } END { exit !found }' <<<"$DIFF_NAME_STATUS"
 }
 
+BASE_HINT=""
+if [[ "$COMMAND" == *'&&'* ]]; then
+  BASE_HINT=" A chain such as cd folder && gh pr create cannot select the PR base here. Run gh pr separately from the target directory."
+fi
 BASE_REF="$(resolve_base_ref || true)"
 if [ -z "$BASE_REF" ]; then
   verdict_bypass "$HOOK_ID" "could not resolve git base ref"
@@ -183,7 +187,7 @@ if [ -n "$ADDED_SKILL_DIRS" ] && ! gh_pr_edit_without_body "$COMMAND"; then
   BODY_TEXT="$(gh_pr_body_text "$COMMAND" "$REPO_DIR")" || BODY_STATUS=$?
   # An unknown expansion skips only the headings. Still verify the eval files.
   if [ "$BODY_STATUS" != 2 ] && ! has_skill_eval_sections "$BODY_TEXT"; then
-    verdict_block "$HOOK_ID" "No step ran. Fix the body file before retrying. Use skill-author to run evals. Add '## Skill eval results' and '## How to run these tests yourself'. Run only the PR step with --body-file after setup succeeds."
+    verdict_block "$HOOK_ID" "No step ran. Fix the body file before retrying. Use skill-author to run evals. Add '## Skill eval results' and '## How to run these tests yourself'. Run only the PR step with --body-file after setup succeeds.${BASE_HINT}"
   fi
 fi
 
@@ -191,10 +195,10 @@ while IFS= read -r skill_dir; do
   [ -n "$skill_dir" ] || continue
   evals_path="$skill_dir/evals/evals.json"
   if ! path_changed_in_diff "$evals_path"; then
-    verdict_block "$HOOK_ID" "Skill PRs Must Ship Evals (IRON LAW): new skill '$skill_dir' must add '$evals_path' in the same PR. Use the skill-author skill, then include '## Skill eval results' and '## How to run these tests yourself' in the PR body."
+    verdict_block "$HOOK_ID" "Skill PRs Must Ship Evals (IRON LAW): new skill '$skill_dir' must add '$evals_path' in the same PR. Use the skill-author skill, then include '## Skill eval results' and '## How to run these tests yourself' in the PR body.${BASE_HINT}"
   fi
   if ! is_valid_evals_file "$evals_path"; then
-    verdict_block "$HOOK_ID" "Skill PRs Must Ship Evals (IRON LAW): '$evals_path' must contain ≥3 evals; each needs a non-empty prompt plus ≥3 non-empty expectations or assertions."
+    verdict_block "$HOOK_ID" "Skill PRs Must Ship Evals (IRON LAW): '$evals_path' must contain ≥3 evals; each needs a non-empty prompt plus ≥3 non-empty expectations or assertions.${BASE_HINT}"
   fi
 done <<<"$ADDED_SKILL_DIRS"
 
@@ -204,7 +208,7 @@ if [ -n "$MODIFIED_SKILL_DIRS" ]; then
     evals_path="$skill_dir/evals/evals.json"
     if ! path_changed_in_diff "$evals_path"; then
       HOOK_EVENT_NAME="$(json_get "$INPUT" '.hook_event_name' || true)"
-      verdict_warn "$HOOK_ID" "Existing skill changed without adding a new evals/evals.json file. Consider updating evals and documenting results with skill-author."
+      verdict_warn "$HOOK_ID" "Existing skill changed without adding a new evals/evals.json file. Consider updating evals and documenting results with skill-author.${BASE_HINT}"
     fi
   done <<<"$MODIFIED_SKILL_DIRS"
 fi

@@ -2249,6 +2249,8 @@ coverage.
   the current branch's `gh-merge-base` on create, or the PR base from
   `gh pr view` on edit. It prefers the origin ref over the local branch.
   If the base is unavailable, it keeps the default branch check.
+  For a chain like `cd folder && gh pr create --base parent`, the parser
+  cannot select `parent`. Run `gh pr` separately from the target directory.
   New skills must include
   `evals/evals.json` in the same PR. Edits to existing skills without
   eval changes trigger a warning.

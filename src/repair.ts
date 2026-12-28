@@ -289,6 +289,9 @@ async function runFix(started: number): Promise<void> {
   // Log what was repaired (drift that existed before but not after)
   const remainingKeys = new Set(remainingItems.map((d) => `${d.agent}:${d.type}:${d.detail}`));
   // A job that did not load is not fixed, although its rewritten plist passes the drift check.
+  unloaded.push(
+    ...launchagentDrift.filter((d) => d.detail.includes(": the job is not loaded")).map((d) => d.detail.split(": ")[0]),
+  );
   const repairedDrift = driftBefore.filter(
     (d) =>
       !remainingKeys.has(`${d.agent}:${d.type}:${d.detail}`) &&

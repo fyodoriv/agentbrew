@@ -775,7 +775,7 @@ for detected OpenHands and Kimi Code (`kimi-cli`) installations.
 [S22](revamp/STORIES.md#required-agents) checks `openhands mcp list` and
 Kimi Code’s local API for an enabled `memory` entry.
 
-On macOS, `agentbrew fix` also rewrites a stale agentbrew LaunchAgent and reloads it. If the job does not load, the command names it, prints `launchctl load "<plist>"` to run, and exits 1. Run that command: a later `agentbrew fix` does not report the unloaded job again.
+On macOS, `agentbrew fix` also rewrites a stale agentbrew LaunchAgent and reloads it. If the job does not load, the command names it, prints `launchctl load "<plist>"` to run, and exits 1. A later `agentbrew status` or `agentbrew fix` reports every written agentbrew job that is still not loaded, and `fix` exits 1. A job that you disabled is not a fault. `fix` tries to load the auto-repair job itself.
 
 A background scheduler (LaunchAgent / systemd / cron) runs `agentbrew fix` every 30 minutes. If an agent update or manual edit breaks your config, it auto-repairs. The same tick does these MCP checks:
 

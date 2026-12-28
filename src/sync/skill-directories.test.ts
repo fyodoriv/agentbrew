@@ -66,7 +66,7 @@ describe("Agentfile skillDirectories", () => {
     });
     rmSync(f.root, { recursive: true });
     const junk = linked(".codex", "excluded-unmanaged-broken");
-    symlinkSync(join(f.owner, "unrelated-missing"), junk);
+    symlinkSync(join(f.root, "unrelated-missing"), junk);
     await syncSkills({ quiet: true });
     const codex = linked(".codex", "first-local-fixture");
     expect(lstatSync(linked(".claude", "first-local-fixture"), { throwIfNoEntry: false })).toBeUndefined();
@@ -89,7 +89,7 @@ describe("Agentfile skillDirectories", () => {
       agents: loadState()!.agents.map((agent) => ({ ...agent, detected: agent.name !== "codex" })),
     });
     const junk = linked(".codex", "excluded-unrelated-broken");
-    symlinkSync(join(f.owner, "unrelated-missing"), junk);
+    symlinkSync(join(f.root, "unrelated-missing"), junk);
     await syncSkills({ quiet: true });
     expect(lstatSync(junk, { throwIfNoEntry: false })).toBeUndefined();
     expect(lstatSync(dest, { throwIfNoEntry: false })?.isSymbolicLink()).toBe(true);
@@ -107,7 +107,7 @@ describe("Agentfile skillDirectories", () => {
     expect(loadManifest().localSkillConflicts).toContain(dest);
     expect(readlinkSync(dest)).toBe(ownerTarget);
     const junk = linked(".codex", "unrelated-broken-fixture");
-    symlinkSync(join(f.owner, "unrelated-missing"), junk);
+    symlinkSync(join(f.root, "unrelated-missing"), junk);
     cleanBrokenSymlinksGlobally();
     expect(lstatSync(junk, { throwIfNoEntry: false })).toBeUndefined();
     expect(lstatSync(dest, { throwIfNoEntry: false })?.isSymbolicLink()).toBe(true);

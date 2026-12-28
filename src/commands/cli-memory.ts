@@ -557,6 +557,9 @@ export function registerMemoryCommands(program: Command): void {
       if (daemonNotLoaded) process.exitCode = 1;
       if (options.json) printJson({ ...result });
       else presentMemoryEnabled(result.launchAgent, daemonNotLoaded);
+      if (!options.json && state.memory?.replacedServer) {
+        console.log("Your own `memory` server is kept aside. `agentbrew memory disable` puts it back.");
+      }
     });
 
   memory

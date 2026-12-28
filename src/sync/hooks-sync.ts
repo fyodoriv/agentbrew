@@ -518,11 +518,20 @@ function resolveHooksFilePath(target: Pick<HooksTarget, "scope" | "hooksFile">):
   return expandHome(target.hooksFile);
 }
 
-function previousManagedKeysForTarget(manifest: Manifest, target: HooksTarget): Set<string> {
+/**
+ * The keys of a manifest from before records per agent, which were Claude
+ * Code's. Once any agent has its own record, that general list also holds
+ * keys agentbrew never wrote for Claude Code, so it proves nothing (#3075).
+ */
+export function legacyClaudeHookKeys(manifest: Manifest): string[] {
+  if (manifest.managedHookKeysByAgent || manifest.managedHookIdsByAgent) return [];
+  return manifest.managedHookKeys ?? [];
+}
+
+function previousManagedKeysForTarget(manifest: Manifest, target: HooksTarget, legacyKeys: string[]): Set<string> {
   const perAgent = manifest.managedHookKeysByAgent?.[target.agentName];
   if (perAgent !== undefined) return new Set(perAgent);
-  if (target.agentName === "claude-code") return new Set(manifest.managedHookKeys ?? []);
-  return new Set();
+  return new Set(target.agentName === "claude-code" ? legacyKeys : []);
 }
 
 function previousManagedIdsForTarget(manifest: Manifest, target: HooksTarget): Set<string> | undefined {
@@ -601,7 +610,7 @@ function syncSingleTarget(
   hooks: ManagedHook[],
   manifest: Manifest,
   dryRun: boolean,
-  orcaNotes?: OrcaNotes,
+  run: { legacyKeys: string[]; orcaNotes?: OrcaNotes },
 ): { actions: HooksDiffAction[]; managedKeys: string[]; managedIds: string[] } {
   const targetHooks = withNativeEntryPoint(
     target.agentName,
@@ -610,12 +619,12 @@ function syncSingleTarget(
     }),
   );
   const desiredConfig = toClaudeHooksConfig(targetHooks);
-  const previousManagedKeys = previousManagedKeysForTarget(manifest, target);
+  const previousManagedKeys = previousManagedKeysForTarget(manifest, target, run.legacyKeys);
   const managedKeys = managedKeysForConfig(desiredConfig);
   const managedIds = managedHookIdsForConfig(desiredConfig);
   const filePath = resolveHooksFilePath(target);
   const { raw: settings, hooks: currentConfig } = readHooksFile(filePath, target);
-  if (orcaNotes) noteOrcaIssues(orcaNotes, filePath, currentConfig);
+  if (run.orcaNotes) noteOrcaIssues(run.orcaNotes, filePath, currentConfig);
   const previousManagedIds = previousManagedIdsForTarget(manifest, target);
   const diff = computeHooksDiff(currentConfig, desiredConfig, previousManagedKeys, { previousManagedIds });
   const settingsChanged =
@@ -705,10 +714,12 @@ function logTargetResult(diff: HooksDiffAction[], agentName: string, ctx: SyncHo
 function processHooksTargets(targets: HooksTarget[], hooks: ManagedHook[], sctx: SyncHooksContext): number {
   let total = 0;
   const orcaNotes: OrcaNotes = { missingScripts: new Set(), uncheckedScripts: new Set(), duplicates: new Set() };
+  // Read before the loop, which adds the records per agent.
+  const legacyKeys = legacyClaudeHookKeys(sctx.manifest);
   for (const target of targets) {
     let result: ReturnType<typeof syncSingleTarget>;
     try {
-      result = syncSingleTarget(target, hooks, sctx.manifest, sctx.dryRun, orcaNotes);
+      result = syncSingleTarget(target, hooks, sctx.manifest, sctx.dryRun, { legacyKeys, orcaNotes });
     } catch (error) {
       if (!(error instanceof ConfigError)) throw error;
       sctx.configErrors.push(error);

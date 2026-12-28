@@ -74,6 +74,10 @@ export function ensureMemoryMcpServer(state: AgentBrewState): boolean {
   }
 
   const existing = state.mcpServers[index];
+  // Another source means a person or their Agentfile made it: keep a copy.
+  if (existing.source !== MEMORY_MANAGED_SOURCE) {
+    state.memory = { ...state.memory, replacedServer: existing };
+  }
   const managed = buildManagedMemoryServer(existing.addedAt);
   if (isManagedMemoryServer(existing) && existing.addedAt === managed.addedAt) return false;
 
@@ -96,10 +100,16 @@ export function disableMemoryInState(state: AgentBrewState): void {
   } else {
     state.memory = { enabled: false };
   }
-  if (!state.mcpServers) return;
-  state.mcpServers = state.mcpServers.filter(
+  const servers = (state.mcpServers ?? []).filter(
     (s) => !(s.name === MEMORY_MANAGED_SERVER_NAME && s.source === MEMORY_MANAGED_SOURCE),
   );
+  const replaced = state.memory.replacedServer;
+  // A server the person added again since then wins; the copy stays in state.
+  if (replaced && !servers.some((s) => s.name === MEMORY_MANAGED_SERVER_NAME)) {
+    servers.push(replaced);
+    delete state.memory.replacedServer;
+  }
+  if (state.mcpServers || servers.length > 0) state.mcpServers = servers;
   // Preserve memory.packPaths and ledgers — disable only removes managed wiring.
 }
 

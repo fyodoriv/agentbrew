@@ -240,7 +240,9 @@ env = {"HOME": home, "PATH": "/usr/bin:/bin", "SESSION_MEMORY_PROFILE_URL": url}
 chat = subprocess.Popen(["/bin/bash", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
 chat.stdin.write(b'{"hook_event_name": "SessionStart"}')
 chat.stdin.close()
+limit = time.time() + 60
 while not mode["calls"]:
+    assert time.time() < limit, "the hook never asked the server"
     time.sleep(0.01)
 state("memory:\n  enabled: false\n")
 chat.stdout.read()

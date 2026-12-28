@@ -236,7 +236,7 @@ def running(check):
 
 
 def status_hold(sentences):
-    reports = [s for s in sentences if STATUS.search(s) and not s.endswith("?")]
+    reports = [s for s in sentences if STATUS.search(s) and not PROMISE.search(s) and not s.endswith("?")]
     if not reports or not os.getenv("AGENTBREW_DRAFT_CHECKS"):
         return
     checks = json.loads(os.environ["AGENTBREW_DRAFT_CHECKS"])
@@ -255,11 +255,6 @@ def check_chat(text):
     # Return advice on stdout. Reserve exit 2 for an actual hold.
     prose = re.sub(r"(?ms)^ *(`{3,}|~{3,})[^\n]*\n.*?^ *\1 *$", "", text)
     sentences = re.split(r"(?<=[.!?])\s+|\n+", prose.strip())
-    for sentence in sentences:
-        reason = promise_timing(sentence)
-        if reason:
-            print(reason, sentence)
-            sys.exit(2)
     try:
         hold = status_hold(sentences)
     except (OSError, ValueError, KeyError, TypeError, OverflowError):
@@ -268,6 +263,11 @@ def check_chat(text):
     if hold:
         print(hold)
         sys.exit(2)
+    for sentence in sentences:
+        reason = promise_timing(sentence)
+        if reason:
+            print("chat:" + reason, sentence)
+            sys.exit(0)
     try:
         terms, explained = glossary()
     except (OSError, ValueError, RuntimeError):

@@ -448,7 +448,8 @@ fn judge_draft_as_user(cx: &Cx) -> Step<Decision> {
             if command.is_empty() {
                 return Ok(vars.bypass("no command"));
             }
-            if !any_in(&command, &["comment", "review", "send", "post", "reply", "draft"])
+            let chat_draft = command.rsplit_once("draft").is_some_and(|(prefix, _)| any_in(prefix, &["chat", "slack"]));
+            if !(chat_draft || any_in(&command, &["comment", "review", "send", "post", "reply"]))
                 || !might_post_draft(&command)
             {
                 return Ok(vars.bypass("not a post-as-user command"));
@@ -2183,6 +2184,10 @@ mod tests {
     #[test]
     fn judge_draft_as_user_bypasses_non_posts_and_steps_aside_for_posts() {
         assert_eq!(reason("judge-draft-as-user", &bash("git status")).as_deref(), Some("not a post-as-user command"));
+        assert_eq!(
+            reason("judge-draft-as-user", &bash("gh pr create --draft")).as_deref(),
+            Some("not a post-as-user command")
+        );
         assert_eq!(decide("judge-draft-as-user", &[], &bash("gh pr view 5 --json comments")), Err(Stop::Fallback));
         for command in [
             "gh pr comment 1 --body 'hi'",

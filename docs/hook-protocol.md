@@ -140,13 +140,14 @@ Enable the draft judges below for Bash and MCP. Recognized chat drafts
 now skip the model judge. Local rules check wording, promises and status.
 The hook checks literal `chat` and `slack` commands with `draft`, `draft save`,
 `save-draft`, `send`, `post` or `reply` and `-m`, `--message` or `--text`.
-On the `chat` and `slack` MCP servers, it checks selected tools such as
+On the `chat`, `slack` and `claude_ai_Slack` MCP servers, it checks tools such as
 `send_message`, `save_draft`, `create_draft`, `update_draft` and `draft_message`.
 Other matched MCP calls can only warn.
 
-Only a promise without timing or a report about active work blocks the call
-with exit 2. Checker errors and wording advice let the call proceed.
-The decision log omits the draft. The shell limits below still apply.
+Only a status report with a matching active work check blocks the call
+with exit 2. Timing advice, wording advice and checker errors let the call proceed.
+The caller sees the word or sentence to review. The decision log records
+only a fixed reason. The shell limits below still apply.
 
 The wording check skips fenced code. Split sentences over 25 words.
 Explain capitalized abbreviations of at least
@@ -157,7 +158,8 @@ Use an object such as `{"move the needle":"make progress"}`.
 Its literal terms extend or replace the defaults without regard to case.
 Set a common short form to `null`, as in `{"API":null}`, to skip the explanation.
 
-Give a promise a time or trigger in the same sentence.
+Give a promise a time or trigger in the same sentence. If the checker misses
+a valid time, you can keep the draft as written.
 For example, write “I'll post after the tests pass” or “We will update by Friday”.
 The check recognizes first-person promises with “will” or “’ll”.
 It accepts dates, times, durations such as “within two hours” and triggers

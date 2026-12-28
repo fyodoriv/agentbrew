@@ -76,6 +76,7 @@ chat_case() {
       warn:*)
         check "$tool advises $text" 0 "$rc"
         check "warning reaches caller" yes "$(grep -q WARN "$TMP/out" && echo yes || echo no)"
+        check "log omits draft words" "chat draft advice" "$(tail -n 1 "$HOOK_DECISIONS_LOG" | hook_jq -r '.reason')"
         expect=${expect#warn:}
         ;;
       *) check "$tool holds $text" 2 "$rc" ;;
@@ -91,11 +92,18 @@ while IFS='|' read -r tool text repair; do
   chat_case "$tool" "$text" "$repair"
 done <<'CASES'
 chat draft|Please leverage the report.|warn:use
-chat draft|I will post the notes.|I will post the notes.
-chat send|Thanks. We'll update the page.|We'll update the page.
-mcp__chat__save_draft|I’ll share the link.|when
-mcp__slack__send_message|We will review it. The meeting is on Tuesday.|We will review it.
-slack send|I will post by email.|when
+chat draft|I will post the notes.|warn:I will post the notes.
+chat send|Thanks. We'll update the page.|warn:We'll update the page.
+mcp__chat__save_draft|I’ll share the link.|warn:when
+mcp__slack__send_message|We will review it. The meeting is on Tuesday.|warn:We will review it.
+slack send|I will post by email.|warn:when
+chat draft|I'll post it in 10 min.|warn:when
+chat draft|I'll send the notes by EOD.|warn:when
+chat send|I'll reply in a few minutes.|warn:when
+chat send|I'll reply within the hour.|warn:when
+chat draft|I'll post at the end of the sprint.|warn:when
+chat draft|I'll be out on leave.|warn:when
+mcp__claude_ai_Slack__slack_send_message|I'll post the notes.|warn:when
 chat draft|I will post when the build ends.|
 chat draft|Once the test passes, we'll update the page.|
 chat draft|We’ll update after lunch.|
@@ -111,17 +119,17 @@ chat send|We will update in a week.|
 chat draft|I'll reply in two days.|
 chat draft|I will post at the end of the day.|
 chat draft|If the test fails, I'll revert the change.|
-chat draft|I will reply in the thread.|when
+chat draft|I will reply in the thread.|warn:when
 chat send|Please check the API. I updated the README file.|
 chat send|Check the PR, CI, URL, JSON, CLI, SQL and HTML.|
 chat draft|Name In Words (SHORT) is ready. Please check SHORT.|
-chat draft|Please review QRT. I'll post an update.|when
-chat draft|I'll leverage the report.|when
+chat draft|Please review QRT. I'll post an update.|warn:when
+chat draft|I'll leverage the report.|warn:when
 chat draft delete|I'll post the notes.|
 send-message send|I'll post the notes.|
 chat draft|Will you post the notes?|
 chat draft|We will not post the notes.|
-chat draft|I'll post when.|when
+chat draft|I'll post when.|warn:when
 slack draft save|Open the blue lantern.|warn:search page
 chat send|Open the blue lanterns.|
 mcp__slack__save_draft|Please utilize the report.|warn:use
@@ -145,6 +153,9 @@ done <<'CASES'
 in_progress|chat draft|The build passed.|Wait
 queued|mcp__chat__save_draft|Build is green.|Wait
 running|chat send|Status update: build finished.|Wait
+running|chat draft|I will update the build.|warn:when
+running|chat draft|I will post the notes. The build passed.|Wait
+running|mcp__claude_ai_Slack__slack_send_message|The build passed.|Wait
 running|chat draft|Can you check the build?|
 running|chat draft|The rebuild passed.|
 running|chat draft|The import finished.|
@@ -154,6 +165,9 @@ unknown|chat draft|The build passed.|warn:Refresh
 CASES
 unset AGENTBREW_DRAFT_CHECKS
 check "chat drafts make no model calls" 0 "$(calls)"
+
+OUT="$(bash_event chat "gh pr create --draft" | HOOK_PYTHON="$TMP/missing-python" /bin/bash "$SCRIPT" 2>&1)"
+check "draft PR skips Python" "" "$OUT"
 
 for interpreter in /usr/bin/false "$TMP/missing-python"; do
   rc=0

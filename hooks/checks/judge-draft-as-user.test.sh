@@ -59,7 +59,7 @@ bash_event() {
     '{hook_event_name:"PreToolUse",session_id:$s,cwd:"/tmp",tool_name:"Bash",tool_input:{command:$c}}'
 }
 
-unset AGENTBREW_DRAFT_GLOSSARY AGENTBREW_DRAFT_CHECKS
+unset AGENTBREW_DRAFT_GLOSSARY AGENTBREW_DRAFT_CHECKS AGENTBREW_DRAFT_MENTIONS
 chat_case() {
   local tool="$1" text="$2" expect="$3" event rc=0
   if [[ "$tool" == *" "* ]]; then
@@ -86,6 +86,18 @@ chat_case() {
 }
 
 start_stub allow
+chat_case "slack send" "Sam, please review." ""
+export AGENTBREW_DRAFT_MENTIONS='{"slack":{"format":"<@{id}>","notify":{"Sam":"u1","Lee":"u2"}}}'
+chat_case "slack draft save" "Sam, please review." "Sam"
+chat_case "mcp__slack__save_draft" "<@u1> and Lee, please review." "Lee"
+chat_case "mcp__claude_ai_Slack__slack_send_message" "Please ask sam." "Sam"
+chat_case "slack send" "Sam <@u1>, please review." ""
+chat_case "slack send" "Samantha and Pat wrote it." ""
+chat_case "mcp__chat__save_draft" "Sam, please review." ""
+export AGENTBREW_DRAFT_MENTIONS='{"chat":{"format":"@[{id}]","notify":{"Sam":"u1"}}}'
+chat_case "chat draft" "Sam <@u1>, please review." "Sam"
+chat_case "chat send" "@[u1], please review." ""
+unset AGENTBREW_DRAFT_MENTIONS
 export AGENTBREW_DRAFT_GLOSSARY="$TMP/terms.json"
 echo '{"blue lantern":"search page"}' >"$AGENTBREW_DRAFT_GLOSSARY"
 while IFS='|' read -r tool text repair; do

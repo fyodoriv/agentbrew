@@ -115,7 +115,9 @@ case "$HOOK_TOOL_NAME" in
       | select(type == "string")
     ' <<<"$INPUT" 2>/dev/null || true)"
     if [[ "$HOOK_TOOL_NAME" =~ $MCP_CHAT ]]; then
-      RESULT="$(hook_python "$__HOOK_LIB_DIR/draft-post-command.py" --chat <<<"$DRAFT" 2>/dev/null)"
+      chat_tool="${BASH_REMATCH[1]}"
+      [ "$chat_tool" != claude_ai_Slack ] || chat_tool=slack
+      RESULT="$(hook_python "$__HOOK_LIB_DIR/draft-post-command.py" --chat "$chat_tool" <<<"$DRAFT" 2>/dev/null)"
       draft_result "$?" "$RESULT"
       verdict_allow "$HOOK_ID" "chat draft checked"
     fi

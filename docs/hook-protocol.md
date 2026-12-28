@@ -195,6 +195,20 @@ The check recognizes first-person promises with “will” or “’ll”.
 It accepts dates, times, durations such as “within two hours” and triggers
 that start with “when”, “once”, “if” or “after”.
 
+### Require a mention for a chat recipient
+
+Set `AGENTBREW_DRAFT_MENTIONS` in the hook environment for a draft.
+List only people who must receive a notification. Use local values for names
+and IDs. The CLI and MCP use the same tool keys.
+
+```json
+{"slack":{"format":"<@{id}>","notify":{"Sam":"u1"}}}
+```
+
+The judge holds “Sam, please review” until the draft includes `<@u1>`.
+It matches whole names without regard to case. Set a separate `chat` entry
+for another format such as `@[{id}]`. A tool without a format skips this check.
+
 ### Hold a status report while work runs
 
 Set `AGENTBREW_DRAFT_CHECKS` to a JSON list in the hook environment.

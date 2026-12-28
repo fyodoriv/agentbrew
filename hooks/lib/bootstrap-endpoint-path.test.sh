@@ -57,10 +57,10 @@ else
 fi
 
 # Test 2: verify-before-completion json_get works on sandbox PATH
+TMP="$(mktemp -d)" || exit 1
+trap 'rm -rf "$TMP"' EXIT
 VERIFY_SCRIPT="$REPO_ROOT/hooks/checks/verify-before-completion.sh"
 if [ -x "$VERIFY_SCRIPT" ] || [ -f "$VERIFY_SCRIPT" ]; then
-  TMP="$(mktemp -d)"
-  trap 'rm -rf "$TMP"' EXIT
   # The hook counts an edit only inside a git working tree.
   git init -q "$TMP/repo"
   EDIT_TS='{"message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"'"$TMP"'/repo/src/foo.ts"}}]}}'
@@ -83,7 +83,8 @@ if [ -x "$VERIFY_SCRIPT" ] || [ -f "$VERIFY_SCRIPT" ]; then
 fi
 
 # Test 3: log-decision writes a line when jq is bootstrapped
-LOG_TMP="$(mktemp -d)"
+LOG_TMP="$TMP/log"
+mkdir -p "$LOG_TMP"
 LOG_FILE="$LOG_TMP/hook-decisions.jsonl"
 RC_LOG="$(
   env -i HOME="$HOME" HOOK_DECISIONS_LOG="$LOG_FILE" DOTFILES_DIR="$DOTFILES_DIR" PATH="/usr/bin:/bin" bash -c "
@@ -98,6 +99,52 @@ if [ "$RC_LOG" = "ok" ]; then
 else
   FAIL=$((FAIL + 1))
   FAIL_DETAILS+=("Test 3 (log-decision on sandbox PATH): no log line written")
+fi
+
+# One check loads the bootstrap through both stdin-json and verdict.
+fixture="$LOG_TMP/endpoint"
+mkdir -p "$fixture/bin" "$fixture/lib"
+cat > "$fixture/lib/dotfiles-endpoint-paths.sh" <<'SH'
+dotfiles_prepend_endpoint_tool_paths() { export PATH="$1:$PATH"; }
+dotfiles_resolve_jq() { echo jq >> "$DOTFILES_DIR/lookups"; /usr/bin/which jq; }
+dotfiles_resolve_find() { echo find >> "$DOTFILES_DIR/lookups"; /usr/bin/which find; }
+dotfiles_resolve_python() { echo "$3" >> "$DOTFILES_DIR/lookups"; /usr/bin/which python3; }
+dotfiles_resolve_fnm_node_bin() {
+  echo fnm >> "$DOTFILES_DIR/calls"
+  /usr/bin/dirname "$(command -v node)"
+}
+SH
+rc=0
+env -i HOME="$LOG_TMP" DOTFILES_DIR="$fixture" PATH="$PATH" \
+  AGENTBREW_ENDPOINT_BOOTSTRAPPED=1 DOTFILES_JQ="$fixture/missing" \
+  bash "$REPO_ROOT/hooks/checks/no-git-add-all.sh" \
+  <<<'{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git add -A"}}' \
+  2>"$fixture/error" || rc=$?
+if [ "$rc" = 2 ] && grep -q 'Broad staging' "$fixture/error" && [ "$(cat "$fixture/calls")" = fnm ]; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("expected one bootstrap and broad staging refusal, got $(wc -l < "$fixture/calls") and exit $rc")
+fi
+
+# An inherited marker must still prepare PATH. Valid programs need no lookup.
+: > "$fixture/calls"
+: > "$fixture/lookups"
+if env -i HOME="$LOG_TMP" DOTFILES_DIR="$fixture" PATH="$PATH" \
+    AGENTBREW_ENDPOINT_BOOTSTRAPPED=1 DOTFILES_JQ="$(command -v jq)" \
+    DOTFILES_FIND="$(command -v find)" DOTFILES_PYTHON3="$(command -v python3)" \
+    DOTFILES_PYTHON3_13="$(command -v python3)" bash -c '
+      source "$1"
+      [[ ":$PATH:" == *":$DOTFILES_DIR/bin:"* ]]
+      DOTFILES_JQ=/usr/bin/true
+      source "$1"
+      [[ "$DOTFILES_JQ" == */jq ]]
+    ' bash "$LIB_DIR/bootstrap-endpoint-path.sh" &&
+    [ "$(cat "$fixture/calls")" = $'fnm\nfnm' ] && [ "$(cat "$fixture/lookups")" = jq ]; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("expected PATH setup and repair of a replaced jq")
 fi
 
 echo ""

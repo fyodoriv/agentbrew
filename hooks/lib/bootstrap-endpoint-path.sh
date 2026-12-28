@@ -14,6 +14,24 @@ set -euo pipefail
 
 unset BASH_ENV ENV
 
+_df_program() {
+  [[ "$1" == /* && -f "$1" && -x "$1" ]]
+}
+
+# A different executable can exit zero with empty output and bypass a check.
+_df_jq_program() {
+  [[ "$1" == */jq ]] && _df_program "$1"
+}
+
+# An exported scalar cannot supply array element 1. Recheck the tools in
+# case a path went stale between stdin-json and log-decision.
+if [[ "${BASH_SOURCE[0]}" != "$0" && -n "${PATH:-}" &&
+      "${AGENTBREW_ENDPOINT_BOOTSTRAPPED[1]:-}" == "$PATH" ]] &&
+    _df_jq_program "${DOTFILES_JQ:-}" && _df_program "${DOTFILES_FIND:-}" &&
+    _df_program "${DOTFILES_PYTHON3:-}" && _df_program "${DOTFILES_PYTHON3_13:-}"; then
+  return 0
+fi
+
 _dotfiles_resolve_dir() {
   if [ -n "${DOTFILES_DIR:-}" ] && [ -d "${DOTFILES_DIR}/bin" ]; then
     printf '%s\n' "$DOTFILES_DIR"
@@ -55,12 +73,13 @@ _dotfiles_bootstrap_endpoint_hook_env() {
     dotfiles_prepend_endpoint_tool_paths "$lib_root/bin"
   fi
 
-  local jq_path find_path fnm_bin py_path py13_path
-  jq_path="$(dotfiles_resolve_jq "$dotfiles_dir" "$home" 2>/dev/null || true)"
-  find_path="$(dotfiles_resolve_find "${dotfiles_dir:+$dotfiles_dir/bin}" 2>/dev/null || true)"
+  local jq_path="${DOTFILES_JQ:-}" find_path="${DOTFILES_FIND:-}" fnm_bin
+  local py_path="${DOTFILES_PYTHON3:-}" py13_path="${DOTFILES_PYTHON3_13:-}"
+  _df_jq_program "$jq_path" || jq_path="$(dotfiles_resolve_jq "$dotfiles_dir" "$home" 2>/dev/null || true)"
+  _df_program "$find_path" || find_path="$(dotfiles_resolve_find "${dotfiles_dir:+$dotfiles_dir/bin}" 2>/dev/null || true)"
   fnm_bin="$(dotfiles_resolve_fnm_node_bin "$home" 2>/dev/null || true)"
-  py_path="$(dotfiles_resolve_python "$dotfiles_dir" "$home" python3 2>/dev/null || true)"
-  py13_path="$(dotfiles_resolve_python "$dotfiles_dir" "$home" python3.13 2>/dev/null || true)"
+  _df_program "$py_path" || py_path="$(dotfiles_resolve_python "$dotfiles_dir" "$home" python3 2>/dev/null || true)"
+  _df_program "$py13_path" || py13_path="$(dotfiles_resolve_python "$dotfiles_dir" "$home" python3.13 2>/dev/null || true)"
 
   [ -n "$jq_path" ] && export DOTFILES_JQ="$jq_path"
   [ -n "$find_path" ] && export DOTFILES_FIND="$find_path"
@@ -72,6 +91,7 @@ _dotfiles_bootstrap_endpoint_hook_env() {
       *) export PATH="$fnm_bin:${PATH:-}" ;;
     esac
   fi
+  AGENTBREW_ENDPOINT_BOOTSTRAPPED[1]="${PATH:-}"
 }
 
 # When sourced, bootstrap immediately.

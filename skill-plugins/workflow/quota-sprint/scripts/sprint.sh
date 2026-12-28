@@ -230,8 +230,15 @@ for worker in workers/*; do
       [[ -f host ]] || : "${MODEL:?set MODEL}"
       resume_options=(${options[@]+"${options[@]}"})
       if [[ ! -f host ]]; then resume_options=(--model "$MODEL" --effort "${RESUME_EFFORT:-low}"); fi
+      repo=$(cat "$worker/repo")
+      issue=${worker##*-}
+      [[ ! -s $worker/task ]] || issue=$(cat "$worker/task")
+      task="$repo#$issue"
+      if [[ $issue == task-* ]]; then
+        task="TASKS.md entry ${issue#task-} in $repo"
+      fi
       touch "$worker/resume-attempt"
-      orca_call agent launch --agent "$host" --worktree "path:$path" --surface chat ${resume_options[@]+"${resume_options[@]}"} --prompt "CONTINUATION for $(cat "$worker/repo")#${worker##*-}. Read git status, git log, issue and branch PR ## Pending. Finish only unfinished steps under repo gates. $compact_rule $wait_rule Keep the draft until green. Never merge." | jq -e '.ok == true' ;;
+      orca_call agent launch --agent "$host" --worktree "path:$path" --surface chat ${resume_options[@]+"${resume_options[@]}"} --prompt "CONTINUATION for $task. Read git status, git log, issue and branch PR ## Pending. Finish only unfinished steps under repo gates. $compact_rule $wait_rule Keep the draft until green. Never merge." | jq -e '.ok == true' ;;
   esac
 done
 if (( ${#pids[@]} )); then wait_sends; fi

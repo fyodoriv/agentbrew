@@ -1,8 +1,12 @@
 #!/usr/bin/env node
-// Check whether the agent browser on a loopback debug port has a window,
-// before a person or a screenshot depends on it.
+// Check the agent browser on a loopback debug port before a person or a
+// screenshot depends on its window.
 //
-//   agent-browser-window.mjs <port>
+//   agent-browser-window.mjs <port>               does the browser have a window?
+//   agent-browser-window.mjs <port> --show <tab>  make one tab the active tab
+//
+// <tab> is the exact URL or the target id of a tab that is already open. The
+// script opens no tab and no app, and it talks to no other browser.
 //
 // Exit: 0 has a window, 3 no window (headless), 1 other failure, 2 usage.
 //
@@ -22,8 +26,10 @@ async function request(port, path) {
   return response;
 }
 
-const [port, ...rest] = process.argv.slice(2);
-if (!/^\d+$/.test(port ?? "") || rest.length > 0) fail("usage: agent-browser-window.mjs <port>", 2);
+const [port, flag, wanted, ...rest] = process.argv.slice(2);
+if (!/^\d+$/.test(port ?? "") || rest.length > 0 || (flag !== undefined && (flag !== "--show" || !wanted))) {
+  fail("usage: agent-browser-window.mjs <port> [--show <tab URL or target id>]", 2);
+}
 
 try {
   const version = await (await request(port, "/json/version")).json();
@@ -35,7 +41,17 @@ try {
       NO_WINDOW,
     );
   }
-  console.log(`WINDOW: the browser on port ${port} has a window.`);
+  if (flag === undefined) {
+    console.log(`WINDOW: the browser on port ${port} has a window.`);
+  } else {
+    const tabs = await (await request(port, "/json/list")).json();
+    const tab = tabs.find((entry) => entry.type === "page" && (entry.id === wanted || entry.url === wanted));
+    if (!tab) fail(`No tab with that URL or id on port ${port}.`);
+    // Selects the tab inside this browser. Never use Page.bringToFront here.
+    await request(port, `/json/activate/${encodeURIComponent(tab.id)}`);
+    const browser = String(version.Browser).split("/")[0];
+    console.log(`Tab "${tab.title}" is now the active tab of the agent browser window (${browser}, port ${port}).`);
+  }
 } catch (error) {
   fail(`Cannot reach the browser on port ${port}: ${error.message}`);
 }

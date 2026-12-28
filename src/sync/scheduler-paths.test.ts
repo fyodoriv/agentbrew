@@ -145,6 +145,22 @@ describe("resolveAgentBrewCliJsPath", () => {
     }
   });
 
+  it("keeps scheduled memory jobs on the repo build when invoked from a runtime copy", () => {
+    const original = process.argv[1];
+    const copy = expandHome("~/.local/share/agentbrew-runtimes/memory-test/dist/cli.js");
+    const stable = expandHome("~/apps/tooling/agentbrew/dist/cli.js");
+    process.argv[1] = copy;
+    vi.mocked(existsSync).mockImplementation((path) => path === copy || path === stable);
+    try {
+      expect(resolveAgentBrewCliJsPath()).toBe(stable);
+      vi.mocked(existsSync).mockImplementation((path) => path === copy);
+      expect(resolveAgentBrewCliJsPath()).toBe(copy);
+    } finally {
+      process.argv[1] = original;
+      vi.mocked(existsSync).mockReset();
+    }
+  });
+
   it("prefers the stable checkout over a linked git worktree, which may be deleted", () => {
     const original = process.argv[1];
     process.argv[1] = "/mock-home/apps/tooling/wt/ab-x/dist/cli.js";

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { getSourceCacheDir } from "../catalog/index-source.js";
 import { isAbsoluteGitRemote, isGithubShorthand, resolveGitCloneUrl } from "../git-source-url.js";
 import { cacheGitEnv } from "../mcp/git-ref.js";
@@ -27,8 +27,8 @@ function sourceLocation(source: Source): string {
 export function withRefreshSource<T>(
   source: Source,
   name: string,
-  previous: string,
-  consume: (tree: string, revision: string, baseline: string) => T,
+  installed: string,
+  consume: (candidate: { tree: string; revision: string; verified: boolean }) => T,
 ): T {
   const env = cacheGitEnv({ unattended: true });
   const root = mkdtempSync(join(tmpdir(), "ab-refresh-"));
@@ -57,8 +57,8 @@ export function withRefreshSource<T>(
     }
     git(root, "clone", "--quiet", "--no-local", "--no-checkout", "--single-branch", "--", url, repo);
     const revision = git(repo, "rev-parse", "HEAD");
-    if (!fullRevision.test(revision) || !fullRevision.test(previous)) throw new Error();
-    git(repo, "merge-base", "--is-ancestor", previous, revision);
+    if (!fullRevision.test(revision) || !source.commitSha) throw new Error();
+    git(repo, "merge-base", "--is-ancestor", source.commitSha, revision);
     function checkout(sha: string): string {
       const paths = git(repo, "ls-tree", "-rz", "--name-only", sha).split("\0");
       const matches = paths.filter((path) => {
@@ -73,9 +73,36 @@ export function withRefreshSource<T>(
       git(repo, "checkout", "--quiet", "--detach", sha);
       return join(repo, folder);
     }
-    const baseline = skillDigest(checkout(previous));
-    return consume(checkout(revision), revision, baseline);
+    const tree = checkout(revision);
+    const verified = matchesHistory(repo, tree, installed, git);
+    return consume({ tree, revision, verified });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+}
+
+// Installing a sibling advances the source SHA without updating this copy.
+// Search only commits that touched the skill. Restore HEAD before publication.
+function matchesHistory(
+  repo: string,
+  tree: string,
+  installed: string,
+  git: (cwd: string, ...args: string[]) => string,
+): boolean {
+  const latest = skillDigest(tree);
+  if (installed === latest) return true;
+  const path = `:(literal)${relative(repo, tree)}`;
+  const revisions = git(repo, "log", "--format=%H", "--", path).split("\n");
+  const deadline = Date.now() + 30_000;
+  for (const sha of revisions.slice(1)) {
+    if (Date.now() > deadline || !fullRevision.test(sha)) throw new Error();
+    const entries = git(repo, "ls-tree", "-rz", sha, "--", path).split("\0").filter(Boolean);
+    if (!entries.length || entries.some((entry) => !/^100(644|755) blob /.test(entry))) continue;
+    git(repo, "restore", "--source", sha, "--staged", "--worktree", "--", path);
+    if (skillDigest(tree) === installed) {
+      git(repo, "restore", "--source", "HEAD", "--staged", "--worktree", "--", path);
+      return true;
+    }
+  }
+  return false;
 }

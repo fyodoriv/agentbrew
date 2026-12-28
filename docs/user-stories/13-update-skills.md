@@ -49,14 +49,20 @@ agentbrew install debug --refresh
 ```
 
 Use this for an installed Git skill with a unique owner and a recorded revision.
-It reads a temporary clone and compares the installed files with the recorded
-version. Save local edits before restoring an edited copy. Resolve duplicate
+It reads a temporary clone and compares the installed files with committed
+versions of that skill. Installing another skill can advance the source revision
+without changing this copy. Finder metadata (`.DS_Store`) is ignored.
+Save local edits before restoring an edited copy. Resolve duplicate
 owners or dirty checkouts before retrying.
 
 The command exchanges the staged directory in one step. Existing links to
 that directory follow the new version. It skips sync and prune and leaves the
 source checkout and shared lockfile alone. It requires Linux or macOS with
 system Python 3 and a filesystem that supports atomic directory exchange.
+
+Only skill writers take the directory lock. Each write releases it on exit.
+If a crash leaves `skill-writer.lock` behind, confirm all skill writers have
+stopped before moving that lock directory aside. Other commands remain available.
 
 If interrupted, check the skill name in `refresh-pending/record.json` in the
 agentbrew configuration directory. Run `agentbrew install debug --recover-refresh`

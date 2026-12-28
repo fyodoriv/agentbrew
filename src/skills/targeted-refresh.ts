@@ -1,16 +1,10 @@
 import { createHash } from "node:crypto";
-import { closeSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import yaml from "js-yaml";
 import type { AgentBrewState } from "../types.js";
-import { admitSkillWriter, hasPending, interrupted, refreshRoot } from "./refresh-admission.js";
-import {
-  finishPublication,
-  type Publication,
-  preparePublication,
-  receipt,
-  skillDigest,
-} from "./refresh-publication.js";
+import { acquireSkillWriter, hasPending, interrupted, refreshRoot } from "./refresh-admission.js";
+import { finishPublication, preparePublication, skillDigest } from "./refresh-publication.js";
 import { canonicalSkill, fullRevision, withRefreshSource } from "./refresh-source.js";
 
 const staging = join(refreshRoot, "installed-skills");
@@ -21,7 +15,7 @@ const edited =
 
 function inspect(name: string) {
   const file = join(refreshRoot, "state.yaml");
-  if (!lstatSync(file).isFile() || realpathSync(staging) !== staging) throw new Error();
+  if (!lstatSync(file).isFile() || !lstatSync(staging).isDirectory()) throw new Error();
   const data = readFileSync(file, "utf8");
   const state = yaml.load(data) as AgentBrewState;
   const matches = (value: string) => canonicalSkill(value) === canonicalSkill(name);
@@ -44,16 +38,9 @@ function inspect(name: string) {
   )
     throw new Error();
   const owner = createHash("sha256")
-    .update(JSON.stringify([source.type, source.url, source.commitSha]))
+    .update(JSON.stringify([source.type, source.url]))
     .digest("hex");
-  const prior = receipt(name);
-  let previous = source.commitSha;
-  if (lstatSync(prior, { throwIfNoEntry: false })) {
-    if (!lstatSync(prior).isFile()) throw new Error();
-    const record: Publication = JSON.parse(readFileSync(prior, "utf8"));
-    if (record.owner === owner && record.name === name) previous = record.revision;
-  }
-  return { source, owner, previous, data };
+  return { source, owner, root: realpathSync(refreshRoot), data };
 }
 
 export function targetedRefresh(name: string, recover: boolean): void {
@@ -66,31 +53,38 @@ export function targetedRefresh(name: string, recover: boolean): void {
       throw new Error();
     }
     const start = inspect(name);
-    function publish(tree?: string, revision?: string, baseline?: string): string {
-      message = "Check writer permissions and retry after other commands finish.";
-      const fd = admitSkillWriter(true);
+    if (lstatSync(target).isSymbolicLink()) {
+      message = "Installed skill is a symbolic link. Restore a managed directory and retry.";
+      throw new Error();
+    }
+    message = edited;
+    const installed = skillDigest(target);
+    function publish(candidate?: { tree: string; revision: string; verified: boolean }): string {
+      message = "Check skill-writer.lock and retry after other skill writers finish.";
+      const release = acquireSkillWriter(recover);
       try {
         message = uncertain;
         const fresh = inspect(name);
-        if (fresh.data !== start.data || fresh.previous !== start.previous || recover !== hasPending())
-          throw new Error();
-        if (tree && revision && baseline) {
+        if (fresh.data !== start.data || fresh.root !== start.root || recover !== hasPending()) throw new Error();
+        if (candidate) {
           message = edited;
+          const { tree, revision, verified } = candidate;
+          if (!verified) throw new Error();
           const before = skillDigest(target);
           const after = skillDigest(tree);
+          if (before !== installed) throw new Error();
           if (before === after) return "Skill unchanged.";
-          if (before !== baseline) throw new Error();
           message = "Check staging permissions and retry.";
           preparePublication(tree, { name, owner: fresh.owner, before, after, revision });
         }
         message = interrupted;
-        return finishPublication(target, name, fresh.owner, recover, fd);
+        return finishPublication(target, name, fresh.owner, recover);
       } finally {
-        closeSync(fd);
+        release();
       }
     }
     message = unavailable;
-    console.log(recover ? publish() : withRefreshSource(start.source, name, start.previous, publish));
+    console.log(recover ? publish() : withRefreshSource(start.source, name, installed, publish));
   } catch {
     process.exitCode = 1;
     console.error(message);

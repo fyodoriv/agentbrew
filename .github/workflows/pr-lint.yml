@@ -44,10 +44,6 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Check scoped skill refresh on its draft
-        if: github.event.pull_request.draft && github.head_ref == 'feat/scoped-skill-refresh'
-        run: npx vitest run src/skills/targeted-refresh.test.ts
-
       - name: Lint
         run: npm run lint
 

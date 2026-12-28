@@ -9,7 +9,9 @@ export function skillDigest(root: string): string {
   function visit(path: string): void {
     const stat = lstatSync(path);
     if (stat.isDirectory()) {
-      const names = readdirSync(path).sort();
+      const names = readdirSync(path)
+        .filter((name) => name !== ".DS_Store" || !lstatSync(join(path, name)).isFile())
+        .sort();
       hash.update(JSON.stringify(names));
       for (const name of names) visit(join(path, name));
     } else {
@@ -28,10 +30,6 @@ export interface Publication {
   before: string;
   after: string;
   revision: string;
-}
-
-export function receipt(name: string): string {
-  return join(refreshRoot, `refresh-${name}.json`);
 }
 
 // Neither platform permits an ordinary rename over a populated directory.
@@ -61,7 +59,7 @@ export function preparePublication(tree: string, record: Publication): void {
   }
 }
 
-export function finishPublication(target: string, name: string, owner: string, recover: boolean, fd: number): string {
+export function finishPublication(target: string, name: string, owner: string, recover: boolean): string {
   const stat = lstatSync(pending);
   const journal = join(pending, "record.json");
   if (!stat.isDirectory() || stat.uid !== process.getuid?.() || stat.mode & 0o077 || !lstatSync(journal).isFile())
@@ -80,7 +78,7 @@ export function finishPublication(target: string, name: string, owner: string, r
   if (current === record.before && staged === record.after) {
     if (!recover) {
       execFileSync("/usr/bin/python3", ["-I", "-S", "-c", exchange, target, copy], {
-        stdio: ["ignore", "ignore", "pipe", fd],
+        stdio: "pipe",
         timeout: 5000,
       });
     } else {
@@ -89,9 +87,6 @@ export function finishPublication(target: string, name: string, owner: string, r
     }
   }
   if (skillDigest(target) !== record.after || skillDigest(copy) !== record.before) throw new Error();
-  const temp = join(pending, randomUUID());
-  writeFileSync(temp, JSON.stringify(record), { mode: 0o600, flag: "wx" });
-  renameSync(temp, receipt(name));
   archive();
   return recover ? "Recovered updated copy." : "1 updated, 0 unrelated skills changed.";
 }

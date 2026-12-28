@@ -178,7 +178,6 @@ describe("install sample --refresh", () => {
       if (!backup) throw new Error("Missing saved copy");
       const pending = join(f.config, "refresh-pending");
       renameSync(join(f.config, backup), pending);
-      rmSync(join(f.config, "refresh-sample.json"), { force: true });
       if (phase === "before") {
         renameSync(f.target, join(f.home, "new"));
         renameSync(join(pending, "copy"), f.target);

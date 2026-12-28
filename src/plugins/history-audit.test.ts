@@ -67,21 +67,34 @@ it.skipIf(!scanner)("reports all surfaces on a side branch without printing priv
   git("checkout", "-q", "main");
   const output = auditHistory(repo, false, settings).join("\n");
   expect(output).not.toContain(marker);
-  for (const place of ["branch", "tag name", "tag message", "author name", "author email", "commit message", "path", "added line"]) {
+  for (const place of [
+    "branch",
+    "tag name",
+    "tag message",
+    "author name",
+    "author email",
+    "commit message",
+    "path",
+    "added line",
+  ]) {
     expect(output).toContain(place);
   }
   expect(output).toContain(`${sha} added line`);
 });
 
-it.skipIf(process.env.HISTORY_AUDIT_TIMING !== "1")("times a clean 5000-commit mirror", () => {
-  const commits = Array.from({ length: 4999 }, (_, i) => {
-    const data = String(i);
-    const parent = i === 0 ? "from refs/heads/main^0\n" : "";
-    return `commit refs/heads/main\ncommitter Fixture <writer@example.com> 1000000000 +0000\ndata 1\nx\n${parent}M 100644 inline data.txt\ndata ${data.length}\n${data}\n\n`;
-  });
-  execFileSync("git", ["fast-import", "--quiet"], { cwd: repo, input: commits.join("") });
-  expect(git("rev-list", "--count", "--all")).toBe("5000");
-  const start = performance.now();
-  expect(auditHistory(repo, false, settings)).toEqual([]);
-  console.log(`5000 commits: ${Math.round(performance.now() - start)} ms`);
-}, 120_000);
+it.skipIf(process.env.HISTORY_AUDIT_TIMING !== "1")(
+  "times a clean 5000-commit mirror",
+  () => {
+    const commits = Array.from({ length: 4999 }, (_, i) => {
+      const data = String(i);
+      const parent = i === 0 ? "from refs/heads/main^0\n" : "";
+      return `commit refs/heads/main\ncommitter Fixture <writer@example.com> 1000000000 +0000\ndata 1\nx\n${parent}M 100644 inline data.txt\ndata ${data.length}\n${data}\n\n`;
+    });
+    execFileSync("git", ["fast-import", "--quiet"], { cwd: repo, input: commits.join("") });
+    expect(git("rev-list", "--count", "--all")).toBe("5000");
+    const start = performance.now();
+    expect(auditHistory(repo, false, settings)).toEqual([]);
+    console.log(`5000 commits: ${Math.round(performance.now() - start)} ms`);
+  },
+  120_000,
+);

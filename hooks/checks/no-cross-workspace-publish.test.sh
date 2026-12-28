@@ -235,6 +235,9 @@ for cmd in 'gh pr create -R locked/app' 'gh -R locked/app pr merge 2' \
   'gh repo edit --description "sample project" locked/app' \
   'gh repo delete --yes locked/app' 'gh repo delete --yes https://github.com/locked/app' \
   'gh pr merge --squash --subject "sample" https://github.com/locked/app/pull/1' \
+  'gh pr merge -r -R locked/app 2' 'gh pr review -c -b note https://github.com/locked/app/pull/1' \
+  'gh issue edit 1 --add-label sample https://github.com/locked/app/issues/2' \
+  'gh issue transfer 2 locked/app' \
   'gh pr comment --body=sample https://github.com/locked/app/pull/1' \
   'gh issue comment -b sample https://github.com/team/app/issues/2' \
   'gh pr close --comment sample -- https://github.com/locked/app/pull/1' \
@@ -246,6 +249,7 @@ for cmd in 'gh pr create -R locked/app' 'gh -R locked/app pr merge 2' \
   'if false; then true; else gh pr create -R locked/app; fi' \
   '{ gh pr create -R locked/app; }' '(gh pr create -R locked/app)' \
   'git status & gh pr create -R locked/app' \
+  'if false; then true; elif gh pr create -R locked/app; then true; fi' \
   'cd sub && gh api graphql -F query=@document.graphql' \
   'gh pr -R locked/app close 1' 'export GH_REPO=team/app && gh pr comment 3' \
   'cd ask && gh issue create -R me/app' 'git -C ask commit -m test' \

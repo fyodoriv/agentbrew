@@ -82,7 +82,7 @@ check_policy() {
   local message tool="$1" remotes="$2"
   shift 2
   if ! message="$(hook_python "$__HOOK_LIB_DIR/publish-policy.py" "$POLICY" "$session" "$tool" "$@" <<<"$remotes" 2>/dev/null)"; then
-    message="Publishing is blocked because the machine settings could not be checked, so ask the administrator to check agentbrew."
+    message="Publishing is blocked because the machine settings could not be checked, so ask the administrator to inspect $POLICY."
   fi
   if [[ -n "$message" ]]; then
     HOOK_REPORT_ONLY_FILE=/dev/null verdict_block "$HOOK_ID" "$message"
@@ -191,6 +191,9 @@ check_gh_target() {
       -R?*) target="${1#-R}" ;;
       -a | --assignee | --attach | -B | --base | -b | --body | -F | --body-file | -H | --head | \
         -l | --label | -m | --milestone | -p | --project | --recover | -r | --reviewer | -T | --template | -t | --title)
+        case "$managed:$family:$action:$1" in
+          1:pr:merge:-r | 1:pr:merge:-m | 1:pr:review:-a | 1:pr:review:-r) shift; continue ;;
+        esac
         # A flag-like argument can be a title, body, or other option value.
         [ "$#" -ge 2 ] || break
         shift
@@ -368,18 +371,20 @@ current_repo="${GH_REPO:-}"
 current_host="${GH_HOST:-}"
 # Keep literal argument values for target and approval checks. Keep the
 # original split for shell forms that this scan cannot safely classify.
-SEGMENTS="$(perl -0777 -pe '
+SEGMENTS="$(MANAGED="$managed" perl -0777 -pe '
   my $raw = $_;
   my $fallback;
   s{
     (\x24\x27(?:\\.|[^\x27\\])*\x27|\x27[^\x27]*\x27|"(?:\\.|[^"\\])*"|\\.)
     | ((?:^|(?<=[\s;&|()]))\#[^\n]*|(?<!<)<<(?!<)|\x60)
-    | (&&|\|\||;|\||\$\(|[()])
+    | (&&|\|\||;|\||\$\(|[()]|(?<![<>])&(?![>&]))
   }{
-    my ($literal, $complex) = ($1, $2);
+    my ($literal, $complex, $separator) = ($1, $2, $3);
     $fallback = 1 if defined($complex) ||
       (defined($literal) && $literal =~ /^"(?:\\.|[^"\\\$\x60]|\$(?!\())*(?:\$\(|\x60)/s);
-    if (defined($literal)) {
+    if (defined($separator) && $separator eq "&" && !$ENV{MANAGED}) {
+      "&";
+    } elsif (defined($literal)) {
       $literal =~ tr/\n/\t/;
       $literal;
     } else {
@@ -389,6 +394,7 @@ SEGMENTS="$(perl -0777 -pe '
   if ($fallback) {
     $_ = $raw;
     s/&&|\|\||;|\||\$\(|[()]/\n/g;
+    s/(?<![<>])&(?![>&])/\n/g if $ENV{MANAGED};
   }
 ' <<<"$COMMAND")"
 # Read literal quoted options as single words, without evaluating shell input.
@@ -403,6 +409,18 @@ while IFS= read -r segment; do
     words+=("$word")
   done
   [ "${#words[@]}" -gt 0 ] || continue
+  # Reserved words introduce commands only when unquoted.
+  if [[ "$managed" == 1 ]]; then
+    while [ "${#words[@]}" -gt 0 ]; do
+      case "${words[0]}" in
+        if | then | elif | else | while | until | do | "{" | "!")
+          words=("${words[@]:1}")
+          ;;
+        *) break ;;
+      esac
+    done
+    [ "${#words[@]}" -gt 0 ] || continue
+  fi
   for i in "${!words[@]}"; do
     if [[ "${words[$i]}" =~ $QUOTED_WORD_RE ]]; then
       words[i]="${BASH_REMATCH[1]:-}${BASH_REMATCH[3]:-}${BASH_REMATCH[4]:-}"

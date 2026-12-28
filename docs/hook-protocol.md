@@ -1900,8 +1900,14 @@ are optional. The existing workspace check still applies.
 
 The Bash parser and Python policy cover Git commits and pushes and the
 `gh pr`, `issue`, `release`, `repo` and `api` groups. They use repository
-flags, `GH_REPO`, host selection and REST paths. Inline GraphQL queries are
-reads. Mutations require a repository and follow the write rules.
+flags, `GH_REPO`, host selection and REST paths. Account-only profile
+updates are outside the repository rules. Inline GraphQL queries are
+reads. A query supplied in a file counts as a write. Mutations require a
+repository and follow the write rules.
+
+The policy checks direct commands in loops, conditions, groups and
+background jobs. Launcher wrappers and nested shells are outside its
+coverage.
 
 ## Timing and safety
 

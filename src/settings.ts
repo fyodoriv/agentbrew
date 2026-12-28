@@ -252,7 +252,16 @@ function publishSettings(contents: string): SettingRow[] {
 
 /** Every setting with the value in effect and its source. */
 export function listSettings(state: AgentBrewState | undefined = loadState()): SettingRow[] {
-  const policy = existsSync(publishConfig) ? readFileSync(publishConfig, "utf8") : "";
+  let policy = "";
+  try {
+    policy = readFileSync(publishConfig, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      console.error(`Cannot read ${publishConfig}. Ask the administrator to check the file and its permissions.`);
+      process.exitCode = 1;
+      return [];
+    }
+  }
   return [...SETTINGS.map((setting) => rowFor(setting, state)), ...publishSettings(policy)];
 }
 

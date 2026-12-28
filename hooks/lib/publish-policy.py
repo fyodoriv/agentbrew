@@ -84,20 +84,71 @@ def api(words, host, selected):
     if method in ("GET", "HEAD", "OPTIONS"):
         return None
     path = unquote(urlsplit(endpoint).path).strip("/")
+    if re.fullmatch(r"(?:api/v3/)?user(?:/(?:emails|keys|gpg_keys|ssh_signing_keys|following|blocks)(?:/[^/]+)?)?", path):
+        # These resources belong to the authenticated account.
+        return None
     if path in ("graphql", "api/graphql"):
         if graphql_read(query):
             return None
         if selected:
             selected = host.lower() + "/" + selected.split("/", 1)[1]
-        return "GraphQL write", selected, False
+        return "GraphQL write", [selected], False
     if selected:
         owner, name = selected.split("/")[-2:]
         path = path.replace("{owner}", owner).replace("{repo}", name)
     match = re.fullmatch(r"(?:api/v3/)?repos/([^/]+/[^/]+)(/.*)?", path)
     if not match:
-        return "API write", "", False
+        return "API write", [], False
     issue = method == "POST" and re.fullmatch(r"/issues(?:/\d+/comments)?", match[2] or "")
-    return "API write", repository(match[1], host), bool(issue)
+    return "API write", [repository(match[1], host)], bool(issue)
+
+
+def positional_targets(family, action, args, host):
+    """Read operands using the value flags for this command."""
+    values = {"-R", "--repo", "--body", "--body-file", "-b", "-F", "--attach"}
+    if family == "repo":
+        values.update((
+            "-d", "--description", "-h", "--homepage", "--default-branch", "--visibility",
+            "--add-topic", "--remove-topic", "--fork-name", "--remote-name", "--org",
+            "-s", "--source", "--branch", "--squash-merge-commit-message",
+        ))
+        if action == "create":
+            values.update(("-p", "--template", "-l", "--license", "-g", "--gitignore", "-t", "--team"))
+    elif action == "merge":
+        values.update(("-t", "--subject", "-A", "--author-email", "--match-head-commit"))
+    elif action in ("close", "reopen"):
+        values.update(("-c", "--comment", "-r", "--reason", "--duplicate-of"))
+    elif action == "edit":
+        values.update((
+            "-B", "--base", "-m", "--milestone", "-t", "--title", "--add-assignee",
+            "--remove-assignee", "--add-label", "--remove-label", "--add-project",
+            "--remove-project", "--add-reviewer", "--remove-reviewer", "--type",
+        ))
+    elif action == "create":
+        # PR and issue creation select the repository with flags.
+        return
+    elif action == "lock":
+        values.update(("-r", "--reason"))
+    words = iter(args)
+    options = True
+    for word in words:
+        if options and word == "--":
+            options = False
+            continue
+        if options and word in values:
+            next(words, None)
+            continue
+        if options and word.startswith("-"):
+            continue
+        if family == "repo":
+            yield repository(word, host)
+            return
+        if word.startswith(("https://", "http://")):
+            url = urlsplit(word)
+            path = re.split(r"/(?:pull|issues)/\d+", url.path, maxsplit=1)[0]
+            yield repository(f"{url.scheme}://{url.netloc}{path}")
+        elif family == "issue" and action == "transfer":
+            yield repository(word, host)
 
 
 def github(origin, target, host, family, action, *args):
@@ -111,12 +162,10 @@ def github(origin, target, host, family, action, *args):
         return None
     if action in ("view", "list", "ls", "checks", "status", "diff", "download", "verify", "clone", "checkout"):
         return None
-    if family == "repo" and args and not args[0].startswith("-"):
-        selected = repository(args[0], host)
-    if family in ("pr", "issue") and args and args[0].startswith("https://"):
-        url = urlsplit(args[0])
-        selected = repository("/".join(url.path.strip("/").split("/")[:2]), url.hostname)
-    return f"gh {family} {action}", selected, family == "issue" and action in ("create", "comment")
+    targets = []
+    if family in ("repo", "pr", "issue"):
+        targets = list(filter(None, positional_targets(family, action, args, host)))
+    return f"gh {family} {action}", targets or [selected], family == "issue" and action in ("create", "comment")
 
 
 def check(file, session, tool, *args):
@@ -135,13 +184,15 @@ def check(file, session, tool, *args):
     remotes = list(dict.fromkeys(filter(None, sys.stdin.read().splitlines())))
     checkout = [repository(url, remote=True) for url in remotes]
     origin = next(filter(None, checkout), "")
-    write = github(origin, *args) if tool == "gh" else ("git " + args[0], origin, False)
+    write = github(origin, *args) if tool == "gh" else ("git " + args[0], [origin], False)
     if not write:
         return
-    action, target, issue = write
-    if not target and tool == "gh":
+    action, targets, issue = write
+    if not targets:
+        return "This API write has no recognized repository, so ask the administrator to review the operation."
+    if not all(targets) and tool == "gh":
         return "This write is blocked because the repository is unclear, so specify the target repository."
-    repos = sorted(set(checkout + [target]) - {""})
+    repos = sorted(set(checkout + targets) - {""})
     if not issue:
         for repo in repos:
             if locked.intersection(repo.split("/")[:-1]):

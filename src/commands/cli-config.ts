@@ -7,6 +7,7 @@ import { getStatePath } from "../state.js";
 /** Print the settings table: key, value in effect, source, and allowed values. */
 export function showConfig(options: { json?: boolean } = {}): void {
   const rows = listSettings();
+  if (rows.length === 0) return;
   if (options.json) {
     console.log(JSON.stringify({ path: getStatePath(), settings: rows }, null, 2));
     return;

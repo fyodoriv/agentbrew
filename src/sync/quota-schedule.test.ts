@@ -181,6 +181,18 @@ describe("quotaSchedule", () => {
 });
 
 describe("routine scheduler install, sync and repair", () => {
+  it("preserves a retired timer across repeated on attempts and repair", async () => {
+    const original = legacyQuotaPlist(state);
+    const path = writePlist(LEGACY_QUOTA_PLIST, original);
+
+    expect(() => quotaSchedule("on", state)).toThrow("foreground");
+    await expect(repairAgentbrewLaunchAgentPaths()).resolves.toBe(0);
+    expect(() => quotaSchedule("on", state)).toThrow("foreground");
+
+    expect(readFileSync(path, "utf8")).toBe(original);
+    expect(mutatingLaunchctlCalls()).toEqual([]);
+  });
+
   it("reports no drift and performs no repair or reload for a stale retired quota plist", async () => {
     const path = writePlist(LEGACY_QUOTA_PLIST, legacyQuotaPlist(state));
     const before = readFileSync(path, "utf8");

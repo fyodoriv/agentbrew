@@ -234,6 +234,26 @@ describe("registerCoreCommands", () => {
       expect(mockStatus).not.toHaveBeenCalled();
     });
 
+    it("forwards explicit approval for cache repairs", async () => {
+      await buildProgram().parseAsync(["node", "test", "status", "--fix", "--approve-cache-repairs"]);
+      expect(mockHealthCheck).toHaveBeenCalledWith(
+        expect.objectContaining({ autoFix: true, approveCacheRepairs: true }),
+      );
+    });
+
+    it("rejects cache approval without --fix before reading or changing state", async () => {
+      await buildProgram().parseAsync(["node", "test", "status", "--approve-cache-repairs"]);
+      expect(console.error).toHaveBeenCalledExactlyOnceWith("--approve-cache-repairs requires --fix.");
+      expect(process.exitCode).toBe(2);
+      process.exitCode = undefined;
+      expect(mockHealthCheck).not.toHaveBeenCalled();
+      expect(mockStatus).not.toHaveBeenCalled();
+    });
+
+    it.each(["-y", "--yes"])("rejects generic approval %s on status", async (flag) => {
+      await expect(buildProgram().parseAsync(["node", "test", "status", "--fix", flag])).rejects.toThrow();
+    });
+
     it("calls healthCheck with ci when --ci is passed", async () => {
       const program = buildProgram();
       await program.parseAsync(["node", "test", "status", "--ci"]);

@@ -145,6 +145,13 @@ describe("action parity: CLI and agents (agentbrew has no UI)", () => {
     expect(skipsPrompt.filter((a) => !a.confirm && !a.terminal_only).map((a) => a.name)).toEqual([]);
   });
 
+  it("keeps status readable and tells agents to ask before approving cache repairs", () => {
+    const status = byName.get("status");
+    expect(status?.confirm).toBeNull();
+    expect(status?.agent_note).toContain("--approve-cache-repairs");
+    expect(status?.agent_note).toMatch(/ask the user first/i);
+  });
+
   it("hard-to-undo actions always ask first (this list may grow, never shrink)", () => {
     const must = ["sync", "install", "remove", "plugin.add", "plugin.remove", "memory.pack.uninstall", "report"];
     expect(must.filter((name) => !CONFIRM[name])).toEqual([]);

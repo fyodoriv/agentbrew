@@ -13,7 +13,7 @@ describe("skills that can be off (#2701)", () => {
     ["Run the audit with the sweep skill.", [1]],
     ["| 4 | `prototype` |", [1]],
     ["- `sweep`\n- read it when installed", [1]],
-    ["spikes without a command center (use\n  prototype).", [2]],
+    ["spikes without a command center (use\n  prototype).", [1]],
     ["Use Hallmark for visual direction.", [1]],
     ["Run /sweep now.", [1]],
     ["Run `sweep`.\nUse gh when installed.", [1]],

@@ -1,5 +1,5 @@
 /** `plugin update` with a semantic diff: step 11 of #208. */
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import yaml from "js-yaml";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,7 +34,7 @@ vi.mock("./manifest.js", async (importOriginal) => {
 import { lockSource, readLock } from "../lock.js";
 import { fixtureKey, type PluginFixture, pluginFixture } from "../test-utils/plugin-fixture.js";
 import { addPlugin, pluginDir, removePlugin, rollbackPlugin } from "./store.js";
-import { planUpdate, updatePlugin } from "./update.js";
+import { applyUpdate, planUpdate, updatePlugin } from "./update.js";
 
 const KEY = fixtureKey();
 const MANIFEST = {
@@ -165,5 +165,27 @@ describe("another command runs while rollback fetches", () => {
 
     expect(readLock().plugins ?? []).toEqual([]);
     expect(existsSync(pluginDir("acme"))).toBe(false);
+  });
+});
+
+describe("a plugin folder that is missing", () => {
+  it("is installed again by `plugin update`", () => {
+    f.release("v2", { "rules/style.md": "Changed.\n" });
+    rmSync(pluginDir("acme"), { recursive: true, force: true });
+
+    expect(updatePlugin("acme", "v2", { yes: true, capabilityApproved: false }).ref).toBe("v2");
+
+    expect(readFileSync(join(pluginDir("acme"), "rules", "style.md"), "utf-8")).toBe("Changed.\n");
+  });
+
+  it("is not left behind when the new folder cannot move in", () => {
+    f.release("v2", { "rules/style.md": "Changed.\n" });
+    const plan = planUpdate("acme", "v2");
+    rmSync(plan.staged.dir, { recursive: true, force: true });
+
+    expect(() => applyUpdate(plan, { yes: true, capabilityApproved: false })).toThrow(/ENOENT/);
+
+    expect(readFileSync(join(pluginDir("acme"), "rules", "style.md"), "utf-8")).toBe("Use short sentences.\n");
+    expect(readLock().plugins?.[0]?.ref).toBe("v1");
   });
 });

@@ -8,14 +8,14 @@
  * `plugin rollback` can return to it.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type PluginLockEntry, readLock, withLockFile, writeLock } from "../lock.js";
 import { hookEvents } from "./capabilities.js";
 import { enabledRuleNames, unknownRuleWarnings } from "./enabled-rules.js";
 import { type PluginManifest, readManifest } from "./manifest.js";
 import { readPluginMcpServers } from "./mcp-launcher.js";
-import { pluginDir, type Staged, stage } from "./store.js";
+import { pluginDir, type Staged, stage, swapPluginDir } from "./store.js";
 import { unknownPluginMessage } from "./update-guidance.js";
 
 export interface UpdatePlan {
@@ -92,7 +92,9 @@ export function planUpdate(name: string, ref: string): UpdatePlan {
     if (staged.manifest.name !== name)
       throw new Error(`Ref ${ref} is plugin "${staged.manifest.name}", not "${name}".`);
     const oldDir = pluginDir(name);
-    const oldM = readManifest(oldDir);
+    // A missing folder has nothing to compare with: the update installs it again.
+    const installed = existsSync(oldDir);
+    const oldM: PluginManifest = installed ? readManifest(oldDir) : { schema: 1, name, version: "" };
     const newM = staged.manifest;
     const isDir = (_n: string, p: string) => statSync(p).isDirectory();
     const hooks = (dir: string, m: PluginManifest) => {
@@ -110,6 +112,7 @@ export function planUpdate(name: string, ref: string): UpdatePlan {
       .map((s) => s.name);
     const lines = [
       `Plugin ${name}: ${current.ref} (${current.commit.slice(0, 8)}) -> ${ref} (${staged.entry.commit.slice(0, 8)})`,
+      ...(installed ? [] : ["⚠ the installed folder is missing; this update installs it again"]),
       ...rulesDiff(oldDir, oldM, staged.dir, newM),
       ...setDiff("turns on rules", enabledRuleNames(oldM), enabledRuleNames(newM)),
       ...unknownRuleWarnings(newM).map((warning) => `⚠ ${warning}`),
@@ -160,10 +163,8 @@ export function applyUpdate(plan: UpdatePlan, options: UpdateOptions): PluginLoc
       const current = lock.plugins?.find((p) => p.name === plan.name);
       if (!current) throw new Error(unknownPluginMessage(plan.name, lock.plugins ?? []));
       const entry: PluginLockEntry = { ...plan.entry, previous: { ...current, previous: undefined } };
-      rmSync(pluginDir(plan.name), { recursive: true, force: true });
-      renameSync(plan.staged.dir, pluginDir(plan.name));
       lock.plugins = (lock.plugins ?? []).map((p) => (p.name === plan.name ? entry : p));
-      writeLock(lock);
+      swapPluginDir(plan.name, plan.staged.dir, () => writeLock(lock));
       return entry;
     });
   } finally {

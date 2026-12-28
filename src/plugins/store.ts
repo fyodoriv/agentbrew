@@ -317,6 +317,29 @@ export function addPlugin(spec: string, options: AddPluginOptions): PluginLockEn
   return applyAdd(planAdd(spec, options), options);
 }
 
+/**
+ * Put a staged checkout where the installed one is, then run `save`. The old
+ * folder is only moved aside until both worked, so a failure puts it back.
+ */
+export function swapPluginDir(name: string, stagedDir: string, save: () => void): void {
+  const live = pluginDir(name);
+  const aside = join(pluginsRoot(), `.replaced-${name}`);
+  const installed = existsSync(live);
+  if (installed) {
+    rmSync(aside, { recursive: true, force: true });
+    renameSync(live, aside);
+  }
+  try {
+    renameSync(stagedDir, live);
+    save();
+  } catch (e) {
+    rmSync(live, { recursive: true, force: true });
+    if (installed) renameSync(aside, live);
+    throw e;
+  }
+  rmSync(aside, { recursive: true, force: true });
+}
+
 /** Re-pin the previous lock entry after verifying it again. The current entry becomes the previous one. */
 export function rollbackPlugin(name: string): PluginLockEntry {
   const lock = readLock();
@@ -337,10 +360,8 @@ export function rollbackPlugin(name: string): PluginLockEntry {
         throw new Error(`Plugin "${name}" changed while it was fetched. Nothing was changed; run it again.`);
       }
       const entry: PluginLockEntry = { ...staged.entry, previous: { ...now, previous: undefined } };
-      rmSync(pluginDir(name), { recursive: true, force: true });
-      renameSync(staged.dir, pluginDir(name));
       lock.plugins = (lock.plugins ?? []).map((p) => (p.name === name ? entry : p));
-      writeLock(lock);
+      swapPluginDir(name, staged.dir, () => writeLock(lock));
       return entry;
     });
   } finally {

@@ -5,7 +5,7 @@ import { basename, join, resolve } from "node:path";
 import { ExitPromptError } from "@inquirer/core";
 import { confirm, password } from "@inquirer/prompts";
 import chalk from "chalk";
-import { getStateServers } from "../agentfile.js";
+import { addToAgentfile, getStateServers, globalAgentfileDir } from "../agentfile.js";
 import { sourceCheckoutTerminationUnknown, withSourceCheckoutLeaseSync } from "../catalog/source-checkout-lease.js";
 import { errorMessage } from "../core/errors.js";
 import { logSkipped } from "../core/logger.js";
@@ -642,6 +642,11 @@ function publicationFailed(outcome: GitPublicationOutcome): void {
   );
 }
 
+/** The next sync reads the global Agentfile, so it gets the published runtime too. */
+function keepInAgentfile(server: McpServer): void {
+  addToAgentfile(globalAgentfileDir(), server, { replace: true });
+}
+
 /** Build in a fresh directory, then publish only its validated runtime identity. */
 export async function installMcpFromGit(gitUrl: string, options?: GitInstallOptions): Promise<void> {
   if (!checkGitAvailable()) {
@@ -680,6 +685,7 @@ export async function installMcpFromGit(gitUrl: string, options?: GitInstallOpti
       publicationFailed(outcome);
       return;
     }
+    keepInAgentfile(desired);
     console.log(`  ${ICON_SUCCESS} ${name} installed from git (${desired.gitRef})`);
     console.log(chalk.dim(`    Runtime retained at: ${candidate.root}\n`));
   } catch (error) {
@@ -741,6 +747,7 @@ export async function updateMcpFromGit(
       publicationFailed(outcome);
       return outcome;
     }
+    keepInAgentfile(desired);
     console.log(`  ${ICON_SUCCESS} ${name} updated to ${desired.gitRef}\n`);
     return "verified";
   } catch (error) {

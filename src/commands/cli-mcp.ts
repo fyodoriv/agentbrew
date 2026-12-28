@@ -1,5 +1,6 @@
 import chalk from "chalk";
 import type { Command } from "commander";
+import { addToAgentfile, globalAgentfileDir } from "../agentfile.js";
 import { cliError, cliMissingArg } from "../core/cli-error.js";
 import { buildMcpmClientList } from "../core/mcp-agent-map.js";
 import { installMcpFromGit, updateMcpFromGit } from "../mcp/mcp-git.js";
@@ -102,6 +103,10 @@ async function addMcpServerFromFlags(
     url: options.url,
     headers,
   });
+  // The next sync reads the Agentfile and drops what it does not list. Without
+  // one nothing is dropped, so none is created here.
+  const server = { name, command: options.command ?? "", args: allArgs, env, url: options.url, headers };
+  addToAgentfile(globalAgentfileDir(), { ...server, source: "user" }, { replace: true });
 
   // Bridge to mcpm for the MCP_INTERSECTION_AGENTS mcpm intersection (best-effort).
   // Slice 3 of `bridge-mcp-sync-to-mcpm-for-intersection`.

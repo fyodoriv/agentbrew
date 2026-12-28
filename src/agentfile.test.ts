@@ -636,7 +636,12 @@ describe("generateAgentfile", () => {
 
   it("keeps a person's settings for a server with a catalog name (#3095)", () => {
     const own = [
-      { name: "context7", command: "npx", args: ["-y", "@upstash/context7-mcp@latest", "--flag", "mine"], env: {} },
+      {
+        name: "context7",
+        command: "npx",
+        args: ["-y", "@upstash/context7-mcp@latest", "--flag", "mine"],
+        env: {} as Record<string, string>,
+      },
       { name: "playwright", command: "npx", args: ["-y", "@anthropic/mcp-playwright"], env: { DEBUG: "1" } },
     ].map((server) => ({ ...server, source: "discovered" }));
     mockRequireState.mockReturnValue({ mcpServers: own, sources: [], agents: [], catalogVersion: "0.1.0" });

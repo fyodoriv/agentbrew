@@ -40,6 +40,9 @@ jobs:
           # Some hook fixtures compare the branch with origin/main.
           fetch-depth: 0
           persist-credentials: false
+      - name: Check Rust formatting
+        working-directory: rust/agentbrew-hook
+        run: cargo fmt --check
       - name: Unit and parity tests, with no network
         run: cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml
       # The hook fixtures need the same tools as the `Linux hook fixtures` job.

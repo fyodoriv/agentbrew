@@ -286,8 +286,7 @@ fn report(late: &str, ids: &[String], event: &[u8], limit: &Limit) -> ExitCode {
         );
         return ExitCode::from(2);
     }
-    let _ =
-        writeln!(io::stderr(), "agentbrew-hook: the check '{late}' did not answer in {seconds} s and was stopped.");
+    let _ = writeln!(io::stderr(), "agentbrew-hook: the check '{late}' did not answer in {seconds} s and was stopped.");
     ExitCode::SUCCESS
 }
 

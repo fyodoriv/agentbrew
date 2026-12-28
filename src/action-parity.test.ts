@@ -30,6 +30,7 @@ import {
 import { buildProgram } from "./cli.js";
 import { COMMAND_NAMES } from "./core/events.js";
 import { validateAgentbrewCommand } from "./docs/runnable-examples.js";
+import { MEMORY_PINNED_SPEC, MEMORY_PYTHON_VERSION } from "./memory/constants.js";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -121,7 +122,7 @@ describe("action parity: CLI and agents (agentbrew has no UI)", () => {
 
   it.each([
     ["completions generate", "agentbrew completions install"],
-    ["memory stop-dashboard", "memory stop-dashboard"],
+    ["memory stop-dashboard", `uvx --python ${MEMORY_PYTHON_VERSION} --system-certs --from '${MEMORY_PINNED_SPEC}'`],
     ["memory pack update", "agentbrew memory pack install"],
   ])("gives one line of migration advice for %s", async (path, replacement) => {
     expect(byName.has(path.replaceAll(" ", "."))).toBe(false);
@@ -134,6 +135,7 @@ describe("action parity: CLI and agents (agentbrew has no UI)", () => {
     }
     await expect(program.parseAsync(path.split(" "), { from: "user" })).rejects.toThrow("unknown command");
     expect(writeErr).toHaveBeenCalledTimes(1);
+    if (path === "memory stop-dashboard") expect(writeErr.mock.calls[0][0]).toContain(" memory stop-dashboard");
     expect(writeErr.mock.calls[0][0].trim().split("\n")).toEqual([expect.stringContaining(`Use ${replacement}`)]);
   });
 

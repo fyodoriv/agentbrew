@@ -5,6 +5,9 @@ on:
       - src/plugins/history-audit*.ts
       - src/plugins/cli-plugin.ts
       - .github/workflows/history-audit.yml
+concurrency:
+  group: history-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -21,9 +24,15 @@ jobs:
           node-version-file: .node-version
       - run: node scripts/check-lockfile-integrity.mjs --github-actions
       - run: npm ci --ignore-scripts
-      - run: |
-          go install github.com/zricethezav/gitleaks/v8@v8.24.3
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Install Gitleaks for history audit fixtures
+        run: |
+          cd "$RUNNER_TEMP"
+          archive=gitleaks_8.30.1_linux_x64.tar.gz
+          curl -fsSL --retry 3 "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/$archive" -o "$archive"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum -c -
+          mkdir -p audit-bin
+          tar -xzf "$archive" -C audit-bin gitleaks
+          echo "$RUNNER_TEMP/audit-bin" >> "$GITHUB_PATH"
       - run: npx vitest run src/plugins/history-audit.test.ts
         env:
           HISTORY_AUDIT_TIMING: "1"

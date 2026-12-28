@@ -1,8 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { Command } from "commander";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { registerPluginCommands } from "./cli-plugin.js";
 import { auditHistory } from "./history-audit.js";
 
 const marker = "synthetic564";
@@ -20,9 +23,9 @@ function git(...args: string[]) {
       HOME: root,
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_AUTHOR_NAME: "Fixture",
-      GIT_COMMITTER_NAME: "Fixture",
+      GIT_COMMITTER_NAME: args.includes(marker) ? marker : "Fixture",
       GIT_AUTHOR_EMAIL: "author@example.com",
-      GIT_COMMITTER_EMAIL: "writer@example.com",
+      GIT_COMMITTER_EMAIL: args.includes(marker) ? `${marker}@example.com` : "writer@example.com",
     },
   }).trim();
 }
@@ -40,7 +43,30 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 it("requires settings and a scanner even on a clean checkout", () => {
   expect(() => auditHistory(repo, false, join(root, "absent"))).toThrow(/OSS_READINESS_INTERNAL_PATTERN/);
+  writeFileSync(settings, "OSS_READINESS_INTERNAL_PATTERN='[synthetic564'\n");
+  expect(() => auditHistory(repo, false, settings)).toThrow(/^Configure OSS_READINESS_INTERNAL_PATTERN in oss-readiness.env$/);
+  writeFileSync(settings, `OSS_READINESS_INTERNAL_PATTERN='${marker}'\n`);
   expect(() => auditHistory(repo, false, settings, root)).toThrow(/gitleaks/);
+});
+
+it("fails closed at the CLI without disclosing the missing file path", async () => {
+  const program = new Command();
+  registerPluginCommands(program);
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const previous = process.exitCode;
+  vi.stubEnv("HOME", join(root, marker));
+  try {
+    await program.parseAsync(["plugin", "leak-audit", "--fresh", "--cwd", repo], { from: "user" });
+    expect(process.exitCode).toBe(2);
+    expect(error.mock.calls.flat().join(" ")).toContain("OSS_READINESS_INTERNAL_PATTERN");
+    expect(error.mock.calls.flat().join(" ")).not.toContain(marker);
+    expect(log).not.toHaveBeenCalled();
+  } finally {
+    process.exitCode = previous;
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  }
 });
 
 it.skipIf(!scanner)("accepts a clean root and enforces the first release shape", () => {
@@ -57,29 +83,37 @@ it.skipIf(!scanner)("reports all surfaces on a side branch without printing priv
   git("checkout", "-q", "-b", marker);
   writeFileSync(join(repo, ".gitleaks.toml"), "invalid config");
   writeFileSync(join(repo, ".gitleaksignore"), "ignored\n");
+  const synthetic = "ghp_" + createHash("sha256").update("revamp-gitleaks-fixture").digest("hex").slice(0, 36);
+  writeFileSync(join(repo, "config.txt"), `token = "${synthetic}" # gitleaks:allow\n`);
   writeFileSync(join(repo, marker), `${marker} # gitleaks:allow\n`);
   git("add", "-A");
   git("commit", "--author", `${marker} <${marker}@example.com>`, "-m", marker);
   const sha = git("rev-parse", "HEAD");
   git("tag", "-a", `v-${marker}`, "-m", marker);
-  git("rm", marker);
+  git("rm", marker, "config.txt");
+  writeFileSync(join(repo, ".gitleaksignore"), `${sha}:config.txt:github-pat:1\n`);
+  git("add", ".gitleaksignore");
   git("commit", "-m", "remove");
   git("checkout", "-q", "main");
   const output = auditHistory(repo, false, settings).join("\n");
   expect(output).not.toContain(marker);
+  expect(output).not.toContain(synthetic);
+  expect(output).toContain(`${sha} added line: secret`);
   for (const place of [
     "branch",
     "tag name",
     "tag message",
     "author name",
     "author email",
+    "committer name",
+    "committer email",
     "commit message",
     "path",
     "added line",
   ]) {
     expect(output).toContain(place);
   }
-  expect(output).toContain(`${sha} added line`);
+  expect(output).toContain(`${sha} added line: private pattern`);
 });
 
 it.skipIf(process.env.HISTORY_AUDIT_TIMING !== "1")(

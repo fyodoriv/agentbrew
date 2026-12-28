@@ -9,6 +9,7 @@ import { migrateOverlay, scaffoldPlugin, testPlugin } from "./authoring.js";
 import { CapabilityError } from "./capabilities.js";
 import { policyFragment, publishPluginChange } from "./claude-native.js";
 import { pluginRulesFor } from "./contributions.js";
+import { auditHistory } from "./history-audit.js";
 import { auditRepo, LeakPatternError } from "./leak-audit.js";
 import {
   NATIVE_PUBLICATION_RELEASE_COMMAND,
@@ -225,8 +226,17 @@ export function registerPluginCommands(program: Command): void {
       "Fail when tracked files match an installed plugin's leak patterns (exit 1), or patterns are unreadable (exit 2)",
     )
     .option("--cwd <dir>", "Repo checkout to audit (default: current directory)")
-    .action((options: { cwd?: string }) => {
+    .option("--history", "Check all local refs with OSS readiness patterns and Gitleaks")
+    .option("--fresh", "Check history and require one commit on main with no other refs")
+    .action((options: { cwd?: string; history?: boolean; fresh?: boolean }) => {
       try {
+        if (options.history || options.fresh) {
+          const results = auditHistory(options.cwd ?? process.cwd(), options.fresh);
+          for (const result of results) console.error(result);
+          if (results.length) process.exitCode = 1;
+          else console.log("History audit passed");
+          return;
+        }
         const findings = auditRepo(options.cwd ?? process.cwd());
         for (const f of findings) console.error(`✗ ${f.file}:${f.line} matches a leak pattern of plugin ${f.plugin}`);
         if (findings.length > 0) process.exitCode = 1;

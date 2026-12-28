@@ -1,0 +1,34 @@
+name: Focused 1625
+on:
+  push:
+    branches: [fix/scratch-staging-1625]
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: bash hooks/lib/background-launches.test.sh
+      - run: bash hooks/checks/goal-wait-needs-background.test.sh
+        if: always()
+      - name: Check mutations in temporary copies
+        if: always()
+        run: |
+          probe() {
+            local dir
+            dir=$(mktemp -d)
+            cp -R hooks "$dir/"
+            sed -i "$2" "$dir/hooks/$1"
+            if bash "$dir/hooks/$3"; then echo "Survived $2"; exit 1; fi
+            echo "Caught $2"
+          }
+          for edit in 's/:-7200/:-3600/' 's/total="$blocks"/total=0/'; do
+            probe checks/goal-wait-needs-background.sh "$edit" checks/goal-wait-needs-background.test.sh
+          done
+          for edit in 's/Async agent launched/No launch/' 's/task_status/no_status/' 's/KillShell/NoShell/' 's/KillBash/NoBash/' 's/and .is_error != true //'; do
+            probe lib/background-launches.jq "$edit" lib/background-launches.test.sh
+          done
+      - run: bash hooks/checks/no-git-add-all.test.sh
+        if: always()

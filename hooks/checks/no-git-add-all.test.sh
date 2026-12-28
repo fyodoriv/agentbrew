@@ -26,7 +26,7 @@ assert_exit_code() {
 
 check_command() {
   local expected="$1" command="$2" input
-  input=$(jq -n --arg command "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$command}}') || exit 1
+  input=$(jq -n --arg command "$command" --arg cwd "$PWD" '{cwd:$cwd,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$command}}') || exit 1
   /bin/bash "$SCRIPT" <<<"$input" >/dev/null 2>&1
   assert_exit_code "$command" "$expected" "$?"
 }
@@ -112,6 +112,29 @@ HOOK_BYPASS_NO_GIT_ADD_ALL=1 check_command 0 'git commit -am x'
 
 /bin/bash "$SCRIPT" >/dev/null 2>&1 <<<'{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"command":"git add -A"}}'
 assert_exit_code "non-Bash tool" 0 "$?"
+
+# A scratch checkout must be both temporary and remote-less.
+fixture="$(mktemp -d "${TMPDIR:-/tmp}/staging.XXXXXX")" || exit 1
+trap 'rm -rf "$fixture"' EXIT
+export TMPDIR="$fixture/tmp"
+scratch="$TMPDIR/scratch repo"
+outside="$fixture/elsewhere"
+git init -q "$scratch" && git init -q "$outside" || exit 1
+check_command 0 'gh issue create --title "git add -A"'
+check_command 0 "git -C '$scratch' add -A"
+check_command 0 "git -C '$scratch' add ."
+check_command 0 "git -C '$scratch' add fixtures/"
+check_command 2 "git -C '$scratch' commit -am test"
+check_command 2 "git -C '$outside' add -A"
+check_command 2 "git -C '$TMPDIR' add ."
+pushd "$scratch" >/dev/null || exit 1
+check_command 0 'git add .'
+check_command 2 "cd '$outside' && git add ."
+check_command 2 "git --work-tree='$outside' add -A"
+popd >/dev/null || exit 1
+git -C "$scratch" remote add origin https://github.example.com/sample.git || exit 1
+check_command 2 "git -C '$scratch' add -A"
+check_command 2 "git -C '$scratch' add ."
 
 # Report
 echo ""

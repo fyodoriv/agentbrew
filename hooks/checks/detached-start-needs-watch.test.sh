@@ -321,6 +321,14 @@ check "gh --repo with a body heredoc ok (#1842)" 0 "cat > body.md <<'EOF'
 Ann & Bob
 EOF
 gh pr create --repo o/r --body-file body.md" false
+check "repo selector before pr create with prose (#1842)" 0 "cat > body.md <<'EOF'
+Build & test
+EOF
+gh --repo o/r pr create --reviewer team --title 'Build & test' --body-file body.md" false
+check "short repo selector before pr create (#1842)" 0 "gh -R o/r pr create --title 'Build & test' --body-file body.md" false
+check "attached repo selector before pr create (#1842)" 0 "gh --repo=o/r pr create --title 'Build & test' --body-file body.md" false
+check "repo selector with a real detach (#1842)" 2 "gh --repo=o/r pr create --title 'Build & test' --body-file body.md &" false
+check "repo selector before clone with git options (#1842)" 2 "gh -R o/r repo clone o/r -- --upload-pack='sleep 1 &'" false
 check "quoted ampersand next to a substitution ok (#1432)" 0 'echo "$(pwd) a & b" | sed "s/a & b/x/"' false
 msg="$(jq -nc '{tool_name:"Bash",tool_input:{command:"tmux send-keys \u0027a & b\u0027"}}' | bash "$SCRIPT" 2>&1 >/dev/null)" || true
 case "$msg" in *"Write tool"*run_in_background*) ;; *) echo "FAIL a doubtful quoted ampersand names the fix (#1438)"; FAIL=1 ;; esac

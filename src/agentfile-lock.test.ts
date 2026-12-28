@@ -11,6 +11,9 @@ import { withConfigLock } from "./core/codex-config-lock.js";
 import { defaultState, saveState } from "./state.js";
 import { expandHome } from "./utils.js";
 
+/** A command waits up to 5 seconds for the lock, some tests twice. */
+const LOCK_TEST_TIMEOUT_MS = 20_000;
+
 /** What the kernel lock answered, and a way to take the kernel lock away. */
 const kernel = vi.hoisted(() => ({ missing: false, answers: [] as string[] }));
 /** Runs once, just before the next file write: another command in that moment. */
@@ -57,13 +60,17 @@ beforeEach(() => {
 });
 
 describe("the Agentfile lock", () => {
-  it("stops a command while another one changes an Agentfile", () => {
-    const other = () => expect(() => addSkillToAgentfile(dir, "b")).toThrow("Cannot lock the Agentfile");
+  it(
+    "stops a command while another one changes an Agentfile",
+    () => {
+      const other = () => expect(() => addSkillToAgentfile(dir, "b")).toThrow("Cannot lock the Agentfile");
 
-    withConfigLock(LOCK, other, "test", 1000);
+      withConfigLock(LOCK, other, "test", 1000);
 
-    expect(read()).toBe(BEFORE);
-  }, 20_000);
+      expect(read()).toBe(BEFORE);
+    },
+    LOCK_TEST_TIMEOUT_MS,
+  );
 
   it("is free when the file of a dead command is left", () => {
     mkdirSync(dirname(LOCK), { recursive: true });
@@ -84,45 +91,53 @@ describe("the Agentfile lock", () => {
     expect(read()).toBe(`${BEFORE}  - b\n`);
   });
 
-  it("lets the second of two first installs work after a retry", () => {
-    rmSync(join(dir, "Agentfile.yaml"));
-    let waits = false;
-    race.beforeWrite = () => {
-      try {
-        installToProject(dir, server("second"));
-      } catch (e) {
-        expect((e as Error).message).toContain("Cannot lock the Agentfile");
-        waits = true;
-      }
-    };
+  it(
+    "lets the second of two first installs work after a retry",
+    () => {
+      rmSync(join(dir, "Agentfile.yaml"));
+      let waits = false;
+      race.beforeWrite = () => {
+        try {
+          installToProject(dir, server("second"));
+        } catch (e) {
+          expect((e as Error).message).toContain("Cannot lock the Agentfile");
+          waits = true;
+        }
+      };
 
-    installToProject(dir, server("first"));
-    // A command that the lock stopped runs again after the other one.
-    if (waits) installToProject(dir, server("second"));
+      installToProject(dir, server("first"));
+      // A command that the lock stopped runs again after the other one.
+      if (waits) installToProject(dir, server("second"));
 
-    const { mcp } = yaml.load(read()) as { mcp: { name: string }[] };
-    expect(mcp.map((entry) => entry.name).sort()).toEqual(["first", "second"]);
-  }, 20_000);
+      const { mcp } = yaml.load(read()) as { mcp: { name: string }[] };
+      expect(mcp.map((entry) => entry.name).sort()).toEqual(["first", "second"]);
+    },
+    LOCK_TEST_TIMEOUT_MS,
+  );
 
-  it("keeps an install that runs while init --from-state writes", async () => {
-    saveState({ ...defaultState(), mcpServers: [server("exported")] });
-    vi.spyOn(process, "cwd").mockReturnValue(dir);
-    const program = new Command();
-    registerCoreCommands(program);
-    let waits = false;
-    race.beforeWrite = () => {
-      try {
-        installToProject(dir, server("late"));
-      } catch (e) {
-        expect((e as Error).message).toContain("Cannot lock the Agentfile");
-        waits = true;
-      }
-    };
+  it(
+    "keeps an install that runs while init --from-state writes",
+    async () => {
+      saveState({ ...defaultState(), mcpServers: [server("exported")] });
+      vi.spyOn(process, "cwd").mockReturnValue(dir);
+      const program = new Command();
+      registerCoreCommands(program);
+      let waits = false;
+      race.beforeWrite = () => {
+        try {
+          installToProject(dir, server("late"));
+        } catch (e) {
+          expect((e as Error).message).toContain("Cannot lock the Agentfile");
+          waits = true;
+        }
+      };
 
-    await program.parseAsync(["node", "test", "init", "--from-state"]);
-    if (waits) installToProject(dir, server("late"));
+      await program.parseAsync(["node", "test", "init", "--from-state"]);
+      if (waits) installToProject(dir, server("late"));
 
-    expect(read()).toContain("exported");
-    expect(read()).toContain("late");
-  }, 20_000);
+      expect(read()).toContain("exported");
+      expect(read()).toContain("late");
+    },
+    LOCK_TEST_TIMEOUT_MS,
+  );
 });

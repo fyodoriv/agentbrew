@@ -79,7 +79,7 @@ fi
 readonly MAX_BACKGROUND_MS=7200000
 RAISE_MS=""
 
-# Apply each watcher's own limits before comparing the longest with the tool timeout.
+# Apply each watcher's own limits before comparing the combined wait with the tool timeout.
 if [[ "$CMD" == *ci-watch-fail-fast.sh* ]]; then
   watcher_default="$(awk -F= '/^TIMEOUT=[0-9]+$/ { print $2; exit }' "$WATCHER" 2>/dev/null)" || watcher_default=""
   [ -n "$watcher_default" ] || watcher_default=2700

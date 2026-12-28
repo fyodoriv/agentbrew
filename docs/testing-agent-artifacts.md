@@ -104,7 +104,8 @@ npm run eval:skills -- --skill-dir ../other-repo/skills/my-skill --list
   model's default, to hold less memory. Ollama refuses a longer judge prompt.
   It does not cut the prompt, and it does not drop its start while it answers.
   The run then prints no score and lists each such prompt. `graderContext` in
-  the run record holds the size.
+  the run record holds the size. For other graders the message omits the
+  token limit because the runner does not set it.
 - **Progress.** One line per graded answer goes to stderr: its count, case,
   side, checks met and checks not graded.
 - **Not reused.** The skill-creator benchmark starts subagents inside an agent

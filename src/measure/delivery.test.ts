@@ -98,6 +98,7 @@ esac
   if (!ledger) throw new Error("No saved PR cursor");
   const saved = readFileSync(join(dir, ledger), "utf8");
   expect(JSON.parse(saved).cursor).toBe("2026-01-04T00:00:00Z");
+  expect(Date.parse(JSON.parse(saved).importedAt)).toBeGreaterThan(0);
   writeFileSync(join(root, "gh"), "#!/bin/sh\necho discard >&2\nexit 1\n");
   await expect(run("pr-sync", "--host", "github.example.com")).rejects.toThrow("PR import failed");
   expect(readFileSync(join(dir, ledger), "utf8")).toBe(saved);
@@ -119,10 +120,109 @@ esac
   }
 });
 
+it("resumes an interrupted first import without reporting incomplete totals", async () => {
+  const dir = scratch();
+  const page = (endCursor: string, hasNextPage: boolean) =>
+    JSON.stringify({
+      data: {
+        viewer: {
+          login: "viewer",
+          pullRequests: {
+            pageInfo: { endCursor, hasNextPage },
+            nodes: [
+              {
+                id: endCursor,
+                createdAt: "2026-01-02T00:00:00Z",
+                mergedAt: "2026-01-03T00:00:00Z",
+                updatedAt: "2026-01-03T00:00:00Z",
+                repository: { owner: { login: "example" } },
+                additions: 2,
+                deletions: 1,
+                title: "update",
+                headRefName: "demo",
+                commits: { nodes: [] },
+              },
+            ],
+          },
+        },
+      },
+    });
+  writeFileSync(
+    join(root, "gh"),
+    `#!/bin/sh
+case "$*" in
+  *after=page-b*) test -e "$XDG_STATE_HOME/retry" || exit 1; echo '${page("page-c", false)}';;
+  *after=page-a*) test ! -e "$XDG_STATE_HOME/retry" || exit 1; echo '${page("page-b", true)}';;
+  *) echo '${page("page-a", true)}';;
+esac
+`,
+    { mode: 0o700 },
+  );
+  const { weeklyDelivery } = await import("./delivery.js");
+  await expect(run("pr-sync")).rejects.toThrow("PR import failed");
+  expect(weeklyDelivery()).not.toContain("2025-12-29");
+  expect(readdirSync(dir).length).toBeGreaterThan(0);
+  writeFileSync(join(root, "retry"), "");
+  await run("pr-sync");
+  expect(weeklyDelivery()).toContain("2025-12-29 | 3 | 0 | 9 | 24.00");
+});
+
 it("ignores encoding and digest names while keeping real ticket references", async () => {
   const { hasTicket } = await import("./delivery-pr.js");
-  expect(hasTicket("UTF-8 UTF-16 SHA-256 RFC-3339 ISO-8601")).toBe(false);
+  expect(hasTicket("UTF-8 UTF-16 SHA-256 RFC-3339 ISO-8601 AES-256")).toBe(false);
   expect(hasTicket("fix/PROJ-123-summary")).toBe(true);
+  expect(hasTicket("OTHER-42", ["PROJ"])).toBe(false);
+  expect(hasTicket("OTHER-42 PROJ-123", ["PROJ"])).toBe(true);
+});
+
+it("distinguishes missing, partial and full weeks even with an empty import", async () => {
+  const dir = scratch();
+  const { weeklyDelivery } = await import("./delivery.js");
+  mkdirSync(dir, { recursive: true });
+  const notes = ["05", "12", "19"].map((day) =>
+    JSON.stringify({
+      at: `2026-01-${day}T00:00:00Z`,
+      owner: "example",
+      summary: "note",
+    }),
+  );
+  writeFileSync(join(dir, "changes.jsonl"), notes.join("\n"));
+  expect(weeklyDelivery()).toContain("2026-01-05 | - | - | - | -");
+  writeFileSync(
+    join(dir, "prs-sample.json"),
+    JSON.stringify({
+      cursor: "",
+      importedAt: "2026-01-14T00:00:00Z",
+      facts: {},
+    }),
+  );
+  const view = weeklyDelivery();
+  expect(view).toContain("2026-01-05 | 0 | 0 | 0 | -");
+  expect(view).toMatch(/2026-01-12 .*partial/);
+  expect(view).toContain("2026-01-19 | - | - | - | -");
+});
+
+it("records partial writes once and preserves the deployment error", async () => {
+  const dir = scratch();
+  mkdirSync(dir, { recursive: true });
+  const { trackDeployment } = await import("./delivery-sync.js");
+  const rulesFile = join(root, "rules.md");
+  const targets = [{ name: "example", rulesFile, skillsDir: root }];
+  const error = new Error("partial deployment");
+  await expect(
+    trackDeployment(
+      "rules",
+      {},
+      async () => {
+        writeFileSync(rulesFile, "changed");
+        throw error;
+      },
+      targets,
+      root,
+    ),
+  ).rejects.toBe(error);
+  await trackDeployment("rules", {}, async () => {}, targets, root);
+  expect(readFileSync(join(dir, "changes.jsonl"), "utf8").trim().split("\n")).toHaveLength(1);
 });
 
 it("keeps the weekly view offline and read-only when disabled", async () => {

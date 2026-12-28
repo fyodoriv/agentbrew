@@ -215,6 +215,8 @@ describe("update", () => {
   });
 
   it("calls all sync engines", async () => {
+    const delivery = await import("./measure/delivery-sync.js");
+    const recorder = vi.spyOn(delivery, "trackDeployment");
     mockLoadState.mockReturnValue(makeState());
     mockExecFileSync.mockReturnValue("up to date" as never);
     await update();
@@ -227,6 +229,8 @@ describe("update", () => {
     // `sync --pull` must redeploy changed hook scripts and models too.
     expect(vi.mocked(syncHooks)).toHaveBeenCalledOnce();
     expect(vi.mocked(syncModels)).toHaveBeenCalledOnce();
+    expect(recorder.mock.calls.map(([kind]) => kind)).toEqual(["rules", "skills", "hooks"]);
+    recorder.mockRestore();
   });
 
   it("snapshots agent configs before deploying, so --rollback has a matching point", async () => {

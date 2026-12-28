@@ -26,6 +26,9 @@ vi.mock("./skills/skill-versions.js", () => ({
   recordSourceSha: () => {},
 }));
 
+// The busy wait alone takes several seconds.
+const BUSY_LOCK_TIMEOUT_MS = 20_000;
+
 let lockModule: typeof import("./lock.js");
 
 describe("lock", () => {
@@ -139,7 +142,7 @@ describe("lock", () => {
       );
 
       expect(readFileSync(lockFile, "utf-8")).toBe("locked: []\n");
-    }, 20_000);
+    }, BUSY_LOCK_TIMEOUT_MS);
   });
 
   describe("lockSource", () => {

@@ -12,12 +12,13 @@ PASS=0
 FAIL=0
 FAIL_DETAILS=()
 
-ROOT="$(mktemp -d "${TMPDIR:-/tmp}/grbs.XXXXXX")"
+state_error() { echo "Cannot create writable goal test state under ${TMPDIR:-/tmp}" >&2; exit 1; }
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/grbs.XXXXXX" 2>/dev/null)" || state_error
 trap 'rm -rf "$ROOT"' EXIT
 export RUN_GOAL_STATE_DIR="$ROOT/state"
 # Without this, a direct run writes fake chats into the real decision log.
 export HOOK_DECISIONS_LOG="$ROOT/decisions.jsonl" HOOK_REPORT_ONLY_FILE=/dev/null
-mkdir -p "$RUN_GOAL_STATE_DIR"
+mkdir -p "$RUN_GOAL_STATE_DIR" 2>/dev/null && [ -w "$RUN_GOAL_STATE_DIR" ] || state_error
 
 TX="$ROOT/t.jsonl"
 jq -cn '{type:"assistant",message:{content:[{type:"tool_use",name:"Skill",input:{skill:"run-goal"}}]}}' >"$TX"
@@ -300,7 +301,7 @@ TX="$TX_SAVE"
 
 # Issue 1626: a met goal may close with zero skill edits, and a low-severity
 # learning waits in the weekly batch file instead of its own commit.
-CLOSE_OK='Accomplished: A\nWhy useful: B\nNext task: C\n'
+CLOSE_OK='Accomplished: Fixed parser\nWhy useful: Saves time\nNext task: Run checks\n'
 TX_SAVE="$TX"
 TX="$ROOT/met.jsonl"
 jq -cn '{type:"assistant",message:{content:[{type:"tool_use",name:"Skill",input:{skill:"run-goal"}}]}}' >"$TX"
@@ -349,6 +350,30 @@ SKILLS_OK='- write-changelog: fixed, commit 4a0ac04\n- run-goal: new eval, PR #1
 TX_SAVE="$TX"
 TX="$ROOT/closeout.jsonl"
 jq -cn '{type:"assistant",message:{content:[{type:"tool_use",name:"Skill",input:{skill:"run-goal"}}]}}' >"$TX"
+touch "$RUN_GOAL_STATE_DIR/latest.contract.md"
+latest() {
+  rm -f "$RUN_GOAL_STATE_DIR/latest.stopblocks" # Each input tests its first Stop.
+  printf '%b' "${SKILLS_OK}Goal result: met\nAccomplished: Fixed the parser\nWhy useful: Stops false blocks\nNext task: Check the release\nGoal result: met\n$1\n" >"$RUN_GOAL_STATE_DIR/latest.retro.md"
+  run latest
+}
+for useful in 'Nothing slips through any more, so the work is safe.' 'None of the old alerts fires any more' 'Pending checks now finish faster'; do
+  expect "accept a sentence starting with ${useful%% *}" 0 "$(latest "Accomplished: Fixed parser\nWhy useful: $useful\nNext task: Run checks")"
+done
+for marks in '- -' 'fixed -' '- 42'; do
+  expect "marks are not words: $marks" 2 "$(latest "Accomplished: $marks\nWhy useful: Saves time\nNext task: Run checks")"
+done
+expect "digits count in words" 0 "$(latest 'Accomplished: Fixed #42\nWhy useful: Saves time\nNext task: Run checks')"
+for weak in 'nothing so far' 'pending for now' 'none yet' 'TBD later' 'n/a - none' 'none, because'; do
+  expect "reject $weak in newest section" 2 "$(latest "Accomplished: Fixed the parser\nWhy useful: Saves review time\nNext task: $weak")"
+  check_label=0
+  grep -q 'Still missing: Next task:' "$ROOT/latest.out" && check_label=1
+  expect "name Next task for $weak" 1 "$check_label"
+done
+expect "short accomplishment blocks" 2 "$(latest 'Accomplished: x\nWhy useful: Saves review time\nNext task: Run checks')"
+expect "older fields cannot fill a new result" 2 "$(latest '')"
+expect "a value on the next line is missing" 2 "$(latest 'Accomplished:\nFixed parser\nWhy useful: Saves time\nNext task: Run checks')"
+expect "a newer in-progress result needs no fields" 0 "$(latest 'Goal result: in progress')"
+expect "lowercase labels and explained none pass" 0 "$(latest 'accomplished: Fixed parser\nwhy useful: Saves time\nnext task: none, because all checks passed')"
 touch "$RUN_GOAL_STATE_DIR/close1.contract.md"
 printf -- '%b' "${SKILLS_OK}Goal result: met (3/3 met)\n" >"$RUN_GOAL_STATE_DIR/close1.retro.md"
 expect "final Goal result without closeout blocks" 2 "$(run close1)"
@@ -369,7 +394,7 @@ printf -- '%b' "${SKILLS_OK}Goal result: met (3/3 met)\n**Accomplished**: merged
 expect "closeout with bold labels and list markers allows" 0 "$(run close1)"
 for placeholder in "<the next task>" "pending" "TBD" "none" "nothing." "N/A" "-" "—" "–" "--"; do
   touch "$RUN_GOAL_STATE_DIR/close2.contract.md"; rm -f "$RUN_GOAL_STATE_DIR/close2.stopblocks"
-  printf -- '%bNext task: %s\n' "${SKILLS_OK}Goal result: partly met (2/3)\nAccomplished: A\nWhy useful: B\n" "$placeholder" >"$RUN_GOAL_STATE_DIR/close2.retro.md"
+  printf -- '%bNext task: %s\n' "${SKILLS_OK}Goal result: partly met (2/3)\nAccomplished: Fixed parser\nWhy useful: Saves time\n" "$placeholder" >"$RUN_GOAL_STATE_DIR/close2.retro.md"
   expect "placeholder Next task '$placeholder' blocks" 2 "$(run close2)"
 done
 touch "$RUN_GOAL_STATE_DIR/close3.contract.md"
@@ -383,7 +408,7 @@ done
 touch "$RUN_GOAL_STATE_DIR/close8.contract.md"; rm -f "$RUN_GOAL_STATE_DIR/close8.stopblocks"
 printf -- '%b' "${SKILLS_OK}**Goal result:** Met (3/3)\n" >"$RUN_GOAL_STATE_DIR/close8.retro.md"
 expect "bold final Goal result without closeout blocks" 2 "$(run close8)"
-for body in 'Accomplished:\nWhy useful: B\nNext task: C' 'Accomplished: A\nWhy useful: n/a\nNext task: C' 'Accomplished: TBD\nWhy useful: B\nNext task: C' 'Accomplished: A\nWhy useful: B\nNext tasks: C'; do
+for body in 'Accomplished:\nWhy useful: Saves time\nNext task: Run checks' 'Accomplished: Fixed parser\nWhy useful: n/a\nNext task: Run checks' 'Accomplished: TBD\nWhy useful: Saves time\nNext task: Run checks' 'Accomplished: Fixed parser\nWhy useful: Saves time\nNext tasks: C'; do
   touch "$RUN_GOAL_STATE_DIR/close9.contract.md"; rm -f "$RUN_GOAL_STATE_DIR/close9.stopblocks"
   printf -- '%bGoal result: met\n%b\n' "${SKILLS_OK}" "$body" >"$RUN_GOAL_STATE_DIR/close9.retro.md"
   expect "empty, placeholder or near-miss closeout line blocks ($body)" 2 "$(run close9)"
@@ -397,13 +422,13 @@ touch "$RUN_GOAL_STATE_DIR/close11.contract.md"; rm -f "$RUN_GOAL_STATE_DIR/clos
 printf -- '%b' "${SKILLS_OK}Goal result: in progress (waiting on CI)\nGoal result: met\n" >"$RUN_GOAL_STATE_DIR/close11.retro.md"
 expect "in progress then a final result still needs the closeout" 2 "$(run close11)"
 rm -f "$RUN_GOAL_STATE_DIR/close11.stopblocks"
-printf -- '%b' "${SKILLS_OK}Goal result: in progress (waiting on CI)\nGoal result: met\nAccomplished: A\nWhy useful: B\nNext task: C\n" >"$RUN_GOAL_STATE_DIR/close11.retro.md"
+printf -- '%b' "${SKILLS_OK}Goal result: in progress (waiting on CI)\nGoal result: met\nAccomplished: Fixed parser\nWhy useful: Saves time\nNext task: Run checks\n" >"$RUN_GOAL_STATE_DIR/close11.retro.md"
 expect "in progress then a final result with closeout allows" 0 "$(run close11)"
 touch "$RUN_GOAL_STATE_DIR/close4.contract.md"
 printf -- '%b' "${SKILLS_OK}" >"$RUN_GOAL_STATE_DIR/close4.retro.md"
 expect "retro with no Goal result line needs no closeout yet" 0 "$(run close4)"
 touch "$RUN_GOAL_STATE_DIR/close5.contract.md"
-printf -- '%b' "${SKILLS_OK}Goal result: blocked (needs a token)\nAccomplished: A\nWhy useful: B\nNext task: C\n" >"$RUN_GOAL_STATE_DIR/close5.retro.md"
+printf -- '%b' "${SKILLS_OK}Goal result: blocked (needs a token)\nAccomplished: Fixed parser\nWhy useful: Saves time\nNext task: Run checks\n" >"$RUN_GOAL_STATE_DIR/close5.retro.md"
 expect "blocked goal with full closeout allows" 0 "$(run close5)"
 touch "$RUN_GOAL_STATE_DIR/close6.contract.md"
 for _ in 1 2 3; do run close6 >/dev/null; done
@@ -438,7 +463,7 @@ ended_tx() { # name, end row kind; prints the transcript path
   skill_row "$t" later-skill
   echo "$t"
 }
-END_OK='- write-changelog: fixed, commit 4a0ac04\n- run-goal: new eval, PR #130\nGoal result: met\nAccomplished: A\nWhy useful: B\nNext task: C\n'
+END_OK='- write-changelog: fixed, commit 4a0ac04\n- run-goal: new eval, PR #130\nGoal result: met\nAccomplished: Fixed parser\nWhy useful: Saves time\nNext task: Run checks\n'
 touch "$RUN_GOAL_STATE_DIR/gend.contract.md"
 printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gend.retro.md"
 TX="$(ended_tx gend met)"
@@ -448,7 +473,7 @@ printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gfail.retro.md"
 TX="$(ended_tx gfail failed)"
 expect "a skill first used after a failed goal_status row needs no retro line" 0 "$(run gfail)"
 touch "$RUN_GOAL_STATE_DIR/gbefore.contract.md"
-printf -- '%b' '- run-goal: new eval, PR #130\nGoal result: met\nAccomplished: A\nWhy useful: B\nNext task: C\n' >"$RUN_GOAL_STATE_DIR/gbefore.retro.md"
+printf -- '%b' '- run-goal: new eval, PR #130\nGoal result: met\nAccomplished: Fixed parser\nWhy useful: Saves time\nNext task: Run checks\n' >"$RUN_GOAL_STATE_DIR/gbefore.retro.md"
 TX="$(ended_tx gbefore met)"
 expect "a skill used before the end row still needs its retro line" 2 "$(run gbefore)"
 touch "$RUN_GOAL_STATE_DIR/gopen.contract.md"

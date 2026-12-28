@@ -200,9 +200,19 @@ while ($i < $n) {
 # Scan each command separately so its limits cannot apply to a later watcher.
 sub watcher_limit {
   my ($default) = @_;
-  my $longest = 0;
+  my ($elapsed, $pipeline, $longest) = (0, 0, 0);
   my %scale = ('' => 1, s => 1, m => 60, h => 3600);
-  CALL: for my $call (split /[;&|()\n]+/, $out) {
+  # Add successive waits. Pipeline stages run together, and a detached
+  # list can overlap the next one. Keep the longest concurrent budget.
+  # Redirections such as 2>&1 do not start a background job.
+  CALL: for my $call (split /(&&|\|\||\|&|(?<![<>])&(?!>)|[;|()\n])/, $out) {
+    next if $call eq '|' || $call eq '|&' || $call eq '(' || $call eq ')';
+    if ($call =~ /\A(?:&&|\|\||[;&\n])\z/) {
+      $elapsed += $pipeline;
+      $pipeline = 0;
+      $elapsed = 0 if $call eq '&';
+      next;
+    }
     my @args = grep { length } split /[ \t\r]+/, $call;
     my $outer;
     while (@args) {
@@ -260,7 +270,8 @@ sub watcher_limit {
       }
     }
     $inner = $outer if defined($outer) && $outer < $inner;
-    $longest = $inner if $inner > $longest;
+    $pipeline = $inner if $inner > $pipeline;
+    $longest = $elapsed + $pipeline if $elapsed + $pipeline > $longest;
   }
   # Keep the result in the shell's integer range, even for very large inputs.
   return sprintf '%.0f', $longest > 9_000_000_000_000 ? 9_000_000_000_000 : $longest;

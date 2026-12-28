@@ -3,7 +3,7 @@
 #
 # **Hook**: goal-retro-before-stop
 # **Event**: Stop
-# **Verdict**: block (gives up after three blocks per goal)
+# **Verdict**: block (one reminder per unchanged retro)
 # **Closeout**: a final Goal result also needs Accomplished:, Why useful:
 # and Next task: lines (see "Closeout" below).
 # **Source rule**: skill-plugins/workflow/run-goal/SKILL.md Phase 6 (live retros skipped run-goal 1 of 2 times)
@@ -45,10 +45,10 @@
 #
 # **State** (session-file scope, shared with goal-set-loads-run-goal and
 # goal-contract-before-edit): the hook acts only while
-# `<session_id>.contract.md` exists (a goal with a saved contract). It counts
-# its blocks in `<session_id>.stopblocks`. On success it clears the counter,
-# so a skill used later opens a new point; after three blocks it leaves the
-# counter at the limit, warns and allows. It never
+# `<session_id>.contract.md` exists (a goal with a saved contract). It saves
+# the last missing state in `<session_id>.stopblocks`. On success it clears the counter,
+# so a skill used later opens a new point; after a repeat it leaves the
+# last state in place, warns and allows. It never
 # deletes the contract: a retro often passes mid-goal, and a later skill must
 # still be listed. goal-set-loads-run-goal clears both files when this
 # session sets a different goal or clears its goal.
@@ -87,7 +87,6 @@ source "$__HOOK_LIB_DIR/stdin-json.sh"
 source "$__HOOK_LIB_DIR/verdict.sh"
 
 readonly HOOK_ID="goal-retro-before-stop"
-readonly MAX_BLOCKS=3
 
 if [ "${HOOK_BYPASS_GOAL_RETRO_BEFORE_STOP:-0}" = "1" ]; then
   verdict_bypass "$HOOK_ID" "HOOK_BYPASS_GOAL_RETRO_BEFORE_STOP=1"
@@ -246,6 +245,14 @@ for skill in $SKILLS; do
         "$skill:"*|"\`$skill\`:"*) line="${line#*:}" ;;
         *) continue ;;
       esac
+      # A rule can bar even the first attempt. Require a numbered issue
+      # and a reason. Never treat references in the quoted rule as edits.
+      if grep -qiE 'write not attempted:' <<<"$line"; then
+        if grep -qiE '^ *task https://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+/issues/[0-9]+, *write not attempted: *[^[:space:]]' <<<"$line"; then
+          ok=1
+        fi
+        continue
+      fi
       # The quoted error after "write failed:" is the tool's text, not ours:
       # judge only the part before it for "no update" words and evidence.
       head=$(sed -E 's/[Ww][Rr][Ii][Tt][Ee] [Ff][Aa][Ii][Ll][Ee][Dd]:.*//' <<<"$line")
@@ -305,14 +312,17 @@ if [ -z "$MISSING" ] && [ -z "$CLOSEOUT_MISSING" ]; then
   verdict_allow "$HOOK_ID" "retro lists every skill used"
 fi
 
-blocks=0
-[ -f "$COUNTER" ] && blocks="$(cat "$COUNTER" 2>/dev/null || echo 0)"
-case "$blocks" in "" | *[!0-9]*) blocks=0 ;; esac
-if [ "$blocks" -ge "$MAX_BLOCKS" ]; then
-  # The counter stays at the limit, so later Stops in this goal allow too.
-  verdict_stop_give_up "$HOOK_ID" "gave up after $MAX_BLOCKS blocks; missing:$MISSING$CLOSEOUT_MISSING"
+# Only persist a checksum. Chat replies and the Stop count do not
+# change the contract, the retro or the list of outstanding work.
+state="$({
+  cksum <"$CONTRACT"
+  if [ -f "$RETRO" ]; then cksum <"$RETRO"; fi
+  printf '%s\n' "$MISSING" "$CLOSEOUT_MISSING"
+} | cksum)"
+if [ -f "$COUNTER" ] && grep -Fxq "$state" "$COUNTER"; then
+  verdict_stop_give_up "$HOOK_ID" "gave up after one reminder; missing:$MISSING$CLOSEOUT_MISSING"
 fi
-echo $((blocks + 1)) >"$COUNTER"
+printf '%s\n' "$state" >"$COUNTER"
 
 if [ -z "$MISSING" ]; then
   first=${CLOSEOUT_MISSING# }
@@ -321,4 +331,4 @@ fi
 CLOSEOUT_NOTE=""
 [ -n "$CLOSEOUT_MISSING" ] && CLOSEOUT_NOTE=" The closeout lines are missing too (run-goal Final report):$CLOSEOUT_MISSING"
 first=${MISSING# }
-verdict_block "$HOOK_ID" "Open $RETRO and update the Skills updated list with the Write tool (pre-approved). Start with - ${first%% *}: followed by its commit SHA or PR. Repeat for each missing skill. Only for Goal result: met, a skill needing no change can say goal met, no edit. For weekly batch, first record the low-severity change in $BATCH (- YYYY-MM-DD <skill>: <change>). Use host-served, no source only without a local SKILL.md. A task alone cannot replace an approved update. For a failed write use task <id>, write failed: <error>. Still missing:$MISSING.$CLOSEOUT_NOTE"
+verdict_block "$HOOK_ID" "Open $RETRO and update the Skills updated list with the Write tool (pre-approved). Start with - ${first%% *}: followed by its commit SHA or PR. Repeat for each missing skill. Only for Goal result: met, a skill needing no change can say goal met, no edit. For weekly batch, first record the low-severity change in $BATCH (- YYYY-MM-DD <skill>: <change>). Use host-served, no source only without a local SKILL.md. A task alone cannot replace an approved update. For a failed write use task <id>, write failed: <error>. If a rule forbids the write, use task <issue URL>, write not attempted: <rule>. Never retry a forbidden write. Still missing:$MISSING.$CLOSEOUT_NOTE"

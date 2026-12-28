@@ -15,4 +15,4 @@ jobs:
       - if: always()
         run: bash hooks/checks/goal-retro-before-stop.test.sh
       - if: always()
-        run: bash hooks/checks/goal-judges-before-stop.test.sh giveup2
+        run: bash hooks/checks/goal-judges-before-stop.test.sh

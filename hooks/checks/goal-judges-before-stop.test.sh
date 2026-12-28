@@ -145,7 +145,9 @@ oversee() { # session, [model], [ruling a b c], [prompt suffix], [extra input js
   result "$s" "$id" "$(printf 'Checked the three reports.\n\nGOAL-OVERSEER-VERDICT\nState: %s\nBlockers: 0\nRuling ja: %s/10 - kept; the deduction was a follow-up\nRuling jb: %s/10 - kept; the deduction was a follow-up\nRuling jc: %s/10 - kept; the deduction was a follow-up\n' \
     "$st" "${3:-9}" "${4:-9}" "${5:-9}")${OUSAGE:-}"
 }
-run_out() { # session, [env] -> the hook's stdout and stderr
+run_out() { # session, [env] -> inspect the first reminder for this input
+  # A repeat would downgrade the claim and omit the diagnostic under test.
+  rm -f "$RUN_GOAL_STATE_DIR/$1.judgeblocks"
   jq -cn --arg s "$1" --arg p "$ROOT/$1.jsonl" '{hook_event_name:"Stop",session_id:$s,transcript_path:$p}' |
     env ${2:-X=1} bash "$SCRIPT" 2>&1
 }

@@ -491,12 +491,12 @@ printf -- '- run-goal-helper: PR #130\n' >"$RUN_GOAL_STATE_DIR/implicit.retro.md
 expect "run-goal-helper cannot replace the required run-goal" 2 "$(run implicit)"
 TX="$TX_SAVE"
 
-# Issue 2695: after three blocks the person sees why the chat may stop.
+# Issue 2695: after one reminder the person sees why the chat may stop.
 touch "$RUN_GOAL_STATE_DIR/limit.contract.md"
-for attempt in 1 2 3; do expect "limit: Stop $attempt blocks" 2 "$(run limit)"; done
+expect "limit: first Stop blocks" 2 "$(run limit)"
 limit_out="$(jq -cn --arg p "$TX" '{hook_event_name:"Stop",session_id:"limit",transcript_path:$p}' | bash "$SCRIPT" 2>/dev/null)"
-expect "limit: Stop 4 allows" 0 "$?"
-expect "limit: Stop 4 warns the person" true "$(jq -r '.systemMessage | test("Stop limit reached")' <<<"$limit_out")"
+expect "limit: Stop 2 allows" 0 "$?"
+expect "limit: Stop 2 warns the person" true "$(jq -r '.systemMessage | test("Stop limit reached")' <<<"$limit_out")"
 
 echo "goal-retro-before-stop.test.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

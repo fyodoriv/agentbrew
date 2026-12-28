@@ -51,6 +51,19 @@ it("keeps separate directory registrations from different Agentfiles", () => {
   expect(stateModuleDiskIO.read()?.skillSourceDirs?.map((entry) => entry.agentfile)).toEqual(["/one", "/two"]);
 });
 
+it("keeps an added entry when this run removed the whole collection (#3085)", () => {
+  const dir = (path: string) => ({ label: "tools", path, origin: "cli" });
+  stateModuleDiskIO.write({ ...defaultState(), skillSourceDirs: [dir("/last")] });
+  const manager = createStateManager(stateModuleDiskIO);
+  const snapshot = manager.load()!;
+  createStateManager(stateModuleDiskIO).update((state) => {
+    state.skillSourceDirs!.push(dir("/added"));
+  });
+  delete snapshot.skillSourceDirs;
+  manager.save(snapshot);
+  expect(stateModuleDiskIO.read()?.skillSourceDirs).toEqual([dir("/added")]);
+});
+
 it("keeps the first writer's settings if the file appeared after load", () => {
   rmSync(getStatePath(), { force: true });
   const manager = createStateManager(stateModuleDiskIO);

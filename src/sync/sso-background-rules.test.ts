@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -9,6 +10,57 @@ describe("templates/rules — SSO background parallel work", () => {
   const ssoBackground = readFileSync(join(REPO_ROOT, "templates/rules/sso-background-work.mdc"), "utf-8");
   const browserTasks = readFileSync(join(REPO_ROOT, "templates/rules/browser-tasks.mdc"), "utf-8");
   const sharedRules = readFileSync(join(REPO_ROOT, "docs/shared-rules.md"), "utf-8");
+
+  const target = "https://app.example.com/home";
+  it.each([
+    { replies: ["about:blank", "", "error", "failed", "https://accounts.google.com", target], polls: 6, status: 0 },
+    { replies: [target], polls: 1, status: 0 },
+    { replies: ["about:blank"], polls: 40, status: 1 },
+    { replies: ["https://app.example.com.invalid/?next=app.example.com"], polls: 40, status: 1 },
+    { replies: ["empty-page", "login", "eval-error", target], polls: 4, status: 0 },
+  ])("runs the watcher on $replies", ({ replies, polls, status }) => {
+    const script = ssoBackground.split("```bash\n")[1].split("```")[0];
+    const browser = `
+      replies=("$@")
+      i=0
+      sleep() {
+        [[ $1 == 3 ]] && (( ++i <= 40 )) || exit 99
+      }
+      agent-browser() {
+        local reply=\${replies[i]:-}
+        if (( i >= \${#replies[@]} )); then reply=\${replies[0]}; fi
+        case "$*" in
+          *connect*) return 0 ;;
+          *"get url")
+            echo poll >&3
+            case "$reply" in
+              failed) echo "$TARGET_URL"; return 1 ;;
+              error) echo "browser error" ;;
+              empty-page|login|eval-error) echo "$TARGET_URL" ;;
+              *) echo "$reply" ;;
+            esac ;;
+          *"get title") echo App ;;
+          *eval*)
+            case "$reply" in
+              empty-page) echo "" ;;
+              login) echo '<button>Sign in</button>' ;;
+              eval-error) return 1 ;;
+              *) echo '<main>Dashboard</main>' ;;
+            esac ;;
+        esac
+      }
+      exec 3>&2
+    `;
+    const result = spawnSync("bash", ["-c", browser + script, "watch", ...replies], {
+      env: { PATH: process.env.PATH, TARGET_URL: target },
+      encoding: "utf8",
+      timeout: 4000,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.stderr).toBe("poll\n".repeat(polls));
+    expect(result.status).toBe(status);
+    expect(result.stdout).toBe(status === 0 ? "SSO_AUTH_COMPLETE\n" : "");
+  });
 
   it("sso-background-work.mdc requires background + parallel work, not idle polling", () => {
     expect(ssoBackground).toMatch(/do not sit idle/i);

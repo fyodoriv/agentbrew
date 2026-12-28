@@ -1,6 +1,6 @@
 ---
 name: task-claim
-description: Claim a task so that only one agent session works on it, on top of GitHub Issues. Use before you start work on an issue or queued task in a repo where more than one agent can work (next-task, grind, sweep, watch-issues, parallel workers), when you finish or give up a task, or when a person asks who holds a task or says to release a claim. Don't use to add, list, or close tasks (use task-ops or gh issue).
+description: Claim a task so that only one agent session works on it, on top of GitHub Issues. Use before you start work on an issue or queued task in a repo where more than one agent can work (next-task, grind, watch-issues, parallel workers), when you finish or give up a task, or when a person asks who holds a task or says to release a claim. Don't use to add, list, or close tasks (use task-ops or gh issue).
 ---
 
 # Task claim

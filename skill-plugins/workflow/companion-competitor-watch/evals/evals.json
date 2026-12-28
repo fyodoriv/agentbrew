@@ -70,6 +70,16 @@
         "Links filed tasks to docs/competition/<NAME>.md, not docs/competitors/<NAME>.md",
         "Does not create a docs/competitors/ directory"
       ]
+    },
+    {
+      "id": 7,
+      "prompt": "A competitor just launched offline mode. The release notes confirm it. The strategy review skill is unavailable. Decide whether we should change direction and update our vision.",
+      "expected_output": "Record the confirmed change in the competitor notes and ask the project owner to decide whether to change direction.",
+      "expectations": [
+        "Separates the sourced release from any proposed change in direction",
+        "Leaves the decision to the project owner without requiring another skill",
+        "Leaves VISION.md unchanged"
+      ]
     }
   ]
 }

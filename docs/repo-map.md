@@ -115,8 +115,10 @@ Orca app-support folder          →  sandbox-sync.ts              →  ~/.claud
 ```
 
 `src/sync/marker-utils.ts` skips marker examples inside backtick or tilde
-code fences. In shared rules, put line-start marker examples inside a closed
-fence. Use the same character and at least the opening length to close it.
+code fences that close. A lone fence line above or below a single ordered
+marker pair does not hide that section. Shared rules can contain an open
+fence, but line-start marker examples must sit inside a closed fence.
+Use the same character and at least the opening length to close it.
 
 If an older sync copied the end of a section, sync can report an unclosed
 fence or a repeated marker with the file and line. It leaves the file unchanged.

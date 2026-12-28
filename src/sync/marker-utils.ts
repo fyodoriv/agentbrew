@@ -20,31 +20,52 @@ function nextFence(line: string, offset: number, open?: Fence): Fence | undefine
   return { marks, offset };
 }
 
-function scanMarkers(content: string, startMarker: string, endMarker?: string) {
+function markerCandidates(content: string, startMarker: string, endMarker?: string) {
   const starts: number[] = [];
   const ends: number[] = [];
   let fence: Fence | undefined;
+  let savedStarts = 0;
+  let savedEnds = 0;
   let offset = 0;
   // Split on LF alone so offsets still include the CR in CRLF files.
   for (const line of content.split("\n")) {
-    fence = nextFence(line, offset, fence);
-    if (!fence && line.startsWith(startMarker)) starts.push(offset);
-    if (!fence && endMarker && line.startsWith(endMarker)) ends.push(offset);
+    const next = nextFence(line, offset, fence);
+    // Only discard candidates once the example closes. A list item's closer
+    // can look like an opener and would otherwise hide every later marker.
+    if (!fence && next) {
+      savedStarts = starts.length;
+      savedEnds = ends.length;
+    } else if (fence && !next) {
+      starts.length = savedStarts;
+      ends.length = savedEnds;
+    }
+    fence = next;
+    if (line.startsWith(startMarker)) starts.push(offset);
+    if (endMarker && line.startsWith(endMarker)) ends.push(offset);
     offset += line.length + 1;
   }
-  return { startIdx: starts[0] ?? -1, endIdx: ends[0] ?? -1, duplicate: starts[1] ?? ends[1] ?? -1, fence };
+  return { starts, ends, fence };
 }
 
-/** Only match a line-start marker outside fenced examples. */
+function scanMarkers(content: string, startMarker: string, endMarker?: string) {
+  const { starts, ends, fence } = markerCandidates(content, startMarker, endMarker);
+  const singlePair = starts.length === 1 && ends.length === 1 && starts[0] < ends[0];
+  return {
+    startIdx: starts[0] ?? -1,
+    endIdx: ends[0] ?? -1,
+    duplicate: starts[1] ?? ends[1] ?? -1,
+    fence: singlePair ? undefined : fence,
+  };
+}
+
+/** Only match a line-start marker outside closed examples. */
 export function indexOfMarkerAtLineStart(content: string, marker: string): number {
   return scanMarkers(content, marker).startIdx;
 }
 
-/** A nested delimiter or open fence would hide the real end on the next sync. */
+/** Only closed examples can safely contain nested delimiters. */
 export function assertSafeRulesContent(content: string): void {
-  const { startIdx, endIdx, fence } = scanMarkers(content, START_MARKER, END_MARKER);
-  if (fence)
-    throw new Error(`shared-rules.md:${lineNumberAt(content, fence.offset)}: Close the code fence before syncing.`);
+  const { startIdx, endIdx } = scanMarkers(content, START_MARKER, END_MARKER);
   const marker = startIdx === -1 ? endIdx : startIdx;
   if (marker !== -1) {
     throw new Error(

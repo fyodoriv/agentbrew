@@ -207,7 +207,7 @@ docs, memory, or a quick experiment can answer.
 ## Phase 4 — Execute without interruptions
 
 Work without routine check-ins. Answer a status nudge in one line, then continue actionable work in the same turn.
-When only an external wait remains, use the supported [quiet wait](references/external-waits.md). With no other work left and CI pending, start one bounded background `sleep` that never calls GitHub ([Host forbids polling](references/external-waits.md#host-forbids-polling)); never answer a Stop re-fire with another "still waiting" reply (`goal-wait-needs-background` blocks it). A printed Goal check line is not completion; verify the original goal criteria with fresh evidence.
+When only an external wait remains, [start or reuse a live watch](references/external-waits.md). Name the wait and task ID once. Never repeat a waiting sentence. If only a person can act, send the BLOCKED report once. A printed Goal check line is not completion; verify the original goal criteria with fresh evidence.
 
 - **Clock-bound goals:** resolve the requested end time and timezone once,
   then schedule a one-shot trigger using the platform's supported scheduler.
@@ -365,9 +365,7 @@ with actuals and update the estimation method as described in
    for a standing approval for retro skill updates. With one, make the
    change in a worktree of that repo and ship it by its rules. Without one,
    park it and ask at the end with the exact diff.
-   A note that says a source is read-only is a claim: try the write. Only
-   when it fails, file a task with the exact change in a writable repo and
-   cite `task <id>, write failed: <error>`; a bare task id does not pass. A host-served skill (no local `SKILL.md`): `<skill>: host-served, no source`.
+   Try permitted writes. For a refusal, [cite the issue and rule or error](references/external-waits.md#forbidden-writes). Never retry a forbidden write. A host-served skill (no local `SKILL.md`): `<skill>: host-served, no source`.
 5. **Save the retro**: in Claude Code with agentbrew, write the Skills
    updated list to the retro file the `/goal` hook names (pre-approved).
    One line per skill used, each with its commit SHA, PR, task id,

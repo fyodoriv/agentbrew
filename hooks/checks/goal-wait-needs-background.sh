@@ -3,7 +3,7 @@
 #
 # **Hook**: goal-wait-needs-background
 # **Event**: Stop
-# **Verdict**: block (gives up after two blocks per wait, six per session)
+# **Verdict**: block (gives up after one block per wait, six per session)
 # **Source rule**: skill-plugins/workflow/run-goal/references/external-waits.md "Host forbids polling" (a live goal answered about 30 native Stop re-fires in chat while CI was queued, 2026-12-02)
 #
 # Claude Code's native /goal evaluator re-fires Stop while the goal is not
@@ -23,11 +23,11 @@
 # The block tells the agent to start the bounded background sleep instead.
 #
 # **State** (session-file scope, shared with the other goal hooks): blocks
-# are counted in `<session_id>.waitblocks`. After two blocks the hook allows,
+# are counted in `<session_id>.waitblocks`. After one block the hook allows,
 # so a host that ignores background work never traps the agent. A running
 # background launch clears the counter, and so does any launch seen since the
-# last block, so each new wait gets two blocks at most ("two blocks per
-# wait"). Running launches come from the shared `lib/background-launches.jq`.
+# last block, so each new wait gets one reminder.
+# Running launches come from the shared `lib/background-launches.jq`.
 #
 # **Bypass**: `HOOK_BYPASS_GOAL_WAIT_NEEDS_BACKGROUND=1`
 #
@@ -46,7 +46,7 @@ source "$__HOOK_LIB_DIR/stdin-json.sh"
 source "$__HOOK_LIB_DIR/verdict.sh"
 
 readonly HOOK_ID="goal-wait-needs-background"
-readonly MAX_BLOCKS=2
+readonly MAX_BLOCKS=1
 readonly MAX_SESSION_BLOCKS=6
 # A launch with no notice and no stop counts as finished after this many
 # seconds, so a lost notice never allows every later wait.
@@ -165,7 +165,7 @@ if [ "$total" -ge "$MAX_SESSION_BLOCKS" ]; then
 fi
 if [ "$LAUNCHED" -ne "$seen" ] || [ "$GOAL_START" != "${previous_goal:-0}" ]; then blocks=0; fi
 if [ "$blocks" -ge "$MAX_BLOCKS" ]; then
-  verdict_allow "$HOOK_ID" "gave up after $MAX_BLOCKS blocks"
+  verdict_allow "$HOOK_ID" "already reminded for this wait"
 fi
 echo "$((blocks + 1)) $LAUNCHED $((total + 1)) $GOAL_START" >"$COUNTER"
 

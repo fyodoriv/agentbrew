@@ -84,6 +84,23 @@ while IFS='|' read -r tool text repair; do
   chat_case "$tool" "$text" "$repair"
 done <<'CASES'
 chat draft|Please leverage the report.|use
+chat draft|I will post the notes.|I will post the notes.
+chat send|Thanks. We'll update the page.|We'll update the page.
+mcp__chat__save_draft|I’ll share the link.|when
+mcp__slack__send_message|We will review it. The meeting is on Tuesday.|We will review it.
+slack send|I will post by email.|when
+chat draft|I will post when the build ends.|
+chat draft|Once the test passes, we'll update the page.|
+chat draft|We’ll update after lunch.|
+chat draft|I'll post by Friday.|
+chat draft|I will call on 2027-05-17.|
+chat draft|I'll post on 17 May.|
+chat draft|I will write on June 4.|
+chat draft|I'll reply at 10:30.|
+chat draft|We will update tomorrow.|
+chat draft|Will you post the notes?|
+chat draft|We will not post the notes.|
+chat draft|I'll post when.|when
 slack draft save|Open the blue lantern.|search page
 chat send|Open the blue lanterns.|
 mcp__slack__save_draft|Please utilize the report.|use

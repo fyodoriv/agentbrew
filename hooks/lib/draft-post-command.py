@@ -167,6 +167,32 @@ def plain_language(sentence, terms, explained):
             return f"Spell out {term} on first use."
 
 
+PROMISE = re.compile(
+    r"\b(?:i|we)(?:['’]ll|\s+will)\s+(?!(?:not|never)\b)[a-z]+", re.I
+)
+MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+DAY = r"\d{1,2}(?:st|nd|rd|th)?"
+TIMING = re.compile(
+    r"\b(?:"
+    r"(?:when|once|after|before|as soon as)\s+\w+"
+    r"|today|tomorrow|tonight|now|immediately|noon|midnight"
+    r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day|mon|tues?|wed|thur?s?|fri|sat|sun"
+    r"|(?:this|next)\s+(?:morning|afternoon|evening|week|month)"
+    r"|by\s+(?:the\s+)?end of (?:the )?(?:day|week|month)"
+    r"|in \d+ (?:minutes?|hours?|days?)"
+    r"|(?:at|by) \d{1,2}|\d{1,2}:\d{2}|\d{1,2}\s*[ap]m"
+    r"|\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(?:/\d{2,4})?"
+    rf"|{DAY} {MONTH}|{MONTH} {DAY}"
+    r")\b", re.I
+)
+
+
+def promise_timing(sentence):
+    prose = re.sub(r"https?://\S+", "", sentence)
+    if PROMISE.search(prose) and not TIMING.search(prose):
+        return "Say when you will act. Add a time, date or trigger to this promise."
+
+
 def check_chat(text):
     try:
         terms = glossary()
@@ -175,7 +201,7 @@ def check_chat(text):
         sys.exit(2)
     explained = set()
     for sentence in re.split(r"(?<=[.!?])\\s+|\\n+", text.strip()):
-        reason = plain_language(sentence, terms, explained)
+        reason = plain_language(sentence, terms, explained) or promise_timing(sentence)
         if reason:
             print(reason, sentence)
             sys.exit(2)

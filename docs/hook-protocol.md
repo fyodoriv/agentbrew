@@ -151,6 +151,11 @@ An overlay can set `AGENTBREW_DRAFT_GLOSSARY` to a local JSON file path.
 Use an object such as `{"move the needle":"make progress"}`.
 Its literal terms extend or replace the defaults without regard to case.
 
+Give a promise a time or trigger in the same sentence.
+For example, write “I'll post after the tests pass” or “We will update by Friday”.
+The check recognizes first-person promises with “will” or “’ll”.
+It accepts dates, times and clauses that start with “when”, “once” or “after”.
+
 ## Local-model judges
 
 Claude Code can use Ollama to check long Stop replies, questions from

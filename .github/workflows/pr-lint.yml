@@ -50,6 +50,7 @@ jobs:
               exit 1
             fi
             grep -F 'FAIL: chat draft holds Please leverage' "$before/log"
+            grep -F 'FAIL: chat draft holds I will post' "$before/log"
           fi
           bash "$fixture"
 

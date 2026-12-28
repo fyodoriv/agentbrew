@@ -92,11 +92,13 @@ export function staleRuntimeWarning(runtimeRoot: string, sourceRoots: string[]):
   }
   if (different.length)
     warnings.push(`Possibly stale runtime. Missing or different hook scripts: ${different.join(", ")}.`);
+  const quotedSource = `'${source.replace(/'/g, "'\\''")}'`;
   return [
+    "[stale-runtime]",
     ...warnings,
     `  Runtime: ${runtimeRoot}`,
     `  Source:  ${source}`,
-    `  Repair:  cd ${source} && npm run build && node dist/cli.js sync`,
+    `  Repair:  cd ${quotedSource} && npm run build && node dist/cli.js sync`,
   ].join("\n");
 }
 

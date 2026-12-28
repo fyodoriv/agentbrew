@@ -137,13 +137,14 @@ panel() { # session, a, b, c scores on sonnet, haiku, and haiku; then the overse
   judge "$1" ja "$2" sonnet; judge "$1" jb "$3" haiku; judge "$1" jc "$4" haiku
   oversee "$1" sonnet "$2" "$3" "$4"
 }
+HARNESS_USAGE=$'\n<usage><tool_uses>4</tool_uses></usage>'
 oversee() { # session, [model], [ruling a b c], [prompt suffix], [extra input json]
   local s="$1" m="${2:-sonnet}" id="o$RANDOM$RANDOM" st p
   st="${panel_token:-$(token "$s")}"
   p="$(GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/$s.contract.md" "$ROOT/$s.jsonl")" || return 1
   call "$s" Agent "$id" "$m" "$p${6:-}" "${7:-}"
   result "$s" "$id" "$(printf 'Checked the three reports.\n\nGOAL-OVERSEER-VERDICT\nState: %s\nBlockers: 0\nRuling ja: %s/10 - kept; the deduction was a follow-up\nRuling jb: %s/10 - kept; the deduction was a follow-up\nRuling jc: %s/10 - kept; the deduction was a follow-up\n' \
-    "$st" "${3:-9}" "${4:-9}" "${5:-9}")${OUSAGE:-}"
+    "$st" "${3:-9}" "${4:-9}" "${5:-9}")${OUSAGE-$HARNESS_USAGE}"
 }
 run_out() { # session, [env] -> inspect the first reminder for this input
   # A repeat would downgrade the claim and omit the diagnostic under test.
@@ -178,7 +179,7 @@ oraw() { # session, id, state line, ruling lines; adds Blockers: 0 unless they h
   case "$4" in *Blockers*) b="" ;; esac
   [ -n "${NOBLOCKERS:-}" ] && b=""
   call "$1" Agent "$2" sonnet "$(GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/$1.contract.md" "$ROOT/$1.jsonl")"
-  result "$1" "$2" "$(printf 'Checked.\n\nGOAL-OVERSEER-VERDICT\nState: %s\n%s%s\n' "${3:-$st}" "$b" "$4")"
+  result "$1" "$2" "$(printf 'Checked.\n\nGOAL-OVERSEER-VERDICT\nState: %s\n%s%s\n' "${3:-$st}" "$b" "$4")$HARNESS_USAGE"
 }
 # Issue #1691: the owner's Codex judges count. An official Codex judge run is
 # one foreground Bash `codex exec ... <<'TAG'` call whose heredoc body is the
@@ -1365,7 +1366,7 @@ goal gtwo "Goal result: met (3/3 met)"; judge gtwo ja 9 sonnet; judge gtwo jb 9 
 expect "a second overseer on one state blocks (a re-roll)" 2 "$(run gtwo)"
 goal gq "Goal result: met (3/3 met)"; judge gq ja 9 sonnet; judge gq jb 9 haiku; judge gq jc 9 haiku
 st="$(token gq)"; oid=oq1; call gq Agent "$oid" sonnet "$(GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/gq.contract.md" "$ROOT/gq.jsonl")"
-result gq "$oid" "$(printf 'Quoting ja:\n%s\n\nGOAL-OVERSEER-VERDICT\nState: %s\nBlockers: 0\nRuling ja: 9/10 - ok\nRuling jb: 9/10 - ok\nRuling jc: 9/10 - ok\n' "$(block_text ja 3 "$st")" "$st")"
+result gq "$oid" "$(printf 'Quoting ja:\n%s\n\nGOAL-OVERSEER-VERDICT\nState: %s\nBlockers: 0\nRuling ja: 9/10 - ok\nRuling jb: 9/10 - ok\nRuling jc: 9/10 - ok\n' "$(block_text ja 3 "$st")" "$st")$HARNESS_USAGE"
 expect "an overseer that quotes a judge block is not a practice run" 0 "$(run gq)"
 }
 
@@ -2003,8 +2004,108 @@ group_selection() {
   check "an empty intersection names the filter" grep -Fq -- 'no group matches ONLY=notify' <<<"$output"
 }
 
+group_allowspace() {
+  goal tabs "Goal result: met"
+  panel tabs 9 9 9
+  expect "the default list admits this panel" 0 "$(run tabs)"
+  expect "tab-separated allowed families admit the same panel" 0 "$(
+    RUN_GOAL_JUDGE_ALLOWED_FAMILIES=$'sonnet\thaiku' run tabs
+  )"
+}
+
+group_evidence() {
+  local s usage p st c first
+  for s in absent body xml trailing zero valid foreground quoted notification launched embedded; do
+    goal "$s" "Goal result: met"
+    case "$s" in
+      absent) usage="" ;;
+      body) usage=$'\ntool_uses: 9' ;;
+      xml) usage=$'\n<tool_uses>9</tool_uses>' ;;
+      trailing) usage=$'\n<usage><tool_uses>9</tool_uses></usage>\nMore text' ;;
+      zero) usage=$'\ntool_uses: 9\n<usage><tool_uses>0</tool_uses></usage>' ;;
+      valid) usage=$'\n<usage>total_tokens: 240\ntool_uses: 3\nduration_ms: 102</usage>' ;;
+      foreground) usage=$'\n<usage>subagent_tokens: 51160\ntool_uses: 1\nduration_ms: 2368</usage>' ;;
+      quoted) usage=$'\nThe report mentions <task-notification>.'"$HARNESS_USAGE" ;;
+      notification|launched) usage="" ;;
+      embedded) usage="$HARNESS_USAGE" ;;
+    esac
+    OUSAGE="$usage" panel "$s" 9 9 9
+    if [ "$s" = notification ] || [ "$s" = launched ] || [ "$s" = embedded ]; then
+      local trailer=""
+      [ "$s" != notification ] || trailer='<usage><subagent_tokens>104441</subagent_tokens><tool_uses>12</tool_uses><duration_ms>80879</duration_ms></usage>'
+      [ "$s" != launched ] || trailer="$HARNESS_USAGE"
+      jq -cs --arg trailer "$trailer" --arg kind "$s" '
+        .[-1].message.content[0] as $r |
+        .[:-1][],
+        (if $kind == "launched" then .[-1] | .message.content[0].content = "Async agent launched successfully." else empty end),
+        {type:"user",message:{content:
+          "<task-notification><tool-use-id>\($r.tool_use_id)</tool-use-id><result>\($r.content[0].text)</result>\($trailer)</task-notification>"}}' \
+        "$ROOT/$s.jsonl" >"$ROOT/note" && mv "$ROOT/note" "$ROOT/$s.jsonl"
+    fi
+    case "$s" in
+      valid|notification|launched|foreground|quoted)
+        expect "$s: a final harness usage note counts" 0 "$(run "$s")" ;;
+      *)
+        expect "reject $s usage even for unchanged scores" 2 "$(run "$s")"
+        check "$s counts as zero tools" grep -q 'no verified tool calls' "$ROOT/$s.out" ;;
+    esac
+  done
+  goal frozen "Goal result: met"
+  c="$RUN_GOAL_STATE_DIR/frozen.contract.md"
+  panel frozen 9 9 9
+  st="$(token frozen)"
+  mkdir "$ROOT/extra"
+  sed -i.bak "s|^Judged paths: .*|Judged paths: $ROOT/extra|" "$c"
+  for p in "$(prompt frozen ja "$st")" "$(GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$c" "$ROOT/frozen.jsonl")"; do
+    check "keep the original ownerless path" grep -Fxq -- "- $ROOT/work-frozen" <<<"$p"
+    check "include new evidence" grep -Fxq -- "- $ROOT/extra" <<<"$p"
+    check "bind judge-evidence.md to a commit" grep -q 'judge-evidence.md.*commit=<sha>' <<<"$p"
+    check "repeat the smallest check for absent or stale evidence" grep -q 'missing.*differs.*smallest' <<<"$p"
+    check "give a Mac timeout fallback" grep -q 'gtimeout 120' <<<"$p"
+  done
+  first="$(bash "$STATE_SH" "$c")"
+  echo changed >"$ROOT/work-frozen/app.txt"
+  check "the state still covers the original path" test "$first" != "$(bash "$STATE_SH" "$c")"
+
+  # A new owner starts a new goal even if the previous paths file remains.
+  touch -t 202001010000 "$RUN_GOAL_STATE_DIR/frozen.paths"
+  echo "Check the new work" >"$RUN_GOAL_STATE_DIR/frozen.owner.md"
+  first="$(bash "$STATE_SH" "$c")"
+  echo changed-again >"$ROOT/work-frozen/app.txt"
+  expect "a new goal ignores the old path in its state" "$first" "$(bash "$STATE_SH" "$c")"
+  for p in "$(GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$c" "$ROOT/frozen.jsonl")" "$(prompt frozen ja "$st")"; do
+    check "the new goal still includes its own path" grep -Fxq -- "- $ROOT/extra" <<<"$p"
+    expect "a new owner clears the old path" 0 "$(grep -Fxc -- "- $ROOT/work-frozen" <<<"$p")"
+  done
+}
+
+group_otherjudges() {
+  local kind id note t s
+  for kind in text array user attachment queue; do
+    s="other$kind"
+    goal "$s" "Goal result: met"
+    for id in chat-draft reviewer-ask review; do
+      call "$s" Agent "$id" haiku "Review as $id"
+      t="$(block_text "$id" 9 unrelated)"
+      note="<task-notification><tool-use-id>$id</tool-use-id><result>$t</result></task-notification>"
+      case "$kind" in
+        text) jq -cn --arg id "$id" --arg t "$t" '{type:"user",message:{content:[{type:"tool_result",tool_use_id:$id,content:$t}]}}' ;;
+        array) result "$s" "$id" "$t" ;;
+        user) jq -cn --arg t "$note" '{type:"user",message:{content:$t}}' ;;
+        attachment) jq -cn --arg t "$note" '{type:"attachment",attachment:{prompt:$t}}' ;;
+        queue) jq -cn --arg t "$note" '{type:"queue-operation",content:$t}' ;;
+      esac >>"$ROOT/$s.jsonl"
+    done
+    panel "$s" 9 9 9
+    expect "$kind: only the contract panel uses a round" 0 "$(run "$s" RUN_GOAL_JUDGE_ROUNDS=1)"
+    check "$kind: exactly one round" grep -q 'used 1 judging rounds (0 of them unofficial' <(run_out "$s" RUN_GOAL_JUDGE_ROUNDS=0)
+  done
+}
+
 # Highest CPU times first (hosted Linux, #1560), so the last groups to start are short ones.
 ALL_GROUPS="rounds retro scores models round10b codex giveup giveup2 round6b goalend editscope cache round4 scope verdicts overseer rerolls promise lifecycle pathbar round9 labels freeze rubric_change rounds2 round13 round10 background background_wait nextstep hosted round6 scope_pull lastround notify optin path_read selection"
+
+ALL_GROUPS="$ALL_GROUPS allowspace evidence otherjudges"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

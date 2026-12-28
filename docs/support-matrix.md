@@ -32,7 +32,8 @@ Orca (`com.stablyai.orca`) runs Claude Code and Codex in its own panes.
 agentbrew finds it from the `ORCA_APP_VERSION` and `ORCA_USER_DATA_PATH` env
 vars, or from an `Orca.app` whose bundle ID is `com.stablyai.orca`. The app
 search order is: the app that `ORCA_CLI_COMMAND` or `ORCA_CLI_BIN_DIR` points
-into (a custom install), then `/Applications`, then `~/Applications`. An app
+into, then the bundle set in `AGENTBREW_ORCA_APP_PATH`, then
+`/Applications`, then `~/Applications`. An app
 with another bundle ID is skipped. The app search runs only on macOS. On other
 platforms, only the env vars count. Detection reads only env vars and files.
 It never calls the Orca socket.
@@ -44,7 +45,8 @@ When Orca is found, `agentbrew status`, `status --verbose`, and the doctor
   `Info.plist`); without either, text output says "version unknown" and JSON
   has no `version` field,
 - the Orca user-data dir: `ORCA_USER_DATA_PATH` (a leading `~` is expanded),
-  else by default `~/Library/Application Support/orca` on macOS,
+  otherwise `~/Library/Application Support/orca` on macOS or
+  `%APPDATA%/orca` on Windows (falling back to `~/AppData/Roaming/orca`),
 - both Codex homes: the system `~/.codex`, and Orca's
   `<user-data dir>/codex-runtime-home/home`, by default
   `~/Library/Application Support/orca/codex-runtime-home/home`. Codex in an

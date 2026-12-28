@@ -32,7 +32,6 @@ import { findAgentbrewRepoRoot } from "../core/repo-root.js";
 import { loadManifest, type Manifest, saveManifest } from "../manifest.js";
 import { BACKUPS_DIR, INSTALLED_SKILLS_DIR } from "../paths.js";
 import { pluginSkillDirs } from "../plugins/contributions.js";
-import { acquireSkillWriter } from "../skills/refresh-admission.js";
 import { matchOffNames, offSkillKeys } from "../skills-off.js";
 import { loadState } from "../state.js";
 import type { AgentBrewState, AgentConfig, SkillFeature, SkillSourceDir, Source, SyncOptions } from "../types.js";
@@ -1193,15 +1192,6 @@ function protectUnavailableSkillEntries(
 /** Carve-out: shared (entry-point orchestrator; per-carve-out branching is
  *  data-driven via {@link buildDeployTargets}). */
 export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>): Promise<SkillsSyncResult> {
-  const release = options?.dryRun ? undefined : acquireSkillWriter();
-  try {
-    return await deploySkills(options, ctx);
-  } finally {
-    release?.();
-  }
-}
-
-async function deploySkills(options?: SyncOptions, ctx?: Partial<Context>): Promise<SkillsSyncResult> {
   const { quiet, verbose, dryRun, log } = parseSyncConfig(options, ctx);
   if (!dryRun) await syncOrcaSkills(log, quiet);
 

@@ -3,7 +3,7 @@ import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import yaml from "js-yaml";
 import type { AgentBrewState } from "../types.js";
-import { acquireSkillWriter, hasPending, interrupted, refreshRoot } from "./refresh-admission.js";
+import { acquireRefreshLock, busy, hasPending, interrupted, refreshRoot } from "./refresh-admission.js";
 import { finishPublication, preparePublication, skillDigest } from "./refresh-publication.js";
 import { canonicalSkill, fullRevision, withRefreshSource } from "./refresh-source.js";
 
@@ -60,8 +60,8 @@ export function targetedRefresh(name: string, recover: boolean): void {
     message = edited;
     const installed = skillDigest(target);
     function publish(candidate?: { tree: string; revision: string; verified: boolean }): string {
-      message = "Check skill-writer.lock and retry after other skill writers finish.";
-      const release = acquireSkillWriter(recover);
+      message = busy;
+      const release = acquireRefreshLock();
       try {
         message = uncertain;
         const fresh = inspect(name);

@@ -50,6 +50,7 @@ import { syncGain, targetedAgentCount } from "./core/gains.js";
 import { installOutputRedaction } from "./core/redact-output.js";
 import { printMotd } from "./motd.js";
 import { registerPluginCommands } from "./plugins/cli-plugin.js";
+import { warnInterruptedRefresh } from "./skills/refresh-admission.js";
 import { autoSync, buildSyncModules, runSyncParallel, runSyncWithErrorCollection } from "./sync-runner.js";
 import { registerTeamCommands } from "./team/commands/cli-team.js";
 import { update } from "./update.js";
@@ -146,7 +147,9 @@ function configureProgramRoot(program: Command): void {
         (command) => command.name() === childToken || command.aliases().includes(childToken),
       );
       const route = `${subcommandName} ${nestedCommand?.name() ?? ""}`;
-      const dataOnStdout = ["env sanitize", "plugin migrate", "agentfile merge-keys"].includes(route);
+      const dataOnStdout = ["env sanitize", "plugin migrate", "plugin port-sync", "agentfile merge-keys"].includes(
+        route,
+      );
       if (!isJson && subcommandName !== "sync") {
         printMotd(subcommandName, dataOnStdout ? console.error : console.log);
       }
@@ -695,6 +698,7 @@ function recordCommandEvents(program: Command): void {
   program.hook("preAction", (_root, action) => {
     let top = action;
     while (top.parent && top.parent !== program) top = top.parent;
+    warnInterruptedRefresh(top.name(), top.opts());
     if (top.name() === "sync") {
       refuseInvalidSyncSelection(program, action);
       for (const item of checkCliBuildDrift()) console.warn(`⚠ ${item.detail}`);

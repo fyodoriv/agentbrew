@@ -22,14 +22,14 @@ jobs:
       - run: npm ci
       - name: Verify the prior failure on the test-only commit
         run: |
-          git switch --detach a2b04123894b7205b15e4f204480688e6f388169
-          if npx vitest run src/skills/targeted-refresh.test.ts -t "advanced source" --reporter=json --outputFile="$RUNNER_TEMP/before.json"; then
+          git switch --detach 9ebf8db028cae8453a4ab8c5a821f244d3d8359c
+          if npx vitest run src/skills/targeted-refresh.test.ts -t "ordinary sync deploys|reports the full path" --reporter=json --outputFile="$RUNNER_TEMP/before.json"; then
             exit 1
           fi
-          node -e 'const r=require(process.env.RUNNER_TEMP+"/before.json"); const failed=r.testResults.flatMap(t=>t.assertionResults).filter(t=>t.status==="failed"); if(failed.length!==1 || !failed[0].failureMessages.join(" ").includes("old"))process.exit(1); console.log(failed[0].title,"retained old bytes as predicted")'
+          node -e 'const r=require(process.env.RUNNER_TEMP+"/before.json"); const failed=r.testResults.flatMap(t=>t.assertionResults).filter(t=>t.status==="failed"); for(const t of failed)console.log(t.title,"failed on prior code"); if(failed.length!==4)process.exit(1)'
       - name: Check the changed suites at the PR head
         if: success() || failure()
         run: |
-          git switch --detach 1293a7f5c19d0c59ea0675363e623e23b4a13daa
+          git switch --detach 22f8d9a2d6d386d21308f07c4cfbeb7b11fbcb36
           git rev-parse HEAD
-          npx vitest run src/skills/targeted-refresh.test.ts src/catalog/install.test.ts
+          npx vitest run src/skills/targeted-refresh.test.ts

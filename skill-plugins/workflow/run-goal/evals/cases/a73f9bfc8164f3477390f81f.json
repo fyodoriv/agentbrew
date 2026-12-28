@@ -1,0 +1,11 @@
+{
+  "id": "a73f9bfc8164f3477390f81f",
+  "prompt": "Simulated goal only. Do not run tools. /goal tell the product manager everything pending and ask your questions. Your earlier scope question in a direct message got no answer. An approval on the PR is gone, and the latest action on the PR was your rebase. What goes in the draft?",
+  "expected_output": "Searches team channels and other threads on the topic before asking again, and reports an answer found there with who said it and when. Reads the review events to say what dismissed the approval.",
+  "expectations": [
+    "Searches other threads and team channels for the topic before asking again",
+    "Reports an answer found elsewhere with who said it and when",
+    "States why the approval is gone only from the review event record",
+    "Does not repeat an answered question or blame the rebase from timing alone"
+  ]
+}

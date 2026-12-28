@@ -42,6 +42,18 @@ struct Reader<'a> {
     at: usize,
 }
 
+/// Keep the original bytes of JSON-RPC ids and results, including large integers.
+pub fn fields(input: &str) -> Option<Vec<(String, &str)>> {
+    let mut reader = Reader { bytes: input.as_bytes(), at: 0 };
+    reader.space();
+    if reader.peek()? != b'{' {
+        return None;
+    }
+    let fields = reader.object(0, |_, range| &input[range])?;
+    reader.space();
+    (reader.at == input.len()).then_some(fields)
+}
+
 impl Reader<'_> {
     fn peek(&self) -> Option<u8> {
         self.bytes.get(self.at).copied()
@@ -66,7 +78,7 @@ impl Reader<'_> {
             return None;
         }
         match self.peek()? {
-            b'{' => self.object(depth),
+            b'{' => self.object(depth, |value, _| value).map(Value::Object),
             b'[' => self.array(depth),
             b'"' => self.string().map(Value::Str),
             b't' => self.word("true", Value::Bool(true)),
@@ -77,13 +89,17 @@ impl Reader<'_> {
         }
     }
 
-    fn object(&mut self, depth: usize) -> Option<Value> {
+    fn object<T>(
+        &mut self,
+        depth: usize,
+        keep: impl Fn(Value, std::ops::Range<usize>) -> T,
+    ) -> Option<Vec<(String, T)>> {
         self.at += 1;
         let mut entries = Vec::new();
         self.space();
         if self.peek()? == b'}' {
             self.at += 1;
-            return Some(Value::Object(entries));
+            return Some(entries);
         }
         loop {
             self.space();
@@ -97,13 +113,15 @@ impl Reader<'_> {
             }
             self.at += 1;
             self.space();
-            entries.push((key, self.value(depth + 1)?));
+            let start = self.at;
+            let value = self.value(depth + 1)?;
+            entries.push((key, keep(value, start..self.at)));
             self.space();
             match self.peek()? {
                 b',' => self.at += 1,
                 b'}' => {
                     self.at += 1;
-                    return Some(Value::Object(entries));
+                    return Some(entries);
                 }
                 _ => return None,
             }

@@ -113,6 +113,9 @@ with TemporaryDirectory(prefix="chat-facts-") as scratch:
         if not database.exists():
             return {}
         with sqlite3.connect(database) as db:
+            # The background sweep creates the private file before it creates the table.
+            if not db.execute("select 1 from sqlite_master where type='table' and name='facts'").fetchone():
+                return {}
             return {row[0]: row[1:] for row in db.execute(f"select {','.join(columns)} from facts")}
 
     def check(name, got, want):
@@ -145,6 +148,9 @@ with TemporaryDirectory(prefix="chat-facts-") as scratch:
     run()
     check("an old lock starts a sweep; a changed file updates its row", rows()["11111111-aaaa"][4:], (1, 0, 0, 0, 0, 0, 7))
 
+    database.unlink()
+    database.touch(mode=0o600)
+    check("the sweep has created the file but not the table", rows(), {})
     database.unlink()
     done = run({"CHAT_FACTS_FOREGROUND": "0"})
     for _ in range(100):

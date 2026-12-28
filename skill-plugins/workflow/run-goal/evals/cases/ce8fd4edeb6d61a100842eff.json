@@ -1,0 +1,11 @@
+{
+  "id": "ce8fd4edeb6d61a100842eff",
+  "prompt": "Simulated intake only. /goal make the machine doctor pass. One failing check says a person must act, and its fix hint names an app that opens with an error that no such app exists. What do you write about this check?",
+  "expected_output": "Checks the hint command before calling the check human-only, finds that the app was renamed, uses the new name if the step is allowed, and files an issue for the stale hint.",
+  "expectations": [
+    "Runs or looks up the hint command before reporting the check as human-only",
+    "Finds the app's new name from the installed apps or the vendor",
+    "Files the stale hint with the tool that printed it",
+    "Does not pass the stale hint on to the user as their step"
+  ]
+}

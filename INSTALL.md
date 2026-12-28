@@ -135,7 +135,8 @@ When dotfiles installs agentbrew, dotfiles' receipt holds the earlier "before".
 The script backs up, builds, links the `agentbrew` command, runs
 `agentbrew init`, heals with `agentbrew status --fix`, verifies with
 `agentbrew lint`, and ends with the doctor, `agentbrew status --ci`, which
-names the fix for any drift left. On a critical error it restores the backup by itself and
+names the fix for any drift left. A lint finding in the person's own files (a
+literal token, a long instructions file) only warns. On a critical error it restores the backup by itself and
 exits 1. Then tell the person what failed, that their settings are back, and
 offer to open an issue with the output.
 

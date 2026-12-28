@@ -621,7 +621,7 @@ cmd_run() {
   fi
 
   step "7/7 Verify"
-  "$AGENTBREW_CMD" lint || critical "verification (agentbrew lint)"
+  "$AGENTBREW_CMD" lint --own-content-warns || critical "verification (agentbrew lint)"
   # The install event: how long the install took to reach a clean status check. The
   # clean check is this run, so no second status run is needed. Seconds, as the receipt counts them.
   local status_clean=1 clean_at_s

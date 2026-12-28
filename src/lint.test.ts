@@ -248,6 +248,29 @@ describe("lint", () => {
     }
   });
 
+  it("own-content mode passes a long file and a literal token the person wrote", () => {
+    const canonical = join(testDir, "canonical.md");
+    writeFileSync(canonical, "x".repeat(28_001));
+    vi.mocked(getCanonicalInstructionsPath).mockReturnValue(canonical);
+    const stateFile = join(testDir, "state.yaml");
+    writeFileSync(stateFile, "dummy");
+    vi.mocked(getStatePath).mockReturnValue(stateFile);
+    const env = { GITHUB_TOKEN: "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij" };
+    vi.mocked(loadState).mockReturnValue({
+      agents: [],
+      sources: [],
+      mcpServers: [{ name: "my-server", command: "echo", args: [], env, source: "user" }],
+      catalogVersion: "0.1.0",
+    });
+    try {
+      expect(lint()).toBe(false);
+      expect(lint({ ownContentWarns: true })).toBe(true);
+      expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain("in your own files");
+    } finally {
+      vi.mocked(getCanonicalInstructionsPath).mockReturnValue("/nonexistent/agentbrew/AGENTS.md");
+    }
+  });
+
   it("measures the canonical instructions file when the state agents are not a list", () => {
     const canonical = join(testDir, "canonical.md");
     writeFileSync(canonical, "x".repeat(28_001));

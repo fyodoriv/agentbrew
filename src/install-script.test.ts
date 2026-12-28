@@ -482,6 +482,19 @@ exit 0
     }
   });
 
+  it("keeps the install when lint only finds problems in the person's own files", () => {
+    const { root, run } = sandbox();
+    // Plain lint fails on such a file; only the own-content mode passes.
+    const stub = join(root, "stubs", "agentbrew");
+    writeFileSync(
+      stub,
+      readFileSync(stub, "utf-8").replace("#!/bin/bash\n", '#!/bin/bash\n[ "$*" = lint ] && exit 1\n'),
+    );
+    const result = run("run", "--yes");
+    expect(result.status, result.stdout).toBe(0);
+    expect(result.stdout).not.toContain("Critical error");
+  });
+
   it("does not say 'back to how it was' when an override puts agent files outside HOME", () => {
     const { root, env, runEnv } = sandbox("lint");
     const result = runEnv({ ...env, CLAUDE_CONFIG_DIR: join(root, "elsewhere") }, "run", "--yes");

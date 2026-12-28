@@ -8,6 +8,7 @@ import {
   cleanupStaleAgentfileArtifacts,
   hashAgentfileRuleBody,
   pruneStaleAgentfileArtifacts,
+  reapplyRuleOwners,
   recordMemoryPackOwners,
 } from "./stale-agentfile-artifacts.js";
 
@@ -15,6 +16,41 @@ const block = (id: string, body: string) =>
   `<!-- agentfile-rules: ${id} -->\n${body}\n<!-- /agentfile-rules: ${id} -->\n`;
 
 describe("stale Agentfile ownership", () => {
+  const rule = "Run tests before publishing.";
+
+  function replayFixture(id: string) {
+    const root = join(homedir(), id);
+    const file = join(root, "Agentfile.yaml");
+    mkdirSync(root);
+    writeFileSync(file, `rules: ${rule}\n`);
+    const hash = hashAgentfileRuleBody(rule);
+    const state = {
+      ...defaultState(),
+      agentfileRuleOwners: { [id]: root },
+      agentfileRuleHashes: { [id]: hash },
+      agentfileRuleSources: { [id]: { file, hash } },
+    };
+    return (content: string) => reapplyRuleOwners(state, content, content);
+  }
+
+  it("restores a block suppressed by replay when the handwritten copy disappears", () => {
+    const replay = replayFixture("suppressed");
+    const managed = block("suppressed", rule);
+    const suppressed = replay(`${rule}\n\n${managed}`);
+    expect(suppressed.trim()).toBe(rule);
+    const restored = replay(suppressed.replace(rule, ""));
+    expect(restored).toContain(managed);
+    expect(replay(restored)).toBe(restored);
+  });
+
+  it("keeps a manually deleted block absent across replays", () => {
+    const replay = replayFixture("deleted");
+    const existing = block("deleted", rule);
+    expect(replay(existing)).toContain(existing);
+    expect(replay("")).toBe("");
+    expect(replay("")).toBe("");
+  });
+
   it("prunes artifacts whose recorded checkout is gone, retaining unknown and live owners", () => {
     const live = join(homedir(), "live");
     const gone = join(homedir(), "gone");

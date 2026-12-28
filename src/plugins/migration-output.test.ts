@@ -55,10 +55,8 @@ describe("plugin command output from the real CLI", () => {
     mkdirSync(plugin);
     writeFileSync(join(plugin, "copy"), "same");
     writeFileSync(join(cli.home, "original"), "same");
-    writeFileSync(
-      join(plugin, "agentbrew-plugin.yaml"),
-      "schema: 1\nname: example\nversion: 1.0.0\nport_sync:\n  - plugin: copy\n    base: original\n",
-    );
+    writeFileSync(join(plugin, "agentbrew-plugin.yaml"), "schema: 1\nname: example\nversion: 1.0.0\n");
+    writeFileSync(join(plugin, "port-sync.yaml"), "port_sync:\n  - plugin: copy\n    base: original\n");
     const result = await cli.run(["port-sync", plugin]);
     expect(result.stdout).toBe("");
   });

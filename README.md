@@ -1084,8 +1084,9 @@ the number of winning copies that differ or could not be compared. Use
 ### Compare a plugin with the public base
 
 Run `agentbrew plugin port-sync <plugin-folder>` from the root of the public
-base checkout. List pairs in the plugin's `agentbrew-plugin.yaml` at the top
-level. Each path is relative to its own checkout.
+base checkout. List pairs in an optional `port-sync.yaml` beside the plugin's
+`agentbrew-plugin.yaml`. Keep the manifest unchanged so older installs still
+accept it. Each path is relative to its own checkout.
 
 ```yaml
 port_sync:
@@ -1097,9 +1098,9 @@ The command compares bytes and prints only differing pairs as
 `rules/local.md <> rules/shared.md`. It changes neither checkout.
 Use regular files and forward slashes. Symlinks and parent paths are rejected.
 
-- Exit 0 means every pair matches or no pairs are listed.
+- Exit 0 means every pair matches, the list is empty or `port-sync.yaml` is absent.
 - Exit 1 means files differ.
-- Exit 2 means the manifest is invalid or a pair could not be read.
+- Exit 2 means the manifest or pair list is invalid, or a pair could not be read.
   Other readable pairs are still compared.
 
 ## Migrating from team overlays (1.0)

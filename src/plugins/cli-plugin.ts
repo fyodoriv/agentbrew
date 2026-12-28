@@ -207,7 +207,7 @@ export function registerPluginCommands(program: Command): void {
 
   plugin
     .command("port-sync <dir>")
-    .description("Compare manifest file pairs with the current base checkout without changing either copy")
+    .description("Compare port-sync.yaml file pairs with the current base checkout without changing either copy")
     .action((dir: string) => {
       const { differences, errors } = comparePorts(dir, process.cwd());
       for (const pair of differences) console.log(pair);

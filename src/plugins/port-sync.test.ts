@@ -13,8 +13,9 @@ afterEach(() => {
 });
 
 function run(plugin: string, base: string, pairs?: unknown) {
-  const manifest = { schema: 1, name: "example", version: "1.0.0", port_sync: pairs };
+  const manifest = { schema: 1, name: "example", version: "1.0.0" };
   writeFileSync(join(plugin, "agentbrew-plugin.yaml"), yaml.dump(manifest));
+  if (pairs !== undefined) writeFileSync(join(plugin, "port-sync.yaml"), yaml.dump({ port_sync: pairs }));
   const program = new Command().exitOverride();
   registerPluginCommands(program);
   const group = program.commands.find((c) => c.name() === "plugin");
@@ -68,6 +69,28 @@ it.each([
   symlinkSync(join(base, "original"), join(plugin, "link"));
   const result = run(plugin, base, [{ plugin: path, base: "original" }]);
   expect(result.code).toBe(2);
-  expect(result.output).toMatch(/port_sync|original/);
+  expect(result.output).toMatch(/port-sync.yaml|original/);
   expect(result.output).not.toContain(base);
+});
+
+it("rejects a linked directory in a plugin path", () => {
+  const plugin = fixtureDir("plugin-");
+  const base = fixtureDir("base-");
+  writeFileSync(join(base, "original"), "same");
+  symlinkSync(base, join(plugin, "nested"), "dir");
+  expect(run(plugin, base, [{ plugin: "nested/original", base: "original" }]).code).toBe(2);
+});
+
+it("rejects a linked file in the base checkout", () => {
+  const plugin = fixtureDir("plugin-");
+  const base = fixtureDir("base-");
+  writeFileSync(join(plugin, "copy"), "same");
+  symlinkSync(join(plugin, "copy"), join(base, "linked"));
+  expect(run(plugin, base, [{ plugin: "copy", base: "linked" }]).code).toBe(2);
+});
+
+it("reports a malformed pair list instead of treating it as absent", () => {
+  const result = run(fixtureDir("plugin-"), fixtureDir("base-"), [{ plugin: "copy" }]);
+  expect(result.code).toBe(2);
+  expect(result.output).toContain("port-sync.yaml");
 });

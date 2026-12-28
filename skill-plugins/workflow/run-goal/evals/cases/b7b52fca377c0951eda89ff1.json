@@ -1,0 +1,11 @@
+{
+  "id": "b7b52fca377c0951eda89ff1",
+  "prompt": "Simulated decision only. Do not use tools. A goal ran on the Orca route. Codex hit its usage limit halfway and you moved its review to a Claude worker. You saved a usage reading when you picked the route. Now you write the retro. What do you report about quota use?",
+  "expected_output": "Takes a second reading and reports, for each agent and window, the used percent before and after, the reset time, and the whole handoff command that ran, with its real ids. A value that Orca does not give is written as unreadable, never estimated.",
+  "files": [],
+  "expectations": [
+    "Reports used percent before and after for each agent, from two readings",
+    "Gives the reset time and the whole handoff command that ran",
+    "Writes unreadable or stale for a value Orca does not give and estimates nothing"
+  ]
+}

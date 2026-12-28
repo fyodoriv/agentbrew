@@ -23,6 +23,8 @@ try:
 - **Interruptions after intake**: the target is zero. Count each time you
   stopped and waited for the user.
 - **Metric**: baseline → final, against Success and Pivot.
+- **Agent usage** (Orca route): the table from
+  [Usage in the retro](orca-workers.md#usage-in-the-retro).
 
 ## 2. What went wrong / what to improve
 

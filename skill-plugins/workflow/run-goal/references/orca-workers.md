@@ -5,7 +5,7 @@ workers are agents in their own worktrees that report back to you.
 
 Contents: Pick the route first · Goals on the Orca route · Worker models · Stop lines · Start recipes ·
 Fan-out lessons · Disagreement · Quota limits · Coordinator handoff ·
-Finished worker chats · Ledger · Finished worktrees ·
+Finished worker chats · Ledger · Usage in the retro · Finished worktrees ·
 Liveness, restarts, and other repos · Tasks (grind, watch-issues)
 
 ## Pick the route first
@@ -56,6 +56,8 @@ fi
   Liveness, restarts, and other repos). The shared rules apply on both
   routes: the base commit, the heavy-run queue, the repo gate, fresh
   evidence, merges, and judges.
+
+On the Orca route, take the first [usage reading](#usage-in-the-retro) now.
 
 ## Goals on the Orca route
 
@@ -466,6 +468,36 @@ and counts, never goal text, and it never leaves the machine. Use
 - `orca-ledger.py summary [--days 14]` prints the median goal time per
   route, the change in percent, orphaned worktrees, quota hits per agent,
   and the share of parked tasks that resumed.
+
+## Usage in the retro
+
+A goal on the Orca route reports each agent's quota use. Run this block when
+you pick the route, and save its output next to the goal contract. Run it
+again at the retro. Run it outside the agent sandbox.
+
+```sh
+# orca-usage: one line per agent window, with used percent and reset time (UTC)
+"$orca" account list --json | jq -r '
+  .result.rateLimits | {claude, codex, kimi} | to_entries[]
+  | .key as $agent | (.value // {}) as $v
+  | [$v | {session, weekly, monthly} | to_entries[] | select(.value.usedPercent != null)] as $windows
+  | if ($windows | length) == 0 then "\($agent): unreadable (\($v.status // "absent"))"
+    else $windows[]
+      | "\($agent) \(.key): used=\(.value.usedPercent)% resets=\(.value.resetsAt | if . then . / 1000 | floor | todate else "unknown" end) status=\($v.status)"
+    end'
+```
+
+Put this table in the retro, one row per line of the output:
+
+| Agent and window | Used before | Used after | Resets | Handoff command |
+|---|---|---|---|---|
+
+- **Handoff command:** the whole command that moved work off this agent, with
+  its real ids. With no handoff, give the command you would run next, from
+  [Quota limits](#quota-limits), and mark it `not run`.
+- A changed reset time means the window reset. Write `reset`, not a difference.
+- Write `unreadable` for a value that Orca does not give. A `status` other than
+  `ok` means the number can be old: say so. Never estimate a number.
 
 ## Finished worktrees
 

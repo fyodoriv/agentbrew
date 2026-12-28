@@ -5,6 +5,7 @@ import { confirm } from "@inquirer/prompts";
 import chalk from "chalk";
 import { getStateSources } from "./agentfile.js";
 import { addSkillOffToAgentfile, globalAgentfileDir } from "./agentfile-mutate.js";
+import { isOneFolderName } from "./core/folder-name.js";
 import { logSkipped } from "./core/logger.js";
 import { loadManifest, removeFromManifest, saveManifest } from "./manifest.js";
 import { COMMANDS_DIR, INSTALLED_SKILLS_DIR } from "./paths.js";
@@ -170,6 +171,7 @@ function isSkillInSourceState(name: string): boolean {
 
 /** Auto-detect whether a name matches a skill, command, or both. */
 export function detectItemTypes(name: string): CleanItemType[] {
+  if (!isOneFolderName(name)) return [];
   const types: CleanItemType[] = [];
   const fileName = name.endsWith(".md") ? name : `${name}.md`;
 
@@ -292,7 +294,7 @@ async function confirmClean(types: CleanItemType[], name: string): Promise<boole
 /** Resolve which types to clean. Returns empty array if nothing found. */
 function resolveCleanTypes(name: string, options?: CleanOptions): CleanItemType[] {
   if (options?.type && options.type !== "all") {
-    return [options.type];
+    return isOneFolderName(name) ? [options.type] : [];
   }
   return detectItemTypes(name);
 }

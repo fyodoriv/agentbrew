@@ -1,15 +1,25 @@
-import { lstatSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { ExitPromptError } from "@inquirer/core";
 import { confirm } from "@inquirer/prompts";
 import chalk from "chalk";
 import { removeSource } from "./add-source.js";
-import { AGENTFILE_NAMES, getConfigServers, getStateSources, globalAgentfileDir, loadAgentfile } from "./agentfile.js";
+import {
+  AGENTFILE_NAMES,
+  getConfigServers,
+  getStateSources,
+  globalAgentfileDir,
+  loadAgentfile,
+  removeFromAgentfile,
+  removeFromProject,
+} from "./agentfile.js";
 import { readClaudePluginRecords, removeClaudePlugin } from "./catalog/claude-plugin.js";
 import { removeRuleFromSharedRules } from "./catalog/install-other.js";
 import { loadCatalog } from "./catalog/types.js";
 import { clean, detectItemTypes } from "./clean.js";
+import { heldOutside, isOneFolderName } from "./core/folder-name.js";
 import { setSetting } from "./settings.js";
+import { projectSkillRelativePath } from "./skills/copy-skill-directory.js";
 import { requireState, saveState } from "./state.js";
 import { formatSuggestion } from "./suggest.js";
 import { builtinCommandNames, userOverridesBuiltin } from "./sync/builtin-commands.js";
@@ -232,6 +242,25 @@ function reportRuleRemoval(name: string): void {
   } else {
     console.log(chalk.dim("  No shared-rules.md found — nothing to remove"));
   }
+}
+
+/** `remove --project`: the Agentfile of this folder, and nothing global. */
+export async function removeProjectItem(name: string, options?: RemoveOptions): Promise<void> {
+  const directory = process.cwd();
+  // A project skill loses files too, so ask as the global `remove` does.
+  const copy = join(directory, projectSkillRelativePath(name));
+  const losesFiles =
+    isOneFolderName(name) &&
+    existsSync(copy) &&
+    !heldOutside(directory, copy) &&
+    !removeFromAgentfile(directory, name, "mcp", true) &&
+    removeFromAgentfile(directory, name, "skills", true);
+  if (losesFiles && !options?.dryRun && !options?.yes) {
+    if (!(await confirmRemoval("project skill", name))) return;
+  }
+  if (removeFromProject(directory, name, { dryRun: options?.dryRun })) return;
+  console.error(chalk.red(`'${name}' not found in the project Agentfile.`));
+  process.exitCode = 1;
 }
 
 /** Unified remove — auto-detects MCP server, source, skill, command, or catalog rule and removes it. */

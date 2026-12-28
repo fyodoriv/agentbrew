@@ -100,5 +100,5 @@ work before retrying the pull.
 If a source repo is deleted or archived:
 - Skills already installed from that source continue to work (they're local copies)
 - `agentbrew sync --pull` will warn that the source is unreachable
-- Remove the source with `agentbrew remove <source-url>` to stop tracking it
+- Remove the source with `agentbrew remove <source-url>` to stop tracking it. This also takes it out of `sources:` in your global Agentfile
 - Skills from the removed source remain installed until you explicitly clean them

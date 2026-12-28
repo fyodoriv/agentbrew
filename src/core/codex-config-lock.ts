@@ -16,7 +16,8 @@ export function withCodexConfigLock<T>(path: string, update: () => T): T {
     for (;;) {
       const status = tryLockPluginDescriptor(fd);
       if (status === "locked") return update();
-      if (status !== "busy" || Date.now() >= deadline) throw new Error("Cannot lock Codex settings for update.", { cause: status });
+      if (status !== "busy" || Date.now() >= deadline)
+        throw new Error("Cannot lock Codex settings for update.", { cause: status });
       Atomics.wait(pause, 0, 0, 25);
     }
   } finally {

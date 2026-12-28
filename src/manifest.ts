@@ -135,8 +135,13 @@ function withManifestLock(update: () => void, waits = 2): void {
   } catch (e) {
     if (entered) throw e;
     if (e instanceof Error && e.cause === "busy") {
-      if (waits > 1) return withManifestLock(update, waits - 1);
-      console.error(`agentbrew: deploy records not saved. Another process still holds ${MANIFEST_PATH}.agentbrew.lock.`);
+      if (waits > 1) {
+        withManifestLock(update, waits - 1);
+        return;
+      }
+      console.error(
+        `agentbrew: deploy records not saved. Another process still holds ${MANIFEST_PATH}.agentbrew.lock.`,
+      );
       throw e;
     }
     logSkipped("manifest/lock", e);

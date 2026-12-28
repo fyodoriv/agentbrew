@@ -1756,6 +1756,7 @@ pub fn find(id: &str) -> Option<&'static Front> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    include!("live_ask_tests.rs");
 
     #[test]
     fn the_state_file_name_is_the_one_of_cksum() {

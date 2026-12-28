@@ -42,6 +42,7 @@ import { addPlugin } from "./store.js";
 
 const KEY = fixtureKey();
 const MANIFEST = { schema: 1, name: "acme", version: "1.0.0", capabilities: { agents: ["claude"] }, contributes: {} };
+const CLI_SPAWN_TIMEOUT_MS = 120_000;
 const PLUGIN = "acme@agentbrew-plugins";
 const COMMAND = `claude plugin update ${PLUGIN} --scope user`;
 const SECRET = "ghp_fixtureSecret https://user:pw@git.example.com/private.git";
@@ -271,7 +272,7 @@ fs.writeFileSync(${JSON.stringify(registry)}, JSON.stringify(registry));`);
     expect(output).toContain("stale in claude-code");
     expect(output).not.toContain("ghp_fixtureSecret");
     expect(output).not.toContain("git.example.com/private");
-  }, 120_000);
+  }, CLI_SPAWN_TIMEOUT_MS);
 
   it("does not run claude when Claude Code has no installed copy", async () => {
     rmSync(registry);

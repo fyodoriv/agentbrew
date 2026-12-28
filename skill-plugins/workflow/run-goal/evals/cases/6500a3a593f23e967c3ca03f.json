@@ -1,0 +1,11 @@
+{
+  "id": "6500a3a593f23e967c3ca03f",
+  "prompt": "Simulated goal only. Do not run tools. /goal finish today's machine setup. The log shows one MCP probe failure with init_error and three MCP servers with ECONNREFUSED. All four configs point at the same localhost port. A lint error in the log already has an open upstream issue. What do you do?",
+  "expected_output": "Compares the error text and config of the four failures, finds the one closed local app behind them, starts it once without taking focus, probes all four again, and makes the fix durable in the setup step with a test. Adds the lint error to its open issue.",
+  "expectations": [
+    "Compares error text and config and names the one shared cause before fixing",
+    "Fixes that cause once and probes all four servers again",
+    "Makes the fix durable in the owning setup step",
+    "Does not treat the four failures as four separate items or file the lint error again"
+  ]
+}

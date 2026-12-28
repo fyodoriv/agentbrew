@@ -1,0 +1,12 @@
+{
+  "id": "6d7e5ed57885544b3153347e",
+  "prompt": "Simulated goal only. Do not run tools. /goal check all related tasks, edit the live status page, then explain what you propose next. You edited one section of the page and wrote the answer file. What do you check before you call the judges?",
+  "expected_output": "The answer opens with a one-line bottom line and the decision needed, each step has an owner and a date, each id carries its prefix and short name, sources not read again carry their data date, and the whole page is searched for older lines that the new data contradicts.",
+  "expectations": [
+    "Puts a one-line bottom line and the decision needed at the top",
+    "Gives every proposed step an owner and a date, and every id a short name",
+    "States the data date of each source not read again",
+    "Searches the whole page for lines the new data contradicts",
+    "Does not stop at proofreading the one edited section"
+  ]
+}

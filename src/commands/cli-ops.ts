@@ -43,7 +43,7 @@ async function warnAboutHookOverlay(): Promise<void> {
     const { findAgentbrewRepoRoot } = await import("../core/repo-root.js");
     const root = process.env.AGENTBREW_REPO_ROOT ?? findAgentbrewRepoRoot("hooks/manifest.yaml") ?? process.cwd();
     try {
-      for (const message of resolveManifest(root).safetyWarnings ?? []) console.warn(message);
+      for (const message of resolveManifest(root).overlayWarnings ?? []) console.warn(message);
     } catch (error) {
       console.warn(error instanceof Error ? error.message : String(error));
     }

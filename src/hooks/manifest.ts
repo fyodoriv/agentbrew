@@ -100,7 +100,7 @@ export interface ResolvedManifest {
   /** Hook IDs that the overlay `enabled:` list turned on. */
   enabledByOverlay: string[];
   deployOnly: string[];
-  safetyWarnings?: string[];
+  overlayWarnings?: string[];
   /** Hook IDs in `hooks` with `defaultEnabled: false` and no overlay `enabled:` entry: deployed, not wired. */
   offByDefault: string[];
   /** Hook IDs in overlay that REPLACED a canonical entry. */
@@ -266,24 +266,31 @@ function resolveDeployOnly(
   hooks: ManifestHookEntry[],
   disabled: Set<string>,
   enabled: Set<string>,
-): string[] {
-  const deployOnly = new Set(overlay?.deploy_only ?? []);
-  for (const id of deployOnly) {
+): { deployOnly: string[]; unknown: string[] } {
+  const deployOnly: string[] = [];
+  const unknown: string[] = [];
+  for (const id of new Set(overlay?.deploy_only)) {
     const conflict = disabled.has(id) ? "disabled" : enabled.has(id) ? "enabled" : undefined;
     if (conflict) {
       throw new Error(`hook manifest: ${id} appears in deploy_only and ${conflict}. Remove it from one list.`);
     }
-    if (!hooks.some((hook) => hook.id === id)) {
-      throw new Error(`hook manifest: deploy_only contains unknown hook ID '${id}'. Check the spelling or remove it.`);
-    }
+    if (hooks.some((hook) => hook.id === id)) deployOnly.push(id);
+    else unknown.push(id);
   }
-  return [...deployOnly];
+  return { deployOnly, unknown };
 }
 
-function blockingHookWarnings(hooks: ManifestHookEntry[], ids: string[], list: string): string[] {
-  return hooks
-    .filter((hook) => hook.verdict === "block" && ids.includes(hook.id))
-    .map((hook) => `Warning: blocking hook '${hook.id}' is in ${list}. Agents will not run it automatically.`);
+function overlayWarnings(
+  list: "deploy_only" | "disabled",
+  hooks: ManifestHookEntry[],
+  ids: string[],
+  unknown: string[] = [],
+): string[] {
+  const blocking = hooks.filter((hook) => hook.verdict === "block" && ids.includes(hook.id)).map((hook) => hook.id);
+  const messages: string[] = [];
+  if (unknown.length) messages.push(`Skipped unknown hook IDs: ${unknown.join(", ")}.`);
+  if (blocking.length) messages.push(`Agents will not automatically run these blocking hooks: ${blocking.join(", ")}.`);
+  return messages.length ? [`Warning: ${list}: ${messages.join(" ")}`] : [];
 }
 
 /**
@@ -338,7 +345,7 @@ export function resolveManifest(
   }
 
   const enabled = new Set(overlay?.enabled ?? []);
-  const deployOnly = resolveDeployOnly(overlay, hooks, disabled, enabled);
+  const { deployOnly, unknown } = resolveDeployOnly(overlay, hooks, disabled, enabled);
   const offByDefault = hooksOffByDefault(repoRoot, hooks, enabled);
 
   return {
@@ -346,9 +353,9 @@ export function resolveManifest(
     disabledByOverlay: [...disabled],
     enabledByOverlay: [...enabled],
     deployOnly,
-    safetyWarnings: [
-      ...blockingHookWarnings(hooks, deployOnly, "deploy_only"),
-      ...blockingHookWarnings(canonicalHooks, [...disabled], "disabled"),
+    overlayWarnings: [
+      ...overlayWarnings("deploy_only", hooks, deployOnly, unknown),
+      ...overlayWarnings("disabled", canonicalHooks, [...disabled]),
     ],
     offByDefault,
     overrides,

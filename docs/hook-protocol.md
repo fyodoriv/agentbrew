@@ -39,11 +39,14 @@ source, even when no agent registers it.
 
 **Blocking checks.** `agentbrew sync` and `agentbrew doctor` warn by ID
 when `deploy_only` or `disabled` removes a blocking check from agent
-registration. Verify that your gate runs the check and enforces its result.
+registration. Each list gets one warning line. Verify that your gate runs
+the check and enforces its result.
 
 - Use `enabled` to register an opt-in hook.
 - Use `disabled` to omit a canonical hook and its script. It takes precedence over `enabled`.
-- An unknown `deploy_only` ID stops hook sync. If an ID appears in
+- Sync warns about unknown `deploy_only` IDs and skips them. Other hooks
+  still update if a release retires or renames a hook.
+- If an ID appears in
   `deploy_only` and either other list, remove it from the list you do not want.
 
 The parser rejects malformed manifests during sync so a broken guardrail fails

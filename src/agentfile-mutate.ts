@@ -75,9 +75,14 @@ export function ensureAgentfile(directory: string): string {
   if (existing) return existing;
   const newPath = join(directory, "Agentfile.yaml");
   mkdirSync(directory, { recursive: true });
-  const added = directory === globalAgentfileDir() ? addedServerEntries() : [];
+  const isGlobal = directory === globalAgentfileDir();
+  const added = isGlobal ? addedServerEntries() : [];
   const body = added.length > 0 ? yaml.dump({ mcp: added }, { lineWidth: 120, quotingType: '"' }) : "";
-  writeFileAtomicSync(newPath, `# Agentfile — declarative agent configuration manifest\n${body}`, "utf-8");
+  writeFileAtomicSync(newPath, `# Agentfile — declarative agent configuration manifest\n${body}`, {
+    encoding: "utf-8",
+    // The global file can hold env and header values, so only the owner reads it, as state.yaml.
+    ...(isGlobal ? { mode: 0o600 } : {}),
+  });
   return newPath;
 }
 

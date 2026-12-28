@@ -230,6 +230,7 @@ agentbrew works the same way on both. What changes is what a company plugin adds
 ## Install a skill or MCP server
 
 `agentbrew install quota-sprint` adds [`/quota-sprint owner/repo`](skill-plugins/workflow/quota-sprint/SKILL.md), which paces Orca workers across subscription windows.
+It reads Kimi resets on February 29 and resumes `TASKS.md` workers by their full task ID.
 
 ```bash
 agentbrew install debug                   # skill from the catalog (every agent)

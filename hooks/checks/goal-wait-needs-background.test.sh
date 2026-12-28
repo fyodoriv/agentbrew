@@ -20,7 +20,7 @@ export RUN_GOAL_STATE_DIR="$ROOT/state"
 export HOOK_DECISIONS_LOG="$ROOT/decisions.jsonl"
 # A report-only week for the hook would turn each expected block into exit 0.
 export HOOK_REPORT_ONLY_FILE=/dev/null
-unset HOOK_SESSION_ID
+unset HOOK_SESSION_ID RUN_GOAL_WAIT_MAX_AGE
 mkdir -p "$RUN_GOAL_STATE_DIR"
 
 expect() {
@@ -174,6 +174,12 @@ say "$NEW" "Waiting on CI."
 expect "a fresh launch with no notice still allows" 0 "$(run s3h "$NEW")"
 expect "a short age limit ends the fresh launch's allowance" 2 "$(run s3h "$NEW" RUN_GOAL_WAIT_MAX_AGE=0)"
 
+# The default age must leave a launch running after the first hour.
+touch "$RUN_GOAL_STATE_DIR/s3age.contract.md"
+AGED="$ROOT/aged.jsonl"
+jq -c 'if .timestamp then .timestamp = (now - 3700 | todateiso8601) else . end' "$NEW" >"$AGED"
+expect "a launch still runs after an hour by default" 0 "$(run s3age "$AGED")"
+
 # One block per wait: a new background launch resets the count.
 touch "$RUN_GOAL_STATE_DIR/s3f.contract.md"
 CYC="$ROOT/cycle.jsonl"
@@ -297,6 +303,19 @@ OLDC="$ROOT/oldc.jsonl"
 bg_launch "$OLDC" tu_old1; bg_done "$OLDC" tu_old1; say "$OLDC" "Waiting on CI."
 printf '2\n' >"$RUN_GOAL_STATE_DIR/s15.waitblocks"
 expect "an old counter at the limit still allows" 0 "$(run s15 "$OLDC")"
+
+# A migrated block also counts toward the session limit.
+printf '1\n' >"$RUN_GOAL_STATE_DIR/s15.waitblocks"
+expect "the old block covers the current wait" 0 "$(run s15 "$OLDC")"
+expect "save the legacy launch count on allow" "1 1 1 0" "$(cat "$RUN_GOAL_STATE_DIR/s15.waitblocks")"
+for i in 1 2 3 4 5 6; do
+  bg_launch "$OLDC" "tu_next$i"
+  bg_done "$OLDC" "tu_next$i"
+  say "$OLDC" "Waiting on CI."
+  expected=2
+  if [ "$i" = 6 ]; then expected=0; fi
+  expect "migrated counter, new wait $i" "$expected" "$(run s15 "$OLDC")"
+done
 
 # A corrupt counter reads as zero blocks.
 touch "$RUN_GOAL_STATE_DIR/s11.contract.md"

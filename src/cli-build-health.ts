@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logSkipped } from "./core/logger.js";
 import type { DriftItem } from "./drift.js";
+import { staleRuntimeWarning } from "./hooks/stale-runtime.js";
 import { AGENTBREW_SOURCE_CHECKOUTS } from "./paths.js";
 import { expandHome } from "./utils.js";
 
@@ -145,4 +146,81 @@ export function rebuildCli(root: string): boolean {
   if (!existsSync(join(root, ".git"))) return false;
   const result = spawnSync("npm", ["run", "build"], { cwd: root, stdio: "inherit" });
   return result.status === 0;
+}
+
+function quotePath(path: string): string {
+  return `'${path.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Read only simple exec wrappers. Never evaluate shell expressions or run a PATH candidate. */
+function pathTarget(entry: string): string | undefined {
+  accessSync(entry, constants.X_OK);
+  const target = realpathSync(entry);
+  const file = statSync(target);
+  if (!file.isFile()) return;
+  if (target.endsWith("/dist/cli.js")) return target;
+  if (file.size > 16384) return;
+  const script = readFileSync(target, "utf8");
+  const lines = script
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"));
+  if (lines.length !== 1) return;
+  const wrapper = /^exec\s+(?:(?:\/\S+\/)?node\s+)?(?:"(\/[^"$`\\]+)"|'(\/[^']+)'|(\/[\w./-]+))(?:\s+"\$@")?$/u;
+  const match = wrapper.exec(lines[0]);
+  if (!match) return;
+  return realpathSync(match[1] ?? match[2] ?? match[3]);
+}
+
+function repairSource(root: string, sources: string[]): string | undefined {
+  const pkg = join(root, "package.json");
+  if (!statSync(pkg).isFile() || JSON.parse(readFileSync(pkg, "utf8")).name !== "agentbrew") return;
+  const built = readBuiltCommit(root);
+  if (built && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(built)) {
+    return sources.find((candidate) => changedSnapshotHead(built, [candidate]));
+  }
+  if (!staleRuntimeWarning(root, sources)) return;
+  return sources.find((candidate) => staleRuntimeWarning(root, [candidate]));
+}
+
+function pathRepairCommand(entry: string, root: string, source: string): string {
+  const prefix = dirname(dirname(dirname(root)));
+  const backup = !lstatSync(entry).isSymbolicLink() ? `ln ${quotePath(entry)} ${quotePath(`${entry}.bak`)} && ` : "";
+  const repair =
+    root === join(prefix, "lib/node_modules/agentbrew")
+      ? `npm install --global --prefix ${quotePath(prefix)} ${quotePath(source)}`
+      : `chmod +x dist/cli.js && ${backup}ln -sfn ${quotePath(join(source, "dist/cli.js"))} ${quotePath(entry)}`;
+  return `(cd ${quotePath(source)} && npm run build && ${repair})`;
+}
+
+function pathBuildRoot(entry: string): string | undefined {
+  if (!existsSync(entry)) return;
+  const cli = pathTarget(entry);
+  if (!cli?.endsWith("/dist/cli.js") || !statSync(cli).isFile()) return;
+  return dirname(dirname(cli));
+}
+
+/** Inspect package links without executing any CLI discovered on PATH. */
+export function checkPathBuildDrift(
+  path = process.env.PATH ?? "",
+  sources = AGENTBREW_SOURCE_CHECKOUTS.map((source) => expandHome(source)),
+  running = builtCliRoot(),
+): DriftItem[] {
+  const results: DriftItem[] = [];
+  const runningRoot = running && existsSync(running) ? realpathSync(running) : running;
+  const repairSources = new Map<string, string | undefined>();
+  for (const entry of new Set(path.split(delimiter).map((dir) => resolve(dir, "agentbrew")))) {
+    try {
+      const root = pathBuildRoot(entry);
+      if (!root || root === runningRoot) continue;
+      if (!repairSources.has(root)) repairSources.set(root, repairSource(root, sources));
+      const source = repairSources.get(root);
+      if (!source) continue;
+      const detail = `PATH entry ${entry} — run \`${pathRepairCommand(entry, root, source)}\``;
+      results.push({ agent: "agentbrew", type: "cli-build", detail });
+    } catch (error) {
+      logSkipped("status/inspect-path-cli", error);
+    }
+  }
+  return results;
 }

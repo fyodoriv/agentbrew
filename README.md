@@ -229,6 +229,10 @@ agentbrew works the same way on both. What changes is what a company plugin adds
 
 ## Install a skill or MCP server
 
+With a current `agentbrew-hook` on PATH, sync lets Playwright start on demand.
+The first connection saves discovery data. Later sessions start Playwright
+when a request needs it. See [the MCP launch policy](docs/repo-map.md#on-demand-mcp-servers).
+
 `agentbrew install quota-sprint` adds [`/quota-sprint owner/repo`](skill-plugins/workflow/quota-sprint/SKILL.md), which paces Orca workers across subscription windows.
 
 ```bash
@@ -875,6 +879,10 @@ Without a terminal, use `agentbrew status --fix --approve-cache-repairs`
 to approve all proposed cache repairs. Without `--fix`, the approval flag
 prints an error and exits with code 2.
 
+`agentbrew status` lists stale PATH links to agentbrew builds and prints a
+repair command for each. It reads the linked package without running it.
+It also reads simple wrappers that use `exec` with an absolute CLI path. See [build checks](docs/drift-detection.md#status-output).
+
 Agent-session env, drift fix lines, stale builds, the `Auto-repair` states, the job's Node path, and maintenance logs: [drift detection details](docs/drift-detection.md#status-output).
 
 ### MCP endpoint repair
@@ -1053,10 +1061,21 @@ leaves it untouched. Run the command again after the other writer finishes.
 
 `agentbrew plugin update` without a name or tag lists installed names and
 installed refs, then makes a bounded, non-interactive lookup for each highest
-version-sorted remote tag. Those tags are unverified hints; install still
+stable semantic version. This skips prereleases and unrelated tags.
+A named update saves the same hint before validation, even if the update
+fails a capability check. The hints are unverified. Installation still
 checks signatures and capabilities. Offline lookups keep the installed list
 and mark tag information unavailable. An unknown name suggests a close
 registered name, including a matching source repo name.
+
+`agentbrew status` compares installed plugin refs with the last tag seen by
+`agentbrew plugin update` for the same name and source. It makes no remote
+lookup for this check. It warns only when both tags are semantic versions
+and the saved tag is newer. A failed lookup keeps the last known hint.
+
+In a newly scaffolded plugin, run `sh check-release.sh` from the plugin root
+before signing a tag. It runs `agentbrew plugin test .` and fails if a hook
+event or matcher lacks a matching capability.
 
 An update replaces only its locked plugin checkout. It compares each plugin
 skill with the selected source that takes precedence. One warning summarizes
@@ -1074,6 +1093,7 @@ the number of winning copies that differ or could not be compared. Use
 - Claude Code keeps its own installed copy of a plugin. After `plugin update` and `plugin rollback`, agentbrew runs `claude plugin update <plugin>@agentbrew-plugins --scope user`, then reads the installed version again (under `CLAUDE_CONFIG_DIR` when set; publication still writes to `~/.claude`). If the user-scope copy is still old or gone, or cannot be compared, agentbrew prints `stale in claude-code` with the command to run, and exits 1. A stale project or local copy only gets one line with the command to run in that project's folder, because agentbrew publishes for the user scope. agentbrew's own update stays in place. It never prints the output of the `claude` command. Restart Claude Code to load the new copy.
 - Authoring: `agentbrew plugin new <dir> --name <name>` scaffolds a plugin repo; `agentbrew plugin test [dir]` runs the core's static checks (schema, capabilities, MCP secrets and pins, leak patterns) and exits 1 on any problem. `agentbrew plugin migrate <overlay-dir>` writes the draft `agentbrew-plugin.yaml` to stdout. Startup status and unmapped items, including catalog overlays, go to stderr. Authoring checks warn about the legacy `contributes.catalog` field. Existing manifests still load and the runtime ignores that field. None of them installs anything.
 - `agentbrew plugin leak-audit [--cwd <dir>]` checks tracked files against every installed plugin's `contributes.leak_patterns` (a YAML list of regexes, kept inside POSIX ERE). It prints file and line only, exits 1 on a match, and exits 2 (fail closed) when a plugin's patterns cannot be read. It runs in `npm run verify`. Sync also hands the patterns to the perf log hook, which records a matching project name as `redacted`.
+- Before publishing, run `agentbrew plugin leak-audit --history --cwd <dir>` on a full local clone with all refs you plan to publish. Use `--fresh` for a first release with only `main` and one commit. These modes check committed history with your OSS readiness patterns and Gitleaks. Run the tracked-file check separately for local edits. See [publishing checks](SECURITY.md#plugin-history-audit).
 - `agentbrew plugin policy <name> [--strict]` prints a managed-settings fragment for admins: the marketplace in `extraKnownMarketplaces` and `strictKnownMarketplaces`, the plugin in `enabledPlugins`, and with `--strict` also `strictPluginOnlyCustomization`. agentbrew never writes system policy.
 - Revoking the signer of an installed plugin makes `agentbrew sync` fail closed until you roll back or re-add the plugin.
 
@@ -1082,6 +1102,7 @@ the number of winning copies that differ or could not be compared. Use
 - `agentbrew sync` fails closed when a plugin checkout differs from its lock entry, including an uncommitted change.
 - On every `agentbrew sync`, skills and commands are read straight from the locked plugin checkout; nothing is copied into `shared-rules.md` or `state.yaml`, and removing a plugin removes them on the next sync. A plugin that drifted from its lock contributes nothing.
 - Plugin rules are repo-scoped and never written to global rules files. `agentbrew plugin rules --agent <name> [--cwd <dir>]` prints the rules for one agent in one checkout. The repo is the checkout's `origin` remote as `host/path`. It must match `capabilities.repos.include` and not `exclude`; the default is nowhere. Public hosts (`github.com`, `gitlab.com`, `bitbucket.org`, `codeberg.org`) are excluded unless an include pattern names that host. Agents without a session-start hook get no plugin rules.
+- `agentbrew plugin port-sync <plugin-folder>` compares plugin files with the public base and changes neither checkout. See [compare a plugin](docs/install-details.md#compare-a-plugin-with-the-public-base).
 
 ## Migrating from team overlays (1.0)
 
@@ -1220,6 +1241,10 @@ Skills-only agents are experimental. Sync only writes to their `skillsDir`, and 
 ### Hosts
 
 A host is an app that runs agents and changes where they read config. It is not an agent, so it has no row above. agentbrew detects [Orca](docs/support-matrix.md#hosts-orca) (`com.stablyai.orca`) from its env vars and app path. `agentbrew status` and the doctor (`status --ci`) then print the Orca version when known, its user-data dir, and both Codex homes: the system `~/.codex` and Orca's `<user-data dir>/codex-runtime-home/home` (by default `~/Library/Application Support/orca/codex-runtime-home/home`). `agentbrew status --json` puts this under `hosts.orca`.
+
+For a custom macOS install, set `AGENTBREW_ORCA_APP_PATH` to the full path
+of the Orca app bundle in your terminal. This setting does not mark the
+terminal as an Orca session. On Windows, Orca data defaults to `%APPDATA%/orca`.
 
 ## How agentbrew compares
 
@@ -1360,6 +1385,7 @@ A hidden command needs a reason in `NOT_ACTIONS`. Some commands are scheduled fo
 - command size caps, and `.mdc` rule template scope/size checks
 - one owner per rule: repeated or conflicting rules, links to missing files or headings, retired tool names, byte budgets, and drift between deployed copies (`agentbrew lint --rules-only` runs only this; see [`docs/rule-ownership.md`](docs/rule-ownership.md))
 - rule skill names: an error when a rule names a built-in skill that sync would not deploy, a warning for another skill
+- local rule pins and retired commands: list them in `.agentbrew-lint.json` ([pin local rules](docs/rule-ownership.md#pin-local-rules-and-find-retired-commands))
 
 ## Status and roadmap
 

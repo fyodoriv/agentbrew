@@ -5755,6 +5755,9 @@ run_metrics() { run bash "$REAL_DIR/metrics.sh" --results "$M/last-run.tsv" --ou
   local stories gauges rows
   stories="$(grep -c '"event":"revamp.story"' "$M/events.jsonl")"
   [ "$stories" -eq "$(grep -cE '^\| S[0-9]+ \|' "$REAL_DIR/STORIES.md")" ]
+  jq -es '[.[] | select(.properties.story == "S29")] |
+    length == 1 and .[0].event == "revamp.story" and .[0].properties.status == "red" and
+    (.[0].properties | has("value") | not)' "$M/events.jsonl"
   gauges="$(grep -c '"event":"revamp.gauge"' "$M/events.jsonl")"
   rows="$(sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | grep -c '|')"
   [ "$gauges" -eq "$rows" ]
@@ -5769,8 +5772,12 @@ run_metrics() { run bash "$REAL_DIR/metrics.sh" --results "$M/last-run.tsv" --ou
   sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | sed "s/^GAUGES='//; s/'\$//" | cut -d'|' -f2 | while read -r s; do
     grep -qx "$s" <<<"$ids" || { echo "unknown story $s"; return 1; }
   done
-  # every story has at least one gauge
+  # S29 sends only its verdict. Token counts stay in the daily report.
   for s in $(sed -n 's/^| \(S[0-9][0-9]*\) |.*/\1/p' "$REAL_DIR/STORIES.md"); do
+    if [ "$s" = S29 ]; then
+      grep -q '|S29|' "$REAL_DIR/metrics.sh" && { echo "unexpected S29 gauge"; return 1; }
+      continue
+    fi
     grep -q "|$s|" "$REAL_DIR/metrics.sh" || { echo "no gauge for $s"; return 1; }
   done
 }
@@ -6104,6 +6111,15 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
     function trim(x) { gsub(/^ +| +$/, "", x); return x }
     function num(x, op) { if (index(x, op " ") != 1) return "none"; x = substr(x, length(op) + 2); sub(/[^0-9.].*$/, "", x); return x == "" ? "none" : x + 0 }
     BEGIN { n = split(ENVIRON["ROWS"], rl, "\n"); for (i = 1; i <= n; i++) { split(rl[i], f, "|"); dir[f[1]] = f[4]; tgt[f[1]] = f[5]; piv[f[1]] = f[6] } }
+    /^\| S29 \|/ {
+      statusRows++
+      if (trim($4) != "weekly tokens per merge in the daily report, story status only in telemetry" ||
+          trim($6) !~ /^≤ 13 million / || trim($7) !~ /^under 10% saved /) {
+        print "wrong S29 status-only contract"; bad = 1
+      }
+      next
+    }
+    END { if (statusRows != 1) { print "expected one S29 status row"; bad = 1 } }
     /^\| S[0-9]+ \|/ { g = trim($4); s = trim($6); p = trim($7) }
     /^\| `[a-z0-9_]+` \|/ { g = trim($2); s = trim($5); p = trim($6) }
     /^\| (S[0-9]+|`[a-z0-9_]+`) \|/ {

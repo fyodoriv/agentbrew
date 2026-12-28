@@ -15,12 +15,13 @@ import { detectSecretsInServers } from "../core/secret-detector.js";
 import type { Manifest } from "../manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
 import { getAdapter, OpenCodeAdapter, orcaCodexMcpAdapter, planCodexRemoteUpdate } from "../mcp/adapters.js";
-import { type CatalogPinSweepOptions, pinCatalogLaunches, sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
+import { type CatalogPinSweepOptions, sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
 import {
   type EndpointRepairFileResult,
   type EndpointRepairKind,
   sweepMcpEndpointRepairs,
 } from "../mcp/endpoint-repair.js";
+import { lazyCatalogLaunches } from "../mcp/lazy-launch.js";
 import { readMcpJsonStrict, writeMcpJson } from "../mcp/mcp.js";
 import { filterInvalidServers } from "../mcp/mcp-validation.js";
 import { computeMcpmBridgeFingerprint } from "../mcp/mcpm-bridge-fingerprint.js";
@@ -1164,7 +1165,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     return;
   }
 
-  const servers = pinCatalogLaunches(active);
+  const servers = lazyCatalogLaunches(active);
   const mcpmAvailable = isMcpmAvailable();
   const detectedAgents = getMcpTargetAgents(state.agents, { mcpmAvailable });
   if (!quiet) logPreSyncHeader(state, servers, log, { dryRun, mcpmAvailable });

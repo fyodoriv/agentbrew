@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { expect, it } from "vitest";
 
 it("plans a balanced capped pilot without starting an agent", () => {
@@ -12,13 +12,12 @@ it("plans a balanced capped pilot without starting an agent", () => {
   }
 });
 it("checks dates, metrics, scoring and restarts with synthetic responses", () => {
-  expect(
-    execFileSync(
-      process.execPath,
-      ["--test", "--test-reporter=tap", "scripts/file-tools/trial.test.mjs", "scripts/file-tools/replay.test.mjs"],
-      {
-        encoding: "utf8",
-      },
-    ),
-  ).toContain("fail 0");
+  const result = spawnSync(
+    process.execPath,
+    ["--test", "--test-reporter=tap", "scripts/file-tools/trial.test.mjs", "scripts/file-tools/replay.test.mjs"],
+    { encoding: "utf8" },
+  );
+  if (result.error) throw result.error;
+  expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+  expect(result.stdout).toContain("fail 0");
 });

@@ -153,3 +153,29 @@ justification comment per entry.
   commits and in every clone. Blocking at push time is the only safe fix.
 - **All failures are loud** — hook rejection, vitest failure, and
   secret-scan hits all print to stderr. No silent leakage.
+
+## Plugin history audit
+
+Before publishing a plugin, install Gitleaks 8.30.1 or later on PATH.
+Set `OSS_READINESS_INTERNAL_PATTERN` in your local
+`~/.config/oss-readiness/oss-readiness.env`. The audit also reads
+`OSS_READINESS_PRIVATE_EMAIL_PATTERN` when set. Use case-insensitive
+JavaScript-compatible patterns. Keep the settings outside the repository.
+
+Run `agentbrew plugin leak-audit --history --cwd <dir>` against a complete
+local checkout or bare repository. Include every ref you will publish.
+Refs must point to commits or annotated tags that directly name commits.
+The audit makes a temporary bare mirror. It checks ref names, tag messages,
+author, committer and tagger identities, commit messages, paths and added
+lines. Gitleaks checks for secrets with its built-in rules and an empty
+ignore file. Repository settings and inline allow comments cannot opt out.
+The report gives object IDs and categories. Inspect the objects privately.
+
+For a first release, use `--fresh` in place of `--history`. It also requires
+exactly one commit and no refs other than `refs/heads/main`. A remote-tracking
+ref counts as an extra ref. Neither mode checks uncommitted changes.
+
+Exit 0 means the audit passed. Exit 1 means findings or a failed first-release
+check. Exit 2 means the audit could not finish. Check the settings, scanner,
+clone completeness and limits (120 seconds for commands and 128 MiB per
+captured stream or report). Stop publication on either nonzero result.

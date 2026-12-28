@@ -19,6 +19,10 @@ vi.mock("write-file-atomic", () => ({
   sync: (...args: unknown[]) => mockWriteFileSync(...args),
 }));
 
+vi.mock("./core/codex-config-lock.js", () => ({
+  withConfigLock: (_path: string, update: () => unknown) => update(),
+}));
+
 vi.mock("./core/state-manager.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("./core/state-manager.js")>();
   return {

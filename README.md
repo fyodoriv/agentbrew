@@ -1301,6 +1301,10 @@ AgentBrew has two config files:
 | Edit by hand | Yes | No — agentbrew manages this |
 | Commit to git | **Yes** — this is your portable config | **No** — machine-specific cache, regenerates from `init` |
 
+When commands overlap, each save locks `state.yaml` only while it reads the latest
+file, backs it up and writes the changes. A long `agentbrew update` keeps edits
+to other top-level keys. If both commands change the same key, the last save wins.
+
 ## Development
 
 A pull request merges when the hosted full gate passes on its head: the `Linux verification` and `Linux hook fixtures` jobs. Hosted CI runs it on each pull request, each push to `main`, and nightly. `bash scripts/local-gate.sh <pr>` is an optional second route: it runs the full gate on the owner's Mac and posts a `local-gate` status. The opt-in `block-local-tests` hook blocks other test runs in an agentbrew checkout; `export AGENTBREW_ALLOW_LOCAL_TESTS=1` before the agent starts to run them here ([docs/ci.md](docs/ci.md#the-hosted-full-gate-is-the-merge-check)).

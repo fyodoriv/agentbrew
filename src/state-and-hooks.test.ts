@@ -16,10 +16,16 @@ it("keeps an intervening edit when a slow writer saves its own changes twice", (
   });
   delete snapshot.agentfileSkills;
   slow.save(snapshot);
+  expect(snapshot.declinedMcpServers).toEqual(["example"]);
+  other.update((state) => {
+    delete state.declinedMcpServers;
+    state.externalMcpServers = ["second"];
+  });
   snapshot.catalogVersion = "2.0.0";
   slow.save(snapshot);
   const saved = stateModuleDiskIO.read();
-  expect(saved).toMatchObject({ declinedMcpServers: ["example"], catalogVersion: "2.0.0" });
+  expect(saved).toMatchObject({ externalMcpServers: ["second"], catalogVersion: "2.0.0" });
+  expect(saved).not.toHaveProperty("declinedMcpServers");
   expect(saved).not.toHaveProperty("agentfileSkills");
 });
 

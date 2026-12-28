@@ -27,7 +27,7 @@ export interface StateManager {
 
 export interface StateIO {
   read(): AgentBrewState | undefined;
-  write(state: AgentBrewState): false | undefined;
+  write(state: AgentBrewState, baseline?: string): false | undefined;
 }
 
 /** Validate loaded state for common misconfigurations.
@@ -173,6 +173,8 @@ function normalizeMcpServers(state: AgentBrewState): void {
 
 export function createStateManager(io: StateIO): StateManager {
   let cached: AgentBrewState | undefined;
+  // Each manager keeps its own serialized baseline because callers mutate cached objects in place.
+  let baseline: string | undefined;
   let loaded = false;
   let reportedValidationWarnings = new Set<string>();
 
@@ -180,6 +182,7 @@ export function createStateManager(io: StateIO): StateManager {
     if (!loaded) {
       const raw = io.read();
       cached = raw ? migrateState(raw) : undefined;
+      baseline = JSON.stringify(cached);
       const warnings = new Set(cached ? validateState(cached) : []);
       for (const warning of warnings) {
         if (!reportedValidationWarnings.has(warning)) {
@@ -194,16 +197,18 @@ export function createStateManager(io: StateIO): StateManager {
 
   function invalidate(): void {
     cached = undefined;
+    baseline = undefined;
     loaded = false;
   }
 
   function save(state: AgentBrewState): false | undefined {
     state.schemaVersion = CURRENT_SCHEMA_VERSION;
-    if (io.write(state) === false) {
+    if (io.write(state, baseline) === false) {
       invalidate();
       return false;
     }
     cached = state;
+    baseline = JSON.stringify(state);
     loaded = true;
   }
 

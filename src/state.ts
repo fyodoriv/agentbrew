@@ -1,9 +1,11 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileSync } from "write-file-atomic";
+import { withConfigLock } from "./core/codex-config-lock.js";
 import { errorMessage } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
 import type { StateIO, StateManager } from "./core/state-manager.js";
@@ -11,6 +13,7 @@ import {
   createInMemoryStateManager,
   getStateManager,
   initStateManager,
+  migrateState,
   replaceStateManager,
 } from "./core/state-manager.js";
 import type { AgentBrewState } from "./types.js";
@@ -58,6 +61,31 @@ export function readStateForScheduler(): StateReadOutcome {
   return readStateContents(false);
 }
 
+function mergeConcurrentEdits(state: AgentBrewState, baseline: string): void {
+  const outcome = readStateContents(true);
+  if (
+    outcome.kind !== "loaded" ||
+    !outcome.value ||
+    typeof outcome.value !== "object" ||
+    Array.isArray(outcome.value)
+  ) {
+    throw new Error("Cannot merge changes without a readable state.yaml.");
+  }
+  const latest = migrateState(outcome.value as AgentBrewState);
+  const before = JSON.parse(baseline);
+  const local = JSON.parse(JSON.stringify(state));
+  // Refresh only keys changed elsewhere. Keep live references and runtime functions on untouched keys.
+  for (const key of new Set([...Object.keys(before), ...Object.keys(latest)])) {
+    if (!isDeepStrictEqual(before[key], local[key])) continue;
+    const persisted = Object.getOwnPropertyDescriptor(latest, key);
+    if (!persisted) {
+      Reflect.deleteProperty(state, key);
+    } else if (!isDeepStrictEqual(before[key], persisted.value)) {
+      Object.defineProperty(state, key, persisted);
+    }
+  }
+}
+
 const diskIO: StateIO = {
   read(): AgentBrewState | undefined {
     if (!existsSync(STATE_FILE)) return undefined;
@@ -65,23 +93,31 @@ const diskIO: StateIO = {
     return outcome.kind === "loaded" ? (outcome.value as AgentBrewState) : undefined;
   },
 
-  write(state: AgentBrewState): false | undefined {
+  write(state: AgentBrewState, baseline?: string): false | undefined {
     try {
       mkdirSync(dirname(STATE_FILE), { recursive: true });
-      if (existsSync(STATE_FILE)) {
-        copyFileSync(STATE_FILE, `${STATE_FILE}.bak`);
-      }
-      // Strip non-serializable values (functions, symbols, undefined) before YAML
-      // serialization. AgentConfig.commandTransform is a Function at runtime and
-      // js-yaml throws "unacceptable kind of an object to dump [object Function]"
-      // if it reaches yaml.dump(). JSON.stringify safely drops these.
-      const sanitized = JSON.parse(JSON.stringify(state));
-      const content = yaml.dump(sanitized, {
-        lineWidth: 120,
-        noRefs: true,
-        sortKeys: false,
-      });
-      writeFileSync(STATE_FILE, content, { encoding: "utf-8", mode: 0o600 });
+      withConfigLock(
+        STATE_FILE,
+        () => {
+          if (baseline) mergeConcurrentEdits(state, baseline);
+          if (existsSync(STATE_FILE)) {
+            copyFileSync(STATE_FILE, `${STATE_FILE}.bak`);
+          }
+          // Strip non-serializable values (functions, symbols, undefined) before YAML
+          // serialization. AgentConfig.commandTransform is a Function at runtime and
+          // js-yaml throws "unacceptable kind of an object to dump [object Function]"
+          // if it reaches yaml.dump(). JSON.stringify safely drops these.
+          const sanitized = JSON.parse(JSON.stringify(state));
+          const content = yaml.dump(sanitized, {
+            lineWidth: 120,
+            noRefs: true,
+            sortKeys: false,
+          });
+          writeFileSync(STATE_FILE, content, { encoding: "utf-8", mode: 0o600 });
+        },
+        "state.yaml",
+        2000,
+      );
     } catch (error) {
       const reason = errorMessage(error);
       console.error(chalk.red(`\n✗ Failed to write state.yaml: ${reason}`));

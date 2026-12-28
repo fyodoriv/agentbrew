@@ -45,11 +45,15 @@ function installedCheck(): (name: string) => boolean {
   return (name) => lines.some((line) => line.trimStart().startsWith(`<!-- rule: ${name} -->`));
 }
 
+/** A rule body that is built only when a caller prints it. */
+export type RuleBody = () => string;
+
 /**
  * A reader of the rule bodies each plugin adds. It skips a rule that is on
  * already and a rule that an earlier call served, so no text appears twice.
+ * A caller that drops a block never renders it, so it starts no git process.
  */
-export function enabledRuleBodies(): (manifest: PluginManifest) => string[] {
+export function enabledRuleBodies(): (manifest: PluginManifest) => RuleBody[] {
   const served = new Set<string>();
   // One load for all plugins of this call, and none that no rule needs.
   let known: Map<string, CatalogRule> | undefined;
@@ -61,14 +65,14 @@ export function enabledRuleBodies(): (manifest: PluginManifest) => string[] {
     return applyRuleTemplate(content, vars).trim();
   };
   return (manifest) => {
-    const bodies: string[] = [];
+    const bodies: RuleBody[] = [];
     for (const name of enabledRuleNames(manifest)) {
       known ??= coreRules();
       installed ??= installedCheck();
       const rule = known.get(name);
       if (!rule || served.has(name) || installed(name)) continue;
       served.add(name);
-      bodies.push(render(rule.content));
+      bodies.push(() => render(rule.content));
     }
     return bodies;
   };

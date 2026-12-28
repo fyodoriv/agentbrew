@@ -86,6 +86,9 @@ mkdir -p node_modules/dep node_modules/leaf
 printf '%s\\n' '${JSON.stringify(depFixture)}' > node_modules/dep/package.json
 printf '%s\\n' '${JSON.stringify(leafFixture)}' > node_modules/leaf/package.json
 touch node_modules/.from-npm-ci
+if [ "${"$"}{REWRITE_LOCK:-}" = 1 ]; then
+  echo >> package-lock.json
+fi
 if [ -n "${"$"}{LINK_STAMP_TO:-}" ]; then
   ln -s "$LINK_STAMP_TO" node_modules/.worktree-deps-lock.json
 fi
@@ -314,6 +317,68 @@ printf '%s\\n' '{"name":"leaf","version":"1.0.0"}' > "$5/leaf/package.json"
     expect(result.stderr).toContain("retry this script, no reinstall needed");
     expect(result.stderr).not.toContain("run npm ci");
     expect(npmCalls().trim().split("\n")).toHaveLength(1);
+  });
+
+  it("only compares on the next run when the comparison of a fresh install times out", () => {
+    const { wt, run, runIn, npmCalls } = setup({ worktreeLock: '{"lock":2}' });
+    const slow = runIn(wt, { SLOW_COMPARE: "1", AGENTBREW_DEPS_COMPARE_TIMEOUT_MS: "200" });
+    expect(slow.status).toBe(75);
+    expect(slow.stderr).toContain("the install is kept");
+    const result = run();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("compared the earlier install");
+    expect(npmCalls().trim().split("\n")).toHaveLength(1);
+    expect(readFileSync(join(wt, "node_modules", ".worktree-deps-lock.json"), "utf8")).toBe(
+      readFileSync(join(wt, "package-lock.json"), "utf8"),
+    );
+  });
+
+  it("installs again when the earlier install does not match the lock", () => {
+    const { wt, run, runIn, npmCalls } = setup({ worktreeLock: '{"lock":2}' });
+    expect(runIn(wt, { SLOW_COMPARE: "1", AGENTBREW_DEPS_COMPARE_TIMEOUT_MS: "200" }).status).toBe(75);
+    writeFileSync(
+      join(wt, "node_modules", "leaf", "package.json"),
+      JSON.stringify({ ...leafFixture, version: "1.0.0" }),
+    );
+    const result = run();
+    expect(result.status, result.stderr).toBe(0);
+    expect(npmCalls().trim().split("\n")).toHaveLength(2);
+  });
+
+  it("says nothing was installed when comparing the main checkout times out", () => {
+    const { wt, runIn, npmCalls } = setup({ worktreeLock: '{"lock":1}\n' });
+    const result = runIn(wt, { SLOW_COMPARE: "1", AGENTBREW_DEPS_COMPARE_TIMEOUT_MS: "200" });
+    expect(result.status).toBe(75);
+    expect(result.stderr).toContain("nothing was installed");
+    expect(result.stderr).not.toContain("no reinstall needed");
+    expect(existsSync(join(wt, "node_modules"))).toBe(false);
+    expect(npmCalls()).toBe("");
+  });
+
+  it("fails when the install changes package-lock.json", () => {
+    const { wt, runIn } = setup({ worktreeLock: '{"lock":2}' });
+    const result = runIn(wt, { REWRITE_LOCK: "1" });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("npm ci changed package-lock.json");
+    expect(existsSync(join(wt, "node_modules", ".worktree-deps-lock.json"))).toBe(false);
+  });
+
+  it("names an uncommitted lock edit as the reason it cannot copy the main checkout", () => {
+    const { wt, run } = setup({ worktreeLock: '{"lock":1}\n' });
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+    const git = (...args: string[]) => {
+      const done = spawnSync("git", ["-C", wt, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+        env,
+      });
+      expect(done.status).toBe(0);
+    };
+    git("init", "-q");
+    git("add", "package-lock.json");
+    git("commit", "-qm", "lock");
+    writeFileSync(join(wt, "package-lock.json"), lockBytes('{"lock":2}'));
+    const result = run();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("git restore package-lock.json");
   });
 });
 

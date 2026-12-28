@@ -289,6 +289,7 @@ describe("Orca route and start recipes (fake orca on PATH)", () => {
       "orca-start-reviewer",
       "orca-start-writer",
       "orca-stop-line",
+      "orca-usage",
     ]);
   });
 

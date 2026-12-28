@@ -772,3 +772,7 @@ A goal that publishes a repo from one fresh root commit (the old history stays p
   compare it with an independent read-only check before any write. In one
   run the growth was a planner bug: the independent check found 7 missing
   rows, and the preview had planned 216 deletes to add them.
+- A shared sheet or doc: save a snapshot first. The reality judge checks the
+  exact text before the write, not after it. In one run, notes written first
+  and judged later were all rewritten by the owner. Report that goal as
+  `partly met`: a rewrite by the owner is guidance, not a judge verdict.

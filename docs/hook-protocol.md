@@ -1079,6 +1079,8 @@ per repo once a week.
 
 An explicit rule can prohibit even a first attempt. Cite
 `run-goal: task https://github.com/example/project/issues/42, write not attempted: owner forbids edits`.
+A `TASKS.md` repo cites `task TASKS.md#<id>` instead. The session folder's
+`TASKS.md`, or the one at its git root, must hold that id.
 For an actual refusal, cite the issue and `write failed: <guard error>`.
 Never retry a prohibited operation. A bare task ID is insufficient.
 The hook saves the block count and a checksum of the evidence.

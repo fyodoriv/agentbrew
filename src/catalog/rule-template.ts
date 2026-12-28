@@ -73,6 +73,13 @@ export function resolveTemplateVars(options: ResolveUserNameOptions = {}): Templ
   return { user_name: resolveUserName(options) };
 }
 
+const USER_NAME_VAR = /\{\{\s*user_name\s*\}\}/g;
+
+/** True when `applyRuleTemplate` would need `TemplateVars` for this content. */
+export function hasTemplateVars(content: string): boolean {
+  return content.search(USER_NAME_VAR) !== -1;
+}
+
 /**
  * Substitute known `{{ var_name }}` placeholders in rule content.
  *
@@ -81,5 +88,5 @@ export function resolveTemplateVars(options: ResolveUserNameOptions = {}): Templ
  * rule instead of an invisible empty spot.
  */
 export function applyRuleTemplate(content: string, vars: TemplateVars): string {
-  return content.replace(/\{\{\s*user_name\s*\}\}/g, vars.user_name);
+  return content.replace(USER_NAME_VAR, vars.user_name);
 }

@@ -9,6 +9,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import yaml from "js-yaml";
+import { enabledRuleNames } from "./enabled-rules.js";
 import type { PluginManifest } from "./manifest.js";
 
 export class CapabilityError extends Error {
@@ -44,9 +45,10 @@ function contributed(dir: string, manifest: PluginManifest, key: string): string
 }
 
 function ruleViolations(dir: string, manifest: PluginManifest, deny: (kind: string, value: string) => void): void {
+  const declared = manifest.capabilities?.agents ?? [];
+  if (enabledRuleNames(manifest).length > 0 && declared.length === 0) deny("agents", "*");
   const rulesDir = contributed(dir, manifest, "rules");
   if (!rulesDir) return;
-  const declared = manifest.capabilities?.agents ?? [];
   for (const file of markdownFiles(rulesDir)) {
     const agents = frontMatter(readFileSync(join(rulesDir, file), "utf-8")).agents;
     if (!Array.isArray(agents)) {

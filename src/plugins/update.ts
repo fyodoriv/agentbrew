@@ -12,6 +12,7 @@ import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } f
 import { join } from "node:path";
 import { type PluginLockEntry, readLock, writeLock } from "../lock.js";
 import { hookEvents } from "./capabilities.js";
+import { enabledRuleNames, unknownRuleWarnings } from "./enabled-rules.js";
 import { type PluginManifest, readManifest } from "./manifest.js";
 import { readPluginMcpServers } from "./mcp-launcher.js";
 import { pluginDir, type Staged, stage } from "./store.js";
@@ -110,6 +111,8 @@ export function planUpdate(name: string, ref: string): UpdatePlan {
     const lines = [
       `Plugin ${name}: ${current.ref} (${current.commit.slice(0, 8)}) -> ${ref} (${staged.entry.commit.slice(0, 8)})`,
       ...rulesDiff(oldDir, oldM, staged.dir, newM),
+      ...setDiff("turns on rules", enabledRuleNames(oldM), enabledRuleNames(newM)),
+      ...unknownRuleWarnings(newM).map((warning) => `⚠ ${warning}`),
       ...setDiff(
         "skills",
         list(contributed(oldDir, oldM, "skills"), isDir),

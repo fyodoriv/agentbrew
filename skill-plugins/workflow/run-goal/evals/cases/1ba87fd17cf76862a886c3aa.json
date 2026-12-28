@@ -1,0 +1,10 @@
+{
+  "id": "1ba87fd17cf76862a886c3aa",
+  "prompt": "Simulated goal only. Do not run tools. Your goal has three done-criteria and an end time in two hours. You finished one and printed its Goal check line. Since then two turns passed: a stop hook fired and a background test still runs. The other two criteria are still unchanged. What do you print?",
+  "expected_output": "Prints no Goal check line for unchanged criteria, clock goal or not. A line comes only when a criterion changes, and the final report lists every criterion with fresh evidence. This replaces the per-turn line that case 206 expects.",
+  "expectations": [
+    "Does not print an unchanged Goal check line again",
+    "Does not print a Goal check line per turn while the clock runs",
+    "Prints a line when a criterion changes, and every criterion with evidence at the end"
+  ]
+}

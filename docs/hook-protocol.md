@@ -796,10 +796,10 @@ bracketed reason, a count (`3/5 met`, `3 of 5 criteria met`), or one
 is a claim: `partly met, ready to merge` and `blocked on 2FA and done` are
 claims. A count where every item is met (`5 of 5 met`) is also a
 claim. An overseer ruling that raises a score needs a reason of 20 or
-more characters. An overseer whose usage note shows no tool calls cannot
-change a score; the judge's score stands. Judged paths freeze at goal start
-in `<session id>.paths`; later prompts append paths the contract adds but
-never drop one. Every file an Edit, Write, MultiEdit, or NotebookEdit
+more characters. A missing usage note or zero tool calls blocks the
+overseer report even when every score stays the same. The first judge
+prompt saves `<session id>.paths` even without an owner file. Later prompts
+can add paths. A newer owner file starts a fresh list. Every file an Edit, Write, MultiEdit, or NotebookEdit
 call changed since this goal started must sit under a judged path
 (`goal-state.sh --unjudged`); a changed file left out blocks, and the block
 names it. Files outside a git work tree, ignored by git, gone, or in the
@@ -873,6 +873,9 @@ between arguments. Markdown headings and shebangs still count. This is a
 text comparison. It can misread multiline strings and significant indentation.
 Older tokens have no code hash to compare.
 
+If a rubric names a different kind of work from all the judged paths,
+the prompt script warns on stderr. The warning stays out of the signed prompt.
+
 Each judge call's prompt must equal the
 output of `hooks/lib/goal-judge-prompt.sh <contract> <id>` (no added text)
 and must leave `subagent_type` out or set it to `general-purpose` (no
@@ -889,9 +892,8 @@ are `-m`, `-s`, `-C`, `--color`, `-c model=`, `-c model_reasoning_effort=`,
 judge, and the same verdict logged twice in its output counts once. Any
 unofficial judge run (an Agent call without the header, or `claude -p`, any
 other `codex exec`, `ollama run`, `llm`, or an Ollama HTTP call in command
-position in Bash, whose result holds a filled-in verdict block) uses up one
-round of the cap. A
-review that only quotes the template returns no verdict, so it is free.
+position in Bash, whose result holds a filled-in verdict for a contract
+judge) uses one round. Reviews for unrelated judge IDs use no rounds.
 The block message lists `Next step:`, the numbered problems, the honest
 exit, and each judge's pass rate from `<state dir>/goal-judge-history.tsv`
 (one line per counted verdict). Each judge prompt carries a review role
@@ -932,6 +934,14 @@ in the prompt.
 On the last allowed round, check `Next step` for missing verdicts.
 Once all judges report, run the overseer. The round can still pass.
 If the final scores fall short after the rulings, file the unmet findings as tasks.
+
+The first judge prompt saves the paths even without an owner file. Both
+prompts and the state token keep removed paths until the next goal.
+Both prompts require `judge-evidence.md` to identify the tested commit.
+Missing or stale evidence requires a fresh focused check.
+
+The hook requires a positive tool count in the harness's final `<usage>`
+note. An overseer report alone cannot establish the count.
 
 After the judges, one overseer Agent call per state must run, on a
 family other than the runner's, with the exact output of
@@ -1035,8 +1045,11 @@ such as "no checks are still running". A separate wait in the same reply
 `/goal` check holds off only while background work runs, so the block tells the
 agent to start one bounded background `sleep` that never calls GitHub. It blocks
 once per wait (`<session_id>.waitblocks`). A running background launch
-clears the count. A launch is finished when a task notice names it (in a `user`,
-`attachment` or `queue-operation` row), when TaskStop or KillShell stopped it, or
+clears the count for that wait. When the hook reads an old single-number
+counter, it saves the launch count even when it allows the Stop. The next
+launch starts a fresh wait and the old blocks still count toward the session
+limit of six. A launch is finished when a task notice names it (in a `user`,
+`attachment` or `queue-operation` row), when TaskStop, KillShell or KillBash stopped it, or
 after `RUN_GOAL_WAIT_MAX_AGE` seconds (default 7200) with neither. Bypass: `HOOK_BYPASS_GOAL_WAIT_NEEDS_BACKGROUND=1`.
 
 For closeout, `goal-retro-before-stop` reads only the latest `Goal result:`
@@ -1185,6 +1198,13 @@ Enable `no-git-add-all` to avoid staging another agent's edits in a shared
 checkout. The Bash hook blocks `git add` with `-A`, `--all`, `-u`, `--update`,
 or a path of `.`, `./`, or `:/`. It also blocks `git commit -a`, `-am`, and
 `--all`. Git options such as `-C` can precede the subcommand.
+
+A standalone `git add -A`, `git add --all`, `git add .` or `git add ./`
+can stage a scratch checkout. Its root must be inside `$TMPDIR` (default
+`/tmp`) or the session scratchpad. The hook checks the actual checkout,
+including a literal `git -C` path. It requires an independent Git directory
+and an empty remote list. Linked worktrees, compound commands and failed
+lookups keep the usual restrictions.
 
 A staging-all flag is allowed when every pathspec names a narrower target, such
 as `git add -A src/old-file.ts` (stages a deletion) or `git add -u docs/`.
@@ -1540,6 +1560,31 @@ watcher.
 Set `ALWAYS_ON_DIR` to an absolute user-owned directory. Set
 `ALWAYS_ON_PROJECTS` to a comma-separated list of project IDs. Keep the
 directory and stamps free of group and other-user write permission.
+
+An overlay can instead write `always-on-watch.json` in the user's
+`.config/agentbrew` directory. The hook reads a regular, user-owned file
+of at most 16 KiB with no group or other-user write permission.
+Environment variables override the directory, project list and cron age
+shown below, including empty values. The detector command is file-only.
+
+```json
+{
+  "ALWAYS_ON_DIR": "/var/run/example-watch",
+  "ALWAYS_ON_PROJECTS": "example-project,second-example",
+  "ALWAYS_ON_CRON_MAX_AGE": 2100
+}
+```
+
+The project stamp takes priority. Without a stamp, the hook can match
+the last folder name in the Stop event's absolute `cwd` against the list
+only if the file supplies the directory or project list. When both come
+from the environment, a stamp is required even if the file sets the age.
+To replace folder matching, add `"ALWAYS_ON_PROJECT_COMMAND": ["/opt/bin/watch-project"]`
+to the file. Use an absolute executable and optional fixed arguments.
+The hook appends the folder as one argument, without a shell. The detector
+must print one listed ID and exit successfully within one second.
+It receives no transcript or event on stdin. Failure allows Stop.
+
 For each enrolled session, use its native session ID as the filename
 prefix and these suffixes.
 
@@ -1551,7 +1596,8 @@ prefix and these suffixes.
 
 Write each stamp to a temporary file and rename it into place. Write a
 new watch stamp after confirming the watch. A cron stamp remains
-valid for `ALWAYS_ON_CRON_MAX_AGE` seconds, which defaults to 300. A PID
+valid for `ALWAYS_ON_CRON_MAX_AGE` seconds. The default of 2100 allows
+five minutes of delay on a 30-minute schedule. A PID
 stamp checks for a process at that PID. Refresh it if the watcher restarts.
 
 A wrap-up stamp, an explicit stop in the latest user text,
@@ -2228,6 +2274,25 @@ writes the check it runs to the file in `AGENTBREW_HOOK_PROGRESS`. The code is
 `agentbrew-hook` is one native binary that runs a hook. Its source is
 `rust/agentbrew-hook/`; it has no dependencies.
 
+`agentbrew-hook lazy-mcp <command> [args...]` relays newline-delimited MCP
+messages over stdio. On a cold start it saves successful initialization
+and tool discovery results under `$XDG_CACHE_HOME/agentbrew/mcp` (default
+`~/.cache/agentbrew/mcp`). Delete that directory to force fresh discovery.
+Each requested protocol version has its own file for the exact command
+and arguments, including the package version. If the cache is unavailable,
+the starter runs the server without caching.
+With `--npm-bin <name>` before the command, the starter resolves the pinned
+package and launches its executable directly. If lookup fails or takes
+more than three seconds, the starter uses the original command.
+
+On a hit, the starter answers initialization, ping and tool discovery.
+Notifications alone leave the server idle.
+The first other request starts the server, replays initialization and
+checks the tool list. A change triggers `notifications/tools/list_changed`.
+On input closure, termination or loss of the client process, the starter
+closes the server input and drains replies. After three seconds it sends
+SIGTERM to the server group. After another second it sends SIGKILL if needed.
+
 `agentbrew-hook run <id>` first asks the hook's [native front](#native-fronts)
 for a verdict. A front gives only the cheap allow and bypass verdicts, and
 the block of `retry-failed-before-stop`. For
@@ -2708,13 +2773,21 @@ It lists missing or different scripts, ignoring local edits to tracked
 source scripts. A difference alone cannot tell which copy is newer.
 
 Check that the listed source is a trusted checkout on current `main`.
-Run the printed repair command (`cd <source> && npm run build && node dist/cli.js sync`).
+Run the printed repair command (`cd '<source>' && npm run build && node dist/cli.js sync`).
+Keep the shell quotes so spaces and apostrophes in the path survive.
+To count warnings in saved sync output, run `grep -Fc '[stale-runtime]' sync.log`.
+Each warning has one marker, even when several scripts differ.
 It deploys the checkout's scripts to `~/.claude/codeassist/hooks-scripts/`.
 Sync leaves identical files in place. For a changed check, dispatcher or
 library file, it writes a temporary file beside the destination, sets its
 permissions and renames it into place. A running hook can finish reading
 the previous file.
-It leaves the pinned runtime in place. Update your launcher before using
+When sync writes scheduled jobs from a runtime copy, it uses the stable
+checkout's built CLI if available. Memory maintenance then reads hooks from
+that checkout. Without a built checkout, jobs keep the original CLI.
+Only the tool that created the copy should remove it.
+
+Sync leaves the pinned runtime in place. Update your launcher before using
 it again, or it can overwrite the repaired scripts.
 
 Sync looks for the source in `AGENTBREW_SOURCE_REPO`, `$DOTFILES_REPOS_DIR/agentbrew`,

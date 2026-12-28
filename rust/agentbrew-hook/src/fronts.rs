@@ -1011,6 +1011,9 @@ fn always_on_watch_stop(cx: &Cx) -> Step<Decision> {
         return Ok(vars.bypass("disabled"));
     }
     if cx.env("ALWAYS_ON_DIR")?.is_empty() || cx.env("ALWAYS_ON_PROJECTS")?.is_empty() {
+        if is_file(&format!("{}/.config/agentbrew/always-on-watch.json", cx.home()?)) {
+            return fallback();
+        }
         return Ok(vars.bypass("not enrolled"));
     }
     fallback()

@@ -7,7 +7,10 @@ export default defineConfig({
   test: {
     ...base.test,
     cacheDir: join(process.env.TMPDIR ?? "/tmp", "sync-binding-vitest-cache"),
-    experimental: { ...base.test?.experimental, fsModuleCachePath: join(process.env.TMPDIR ?? "/tmp", "sync-binding-module-cache") },
+    experimental: {
+      ...base.test?.experimental,
+      fsModuleCachePath: join(process.env.TMPDIR ?? "/tmp", "sync-binding-module-cache"),
+    },
     include: ["src/sync-selection-binding.prep.test.ts"],
     exclude: configDefaults.exclude,
   },

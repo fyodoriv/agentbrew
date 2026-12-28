@@ -79,7 +79,7 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === "string");
 }
 
-function getCatalogPins(): CatalogPin[] {
+export function catalogLaunchEntries(): CatalogMcpServer[] {
   const catalog = (() => {
     try {
       return loadCatalog();
@@ -89,7 +89,11 @@ function getCatalogPins(): CatalogPin[] {
     }
   })();
   if (!catalog || !Array.isArray(catalog.mcp_servers)) return [];
-  return pinsFromCatalog(catalog.mcp_servers);
+  return catalog.mcp_servers;
+}
+
+function getCatalogPins(): CatalogPin[] {
+  return pinsFromCatalog(catalogLaunchEntries());
 }
 
 /**
@@ -236,9 +240,9 @@ function pinArgs(args: string[], changes: LaunchPin[]): string[] {
 }
 
 /** Apply the same policy to desired launches before writing any client config. */
-export function pinCatalogLaunches(servers: McpServer[]): McpServer[] {
+export function pinCatalogLaunches(servers: McpServer[], entries = catalogLaunchEntries()): McpServer[] {
   if (servers.length === 0) return servers;
-  const pins = getCatalogPins();
+  const pins = pinsFromCatalog(entries);
   return servers.map((server) => {
     if (server.url || !isStringArray(server.args)) return server;
     const changes = findLaunchPins(server, pins);

@@ -1,4 +1,5 @@
 /** Plugin authoring tools — `plugin new`, `plugin test`, `plugin migrate` (#208 step 11). */
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import yaml from "js-yaml";
@@ -23,6 +24,19 @@ describe("plugin new", () => {
       expect(existsSync(join(dir, f))).toBe(true);
     }
     expect(testPlugin(dir)).toEqual([]);
+  });
+
+  it("stops the release check when plugin test fails", () => {
+    const dir = scratch();
+    scaffoldPlugin(dir, "example");
+    writeFileSync(join(dir, "agentbrew"), '#!/bin/sh\necho "$@"\nexit 1\n', { mode: 0o755 });
+    const result = spawnSync("/bin/sh", ["check-release.sh"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { PATH: dir },
+    });
+    expect(result.stdout.trim()).toBe("plugin test .");
+    expect(result.status).toBe(1);
   });
 
   it("refuses a non-empty directory and a bad name", () => {

@@ -50,6 +50,12 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm ci
+      - name: Check lazy MCP shutdown, protocol isolation and fallbacks
+        run: node rust/agentbrew-hook/tests/lazy-regressions.mjs rust/agentbrew-hook/target/debug/agentbrew-hook
+      - name: Check lazy MCP lifecycle and idle RSS
+        run: node rust/agentbrew-hook/tests/lazy-mcp.mjs rust/agentbrew-hook/target/debug/agentbrew-hook
+      - name: Check catalog launch selection
+        run: npx vitest run src/mcp/lazy-launch.test.ts
       - name: Each native front gives its script's result on every hook fixture event
         run: HOOK_FIXTURES_NATIVE=rust/agentbrew-hook/target/debug/agentbrew-hook bash scripts/run-hook-fixtures.sh
       - name: Build the Linux release archive

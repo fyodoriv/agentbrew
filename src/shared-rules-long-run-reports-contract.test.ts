@@ -62,6 +62,18 @@ describe("long-run reports end as a published Artifact", () => {
     expect(rule).toMatch(/private local HTML report, share its path, and state the output limitation/);
   });
 
+  it("shared rules: a shared page is rewritten at its link with a change list (#1357)", () => {
+    expect(section(sharedRules, "Long-run reports")).toMatch(
+      /One topic keeps one page, also after a few people have it: rewrite it at the same link and add a short change list, never update blocks\./,
+    );
+  });
+
+  it("shared rules: sections stay open where a person must act (#911)", () => {
+    expect(section(sharedRules, "Communication")).toMatch(
+      /Keep collapsible sections open, above all where a person must act\. A judge fails one closed without a reason\./,
+    );
+  });
+
   it("run-goal: the final report is an Artifact and blockers are explained in full", () => {
     expect(section(runGoal, "Final report")).toMatch(/as an Artifact/);
     expect(section(runGoal, "Final report")).toMatch(/Dashboard Artifact/);

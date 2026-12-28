@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getStatePath, invalidateState } from "../state.js";
@@ -36,6 +36,20 @@ describe("agentbrew config", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("reports an unreadable machine policy in one line", async () => {
+    const file = `${process.env.HOME}/publish.conf`;
+    mkdirSync(file);
+    try {
+      const { out, err, exitCode } = await run("config");
+      expect(exitCode).toBe(1);
+      expect(out).toBe("");
+      expect(err.trim().split("\n")).toHaveLength(1);
+      expect(err).toContain(file);
+    } finally {
+      rmSync(file, { recursive: true });
+    }
   });
 
   it("shows every setting with its value, source, and allowed values", async () => {

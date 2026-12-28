@@ -59,7 +59,7 @@ run_hook() {
     '{session_id:$sid,hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$cwd,tool_input:{command:$cmd}}')"
   printf '%s' "$input" |
     env -u AGENT_PUBLIC_WRITE_APPROVAL -u CLAUDE_PROJECT_DIR HOME="$EMPTY_HOME" \
-      AGENT_GH_ALLOWLIST_FILE="$TMP_ROOT/no-allowlist.txt" "$@" bash "$SCRIPT" >/dev/null 2>&1 || rc=$?
+      AGENT_GH_ALLOWLIST_FILE="$TMP_ROOT/no-allowlist.txt" "$@" bash "$SCRIPT" >/dev/null 2>"$TMP_ROOT/verdict" || rc=$?
   echo "$rc"
 }
 
@@ -215,6 +215,12 @@ assert_exit_code "blank settings lines" 0 "$(run_hook 'git push origin topic')"
 mv "$TMP_ROOT/initial" "$policy"
 
 for cmd in 'git status' 'git push origin topic' 'git commit -m "gh pr create -R locked/app"' \
+  'gh api -X PATCH user -f name=example' 'gh api -X PUT /user/following/example' \
+  'gh repo edit --description locked/app me/app' \
+  'gh pr comment -b https://github.com/locked/app/pull/1 3' \
+  'gh pr comment -b "note & gh pr create -R locked/app" 3' \
+  'if gh pr view -R locked/app; then git status 2>&1; fi' \
+  'for item in a b; do gh pr ls -R locked/app; done' \
   'gh pr ls -R locked/app' 'gh issue ls -R team/app' \
   'gh api graphql -f query="query Pulls { viewer { login } }"' \
   'cd fork && gh api graphql -f "query={ viewer { login } }"' \
@@ -226,6 +232,21 @@ for cmd in 'git status' 'git push origin topic' 'git commit -m "gh pr create -R 
   assert_exit_code "$cmd" 0 "$(run_hook "$cmd")"
 done
 for cmd in 'gh pr create -R locked/app' 'gh -R locked/app pr merge 2' \
+  'gh repo edit --description "sample project" locked/app' \
+  'gh repo delete --yes locked/app' 'gh repo delete --yes https://github.com/locked/app' \
+  'gh pr merge --squash --subject "sample" https://github.com/locked/app/pull/1' \
+  'gh pr comment --body=sample https://github.com/locked/app/pull/1' \
+  'gh issue comment -b sample https://github.com/team/app/issues/2' \
+  'gh pr close --comment sample -- https://github.com/locked/app/pull/1' \
+  'for item in a b; do gh pr create -R locked/app; done' \
+  'while gh pr merge 2 -R locked/app; do echo next; done' \
+  'until true; do git -C sub commit -m test; done' \
+  'if gh pr create -R locked/app; then echo done; fi' \
+  'if true; then gh pr merge 2 -R locked/app; fi' \
+  'if false; then true; else gh pr create -R locked/app; fi' \
+  '{ gh pr create -R locked/app; }' '(gh pr create -R locked/app)' \
+  'git status & gh pr create -R locked/app' \
+  'cd sub && gh api graphql -F query=@document.graphql' \
   'gh pr -R locked/app close 1' 'export GH_REPO=team/app && gh pr comment 3' \
   'cd ask && gh issue create -R me/app' 'git -C ask commit -m test' \
   'gh api --method=PATCH /repos/locked/app/issues/1' \
@@ -258,6 +279,9 @@ assert_exit_code "same session" 0 "$(run_hook 'GH_REPO=team/app gh issue create'
 assert_exit_code "issue-only still wins" 2 "$(run_hook 'cd ask && gh pr merge 2 -R locked/app')"
 SESSION=next
 assert_exit_code "other session" 2 "$(run_hook 'gh pr comment 1 -R team/app')"
+printf '%s\n' 'invalid' > "$policy"
+assert_exit_code "invalid policy" 2 "$(run_hook 'git push origin topic')"
+assert_exit_code "diagnostic names policy file" 0 "$(grep -Fq "$policy" "$TMP_ROOT/verdict"; echo $?)"
 
 echo ""
 echo "no-cross-workspace-publish.sh: $PASS passed, $FAIL failed"

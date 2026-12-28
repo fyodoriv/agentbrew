@@ -1386,6 +1386,47 @@ describe("syncMcpServers — bridgeStateMcpToMcpm", () => {
     expect(manifest.mcpmBridgeFailed).toBeUndefined();
   });
 
+  it("records only the client that failed when another one accepted the server", async () => {
+    mockReadFileSync.mockReturnValue("{}");
+    mockDelegateMcpClientEdit.mockReturnValue({
+      ok: false,
+      carveOuts: [],
+      perClient: [
+        { client: "claude-code", ok: true },
+        { client: "gemini-cli", ok: false },
+      ],
+    } as never);
+    mockLoadState.mockReturnValue({
+      agents: [
+        { name: "claude-code", detected: true, skillsDir: "x", mcpConfig: "~/.claude.json" },
+        { name: "gemini-cli", detected: true, skillsDir: "x", mcpConfig: "~/.gemini/settings.json" },
+      ],
+      sources: [],
+      mcpServers: [makeServer({ name: "time" })],
+      catalogVersion: "0.1.0",
+    });
+    const manifest: Manifest = { hashes: {} };
+
+    await syncMcpServers(undefined, { manifest });
+
+    expect(manifest.mcpmBridgeFailed).toEqual([{ server: "time", clients: ["gemini-cli"] }]);
+  });
+
+  it("drops an old failure record once every client reaches the server", async () => {
+    mockLoadState.mockReturnValue({
+      agents: [{ name: "claude-code", detected: true, skillsDir: "x", mcpConfig: "~/.claude.json" }],
+      sources: [],
+      mcpServers: [makeServer({ name: "time" })],
+      catalogVersion: "0.1.0",
+    });
+    const manifest: Manifest = { hashes: {}, mcpmBridgeFailed: [{ server: "time", clients: ["claude-code"] }] };
+
+    await syncMcpServers(undefined, { manifest });
+
+    expect(mockDelegateMcpClientEdit).not.toHaveBeenCalled();
+    expect(manifest.mcpmBridgeFailed).toBeUndefined();
+  });
+
   it("registers exact state definitions and edits clients when claude-code is detected", async () => {
     mockMcpServerConfigEquals.mockReturnValueOnce(false).mockReturnValueOnce(false);
     mockLoadState.mockReturnValue({

@@ -9,7 +9,7 @@ import { getSourceCacheDir } from "../catalog/index-source.js";
 import { errorMessage } from "../core/errors.js";
 import { logSkipped } from "../core/logger.js";
 import { userSchedulersTargetThisHome } from "../core/user-scheduler.js";
-import { loadManifest } from "../manifest.js";
+import { loadManifest, type Manifest } from "../manifest.js";
 import { activePlugins } from "../plugins/contributions.js";
 import { autoRepairOptedOut } from "../settings.js";
 import { invalidateState, loadState } from "../state.js";
@@ -48,7 +48,9 @@ function getConfigDir(): string {
 const LOG_MAX_BYTES = 1_048_576; // 1 MB
 const LOG_KEEP_LINES = 500;
 const NOTIFY_TIMEOUT_MS = 5_000;
-const SYNC_TIMEOUT_MS = 30_000;
+// Above the limits of the single steps (60 s each, several in a row), so the
+// watcher does not stop a sync in the middle of its writes.
+const SYNC_TIMEOUT_MS = 600_000;
 const FILE_WRITE_STABILITY_MS = 500;
 const DEBOUNCE_DELAY_MS = 2_000;
 
@@ -136,9 +138,19 @@ function syncWatchRoots(configDir: string): string[] {
   return [...new Set([configDir, ...directories].map((path) => resolve(expandHome(path))))];
 }
 
+/** A damaged manifest stops each sync with its own message; it must not stop the watcher. */
+function watcherManifest(): Manifest {
+  try {
+    return loadManifest();
+  } catch (e) {
+    log(errorMessage(e));
+    return { hashes: {} };
+  }
+}
+
 /** Sync-owned files cannot be inputs: writing them must not start another run. */
 function ownedCanonicalPaths(configDir: string): Set<string> {
-  const manifest = loadManifest();
+  const manifest = watcherManifest();
   return new Set(
     Object.keys(manifest.hashes).filter(
       (path) => dirname(path) === join(configDir, "commands") && isUnchangedOwnedCommand(path, manifest),
@@ -149,7 +161,7 @@ function ownedCanonicalPaths(configDir: string): Set<string> {
 function generatedSyncPath(configDir: string, path: string, event: string, knownMirrors: Set<string>): boolean {
   const absolute = resolve(path);
   if (dirname(absolute) === join(configDir, "commands")) {
-    if (isUnchangedOwnedCommand(absolute, loadManifest())) return true;
+    if (isUnchangedOwnedCommand(absolute, watcherManifest())) return true;
     if (event === "unlink" && knownMirrors.has(absolute) && !existsSync(absolute)) return true;
   }
   const part = relative(configDir, resolve(path)).split(/[\\/]/)[0];

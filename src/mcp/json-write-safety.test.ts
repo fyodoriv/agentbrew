@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import type { AgentConfig } from "../types.js";
+import { parseJsonc } from "../utils.js";
+import { JsonAdapter } from "./adapters.js";
 import { sweepOneJsonConfigForCatalogPins } from "./catalog-pin-sweep.js";
 import { repairOneMcpConfig } from "./endpoint-repair.js";
 import { reconcileIntersectionClientEntries, sweepMcpmHygiene } from "./mcpm-hygiene.js";
@@ -63,6 +65,68 @@ it("mcpm reconciliation skips an unreadable client instead of treating it as emp
     expect(reconcileIntersectionClientEntries([agent], [agent.name], [server], { prune: true })).toEqual(new Set());
     expect(readFileSync(path)).toEqual(malformed);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(path));
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+const commented = `// Servers on this computer
+{
+  "mcpServers": {
+    "kept": { "command": "kept" }, // why this one stays
+    // why the next one is here
+    "old": {
+      "command": "old"
+    } /* note at the end */
+  }
+}
+`;
+const comments = [
+  "// Servers on this computer",
+  "// why this one stays",
+  "// why the next one is here",
+  "/* note at the end */",
+];
+
+it.each<[string, Record<string, Record<string, unknown>>]>([
+  ["adds", { kept: { command: "kept" }, old: { command: "old" }, added: { command: "new" } }],
+  ["changes", { kept: { command: "changed" }, old: { command: "old" } }],
+  ["removes the last", { kept: { command: "kept" } }],
+  ["removes the first", { old: { command: "old" } }],
+  ["removes every", {}],
+])("a sync that %s server keeps every comment (#3051)", (_name, entries) => {
+  const path = join(homedir(), "commented.json");
+  writeFileSync(path, commented);
+
+  new JsonAdapter().writeEntries(path, entries, mcpKey);
+
+  const text = readFileSync(path, "utf-8");
+  for (const comment of comments) expect(text).toContain(comment);
+  expect(parseJsonc(text)).toEqual({ mcpServers: entries });
+});
+
+it("a first server goes into an empty block without removing its comment (#3051)", () => {
+  const path = join(homedir(), "empty-block.json");
+  writeFileSync(path, '{\n  "mcpServers": {\n    // add servers here\n  }\n}\n');
+
+  new JsonAdapter().writeEntries(path, { added: { command: "new" } }, mcpKey);
+
+  const text = readFileSync(path, "utf-8");
+  expect(text).toContain("// add servers here");
+  expect(parseJsonc(text)).toEqual({ mcpServers: { added: { command: "new" } } });
+});
+
+it("saves a copy and names it when a comment cannot stay (#3051)", () => {
+  const path = join(homedir(), "inside.json");
+  const original =
+    '{\n  "mcpServers": {\n    "old": {\n      // token comes from the keychain\n      "command": "old"\n    }\n  }\n}\n';
+  writeFileSync(path, original);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    new JsonAdapter().writeEntries(path, {}, mcpKey);
+
+    expect(readFileSync(`${path}.before-sync`, "utf-8")).toBe(original);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${path}.before-sync`));
   } finally {
     warn.mockRestore();
   }

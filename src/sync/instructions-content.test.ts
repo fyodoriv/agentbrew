@@ -304,6 +304,19 @@ describe("mergeInstructionsWithManagedSection", () => {
       expect(mergeInstructionsWithManagedSection("Template content", result)).toBe(result);
     });
 
+    it("keeps the notes written below a legacy unmarked template (#3051)", () => {
+      const existing = "Template content\n\nMy note below the template\n";
+      const result = mergeInstructionsWithManagedSection("Template content", existing);
+      expect(result).toContain("<!-- agentbrew:instructions:end -->\n\nMy note below the template");
+      expect(result.split("Template content")).toHaveLength(2);
+      expect(mergeInstructionsWithManagedSection("Template content", result)).toBe(result);
+    });
+
+    it("keeps a line that only begins like the template (#3051)", () => {
+      const result = mergeInstructionsWithManagedSection("Use tabs", "Use tabs in Makefiles only\n");
+      expect(result).toContain("\nUse tabs in Makefiles only");
+    });
+
     it("keeps the notes when a legacy unmarked template is replaced", () => {
       const existing = `Template content\n\n${managed}`;
       const result = mergeInstructionsWithManagedSection("Template content", existing + notes);

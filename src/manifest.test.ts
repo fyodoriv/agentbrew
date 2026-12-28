@@ -1,6 +1,6 @@
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockWriteFileAtomic, mockLogSkipped } = vi.hoisted(() => ({
@@ -23,7 +23,7 @@ vi.mock("./core/logger.js", () => ({
 }));
 
 import type { Manifest } from "./manifest.js";
-import { contentHash, removeFromManifest, saveManifest, writeIfChanged } from "./manifest.js";
+import { contentHash, loadManifest, removeFromManifest, saveManifest, writeIfChanged } from "./manifest.js";
 
 let testDir: string;
 
@@ -189,5 +189,30 @@ describe("writeIfChanged error paths", () => {
 
     expect(written).toBe(true);
     expect(mockLogSkipped).toHaveBeenCalledWith("manifest/readExisting", expect.any(Error));
+  });
+});
+
+describe("the records survive a damaged or stopped sync (#3051)", () => {
+  const stored = join(homedir(), ".config", "agentbrew", "manifest.json");
+
+  it("stops on a damaged manifest and leaves it unchanged", () => {
+    mkdirSync(dirname(stored), { recursive: true });
+    const wrongHashes = ['{"hashes":[]}', '{"hashes":null}', '{"hashes":"x"}', '{"hashes":{"/a":1}}'];
+    for (const damaged of ['{"hashes": {"a"', "", "null", "[]", ...wrongHashes]) {
+      writeFileSync(stored, damaged);
+      expect(() => loadManifest()).toThrow(stored);
+      expect(readFileSync(stored, "utf-8")).toBe(damaged);
+    }
+    rmSync(stored);
+  });
+
+  it("records each hash on disk with its file, before the final save", () => {
+    saveManifest({ hashes: { "/other": "kept" } });
+    const path = join(testDir, "written.md");
+
+    writeIfChanged(path, "deployed", { hashes: {} });
+
+    expect(loadManifest().hashes).toMatchObject({ "/other": "kept", [path]: contentHash("deployed") });
+    rmSync(stored);
   });
 });

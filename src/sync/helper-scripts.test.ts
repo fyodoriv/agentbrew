@@ -184,11 +184,7 @@ describe("shipped helper scripts", () => {
     const referenced = [...referencedScripts()].sort();
 
     expect(referenced).toEqual(
-      expect.arrayContaining([
-        "competitor-spot-check.sh",
-        "load-project-context.sh",
-        "verify-vision-trace.sh",
-      ]),
+      expect.arrayContaining(["competitor-spot-check.sh", "load-project-context.sh", "verify-vision-trace.sh"]),
     );
     expect(referenced.filter((name) => !(name in HELPER_SCRIPT_SOURCES))).toEqual([]);
   });

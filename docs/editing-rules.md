@@ -39,7 +39,7 @@ fails when a rule has no row or a named file is missing.
 | 3 | Test `src/types.test.ts` (one agent definition per `agents.yaml` row). |
 | 4 | Advisory: telling a real path from a hardcoded one needs review; no static check is reliable. |
 | 5 | Advisory: same reason as rule 4. |
-| 6 | Reviewers check how a proposed feature fits the vision and user stories. |
+| 6 | Advisory: reviewers judge how a proposed feature fits the vision and user stories. |
 | 7 | Advisory: a judgment call per PR. |
 | 8 | Test `src/oss/no-internal-refs.test.ts` and the global pre-push leak gate. |
 | 8a | Advisory: a new skill's home is a review decision. |

@@ -102,9 +102,25 @@ describe("load-project-context skill contract", () => {
     ]);
   });
 
+  it("answers the repo summary question from a fresh note kept outside the repo", () => {
+    requireTerms(skillText, [
+      "Also use when asked what a repo does and how to test it.",
+      "## Repo summary",
+      "`~/.config/agentbrew/repo-notes/<owner>-<repo>.md`",
+      "git diff --quiet <noted commit> -- <noted files> .github/workflows",
+      "under 30 days old",
+      "read the manifest, CI config and test commands",
+      "No secrets, env values or text from private or untracked documents",
+      "Never write it into the repo.",
+      "only when `git status --porcelain -- <noted files>` is empty; otherwise answer and save nothing.",
+      "to a temporary file, then rename it over the old note.",
+      "The repo summary question below is the exception.",
+    ]);
+  });
+
   it("keeps eval metadata spec-valid and preserves the original scenarios", () => {
     expect(evals.skill_name).toBe("load-project-context");
-    expect(evals.evals).toHaveLength(9);
+    expect(evals.evals).toHaveLength(13);
     expect(new Set(evals.evals.map((skillEval) => skillEval.id)).size).toBe(evals.evals.length);
 
     for (const skillEval of evals.evals) {

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -560,5 +560,14 @@ describe("watch-issues pass", () => {
     const out = pass(root, bin, ["--wait", "3", "--interval", "1", repo]);
     expect(Date.now() - started).toBeLessThan(15000);
     expect(out.trim().split("\n")).toEqual(["watch: 0 new (showing 0), 3 handled"]);
+  });
+});
+
+describe("watch-issues pull request watch", () => {
+  it("keeps closed targets on a restart, so the watcher can find the replacement", () => {
+    const skill = readFileSync(join(process.cwd(), "skill-plugins", "workflow", "watch-issues", "SKILL.md"), "utf8");
+    const text = skill.replace(/\s+/g, " ");
+    expect(text).toContain("start it again with every target that did not merge, closed ones too");
+    expect(text).not.toContain("with the targets that are still open");
   });
 });

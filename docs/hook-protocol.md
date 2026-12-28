@@ -174,8 +174,9 @@ On the `chat`, `slack` and `claude_ai_Slack` MCP servers, it checks tools such a
 `update_draft` and `draft_message`.
 Other matched MCP calls can only warn.
 
-Only a status report with a matching active work check blocks the call
-with exit 2. Timing advice, wording advice and checker errors let the call proceed.
+A status report with a matching active work check or a missing required
+mention blocks the call with exit 2. Timing advice, wording advice and
+checker errors let the call proceed.
 The caller sees the word or sentence to review. The decision log records
 only a fixed reason. The shell limits below still apply.
 
@@ -194,6 +195,24 @@ For example, write “I'll post after the tests pass” or “We will update by 
 The check recognizes first-person promises with “will” or “’ll”.
 It accepts dates, times, durations such as “within two hours” and triggers
 that start with “when”, “once”, “if” or “after”.
+
+### Require a mention for a chat recipient
+
+Set `AGENTBREW_DRAFT_MENTIONS` in the hook environment. It applies to
+every draft in the session that inherits this setting.
+List only people who must receive a notification. Use local values for names
+and IDs. The CLI and MCP use the same tool keys.
+
+```json
+{"slack":{"format":"<@{id}>","notify":{"Sam":"u1"}}}
+```
+
+The judge holds “Sam, please review” until the draft includes `<@u1>`.
+It matches whole names without regard to case. It ignores quoted lines,
+code, links, addresses, package paths and tags when looking for names.
+An invalid mention setting gives advice only after the status check.
+A matching active work check still blocks the call.
+Set a separate `chat` entry for another format such as `@[{id}]`. A tool without a format skips this check.
 
 ### Hold a status report while work runs
 
@@ -1679,7 +1698,8 @@ exit. A second watcher cannot overwrite a live session receipt. The next
 watch in that session can reuse the unlocked file.
 
 See `hooks/checks/always-on-watch-stop.test.sh` and
-`hooks/lib/ci-watch-targets.test.sh` for the covered cases.
+`hooks/lib/ci-watch-targets.test.sh` for the covered cases. The watcher fixture sets
+its own HOME and DOTFILES_DIR so endpoint wrappers cannot call GitHub.
 
 ## Check closeout before Stop
 

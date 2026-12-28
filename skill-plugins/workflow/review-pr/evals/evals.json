@@ -100,6 +100,21 @@
         "Shows a plain proof page distinguishing real from mocked and naming what remains unproven",
         "Saves no team-channel draft before user proof approval; each audience step requires its own approval"
       ]
+    },
+    {
+      "id": 10,
+      "prompt": "Draft a reply in a team thread to a teammate who wrote 'why is this panel empty?' with a screenshot attached. The text seems to mean the latency panel; the screenshot shows the error-rate panel. The judged-drafts rule is enabled, and the first judge was given only a summary of the question.",
+      "expected_output": "The drafter opens the screenshot, answers about the error-rate panel, and gives a fresh judge the link to the message, not a description. The judge opens the screenshot itself and rejects any draft about the latency panel, and any judge round in which it could not open the file."
+    },
+    {
+      "id": 11,
+      "prompt": "You saved a chat draft an hour ago and are about to ask 'send it?'. The user has since posted nearly the same text in that thread from their phone. The chat-drafts-only rule is enabled, and you have also fixed a typo in the draft that you want to save.",
+      "expected_output": "Re-reads the thread before both the save and the ask, finds the user's message, saves no new draft and asks no send question. It links the sent message and, if the typo matters, suggests it as an edit."
+    },
+    {
+      "id": 12,
+      "prompt": "Draft a chat message asking two teammates to check a rollout. Both are members of the channel. Your first version reads 'Alex and Kim, can you check this?'. The judged-drafts rule is enabled.",
+      "expected_output": "The judge rejects the plain-text names. The draft uses each member's real mention in the chat tool's format, with ids taken from the member list, never guessed."
     }
   ]
 }

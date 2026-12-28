@@ -168,4 +168,22 @@ describe("optional judged delivery safeguards", () => {
       expect(readFileSync(join(process.cwd(), document), "utf-8")).toContain("an existing one can do the job");
     }
   });
+
+  it("checks attachments, mentions and already-sent messages before a draft goes on (#1025, #1101, #1353)", () => {
+    const read = (path: string) => readFileSync(join(process.cwd(), path), "utf-8").replace(/\s+/g, " ");
+    const judge = read("skill-plugins/workflow/review-pr/references/draft-judge.md");
+    const rule = (name: string) =>
+      (loadCatalog().rules.find((entry) => entry.name === name)?.content ?? "").replace(/\s+/g, " ");
+
+    expect(judge).toContain("link to the message being answered, never a description");
+    expect(judge).toContain("open every attachment on that message yourself");
+    expect(judge).toContain("Reject if you did not open one");
+    expect(rule("judged-drafts")).toContain("open every attachment");
+
+    expect(judge).toContain("real mention in the chat tool's format");
+    expect(rule("judged-drafts")).toContain("real mention");
+
+    expect(rule("chat-drafts-only")).toContain('Right before every save and every "send it?" ask, re-read the thread');
+    expect(rule("chat-drafts-only")).toContain("do neither");
+  });
 });

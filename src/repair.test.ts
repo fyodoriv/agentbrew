@@ -81,6 +81,10 @@ vi.mock("./skills/validate.js", () => ({
   validateAllSkills: vi.fn(() => ({ total: 0, valid: 0, withErrors: 0, withWarnings: 0, results: [] })),
 }));
 
+vi.mock("./cli-build-health.js", () => ({
+  checkCliBuildDrift: vi.fn(() => []),
+}));
+
 vi.mock("./drift-checks/launchagent-path.js", () => ({
   checkLaunchAgentPathDrift: vi.fn(() => []),
 }));
@@ -116,6 +120,7 @@ vi.mock("./core/events.js", () => ({
   storyForModule: vi.fn(() => "US08"),
 }));
 
+import { checkCliBuildDrift } from "./cli-build-health.js";
 import { saveSyncErrors } from "./core/errors.js";
 import { recordEvent } from "./core/events.js";
 import {
@@ -237,6 +242,65 @@ describe("fix", () => {
     const output = vi.mocked(console.log).mock.calls.flat().join(" ");
     expect(output).not.toMatch(/Fixed |All drift resolved|sync --only commands/);
     expect(process.exitCode).toBe(1);
+  });
+
+  it.each([
+    "mcp-stale",
+    "claude-plugin",
+  ] as const)("does not say all drift is resolved while a %s finding stays (#3112)", async (type) => {
+    const left = { agent: "kiro", type, detail: `fixture ${type} finding` };
+    mockLoadState.mockReturnValue(makeState() as never);
+    mockCollectDrift.mockReturnValueOnce([]).mockReturnValueOnce([left]);
+
+    await fix();
+
+    expect(vi.mocked(console.log).mock.calls.join("\n")).not.toContain("All drift resolved");
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(left.detail));
+    expect(mockSaveRepairLog).toHaveBeenCalledWith([]);
+  });
+
+  it("does not say all drift is resolved while the CLI build is stale (#3112)", async () => {
+    const stale = { agent: "agentbrew", type: "cli-build", detail: "fixture build is stale" } as const;
+    mockLoadState.mockReturnValue(makeState() as never);
+    vi.mocked(checkCliBuildDrift).mockReturnValueOnce([stale]);
+
+    await fix();
+
+    expect(vi.mocked(console.log).mock.calls.join("\n")).not.toContain("All drift resolved");
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(stale.detail));
+  });
+
+  it("saves the error of a heal pass that throws (#3112)", async () => {
+    mockLoadState.mockReturnValue(makeState() as never);
+    vi.mocked(runMcpHealCycle).mockRejectedValueOnce(new Error("fixture heal failed"));
+    process.exitCode = undefined;
+
+    await fix();
+
+    const [collector] = vi.mocked(saveSyncErrors).mock.calls[0] ?? [];
+    expect(collector?.errors.map((error) => (error as { module?: string }).module)).toEqual(["mcp-heal"]);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("saves the error of a LaunchAgent repair that throws (#3112)", async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    try {
+      mockLoadState.mockReturnValue(makeState() as never);
+      vi.mocked(checkLaunchAgentPathDrift).mockReturnValueOnce([
+        { agent: "agentbrew", type: "launchagent", detail: "fixture job uses an old Node" },
+      ]);
+      // The first call is the check before the repair; the next one decides whether to repair.
+      mockCollectDrift.mockReturnValueOnce([]).mockReturnValueOnce([]);
+      vi.mocked(repairAgentbrewLaunchAgentPaths).mockRejectedValueOnce(new Error("fixture plist is read-only"));
+
+      await fix();
+
+      const [collector] = vi.mocked(saveSyncErrors).mock.calls[0] ?? [];
+      expect(collector?.errors.map((error) => (error as { module?: string }).module)).toEqual(["launchagent"]);
+    } finally {
+      Object.defineProperty(process, "platform", { value: originalPlatform });
+    }
   });
 
   it("fails the scheduler exit when a repairable native command remains", async () => {

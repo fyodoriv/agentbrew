@@ -1,8 +1,10 @@
 import { join } from "node:path";
 import chalk from "chalk";
+import { checkCliBuildDrift } from "./cli-build-health.js";
 import {
   AgentBrewError,
   errorMessage,
+  hideHomeFolder,
   loadSyncErrors,
   SyncError,
   SyncErrorCollector,
@@ -13,8 +15,9 @@ import { repairGain } from "./core/gains.js";
 import { logSkipped } from "./core/logger.js";
 import type { DriftItem } from "./drift.js";
 import { collectDrift, formatDriftSummary } from "./drift.js";
+import { classifyEnvHygiene } from "./drift-checks/env.js";
 import { checkLaunchAgentPathDrift } from "./drift-checks/launchagent-path.js";
-import { AUTO_FIXABLE_TYPES, driftFix } from "./drift-fixes.js";
+import { AUTO_FIXABLE_TYPES, driftFix, USER_ADDITION_TYPES } from "./drift-fixes.js";
 import { runMcpHealCycle } from "./mcp/heal-cycle.js";
 import { maybeScheduledShare } from "./metrics/weekly.js";
 import { snapshotAgentConfigs } from "./ops.js";
@@ -89,9 +92,24 @@ function verifiedRepairs(
   };
 }
 
-function reportRemainingDrift(remainingItems: DriftItem[], driftBefore: DriftItem[] = [], unknown = false): void {
+/** Findings no repair step handles. `status --ci` fails on them, so the last lines name them. */
+function reportManualDrift(items: DriftItem[]): void {
+  if (items.length === 0) return;
+  const verb = items.length === 1 ? "needs" : "need";
+  console.log(chalk.yellow(`\n${items.length} more issue(s) ${verb} your attention:\n`));
+  for (const item of items) {
+    console.error(`  ${ICON_ERROR} ${item.agent} [${item.type}] — ${item.detail} — fix: ${driftFix(item)}`);
+  }
+  console.log();
+}
+
+function reportStepErrors(errors: SyncErrorCollector): void {
+  for (const error of errors.errors) console.error(chalk.red(`✗ ${hideHomeFolder(error.message)}`));
+}
+
+function reportRemainingDrift(remainingItems: DriftItem[], driftBefore: DriftItem[] = [], open = false): void {
   if (remainingItems.length === 0) {
-    if (!unknown) console.log(ICON_SUCCESS + chalk.bold(" All drift resolved.\n"));
+    if (!open) console.log(ICON_SUCCESS + chalk.bold(" All drift resolved.\n"));
     return;
   }
   reportUnfixableDrift(remainingItems, driftBefore);
@@ -170,6 +188,21 @@ async function repairSkills(errors: SyncErrorCollector): Promise<void> {
   }
 }
 
+/** The drift after the repair: what a repair step owns, and what else `status --ci` fails on. */
+function recheckDrift(unknownJobs: string[]): { remainingItems: DriftItem[]; manualItems: DriftItem[] } {
+  const found = collectDrift({ unknownJobs, envHygiene: classifyEnvHygiene().drift });
+  const remainingItems = found.filter(
+    // Not repairable by sync, but the person must still hear of these two.
+    (d) => AUTO_FIXABLE_TYPES.has(d.type) || d.type === "commands-merge" || d.type === "memory-launchagent",
+  );
+  // No repair count includes these, but they are not "resolved".
+  const manualItems = [
+    ...found.filter((d) => !remainingItems.includes(d) && !USER_ADDITION_TYPES.has(d.type)),
+    ...checkCliBuildDrift(),
+  ];
+  return { remainingItems, manualItems };
+}
+
 async function runFix(started: number): Promise<void> {
   const state = requireState();
   if (!state) return;
@@ -231,26 +264,16 @@ async function runFix(started: number): Promise<void> {
   let unloaded: string[] = [];
   if (process.platform === "darwin" && checkLaunchAgentPathDrift().length > 0) {
     await step("launchagent", async () => {
-      try {
-        // The check job itself only when the user wants it; the other agentbrew jobs always.
-        if (!autoRepairOptedOut(state)) await installLaunchAgent();
-        const { failed } = await repairAgentbrewLaunchAgentPaths();
-        unloaded = failed.map((f) => f.plist);
-        for (const { plist, reason } of failed) {
-          repairErrors.add(new SyncError("launchagent", `${plist}: ${reason}`));
-        }
-      } catch (e) {
-        logSkipped("repair/installLaunchAgent", e);
+      // The check job itself only when the user wants it; the other agentbrew jobs always.
+      if (!autoRepairOptedOut(state)) await installLaunchAgent();
+      const { failed } = await repairAgentbrewLaunchAgentPaths();
+      unloaded = failed.map((f) => f.plist);
+      for (const { plist, reason } of failed) {
+        repairErrors.add(new SyncError("launchagent", `${plist}: ${reason}`));
       }
     });
   }
-  await step("mcp-heal", async () => {
-    try {
-      await runMcpHealCycle();
-    } catch (e) {
-      logSkipped("repair/runMcpHealCycle", e);
-    }
-  });
+  await step("mcp-heal", () => runMcpHealCycle());
   // Replace the saved errors only for the modules this run repaired.
   if (repairErrors.hasErrors || loadSyncErrors()?.errors?.some((e) => e.module && steps.includes(e.module))) {
     saveSyncErrors(repairErrors, steps);
@@ -259,10 +282,7 @@ async function runFix(started: number): Promise<void> {
   // Re-check with the same list as `driftBefore`. A second list here once called
   // the drift it left out "fixed" on every run.
   const unknownJobs: string[] = [];
-  const remainingItems = collectDrift({ unknownJobs }).filter(
-    // Not repairable by sync, but the person must still hear of these two.
-    (d) => AUTO_FIXABLE_TYPES.has(d.type) || d.type === "commands-merge" || d.type === "memory-launchagent",
-  );
+  const { remainingItems, manualItems } = recheckDrift(unknownJobs);
 
   // Log what was repaired (drift that existed before but not after)
   const remainingKeys = new Set(remainingItems.map((d) => `${d.agent}:${d.type}:${d.detail}`));
@@ -295,10 +315,10 @@ async function runFix(started: number): Promise<void> {
     console.log();
   }
 
-  if (remainingItems.length > 0 || !repairErrors.hasErrors) {
-    reportRemainingDrift(remainingItems, driftBefore, unknownJobs.length > 0);
-  }
-  for (const error of repairErrors.errors) console.error(chalk.red(`✗ ${error.message}`));
+  const open = unknownJobs.length > 0 || manualItems.length > 0;
+  if (remainingItems.length > 0 || !repairErrors.hasErrors) reportRemainingDrift(remainingItems, driftBefore, open);
+  reportManualDrift(manualItems);
+  reportStepErrors(repairErrors);
   if (remainingItems.length > 0 || repairErrors.hasErrors || unverified > 0) process.exitCode = 1;
 
   // Opt-in weekly metrics share (#346). Off unless `metrics share --schedule weekly`.

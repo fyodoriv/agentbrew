@@ -1,5 +1,6 @@
 // Pattern: Notification (Fowler 2004, "Replacing Throwing Exceptions with Notification in Validations"). See VISION.md "Pattern conformance index".
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { SYNC_ERRORS_PATH } from "../paths.js";
@@ -120,6 +121,12 @@ function writeSyncErrorLog(log: SyncErrorLog): void {
   }
 }
 
+/** An error message is kept and shown later, so it names a file under the home folder with `~`. */
+export function hideHomeFolder(text: string): string {
+  const home = homedir();
+  return home.length > 1 ? text.replaceAll(home, "~") : text;
+}
+
 /**
  * Record this run's errors. A selected run (`--only`) passes the modules it ran:
  * the errors of other modules, and errors with no module, stay until a full run.
@@ -135,7 +142,7 @@ export function saveSyncErrors(collector: SyncErrorCollector, selected?: readonl
   const current = collector.errors.map((error) => ({
     timestamp: new Date().toISOString(),
     code: error.code,
-    message: redactUrlCredentials(error.message),
+    message: hideHomeFolder(redactUrlCredentials(error.message)),
     module: error instanceof SyncError ? error.module : undefined,
     agent: error instanceof SyncError ? error.agent : undefined,
   }));

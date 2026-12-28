@@ -1759,7 +1759,8 @@ code edit in the turn. It reads `file_path` for `Write`, `Edit` and
 JavaScript and TypeScript modules (`.mjs`, `.cjs`, `.mts`, `.cts`) and
 Jupyter notebooks (`.ipynb`). See the [path matcher](../hooks/lib/verification-results.jq)
 for all supported extensions. Scratch files outside Git working trees
-need no check.
+need no check. An edit whose result is an error (it failed, was rejected,
+or a hook refused it) changed no file and needs no check.
 
 ## Local checks before Stop
 
@@ -1774,6 +1775,14 @@ the check, even while it waits in a queue. A launch alone gives no proof.
 A trailing `2>&1` preserves the exit status. The hook skips malformed
 JSON lines. If the host is still writing the last line, earlier edits and
 check results still count.
+
+`known_checks` in [the parser](../hooks/lib/verification-results.jq) is the
+one list of commands that count. It covers the usual test, lint and type
+commands of JavaScript, Python, Go, Rust, Swift, Java, Kotlin, C#, Ruby,
+PHP, Scala and C, and the stop message names them. Checks joined with `&&`
+count when each part is on the list. A pipe, `;`, `||`, a single `&`, a
+listing or dry-run flag, a fix flag or a flag that skips the tests does not
+count.
 
 For hook changes,
 run `bash scripts/run-hook-fixtures.sh` or a single fixture such as
@@ -1974,8 +1983,11 @@ session stops: an `AskUserQuestion` call that names it (`#12` or
 line. Otherwise the hook blocks and names the PRs. The ask says what the PR
 does, what privacy code it touches, the risk, and Approve / Reject options.
 It also blocks when the last message leaves work waiting on the owner
-("ready for review", "awaiting your approval", not negated) with no merge
-ask: an `AskUserQuestion` or next-step (`wrap_up`) ask that names merge or
+("ready for review", "awaiting your approval", not negated), there is
+something to merge, and there is no merge ask. There is something to merge
+when the session ran, with success, `gh pr create`, `edit`, `ready` or `merge` or a
+create-pull-request tool, or when the waiting line names a merge. A plan, a
+form or another person's PR does not stop the turn. A merge ask is an `AskUserQuestion` or next-step (`wrap_up`) ask that names merge or
 approval, or a "Needed from you" line. The block says to ask for merge
 approval now with a one-tap answer and to merge on a yes once the hosted
 checks are green (owner rule, 2026-11-30).
@@ -2906,6 +2918,10 @@ A standalone literal echo, fixed-format print, commit message, or quoted
 text heredoc leaves the prior target in place. The whole command must match.
 An executable suffix, uncertain syntax, or expandable heredoc still follows
 the conservative path.
+A PR is red when a check run ends with `FAILURE`, `TIMED_OUT`,
+`STARTUP_FAILURE` or `ACTION_REQUIRED`, or a commit status reports
+`FAILURE` or `ERROR`. For a PR that is behind, the message names its real
+base branch.
 The status query has a 5-second limit. It uses `timeout`, then `gtimeout`.
 On a Mac without coreutils, it uses a `perl` alarm, so a red PR still blocks.
 If the query times out, the hook warns with the PR number and lets the

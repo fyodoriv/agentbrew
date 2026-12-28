@@ -99,7 +99,7 @@ run_limited() { # $1 = seconds, then the command
 }
 
 # bash 3.2 treats an empty "${REPO_ARGS[@]}" as unbound under `set -u`.
-PR_INFO=$(run_limited 5 gh pr view "$PR_NUM" ${REPO_ARGS[@]+"${REPO_ARGS[@]}"} --json state,mergeable,mergeStateStatus,statusCheckRollup,headRefOid 2>/dev/null || echo "")
+PR_INFO=$(run_limited 5 gh pr view "$PR_NUM" ${REPO_ARGS[@]+"${REPO_ARGS[@]}"} --json state,mergeable,mergeStateStatus,statusCheckRollup,headRefOid,baseRefName 2>/dev/null || echo "")
 
 if [ -z "$PR_INFO" ]; then
   verdict_warn "$HOOK_ID" "Couldn't fetch PR #$PR_NUM status (gh timed out or unauthenticated). Run \`gh pr checks $PR_NUM\` manually before claiming done."
@@ -119,18 +119,23 @@ block_open_pr() { # $1 = problem, $2 = message
   verdict_stop_block "$HOOK_ID" "${CHAT:-$TRANSCRIPT_PATH}" "$REPO#$PR_NUM $1 $HEAD_SHA" "$2"
 }
 
-# Check for FAILURE conclusions
-FAILED=$(echo "$PR_INFO" | hook_jq -r '[.statusCheckRollup[]?.conclusion] | map(select(. == "FAILURE")) | length' 2>/dev/null || echo "0")
+# A check run reports a `conclusion`. A commit status (most outside CI
+# services) reports a `state`.
+FAILED=$(echo "$PR_INFO" | hook_jq -r '[.statusCheckRollup[]? | (.conclusion // .state) |
+  select(. == "FAILURE" or . == "ERROR" or . == "TIMED_OUT" or . == "STARTUP_FAILURE" or . == "ACTION_REQUIRED")] | length' 2>/dev/null || echo "0")
 
 if [ "$FAILED" -gt 0 ]; then
   block_open_pr failing "A PR Is Not Ready (IRON LAW): PR #$PR_NUM has $FAILED failing CI check(s). Run \`gh pr checks $PR_NUM\` to see which. Fix CI before claiming done. If failures are expected (e.g. WIP draft), bypass via HOOK_BYPASS_A_PR_IS_NOT_READY=1 and document the reason in the PR body."
 fi
 
-# Check for behind-main / dirty mergeable
+# Check for behind-base / dirty mergeable
 MERGE_STATE=$(echo "$PR_INFO" | hook_jq -r '.mergeStateStatus // ""' 2>/dev/null)
 case "$MERGE_STATE" in
   "BEHIND")
-    block_open_pr behind "A PR Is Not Ready (IRON LAW): PR #$PR_NUM is BEHIND main. Rebase + push before claiming done: \`git fetch origin main && git rebase origin/main && git push --force-with-lease\`. Bypass: HOOK_BYPASS_A_PR_IS_NOT_READY=1."
+    # The message holds a command, so a name that a shell could run stays out.
+    BASE=$(echo "$PR_INFO" | hook_jq -r '.baseRefName // ""' 2>/dev/null || echo "")
+    [[ "$BASE" =~ ^[A-Za-z0-9._/-]+$ ]] || BASE="<base-branch>"
+    block_open_pr behind "A PR Is Not Ready (IRON LAW): PR #$PR_NUM is BEHIND $BASE. Rebase + push before claiming done: \`git fetch origin $BASE && git rebase origin/$BASE && git push --force-with-lease\`. Bypass: HOOK_BYPASS_A_PR_IS_NOT_READY=1."
     ;;
   "DIRTY")
     block_open_pr conflicts "A PR Is Not Ready (IRON LAW): PR #$PR_NUM has merge conflicts. Resolve via rebase before claiming done. Bypass: HOOK_BYPASS_A_PR_IS_NOT_READY=1."

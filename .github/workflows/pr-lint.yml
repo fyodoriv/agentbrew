@@ -56,10 +56,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 2
           persist-credentials: false
       - name: Verify group failures and time Stop fixtures
         run: |
           bash hooks/lib/goal-judge-runner.test.sh
-          echo 'Before: 583 checks'
+          suite=hooks/checks/goal-judges-before-stop.test.sh
+          git show HEAD^1:"$suite" > "$suite.before"
+          echo Before
+          time bash "$suite.before" | tee "$RUNNER_TEMP/before"
+          grep -F 'goal-judges-before-stop: 583 passed, 0 failed' "$RUNNER_TEMP/before"
+          echo After
           time bash hooks/checks/goal-judges-before-stop.test.sh | tee "$RUNNER_TEMP/result"
           grep -F 'goal-judges-before-stop: 583 passed, 0 failed' "$RUNNER_TEMP/result"

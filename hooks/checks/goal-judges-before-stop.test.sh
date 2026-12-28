@@ -30,6 +30,7 @@ PASS=0
 FAIL=0
 FAIL_DETAILS=()
 GROUP=""
+panel_token=""
 
 # One scratch folder per run; each group gets BASE/<group> as its ROOT.
 BASE="$(mktemp -d "${TMPDIR:-/tmp}/goal-judges.XXXXXX")" || { echo "mktemp failed" >&2; exit 1; }
@@ -1942,8 +1943,8 @@ group_selection() {
   check "an empty intersection names the filter" grep -Fq -- 'no group matches ONLY=notify' <<<"$output"
 }
 
-# Slowest groups first, so the last groups to start are short ones.
-ALL_GROUPS="scope scope_pull path_read rounds giveup2 round10 round6 giveup models background_wait scores nextstep background notify cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin lifecycle editscope labels overseer selection"
+# Highest CPU times first (hosted Linux, #1560), so the last groups to start are short ones.
+ALL_GROUPS="rounds retro scores models round10b codex giveup giveup2 round6b goalend editscope cache round4 scope verdicts overseer rerolls promise lifecycle pathbar round9 labels freeze rounds2 round13 round10 background background_wait nextstep hosted round6 scope_pull lastround notify optin path_read selection"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()
@@ -2034,7 +2035,7 @@ if [ -n "${ONLY:-}" ]; then
 fi
 
 jobs_max="${GOAL_JUDGES_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
-case "$jobs_max" in '' | *[!0-9]* | 0) jobs_max=4 ;; esac
+case "$jobs_max" in '' | *[!0-9]* | 0*) jobs_max=4 ;; esac
 TIMEFORMAT='%R %U %S'
 for g in $groups; do
   while :; do

@@ -476,7 +476,7 @@ describe("hosted workflows", () => {
 
   it("ci.yml runs the same gate as a local checkout", () => {
     const text = workflows.find((w) => w.name === "ci.yml")?.text ?? "";
-    expect(text).toMatch(/run: npm run verify -- --without-hook-fixtures$/m);
+    expect(text).toContain("run: npm run verify -- --without-hook-fixtures ${{ github.job }}");
     expect(text).toMatch(/persist-credentials: false/);
     expect(text).toMatch(/cancel-in-progress:/);
     const nightly = workflows.find((w) => w.name === "macos-nightly.yml")?.text ?? "";
@@ -518,7 +518,7 @@ describe("hosted workflows", () => {
     // A restored gate cache would let scripts/verify.sh print "cached" for a changed hook.
     expect(steps.filter((step) => step.uses?.startsWith("actions/cache"))).toEqual([]);
     expect(JSON.stringify({ env: hooks?.env, steps })).not.toContain("AGENTBREW_GATE_CACHE_DIR");
-    expect(text).toMatch(/run: npm run verify -- --without-hook-fixtures$/m);
+    expect(text).toContain("run: npm run verify -- --without-hook-fixtures ${{ github.job }}");
   });
 
   it("requires every Linux part to succeed even after a skip or cancellation", () => {
@@ -535,7 +535,7 @@ describe("hosted workflows", () => {
     // A draft runs neither job, under another name: a skipped required check counts as passed.
     expect(ci.on.pull_request?.types).toContain("ready_for_review");
     const { verify, hooks } = ci.jobs;
-    const parts = ["checks", "left", "right", "hooks"];
+    const parts = ["checks", "left", "right", "hooks", "libraries"];
     expect(verify.needs).toEqual(parts);
     expect(verify.if).toBe("${{ always() && !github.event.pull_request.draft }}");
     expect(verify.name).toBe("${{ github.event.pull_request.draft && 'Draft, not run' || 'Linux verification' }}");
@@ -544,8 +544,11 @@ describe("hosted workflows", () => {
     );
     for (const part of parts) {
       expect(ci.jobs[part].if).toBe("${{ !github.event.pull_request.draft }}");
-      expect(verify.steps[0].run).toContain(`needs.${part}.result`);
+      expect(verify.steps[0].run).toContain(`test "\${{ needs.${part}.result }}" = success`);
     }
+    expect(ci.jobs.left.steps).toEqual(ci.jobs.checks.steps);
+    expect(ci.jobs.right.steps).toEqual(ci.jobs.checks.steps);
+    expect(ci.jobs.libraries.steps).toEqual(hooks.steps);
     // A main push must not cancel the nightly run, which shares main's ref.
     expect(ci.concurrency.group).toContain("github.event_name == 'schedule' && 'nightly'");
   });
@@ -556,7 +559,8 @@ describe("hosted workflows", () => {
     const { jobs } = load(workflows.find((w) => w.name === "ci.yml")?.text ?? "") as {
       jobs: { hooks: { steps: { run?: string; if?: string; with?: Record<string, unknown> }[] } };
     };
-    const when = "${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}";
+    const when =
+      "${{ github.job == 'hooks' && !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}";
     const proof = jobs.hooks.steps.find((step) => step.run === "npm run proof:user-files");
     expect(proof?.if).toBe(when);
     const upload = jobs.hooks.steps.find((step) => step.with?.path === ".metrics/user-files.jsonl");
@@ -576,10 +580,10 @@ describe("hosted workflows", () => {
     const text = workflows.find((workflow) => workflow.name === "ci.yml")?.text ?? "";
     const { jobs } = load(text) as {
       jobs: {
-        verify: { steps: { id?: string; name?: string; uses?: string; if?: string; with?: { key?: string } }[] };
+        checks: { steps: { id?: string; name?: string; uses?: string; if?: string; with?: { key?: string } }[] };
       };
     };
-    const steps = jobs.verify.steps;
+    const steps = jobs.checks.steps;
     expect(text).toContain('"$ImageOS" "$ImageVersion" "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"');
     const restore = steps.find((step) => step.id === "gate-cache");
     expect(restore?.uses).toMatch(/^actions\/cache\/restore@/);

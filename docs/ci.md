@@ -30,7 +30,7 @@ The full and changed-file lint commands include shipped skill scripts in
 
 | Check | Hosted runner | Your machine |
 |---|---|---|
-| Full gate, `npm run verify` | Linux on pull requests, main pushes, nightly and manual runs. Hook fixtures run alongside the remaining steps, in their own job without the gate step cache, so every PR runs every hook `.test.sh` (`src/docs/ci-workflows.test.ts` pins this). Both jobs, `Linux verification` and `Linux hook fixtures`, must pass. macOS runs the full gate only in `macos-nightly.yml`, nightly and by hand | Optional: `bash scripts/local-gate.sh <pr>` posts the `local-gate` status. Iterate with `npm run verify:changed` |
+| Full gate, `npm run verify` | Linux on pull requests, main pushes, nightly and manual runs. Hook fixtures run alongside the remaining steps in separate jobs without the gate step cache, so every PR runs every hook `.test.sh` (`src/docs/ci-workflows.test.ts` pins this). The required checks are `Linux verification` and `Linux hook fixtures`. macOS runs the full gate only in `macos-nightly.yml`, nightly and by hand | Optional: `bash scripts/local-gate.sh <pr>` posts the `local-gate` status. Iterate with `npm run verify:changed` |
 | User-files proof (`ci.yml`, `Linux hook fixtures` job): `sync` on a seeded scratch home changes no user file | Nightly and manual runs. Fails on a changed file, a failed `sync` or `fix`, or when `sync` deployed no skill. Keeps the content-free record as the `user-files-proof-attempt-N` artifact for 90 days | `npm run proof:user-files`, then `npm run docs:proof` to update the README |
 | PR lint (`pr-lint.yml`: `npm run lint`, `npx tsc --noEmit`) | Every pull request | `npm run lint:changed`, `npx tsc --noEmit` |
 | Memory pin upgrade fixture (`memory-pin-upgrade.yml`) | Linux on pull requests that change the memory pin or fixture. It checks the backup, tool policy, and hook guards. It also verifies a synthetic backup and recalls the record after upgrading from 12.9.0 to 14.1.0. | `bash scripts/test-memory-pin-upgrade.sh` in a scratch home |
@@ -208,6 +208,34 @@ git show 2d486de9:package-lock.json | jq -r '
    (.value.cpu // [] | join(",")), (.value.optional // false)] | @tsv'
 ```
 
+## Parallel Linux verification
+
+The checks job runs the normal plan except for hooks and the uncached
+remainder. It owns the step cache. Each remainder runner builds the CLI
+and primes the pinned task lint package before running its tests.
+Local and macOS verification still use the complete plan.
+
+Run [4814](https://github.com/fyodoriv/agentbrew/actions/runs/52208792098)
+spent 120 seconds on runtime tests and 465 on the remainder. Sort the
+remainder by path and sum its Vitest durations, allowing 160 ms per file
+for setup and imports. The midpoint falls near `src/revamp`. The hook
+log reached half its elapsed time near checks starting with `n`.
+These boundaries balance time and give new files a side automatically.
+
+`scripts/verify-test-part.mjs` asks Vitest for its complete file list.
+It compares that list with the combined cached and fresh groups, rejects
+duplicates and checks the selected files against Vitest discovery.
+Each hook runner checks fixture coverage before filtering. The first runs
+checks starting with a through m. The other runs all remaining checks
+and library fixtures. Only the first runs the separate user-files proof.
+
+Measure elapsed time with `gh run view <id> --json jobs` from the first
+part starting through the final decision. Sum job durations separately
+for cost. Compare medians over 20 green PR runs on either side of the
+change. The baseline was 716 seconds for verification and 1177 runner
+seconds including hooks. Revisit the boundaries if the median exceeds
+390 seconds or runner time grows by more than 20%.
+
 ## Step cache (like nx)
 
 `scripts/verify.sh` records steps that pass, keyed on their inputs. Reuse in
@@ -235,7 +263,7 @@ save it. The save key uses the runner image and a digest of the pass marker
 names. A run that restores the same marker set skips the save.
 
 Hosted CI allows 40 minutes for the verification step and 45 minutes for the
-job. Open the run's `gate-log-<runner>-attempt-<number>` artifact to see UTC
+job. For Linux tests A and B, insert `-left` or `-right` before `-attempt` in the artifact name. Open the run's `gate-log-<runner>-attempt-<number>` artifact to see UTC
 timestamps and outcomes for each gate step. If a step was interrupted, its
 end row gives the time the runner recorded the interruption. A runner that
 stops or uses the full job budget may be unable to upload the trace.
@@ -267,11 +295,12 @@ and `PR and changed tasks have a prediction`.
 
 - Watch a PR's run: `gh run list --repo fyodoriv/agentbrew --workflow CI --branch <branch>`,
   then the fail-fast watcher on its run ID.
-- A draft pull request runs neither job (#2531). Each job takes another name
+- A draft pull request skips all gate jobs (#2531). Each required check takes another name
   on a draft, so both required names stay missing. A plain skip would not do:
   GitHub counts a skipped required check as passed. `gh pr ready` starts both.
-- There is no summary job: a job that only combines two results still waits
-  for a runner, and it waited 15 to 39 minutes per run (#2097).
+- `Linux verification` runs after all parts even on failure or cancellation.
+  It requires an explicit success from each named job. Include the final
+  runner wait when measuring the gate (#2097).
 - Branch protection for `main` (applied by the owner): require
   `Linux verification` and `Linux hook fixtures` with the checks above.
 

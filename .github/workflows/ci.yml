@@ -11,7 +11,7 @@ name: CI
 # A new PR update or main push replaces the older run for its branch. Manual
 # and scheduled runs each have their own group on the same ref.
 #
-# A draft pull request runs neither job (#2531). GitHub counts a skipped
+# A draft pull request runs no gate job (#2531). GitHub counts a skipped
 # required check as passed, so a draft's job takes another name: the two
 # required names stay missing until the pull request is ready.
 #
@@ -48,12 +48,12 @@ env:
   AGENTBREW_EVENTS: "0"
 
 jobs:
-  verify:
-    name: ${{ github.event.pull_request.draft && 'Draft, not run' || 'Linux verification' }}
+  checks:
+    name: Linux checks and cached tests
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    steps:
+    steps: &gate
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The gate compares the branch with origin/main.
@@ -83,6 +83,7 @@ jobs:
 
       - name: Identify the gate cache runner image
         id: gate-image
+        if: github.job == 'checks'
         run: |
           if [ -z "${ImageOS:-}" ] || [ -z "${ImageVersion:-}" ] || [ -z "${RUNNER_ARCH:-}" ]; then
             exit 0
@@ -106,11 +107,11 @@ jobs:
           printf 'AGENTBREW_GATE_CACHE_DIR=%s/gate-cache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           : > "$RUNNER_TEMP/gate-trace.tsv"
 
-      - name: Linux gate with hook fixtures running alongside
+      - name: Run gate part
         timeout-minutes: 40
         env:
           AGENTBREW_GATE_CI_IMAGE: ${{ steps.gate-image.outputs.scope }}
-        run: npm run verify -- --without-hook-fixtures
+        run: npm run verify -- --without-hook-fixtures ${{ github.job }}
 
       - name: Identify the passing gate cache snapshot
         id: gate-snapshot
@@ -140,15 +141,29 @@ jobs:
         if: always() && env.AGENTBREW_GATE_TRACE != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: gate-log-ubuntu-latest-attempt-${{ github.run_attempt }}
+          name: gate-log-ubuntu-latest${{ github.job == 'checks' && '-attempt-' || format('-{0}-attempt-', github.job) }}${{ github.run_attempt }}
           path: ${{ runner.temp }}/gate-trace.tsv
+
+  left:
+    name: Linux tests A
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps: *gate
+
+  right:
+    name: Linux tests B
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps: *gate
 
   hooks:
     name: ${{ github.event.pull_request.draft && 'Draft, fixtures not run' || 'Linux hook fixtures' }}
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    steps:
+    steps: &fixtures
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The gate compares the branch with origin/main.
@@ -161,18 +176,42 @@ jobs:
       - run: node scripts/check-lockfile-integrity.mjs --github-actions
       - run: npm ci
       - run: bash scripts/run-hook-fixtures.sh
+        env:
+          HOOK_FIXTURE_PART: ${{ github.job }}
 
       # Nightly and manual runs re-prove the README claim that sync changes no
       # file you wrote (scratch HOME). A changed file or a failed sync fails the job.
       - name: Prove sync changes no user file
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        if: ${{ github.job == 'hooks' && !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         run: npm run proof:user-files
 
       - name: Keep the user-files record
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        if: ${{ github.job == 'hooks' && !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: user-files-proof-attempt-${{ github.run_attempt }}
           path: .metrics/user-files.jsonl
           include-hidden-files: true
           retention-days: 90
+
+  libraries:
+    name: Linux remaining hook fixtures
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps: *fixtures
+
+  verify:
+    name: ${{ github.event.pull_request.draft && 'Draft, not run' || 'Linux verification' }}
+    needs: [checks, left, right, hooks, libraries]
+    if: ${{ always() && !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every gate part
+        run: |
+          test "${{ needs.checks.result }}" = success
+          test "${{ needs.left.result }}" = success
+          test "${{ needs.right.result }}" = success
+          test "${{ needs.hooks.result }}" = success
+          test "${{ needs.libraries.result }}" = success

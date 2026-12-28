@@ -34,6 +34,22 @@ for fixtures_dir in "$repo_root/hooks/checks" "$repo_root/hooks/lib"; do
   fixtures="${fixtures:+$fixtures$'\n'}$found"
 done
 
+# Run 4814 reached half its fixture time at the no-* checks. Use relative
+# paths so a new fixture belongs to exactly one side on every runner.
+if [[ -n "${HOOK_FIXTURE_PART:-}" ]]; then
+  part="$HOOK_FIXTURE_PART"
+  unset HOOK_FIXTURE_PART
+  case "$part" in hooks|libraries) ;; *) exit 2 ;; esac
+  fixtures="$(while IFS= read -r file; do
+    case "${file#"$repo_root"/}" in
+      hooks/checks/[a-m]*) side=hooks ;;
+      *) side=libraries ;;
+    esac
+    if [[ "$side" == "$part" ]]; then printf '%s\n' "$file"; fi
+  done <<<"$fixtures")"
+  [[ -n "$fixtures" ]] || exit 1
+fi
+
 # HOOK_FIXTURE_FILTER=<text> runs only the fixture files whose name contains
 # <text>, for a fast inner loop. The coverage gate above still checks all.
 if [[ -n "${HOOK_FIXTURE_FILTER:-}" && -n "$fixtures" ]]; then

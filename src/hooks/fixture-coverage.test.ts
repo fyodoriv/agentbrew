@@ -26,6 +26,21 @@ afterEach(() => {
 });
 
 describe("hook fixture coverage gate", () => {
+  it("runs new checks and library fixtures once across the hosted parts", () => {
+    const root = repoWith({ "apple.test.sh": "echo APPLE", "new.test.sh": "echo NEW" });
+    mkdirSync(join(root, "hooks/lib"));
+    writeFileSync(join(root, "hooks/lib/apple.test.sh"), "echo LIB");
+    const results = ["hooks", "libraries"].map((part) => {
+      const result = spawnSync("bash", [runner, root], {
+        encoding: "utf8",
+        env: { ...process.env, HOOK_FIXTURE_PART: part },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout.match(/^(APPLE|NEW|LIB)$/gm);
+    });
+    expect(results).toEqual([["APPLE"], ["NEW", "LIB"]]);
+  });
+
   it("fails and names the fixture when a check script has no .test.sh", () => {
     const root = repoWith({ "foo.sh": "#!/bin/bash\n", "bar.sh": "#!/bin/bash\n", "bar.test.sh": "exit 0\n" });
 

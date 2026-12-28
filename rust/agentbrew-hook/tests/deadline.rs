@@ -110,9 +110,8 @@ fn a_late_block_guard_refuses_and_leaves_no_process() {
 fn late_shell_guard(name: &str, command: &str) {
     let args = ["run-dotfiles", "bash-hooks"];
     let scratch = scratch(name, &args, LIMIT);
-    let event = format!(
-        r#"{{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#
-    );
+    let event =
+        format!(r#"{{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#);
     let path = scratch.0.join(".config/dotfiles/hooks/bash-hooks.sh");
     script(path.clone(), "exit 0");
     assert_eq!(run(&scratch, &args, &event).0.status.code(), Some(0));

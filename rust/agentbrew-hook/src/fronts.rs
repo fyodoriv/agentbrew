@@ -248,8 +248,7 @@ fn joined(command: &str) -> String {
 
 fn no_commit_no_verify(cx: &Cx) -> Step<Decision> {
     let mut vars = input_vars(cx)?;
-    let command =
-        bash_command(cx, &mut vars, EVENT | TOOL, "tool {} is not Bash", Some("no command to check"))?;
+    let command = bash_command(cx, &mut vars, EVENT | TOOL, "tool {} is not Bash", Some("no command to check"))?;
     if command.contains("git") && joined(&command).contains("commit") {
         return fallback();
     }
@@ -259,8 +258,7 @@ fn no_commit_no_verify(cx: &Cx) -> Step<Decision> {
 fn no_git_add_all(cx: &Cx) -> Step<Decision> {
     cx.no_bypass("HOOK_BYPASS_NO_GIT_ADD_ALL")?;
     let mut vars = input_vars(cx)?;
-    let command =
-        bash_command(cx, &mut vars, EVENT | TOOL, "tool {} is not Bash", Some("no command to check"))?;
+    let command = bash_command(cx, &mut vars, EVENT | TOOL, "tool {} is not Bash", Some("no command to check"))?;
     if command.contains("git") && any_in(&joined(&command), &["add", "commit"]) {
         return fallback();
     }
@@ -270,8 +268,7 @@ fn no_git_add_all(cx: &Cx) -> Step<Decision> {
 fn no_force_push_protected(cx: &Cx) -> Step<Decision> {
     cx.no_bypass("HOOK_BYPASS_NO_FORCE_PUSH_PROTECTED")?;
     let mut vars = input_vars(cx)?;
-    let command =
-        bash_command(cx, &mut vars, EVENT | TOOL, "tool {} is not Bash", Some("no command to check"))?;
+    let command = bash_command(cx, &mut vars, EVENT | TOOL, "tool {} is not Bash", Some("no command to check"))?;
     if command.contains("git") && joined(&command).contains("push") {
         return fallback();
     }
@@ -451,8 +448,7 @@ fn judge_draft_as_user(cx: &Cx) -> Step<Decision> {
             if command.is_empty() {
                 return Ok(vars.bypass("no command"));
             }
-            if !any_in(&command, &["comment", "review", "send", "post", "reply"])
-                || !might_post_draft(&command) {
+            if !any_in(&command, &["comment", "review", "send", "post", "reply"]) || !might_post_draft(&command) {
                 return Ok(vars.bypass("not a post-as-user command"));
             }
             fallback()
@@ -531,8 +527,7 @@ fn no_home_crawl(cx: &Cx) -> Step<Decision> {
 fn no_cross_workspace_publish(cx: &Cx) -> Step<Decision> {
     cx.no_bypass("HOOK_BYPASS_NO_CROSS_WORKSPACE_PUBLISH")?;
     let mut vars = input_vars(cx)?;
-    let command =
-        bash_command(cx, &mut vars, EVENT | TOOL, "tool {} is not Bash", Some("no command to check"))?;
+    let command = bash_command(cx, &mut vars, EVENT | TOOL, "tool {} is not Bash", Some("no command to check"))?;
     // Match the script's screen and let it parse flags, quotes, and wrappers.
     if command.contains("push") || (command.contains("gh") && any_in(&command, &["create", "fork"])) {
         return fallback();
@@ -679,8 +674,7 @@ fn has_an_orphaned_comment(text: &str) -> bool {
             continue;
         }
         let code = line.trim_start_matches(BLANKS);
-        let declares =
-            DECLARES.iter().any(|word| code.strip_prefix(word).is_some_and(|rest| rest.starts_with(BLANKS)));
+        let declares = DECLARES.iter().any(|word| code.strip_prefix(word).is_some_and(|rest| rest.starts_with(BLANKS)));
         if declares && blank_after_comment && number == blank_line + 1 {
             return true;
         }
@@ -708,8 +702,7 @@ fn is_test_path(path: &str) -> bool {
 
 fn comment_brevity_in_tests(cx: &Cx) -> Step<Decision> {
     let mut vars = Vars::default();
-    let (_, path) =
-        edit_target(cx, &mut vars, "HOOK_BYPASS_COMMENT_BREVITY_IN_TESTS", &WRITE_EDIT, "Write|Edit")?;
+    let (_, path) = edit_target(cx, &mut vars, "HOOK_BYPASS_COMMENT_BREVITY_IN_TESTS", &WRITE_EDIT, "Write|Edit")?;
     if is_test_path(&path) {
         return fallback();
     }
@@ -736,8 +729,7 @@ fn comment_proportionality(cx: &Cx) -> Step<Decision> {
 
 fn tests_adapt_to_production(cx: &Cx) -> Step<Decision> {
     let mut vars = Vars::default();
-    let (tool, path) =
-        edit_target(cx, &mut vars, "HOOK_BYPASS_TESTS_ADAPT_TO_PRODUCTION", &WRITE_EDIT, "Write|Edit")?;
+    let (tool, path) = edit_target(cx, &mut vars, "HOOK_BYPASS_TESTS_ADAPT_TO_PRODUCTION", &WRITE_EDIT, "Write|Edit")?;
     let rooted = format!("/{path}");
     if is_test_path(&rooted) || any_in(&rooted, &["/__mocks__/", "/mocks/", "/fixtures/", ".stories."]) {
         return Ok(vars.bypass(format!("{path} is a test file (out of scope)")));
@@ -803,8 +795,7 @@ const SELECTOR_ENDS: [&str; 12] = [
 
 fn skill_names_user_facing_verbs(cx: &Cx) -> Step<Decision> {
     let mut vars = Vars::default();
-    let (_, path) =
-        edit_target(cx, &mut vars, "HOOK_BYPASS_SKILL_NAMES_USER_FACING_VERBS", &WRITE_EDIT, "Write|Edit")?;
+    let (_, path) = edit_target(cx, &mut vars, "HOOK_BYPASS_SKILL_NAMES_USER_FACING_VERBS", &WRITE_EDIT, "Write|Edit")?;
     if ends_in(&path, &["/SKILL.md", "/skill.md"]) {
         return fallback();
     }
@@ -816,7 +807,8 @@ fn skill_names_user_facing_verbs(cx: &Cx) -> Step<Decision> {
 fn tasks_md(cx: &Cx, event: &str) -> Step<Decision> {
     let vars = input_vars(cx)?;
     let root = cx.root()?;
-    let is = |key: &str, wanted: &[&str]| matches!(root.get(key), Some(Value::Str(text)) if wanted.contains(&text.as_str()));
+    let is =
+        |key: &str, wanted: &[&str]| matches!(root.get(key), Some(Value::Str(text)) if wanted.contains(&text.as_str()));
     let names_tasks = match root.get("tool_input").and_then(|input| input.get("file_path")) {
         Some(Value::Str(path)) => path.contains("TASKS.md"),
         _ => false,
@@ -896,8 +888,7 @@ fn jira_no_grandchildren(cx: &Cx) -> Step<Decision> {
     if !creates.contains(&vars.tool.as_str()) {
         return Ok(vars.bypass(format!("tool {} is not a jira create-issue MCP call", vars.tool)));
     }
-    let parent =
-        cx.first(&[&["tool_input", "parent"], &["tool_input", "parentKey"], &["tool_input", "parent_key"]])?;
+    let parent = cx.first(&[&["tool_input", "parent"], &["tool_input", "parentKey"], &["tool_input", "parent_key"]])?;
     if !parent.is_empty() {
         return fallback();
     }
@@ -1282,8 +1273,19 @@ fn skill_scoped_limits(cx: &Cx) -> Step<Decision> {
 /// Words that a command rule of `banned-items.tsv` needs, in lower case. The
 /// last one is not a rule: the script reads a heredoc with more care.
 const BANNED_WORDS: [&str; 13] = [
-    "x.ai", "x.com", "twitter.com", "windsurf", "devin", "augment", "auggie", "lm-studio", "lmstudio", "mlx",
-    "chrom", "osascript", "<<",
+    "x.ai",
+    "x.com",
+    "twitter.com",
+    "windsurf",
+    "devin",
+    "augment",
+    "auggie",
+    "lm-studio",
+    "lmstudio",
+    "mlx",
+    "chrom",
+    "osascript",
+    "<<",
 ];
 
 /// The ends of the paths that a config rule of `banned-items.tsv` reads.
@@ -1573,7 +1575,17 @@ pub const FRONTS: &[Front] = &[
     front!("a-pr-is-not-ready", a_pr_is_not_ready, ["pr-command-target.py"]),
     front!("always-on-watch-stop", always_on_watch_stop, ["always-on-watch-stop.py"], false),
     front!("async-human-comms-blocks", async_human_comms_blocks),
-    front!("background-suite-fail-fast", background_suite_fail_fast, ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "gh-pr-body-from-command.sh", "shell-code-only.pl", "test-suite.sh"]),
+    front!(
+        "background-suite-fail-fast",
+        background_suite_fail_fast,
+        [
+            "ci-watch-fail-fast.sh",
+            "ci-watch-pr-rows.jq",
+            "gh-pr-body-from-command.sh",
+            "shell-code-only.pl",
+            "test-suite.sh"
+        ]
+    ),
     front!("banned-items", banned_items, ["banned-items.py", "banned-items.tsv", "destructive-command.py"]),
     front!("block-local-tests", block_local_tests, ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "test-suite.sh"]),
     front!("closeout-before-stop", closeout_before_stop, ["closeout-before-stop.py"]),
@@ -1588,28 +1600,102 @@ pub const FRONTS: &[Front] = &[
     front!("gdoc-comment-preservation", gdoc_comment_preservation),
     front!("gdoc-surgical-edit-only", gdoc_surgical_edit_only),
     front!("generated-targets", generated_targets),
-    front!("gh-pr-agent-artifacts-require-tests", gh_pr_agent_artifacts_require_tests, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
-    front!("gh-pr-body-attribution", gh_pr_body_attribution, ["gh-pr-body-from-command.sh", "shell-code-only.pl", "strip-agent-attribution.sh"]),
-    front!("gh-pr-body-file-shared-tmp", gh_pr_body_file_shared_tmp, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
-    front!("gh-pr-body-no-review-response", gh_pr_body_no_review_response, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
-    front!("gh-pr-body-related-prs-not-first", gh_pr_body_related_prs_not_first, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
+    front!(
+        "gh-pr-agent-artifacts-require-tests",
+        gh_pr_agent_artifacts_require_tests,
+        ["gh-pr-body-from-command.sh", "shell-code-only.pl"]
+    ),
+    front!(
+        "gh-pr-body-attribution",
+        gh_pr_body_attribution,
+        ["gh-pr-body-from-command.sh", "shell-code-only.pl", "strip-agent-attribution.sh"]
+    ),
+    front!(
+        "gh-pr-body-file-shared-tmp",
+        gh_pr_body_file_shared_tmp,
+        ["gh-pr-body-from-command.sh", "shell-code-only.pl"]
+    ),
+    front!(
+        "gh-pr-body-no-review-response",
+        gh_pr_body_no_review_response,
+        ["gh-pr-body-from-command.sh", "shell-code-only.pl"]
+    ),
+    front!(
+        "gh-pr-body-related-prs-not-first",
+        gh_pr_body_related_prs_not_first,
+        ["gh-pr-body-from-command.sh", "shell-code-only.pl"]
+    ),
     front!("gh-pr-body-requires-docs", gh_pr_body_requires_docs, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
-    front!("gh-pr-body-requires-rationale", gh_pr_body_requires_rationale, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
-    front!("gh-pr-body-requires-validation", gh_pr_body_requires_validation, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
-    front!("gh-pr-skill-requires-evals", gh_pr_skill_requires_evals, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
-    front!("git-strip-agent-attribution", git_strip_agent_attribution, ["git-staging.py", "strip-agent-attribution.sh"]),
+    front!(
+        "gh-pr-body-requires-rationale",
+        gh_pr_body_requires_rationale,
+        ["gh-pr-body-from-command.sh", "shell-code-only.pl"]
+    ),
+    front!(
+        "gh-pr-body-requires-validation",
+        gh_pr_body_requires_validation,
+        ["gh-pr-body-from-command.sh", "shell-code-only.pl"]
+    ),
+    front!(
+        "gh-pr-skill-requires-evals",
+        gh_pr_skill_requires_evals,
+        ["gh-pr-body-from-command.sh", "shell-code-only.pl"]
+    ),
+    front!(
+        "git-strip-agent-attribution",
+        git_strip_agent_attribution,
+        ["git-staging.py", "strip-agent-attribution.sh"]
+    ),
     front!("goal-contract-before-edit", goal_contract_before_edit),
-    front!("goal-judges-before-stop", goal_judges_before_stop, ["goal-bash-scope.pl", "goal-command.jq", "goal-judge-hosted.py", "goal-judge-hosted.sh", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh", "goal-transcript-state.pl"]),
+    front!(
+        "goal-judges-before-stop",
+        goal_judges_before_stop,
+        [
+            "goal-bash-scope.pl",
+            "goal-command.jq",
+            "goal-judge-hosted.py",
+            "goal-judge-hosted.sh",
+            "goal-judge-path.awk",
+            "goal-judge-prompt.sh",
+            "goal-judge-verdicts.jq",
+            "goal-overseer-prompt.sh",
+            "goal-state.sh",
+            "goal-transcript-state.pl"
+        ]
+    ),
     front!("goal-retro-before-stop", goal_retro_before_stop, ["background-launches.jq", "goal-command.jq"]),
-    front!("goal-set-loads-run-goal", goal_set_loads_run_goal, ["goal-bash-scope.pl", "goal-command.jq", "goal-judge-hosted.py", "goal-judge-hosted.sh", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh", "goal-transcript-state.pl"]),
+    front!(
+        "goal-set-loads-run-goal",
+        goal_set_loads_run_goal,
+        [
+            "goal-bash-scope.pl",
+            "goal-command.jq",
+            "goal-judge-hosted.py",
+            "goal-judge-hosted.sh",
+            "goal-judge-path.awk",
+            "goal-judge-prompt.sh",
+            "goal-judge-verdicts.jq",
+            "goal-overseer-prompt.sh",
+            "goal-state.sh",
+            "goal-transcript-state.pl"
+        ]
+    ),
     front!("goal-wait-needs-background", goal_wait_needs_background, ["background-launches.jq", "goal-command.jq"]),
     front!("issue-assignee-claim", issue_assignee_claim, ["issue-assignee-claim.py"]),
     front!("issue-work-machine-label", issue_work_machine_label, ["work-machine-label.sh"]),
     front!("jira-no-grandchildren", jira_no_grandchildren),
     front!("judge-ask-full-context", judge_ask_full_context, ["local-judge.sh", "local-judge.pl"]),
     front!("judge-draft-as-user", judge_draft_as_user, ["draft-post-command.py", "local-judge.sh", "local-judge.pl"]),
-    front!("judge-plain-language-stop", judge_plain_language_stop, ["local-judge.sh", "local-judge.pl", "plain-language-prefilter.pl"]),
-    front!("manual-test-steps-start-at-app-url", manual_test_steps_start_at_app_url, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
+    front!(
+        "judge-plain-language-stop",
+        judge_plain_language_stop,
+        ["local-judge.sh", "local-judge.pl", "plain-language-prefilter.pl"]
+    ),
+    front!(
+        "manual-test-steps-start-at-app-url",
+        manual_test_steps_start_at_app_url,
+        ["gh-pr-body-from-command.sh", "shell-code-only.pl"]
+    ),
     front!("next-task-open-work-first", next_task_open_work_first),
     front!("no-binary-screenshots", no_binary_screenshots, ["git-staging.py"]),
     front!("no-commit-no-verify", no_commit_no_verify, ["git-staging.py"]),
@@ -1619,24 +1705,48 @@ pub const FRONTS: &[Front] = &[
     front!("no-git-add-all", no_git_add_all, ["git-staging.py"]),
     front!("no-home-crawl", no_home_crawl, ["no-home-crawl.py"]),
     front!("no-shell-xtrace", no_shell_xtrace),
-    front!("owner-review-pr-needs-ask", owner_review_pr_needs_ask, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
+    front!(
+        "owner-review-pr-needs-ask",
+        owner_review_pr_needs_ask,
+        ["gh-pr-body-from-command.sh", "shell-code-only.pl"]
+    ),
     front!("owner-text-warnings", owner_text_warnings, ["owner-text-warnings.py"]),
     front!("pending-internal-work-needs-ticket", pending_internal_work_needs_ticket),
     front!("perf-task-review", perf_task_review),
-    front!("poll-loop-hint", poll_loop_hint, ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "shell-code-only.pl", "test-suite.sh"]),
-    front!("pr-merge-guard", pr_merge_guard, ["pr-merge-guard.py", "merge-guard.py", "destructive-command.py", "pr-review.mjs", "risky-paths.tsv"]),
+    front!(
+        "poll-loop-hint",
+        poll_loop_hint,
+        ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "shell-code-only.pl", "test-suite.sh"]
+    ),
+    front!(
+        "pr-merge-guard",
+        pr_merge_guard,
+        ["pr-merge-guard.py", "merge-guard.py", "destructive-command.py", "pr-review.mjs", "risky-paths.tsv"]
+    ),
     front!("pr-merge-preflight", pr_merge_preflight, ["pr-command-target.py"]),
-    front!("pr-merge-review-record", pr_merge_review_record, ["merge-guard.py", "destructive-command.py", "pr-review.mjs", "pr-merge-guard.py", "risky-paths.tsv"]),
+    front!(
+        "pr-merge-review-record",
+        pr_merge_review_record,
+        ["merge-guard.py", "destructive-command.py", "pr-review.mjs", "pr-merge-guard.py", "risky-paths.tsv"]
+    ),
     front!("retry-failed-before-stop", retry_failed_before_stop, ["retry-failed-before-stop.jq", "transcript-rows.jq"]),
     front!("review-ask-reminder", review_ask_reminder, ["review_ask_event.py", "pr-command-target.py"]),
     front!("selectors-pure", selectors_pure),
     front!("skill-names-user-facing-verbs", skill_names_user_facing_verbs),
     front!("skill-scoped-limits", skill_scoped_limits, ["skill-scoped-limits.py", "shell-code-only.pl"]),
     front!("start-refused-caught", start_refused_caught),
-    front!("tasks-md-backend-guard", tasks_md_backend_guard, ["banned-items.py", "banned-items.tsv", "destructive-command.py"]),
+    front!(
+        "tasks-md-backend-guard",
+        tasks_md_backend_guard,
+        ["banned-items.py", "banned-items.tsv", "destructive-command.py"]
+    ),
     front!("tasks-md-lint-on-edit", tasks_md_lint_on_edit),
     front!("tests-adapt-to-production", tests_adapt_to_production),
-    front!("verify-before-completion", verify_before_completion, ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "transcript-rows.jq", "verification-results.jq"]),
+    front!(
+        "verify-before-completion",
+        verify_before_completion,
+        ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "transcript-rows.jq", "verification-results.jq"]
+    ),
 ];
 
 pub fn find(id: &str) -> Option<&'static Front> {
@@ -1675,12 +1785,16 @@ mod tests {
 
     fn bash(command: &str) -> String {
         let command = json_str(command);
-        format!(r#"{{"session_id":"s-1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{{"command":{command}}}}}"#)
+        format!(
+            r#"{{"session_id":"s-1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{{"command":{command}}}}}"#
+        )
     }
 
     fn write(path: &str, content: &str) -> String {
         let (path, content) = (json_str(path), json_str(content));
-        format!(r#"{{"session_id":"s-1","hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{{"file_path":{path},"content":{content}}}}}"#)
+        format!(
+            r#"{{"session_id":"s-1","hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{{"file_path":{path},"content":{content}}}}}"#
+        )
     }
 
     /// The reason of a native verdict, or None when the script must decide.
@@ -1870,7 +1984,10 @@ mod tests {
         assert_eq!(reason("comment-adjacency", &code).as_deref(), Some("no orphaned comment pattern detected"));
         assert_eq!(reason("comment-brevity-in-tests", &code).as_deref(), Some("/w/src/example.ts not a test file"));
         assert_eq!(reason("comment-proportionality", &code).as_deref(), Some("file too small (1 nonblank lines)"));
-        assert_eq!(reason("tests-adapt-to-production", &code).as_deref(), Some("no test-accommodation wrappers in diff"));
+        assert_eq!(
+            reason("tests-adapt-to-production", &code).as_deref(),
+            Some("no test-accommodation wrappers in diff")
+        );
         let no_marks = format!("no {} in diff", PENDING_MARKS.join("/"));
         assert_eq!(reason("pending-internal-work-needs-ticket", &code), Some(no_marks));
         assert_eq!(reason("selectors-pure", &code).as_deref(), Some("not a selector file"));
@@ -1879,8 +1996,12 @@ mod tests {
         let doc = write("/w/README.md", &format!("# {DAY}\n"));
         assert_eq!(reason("code-no-timestamps", &doc).as_deref(), Some("file /w/README.md legitimately tracks dates"));
         let mdx = write("/w/docs/release.mdx", &format!("{{/* {DAY} */}}\n"));
-        assert_eq!(reason("code-no-timestamps", &mdx).as_deref(), Some("file /w/docs/release.mdx legitimately tracks dates"));
-        for path in ["/w/src/a.test.ts", "/w/revamp/tests/a.bats", "/w/x.bats", "/w/pkg/a_test.go", "/w/fixtures/a.ts"] {
+        assert_eq!(
+            reason("code-no-timestamps", &mdx).as_deref(),
+            Some("file /w/docs/release.mdx legitimately tracks dates")
+        );
+        for path in ["/w/src/a.test.ts", "/w/revamp/tests/a.bats", "/w/x.bats", "/w/pkg/a_test.go", "/w/fixtures/a.ts"]
+        {
             let dated = write(path, &format!("// {DAY} fixture\n"));
             let expected = format!("file {path} is a test or fixture");
             assert_eq!(reason("code-no-timestamps", &dated), Some(expected), "{path}");
@@ -1889,13 +2010,19 @@ mod tests {
         assert_eq!(decide("code-no-timestamps", &[], &latest), Err(Stop::Fallback));
         assert_eq!(reason("comment-adjacency", &doc).as_deref(), Some("/w/README.md out of scope"));
         assert_eq!(reason("tests-adapt-to-production", &doc).as_deref(), Some("/w/README.md not a code file"));
-        assert_eq!(reason("pending-internal-work-needs-ticket", &doc).as_deref(), Some("/w/README.md out of scope (test/docs/config)"));
+        assert_eq!(
+            reason("pending-internal-work-needs-ticket", &doc).as_deref(),
+            Some("/w/README.md out of scope (test/docs/config)")
+        );
 
         let test = write("/w/src/a.test.ts", "it('x', () => {});\n");
         assert_eq!(reason("selectors-pure", &test).as_deref(), Some("test file \u{2014} mocking allowed"));
         let selector_test = write("/w/src/selectors/__tests__/a.ts", "fetch('/x');\n");
         assert_eq!(reason("selectors-pure", &selector_test).as_deref(), Some("test file \u{2014} mocking allowed"));
-        assert_eq!(reason("tests-adapt-to-production", &test).as_deref(), Some("/w/src/a.test.ts is a test file (out of scope)"));
+        assert_eq!(
+            reason("tests-adapt-to-production", &test).as_deref(),
+            Some("/w/src/a.test.ts is a test file (out of scope)")
+        );
         assert_eq!(decide("comment-brevity-in-tests", &[], &test), Err(Stop::Fallback));
 
         let empty = write("/w/src/a.ts", "");
@@ -1920,7 +2047,11 @@ mod tests {
             assert_eq!(decide(id, &[], &write(path, content)), Err(Stop::Fallback), "{id}: {content:?}");
         }
         for content in [format!("// {DAY} added\nconst a = 1;"), format!("x = 1  #\t{DAY}"), format!("/* {DAY} */")] {
-            assert_eq!(decide("code-no-timestamps", &[], &write("/w/a.ts", &content)), Err(Stop::Fallback), "{content:?}");
+            assert_eq!(
+                decide("code-no-timestamps", &[], &write("/w/a.ts", &content)),
+                Err(Stop::Fallback),
+                "{content:?}"
+            );
         }
         let long = "const a = 1;\n".repeat(20);
         assert_eq!(decide("comment-proportionality", &[], &write("/w/a.ts", &long)), Err(Stop::Fallback));
@@ -1947,8 +2078,14 @@ mod tests {
     #[test]
     fn prompt_hooks_follow_the_first_words() {
         let prompt = |text: &str| format!(r#"{{"session_id":"s-1","prompt":{}}}"#, json_str(text));
-        assert_eq!(reason("next-task-open-work-first", &prompt("Summarize the README.")).as_deref(), Some("not a next-task prompt"));
-        assert_eq!(reason("next-task-open-work-first", &prompt("next-tasks")).as_deref(), Some("not a next-task prompt"));
+        assert_eq!(
+            reason("next-task-open-work-first", &prompt("Summarize the README.")).as_deref(),
+            Some("not a next-task prompt")
+        );
+        assert_eq!(
+            reason("next-task-open-work-first", &prompt("next-tasks")).as_deref(),
+            Some("not a next-task prompt")
+        );
         for ask in ["/next-task", " \n/Next-Task now", "next task please", "NEXT-TASK"] {
             assert_eq!(decide("next-task-open-work-first", &[], &prompt(ask)), Err(Stop::Fallback), "{ask:?}");
         }
@@ -1988,19 +2125,36 @@ mod tests {
 
     #[test]
     fn mcp_hooks_follow_the_tool_name() {
-        let call = |tool: &str, input: &str| format!(r#"{{"hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{input}}}"#);
+        let call = |tool: &str, input: &str| {
+            format!(r#"{{"hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{input}}}"#)
+        };
         let read = call("mcp__drive__getDoc", "{}");
-        assert_eq!(reason("gdoc-surgical-edit-only", &read).as_deref(), Some("mcp__drive__getDoc is not a write/update operation"));
-        assert_eq!(reason("gdoc-comment-preservation", &read).as_deref(), Some("tool mcp__drive__getDoc doesn't modify comments"));
+        assert_eq!(
+            reason("gdoc-surgical-edit-only", &read).as_deref(),
+            Some("mcp__drive__getDoc is not a write/update operation")
+        );
+        assert_eq!(
+            reason("gdoc-comment-preservation", &read).as_deref(),
+            Some("tool mcp__drive__getDoc doesn't modify comments")
+        );
         let other = call("Bash", "{}");
-        assert_eq!(reason("gdoc-surgical-edit-only", &other).as_deref(), Some("tool Bash is not a google-drive MCP call"));
-        assert_eq!(reason("jira-no-grandchildren", &other).as_deref(), Some("tool Bash is not a jira create-issue MCP call"));
+        assert_eq!(
+            reason("gdoc-surgical-edit-only", &other).as_deref(),
+            Some("tool Bash is not a google-drive MCP call")
+        );
+        assert_eq!(
+            reason("jira-no-grandchildren", &other).as_deref(),
+            Some("tool Bash is not a jira create-issue MCP call")
+        );
         for tool in ["mcp__drive__batchUpdate", "mcp__drive__resolveComment", "mcp__drive__REPLACETEXT"] {
             assert_eq!(decide("gdoc-comment-preservation", &[], &call(tool, "{}")), Err(Stop::Fallback), "{tool}");
         }
         assert_eq!(decide("gdoc-surgical-edit-only", &[], &call("mcp__drive__updateDoc", "{}")), Err(Stop::Fallback));
         let alone = call("mcp__jira-mcp__create_issue", r#"{"issueType":"Sub-task"}"#);
-        assert_eq!(reason("jira-no-grandchildren", &alone).as_deref(), Some("no parent specified (standalone or attached via different field)"));
+        assert_eq!(
+            reason("jira-no-grandchildren", &alone).as_deref(),
+            Some("no parent specified (standalone or attached via different field)")
+        );
         let child = call("mcp__jira-mcp__create_issue", r#"{"parent_key":"PROJ-1"}"#);
         assert_eq!(decide("jira-no-grandchildren", &[], &child), Err(Stop::Fallback));
     }
@@ -2015,20 +2169,15 @@ mod tests {
         for command in ["npm t", "pnpm t", "yarn t", "jest", "bats suite.bats"] {
             assert_eq!(decide("block-local-tests", &[], &bash(command)), Err(Stop::Fallback));
         }
-        let allowed = decide("block-local-tests", &[("AGENTBREW_ALLOW_LOCAL_TESTS", "1")], &bash("npx vitest run")).unwrap();
+        let allowed =
+            decide("block-local-tests", &[("AGENTBREW_ALLOW_LOCAL_TESTS", "1")], &bash("npx vitest run")).unwrap();
         assert!(!allowed.log);
     }
 
     #[test]
     fn judge_draft_as_user_bypasses_non_posts_and_steps_aside_for_posts() {
-        assert_eq!(
-            reason("judge-draft-as-user", &bash("git status")).as_deref(),
-            Some("not a post-as-user command")
-        );
-        assert_eq!(
-            decide("judge-draft-as-user", &[], &bash("gh pr view 5 --json comments")),
-            Err(Stop::Fallback)
-        );
+        assert_eq!(reason("judge-draft-as-user", &bash("git status")).as_deref(), Some("not a post-as-user command"));
+        assert_eq!(decide("judge-draft-as-user", &[], &bash("gh pr view 5 --json comments")), Err(Stop::Fallback));
         for command in [
             "gh pr comment 1 --body 'hi'",
             "gh issue comment 2 -b 'hi'",
@@ -2041,13 +2190,11 @@ mod tests {
             let command = format!("cd work{sep}chat send -m review");
             assert_eq!(decide("judge-draft-as-user", &[], &bash(&command)), Err(Stop::Fallback), "{command}");
         }
-        let bypassed = decide("judge-draft-as-user", &[("HOOK_BYPASS_JUDGE_DRAFT_AS_USER", "1")], &bash("gh pr comment 1"));
+        let bypassed =
+            decide("judge-draft-as-user", &[("HOOK_BYPASS_JUDGE_DRAFT_AS_USER", "1")], &bash("gh pr comment 1"));
         assert_eq!(bypassed, Err(Stop::Fallback));
         let mcp_read = r#"{"session_id":"s-1","hook_event_name":"PreToolUse","tool_name":"mcp__memory__memory_search","tool_input":{"query":"x"}}"#;
-        assert_eq!(
-            decide("judge-draft-as-user", &[], mcp_read),
-            Err(Stop::Fallback)
-        );
+        assert_eq!(decide("judge-draft-as-user", &[], mcp_read), Err(Stop::Fallback));
         let mcp_post = r#"{"session_id":"s-1","hook_event_name":"PreToolUse","tool_name":"mcp__slack__send_message","tool_input":{"text":"hi"}}"#;
         assert_eq!(decide("judge-draft-as-user", &[], mcp_post), Err(Stop::Fallback));
     }

@@ -37,6 +37,8 @@ interface Entry {
 const configDir = () => join(homedir(), ".config", "agentbrew");
 const agentConfig = () => join(homedir(), ".kiro", "settings", "mcp.json");
 const SEED = "seed-server";
+/** A clone, a runtime check and three syncs. */
+const GIT_INSTALL_TEST_MS = 60_000;
 const DOCS_URL = "https://docs.example.com/mcp";
 const DOCS_AUTH = "Bearer ${DOCS_TOKEN}";
 let projectDir: string;
@@ -144,7 +146,7 @@ describe("a server a person adds stays through the syncs that follow", () => {
 
     expect(agentServers()["git-server"]).toBeDefined();
     expect(stateServer("git-server")).toBeDefined();
-  }, 60_000);
+  }, GIT_INSTALL_TEST_MS);
 });
 
 describe("an added server keeps its url and headers", () => {

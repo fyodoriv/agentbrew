@@ -7,29 +7,32 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
-/** Names that are also plain words. They count only when written as a skill. */
-const WORDS = ["hallmark", "migrate", "prototype", "sweep"];
-const NAMES = [
+export const OPTIONAL_SKILLS = [
   "amex-travel",
   "chase-travel",
   "cli-design",
+  "hallmark",
   "markdown-for-gdoc",
+  "migrate",
   "playwright-best-practices",
   "project-audit",
+  "prototype",
   "receiving-code-review",
   "requesting-code-review",
   "session-report",
   "skill-creator",
   "spec-driven-development",
   "strategic-review",
+  "sweep",
   "writing-plans",
 ];
-export const OPTIONAL_SKILLS = [...NAMES, ...WORDS].sort();
 
 function mentionPattern(names: string[]): RegExp {
-  const words = names.filter((name) => WORDS.includes(name));
+  // Single words need a skill form. A filename such as README.md is not a skill.
+  const singleWord = /^\w+$/;
+  const words = names.filter((name) => singleWord.test(name));
   const other = names
-    .filter((name) => !WORDS.includes(name))
+    .filter((name) => !singleWord.test(name))
     .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const patterns: string[] = [];
   if (other.length) patterns.push(`(?<![\\w-])(?:${other.join("|")})(?![\\w-])`);
@@ -37,8 +40,8 @@ function mentionPattern(names: string[]): RegExp {
     const word = `(?:${words.join("|")})`;
     patterns.push(
       `\`/?${word}\``,
-      `(?<![\\w./~-])/${word}(?![\\w/-])`,
-      `\\b(?:use|run|load|read|invoke)\\s+(?:[\\w-]+\\s+(?:or|and)\\s+)?${word}(?![\\w-])`,
+      `(?<![\\w./~-])/${word}(?![\\w/-]|\\.\\w)`,
+      `\\b(?:use|run|load|read|invoke)\\s+(?:[\\w-]+\\s+(?:or|and)\\s+)?${word}(?![\\w/-]|\\.\\w)`,
       `\\b${word}\\s+skill\\b`,
     );
   }

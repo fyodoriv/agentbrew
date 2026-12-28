@@ -69,11 +69,3 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit
-
-      - name: Focused checks for the draft
-        if: github.event.pull_request.draft && github.head_ref == 'fix/3090-small-leftovers'
-        run: |
-          bash hooks/checks/start-refused-caught.test.sh
-          bash hooks/checks/gh-pr-skill-requires-evals.test.sh
-          bash hooks/checks/doc-hygiene.test.sh
-          npx vitest run src/docs/ci-workflows.test.ts src/drift-checks/skills.test.ts src/drift.test.ts src/health.test.ts src/skills/skill-structural.test.ts

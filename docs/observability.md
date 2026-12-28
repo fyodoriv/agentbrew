@@ -732,6 +732,38 @@ python3 hooks/lib/chat-facts.py coverage
 
 The goal is at least 95% of new sessions, at 1,024 bytes or less for each.
 
+## Session cost by repository and day
+
+Run this from the checkout. Replace `12` with the number of PRs merged in
+the same repositories over the last 14 days.
+
+```sh
+python3 hooks/lib/session-cost.py --merged-prs 12
+```
+
+The reader opens AgentsView and [chat facts](#chat-facts) in SQLite
+read-only mode. It does not contact GitHub. Keep the output local because
+it includes repository names. It reads no message text.
+
+The report includes Claude and Codex sessions that started in the last
+14 days. Each session counts once. Subagents use their oldest available
+in-window parent's viewer project and UTC start day. Session hours add up
+even when sessions overlap. Missing end times contribute zero hours.
+
+- `fresh` includes input and cache writes. `cached` counts cache reads.
+  `output` counts generated tokens. Repeated Claude message and request
+  ID pairs count once. `usage` counts sessions with token records.
+- `failed` and `refusals` sum the recorded chat facts. `facts` counts
+  sessions with a facts row. A group with no rows shows `NA` for both.
+  Compare `facts` and `usage` with `sessions` to spot partial totals.
+- `tokens_per_merged_pr` divides all three token columns in the total row
+  by the supplied merge count. Zero merges give `NA`.
+
+Issue links fell below the 40% threshold in [#2947](https://github.com/fyodoriv/agentbrew/issues/2947).
+Branch numbers, viewer PR links, workspace numbers and merged branches
+gave cumulative coverage of 18.73%, 19.97%, 20.05% and 20.13%.
+The report therefore groups by repository and day only.
+
 ## Weekly metrics share (opt-in)
 
 The only data that can leave the machine. It is off by default, and it

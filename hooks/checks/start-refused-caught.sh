@@ -36,16 +36,27 @@ if ! grep -qE 'nohup|setsid|disown|&[[:space:]]*($|;)|refill|ship\.sh|claude -p|
   && [ "$(json_get "$INPUT" '.tool_input.run_in_background')" != "true" ]; then
   verdict_allow "$HOOK_ID" "not a start"
 fi
-# Only exempt standalone reads. A second command or substitution can launch.
-if [[ "$CMD" != *[$'\n;&|`']* && "$CMD" != *'$('* && "$CMD" != *'<('* && "$CMD" != *'>('* ]]; then
+# Check every stage. A launcher can send its output to a reader.
+if [[ "$CMD" != *[$'\n;&`']* && "$CMD" != *'$('* && "$CMD" != *'<('* && "$CMD" != *'>('* ]]; then
   reader='(rg|grep|cat|bat|batcat|less|head|tail|sed|jq|echo|printf|git (log|show|diff|grep))'
   ci_read='gh[[:space:]]+run[[:space:]]+(view|list|watch)'
   test_script='(npm|pnpm|yarn|bun)[[:space:]]+run[[:space:]]+test'
-  if [[ "$CMD" =~ ^[[:space:]]*($reader|$ci_read|$test_script)([[:space:]]|$) ]]; then
+  if [[ "$CMD" == *'|'* ]]; then
+    IFS='|' read -r -a stages <<<"$CMD"
+    reads_only=true
+    for stage in "${stages[@]}"; do
+      if ! [[ "$stage" =~ ^[[:space:]]*($reader|$ci_read)([[:space:]]|$) ]]; then
+        reads_only=false
+        break
+      fi
+    done
+    if [ "$reads_only" = true ]; then
+      verdict_allow "$HOOK_ID" "reader pipeline"
+    fi
+  elif [[ "$CMD" =~ ^[[:space:]]*($reader|$ci_read|$test_script)([[:space:]]|$) ]]; then
     verdict_allow "$HOOK_ID" "a read or test script"
-  fi
   # After --, a launcher can pass the flag to a child.
-  if [[ "$CMD" =~ [[:space:]]--help[[:space:]]*$ && ! "$CMD" =~ [[:space:]]--[[:space:]] ]]; then
+  elif [[ "$CMD" =~ [[:space:]]--help[[:space:]]*$ && ! "$CMD" =~ [[:space:]]--[[:space:]] ]]; then
     verdict_allow "$HOOK_ID" "launcher help"
   fi
 fi

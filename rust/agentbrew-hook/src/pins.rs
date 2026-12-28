@@ -70,7 +70,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/selectors-pure.sh", 0xbae9a0994cd8d1c4),
     ("checks/skill-names-user-facing-verbs.sh", 0x42944e62e477cb9e),
     ("checks/skill-scoped-limits.sh", 0x8cc1db00387b3a24),
-    ("checks/start-refused-caught.sh", 0x2ea739ac283aaf43),
+    ("checks/start-refused-caught.sh", 0x06d47c90a0d62c37),
     ("checks/tasks-md-backend-guard.sh", 0x064e3d6589af68e2),
     ("checks/tasks-md-lint-on-edit.sh", 0xa4a6885862181f90),
     ("checks/tests-adapt-to-production.sh", 0x8f6ca567dc5fa302),

@@ -1,0 +1,34 @@
+name: Legacy rules fixture comparison
+on:
+  push:
+    branches: [test/legacy-rule-fixture-2970]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - name: Compare the bytes before automatic dedupe
+        run: |
+          test_file=src/sync/stale-team-rules-repro.test.ts
+          head=$(git rev-parse HEAD^)
+          main=5d11c1687e3c33e912ed39b0d7ac16b3ecd9cba7
+          capture() {
+            git switch --detach "$1"
+            sed -i "/expect(loadSharedRules()?.split(duplicate)).toHaveLength(3);/i\    writeFileSync(process.env.RUNNER_TEMP + '/$2.rules', loadSharedRules()!);" "$test_file"
+            npx vitest run "$test_file"
+            git restore -- "$test_file"
+          }
+          capture "$main" main
+          capture "$head" fixture
+          cmp "$RUNNER_TEMP/main.rules" "$RUNNER_TEMP/fixture.rules"
+          wc -c "$RUNNER_TEMP/main.rules" "$RUNNER_TEMP/fixture.rules"

@@ -1,3 +1,5 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { bareMentions, bareSkillMentions } from "./optional-skill-mentions.js";
@@ -5,6 +7,34 @@ import { bareMentions, bareSkillMentions } from "./optional-skill-mentions.js";
 describe("skills that can be off (#2701)", () => {
   it("shipped text names each one only with a fallback", () => {
     expect(bareSkillMentions(join(import.meta.dirname, "..", ".."))).toEqual([]);
+  });
+
+  it("requires a skill form for single-word names from skillsOff", () => {
+    const root = mkdtempSync(join(tmpdir(), "skill-mentions-"));
+    try {
+      mkdirSync(join(root, "commands"));
+      const file = join("commands", "demo.md");
+      writeFileSync(
+        join(root, file),
+        [
+          "Read README.md before the handoff.",
+          "A handoff needs context.",
+          "Read `readme`.",
+          "Try /handoff.",
+          "Use handoff.",
+          "The readme skill helps.",
+          "Use handoff if installed.",
+        ].join("\n"),
+      );
+      expect(bareSkillMentions(root, ["readme", "handoff"])).toEqual([
+        `${file}:3: \`readme\``,
+        `${file}:4: /handoff`,
+        `${file}:5: Use handoff`,
+        `${file}:6: readme skill`,
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it.each<[string, number[]]>([

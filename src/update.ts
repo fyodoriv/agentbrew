@@ -26,13 +26,11 @@ import { pruneDroppedAgentfileSkills, removeInstalledSkillStaging } from "./sour
 import { requireState, saveState } from "./state.js";
 import { syncAgentDefs } from "./sync/agents-sync.js";
 import { syncCommands } from "./sync/command-sync.js";
-import { syncHooks } from "./sync/hooks-sync.js";
+import { syncHooks, syncRules, syncSkillsOrThrow } from "./sync/delivery-engines.js";
 import { syncInstructions } from "./sync/instructions-sync.js";
 import { syncMcpServers } from "./sync/mcp-sync.js";
 import { syncModels } from "./sync/model-sync.js";
 import { pullReadCheckouts } from "./sync/pull-source-caches.js";
-import { syncRules } from "./sync/rules-sync.js";
-import { syncSkillsOrThrow } from "./sync/skills-sync.js";
 import type { AgentBrewState, Source } from "./types.js";
 import { ICON_ERROR, ICON_SUCCESS } from "./ui/output.js";
 import { hasProtectedSkillOwner } from "./update-owner-preservation.js";

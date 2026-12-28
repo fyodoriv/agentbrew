@@ -11,15 +11,13 @@ import { snapshotAgentConfigs } from "./ops.js";
 import { loadState, withStateOverride } from "./state.js";
 import { syncAgentDefs } from "./sync/agents-sync.js";
 import { syncCommands } from "./sync/command-sync.js";
-import { syncHooks } from "./sync/hooks-sync.js";
+import { syncHooks, syncRules, syncSkillsOrThrow } from "./sync/delivery-engines.js";
 import { syncInstructions } from "./sync/instructions-sync.js";
 import { linkedWorktreeToSkip, linkedWorktreeWarning } from "./sync/linked-worktree.js";
 import { syncMcpServers } from "./sync/mcp-sync.js";
 import { warnMissingSkills } from "./sync/missing-skills.js";
 import { syncModels } from "./sync/model-sync.js";
 import { warnChangedAgentfileRules } from "./sync/owned-agentfile-rules.js";
-import { syncRules } from "./sync/rules-sync.js";
-import { syncSkillsOrThrow } from "./sync/skills-sync.js";
 import {
   formatSoftUpdateSummary,
   isAgentbrewProvidedSkillSource,

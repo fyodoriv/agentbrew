@@ -705,12 +705,14 @@ function refuseInvalidSyncSelection(program: Command, action: Command): void {
   }
 }
 
-/**
- * One content-free `command` event per command run: the top-level command
- * name (never an argument), ok, and wall time. Every command passes through here.
- */
+function localDelivery(action: Command): boolean {
+  return action.parent?.name() === "measure" && ["change", "pr-sync", "week"].includes(action.name());
+}
+
+/** Local delivery commands skip both the event log and daily send. */
 function recordCommandEvents(program: Command): void {
   program.hook("preAction", (_root, action) => {
+    if (localDelivery(action)) return;
     let top = action;
     while (top.parent && top.parent !== program) top = top.parent;
     if (top.name() === "sync") {
@@ -726,6 +728,7 @@ function recordCommandEvents(program: Command): void {
     openCommand = { command: top.name(), leaf: action.name(), started: Date.now() };
   });
   program.hook("postAction", async (_root, action) => {
+    if (localDelivery(action)) return;
     let top = action;
     while (top.parent && top.parent !== program) top = top.parent;
     const command = top.name();

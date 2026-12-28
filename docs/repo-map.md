@@ -37,6 +37,13 @@ agentbrew/
 
 ## Data Flow
 
+When [local delivery history](observability.md#local-delivery-history) is enabled,
+`src/sync-runner.ts` and `src/update.ts` share the rule, hook and skill
+engines in `src/sync/delivery-engines.ts`. The recorder in
+`src/measure/delivery-sync.ts` compares content hashes and appends changes
+to the private history. `src/measure/delivery-pr.ts` imports merged PR facts.
+`src/measure/delivery.ts` joins both by UTC week without using the event log.
+
 `agentbrew sync --dry-run` previews each module without creating files or
 folders. Command discovery skips a missing canonical folder and reads the
 other sources. Only a real sync refreshes the canonical command mirrors.

@@ -37,6 +37,18 @@ Checked values, not goals. Re-measure before you quote them.
 | Rust migration | Closed out 2026-11-16 (#1031): no port task is open; each remaining step is an exception with a reopen trigger; only `checkup-run` ships. A test checks that every native crate input is in `BUILD_INPUTS` | `scripts/build-native-prebuilt.mjs` (`BUILD_INPUTS`) |
 | Tests | Hosted CI runs the full gate on each PR (the merge check), each `main` push and nightly; `scripts/local-gate.sh` is optional; the opt-in `block-local-tests` hook blocks other runs in a checkout | [`ci.md`](ci.md#the-hosted-full-gate-is-the-merge-check) |
 
+## Weekly delivery
+
+Run `agentbrew measure week --owner example` after a
+[local PR import](observability.md#local-delivery-history). Each row starts
+on Monday UTC. Read the merged PR count, PRs with a ticket, total changed
+lines and mean hours to merge beside that week's tooling changes.
+Four dashes mean no import covers the week. A partial week has data
+through only part of the week or lacks coverage for some accounts.
+A full week with zero merges has zero counts and a dash for mean hours.
+Compare full weeks with similar workloads.
+Timing alone cannot establish that a change caused an improvement.
+
 ## Notes
 
 - Skill benefit (pass rate on eval cases with a skill, minus without it) is

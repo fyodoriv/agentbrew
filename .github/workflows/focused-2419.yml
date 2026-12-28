@@ -1,11 +1,12 @@
 name: Focused regression 2419
 on:
-  push:
-    branches: [fix/repair-skills-memory-2419]
+  pull_request:
+    branches: [main]
 permissions:
   contents: read
 jobs:
   regression:
+    if: github.head_ref == 'fix/repair-skills-memory-2419'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

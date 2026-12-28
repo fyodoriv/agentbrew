@@ -25,7 +25,7 @@ const history = ["--all", "--full-history", "-m", "--root", "--no-renames", "--n
 function checkRefs(git: Git, check: Check) {
   const tags = git(
     "for-each-ref",
-    "--format=%(objectname)%00%(refname)%00%(taggername)%00%(taggeremail)%00%(contents)%00%(tag)%00%(objecttype)%00%(*objecttype)%00",
+    "--format=%(objectname)%00%(refname)%00%(taggername)%00%(taggeremail:trim)%00%(contents)%00%(tag)%00%(objecttype)%00%(*objecttype)%00",
   );
   const fields = tags.split("\0");
   if ((fields.length - 1) % 8) throw new Error();
@@ -104,7 +104,7 @@ function checkSecrets(
       "--log-level",
       "error",
       "--log-opts",
-      history.join(" "),
+      [...history, "--text"].join(" "),
       "--exit-code",
       "42",
       "--report-path",

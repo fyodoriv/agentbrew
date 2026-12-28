@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { expandHome } from "../utils.js";
 
 vi.mock("node:child_process", () => ({
   execFileSync: vi.fn(),

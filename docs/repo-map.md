@@ -169,6 +169,10 @@ startup behavior. To disable this for an entry, remove `lazyBin` and sync.
 
 ### Deterministic hooks
 
+`hooks/manifest.ts` keeps [deploy-only hooks](hook-protocol.md#machine-hook-overlay)
+in the script list for deployment and pruning. It excludes them from the
+managed hooks that `hooks-sync.ts` writes to agents.
+
 Before deployment, `hooks-sync.ts` calls `hooks/stale-runtime.ts` to compare
 a standalone runtime's hook IDs and script contents with a local checkout.
 The [stale runtime warning](hook-protocol.md#stale-runtime-warning) gives

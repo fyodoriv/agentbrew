@@ -288,7 +288,14 @@ describe("checkHooksDrift", () => {
     });
     mockLoadManagedHooks.mockReturnValueOnce({
       managed: [hook],
-      resolved: { hooks: [entry], disabledByOverlay: [], enabledByOverlay: [], offByDefault: [], overrides: [] },
+      resolved: {
+        hooks: [entry],
+        disabledByOverlay: [],
+        enabledByOverlay: [],
+        deployOnly: [],
+        offByDefault: [],
+        overrides: [],
+      },
     });
     mockExistsSync.mockImplementation((path) => files.has(String(path)));
     const descriptorPaths: string[] = [];
@@ -760,7 +767,14 @@ describe("checkHooksDrift with the agentbrew-hook binary", () => {
     });
     mockLoadManagedHooks.mockReturnValueOnce({
       managed: [bashHook()],
-      resolved: { hooks: [entry], disabledByOverlay: [], enabledByOverlay: [], offByDefault: [], overrides: [] },
+      resolved: {
+        hooks: [entry],
+        disabledByOverlay: [],
+        enabledByOverlay: [],
+        deployOnly: [],
+        offByDefault: [],
+        overrides: [],
+      },
     });
     mockExistsSync.mockImplementation((path) => files.has(String(path)));
     const descriptorPaths: string[] = [];

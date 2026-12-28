@@ -5,11 +5,9 @@
  * optional `~/.config/agentbrew/hooks-overlay/manifest.yaml` (per-machine
  * overlay). Merges them: overlay entries with matching `id` REPLACE the
  * canonical entry; canonical entries with `id` listed in overlay
- * `disabled:` are skipped (logged with `reason: "disabled-by-overlay"`
- * at hook-fire time via the deployed script's verdict logic). Entries
- * with `defaultEnabled: false` are opt-in: their script deploys, but
- * they are wired into agent hooks files only when the overlay lists
- * their `id` under `enabled:`.
+ * `disabled:` are skipped. IDs in `deploy_only:` keep their scripts
+ * without a registration. Entries with `defaultEnabled: false` are
+ * opt-in. Their scripts deploy even when the hooks are off.
  *
  * Output: an array of `ManagedHook` records ready for the existing
  * `syncHooks()` pipeline at `src/sync/hooks-sync.ts`. The script files
@@ -89,6 +87,8 @@ interface ManifestFile {
   disabled?: string[];
   /** Overlay manifests can list `defaultEnabled: false` hook IDs to turn on for this machine. */
   enabled?: string[];
+  /** Keep the script available to an external gate without registering the hook. */
+  deploy_only?: string[];
 }
 
 /** Resolved manifest after merging canonical + overlay. */
@@ -99,6 +99,8 @@ export interface ResolvedManifest {
   disabledByOverlay: string[];
   /** Hook IDs that the overlay `enabled:` list turned on. */
   enabledByOverlay: string[];
+  deployOnly: string[];
+  overlayWarnings?: string[];
   /** Hook IDs in `hooks` with `defaultEnabled: false` and no overlay `enabled:` entry: deployed, not wired. */
   offByDefault: string[];
   /** Hook IDs in overlay that REPLACED a canonical entry. */
@@ -175,7 +177,7 @@ export function loadManifestFile(path: string): ManifestFile | null {
   if (!Array.isArray(hooks)) {
     throw new Error(`hook manifest: ${path} hooks field is not an array`);
   }
-  for (const field of ["disabled", "enabled"]) {
+  for (const field of ["disabled", "enabled", "deploy_only"]) {
     const ids = obj[field] ?? [];
     if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string" || !id)) {
       throw new Error(`hook manifest: ${path} ${field} field must be an array of non-empty strings`);
@@ -259,12 +261,45 @@ function loadCanonicalManifest(repoRoot: string, required: boolean): ManifestFil
   return canonical;
 }
 
+function resolveDeployOnly(
+  overlay: ManifestFile | null,
+  hooks: ManifestHookEntry[],
+  disabled: Set<string>,
+  enabled: Set<string>,
+): { deployOnly: string[]; unknown: string[] } {
+  const deployOnly: string[] = [];
+  const unknown: string[] = [];
+  for (const id of new Set(overlay?.deploy_only)) {
+    const conflict = disabled.has(id) ? "disabled" : enabled.has(id) ? "enabled" : undefined;
+    if (conflict) {
+      throw new Error(`hook manifest: ${id} appears in deploy_only and ${conflict}. Remove it from one list.`);
+    }
+    if (hooks.some((hook) => hook.id === id)) deployOnly.push(id);
+    else unknown.push(id);
+  }
+  return { deployOnly, unknown };
+}
+
+function overlayWarnings(
+  list: "deploy_only" | "disabled",
+  hooks: ManifestHookEntry[],
+  ids: string[],
+  unknown: string[] = [],
+): string[] {
+  const blocking = hooks.filter((hook) => hook.verdict === "block" && ids.includes(hook.id)).map((hook) => hook.id);
+  const messages: string[] = [];
+  if (unknown.length) messages.push(`Skipped unknown hook IDs: ${unknown.join(", ")}.`);
+  if (blocking.length) messages.push(`Agents will not automatically run these blocking hooks: ${blocking.join(", ")}.`);
+  return messages.length ? [`Warning: ${list}: ${messages.join(" ")}`] : [];
+}
+
 /**
  * Resolve the canonical manifest layered with optional overlay.
  *
  * Merge rules:
  *   - overlay entries with matching `id` REPLACE canonical entries
  *   - overlay `disabled:` list of IDs removes those entries
+ *   - overlay `deploy_only:` keeps scripts in the list but skips registration
  *   - new IDs in overlay get ADDED to the final list
  *   - `defaultEnabled: false` entries (after overrides) stay in the list
  *     but are reported in `offByDefault` unless overlay `enabled:` names them
@@ -290,7 +325,8 @@ export function resolveManifest(
   const overrides: string[] = [];
   const canonicalIds = new Set<string>();
 
-  for (const entry of canonical?.hooks ?? []) {
+  const canonicalHooks = canonical?.hooks ?? [];
+  for (const entry of canonicalHooks) {
     canonicalIds.add(entry.id);
     if (disabled.has(entry.id)) continue;
     const override = overlayById.get(entry.id);
@@ -309,12 +345,18 @@ export function resolveManifest(
   }
 
   const enabled = new Set(overlay?.enabled ?? []);
+  const { deployOnly, unknown } = resolveDeployOnly(overlay, hooks, disabled, enabled);
   const offByDefault = hooksOffByDefault(repoRoot, hooks, enabled);
 
   return {
     hooks,
     disabledByOverlay: [...disabled],
     enabledByOverlay: [...enabled],
+    deployOnly,
+    overlayWarnings: [
+      ...overlayWarnings("deploy_only", hooks, deployOnly, unknown),
+      ...overlayWarnings("disabled", canonicalHooks, [...disabled]),
+    ],
     offByDefault,
     overrides,
   };
@@ -351,7 +393,7 @@ export function manifestEntryToManagedHook(entry: ManifestHookEntry, deployScrip
 
 /**
  * Top-level helper: read both manifests, return the final ManagedHook[]
- * the sync engine should feed into `syncHooks()`. Hooks in `offByDefault`
+ * the sync engine should feed into `syncHooks()`. Hooks in `offByDefault` or `deployOnly`
  * are left out of `managed`; `resolved.hooks` still lists them so their
  * scripts deploy.
  *
@@ -365,9 +407,9 @@ export function loadManagedHooksFromManifest(
   opts?: { overlayPath?: string; requireCanonical?: boolean },
 ): { managed: ManagedHook[]; resolved: ResolvedManifest } {
   const resolved = resolveManifest(repoRoot, opts);
-  const offByDefault = new Set(resolved.offByDefault);
+  const unwired = new Set([...resolved.offByDefault, ...resolved.deployOnly]);
   const managed = resolved.hooks
-    .filter((entry) => !offByDefault.has(entry.id))
+    .filter((entry) => !unwired.has(entry.id))
     .map((entry) => manifestEntryToManagedHook(entry, deployScriptDir));
   return { managed, resolved };
 }

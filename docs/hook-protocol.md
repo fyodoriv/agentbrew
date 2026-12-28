@@ -18,7 +18,36 @@ to exercise the dotfiles hook in a scratch repository.
 | `hooks/manifest.yaml` | Canonical hook IDs, descriptions, event/matcher mapping, script path, tier, verdict, bypass variable, source rule, and target agents. |
 | `hooks/checks/` | Deterministic shell checks. |
 | `hooks/lib/` | Shared shell helpers for parsing hook stdin and emitting verdicts. |
-| `~/.config/agentbrew/hooks-overlay/manifest.yaml` | Optional per-machine overlay. Matching IDs replace canonical hooks; `disabled:` removes canonical hooks locally; `enabled:` turns on `defaultEnabled: false` hooks locally (`disabled:` wins when an ID is in both). |
+| `~/.config/agentbrew/hooks-overlay/manifest.yaml` | Optional per-machine overlay. Matching IDs replace canonical hooks. Use `enabled`, `disabled` or `deploy_only` to select how each check runs. |
+
+### Machine hook overlay
+
+If another gate runs a check, put its ID in `deploy_only` in the overlay.
+Replace `sample` with an ID from the canonical manifest or an overlay hook.
+
+```yaml
+version: 1
+deploy_only: [sample]
+```
+
+Run `agentbrew sync`. Sync installs and updates `sample.sh` in the hook
+scripts directory and keeps it during pruning. It removes any previous
+managed registration for that check and leaves it out of the dispatcher.
+`agentbrew status` lists the configured IDs. In `--json` output, look for
+`deployOnlyHooks`. Drift checks still compare the deployed script with its
+source, even when no agent registers it.
+
+**Blocking checks.** `agentbrew sync` and `agentbrew doctor` warn by ID
+when `deploy_only` or `disabled` removes a blocking check from agent
+registration. Each list gets one warning line. Verify that your gate runs
+the check and enforces its result.
+
+- Use `enabled` to register an opt-in hook.
+- Use `disabled` to omit a canonical hook and its script. It takes precedence over `enabled`.
+- Sync warns about unknown `deploy_only` IDs and skips them. Other hooks
+  still update if a release retires or renames a hook.
+- If an ID appears in
+  `deploy_only` and either other list, remove it from the list you do not want.
 
 The parser rejects malformed manifests during sync so a broken guardrail fails
 before it can silently disappear from an agent. When the canonical manifest or

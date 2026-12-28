@@ -22,7 +22,7 @@ It pairs with `companion-competitor-watch` (which authors new competitor entries
 - User asks "have competitors shipped X" / "is there prior art for Y"
 
 **No:**
-- General "what do competitors do" questions — use `strategic-review` for that, if installed
+- General "what do competitors do" questions — use `strategic-review` for that, if installed. Otherwise compare the competitors directly.
 - Adding a new competitor doc — use `companion-competitor-watch`
 - Reading the existing corpus end-to-end — just `cat docs/competition/*.md`
 

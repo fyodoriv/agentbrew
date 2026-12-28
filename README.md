@@ -323,6 +323,7 @@ off until selected. Read their text with `agentbrew catalog show <name>`.
 
 To send your own chat messages, run `agentbrew install chat-drafts-only`, then
 sync. Agents save judged drafts for you and suggest edits to sent messages.
+They re-read the thread before each save and send ask, to skip what you sent.
 
 The optional `chat-merge-recent-message` rule keeps already acted-on messages
 in place. It uses a new draft for later-day nudges, even within 24 hours.
@@ -927,6 +928,10 @@ bash scripts/measure-context-budget.sh   # cron/launchd wrapper
 agentbrew lint                     # actionable static failures (duplicate headings, section budgets)
 bunx ccusage claude daily --json   # optional Claude runtime (skipped gracefully if missing)
 ```
+
+`agentbrew lint` warns about instructions that rely on a skill disabled by [`skillsOff`](docs/skill-directories.md#turn-a-skill-off). It reports the file and line so you can remove the pointer or add an "if installed" fallback.
+
+In a packaged install, this check covers only the shipped hooks and rule templates. A source checkout also includes skill instructions, commands and `docs/shared-rules.md`.
 
 `agentbrew lint` fails when a deployed global instruction file exceeds 21,370 bytes, and warns above 8 KiB (8,192 bytes). It measures the whole file, including user text and managed rules. It also fails when agentbrew's own text in the file exceeds 12 KiB ([byte budgets](docs/rule-ownership.md#byte-budgets)). Move detailed procedures into on-demand files or skills, then sync.
 

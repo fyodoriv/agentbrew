@@ -4,7 +4,7 @@ import { join } from "node:path";
 import chalk from "chalk";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { logSkipped } from "../core/logger.js";
-import { runSystemctlUser, userSchedulersTargetThisHome } from "../core/user-scheduler.js";
+import { probeSystemctlUser, runSystemctlUser, userSchedulersTargetThisHome } from "../core/user-scheduler.js";
 import { ICON_SUCCESS } from "../ui/output.js";
 import { expandHome } from "../utils.js";
 import { AUTO_SYNC_INTERVAL_MINUTES, buildFixArgs, getLogDir, getNodeBinDir } from "./scheduler-paths.js";
@@ -65,10 +65,33 @@ export function hasSystemctl(): boolean {
   }
 }
 
+/** The link `systemctl --user enable` writes: proof that the timer was enabled. */
+function getSystemdWantsPath(): string {
+  return join(getSystemdUserDir(), "timers.target.wants", "agentbrew-check.timer");
+}
+
+/**
+ * Stop a timer that an earlier install may have left running. False when it can
+ * still run: the stop failed, or systemd cannot say and the timer was enabled.
+ */
+export function stopSystemdTimer(): boolean {
+  const state = probeSystemctlUser(["is-active", "agentbrew-check.timer"], 5_000)?.stdout.trim();
+  if (state === "inactive" || state === "failed" || state === "unknown") return true;
+  // No answer (no user bus): only a timer that was enabled can be running.
+  if (!state) return !existsSync(getSystemdWantsPath());
+  try {
+    runSystemctlUser(["disable", "--now", "agentbrew-check.timer"]);
+    return true;
+  } catch (e) {
+    logSkipped("sync/systemd/stop", e);
+    return false;
+  }
+}
+
 /** Remove unit files that systemd could not enable, so they do not count as a job. */
 export function removeSystemdUnits(): void {
-  const wantsLink = join(getSystemdUserDir(), "timers.target.wants", "agentbrew-check.timer");
-  for (const path of [wantsLink, getSystemdTimerPath(), getSystemdServicePath()]) rmSync(path, { force: true });
+  for (const path of [getSystemdWantsPath(), getSystemdTimerPath(), getSystemdServicePath()])
+    rmSync(path, { force: true });
 }
 
 /** Install the Linux systemd user timer. False when systemd could not enable it. */

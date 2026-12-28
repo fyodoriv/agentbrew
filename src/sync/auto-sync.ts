@@ -31,6 +31,7 @@ import {
   installSystemdTimer,
   isSystemdTimerInstalled,
   removeSystemdUnits,
+  stopSystemdTimer,
   uninstallSystemdTimer,
 } from "./systemd.js";
 import { installTaskScheduler, isTaskSchedulerInstalled, uninstallTaskScheduler } from "./taskscheduler.js";
@@ -279,7 +280,14 @@ async function installSystemdOrCron(): Promise<void> {
     if (isCronInstalled()) await uninstallCron();
     return;
   }
-  if (hasCrontab() && (await installCron())) removeSystemdUnits();
+  if (!hasCrontab()) return;
+  if (!stopSystemdTimer()) {
+    console.error(chalk.yellow("An older systemd timer may still run, so no cron job was installed."));
+    console.log("  In a login session: systemctl --user disable --now agentbrew-check.timer");
+    console.log("  Then: agentbrew auto-sync install");
+    return;
+  }
+  if (await installCron()) removeSystemdUnits();
 }
 
 /** Install the best available auto-sync backend for the current platform. */
@@ -381,7 +389,8 @@ function showSystemdStatus(): void {
     }
     console.error(`  ${chalk.yellow("○")} systemd timer not running`);
     console.log(chalk.dim("    Start it: systemctl --user enable --now agentbrew-check.timer"));
-    console.log(chalk.dim("    No systemd user session? agentbrew auto-sync install uses cron instead"));
+    if (hasCrontab())
+      console.log(chalk.dim("    No systemd user session? agentbrew auto-sync install uses cron instead"));
   } else if (process.platform === "linux" && hasSystemctl() && !isCronInstalled()) {
     console.error(`  ${chalk.dim("○")} systemd timer not installed`);
     console.log(chalk.dim(`    ${installHint()}`));

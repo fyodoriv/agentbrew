@@ -74,7 +74,8 @@ export async function installCron(): Promise<boolean> {
     return false;
   }
   const entry = getCronEntry();
-  if (existing.split("\n").includes(entry)) {
+  const present = existing.split("\n").filter((line) => line.includes(CRON_MARKER));
+  if (present.length === 1 && present[0] === entry) {
     console.log(chalk.yellow("cron job already installed."));
     return true;
   }

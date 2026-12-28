@@ -197,7 +197,11 @@ the same session:
 2. **Every-page screenshot sweep** — open the exact live document and tab in
    the browser, return to page 1, then capture and inspect a browser screenshot
    of every rendered page through the final page. For a pageless tab, capture
-   each non-overlapping viewport segment from top to bottom. A DOM snapshot or
+   each non-overlapping viewport segment from top to bottom. Before the first
+   screenshot, run `node ~/.config/agentbrew/scripts/agent-browser-window.mjs
+   <port>`. Exit 3 means the browser has no window: the doc may not scroll or
+   may render blank. Do not report it as checked. Offer the user a headed
+   restart. A DOM snapshot or
    structured read does not count as a screenshot, and spot-checking only the
    edited section does not satisfy this gate. Check numbering, headings,
    spacing, emphasis, bullets versus prose, clipping, table overflow, URLs, and

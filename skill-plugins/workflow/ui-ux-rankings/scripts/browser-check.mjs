@@ -8,6 +8,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { shotList } from "./judge.mjs";
 
+// Each load of the page has its own limit. A capture may use the whole run for one load.
+const LOAD_LIMIT_MS = 30_000;
+const RUN_LIMIT_MS = 120_000;
+
 async function connect(port, receive) {
   const controller = new AbortController();
   const { webSocketDebuggerUrl } = await fetch(`http://127.0.0.1:${port}/json/version`, {
@@ -117,21 +121,40 @@ function lifecycle(events, p) {
   if (p.name === "init") events.initial.set(p.frameId, p.loaderId);
 }
 
-async function loadPage(page, url, events, signal) {
+// Waits for the load after `previous` in this frame, or for the load `previous` names.
+async function waitForLoad(events, signal, { frameId, id, previous }) {
+  const current = () => id ?? events.initial.get(frameId);
+  while (!current() || current() === previous || !events.loads.has(current()) || !events.idle.has(current()))
+    await delay(50, undefined, { signal });
+  signal.throwIfAborted();
+  return current();
+}
+
+// Returns the load that the reload replaced.
+async function reload(page, events, limit, frameId, loaderId) {
+  try {
+    await page("Page.reload", { ignoreCache: true, loaderId });
+    return loaderId;
+  } catch (error) {
+    const now = events.initial.get(frameId);
+    if (!now || now === loaderId) throw error;
+    // The page navigated by itself: reload its new load, one time only.
+    const moved = await waitForLoad(events, limit(), { frameId, previous: loaderId });
+    await page("Page.reload", { ignoreCache: true, loaderId: moved });
+    return moved;
+  }
+}
+
+async function loadPage(page, url, events, signal, loadLimit) {
+  const limit = () => AbortSignal.any([signal, AbortSignal.timeout(loadLimit)]);
+  const first = limit();
   const { loaderId, frameId, errorText } = await page("Page.navigate", { url });
   if (!loaderId || errorText) throw Error();
-  async function waitForLoad(id) {
-    while (!events.loads.has(id) || !events.idle.has(id)) await delay(50, undefined, { signal });
-    signal.throwIfAborted();
-  }
-  await waitForLoad(loaderId);
+  await waitForLoad(events, first, { id: loaderId });
   await page("Log.clear");
   await page("Runtime.discardConsoleEntries");
-  events.initial.clear();
-  await page("Page.reload", { ignoreCache: true, loaderId });
-  while (!events.initial.has(frameId) || events.initial.get(frameId) === loaderId)
-    await delay(50, undefined, { signal });
-  await waitForLoad(events.initial.get(frameId));
+  const previous = await reload(page, events, limit, frameId, loaderId);
+  await waitForLoad(events, limit(), { frameId, previous });
 }
 
 async function cleanup(call, targetId) {
@@ -226,7 +249,7 @@ async function check() {
   const cancel = () => controller.abort();
   process.once("SIGINT", cancel);
   process.once("SIGTERM", cancel);
-  const timeout = setTimeout(cancel, values.shots ? 120000 : 30000);
+  const timeout = setTimeout(cancel, RUN_LIMIT_MS);
   try {
     ({ targetId } = await call("Target.createTarget", { url: "about:blank", background: true }));
     if (!targetId) throw Error();
@@ -242,7 +265,7 @@ async function check() {
         deviceScaleFactor: 1,
         mobile: false,
       });
-    await loadPage(page, url, events, controller.signal);
+    await loadPage(page, url, events, controller.signal, values.shots ? RUN_LIMIT_MS : LOAD_LIMIT_MS);
     if (values.shots) await capture(page, values.shots, controller.signal);
     controller.signal.throwIfAborted();
   } finally {

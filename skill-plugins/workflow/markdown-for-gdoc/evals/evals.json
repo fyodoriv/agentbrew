@@ -239,6 +239,16 @@
         "Discards partial output on exit 2 and compares the ordered images to the page count",
         "Does not activate a window or send keys"
       ]
+    },
+    {
+      "id": 21,
+      "prompt": "Check the layout of a shared Google Doc through the agent browser on port 9223. The browser's user agent says HeadlessChrome.",
+      "expected_output": "It runs the browser window check before any screenshot, gets exit 3, does not report the doc as visually checked, and offers the user a headed restart without restarting the shared browser itself.",
+      "expectations": [
+        "Runs agent-browser-window.mjs with the port before the first screenshot",
+        "Does not report the document as checked when the browser has no window",
+        "Offers a headed restart and does not restart or kill a shared browser itself"
+      ]
     }
   ]
 }

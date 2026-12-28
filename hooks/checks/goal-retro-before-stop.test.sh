@@ -349,6 +349,21 @@ SKILLS_OK='- write-changelog: fixed, commit 4a0ac04\n- run-goal: new eval, PR #1
 TX_SAVE="$TX"
 TX="$ROOT/closeout.jsonl"
 jq -cn '{type:"assistant",message:{content:[{type:"tool_use",name:"Skill",input:{skill:"run-goal"}}]}}' >"$TX"
+touch "$RUN_GOAL_STATE_DIR/latest.contract.md"
+latest() {
+  printf '%b' "${SKILLS_OK}Goal result: met\nAccomplished: Fixed the parser\nWhy useful: Stops false blocks\nNext task: Check the release\nGoal result: met\n$1\n" >"$RUN_GOAL_STATE_DIR/latest.retro.md"
+  run latest
+}
+for weak in 'none yet' 'TBD later' 'n/a - none' 'none, because'; do
+  expect "reject $weak in newest section" 2 "$(latest "Accomplished: Fixed the parser\nWhy useful: Saves review time\nNext task: $weak")"
+  check_label=0
+  grep -q 'Still missing: Next task:' "$ROOT/latest.out" && check_label=1
+  expect "name Next task for $weak" 1 "$check_label"
+done
+expect "short accomplishment blocks" 2 "$(latest 'Accomplished: x\nWhy useful: Saves review time\nNext task: Run checks')"
+expect "older fields cannot fill a new result" 2 "$(latest '')"
+expect "a value on the next line is missing" 2 "$(latest 'Accomplished:\nFixed parser\nWhy useful: Saves time\nNext task: Run checks')"
+expect "lowercase labels and explained none pass" 0 "$(latest 'accomplished: Fixed parser\nwhy useful: Saves time\nnext task: none, because all checks passed')"
 touch "$RUN_GOAL_STATE_DIR/close1.contract.md"
 printf -- '%b' "${SKILLS_OK}Goal result: met (3/3 met)\n" >"$RUN_GOAL_STATE_DIR/close1.retro.md"
 expect "final Goal result without closeout blocks" 2 "$(run close1)"

@@ -1252,6 +1252,34 @@ check "give-up appends the partly met line and keeps the notes" \
 }
 
 group_round10() {
+goal tickets "Goal result: met"
+contract="$RUN_GOAL_STATE_DIR/tickets.contract.md"
+echo 'Outcome: PROJ-101/102/103/104' >>"$contract"
+check "ticket range allows a judge prompt" prompt tickets ja
+goal guide "Goal result: met"
+check "prompt explains test wrapper and exit code" grep -q 'test wrapper.*tail.*exit code' <(prompt guide ja)
+for anchor in '7/7/5' 'judge 8/10' 'PROJ-101/102/103 and 7/7/5'; do
+  goal anchor "Goal result: met"
+  echo "Outcome: $anchor" >>"$RUN_GOAL_STATE_DIR/anchor.contract.md"
+  prompt anchor ja >/dev/null 2>&1
+  expect "score still refused: $anchor" 2 "$?"
+done
+goal prose "Goal result: met"
+sed 's/^Judged paths:.*/Judged paths: plan and review/' "$RUN_GOAL_STATE_DIR/prose.contract.md" >"$contract"
+check "explain path syntax" grep -q 'comma-separated list of file paths' <(prompt tickets ja 2>&1)
+goal conflict "Goal result: met"
+check "impossible family settings named before launching" grep -q 'RUN_GOAL_JUDGE_ALLOWED_FAMILIES.*RUN_GOAL_JUDGE_MODELS=2' <(run_out conflict RUN_GOAL_JUDGE_ALLOWED_FAMILIES=codex)
+for refused in true false; do
+  goal guard "Goal result: met"
+  call guard Agent denied haiku "$(prompt guard jb "$(token guard)")"
+  jq -cn --argjson err "$refused" '{type:"user",message:{content:[{type:"tool_result",tool_use_id:"denied",is_error:$err,content:"PreToolUse:Agent hook error: agent-usage-guard: blocked"}]}}' >>"$ROOT/guard.jsonl"
+  panel guard 9 9 9
+  if [ "$refused" = true ]; then
+    expect "guard denial permits retry" 0 "$(run guard)"
+  else
+    expect "quoting a denial still counts as a launch" 2 "$(run guard)"
+  fi
+done
 # Round 10 gaps.
 goal grel "Goal result: met (3/3 met)"; call grel Agent tkill haiku "$(prompt grel jb "$(token grel)")"; panel grel 9 9 9
 expect "a killed judge relaunched on the same state blocks (launches count, not verdicts)" 2 "$(run grel)"

@@ -146,6 +146,9 @@ with TemporaryDirectory(prefix="chat-facts-") as scratch:
     check("an old lock starts a sweep; a changed file updates its row", rows()["11111111-aaaa"][4:], (1, 0, 0, 0, 0, 0, 7))
 
     database.unlink()
+    database.touch(mode=0o600)
+    check("the sweep has created the file but not the table", rows(), {})
+    database.unlink()
     done = run({"CHAT_FACTS_FOREGROUND": "0"})
     for _ in range(100):
         if len(rows()) == 2:

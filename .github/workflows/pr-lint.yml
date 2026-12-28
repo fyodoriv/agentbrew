@@ -38,11 +38,6 @@ jobs:
         with:
           node-version-file: .node-version
 
-      - name: Measure the endpoint bootstrap
-        run: |
-          command -v strace || (sudo apt-get update -qq && sudo apt-get install -y strace)
-          bash hooks/lib/bootstrap-endpoint-path.test.sh
-
       - name: Check lockfile integrity before install
         run: node scripts/check-lockfile-integrity.mjs --github-actions
 

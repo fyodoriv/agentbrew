@@ -1466,7 +1466,7 @@ agents that run without that sandbox. Bypass once with
 `doc-hygiene` is on by default. After a Write or Edit to a `*.md` file it
 warns, once per edit, about text the edit added:
 
-- a relative link whose target file does not exist;
+- a relative link whose target file or folder does not exist;
 - in a skill, rule, `AGENTS.md` or `CLAUDE.md`: a PR number, a branch name or
   a `## Status` heading (shared-rules "Timeless committed content").
 

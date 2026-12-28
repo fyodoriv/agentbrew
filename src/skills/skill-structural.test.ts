@@ -51,6 +51,12 @@ describe("checkSkillStructure", () => {
     expect(checkSkillStructure(dir)).toEqual([]);
   });
 
+  it("accepts a folder link and flags a missing folder", () => {
+    mkdirSync(join(dir, "examples"));
+    writeFileSync(join(dir, "SKILL.md"), "[ok](./examples/) [gone](./missing/)");
+    expect(checkSkillStructure(dir)).toEqual([{ severity: "warning", message: "Broken relative link: ./missing/" }]);
+  });
+
   it("warns (not errors) on a broken relative link", () => {
     writeFileSync(join(dir, "SKILL.md"), "# S\n\nSee [x](./missing/file.md).\n");
     const issues = checkSkillStructure(dir);

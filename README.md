@@ -449,6 +449,8 @@ agentbrew agentfile merge base.yaml overlay.yaml --output ~/.config/agentbrew/Ag
 
 **Global vs. project.** The global Agentfile (`~/.config/agentbrew/Agentfile.yaml`) is authoritative — items you remove from it are removed from state on next sync. MCP servers that `agentbrew init` found already set up in your agents stay, unless the Agentfile listed them and later dropped them. The project Agentfile (`./Agentfile.yaml`) is additive — it can add items for that repo but never removes the global config. `install` and `remove` always update the global file (like `npm install` updating `package.json`); pass `--project` for project scope.
 
+A server you add stays through the next sync. `install` and `mcp add` write its command, args, env, url, and headers to the global Agentfile, and a second add of the same name replaces that entry. `mcp add` writes to a global Agentfile only when there is one, and `mcp update` creates none. With `--local`, a header such as `Authorization` must be a `${NAME}` reference, not a literal value. After a server is removed and no agent file still has it, sync stops managing the name, so an entry you add by hand under that name stays.
+
 A sync run from a linked worktree (a `git worktree add` copy) of a checkout that is already a source skips that worktree's project Agentfile and prints one warning. Run sync from the main checkout instead, so a short-lived worktree does not shadow it. An entry an older version registered stays until you remove that worktree and sync from the main checkout.
 
 For integrations, [`agentbrew commands list --json`](docs/command-readiness.md) reports winning source paths and exact per-host readiness without command bodies.

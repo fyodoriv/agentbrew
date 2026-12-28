@@ -51,6 +51,13 @@ function isPlaceholder(value: string): boolean {
   return /\$\{[^}]+\}/.test(value);
 }
 
+/** Names of sensitive headers whose value is written out instead of a ${VAR} reference. */
+export function literalSensitiveHeaders(headers: Record<string, string>): string[] {
+  return Object.entries(headers)
+    .filter(([name, value]) => /authorization|token|key|secret/i.test(name) && value !== "" && !isPlaceholder(value))
+    .map(([name]) => name);
+}
+
 /** Truncate a secret value for safe display. */
 function truncateSecret(value: string): string {
   if (value.length <= 12) return `${value.slice(0, 4)}****`;

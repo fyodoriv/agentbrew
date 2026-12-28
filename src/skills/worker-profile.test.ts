@@ -56,10 +56,11 @@ test("restores only managed values after repeated starts and intervening edits",
 
 test("Codex gets one launch override only while on", () => {
   expect(run("on").status).toBe(0);
+  const cwd = realpathSync(folder);
   const child = run("codex", "exec", "two words", "*");
   expect(child.status).toBe(7);
   expect(child.stdout.trim().split("\n")).toEqual([
-    realpathSync(folder),
+    cwd,
     "-c",
     "model_auto_compact_token_limit=200000",
     "exec",
@@ -68,7 +69,7 @@ test("Codex gets one launch override only while on", () => {
   ]);
   expect(run("off").status).toBe(0);
   expect(existsSync(file)).toBe(false);
-  expect(run("codex", "exec").stdout).toBe(`${folder}\nexec\n`);
+  expect(run("codex", "exec").stdout).toBe(`${cwd}\nexec\n`);
   expect(existsSync(join(folder, ".codex"))).toBe(false);
 });
 

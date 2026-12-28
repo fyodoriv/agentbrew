@@ -18,7 +18,6 @@ vi.mock("node:child_process", () => ({
 vi.mock("node:fs", () => ({
   existsSync: vi.fn<() => boolean>(),
   mkdirSync: vi.fn(),
-  unlinkSync: vi.fn(),
   rmSync: vi.fn(),
 }));
 
@@ -40,14 +39,13 @@ vi.mock("./scheduler-paths.js", () => ({
 }));
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { hasSystemctl, installSystemdTimer, isSystemdTimerInstalled, uninstallSystemdTimer } from "./systemd.js";
 
 const mockExecFileSync = vi.mocked(execFileSync);
 const mockExistsSync = vi.mocked(existsSync);
 const mockMkdirSync = vi.mocked(mkdirSync);
-const mockUnlinkSync = vi.mocked(unlinkSync);
 const mockWriteFileAtomicSync = vi.mocked(writeFileAtomicSync);
 
 beforeEach(() => {
@@ -164,15 +162,18 @@ describe("uninstallSystemdTimer", () => {
       expect.arrayContaining(["--user", "disable", "--now", "agentbrew-check.timer"]),
       expect.anything(),
     );
-    expect(mockUnlinkSync).toHaveBeenCalledWith(expect.stringContaining("agentbrew-check.timer"));
-    expect(mockUnlinkSync).toHaveBeenCalledWith(expect.stringContaining("agentbrew-check.service"));
+    expect(rmSync).toHaveBeenCalledWith(expect.stringContaining("timers.target.wants/agentbrew-check.timer"), {
+      force: true,
+    });
+    expect(rmSync).toHaveBeenCalledWith(expect.stringContaining("user/agentbrew-check.timer"), { force: true });
+    expect(rmSync).toHaveBeenCalledWith(expect.stringContaining("agentbrew-check.service"), { force: true });
   });
 
   it("does nothing when neither unit file exists", async () => {
     mockExistsSync.mockReturnValue(false);
     await uninstallSystemdTimer();
     expect(mockExecFileSync).not.toHaveBeenCalled();
-    expect(mockUnlinkSync).not.toHaveBeenCalled();
+    expect(rmSync).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -188,7 +189,6 @@ describe("uninstallSystemdTimer", () => {
     try {
       process.exitCode = undefined;
       await uninstallSystemdTimer();
-      expect(mockUnlinkSync).not.toHaveBeenCalled();
       expect(rmSync).not.toHaveBeenCalled();
       expect(process.exitCode).toBe(1);
       expect(console.error).toHaveBeenCalledWith(

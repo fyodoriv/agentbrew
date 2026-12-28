@@ -6,6 +6,7 @@ vi.mock("node:fs", () => ({
   mkdirSync: vi.fn(),
   readFileSync: vi.fn(),
   statSync: vi.fn(),
+  rmSync: vi.fn(),
   unlinkSync: vi.fn(),
   writeFileSync: vi.fn(),
 }));
@@ -327,6 +328,7 @@ describe("uninstallSystemdTimer", () => {
   it("disables and removes unit files", async () => {
     mockExistsSync.mockReturnValue(true);
     mockExecFileSync.mockReturnValue("" as never);
+    mockSpawnSync.mockReturnValueOnce({ status: 0, stdout: "active\n" } as never);
     await uninstallSystemdTimer();
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("uninstalled"));
   });
@@ -603,6 +605,7 @@ describe("uninstallAutoSync extra backends", () => {
   it("uninstalls systemd timer when systemd is active", async () => {
     mockExistsSync.mockImplementation((p) => String(p).includes(".timer"));
     mockExecFileSync.mockReturnValue("" as never);
+    mockSpawnSync.mockReturnValueOnce({ status: 0, stdout: "active\n" } as never);
     await uninstallAutoSync();
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("uninstalled"));
   });

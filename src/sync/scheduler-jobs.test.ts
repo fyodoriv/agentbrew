@@ -4,7 +4,16 @@
  * fake tools first on PATH. Nothing here reads or changes a real job.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +26,8 @@ const scheduler = vi.hoisted(() => ({
   written: [] as string[],
   systemdFails: false,
   timerState: "active",
+  disableFails: false,
+  calls: [] as string[],
 }));
 
 vi.mock("../core/user-scheduler.js", () => ({
@@ -30,8 +41,10 @@ vi.mock("../core/user-scheduler.js", () => ({
     scheduler.table = table;
     return { status: 0 };
   },
-  runSystemctlUser: () => {
-    if (scheduler.systemdFails) throw new Error("Failed to connect to bus");
+  runSystemctlUser: (args: string[]) => {
+    scheduler.calls.push(args.join(" "));
+    const fails = args[0] === "disable" ? scheduler.disableFails : scheduler.systemdFails;
+    if (fails) throw new Error("Failed to connect to bus");
     return "";
   },
   probeSystemctlUser: () => ({
@@ -69,6 +82,8 @@ function writeCli(path: string): string {
 
 beforeEach(() => {
   Object.assign(scheduler, { table: "", readError: "", written: [], systemdFails: false, timerState: "active" });
+  Object.assign(scheduler, { disableFails: false, calls: [] });
+  rmSync(expandHome("~/.config/systemd"), { recursive: true, force: true });
   root = realpathSync(mkdtempSync(join(tmpdir(), "jobs-")));
   // A space and a percent sign: both break an unquoted cron line.
   cliJs = writeCli(join(root, "a b%c", "dist", "cli.js"));
@@ -133,6 +148,18 @@ describe("the cron line", () => {
   });
 });
 
+describe("a second cron line", () => {
+  it("is removed even when the current line is present", async () => {
+    await installCron();
+    scheduler.table += `*/30 * * * * /gone/agentbrew fix ${MARKER}\n`;
+
+    await installCron();
+
+    expect(scheduler.table.split("\n").filter((line) => line.includes(MARKER))).toHaveLength(1);
+    expect(scheduler.table).not.toContain("/gone/agentbrew");
+  });
+});
+
 describe("the Windows task", () => {
   it("starts Node with cli.js and rewrites an existing task", async () => {
     const tools = useTools();
@@ -151,8 +178,15 @@ describe("systemd without a user session", () => {
   beforeEach(() => {
     Object.defineProperty(process, "platform", { value: "linux" });
     scheduler.systemdFails = true;
-    scheduler.timerState = "inactive";
+    // `systemctl --user is-active` prints nothing without a user bus.
+    scheduler.timerState = "";
   });
+
+  const enabledEarlier = (): void => {
+    const wants = expandHome("~/.config/systemd/user/timers.target.wants");
+    mkdirSync(wants, { recursive: true });
+    writeFileSync(join(wants, "agentbrew-check.timer"), "");
+  };
 
   it("falls back to cron and removes the unit files", async () => {
     await installAutoSync();
@@ -160,6 +194,31 @@ describe("systemd without a user session", () => {
     expect(scheduler.table).toContain(MARKER);
     expect(existsSync(timer())).toBe(false);
     expect(activeBackend()).toBe("cron");
+  });
+
+  it("stops an older active timer before its files go", async () => {
+    scheduler.timerState = "active";
+
+    await installAutoSync();
+
+    expect(scheduler.calls).toContain("disable --now agentbrew-check.timer");
+    expect(scheduler.table).toContain(MARKER);
+    expect(existsSync(timer())).toBe(false);
+  });
+
+  it.each([
+    { name: "an active timer cannot be stopped", state: "active" },
+    { name: "the state of an enabled timer is unknown", state: "" },
+  ])("keeps the units and adds no cron job when $name", async ({ state }) => {
+    enabledEarlier();
+    scheduler.timerState = state;
+    scheduler.disableFails = true;
+
+    await installAutoSync();
+
+    expect(scheduler.written).toEqual([]);
+    expect(existsSync(timer())).toBe(true);
+    expect(output.join("\n")).toContain("systemctl --user disable --now agentbrew-check.timer");
   });
 
   it("shows `not running` with the next step when there is no crontab", async () => {
@@ -173,6 +232,7 @@ describe("systemd without a user session", () => {
     expect(output.join("\n")).toContain("not running");
     expect(output.join("\n")).toContain("systemctl --user enable --now agentbrew-check.timer");
     expect(output.join("\n")).not.toContain("systemd timer installed");
+    expect(output.join("\n")).not.toContain("uses cron");
   });
 });
 

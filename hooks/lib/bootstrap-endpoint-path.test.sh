@@ -100,6 +100,37 @@ else
   FAIL_DETAILS+=("Test 3 (log-decision on sandbox PATH): no log line written")
 fi
 
+# One check loads the bootstrap through both stdin-json and verdict.
+fixture="$LOG_TMP/endpoint"
+mkdir -p "$fixture/bin" "$fixture/lib"
+cat > "$fixture/lib/dotfiles-endpoint-paths.sh" <<'SH'
+dotfiles_prepend_endpoint_tool_paths() { export PATH="$1:$PATH"; }
+dotfiles_resolve_jq() { /usr/bin/which jq; }
+dotfiles_resolve_find() { /usr/bin/which find; }
+dotfiles_resolve_python() { /usr/bin/which python3; }
+dotfiles_resolve_fnm_node_bin() {
+  echo fnm >> "$DOTFILES_DIR/calls"
+  /usr/bin/dirname "$(command -v node)"
+}
+SH
+for run in 1 2 3 4 5; do
+  : > "$fixture/calls"
+  rc=0
+  env -i HOME="$LOG_TMP" DOTFILES_DIR="$fixture" PATH="$PATH" \
+    AGENTBREW_ENDPOINT_BOOTSTRAPPED=1 DOTFILES_JQ="$fixture/missing" \
+    strace -f -qq -e trace=execve -o "$fixture/trace" \
+    bash "$REPO_ROOT/hooks/checks/no-git-add-all.sh" \
+    <<<'{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git add -A"}}' \
+    2>"$fixture/error" || rc=$?
+  echo "run=$run starts=$(grep -c '= 0$' "$fixture/trace") rc=$rc bootstrap=$(wc -l < "$fixture/calls")"
+  if [ "$rc" = 2 ] && grep -q 'Broad staging' "$fixture/error" && [ "$(cat "$fixture/calls")" = fnm ]; then
+    PASS=$((PASS + 1))
+  else
+    FAIL=$((FAIL + 1))
+    FAIL_DETAILS+=("expected one bootstrap and broad staging refusal, got $(wc -l < "$fixture/calls") and exit $rc")
+  fi
+done
+
 echo ""
 echo "bootstrap-endpoint-path.test.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

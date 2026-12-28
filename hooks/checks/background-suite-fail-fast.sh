@@ -109,12 +109,16 @@ _needs_limit() {
     fi
     return 1
   fi
-  if grep -qE -- '(^|[[:space:]])-failfast(=true)?([[:space:]]|$)|--maxfail|(^|[[:space:]])-x([[:space:]]|$)|--exitfirst|--bail|--fail-fast|--max-failures|[A-Z_]*(FAIL_FAST|STORM)[A-Z_]*=' <<<"$1"; then
+  if grep -qE -- '(^|[[:space:]])-failfast(=true)?([[:space:]]|$)|--maxfail|--exitfirst|--bail|--fail-fast|--max-failures|[A-Z_]*(FAIL_FAST|STORM)[A-Z_]*=' <<<"$1"; then
     return 1
   fi
-  if grep -qE -- '(^|[^[:alnum:]_-])bats([[:space:]]+[^;&|]*)?[[:space:]]--abort([[:space:]]|$)' <<<"$1"; then
-    return 1
-  fi
+  # The resolved command has masked quotes and normalized whitespace.
+  # Bats uses -x for tracing. Only pytest stops on that option.
+  local options="${2%% -- *}"
+  case "$options " in
+    "pytest "*) [[ " $options " == *" -x "* ]] && return 1 ;;
+    "bats "*) [[ " $options " == *" --abort "* ]] && return 1 ;;
+  esac
   return 0
 }
 

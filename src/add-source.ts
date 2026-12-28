@@ -414,7 +414,7 @@ function delegateRemoteSkill(
   if (options.skill) skillArgs.push("--skill", options.skill);
   if (options.yes) skillArgs.push("-y");
 
-  console.log(chalk.dim(`  Running: npx ${skillArgs.join(" ")}\n`));
+  console.log(chalk.dim(`  Running: npx ${redactUrlCredentials(skillArgs.join(" "))}\n`));
 
   try {
     execFileSync("npx", skillArgs, { stdio: "inherit", timeout: 120_000 });

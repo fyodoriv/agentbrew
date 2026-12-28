@@ -207,6 +207,28 @@ describe("optional judged delivery safeguards", () => {
     }
   });
 
+  it("keeps the team rules usable beside other rules and on hosts with no monitor", () => {
+    const flat = (text: string) => text.replace(/\s+/g, " ");
+    const rule = (name: string) => flat(loadCatalog().rules.find((entry) => entry.name === name)?.content ?? "");
+    const goals = flat(
+      readFileSync(join(process.cwd(), "skill-plugins/workflow/run-goal/references/goal-judges.md"), "utf-8"),
+    );
+
+    const ask = rule("review-ask-post");
+    expect(ask).toContain("Request the other approvals from named people");
+    expect(ask).toContain("never add a team as a reviewer");
+    expect(ask).toContain("even when chat-merge-recent-message applies");
+    expect(ask).toContain("approval rules still apply");
+
+    const watch = rule("session-watch-state");
+    expect(watch.indexOf("status line")).toBeGreaterThanOrEqual(0);
+    expect(watch.indexOf("status line")).toBeLessThan(watch.indexOf("session title"));
+    expect(watch.indexOf("at each turn")).toBeGreaterThanOrEqual(0);
+    expect(watch.indexOf("at each turn")).toBeLessThan(watch.indexOf("background monitor"));
+    expect(watch).toContain("When the host has one");
+    expect(goals).toContain("Pass any of these: a check in this turn, a live monitor or a schedule");
+  });
+
   it("requires judges to reject additions when an existing one can do the job", () => {
     const catalog = loadCatalog();
     const catalogRules = ["judged-drafts", "functional-judge", "judge-operator-audience"];

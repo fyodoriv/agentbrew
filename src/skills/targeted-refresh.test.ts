@@ -162,7 +162,7 @@ describe("install sample --refresh", () => {
         mkdirSync(join(f.config, "refresh-pending"), { mode: 0o700 });
         const result = f.command("config", "--json");
         expect(result.status, result.stderr).toBe(0);
-        expect(f.command("clean", "sample").stderr).toContain("--recover-refresh");
+        expect(f.command("remove", "sample", "--yes").stderr).toContain("--recover-refresh");
         expect(readFileSync(join(f.target, "SKILL.md"), "utf8")).toBe("old");
       } finally {
         rmSync(f.home, { recursive: true, force: true });

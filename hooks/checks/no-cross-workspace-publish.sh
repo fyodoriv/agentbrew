@@ -61,7 +61,9 @@ if [ -z "$COMMAND" ]; then
 fi
 
 # Let the command walk handle option and wrapper parsing for both CLIs.
-if [[ "$managed" == 0 && "$COMMAND" != *push* && ( "$COMMAND" != *gh* ||
+if [[ "$managed" == 1 && "$COMMAND" != *git* && "$COMMAND" != *gh* ]]; then
+  verdict_allow "$HOOK_ID" "no publishing command"
+elif [[ "$managed" == 0 && "$COMMAND" != *push* && ( "$COMMAND" != *gh* ||
   ( "$COMMAND" != *create* && "$COMMAND" != *fork* ) ) ]]; then
   verdict_allow "$HOOK_ID" "no publishing command"
 fi
@@ -77,13 +79,24 @@ if [[ "$managed" == 1 ]]; then
 fi
 
 check_policy() {
-  local message
-  if ! message="$(hook_python "$__HOOK_LIB_DIR/publish-policy.py" "$POLICY" "$session" "$@" 2>/dev/null)"; then
+  local message tool="$1" remotes="$2"
+  shift 2
+  if ! message="$(hook_python "$__HOOK_LIB_DIR/publish-policy.py" "$POLICY" "$session" "$tool" "$@" <<<"$remotes" 2>/dev/null)"; then
     message="Publishing is blocked because the machine settings could not be checked, so ask the administrator to check agentbrew."
   fi
   if [[ -n "$message" ]]; then
     HOOK_REPORT_ONLY_FILE=/dev/null verdict_block "$HOOK_ID" "$message"
   fi
+}
+
+# Keep origin first for implicit targets. Git expands URL rewrites here.
+checkout_urls() {
+  local name
+  "$@" remote get-url origin 2>/dev/null || true
+  while IFS= read -r name; do
+    "$@" remote get-url --all "$name" 2>/dev/null || true
+    "$@" remote get-url --push --all "$name" 2>/dev/null || true
+  done < <("$@" remote 2>/dev/null)
 }
 
 # repo_slug URL_OR_SLUG: prints "owner/repo" in lower case.
@@ -187,7 +200,7 @@ check_gh_target() {
     shift
   done
   if [[ "$managed" == 1 ]]; then
-    check_policy gh "$(git -C "$dir" remote get-url origin 2>/dev/null || true)" \
+    check_policy gh "$(checkout_urls git -C "$dir")" \
       "${target:-$SEG_REPO}" "$SEG_HOST" "$family" "$action" ${args[@]+"${args[@]}"}
   fi
   [[ "$family $action" == "pr create" ]] || return 0
@@ -299,7 +312,7 @@ check_git_command() {
   [ -z "$git_dir" ] || location+=("--git-dir=$git_dir")
   [ -z "$work_tree" ] || location+=("--work-tree=$work_tree")
   if [[ "$managed" == 1 ]]; then
-    check_policy git "$(git -C "$dir" ${location[@]+"${location[@]}"} remote get-url origin 2>/dev/null || true)" "$action"
+    check_policy git "$(checkout_urls "${settings[@]}" -C "$dir" ${location[@]+"${location[@]}"})" "$action"
     [[ "$action" == push ]] || return 0
   fi
   local remote="" url target here branch
@@ -334,7 +347,9 @@ check_git_command() {
     local destination
     while IFS= read -r destination; do
       check_policy git "$destination" push
-    done < <("${settings[@]}" remote get-url --push --all "$remote" 2>/dev/null || printf '%s\n' "$remote")
+    done < <("${settings[@]}" remote get-url --push --all "$remote" 2>/dev/null ||
+      "${settings[@]}" -c "remote.agentbrew-target.url=$remote" remote get-url --push --all agentbrew-target 2>/dev/null ||
+      printf '%s\n' "$remote")
   fi
   case "$remote" in
     *://* | *@*:* | */*) url="$remote" ;;

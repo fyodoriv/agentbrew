@@ -525,14 +525,18 @@ fn no_home_crawl(cx: &Cx) -> Step<Decision> {
 }
 
 fn no_cross_workspace_publish(cx: &Cx) -> Step<Decision> {
-    if fs::metadata("/etc/agentbrew/publish.conf").is_ok_and(|file| file.len() > 0) {
-        return fallback();
+    let managed = fs::metadata("/etc/agentbrew/publish.conf").is_ok_and(|file| file.len() > 0);
+    if !managed {
+        cx.no_bypass("HOOK_BYPASS_NO_CROSS_WORKSPACE_PUBLISH")?;
     }
-    cx.no_bypass("HOOK_BYPASS_NO_CROSS_WORKSPACE_PUBLISH")?;
     let mut vars = input_vars(cx)?;
     let command = bash_command(cx, &mut vars, EVENT | TOOL, "tool {} is not Bash", Some("no command to check"))?;
     // Match the script's screen and let it parse flags, quotes, and wrappers.
-    if command.contains("push") || (command.contains("gh") && any_in(&command, &["create", "fork"])) {
+    if managed {
+        if any_in(&command, &["git", "gh"]) {
+            return fallback();
+        }
+    } else if command.contains("push") || (command.contains("gh") && any_in(&command, &["create", "fork"])) {
         return fallback();
     }
     Ok(vars.allow("no publishing command"))

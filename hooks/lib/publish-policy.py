@@ -1,33 +1,62 @@
 """Check one command already split by no-cross-workspace-publish.sh."""
 
 import re
+import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 
-def repository(value, host="github.com"):
+@lru_cache(maxsize=None)
+def ssh_host(host):
+    """Use OpenSSH's effective hostname without opening a connection."""
+    if not re.fullmatch(r"[\w.-]+", host):
+        raise ValueError("Invalid SSH host")
+    config = subprocess.run(["ssh", "-G", "--", host], stdin=subprocess.DEVNULL,
+                            capture_output=True, text=True, timeout=1, check=True)
+    for line in config.stdout.splitlines():
+        key, _, value = line.partition(" ")
+        if key == "hostname" and value:
+            return value.lower().rstrip(".")
+    raise ValueError("Missing SSH hostname")
+
+
+def repository(value, host="github.com", *, remote=False):
     """Return a host-qualified name for a slug, Git URL or scp remote."""
     if not value:
         return ""
     value = value.lower().rstrip("/")
+    ssh = False
     if "://" in value:
         url = urlsplit(value)
         host, value = url.hostname, unquote(url.path).strip("/")
+        ssh = url.scheme in ("ssh", "git+ssh", "ssh+git")
     elif ":" in value:
         host, value = value.split(":", 1)
         host = host.split("@")[-1]
-    elif value.count("/") == 2:
+        ssh = True
+    elif not remote and value.count("/") >= 2:
         host, value = value.split("/", 1)
+    if ssh:
+        host = ssh_host(host)
     if value.endswith(".git"):
         value = value[:-4]
-    if not host or not re.fullmatch(r"[\w.-]+/[\w.-]+", value):
+    if not host or not re.fullmatch(r"(?:[\w.-]+/)+[\w.-]+", value):
         return ""
-    return host.lower() + "/" + value
+    return host.lower().rstrip(".") + "/" + value
+
+
+def graphql_read(document):
+    # Ignore strings and comments when checking for additional operations.
+    tokens = re.sub(r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|#[^\n]*', " ", document)
+    return bool(re.match(r"\s*(?:query\b|fragment\b|\{)", tokens)
+                and not re.search(r"\b(?:mutation|subscription)\b", tokens))
 
 
 def api(words, host, selected):
     method = endpoint = ""
+    query = ""
     body = False
     args = iter(words)
     for word in args:
@@ -38,12 +67,14 @@ def api(words, host, selected):
             method = word[2:]
         elif flag == "--hostname":
             host = value if sep else next(args)
-        elif flag in ("--input", "--field", "--raw-field", "-f", "-F"):
+        elif flag in ("--input", "--field", "--raw-field", "-f", "-F") or word.startswith(("-f", "-F")):
             body = True
-            if not sep:
-                next(args)
-        elif word.startswith(("-f", "-F")):
-            body = True
+            if word.startswith(("-f", "-F")) and len(word) > 2:
+                value = word[2:].lstrip("=")
+            elif not sep:
+                value = next(args)
+            if flag != "--input" and value.startswith("query="):
+                query = value[6:]
         elif flag in ("--header", "-H", "--jq", "-q", "--template", "-t", "--cache", "--preview", "-p"):
             if not sep:
                 next(args)
@@ -53,8 +84,14 @@ def api(words, host, selected):
     if method in ("GET", "HEAD", "OPTIONS"):
         return None
     path = unquote(urlsplit(endpoint).path).strip("/")
+    if path in ("graphql", "api/graphql"):
+        if graphql_read(query):
+            return None
+        if selected:
+            selected = host.lower() + "/" + selected.split("/", 1)[1]
+        return "GraphQL write", selected, False
     if selected:
-        _, owner, name = selected.split("/")
+        owner, name = selected.split("/")[-2:]
         path = path.replace("{owner}", owner).replace("{repo}", name)
     match = re.fullmatch(r"(?:api/v3/)?repos/([^/]+/[^/]+)(/.*)?", path)
     if not match:
@@ -64,13 +101,15 @@ def api(words, host, selected):
 
 
 def github(origin, target, host, family, action, *args):
-    host = host or "github.com"
-    selected = repository(target, host) if target else origin
+    host = host or (origin.split("/")[0] if origin else "github.com")
+    selected = repository(target, host) if target else ""
+    if not target and origin:
+        selected = host.lower() + "/" + origin.split("/", 1)[1]
     if family == "api":
-        return api([action, *args], host, selected)
+        return api([action, *args], selected.split("/")[0] if selected else host, selected)
     if family not in ("pr", "issue", "release", "repo") or not action:
         return None
-    if action in ("view", "list", "checks", "status", "diff", "download", "verify", "clone", "checkout"):
+    if action in ("view", "list", "ls", "checks", "status", "diff", "download", "verify", "clone", "checkout"):
         return None
     if family == "repo" and args and not args[0].startswith("-"):
         selected = repository(args[0], host)
@@ -80,9 +119,10 @@ def github(origin, target, host, family, action, *args):
     return f"gh {family} {action}", selected, family == "issue" and action in ("create", "comment")
 
 
-def check(file, session, tool, remote, *args):
+def check(file, session, tool, *args):
     settings = {"issueOnly": set(), "askFirst": set(), "approve": set()}
     for line in Path(file).read_text().splitlines():
+        line = line.strip()
         if line and not line.startswith("#"):
             key, value = line.split("=", 1)
             settings[key].update(item.strip() for item in value.split(",") if item.strip())
@@ -92,18 +132,19 @@ def check(file, session, tool, remote, *args):
         raise ValueError("Invalid publish setting")
     if not locked and not ask:
         return
-    origin = repository(remote)
+    remotes = list(dict.fromkeys(filter(None, sys.stdin.read().splitlines())))
+    checkout = [repository(url, remote=True) for url in remotes]
+    origin = next(filter(None, checkout), "")
     write = github(origin, *args) if tool == "gh" else ("git " + args[0], origin, False)
     if not write:
         return
     action, target, issue = write
     if not target and tool == "gh":
         return "This write is blocked because the repository is unclear, so specify the target repository."
-    repos = sorted({origin, target} - {""})
+    repos = sorted(set(checkout + [target]) - {""})
     if not issue:
         for repo in repos:
-            host, owner, _ = repo.split("/")
-            if host in locked or owner in locked:
+            if locked.intersection(repo.split("/")[:-1]):
                 return f"Blocked {action} for {repo} because this machine allows only issues there, so file or comment on an issue instead."
     for repo in repos:
         if repo not in ask:

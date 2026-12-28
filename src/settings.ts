@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { loadAgentDefinitions } from "./core/agents.js";
+import { PUBLISH_CONFIG_PATH as publishConfig } from "./paths.js";
 import { defaultState, getStatePath, invalidateState, loadState, saveState } from "./state.js";
 import type { AgentBrewState } from "./types.js";
 
@@ -224,16 +225,16 @@ function rowFor(setting: Setting, state: AgentBrewState | undefined): SettingRow
 }
 
 // Machine policy is read-only here. An agent can write state.yaml and run config set.
-const publishConfig = "/etc/agentbrew/publish.conf";
 const publishKeys = {
   issueOnly: "Hosts or owners that allow only issue creation and comments.",
   askFirst: "Repositories that need approval once per session.",
 };
 
-export function publishSettings(contents: string): SettingRow[] {
+function publishSettings(contents: string): SettingRow[] {
   return Object.entries(publishKeys).map(([key, description]) => {
     const values = contents
       .split(/\r?\n/)
+      .map((line) => line.trim())
       .filter((line) => line.startsWith(`${key}=`))
       .flatMap((line) => line.slice(key.length + 1).split(","))
       .map((value) => value.trim())

@@ -5,8 +5,8 @@ import { getStatePath, invalidateState } from "../state.js";
 import { registerConfigCommand } from "./cli-config.js";
 import { buildTestProgram } from "./test-program.js";
 
-vi.mock(import("../paths.js"), async (original) => ({
-  ...(await original()),
+vi.mock("../paths.js", async (original) => ({
+  ...(await original<typeof import("../paths.js")>()),
   PUBLISH_CONFIG_PATH: `${process.env.HOME}/publish.conf`,
 }));
 

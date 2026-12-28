@@ -1884,23 +1884,24 @@ askFirst=example/project,code.example.com/team/tools
 - `issueOnly` matches an exact host or owner. It allows reads, opening an
   issue and commenting on an issue. It blocks commits, pushes, PR changes,
   releases and other API writes. Approval cannot lift this restriction.
-- `askFirst` matches `owner/repo` on github.com or `host/owner/repo`.
-  The hook checks the checkout origin and the named destination. The first
-  write, including a commit, stops with a request for approval.
+- `askFirst` matches `owner/repo` on github.com or a host-qualified
+  repository path. The first write, including a commit, stops with a
+  request for approval.
 - To say yes, verify the repository and session ID against your agent
   session. Add the exact `approve=SESSION:HOST/OWNER/REPO` line to the
   administrator file and retry. Remove the line to revoke approval.
   A new session needs a new grant. Missing session IDs cannot use grants.
-  `agentbrew config` shows the lists and omits grants. Chat text, command
-  prefixes, the workspace allowlist and `config set` cannot grant access.
+  `agentbrew config` shows the lists and omits grants.
 
-The existing workspace check still applies. With machine policy active,
-the hook ignores the workspace bypass switch. It uses Python for policy
-decisions after the shell parser resolves literal commands. It recognizes
-`GH_REPO`, repository flags and REST paths. API writes without a resolvable
-repository stop for clarification. This hook covers direct Git and GitHub
-CLI calls in Bash. Use server permissions to control other clients and
-scripts that construct commands at runtime.
+Both rules check the named destination and the fetch and push URLs of all
+checkout remotes. Git resolves URL rewrites and OpenSSH resolves SSH hosts.
+Repository paths can include nested groups. Blank lines and comment lines
+are optional. The existing workspace check still applies.
+
+The Bash parser and Python policy cover Git commits and pushes and the
+`gh pr`, `issue`, `release`, `repo` and `api` groups. They use repository
+flags, `GH_REPO`, host selection and REST paths. Inline GraphQL queries are
+reads. Mutations require a repository and follow the write rules.
 
 ## Timing and safety
 

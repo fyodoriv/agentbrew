@@ -1,7 +1,10 @@
 /**
  * Central registry for well-known agentbrew config paths.
- * All paths use `~` as prefix — call `expandHome()` before file I/O.
+ * Call `expandHome()` before file I/O on user paths.
  */
+
+/** Administrator-managed machine settings. */
+export const PUBLISH_CONFIG_PATH = "/etc/agentbrew/publish.conf";
 
 /** Conventional local source checkouts used by CLI diagnostics and scheduled jobs. */
 export const AGENTBREW_SOURCE_CHECKOUTS = ["~/apps/tooling/agentbrew", "~/apps/agentbrew"] as const;

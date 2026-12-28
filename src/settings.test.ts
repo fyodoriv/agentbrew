@@ -6,8 +6,8 @@ import { autoRepairOptedOut, listSettings, SETTINGS, setSetting } from "./settin
 import { defaultState, getStatePath, invalidateState } from "./state.js";
 import type { AgentBrewState } from "./types.js";
 
-vi.mock(import("./paths.js"), async (original) => ({
-  ...(await original()),
+vi.mock("./paths.js", async (original) => ({
+  ...(await original<typeof import("./paths.js")>()),
   PUBLISH_CONFIG_PATH: `${process.env.HOME}/publish.conf`,
 }));
 

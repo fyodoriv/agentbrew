@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logSkipped } from "./core/logger.js";
@@ -185,7 +185,7 @@ function repairSource(root: string, sources: string[]): string | undefined {
 
 function pathRepairCommand(entry: string, root: string, source: string): string {
   const prefix = dirname(dirname(dirname(root)));
-  const backup = realpathSync(entry) === entry ? `ln ${quotePath(entry)} ${quotePath(`${entry}.bak`)} && ` : "";
+  const backup = !lstatSync(entry).isSymbolicLink() ? `ln ${quotePath(entry)} ${quotePath(`${entry}.bak`)} && ` : "";
   const repair =
     root === join(prefix, "lib/node_modules/agentbrew")
       ? `npm install --global --prefix ${quotePath(prefix)} ${quotePath(source)}`
@@ -207,11 +207,12 @@ export function checkPathBuildDrift(
   running = builtCliRoot(),
 ): DriftItem[] {
   const results: DriftItem[] = [];
+  const runningRoot = running && existsSync(running) ? realpathSync(running) : running;
   const repairSources = new Map<string, string | undefined>();
   for (const entry of new Set(path.split(delimiter).map((dir) => resolve(dir, "agentbrew")))) {
     try {
       const root = pathBuildRoot(entry);
-      if (!root || root === running) continue;
+      if (!root || root === runningRoot) continue;
       if (!repairSources.has(root)) repairSources.set(root, repairSource(root, sources));
       const source = repairSources.get(root);
       if (!source) continue;

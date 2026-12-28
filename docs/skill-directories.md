@@ -64,9 +64,13 @@ do not use under `skillsOff:` in your machine's Agentfile, each with the reason:
 
 ```yaml
 skillsOff:
-  # Turn a skill on: delete its line, then run `agentbrew sync`.
   some-unused-skill: no use in 28 days
 ```
+
+To turn a skill on again, delete its line under `skillsOff:`, then run `agentbrew sync`.
+
+`agentbrew lint` warns when shipped instructions name a disabled skill without
+an "if installed" fallback. It shows the file and line. The warning does not fail lint.
 
 A plain list of names works too. Any other shape makes sync and lint reject the
 Agentfile, so the previous list stays.

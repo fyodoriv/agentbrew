@@ -15,7 +15,7 @@ Orchestrates **command center + dry-run + execute** for initiative-scale product
 
 **Yes:** TASKS.md claim; Jira epic/tickets; Slack/Drive-driven multi-repo initiative; "command center" / "plan then dry run"; intake + docs + implementation.
 
-**No:** read-only Q&A; single-ticket ship with no shared docs hub; planning only (`plan`); throwaway spike (`prototype`, if installed); session entry only (`load-project-context`).
+**No:** read-only Q&A; single-ticket ship with no shared docs hub; planning only (`plan`); throwaway spike; session entry only (`load-project-context`).
 
 ## Related skills
 
@@ -23,8 +23,8 @@ Orchestrates **command center + dry-run + execute** for initiative-scale product
 |-------|-------|
 | 0 | `load-project-context` |
 | 1 | `markdown-for-gdoc`, if installed; Jira and Drive MCP tools |
-| 3 | `writing-plans`, if installed |
-| 4 | `prototype`, if installed |
+| 3 | `writing-plans` if installed, otherwise the plan template below |
+| 4 | `prototype` if installed, otherwise a throwaway script |
 | 5 | Repo delivery and verification skills |
 | Browser | `sso-background-work`, `browser-tasks` |
 

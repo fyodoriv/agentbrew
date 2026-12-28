@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
@@ -64,6 +64,7 @@ import {
   parseAgentfile,
   removeFromAgentfile,
   resolveAgentfileMcp,
+  writeAgentfile,
   resolveMcpEntry,
   validateAgentfileMcp,
 } from "./agentfile.js";
@@ -636,6 +637,28 @@ describe("generateAgentfile", () => {
     expect(resolved.map(({ name, command, args, env }) => ({ name, command, args, env }))).toEqual(
       own.map(({ source: _source, ...server }) => server),
     );
+  });
+
+  it("writes literal secrets only to an owner-readable file and names them (#3095)", () => {
+    const token = ["made", "up", "value"].join("-");
+    mockRequireState.mockReturnValue({
+      mcpServers: [{ name: "my-api", command: "node", args: ["s.js"], env: { API_TOKEN: token }, source: "user" }],
+      sources: [],
+      agents: [],
+      catalogVersion: "0.1.0",
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const content = generateAgentfile() ?? "";
+    const dir = mkdtempSync(join(tmpdir(), "agentfile-mode-"));
+    const path = writeAgentfile(dir, content);
+
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(content).not.toContain("Commit this to git");
+    const printed = warn.mock.calls.flat().join("\n");
+    expect(printed).toContain("env.API_TOKEN");
+    expect(printed).not.toContain(token);
+    rmSync(dir, { recursive: true, force: true });
+    warn.mockRestore();
   });
 
   it("returns undefined when state has no data", () => {

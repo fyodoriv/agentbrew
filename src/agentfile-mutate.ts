@@ -42,7 +42,8 @@ export function findAgentfilePath(directory: string): string | undefined {
 /** Write an Agentfile to the specified directory. Uses .yaml extension for tooling compatibility. */
 export function writeAgentfile(directory: string, content: string): string {
   const path = join(directory, "Agentfile.yaml");
-  writeFileAtomicSync(path, content, "utf-8");
+  // The content comes from state and can hold tokens, so only the owner reads it.
+  writeFileAtomicSync(path, content, { encoding: "utf-8", mode: 0o600 });
   return path;
 }
 

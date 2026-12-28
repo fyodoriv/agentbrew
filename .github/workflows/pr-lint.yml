@@ -38,6 +38,9 @@ jobs:
         with:
           node-version-file: .node-version
 
+      - name: Reproduce PR watch coverage
+        run: bash hooks/lib/ci-watch-targets.test.sh
+
       - name: Check lockfile integrity before install
         run: node scripts/check-lockfile-integrity.mjs --github-actions
 

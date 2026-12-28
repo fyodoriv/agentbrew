@@ -51,4 +51,4 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Check kept command copies for issue 932
-        run: npx vitest run src/sync/command-sync-stale.test.ts src/repair.test.ts
+        run: npx vitest run src/sync/command-sync-stale.test.ts src/repair.test.ts src/health.test.ts

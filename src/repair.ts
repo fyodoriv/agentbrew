@@ -50,7 +50,7 @@ import { ICON_ERROR, ICON_SUCCESS } from "./ui/output.js";
 import { maybeWorkMachinePickup } from "./work-machine-pickup.js";
 
 /** Drift types whose only remediation is user action (sync can't help). */
-const USER_ACTION_TYPES: ReadonlySet<DriftItem["type"]> = new Set(["mcp-env-vars", "skill-validity"]);
+const USER_ACTION_TYPES: ReadonlySet<DriftItem["type"]> = new Set(["mcp-env-vars", "skill-validity", "commands-merge"]);
 
 /** Return true when the drift item can only be resolved by user action,
  *  not by running sync. Used to (a) phrase the summary accurately and

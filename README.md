@@ -861,6 +861,11 @@ agentbrew status --ci          # exit 1 on drift (CI-friendly)
 agentbrew status --ci --ignore-session-env  # for health checks run by an agent
 ```
 
+If a command in the agentbrew commands folder differs from its winning source
+and sync cannot overwrite it, `agentbrew status --fix` names the copy and says
+it needs a merge. Back it up and preserve useful edits in the source or a
+private override. Check the result before you replace the copy and sync again.
+
 If a skill link fails, `agentbrew status --fix` lists each blocked destination,
 links writable agents, finishes the other repairs and exits with code 1.
 Check for a conflicting file or missing write access, then retry.

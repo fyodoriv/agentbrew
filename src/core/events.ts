@@ -184,6 +184,7 @@ export const DRIFT_TYPES: ReadonlySet<string> = new Set([
   "statusline-user-added",
   "skill-validity",
   "commands",
+  "commands-merge",
   "commands-user-added",
   "hooks",
   "instructions",

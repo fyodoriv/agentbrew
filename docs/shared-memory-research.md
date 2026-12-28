@@ -274,8 +274,9 @@ reads an account or a real message, document, email, or meeting body.
 
 ## Daemon memory use
 
-The daemon sets `MCP_MEMORY_ONNX_PROVIDERS=CPUExecutionProvider`. Upstream picks
-CoreML first on a Mac. One daemon on CoreML held 3.1 GB after a day, almost all
+The daemon and the catalog's stdio memory server both set
+`MCP_MEMORY_ONNX_PROVIDERS=CPUExecutionProvider`. Upstream picks CoreML first
+on a Mac. One daemon on CoreML held 3.1 GB after a day, almost all
 of it heap (#2671).
 
 A test on 2026-12-24 used the pinned service, its real model, synthetic text and

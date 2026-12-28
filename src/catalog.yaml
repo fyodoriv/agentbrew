@@ -1966,6 +1966,7 @@ mcp_servers:
     env:
       MCP_MEMORY_STORAGE_BACKEND: sqlite_vec
       MCP_HYBRID_FUSION_METHOD: rrf
+      MCP_MEMORY_ONNX_PROVIDERS: CPUExecutionProvider
     category: memory
     recommended: false
     note: "No API key or cloud service required. For many concurrent agents, run one loopback streamable-HTTP daemon and declare its URL in Agentfile.yaml to avoid duplicate Python/ONNX processes."

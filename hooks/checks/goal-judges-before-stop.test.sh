@@ -778,6 +778,7 @@ expect "RUN_GOAL_JUDGE_MODELS=1 still bans the runner's model" 2 "$(run onemodel
 goal twofam "Goal result: met (3/3 met)"; judge twofam ja 9 sonnet; judge twofam jb 9 haiku; judge twofam jc 9 sonnet
 oversee twofam
 expect "two cheap families (sonnet, haiku) pass by default" 0 "$(run twofam)"
+expect "tabs separate allowed families" 0 "$(RUN_GOAL_JUDGE_ALLOWED_FAMILIES=$'sonnet\thaiku' run twofam)"
 expect "RUN_GOAL_JUDGE_MODELS=3 asks for a third family" 2 "$(run twofam RUN_GOAL_JUDGE_MODELS=3)"
 goal opusj "Goal result: met (3/3 met)"; judge opusj ja 9 sonnet; judge opusj jb 9 haiku; judge opusj jc 9 opus; oversee opusj
 expect "an Opus judge blocks (expensive model)" 2 "$(run opusj)"
@@ -1252,6 +1253,45 @@ check "give-up appends the partly met line and keeps the notes" \
 }
 
 group_round10() {
+goal tickets "Goal result: met"
+contract="$RUN_GOAL_STATE_DIR/tickets.contract.md"
+echo 'Outcome: PROJ-101/102/103/104 and AB-101/102/103' >>"$contract"
+prompt tickets ja >/dev/null
+expect "ticket range allows a judge prompt" 0 "$?"
+goal guide "Goal result: met"
+goal fit "Goal result: met" "Judges: fit, jb, jc"
+mkdir -p "$ROOT/work-fit/scripts"
+touch "$ROOT/work-fit/scripts/check.sh"
+sed 's|work-fit$|work-fit/scripts/check.sh|' "$RUN_GOAL_STATE_DIR/fit.contract.md" >"$ROOT/fit"
+mv "$ROOT/fit" "$RUN_GOAL_STATE_DIR/fit.contract.md"
+sed -e 's/Applies: a standard/Applies: Stop hooks/' -e '/^## Calibration/,$d' "$RUN_GOAL_JUDGE_DIR/ja.md" >"$RUN_GOAL_JUDGE_DIR/fit.md"
+prompt fit fit >"$ROOT/fit.prompt" 2>"$ROOT/fit.warning"
+expect "a mismatched rubric never blocks" 0 "$?"
+check "warn on a hook rubric for scripts" grep -q 'WARN.*fit' "$ROOT/fit.warning"
+check "prompt explains test wrapper and exit code" grep -q 'test wrapper.*tail.*exit code' <(prompt guide ja)
+for anchor in 'R-7/7/5' 'R2-7/7/5' '7/7/5' 'judge 8/10' 'PROJ-101/102/103 and 7/7/5'; do
+  goal anchor "Goal result: met"
+  echo "Outcome: $anchor" >>"$RUN_GOAL_STATE_DIR/anchor.contract.md"
+  prompt anchor ja >/dev/null 2>&1
+  expect "score still refused: $anchor" 2 "$?"
+done
+goal prose "Goal result: met"
+sed 's/^Judged paths:.*/Judged paths: plan and review/' "$RUN_GOAL_STATE_DIR/prose.contract.md" >"$contract"
+check "explain path syntax" grep -q 'comma-separated list of file paths' <(prompt tickets ja 2>&1)
+goal conflict "Goal result: met"
+check "impossible family settings named before launching" grep -q 'RUN_GOAL_JUDGE_ALLOWED_FAMILIES.*RUN_GOAL_JUDGE_MODELS=2' <(run_out conflict RUN_GOAL_JUDGE_ALLOWED_FAMILIES=codex)
+for refused in false true; do
+  goal guard "Goal result: met"
+  rm -f "$RUN_GOAL_STATE_DIR/guard.judgeblocks"
+  call guard Agent denied haiku "$(prompt guard jb "$(token guard)")"
+  jq -cn --argjson err "$refused" '{type:"user",message:{content:[{type:"tool_result",tool_use_id:"denied",is_error:$err,content:"PreToolUse:Agent hook error: agent-usage-guard: blocked"}]}}' >>"$ROOT/guard.jsonl"
+  panel guard 9 9 9
+  if [ "$refused" = true ]; then
+    expect "guard denial permits retry" 0 "$(run guard)"
+  else
+    expect "quoting a denial still counts as a launch" 2 "$(run guard)"
+  fi
+done
 # Round 10 gaps.
 goal grel "Goal result: met (3/3 met)"; call grel Agent tkill haiku "$(prompt grel jb "$(token grel)")"; panel grel 9 9 9
 expect "a killed judge relaunched on the same state blocks (launches count, not verdicts)" 2 "$(run grel)"

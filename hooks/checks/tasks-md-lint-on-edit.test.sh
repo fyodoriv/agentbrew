@@ -124,8 +124,7 @@ done
 ln -s "$jq_bin" "$brew/jq"
 cp -R "${script%/checks/*}/checks" "${script%/checks/*}/lib" "$fixture/"
 sed -e "s|^export PATH=/usr/bin:/bin$|export PATH=$system|" \
-  -e "s|/opt/homebrew/bin/jq|$brew/jq|g" -e "s|/usr/local/bin/jq|$fixture/none/jq|g" \
-  -e "s|/home/linuxbrew/.linuxbrew/bin/jq|$fixture/none/jq|g" "$script" >"$fixture/checks/tasks-md-lint-on-edit.sh"
+  -e "s|/opt/homebrew/bin/jq|$brew/jq|g" -e "s|/usr/local/bin/jq|$fixture/none/jq|g" "$script" >"$fixture/checks/tasks-md-lint-on-edit.sh"
 rm "$trusted_bin/jq"
 # Put the quick linter back after the slow one.
 cp "$fixture/linter" "$trusted_bin/tasks-lint"

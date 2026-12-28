@@ -121,8 +121,7 @@ for tool in /bin/* /usr/bin/*; do
 done
 cp -R "${script%/checks/*}/checks" "${script%/checks/*}/lib" "$fixture/"
 sed -e "s|^export PATH=/usr/bin:/bin$|export PATH=$system|" \
-  -e "s|/opt/homebrew/bin/jq|$brew/jq|g" -e "s|/usr/local/bin/jq|$fixture/none/jq|g" \
-  -e "s|/home/linuxbrew/.linuxbrew/bin/jq|$fixture/none/jq|g" "$script" >"$fixture/checks/tasks-md-backend-guard.sh"
+  -e "s|/opt/homebrew/bin/jq|$brew/jq|g" -e "s|/usr/local/bin/jq|$fixture/none/jq|g" "$script" >"$fixture/checks/tasks-md-backend-guard.sh"
 brew_case() {
   local label="$1" tool="$2" input="$3" expected="$4" message="${5:-}" payload output rc=0
   payload=$("$jq_bin" -nc --arg tool "$tool" --arg file "$input" --arg cwd "$issues" \

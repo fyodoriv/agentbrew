@@ -3,6 +3,7 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { SHARED_RULES_PATH } from "../paths.js";
+import { dedupeAgentfileRulesBlocks } from "../rules-hygiene.js";
 import { loadState, saveState } from "../state.js";
 import type { AgentBrewState } from "../types.js";
 import { expandHome } from "../utils.js";
@@ -11,15 +12,52 @@ export function hashAgentfileRuleBody(body: string): string {
   return createHash("sha256").update(body.trim()).digest("hex");
 }
 
+export type RuleState = Pick<AgentBrewState, "agentfileRuleRefs" | "agentfileRuleHashes" | "agentfileRuleOwners">;
+
+const RULE_BLOCK = /^<!--[ \t]*agentfile-rules:[ \t]*(\S+)[ \t]*-->\r?\n([\s\S]*?)^<!--[ \t]*\/agentfile-rules:[ \t]*\1[ \t]*-->[ \t]*\r?\n?/gm;
+
+/** Rebuild each owner's list in memory before replacing or pruning a source. */
+export function restoreSharedLines(state: RuleState, original: string, target = original): string {
+  const refs = state.agentfileRuleRefs;
+  if (!refs) return target;
+  const lines = new Map<string, string>();
+  for (const match of original.matchAll(RULE_BLOCK)) {
+    for (const line of match[2].split("\n")) lines.set(hashAgentfileRuleBody(line), line);
+  }
+  return target.replace(RULE_BLOCK, (whole: string, id: string, body: string) => {
+    if (!Object.hasOwn(refs, id)) return whole;
+    const list = body ? body.trimEnd().split("\n") : [];
+    for (const [position, hash] of refs[id]) {
+      const line = lines.get(hash);
+      if (line !== undefined) list.splice(position, 0, line);
+    }
+    const start = whole.indexOf("\n") + 1;
+    return `${whole.slice(0, start)}${list.join("\n")}\n${whole.slice(start + body.length)}`;
+  });
+}
+
+/** Persist positions and hashes only. Shared text stays in its first block. */
+export function compactSharedLines(state: RuleState, original: string, expanded: string): string {
+  const refs: NonNullable<AgentBrewState["agentfileRuleRefs"]> = Object.create(null);
+  const result = dedupeAgentfileRulesBlocks(expanded, (id, position, line) => {
+    (refs[id] ??= []).push([position, hashAgentfileRuleBody(line)]);
+  });
+  if (Object.keys(refs).length) state.agentfileRuleRefs = refs;
+  else delete state.agentfileRuleRefs;
+  const content = result.removed.length ? `${result.content.trimEnd()}\n` : result.content;
+  refreshAgentfileRuleHashesAfterRewrite(state, original, content);
+  return content;
+}
+
 /** Refresh only still-owned bodies across the caller's trusted automatic rewrite. */
-export function refreshAgentfileRuleHashesAfterRewrite(state: AgentBrewState, before: string, after: string): boolean {
+export function refreshAgentfileRuleHashesAfterRewrite(state: RuleState, before: string, after: string): boolean {
   const hashes = state.agentfileRuleHashes;
   if (!hashes) return false;
   const bodies = (content: string) =>
     new Map(
       [
         ...content.matchAll(
-          /^<!--[ \t]*agentfile-rules:[ \t]*(\S+)[ \t]*-->\r?\n([\s\S]*?)^<!--[ \t]*\/agentfile-rules:[ \t]*\1[ \t]*-->[ \t]*\r?\n?/gm,
+          RULE_BLOCK,
         ),
       ].map((match) => [match[1], hashAgentfileRuleBody(match[2])]),
     );
@@ -75,14 +113,17 @@ export function pruneStaleAgentfileArtifacts(
       .filter(([, root]) => checkoutAbsent(root))
       .map(([id]) => id),
   );
-  const content = rules.replace(
-    /^<!--[ \t]*agentfile-rules:[ \t]*(\S+)[ \t]*-->\r?\n([\s\S]*?)^<!--[ \t]*\/agentfile-rules:[ \t]*\1[ \t]*-->[ \t]*\r?\n?/gm,
+  let content = rules.replace(
+    RULE_BLOCK,
     (whole, id: string, body: string) => {
       const emptyLegacy = body.split(/\r?\n/).every((line) => !line.trim() || line.trim() === "## Team Rules");
       const unchangedOwned = missing.has(id) && state.agentfileRuleHashes?.[id] === hashAgentfileRuleBody(body);
-      return unchangedOwned || emptyLegacy ? "" : whole;
+      return unchangedOwned || (emptyLegacy && !state.agentfileRuleRefs?.[id]) ? "" : whole;
     },
   );
+  if (content !== rules && state.agentfileRuleRefs) {
+    content = compactSharedLines(state, rules, restoreSharedLines(state, rules, content));
+  }
   for (const id of missing) {
     delete owners[id];
     delete state.agentfileRuleHashes?.[id];

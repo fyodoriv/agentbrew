@@ -452,14 +452,8 @@ function isWholeRuleLine(lines: string[], index: number): boolean {
   return !isRuleContinuation(next);
 }
 
-function updateAgentfileRulesBlockState(line: string, inBlock: boolean): boolean {
-  if (/^\s*<!--\s*agentfile-rules:/.test(line)) return true;
-  if (/^\s*<!--\s*\/agentfile-rules:/.test(line)) return false;
-  return inBlock;
-}
-
-function isAgentfileRulesBoundary(line: string, inBlock: boolean): boolean {
-  return !inBlock || AGENTFILE_RULES_MARKER_RE.test(line) || line.trim() === "" || h2HeadingText(line) !== undefined;
+function isAgentfileRulesBoundary(line: string): boolean {
+  return AGENTFILE_RULES_MARKER_RE.test(line) || line.trim() === "" || h2HeadingText(line) !== undefined;
 }
 
 function agentfileRuleBlockAt(lines: string[], index: number): { end: number; block: string[] } | undefined {
@@ -469,15 +463,14 @@ function agentfileRuleBlockAt(lines: string[], index: number): { end: number; bl
   return { end, block: lines.slice(index, end) };
 }
 
-function keepOrRemoveAgentfileRuleBlock(block: string[], seen: Set<string>, kept: string[], removed: string[]): void {
-  const normalized = normalizeBlock(block);
-  if (normalized.length >= MIN_AGENTFILE_DEDUPE_CHARS && seen.has(normalized)) {
-    removed.push(block[0].trim());
-    return;
-  }
-  if (normalized.length >= MIN_AGENTFILE_DEDUPE_CHARS) seen.add(normalized);
-  kept.push(...block);
+function isDuplicateRule(key: string, seen: Set<string>): boolean {
+  if (key.length < MIN_AGENTFILE_DEDUPE_CHARS) return false;
+  if (seen.has(key)) return true;
+  seen.add(key);
+  return false;
 }
+
+type OmittedLine = (source: string, position: number, line: string) => void;
 
 /**
  * Drop paragraphs repeated across `agentfile-rules` blocks, keeping the first.
@@ -493,19 +486,25 @@ function keepOrRemoveAgentfileRuleBlock(block: string[], seen: Set<string>, kept
  * Only exact repeats are removed, and only within these generated blocks, so
  * no directive is lost and hand-written sections are untouched.
  */
-function dedupeAgentfileRulesBlocks(content: string): { content: string; removed: string[] } {
+export function dedupeAgentfileRulesBlocks(content: string, onOmit?: OmittedLine): { content: string; removed: string[] } {
   const lines = content.split("\n");
   const kept: string[] = [];
   const removed: string[] = [];
   const seen = new Set<string>();
-  let inBlock = false;
+  let source: string | undefined;
+  let start = 0;
   let i = 0;
 
   while (i < lines.length) {
     const line = lines[i];
-    inBlock = updateAgentfileRulesBlockState(line, inBlock);
+    const open = /^\s*<!--\s*agentfile-rules:\s*(\S+)\s*-->/.exec(line);
+    if (open) {
+      source = open[1];
+      start = i + 1;
+    }
+    if (/^\s*<!--\s*\/agentfile-rules:/.test(line)) source = undefined;
 
-    if (isAgentfileRulesBoundary(line, inBlock)) {
+    if (!source || isAgentfileRulesBoundary(line)) {
       kept.push(line);
       i++;
       continue;
@@ -518,7 +517,13 @@ function dedupeAgentfileRulesBlocks(content: string): { content: string; removed
       continue;
     }
 
-    keepOrRemoveAgentfileRuleBlock(ruleBlock.block, seen, kept, removed);
+    const key = normalizeBlock(ruleBlock.block);
+    if (isDuplicateRule(key, seen)) {
+      removed.push(line.trim());
+      if (ruleBlock.block.length === 1) onOmit?.(source, i - start, key);
+    } else {
+      kept.push(...ruleBlock.block);
+    }
     i = ruleBlock.end;
   }
 

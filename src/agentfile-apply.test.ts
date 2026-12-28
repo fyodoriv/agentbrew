@@ -57,9 +57,9 @@ import {
   resolveAgentfileMcp,
 } from "./agentfile.js";
 import { applyAgentfile, mergeRulesIntoSharedContent } from "./agentfile-apply.js";
-import { dedupeSharedRulesContent } from "./rules-hygiene.js";
 import { loadCatalog } from "./catalog/types.js";
 import { MEMORY_MANAGED_SERVER_NAME, MEMORY_MANAGED_SOURCE, MEMORY_MCP_URL } from "./memory/constants.js";
+import { dedupeSharedRulesContent } from "./rules-hygiene.js";
 import { loadState, saveState } from "./state.js";
 import type { AgentBrewState, McpServer, Source } from "./types.js";
 
@@ -1323,7 +1323,7 @@ describe("shared rule owners", () => {
   it("reports no change on repeat and keeps one copy within the original budget", () => {
     const { initial, sync } = fixture();
     const baseline = `<!-- agentfile-rules: a -->\n${a}\n<!-- /agentfile-rules: a -->\n\n<!-- agentfile-rules: b -->\n${last}\n<!-- /agentfile-rules: b -->\n`;
-    console.log("Shared rules bytes", Buffer.byteLength(initial));
+    process.stdout.write(`Shared rules bytes: ${Buffer.byteLength(baseline)} before, ${Buffer.byteLength(initial)} after\n`);
     expect(Buffer.byteLength(initial)).toBeLessThanOrEqual(Buffer.byteLength(baseline));
     expect(initial.split(shared)).toHaveLength(2);
     expect(sync("b", b)).toEqual({ content: initial, changed: false });

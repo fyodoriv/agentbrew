@@ -7,18 +7,19 @@ describe("skills that can be off (#2701)", () => {
     expect(bareSkillMentions(join(import.meta.dirname, "..", ".."))).toEqual([]);
   });
 
-  it.each([
-    "Before authoring, read **`writing-plans`**.",
-    "  tests (use requesting-code-review).",
-    "Run the audit with the sweep skill.",
-    "| 4 | `prototype` |",
-    "- `sweep`\n- read it when installed",
-    "spikes without a command center (use\n  prototype).",
-    "Use Hallmark for visual direction.",
-    "Run /sweep now.",
-    "Run `sweep`.\nUse gh when installed.",
-  ])("reports %s", (text) => {
-    expect(bareMentions(text)).toHaveLength(1);
+  it.each<[string, number[]]>([
+    ["Before authoring, read **`writing-plans`**.", [1]],
+    ["  tests (use requesting-code-review).", [1]],
+    ["Run the audit with the sweep skill.", [1]],
+    ["| 4 | `prototype` |", [1]],
+    ["- `sweep`\n- read it when installed", [1]],
+    ["spikes without a command center (use\n  prototype).", [2]],
+    ["Use Hallmark for visual direction.", [1]],
+    ["Run /sweep now.", [1]],
+    ["Run `sweep`.\nUse gh when installed.", [1]],
+    ["Use writing-plans and\nproject-audit.", [1, 2]],
+  ])("reports %s", (text, lines) => {
+    expect(bareMentions(text).map((hit) => hit.line)).toEqual(lines);
   });
 
   it.each([

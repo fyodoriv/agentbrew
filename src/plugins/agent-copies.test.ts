@@ -17,6 +17,7 @@ const { home, previousEnv } = vi.hoisted(() => {
     GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
     GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM,
     AGENTBREW_CLAUDE_BIN: process.env.AGENTBREW_CLAUDE_BIN,
+    CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
   };
   const dir = mk(j(td(), "plugin-copies-home-"));
   const gitconfig = j(dir, "scratch.gitconfig");
@@ -43,6 +44,8 @@ const COMMAND = `claude plugin update ${PLUGIN} --scope user`;
 const SECRET = "ghp_fixtureSecret https://user:pw@git.example.com/private.git";
 
 const registry = join(home, ".claude", "plugins", "installed_plugins.json");
+const otherConfig = join(home, "other-claude");
+const otherRegistry = join(otherConfig, "plugins", "installed_plugins.json");
 const calls = join(home, "claude-calls.log");
 const fakeClaude = join(home, "bin", "claude");
 
@@ -65,19 +68,19 @@ ${body}
 }
 
 /** Copies the published marketplace version into the registry, as Claude Code does. */
-const UPDATES = `
-const registry = JSON.parse(fs.readFileSync(${JSON.stringify(registry)}, "utf-8"));
+const updates = (file: string) => `
+const registry = JSON.parse(fs.readFileSync(${JSON.stringify(file)}, "utf-8"));
 const market = JSON.parse(fs.readFileSync(${JSON.stringify(join(marketplaceDir(), ".claude-plugin", "marketplace.json"))}, "utf-8"));
 registry.plugins[${JSON.stringify(PLUGIN)}][0].version = market.plugins[0].version;
-fs.writeFileSync(${JSON.stringify(registry)}, JSON.stringify(registry));
+fs.writeFileSync(${JSON.stringify(file)}, JSON.stringify(registry));
 `;
 
-function install(version: string): void {
-  mkdirSync(dirname(registry), { recursive: true });
-  writeFileSync(registry, JSON.stringify({ version: 2, plugins: { [PLUGIN]: [{ scope: "user", version }] } }));
+function install(version: string, file = registry): void {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ version: 2, plugins: { [PLUGIN]: [{ scope: "user", version }] } }));
 }
 
-const installed = (): string => JSON.parse(readFileSync(registry, "utf-8")).plugins[PLUGIN][0].version;
+const installed = (file = registry): string => JSON.parse(readFileSync(file, "utf-8")).plugins[PLUGIN][0].version;
 const published = (): string =>
   JSON.parse(readFileSync(join(marketplaceDir(), ".claude-plugin", "marketplace.json"), "utf-8")).plugins[0].version;
 const claudeCalls = (): string[] => (existsSync(calls) ? readFileSync(calls, "utf-8").trim().split("\n") : []);
@@ -96,14 +99,15 @@ beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(keep);
   vi.spyOn(console, "warn").mockImplementation(keep);
   vi.spyOn(console, "error").mockImplementation(keep);
-  for (const d of [".claude", ".config", ".local", "bin", "claude-calls.log"])
+  delete process.env.CLAUDE_CONFIG_DIR;
+  for (const d of ["other-claude", ".claude", ".config", ".local", "bin", "claude-calls.log"])
     rmSync(join(home, d), { recursive: true, force: true });
   f = pluginFixture(MANIFEST, KEY);
   f.release("v1.0.0", { "README.md": "one\n" });
   f.release("v1.1.0", { "README.md": "two\n" });
   addPlugin(`${f.dir}@v1.0.0`, { yes: true, signer: KEY.pub });
   install("1.0.0+00000000");
-  writeClaude(UPDATES);
+  writeClaude(updates(registry));
 });
 
 afterEach(() => {
@@ -165,6 +169,31 @@ describe("Claude Code's installed plugin copy", () => {
     expect(process.exitCode).toBe(1);
     expect(printed.join("\n")).toContain(COMMAND);
     expect(readLock().plugins?.[0]?.ref).toBe("v1.1.0");
+  });
+
+  it("does not report success when the installed entry disappears", async () => {
+    writeClaude(`fs.rmSync(${JSON.stringify(registry)}); process.exit(1);`);
+
+    await plugin("update", "acme", "v1.1.0", "--yes");
+
+    const output = printed.join("\n");
+    expect(process.exitCode).toBe(1);
+    expect(output).toContain("could not check the installed copy");
+    expect(output).toContain(COMMAND);
+    expect(output).not.toContain("is now");
+  });
+
+  it("reads the installed list from CLAUDE_CONFIG_DIR, as the claude program does", async () => {
+    process.env.CLAUDE_CONFIG_DIR = otherConfig;
+    rmSync(registry);
+    install("1.0.0+00000000", otherRegistry);
+    writeClaude(updates(otherRegistry));
+
+    await plugin("update", "acme", "v1.1.0", "--yes");
+
+    expect(claudeCalls()).toEqual([`plugin update ${PLUGIN} --scope user`]);
+    expect(installed(otherRegistry)).toBe(published());
+    expect(process.exitCode).toBeUndefined();
   });
 
   it("does not run claude when Claude Code has no installed copy", async () => {

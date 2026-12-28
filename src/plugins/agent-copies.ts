@@ -7,10 +7,11 @@
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import chalk from "chalk";
+import { resolveAgentYamlPath } from "../core/agents.js";
 import { ICON_SUCCESS } from "../ui/output.js";
+import { expandHome } from "../utils.js";
 import { MARKETPLACE_NAME, marketplaceDir } from "./claude-native.js";
 
 interface InstalledCopy {
@@ -33,9 +34,14 @@ function publishedVersion(name: string): string | undefined {
 
 function installedCopies(key: string): InstalledCopy[] {
   const registry = readJson<{ plugins?: Record<string, InstalledCopy[]> }>(
-    join(homedir(), ".claude", "plugins", "installed_plugins.json"),
+    // The same folder as the `claude` command: CLAUDE_CONFIG_DIR counts.
+    expandHome(resolveAgentYamlPath("~/.claude/plugins/installed_plugins.json")),
   );
   return registry?.plugins?.[key] ?? [];
+}
+
+function scopeOf(copy: InstalledCopy): "user" | "project" | "local" {
+  return copy.scope === "project" || copy.scope === "local" ? copy.scope : "user";
 }
 
 /** Run Claude Code's update. Its output is dropped: it can hold tokens or private addresses. */
@@ -66,19 +72,24 @@ export function refreshClaudeCopy(name: string): void {
   try {
     const wanted = publishedVersion(name);
     if (!wanted) return;
-    const behind = () => installedCopies(key).filter((copy) => copy.version !== wanted);
-    const before = behind();
+    const before = installedCopies(key).filter((copy) => copy.version !== wanted);
     if (before.length === 0) return;
-    if (before.some((copy) => copy.scope === "user")) runClaudeUpdate(key);
-    const after = behind();
-    if (after.length === 0) {
-      console.log(`${ICON_SUCCESS} Claude Code's copy of ${key} is now ${wanted}. Restart Claude Code to apply it.`);
-      return;
+    const scopes = [...new Set(before.map(scopeOf))];
+    if (scopes.includes("user")) runClaudeUpdate(key);
+    const now = installedCopies(key);
+    let repaired = true;
+    for (const scope of scopes) {
+      const copies = now.filter((copy) => scopeOf(copy) === scope);
+      // A copy that left the list is not proof of an update.
+      if (copies.length === 0) stale(`could not check the installed copy of ${key}. Run: ${command(scope)}`);
+      else if (copies.some((copy) => copy.version !== wanted)) {
+        const where = scope === "user" ? "" : " in that project's folder";
+        stale(`the ${scope} copy of ${key} is not ${wanted}. Run${where}: ${command(scope)}`);
+      } else continue;
+      repaired = false;
     }
-    for (const copy of after) {
-      const scope = copy.scope === "project" || copy.scope === "local" ? copy.scope : "user";
-      const where = scope === "user" ? "" : " in that project's folder";
-      stale(`the ${scope} copy of ${key} is not ${wanted}. Run${where}: ${command(scope)}`);
+    if (repaired) {
+      console.log(`${ICON_SUCCESS} Claude Code's copy of ${key} is now ${wanted}. Restart Claude Code to apply it.`);
     }
   } catch {
     stale(`could not check the installed copy of ${key}. Run: ${command("user")}`);

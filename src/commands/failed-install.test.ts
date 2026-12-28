@@ -122,3 +122,32 @@ describe("an install of a URL with a password that fails", () => {
     expect(readFileSync(agentfile(), "utf8")).toBe(AGENTFILE);
   });
 });
+
+describe("an MCP server added to a project Agentfile", () => {
+  const project = () => join(process.cwd(), "Agentfile.yaml");
+  const add = () => agentbrew("install", "tool", "--local", "--", "node");
+
+  it("says nothing about `Added` and exits 1 when the Agentfile does not load", async () => {
+    writeFileSync(project(), "skillsOff: 3\n");
+
+    await add();
+
+    expect(process.exitCode).toBe(1);
+    expect(output()).not.toContain("Added tool");
+    expect(readFileSync(project(), "utf8")).toBe("skillsOff: 3\n");
+  });
+
+  it("says `Added` only the time that it changes the file", async () => {
+    await add();
+    const after = readFileSync(project(), "utf8");
+    expect(output()).toContain("Added tool");
+    vi.mocked(console.log).mockClear();
+
+    await add();
+
+    expect(process.exitCode).toBeUndefined();
+    expect(output()).not.toContain("Added tool");
+    expect(output()).toContain("tool is already in the Agentfile");
+    expect(readFileSync(project(), "utf8")).toBe(after);
+  });
+});

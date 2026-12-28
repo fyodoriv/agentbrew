@@ -966,7 +966,8 @@ blocks="$(count "$COUNTER")"; b2="$(count "$FALLBACK")"; [ "$b2" -gt "$blocks" ]
 state="$({
   printf '%s\n' "$TOKEN" "$PLAIN" "$ROUNDS" "$RUNNING" "$G_ENDED" "$PROWS" "$VROWS"
   while IFS= read -r id; do
-    case "$id" in ""|*[!a-z0-9_-]*) continue ;; esac
+    # Bash 3.2 can close the command substitution at a case pattern.
+    [[ -n "$id" && "$id" != *[!a-z0-9_-]* ]] || continue
     if [ -f "$JUDGE_DIR/$id.md" ]; then cksum <"$JUDGE_DIR/$id.md"; fi
   done <<<"$JUDGES"
   if [ -f "$CONTRACT" ]; then cksum <"$CONTRACT"; fi

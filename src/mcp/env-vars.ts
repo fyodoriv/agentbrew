@@ -96,6 +96,7 @@ const AGENT_ENV_FORMAT: Record<string, EnvVarFormat> = {
   codex: "codex",
   copilot: "vscode",
   "gemini-cli": "standard",
+  opencode: "opencode",
 };
 
 /** Get the env var format for a given agent name. */
@@ -135,6 +136,8 @@ export function fromCanonical(value: string, format: EnvVarFormat): string {
       // configs) don't crash when an env var is unset. See makeResilient docstring.
       return makeResilient(value);
     case "opencode":
+      // opencode expands `{env:VAR}` only, the same text Codex uses here.
+      return value.replace(CANONICAL_PATTERN, "{env:$1}");
     case "vscode":
       // biome-ignore lint/suspicious/noTemplateCurlyInString: regex replacement string, not a template literal
       return value.replace(CANONICAL_PATTERN, "${env:$1}");
@@ -308,6 +311,14 @@ export function applyEntryUpdate(
   for (const key of ["command", "args", "url", "headers", envField]) {
     if (!(key in entry) && key in existing) delete existing[key];
   }
+}
+
+/** Rewrite placeholders in stdio args for agents that expand them there. */
+export function convertArgs(args: string[], agentName: string): string[] {
+  // Codex expands nothing; Roo Code reads `${env:VAR}` in args only.
+  if (agentName === "codex") return args;
+  const format = agentName === "roo-code" ? "vscode" : getEnvFormat(agentName);
+  return args.map((arg) => (containsPlaceholder(arg) ? fromCanonical(toCanonical(arg), format) : arg));
 }
 
 /** Convert env var references in a record of env values for a target agent.

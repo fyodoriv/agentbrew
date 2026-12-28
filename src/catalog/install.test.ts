@@ -57,6 +57,7 @@ vi.mock("../sync/mcp-delegate.js", () => ({
   // mocked so the sync-time bridge in `syncMcpServers` doesn't read
   // the user's real `~/.config/mcpm/servers.json` during tests.
   listMcpmServerNames: vi.fn(() => new Set<string>()),
+  readMcpmServers: vi.fn(() => []),
 }));
 
 vi.mock("../sync/rules-sync.js", () => ({
@@ -585,6 +586,32 @@ describe("installMcpServer — bridge to mcpm", () => {
   function makeAgent(name: string, detected: boolean): AgentConfig {
     return { name, detected } as unknown as AgentConfig;
   }
+
+  // The catalog `github` entry needs a token, and such a server skips mcpm.
+  // The bridge tests use a copy of it without the variable.
+  let catalogWithToken: ReturnType<typeof loadCatalog>;
+  beforeEach(() => {
+    catalogWithToken = loadCatalog();
+    mockLoadCatalog.mockReturnValue({
+      ...catalogWithToken,
+      mcp_servers: catalogWithToken.mcp_servers.map((server) =>
+        server.name === "github" ? { ...server, headers: undefined } : server,
+      ),
+    });
+  });
+
+  it("keeps a server that needs a variable out of mcpm", async () => {
+    mockLoadCatalog.mockReturnValue(catalogWithToken);
+    mockLoadState.mockReturnValue(makeState({ agents: [makeAgent("claude-code", true)] }));
+
+    await install("github");
+
+    expect(mockAddMcpServer).toHaveBeenCalled();
+    expect(mockDelegateMcpInstall).not.toHaveBeenCalled();
+    expect(mockDelegateMcpNew).not.toHaveBeenCalled();
+    const logs = (console.log as ReturnType<typeof vi.fn>).mock.calls.flat().join(" ");
+    expect(logs).toContain("agentbrew sync");
+  });
 
   it("short-circuits when no agents are detected at all", async () => {
     // Empty agents array — bridge must not call mcpm.

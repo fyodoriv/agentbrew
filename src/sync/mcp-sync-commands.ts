@@ -5,6 +5,7 @@ import { AgentBrewError, errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import { buildMcpmClientList } from "../core/mcp-agent-map.js";
 import { getAdapter } from "../mcp/adapters.js";
+import { mcpSetupRoute } from "../mcp/direct-setup.js";
 import { isManagedMemoryServer } from "../memory/enable.js";
 import { requireState, saveState } from "../state.js";
 import type { AgentConfig, McpServer } from "../types.js";
@@ -206,6 +207,10 @@ export async function removeMcpServer(name: string, ctx?: Context): Promise<void
   const mcpAgents = getMcpTargetAgents(state.agents, { mcpmAvailable });
   if (mcpmAvailable && isManagedMemoryServer(removed)) {
     mcpAgents.push(...getNativeHttpTargetAgents(state.agents).filter((agent) => agent.name === "codex"));
+  }
+  // A direct server has its own entry in the intersection clients; mcpm does not remove it.
+  if (mcpmAvailable && removed && mcpSetupRoute(removed) === "direct") {
+    mcpAgents.push(...getNativeHttpTargetAgents(state.agents).filter((a) => !mcpAgents.some((b) => b.name === a.name)));
   }
   pruneServerFromAgents(name, mcpAgents, log);
   log.log("");

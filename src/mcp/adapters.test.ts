@@ -601,7 +601,7 @@ describe("OpenCodeAdapter", () => {
       expect(entries.srv).toEqual({
         type: "remote",
         url: "https://new.example.com/mcp",
-        headers: { "X-User": "mine", Authorization: "Bearer ${TOKEN:-}" },
+        headers: { "X-User": "mine", Authorization: "Bearer {env:TOKEN}" },
         oauth: { clientId: "client-id" },
       });
     });

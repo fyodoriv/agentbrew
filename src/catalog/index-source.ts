@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import chalk from "chalk";
 import { getGitTimeout, gitExec } from "../core/git-retry.js";
+import { isOwnTestFixture } from "../core/repo-root.js";
 import { checkoutRewrittenCache, realignDivergedCache } from "./cache-realign.js";
 import { cacheOriginMatches } from "./source-cache-origin.js";
 import {
@@ -250,10 +251,10 @@ function deepScanForSkills(dirPath: string, maxDepth = 6): SourceItem[] {
   for (let current = queue.shift(); current; current = queue.shift()) {
     if (current.depth > maxDepth) continue;
     for (const entry of readDirEntries(current.dir)) {
-      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-      if (entry.name === "node_modules" || entry.name === "__pycache__") continue;
+      const child = join(current.dir, entry.name);
+      if (!isSearchableSkillDirectory(entry) || isOwnTestFixture(child)) continue;
       collectSkillIfPresent(current.dir, entry.name, seen, items);
-      queue.push({ dir: join(current.dir, entry.name), depth: current.depth + 1 });
+      queue.push({ dir: child, depth: current.depth + 1 });
     }
   }
   return items;
@@ -312,6 +313,7 @@ function findNestedSkillDir(cachePath: string, skillName: string, maxDepth: numb
     for (const entry of readDirEntries(current.dir)) {
       if (!isSearchableSkillDirectory(entry)) continue;
       const child = join(current.dir, entry.name);
+      if (isOwnTestFixture(child)) continue;
       if (hasSkillDefinition(child) && skillDirMatchesName(child, entry.name, skillName)) {
         return child;
       }

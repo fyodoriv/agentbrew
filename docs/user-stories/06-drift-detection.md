@@ -81,6 +81,24 @@ Set `AGENTBREW_CA_BUNDLE` to override CA discovery. The probe additionally
 installs the same bundle into its own process at runtime, so a remote HTTPS MCP
 is not reported as an outage just because Node ignores the system keychain.
 
+### Servers that need a variable bypass mcpm
+
+mcpm gives the text `${VAR}` to the server as it is. The server then starts with a wrong value and shows no tools. AgentBrew writes no secret value into the mcpm file. So a server with a `${VAR}` anywhere in its entry is written directly into each client, in the form that client expands itself.
+
+| Client | What happens |
+|---|---|
+| Claude Code, Gemini CLI | Direct entry with `${VAR:-}` |
+| Codex | Direct entry. A `K: ${K}` env value becomes `env_vars`. A variable in `command` or `args`, or under another name, is not set up. |
+| Roo Code | Direct entry only when the variable is in `args` (`${env:VAR}`) |
+| Claude Desktop, Cline, Goose | Not set up: no documented expansion |
+| Clients outside mcpm (Copilot, OpenCode, and others) | Unchanged native sync; OpenCode gets `{env:VAR}` |
+
+Sync hands over an old `mcpm_<name>` entry that AgentBrew wrote. It writes the direct entry, reads it back, then removes the old one. The mcpm definition goes when no client points at it. An entry you changed stays, and sync prints the next step. With `--no-prune`, the old entry stays.
+
+A same-name entry with your own command, arguments or URL also stays. Without mcpm, native sync does not write or prune the clients marked "Not set up" above for these servers.
+
+`agentbrew status` shows an `MCPM file:` line for each server that still holds `${…}` text there.
+
 ### Remote HTTPS MCPs bypass mcpm
 
 A server whose `url` is HTTPS on a non-loopback host is written natively into

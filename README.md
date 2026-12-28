@@ -811,6 +811,10 @@ Without a terminal, use `agentbrew status --fix --approve-cache-repairs`
 to approve all proposed cache repairs. Without `--fix`, the approval flag
 prints an error and exits with code 2.
 
+Skills under `real-e2e/fixtures` in an agentbrew checkout are test data.
+agentbrew does not register, check or deploy them. `agentbrew status --fix`
+drops entries that an older version saved.
+
 `agentbrew status` lists stale PATH links to agentbrew builds and prints a
 repair command for each. It reads the linked package without running it.
 It also reads simple wrappers that use `exec` with an absolute CLI path. See [build checks](docs/drift-detection.md#status-output).
@@ -820,6 +824,11 @@ Agent-session env, drift fix lines, stale builds, the `Auto-repair` states, the 
 ### MCP endpoint repair
 
 [How sync repairs endpoints](docs/user-stories/06-drift-detection.md#mcp-endpoint-repair).
+
+### Servers that need a variable bypass mcpm
+
+mcpm does not expand `${VAR}`, so sync writes such a server directly into each client.
+[Which clients get it](docs/user-stories/06-drift-detection.md#servers-that-need-a-variable-bypass-mcpm).
 
 ### Remote HTTPS MCPs bypass mcpm
 

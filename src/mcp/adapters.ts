@@ -9,7 +9,8 @@ import { MEMORY_MCP_URL } from "../memory/constants.js";
 import { isManagedMemoryServer } from "../memory/enable.js";
 import type { AgentConfig, CodexHeaderReceipts, McpFormatAdapter, McpServer, McpServerEntry } from "../types.js";
 import { expandHome } from "../utils.js";
-import { applyEntryUpdate, convertEnvVars, toCanonical } from "./env-vars.js";
+import { isSameNameReference } from "./direct-setup.js";
+import { applyEntryUpdate, containsPlaceholder, convertArgs, convertEnvVars, toCanonical } from "./env-vars.js";
 import {
   extractServersFromGoose,
   extractServersFromJson,
@@ -95,7 +96,7 @@ export class JsonAdapter implements McpFormatAdapter {
     // stdio-based servers
     const entry: JsonEntry = { command: server.command };
     if (agentName === "copilot") entry.type = "stdio";
-    if (server.args.length > 0) entry.args = server.args;
+    if (server.args.length > 0) entry.args = convertArgs(server.args, agentName);
     if (Object.keys(server.env).length > 0) {
       const env = convertEnvVars(server.env, agentName);
       if (Object.keys(env).length > 0) entry.env = env;
@@ -210,7 +211,7 @@ export class OpenCodeAdapter extends JsonAdapter {
     }
 
     // stdio: collapse command + args into a single string array.
-    const command = [server.command, ...server.args];
+    const command = [server.command, ...convertArgs(server.args, agentName)];
     const entry: JsonEntry = { type: "local", command };
     if (Object.keys(server.env).length > 0) {
       const env = convertEnvVars(server.env, agentName);
@@ -528,6 +529,45 @@ function toCodexRemoteEntry(server: McpServer, url: string): Record<string, unkn
   return entry;
 }
 
+/** Codex accepts a name or a `{ name, source }` table. */
+type CodexEnvVar = string | { name: string };
+
+const envVarName = (item: CodexEnvVar): string => (typeof item === "string" ? item : item.name);
+
+const codexEnvVars = (entry: JsonEntry): CodexEnvVar[] =>
+  Array.isArray(entry.env_vars) ? (entry.env_vars as CodexEnvVar[]) : [];
+
+/** True when every forwarded name is listed and no `env` value hides it. */
+function codexForwards(existing: JsonEntry, desired: JsonEntry): boolean {
+  const listed = new Set(codexEnvVars(existing).map(envVarName));
+  const env = asRecord(existing.env);
+  return codexEnvVars(desired).every((item) => listed.has(envVarName(item)) && !(envVarName(item) in env));
+}
+
+/** An old `K = "${K}"` value would reach the server as literal text. */
+function dropForwardedPlaceholders(entry: JsonEntry): void {
+  const env = { ...asRecord(entry.env) };
+  for (const name of codexEnvVars(entry).map(envVarName)) {
+    if (containsPlaceholder(env[name])) delete env[name];
+  }
+  if (Object.keys(env).length > 0) entry.env = env;
+  else delete entry.env;
+}
+
+/** Keep a value the user typed for a forwarded variable, and their own `env_vars`. */
+function withUserCodexEnv(existing: JsonEntry, desired: JsonEntry): JsonEntry {
+  if (!Array.isArray(desired.env_vars)) return desired;
+  const literal = Object.entries(asRecord(existing.env)).filter(
+    ([key, value]) => (desired.env_vars as string[]).includes(key) && !containsPlaceholder(value),
+  );
+  const typed = new Set(literal.map(([key]) => key));
+  const own = codexEnvVars(existing);
+  const added = (desired.env_vars as string[]).filter((name) => !own.some((item) => envVarName(item) === name));
+  const names = [...own, ...added].filter((item) => !typed.has(envVarName(item)));
+  const env = { ...asRecord(desired.env), ...Object.fromEntries(literal) };
+  return { ...desired, env_vars: names, ...(Object.keys(env).length > 0 ? { env } : {}) };
+}
+
 /**
  * Codex `config.toml` (`[mcp_servers.<name>]` tables). Codex stays in
  * `MCP_INTERSECTION_AGENTS`, so stdio servers reach it through
@@ -576,16 +616,22 @@ class TomlAdapter extends JsonAdapter {
   }
 
   override toEntry(server: McpServer, agentName: string): Record<string, unknown> {
-    return server.url ? toCodexRemoteEntry(server, server.url) : super.toEntry(server, agentName);
+    if (server.url) return toCodexRemoteEntry(server, server.url);
+    // Codex expands no `${VAR}` in config; `env_vars` forwards a variable by name.
+    const forwarded = Object.keys(server.env).filter((key) => isSameNameReference(key, server.env[key]));
+    if (forwarded.length === 0) return super.toEntry(server, agentName);
+    const env = Object.fromEntries(Object.entries(server.env).filter(([key]) => !forwarded.includes(key)));
+    return { ...super.toEntry({ ...server, env }, agentName), env_vars: forwarded };
   }
 
   override entriesMatch(existing: Record<string, unknown>, desired: Record<string, unknown>): boolean {
+    const merged = withUserCodexEnv(existing, desired);
     const matches =
       "url" in desired
         ? codexRemoteFieldsMatch(existing, desired) &&
           (existing.bearer_token_env_var === desired.bearer_token_env_var ||
             (!Object.hasOwn(existing, "http_headers_helper") && !codexManagesAuthorization(desired)))
-        : super.entriesMatch(existing, desired);
+        : super.entriesMatch(existing, merged) && codexForwards(existing, merged);
     if (!matches) assertCodexHelperUpdateAllowed(existing, preserveCodexRemoteHeaders(existing, desired));
     return matches;
   }
@@ -600,7 +646,8 @@ class TomlAdapter extends JsonAdapter {
       entry = preserveCodexRemoteHeaders(existing, entry);
       assertCodexHelperUpdateAllowed(existing, entry);
     }
-    applyCodexEntryUpdate(entries, serverName, entry);
+    applyCodexEntryUpdate(entries, serverName, existing ? withUserCodexEnv(existing, entry) : entry);
+    dropForwardedPlaceholders(entries[serverName]);
   }
 
   override discoverServers(configPath: string, mcpKey: string): McpServer[] {

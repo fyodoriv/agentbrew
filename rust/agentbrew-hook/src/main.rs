@@ -1,7 +1,7 @@
 //! agentbrew-hook: one native entry point for agentbrew's agent hooks.
 //!
 //! `agentbrew-hook run <id>` first asks the hook's native front (`fronts.rs`)
-//! for a verdict. A front gives only the allow and bypass verdicts that need
+//! for a verdict. A front gives verdicts that need
 //! no child process. For every other event the binary replaces itself with
 //! `bash <scripts-dir>/<id>.sh`. The script gets the same stdin, stdout,
 //! stderr and environment, so it gives the same verdict as a direct call.
@@ -13,6 +13,7 @@ mod deadline;
 mod fronts;
 mod group;
 mod json;
+mod live_ask;
 mod native;
 mod pins;
 mod registered;

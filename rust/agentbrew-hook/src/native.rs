@@ -1,9 +1,8 @@
 //! Native fronts: the binary gives a hook's cheap allow and bypass verdicts
 //! itself, so the common tool call starts no `bash`.
 //!
-//! A front never warns or changes a command, and one front blocks:
-//! retry-failed-before-stop ([`Block`]). It answers only when the hook script
-//! would print the same, log the same row and exit 0. For every other event it
+//! A front never changes a command. Native review and probe reminders use
+//! a turn marker. Other verdicts mirror the script. On uncertain events it
 //! steps aside and the script runs on the same stdin. A front is also
 //! bound to the exact script and library files it was checked against
 //! (`pins.rs`): when a deployed file differs, the script runs.
@@ -69,9 +68,10 @@ pub struct Decision {
     pub block: Option<Box<Block>>,
 }
 
-/// A Stop block, and the state file that keeps it from blocking twice.
+/// A block and its retry history or single-use turn marker.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Block {
+    pub once: bool,
     pub file: PathBuf,
     /// The new content of `file`.
     pub state: String,
@@ -82,16 +82,32 @@ pub struct Block {
 impl Block {
     /// The state first, then the message, as the script does. A state write
     /// failure only means one more reminder later.
-    fn act(&self) {
-        if let (Some(dir), Some(name)) = (self.file.parent(), self.file.file_name()) {
-            let mut part = name.to_os_string();
-            part.push(format!(".{}", std::process::id()));
-            let part = dir.join(part);
-            let _ = fs::create_dir_all(dir)
-                .and_then(|()| fs::write(&part, &self.state))
-                .and_then(|()| fs::rename(&part, &self.file));
+    fn act(&self, event: &str) -> bool {
+        if self.once {
+            let Some(dir) = self.file.parent() else { return false };
+            if fs::create_dir_all(dir).and_then(|()| fs::File::create_new(&self.file)).is_err() {
+                return false;
+            }
+            if event == "PreToolUse" {
+                let _ = writeln!(
+                    io::stdout(),
+                    r#"{{"hookSpecificOutput":{{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":{}}}}}"#,
+                    jq_str(&self.reason)
+                );
+                return true;
+            }
+        } else {
+            if let (Some(dir), Some(name)) = (self.file.parent(), self.file.file_name()) {
+                let mut part = name.to_os_string();
+                part.push(format!(".{}", std::process::id()));
+                let part = dir.join(part);
+                let _ = fs::create_dir_all(dir)
+                    .and_then(|()| fs::write(&part, &self.state))
+                    .and_then(|()| fs::rename(&part, &self.file));
+            }
         }
         let _ = writeln!(io::stdout(), "{{\"decision\":\"block\",\"reason\":{}}}", jq_str(&self.reason));
+        true
     }
 }
 
@@ -365,7 +381,9 @@ pub fn answer(front: &Front, raw: &[u8], env: EnvFn, log: &Path, may_print: bool
                 if !may_print {
                     return false;
                 }
-                block.act();
+                if !block.act(&decision.event) {
+                    return true;
+                }
             }
             if decision.log {
                 // The `hookId` a script logs is its own name.

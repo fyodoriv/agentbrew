@@ -31,24 +31,78 @@ mod live_ask {
             ),
         };
         let event = format!(r#"{{"session_id":"s","transcript_path":{path},{extra}}}"#);
-        let result = decide(id, &[("XDG_STATE_HOME", dir.to_str().unwrap())], &event);
+        let env = [("XDG_STATE_HOME", dir.to_str().unwrap())];
+        let result = decide(id, &env, &event);
+        if let Ok(Some(block)) = result.as_ref().map(|d| d.block.as_ref()) {
+            assert!(block.once);
+            fs::create_dir_all(block.file.parent().unwrap()).unwrap();
+            fs::write(&block.file, "").unwrap();
+            assert!(!decide(id, &env, &event).is_ok_and(|d| d.block.is_some()));
+        }
         fs::remove_dir_all(dir).unwrap();
         result.is_ok_and(|d| d.block.is_some())
     }
 
     #[test]
     fn pending_review() {
-        assert!(check(&call(CREATE, r#"{"state":"PENDING","id":7}"#), None));
+        let create = call(CREATE, r#"{"state":"PENDING","id":7}"#);
+        let ask = r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"q","name":"AskUserQuestion","input":{"questions":[{"question":"Submit #42?"}]}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q","content":"yes"}]}}"##;
+        assert!(check(&create, None));
+        assert!(check(&format!("{ask}\n{create}"), None));
+        assert!(!check(&format!("{create}\n{ask}"), None));
+        assert!(check(&format!("{create}\n{}", ask.replace("#42", "#420")), None));
+        for cmd in [
+            "gh api repos/example/demo/pulls/42/reviews/7 -X DELETE",
+            "gh api repos/example/demo/pulls/42/reviews/7/events -f event=COMMENT",
+        ] {
+            assert!(!check(&format!("{create}\n{}", call(cmd, "")), None));
+            assert!(check(&format!("{create}\n{}", call(&cmd.replace("/7", "/8"), "")), None));
+        }
+    }
+
+    #[test]
+    fn mcp_review() {
+        let create = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"r","name":"mcp__github__pull_request_review_write","input":{"method":"create","owner":"example","repo":"demo","pullNumber":42}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"r","content":[{"type":"text","text":"{\"state\":\"PENDING\",\"id\":7}"}]}]}}"#;
+        assert!(check(create, None));
+        for action in ["submit", "delete"] {
+            assert!(!check(
+                &format!("{create}\n{}", create.replace("create", action).replace("PENDING", "COMMENTED")),
+                None
+            ));
+        }
     }
 
     #[test]
     fn missing_probe() {
         assert!(check("", Some(ASK)));
+        assert!(check(&format!("{}\n{TURN}", call(VIEW, "OPEN")), Some(ASK)));
+        assert!(check(&call(&VIEW.replace("42", "420"), "OPEN"), Some(ASK)));
+        assert!(!check(&call(VIEW, "timeout"), Some(ASK)));
+        assert!(!check("bad row", Some(ASK)));
+        assert!(!check("", Some("Use request 42 or issue #42?")));
     }
 
     #[test]
     fn merged_target() {
         assert!(check(&call(VIEW, r#"{"state":"MERGED"}"#), Some(ASK)));
+        assert!(check(&call(VIEW, "CLOSED"), Some(ASK)));
+        assert!(check(&call("git branch --list fix/demo", ""), Some("Delete branch fix/demo?")));
+        assert!(check(&call("scripts/record tab 9 -- probe", "gone"), Some("Open tab 9?")));
+    }
+
+    #[test]
+    fn record() {
+        let probe = |value: &str| {
+            std::process::Command::new("../../scripts/record")
+                .args(["draft", "d-1", "--", "printf", "%s", value])
+                .output()
+                .unwrap()
+                .stdout
+        };
+        assert_eq!(probe("[]"), b"gone\n");
+        assert_eq!(probe("OPEN"), b"live\n");
     }
 
     #[test]
@@ -56,8 +110,16 @@ mod live_ask {
         let mut elapsed = Vec::new();
         let mut blocks = 0;
         for n in 1..=200 {
-            let rows = call(&format!("gh pr view {n} --json state"), r#"{"state":"OPEN"}"#);
-            let question = format!("Please review PR #{n}?");
+            let (rows, question) = match n % 5 {
+                0 => (
+                    call(&format!("gh pr view {n} --json state"), r#"{"state":"OPEN"}"#),
+                    format!("Please review PR #{n}?"),
+                ),
+                1 => (call(&format!("git branch --list fix/{n}"), "match"), format!("Check branch fix/{n}?")),
+                2 => (call(&format!("record tab {n} -- probe"), "live"), format!("View tab {n}?")),
+                3 => (call(&format!("record draft d-{n} -- probe"), "live"), format!("Read draft d-{n}?")),
+                _ => (call(CREATE, r#"{"state":"COMMENTED","id":7}"#), format!("Check issue #{n}?")),
+            };
             let start = std::time::Instant::now();
             blocks += usize::from(check(&rows, Some(&question)));
             blocks += usize::from(check(&rows, None));

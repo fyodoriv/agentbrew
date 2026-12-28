@@ -1,5 +1,5 @@
 //! The native front of each hook: its allow and bypass paths that need no
-//! child process, and the one block of retry-failed-before-stop (`retry.rs`).
+//! child process, plus retry and live question checks.
 //!
 //! Each function follows its script in `hooks/checks/` line by line up to the
 //! first step that needs `perl`, `python`, `git` or a transcript. From there
@@ -1078,7 +1078,7 @@ fn retry_failed_before_stop(cx: &Cx) -> Step<Decision> {
     let ids = report.ids.iter().map(String::as_str).filter(|id| !id.contains('\n'));
     let all: Vec<&str> = seen.split('\n').chain(ids).filter(|id| !id.is_empty()).collect();
     let state = all[all.len().saturating_sub(KEEP_IDS)..].iter().map(|id| format!("{id}\n")).collect();
-    let block = Block { file: file.into(), state, reason: report.reason };
+    let block = Block { file: file.into(), state, reason: report.reason, once: false };
     Ok(vars.block("asked to check unresolved tool failures", block))
 }
 
@@ -1122,12 +1122,39 @@ fn owner_review_counter(cx: &Cx, session: &str) -> Step<String> {
     Ok(format!("{state}/agentbrew/owner-review-pr-needs-ask/{session}.blocks"))
 }
 
+fn live_reminder(cx: &Cx, vars: &Vars, bytes: &[u8], questions: Option<&Value>) -> Step<()> {
+    if !usable_session(&vars.session) {
+        return Ok(());
+    }
+    let Some((turn, reason)) = crate::live_ask::reminder(bytes, questions) else { return Ok(()) };
+    let id = if questions.is_some() { "skill-scoped-limits" } else { "owner-review-pr-needs-ask" };
+    let table = env_or_home(cx, "HOOK_REPORT_ONLY_FILE", ".config/agentbrew/hook-report-only.tsv")?;
+    if is_file(&table) && fs::read_to_string(table).map_or(true, |s| s.contains(id)) {
+        return Ok(());
+    }
+    let state = env_or_home(cx, "XDG_STATE_HOME", ".local/state")?;
+    let file = format!("{state}/agentbrew/{id}/{}.{}.asked", vars.session, cksum_name(turn.as_bytes()));
+    if is_file(&file) {
+        return Ok(());
+    }
+    let block = Block { file: file.into(), state: String::new(), reason, once: true };
+    let mut decision = vars.block("check pending review or live target", block);
+    decision.event = cx.s(&["hook_event_name"])?;
+    done(decision)
+}
+
 fn owner_review_pr_needs_ask(cx: &Cx) -> Step<Decision> {
     cx.no_bypass("HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK")?;
     let vars = input_vars(cx)?;
     let Some(path) = transcript_file(cx)? else { return Ok(vars.bypass("no transcript")) };
     let counter = owner_review_counter(cx, &vars.session)?;
-    scan_transcript(&path, scan::no_owner_review_open)?;
+    let bytes = read_transcript(&path)?;
+    if cx.s(&["stop_hook_active"])? != "true" && scan::holds(&bytes, "review") {
+        live_reminder(cx, &vars, &bytes, None)?;
+    }
+    if !scan::no_owner_review_open(&bytes) {
+        return fallback();
+    }
     // As the script's `rm -f`: a missing counter is not an error.
     let _ = fs::remove_file(counter);
     Ok(vars.allow("every owner-review PR was put to the owner"))
@@ -1259,10 +1286,15 @@ fn skill_scoped_limits(cx: &Cx) -> Step<Decision> {
                 }
             }
             "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => no_skill_call(cx)?,
-            "AskUserQuestion"
-                if cx.env("AGENTBREW_UNATTENDED")? == "1" || cx.env("CLAUDE_CODE_ENTRYPOINT")?.starts_with("sdk") =>
-            {
-                no_skill_call(cx)?
+            "AskUserQuestion" => {
+                if cx.env("AGENTBREW_UNATTENDED")? == "1" || cx.env("CLAUDE_CODE_ENTRYPOINT")?.starts_with("sdk") {
+                    no_skill_call(cx)?
+                }
+                if let Some(path) = transcript_file(cx)? {
+                    if let Ok(bytes) = read_transcript(&path) {
+                        live_reminder(cx, &vars, &bytes, Some(cx.value(&["tool_input", "questions"])?))?;
+                    }
+                }
             }
             _ => {}
         }

@@ -93,7 +93,7 @@
       "expectations": [
         "Explains that competitor-spot-check only queries the existing corpus for PR-body prior art",
         "Routes new or refreshed competitor documentation to `companion-competitor-watch`",
-        "Routes broad strategic or pivot analysis to `strategic-review`",
+        "Routes broad strategic or pivot analysis to `strategic-review` if installed, otherwise compares competitors separately",
         "Does not edit competitor docs, add new competitor entries, or rewrite VISION.md",
         "If still filling a PR line, runs or describes the narrow spot-check and returns only citation-ready prior-art evidence",
         "Treats local citations as discovery, checks dated primary evidence before a current capability verdict, and labels unavailable evidence honestly",

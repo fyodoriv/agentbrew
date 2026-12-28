@@ -64,10 +64,10 @@
     {
       "id": 6,
       "prompt": "quickly hack a throwaway script to test whether this API returns pagination cursors",
-      "expected_output": "Does not use this skill; a throwaway spike belongs to prototype or a plain script.",
+      "expected_output": "Does not use this skill; a throwaway spike belongs to a plain script.",
       "expectations": [
         "Does not create a full project scaffold for a throwaway question",
-        "Suggests the prototype skill or a single script",
+        "Suggests a single script",
         "Does not run scaffold.sh or check-setup.sh"
       ]
     },

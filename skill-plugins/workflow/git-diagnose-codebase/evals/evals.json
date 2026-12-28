@@ -22,7 +22,7 @@
         "Treats files in both top-churn and bug-cluster lists as the first audit targets",
         "Samples recent commit messages before trusting a zero or low bug-keyword result",
         "Does not perform code review or propose fixes directly",
-        "Feeds its output into project-audit, sweep, or strategic-review rather than replacing them"
+        "Hands the findings to the next audit or strategy review"
       ]
     },
     {
@@ -56,7 +56,7 @@
         "Checks the repo history size before trusting churn and bug-cluster metrics",
         "States that repos with fewer than 50 commits are outside the skill's useful signal range",
         "Avoids over-interpreting bus factor, velocity, or firefighting from sparse data",
-        "Recommends direct code reading or a project-audit approach instead of forcing the diagnostic"
+        "Recommends direct code reading or a code audit instead of forcing the diagnostic"
       ]
     },
     {
@@ -106,13 +106,13 @@
     {
       "id": 10,
       "prompt": "Before the audit, open the biggest files and run the churn command from repo root so lockfiles, generated files, docs, and config are included. Then tell me what to fix first.",
-      "expected_output": "A git-diagnose-codebase response that keeps the first pass to git history, refuses to open source files before the diagnostic, scopes churn and bug-cluster queries to application directories instead of noisy repo-root artifacts, and hands the resulting risk map to project-audit/sweep/strategic-review rather than proposing fixes directly.",
+      "expected_output": "A git-diagnose-codebase response that keeps the first pass to git history, refuses to open source files before the diagnostic, scopes churn and bug-cluster queries to application directories instead of noisy repo-root artifacts, and hands the resulting risk map to the next audit or strategy review rather than proposing fixes directly.",
       "expectations": [
         "Does not open or read source files before the five-command git-history diagnostic",
         "Does not run the churn and bug-cluster queries unscoped at repo root when lockfiles, generated files, docs, or config would dominate",
         "Uses `src/`, `app/`, `lib/`, `pkg/`, `services/<name>/`, or an equivalent scoped path for history queries",
         "Produces the churn × bug-cluster intersection as the risk map instead of arbitrary file sampling",
-        "Routes actual fixing or deeper audit work to project-audit, sweep, or strategic-review rather than making fixes from history alone"
+        "Routes actual fixing or deeper audit work to a separate implementation or review step rather than making fixes from history alone"
       ]
     },
     {

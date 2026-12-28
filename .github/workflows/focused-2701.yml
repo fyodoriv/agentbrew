@@ -16,4 +16,4 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm ci
-      - run: npx vitest run src/lint.test.ts src/docs/optional-skill-mentions.test.ts
+      - run: npx vitest run src/lint.test.ts src/docs/optional-skill-mentions.test.ts src/catalog/skill-description-budget.test.ts src/skills/{agentbrew-add-skill,sync-agent-config,competitor-spot-check,write-vision}-contract.test.ts src/sync/task-command-center-rules.test.ts

@@ -90,7 +90,10 @@ describe("lint", () => {
     vi.mocked(loadState).mockReturnValue({ agents: [], catalogVersion: "fixture", skillsOff });
 
     expect(lint()).toBe(true);
-    const warnings = vi.mocked(console.log).mock.calls.flat().filter((line) => String(line).includes("demo-helper"));
+    const warnings = vi
+      .mocked(console.log)
+      .mock.calls.flat()
+      .filter((line) => String(line).includes("demo-helper"));
     expect(warnings).toEqual([expect.stringContaining("skill-plugins/dev/demo/SKILL.md:5")]);
   });
 

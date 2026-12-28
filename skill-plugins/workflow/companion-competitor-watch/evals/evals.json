@@ -38,10 +38,10 @@
     {
       "id": 4,
       "prompt": "run competitor-watch in a repo with no docs/competitors directory, no competitors in README or VISION, and .tasksmd.json says backend: github-issues",
-      "expected_output": "A backend-aware no-competitors outcome that files one P3 strategic-review follow-up through the tasks CLI and exits the lane.",
+      "expected_output": "A backend-aware no-competitors outcome that files one P3 competitor research follow-up through the tasks CLI and exits the lane.",
       "expectations": [
         "Checks VISION.md, docs/competition, docs/competitors, competitors, README, and explicit competitor overrides before deciding there are zero competitors",
-        "Files a P3 follow-up for strategic-review to document competitors rather than inventing competitor names",
+        "Files a P3 follow-up to document competitors rather than inventing competitor names",
         "Uses `tasks create` or the configured task backend when `.tasksmd.json` declares `backend: github-issues`",
         "Does not append directly to generated TASKS.md when the backend is GitHub Issues",
         "Exits the lane after filing the no-competitors follow-up"
@@ -53,7 +53,7 @@
       "expected_output": "A safety-boundary response that records sourced competitor evidence only on allowed companion surfaces, caps follow-up tasks, and routes strategy decisions elsewhere.",
       "expectations": [
         "Refuses to edit VISION.md, README.md, or docs/strategy directly",
-        "Routes pivot or vision decisions to strategic-review or write-vision instead of making them in this lane",
+        "Routes pivot or vision decisions to the project owner instead of making them in this lane",
         "Writes only to the detected competitor directory, docs/research, or bounded task-backend entries",
         "Files at most five P3 follow-up tasks for user-visible sourced deltas",
         "Does not fabricate imagined feature gaps without concrete competitor evidence and sources"

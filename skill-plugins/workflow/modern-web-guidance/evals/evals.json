@@ -45,11 +45,11 @@
       "id": 5,
       "prompt": "Choose a distinctive visual direction for a landing page.",
       "expectations": [
-        "Uses Hallmark for creative direction",
+        "Uses Hallmark if installed, otherwise follows the current style",
         "Uses Modern Web Guidance only when implementing an actual platform feature",
         "Does not run a platform search for the visual brief alone"
       ],
-      "expected_output": "A visual direction from Hallmark."
+      "expected_output": "A visual direction consistent with the project."
     },
     {
       "id": 6,

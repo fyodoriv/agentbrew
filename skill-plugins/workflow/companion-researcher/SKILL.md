@@ -35,8 +35,6 @@ right sub-skill via a subagent, and repeat until told to stop.
 | Just check competitors, no loop | `companion-competitor-watch` |
 | Just lint and groom TASKS.md | `companion-task-groom` |
 | Just audit the skill catalog | `companion-skill-curate` |
-| Audit a single repo deeply (writes to code allowed) | `project-audit` (if installed) |
-| Find sweepable improvements in one repo | `sweep` (if installed) |
 | Autonomous implement loop (worker mode, NOT companion) | `grind` |
 
 ## Safety Rules — do not skip

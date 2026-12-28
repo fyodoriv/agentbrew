@@ -26,10 +26,10 @@
     {
       "id": 3,
       "prompt": "Build a custom JSONL parser for agent transcripts to track tokens.",
-      "expected_output": "A pushback toward ccusage and session-report instead of a bespoke parser.",
+      "expected_output": "A pushback toward ccusage instead of a bespoke parser.",
       "expectations": [
         "Declines building a custom JSONL parser or duplicate dashboard",
-        "Points to ccusage (bunx ccusage) and the session-report skill for runtime usage",
+        "Points to ccusage (bunx ccusage) for runtime usage, with session-report if installed",
         "Uses agentbrew measure context for static config metrics",
         "Cites GET-don't-build / prefer-reuse discipline"
       ]

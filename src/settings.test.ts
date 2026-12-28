@@ -6,6 +6,11 @@ import { autoRepairOptedOut, listSettings, SETTINGS, setSetting } from "./settin
 import { defaultState, getStatePath, invalidateState } from "./state.js";
 import type { AgentBrewState } from "./types.js";
 
+vi.mock("./paths.js", async (original) => ({
+  ...(await original<typeof import("./paths.js")>()),
+  PUBLISH_CONFIG_PATH: `${process.env.HOME}/publish.conf`,
+}));
+
 // Real state.yaml round trips in the scratch HOME from vitest.isolated-home.ts.
 function readStateFile(): Record<string, unknown> {
   return yaml.load(readFileSync(getStatePath(), "utf-8")) as Record<string, unknown>;
@@ -101,7 +106,21 @@ describe("settings table", () => {
       ["implementerModel", "claude-sonnet-5-6", "default"],
       ["implementerEffort", "medium", "default"],
       ["implementerAgents", "claude,kimi,codex", "default"],
+      ["issueOnly", "none", "default"],
+      ["askFirst", "none", "default"],
     ]);
+  });
+
+  it("shows machine restrictions without grants and refuses agent changes", () => {
+    const file = `${process.env.HOME}/publish.conf`;
+    writeFileSync(file, "  issueOnly=locked,git.example.com  \n   \naskFirst=team/app\napprove=sample:team/app");
+    const rows = listSettings().filter((row) => row.source === "publish.conf");
+    rmSync(file);
+    expect(rows.map((r) => [r.key, r.value, r.source])).toEqual([
+      ["issueOnly", "locked,git.example.com", "publish.conf"],
+      ["askFirst", "team/app", "publish.conf"],
+    ]);
+    for (const key of ["issueOnly", "askFirst", "approve"]) expect(setSetting(key, "none").ok).toBe(false);
   });
 
   it("persists a no to the repair job, so every later run honors it", () => {

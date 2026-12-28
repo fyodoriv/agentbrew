@@ -363,6 +363,8 @@ If another gate runs a check, [set `deploy_only` in the machine hook overlay](do
 
 **Stuck watch.** The [watch and stuck list](docs/stuck-watch-precheck.md) allow 15 minutes without output, or 180 while a background task runs. Use `agentbrew config set stuckBackgroundMinutes <minutes>` to change the background limit. Both limits accept 5 to 720 whole minutes. A missing or invalid value gives a warning and uses the default.
 
+**Publish limits.** With the opt-in `no-cross-workspace-publish` hook, `issueOnly` limits hosts or owners to issue creation and comments. `askFirst` requires your approval for a repository once per session. Both lists start empty. `agentbrew config` shows them. Only a machine administrator can [edit the settings or approve a session](docs/hook-protocol.md#machine-publish-settings).
+
 **Worker models.** `agentbrew config set implementerModel <id>` changes which model writes code. See [worker models](docs/worker-models.md).
 
 **Preview an install.** Add `--dry-run` to see what agentbrew would install without writing files or updating configuration. This also works for registered skills and MCP servers added with `install <name> -- <command>` or `@scope/package`.

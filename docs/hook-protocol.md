@@ -1979,6 +1979,53 @@ Separators inside literal quotes stay in the same argument. For example,
 you can mention `git push` after a semicolon in a commit message. A push
 that follows the commit as a separate command still needs its own check.
 
+### Machine publish settings
+
+Enable `no-cross-workspace-publish` before using these settings. Both lists
+default to empty. Leave `/etc/agentbrew/publish.conf` absent or empty for
+the normal fast path. The native front checks file size without reading it.
+
+An administrator creates the directory and file as root, with read access
+for the hook and no write access for the agent account. Keep administrator
+access separate from the agent. Blank lines and comments are optional.
+Use one setting per line, for example
+
+```text
+issueOnly=git.example.com,example-owner
+askFirst=example/project,code.example.com/team/tools
+```
+
+- `issueOnly` matches an exact host or owner. It allows reads, opening an
+  issue and commenting on an issue. It blocks commits, pushes, PR changes,
+  releases and other API writes. Approval cannot lift this restriction.
+- `askFirst` matches `owner/repo` on github.com or a host-qualified
+  repository path. The first write, including a commit, stops with a
+  request for approval.
+- To say yes, verify the repository and session ID against your agent
+  session. Add the exact `approve=SESSION:HOST/OWNER/REPO` line to the
+  administrator file and retry. Remove the line to revoke approval.
+  A new session needs a new grant. Missing session IDs cannot use grants.
+  `agentbrew config` shows the lists and omits grants.
+
+Both rules check the named destination and the fetch and push URLs of all
+checkout remotes. Git resolves URL rewrites and OpenSSH resolves SSH hosts.
+Repository paths can include nested groups. For a short `owner/repo` name,
+the hook follows the [GitHub CLI host order](https://github.com/cli/go-gh/blob/trunk/pkg/auth/auth.go).
+It uses `GH_HOST`, then the sole configured host, then `github.com`.
+Specify `owner/name` when creating a repository. The existing workspace
+check still applies.
+
+The Bash parser and Python policy cover Git commits and pushes and the
+`gh pr`, `issue`, `release`, `repo` and `api` groups. They use repository
+flags, `GH_REPO`, host selection and REST paths. Account operations such
+as profile updates, notifications and gists are outside the repository
+rules. Inline GraphQL queries are reads. A query supplied in a file counts
+as a write. Mutations require a repository and follow the write rules.
+
+The policy checks direct commands in loops, conditions, groups and
+background jobs. Launcher wrappers and nested shells are outside its
+coverage.
+
 ## Timing and safety
 
 - Deterministic hooks should complete in under 2 seconds. The exception is

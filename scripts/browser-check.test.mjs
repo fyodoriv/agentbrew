@@ -67,6 +67,15 @@ function documentReply(method, params, socket, scenario) {
 function reply(socket, raw, calls, scenario) {
   const { id, method, params, sessionId } = JSON.parse(raw);
   calls.push(method);
+  // The page navigated by itself, so the browser refuses the reload of the old load.
+  if (scenario === "moved" && method === "Page.reload" && params.loaderId === "doc") {
+    for (const data of [{ frameId: "main", name: "init" }, { name: "load" }, { name: "networkIdle" }]) {
+      const lifecycle = { sessionId, method: "Page.lifecycleEvent", params: { ...data, loaderId: "self" } };
+      socket.send(JSON.stringify(lifecycle));
+    }
+    socket.send(JSON.stringify({ sessionId, id, error: { message: "loader changed" } }));
+    return;
+  }
   if (method === "Page.captureScreenshot" && scenario === "timeout") return;
   const send = (data) => socket.send(JSON.stringify({ sessionId, ...data }));
   const event = (method, params) => send({ method, params });
@@ -101,6 +110,16 @@ function reply(socket, raw, calls, scenario) {
   send({ id, result });
 }
 
+// A slow page: each of its two loads takes more than half of one load limit.
+const slowLoadMs = 1000;
+// Shortens the limits of the script 20 times, so that the test does not take a minute.
+const shortLimits = `data:text/javascript,
+  const scale = (ms) => (ms >= 30000 ? ms / 20 : ms);
+  const timer = globalThis.setTimeout;
+  globalThis.setTimeout = (run, ms, ...args) => timer(run, scale(ms), ...args);
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  AbortSignal.timeout = (ms) => timeout(scale(ms));`;
+
 async function probe(t, scenario, ...args) {
   const server = createServer((_, res) =>
     res.end(
@@ -117,13 +136,17 @@ async function probe(t, scenario, ...args) {
   const calls = [];
   sockets.on("connection", (socket) =>
     socket.on("message", (raw) => {
-      reply(socket, raw, calls, scenario);
+      if (scenario === "slow" && /"Page\.(navigate|reload)"/.test(raw))
+        setTimeout(() => reply(socket, raw, calls, scenario), slowLoadMs);
+      else reply(socket, raw, calls, scenario);
       if (scenario === "cancel" && calls.at(-1) === "Runtime.evaluate") child.kill("SIGINT");
     }),
   );
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  const child = spawn(process.execPath, [script, String(server.address().port), url, ...args], { timeout: 8000 });
+  const node = scenario === "slow" ? ["--import", shortLimits] : [];
+  const argv = [...node, script, String(server.address().port), url, ...args];
+  const child = spawn(process.execPath, argv, { timeout: 8000 });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.on("data", (data) => (output += data));
   const [code] = await once(child, "close");
@@ -162,6 +185,15 @@ test("browser security errors during a cache-free reload fail the check", async 
     ),
     ["Log.enable", "Page.navigate", "Log.clear", "Runtime.discardConsoleEntries", "Page.reload"],
   );
+});
+test("each of the two loads of a slow page has its own limit", async (t) => {
+  const { code, output } = await probe(t, "slow");
+  assert.equal(code, 0, output);
+});
+test("retries the reload once when the page navigated by itself", async (t) => {
+  const { code, calls, output } = await probe(t, "moved");
+  assert.equal(code, 0, output);
+  assert.equal(calls.filter((x) => x === "Page.reload").length, 2);
 });
 test("cancelled requests are harmless", async (t) => {
   assert.equal((await probe(t, "cancelled")).code, 0);

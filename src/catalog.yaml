@@ -2257,20 +2257,20 @@ rules:
     category: collaboration
     recommended: false
     content: |
-      Post a major update (a feature review ask, demo or launch) as a new
-      top-level post in your configured team channel, not as a reply in an old
-      thread. Attach the demo video and screenshots to the draft yourself. It
-      is ready only when a read-back shows the files.
+      Post a major update (a feature review ask, demo or launch) as a
+      new top-level post in your configured team channel, not as a reply in an
+      old thread. Attach the demo video and screenshots to the draft yourself.
+      It is ready only when a read-back shows the files.
       Before each ask, a fresh judge rechecks every blocker live. Never copy a
       blocker list from an older post.
-      Ask for review or merge only when the merge cannot ship a broken or
-      unflagged feature. First do every change possible outside the PRs
-      (config, flags, registrations).
+      Ask for review or merge only when the merge
+      cannot ship a broken or unflagged feature. First do every change possible
+      outside the PRs (config, flags, registrations).
       On a re-review, @-mention the reviewer who commented first, then the team
       handle for the other approvals.
       When a result someone helped with is confirmed live, post or draft a
-      confirmation and thanks in the original request thread. An emoji
-      reaction is the minimum.
+      confirmation and thanks in the original request thread. The minimum is an
+      emoji reaction.
 
   - name: ask-for-volunteers
     description: "Ask for volunteers in drafts that split work, and never assign other people."

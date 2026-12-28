@@ -1,5 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
@@ -93,6 +103,9 @@ function makeServerRepo(dir: string): void {
   git("add", "index.js", "package.json");
   git("commit", "-m", "init");
 }
+
+const printed = () =>
+  [console.log, console.warn, console.error].flatMap((spy) => vi.mocked(spy).mock.calls.flat()).join("\n");
 
 beforeEach(() => {
   savedArgv = process.argv;
@@ -209,4 +222,69 @@ describe("a name that agentbrew no longer manages", () => {
 
     expect(agentServers().tool).toMatchObject(hand);
   });
+});
+
+describe("a literal value in a sensitive header", () => {
+  const literal = "plain-value-123";
+  const install = (header: string, ...scope: string[]) =>
+    agentbrew("install", "docs", ...scope, "--headers", header, "--", "node", "bridge.js");
+
+  it.each([
+    "Authorization",
+    "X-Api-Key",
+    "X-Access-Token",
+    "X-Client-Secret",
+  ])("stops `--local` before any write for %s", async (name) => {
+    await install(`${name}=${literal}`, "--local");
+
+    expect(process.exitCode).toBe(1);
+    expect(existsSync(join(projectDir, "Agentfile.yaml"))).toBe(false);
+    expect(printed()).toContain(name);
+    expect(printed()).toContain("${NAME}");
+    expect(printed()).not.toContain(literal);
+  });
+
+  it("lets `--local` write a ${NAME} reference", async () => {
+    await install(`Authorization=${DOCS_AUTH}`, "--local");
+
+    expect(readFileSync(join(projectDir, "Agentfile.yaml"), "utf8")).toContain("DOCS_TOKEN");
+  });
+
+  it("writes it to the global Agentfile and names the better form", async () => {
+    await install(`Authorization=${literal}`);
+
+    expect(agentfileEntry("docs")).toMatchObject({ headers: { Authorization: literal } });
+    expect(printed()).toContain("Authorization=${NAME}");
+    expect(printed()).not.toContain(literal);
+  });
+});
+
+describe("`install --git` when only the Agentfile write fails", () => {
+  it(
+    "reports a partial result and names the file",
+    async () => {
+      const repo = join(projectDir, "git-server");
+      makeServerRepo(repo);
+      // Reads follow the link; a write needs a new file in the locked folder.
+      const locked = join(projectDir, "locked");
+      const agentfile = join(configDir(), "Agentfile.yaml");
+      mkdirSync(locked);
+      renameSync(agentfile, join(locked, "Agentfile.yaml"));
+      symlinkSync(join(locked, "Agentfile.yaml"), agentfile);
+      chmodSync(locked, 0o500);
+
+      try {
+        await agentbrew("install", "--git", repo, "--yes");
+      } finally {
+        chmodSync(locked, 0o700);
+      }
+
+      expect(stateServer("git-server")).toBeDefined();
+      expect(process.exitCode).toBe(1);
+      expect(printed()).toContain("partial");
+      expect(printed()).toContain(agentfile);
+      expect(printed()).not.toContain("refused");
+    },
+    GIT_INSTALL_TEST_MS,
+  );
 });

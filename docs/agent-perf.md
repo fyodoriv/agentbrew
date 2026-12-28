@@ -134,11 +134,21 @@ path never reach the log.
 
 ## Measurement windows after wrapper changes
 
-New rows unwrap `heavy-run`: `heavy-run npm run verify` keeps the key
+Most rows unwrap `heavy-run`. For example, `heavy-run npm run verify` keeps the key
 `npm run verify`, and `heavy-run make check` keeps `make check`. Management
 actions such as `heavy-run --status` keep their own keys. The privacy
 filter still keeps only the short key; it does not save raw commands or
 arguments. This corrects attribution, not execution speed.
+
+For `npx biome` and `npm run lint:changed`, compare these rows separately.
+
+- A direct call keeps its usual key. A pipe to a filter still counts with its producer.
+- A wrapped call keeps the `heavy-run` prefix because its time can include a slot wait.
+- If lint wins the command selection and another non-trivial command runs
+  on the same line, the key gets a `compound` prefix instead. For example,
+  `npx biome check src && npm test` becomes `compound npx biome`.
+  The duration covers the whole call, even if the shell skips the second command.
+  Loop and conditional prefixes still take precedence.
 
 Old rows named `heavy-run npm` or `heavy-run make` remain unchanged. Their
 leaf command is unknown; do not relabel them as tests, lint, or installation.

@@ -113,11 +113,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   process.exitCode = undefined;
   mockUpgrade.mockResolvedValue({
-    upgraded: true,
     latestVersion: "1.0.0",
     currentVersion: "1.0.0",
     updateAvailable: false,
-    method: "global",
+    method: "npm",
   });
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -449,13 +448,12 @@ describe("registerCoreCommands", () => {
       expect(mockUpgrade).toHaveBeenCalledWith({ check: true });
     });
 
-    it("sets exitCode 1 when update is available but not upgraded", async () => {
+    it("sets exitCode 1 when an update is available", async () => {
       mockUpgrade.mockResolvedValue({
-        upgraded: false,
         updateAvailable: true,
         latestVersion: "2.0.0",
         currentVersion: "1.0.0",
-        method: "global",
+        method: "npm",
       });
       const program = buildProgram();
       await program.parseAsync(["node", "test", "upgrade"]);
@@ -463,13 +461,12 @@ describe("registerCoreCommands", () => {
       process.exitCode = undefined;
     });
 
-    it("does not set exitCode when successfully upgraded", async () => {
+    it("does not set exitCode for the newest release", async () => {
       mockUpgrade.mockResolvedValue({
-        upgraded: true,
         latestVersion: "2.0.0",
         currentVersion: "1.0.0",
         updateAvailable: false,
-        method: "global",
+        method: "npm",
       });
       const program = buildProgram();
       await program.parseAsync(["node", "test", "upgrade"]);

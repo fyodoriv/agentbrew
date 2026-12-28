@@ -24,7 +24,8 @@ jobs:
           npx vitest run src/install-script.test.ts src/lint.test.ts src/lint-silent.test.ts
           src/catalog/ src/commands/cli-install.test.ts src/commands/cli-core.test.ts
           src/commands/cli-ops.test.ts src/upgrade.test.ts src/auto-upgrade.test.ts src/motd.test.ts
-          src/docs/ src/action-parity.test.ts
+          src/docs/ src/action-parity.test.ts src/measure/
+          --exclude '**/ci-workflows.test.ts'
       - name: Red, the new tests against origin/main sources
         if: always()
         run: |

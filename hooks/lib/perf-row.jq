@@ -31,15 +31,14 @@ def clean_word:
   else "<arg>" end;
 
 # Drop prefixes that hide the real command: "(", "cd X &&", VAR=value,
-# env/nice/time/nohup/command/exec/timeout/heavy-run wrappers and their flags.
+# env/nice/time/nohup/command/exec/timeout wrappers and their flags.
 def strip:
   if test("^[({]\\s*") then sub("^[({]\\s*"; "") | strip
   elif test("^cd\\s+[^;&|]*?\\s*(&&|;)\\s*") then sub("^cd\\s+[^;&|]*?\\s*(&&|;)\\s*"; "") | strip
   elif test("^[A-Za-z_][A-Za-z0-9_]*=(\"[^\"]*\"|'[^']*'|\\S*)\\s+") then
     sub("^[A-Za-z_][A-Za-z0-9_]*=(\"[^\"]*\"|'[^']*'|\\S*)\\s+"; "") | strip
-  elif test("^(\\S*/)?heavy-run(\\s+(-h|--help|--status)(\\s|$)|\\s*$)") then .
-  elif test("^(\\S*/)?(env|nice|time|nohup|command|exec|timeout|heavy-run)\\s+") then
-    sub("^(\\S*/)?(env|nice|time|nohup|command|exec|timeout|heavy-run)\\s+"; "") | strip
+  elif test("^(\\S*/)?(env|nice|time|nohup|command|exec|timeout)\\s+") then
+    sub("^(\\S*/)?(env|nice|time|nohup|command|exec|timeout)\\s+"; "") | strip
   elif test("^-[unCSks]\\s+\\S+\\s+") then sub("^-[unCSks]\\s+\\S+\\s+"; "") | strip
   elif test("^-\\S*\\s+") then sub("^-\\S*\\s+"; "") | strip
   elif test("^[0-9]+[smhd]?\\s+") then sub("^[0-9]+[smhd]?\\s+"; "") | strip
@@ -55,9 +54,15 @@ def cmd_word:
       | if ($base | word_ok) then ($base | clean_word) else "<path>" end
     else clean_word end;
 
+def lint_key: . == "npx biome" or . == "npm run lint:changed";
+
 def simple_key:
   sub("^\\s+"; "") | strip
-  | if test("^\\$\\([^()]*\\)(\\s|$)") then capture("^\\$\\((?<in>[^()]*)\\)").in | simple_key
+  | if test("^(\\S*/)?heavy-run(?!\\s+(-h|--help|--status)(\\s|$))\\s+") then
+      # Wrapped lint includes any wait for a slot. Keep only the sanitized key.
+      sub("^(\\S*/)?heavy-run\\s+"; "") | simple_key
+      | if lint_key then "heavy-run " + . else . end
+    elif test("^\\$\\([^()]*\\)(\\s|$)") then capture("^\\$\\((?<in>[^()]*)\\)").in | simple_key
     else
       (gsub("\\$\\([^()]*\\)"; "$S") | [splits("\\s+")] | map(select(length > 0))) as $w
       | if ($w | length) == 0 then "Bash"
@@ -95,6 +100,7 @@ def strip_heredocs:
 
 # Commands that usually cost the most time in a compound line.
 def heavy:
+  ltrimstr("heavy-run ") |
   test("^(make|npm|npx|pnpm|yarn|bun|node|tsx|deno|vitest|jest|bats|pytest|cargo|go|tsc|docker|gradle|mvn|xcodebuild|swift|uv|pip|pip3|brew|playwright|biome|eslint|knip|bash|sh|zsh)\\b");
 
 # Cheap commands that are never the slow step.
@@ -117,7 +123,10 @@ def bash_key:
          else ([$c[] | select(heavy)] | first)
            // ([$c[] | select(trivial | not)] | last)
            // $c[0] end) as $k
-      | if $kw != null and ($c | length) > 0 then "\($kw) \($k)" else $k end
+      | if $kw != null and ($c | length) > 0 then "\($kw) \($k)"
+        elif ($k | ltrimstr("heavy-run ") | lint_key) and ([$c[] | select(trivial | not)] | length > 1)
+        then "compound " + ($k | ltrimstr("heavy-run "))
+        else $k end
     end;
 
 def ext_key($tool):

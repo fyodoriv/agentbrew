@@ -10,9 +10,11 @@ vi.mock("../sync-runner.js", async (importOriginal) => {
   return { ...actual, autoSync: vi.fn(async () => {}) };
 });
 
+import { addSkillToAgentfile, addSourceToAgentfile, addToAgentfile } from "../agentfile.js";
 import { saveState } from "../state.js";
 import { registerCoreCommands } from "./cli-core.js";
 import { registerInstallCommand } from "./cli-install.js";
+import { registerMcpCommands } from "./cli-mcp.js";
 import { buildTestProgram } from "./test-program.js";
 
 const configDir = () => join(homedir(), ".config", "agentbrew");
@@ -28,6 +30,7 @@ async function agentbrew(...args: string[]): Promise<void> {
   const program = buildTestProgram((p) => {
     registerInstallCommand(p);
     registerCoreCommands(p);
+    registerMcpCommands(p, async () => {});
   });
   await program.parseAsync(process.argv);
 }
@@ -73,5 +76,35 @@ describe("a global Agentfile with a YAML error", () => {
 
     expect(readFileSync(agentfile(), "utf8")).toBe(BROKEN);
     expect(saved().mcpServers).toHaveLength(1);
+  });
+});
+
+describe("an MCP server added over a damaged global Agentfile", () => {
+  it.each([
+    ["install <name> -- <command>", ["install", "mine", "--", "other"]],
+    ["install @scope/package", ["install", "@acme/mine"]],
+    ["install <name> --command", ["install", "mine", "--command", "other"]],
+    ["mcp add", ["mcp", "add", "mine", "--command", "other"]],
+  ])("leaves the saved settings as they are: %s", async (_route, args) => {
+    const before = readFileSync(stateFile(), "utf8");
+
+    await expect(agentbrew(...args)).rejects.toThrow(STOPPED);
+
+    expect(readFileSync(stateFile(), "utf8")).toBe(before);
+    expect(readFileSync(agentfile(), "utf8")).toBe(BROKEN);
+  });
+});
+
+describe("an Agentfile section that is no list", () => {
+  it.each([
+    ["skills", () => addSkillToAgentfile(configDir(), "greet")],
+    ["sources", () => addSourceToAgentfile(configDir(), "other/repo")],
+    ["mcp", () => addToAgentfile(configDir(), { name: "other", command: "node", args: [], env: {}, source: "user" })],
+  ])("is not replaced: %s", (section, add) => {
+    writeFileSync(agentfile(), `${section}: kept\n`);
+
+    expect(add).toThrow(new RegExp(`Agentfile\\.yaml: .*\`${section}\`.*Nothing was changed`));
+
+    expect(readFileSync(agentfile(), "utf8")).toBe(`${section}: kept\n`);
   });
 });

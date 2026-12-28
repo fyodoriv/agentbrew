@@ -1,5 +1,5 @@
 /** `plugin update` with a semantic diff: step 11 of #208. */
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import yaml from "js-yaml";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -33,7 +33,7 @@ vi.mock("./manifest.js", async (importOriginal) => {
 
 import { lockSource, readLock } from "../lock.js";
 import { fixtureKey, type PluginFixture, pluginFixture } from "../test-utils/plugin-fixture.js";
-import { addPlugin, pluginDir, removePlugin, rollbackPlugin } from "./store.js";
+import { addPlugin, pluginDir, pluginsRoot, removePlugin, rollbackPlugin } from "./store.js";
 import { applyUpdate, planUpdate, updatePlugin } from "./update.js";
 
 const KEY = fixtureKey();
@@ -187,5 +187,32 @@ describe("a plugin folder that is missing", () => {
 
     expect(readFileSync(join(pluginDir("acme"), "rules", "style.md"), "utf-8")).toBe("Use short sentences.\n");
     expect(readLock().plugins?.[0]?.ref).toBe("v1");
+  });
+});
+
+describe("two updates of one plugin overlap", () => {
+  it("keeps the pin that was applied first", () => {
+    f.release("v2", { "rules/style.md": "Second.\n" });
+    f.release("v3", { "rules/style.md": "Third.\n" });
+    const slow = planUpdate("acme", "v2");
+    updatePlugin("acme", "v3", { yes: true, capabilityApproved: false });
+
+    expect(() => applyUpdate(slow, { yes: true, capabilityApproved: false })).toThrow(/changed/);
+
+    expect(readLock().plugins?.[0]?.ref).toBe("v3");
+    expect(readFileSync(join(pluginDir("acme"), "rules", "style.md"), "utf-8")).toBe("Third.\n");
+  });
+});
+
+describe("a folder that an interrupted swap set aside", () => {
+  it("is kept by the next update", () => {
+    const left = join(pluginsRoot(), ".replaced-acme");
+    mkdirSync(left, { recursive: true });
+    writeFileSync(join(left, "only-copy"), "kept");
+    f.release("v2", { "rules/style.md": "Changed.\n" });
+
+    updatePlugin("acme", "v2", { yes: true, capabilityApproved: false });
+
+    expect(readFileSync(join(left, "only-copy"), "utf-8")).toBe("kept");
   });
 });

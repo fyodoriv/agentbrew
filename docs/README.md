@@ -27,6 +27,7 @@ New top-level `docs/*.md` file? Add a row here in the same PR.
 |---|---|---|
 | [`stuck-watch-precheck.md`](stuck-watch-precheck.md) | Which agents are stuck, when does the watch start a model, and how can it reuse a bot chat? | human, agent |
 | [`agent-board.md`](agent-board.md) | How does the local agent message board work, how do I turn it off, and what does its report count? | human, agent |
+| [`company-plugins.md`](company-plugins.md) | How do I install, trust, update and author a company plugin? | both |
 | [`install-details.md`](install-details.md) | How do git installs, install env vars, and the skills CLI fallback work? | both |
 | [`drift-detection.md`](drift-detection.md) | How does scheduled repair work, and what does each drift line mean? | both |
 | [`skill-directories.md`](skill-directories.md) | How do I deploy every current and future local skill while preserving other owners? | both |

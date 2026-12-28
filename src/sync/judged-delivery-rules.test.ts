@@ -32,6 +32,8 @@ const safeguards = {
     "`AskUserQuestion`",
     "A line, box, or title is not an ask.",
     "a yes awaited without that question",
+    "equivalent one",
+    "ask a direct question in the chat",
   ],
   "recommended-option-first": ["recommended option first", "Recommended", "fresh-reader judge fails", "first thoughts"],
   "chat-merge-recent-message": [

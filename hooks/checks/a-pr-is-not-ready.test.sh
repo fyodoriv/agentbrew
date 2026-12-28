@@ -175,6 +175,18 @@ assert_exit_code "Test 5 (failing CI → block)" 2 \
 assert_exit_code "Test 6 (behind main → block)" 2 \
   "$(run_mocked "$(stop_input "$T_READY")" '{"statusCheckRollup":[{"conclusion":"SUCCESS"}],"mergeStateStatus":"BEHIND","mergeable":"MERGEABLE"}')"
 
+# Issue #3098 case 4: a commit status and the other red conclusions count too.
+for check in '{"__typename":"StatusContext","state":"FAILURE"}' '{"__typename":"StatusContext","state":"ERROR"}' \
+  '{"conclusion":"TIMED_OUT"}' '{"conclusion":"STARTUP_FAILURE"}' '{"conclusion":"ACTION_REQUIRED"}'; do
+  assert_exit_code "red: $check" 2 \
+    "$(run_mocked "$(stop_input "$T_READY")" "{\"statusCheckRollup\":[$check],\"mergeStateStatus\":\"CLEAN\"}")"
+done
+for check in '{"__typename":"StatusContext","state":"PENDING"}' '{"__typename":"StatusContext","state":"SUCCESS"}' \
+  '{"conclusion":"SKIPPED"}' '{"conclusion":""}'; do
+  assert_exit_code "not red: $check" 0 \
+    "$(run_mocked "$(stop_input "$T_READY")" "{\"statusCheckRollup\":[$check],\"mergeStateStatus\":\"CLEAN\"}")"
+done
+
 # Test 7: Stop + PR green + CLEAN → allow (exit 0)
 assert_exit_code "Test 7 (green + clean → allow)" 0 \
   "$(run_mocked "$(stop_input "$T_READY")" '{"statusCheckRollup":[{"conclusion":"SUCCESS"}],"mergeStateStatus":"CLEAN","mergeable":"MERGEABLE"}')"

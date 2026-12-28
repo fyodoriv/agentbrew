@@ -2906,6 +2906,9 @@ A standalone literal echo, fixed-format print, commit message, or quoted
 text heredoc leaves the prior target in place. The whole command must match.
 An executable suffix, uncertain syntax, or expandable heredoc still follows
 the conservative path.
+A PR is red when a check run ends with `FAILURE`, `TIMED_OUT`,
+`STARTUP_FAILURE` or `ACTION_REQUIRED`, or a commit status reports
+`FAILURE` or `ERROR`.
 The status query has a 5-second limit. It uses `timeout`, then `gtimeout`.
 On a Mac without coreutils, it uses a `perl` alarm, so a red PR still blocks.
 If the query times out, the hook warns with the PR number and lets the

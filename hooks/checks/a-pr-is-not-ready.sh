@@ -119,8 +119,10 @@ block_open_pr() { # $1 = problem, $2 = message
   verdict_stop_block "$HOOK_ID" "${CHAT:-$TRANSCRIPT_PATH}" "$REPO#$PR_NUM $1 $HEAD_SHA" "$2"
 }
 
-# Check for FAILURE conclusions
-FAILED=$(echo "$PR_INFO" | hook_jq -r '[.statusCheckRollup[]?.conclusion] | map(select(. == "FAILURE")) | length' 2>/dev/null || echo "0")
+# A check run reports a `conclusion`. A commit status (most outside CI
+# services) reports a `state`.
+FAILED=$(echo "$PR_INFO" | hook_jq -r '[.statusCheckRollup[]? | (.conclusion // .state) |
+  select(. == "FAILURE" or . == "ERROR" or . == "TIMED_OUT" or . == "STARTUP_FAILURE" or . == "ACTION_REQUIRED")] | length' 2>/dev/null || echo "0")
 
 if [ "$FAILED" -gt 0 ]; then
   block_open_pr failing "A PR Is Not Ready (IRON LAW): PR #$PR_NUM has $FAILED failing CI check(s). Run \`gh pr checks $PR_NUM\` to see which. Fix CI before claiming done. If failures are expected (e.g. WIP draft), bypass via HOOK_BYPASS_A_PR_IS_NOT_READY=1 and document the reason in the PR body."

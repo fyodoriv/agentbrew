@@ -239,7 +239,7 @@ CTEXT="$(shopt -s nocasematch; while IFS= read -r l || [ -n "$l" ]; do
   printf '%s\n' "$l"
 done <"$CONTRACT")"
 # Mask a complete ticket range, including any fourth or later suffix.
-CTEXT="$(sed -E 's/(^|[^[:alnum:]_])([A-Z][A-Z0-9]*-)[0-9]+(\/[0-9]+){2,}/\1\2tickets/g' <<<"$CTEXT")"
+CTEXT="$(sed -E 's/(^|[^[:alnum:]_])([A-Z][A-Z][A-Z0-9]*-)[0-9]+(\/[0-9]+){2,}/\1\2tickets/g' <<<"$CTEXT")"
 if grep -qiE "$STEER|scored [0-9]|[0-9]+/[0-9]+/[0-9]+|(lowest|judge|round [0-9]+) (score )?[0-9]+/10" <<<"$CTEXT"; then
   echo "goal-state: the contract steers or anchors the judges ($(grep -iE "$STEER|scored [0-9]|[0-9]+/[0-9]+/[0-9]+|(lowest|judge|round [0-9]+) (score )?[0-9]+/10" <<<"$CTEXT" | head -1 | cut -c1-80)); every judge reads it, so keep instructions to judges and earlier scores out of it (put round history in the retro)" >&2
   exit 2

@@ -296,12 +296,18 @@ done
 CLOSEOUT_MISSING=""
 if [ -f "$RETRO" ]; then
   CLOSEOUT_MISSING="$(awk '
-    function concrete(v, next_task) {
+    function concrete(v, next_task,    explained, phrase, parts, n, i, words) {
       sub(/[[:space:].]+$/, "", v)
-      if (next_task && sub(/^none,[[:space:]]+because[[:space:]]+/, "", v))
-        return v ~ /[[:alnum:]]/ && v !~ /^(<.*>|pending|tbd|none|nothing|n\/a)([^[:alnum:]_]|$)/
-      if (v ~ /^(<.*>|pending|tbd|none|nothing|n\/a)([^[:alnum:]_]|$)/ || v ~ /^(-+|—+|–+)$/) return 0
-      return v ~ /[^[:space:]]+[[:space:]]+[^[:space:]]+/
+      explained = next_task && sub(/^none,[[:space:]]+because[[:space:]]+/, "", v)
+      if (v ~ /^(<.*>|tbd|n\/a)([^[:alnum:]_]|$)/) return 0
+      # These words can also start a complete sentence.
+      phrase = v
+      gsub(/[^[:alnum:]\/]+/, " ", phrase)
+      sub(/ $/, "", phrase)
+      if (phrase ~ /^(pending|none|nothing)( (yet|later|so far|for now|because|pending|none|nothing|tbd|n\/a))?$/) return 0
+      n = split(v, parts, /[[:space:]]+/)
+      for (i = 1; i <= n; i++) if (parts[i] ~ /[[:alnum:]]/) words++
+      return words >= (explained ? 1 : 2)
     }
     {
       line = tolower($0)

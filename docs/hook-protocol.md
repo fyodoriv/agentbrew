@@ -863,7 +863,8 @@ If only one family is allowed and the minimum is higher, the refusal names
 both settings.
 
 List file paths separated by commas after `Judged paths:`. Ticket ranges
-such as `PROJ-101/102/103` are allowed. Earlier scores such as `7/7/5`
+such as `PROJ-101/102/103` need a key starting with at least two capital
+letters. Earlier scores such as `7/7/5` and `R-7/7/5`
 still block. The prompt warns on stderr when a rubric explicitly targets
 a different kind of work (hooks, scripts or docs). The warning leaves the
 prompt unchanged. Judges use the repo test wrapper and avoid piping tests
@@ -990,7 +991,8 @@ section. An `in progress` result needs no closeout. Otherwise give
 `Accomplished:`, `Why useful:` and `Next task:` at least two words each
 on the label line. Labels ignore case, bold markers and list markers.
 Replace the first matching field. A later duplicate cannot fix it.
-Placeholder prefixes such as `TBD later` and `none yet` fail. If there is
+Each word needs a letter or digit. Placeholders such as `TBD later` and
+`none yet` fail. A sentence like `Nothing gets lost` passes. If there is
 no next task, explain why, as in `Next task: none, because all checks passed`.
 The hook names the first skill that still needs evidence or the first
 incomplete field. Both checks share the same three-block limit.

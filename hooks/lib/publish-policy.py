@@ -1,11 +1,39 @@
 """Check one command already split by no-cross-workspace-publish.sh."""
 
+import os
 import re
 import subprocess
 import sys
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+
+
+def command_words():
+    """Keep each nested command and the enclosing command's full argument list."""
+    import runpy
+
+    lexer = runpy.run_path(str(Path(__file__).with_name("detached-start.py")))["Lexer"]()
+    lexer.parse(sys.stdin.read())
+    for command in lexer.commands:
+        words = [word.text.replace("\n", "\t") for word in command.words]
+        if any("\x1f" in word or "\0" in word for word in words):
+            raise ValueError("Unsupported control character")
+        if words:
+            print("\x1f".join(words) + "\x1f")
+
+
+def default_host():
+    """Follow go-gh auth.DefaultHost after GH_HOST. Read only host keys."""
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    hosts = Path(os.environ.get("GH_CONFIG_DIR") or config / "gh") / "hosts.yml"
+    try:
+        with hosts.open() as stream:
+            names = {match[1] for line in stream
+                     if (match := re.match(r"""^["']?([\w.-]+)["']?:(?:\s|$)""", line))}
+    except FileNotFoundError:
+        names = set()
+    return names.pop() if len(names) == 1 else "github.com"
 
 
 @lru_cache(maxsize=None)
@@ -84,7 +112,11 @@ def api(words, host, selected):
     if method in ("GET", "HEAD", "OPTIONS"):
         return None
     path = unquote(urlsplit(endpoint).path).strip("/")
-    if re.fullmatch(r"(?:api/v3/)?user(?:/(?:emails|keys|gpg_keys|ssh_signing_keys|following|blocks)(?:/[^/]+)?)?", path):
+    account_path = re.sub(r"^api/v3/", "", path)
+    if (re.fullmatch(r"notifications(?:/threads/\d+(?:/subscription)?)?", account_path)
+            or re.fullmatch(r"gists(?:/[0-9a-fA-F]+(?:/star|/forks|/comments(?:/\d+)?)?)?", account_path)):
+        return None
+    if re.fullmatch(r"user(?:/(?:emails|keys|gpg_keys|ssh_signing_keys|following|blocks)(?:/[^/]+)?)?", account_path):
         # These resources belong to the authenticated account.
         return None
     if path in ("graphql", "api/graphql"):
@@ -152,19 +184,34 @@ def positional_targets(family, action, args, host):
 
 
 def github(origin, target, host, family, action, *args):
-    host = host or (origin.split("/")[0] if origin else "github.com")
-    selected = repository(target, host) if target else ""
-    if not target and origin:
+    if family not in ("pr", "issue", "release", "repo", "api") or not action:
+        return None
+    if family != "api" and action in ("view", "list", "ls", "checks", "status", "diff", "download",
+                                      "verify", "verify-asset", "clone", "checkout"):
+        return None
+    if family == "repo" and action == "deploy-key":
+        words = iter(args)
+        for word in words:
+            if word in ("-R", "--repo"):
+                next(words, None)
+            elif not word.startswith("-"):
+                if word in ("list", "ls"):
+                    return None
+                break
+    # Only an implicit checkout target inherits the remote's host.
+    selected = origin
+    if host and origin:
         selected = host.lower() + "/" + origin.split("/", 1)[1]
+    host = host or default_host()
+    if target:
+        selected = repository(target, host)
     if family == "api":
         return api([action, *args], selected.split("/")[0] if selected else host, selected)
-    if family not in ("pr", "issue", "release", "repo") or not action:
-        return None
-    if action in ("view", "list", "ls", "checks", "status", "diff", "download", "verify", "clone", "checkout"):
-        return None
     targets = []
     if family in ("repo", "pr", "issue"):
         targets = list(filter(None, positional_targets(family, action, args, host)))
+    if family == "repo" and action == "create" and not targets:
+        return "gh repo create", [], False
     return f"gh {family} {action}", targets or [selected], family == "issue" and action in ("create", "comment")
 
 
@@ -188,6 +235,8 @@ def check(file, session, tool, *args):
     if not write:
         return
     action, targets, issue = write
+    if action == "gh repo create" and not targets:
+        return "Repository creation needs an explicit owner for the machine policy, so use gh repo create owner/name."
     if not targets:
         return "This API write has no recognized repository, so ask the administrator to review the operation."
     if not all(targets) and tool == "gh":
@@ -208,6 +257,9 @@ def check(file, session, tool, *args):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--words"]:
+        command_words()
+        sys.exit(0)
     reason = check(*sys.argv[1:])
     if reason:
         print(reason)

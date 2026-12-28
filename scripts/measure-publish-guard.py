@@ -12,13 +12,13 @@ import time
 from pathlib import Path
 
 
-def measure(root, label, script):
+def measure(root, label, script, fixture="git status"):
     hook = root / label / "checks/no-cross-workspace-publish.sh"
     hook.parent.mkdir(parents=True)
     (hook.parent.parent / "lib").symlink_to(Path("hooks/lib").resolve())
     hook.write_bytes(script)
     event = json.dumps(dict(hook_event_name="PreToolUse", tool_name="Bash", session_id="sample",
-                            cwd=str(root), tool_input={"command": "git status"})).encode()
+                            cwd=str(root), tool_input={"command": fixture})).encode()
     env = dict(os.environ, HOME=str(root), HOOK_DECISIONS_LOG=str(root / "log"))
     command = ["bash", str(hook)]
 
@@ -63,3 +63,8 @@ with tempfile.TemporaryDirectory() as scratch:
     after = measure(root, "head", Path(path).read_bytes())
     if any(new > old for old, new in zip(before, after)):
         sys.exit("Default publish check added processes, reads or tool calls")
+    policy = root / "publish.conf"
+    policy.write_text("issueOnly=locked\naskFirst=team/app\n")
+    managed = Path(path).read_bytes().replace(b"/etc/agentbrew/publish.conf", bytes(policy))
+    measure(root, "managed-status", managed)
+    measure(root, "managed-pr-read", managed, "gh pr view -R locked/app")

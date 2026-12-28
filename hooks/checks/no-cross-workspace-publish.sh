@@ -369,9 +369,16 @@ check_git_command() {
 CUR_DIR="$START_DIR"
 current_repo="${GH_REPO:-}"
 current_host="${GH_HOST:-}"
-# Keep literal argument values for target and approval checks. Keep the
-# original split for shell forms that this scan cannot safely classify.
-SEGMENTS="$(MANAGED="$managed" perl -0777 -pe '
+# The shared lexer keeps substitutions in their argument slots and returns
+# their commands separately. Never evaluate a word to get its value.
+structured=0
+if [[ "$managed" == 1 && ( "$COMMAND" == *'$('* || "$COMMAND" == *'<<'* || "$COMMAND" == *'`'* ) ]]; then
+  structured=1
+  if ! SEGMENTS="$(hook_python "$__HOOK_LIB_DIR/publish-policy.py" --words <<<"$COMMAND" 2>/dev/null)"; then
+    HOOK_REPORT_ONLY_FILE=/dev/null verdict_block "$HOOK_ID" "The publish check could not read this command, so separate it into simple commands."
+  fi
+else
+  SEGMENTS="$(MANAGED="$managed" perl -0777 -pe '
   my $raw = $_;
   my $fallback;
   s{
@@ -397,17 +404,22 @@ SEGMENTS="$(MANAGED="$managed" perl -0777 -pe '
     s/(?<![<>])&(?![>&])/\n/g if $ENV{MANAGED};
   }
 ' <<<"$COMMAND")"
+fi
 # Read literal quoted options as single words, without evaluating shell input.
 WORD_RE="^[[:space:]]*(([^[:space:]\"']|\"[^\"]*\"|'[^']*')+)"
 QUOTED_WORD_RE="^([^\"']*=)?(\"(.*)\"|'(.*)')$"
 while IFS= read -r segment; do
   words=()
-  remaining="$segment"
-  while [[ "$remaining" =~ $WORD_RE ]]; do
-    word="${BASH_REMATCH[1]}"
-    remaining="${remaining#"${BASH_REMATCH[0]}"}"
-    words+=("$word")
-  done
+  if [[ "$structured" == 1 ]]; then
+    IFS=$'\037' read -r -a words <<<"$segment"
+  else
+    remaining="$segment"
+    while [[ "$remaining" =~ $WORD_RE ]]; do
+      word="${BASH_REMATCH[1]}"
+      remaining="${remaining#"${BASH_REMATCH[0]}"}"
+      words+=("$word")
+    done
+  fi
   [ "${#words[@]}" -gt 0 ] || continue
   # Reserved words introduce commands only when unquoted.
   if [[ "$managed" == 1 ]]; then
@@ -422,7 +434,7 @@ while IFS= read -r segment; do
     [ "${#words[@]}" -gt 0 ] || continue
   fi
   for i in "${!words[@]}"; do
-    if [[ "${words[$i]}" =~ $QUOTED_WORD_RE ]]; then
+    if [[ "$structured" == 0 && "${words[$i]}" =~ $QUOTED_WORD_RE ]]; then
       words[i]="${BASH_REMATCH[1]:-}${BASH_REMATCH[3]:-}${BASH_REMATCH[4]:-}"
     fi
   done

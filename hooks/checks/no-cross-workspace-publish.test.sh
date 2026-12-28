@@ -215,7 +215,7 @@ printf '   \n  # Local settings\n' >> "$policy"
 assert_exit_code "blank settings lines" 0 "$(run_hook 'git push origin topic')"
 mv "$TMP_ROOT/initial" "$policy"
 
-mkdir "$WORKSPACE/alternate" "$WORKSPACE/plain" "$TMP_ROOT/gh"
+mkdir "$WORKSPACE/alternate" "$TMP_ROOT/plain" "$TMP_ROOT/gh"
 git -C "$WORKSPACE/alternate" init -q
 git -C "$WORKSPACE/alternate" remote add origin https://other.example.com/me/app.git
 assert_exit_code "default host for a named repository" 2 \
@@ -229,7 +229,7 @@ assert_exit_code "qualified repository takes precedence" 0 \
 printf '%s\n' 'other.example.com:' '  git_protocol: https' >> "$TMP_ROOT/gh/hosts.yml"
 assert_exit_code "multiple hosts use the public default" 2 \
   "$(run_hook 'cd alternate && gh issue create --repo team/app')"
-assert_exit_code "repository creation needs a full name" 2 "$(run_hook 'cd plain && gh repo create sample')"
+assert_exit_code "repository creation needs a full name" 2 "$(run_hook 'cd ../plain && gh repo create sample')"
 assert_exit_code "diagnostic asks for owner/name" 0 "$(grep -Fq 'owner/name' "$TMP_ROOT/verdict"; echo $?)"
 
 for cmd in 'git status' 'git push origin topic' 'git commit -m "gh pr create -R locked/app"' \

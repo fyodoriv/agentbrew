@@ -1874,7 +1874,8 @@ the normal fast path. The native front checks file size without reading it.
 
 An administrator creates the directory and file as root, with read access
 for the hook and no write access for the agent account. Keep administrator
-access separate from the agent. Use one setting per line, for example
+access separate from the agent. Blank lines and comments are optional.
+Use one setting per line, for example
 
 ```text
 issueOnly=git.example.com,example-owner
@@ -1895,15 +1896,18 @@ askFirst=example/project,code.example.com/team/tools
 
 Both rules check the named destination and the fetch and push URLs of all
 checkout remotes. Git resolves URL rewrites and OpenSSH resolves SSH hosts.
-Repository paths can include nested groups. Blank lines and comment lines
-are optional. The existing workspace check still applies.
+Repository paths can include nested groups. For a short `owner/repo` name,
+the hook follows the [GitHub CLI host order](https://github.com/cli/go-gh/blob/trunk/pkg/auth/auth.go).
+It uses `GH_HOST`, then the sole configured host, then `github.com`.
+Specify `owner/name` when creating a repository. The existing workspace
+check still applies.
 
 The Bash parser and Python policy cover Git commits and pushes and the
 `gh pr`, `issue`, `release`, `repo` and `api` groups. They use repository
-flags, `GH_REPO`, host selection and REST paths. Account-only profile
-updates are outside the repository rules. Inline GraphQL queries are
-reads. A query supplied in a file counts as a write. Mutations require a
-repository and follow the write rules.
+flags, `GH_REPO`, host selection and REST paths. Account operations such
+as profile updates, notifications and gists are outside the repository
+rules. Inline GraphQL queries are reads. A query supplied in a file counts
+as a write. Mutations require a repository and follow the write rules.
 
 The policy checks direct commands in loops, conditions, groups and
 background jobs. Launcher wrappers and nested shells are outside its

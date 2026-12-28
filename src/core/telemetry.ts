@@ -777,6 +777,15 @@ function claimGuard(file: string, token: string, seam?: LockSeam): string[] | un
   return guards;
 }
 
+/** A failed cleanup must not hide a successfully acquired lock from its owner. */
+function removeTakeoverFile(path: string): void {
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    // A later takeover can step past a stale guard.
+  }
+}
+
 /** How long an owner reads a lock that is gone again before the lock counts as lost, and the step. */
 const LOCK_GONE_WAIT_MS = 2000;
 const LOCK_GONE_STEP_MS = 2;
@@ -806,6 +815,7 @@ function takeOverStale(file: string, token: string, staleMs: number, seam?: Lock
   try {
     seam?.("guard-held");
     // A lower guard that is live now belongs to a takeover that this one must not join.
+    const abandoned = left.map((guard) => ({ guard, owner: readFileSync(guard, "utf-8") }));
     if (!left.every((guard) => staleFile(guard))) return false;
     if (!staleFile(file, staleMs) || readOrUndefined(file) !== dead) return false;
     writeFileSync(mine, token, { mode: 0o600 });
@@ -817,13 +827,16 @@ function takeOverStale(file: string, token: string, staleMs: number, seam?: Lock
       return false;
     }
     linkSync(mine, file);
-    // The lock is live again, so no takeover needs what the dead ones left.
-    for (const guard of left) rmSync(guard, { force: true });
+    // A paused winner can resume after another takeover reused the lower names.
+    for (const { guard, owner } of abandoned) {
+      if (readOrUndefined(file) !== token) break;
+      if (readOrUndefined(guard) === owner) removeTakeoverFile(guard);
+    }
     return true;
   } finally {
-    rmSync(mine, { force: true });
-    rmSync(moved, { force: true });
-    if (readOrUndefined(own) === token) rmSync(own, { force: true });
+    removeTakeoverFile(mine);
+    removeTakeoverFile(moved);
+    if (readOrUndefined(own) === token) removeTakeoverFile(own);
   }
 }
 

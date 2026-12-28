@@ -992,7 +992,14 @@ while :; do
   # full pause: a check can register late.
   if [ -n "$LISTENER" ] && [ "$read_ok" = 1 ] && [ "$pending" -gt 0 ]; then
     [ "$UNCHANGED" = 0 ] || wait_for=$EVENT_PAUSE
-    pause_for "$((wait_for < remaining ? wait_for : remaining))" "$((PAUSE < remaining ? PAUSE : remaining))"
+    # A missed event can leave just one read. Reserve a full confirmation
+    # interval and up to five seconds for the first read.
+    pending_budget=$remaining
+    if [ "$remaining" -gt $((INTERVAL + 5)) ]; then
+      pending_budget=$((remaining - INTERVAL - 5))
+    fi
+    pause_for "$((wait_for < pending_budget ? wait_for : pending_budget))" \
+      "$((PAUSE < pending_budget ? PAUSE : pending_budget))"
   else
     sleep "$((wait_for < remaining ? wait_for : remaining))"
   fi

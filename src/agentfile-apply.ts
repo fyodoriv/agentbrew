@@ -372,6 +372,18 @@ export function mergeRulesIntoSharedContent(
   return { content: insertAgentfileRulesBlock(existing, open, body, close), changed: true };
 }
 
+/** The file a `rules:` value names, or undefined when the value is the rule text itself. */
+export function agentfileRulesFile(rules: string, baseDir: string): string | undefined {
+  const looksLikePath =
+    rules.startsWith("./") ||
+    rules.startsWith("../") ||
+    rules.startsWith("~/") ||
+    (isAbsolute(rules) && !rules.includes("\n"));
+  if (!looksLikePath) return undefined;
+  const expanded = expandHome(rules);
+  return isAbsolute(expanded) ? expanded : join(baseDir, rules);
+}
+
 /** Merge rules from Agentfile into shared-rules.md. Returns true if updated. */
 function mergeAgentfileRules(
   agentfile: { rules?: string },
@@ -382,15 +394,8 @@ function mergeAgentfileRules(
   // No `rules:` key still runs the merge, so a block this Agentfile wrote before is removed.
   let rulesContent = (agentfile.rules ?? "").trim();
 
-  const looksLikePath =
-    rulesContent.startsWith("./") ||
-    rulesContent.startsWith("../") ||
-    rulesContent.startsWith("~/") ||
-    (isAbsolute(rulesContent) && !rulesContent.includes("\n"));
-
-  if (looksLikePath) {
-    const expanded = expandHome(rulesContent);
-    const rulesFilePath = isAbsolute(expanded) ? expanded : join(baseDir, rulesContent);
+  const rulesFilePath = agentfileRulesFile(rulesContent, baseDir);
+  if (rulesFilePath) {
     if (existsSync(rulesFilePath)) {
       rulesContent = readFileSync(rulesFilePath, "utf-8").trim();
     } else {

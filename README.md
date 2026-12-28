@@ -418,6 +418,12 @@ aiderReadSkills: [handoff]       # skills aider reads from ~/.aider.conf.yml (se
 
 `${VAR}` substitutes from your shell environment at sync time; `${VAR:-default}` provides a fallback.
 
+`agentbrew sync` (also with `--pull`) reads again the `rules:` of every Agentfile that owns a rules block,
+from any folder. It reads only the rules. Skills, servers and hooks of another folder are never applied.
+It keeps the old block and prints one warning when the Agentfile or its rules file is gone or unreadable,
+when it has no rules any more, or when you edited the block by hand. Run `agentbrew sync` in that folder then.
+`--dry-run` names each block it would refresh and writes nothing.
+
 ```bash
 agentbrew init --from-state              # generate an Agentfile from the current setup
 agentbrew agentfile merge base.yaml overlay.yaml --output ~/.config/agentbrew/Agentfile.yaml

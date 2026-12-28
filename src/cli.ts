@@ -370,6 +370,7 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deplo
     // Apply the Agentfile to state first, so the pull sees corrected source URLs
     // and does not fetch (or fail on) entries the Agentfile already dropped.
     const applied = await applyAgentfileBeforePull(options);
+    await refreshOwnedRulesBeforePull(options);
     // Install before the pull, so the pull's deploy includes skills the
     // Agentfile newly requests.
     await installAgentfileItemsBeforePull(applied, options);
@@ -410,6 +411,18 @@ async function applyAgentfileBeforePull(options: SyncCommandOptions): Promise<Ap
     process.exitCode = 1;
     throw new Error(`Agentfile application failed; update aborted (${target}).`);
   }
+}
+
+/** `--pull` does not reach the sync runner, so it refreshes the other owned rules blocks itself (#992). */
+async function refreshOwnedRulesBeforePull(options: SyncCommandOptions): Promise<void> {
+  if (options.only && !filterSyncModules(buildSyncModules({}), options.only)?.some(({ name }) => name === "rules"))
+    return;
+  const { refreshOwnedAgentfileRules } = await import("./sync/owned-agentfile-rules.js");
+  const { expandHome } = await import("./utils.js");
+  refreshOwnedAgentfileRules({
+    dryRun: options.dryRun ?? false,
+    skipDirs: [expandHome("~/.config/agentbrew"), options.agentfile && dirname(options.agentfile)],
+  });
 }
 
 /** Install skills the Agentfile requests. Skipped on --dry-run. */

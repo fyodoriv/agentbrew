@@ -884,16 +884,10 @@ function bridgeOneServer(server: McpServer, detectedAgents: string[]): string[] 
   return editResult.perClient.filter((result) => !result.ok).map((result) => result.client);
 }
 
-/** Bridge each changed server. A failure stays on record until mcpm accepts that server again. */
-function bridgeChangedServers(
-  changed: McpServer[],
-  detectedAgents: string[],
-  log: Logger,
-  previous: NonNullable<Manifest["mcpmBridgeFailed"]>,
-) {
+/** Bridge each changed server and list the clients that did not get it. */
+function bridgeChangedServers(changed: McpServer[], detectedAgents: string[], log: Logger) {
   const bridged: string[] = [];
-  const retried = new Set(changed.map((server) => server.name));
-  const failed = previous.filter((failure) => !retried.has(failure.server));
+  const failed: NonNullable<Manifest["mcpmBridgeFailed"]> = [];
   for (const server of changed) {
     // Codex connects to the shared daemon directly so its native timeouts apply.
     const clientsForServer = isManagedMemoryServer(server)
@@ -948,12 +942,13 @@ function bridgeStateMcpToMcpm(
   const changed = servers.filter(
     (server) => unreachable.has(server.name) || !mcpServerConfigEquals(server, readMcpmServer(server.name)),
   );
+  // A server outside `changed` is registered and reachable, so it has no fault to keep.
+  delete manifest.mcpmBridgeFailed;
   if (changed.length === 0) return;
 
-  const { bridged, failed } = bridgeChangedServers(changed, detectedAgents, log, manifest.mcpmBridgeFailed ?? []);
+  const { bridged, failed } = bridgeChangedServers(changed, detectedAgents, log);
   delete manifest.mcpmBridgeAttemptedMissing;
   if (failed.length > 0) manifest.mcpmBridgeFailed = failed;
-  else delete manifest.mcpmBridgeFailed;
 
   if (!options.quiet && bridged.length > 0) {
     const clientNames = clients.join(", ");

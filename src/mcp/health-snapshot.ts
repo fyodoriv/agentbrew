@@ -255,8 +255,10 @@ export function staleMcpEntries(snapshot: McpHealthSnapshot | undefined, now: Da
 export function checkMcpStaleDrift(
   snapshot: McpHealthSnapshot | undefined = loadMcpHealthSnapshot(),
   now: Date = new Date(),
+  isDeployed: (agent: string, server: string) => boolean = () => true,
 ): DriftItem[] {
-  return staleMcpEntries(snapshot, now).map((entry) => {
+  const entries = staleMcpEntries(snapshot, now).filter((entry) => isDeployed(entry.agent, entry.name));
+  return entries.map((entry) => {
     const since = entry.lastOkAt ?? entry.firstFailedAt ?? now.toISOString();
     const days = Math.floor((now.getTime() - new Date(since).getTime()) / STALE_AFTER_MS);
     return {

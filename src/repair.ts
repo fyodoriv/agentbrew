@@ -1,8 +1,10 @@
 import { join } from "node:path";
 import chalk from "chalk";
+import { checkCliBuildDrift } from "./cli-build-health.js";
 import {
   AgentBrewError,
   errorMessage,
+  hideHomeFolder,
   loadSyncErrors,
   SyncError,
   SyncErrorCollector,
@@ -12,23 +14,10 @@ import { recordEvent } from "./core/events.js";
 import { repairGain } from "./core/gains.js";
 import { logSkipped } from "./core/logger.js";
 import type { DriftItem } from "./drift.js";
-import {
-  checkAgentDefsDrift,
-  checkBarePlaceholdersDrift,
-  checkBrokenSymlinks,
-  checkCommandsDrift,
-  checkHooksDrift,
-  checkInstructionsDrift,
-  checkMcpDrift,
-  checkMcpPermissionDrift,
-  checkModelsDrift,
-  checkRulesDrift,
-  checkSkillsDrift,
-  collectDrift,
-  formatDriftSummary,
-} from "./drift.js";
+import { collectDrift, formatDriftSummary } from "./drift.js";
+import { classifyEnvHygiene } from "./drift-checks/env.js";
 import { checkLaunchAgentPathDrift } from "./drift-checks/launchagent-path.js";
-import { AUTO_FIXABLE_TYPES, driftFix } from "./drift-fixes.js";
+import { AUTO_FIXABLE_TYPES, driftFix, USER_ADDITION_TYPES } from "./drift-fixes.js";
 import { runMcpHealCycle } from "./mcp/heal-cycle.js";
 import { maybeScheduledShare } from "./metrics/weekly.js";
 import { snapshotAgentConfigs } from "./ops.js";
@@ -103,9 +92,24 @@ function verifiedRepairs(
   };
 }
 
-function reportRemainingDrift(remainingItems: DriftItem[], driftBefore: DriftItem[] = [], unknown = false): void {
+/** Findings no repair step handles. `status --ci` fails on them, so the last lines name them. */
+function reportManualDrift(items: DriftItem[]): void {
+  if (items.length === 0) return;
+  const verb = items.length === 1 ? "needs" : "need";
+  console.log(chalk.yellow(`\n${items.length} more issue(s) ${verb} your attention:\n`));
+  for (const item of items) {
+    console.error(`  ${ICON_ERROR} ${item.agent} [${item.type}] — ${item.detail} — fix: ${driftFix(item)}`);
+  }
+  console.log();
+}
+
+function reportStepErrors(errors: SyncErrorCollector): void {
+  for (const error of errors.errors) console.error(chalk.red(`✗ ${hideHomeFolder(error.message)}`));
+}
+
+function reportRemainingDrift(remainingItems: DriftItem[], driftBefore: DriftItem[] = [], open = false): void {
   if (remainingItems.length === 0) {
-    if (!unknown) console.log(ICON_SUCCESS + chalk.bold(" All drift resolved.\n"));
+    if (!open) console.log(ICON_SUCCESS + chalk.bold(" All drift resolved.\n"));
     return;
   }
   reportUnfixableDrift(remainingItems, driftBefore);
@@ -184,6 +188,21 @@ async function repairSkills(errors: SyncErrorCollector): Promise<void> {
   }
 }
 
+/** The drift after the repair: what a repair step owns, and what else `status --ci` fails on. */
+function recheckDrift(unknownJobs: string[]): { remainingItems: DriftItem[]; manualItems: DriftItem[] } {
+  const found = collectDrift({ unknownJobs, envHygiene: classifyEnvHygiene().drift });
+  const remainingItems = found.filter(
+    // Not repairable by sync, but the person must still hear of these two.
+    (d) => AUTO_FIXABLE_TYPES.has(d.type) || d.type === "commands-merge" || d.type === "memory-launchagent",
+  );
+  // No repair count includes these, but they are not "resolved".
+  const manualItems = [
+    ...found.filter((d) => !remainingItems.includes(d) && !USER_ADDITION_TYPES.has(d.type)),
+    ...checkCliBuildDrift(),
+  ];
+  return { remainingItems, manualItems };
+}
+
 async function runFix(started: number): Promise<void> {
   const state = requireState();
   if (!state) return;
@@ -211,11 +230,17 @@ async function runFix(started: number): Promise<void> {
   console.log(chalk.bold("\nFixing sync drift...\n"));
 
   // One pass only: `status --fix` never loops sync. Each step prints its time
-  // so a slow step is visible (#279).
+  // so a slow step is visible (#279). A step that fails is recorded and the
+  // next steps still run: one bad file must not stop the other repairs (#3112).
+  const repairErrors = new SyncErrorCollector();
+  const steps: string[] = [];
   const step = async (name: string, run: () => unknown): Promise<void> => {
     const stepStarted = Date.now();
+    steps.push(name);
     try {
       await run();
+    } catch (e) {
+      repairErrors.add(new SyncError(name, errorMessage(e)));
     } finally {
       console.log(chalk.dim(`  ${name.padEnd(12)} ${Date.now() - stepStarted} ms`));
     }
@@ -223,28 +248,13 @@ async function runFix(started: number): Promise<void> {
 
   await step("mcp", () => syncMcpServers());
   // syncRules dedupes shared-rules.md before it deploys the rules.
-  // A rules file it cannot read must not stop the other repairs (#1910).
-  const repairErrors = new SyncErrorCollector();
-  await step("rules", async () => {
-    try {
-      await syncRules();
-    } catch (e) {
-      repairErrors.add(new SyncError("rules", errorMessage(e)));
-    }
-  });
+  await step("rules", () => syncRules());
   // Rules before instructions, as in `agentbrew sync` (runSequentialFileShareModules):
   // instructions sync drops template sections whose headings the fresh rules
   // block repeats. In the other order the drift check sees a stale block (#1426).
   await step("instructions", () => syncInstructions({ quiet: true }));
   await step("commands", () => syncCommands());
   await step("skills", () => repairSkills(repairErrors));
-  const modules = ["rules", "skills"];
-  if (
-    repairErrors.hasErrors ||
-    loadSyncErrors()?.errors?.some((error) => error.module && modules.includes(error.module))
-  ) {
-    saveSyncErrors(repairErrors, modules);
-  }
   await step("agents", () => syncAgentDefs({ quiet: true }));
   // syncHooks is the only path that materializes hooks drift fixes — without
   // this call, hooks items in `driftBefore` would be falsely classified as
@@ -254,67 +264,31 @@ async function runFix(started: number): Promise<void> {
   let unloaded: string[] = [];
   if (process.platform === "darwin" && checkLaunchAgentPathDrift().length > 0) {
     await step("launchagent", async () => {
-      try {
-        // The check job itself only when the user wants it; the other agentbrew jobs always.
-        if (!autoRepairOptedOut(state)) await installLaunchAgent();
-        const { failed } = await repairAgentbrewLaunchAgentPaths();
-        unloaded = failed.map((f) => f.plist);
-        for (const { plist, reason } of failed) {
-          repairErrors.add(new SyncError("launchagent", `${plist}: ${reason}`));
-        }
-      } catch (e) {
-        logSkipped("repair/installLaunchAgent", e);
+      // The check job itself only when the user wants it; the other agentbrew jobs always.
+      if (!autoRepairOptedOut(state)) await installLaunchAgent();
+      const { failed } = await repairAgentbrewLaunchAgentPaths();
+      unloaded = failed.map((f) => f.plist);
+      for (const { plist, reason } of failed) {
+        repairErrors.add(new SyncError("launchagent", `${plist}: ${reason}`));
       }
     });
   }
-  await step("mcp-heal", async () => {
-    try {
-      await runMcpHealCycle();
-    } catch (e) {
-      logSkipped("repair/runMcpHealCycle", e);
-    }
-  });
+  await step("mcp-heal", () => runMcpHealCycle());
+  // Replace the saved errors only for the modules this run repaired.
+  if (repairErrors.hasErrors || loadSyncErrors()?.errors?.some((e) => e.module && steps.includes(e.module))) {
+    saveSyncErrors(repairErrors, steps);
+  }
 
-  // Re-check only auto-fixable drift types (skill-validity requires manual fixes).
-  // Every check that contributes to `driftBefore` (via `collectDrift`) and is in
-  // `AUTO_FIXABLE_TYPES` must also appear here — otherwise the diff between
-  // `driftBefore` and `remainingItems` falsely classifies the drift as "fixed"
-  // even though sync didn't actually clear it. The mcp-permissions / hooks /
-  // agents history: each was missing here at one point, so every `status --fix`
-  // run reported "Fixed N issue(s)" for those types indefinitely.
-  const mcpDrift = checkMcpDrift();
-  const mcpBarePlaceholdersDrift = checkBarePlaceholdersDrift();
-  const mcpPermissionsDrift = checkMcpPermissionDrift().filter((item) => item.type === "mcp-permissions");
-  const rulesDrift = checkRulesDrift();
-  const skillsDrift = checkSkillsDrift();
-  const brokenSymlinks = checkBrokenSymlinks();
-  const commandsDrift = checkCommandsDrift();
-  const instructionsDrift = checkInstructionsDrift();
-  const hooksDrift = checkHooksDrift();
+  // Re-check with the same list as `driftBefore`. A second list here once called
+  // the drift it left out "fixed" on every run.
   const unknownJobs: string[] = [];
-  const launchagentDrift = checkLaunchAgentPathDrift(unknownJobs);
-  const agentsDrift = checkAgentDefsDrift();
-  const modelsDrift = checkModelsDrift();
-  const remainingItems = [
-    ...mcpDrift,
-    ...mcpBarePlaceholdersDrift,
-    ...mcpPermissionsDrift,
-    ...rulesDrift,
-    ...skillsDrift,
-    ...brokenSymlinks,
-    ...commandsDrift,
-    ...instructionsDrift,
-    ...hooksDrift,
-    ...launchagentDrift,
-    ...agentsDrift,
-    ...modelsDrift,
-  ];
+  const { remainingItems, manualItems } = recheckDrift(unknownJobs);
 
   // Log what was repaired (drift that existed before but not after)
   const remainingKeys = new Set(remainingItems.map((d) => `${d.agent}:${d.type}:${d.detail}`));
   // A job that did not load is not fixed, although its rewritten plist passes the drift check.
   unloaded.push(
-    ...launchagentDrift.filter((d) => d.detail.includes(": the job is not loaded")).map((d) => d.detail.split(": ")[0]),
+    ...remainingItems.filter((d) => d.detail.includes(": the job is not loaded")).map((d) => d.detail.split(": ")[0]),
   );
   const { repairedDrift, unverified } = verifiedRepairs(driftBefore, remainingKeys, unloaded, unknownJobs);
   const repaired: RepairAction[] = repairedDrift.map((d) => ({ type: d.type, agent: d.agent, detail: d.detail }));
@@ -341,10 +315,10 @@ async function runFix(started: number): Promise<void> {
     console.log();
   }
 
-  if (remainingItems.length > 0 || !repairErrors.hasErrors) {
-    reportRemainingDrift(remainingItems, driftBefore, unknownJobs.length > 0);
-  }
-  for (const error of repairErrors.errors) console.error(chalk.red(`✗ ${error.message}`));
+  const open = unknownJobs.length > 0 || manualItems.length > 0;
+  if (remainingItems.length > 0 || !repairErrors.hasErrors) reportRemainingDrift(remainingItems, driftBefore, open);
+  reportManualDrift(manualItems);
+  reportStepErrors(repairErrors);
   if (remainingItems.length > 0 || repairErrors.hasErrors || unverified > 0) process.exitCode = 1;
 
   // Opt-in weekly metrics share (#346). Off unless `metrics share --schedule weekly`.

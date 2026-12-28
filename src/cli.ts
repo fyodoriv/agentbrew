@@ -327,7 +327,8 @@ async function runPreparedSync(options: SyncCommandOptions, agentfileBaseDir?: s
     prune: options.prune,
     discover: options.discover,
     verbose: options.verbose,
-    compact: !options.verbose,
+    // A preview that prints nothing is no preview, so --dry-run is not compact.
+    compact: !options.verbose && !options.dryRun,
   };
 
   let modules = buildSyncModules(syncOpts);

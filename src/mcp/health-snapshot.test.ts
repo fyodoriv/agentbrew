@@ -313,6 +313,11 @@ describe("stale MCP entries", () => {
     ]);
   });
 
+  it("drops a stale record of a server that is gone from the machine", () => {
+    const stale = entry({ firstFailedAt: "2026-06-02T12:00:00.000Z" });
+    expect(checkMcpStaleDrift(snapshotOf(stale), NOW, () => false)).toEqual([]);
+  });
+
   it("reports nothing on a healthy snapshot", () => {
     expect(checkMcpStaleDrift(snapshotOf(entry({ status: "ok", lastOkAt: NOW.toISOString() })), NOW)).toEqual([]);
   });

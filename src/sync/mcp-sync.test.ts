@@ -2419,6 +2419,43 @@ describe("syncMcpServers — unmanaged server discovery logging", () => {
     expect(mockDiscoverUnmanagedServers).toHaveBeenCalled();
   });
 
+  it.each([
+    ["the usual quiet output", { discover: true, compact: true }, [makeServer()]],
+    ["--dry-run", { discover: true, dryRun: true }, [makeServer()]],
+    ["no server in state", { discover: true, compact: true }, []],
+  ])("prints what --discover found with %s (#3112)", async (_label, options, mcpServers) => {
+    mockDiscoverUnmanagedServers.mockReturnValue([{ agent: "kiro", server: "extra-srv" }]);
+    mockLoadState.mockReturnValue({
+      agents: [makeMcpAgentDef("kiro", { skillsDir: "x" })],
+      sources: [],
+      mcpServers,
+      catalogVersion: "0.1.0",
+    });
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+
+    await syncMcpServers(options);
+
+    expect((console.log as ReturnType<typeof vi.fn>).mock.calls.flat().join(" ")).toContain("extra-srv");
+  });
+
+  it("names each planned server change in a preview, never its values (#3112)", async () => {
+    mockLoadState.mockReturnValue({
+      agents: [makeMcpAgentDef("kiro", { skillsDir: "x" })],
+      sources: [],
+      mcpServers: [{ ...makeServer(), env: { FIXTURE_TOKEN: "fixture-value-not-printed" } }],
+      catalogVersion: "0.1.0",
+    });
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+
+    await syncMcpServers({ dryRun: true });
+
+    const calls = (console.log as ReturnType<typeof vi.fn>).mock.calls.flat().join(" ");
+    expect(calls).toContain(`+${makeServer().name}`);
+    expect(calls).not.toContain("fixture-value-not-printed");
+  });
+
   it("logs compact info when unmanaged exist without --discover", async () => {
     mockDiscoverUnmanagedServers.mockReturnValue([{ agent: "kiro", server: "orphan" }]);
     mockLoadState.mockReturnValue({

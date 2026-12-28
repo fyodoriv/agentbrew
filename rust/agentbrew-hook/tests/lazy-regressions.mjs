@@ -24,7 +24,7 @@ function session(t, stubborn = false) {
   const home = mkdtempSync(join(tmpdir(), "lazy-regression-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const pid = join(home, "pid");
-  async function connect(protocolVersion = old, prefix = [], cache = home) {
+  async function connect(protocolVersion = old, prefix = [], cache = home, handshake = true) {
     rmSync(pid, { force: true });
     const proc = spawn(binary, ["lazy-mcp", ...prefix, process.execPath, fixture, "fake"], {
       cwd: home,
@@ -52,17 +52,18 @@ function session(t, stubborn = false) {
       assert(!line.done, "expected a response before EOF");
       return JSON.parse(line.value).result;
     }
+    function terminate() {
+      proc.kill("SIGTERM");
+      return exit;
+    }
     send("initialize", 1, { protocolVersion });
+    if (!handshake) return { terminate };
     assert.equal((await read())?.protocolVersion, protocolVersion);
     send("notifications/initialized");
     send("tools/list", 2);
     assert.equal((await read()).tools[0].name, "one");
     function close() {
       proc.stdin.end();
-      return exit;
-    }
-    function terminate() {
-      proc.kill("SIGTERM");
       return exit;
     }
     return { read, send, close, terminate, started: existsSync(pid) };
@@ -124,18 +125,28 @@ test("an unusable cache still allows discovery", async (t) => {
   await (await connect(old, [], file)).close();
 });
 
-test("TERM during a server start signals its group at once", { timeout: PROMPT_STOP_TIMEOUT_MS }, async (t) => {
-  const { connect, home, pid } = session(t);
-  await (await connect()).close();
-  writeFileSync(join(home, "stall"), "");
-  const client = await connect();
-  client.send("tools/call", 3);
+async function assertPromptStop(client, pid) {
   while (!existsSync(pid) || !readFileSync(pid, "utf8")) await delay(20);
   const server = Number(readFileSync(pid));
   const start = performance.now();
   await client.terminate();
   assert(performance.now() - start < PROMPT_STOP_MS);
   assert.throws(() => process.kill(server, 0), { code: "ESRCH" });
+}
+
+test("TERM during a server start signals its group at once", { timeout: PROMPT_STOP_TIMEOUT_MS }, async (t) => {
+  const { connect, home, pid } = session(t);
+  await (await connect()).close();
+  writeFileSync(join(home, "stall"), "");
+  const client = await connect();
+  client.send("tools/call", 3);
+  await assertPromptStop(client, pid);
+});
+
+test("TERM during a cold start signals its group at once", { timeout: PROMPT_STOP_TIMEOUT_MS }, async (t) => {
+  const { connect, home, pid } = session(t);
+  writeFileSync(join(home, "stall"), "");
+  await assertPromptStop(await connect(old, [], home, false), pid);
 });
 
 test("a stalled lookup falls back to the original command", { timeout: STALLED_LOOKUP_TIMEOUT_MS }, async (t) => {

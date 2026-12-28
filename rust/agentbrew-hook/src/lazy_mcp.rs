@@ -183,6 +183,7 @@ impl Relay<'_> {
         if self.closing.get() {
             server.close_input();
         }
+        let mut answered = false;
         for event in first.map(Event::Client).into_iter().chain(&self.rx) {
             match event {
                 Event::Client(line) => {
@@ -195,6 +196,7 @@ impl Relay<'_> {
                     }
                 }
                 Event::Server(line) => {
+                    answered = true;
                     if let Some(c) = &mut capture {
                         if let Some(saved) = c.response(&line) {
                             if let Some(dir) = self.dir {
@@ -204,6 +206,11 @@ impl Relay<'_> {
                         }
                     }
                     writeln!(io::stdout(), "{line}")?;
+                }
+                // A server that has not answered yet has no work to drain.
+                Event::Close if !answered && process::stopped() => {
+                    server.terminate();
+                    break;
                 }
                 Event::Close => server.close_input(),
                 Event::End => {

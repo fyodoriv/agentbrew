@@ -176,6 +176,8 @@ attention. A successful run does not prove third-party service authentication.
 `agentbrew auto-sync watch` watches configuration and registered skill, command
 and agent source folders. State registration refreshes its roots without a
 sync. Generated bookkeeping, backups and metrics do not trigger another run.
+`.git`, `node_modules` and `*.log` paths are not watched. A watcher error is
+logged, and the watcher keeps running.
 It reports completion only when the sync subprocess succeeds. The watcher
 instance owns its roots and debounce timer until shutdown; periodic repair is
 still the fallback when the foreground watcher is not running.

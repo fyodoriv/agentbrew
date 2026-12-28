@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import chalk from "chalk";
 import chokidar from "chokidar";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
@@ -190,6 +190,20 @@ function generatedSyncPath(configDir: string, path: string, event: string, known
   ]).has(part);
 }
 
+const UNWATCHED_DIRS = new Set([".git", "node_modules"]);
+
+/**
+ * Chokidar compares ignore strings literally, so this is a function. Folders count
+ * only below a watched root: a plugin installed in `node_modules` stays watched.
+ */
+function ignoredWatchPath(path: string, roots: string[]): boolean {
+  if (path.endsWith(".log")) return true;
+  const below = roots
+    .map((root) => relative(root, path))
+    .filter((rel) => rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+  return below.length > 0 && below.every((rel) => rel.split(sep).some((part) => UNWATCHED_DIRS.has(part)));
+}
+
 /** Watch registered sources as well as configuration; generated writes never trigger sync. */
 export async function watchAndSync(): Promise<void> {
   const configDir = getConfigDir();
@@ -207,7 +221,7 @@ export async function watchAndSync(): Promise<void> {
   let watchedRoots = syncWatchRoots(configDir);
   const watcher = chokidar.watch(watchedRoots, {
     ignoreInitial: true,
-    ignored: ["**/*.log", "**/.git/**", "**/node_modules/**"],
+    ignored: (path) => ignoredWatchPath(path, watchedRoots),
     awaitWriteFinish: { stabilityThreshold: FILE_WRITE_STABILITY_MS },
   });
 
@@ -217,11 +231,13 @@ export async function watchAndSync(): Promise<void> {
   // Watch-instance scope: roots, mirror deletion receipts and the timer end when this watcher closes.
   const refreshRoots = (): void => {
     invalidateState();
-    const next = syncWatchRoots(configDir);
-    watcher.add(next.filter((path) => !watchedRoots.includes(path)));
-    void watcher.unwatch(watchedRoots.filter((path) => !next.includes(path)));
-    watchedRoots = next;
+    const previous = watchedRoots;
+    // Set first: `add` asks the ignore function about each new root.
+    watchedRoots = syncWatchRoots(configDir);
+    watcher.add(watchedRoots.filter((path) => !previous.includes(path)));
+    void watcher.unwatch(previous.filter((path) => !watchedRoots.includes(path)));
   };
+  watcher.on("error", (err) => log(`Watcher error: ${errorMessage(err)}`));
   watcher.on("all", (event, filePath) => {
     if (resolve(filePath) === join(configDir, "state.yaml")) {
       refreshRoots();

@@ -14,7 +14,8 @@
 # Contract (docs/hook-protocol.md "Hook dispatcher"):
 #   - Checks run in the order of the arguments (the manifest order).
 #   - The first check that exits 2 ends the run: its stderr and exit 2 are the
-#     result, and later checks do not run. A block is the same message as before.
+#     result, and later checks do not run. The texts of earlier JSON answers follow
+#     on stderr, because the agent reads no JSON on exit 2.
 #   - Any other exit code is a non-blocking error, as before: its stderr is passed
 #     on and the run goes on. With no JSON to print, the first such code is the exit
 #     code; with JSON to print, the exit code is 0 (the agent reads JSON only then).
@@ -150,6 +151,20 @@ __dispatch_front() {
   return 0
 }
 
+# A block ends the run with exit 2, and the agent then reads stderr only. So the
+# texts that earlier checks printed go there. A check may have saved "already
+# reported", and would never say it again.
+__dispatch_show_earlier() {
+  local text
+  [ -n "$__DISPATCH_OUTS" ] || return 0
+  if [ "$__DISPATCH_IN_PROCESS" != 1 ] || ! text="$(hook_jq -r '[.reason?, .systemMessage?, .stopReason?,
+    .hookSpecificOutput?.additionalContext?, .hookSpecificOutput?.permissionDecisionReason?]
+    | .[] | select(type == "string" and . != "")' <<<"$__DISPATCH_OUTS" 2>/dev/null)"; then
+    text="$__DISPATCH_OUTS"
+  fi
+  [ -z "$text" ] || printf '%s\n' "$text" >&2
+}
+
 # A check printed updatedInput: later checks see the new tool input.
 __dispatch_apply_update() {
   [ "$__DISPATCH_IN_PROCESS" = 1 ] || return 0
@@ -177,6 +192,7 @@ for __id in "$@"; do
   fi
   [ -z "$__DISPATCH_STDERR" ] || printf '%s\n' "$__DISPATCH_STDERR" >&2
   if [ "$__DISPATCH_RC" -eq 2 ]; then
+    __dispatch_show_earlier
     exit 2
   elif [ "$__DISPATCH_RC" -ne 0 ] && [ "$__DISPATCH_FAIL_RC" -eq 0 ]; then
     __DISPATCH_FAIL_RC="$__DISPATCH_RC"

@@ -415,3 +415,20 @@ describe("isInstructionsUpToDate", () => {
     expect(isInstructionsUpToDate(deployed, template)).toBe(false);
   });
 });
+
+describe("a moved rules block", () => {
+  const rules = "<!-- agentbrew:start -->\nrule\n<!-- agentbrew:end -->";
+  const block = (text: string) => `<!-- agentbrew:instructions:start -->\n${text}\n<!-- agentbrew:instructions:end -->`;
+
+  it.each([
+    ["above", (b: string) => `top\n\n${rules}\n\nmiddle\n\n${b}\n\nbottom\n`],
+    ["below", (b: string) => `top\n\n${b}\n\nmiddle\n\n${rules}\n\nbottom\n`],
+  ])("stays where it stands when it is %s the instructions block", (_where, layout) => {
+    const merged = mergeInstructionsWithManagedSection("new text", layout(block("old text")));
+
+    expect(merged.split("<!-- agentbrew:start -->")).toHaveLength(2);
+    expect(mergeInstructionsWithManagedSection("new text", merged)).toBe(merged);
+    for (const text of ["top", "middle", "bottom", "new text"]) expect(merged).toContain(text);
+    if (_where === "above") expect(merged).toBe(layout(block("new text")));
+  });
+});

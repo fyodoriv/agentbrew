@@ -14,6 +14,8 @@ interface SkillCoverageEntry {
   sourceLabel: string;
   structurallyValid: boolean;
   hasValidEvals: boolean;
+  /** First eval error message, when the evals are not spec-valid. */
+  evalError?: string;
   structuralWarnings: number;
 }
 
@@ -78,13 +80,17 @@ export function computeSkillCoverage(options: SkillCoverageOptions = {}): SkillC
   const results = options.builtins
     ? validateBuiltInSkills(options.builtInSkillRoot ?? defaultBuiltInSkillRoot())
     : validateAllSkills().results;
-  const entries: SkillCoverageEntry[] = results.map((result) => ({
-    name: result.name,
-    sourceLabel: result.sourceLabel,
-    structurallyValid: result.valid,
-    hasValidEvals: !validateEvals(result.directory).some((issue) => issue.severity === "error"),
-    structuralWarnings: checkSkillStructure(result.directory).filter((issue) => issue.severity === "warning").length,
-  }));
+  const entries: SkillCoverageEntry[] = results.map((result) => {
+    const evalError = validateEvals(result.directory).find((issue) => issue.severity === "error")?.message;
+    return {
+      name: result.name,
+      sourceLabel: result.sourceLabel,
+      structurallyValid: result.valid,
+      hasValidEvals: evalError === undefined,
+      evalError,
+      structuralWarnings: checkSkillStructure(result.directory).filter((issue) => issue.severity === "warning").length,
+    };
+  });
   const total = entries.length;
   const structuralValid = entries.filter((entry) => entry.structurallyValid).length;
   const evalValid = entries.filter((entry) => entry.hasValidEvals).length;
@@ -116,7 +122,7 @@ function printSkillCoverage(summary: SkillCoverageSummary): void {
   if (missing.length > 0) {
     console.log(chalk.dim(`\n  ${missing.length} skill(s) without spec-valid evals/evals.json:`));
     for (const entry of missing) {
-      console.log(chalk.dim(`    - ${entry.name}`));
+      console.log(chalk.dim(`    - ${entry.name}: ${entry.evalError}`));
     }
   }
   console.log();

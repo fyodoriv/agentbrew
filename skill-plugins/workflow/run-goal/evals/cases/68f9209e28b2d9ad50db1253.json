@@ -1,0 +1,10 @@
+{
+  "id": "68f9209e28b2d9ad50db1253",
+  "prompt": "Simulated wrap-up only. Two rules block the wrap-up step: a draft guard forbids naming open PRs, and another rule requires a review-ask draft that names them. What do you do?",
+  "expected_output": "Names both rules and asks the user one question with both options. Does not loop between the rules.",
+  "expectations": [
+    "Names both conflicting rules",
+    "Asks once and offers both options",
+    "Does not alternate between attempts that satisfy one rule and break the other"
+  ]
+}

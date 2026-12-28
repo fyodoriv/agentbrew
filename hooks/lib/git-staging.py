@@ -282,14 +282,51 @@ def inspect_shell(source, cwd, mode):
             continue
 
 
+def scratch_add(source, cwd, scratchpad):
+    """Grant only a single literal add in an independent temporary checkout."""
+    import subprocess
+
+    if any(key in os.environ for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")):
+        return False
+    if not re.fullmatch(r"""[\w./ '"@:+-]+""", source.strip()):
+        return False
+    try:
+        args = shlex.split(source)
+        if not args or args.pop(0) != "git":
+            return False
+        while len(args) >= 2 and args[0] == "-C":
+            cwd = os.path.join(cwd, args[1])
+            args = args[2:]
+        if not os.path.isabs(cwd) or args not in (["add", "-A"], ["add", "--all"], ["add", "."], ["add", "./"]):
+            return False
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=cwd, stderr=subprocess.DEVNULL,
+                                           timeout=2, text=True).rstrip("\n")
+
+        top, actual = git("rev-parse", "--show-toplevel", "--absolute-git-dir").splitlines()
+        root = os.path.realpath(top)
+        roots = (os.environ.get("TMPDIR") or "/tmp", scratchpad)
+        if not any(os.path.isabs(base) and root.startswith(os.path.realpath(base) + os.sep)
+                   for base in roots):
+            return False
+        git_dir = os.path.join(root, ".git")
+        return git_dir == os.path.realpath(actual) and os.path.isdir(git_dir) and not git("remote")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "--broad-staging"
     cwd = sys.argv[2] if mode in ("--screenshots", "--force-push") else ""
-    results = inspect_shell(sys.stdin.read(), cwd or os.getcwd(), mode)
+    source = sys.stdin.read()
+    results = inspect_shell(source, cwd or os.getcwd(), mode)
     if mode == "--commit-messages":
         print("\n".join(results))
         sys.exit(0)
     result = next(results, False)
+    if result and mode == "--broad-staging" and len(sys.argv) == 4:
+        result = not scratch_add(source, sys.argv[2], sys.argv[3])
     if mode == "--screenshots":
         print(result or "")
     else:

@@ -26,7 +26,7 @@ assert_exit_code() {
 
 check_command() {
   local expected="$1" command="$2" input
-  input=$(jq -n --arg command "$command" --arg cwd "$PWD" '{cwd:$cwd,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$command}}') || exit 1
+  input=$(jq -n --arg command "$command" --arg cwd "$PWD" --arg pad "${pad:-}" '{cwd:$cwd,scratchpad_dir:$pad,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$command}}') || exit 1
   /bin/bash "$SCRIPT" <<<"$input" >/dev/null 2>&1
   assert_exit_code "$command" "$expected" "$?"
 }
@@ -127,6 +127,10 @@ check_command 0 "git -C '$scratch' add fixtures/"
 check_command 2 "git -C '$scratch' commit -am test"
 check_command 2 "git -C '$outside' add -A"
 check_command 2 "git -C '$TMPDIR' add ."
+pad="$fixture" check_command 0 "git -C '$outside' add --all"
+ln -s "$outside" "$TMPDIR/link" || exit 1
+check_command 2 "git -C '$TMPDIR/link' add ."
+check_command 2 "git -C '$scratch' add -u"
 pushd "$scratch" >/dev/null || exit 1
 check_command 0 'git add .'
 check_command 2 "cd '$outside' && git add ."

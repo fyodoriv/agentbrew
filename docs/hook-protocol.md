@@ -1117,6 +1117,13 @@ checkout. The Bash hook blocks `git add` with `-A`, `--all`, `-u`, `--update`,
 or a path of `.`, `./`, or `:/`. It also blocks `git commit -a`, `-am`, and
 `--all`. Git options such as `-C` can precede the subcommand.
 
+A standalone `git add -A`, `git add --all`, `git add .` or `git add ./`
+can stage a scratch checkout. Its root must be inside `$TMPDIR` (default
+`/tmp`) or the session scratchpad. The hook checks the actual checkout,
+including a literal `git -C` path. It requires an independent Git directory
+and an empty remote list. Linked worktrees, compound commands and failed
+lookups keep the usual restrictions.
+
 A staging-all flag is allowed when every pathspec names a narrower target, such
 as `git add -A src/old-file.ts` (stages a deletion) or `git add -u docs/`.
 A bare flag, a whole-tree pathspec (`.`, `./`, `*`, `src/..`), a magic pathspec

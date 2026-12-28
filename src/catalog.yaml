@@ -2079,14 +2079,12 @@ rules:
     recommended: false
     content: |
       Ask only people in the target conversation; send anyone else a separate message.
+      Give members you must notify a real mention, not plain text.
       Write every ticket, PR, and issue id as a labeled link.
-      Before saving any draft or submitting a pending PR review, an independent judge
-      subagent checks the exact text, live facts, conversation members and who must act.
-      Save or show only after APPROVED; judge edits again. A review ask needs a
-      functional judge PASS for every feature, with no FAIL.
-      If the draft describes or proposes a new test suite, manifest, script, or CI step,
-      reject it when an existing one can do the job.
-      Use review-pr/references/draft-judge.md for the judge procedure.
+      Before answering a message, open every attachment on it.
+      Before saving or showing any draft, or submitting a pending PR review, an independent judge
+      subagent must APPROVE it, as review-pr/references/draft-judge.md says.
+      Reject a new test suite, manifest, script, or CI step when an existing one can do the job.
 
   - name: recommended-option-first
     description: "List the recommended option first wherever a doc offers options."
@@ -2126,16 +2124,16 @@ rules:
     recommended: false
     content: |
       Keep new chat messages and replies as drafts. The user sends the draft.
-      Run the independent draft judge before saving in the target chat service.
-      Read back the saved draft and show the exact text to the user. If the
-      service cannot save drafts, show the judged text and say it is unsaved.
-      A request from the user covers that exact message. It gives no approval
-      for follow-ups, replies, pings, or goal-loop retries.
-      For a correction to a sent message, draft the text and say whether it
-      fits as an edit or a new message.
-      This rule takes precedence over chat-merge-recent-message. Without the
-      user's explicit request for that exact edit, suggest a merged draft and
-      leave the sent message in place.
+      Run the independent draft judge before saving.
+      Right before every save and every "send it?" ask, re-read the thread.
+      If the user already sent it, do neither; link the sent message.
+      Read back the saved draft and show the exact text to the user.
+      If you cannot save, show it and say it is unsaved.
+      A request from the user covers only that message, not
+      follow-ups, replies, pings, or goal-loop retries.
+      Draft a correction as an edit or a new message.
+      This rule takes precedence over chat-merge-recent-message. Without an
+      explicit request for that exact edit, only suggest a merged draft.
 
   - name: functional-judge
     description: "Run every feature with an independent judge before asking for review."

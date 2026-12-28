@@ -6,7 +6,7 @@ description: >
   hours, the session-report analyzer (when installed). Use when the perf-task-review Stop hook
   asks for a "Time review", at the end of a long task, in /tooling-checkup,
   or when the user asks "what took longest" or "what can we speed up".
-  Don't use for token or cost questions alone (use session-report, if installed) or for
+  Don't use for token or cost questions alone or for
   context size (use context-budget).
 ---
 
@@ -42,8 +42,7 @@ node $H report --days 7                    # this project, last 7 days
 node $H report --all --days 7 --json       # every project, for a checkup
 ```
 
-For tokens, cache hits, cost, and active hours per project, use the
-`session-report` skill's analyzer when it is installed:
+Use `session-report` if installed. Otherwise mark tokens, cache hits, cost and active hours as unavailable.
 
 ```bash
 node ~/.claude/skills/session-report/analyze-sessions.mjs --json --since 7d  # only when installed

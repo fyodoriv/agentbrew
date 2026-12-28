@@ -23,6 +23,7 @@ import {
   sweepMcpEndpointRepairs,
 } from "../mcp/endpoint-repair.js";
 import { lazyCatalogLaunches } from "../mcp/lazy-launch.js";
+import { releaseGoneNames } from "../mcp/managed-names.js";
 import { readMcpJsonStrict, writeMcpJson } from "../mcp/mcp.js";
 import { filterInvalidServers } from "../mcp/mcp-validation.js";
 import { computeMcpmBridgeFingerprint } from "../mcp/mcpm-bridge-fingerprint.js";
@@ -971,6 +972,33 @@ function persistManagedNames(manifest: Manifest, managedNames: Set<string>, befo
   }
 }
 
+/** A failed fan-out can leave entries behind, so it releases no name. */
+function releaseNamesAfterFanOut(
+  managedNames: Set<string>,
+  state: AgentBrewState,
+  orcaTargets: ReadonlyArray<{ configPath: string; label: string }>,
+  agentResults: ReadonlyArray<{ error?: string; unparsable?: ConfigError }>,
+  unparsable: readonly ConfigError[],
+): void {
+  if (unparsable.length > 0 || agentResults.some((result) => result.error || result.unparsable)) return;
+  const homes = orcaTargets.map(({ configPath, label }) => ({
+    name: label,
+    mcpConfig: configPath,
+    mcpKey: "mcp_servers",
+    mcpFormat: "toml",
+  }));
+  const inState = new Set(getStateServers(state).map((server) => server.name));
+  releaseGoneNames(managedNames, inState, [...state.agents, ...homes]);
+}
+
+/** The release for a sync that has no server to write. */
+function releaseNamesWithoutServers(state: AgentBrewState, ctx: Partial<Context> | undefined, dryRun: boolean): void {
+  if (dryRun) return;
+  const { manifest, managedNames, before } = loadMcpManifest([], ctx);
+  releaseNamesAfterFanOut(managedNames, state, [], [], []);
+  persistManagedNames(manifest, managedNames, before);
+}
+
 /** Carve-out: shared (pre-sync header + warnings — same shape across every carve-out). */
 function logPreSyncHeader(
   state: { agents: AgentConfig[] },
@@ -1191,6 +1219,8 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   const { active, quarantined } = partitionQuarantined(allServers);
   if (active.length === 0 && !prune) {
     if (!quiet) log.log("No MCP servers to sync.");
+    // The last server can leave state here, so its name is released here too.
+    releaseNamesWithoutServers(state, ctx, dryRun);
     throwMemorySyncError(memoryError);
     return;
   }
@@ -1261,6 +1291,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     runPostSyncEndpointRepairSweep(servers, quarantined, log, cleanup);
     runPostSyncMcpmHygieneSweep(state.agents, servers, quarantined, log, cleanup);
     recordMcpmBridgeFingerprint(manifest, viaMcpm, state.agents, mcpmAvailable);
+    releaseNamesAfterFanOut(managedNames, state, orca.targets, agentResults, unparsable);
     persistManagedNames(manifest, managedNames, before);
   }
 

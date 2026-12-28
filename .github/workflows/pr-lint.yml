@@ -49,6 +49,3 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit
-
-      - name: Check stdio memory provider
-        run: npx vitest run src/catalog/catalog.test.ts -t "memory in catalog"

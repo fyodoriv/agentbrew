@@ -7,7 +7,12 @@ import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { readAgentfileMapping } from "./agentfile-readable.js";
+import { withConfigLock } from "./core/codex-config-lock.js";
 import { logSkipped } from "./core/logger.js";
+import { expandHome } from "./utils.js";
+
+/** One lock for all Agentfiles, so no lock file appears in a person's project. */
+const LOCK_TARGET = "~/.config/agentbrew/agentfile";
 
 const DUMP = { lineWidth: 120, quotingType: '"', forceQuotes: false } as const;
 
@@ -17,18 +22,47 @@ export interface AgentfileChange {
   next: unknown;
 }
 
-/** Find the file, read it, and write what `change` returns. True when the file was written. */
+/**
+ * Run while no other command changes an Agentfile. The kernel frees the lock of
+ * a process that died. Not re-entrant: never nest it. Where no kernel lock can
+ * be taken, `update` runs as before.
+ */
+export function withAgentfileLock<T>(update: () => T): T {
+  let entered = false;
+  try {
+    return withConfigLock(
+      expandHome(LOCK_TARGET),
+      () => {
+        entered = true;
+        return update();
+      },
+      "the Agentfile",
+      5000,
+    );
+  } catch (e) {
+    if (entered || (e as Error).cause === "busy") throw e;
+    logSkipped("agentfile-edit/lock", e);
+    return update();
+  }
+}
+
+/**
+ * Lock, find the file, read it, and write what `change` returns. True when the
+ * file was written. `locate` runs under the lock, so it can create the file.
+ */
 export function editAgentfile(
   locate: () => string | undefined,
   change: (raw: Record<string, unknown>) => AgentfileChange | undefined,
 ): boolean {
-  const path = locate();
-  if (!path) return false;
-  const raw = readAgentfileMapping(path);
-  const wanted = change(raw);
-  if (!wanted) return false;
-  writeFileAtomicSync(path, changedText(path, raw, wanted), "utf-8");
-  return true;
+  return withAgentfileLock(() => {
+    const path = locate();
+    if (!path) return false;
+    const raw = readAgentfileMapping(path);
+    const wanted = change(raw);
+    if (!wanted) return false;
+    writeFileAtomicSync(path, changedText(path, raw, wanted), "utf-8");
+    return true;
+  });
 }
 
 /** The new file text. A layout that a line edit cannot follow is written anew, with a warning. */

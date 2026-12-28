@@ -932,6 +932,32 @@ describe("fenced rules markers (#1907)", () => {
   });
 
   const list = ["1. ```bash", "   echo example", "   ```"].join("\n");
+  it.each([list, "intro\n~~~md"])("appends once on first install after %s", (existing) => {
+    const expected = `${existing}\n\n${wrapManaged("fresh")}\n`;
+    expect(sync("fresh", existing).newContent).toBe(expected);
+    expect(sync("fresh", expected).action).toBe("up-to-date");
+  });
+
+  it("updates a section between list examples without adding a second block", () => {
+    const file = (body: string) => [list, wrapManaged(body), list].join("\n\n");
+    expect(sync("fresh", file("old")).newContent).toBe(file("fresh"));
+    expect(sync("fresh", file("fresh")).action).toBe("up-to-date");
+  });
+
+  it("keeps list examples inside and after the section", () => {
+    const rules = `fresh\n${list}`;
+    const before = `${wrapManaged(`old\n${list}`)}\n${list}`;
+    const after = `${wrapManaged(rules)}\n${list}`;
+    expect(sync(rules, before).newContent).toBe(after);
+    expect(sync(rules, after).action).toBe("up-to-date");
+  });
+
+  it.each(["- ", "+ ", "* ", "12) ", "1. ", ""])("skips deeply indented %s fences", (prefix) => {
+    const example = [`    \t${prefix}~~~~md`, START_MARKER, END_MARKER, "       ~~~~~"].join("\n");
+    const existing = `${example}\n${wrapManaged("old")}`;
+    expect(sync("fresh", existing).newContent).toBe(`${example}\n${wrapManaged("fresh")}`);
+  });
+
   it.each([
     ["list above", list, ""],
     ["list below", "", list],
@@ -953,7 +979,8 @@ describe("fenced rules markers (#1907)", () => {
     expect(sync("fresh", example).newContent).toBe(`${example}\n\n${wrapManaged("fresh")}\n`);
   });
 
-  it.each(["intro\n~~~md", ["intro", "```", START_MARKER].join("\n")])("leaves an open fence untouched", (existing) => {
+  it("leaves a lone marker in an open fence untouched", () => {
+    const existing = ["intro", "```", START_MARKER].join("\n");
     const diff = sync("fresh", existing);
     expect(diff.action).toBe("error");
     expect(diff.error).toMatch(/rules\.md:\d+.*fence/i);

@@ -85,7 +85,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/ci-watch-targets.py", 0xf5082a60d4493401),
     ("lib/closeout-before-stop.py", 0xa1a29e4f612f573e),
     ("lib/destructive-command.py", 0xf874d7b97aecbca5),
-    ("lib/detached-start.py", 0x1338169734c56a05),
+    ("lib/detached-start.py", 0xbac2fab8f33d8049),
     ("lib/draft-glossary.json", 0xcd7bc138a54028bd),
     ("lib/draft-post-command.py", 0x9849cb49781823f0),
     ("lib/gh-pr-body-from-command.sh", 0x7e3bf95a116268a8),

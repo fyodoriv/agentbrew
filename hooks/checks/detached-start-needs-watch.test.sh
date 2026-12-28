@@ -345,6 +345,7 @@ check "git config unknown form stays blocked" 2 "git config --file f user.name '
 check "git clone upload-pack stays blocked" 2 "git clone --upload-pack='sleep 1 &' /tmp/r" false
 check "git clone short upload-pack stays blocked" 2 "git clone -u 'sleep 1 &' /tmp/r" false
 check "git clone config stays blocked" 2 "git clone -c core.sshCommand='sleep 1 &' u" false
+check "git clone upload-pack shaped like a URL stays blocked" 2 "git clone -u 'https://x&id' /tmp/r" false
 check "git clone ext transport stays blocked" 2 "git clone 'ext::sh -c sleep% 1% &'" false
 check "git clone URL with a shell tail stays blocked" 2 "git clone -u 'https://x;sleep 1 &' /tmp/r" false
 msg="$(jq -nc '{tool_name:"Bash",tool_input:{command:"tmux send-keys \u0027a & b\u0027"}}' | bash "$SCRIPT" 2>&1 >/dev/null)" || true

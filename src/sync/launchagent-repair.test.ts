@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../core/launchctl.js", () => ({ launchdTargetsThisHome: () => true, runLaunchctl: vi.fn() }));
 vi.mock("node:fs", async (importOriginal) => ({
@@ -33,8 +33,13 @@ const plist = `<plist><dict>
 <key>LANG</key><string>C.UTF-8</string>
 </dict></plist>`;
 
+// Hosted CI is Linux, and the repair returns early off macOS.
+const realPlatform = process.platform;
+afterAll(() => Object.defineProperty(process, "platform", { value: realPlatform }));
+
 beforeEach(() => {
   vi.clearAllMocks();
+  Object.defineProperty(process, "platform", { value: "darwin" });
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.mocked(runLaunchctl).mockReturnValue("");
@@ -42,7 +47,7 @@ beforeEach(() => {
 });
 
 describe("repairAgentbrewLaunchAgentPaths", () => {
-  it.runIf(process.platform === "darwin")("rewrites stale PATHs but never the memory daemon plist", async () => {
+  it("rewrites stale PATHs but never the memory daemon plist", async () => {
     const repaired = await repairAgentbrewLaunchAgentPaths();
 
     expect(repaired).toBe(1);
@@ -51,20 +56,17 @@ describe("repairAgentbrewLaunchAgentPaths", () => {
   });
 
   // `launchctl load` can exit 0 when launchd refuses the job, so `print` decides (#3076).
-  it.runIf(process.platform === "darwin").each(["load", "print"])(
-    "reports the load command, not success, when %s fails",
-    async (failing) => {
-      vi.mocked(runLaunchctl).mockImplementation((args) => {
-        if (args[0] === failing) throw new Error("refused");
-        return "";
-      });
+  it.each(["load", "print"])("reports the load command, not success, when %s fails", async (failing) => {
+    vi.mocked(runLaunchctl).mockImplementation((args) => {
+      if (args[0] === failing) throw new Error("refused");
+      return "";
+    });
 
-      const repaired = await repairAgentbrewLaunchAgentPaths();
+    const repaired = await repairAgentbrewLaunchAgentPaths();
 
-      const lines = [...vi.mocked(console.log).mock.calls, ...vi.mocked(console.error).mock.calls].join("\n");
-      expect(repaired).toBe(0);
-      expect(lines).not.toContain("Repaired environment");
-      expect(lines).toContain('launchctl load "/home/user/Library/LaunchAgents/com.agentbrew.competitor-watch.plist"');
-    },
-  );
+    const lines = [...vi.mocked(console.log).mock.calls, ...vi.mocked(console.error).mock.calls].join("\n");
+    expect(repaired).toBe(0);
+    expect(lines).not.toContain("Repaired environment");
+    expect(lines).toContain('launchctl load "/home/user/Library/LaunchAgents/com.agentbrew.competitor-watch.plist"');
+  });
 });

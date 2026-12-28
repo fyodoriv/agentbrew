@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { userInfo } from "node:os";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import chalk from "chalk";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { launchdTargetsThisHome, runLaunchctl } from "../core/launchctl.js";
@@ -151,18 +151,18 @@ export function missingLaunchAgentProgram(): string | undefined {
   return extractPlistProgramArguments(content).find((arg) => arg.startsWith("/") && !existsSync(arg));
 }
 
-/** Reload a LaunchAgent after plist mutation (best-effort). */
-function reloadLaunchAgentPlist(plistPath: string): void {
+/** Reload a LaunchAgent after plist mutation. False means the job is not loaded. */
+function reloadLaunchAgentPlist(plistPath: string): boolean {
   try {
     runLaunchctl(["unload", plistPath], { stdio: "pipe", timeout: LAUNCHCTL_TIMEOUT_MS });
   } catch (e) {
     logSkipped("sync/launchagent/reload-unload", e);
   }
-  try {
-    runLaunchctl(["load", plistPath], { stdio: "pipe", timeout: LAUNCHCTL_TIMEOUT_MS });
-  } catch (e) {
-    logSkipped("sync/launchagent/reload-load", e);
-  }
+  if (!launchctlSucceeds(["load", plistPath])) return false;
+  // `launchctl load` exits 0 even when launchd refuses the job, so confirm it is loaded.
+  // Under a scratch HOME nothing was loaded, so there is nothing to confirm.
+  const label = basename(plistPath, ".plist");
+  return !launchdTargetsThisHome() || launchctlSucceeds(["print", `gui/${userInfo().uid}/${label}`]);
 }
 
 /**
@@ -198,7 +198,11 @@ export async function repairAgentbrewLaunchAgentPaths(): Promise<number> {
     if (updated === content) continue;
 
     writeFileAtomicSync(plistPath, updated, "utf-8");
-    reloadLaunchAgentPlist(plistPath);
+    if (!reloadLaunchAgentPlist(plistPath)) {
+      console.error(chalk.yellow(`Rewrote ${plistPath}, but the job could not be loaded.`));
+      console.log(`  Load manually: launchctl load "${plistPath}"`);
+      continue;
+    }
     repaired++;
     console.log(`${ICON_SUCCESS} Repaired environment in ${plistPath}`);
   }

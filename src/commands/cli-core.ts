@@ -91,6 +91,12 @@ export function registerCoreCommands(program: Command): void {
         process.exitCode = 2;
         return;
       }
+      const { checkHookPrerequisites } = await import("../core/agent-runtime.js");
+      if (!checkHookPrerequisites() && options.ci) {
+        console.error("status=error reason=missing-jq");
+        process.exitCode = 1;
+        return;
+      }
       if (options.fix || options.ci || options.json) {
         const { healthCheck } = await import("../health.js");
         await healthCheck({

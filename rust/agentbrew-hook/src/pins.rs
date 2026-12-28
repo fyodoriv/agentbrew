@@ -118,7 +118,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/review_ask_event.py", 0xf69daebbffe1b4ed),
     ("lib/shell-code-only.pl", 0xa2f08bcf401e4c40),
     ("lib/skill-scoped-limits.py", 0xe0a91a672cb77693),
-    ("lib/stdin-json.sh", 0x0c3a3a2aae2742a7),
+    ("lib/stdin-json.sh", 0x50ae7772522c25df),
     ("lib/strip-agent-attribution.sh", 0xf3216d1e75a769e1),
     ("lib/test-suite.sh", 0x3e8669d415803f00),
     ("lib/transcript-rows.jq", 0xa7c096bcfc51b003),

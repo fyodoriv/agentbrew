@@ -28,7 +28,10 @@ npx agentbrew              # try it — detects agents, installs recommended set
 npm install -g agentbrew   # or install globally for faster startup + tab completion
 ```
 
-Requires Node.js 20.11+ and git.
+Requires Node.js 20.11+ and git. Shell hooks also require `jq`. Run
+`brew install jq` on macOS or `sudo apt install jq` on Debian or Ubuntu.
+`agentbrew init` and `agentbrew status` report a missing `jq`.
+`agentbrew status --ci` exits with status 1 until it is on PATH.
 
 **First run:** In an interactive terminal, `agentbrew` auto-runs `init` — detects agents, installs recommended items, schedules background drift repair. In CI, pipes, and agents, it changes nothing and prints the command to run (`agentbrew init`). Opt out with `AGENTBREW_NO_AUTO_INIT=1`. `agentbrew config set autoRepair off` turns the background repair job off for good (`AGENTBREW_NO_AUTO_SYNC=1` does it for one run), and `AGENTBREW_NO_SHELL_HOOK=1` leaves your shell rc file alone (the one-step installer applies your answers).
 
@@ -1300,6 +1303,13 @@ AgentBrew has two config files:
 | Contents | What you want: MCP servers, skills, sources, rules | What agentbrew discovered: detected agents, resolved paths, source metadata |
 | Edit by hand | Yes | No — agentbrew manages this |
 | Commit to git | **Yes** — this is your portable config | **No** — machine-specific cache, regenerates from `init` |
+
+When commands overlap, a save reads the latest `state.yaml` before writing.
+It matches sources by URL and agents and MCP servers by name. A pull keeps
+entries added by another command and skips entries removed during the pull.
+If both commands edit the same field, the last save wins. On macOS and Linux,
+a lock covers the read, backup and write. Windows uses atomic replacement
+without that lock, so writes that overlap during the save can still race.
 
 ## Development
 

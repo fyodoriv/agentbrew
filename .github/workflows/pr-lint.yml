@@ -53,6 +53,14 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Check concurrent state saves and hook prerequisites
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff --quiet "$BASE_SHA" HEAD -- src/state-and-hooks.test.ts src/state.ts src/core/state-manager.ts src/sync/auto-sync.ts src/sync/auto-sync-watch.test.ts hooks/lib/stdin-json.sh; then
+            npx vitest run src/state-and-hooks.test.ts src/sync/auto-sync-watch.test.ts
+          fi
+
       - name: Check the browser skill against a fake debug port
         run: node --test scripts/browser-check.test.mjs
 

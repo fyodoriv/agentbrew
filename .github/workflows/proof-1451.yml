@@ -1,0 +1,19 @@
+name: Temporary removal proof 1451
+on:
+  push:
+    branches: [chore/drop-vision-gate-1451]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check retired files
+        run: |
+          for path in .github/workflows/pr-vision-trace.yml scripts/check-pr-vision-trace.mjs src/check-pr-vision-trace.test.ts; do
+            if test -e "$path"; then echo "Expected absent, found $path"; exit 1; fi
+          done

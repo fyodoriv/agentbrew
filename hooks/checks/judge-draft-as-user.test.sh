@@ -154,6 +154,11 @@ in_progress|chat draft|The build passed.|Wait
 queued|mcp__chat__save_draft|Build is green.|Wait
 running|chat send|Status update: build finished.|Wait
 running|chat draft|I will update the build.|warn:when
+running|chat draft|I will rebase and merge after the build is green.|
+running|chat draft|We will tell the team and, once the build passed, deploy.|
+running|chat draft|I will rebase and merge after the build is green. The build passed.|Wait
+running|chat draft|I will merge after lunch and the build passed.|Wait
+running|chat draft|The build passed when I checked, so I will merge today.|Wait
 running|chat draft|The build passed and I will deploy after lunch.|Wait
 running|chat draft|I'll deploy after lunch, the build passed.|Wait
 running|chat draft|We will post after lunch; the build failed.|Wait

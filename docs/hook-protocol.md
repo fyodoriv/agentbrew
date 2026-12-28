@@ -216,6 +216,7 @@ queued, waiting, requested, pending, running, open or `in_progress`.
 Use `completed`, `success`, `failed`, `cancelled`, `closed` or `done` for a final state.
 Missing or unknown states give a warning. Refresh the file before reporting.
 A promise in the same sentence does not cancel the status check.
+In a promise sentence, the clause after when, once, after or if is not a claim.
 For example, “The build passed and I will deploy after lunch” waits while
 the build runs. “I will update the build” gets timing advice only.
 Questions and reports about other topics pass this check.

@@ -229,6 +229,10 @@ agentbrew works the same way on both. What changes is what a company plugin adds
 
 ## Install a skill or MCP server
 
+With a current `agentbrew-hook` on PATH, sync lets Playwright start on demand.
+The first connection saves discovery data. Later sessions start Playwright
+when a request needs it. See [the MCP launch policy](docs/repo-map.md#on-demand-mcp-servers).
+
 `agentbrew install quota-sprint` adds [`/quota-sprint owner/repo`](skill-plugins/workflow/quota-sprint/SKILL.md), which paces Orca workers across subscription windows.
 
 ```bash

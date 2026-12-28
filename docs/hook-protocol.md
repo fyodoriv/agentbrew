@@ -2173,6 +2173,20 @@ writes the check it runs to the file in `AGENTBREW_HOOK_PROGRESS`. The code is
 `agentbrew-hook` is one native binary that runs a hook. Its source is
 `rust/agentbrew-hook/`; it has no dependencies.
 
+`agentbrew-hook lazy-mcp <command> [args...]` relays newline-delimited MCP
+messages over stdio. On a cold start it saves successful initialization
+and tool discovery results under `$XDG_CACHE_HOME/agentbrew/mcp` (default
+`~/.cache/agentbrew/mcp`). Delete that directory to force fresh discovery.
+The key includes the command and arguments, including the package version.
+With `--npm-bin <name>` before the command, the starter resolves the pinned
+package and launches its executable directly.
+
+On a hit, the starter answers initialization, ping and tool discovery.
+The first other request starts the server, replays initialization and
+checks the tool list. A change triggers `notifications/tools/list_changed`.
+The starter then relays traffic until shutdown. It ends the server process
+group on input closure, termination or loss of the client process.
+
 `agentbrew-hook run <id>` first asks the hook's [native front](#native-fronts)
 for a verdict. A front gives only the cheap allow and bypass verdicts, and
 the block of `retry-failed-before-stop`. For

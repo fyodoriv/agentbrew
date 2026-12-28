@@ -712,7 +712,8 @@ needs to be restarted or rediscovered. Repairs keep the SQLite store, existing
 memory rows, pack ledgers, and stable server metadata.
 
 `memoryPacks` merges base and overlay paths relative to each Agentfile.
-Only `memory pack install` and installed pack updates write records.
+Use `agentbrew memory pack install <id>` to install or refresh one pack.
+Sync refreshes only installed packs.
 Lookups read all pages. Uninstall keeps the ledger until it confirms
 no pack-tagged rows remain.
 Pack ledgers are written atomically, so an interrupted write keeps the old one.
@@ -1304,7 +1305,7 @@ agentbrew plugin <subcommand>          Manage signed company plugins
 agentbrew hook install --shell         Install shell hook for project detection
 agentbrew upgrade [--check]            Check for / install CLI updates
 agentbrew env {check|sanitize}         Review env vars that could leak across sessions
-agentbrew completions                  Shell completions (bash, zsh, fish)
+agentbrew completions install [shell]  Install shell completions (bash, zsh, fish)
 agentbrew telemetry status|on|off|ask|send [--dry-run]
                                        Anonymous performance numbers, only after you say yes;
                                        send --dry-run prints the exact body

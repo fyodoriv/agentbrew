@@ -89,7 +89,6 @@ vi.mock("../memory/mcp-client.js", () => ({
 
 vi.mock("../memory/pack-reconcile.js", () => ({
   discoverPacks: vi.fn(() => []),
-  reconcileAllInstalledPacks: vi.fn(async () => []),
   reconcileInstalledPack: vi.fn(async () => ({ packId: "x", actions: [], applied: true })),
   resolvePackDir: vi.fn(),
   uninstallPack: vi.fn(async () => ({ deleted: 0, dryRun: true })),

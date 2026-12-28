@@ -21,7 +21,6 @@ agentbrew memory verify-backup       # integrity_check + active row count
 agentbrew memory maintain            # schema check + backup rotation; exit 1 on failure
 agentbrew memory pack list           # discovered packs (global + team overlay paths)
 agentbrew memory pack install <id>   # explicit install into local semantic store
-agentbrew memory pack update <id>    # reconcile installed pack to manifest fingerprint
 agentbrew memory pack verify <id>    # dry-run diff vs ledger
 agentbrew memory pack uninstall <id> # dry-run unless --confirm; pack-tagged rows only
 ```

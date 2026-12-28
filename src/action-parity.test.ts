@@ -118,15 +118,22 @@ describe("action parity: CLI and agents (agentbrew has no UI)", () => {
     }
   });
 
-  it.each(["completions generate", "completions uninstall", "memory stop-dashboard", "memory pack update"])(
-    "rejects retired action %s",
-    async (path) => {
-      expect(await validateAgentbrewCommand(["agentbrew", ...path.split(" ")])).toMatchObject({
-        ok: false,
-        error: expect.stringContaining("unknown command"),
-      });
-    },
-  );
+  it.each([
+    "completions generate",
+    "completions uninstall",
+    "memory stop-dashboard",
+    "memory pack update",
+  ])("rejects retired action %s", async (path) => {
+    const words = path.split(" ");
+    const verb = words.pop() as string;
+    let group = buildProgram();
+    for (const word of words) group = group.commands.find((cmd) => cmd.name() === word) as Command;
+    expect(group.commands.some((cmd) => cmd.name() === verb)).toBe(false);
+    const writeErr = vi.fn();
+    group.exitOverride().configureOutput({ writeErr });
+    await expect(group.parseAsync([verb], { from: "user" })).rejects.toThrow("unknown command");
+    if (verb === "update") expect(writeErr).toHaveBeenCalledWith(expect.stringContaining("memory pack install"));
+  });
 
   it("marks every command that /agentbrew runs only after a yes", () => {
     const doc = readFileSync(join(ROOT, "commands", "agentbrew.md"), "utf-8");

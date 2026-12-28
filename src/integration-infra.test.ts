@@ -78,7 +78,7 @@ vi.mock("./core/env-sanitize.js", () => ({
 // ── Real imports (after mocks) ──────────────────────────────────────────────
 
 import { Command } from "commander";
-import { installCompletion, uninstallCompletion } from "./completions.js";
+import { installCompletion } from "./completions.js";
 import { installShellHook, isShellHookInstalled, uninstallShellHook } from "./shell-hook.js";
 import { installAutoSync, isAutoSyncInstalled, uninstallAutoSync } from "./sync/auto-sync.js";
 
@@ -117,7 +117,7 @@ afterAll(() => {
 // ── Section 25: completions + shell hooks + auto-sync (US21) ────────────────
 
 describe("completions + shell hooks + auto-sync (US21)", () => {
-  it("installCompletion for bash creates file at correct path → uninstallCompletion removes it", () => {
+  it("installCompletion for bash creates file at correct path", () => {
     const program = createTestProgram();
     installCompletion(program, "bash");
 
@@ -130,9 +130,6 @@ describe("completions + shell hooks + auto-sync (US21)", () => {
     expect(content).toContain("status");
     expect(content).toContain("mcp");
     expect(content).toContain("complete -F _agentbrew_completions agentbrew");
-
-    uninstallCompletion("bash");
-    expect(existsSync(completionFile)).toBe(false);
   });
 
   it("installCompletion for zsh creates completion file and appends fpath to .zshrc", () => {

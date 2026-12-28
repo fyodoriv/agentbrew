@@ -210,3 +210,52 @@ test("Codex rotates three repetitions and scores cached input once", async (t) =
   writeFileSync(join(slots, "0"), "");
   assert.equal(summary(report(slots, codexPlan))[0].savedPercent, null);
 });
+
+test("Codex replays the tree and keeps only counters for each tool set", async () => {
+  const { parseCodex } = await import("./codex.mjs");
+  const events = [
+    { type: "thread.started", thread_id: randomUUID() },
+    { type: "item.completed", item: { type: "error" } },
+    { type: "turn.started" },
+    { type: "item.started", item: { type: "command_execution" } },
+    { type: "item.completed", item: { type: "command_execution" } },
+    { type: "item.completed", item: { type: "reasoning" } },
+    { type: "item.completed", item: { type: "agent_message" } },
+    { type: "turn.completed", usage: { input_tokens: 19, cached_input_tokens: 10, output_tokens: 8 } },
+  ].map((event) => JSON.stringify(event));
+  await assert.rejects(parseCodex(events.slice(1)));
+  await assert.rejects(parseCodex(events.slice(0, -1)));
+  await assert.rejects(parseCodex([...events, events.at(-1)]));
+  await assert.rejects(parseCodex([...events.slice(0, 3), '{"type":"turn.failed"}']));
+  for (const tools of ["default", "no-mcp", "minimal"]) {
+    const result = await attemptTask({ task: "sort", tools, repeat: 1 }, (cmd, args, { cwd }) => {
+      assert.equal(cmd, "codex");
+      assert.equal(args[0], "exec");
+      for (const flag of ["--ephemeral", "--json", "workspace-write", "gpt-6.3-astra", "model_reasoning_effort=medium"])
+        assert.ok(args.includes(flag));
+      assert.equal(args.includes("--ignore-user-config"), tools !== "default");
+      assert.equal(args.includes("apps"), tools !== "default");
+      assert.equal(args.includes("view_image"), tools === "minimal");
+      assert.equal(args.includes('web_search="disabled"'), tools === "minimal");
+      writeFileSync(join(cwd, "sample.txt"), "apple\nfig\npear\n");
+      const child = new EventEmitter();
+      child.stdin = new PassThrough();
+      child.stdout = new PassThrough();
+      child.stdin.on("finish", () => {
+        assert.match(child.stdin.read().toString(), /Sort lines/);
+        child.stdout.end(events.join("\n"));
+        setImmediate(() => child.emit("close", 0));
+      });
+      return child;
+    });
+    assert.deepEqual(result, {
+      pass: true,
+      replayed: true,
+      ms: result.ms,
+      input: 19,
+      cacheReads: 10,
+      output: 8,
+      steps: 2,
+    });
+  }
+});

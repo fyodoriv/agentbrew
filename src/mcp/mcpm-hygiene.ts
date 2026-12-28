@@ -457,7 +457,7 @@ export function reconcileIntersectionClientEntries(
   agentDefinitions: readonly Omit<AgentConfig, "detected">[],
   detectedAgents: readonly string[],
   stateServers: readonly McpServer[],
-  options: { prune: boolean },
+  options: { prune: boolean; mayPrune?: (agent: string, name: string) => boolean },
 ): Set<string> {
   const detected = new Set(detectedAgents.filter((name) => MCP_INTERSECTION_AGENTS.has(name)));
   const unreachable = new Set<string>();
@@ -470,6 +470,7 @@ export function reconcileIntersectionClientEntries(
       agent.mcpKey ?? "mcpServers",
       stateServers,
       options.prune,
+      (name) => options.mayPrune?.(agent.name, name) ?? true,
     );
     if (!servers) continue;
     for (const server of stateServers) {
@@ -489,6 +490,7 @@ function pruneStaleBareEntries(
   mcpKey: string,
   stateServers: readonly McpServer[],
   prune: boolean,
+  mayPrune: (name: string) => boolean,
 ): Record<string, unknown> | undefined {
   if (!existsSync(path)) return undefined;
   let config: Record<string, unknown>;
@@ -500,8 +502,8 @@ function pruneStaleBareEntries(
   }
   const rawServers = config[mcpKey];
   const servers = isRecord(rawServers) ? rawServers : {};
-  const stale = findStaleBareKeys(servers, stateServers);
-  if (stale.length === 0 || !prune) return servers;
+  const stale = prune ? findStaleBareKeys(servers, stateServers).filter(mayPrune) : [];
+  if (stale.length === 0) return servers;
   for (const key of stale) delete servers[key];
   try {
     JSON_HANDLER.write(path, config);

@@ -64,6 +64,7 @@ import {
   readMcpmServer,
 } from "./mcp-delegate.js";
 import { blockedForNativeSync, handOverDirectServers } from "./mcp-handover.js";
+import { createMcpOwnership, losesNothing, type McpOwnership } from "./mcp-ownership.js";
 import { getOrcaMcpHomes, readOrcaBotTools, selectOrcaMcpServers } from "./orca-codex-homes.js";
 
 /**
@@ -496,7 +497,10 @@ function prepareCodexHeaderPlan(
   };
   return {
     plan,
-    receipts(actions: readonly McpDiffAction[]) {
+    /** A header receipt proves that agentbrew wrote this entry. */
+    wrote: (name: string) => previousHeaders?.[name] !== undefined,
+    receipts(actions: readonly McpDiffAction[], kept: ReadonlySet<string> = new Set()) {
+      for (const name of kept) nextHeaders.delete(name);
       for (const { serverName, entry } of actions) {
         if (typeof entry?.url !== "string") nextHeaders.delete(serverName);
       }
@@ -505,6 +509,45 @@ function prepareCodexHeaderPlan(
       return isDeepStrictEqual(stored, next) ? undefined : next;
     },
   };
+}
+
+/** Carve-out: shared. Drops each update that would take something from a person's own entry. */
+function keepPersonalEntries(
+  diff: McpAgentDiff,
+  entries: Record<string, Record<string, unknown>>,
+  servers: readonly McpServer[],
+  adapter: Pick<McpFormatAdapter, "applyUpdate">,
+  options: { ownership?: McpOwnership; target: string; wroteHeaders?: (name: string) => boolean },
+): { diff: McpAgentDiff; kept: Set<string> } {
+  const { ownership, target, wroteHeaders } = options;
+  const kept = new Set<string>();
+  if (!ownership) return { diff, kept };
+  const actions = diff.actions.filter((action) => {
+    const name = action.serverName;
+    const existing = entries[name];
+    const server = servers.find((candidate) => candidate.name === name);
+    if (action.type !== "update" || !existing || !server) return true;
+    if (ownership.owns(target, name) || wroteHeaders?.(name)) return true;
+    const next = { [name]: structuredClone(existing) };
+    applyDiffToEntries(next, [structuredClone(action)], adapter);
+    if (losesNothing(existing, next[name], server)) return true;
+    kept.add(name);
+    ownership.keep(target, name);
+    return false;
+  });
+  return { diff: { ...diff, actions, updated: diff.updated - kept.size }, kept };
+}
+
+/** Carve-out: shared. After a verified write, every wanted entry that was not kept is agentbrew's. */
+function recordOwned(
+  ownership: McpOwnership | undefined,
+  target: string,
+  servers: readonly McpServer[],
+  kept: ReadonlySet<string>,
+  entries: Record<string, unknown>,
+): void {
+  const written = servers.map((server) => server.name).filter((name) => !kept.has(name));
+  ownership?.record(target, written, Object.keys(entries));
 }
 
 /** Carve-out: shared (every carve-out's per-agent native write goes through this). */
@@ -522,6 +565,9 @@ export function syncWithAdapter(
     canPrune?: McpFormatAdapter["isPrunable"];
     manifest?: Manifest;
     warn?: Logger["warn"];
+    /** Keeps a person's entries. `target` names the app when it is not `agentName`. */
+    ownership?: McpOwnership;
+    target?: string;
   },
 ): { added: number; updated: number; pruned: number; error?: string; unparsable?: ConfigError } {
   const dryRun = options?.dryRun ?? false;
@@ -535,6 +581,9 @@ export function syncWithAdapter(
     return { added: 0, updated: 0, pruned: 0, error: `read failed: ${errorMessage(err)}` };
   }
 
+  const ownership = options?.ownership;
+  const target = options?.target ?? agentName;
+  let kept: Set<string>;
   let diff: McpAgentDiff;
   let headerReceipts: CodexHeaderReceipts | undefined;
   try {
@@ -543,11 +592,19 @@ export function syncWithAdapter(
       prune: options?.prune,
       forcePruneNames: options?.forcePruneNames,
       managedNames: options?.managedNames,
-      canPrune: options?.canPrune,
+      // Wrapper keys come from `mcpm client edit`, which leaves no record here.
+      canPrune: (name, entry) =>
+        (!ownership || name.startsWith(MCPM_PREFIX) || ownership.owns(target, name)) &&
+        (options?.canPrune?.(name, entry) ?? true),
       planCodexRemote: codexHeaders?.plan,
       warn: options?.warn,
     });
-    headerReceipts = codexHeaders?.receipts(diff.actions);
+    ({ diff, kept } = keepPersonalEntries(diff, entries, servers, adapter, {
+      ownership,
+      target,
+      wroteHeaders: codexHeaders?.wrote,
+    }));
+    headerReceipts = codexHeaders?.receipts(diff.actions, kept);
   } catch (err) {
     return { added: 0, updated: 0, pruned: 0, error: errorMessage(err) };
   }
@@ -574,6 +631,8 @@ export function syncWithAdapter(
       return { added: 0, updated: 0, pruned: 0, error: readbackError };
     }
   }
+
+  if (!dryRun) recordOwned(ownership, target, servers, kept, entries);
 
   return { added: diff.added, updated: diff.updated, pruned: diff.pruned };
 }
@@ -912,7 +971,7 @@ function bridgeStateMcpToMcpm(
   servers: McpServer[],
   agents: AgentConfig[],
   log: Logger,
-  options: { dryRun: boolean; quiet: boolean; prune: boolean },
+  options: { dryRun: boolean; quiet: boolean; prune: boolean; ownership: McpOwnership },
   manifest: Manifest,
 ): void {
   if (options.dryRun || servers.length === 0) return;
@@ -939,6 +998,11 @@ function bridgeStateMcpToMcpm(
   // The reconcile drops a stale bare entry before the client edit. That is a removal, so it needs prune.
   const unreachable = reconcileIntersectionClientEntries(AGENT_DEFINITIONS, detectedAgents, servers, {
     prune: options.prune,
+    mayPrune: (agent, name) => {
+      if (options.ownership.owns(agent, name)) return true;
+      options.ownership.keep(agent, name);
+      return false;
+    },
   });
   const changed = servers.filter(
     (server) => unreachable.has(server.name) || !mcpServerConfigEquals(server, readMcpmServer(server.name)),
@@ -991,6 +1055,16 @@ function persistManagedNames(manifest: Manifest, managedNames: Set<string>, befo
   }
 }
 
+/** The Orca Codex homes in the shape of an app. */
+function orcaTargetAgents(targets: ReadonlyArray<{ configPath: string; label: string }>) {
+  return targets.map(({ configPath, label }) => ({
+    name: label,
+    mcpConfig: configPath,
+    mcpKey: "mcp_servers",
+    mcpFormat: "toml",
+  }));
+}
+
 /** A failed fan-out can leave entries behind, so it releases no name. */
 function releaseNamesAfterFanOut(
   managedNames: Set<string>,
@@ -1000,12 +1074,7 @@ function releaseNamesAfterFanOut(
   unparsable: readonly ConfigError[],
 ): void {
   if (unparsable.length > 0 || agentResults.some((result) => result.error || result.unparsable)) return;
-  const homes = orcaTargets.map(({ configPath, label }) => ({
-    name: label,
-    mcpConfig: configPath,
-    mcpKey: "mcp_servers",
-    mcpFormat: "toml",
-  }));
+  const homes = orcaTargetAgents(orcaTargets);
   const inState = new Set(getStateServers(state).map((server) => server.name));
   releaseGoneNames(managedNames, inState, [...state.agents, ...homes]);
 }
@@ -1094,9 +1163,10 @@ function fanOutMcpWrites(
     mcpmAvailable: boolean;
     manifest: Manifest;
     warn: Logger["warn"];
+    ownership: McpOwnership;
   },
 ): ReturnType<typeof syncSingleAgent>[] {
-  const { dryRun, prune, managedNames, mcpmAvailable, manifest, warn } = options;
+  const { dryRun, prune, managedNames, mcpmAvailable, manifest, warn, ownership } = options;
   const nativeOnly = servers.filter(requiresNativeHttpTransport);
   const direct = servers.filter((server) => !requiresNativeHttpTransport(server) && mcpSetupRoute(server) === "direct");
   const stdioServers = servers.filter((server) => !requiresNativeHttpTransport(server));
@@ -1119,6 +1189,7 @@ function fanOutMcpWrites(
           dryRun,
           prune,
           managedNames,
+          ownership,
           manifest,
           warn,
           canPrune: (name) => !skip?.has(name),
@@ -1131,6 +1202,8 @@ function fanOutMcpWrites(
         dryRun,
         prune,
         managedNames: orca.managedNames,
+        ownership,
+        target: label,
         manifest,
         warn,
         canPrune: (name, entry) => {
@@ -1150,7 +1223,7 @@ function fanOutMcpWrites(
           warn,
           receipts: directLaunchReceipts(manifest),
           write: (agent, server) =>
-            syncSingleAgent(agent, [server], { dryRun, prune: false, managedNames, manifest, warn }),
+            syncSingleAgent(agent, [server], { dryRun, prune: false, managedNames, ownership, manifest, warn }),
         })
       : []),
     // The other entries in intersection clients belong to mcpm.
@@ -1162,6 +1235,7 @@ function fanOutMcpWrites(
             dryRun,
             prune,
             managedNames: new Set([MEMORY_MANAGED_SERVER_NAME, wrapper]),
+            ownership,
             manifest,
             warn,
             canPrune: (name, entry) =>
@@ -1174,7 +1248,7 @@ function fanOutMcpWrites(
         ];
       }
       return nativeOnly.length > 0
-        ? [syncSingleAgent(agent, nativeOnly, { dryRun, prune: false, managedNames, manifest, warn })]
+        ? [syncSingleAgent(agent, nativeOnly, { dryRun, prune: false, managedNames, ownership, manifest, warn })]
         : [];
     }),
   ];
@@ -1262,7 +1336,10 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // client instead — see `requiresNativeHttpTransport`.
   // A server that needs a variable also skips mcpm — see `mcpSetupRoute`.
   const viaMcpm = servers.filter((server) => !requiresNativeHttpTransport(server) && mcpSetupRoute(server) === "mcpm");
-  if (mcpmAvailable) bridgeStateMcpToMcpm(viaMcpm, state.agents, log, { dryRun, quiet, prune }, manifest);
+  const ownership = createMcpOwnership(manifest, [...state.agents, ...orcaTargetAgents(orca.targets)], !dryRun);
+  if (mcpmAvailable) {
+    bridgeStateMcpToMcpm(viaMcpm, state.agents, log, { dryRun, quiet, prune, ownership }, manifest);
+  }
 
   const agentResults = await Promise.all(
     fanOutMcpWrites(state.agents, detectedAgents, servers, orca, {
@@ -1272,11 +1349,13 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
       mcpmAvailable,
       manifest,
       warn: log.warn,
+      ownership,
     }),
   );
+  for (const line of ownership.keptLines()) log.warn(line);
   warnUnconfiguredAgents(state.agents, log, { quiet, dryRun });
   warnOpenCodeDroppedEnv(detectedAgents, servers, log, quiet);
-  runStdioOnlyRemotePrune(state.agents, managedNames, log, { dryRun, quiet, prune });
+  runStdioOnlyRemotePrune(state.agents, ownership, managedNames, log, { dryRun, quiet, prune });
   const unparsable = syncDetectedMcpPermissions(
     state.agents,
     servers,
@@ -1306,7 +1385,9 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     }));
     runPostSyncCatalogPinSweep(state.agents, log, quiet, orcaConfigs);
     runPostSyncPlaywrightIsolatedSweep(state.agents, log, quiet);
-    const cleanup = { managedNames, prune, quiet };
+    // A sweep must not remove a name that a person holds.
+    const sweepNames = new Set([...managedNames].filter((name) => !ownership.keptNames().has(name)));
+    const cleanup = { managedNames: sweepNames, prune, quiet };
     runPostSyncEndpointRepairSweep(servers, quarantined, log, cleanup);
     runPostSyncMcpmHygieneSweep(state.agents, servers, quarantined, log, cleanup);
     recordMcpmBridgeFingerprint(manifest, viaMcpm, state.agents, mcpmAvailable);
@@ -1372,6 +1453,7 @@ function warnOpenCodeDroppedEnv(targetAgents: AgentConfig[], servers: McpServer[
 /** Remove agentbrew-written remote entries from stdio-only clients (see `STDIO_ONLY_MCP_AGENTS`). Needs prune. */
 function runStdioOnlyRemotePrune(
   agents: AgentConfig[],
+  ownership: McpOwnership,
   managedNames: ReadonlySet<string>,
   log: Logger,
   options: { dryRun: boolean; quiet: boolean; prune: boolean },
@@ -1379,7 +1461,8 @@ function runStdioOnlyRemotePrune(
   if (!options.prune) return;
   for (const agent of getMcpmIntersectionAgents(agents).filter((a) => STDIO_ONLY_MCP_AGENTS.has(a.name))) {
     try {
-      const removed = pruneManagedRemoteEntries(agent, managedNames, options.dryRun);
+      const owned = new Set([...managedNames].filter((name) => ownership.owns(agent.name, name)));
+      const removed = pruneManagedRemoteEntries(agent, owned, options.dryRun);
       if (removed.length === 0 || options.quiet) continue;
       const verb = options.dryRun ? "Would remove" : "Removed";
       log.log(log.dim(`  ${verb} remote MCP entries from ${agent.name}: ${removed.join(", ")}`));

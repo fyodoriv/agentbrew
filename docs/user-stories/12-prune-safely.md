@@ -19,7 +19,7 @@ Prune only removes entries that agentbrew previously created. User-created conte
 
 | Content | What gets pruned | What's preserved |
 |---------|-----------------|-----------------|
-| **MCP servers** | Servers in the `managedMcpServers` manifest that are no longer in state | Servers you added manually to agent configs |
+| **MCP servers** | Servers in the `managedMcpServers` manifest that are no longer in state | Servers you added manually to agent configs, also under a name agentbrew wants |
 | **Skills** | Symlinks pointing to known agentbrew source directories, working or broken, and recorded links | User-created directories, user-created symlinks, also broken ones |
 | **Hooks** | Hooks agentbrew recorded for that agent, or that run from its deploy folder | Your own hooks, also on the first sync of an agent |
 | **`memory` MCP server** | The entry `memory enable` wrote | Your own `memory` server: `memory disable` puts it back |
@@ -29,6 +29,7 @@ Prune only removes entries that agentbrew previously created. User-created conte
 ## Safety mechanisms
 
 - **Manifest tracking**: agentbrew records which MCP servers it deployed in `manifest.json → managedMcpServers[]`. Only these names are candidates for pruning.
+- **MCP entries per app**: `manifest.json → mcpEntryOwners` records the entries agentbrew wrote in each app. A sync keeps an entry outside that record when an update would take a value from it, and names it once. To give the name to agentbrew, rename or delete your entry, then run `agentbrew sync`. An entry that loses nothing is taken over silently. A manifest from before the record counts `managedMcpServers` as agentbrew's.
 - **Content hashes**: command files are tracked by content hash. If you edited a deployed file, the hash won't match and the file is treated as user-owned.
 - **Source-aware symlinks**: sync removes a link only when its target is in a known agentbrew source folder, or when agentbrew recorded it. A broken link outside those folders stays, for example one to a drive that is not connected. Each sync names such links in one warning line.
 - **Records per agent**: hook ownership is recorded for each agent. Only a manifest from before these records uses the general list, and only for Claude Code.

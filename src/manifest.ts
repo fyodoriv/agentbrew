@@ -26,6 +26,9 @@ export interface Manifest {
   /** Set of MCP server names that agentbrew has deployed. Used by prune to
    *  distinguish agentbrew-managed servers from user-added ones. */
   managedMcpServers?: string[];
+  /** Per app, the MCP server names whose entry agentbrew wrote or took over.
+   *  A same-name entry outside this record is the person's own (#3084). */
+  mcpEntryOwners?: Record<string, string[]>;
   /** `<agent>/<server>` to a hash of the launch written for a server that skips
    *  MCPM. A different launch in that client is the user's own and is kept. */
   directMcpLaunches?: Record<string, string>;

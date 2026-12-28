@@ -55,6 +55,11 @@ function isOwnDefinition(server: McpServer): boolean {
   return mcpServerConfigEquals(applyResilientToValue(server), applyResilientToValue({ ...stored, args }));
 }
 
+/** True when agentbrew wrote both the old entry and the definition it runs. */
+function isOwnSetup(entry: Record<string, unknown>, server: McpServer): boolean {
+  return isOwnWrapper(entry, server.name) && isOwnDefinition(server);
+}
+
 /** What an entry runs, whatever the placeholder spelling. */
 function launchOf(entry: Record<string, unknown>): string {
   const launch = JSON.stringify([entry.command ?? null, entry.args ?? [], entry.url ?? null]);
@@ -85,7 +90,7 @@ function handOverOne(agent: AgentConfig, server: McpServer, options: HandoverOpt
   const entries = existsSync(path) ? adapter.readEntries(path, mcpKey) : {};
   const desired = adapter.toEntry(server, agent.name);
   const wrapper = entries[wrapperName];
-  if (wrapper && !(isOwnWrapper(wrapper, server.name) && isOwnDefinition(server))) {
+  if (wrapper && !isOwnSetup(wrapper, server)) {
     return { ...UNCHANGED, kept: "wrapper" };
   }
   const bare = entries[server.name];
@@ -103,7 +108,7 @@ function handOverOne(agent: AgentConfig, server: McpServer, options: HandoverOpt
   options.receipts[receiptKey] = contentHash(launchOf(direct));
   const old = after[wrapperName];
   if (!options.prune || !old) return written;
-  if (!isOwnWrapper(old, server.name) || !isOwnDefinition(server)) return { ...written, kept: "wrapper" };
+  if (!isOwnSetup(old, server)) return { ...written, kept: "wrapper" };
   delete after[wrapperName];
   adapter.writeEntries(path, after, mcpKey);
   return { ...written, pruned: written.pruned + 1 };

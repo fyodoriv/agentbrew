@@ -9,7 +9,7 @@ import {
   summarizeAgentBloat,
 } from "./agent-bloat-lint.js";
 import { AGENTFILE_NAMES, getStateServers, getStateSources, loadAgentfile, validateAgentfileMcp } from "./agentfile.js";
-import { isBuiltInSkill } from "./catalog/builtin-skill.js";
+import { isBuiltInSkill, missingBuiltInSkillsDir } from "./catalog/builtin-skill.js";
 import { renderDeployRules } from "./catalog/covered-rules.js";
 import { loadCatalog } from "./catalog/types.js";
 import { errorMessage } from "./core/errors.js";
@@ -200,7 +200,7 @@ function measureInstructions(
 }
 
 /** Print the one `rule-byte-budget` result of a distinct file, if it has one. */
-function reportByteBudget(file: MeasuredInstructions): "error" | "warning" | undefined {
+function reportByteBudget(file: MeasuredInstructions): "error" | "own-error" | "warning" | undefined {
   const bytes = Buffer.byteLength(file.content);
   const reasons: string[] = [];
   if (bytes > DEPLOYED_RULES_FILE_BYTE_LIMIT) {
@@ -218,15 +218,16 @@ function reportByteBudget(file: MeasuredInstructions): "error" | "warning" | und
     `  ${icon} ${file.path} [${RULE_CONFLICT.BYTE_BUDGET}] ${reasons.join("; ")}${agents ? ` (read by ${agents})` : ""}`,
   );
   printGlobalInstructionsOwners(file.content, file.path);
-  return level;
+  // Over the total only: the excess is the person's text, not what agentbrew wrote.
+  return level === "error" && file.written <= AGENTBREW_WRITTEN_BYTE_BUDGET ? "own-error" : level;
 }
 
 /**
  * Size of the deployed global instructions: one result for each distinct text,
  * however many agents read it.
  */
-function lintGlobalInstructionBytes(): { errors: number; warnings: number } {
-  const counts = { errors: 0, warnings: 0 };
+function lintGlobalInstructionBytes(): { errors: number; warnings: number; ownContent: number } {
+  const counts = { errors: 0, warnings: 0, ownContent: 0 };
   const state = loadState();
   const targets = [
     { agentName: undefined, expandedPath: getCanonicalInstructionsPath() },
@@ -244,7 +245,8 @@ function lintGlobalInstructionBytes(): { errors: number; warnings: number } {
   }
   for (const file of measured.values()) {
     const level = reportByteBudget(file);
-    if (level === "error") counts.errors++;
+    if (level === "error" || level === "own-error") counts.errors++;
+    if (level === "own-error") counts.ownContent++;
     if (level === "warning") counts.warnings++;
   }
   return counts;
@@ -614,6 +616,12 @@ function separateInstructionCopies(
  * docs/rule-ownership.md.
  */
 export function lintRuleOwnership(cwd = process.cwd()): { errors: number; warnings: number } {
+  const { errors, warnings } = ownershipCounts(cwd);
+  return { errors, warnings };
+}
+
+/** `ownContent`: the errors that come only from the person's own long instructions. */
+function ownershipCounts(cwd: string): { errors: number; warnings: number; ownContent: number } {
   console.log("");
   console.log(chalk.bold("Rule conflicts\n"));
   const canonicalPath = getCanonicalInstructionsPath();
@@ -638,7 +646,7 @@ export function lintRuleOwnership(cwd = process.cwd()): { errors: number; warnin
   for (const f of findings) {
     console.error(`  ${ICON_ERROR} ${f.path}${f.line ? `:${f.line}` : ""} [${f.ruleId}] ${f.message}`);
   }
-  return { errors: bytes.errors + findings.length, warnings: bytes.warnings };
+  return { ...bytes, errors: bytes.errors + findings.length };
 }
 
 /** Fail when a rule names a built-in skill that sync would not deploy; warn for other skills. */
@@ -665,7 +673,15 @@ function lintRuleSkillNames(): { errors: number; warnings: number } {
     const icon = builtIn ? ICON_ERROR : ICON_WARNING;
     console.log(`  ${icon} rules name the skill \`${name}\`, but no source installs it — agentbrew install ${name}`);
   }
-  return { errors, warnings: pointerWarnings + missing.length - errors };
+  return { errors: errors + lintBuiltInSkillsDir(), warnings: pointerWarnings + missing.length - errors };
+}
+
+/** Fail when this install lacks the built-in skills folder; returns the error count. */
+function lintBuiltInSkillsDir(): number {
+  const lost = missingBuiltInSkillsDir();
+  if (!lost) return 0;
+  console.log(`  ${ICON_ERROR} the built-in skills folder is missing: ${lost} — reinstall agentbrew`);
+  return 1;
 }
 
 /** Validate skill sources are accessible. */
@@ -832,9 +848,7 @@ function lintSecrets(): { errors: number } {
     return { errors: 0 };
   }
   for (const finding of findings) {
-    console.error(
-      `  ${ICON_WARNING} ${chalk.yellow(finding.location)}.${finding.field} — ${finding.pattern} (${chalk.dim(finding.preview)})`,
-    );
+    console.error(`  ${ICON_WARNING} ${chalk.yellow(finding.location)}.${finding.field} — ${finding.pattern}`);
   }
   console.log(chalk.dim(`\n  Use \${VAR} placeholders instead of hardcoded secrets.`));
   console.log(chalk.dim(`  Run ${chalk.white("agentbrew setup")} to configure secrets via env vars or Keychain.\n`));
@@ -863,6 +877,11 @@ export function silentLintCounts(): { errors: number; warnings: number } {
 
 /** Run every lint check, print the results, and return the error and warning counts. */
 export function lintCounts(): { errors: number; warnings: number } {
+  const { errors, warnings } = runLint();
+  return { errors, warnings };
+}
+
+function runLint(): { errors: number; warnings: number; ownContent: number } {
   let errors = 0;
   let warnings = 0;
 
@@ -883,7 +902,7 @@ export function lintCounts(): { errors: number; warnings: number } {
   errors += rulesResult.errors;
   warnings += rulesResult.warnings;
 
-  const ownershipResult = lintRuleOwnership();
+  const ownershipResult = ownershipCounts(process.cwd());
   errors += ownershipResult.errors;
   warnings += ownershipResult.warnings;
 
@@ -904,7 +923,9 @@ export function lintCounts(): { errors: number; warnings: number } {
   errors += lintBarePlaceholders().errors;
   errors += lintCatalogPins().errors;
   errors += lintPlaywrightIsolated().errors;
-  errors += lintSecrets().errors;
+  const secretErrors = lintSecrets().errors;
+  errors += secretErrors;
+  const ownContent = ownershipResult.ownContent + secretErrors;
 
   console.log("");
   if (errors === 0 && warnings === 0) {
@@ -915,12 +936,22 @@ export function lintCounts(): { errors: number; warnings: number } {
     console.error(chalk.red(`${errors} error(s), ${warnings} warning(s)`));
   }
 
-  return { errors, warnings };
+  return { errors, warnings, ownContent };
 }
 
-/** Run every lint check and print the results; true when there are no errors. */
-export function lint(): boolean {
-  return lintCounts().errors === 0;
+/**
+ * Run every lint check and print the results; true when there are no errors.
+ * `ownContentWarns` is for the installer: findings in the person's own files
+ * (a literal token, long instructions) are not a broken install.
+ */
+export function lint(options: { ownContentWarns?: boolean } = {}): boolean {
+  const { errors, ownContent } = runLint();
+  if (errors === 0) return true;
+  if (!options.ownContentWarns || errors > ownContent) return false;
+  console.log(
+    chalk.yellow("These are in your own files, so they do not fail this check. Fix them, then run `agentbrew lint`."),
+  );
+  return true;
 }
 
 /**

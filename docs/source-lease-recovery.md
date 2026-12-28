@@ -13,7 +13,8 @@ Skill sync keeps existing copies and links from a skipped checkout while
 the warning is active.
 
 1. If the owner is alive, let the refresh finish and retry. If the owner is
-   unknown, keep the lease in place.
+   unknown, keep the lease in place, unless its owner record is missing or empty
+   (see below).
 2. If the owner is dead, check that every Git process for this checkout has
    stopped, including helper processes from the interrupted run. A dead owner
    and an empty lock scan alone cannot prove the helpers stopped. Pause other
@@ -24,6 +25,10 @@ the warning is active.
    ```bash
    agentbrew catalog release-stale "$lease_id" "$checkout" --confirm-git-stopped
    ```
+
+A full disk or a stop can leave a lease with no owner record, or an empty one.
+No Git work started under such a lease. After one minute the same command
+releases it.
 
 The command checks the checkout ID, the owner's PID, and the checkout's Git
 metadata for lock files. It refuses a live owner, an unreadable owner

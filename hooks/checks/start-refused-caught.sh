@@ -36,16 +36,40 @@ if ! grep -qE 'nohup|setsid|disown|&[[:space:]]*($|;)|refill|ship\.sh|claude -p|
   && [ "$(json_get "$INPUT" '.tool_input.run_in_background')" != "true" ]; then
   verdict_allow "$HOOK_ID" "not a start"
 fi
-if grep -qE '^[[:space:]]*(rg|grep|cat|less|head|tail|sed|jq|git (log|show|diff|grep))[[:space:]]' <<<"$CMD"; then
-  verdict_allow "$HOOK_ID" "a read"
+# Mask quoted patterns before splitting a pipeline. Keep substitution checks
+# on the original command because double quotes can contain a launch.
+code="$CMD"
+if [[ "$CMD" == *\"* || "$CMD" == *\'* ]]; then
+  code="$(perl "$__HOOK_LIB_DIR/shell-code-only.pl" <<<"$CMD" 2>/dev/null)" || code="$CMD"
 fi
-# A log or test name can quote a refusal. Keep checking compound commands
-# because a later command can start a real job.
-ci_read='gh[[:space:]]+run[[:space:]]+(view|list|watch)'
-test_script='(npm|pnpm|yarn|bun)[[:space:]]+run[[:space:]]+test'
-if [[ "$CMD" =~ ^[[:space:]]*($ci_read|$test_script)([[:space:]]|$) &&
-      "$CMD" != *[$'\n;&|`']* && "$CMD" != *\$\(* ]]; then
-  verdict_allow "$HOOK_ID" "CI read or test script"
+if [[ "$code" != *[$'\n;&']* && "$CMD" != *'`'* && "$CMD" != *'$('* && "$CMD" != *'<('* && "$CMD" != *'>('* ]]; then
+  fallback='^(.*)\|\|[[:space:]]*true[[:space:]]*$'
+  if [[ "$code" =~ $fallback ]]; then
+    code="${BASH_REMATCH[1]}"
+  fi
+  reader='(rg|grep|cat|bat|batcat|less|head|tail|sed|jq|echo|printf|git (log|show|diff|grep))'
+  ci_read='gh[[:space:]]+run[[:space:]]+(view|list|watch)'
+  test_script='(npm|pnpm|yarn|bun)[[:space:]]+run[[:space:]]+test'
+  if [[ "$code" == *'|'* ]]; then
+    IFS='|' read -r -a stages <<<"$code"
+    allowed="$reader|$ci_read"
+    reads_only=true
+    for stage in "${stages[@]}"; do
+      if ! [[ "$stage" =~ ^[[:space:]]*($allowed)([[:space:]]|$) ]]; then
+        reads_only=false
+        break
+      fi
+      allowed="$reader|$ci_read|wc|sort|uniq|cut|tr|awk|column"
+    done
+    if [ "$reads_only" = true ]; then
+      verdict_allow "$HOOK_ID" "reader pipeline"
+    fi
+  elif [[ "$code" =~ ^[[:space:]]*($reader|$ci_read|$test_script)([[:space:]]|$) ]]; then
+    verdict_allow "$HOOK_ID" "a read or test script"
+  # After --, a launcher can pass the flag to a child.
+  elif [[ "$CMD" =~ [[:space:]]--help[[:space:]]*$ && ! "$CMD" =~ [[:space:]]--[[:space:]] ]]; then
+    verdict_allow "$HOOK_ID" "launcher help"
+  fi
 fi
 OUT="$(hook_jq -r '[.tool_response.stdout?, .tool_response.stderr?, (.tool_response|strings)?] | map(select(.)) | join("\n")
   # A tool-activity record names the state of a tool call, not of a start.

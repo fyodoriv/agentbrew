@@ -97,3 +97,25 @@ describe("relativeLinks", () => {
     expect(relativeLinks("[a](docs/x.md#y) [b](https://x.dev) [c](../y/) [d](#z)")).toEqual(["docs/x.md", "../y/"]);
   });
 });
+
+describe("install commands in the docs", () => {
+  // The npm package is frozen at an old version, so no doc may install it.
+  const docs = [
+    "README.md",
+    "INSTALL.md",
+    "docs/install-details.md",
+    ...readdirSync(join(repoRoot, "commands")).map((name) => `commands/${name}`),
+    ...readdirSync(join(repoRoot, "docs/user-stories")).map((name) => `docs/user-stories/${name}`),
+  ].filter((path) => path.endsWith(".md"));
+
+  it.each(docs)("%s names no command that installs the frozen npm package", (path) => {
+    expect(read(path)).not.toMatch(/npx (-y )?agentbrew|npm (install|i) (-g|--global) agentbrew/);
+  });
+
+  // An interactive zsh takes "#" as an argument, so a pasted install line with a comment fails.
+  it.each(docs)("%s puts no comment on an install line", (path) => {
+    expect(read(path)).not.toMatch(
+      /^[ \t]*(git clone|brew install|npm (install|i)|curl|bash \S*install\.sh) .*[ \t]#/m,
+    );
+  });
+});

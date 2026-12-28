@@ -622,6 +622,59 @@ gate_stop "a stalled gh blocks" 2 "$GATE" stall
 assert_exit_code "a stalled gh ends within the hook limit" 0 "$((SECONDS - started < 12 ? 0 : 1))"
 assert_exit_code "one gh call for one stalled repository" 1 "$(wc -l <"$GH_LOG" | tr -d ' ')"
 
+# Issue #3098 case 1: a passing test of any language with counted edits.
+for command in "swift test" "xcodebuild test -scheme App" "xcodebuild -scheme App test" \
+  "./gradlew test" "./gradlew clean :app:test" "mvn test" "mvn -q clean verify" "dotnet test" "rspec" \
+  "bundle exec rspec spec/a_spec.rb" "vendor/bin/phpunit" "phpunit" "sbt test" "ctest" \
+  "bun test" "deno test" "npx eslint src" "npx playwright test" "poetry run pytest" "tox" \
+  "ruff check ." "mypy src" "go vet ./..." "cargo nextest run" "npm run lint && npm test" \
+  "heavy-run npm run lint 2>&1 && heavy-run npm test"; do
+  check_result "$command passed" 0 "$command" test false "0 failures"
+  check_result "$command failed" 2 "$command" test true "Exit code 1"
+done
+for command in "echo passed" "npm test && echo passed" "echo passed && npm test" "npm run lint & npm test" \
+  "npm run lint && npm test || true" "npm run lint && npm test | tail -2" "npm test &&" \
+  "swift test list" "xcodebuild -list" "xcodebuild build" "./gradlew test -x test" "./gradlew help --task test" \
+  "mvn test -DskipTests" "dotnet test -t" "rspec -v" "phpunit --list-suites" "ctest -N" "tox -l" \
+  "ruff check --fix ." "npx eslint --fix src" "go vet -n ./..." "cargo nextest run --no-run" "deno test --no-run"; do
+  check_result "$command is not a check" 2 "$command" test false "passed"
+done
+# Review of PR #3107.
+for command in "uv run ruff check ." "swift test --filter A" "ctest --preset ci" "./gradlew :test" \
+  "./gradlew :app:test" "./gradlew app:test" "mvn test -DskipTests=false"; do
+  check_result "$command passed" 0 "$command" test false "0 failures"
+done
+for command in "uv run ruff check --fix ." "uv run ruff check --fix-only ." "swift test -l" \
+  "ctest --list-presets" "./gradlew :tasks" "mvn test -DskipTests=true"; do
+  check_result "$command is not a check" 2 "$command" test false "passed"
+done
+printf '%s\n' "$EDIT_TS" >"$TMP/names.jsonl"
+printf '{"hook_event_name":"Stop","transcript_path":"%s"}' "$TMP/names.jsonl" | bash "$SCRIPT" >/dev/null 2>"$TMP/names.err"
+assert_exit_code "the block names what counts" 0 \
+  "$(grep -q 'swift test' "$TMP/names.err" && grep -q 'npm' "$TMP/names.err"; echo $?)"
+
+# Issue #3098 case 2: an edit that failed, was rejected or was refused changed
+# no file.
+edit_call() { # $1 = id, $2 = file below the repo
+  jq -cn --arg id "$1" --arg path "$REPO/$2" '{message:{content:[{type:"tool_use",name:"Edit",id:$id,input:{file_path:$path,old_string:"a",new_string:"b"}}]}}'
+}
+edit_result() { # $1 = id, $2 = is_error, $3 = text
+  jq -cn --arg id "$1" --argjson error "$2" --arg text "$3" '{message:{content:[{type:"tool_result",tool_use_id:$id,is_error:$error,content:$text}]}}'
+}
+USER_GO='{"type":"user","message":{"role":"user","content":"go"}}'
+ONE="$(edit_call e1 src/a.ts)"
+ONE_OK="$(edit_result e1 false updated)"
+TWO="$(edit_call e2 src/b.ts)"
+for text in "String to replace not found in file." "Tool use was rejected." "PreToolUse hook refused the edit"; do
+  TWO_BAD="$(edit_result e2 true "$text")"
+  run_transcript "a lone failed edit needs no check: $text" 0 "$USER_GO" "$TWO" "$TWO_BAD"
+  run_transcript "a failed edit after a passed check: $text" 0 "$USER_GO" "$ONE" "$ONE_OK" "$BASH_TEST" "$BASH_OK" "$TWO" "$TWO_BAD"
+  run_transcript "a failed edit does not hide an unchecked edit: $text" 2 "$USER_GO" "$ONE" "$ONE_OK" "$TWO" "$TWO_BAD"
+done
+run_transcript "a good edit after a passed check still needs one" 2 "$USER_GO" "$ONE" "$ONE_OK" "$BASH_TEST" "$BASH_OK" "$TWO" "$(edit_result e2 false updated)"
+# The check and the failed edit can be in flight at the same time.
+run_transcript "a failed edit that ends after the check" 0 "$USER_GO" "$ONE" "$ONE_OK" "$TWO" "$BASH_TEST" "$BASH_OK" "$(edit_result e2 true 'not found')"
+
 echo ""
 echo "verify-before-completion.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

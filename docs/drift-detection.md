@@ -102,6 +102,8 @@ The job's `PATH` starts with that Node's folder. When `agentbrew fix` rewrites t
 
 `agentbrew status` reports `launchagent` drift for a `com.agentbrew.*` job that runs Node in two cases. The job's Node no longer exists, or the job runs a versioned path while a link that survives upgrades points at the same Node. The repair for the memory job is `agentbrew memory fix`. `agentbrew fix` (the check job) or `agentbrew memory fix` (the memory job, reported as `memory-launchagent` drift) then rewrites the plist, so an existing job moves to the stable path on its next run.
 
+**Which `cli.js` the job runs.** A Homebrew install writes the `<prefix>/opt/<formula>/…/dist/cli.js` path, which `brew upgrade` keeps valid. A job that runs a versioned `Cellar` path, or a `cli.js` that is gone, is the same drift, with the same repair commands. A job whose `cli.js` is gone cannot repair itself, so run `agentbrew fix` once from a terminal.
+
 When scheduled memory maintenance stops, check
 `~/.local/share/agentbrew/logs/mcp-memory-maintain.err.log`. Group the fixed
 `stage=` lines by process ID. `upstream`, `backup`, and `success-marker` show

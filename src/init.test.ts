@@ -29,6 +29,9 @@ vi.mock("./state.js", () => ({
   saveState: vi.fn(),
   defaultState: vi.fn(),
   getStatePath: vi.fn(() => "/mock/state.yaml"),
+  invalidateState: vi.fn(),
+  moveDamagedStateAside: vi.fn(),
+  isStateDamaged: vi.fn(() => false),
 }));
 
 vi.mock("./sync/auto-sync.js", () => ({
@@ -660,6 +663,33 @@ describe("init — git missing", () => {
     expect(mockSaveState).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(1);
     process.exitCode = undefined;
+  });
+});
+
+describe("init with a secret in a server's arguments", () => {
+  it("prints the server without the value (#3095)", async () => {
+    const secret = ["made", "up", "value"].join("-");
+    mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    mockDetectAgents.mockReturnValue([
+      { name: "claude-code", detected: true, skillsDir: "~/.claude/skills", mcpConfig: "~/.claude.json" },
+    ]);
+    mockDiscoverAllSkills.mockReturnValue(new Map());
+    mockDiscoverMcpServers.mockReturnValue([
+      {
+        name: "my-api",
+        command: "npx",
+        args: ["my-pkg", "--api-key", secret, "--token", `-${secret}`],
+        env: {},
+        source: "discovered",
+      },
+    ]);
+    mockCheckGitAvailable.mockReturnValue(true);
+
+    await init({ skipInstall: true, skipSync: true });
+
+    const printed = vi.mocked(console.log).mock.calls.flat().join("\n");
+    expect(printed).toContain("npx my-pkg --api-key *** --token ***");
+    expect(printed).not.toContain(secret);
   });
 });
 

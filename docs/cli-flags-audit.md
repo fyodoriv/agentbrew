@@ -73,6 +73,7 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--no-install` | opt-out | Opt-out of a default (install runs by default). |
 | `--no-prune` | opt-out | Opt-out of a default (sync prunes by default). |
 | `--no-recommended` | opt-out | Opt-out of a default (sync installs the recommended set by default). |
+| `--own-content-warns` | knob | Only the installer uses it: errors in the person's own files become warnings; `lint` stays strict by default. |
 | `--owner` | knob | Filters the weekly delivery report to one repo owner; the default counts every owner. |
 | `--off` | opt-out | Offering upstream reports is the default; `agentbrew report --off` turns the offers off on this machine. |
 | `--on` | knob | Undoes `agentbrew report --off`; offers are already on by default. |

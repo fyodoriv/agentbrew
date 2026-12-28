@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import chalk from "chalk";
 import { redactUrlCredentials } from "../core/redact-url.js";
-import { type PluginLockEntry, readLock, writeLock } from "../lock.js";
+import { type PluginLockEntry, readLock, withLockFile, writeLock } from "../lock.js";
 import { cacheGitEnv } from "../mcp/git-ref.js";
 import { assertCapabilities, checkCapabilities } from "./capabilities.js";
 import { enabledRuleNames, unknownRuleWarnings } from "./enabled-rules.js";
@@ -292,19 +292,21 @@ export function planAdd(spec: string, options: { signer?: string }): AddPlan {
 export function applyAdd(plan: AddPlan, options: { yes: boolean }): PluginLockEntry {
   try {
     if (!options.yes) throw new Error("Plugin capabilities need approval: re-run with --yes to approve them.");
-    const { manifest, entry } = plan.staged;
-    const lock = readLock();
-    assertNotInstalled(manifest.name, lock);
-    // Read the signers again: one may have been revoked while the user answered.
-    const approvedNew = plan.newSigner !== undefined && entry.signer === plan.newSigner;
-    if (!approvedNew && !signersFor(manifest.name).includes(entry.signer)) {
-      throw new Error(`The signer of "${manifest.name}" is no longer trusted. Nothing was installed.`);
-    }
-    if (approvedNew) trustSigner(manifest.name, entry.signer);
-    renameSync(plan.staged.dir, pluginDir(manifest.name));
-    lock.plugins = [...(lock.plugins ?? []), entry];
-    writeLock(lock);
-    return entry;
+    return withLockFile(() => {
+      const { manifest, entry } = plan.staged;
+      const lock = readLock();
+      assertNotInstalled(manifest.name, lock);
+      // Read the signers again: one may have been revoked while the user answered.
+      const approvedNew = plan.newSigner !== undefined && entry.signer === plan.newSigner;
+      if (!approvedNew && !signersFor(manifest.name).includes(entry.signer)) {
+        throw new Error(`The signer of "${manifest.name}" is no longer trusted. Nothing was installed.`);
+      }
+      if (approvedNew) trustSigner(manifest.name, entry.signer);
+      renameSync(plan.staged.dir, pluginDir(manifest.name));
+      lock.plugins = [...(lock.plugins ?? []), entry];
+      writeLock(lock);
+      return entry;
+    });
   } finally {
     plan.discard();
   }
@@ -313,6 +315,27 @@ export function applyAdd(plan: AddPlan, options: { yes: boolean }): PluginLockEn
 /** Install `<url>@<signed-tag>` in one step: {@link planAdd}, then {@link applyAdd}. */
 export function addPlugin(spec: string, options: AddPluginOptions): PluginLockEntry {
   return applyAdd(planAdd(spec, options), options);
+}
+
+/**
+ * Put a staged checkout where the installed one is, then run `save`. The old
+ * folder is only moved aside until both worked, so a failure puts it back.
+ */
+export function swapPluginDir(name: string, stagedDir: string, save: () => void): void {
+  const live = pluginDir(name);
+  // A new name each time: a folder left by a killed run may be the only copy.
+  const aside = join(pluginsRoot(), `.replaced-${name}-${process.pid}-${Date.now()}`);
+  const installed = existsSync(live);
+  if (installed) renameSync(live, aside);
+  try {
+    renameSync(stagedDir, live);
+    save();
+  } catch (e) {
+    rmSync(live, { recursive: true, force: true });
+    if (installed) renameSync(aside, live);
+    throw e;
+  }
+  rmSync(aside, { recursive: true, force: true });
 }
 
 /** Re-pin the previous lock entry after verifying it again. The current entry becomes the previous one. */
@@ -327,12 +350,18 @@ export function rollbackPlugin(name: string): PluginLockEntry {
     if (staged.entry.commit !== target.commit || staged.entry.tree !== target.tree) {
       throw new Error(`Tag ${target.ref} of "${name}" moved since it was locked. Refusing to roll back.`);
     }
-    const entry: PluginLockEntry = { ...staged.entry, previous: { ...current, previous: undefined } };
-    rmSync(pluginDir(name), { recursive: true, force: true });
-    renameSync(staged.dir, pluginDir(name));
-    lock.plugins = (lock.plugins ?? []).map((p) => (p.name === name ? entry : p));
-    writeLock(lock);
-    return entry;
+    return withLockFile(() => {
+      // Read again: another command may have changed the lock during the fetch.
+      const lock = readLock();
+      const now = lock.plugins?.find((p) => p.name === name);
+      if (!now || now.commit !== current.commit || now.previous?.commit !== target.commit) {
+        throw new Error(`Plugin "${name}" changed while it was fetched. Nothing was changed; run it again.`);
+      }
+      const entry: PluginLockEntry = { ...staged.entry, previous: { ...now, previous: undefined } };
+      lock.plugins = (lock.plugins ?? []).map((p) => (p.name === name ? entry : p));
+      swapPluginDir(name, staged.dir, () => writeLock(lock));
+      return entry;
+    });
   } finally {
     rmSync(staged.dir, { recursive: true, force: true });
   }
@@ -344,14 +373,16 @@ export function listPlugins(): PluginLockEntry[] {
 
 /** Delete the checkout and every artifact listed in the lock entry. */
 export function removePlugin(name: string): void {
-  const lock = readLock();
-  const entry = lock.plugins?.find((p) => p.name === name);
-  if (!entry) throw new Error(`Plugin "${name}" is not installed.`);
-  for (const artifact of entry.artifacts) rmSync(artifact, { recursive: true, force: true });
-  rmSync(pluginDir(name), { recursive: true, force: true });
-  lock.plugins = (lock.plugins ?? []).filter((p) => p.name !== name);
-  if (lock.plugins.length === 0) delete lock.plugins;
-  writeLock(lock);
+  withLockFile(() => {
+    const lock = readLock();
+    const entry = lock.plugins?.find((p) => p.name === name);
+    if (!entry) throw new Error(`Plugin "${name}" is not installed.`);
+    for (const artifact of entry.artifacts) rmSync(artifact, { recursive: true, force: true });
+    rmSync(pluginDir(name), { recursive: true, force: true });
+    lock.plugins = (lock.plugins ?? []).filter((p) => p.name !== name);
+    if (lock.plugins.length === 0) delete lock.plugins;
+    writeLock(lock);
+  });
 }
 
 /**

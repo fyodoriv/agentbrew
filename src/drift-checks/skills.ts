@@ -7,7 +7,7 @@ import { isUserModified, loadManifest, type Manifest } from "../manifest.js";
 import { validateAllSkills } from "../skills/validate.js";
 import { offSkillKeys } from "../skills-off.js";
 import { loadState } from "../state.js";
-import { findSkillCopies, type SkillCopy } from "../sync/skills-sync.js";
+import { findSkillCopies, managedSkillLinks, type SkillCopy } from "../sync/skills-sync.js";
 import { AGENT_DEFINITIONS, VENDOR_NEUTRAL_SKILLS_DIR } from "../types.js";
 import { expandHome } from "../utils.js";
 import type { DriftItem } from "./types.js";
@@ -87,13 +87,16 @@ function isBrokenSymlinkEntry(entryPath: string): boolean {
 
 /** Scan a single agent's skills dir for broken symlinks. Non-readable
  *  entries / unreadable dirs are logged-and-skipped, never thrown. */
-function scanDirForBrokenSymlinks(target: { agent: string; skillsDir: string }): DriftItem[] {
+function scanDirForBrokenSymlinks(
+  target: { agent: string; skillsDir: string },
+  isManaged: (entryPath: string) => boolean,
+): DriftItem[] {
   const items: DriftItem[] = [];
   try {
     for (const entry of readdirSync(target.skillsDir)) {
       const entryPath = join(target.skillsDir, entry);
       try {
-        if (isBrokenSymlinkEntry(entryPath)) {
+        if (isBrokenSymlinkEntry(entryPath) && isManaged(entryPath)) {
           items.push({ agent: target.agent, type: "skills", detail: `broken symlink: ${entry}` });
         }
       } catch (e) {
@@ -117,7 +120,8 @@ export function checkBrokenSymlinks(): DriftItem[] {
     targets.push({ agent: ".agents", skillsDir: vendorNeutral });
   }
 
-  return targets.flatMap(scanDirForBrokenSymlinks);
+  const isManaged = managedSkillLinks();
+  return targets.flatMap((target) => scanDirForBrokenSymlinks(target, isManaged));
 }
 
 export function checkSkillsValidity(): DriftItem[] {

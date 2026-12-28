@@ -53,6 +53,14 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Check the prediction workflow on changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff --quiet "$BASE_SHA" HEAD -- .github/workflows/preregistration.yml src/docs/ci-workflows.test.ts; then
+            npx vitest run src/docs/ci-workflows.test.ts
+          fi
+
       - name: Check concurrent state saves and hook prerequisites
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

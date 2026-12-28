@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { managedHookIdsForConfig, mergeHooksConfig } from "../sync/hooks-sync.js";
 import type { ManagedHook } from "../types.js";
 import { defaultDeployDir, deployHookScripts } from "./deploy.js";
 import { loadManagedHooksFromManifest, manifestEntryToManagedHook } from "./manifest.js";
@@ -217,5 +218,42 @@ describe("a hook run through the native command", () => {
     const viaBash = run(bashCommand, input);
     expect(viaBash.status).toBe(status);
     expect(run(nativeCommand, input)).toEqual(viaBash);
+  });
+});
+
+describe("a home path with a space", () => {
+  const spaced = "/Volumes/My Disk/jane/.claude/codeassist/hooks-scripts";
+  const entry = { id: "no-git-add-all", event: "PreToolUse", matcher: "Bash" } as never;
+
+  it("writes a command that runs the script", () => {
+    const dir = join(scratch, "My Disk", "hooks-scripts");
+    executable(dir, "no-git-add-all.sh", "echo ran\n");
+    const { command } = manifestEntryToManagedHook(entry, dir);
+    expect(spawnSync("bash", ["-c", command ?? ""], { encoding: "utf8" }).stdout).toBe("ran\n");
+  });
+
+  it("reads the id back from the quoted command", () => {
+    const { command } = manifestEntryToManagedHook(entry, spaced);
+    expect(command).toBe(`bash '${spaced}/no-git-add-all.sh'`);
+    expect(deployedHookId(command ?? "", spaced)).toBe("no-git-add-all");
+  });
+
+  it.each([
+    ["with hook ids in the manifest", true],
+    ["with a manifest that records keys only", false],
+  ])("an upgrade from the unquoted command leaves one entry, %s", (_name, withIds) => {
+    const config = (command: string) => ({
+      PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command" as const, command }] }],
+    });
+    const before = config(`bash ${spaced}/no-git-add-all.sh`);
+    const after = config(manifestEntryToManagedHook(entry, spaced).command ?? "");
+    const { managedKeys } = mergeHooksConfig({}, before, new Set());
+    const previousManagedIds = withIds ? new Set(managedHookIdsForConfig(before)) : undefined;
+
+    const { merged } = mergeHooksConfig(before, after, new Set(managedKeys), { previousManagedIds, deployDir: spaced });
+
+    expect(merged.PreToolUse?.flatMap((group) => group.hooks.map((item) => item.command))).toEqual([
+      `bash '${spaced}/no-git-add-all.sh'`,
+    ]);
   });
 });

@@ -256,7 +256,12 @@ describe("checkLaunchAgentPathDrift", () => {
       mockExistsSync.mockImplementation((p) => {
         const s = String(p);
         // The applied node exists; a missing one is its own drift (#356).
-        return s.includes("LaunchAgents") || s.includes("dotfiles/bin") || s === `${appliedNodeBin}/node`;
+        return (
+          s.includes("LaunchAgents") ||
+          s.includes("dotfiles/bin") ||
+          s === `${appliedNodeBin}/node` ||
+          s.endsWith("/dist/cli.js")
+        );
       });
       mockReaddirSync.mockReturnValue(["com.agentbrew.check.plist"] as unknown as ReturnType<typeof readdirSync>);
       mockReadFileSync.mockReturnValue(plistWith(pathValue));

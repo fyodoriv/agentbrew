@@ -6,7 +6,7 @@ import { getStateSources, installSkillToProject } from "../agentfile.js";
 import { cliError, cliNotFound } from "../core/cli-error.js";
 import { redactUrlCredentials } from "../core/redact-url.js";
 import { detectSourceType } from "../git-source-url.js";
-import { lockSource } from "../lock.js";
+import { lockSource, readLock } from "../lock.js";
 import { INSTALLED_SKILLS_DIR, INSTALLED_SKILLS_LABEL } from "../paths.js";
 import { copySkillDirectory, projectSkillRelativePath } from "../skills/copy-skill-directory.js";
 import { sameSkillTree } from "../skills/same-skill-tree.js";
@@ -100,6 +100,7 @@ export async function installFromSource(
     return;
   }
 
+  readLock(); // A damaged lock file stops the install before the copy.
   const destination = copySkillFromCache(cachePath, skillName);
   if (!destination) {
     if (trySourceFallback(cachePath, source.url, skillName)) return;
@@ -357,6 +358,7 @@ async function installCachedSkill(
     return;
   }
 
+  readLock(); // A damaged lock file stops the install before the copy.
   let installedSource = resolved.source;
   const copied = copySkillDirectory(skillDir, destination, skill.preserveExisting, () => {
     installedSource = registerInstalledSkill(resolved.source, skill);

@@ -1,6 +1,5 @@
 # agentbrew
 
-[![npm version](https://img.shields.io/npm/v/agentbrew.svg)](https://www.npmjs.com/package/agentbrew)
 [![license](https://img.shields.io/npm/l/agentbrew.svg)](LICENSE)
 
 **One CLI that syncs skills, MCP servers, rules, and commands across every AI coding agent on your machine.**
@@ -18,15 +17,10 @@ The agent explains what will change, asks your preferences, backs up your curren
 Or set it up in one line (clone, back up, install, heal, verify; it ends with the doctor, `agentbrew status --ci`):
 
 ```bash
-git clone https://github.com/fyodoriv/agentbrew.git ~/agentbrew && bash ~/agentbrew/scripts/install.sh run  # ends with the doctor
+git clone https://github.com/fyodoriv/agentbrew.git ~/agentbrew || git -C ~/agentbrew pull --ff-only && bash ~/agentbrew/scripts/install.sh run --yes
 ```
 
-Or try it without a clone:
-
-```bash
-npx agentbrew              # try it — detects agents, installs recommended set, schedules drift repair
-npm install -g agentbrew   # or install globally for faster startup + tab completion
-```
+Pasting it again updates the clone. With Homebrew instead: `brew install fyodoriv/tap/agentbrew`. `--yes` accepts the plan that `install.sh plan` prints.
 
 Requires Node.js 20.11+ and git. Shell hooks also require `jq`. Run
 `brew install jq` on macOS or `sudo apt install jq` on Debian or Ubuntu.
@@ -183,11 +177,11 @@ The maintainer reads the totals and averages (the dashboard is private) and uses
 
 **The privacy promise.** Never a path, file name, host name, user name, argument, message, or content. No IP-based location. No person profile. PostHog sees the IP address of each request, like any web server. The location lookup (GeoIP) is off, and no location is stored. Every name that is sent (command, error code, sync module, drift type) comes from a fixed list in the code. The code that enforces this is `src/core/events.ts` and `src/core/telemetry.ts`.
 
-**Say no, or change your answer.** Any one of these:
+**Say no, or change your answer.** Any one of these (`--no-telemetry` records no at install, with no question):
 
 ```bash
 agentbrew telemetry off                        # records no; `agentbrew telemetry on` records yes
-bash scripts/install.sh run --yes --no-telemetry   # records no at install, with no question
+bash scripts/install.sh run --yes --no-telemetry
 export AGENTBREW_TELEMETRY=0                   # at install: records no. Later: blocks every send
 export DO_NOT_TRACK=1                          # the same; any value except empty or 0
 ```
@@ -298,6 +292,8 @@ the installed OpenHands CLI's SDK discovers the skill.
 If a catalog install reports that setup is missing, it exits with status 1. Run `agentbrew init` before you retry. If any item of `install --recommended` fails, the run names the failed items instead of printing `✓ Recommended setup complete.`, and it exits with status 1. A catalog CLI tool whose command folder is missing also exits with status 1. If a rule install reports that shared rules are missing, run `agentbrew rules init` first.
 
 The first `agentbrew rules init` can seed shared rules from an existing agent’s rules file. Review `~/.config/agentbrew/shared-rules.md` before you deploy it to other agents.
+
+**A removed skill leaves your global Agentfile.** `agentbrew remove <skill>` also takes the name off the `skills:` list. A skill that ships with agentbrew keeps its folder: the command adds it to `skillsOff:` there, and deleting that line turns it on again. For other skills, a skill folder or `recommended: true` can still provide the skill. The command then says so. To keep the skill off, add it under `skillsOff:`.
 
 **A removed MCP server stays removed.** `agentbrew remove <server>` records the name in `declinedMcpServers` in `state.yaml`. The recommended set and project Agentfiles (a repo's `Agentfile.yaml`, applied when you sync from that repo) skip it. Your global Agentfile or an explicit `--agentfile` can normally add it back. Run `agentbrew install <server>` to clear the removal.
 A removal also clears the remote HTTPS entries that sync wrote into agent configs. An entry with another URL stays, and the output names it. A removal of a server with variables also keeps your own same-name entry in those apps, as sync does. If `mcpm` cannot set up a server, sync and `agentbrew status` name the server and the clients.
@@ -448,6 +444,8 @@ agentbrew agentfile merge base.yaml overlay.yaml --output ~/.config/agentbrew/Ag
 ```
 
 **Global vs. project.** The global Agentfile (`~/.config/agentbrew/Agentfile.yaml`) is authoritative — items you remove from it are removed from state on next sync. MCP servers that `agentbrew init` found already set up in your agents stay, unless the Agentfile listed them and later dropped them. When `install` creates the global Agentfile, the new file also lists the servers you added earlier, with their `env` and `headers` values, and only you can read that new file (mode 600). The project Agentfile (`./Agentfile.yaml`) is additive — it can add items for that repo but never removes the global config. `install` and `remove` always update the global file (like `npm install` updating `package.json`); pass `--project` for project scope.
+
+`agentbrew init` keeps your own settings. It writes a server by its catalog name only while the settings equal the catalog's, and in full otherwise. A server with a literal secret stays out of the file it writes: your agents and the saved state keep it, and `init` names the server and the fields, never the value. To list it, write it under `mcp:` with a `${NAME}` reference for each value. `init` and `import` show secret-looking arguments as `***`. When a short name under `mcp:` is no longer in the catalog, sync keeps your saved server and prints a warning with the next step.
 
 A server you add stays through the next sync. `install` and `mcp add` write its command, args, env, url, and headers to the global Agentfile, and a second add of the same name replaces that entry. `mcp add` writes to a global Agentfile only when there is one, and `mcp update` creates none. With `--local`, a header such as `Authorization` must be a `${NAME}` reference, not a literal value. After a server is removed and no agent file still has it, sync stops managing the name, so an entry you add by hand under that name stays. Sync changes or removes an entry only when the hash it saved for that app still matches it. It keeps any other entry, such as one you wrote or edited, and names it once per sync. To give the name to agentbrew, rename or delete your entry, then run `agentbrew sync`. An entry that holds nothing beyond what sync would write is taken over silently.
 
@@ -612,7 +610,9 @@ On macOS and Linux, sync and plugin changes share a publication lock.
 Check the PID with the `ps` command in the error. For a stopped owner,
 run `agentbrew plugin release-stale-publication --confirm-output-unverified`.
 This archives the record and accepts that prior output may be incomplete.
-Then run `agentbrew sync` to republish.
+Then run `agentbrew sync` to republish. The same command archives an empty
+record that is more than one minute old, which a full disk or a stop can
+leave.
 
 When an Agentfile is in effect (`--agentfile`, the global Agentfile, or a project Agentfile), the Agentfile decides the skill set. A plain `sync` installs the catalog recommended set only on a machine with no Agentfile; an Agentfile asks for it with `recommended: true`. A skill you remove from the Agentfile is pruned from its source on the next sync that includes skills.
 
@@ -779,6 +779,10 @@ moved folders, links, the ledger and the `SessionEnd` hook.
 
 ## Drift detection
 
+`agentbrew status` reports a broken skill link only when it points into a
+known skill source. Sync keeps personal links outside those sources, even
+when their targets are offline.
+
 When memory is enabled, `agentbrew sync` adds it to the global MCP configuration
 for detected OpenHands and Kimi Code (`kimi-cli`) installations.
 [S22](revamp/STORIES.md#required-agents) checks `openhands mcp list` and
@@ -889,6 +893,8 @@ bash scripts/measure-context-budget.sh   # cron/launchd wrapper
 agentbrew lint                     # actionable static failures (duplicate headings, section budgets)
 bunx ccusage claude daily --json   # optional Claude runtime (skipped gracefully if missing)
 ```
+
+`agentbrew lint` fails when the install lacks its built-in skills folder (`skill-plugins/dev`). Reinstall agentbrew then.
 
 `agentbrew lint` warns about instructions that rely on a skill disabled by [`skillsOff`](docs/skill-directories.md#turn-a-skill-off). It reports the file and line so you can remove the pointer or add an "if installed" fallback.
 
@@ -1008,6 +1014,8 @@ Offline or auth failures on plain `sync` print a one-line warning and fall back 
 Explicit `sync --pull` checks remote source caches again, even after an earlier read in the same process. It reports each refresh, skip or failure and records the accepted checkout's revision, never a newer remote revision over old files. Dirty or detached caches are retained with a reason. A pull copies no skill from a remote checkout with local edits, and says so. It exits nonzero when a source no longer ships an installed skill. A failed refresh exits nonzero. `sync --pull --dry-run` fetches and writes nothing.
 
 When a pull cannot re-lock a source, it names the source and the reason, such as a checkout lease, and still deploys. If that source no longer matches `agentbrew.lock`, plain `sync` stays stopped. Release the lease ([recovery steps](docs/source-lease-recovery.md)), then run `sync --pull` again.
+
+An `Agentfile.yaml` or `agentbrew.lock` that is there but does not parse stops the command that needs it. The same is true when `mcp`, `skills` or `sources` in an Agentfile is not a list. The message names the file, and the line for a YAML error. agentbrew does not save over that file: fix it (a leftover merge marker is a usual cause), then run the command again. A missing file is fine.
 
 A pull prunes dropped skills against the Agentfile it applied, including an explicit file or merged workspace declarations. Use `--no-prune` to keep previously installed skills when their declarations are removed.
 
@@ -1244,7 +1252,7 @@ agentbrew setup --all [--yes] [--dry-run] [--force] [--dir <dir>]
 agentbrew plugin <subcommand>          Manage signed company plugins
 agentbrew hook install --shell         Install shell hook for project detection
 agentbrew hook uninstall --shell       Remove the shell hook lines agentbrew wrote
-agentbrew upgrade [--check]            Check for / install CLI updates
+agentbrew upgrade [--check]            Name the command that gets the newest release
 agentbrew env {check|sanitize}         Review env vars that could leak across sessions
 agentbrew completions install [shell]  Install shell completions (bash, zsh, fish)
 agentbrew completions uninstall [shell] Remove the installed completion script
@@ -1318,7 +1326,9 @@ It matches sources by URL and agents and MCP servers by name. A pull keeps
 entries added by another command and skips entries removed during the pull.
 If both commands edit the same field, the last save wins. On macOS and Linux,
 a lock covers the read, backup and write. Windows uses atomic replacement
-without that lock, so writes that overlap during the save can still race.
+without that lock, so writes that overlap during the save can still race. A system with no working
+lock tool (a BusyBox `flock`, an older macOS `lockf`) saves the same way. A
+lock that another command holds still stops the save.
 
 ## Development
 

@@ -49,6 +49,7 @@ import { autoSyncStatus } from "./auto-sync.js";
 import { installLaunchAgent } from "./launchagent.js";
 
 let root: string;
+const vitestEntry = process.argv[1] as string;
 
 function plistPath(): string {
   return join(homedir(), "Library", "LaunchAgents", "com.agentbrew.check.plist");
@@ -73,9 +74,12 @@ beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
   delete process.env.XPC_SERVICE_NAME;
+  // A job whose cli.js is gone is drift, so the installs here need a built entry.
+  process.argv[1] = fakeNode(join(root, "app", "dist", "cli.js"));
 });
 
 afterEach(() => {
+  process.argv[1] = vitestEntry;
   delete process.env.AGENTBREW_NODE_BIN;
   delete process.env.XPC_SERVICE_NAME;
 });
@@ -249,6 +253,47 @@ describe("auto-sync LaunchAgent Node path (#356)", () => {
       await installRunning(join(root, "gone", "bin", "node"));
 
       expect(nodeDrift()).toEqual([expect.stringContaining("no longer exists")]);
+    });
+
+    /** Install on a live Node, then make the job run `cli` instead of the built entry. */
+    async function installRunningCli(cli: string): Promise<void> {
+      process.env.AGENTBREW_NODE_BIN = fakeNode(join(root, "bin", "node"));
+      await installLaunchAgent();
+      const plist = readFileSync(plistPath(), "utf-8");
+      writeFileSync(plistPath(), plist.replace(extractPlistProgramArguments(plist)[1] ?? "", cli));
+    }
+
+    it("flags a cli.js that brew upgrade deleted", async () => {
+      const gone = join(root, "homebrew", "Cellar", "agentbrew", "1.0.0", "libexec", "dist", "cli.js");
+      await installRunningCli(gone);
+
+      expect(nodeDrift()).toEqual([expect.stringMatching(/cli\.js, which no longer exists — run agentbrew fix$/u)]);
+    });
+
+    it("flags a Cellar cli.js that the next brew upgrade deletes, and names the opt link", async () => {
+      const keg = join(root, "homebrew", "Cellar", "agentbrew", "1.0.0");
+      const cli = fakeNode(join(keg, "libexec", "dist", "cli.js"));
+      mkdirSync(join(root, "homebrew", "opt"), { recursive: true });
+      symlinkSync("../Cellar/agentbrew/1.0.0", join(root, "homebrew", "opt", "agentbrew"));
+      await installRunningCli(cli);
+
+      const opt = join(root, "homebrew", "opt", "agentbrew", "libexec", "dist", "cli.js");
+      expect(nodeDrift()).toEqual([expect.stringContaining(`use ${opt}`)]);
+    });
+
+    it("writes the opt path of a Homebrew install into the job", async () => {
+      const keg = join(root, "homebrew", "Cellar", "agentbrew", "1.0.0");
+      const cli = fakeNode(join(keg, "libexec", "dist", "cli.js"));
+      mkdirSync(join(root, "homebrew", "opt"), { recursive: true });
+      symlinkSync("../Cellar/agentbrew/1.0.0", join(root, "homebrew", "opt", "agentbrew"));
+      process.env.AGENTBREW_NODE_BIN = fakeNode(join(root, "bin", "node"));
+      process.argv[1] = cli;
+
+      await installLaunchAgent();
+
+      expect(extractPlistProgramArguments(readFileSync(plistPath(), "utf-8"))[1]).toBe(
+        join(root, "homebrew", "opt", "agentbrew", "libexec", "dist", "cli.js"),
+      );
     });
 
     it("accepts a Node picked with AGENTBREW_NODE_BIN", async () => {

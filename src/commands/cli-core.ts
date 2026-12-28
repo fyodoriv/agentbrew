@@ -60,14 +60,14 @@ export function registerCoreCommands(program: Command): void {
         }
         const path = writeAgentfile(process.cwd(), content);
         console.log(`  ${ICON_SUCCESS} Agentfile written to ${path}`);
-        console.log(chalk.dim("  Commit this file to share your agent setup with your team.\n"));
+        console.log(chalk.dim("  Check it for secrets, then commit it to share your agent setup with your team.\n"));
         return;
       }
       const { init, initForce } = await import("../init.js");
       if (options.force) {
         await initForce({ skipInstall: options.skipInstall, skipSync: options.skipSync });
       } else {
-        await init({ skipInstall: options.skipInstall, skipSync: options.skipSync });
+        await init({ skipInstall: options.skipInstall, skipSync: options.skipSync, moveDamagedState: true });
       }
     });
 
@@ -115,6 +115,20 @@ export function registerCoreCommands(program: Command): void {
       printWorkspaceStatus(options);
     });
 
+  const warnIfSkillIsBack = async (removed: string, name: string): Promise<void> => {
+    if (removed !== "skill") return;
+    const { detectItemTypes } = await import("../clean.js");
+    const { offSkillKeys } = await import("../skills-off.js");
+    const { loadState } = await import("../state.js");
+    // A built-in skill keeps its folder. Off is what removed means for it.
+    if (offSkillKeys(loadState()).has(name.toLowerCase())) return;
+    if (!detectItemTypes(name).includes("skill")) return;
+    console.warn(
+      `The sync brought the skill ${name} back: a skill folder or \`recommended: true\` still provides it. ` +
+        `To keep it off, add it under \`skillsOff:\` in your Agentfile.`,
+    );
+  };
+
   program
     .command("remove [name]")
     .alias("uninstall")
@@ -137,6 +151,9 @@ export function registerCoreCommands(program: Command): void {
         removeFromProject(process.cwd(), name);
         return;
       }
+      // Before `remove` changes state: this command writes the Agentfile last.
+      const { assertAgentfileReadable } = await import("../agentfile-readable.js");
+      if (!options.dryRun) assertAgentfileReadable(globalAgentfileDir());
       const { remove } = await import("../remove.js");
       const { autoSync } = await import("../sync-runner.js");
       const removed = await remove(name, { dryRun: options.dryRun, yes: options.yes });
@@ -145,8 +162,10 @@ export function registerCoreCommands(program: Command): void {
       // everything from the Agentfile — the exact opposite of what the user
       // asked for. See fix/install-remove-unknown-no-sync.
       if (removed && !options.dryRun && !process.exitCode) {
-        if (removed !== "command-source") removeFromAgentfile(globalAgentfileDir(), name);
+        if (removed === "skill") removeFromAgentfile(globalAgentfileDir(), name, "skills");
+        else if (removed !== "command-source") removeFromAgentfile(globalAgentfileDir(), name);
         await autoSync();
+        await warnIfSkillIsBack(removed, name);
       }
     });
 
@@ -199,12 +218,12 @@ Examples:
 
   program
     .command("upgrade")
-    .description("Check for and install agentbrew CLI updates from npm")
-    .option("--check", "Only check for updates without installing")
+    .description("Check for a newer agentbrew release and name the command that installs it")
+    .option("--check", "Same as without it: upgrade only checks")
     .action(async (options: { check?: boolean }) => {
       const { upgrade } = await import("../upgrade.js");
       const result = await upgrade(options);
-      if (!result.upgraded && (result.updateAvailable || !result.latestVersion)) {
+      if (result.updateAvailable || !result.latestVersion) {
         process.exitCode = 1;
       }
     });

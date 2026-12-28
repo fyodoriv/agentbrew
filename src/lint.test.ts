@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -64,6 +65,7 @@ beforeEach(() => {
   mkdirSync(mockHome, { recursive: true });
 
   process.env.AGENTBREW_DIR = join(testDir, "agentbrew-repo");
+  mkdirSync(join(testDir, "agentbrew-repo", "skill-plugins", "dev"), { recursive: true });
 
   // expandHome: replace ~ prefix with unique per-test mockHome
   vi.mocked(expandHome).mockImplementation((p: string) => p.replace(/^~/, mockHome));
@@ -163,6 +165,41 @@ describe("lint", () => {
     expect(lint()).toBe(false);
   });
 
+  it("fails when the built-in skills folder is missing", () => {
+    const agentsMdPath = join(testDir, "AGENTS.md");
+    writeFileSync(agentsMdPath, "# Instructions");
+    vi.mocked(getInstructionsSourcePath).mockReturnValue(agentsMdPath);
+    rmSync(join(testDir, "agentbrew-repo", "skill-plugins"), { recursive: true });
+
+    expect(lint()).toBe(false);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("built-in skills folder is missing"));
+  });
+
+  const NPM_PACK_TIMEOUT_MS = 60_000;
+
+  it(
+    "ships every built-in skill in the packed npm archive",
+    () => {
+      const root = join(import.meta.dirname, "..");
+      // A dry run lists the archive without network access and without build scripts.
+      const output = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts", "--offline"], {
+        cwd: root,
+        encoding: "utf-8",
+        env: { ...process.env, npm_config_cache: join(testDir, "npm-cache") },
+      });
+      // npm prints a list, or in newer versions a map by package name.
+      const [archive] = Object.values(JSON.parse(output)) as Array<{ files: Array<{ path: string }> }>;
+      const packed = new Set(archive?.files.map((file) => file.path));
+      const skills = readdirSync(join(root, "skill-plugins", "dev"))
+        .map((name) => `skill-plugins/dev/${name}/SKILL.md`)
+        .filter((path) => existsSync(join(root, path)));
+
+      expect(skills.length).toBeGreaterThan(0);
+      expect(skills.filter((skill) => !packed.has(skill))).toEqual([]);
+    },
+    NPM_PACK_TIMEOUT_MS,
+  );
+
   it("returns true when all config is valid", () => {
     const agentsMdPath = join(testDir, "AGENTS.md");
     writeFileSync(agentsMdPath, "# Instructions");
@@ -244,6 +281,33 @@ describe("lint", () => {
       expect(printed).toContain("on-demand file or a skill");
     } finally {
       definitions.splice(-2);
+      vi.mocked(getCanonicalInstructionsPath).mockReturnValue("/nonexistent/agentbrew/AGENTS.md");
+    }
+  });
+
+  it("own-content mode passes a long file and a literal token the person wrote", () => {
+    const instructions = join(testDir, "AGENTS.md");
+    writeFileSync(instructions, "# Agents\n");
+    vi.mocked(getInstructionsSourcePath).mockReturnValue(instructions);
+    const canonical = join(testDir, "canonical.md");
+    writeFileSync(canonical, "x".repeat(28_001));
+    vi.mocked(getCanonicalInstructionsPath).mockReturnValue(canonical);
+    const stateFile = join(testDir, "state.yaml");
+    vi.mocked(getStatePath).mockReturnValue(stateFile);
+    const env = { GITHUB_TOKEN: "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij" };
+    const state = {
+      agents: [],
+      sources: [],
+      mcpServers: [{ name: "my-server", command: "echo", args: [], env, source: "user" as const }],
+      catalogVersion: "0.1.0",
+    };
+    writeFileSync(stateFile, JSON.stringify(state));
+    vi.mocked(loadState).mockReturnValue(state);
+    try {
+      expect(lint()).toBe(false);
+      expect(lint({ ownContentWarns: true })).toBe(true);
+      expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain("in your own files");
+    } finally {
       vi.mocked(getCanonicalInstructionsPath).mockReturnValue("/nonexistent/agentbrew/AGENTS.md");
     }
   });

@@ -22,6 +22,15 @@ set -euo pipefail
 
 export PATH=/usr/bin:/bin
 
+# The pinned PATH holds no Homebrew folder, so look there for jq by name.
+if ! type -P jq >/dev/null && [ ! -x "${DOTFILES_JQ:-}" ]; then
+  for brew_jq in /opt/homebrew/bin/jq /usr/local/bin/jq; do
+    [ -x "$brew_jq" ] || continue
+    export DOTFILES_JQ="$brew_jq"
+    break
+  done
+fi
+
 hook_dir="${BASH_SOURCE[0]%/*}"
 [[ "${BASH_SOURCE[0]}" == */* ]] || hook_dir=.
 hook_dir="$(CDPATH='' cd -- "${hook_dir:-/}" && pwd)"

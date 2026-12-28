@@ -1,6 +1,7 @@
 import chalk from "chalk";
 import type { Command } from "commander";
 import { addToAgentfile, globalAgentfileDir } from "../agentfile.js";
+import { assertAgentfileReadable } from "../agentfile-readable.js";
 import { cliError, cliMissingArg } from "../core/cli-error.js";
 import { buildMcpmClientList } from "../core/mcp-agent-map.js";
 import { installMcpFromGit, updateMcpFromGit } from "../mcp/mcp-git.js";
@@ -99,6 +100,7 @@ async function addMcpServerFromFlags(
   // cmdArgs contains [name, ...passthroughArgs] so we skip the first element.
   const passthroughArgs = cmdArgs.slice(1);
   const allArgs = [...(options.args ?? []), ...passthroughArgs];
+  assertAgentfileReadable(globalAgentfileDir());
   await addMcpServer(name, options.command ?? "", allArgs, env, {
     url: options.url,
     headers,

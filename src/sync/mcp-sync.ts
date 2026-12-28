@@ -739,7 +739,7 @@ export function formatSecretWarnings(findings: SecretFinding[]): string[] {
   const lines: string[] = [];
   lines.push("\n  ⚠ Hardcoded secrets detected — these will be synced to all agent configs:\n");
   for (const f of findings) {
-    lines.push(`    ${f.location}.${f.field}: ${f.pattern} (${f.preview})`);
+    lines.push(`    ${f.location}.${f.field}: ${f.pattern}`);
   }
   // biome-ignore lint/suspicious/noTemplateCurlyInString: literal ${VAR} example for users
   lines.push("\n    Use ${VAR} placeholders in state.yaml and set values in your shell environment.");
@@ -933,31 +933,9 @@ async function logSyncSummary(
 }
 
 /**
- * Carve-out: bridge (mcpm intersection — NOT a native carve-out; bridges state to
- * mcpm for clients listed in {@link MCP_INTERSECTION_AGENTS}).
- *
- * Closes the gap that opened when native sync stopped writing to intersection
- * clients: hand-edits to `state.yaml`, `Agentfile.yaml mcp:` imports, and any
- * other code path that mutates `state.mcpServers` need an idempotent way to
- * land in mcpm's `servers.json` + each client's config. Per-server it runs
- * `mcpm install <name>` + `mcpm client edit <client> --add-server <name>`.
- *
- * Latency: steady-state syncs read `servers.json` once and find every server
- * present (~constant overhead). Only the first sync after a state mutation
- * pays the per-server `mcpm install` tax (~1.5s warm).
- *
- * Failures are non-fatal — agentbrew state remains authoritative. mcpm
- * binary missing, server-not-in-registry, or per-client edit errors all
- * fall through to the next server in the loop. Native sync (see
- * {@link syncSingleAgent}) runs independently. Skipped on dry runs because
- * `mcpm install` / `mcpm client edit` write to mcpm's global config + each
- * client's config file.
- *
- * Re-register one exact state definition, verify it, then wire it to every
- * detected intersection client. State is authoritative; mcpm's community
- * registry must never replace a user-selected command, URL, or environment.
+ * Register and verify the exact server definition from state before editing clients.
+ * Return the mcpm clients that did not get the server.
  */
-/** The mcpm clients that did not get the server. Empty means all of them did. */
 function bridgeOneServer(server: McpServer, detectedAgents: string[]): string[] {
   const everyClient = () => buildMcpmClientList(detectedAgents).clients;
   const registerResult = delegateMcpNew({

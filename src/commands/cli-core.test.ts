@@ -13,6 +13,10 @@ vi.mock("../agentfile.js", () => ({
   globalAgentfileDir: vi.fn(() => "/fake/global"),
 }));
 
+vi.mock("../clean.js", () => ({
+  detectItemTypes: vi.fn(() => []),
+}));
+
 vi.mock("../core/cli-error.js", () => ({
   cliMissingArg: vi.fn(),
 }));
@@ -57,7 +61,7 @@ vi.mock("../sync-runner.js", () => ({
 }));
 
 vi.mock("../upgrade.js", () => ({
-  upgrade: vi.fn(() => ({ upgraded: true })),
+  upgrade: vi.fn(() => ({ latestVersion: "1.0.0", updateAvailable: false })),
 }));
 
 // ── Imports (after mocks) ──────────────────────────────────────────────────
@@ -70,6 +74,7 @@ import {
   writeAgentfile,
   writeMergedAgentfile,
 } from "../agentfile.js";
+import { detectItemTypes } from "../clean.js";
 import { cliMissingArg } from "../core/cli-error.js";
 import { healthCheck } from "../health.js";
 import { importAll, importFromAgent } from "../import.js";
@@ -113,11 +118,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   process.exitCode = undefined;
   mockUpgrade.mockResolvedValue({
-    upgraded: true,
     latestVersion: "1.0.0",
     currentVersion: "1.0.0",
     updateAvailable: false,
-    method: "global",
+    method: "npm",
   });
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -159,7 +163,7 @@ describe("registerCoreCommands", () => {
     it("calls init() with default options", async () => {
       const program = buildProgram();
       await program.parseAsync(["node", "test", "init"]);
-      expect(mockInit).toHaveBeenCalledWith({ skipInstall: undefined, skipSync: undefined });
+      expect(mockInit).toHaveBeenCalledWith({ skipInstall: undefined, skipSync: undefined, moveDamagedState: true });
     });
 
     it("calls initForce when --force is passed", async () => {
@@ -179,13 +183,13 @@ describe("registerCoreCommands", () => {
     it("passes --skip-install to init", async () => {
       const program = buildProgram();
       await program.parseAsync(["node", "test", "init", "--skip-install"]);
-      expect(mockInit).toHaveBeenCalledWith({ skipInstall: true, skipSync: undefined });
+      expect(mockInit).toHaveBeenCalledWith({ skipInstall: true, skipSync: undefined, moveDamagedState: true });
     });
 
     it("passes --skip-sync to init", async () => {
       const program = buildProgram();
       await program.parseAsync(["node", "test", "init", "--skip-sync"]);
-      expect(mockInit).toHaveBeenCalledWith({ skipInstall: undefined, skipSync: true });
+      expect(mockInit).toHaveBeenCalledWith({ skipInstall: undefined, skipSync: true, moveDamagedState: true });
     });
 
     it("calls generateAgentfile and writeAgentfile when --from-state is passed", async () => {
@@ -292,6 +296,21 @@ describe("registerCoreCommands", () => {
       const program = buildProgram();
       await program.parseAsync(["node", "test", "remove", "my-server"]);
       expect(mockRemoveFromAgentfile).toHaveBeenCalledWith("/fake/global", "my-server");
+    });
+
+    it("removes a skill from the Agentfile skills list", async () => {
+      mockGlobalAgentfileDir.mockReturnValue("/fake/global");
+      mockRemove.mockResolvedValueOnce("skill");
+      await buildProgram().parseAsync(["node", "test", "remove", "my-skill"]);
+      expect(mockRemoveFromAgentfile).toHaveBeenCalledWith("/fake/global", "my-skill", "skills");
+      expect(console.warn).not.toHaveBeenCalled();
+    });
+
+    it("says so when the sync brings a removed skill back", async () => {
+      mockRemove.mockResolvedValueOnce("skill");
+      vi.mocked(detectItemTypes).mockReturnValueOnce(["skill"]);
+      await buildProgram().parseAsync(["node", "test", "remove", "my-skill"]);
+      expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("skillsOff"));
     });
 
     it("skips sync and removeFromAgentfile in dry-run", async () => {
@@ -449,13 +468,12 @@ describe("registerCoreCommands", () => {
       expect(mockUpgrade).toHaveBeenCalledWith({ check: true });
     });
 
-    it("sets exitCode 1 when update is available but not upgraded", async () => {
+    it("sets exitCode 1 when an update is available", async () => {
       mockUpgrade.mockResolvedValue({
-        upgraded: false,
         updateAvailable: true,
         latestVersion: "2.0.0",
         currentVersion: "1.0.0",
-        method: "global",
+        method: "npm",
       });
       const program = buildProgram();
       await program.parseAsync(["node", "test", "upgrade"]);
@@ -463,13 +481,12 @@ describe("registerCoreCommands", () => {
       process.exitCode = undefined;
     });
 
-    it("does not set exitCode when successfully upgraded", async () => {
+    it("does not set exitCode for the newest release", async () => {
       mockUpgrade.mockResolvedValue({
-        upgraded: true,
         latestVersion: "2.0.0",
         currentVersion: "1.0.0",
         updateAvailable: false,
-        method: "global",
+        method: "npm",
       });
       const program = buildProgram();
       await program.parseAsync(["node", "test", "upgrade"]);

@@ -66,6 +66,33 @@ done
 check 0 "npm test" "$OTHER"
 check 0 "npx vitest run" "$OTHER"
 
+# The folder where the test runs decides, not the session folder or a folder
+# that another command reads.
+mkdir -p "$TMP/my-other"
+for c in "cd $OTHER && npm test" "cd $OTHER; npx vitest run" "cd ../other && npm run verify" \
+         "cd $OTHER && npm test | tail -5"; do
+  check 0 "$c"
+done
+check 0 "git -C $CHECKOUT log -1 --oneline; npm test" "$OTHER"
+check 0 "git -C $CHECKOUT status && npx vitest run" "$OTHER"
+# Still refused: the test runs, or may run, in a checkout.
+for c in "cd $OTHER/missing; npm test" "cd $OTHER/missing && true; npm test" "(cd $OTHER && true); npm test" \
+         "true && cd $OTHER; npm test" "cd $OTHER | cat; npm test" "cd $OTHER & npm test" \
+         "cd $OTHER && cd $CHECKOUT && npm test" "cd $OTHER && cd - && npm test" "cd $OTHER && popd; npm test" \
+         "cd \"\$REPO\" && npm test" "cd $OTHER && npm --prefix $CHECKOUT test" "cd $OTHER || npm test" \
+         "cd $OTHER && bash -c 'cd $CHECKOUT && npm test'"; do
+  check 2 "$c"
+done
+check 2 "npm --prefix $CHECKOUT test" "$OTHER"
+check 2 "git -C $OTHER log -1; npm test"
+check 2 "env -C $CHECKOUT npm test" "$OTHER"
+check 2 "env -C $CHECKOUT bash -c 'npm test'" "$OTHER"
+# The braced home variable names the same folder as the plain one.
+for c in 'cd ${HOME}/agentbrew && npm test' 'cd "${HOME}/agentbrew" && npm test' \
+         'npm --prefix ${HOME}/agentbrew test' 'npm --prefix "${HOME}/agentbrew" test'; do
+  check 2 "$c" "$OTHER" "HOME=$TMP"
+done
+
 # Opt-out from the hook's own environment.
 check 0 "npm test" "$CHECKOUT" "AGENTBREW_ALLOW_LOCAL_TESTS=1"
 check 0 "npm test" "$CHECKOUT" "HOOK_BYPASS_BLOCK_LOCAL_TESTS=1"

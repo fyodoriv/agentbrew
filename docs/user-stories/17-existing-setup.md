@@ -20,7 +20,7 @@ Your machine has:
 ## Step 1: Install and run
 
 ```bash
-npm install -g agentbrew
+brew install fyodoriv/tap/agentbrew
 agentbrew
 ```
 

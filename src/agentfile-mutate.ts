@@ -5,25 +5,17 @@ import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { loadAgentfile } from "./agentfile.js";
+import { assertAgentfileReadable, readAgentfileMapping } from "./agentfile-readable.js";
 import { loadCatalog } from "./catalog/types.js";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 import { logSkipped } from "./core/logger.js";
-import { literalSensitiveHeaders } from "./core/secret-detector.js";
+import { literalSecretFields, literalSensitiveHeaders } from "./core/secret-detector.js";
 import { copySkillDirectory, projectSkillRelativePath } from "./skills/copy-skill-directory.js";
-import { loadState } from "./state.js";
-import type { McpServer } from "./types.js";
+import { parseSkillsOff } from "./skills-off.js";
+import { loadState, saveState } from "./state.js";
+import type { AgentBrewState, McpServer } from "./types.js";
 import { ICON_SUCCESS } from "./ui/output.js";
 import { expandHome } from "./utils.js";
-
-/** Safely parse YAML from a file path. Returns empty object on parse error. */
-function safeLoadYaml(filePath: string): Record<string, unknown> {
-  try {
-    return (yaml.load(readFileSync(filePath, "utf-8")) as Record<string, unknown> | undefined) ?? {};
-  } catch (e) {
-    logSkipped("agentfile-mutate/yaml.load", e);
-    return {};
-  }
-}
 
 /** The directory where the global Agentfile lives. */
 export function globalAgentfileDir(): string {
@@ -42,46 +34,69 @@ export function findAgentfilePath(directory: string): string | undefined {
 /** Write an Agentfile to the specified directory. Uses .yaml extension for tooling compatibility. */
 export function writeAgentfile(directory: string, content: string): string {
   const path = join(directory, "Agentfile.yaml");
-  writeFileAtomicSync(path, content, "utf-8");
+  // The content comes from state and can hold tokens, so only the owner reads it.
+  writeFileAtomicSync(path, content, { encoding: "utf-8", mode: 0o600 });
   return path;
 }
 
-/** The transport settings of one server, without empty fields, for comparison. */
-function transportOf({ command, args, env, url, headers }: Partial<McpServer>): Partial<McpServer> {
-  return { command: command ?? "", args: args ?? [], env: env ?? {}, url: url ?? "", headers: headers ?? {} };
+/**
+ * A generated Agentfile is a file people commit, so a server whose entry would
+ * hold a literal secret stays out of it. State keeps that server as
+ * "discovered", which an apply never drops. Returns the servers to list and one
+ * note, without any value, for each server left out.
+ */
+export function leaveOutSecretServers(state: AgentBrewState, servers: McpServer[]) {
+  const listed: McpServer[] = [];
+  const notes: string[] = [];
+  let changed = false;
+  for (const server of servers) {
+    // A catalog name alone writes no setting of this machine.
+    const fields = typeof buildEntry(server) === "string" ? [] : literalSecretFields(server);
+    if (fields.length === 0) {
+      listed.push(server);
+      continue;
+    }
+    notes.push(
+      `MCP server ${JSON.stringify(server.name)} is not listed: literal secret in ${fields.join(", ")}. Your agents keep it. To list it, write it under mcp: with a \${NAME} reference for each value.`,
+    );
+    if (server.source !== "discovered") {
+      server.source = "discovered";
+      changed = true;
+    }
+  }
+  if (changed) saveState(state);
+  for (const note of notes) console.warn(`  ${note}`);
+  return { listed, notes };
 }
 
 /**
- * The servers a person added, as entries of a new global Agentfile. An apply
- * drops a server that this file does not list. A catalog name stays shorthand
- * only while its settings are the catalog's.
+ * The servers a person added, as the body of a new global Agentfile. An apply
+ * drops a server that this file does not list. The caller writes `adding` itself.
  */
-function addedServerEntries(): Array<string | Record<string, unknown>> {
-  const added = (loadState()?.mcpServers ?? []).filter((server) => server.source === "user");
-  if (added.length === 0) return [];
-  const catalog = loadCatalog().mcp_servers;
-  return added.map((server) => {
-    const shipped = catalog.find((s) => s.name === server.name);
-    const unchanged = shipped && isDeepStrictEqual(transportOf(shipped), transportOf(server));
-    return unchanged ? server.name : buildFullSpec(server);
-  });
+function addedServersBody(adding?: string): string {
+  const state = loadState();
+  const added = (state?.mcpServers ?? []).filter((server) => server.source === "user" && server.name !== adding);
+  if (!state || added.length === 0) return "";
+  const { listed, notes } = leaveOutSecretServers(state, added);
+  const comments = notes.map((note) => `# ${note}\n`).join("");
+  if (listed.length === 0) return comments;
+  return comments + yaml.dump({ mcp: listed.map(buildEntry) }, { lineWidth: 120, quotingType: '"' });
 }
 
 /**
  * Ensure an Agentfile exists in the directory. Creates Agentfile.yaml if none found.
  * A new global one starts with the servers a person already added.
  */
-export function ensureAgentfile(directory: string): string {
+export function ensureAgentfile(directory: string, adding?: string): string {
   const existing = findAgentfilePath(directory);
   if (existing) return existing;
   const newPath = join(directory, "Agentfile.yaml");
   mkdirSync(directory, { recursive: true });
   const isGlobal = directory === globalAgentfileDir();
-  const added = isGlobal ? addedServerEntries() : [];
-  const body = added.length > 0 ? yaml.dump({ mcp: added }, { lineWidth: 120, quotingType: '"' }) : "";
+  const body = isGlobal ? addedServersBody(adding) : "";
   writeFileAtomicSync(newPath, `# Agentfile — declarative agent configuration manifest\n${body}`, {
     encoding: "utf-8",
-    // The global file can hold env and header values, so only the owner reads it, as state.yaml.
+    // The global file holds this machine's settings, so only the owner reads it, as state.yaml.
     ...(isGlobal ? { mode: 0o600 } : {}),
   });
   return newPath;
@@ -119,7 +134,7 @@ function settingsOf(server: Partial<McpServer>): Partial<McpServer> {
 }
 
 /** A catalog name stays shorthand only while its settings are the catalog's. */
-function buildEntry(server: McpServer): string | Record<string, unknown> {
+export function buildEntry(server: McpServer): string | Record<string, unknown> {
   const shipped = loadCatalog().mcp_servers.find((s) => s.name === server.name);
   if (!shipped) return buildFullSpec(server);
   return isDeepStrictEqual(settingsOf(shipped), settingsOf(server)) ? server.name : buildFullSpec(server);
@@ -138,12 +153,14 @@ export function addToAgentfile(
   let filePath = findAgentfilePath(directory);
   if (!filePath) {
     if (options?.create) {
-      filePath = ensureAgentfile(directory);
+      filePath = ensureAgentfile(directory, server.name);
     } else {
       return false;
     }
   }
 
+  // First: it stops on a damaged file or section, which the load below does not.
+  const raw = readAgentfileMapping(filePath);
   const agentfile = loadAgentfile(directory);
   if (!agentfile) return false;
 
@@ -152,7 +169,6 @@ export function addToAgentfile(
   if (present && !options?.replace) return false;
 
   // Parse, modify, serialize
-  const raw = safeLoadYaml(filePath);
   const list: unknown[] = Array.isArray(raw.mcp) ? [...raw.mcp] : [];
   const at = list.findIndex((entry) => nameOf(entry) === server.name);
   const newEntry = buildEntry(server);
@@ -165,25 +181,25 @@ export function addToAgentfile(
   return true;
 }
 
-/** Remove an MCP server from the Agentfile by name. */
-export function removeFromAgentfile(directory: string, serverName: string): boolean {
+/** Remove an MCP server, or with `kind` a skill, from the Agentfile by name. */
+export function removeFromAgentfile(directory: string, name: string, kind: "mcp" | "skills" = "mcp"): boolean {
   const filePath = findAgentfilePath(directory);
   if (!filePath) return false;
 
-  const raw = safeLoadYaml(filePath);
-  if (!raw || !Array.isArray(raw.mcp)) return false;
+  const raw = readAgentfileMapping(filePath);
+  const list = raw[kind];
+  if (!Array.isArray(list)) return false;
 
-  const before = raw.mcp.length;
-  const filtered = (raw.mcp as (string | Record<string, unknown>)[]).filter((entry) => {
-    if (typeof entry === "string") return entry !== serverName;
+  const filtered = (list as (string | Record<string, unknown>)[]).filter((entry) => {
+    if (typeof entry === "string") return entry !== name;
     if (typeof entry === "object" && entry !== null && "name" in entry)
-      return (entry as { name: string }).name !== serverName;
+      return (entry as { name: string }).name !== name;
     return true;
   });
 
-  if (filtered.length === before) return false;
-  if (filtered.length === 0) delete raw.mcp;
-  else raw.mcp = filtered;
+  if (filtered.length === list.length) return false;
+  if (filtered.length === 0) delete raw[kind];
+  else raw[kind] = filtered;
 
   writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
   return true;
@@ -196,7 +212,7 @@ export function addSkillToAgentfile(directory: string, skillName: string): boole
     filePath = ensureAgentfile(directory);
   }
 
-  const raw = safeLoadYaml(filePath);
+  const raw = readAgentfileMapping(filePath);
   const skills = Array.isArray(raw.skills) ? (raw.skills as string[]) : [];
   if (skills.includes(skillName)) return false;
 
@@ -205,12 +221,34 @@ export function addSkillToAgentfile(directory: string, skillName: string): boole
   return true;
 }
 
+/**
+ * Turn a skill off for this machine: add it to `skillsOff:` of the Agentfile,
+ * in the form (map or list) that the file already uses. Returns the file, or
+ * undefined when the file cannot be read, so it is never overwritten blind.
+ */
+export function addSkillOffToAgentfile(directory: string, name: string): string | undefined {
+  try {
+    const filePath = ensureAgentfile(directory);
+    const raw = (yaml.load(readFileSync(filePath, "utf-8")) as Record<string, unknown> | undefined) ?? {};
+    const off = Object.keys(parseSkillsOff(raw) ?? {});
+    if (off.some((entry) => entry.toLowerCase() === name.toLowerCase())) return filePath;
+    raw.skillsOff = Array.isArray(raw.skillsOff)
+      ? [...raw.skillsOff, name]
+      : { ...(raw.skillsOff as Record<string, string> | null), [name]: "removed with agentbrew remove" };
+    writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
+    return filePath;
+  } catch (e) {
+    logSkipped("agentfile-mutate/skillsOff", e);
+    return undefined;
+  }
+}
+
 /** Add a source URL to the Agentfile. */
 export function addSourceToAgentfile(directory: string, sourceUrl: string): boolean {
   const filePath = findAgentfilePath(directory);
   if (!filePath) return false;
 
-  const raw = safeLoadYaml(filePath);
+  const raw = readAgentfileMapping(filePath);
   const sources = Array.isArray(raw.sources) ? (raw.sources as string[]) : [];
   if (sources.includes(sourceUrl)) return false;
 
@@ -245,6 +283,8 @@ export function installSkillToProject(
   sourcePath: string,
   preserveExisting?: boolean,
 ): void {
+  // Before the copy: a refresh removes the old skill folder first.
+  assertAgentfileReadable(directory);
   const relativePath = projectSkillRelativePath(skillName);
   const copied = copySkillDirectory(sourcePath, join(directory, relativePath), preserveExisting, () => {
     addSkillToAgentfile(directory, skillName);

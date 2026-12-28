@@ -189,14 +189,6 @@ fn names_a_start(line: &str) -> bool {
         })
 }
 
-/// The read pattern of start-refused-caught, for one line.
-fn starts_with_a_read(line: &str) -> bool {
-    const READS: [&str; 12] =
-        ["rg", "grep", "cat", "less", "head", "tail", "sed", "jq", "git log", "git show", "git diff", "git grep"];
-    let line = line.trim_start_matches(BLANKS);
-    READS.iter().any(|read| line.strip_prefix(read).is_some_and(|rest| rest.starts_with(BLANKS)))
-}
-
 fn start_refused_caught(cx: &Cx) -> Step<Decision> {
     cx.no_bypass("HOOK_BYPASS_START_REFUSED_CAUGHT")?;
     let mut vars = input_vars(cx)?;
@@ -204,9 +196,7 @@ fn start_refused_caught(cx: &Cx) -> Step<Decision> {
     if !command.split('\n').any(names_a_start) && cx.s(&["tool_input", "run_in_background"])? != "true" {
         return Ok(vars.allow("not a start"));
     }
-    if command.split('\n').any(starts_with_a_read) {
-        return Ok(vars.allow("a read"));
-    }
+    // Let the script distinguish standalone reads from reads followed by a launch.
     fallback()
 }
 
@@ -1664,7 +1654,7 @@ pub const FRONTS: &[Front] = &[
     front!("env-correct-urls", env_correct_urls, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("gdoc-comment-preservation", gdoc_comment_preservation),
     front!("gdoc-surgical-edit-only", gdoc_surgical_edit_only),
-    front!("generated-targets", generated_targets),
+    front!("generated-targets", generated_targets, ["generated-targets.jq"]),
     front!(
         "gh-pr-agent-artifacts-require-tests",
         gh_pr_agent_artifacts_require_tests,
@@ -1803,7 +1793,7 @@ pub const FRONTS: &[Front] = &[
     front!("selectors-pure", selectors_pure),
     front!("skill-names-user-facing-verbs", skill_names_user_facing_verbs),
     front!("skill-scoped-limits", skill_scoped_limits, ["skill-scoped-limits.py", "shell-code-only.pl"]),
-    front!("start-refused-caught", start_refused_caught),
+    front!("start-refused-caught", start_refused_caught, ["shell-code-only.pl"]),
     front!(
         "tasks-md-backend-guard",
         tasks_md_backend_guard,
@@ -2376,8 +2366,6 @@ mod tests {
         assert!(!names_a_start("x && y"));
         assert!(!names_a_start("restart"));
         assert!(!names_a_start("run"));
-        assert!(starts_with_a_read("  git log -1"));
-        assert!(!starts_with_a_read("gitlog"));
         assert!(names_a_guarded_command("rm -rf x"));
         assert!(names_a_guarded_command("rm x -y f"));
         assert!(!names_a_guarded_command("rm x"));

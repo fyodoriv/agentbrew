@@ -31,6 +31,7 @@ import yaml from "js-yaml";
 import { builtCliRoot, rebuildCommand } from "../cli-build-health.js";
 import { logSkipped } from "../core/logger.js";
 import type { ManagedHook } from "../types.js";
+import { deployedScriptCommand } from "./native-entry.js";
 
 /** Canonical Claude Code event names — kept narrow to catch typos at parse time. */
 const VALID_EVENTS = new Set([
@@ -375,12 +376,11 @@ export function resolveManifest(
  * caller (sync engine) controls it so tests can deploy to a temp dir.
  */
 export function manifestEntryToManagedHook(entry: ManifestHookEntry, deployScriptDir: string): ManagedHook {
-  const deployedPath = join(deployScriptDir, `${entry.id}.sh`);
   const hook: ManagedHook = {
     event: entry.event,
     matcher: entry.matcher,
     type: "command",
-    command: `bash ${deployedPath}`,
+    command: deployedScriptCommand(deployScriptDir, entry.id),
     // Leave room for process startup on endpoint-managed hosts.
     timeout: 15,
     agents: entry.agents,

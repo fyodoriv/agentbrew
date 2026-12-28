@@ -804,6 +804,37 @@ it("refuses an approval from the author's own session, or one that names no sess
   expect(ready()).toMatchObject({ status: 0, stdout: `${head}\n` });
 });
 
+it("counts an approval with no session when the PR body has no author line", () => {
+  for (const body of ["", "## Summary\n\nThe `Author session:` line names a chat."]) {
+    answer({ body, comments: [withSession("one")] });
+    expect(ready()).toMatchObject({ status: 0, stdout: `${head}\n` });
+  }
+});
+
+it.each([
+  "- Author session: aaaaaaaaaaaa",
+  "  Author session: aaaaaaaaaaaa",
+  "**Author session:** aaaaaaaaaaaa",
+  "author session: aaaaaaaaaaaa",
+  "Author session: AAAAAAAAAAAA",
+  "Author session: aaaaaaaaaaaa (worker)",
+  "Author session:",
+  "Author session: aaaaaaaaaaaa\nAuthor session: cccccccccccc",
+])("counts no approval when the author line is unreadable: %j", (body) => {
+  answer({ body, comments: [withSession("one", "bbbbbbbbbbbb")] });
+  const result = ready();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('needs one line "Author session: ID"');
+});
+
+it("does not report an ignored approval that had no fresh context", () => {
+  const stale = withSession("one", "aaaaaaaaaaaa");
+  authored([{ ...stale, body: stale.body.replace(", fresh context", "") }]);
+  const result = ready();
+  expect(result.stderr).toContain("no review of the merged head");
+  expect(result.stderr).not.toContain("ignored");
+});
+
 it("counts no own approval toward the two reviews of a risky PR", () => {
   authored([withSession("one", "aaaaaaaaaaaa"), withSession("two", "bbbbbbbbbbbb")], risky);
   expect(ready().stderr).toContain("needs two reviews");

@@ -173,18 +173,31 @@ function sessionId() {
 
 // With an `Author session:` line in the PR body, an approval counts only from another session.
 // The line stops a mistake, not a forgery. A `changes` verdict always counts.
-const authorSession = (pr) => /^Author session:[ \t]*([0-9a-f]{12})[ \t]*\r?$/m.exec(pr.body ?? "")?.[1];
+// A line that does not hold exactly one id is unreadable, and then no approval counts.
+const unreadable = "unreadable";
+function authorSession(pr) {
+  const lines = (pr.body ?? "").split(/\r?\n/).filter((line) => /^[\s>*_-]*author session[\s*_]*:/i.test(line));
+  if (!lines.length) return null;
+  const ids = new Set(lines.map((line) => /^Author session:[ \t]*([0-9a-f]{12})[ \t]*$/.exec(line)?.[1]));
+  return (ids.size === 1 && [...ids][0]) || unreadable;
+}
 const ownApproval = (author, fields) =>
-  Boolean(author) && fields.Verdict === "approve" && (!fields.Session || fields.Session === author);
+  Boolean(author) &&
+  fields.Verdict === "approve" &&
+  (author === unreadable || !fields.Session || fields.Session === author);
+
+// The fields of a saved review of this head by a counted author with fresh context, or null.
+function headReview(pr, comment, authors) {
+  const fields = authors.includes(comment.author?.login) ? parseReview(comment.body) : null;
+  return fields?.Head === pr.headRefOid && /\S.*, fresh context$/.test(fields.Reviewer ?? "") ? fields : null;
+}
 
 function currentReviews(pr, authors) {
   const latest = new Map();
   const author = authorSession(pr);
   for (const [index, comment] of (pr.comments ?? []).entries()) {
-    if (!authors.includes(comment.author?.login)) continue;
-    const fields = parseReview(comment.body);
-    if (!fields || fields.Head !== pr.headRefOid || !/\S.*, fresh context$/.test(fields.Reviewer ?? "")) continue;
-    if (ownApproval(author, fields)) continue;
+    const fields = headReview(pr, comment, authors);
+    if (!fields || ownApproval(author, fields)) continue;
     latest.set(fields["Review id"] || `comment ${index}`, {
       id: fields["Review id"],
       verdict: fields.Verdict,
@@ -207,12 +220,15 @@ function reviewProblem(reviews, risky) {
 // The file list costs API calls, so it is read only when a second review would change the answer.
 async function riskAwareReview(pr, options) {
   const problem = await reviewsProblem(pr, options);
+  if (!problem) return null;
   const author = authorSession(pr);
+  if (author === unreadable)
+    return `${problem} (no approval counts: the PR body needs one line "Author session: ID" with the ID from \`pr-review.mjs session\` and nothing else)`;
   const ignored = (pr.comments ?? []).filter((comment) => {
-    const fields = options.authors.includes(comment.author?.login) && parseReview(comment.body);
-    return fields && fields.Head === pr.headRefOid && ownApproval(author, fields);
+    const fields = headReview(pr, comment, options.authors);
+    return fields && ownApproval(author, fields);
   }).length;
-  if (!problem || !ignored) return problem;
+  if (!ignored) return problem;
   return `${problem} (ignored ${ignored} approval${ignored === 1 ? "" : "s"} from the author's own session or with no session)`;
 }
 

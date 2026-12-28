@@ -144,13 +144,13 @@ describe("clean — skills", () => {
     expect(existsSync(join(skillsDirAugment, "debug"))).toBe(false);
   });
 
-  it("removes skill source directory", async () => {
+  it("keeps the built-in skill folder", async () => {
     createSkillSymlink(skillsDirClaude, "my-skill");
 
     const result = await clean("my-skill", { type: "skill" });
 
-    expect(result.sourceRemoved).toBe(true);
-    expect(existsSync(join(skillPluginsDir, "my-skill"))).toBe(false);
+    expect(result.turnedOff).toBe(true);
+    expect(existsSync(join(skillPluginsDir, "my-skill"))).toBe(true);
   });
 
   it("does not write in dry-run mode", async () => {

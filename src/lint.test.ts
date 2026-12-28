@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -174,10 +175,24 @@ describe("lint", () => {
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("built-in skills folder is missing"));
   });
 
-  it("ships the built-in skills folder in the npm package", () => {
-    const manifest = JSON.parse(readFileSync(join(import.meta.dirname, "..", "package.json"), "utf-8"));
-    expect(manifest.files).toContain("skill-plugins/dev");
-  });
+  it("ships every built-in skill in the packed npm archive", () => {
+    const root = join(import.meta.dirname, "..");
+    // A dry run lists the archive without network access and without build scripts.
+    const output = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts", "--offline"], {
+      cwd: root,
+      encoding: "utf-8",
+      env: { ...process.env, npm_config_cache: join(testDir, "npm-cache") },
+    });
+    // npm prints a list, or in newer versions a map by package name.
+    const [archive] = Object.values(JSON.parse(output)) as Array<{ files: Array<{ path: string }> }>;
+    const packed = new Set(archive?.files.map((file) => file.path));
+    const skills = readdirSync(join(root, "skill-plugins", "dev"))
+      .map((name) => `skill-plugins/dev/${name}/SKILL.md`)
+      .filter((path) => existsSync(join(root, path)));
+
+    expect(skills.length).toBeGreaterThan(0);
+    expect(skills.filter((skill) => !packed.has(skill))).toEqual([]);
+  }, 60_000);
 
   it("returns true when all config is valid", () => {
     const agentsMdPath = join(testDir, "AGENTS.md");

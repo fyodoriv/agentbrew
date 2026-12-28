@@ -603,7 +603,7 @@ export function syncWithAdapter(
     ownership?: McpOwnership;
     target?: string;
   },
-): { added: number; updated: number; pruned: number; error?: string; unparsable?: ConfigError } {
+): { added: number; updated: number; pruned: number; changes?: string[]; error?: string; unparsable?: ConfigError } {
   const dryRun = options?.dryRun ?? false;
   const mcpKey = options?.mcpKey ?? "mcpServers";
   const expanded = expandHome(configPath);
@@ -666,7 +666,15 @@ export function syncWithAdapter(
 
   recordOwned(ownership, { agentName, target, servers, actions: diff.actions, entries, adapter });
 
-  return { added: diff.added, updated: diff.updated, pruned: diff.pruned };
+  return { added: diff.added, updated: diff.updated, pruned: diff.pruned, ...previewChanges(diff, dryRun) };
+}
+
+const CHANGE_MARK = { add: "+", update: "~", prune: "-" } as const;
+
+/** A preview names each change. Names only: an entry holds env values. */
+function previewChanges(diff: McpAgentDiff, dryRun: boolean): { changes?: string[] } {
+  if (!dryRun || diff.actions.length === 0) return {};
+  return { changes: diff.actions.map(({ type, serverName }) => `${CHANGE_MARK[type]}${serverName}`) };
 }
 
 const MCP_PERMISSION_PATTERN = /^mcp__(.+)__\*$/;
@@ -827,7 +835,7 @@ function syncDetectedMcpPermissions(
 
 /** Carve-out: shared (per-agent output line; same shape across all carve-outs). */
 function logAgentResult(
-  result: { name: string; added: number; updated: number; pruned: number },
+  result: { name: string; added: number; updated: number; pruned: number; changes?: string[] },
   log: Logger,
   options: { verbose: boolean; dryRun: boolean },
 ): void {
@@ -838,12 +846,13 @@ function logAgentResult(
   if (!options.verbose && changes.length === 0) return;
   const summary = changes.length > 0 ? changes.join(", ") : "up to date";
   const icon = options.dryRun ? log.blue("~") : log.green("✓");
-  log.log(`  ${icon} ${result.name} — ${summary}`);
+  const names = result.changes ? ` (${result.changes.join(", ")})` : "";
+  log.log(`  ${icon} ${result.name} — ${summary}${names}`);
 }
 
 /** Carve-out: shared (aggregates per-carve-out results into the final summary). */
 function aggregateAndLogResults(
-  agentResults: Array<{ name: string; added: number; updated: number; pruned: number; error?: string }>,
+  agentResults: Array<Parameters<typeof logAgentResult>[0] & { error?: string }>,
   log: Logger,
   options: { quiet: boolean; verbose: boolean; dryRun: boolean },
 ) {
@@ -926,10 +935,28 @@ async function logSyncSummary(
     `${log.bold(options.dryRun ? "\nWould apply:" : "\nDone.")} ${parts.join(", ")} across ${agentCount} agents.\n`,
   );
 
-  // Warn about user-added servers in agent configs that aren't in agentbrew state
-  if (!options.dryRun) {
-    await logUnmanagedServers(servers, log, options.discover, options.externalNames);
-  }
+  // Warn about user-added servers in agent configs that aren't in agentbrew state.
+  // --discover asked for the list, so print it in a preview and in compact output too.
+  if (options.discover) await logDiscovered(servers, options.externalNames);
+  else if (!options.dryRun) await logUnmanagedServers(servers, log, false, options.externalNames);
+}
+
+async function reportNoServers(
+  log: Logger,
+  discover: boolean,
+  servers: McpServer[],
+  state: { externalMcpServers?: string[] },
+): Promise<void> {
+  log.log("No MCP servers to sync.");
+  if (discover) await logDiscovered(servers, externalServerNames(state));
+}
+
+function logDiscovered(servers: McpServer[], externalNames?: Set<string>): Promise<void> {
+  return logUnmanagedServers(servers, createContext({ quiet: false }).logger, true, externalNames);
+}
+
+function externalServerNames(state: { externalMcpServers?: string[] }): Set<string> | undefined {
+  return state.externalMcpServers?.length ? new Set(state.externalMcpServers) : undefined;
 }
 
 /**
@@ -1350,7 +1377,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // per-agent, so no code path downstream can reintroduce them.
   const { active, quarantined } = partitionQuarantined(allServers);
   if (active.length === 0 && !prune) {
-    if (!quiet) log.log("No MCP servers to sync.");
+    if (!quiet) await reportNoServers(log, discover, allServers, state);
     // The last server can leave state here, so its name is released here too.
     releaseNamesWithoutServers(state, ctx, dryRun);
     throwMemorySyncError(memoryError);
@@ -1436,7 +1463,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   for (const line of ownership.keptLines()) log.warn(line);
 
   if (!quiet) {
-    const externalNames = state.externalMcpServers?.length ? new Set(state.externalMcpServers) : undefined;
+    const externalNames = externalServerNames(state);
     await logSyncSummary(totals, { dryRun, discover, externalNames }, detectedAgents.length, servers, log);
   }
   throwMcpSyncFailures(agentResults, unparsable, memoryError);

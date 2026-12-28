@@ -209,7 +209,8 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
   } else if (!options?.skipGlobalAgentfile) {
     try {
       globalResult = applyAgentfile(globalDir, {
-        quiet: true,
+        // A preview prints what the global Agentfile would change.
+        quiet: !dryRun,
         authoritative: true,
         includeSkillInstallReport: installAgentfileItems,
         dryRun,

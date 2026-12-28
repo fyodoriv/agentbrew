@@ -913,6 +913,12 @@ describe("prepareSync and Agentfile handling", () => {
     );
   });
 
+  it.each([true, false])("lets the global Agentfile print only in a preview, dryRun %s (#3112)", async (dryRun) => {
+    await runSyncWithErrorCollection([{ name: "ok", fn: async () => undefined }], { dryRun });
+    const globalCall = mockApplyAgentfile.mock.calls.find(([dir]) => dir !== process.cwd());
+    expect(globalCall?.[1]).toMatchObject({ quiet: !dryRun });
+  });
+
   it("prunes owned command and agent dirs in the project Agentfile apply", async () => {
     const modules: SyncModule[] = [{ name: "ok", fn: async () => undefined }];
     await runSyncWithErrorCollection(modules);

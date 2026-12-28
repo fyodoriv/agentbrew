@@ -190,10 +190,11 @@ cmd_plan() {
 }
 
 # Backup ids are timestamps, so the glob's sort order is oldest first.
+# A second backup in one second ends in -02, -03. Sort the bare names: a glob
+# with a trailing slash puts "<time>-02/" before "<time>/".
 latest_backup() {
-  local d last=""
-  for d in "$BACKUP_ROOT"/*/; do [ -d "$d" ] && last="$(basename "$d")"; done
-  printf '%s' "$last"
+  local d
+  for d in "$BACKUP_ROOT"/*/; do [ -d "$d" ] && basename "$d"; done | LC_ALL=C sort | tail -n 1
 }
 
 # Each file and folder that the agent definitions name, relative to $HOME. Plain
@@ -306,10 +307,17 @@ restore_link_targets() {
 }
 
 do_backup() {
-  local id dir rel plist existing=() all=() links=0
-  id="$(date +%Y%m%d-%H%M%S)"
-  dir="$BACKUP_ROOT/$id"
-  mkdir -p "$dir" || return 1
+  local id base dir rel plist existing=() all=() links=0 count=1
+  # The backup holds settings that can have tokens: only the user may read it.
+  mkdir -p "$BACKUP_ROOT" && chmod 700 "$BACKUP_ROOT" || return 1
+  base="$(date +%Y%m%d-%H%M%S)"
+  id="$base"
+  # Never write into a backup that is there already.
+  until dir="$BACKUP_ROOT/$id" && mkdir -m 700 "$dir" 2>/dev/null; do
+    [ -e "$dir" ] || return 1
+    count=$((count + 1))
+    id="$base-$(printf '%02d' "$count")"
+  done
   : > "$dir/absent.txt"
   : > "$dir/uncovered.txt"
   while IFS= read -r rel; do all+=("$rel"); done < <(backup_paths)
@@ -411,14 +419,15 @@ do_restore() {
   fi
   while IFS= read -r rel; do
     if [ "$preserve_launcher" = 1 ] && [ "$rel" = .local/bin/agentbrew ]; then continue; fi
-    [ -n "$rel" ] && rm -rf "${HOME:?}/$rel"
+    # A folder can hold files made after the backup: move it, never delete it.
+    [ -z "$rel" ] || set_aside "$rel" "$aside" || return 1
   done < "$dir/present.txt"
   # -P: a parent folder can be a link (~/.claude in a dotfiles repo). Without it
   # tar refuses to write through the link, after the files are already removed.
   (cd "$HOME" && tar ${exclude[@]+"${exclude[@]}"} -xPzf "$dir/files.tar.gz") || return 1
   restore_link_targets "$dir" "$aside" || return 1
   say "  ✓ Restored your settings from backup $id"
-  [ ! -d "$aside" ] || say "  - Files made after the backup were moved to $aside"
+  [ ! -d "$aside" ] || say "  - What the restore replaced, new files included, was moved to $aside"
   RESTORE_COMPLETE=1
   name_uncovered "$dir" || RESTORE_COMPLETE=0
 }

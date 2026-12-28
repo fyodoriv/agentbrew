@@ -8,6 +8,7 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -491,5 +492,51 @@ esac
     expect(readdirSync(join(dotfiles, "commands"))).toEqual(["mine.md"]);
     // The link had no file behind it before the install.
     expect(existsSync(join(dotfiles, "bashrc"))).toBe(false);
+  });
+
+  const backupRoot = (home: string) => join(home, ".local", "state", "agentbrew", "install-backups");
+
+  it("a restore keeps a command added after the backup below set-aside", () => {
+    const { home, run } = sandbox();
+    const commands = join(home, ".claude", "commands");
+    mkdirSync(commands);
+    writeFileSync(join(commands, "mine.md"), "my command\n");
+    expect(run("run", "--yes").status).toBe(0);
+    writeFileSync(join(commands, "added.md"), "added later\n");
+
+    const restored = run("restore");
+    expect(restored.status, restored.stdout + restored.stderr).toBe(0);
+    expect(readdirSync(commands)).toEqual(["mine.md"]);
+    const [backup = ""] = readdirSync(backupRoot(home));
+    const aside = join(backupRoot(home), backup, "set-aside");
+    const [first = ""] = readdirSync(aside);
+    expect(readFileSync(join(aside, first, ".claude", "commands", "added.md"), "utf-8")).toBe("added later\n");
+  });
+
+  it("only the user can read the backup folders, also in a root that exists already", () => {
+    const { home, run } = sandbox();
+    mkdirSync(backupRoot(home), { recursive: true });
+    chmodSync(backupRoot(home), 0o755);
+    expect(run("run", "--yes").status).toBe(0);
+    const folders = [backupRoot(home), ...readdirSync(backupRoot(home)).map((id) => join(backupRoot(home), id))];
+    expect(folders.map((folder) => statSync(folder).mode & 0o777)).toEqual([0o700, 0o700]);
+  });
+
+  it("two backups in one second stay apart, and restore takes the newer one", () => {
+    const { root, home, run } = sandbox();
+    // A clock that stands still for the backup name only.
+    writeFileSync(
+      join(root, "stubs", "date"),
+      `#!/bin/bash\n[ "$*" = "+%Y%m%d-%H%M%S" ] && { echo 20260101-000000; exit 0; }\nexec /bin/date "$@"\n`,
+    );
+    chmodSync(join(root, "stubs", "date"), 0o755);
+    const settings = join(home, ".claude", "settings.json");
+    expect(run("run", "--yes").status).toBe(0);
+    writeFileSync(settings, '{"user":"second"}\n');
+    expect(run("run", "--yes").status).toBe(0);
+
+    expect(readdirSync(backupRoot(home)).sort()).toEqual(["20260101-000000", "20260101-000000-02"]);
+    expect(run("restore").status).toBe(0);
+    expect(readFileSync(settings, "utf-8")).toBe('{"user":"second"}\n');
   });
 });

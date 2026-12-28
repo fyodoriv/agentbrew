@@ -53,8 +53,9 @@ Show the person the output in your own short words:
 The backup holds each file and folder that the agent definitions
 (`src/core/agents.yaml`) name, the shell rc files and agentbrew's own files. For a link it holds the link and the
 content behind it. A
-restore moves files made after the backup into the backup folder; it does not
-delete them. It names each path it does not cover (an override such as
+restore moves what it replaces, files made after the backup included, into the
+backup folder; it does not delete them. Only your user can read the backup
+folders. It names each path it does not cover (an override such as
 `CLAUDE_CONFIG_DIR` can put one outside the home folder).
 
 If the plan lists a missing tool, help install it first, then show the plan

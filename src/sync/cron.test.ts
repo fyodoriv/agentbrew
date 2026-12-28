@@ -25,6 +25,7 @@ vi.mock("../utils.js", () => ({
 vi.mock("./scheduler-paths.js", () => ({
   AUTO_SYNC_INTERVAL_MINUTES: 30,
   AUTO_SYNC_INTERVAL_SECONDS: 1800,
+  buildFixArgs: () => ["/home/user/node/bin/node", "/home/user/agentbrew/dist/cli.js", "fix"],
   getAgentBrewBin: () => "/home/user/.local/bin/agentbrew",
   getLogDir: () => "/tmp/agentbrew-test-logs",
 }));
@@ -107,10 +108,12 @@ describe("installCron", () => {
     expect(input).toContain("fix");
   });
 
-  it("skips installation when the marker is already in the crontab", async () => {
-    mockExecFileSync.mockReturnValue(
-      Buffer.from("*/30 * * * * /home/user/.local/bin/agentbrew fix # agentbrew auto-sync\n"),
-    );
+  it("skips installation when the present entry is current", async () => {
+    mockExecFileSync.mockReturnValue(Buffer.from(""));
+    await installCron();
+    const written = (mockSpawnSync.mock.calls[0]?.[2] as { input?: string })?.input ?? "";
+    mockSpawnSync.mockClear();
+    mockExecFileSync.mockReturnValue(Buffer.from(written));
     await installCron();
     expect(mockSpawnSync).not.toHaveBeenCalled();
   });

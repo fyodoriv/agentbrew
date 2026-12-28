@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import chalk from "chalk";
 import { logSkipped } from "../core/logger.js";
 import { ICON_SUCCESS } from "../ui/output.js";
-import { AUTO_SYNC_INTERVAL_MINUTES, getAgentBrewBin, getLogDir } from "./scheduler-paths.js";
+import { AUTO_SYNC_INTERVAL_MINUTES, buildFixArgs, getLogDir } from "./scheduler-paths.js";
 
 const TASK_NAME = "AgentBrew Auto-Sync";
 
@@ -26,17 +26,14 @@ export async function installTaskScheduler(): Promise<void> {
   const logDir = getLogDir();
   mkdirSync(logDir, { recursive: true });
 
-  if (isTaskSchedulerInstalled()) {
-    console.log(chalk.yellow("Windows Task Scheduler task already installed."));
-    return;
-  }
-
-  const bin = getAgentBrewBin();
+  // Windows does not run a .js file by itself. /F replaces a stale task.
+  const [node, cli, verb] = buildFixArgs();
+  const command = `"${node}" "${cli}" ${verb}`;
   const interval = String(AUTO_SYNC_INTERVAL_MINUTES);
   try {
     execFileSync(
       "schtasks.exe",
-      ["/Create", "/TN", TASK_NAME, "/TR", `"${bin}" fix`, "/SC", "MINUTE", "/MO", interval, "/F"],
+      ["/Create", "/TN", TASK_NAME, "/TR", command, "/SC", "MINUTE", "/MO", interval, "/F"],
       { stdio: "pipe", timeout: 10_000 },
     );
     console.log(`${ICON_SUCCESS} Windows Task Scheduler task installed.`);
@@ -46,7 +43,9 @@ export async function installTaskScheduler(): Promise<void> {
     logSkipped("sync/taskscheduler/log", e);
     console.error(chalk.red("Failed to install Task Scheduler task."));
     console.log(
-      chalk.dim(`  Add manually: schtasks /Create /TN "${TASK_NAME}" /TR "${bin} fix" /SC MINUTE /MO ${interval}`),
+      chalk.dim(
+        `  Add manually: schtasks /Create /TN "${TASK_NAME}" /TR "${command.replaceAll('"', '\\"')}" /SC MINUTE /MO ${interval}`,
+      ),
     );
   }
 }

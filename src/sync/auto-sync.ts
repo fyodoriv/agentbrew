@@ -8,7 +8,7 @@ import { LOCAL_SKILL_DIRECTORY_ORIGIN } from "../agentfile-skill-directories.js"
 import { getSourceCacheDir } from "../catalog/index-source.js";
 import { errorMessage } from "../core/errors.js";
 import { logSkipped } from "../core/logger.js";
-import { userSchedulersTargetThisHome } from "../core/user-scheduler.js";
+import { probeSystemctlUser, userSchedulersTargetThisHome } from "../core/user-scheduler.js";
 import { loadManifest, type Manifest } from "../manifest.js";
 import { activePlugins } from "../plugins/contributions.js";
 import { autoRepairOptedOut } from "../settings.js";
@@ -26,7 +26,14 @@ import {
   uninstallLaunchAgent,
 } from "./launchagent.js";
 import { getAgentBrewBin, getLogDir } from "./scheduler-paths.js";
-import { hasSystemctl, installSystemdTimer, isSystemdTimerInstalled, uninstallSystemdTimer } from "./systemd.js";
+import {
+  hasSystemctl,
+  installSystemdTimer,
+  isSystemdTimerInstalled,
+  removeSystemdUnits,
+  stopSystemdTimer,
+  uninstallSystemdTimer,
+} from "./systemd.js";
 import { installTaskScheduler, isTaskSchedulerInstalled, uninstallTaskScheduler } from "./taskscheduler.js";
 
 export { installCron, isCronInstalled, uninstallCron } from "./cron.js";
@@ -53,6 +60,7 @@ const NOTIFY_TIMEOUT_MS = 5_000;
 const SYNC_TIMEOUT_MS = 600_000;
 const FILE_WRITE_STABILITY_MS = 500;
 const DEBOUNCE_DELAY_MS = 2_000;
+const PROBE_TIMEOUT_MS = 5_000;
 
 /**
  * Trim a log file to the last LOG_KEEP_LINES lines when it exceeds LOG_MAX_BYTES.
@@ -279,6 +287,22 @@ export function activeBackend(): AutoSyncBackend {
   return "none";
 }
 
+/** The systemd timer, or cron when systemd cannot enable it (no user session). Never both. */
+async function installSystemdOrCron(): Promise<void> {
+  if (await installSystemdTimer()) {
+    if (isCronInstalled()) await uninstallCron();
+    return;
+  }
+  if (!hasCrontab()) return;
+  if (!stopSystemdTimer()) {
+    console.error(chalk.yellow("An older systemd timer may still run, so no cron job was installed."));
+    console.log("  In a login session: systemctl --user disable --now agentbrew-check.timer");
+    console.log("  Then: agentbrew auto-sync install");
+    return;
+  }
+  if (await installCron()) removeSystemdUnits();
+}
+
 /** Install the best available auto-sync backend for the current platform. */
 export async function installAutoSync(): Promise<void> {
   if (autoRepairOptedOut()) {
@@ -293,7 +317,7 @@ export async function installAutoSync(): Promise<void> {
       await installLaunchAgent();
       break;
     case "systemd":
-      await installSystemdTimer();
+      await installSystemdOrCron();
       break;
     case "cron":
       await installCron();
@@ -366,12 +390,21 @@ function showLaunchAgentStatus(): void {
 function showSystemdStatus(): void {
   if (process.platform !== "linux" && !isSystemdTimerInstalled()) return;
   if (isSystemdTimerInstalled()) {
-    if (userSchedulersTargetThisHome()) {
-      console.log(`  ${ICON_SUCCESS} systemd timer installed (30-min auto-repair)`);
-    } else {
+    if (!userSchedulersTargetThisHome()) {
       console.log(`  ${chalk.yellow("○")} systemd units written, not enabled: HOME is not your home folder`);
+      return;
     }
-  } else if (process.platform === "linux" && hasSystemctl()) {
+    // The unit file alone proves nothing: ask systemd whether the timer runs.
+    const probe = probeSystemctlUser(["is-active", "agentbrew-check.timer"], PROBE_TIMEOUT_MS);
+    if (probe?.stdout?.trim() === "active") {
+      console.log(`  ${ICON_SUCCESS} systemd timer installed (30-min auto-repair)`);
+      return;
+    }
+    console.error(`  ${chalk.yellow("○")} systemd timer not running`);
+    console.log(chalk.dim("    Start it: systemctl --user enable --now agentbrew-check.timer"));
+    if (hasCrontab())
+      console.log(chalk.dim("    No systemd user session? agentbrew auto-sync install uses cron instead"));
+  } else if (process.platform === "linux" && hasSystemctl() && !isCronInstalled()) {
     console.error(`  ${chalk.dim("○")} systemd timer not installed`);
     console.log(chalk.dim(`    ${installHint()}`));
   }

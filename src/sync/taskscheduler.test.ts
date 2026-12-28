@@ -11,6 +11,7 @@ vi.mock("node:fs", () => ({
 vi.mock("./scheduler-paths.js", () => ({
   AUTO_SYNC_INTERVAL_MINUTES: 30,
   AUTO_SYNC_INTERVAL_SECONDS: 1800,
+  buildFixArgs: () => ["/home/user/node/bin/node", "/home/user/agentbrew/dist/cli.js", "fix"],
   getAgentBrewBin: () => "/home/user/.local/bin/agentbrew",
   getLogDir: () => "/tmp/agentbrew-test-logs",
 }));
@@ -46,29 +47,14 @@ describe("isTaskSchedulerInstalled", () => {
 });
 
 describe("installTaskScheduler", () => {
-  it("skips if already installed", async () => {
-    // First call = isTaskSchedulerInstalled (succeeds)
+  it("creates the task", async () => {
     mockExecFileSync.mockReturnValue(Buffer.from(""));
     await installTaskScheduler();
-    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("already installed"));
-    // Should NOT call schtasks /Create
-    expect(mockExecFileSync).toHaveBeenCalledTimes(1); // only the query
-  });
-
-  it("installs task when not already installed", async () => {
-    // First call = isTaskSchedulerInstalled (fails), second = create (succeeds)
-    mockExecFileSync
-      .mockImplementationOnce(() => {
-        throw new Error("not found");
-      })
-      .mockReturnValueOnce(Buffer.from(""));
-    await installTaskScheduler();
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Task Scheduler task installed"));
-    expect(mockExecFileSync).toHaveBeenCalledTimes(2);
+    expect(mockExecFileSync).toHaveBeenCalledTimes(1);
   });
 
   it("shows error with manual command when create fails", async () => {
-    // First call = isTaskSchedulerInstalled (fails), second = create (fails)
     mockExecFileSync.mockImplementation(() => {
       throw new Error("access denied");
     });

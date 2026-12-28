@@ -127,13 +127,20 @@ check_command 0 "git -C '$scratch' add fixtures/"
 check_command 2 "git -C '$scratch' commit -am test"
 check_command 2 "git -C '$outside' add -A"
 check_command 2 "git -C '$TMPDIR' add ."
-pad="$fixture" check_command 0 "git -C '$outside' add --all"
+session="$fixture/session/scratchpad"
+git init -q "$session/repo" || exit 1
+pad="$session" check_command 0 "git -C '$session/repo' add --all"
+pad="$session" check_command 2 "git -C '$outside' add ."
+git -C "$session/repo" remote add origin https://github.example.com/sample.git || exit 1
+pad="$session" check_command 2 "git -C '$session/repo' add -A"
 ln -s "$outside" "$TMPDIR/link" || exit 1
 check_command 2 "git -C '$TMPDIR/link' add ."
 check_command 2 "git -C '$scratch' add -u"
 pushd "$scratch" >/dev/null || exit 1
 check_command 0 'git add .'
 check_command 2 "cd '$outside' && git add ."
+check_command 2 "git --git-dir='$outside/.git' add ."
+check_command 2 "git --git-dir '$outside/.git' add -A"
 check_command 2 "git --work-tree='$outside' add -A"
 popd >/dev/null || exit 1
 git -C "$scratch" remote add origin https://github.example.com/sample.git || exit 1

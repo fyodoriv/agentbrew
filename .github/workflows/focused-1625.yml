@@ -14,12 +14,15 @@ jobs:
       - run: bash hooks/checks/goal-wait-needs-background.test.sh
         if: always()
       - name: Check mutations in temporary copies
-        if: always()
         run: |
+          baseline=$(mktemp -d)
+          cp -R hooks "$baseline/"
+          bash "$baseline/hooks/checks/goal-wait-needs-background.test.sh"
+          bash "$baseline/hooks/lib/background-launches.test.sh"
           probe() {
             local dir
             dir=$(mktemp -d)
-            cp -R hooks "$dir/"
+            cp -R "$baseline/hooks" "$dir/"
             sed -i "$2" "$dir/hooks/$1"
             if bash "$dir/hooks/$3"; then echo "Survived $2"; exit 1; fi
             echo "Caught $2"

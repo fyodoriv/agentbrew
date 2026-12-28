@@ -982,8 +982,11 @@ such as "no checks are still running". A separate wait in the same reply
 `/goal` check holds off only while background work runs, so the block tells the
 agent to start one bounded background `sleep` that never calls GitHub. It blocks
 once per wait (`<session_id>.waitblocks`). A running background launch
-clears the count. A launch is finished when a task notice names it (in a `user`,
-`attachment` or `queue-operation` row), when TaskStop or KillShell stopped it, or
+clears the count for that wait. When the hook reads an old single-number
+counter, it saves the launch count even when it allows the Stop. The next
+launch starts a fresh wait and the old blocks still count toward the session
+limit of six. A launch is finished when a task notice names it (in a `user`,
+`attachment` or `queue-operation` row), when TaskStop, KillShell or KillBash stopped it, or
 after `RUN_GOAL_WAIT_MAX_AGE` seconds (default 7200) with neither. Bypass: `HOOK_BYPASS_GOAL_WAIT_NEEDS_BACKGROUND=1`.
 
 For closeout, `goal-retro-before-stop` reads only the latest `Goal result:`

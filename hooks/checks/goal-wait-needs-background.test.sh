@@ -307,12 +307,9 @@ expect "an old counter at the limit still allows" 0 "$(run s15 "$OLDC")"
 # A migrated block also counts toward the session limit.
 printf '1\n' >"$RUN_GOAL_STATE_DIR/s15.waitblocks"
 expect "the old block covers the current wait" 0 "$(run s15 "$OLDC")"
-# A running launch writes the migrated total before the next wait.
-bg_launch "$OLDC" tu_next1
-say "$OLDC" "Waiting on CI."
-expect "running launch migrates the old counter" 0 "$(run s15 "$OLDC")"
+expect "save the legacy launch count on allow" "1 1 1 0" "$(cat "$RUN_GOAL_STATE_DIR/s15.waitblocks")"
 for i in 1 2 3 4 5 6; do
-  if [ "$i" != 1 ]; then bg_launch "$OLDC" "tu_next$i"; fi
+  bg_launch "$OLDC" "tu_next$i"
   bg_done "$OLDC" "tu_next$i"
   say "$OLDC" "Waiting on CI."
   expected=2

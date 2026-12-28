@@ -1428,7 +1428,9 @@ Both check the command a launcher starts, including `heavy-run --no-pause npm ru
 If you chain commands, set a limit on each suite. A flag on the first
 command does not stop failures in the next one.
 
-A background CI watcher can have a longer limit than the tool timeout. The
+The hook adds the time limits of CI watchers that run in sequence. For
+watchers in a pipeline or separate background jobs, it uses the longest
+wait. The combined wait can exceed the background tool timeout. The
 hook then raises `timeout` in the tool input (`updatedInput`). It blocks a
 watcher limit over 7200 seconds, the longest tool timeout, and a limit from a
 variable or a command, which it cannot read.

@@ -219,7 +219,11 @@ for watcher_call in \
 done
 check "quoted watcher uses its own limit" 0 'sh "hooks/lib/ci-watch-fail-fast.sh" --timeout=600 1373' true
 check "watcher respects a short wrapper with options" 0 "timeout -k 10 600 $W 1373" true
-check_raised "a short first watcher does not limit the second" 2700000 "timeout 600 $W 1373 && $W 1374"
+check_raised "redirected watchers still run in sequence" 5400000 "$W 1373 2>&1 && $W 1374"
+check_raised "piped watchers overlap" 2700000 "$W 1373 | $W 1374"
+check_raised "detached watchers overlap" 2700000 "$W 1373 & $W 1374"
+check_raised "separate waits add their own limits" 3000000 "$W 1373 --timeout 1200; $W 1374 --timeout 1800"
+check_raised "a short first watcher adds only its own limit" 3300000 "timeout 600 $W 1373 && $W 1374"
 check "a timeout around a file read is allowed" 0 "timeout 3600 cat hooks/lib/ci-watch-fail-fast.sh" true
 check "watcher name in an echo with an option is allowed" 0 'echo "hooks/lib/ci-watch-fail-fast.sh" --timeout 3600' true
 check "watcher name in another tool argument is allowed" 0 'some-tool hooks/lib/ci-watch-fail-fast.sh --timeout=3600' true

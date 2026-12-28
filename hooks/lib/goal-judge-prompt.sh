@@ -129,18 +129,15 @@ read -r OFF _ <<<"$(printf '%s\n' "$NAME" | cksum)"
 ROLE="${ROLES[$(((POS + OFF) % 3))]}"
 PATHS="${LISTS#*$'\036'}"
 PATHS="${PATHS#$'\n'}"
-# The judged paths can grow but never shrink during a goal: the first prompt
-# after the /goal hook writes the owner file saves them next to it
-# (goal-scoped state file). Each later prompt re-reads the contract line and
-# appends its new paths to that file, so evidence added between rounds
-# reaches the judges, while a path removed from the contract stays judged.
-# goal-state.sh and goal-overseer-prompt.sh build the same list. With no
-# owner file, the contract line is used.
+# The first prompt freezes the list even without an owner file. The goal
+# start hook clears it on a new goal. Later prompts can only add paths.
 PATHS_FILE="${CONTRACT%.contract.md}.paths"
-if [ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ]; then
+if [ "$PATHS_FILE" != "$CONTRACT" ]; then
   contract_paths="$PATHS"
+  saved=""
   if [ -s "$PATHS_FILE" ] && [ ! "$OWNER_FILE" -nt "$PATHS_FILE" ]; then
-    PATHS="$(printf '%s\n%s\n' "$(<"$PATHS_FILE")" "$PATHS" | awk 'NF && !seen[$0]++')"
+    saved="$(<"$PATHS_FILE")"
+    PATHS="$(printf '%s\n%s\n' "$saved" "$PATHS" | awk 'NF && !seen[$0]++')"
     if [ "$PATHS" != "$contract_paths" ]; then
       printf 'goal-judge-prompt: using frozen judged paths from %s\n' "$PATHS_FILE" >&2
     fi
@@ -148,9 +145,13 @@ if [ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ]; then
   if [ ! -s "$PATHS_FILE" ]; then
     sed 's/^- //' <<<"$PATHS" | perl "$LIB/goal-bash-scope.pl" prompt "${CONTRACT%.contract.md}.gitbase" 2>/dev/null || true
   fi
-  saved=""
-  [ ! -f "$PATHS_FILE" ] || { saved="$(<"$PATHS_FILE")"; } 2>/dev/null
-  [ -z "$PATHS" ] || [ "$PATHS" = "$saved" ] || printf '%s\n' "$PATHS" >"$PATHS_FILE" 2>/dev/null || true
+  if [ -n "$PATHS" ] && [ "$PATHS" != "$saved" ]; then
+    printf '%s\n' "$PATHS" >"$PATHS_FILE.tmp.$$" && mv -f "$PATHS_FILE.tmp.$$" "$PATHS_FILE" || {
+      rm -f "$PATHS_FILE.tmp.$$"
+      printf 'goal-judge-prompt: cannot save judged paths to %s\n' "$PATHS_FILE" >&2
+      exit 2
+    }
+  fi
 fi
 
 # Warn only for explicit, disjoint kinds. Keep stderr out of the signed prompt.
@@ -199,7 +200,9 @@ Rules:
 - When your score is under $MIN, end the report (before the verdict block) with a section headed "Path to $MIN:". List every fix that would raise your score to at least $MIN, numbered, each with the check that proves it: a command and the output it must show. This is a promise to the runner, so it must not be a guess: if every item is fixed, its check shows it, and nothing you already passed regresses, you score at least $MIN next round. Next round, add a new deduction only for a regression or for code that changed since, and say which.
 - Budget: finish within 10 minutes and about 20 tool calls; send your report by minute 8. Time limits are hard: run every command as \`timeout 120 <command>\`, never start background jobs, monitors, or sleeps, and never wait for one. A check that needs longer is unverified: name it and the command that would settle it.
 - Run tests through the repo's test wrapper. Never pipe a test command through tail because it hides the exit code.
-- Do not re-run a long test suite. Use the runner's recorded result in the judged paths (command, exit code, last lines); spot-check it with the narrowest test that shows the defect.
+- Do not re-run a long test suite. Spot-check the result with the narrowest test that shows the defect.
+- For suites over 2 minutes, use judge-evidence.md in the judged paths only when commit=<sha> matches git rev-parse HEAD. Check the command, exit code and last lines. If the file or commit is missing or the commit differs, run the smallest relevant check again. Mark anything it cannot establish unverified.
+- On a Mac without timeout, use gtimeout 120 <command> or perl -e 'alarm 120; exec @ARGV or die' -- <command>.
 - An overseer agent reviews your report after you: report only defects you reproduced, in scope of the owner request and the contract.
 
 Judged paths:

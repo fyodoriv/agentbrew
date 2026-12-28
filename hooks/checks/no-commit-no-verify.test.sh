@@ -93,6 +93,15 @@ check_command 0 'git commit --amend -- -n --no-verify'
 check_command 0 'git -c core.hooksPath=other status && git commit -m ok && echo -n'
 check_command 0 'git push --no-verify'
 
+# Heredoc text that is only stored is data; text for a shell is still checked.
+check_command 0 $'cat > notes.md <<\'EOF\'\ngit commit --no-verify\nEOF'
+check_command 0 $'git commit -F - <<\'EOF\'\nfix: notes\n\ngit commit --no-verify\nEOF'
+check_command 0 $'git commit -m "$(cat <<\'EOF\'\nfix: never chain "x; git commit --no-verify; y"\nEOF\n)"'
+check_command 2 $'bash <<\'EOF\'\ngit commit --no-verify\nEOF'
+check_command 2 $'cat <<EOF | bash\ngit commit --no-verify\nEOF'
+check_command 2 $'cat <<EOF\n$(git commit --no-verify)\nEOF'
+check_command 2 $'cat > notes.md <<\'EOF\'\ntext\nEOF\ngit commit --no-verify'
+
 # Report
 echo ""
 echo "no-commit-no-verify.sh: $PASS passed, $FAIL failed"

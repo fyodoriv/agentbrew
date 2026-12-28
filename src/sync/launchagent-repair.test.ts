@@ -10,12 +10,10 @@ vi.mock("../utils.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../utils.js")>()),
   expandHome: vi.fn((p: string) => p.replace("~", "/home/user")),
 }));
+const plists = vi.hoisted(() => ["mcp-memory", "competitor-watch"]);
 vi.mock("../drift-checks/launchagent-path.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../drift-checks/launchagent-path.js")>()),
-  listAgentbrewLaunchAgentPlists: () => [
-    "/home/user/Library/LaunchAgents/com.agentbrew.mcp-memory.plist",
-    "/home/user/Library/LaunchAgents/com.agentbrew.competitor-watch.plist",
-  ],
+  listAgentbrewLaunchAgentPlists: () => plists.map((n) => `/home/user/Library/LaunchAgents/com.agentbrew.${n}.plist`),
 }));
 vi.mock("./scheduler-paths.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./scheduler-paths.js")>()),
@@ -39,6 +37,7 @@ afterAll(() => Object.defineProperty(process, "platform", { value: realPlatform 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  plists.splice(0, plists.length, "mcp-memory", "competitor-watch");
   Object.defineProperty(process, "platform", { value: "darwin" });
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -67,8 +66,33 @@ describe("repairAgentbrewLaunchAgentPaths", () => {
     const lines = vi.mocked(console.log).mock.calls.join("\n");
     expect(repaired).toEqual({
       repaired: 0,
-      failed: ["/home/user/Library/LaunchAgents/com.agentbrew.competitor-watch.plist"],
+      failed: [
+        {
+          plist: "/home/user/Library/LaunchAgents/com.agentbrew.competitor-watch.plist",
+          reason: expect.stringContaining(
+            'launchctl load "/home/user/Library/LaunchAgents/com.agentbrew.competitor-watch.plist"',
+          ),
+        },
+      ],
     });
     expect(lines).not.toContain("Repaired environment");
+  });
+
+  it("keeps an earlier load failure when a later plist cannot be written", async () => {
+    plists.splice(0, plists.length, "first", "second");
+    vi.mocked(runLaunchctl).mockImplementation((args) => {
+      if (args[0] === "load") throw new Error("refused");
+      return "";
+    });
+    vi.mocked(writeFileAtomicSync).mockImplementation((path) => {
+      if (String(path).includes("second")) throw new Error("read-only folder");
+    });
+
+    const result = await repairAgentbrewLaunchAgentPaths();
+
+    expect(result.failed).toEqual([
+      { plist: expect.stringContaining("com.agentbrew.first"), reason: expect.stringContaining("launchctl load") },
+      { plist: expect.stringContaining("com.agentbrew.second"), reason: expect.stringContaining("read-only folder") },
+    ]);
   });
 });

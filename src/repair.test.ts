@@ -369,7 +369,8 @@ describe("fix", () => {
       const item = { agent: "launchagent", type: "launchagent", detail: `${plist}: PATH missing node` } as const;
       mockCollectDrift.mockReturnValueOnce([item]);
       vi.mocked(checkLaunchAgentPathDrift).mockReturnValueOnce([item]);
-      vi.mocked(repairAgentbrewLaunchAgentPaths).mockResolvedValueOnce({ repaired: 0, failed: [plist] });
+      const failed = [{ plist, reason: `did not load. Run: launchctl load "${plist}"` }];
+      vi.mocked(repairAgentbrewLaunchAgentPaths).mockResolvedValueOnce({ repaired: 0, failed });
       process.exitCode = undefined;
 
       await fix();

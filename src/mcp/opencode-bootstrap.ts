@@ -298,12 +298,14 @@ function writeOllamaLaunchdPlist(env: Record<string, string>): string {
   return plistPath;
 }
 
-/** True when the listener on the Ollama port is the process of our launchd job. */
-function agentbrewLauncherOwnsServer(): boolean {
+function agentbrewLauncherPid(): string {
   const jobs = probeLaunchctl(["list"], 5_000)?.stdout ?? "";
   const job = jobs.split("\n").find((line) => line.trim().split(/\s+/).at(-1) === AGENTBREW_OLLAMA_LABEL);
-  const pid = job?.trim().split(/\s+/)[0] ?? "";
-  return probeLocalOllama()?.listening.has(pid) ?? false;
+  return job?.trim().split(/\s+/)[0] ?? "";
+}
+
+function agentbrewLauncherOwnsServer(): boolean {
+  return probeLocalOllama()?.listening.has(agentbrewLauncherPid()) ?? false;
 }
 
 /** True when the installed launcher differs from the one these settings produce. */
@@ -444,7 +446,13 @@ function checkLocalOllamaReadiness(): "available" | "reuse" | "invalid" {
   const pids = processes ? new Set([...processes.listening, ...processes.serving]) : new Set();
   if (!processes || pids.size > 1) {
     const reason = processes ? `found ${pids.size} competing processes` : "process ownership could not be checked";
-    console.error(`  Ollama readiness failed at ${OLLAMA_URL}: ${reason}. Existing services were left running.`);
+    const pid = processes ? agentbrewLauncherPid() : "";
+    const owner = pids.has(pid)
+      ? ` ${AGENTBREW_OLLAMA_LABEL} manages PID ${pid}.`
+      : ` No process was verified as managed by ${AGENTBREW_OLLAMA_LABEL}.`;
+    console.error(
+      `  Ollama readiness failed at ${OLLAMA_URL}: ${reason}.${owner} Existing services were left running.`,
+    );
     process.exitCode = 1;
     return "invalid";
   }

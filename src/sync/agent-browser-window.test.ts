@@ -62,7 +62,7 @@ async function fakeBrowser(product: string, { pages = PAGES, noWindow = false, r
     socket.write(
       `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
     );
-    socket.on("data", (chunk) => {
+    socket.on("data", (chunk: Buffer) => {
       if (((chunk[0] ?? 0) & 15) !== 1) return socket.destroy();
       const { id, method, params } = unframe(chunk);
       calls.push({ method, params });

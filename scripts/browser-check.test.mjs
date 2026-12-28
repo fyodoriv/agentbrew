@@ -64,16 +64,29 @@ function documentReply(method, params, socket, scenario) {
   return {};
 }
 
-// The page navigated by itself, so the browser refuses the reload of the old load.
+// The browser refuses the reload of the old load: the page navigated by itself, or ("refused") it did not.
 function refusedReload(socket, raw, scenario) {
   const { id, method, params, sessionId } = JSON.parse(raw);
-  if (scenario !== "moved" || method !== "Page.reload" || params.loaderId !== "doc") return false;
-  for (const data of [{ frameId: "main", name: "init" }, { name: "load" }, { name: "networkIdle" }]) {
-    const lifecycle = { sessionId, method: "Page.lifecycleEvent", params: { ...data, loaderId: "self" } };
-    socket.send(JSON.stringify(lifecycle));
-  }
-  socket.send(JSON.stringify({ sessionId, id, error: { message: "loader changed" } }));
+  if (!/^(moved|refused)/.test(scenario) || method !== "Page.reload" || params.loaderId !== "doc") return false;
+  const lifecycle = (data) => {
+    const message = { sessionId, method: "Page.lifecycleEvent", params: { ...data, loaderId: "self" } };
+    socket.send(JSON.stringify(message));
+  };
+  const loaded = () => {
+    lifecycle({ name: "load" });
+    lifecycle({ name: "networkIdle" });
+  };
+  if (scenario !== "refused") lifecycle({ frameId: "main", name: "init" });
+  if (scenario === "moved") loaded();
+  if (scenario === "moved-slow") setTimeout(loaded, slowLoadMs);
+  socket.send(JSON.stringify({ sessionId, id, error: { message: "reload refused" } }));
   return true;
+}
+
+// "slow": both loads of the page. "moved-slow": the reload of the load that the page started.
+function slowReply(raw, scenario) {
+  if (scenario === "slow") return /"Page\.(navigate|reload)"/.test(raw);
+  return scenario === "moved-slow" && raw.includes('"loaderId":"self"');
 }
 
 function reply(socket, raw, calls, scenario) {
@@ -114,7 +127,7 @@ function reply(socket, raw, calls, scenario) {
   send({ id, result });
 }
 
-// A slow page: each of its two loads takes more than half of one load limit.
+// A slow load takes two thirds of one load limit.
 const slowLoadMs = 1000;
 // Shortens the limits of the script 20 times, so that the test does not take a minute.
 const shortLimits = `data:text/javascript,
@@ -140,7 +153,7 @@ async function probe(t, scenario, ...args) {
   const calls = [];
   sockets.on("connection", (socket) =>
     socket.on("message", (raw) => {
-      if (scenario === "slow" && /"Page\.(navigate|reload)"/.test(raw))
+      if (slowReply(String(raw), scenario))
         setTimeout(() => reply(socket, raw, calls, scenario), slowLoadMs);
       else reply(socket, raw, calls, scenario);
       if (scenario === "cancel" && calls.at(-1) === "Runtime.evaluate") child.kill("SIGINT");
@@ -148,7 +161,7 @@ async function probe(t, scenario, ...args) {
   );
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  const node = scenario === "slow" ? ["--import", shortLimits] : [];
+  const node = scenario.endsWith("slow") ? ["--import", shortLimits] : [];
   const argv = [...node, script, String(server.address().port), url, ...args];
   const child = spawn(process.execPath, argv, { timeout: 8000 });
   let output = "";
@@ -198,6 +211,15 @@ test("retries the reload once when the page navigated by itself", async (t) => {
   const { code, calls, output } = await probe(t, "moved");
   assert.equal(code, 0, output);
   assert.equal(calls.filter((x) => x === "Page.reload").length, 2);
+});
+test("the reload has its own limit after a slow self-navigation", async (t) => {
+  const { code, output } = await probe(t, "moved-slow");
+  assert.equal(code, 0, output);
+});
+test("a refused reload of an unchanged page ends the check at once", async (t) => {
+  const { code, calls } = await probe(t, "refused");
+  assert.equal(code, 2);
+  assert.equal(calls.filter((x) => x === "Page.reload").length, 1);
 });
 test("cancelled requests are harmless", async (t) => {
   assert.equal((await probe(t, "cancelled")).code, 0);

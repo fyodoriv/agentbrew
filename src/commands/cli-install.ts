@@ -6,6 +6,7 @@ import { install, refuseLocalInstall } from "../catalog/install.js";
 import { isLocalFolderPath, isNpxScopedPackage, isSourceRepoPath } from "../cli-helpers.js";
 import { cliMissingArg } from "../core/cli-error.js";
 import { redactUrlCredentials } from "../core/redact-url.js";
+import { literalSensitiveHeaders } from "../core/secret-detector.js";
 import type { DriftItem } from "../drift.js";
 import { syncRules } from "../sync/rules-sync.js";
 import { autoSync } from "../sync-runner.js";
@@ -98,6 +99,22 @@ function globalOnlyRoute(name: string | undefined, options: InstallOptions): str
   return undefined;
 }
 
+/** A project Agentfile is often committed, so it takes `${NAME}` references only. */
+function refuseLiteralHeaders(headers: Record<string, string>): boolean {
+  const names = literalSensitiveHeaders(headers);
+  if (names.length === 0) return false;
+  for (const name of names) {
+    console.error(
+      chalk.red(
+        `Cannot write header ${name} to a project Agentfile: it holds a literal value. ` +
+          `Pass ${name}=\${NAME} and set NAME in your environment.`,
+      ),
+    );
+  }
+  process.exitCode = 1;
+  return true;
+}
+
 /** Handle `install <name> -- <command> [args...]` syntax. Returns true if handled. */
 async function handleDashDashInstall(name: string | undefined, options: InstallOptions): Promise<boolean> {
   const dashDashIdx = process.argv.indexOf("--");
@@ -114,14 +131,9 @@ async function handleDashDashInstall(name: string | undefined, options: InstallO
   const headers = options.headers ? parseKeyValuePairs(options.headers) : {};
   const { addMcpServer } = await import("../sync/mcp-sync-commands.js");
   if (isLocalInstall(options)) {
-    installToProject(process.cwd(), {
-      name,
-      command: serverCommand,
-      args: serverArgs,
-      env,
-      source: "user",
-      url: options.url,
-    });
+    if (refuseLiteralHeaders(headers)) return true;
+    const server = { name, command: serverCommand, args: serverArgs, env, url: options.url, headers };
+    installToProject(process.cwd(), { ...server, source: "user" }, { replace: true });
     return true;
   }
   await addMcpServer(name, serverCommand, serverArgs, env, {
@@ -130,8 +142,8 @@ async function handleDashDashInstall(name: string | undefined, options: InstallO
   });
   addToAgentfile(
     globalAgentfileDir(),
-    { name, command: serverCommand, args: serverArgs, env, source: "user" },
-    { create: true },
+    { name, command: serverCommand, args: serverArgs, env, url: options.url, headers, source: "user" },
+    { create: true, replace: true },
   );
   await autoSync();
   return true;
@@ -147,13 +159,11 @@ async function handleNpxShorthand(name: string, options: InstallOptions): Promis
     return true;
   }
   if (isLocalInstall(options)) {
-    installToProject(process.cwd(), {
-      name: shortName,
-      command: "npx",
-      args: ["-y", name],
-      env: {},
-      source: "user",
-    });
+    installToProject(
+      process.cwd(),
+      { name: shortName, command: "npx", args: ["-y", name], env: {}, source: "user" },
+      { replace: true },
+    );
     return true;
   }
   const { addMcpServer } = await import("../sync/mcp-sync-commands.js");
@@ -161,7 +171,7 @@ async function handleNpxShorthand(name: string, options: InstallOptions): Promis
   addToAgentfile(
     globalAgentfileDir(),
     { name: shortName, command: "npx", args: ["-y", name], env: {}, source: "user" },
-    { create: true },
+    { create: true, replace: true },
   );
   await autoSync();
   return true;
@@ -244,8 +254,8 @@ async function executeLegacyInstall(name: string, options: InstallOptions, allAr
   await addMcpServer(name, options.command ?? "", allArgs, env, { url: options.url, headers });
   addToAgentfile(
     globalAgentfileDir(),
-    { name, command: options.command ?? "", args: allArgs, env, source: "user", url: options.url },
-    { create: true },
+    { name, command: options.command ?? "", args: allArgs, env, url: options.url, headers, source: "user" },
+    { create: true, replace: true },
   );
   await autoSync();
 }

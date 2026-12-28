@@ -1,0 +1,149 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { createStateManager } from "./core/state-manager.js";
+import { defaultState, getStatePath, stateModuleDiskIO } from "./state.js";
+import type { Source } from "./types.js";
+
+const CLI_SPAWN_TIMEOUT_MS = 15_000;
+const CLI_TEST_TIMEOUT_MS = CLI_SPAWN_TIMEOUT_MS + 5_000;
+
+function source(url: string): Source {
+  return { url, type: "local", addedAt: "2026-01-01", skillsInstalled: [], availableItems: [] };
+}
+
+it("keeps additions and removals while a pull updates source metadata", () => {
+  stateModuleDiskIO.write({ ...defaultState(), sources: [source("/one"), source("/removed")] });
+  const pull = createStateManager(stateModuleDiskIO);
+  const snapshot = pull.load()!;
+  createStateManager(stateModuleDiskIO).update((state) => {
+    state.sources = [{ ...source("/one"), skillsInstalled: ["example"] }, source("/added")];
+  });
+  for (const entry of snapshot.sources!) entry.indexedAt = "2026-02-01";
+  pull.save(snapshot);
+  expect(stateModuleDiskIO.read()?.sources).toEqual([
+    { ...source("/one"), skillsInstalled: ["example"], indexedAt: "2026-02-01" },
+    source("/added"),
+  ]);
+});
+
+it("merges named agents without restoring removed entries", () => {
+  const agent = (name: string) => ({ name, detected: false, skillsDir: "/skills" });
+  stateModuleDiskIO.write({ ...defaultState(), agents: [agent("one"), agent("old")] });
+  const manager = createStateManager(stateModuleDiskIO);
+  const snapshot = manager.load()!;
+  snapshot.agents[0].detected = true;
+  stateModuleDiskIO.write({ ...defaultState(), agents: [agent("one"), agent("new")] });
+  manager.save(snapshot);
+  expect(stateModuleDiskIO.read()?.agents).toEqual([{ ...agent("one"), detected: true }, agent("new")]);
+});
+
+it("keeps separate directory registrations from different Agentfiles", () => {
+  const dir = { label: "tools", path: "/tools", origin: "agentfile" };
+  stateModuleDiskIO.write(defaultState());
+  const manager = createStateManager(stateModuleDiskIO);
+  const snapshot = manager.load()!;
+  snapshot.skillSourceDirs = [{ ...dir, agentfile: "/one" }];
+  stateModuleDiskIO.write({ ...defaultState(), skillSourceDirs: [{ ...dir, agentfile: "/two" }] });
+  manager.save(snapshot);
+  expect(stateModuleDiskIO.read()?.skillSourceDirs?.map((entry) => entry.agentfile)).toEqual(["/one", "/two"]);
+});
+
+it("keeps the first writer's settings if the file appeared after load", () => {
+  rmSync(getStatePath(), { force: true });
+  const manager = createStateManager(stateModuleDiskIO);
+  expect(manager.load()).toBeUndefined();
+  stateModuleDiskIO.write({ ...defaultState(), sources: [source("/first")] });
+  manager.save({ ...defaultState(), sources: [source("/second")] });
+  expect(stateModuleDiskIO.read()?.sources).toEqual(expect.arrayContaining([source("/first"), source("/second")]));
+});
+
+it("saves everything when the file was removed after the load", () => {
+  stateModuleDiskIO.write({ ...defaultState(), sources: [source("/one")] });
+  const manager = createStateManager(stateModuleDiskIO);
+  const snapshot = manager.load()!;
+  rmSync(getStatePath());
+  snapshot.catalogVersion = "2";
+  expect(manager.save(snapshot)).toBeUndefined();
+  expect(stateModuleDiskIO.read()).toMatchObject({ sources: [source("/one")], catalogVersion: "2" });
+});
+
+it("preserves concurrent edits on a direct retry after a rejected write", () => {
+  stateModuleDiskIO.write(defaultState());
+  const write = vi.fn(stateModuleDiskIO.write).mockReturnValueOnce(false);
+  const manager = createStateManager({ ...stateModuleDiskIO, write });
+  const snapshot = manager.load()!;
+  snapshot.catalogVersion = "2";
+  expect(manager.save(snapshot)).toBe(false);
+  stateModuleDiskIO.write({ ...defaultState(), declinedMcpServers: ["example"] });
+  manager.save(snapshot);
+  expect(stateModuleDiskIO.read()).toMatchObject({ declinedMcpServers: ["example"], catalogVersion: "2" });
+});
+
+it("saves on Windows without a Unix descriptor lock", () => {
+  const platform = process.platform;
+  try {
+    Object.defineProperty(process, "platform", { value: "win32" });
+    expect(stateModuleDiskIO.write(defaultState())).toBeUndefined();
+    expect(stateModuleDiskIO.read()).toEqual(defaultState());
+  } finally {
+    Object.defineProperty(process, "platform", { value: platform });
+  }
+});
+
+it("keeps an intervening edit when a slow writer saves its own changes twice", () => {
+  const slow = createStateManager(stateModuleDiskIO);
+  const other = createStateManager(stateModuleDiskIO);
+  stateModuleDiskIO.write({ ...defaultState(), agentfileSkills: ["old"] });
+  const snapshot = slow.load()!;
+  other.update((state) => {
+    state.declinedMcpServers = ["example"];
+  });
+  delete snapshot.agentfileSkills;
+  slow.save(snapshot);
+  expect(snapshot.declinedMcpServers).toEqual(["example"]);
+  other.update((state) => {
+    delete state.declinedMcpServers;
+    state.externalMcpServers = ["second"];
+  });
+  snapshot.catalogVersion = "2.0.0";
+  slow.save(snapshot);
+  const saved = stateModuleDiskIO.read();
+  expect(saved).toMatchObject({ externalMcpServers: ["second"], catalogVersion: "2.0.0" });
+  expect(saved).not.toHaveProperty("declinedMcpServers");
+  expect(saved).not.toHaveProperty("agentfileSkills");
+});
+
+it.each([["status", "--ci"], ["status"], ["init", "--skip-install", "--skip-sync"]])(
+  "names the required helper and installation command in %s %s",
+  (...args) => {
+    const home = mkdtempSync(join(homedir(), "status-"));
+    const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", ...args], {
+      env: { HOME: home, PATH: home, AGENTBREW_EVENTS: "0", DO_NOT_TRACK: "1" },
+      encoding: "utf8",
+      timeout: CLI_SPAWN_TIMEOUT_MS,
+    });
+    expect(result.error).toBeUndefined();
+    if (args.includes("--ci")) expect(result.status).toBe(1);
+    expect(result.stdout + result.stderr).toContain("brew install jq");
+  },
+  CLI_TEST_TIMEOUT_MS,
+);
+
+it.each([
+  ["selectors-pure", "PreToolUse", 2],
+  ["verify-before-completion", "Stop", 0],
+  ["goal-set-loads-run-goal", "UserPromptSubmit", 0],
+] as const)("reports missing jq once for %s on %s", (script, event, expected) => {
+  const home = mkdtempSync(join(homedir(), "hook-"));
+  symlinkSync("/usr/bin/dirname", join(home, "dirname"));
+  const result = spawnSync("/bin/bash", [`hooks/checks/${script}.sh`], {
+    env: { HOME: home, PATH: home },
+    encoding: "utf8",
+    input: JSON.stringify({ hook_event_name: event }),
+  });
+  expect(result.status).toBe(expected);
+  expect(result.stderr.match(/brew install jq/g)).toHaveLength(1);
+});

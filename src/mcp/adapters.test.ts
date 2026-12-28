@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MEMORY_MANAGED_SERVER_NAME, MEMORY_MANAGED_SOURCE, MEMORY_MCP_URL } from "../memory/constants.js";
 import { syncWithAdapter } from "../sync/mcp-sync.js";
 import type { McpServer } from "../types.js";
+import { parseJsonc } from "../utils.js";
 import { getAdapter, JsonAdapter, OpenCodeAdapter } from "./adapters.js";
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -100,7 +101,9 @@ describe("JsonAdapter", () => {
 
       adapter.writeEntries(configPath, { srv: { command: "node" } }, "mcpServers");
 
-      expect(JSON.parse(readFileSync(configPath, "utf-8")).otherKey).toBe("keep-me");
+      const written = readFileSync(configPath, "utf-8");
+      expect(written).toContain("// user note");
+      expect(parseJsonc<{ otherKey: string }>(written).otherKey).toBe("keep-me");
     });
 
     it("never rewrites a file with a JSON syntax error", () => {

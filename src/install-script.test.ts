@@ -1,7 +1,19 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import yaml from "js-yaml";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -9,7 +21,7 @@ const SCRIPT = join(import.meta.dirname, "..", "scripts", "install.sh");
 const roots: string[] = [];
 
 /** Temp HOME with existing agent settings, plus stub CLI and launchctl. */
-function sandbox(failOn?: "init" | "lint" | "status --ci" | "config set claudePermissions keep") {
+function sandbox(failOn?: "init" | "lint" | "status --ci" | "config set claudePermissions keep", onInit = "") {
   const root = mkdtempSync(join(tmpdir(), "agentbrew-install-"));
   roots.push(root);
   const home = join(root, "home");
@@ -36,6 +48,7 @@ if [ "$1" = init ]; then
   echo state > "$HOME/.config/agentbrew/state.yaml"
   echo plist > "$HOME/Library/LaunchAgents/com.agentbrew.check.plist"
   echo 'source hook' >> "$HOME/.zshrc"
+  ${onInit || ":"}
 fi
 [ "$1" = "${failOn ?? "none"}" ] && exit 1
 [ "$*" = "${failOn ?? "none"}" ] && exit 1
@@ -61,10 +74,12 @@ exit 0
   // A host BASH_ENV can put real tools before the launchctl stub on PATH.
   delete env.BASH_ENV;
   delete env.ENV;
+  delete env.CLAUDE_CONFIG_DIR;
+  delete env.XDG_CONFIG_HOME;
   const runEnv = (runEnvVars: NodeJS.ProcessEnv, ...args: string[]) =>
     spawnSync("bash", [SCRIPT, ...args], { env: runEnvVars, encoding: "utf-8" });
   const run = (...args: string[]) => runEnv(env, ...args);
-  return { home, log, run, env, runEnv };
+  return { root, home, log, run, env, runEnv };
 }
 
 afterEach(() => {
@@ -383,5 +398,145 @@ esac
     expect(out).toMatch(/Claude skills +1 +1/);
     expect(out).toMatch(/LaunchAgents +0 +1/);
     expect(out).toMatch(/Time to configured: \d+ s/);
+  });
+
+  it("a restore brings back the files of every supported agent, byte for byte", () => {
+    type Agent = Record<string, unknown> & {
+      mcpConfigVscodeExt?: { extensionId: string; filename: string };
+      modelConfig?: { file: string };
+      mcpPermissionsConfig?: { file: string };
+    };
+    const definitions = readFileSync(join(import.meta.dirname, "core", "agents.yaml"), "utf-8");
+    const code = process.platform === "darwin" ? "~/Library/Application Support/Code/User" : "~/.config/Code/User";
+    const orca = "~/Library/Application Support/orca";
+    const paths = new Set<string>([
+      "~/.aider.conf.yml",
+      "~/.config/opencode/plugin/claude-hooks.js",
+      "~/.config/mcpm/servers.json",
+      `${orca}/codex-runtime-home/home/config.toml`,
+      `${orca}/codex-accounts/one/home/AGENTS.md`,
+    ]);
+    for (const agent of yaml.load(definitions) as Agent[]) {
+      for (const key of ["rulesFile", "mcpConfig", "hooksFile"]) {
+        if (typeof agent[key] === "string") paths.add(agent[key]);
+      }
+      for (const key of ["skillsDir", "commandsDir", "agentsDir"]) {
+        if (typeof agent[key] === "string") paths.add(`${agent[key]}/mine.md`);
+      }
+      for (const file of [agent.modelConfig?.file, agent.mcpPermissionsConfig?.file]) if (file) paths.add(file);
+      const ext = agent.mcpConfigVscodeExt;
+      if (ext) paths.add(`${code}/globalStorage/${ext.extensionId}/settings/${ext.filename}`);
+      if (agent.mcpConfigVscodeMcp) paths.add(`${code}/mcp.json`);
+    }
+    // Not there before the install: init makes it, the restore moves it away.
+    const made = "~/.kimi-code/mcp.json";
+    expect(paths.delete(made)).toBe(true);
+    const { root, home, run } = sandbox(
+      undefined,
+      `while IFS= read -r p; do mkdir -p "$(dirname "$HOME/$p")"; echo changed > "$HOME/$p"; done < "$HOME/../touch.txt"`,
+    );
+    const rels = [...paths].map((path) => path.slice(2));
+    for (const rel of rels) {
+      mkdirSync(dirname(join(home, rel)), { recursive: true });
+      writeFileSync(join(home, rel), `original ${rel}\n`);
+    }
+    writeFileSync(join(root, "touch.txt"), [...rels, made.slice(2)].map((rel) => `${rel}\n`).join(""));
+
+    expect(run("run", "--yes").status).toBe(0);
+    expect(readFileSync(join(home, ".config", "goose", "config.yaml"), "utf-8")).toBe("changed\n");
+    const restored = run("restore");
+    expect(restored.status, restored.stdout + restored.stderr).toBe(0);
+
+    const changed = rels.filter((rel) => {
+      const file = join(home, rel);
+      return !existsSync(file) || readFileSync(file, "utf-8") !== `original ${rel}\n`;
+    });
+    expect(changed).toEqual([]);
+    expect(existsSync(join(home, made.slice(2)))).toBe(false);
+    expect(restored.stdout).toContain("moved to");
+  });
+
+  it("does not say 'back to how it was' when an override puts agent files outside HOME", () => {
+    const { root, env, runEnv } = sandbox("lint");
+    const result = runEnv({ ...env, CLAUDE_CONFIG_DIR: join(root, "elsewhere") }, "run", "--yes");
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain(`check it by hand: ${join(root, "elsewhere", "settings.json")}`);
+    expect(result.stdout).not.toContain("back to how it was");
+  });
+
+  it("a restore brings back the content behind a linked file, folder and parent folder", () => {
+    const { root, home, run } = sandbox(
+      undefined,
+      `echo changed >> "$HOME/.zshrc"; echo changed > "$HOME/.codex/config.toml"; echo new > "$HOME/.claude/commands/new.md"; echo new > "$HOME/.bashrc"`,
+    );
+    const dotfiles = join(root, "dotfiles");
+    mkdirSync(join(dotfiles, "commands"), { recursive: true });
+    mkdirSync(join(dotfiles, "codex"));
+    writeFileSync(join(dotfiles, "zshrc"), "# linked zshrc\n");
+    writeFileSync(join(dotfiles, "commands", "mine.md"), "my command\n");
+    writeFileSync(join(dotfiles, "codex", "config.toml"), "# mine\n");
+    rmSync(join(home, ".zshrc"));
+    symlinkSync("../dotfiles/zshrc", join(home, ".zshrc"));
+    symlinkSync(join(dotfiles, "commands"), join(home, ".claude", "commands"));
+    symlinkSync(join(dotfiles, "codex"), join(home, ".codex"));
+    symlinkSync(join(dotfiles, "bashrc"), join(home, ".bashrc"));
+
+    expect(run("run", "--yes").status).toBe(0);
+    const restored = run("restore");
+    expect(restored.status, restored.stdout + restored.stderr).toBe(0);
+
+    expect(readlinkSync(join(home, ".zshrc"))).toBe("../dotfiles/zshrc");
+    expect(readlinkSync(join(home, ".codex"))).toBe(join(dotfiles, "codex"));
+    expect(readFileSync(join(dotfiles, "zshrc"), "utf-8")).toBe("# linked zshrc\n");
+    expect(readFileSync(join(dotfiles, "codex", "config.toml"), "utf-8")).toBe("# mine\n");
+    expect(readdirSync(join(dotfiles, "commands"))).toEqual(["mine.md"]);
+    // The link had no file behind it before the install.
+    expect(existsSync(join(dotfiles, "bashrc"))).toBe(false);
+  });
+
+  const backupRoot = (home: string) => join(home, ".local", "state", "agentbrew", "install-backups");
+
+  it("a restore keeps a command added after the backup below set-aside", () => {
+    const { home, run } = sandbox();
+    const commands = join(home, ".claude", "commands");
+    mkdirSync(commands);
+    writeFileSync(join(commands, "mine.md"), "my command\n");
+    expect(run("run", "--yes").status).toBe(0);
+    writeFileSync(join(commands, "added.md"), "added later\n");
+
+    const restored = run("restore");
+    expect(restored.status, restored.stdout + restored.stderr).toBe(0);
+    expect(readdirSync(commands)).toEqual(["mine.md"]);
+    const [backup = ""] = readdirSync(backupRoot(home));
+    const aside = join(backupRoot(home), backup, "set-aside");
+    const [first = ""] = readdirSync(aside);
+    expect(readFileSync(join(aside, first, ".claude", "commands", "added.md"), "utf-8")).toBe("added later\n");
+  });
+
+  it("only the user can read the backup folders, also in a root that exists already", () => {
+    const { home, run } = sandbox();
+    mkdirSync(backupRoot(home), { recursive: true });
+    chmodSync(backupRoot(home), 0o755);
+    expect(run("run", "--yes").status).toBe(0);
+    const folders = [backupRoot(home), ...readdirSync(backupRoot(home)).map((id) => join(backupRoot(home), id))];
+    expect(folders.map((folder) => statSync(folder).mode & 0o777)).toEqual([0o700, 0o700]);
+  });
+
+  it("two backups in one second stay apart, and restore takes the newer one", () => {
+    const { root, home, run } = sandbox();
+    // A clock that stands still for the backup name only.
+    writeFileSync(
+      join(root, "stubs", "date"),
+      `#!/bin/bash\n[ "$*" = "+%Y%m%d-%H%M%S" ] && { echo 20260101-000000; exit 0; }\nexec /bin/date "$@"\n`,
+    );
+    chmodSync(join(root, "stubs", "date"), 0o755);
+    const settings = join(home, ".claude", "settings.json");
+    expect(run("run", "--yes").status).toBe(0);
+    writeFileSync(settings, '{"user":"second"}\n');
+    expect(run("run", "--yes").status).toBe(0);
+
+    expect(readdirSync(backupRoot(home)).sort()).toEqual(["20260101-000000", "20260101-000000-02"]);
+    expect(run("restore").status).toBe(0);
+    expect(readFileSync(settings, "utf-8")).toBe('{"user":"second"}\n');
   });
 });

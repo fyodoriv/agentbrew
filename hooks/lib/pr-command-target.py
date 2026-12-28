@@ -30,6 +30,13 @@ QUOTED_HEREDOC = re.compile(
     rf"""[ \t]*cat(?P<prior>{TEXT_REDIRECT})?[ \t]+<<[ \t]*(?P<quote>['"])"""
     rf"(?P<delimiter>[A-Za-z_][A-Za-z0-9_]*)(?P=quote)(?P<later>{TEXT_REDIRECT})?[ \t]*"
 )
+# `git commit -F -` reads its quoted heredoc as the message, never as commands.
+COMMIT_HEREDOC = re.compile(
+    r"""[ \t]*git[ \t]+commit[ \t]+(?:-F[ \t]*|--file(?:=|[ \t]+))-[ \t]*<<[ \t]*(?P<quote>['"])"""
+    r"(?P<delimiter>[A-Za-z_][A-Za-z0-9_]*)(?P=quote)[ \t]*"
+)
+# One `2>&1` at the very end, after unescaped blank space, changes no argument.
+ERROR_REDIRECT = re.compile(r"(?<![\\ \t])[ \t]+2>&1[ \t]*\n?\Z")
 REPO = r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+"
 HOST = r"[A-Za-z0-9][A-Za-z0-9.:-]*"
 PUBLIC_PR_URL = re.compile(rf"https://github\.com/({REPO})/pull/([0-9]+)", re.IGNORECASE | re.ASCII)
@@ -43,9 +50,11 @@ def is_literal_note(command):
     header, separator, body = command.partition("\n")
     if not separator:
         return False
-    doc = QUOTED_HEREDOC.fullmatch(header)
-    if not doc or (doc["prior"] and doc["later"]):
-        return False
+    doc = COMMIT_HEREDOC.fullmatch(header)
+    if not doc:
+        doc = QUOTED_HEREDOC.fullmatch(header)
+        if not doc or (doc["prior"] and doc["later"]):
+            return False
     delimiter = doc["delimiter"]
     if body.endswith("\n"):
         body = body[:-1]
@@ -273,6 +282,7 @@ def merge_preflight(command):
         return "unsupported"
     if is_literal_note(command):
         return "irrelevant"
+    command = ERROR_REDIRECT.sub("", command)
     words = command_words(command)
     if words is None:
         return "unsupported"

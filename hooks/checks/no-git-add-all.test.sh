@@ -147,6 +147,15 @@ git -C "$scratch" remote add origin https://github.example.com/sample.git || exi
 check_command 2 "git -C '$scratch' add -A"
 check_command 2 "git -C '$scratch' add ."
 
+# Heredoc text that is only stored is data; text for a shell is still checked.
+check_command 0 $'cat > notes.md <<\'EOF\'\ngit add -A\nEOF'
+check_command 0 $'git commit -F - <<\'EOF\'\nfix: notes\n\ngit add -A\nEOF'
+check_command 0 $'git commit -m "$(cat <<\'EOF\'\nfix: never chain "x; git add -A; y"\nEOF\n)"'
+check_command 2 $'bash <<\'EOF\'\ngit add -A\nEOF'
+check_command 2 $'cat <<EOF | bash\ngit add -A\nEOF'
+check_command 2 $'cat <<EOF\n$(git add -A)\nEOF'
+check_command 2 $'cat > notes.md <<\'EOF\'\ntext\nEOF\ngit add -A'
+
 # Report
 echo ""
 echo "no-git-add-all.sh: $PASS passed, $FAIL failed"

@@ -261,6 +261,8 @@ export function mergeInstructionsWithManagedSection(
   const endIdx = indexOfMarkerAtLineStart(existingBody, INSTRUCTIONS_END);
   if (startIdx !== -1 && endIdx !== -1) {
     const before = existingBody.slice(0, startIdx);
+    // A rules block the user moved above this one already stays in `before`.
+    const rulesAbove = indexOfMarkerAtLineStart(before, MANAGED_END_MARKER) !== -1;
     const afterEnd = endIdx + INSTRUCTIONS_END.length;
     // Everything after instruction markers but before managed rules markers (if any)
     let after = existingBody.slice(afterEnd);
@@ -269,7 +271,7 @@ export function mergeInstructionsWithManagedSection(
     if (managedStartInAfter !== -1) {
       after = after.slice(0, managedStartInAfter);
     }
-    return `${before}${wrappedInstructions}${after.trimEnd()}${managedBlock}${ending}`;
+    return `${before}${wrappedInstructions}${after.trimEnd()}${rulesAbove ? "" : managedBlock}${ending}`;
   }
 
   // No instruction markers yet — first deployment.
@@ -282,9 +284,12 @@ export function mergeInstructionsWithManagedSection(
   // If the file already has content from a pre-marker era (template was deployed
   // without markers), check if it starts with the template. If so, replace it.
   // Otherwise, prepend the template and keep existing content.
-  if (isInstructionsUpToDate(bodyWithoutManaged, instructionsContent)) {
-    // File starts with the old template — replace with marked version
-    return `${wrappedInstructions}${managedBlock}${ending}`;
+  const template = instructionsContent.trimEnd();
+  const below = bodyWithoutManaged.slice(template.length);
+  if (bodyWithoutManaged.startsWith(template) && /^(\r?\n|$)/u.test(below)) {
+    // File starts with the old template: mark that part and keep the notes below it.
+    const notes = below.replace(/^[\r\n]+/u, "").trimEnd();
+    return `${wrappedInstructions}${notes ? `\n\n${notes}` : ""}${managedBlock}${ending}`;
   }
 
   // File has user-only content (no template deployed before).

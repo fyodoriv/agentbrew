@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { parse as parseToml } from "@iarna/toml";
 import yaml from "js-yaml";
 import { sync as writeFileSync } from "write-file-atomic";
 import { ConfigError, errorMessage } from "../core/errors.js";
 import { readJsonFileStrict } from "../core/json-strict-read.js";
+import { commentsIn, existingText, jsonTextFor } from "../core/json-text-edit.js";
 import { logSkipped } from "../core/logger.js";
 import type { McpJsonConfig, McpServer, McpServerEntry } from "../types.js";
 import { parseJsonc } from "../utils.js";
@@ -66,10 +67,32 @@ export function reportMcpConfigReadFailure(context: string, error: unknown): voi
 export function writeMcpJson(path: string, config: McpJsonConfig): void {
   try {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`, "utf-8");
+    const original = existingText(path);
+    const next = jsonTextFor(original, config);
+    if (original !== undefined) keepCopyIfCommentsGo(path, original, next);
+    writeFileSync(path, next, "utf-8");
   } catch (error) {
     throw new Error(`Failed to write MCP config to ${path}: ${errorMessage(error)}`);
   }
+}
+
+/**
+ * A comment inside a removed or replaced value cannot stay in the file. Save
+ * the old text beside it and say where. The copy keeps the file's mode,
+ * because a config can hold tokens. An earlier copy is never overwritten.
+ */
+function keepCopyIfCommentsGo(path: string, original: string, next: string): void {
+  const kept = commentsIn(next);
+  const lost = commentsIn(original).filter((comment) => {
+    const index = kept.indexOf(comment);
+    if (index >= 0) kept.splice(index, 1);
+    return index < 0;
+  });
+  if (lost.length === 0) return;
+  const first = `${path}.before-sync`;
+  const copy = existsSync(first) && readFileSync(first, "utf-8") !== original ? `${first}-${Date.now()}` : first;
+  writeFileSync(copy, original, { encoding: "utf-8", mode: statSync(path).mode & 0o777 });
+  console.warn(`Some comments in ${path} could not stay. The old text is in ${copy}`);
 }
 
 /** Read the servers record from a config object using a configurable key. */

@@ -11,16 +11,6 @@ export interface MemoryInvokeOptions {
   env?: NodeJS.ProcessEnv;
 }
 
-function resolveMemoryBin(options?: MemoryInvokeOptions): string | undefined {
-  const candidate = options?.memoryBin ?? process.env.AGENTBREW_MEMORY_BIN;
-  if (candidate) return candidate;
-  try {
-    return execFileSync("command", ["-v", "memory"], { encoding: "utf-8", env: options?.env }).trim();
-  } catch {
-    return undefined;
-  }
-}
-
 /** Resolve uvx for LaunchAgents — launchd ignores PATH env for ProgramArguments[0]. */
 export function resolveUvxBin(options?: MemoryInvokeOptions): string | undefined {
   const candidate = options?.uvxBin ?? process.env.AGENTBREW_UVX_BIN;
@@ -50,7 +40,7 @@ const blockedResult = (stderr: string): MemoryInvokeResult => ({
 });
 
 /**
- * Invoke upstream `memory` CLI, falling back to pinned uvx spec. Every
+ * Invoke the `memory` CLI of the pinned uvx spec, or the named program. Every
  * subcommand can open the database, so it runs only
  * when the installed job has the same pin and no other process holds the lock.
  */
@@ -67,7 +57,8 @@ export function invokeMemory(args: string[], options?: MemoryInvokeOptions): Mem
 }
 
 function spawnMemory(args: string[], home: string, options?: MemoryInvokeOptions): MemoryInvokeResult {
-  const memoryBin = resolveMemoryBin(options);
+  // Only a named program replaces the pinned service: any program on PATH can be called `memory` (#3063).
+  const memoryBin = options?.memoryBin ?? process.env.AGENTBREW_MEMORY_BIN;
   const uvxBin = resolveUvxBin(options);
   // The daemon runs without the caller's Python and database variables; so must this child.
   const env = memoryChildEnvironment(options?.env ?? process.env);
@@ -85,7 +76,7 @@ function spawnMemory(args: string[], home: string, options?: MemoryInvokeOptions
       env: cacheDir ? { ...env, UV_CACHE_DIR: cacheDir } : env,
     });
   } else {
-    return { ok: false, status: 127, stdout: "", stderr: "memory/uvx not found on PATH" };
+    return { ok: false, status: 127, stdout: "", stderr: "uvx not found on PATH" };
   }
 
   const status = result.status;

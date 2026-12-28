@@ -366,10 +366,10 @@ function sharedStore() {
 
 describe("targeted skill refresh state baseline", () => {
   it(
-    "loses one server edit when state-file writes overlap",
+    "retains both edits when state-file writes overlap",
     async () => {
       expect(await observeDiskWrites(true)).toEqual({
-        current: { catalog: "first-edit", servers: [] },
+        current: { catalog: "first-edit", servers: ["fixture"] },
         backup: { catalog: "before", servers: ["fixture"] },
       });
     },

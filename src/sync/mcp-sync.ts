@@ -23,6 +23,7 @@ import {
   sweepMcpEndpointRepairs,
 } from "../mcp/endpoint-repair.js";
 import { lazyCatalogLaunches } from "../mcp/lazy-launch.js";
+import { releaseGoneNames } from "../mcp/managed-names.js";
 import { readMcpJsonStrict, writeMcpJson } from "../mcp/mcp.js";
 import { filterInvalidServers } from "../mcp/mcp-validation.js";
 import { computeMcpmBridgeFingerprint } from "../mcp/mcpm-bridge-fingerprint.js";
@@ -865,7 +866,9 @@ async function logSyncSummary(
  * detected intersection client. State is authoritative; mcpm's community
  * registry must never replace a user-selected command, URL, or environment.
  */
-function bridgeOneServer(server: McpServer, detectedAgents: string[]): "bridged" | "failed" {
+/** The mcpm clients that did not get the server. Empty means all of them did. */
+function bridgeOneServer(server: McpServer, detectedAgents: string[]): string[] {
+  const everyClient = () => buildMcpmClientList(detectedAgents).clients;
   const registerResult = delegateMcpNew({
     serverName: server.name,
     command: server.command,
@@ -874,11 +877,34 @@ function bridgeOneServer(server: McpServer, detectedAgents: string[]): "bridged"
     url: server.url,
     headers: server.headers,
   });
-  if (!registerResult.ok) return "failed";
-  if (!mcpServerConfigEquals(server, readMcpmServer(server.name))) return "failed";
+  if (!registerResult.ok) return everyClient();
+  if (!mcpServerConfigEquals(server, readMcpmServer(server.name))) return everyClient();
 
   const editResult = delegateMcpClientEdit({ serverName: server.name, agents: detectedAgents });
-  return editResult.ok && editResult.perClient.length > 0 ? "bridged" : "failed";
+  if (editResult.perClient.length === 0) return everyClient();
+  return editResult.perClient.filter((result) => !result.ok).map((result) => result.client);
+}
+
+/** Bridge each changed server and list the clients that did not get it. */
+function bridgeChangedServers(changed: McpServer[], detectedAgents: string[], log: Logger) {
+  const bridged: string[] = [];
+  const failed: NonNullable<Manifest["mcpmBridgeFailed"]> = [];
+  for (const server of changed) {
+    // Codex connects to the shared daemon directly so its native timeouts apply.
+    const clientsForServer = isManagedMemoryServer(server)
+      ? detectedAgents.filter((name) => name !== "codex" && MCP_INTERSECTION_AGENTS.has(name))
+      : detectedAgents;
+    if (clientsForServer.length === 0) continue;
+    const clients = bridgeOneServer(server, clientsForServer);
+    if (clients.length === 0) {
+      bridged.push(server.name);
+      continue;
+    }
+    const failure = { server: server.name, clients };
+    failed.push(failure);
+    log.warn(`  mcpm could not set up '${failure.server}' for: ${failure.clients.join(", ")}.`);
+  }
+  return { bridged, failed };
 }
 
 /** Carve-out: bridge (mcpm intersection — sync-time bridge for {@link MCP_INTERSECTION_AGENTS}). */
@@ -917,19 +943,13 @@ function bridgeStateMcpToMcpm(
   const changed = servers.filter(
     (server) => unreachable.has(server.name) || !mcpServerConfigEquals(server, readMcpmServer(server.name)),
   );
+  // A server outside `changed` is registered and reachable, so it has no fault to keep.
+  delete manifest.mcpmBridgeFailed;
   if (changed.length === 0) return;
 
-  const bridged: string[] = [];
-  for (const server of changed) {
-    // Codex connects to the shared daemon directly so its native timeouts apply.
-    const clientsForServer = isManagedMemoryServer(server)
-      ? detectedAgents.filter((name) => name !== "codex" && MCP_INTERSECTION_AGENTS.has(name))
-      : detectedAgents;
-    if (clientsForServer.length === 0) continue;
-    const outcome = bridgeOneServer(server, clientsForServer);
-    if (outcome === "bridged") bridged.push(server.name);
-  }
+  const { bridged, failed } = bridgeChangedServers(changed, detectedAgents, log);
   delete manifest.mcpmBridgeAttemptedMissing;
+  if (failed.length > 0) manifest.mcpmBridgeFailed = failed;
 
   if (!options.quiet && bridged.length > 0) {
     const clientNames = clients.join(", ");
@@ -969,6 +989,33 @@ function persistManagedNames(manifest: Manifest, managedNames: Set<string>, befo
   } catch (e) {
     logSkipped("sync/mcp-sync/saveManifest", e);
   }
+}
+
+/** A failed fan-out can leave entries behind, so it releases no name. */
+function releaseNamesAfterFanOut(
+  managedNames: Set<string>,
+  state: AgentBrewState,
+  orcaTargets: ReadonlyArray<{ configPath: string; label: string }>,
+  agentResults: ReadonlyArray<{ error?: string; unparsable?: ConfigError }>,
+  unparsable: readonly ConfigError[],
+): void {
+  if (unparsable.length > 0 || agentResults.some((result) => result.error || result.unparsable)) return;
+  const homes = orcaTargets.map(({ configPath, label }) => ({
+    name: label,
+    mcpConfig: configPath,
+    mcpKey: "mcp_servers",
+    mcpFormat: "toml",
+  }));
+  const inState = new Set(getStateServers(state).map((server) => server.name));
+  releaseGoneNames(managedNames, inState, [...state.agents, ...homes]);
+}
+
+/** The release for a sync that has no server to write. */
+function releaseNamesWithoutServers(state: AgentBrewState, ctx: Partial<Context> | undefined, dryRun: boolean): void {
+  if (dryRun) return;
+  const { manifest, managedNames, before } = loadMcpManifest([], ctx);
+  releaseNamesAfterFanOut(managedNames, state, [], [], []);
+  persistManagedNames(manifest, managedNames, before);
 }
 
 /** Carve-out: shared (pre-sync header + warnings — same shape across every carve-out). */
@@ -1191,6 +1238,8 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   const { active, quarantined } = partitionQuarantined(allServers);
   if (active.length === 0 && !prune) {
     if (!quiet) log.log("No MCP servers to sync.");
+    // The last server can leave state here, so its name is released here too.
+    releaseNamesWithoutServers(state, ctx, dryRun);
     throwMemorySyncError(memoryError);
     return;
   }
@@ -1261,6 +1310,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     runPostSyncEndpointRepairSweep(servers, quarantined, log, cleanup);
     runPostSyncMcpmHygieneSweep(state.agents, servers, quarantined, log, cleanup);
     recordMcpmBridgeFingerprint(manifest, viaMcpm, state.agents, mcpmAvailable);
+    releaseNamesAfterFanOut(managedNames, state, orca.targets, agentResults, unparsable);
     persistManagedNames(manifest, managedNames, before);
   }
 

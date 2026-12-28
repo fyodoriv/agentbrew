@@ -244,27 +244,43 @@ export function writeMemoryBackup(
   return dest;
 }
 
-/** Delete all but the newest `keep` `.db` backups (and their sidecars) in `backupsDir`; return the removed paths. */
-export function pruneMemoryBackups(backupsDir: string, keep: number): string[] {
+/**
+ * Delete the `.db` backups (and their sidecars) past the newest `keep` readable ones
+ * in `backupsDir`; return the removed paths. A copy with more active rows than the
+ * newest one stays: after a night that lost rows, it can be the only full copy.
+ * A copy that cannot be read neither counts nor goes.
+ */
+export function pruneMemoryBackups(backupsDir: string, keep: number, options?: SqliteBackupOptions): string[] {
   if (!existsSync(backupsDir)) return [];
-  const backups = readdirSync(backupsDir)
+  const readable = readdirSync(backupsDir)
     .filter((entry) => entry.endsWith(".db"))
     .map((entry) => {
       const full = join(backupsDir, entry);
       return { full, mtime: statSync(full).mtimeMs };
     })
-    .sort((a, b) => b.mtime - a.mtime);
-  const removed = backups.slice(keep).map((backup) => backup.full);
-  // Opening a backup to verify it can leave SQLite -shm/-wal sidecars next to it.
-  for (const path of removed) {
-    for (const file of [path, `${path}-shm`, `${path}-wal`]) rmSync(file, { force: true });
-  }
+    .sort((a, b) => b.mtime - a.mtime)
+    .flatMap(({ full }) => {
+      const rows = sqliteActiveCount(full, options);
+      return rows === undefined ? [] : [{ full, rows }];
+    });
+  const newestRows = readable[0]?.rows ?? 0;
+  const removed = readable
+    .slice(keep)
+    .filter((backup) => backup.rows <= newestRows)
+    .map((backup) => backup.full);
+  for (const path of removed) removeBackup(path);
   return removed;
 }
 
+/** Opening a backup to verify it can leave SQLite -shm/-wal sidecars next to it. */
+function removeBackup(path: string): void {
+  for (const file of [path, `${path}-shm`, `${path}-wal`]) rmSync(file, { force: true });
+}
+
 /**
- * Write, verify, and rotate the daily memory backup. Never throws: a failure
- * comes back as `{ ok: false, error }` so `memory maintain` can report it.
+ * Write, verify, and rotate the daily memory backup. A copy that fails the check is
+ * removed. Never throws: a failure comes back as `{ ok: false, error }` so
+ * `memory maintain` can report it.
  */
 export function rotateMemoryBackup(
   sourceDb: string,
@@ -273,7 +289,10 @@ export function rotateMemoryBackup(
 ): { ok: boolean; path: string | null; error?: string } {
   try {
     const path = writeMemoryBackup(sourceDb, backupsDir);
-    if (!verifySqliteBackup(path).ok) return { ok: false, path, error: `backup failed verification: ${path}` };
+    if (!verifySqliteBackup(path).ok) {
+      removeBackup(path);
+      return { ok: false, path: null, error: `backup failed verification and was removed: ${path}` };
+    }
     pruneMemoryBackups(backupsDir, keep);
     return { ok: true, path };
   } catch (error) {

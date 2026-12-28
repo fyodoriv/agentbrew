@@ -10,7 +10,7 @@ import { loadCatalog } from "./catalog/types.js";
 import { checkCliBuildDrift, checkPathBuildDrift } from "./cli-build-health.js";
 import { type AgentRuntime, inspectAgentRuntime, unmanagedAgentSkills } from "./core/agent-runtime.js";
 import { checkEnvHygiene } from "./core/env-sanitize.js";
-import { loadSyncErrors } from "./core/errors.js";
+import { ConfigError, loadSyncErrors } from "./core/errors.js";
 import { detectOrcaHost, orcaHostLines } from "./core/hosts.js";
 import { logSkipped } from "./core/logger.js";
 import { redactUrlCredentials } from "./core/redact-url.js";
@@ -20,6 +20,7 @@ import { type MissingDeclaredHook, missingDeclaredHooks } from "./drift-checks/d
 import { checkMcpmLiteralPlaceholders } from "./drift-checks/mcp.js";
 import { loadManifestFile, overlayManifestPath } from "./hooks/manifest.js";
 import { silentLintCounts } from "./lint.js";
+import { loadManifest, type Manifest } from "./manifest.js";
 import { formatUnmanagedPinLines, outdatedPinsInUnmanagedAgents } from "./mcp/catalog-pin-sweep.js";
 import { knownGitCheckoutLag } from "./mcp/git-checkout-lag.js";
 import {
@@ -818,8 +819,27 @@ function printCompactModelLine(state: NonNullable<ReturnType<typeof requireState
   console.log(`  Model:        ${chalk.green(label)} default${overrideNote}`);
 }
 
+/** Name the servers whose last mcpm setup failed, with the clients that miss them. */
+function printMcpmBridgeFailures(): void {
+  let failed: Manifest["mcpmBridgeFailed"];
+  try {
+    failed = loadManifest().mcpmBridgeFailed;
+  } catch (error) {
+    // A damaged manifest stops a sync. Status names it and still shows the rest.
+    if (!(error instanceof ConfigError)) throw error;
+    console.log(`  Manifest:     ${chalk.red(error.message)}`);
+    return;
+  }
+  const registered = new Set(getConfigServers().map((server) => server.name));
+  for (const { server, clients } of failed ?? []) {
+    if (!registered.has(server)) continue;
+    console.log(`  MCPM bridge:  ${chalk.yellow(server)} ${chalk.dim(`— not set up for ${clients.join(", ")}`)}`);
+  }
+}
+
 /** Print MCP readiness line — shows how many servers need env var setup. */
 function printMcpReadiness(): void {
+  printMcpmBridgeFailures();
   // MCPM gives ${VAR} to the server as text, so such a server starts with a wrong value.
   for (const item of checkMcpmLiteralPlaceholders()) {
     console.log(`  MCPM file:    ${chalk.yellow(item.agent)} ${chalk.dim(`— ${item.detail}; run \`agentbrew sync\``)}`);
@@ -949,6 +969,7 @@ async function statusVerbose(state: NonNullable<ReturnType<typeof requireState>>
   printHostLines(state, "  ");
   printVerboseModelSection(state);
   printVerboseServersSection(state);
+  printMcpmBridgeFailures();
   for (const { name, behind } of knownGitCheckoutLag()) {
     console.log(`  Cached MCP checkout ${JSON.stringify(name)} — ${behind} behind its saved upstream`);
   }

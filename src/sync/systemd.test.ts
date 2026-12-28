@@ -31,6 +31,7 @@ vi.mock("../utils.js", () => ({
 vi.mock("./scheduler-paths.js", () => ({
   AUTO_SYNC_INTERVAL_MINUTES: 30,
   AUTO_SYNC_INTERVAL_SECONDS: 1800,
+  buildFixArgs: () => ["/home/user/node/bin/node", "/home/user/agentbrew/dist/cli.js", "fix"],
   getAgentBrewBin: () => "/home/user/.local/bin/agentbrew",
   getLogDir: () => "/tmp/agentbrew-test-logs",
   getNodeBinDir: () => "/home/user/.nvm/versions/node/v22.0.0/bin",
@@ -146,7 +147,7 @@ describe("installSystemdTimer", () => {
     mockExecFileSync.mockImplementation(() => {
       throw new Error("systemctl: not found");
     });
-    await expect(installSystemdTimer()).resolves.toBeUndefined();
+    await expect(installSystemdTimer()).resolves.toBe(false);
   });
 });
 

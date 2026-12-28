@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import chalk from "chalk";
 import chokidar from "chokidar";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
@@ -8,8 +8,8 @@ import { LOCAL_SKILL_DIRECTORY_ORIGIN } from "../agentfile-skill-directories.js"
 import { getSourceCacheDir } from "../catalog/index-source.js";
 import { errorMessage } from "../core/errors.js";
 import { logSkipped } from "../core/logger.js";
-import { userSchedulersTargetThisHome } from "../core/user-scheduler.js";
-import { loadManifest } from "../manifest.js";
+import { probeSystemctlUser, userSchedulersTargetThisHome } from "../core/user-scheduler.js";
+import { loadManifest, type Manifest } from "../manifest.js";
 import { activePlugins } from "../plugins/contributions.js";
 import { autoRepairOptedOut } from "../settings.js";
 import { invalidateState, loadState } from "../state.js";
@@ -26,7 +26,14 @@ import {
   uninstallLaunchAgent,
 } from "./launchagent.js";
 import { getAgentBrewBin, getLogDir } from "./scheduler-paths.js";
-import { hasSystemctl, installSystemdTimer, isSystemdTimerInstalled, uninstallSystemdTimer } from "./systemd.js";
+import {
+  hasSystemctl,
+  installSystemdTimer,
+  isSystemdTimerInstalled,
+  removeSystemdUnits,
+  stopSystemdTimer,
+  uninstallSystemdTimer,
+} from "./systemd.js";
 import { installTaskScheduler, isTaskSchedulerInstalled, uninstallTaskScheduler } from "./taskscheduler.js";
 
 export { installCron, isCronInstalled, uninstallCron } from "./cron.js";
@@ -48,9 +55,12 @@ function getConfigDir(): string {
 const LOG_MAX_BYTES = 1_048_576; // 1 MB
 const LOG_KEEP_LINES = 500;
 const NOTIFY_TIMEOUT_MS = 5_000;
-const SYNC_TIMEOUT_MS = 30_000;
+// Above the limits of the single steps (60 s each, several in a row), so the
+// watcher does not stop a sync in the middle of its writes.
+const SYNC_TIMEOUT_MS = 600_000;
 const FILE_WRITE_STABILITY_MS = 500;
 const DEBOUNCE_DELAY_MS = 2_000;
+const PROBE_TIMEOUT_MS = 5_000;
 
 /**
  * Trim a log file to the last LOG_KEEP_LINES lines when it exceeds LOG_MAX_BYTES.
@@ -136,9 +146,19 @@ function syncWatchRoots(configDir: string): string[] {
   return [...new Set([configDir, ...directories].map((path) => resolve(expandHome(path))))];
 }
 
+/** A damaged manifest stops each sync with its own message; it must not stop the watcher. */
+function watcherManifest(): Manifest {
+  try {
+    return loadManifest();
+  } catch (e) {
+    log(errorMessage(e));
+    return { hashes: {} };
+  }
+}
+
 /** Sync-owned files cannot be inputs: writing them must not start another run. */
 function ownedCanonicalPaths(configDir: string): Set<string> {
-  const manifest = loadManifest();
+  const manifest = watcherManifest();
   return new Set(
     Object.keys(manifest.hashes).filter(
       (path) => dirname(path) === join(configDir, "commands") && isUnchangedOwnedCommand(path, manifest),
@@ -149,7 +169,7 @@ function ownedCanonicalPaths(configDir: string): Set<string> {
 function generatedSyncPath(configDir: string, path: string, event: string, knownMirrors: Set<string>): boolean {
   const absolute = resolve(path);
   if (dirname(absolute) === join(configDir, "commands")) {
-    if (isUnchangedOwnedCommand(absolute, loadManifest())) return true;
+    if (isUnchangedOwnedCommand(absolute, watcherManifest())) return true;
     if (event === "unlink" && knownMirrors.has(absolute) && !existsSync(absolute)) return true;
   }
   const part = relative(configDir, resolve(path)).split(/[\\/]/)[0];
@@ -157,6 +177,7 @@ function generatedSyncPath(configDir: string, path: string, event: string, known
     "sync-errors.json",
     "manifest.json",
     "state.yaml.bak",
+    "state.yaml.agentbrew.lock",
     "repair-log.json",
     "last-seen.json",
     "backups",
@@ -167,6 +188,20 @@ function generatedSyncPath(configDir: string, path: string, event: string, known
     "shell-hook.sh",
     "shell-hook.fish",
   ]).has(part);
+}
+
+const UNWATCHED_DIRS = new Set([".git", "node_modules"]);
+
+/**
+ * Chokidar compares ignore strings literally, so this is a function. Folders count
+ * only below a watched root: a plugin installed in `node_modules` stays watched.
+ */
+function ignoredWatchPath(path: string, roots: string[]): boolean {
+  if (path.endsWith(".log")) return true;
+  const below = roots
+    .map((root) => relative(root, path))
+    .filter((rel) => rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+  return below.length > 0 && below.every((rel) => rel.split(sep).some((part) => UNWATCHED_DIRS.has(part)));
 }
 
 /** Watch registered sources as well as configuration; generated writes never trigger sync. */
@@ -186,7 +221,7 @@ export async function watchAndSync(): Promise<void> {
   let watchedRoots = syncWatchRoots(configDir);
   const watcher = chokidar.watch(watchedRoots, {
     ignoreInitial: true,
-    ignored: ["**/*.log", "**/.git/**", "**/node_modules/**"],
+    ignored: (path) => ignoredWatchPath(path, watchedRoots),
     awaitWriteFinish: { stabilityThreshold: FILE_WRITE_STABILITY_MS },
   });
 
@@ -196,11 +231,13 @@ export async function watchAndSync(): Promise<void> {
   // Watch-instance scope: roots, mirror deletion receipts and the timer end when this watcher closes.
   const refreshRoots = (): void => {
     invalidateState();
-    const next = syncWatchRoots(configDir);
-    watcher.add(next.filter((path) => !watchedRoots.includes(path)));
-    void watcher.unwatch(watchedRoots.filter((path) => !next.includes(path)));
-    watchedRoots = next;
+    const previous = watchedRoots;
+    // Set first: `add` asks the ignore function about each new root.
+    watchedRoots = syncWatchRoots(configDir);
+    watcher.add(watchedRoots.filter((path) => !previous.includes(path)));
+    void watcher.unwatch(previous.filter((path) => !watchedRoots.includes(path)));
   };
+  watcher.on("error", (err) => log(`Watcher error: ${errorMessage(err)}`));
   watcher.on("all", (event, filePath) => {
     if (resolve(filePath) === join(configDir, "state.yaml")) {
       refreshRoots();
@@ -266,6 +303,22 @@ export function activeBackend(): AutoSyncBackend {
   return "none";
 }
 
+/** The systemd timer, or cron when systemd cannot enable it (no user session). Never both. */
+async function installSystemdOrCron(): Promise<void> {
+  if (await installSystemdTimer()) {
+    if (isCronInstalled()) await uninstallCron();
+    return;
+  }
+  if (!hasCrontab()) return;
+  if (!stopSystemdTimer()) {
+    console.error(chalk.yellow("An older systemd timer may still run, so no cron job was installed."));
+    console.log("  In a login session: systemctl --user disable --now agentbrew-check.timer");
+    console.log("  Then: agentbrew auto-sync install");
+    return;
+  }
+  if (await installCron()) removeSystemdUnits();
+}
+
 /** Install the best available auto-sync backend for the current platform. */
 export async function installAutoSync(): Promise<void> {
   if (autoRepairOptedOut()) {
@@ -280,7 +333,7 @@ export async function installAutoSync(): Promise<void> {
       await installLaunchAgent();
       break;
     case "systemd":
-      await installSystemdTimer();
+      await installSystemdOrCron();
       break;
     case "cron":
       await installCron();
@@ -353,12 +406,21 @@ function showLaunchAgentStatus(): void {
 function showSystemdStatus(): void {
   if (process.platform !== "linux" && !isSystemdTimerInstalled()) return;
   if (isSystemdTimerInstalled()) {
-    if (userSchedulersTargetThisHome()) {
-      console.log(`  ${ICON_SUCCESS} systemd timer installed (30-min auto-repair)`);
-    } else {
+    if (!userSchedulersTargetThisHome()) {
       console.log(`  ${chalk.yellow("○")} systemd units written, not enabled: HOME is not your home folder`);
+      return;
     }
-  } else if (process.platform === "linux" && hasSystemctl()) {
+    // The unit file alone proves nothing: ask systemd whether the timer runs.
+    const probe = probeSystemctlUser(["is-active", "agentbrew-check.timer"], PROBE_TIMEOUT_MS);
+    if (probe?.stdout?.trim() === "active") {
+      console.log(`  ${ICON_SUCCESS} systemd timer installed (30-min auto-repair)`);
+      return;
+    }
+    console.error(`  ${chalk.yellow("○")} systemd timer not running`);
+    console.log(chalk.dim("    Start it: systemctl --user enable --now agentbrew-check.timer"));
+    if (hasCrontab())
+      console.log(chalk.dim("    No systemd user session? agentbrew auto-sync install uses cron instead"));
+  } else if (process.platform === "linux" && hasSystemctl() && !isCronInstalled()) {
     console.error(`  ${chalk.dim("○")} systemd timer not installed`);
     console.log(chalk.dim(`    ${installHint()}`));
   }

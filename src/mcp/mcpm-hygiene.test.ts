@@ -281,6 +281,12 @@ describe("memory server arg hygiene", () => {
     expect(args).toEqual(["-y", "@modelcontextprotocol/server-memory@latest"]);
   });
 
+  it("leaves a memory-server argument of another server unchanged", () => {
+    const args = ["--from", "my-notes-tool", "memory-server"];
+    expect(fixDeprecatedMemoryServerArgs(args)).toBe(false);
+    expect(args).toEqual(["--from", "my-notes-tool", "memory-server"]);
+  });
+
   it("fixMemoryEntry updates deprecated syntax without replacing the configured server", () => {
     const entry = {
       command: "uvx",

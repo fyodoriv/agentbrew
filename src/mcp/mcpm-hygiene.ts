@@ -123,6 +123,8 @@ const GITHUB_LAUNCHER_NAMES = ["organization-github-mcp", "github-mcp"] as const
 /** mcp-memory-service deprecated `memory-server` subcommand — slow init + probe timeouts on amp. */
 export function fixDeprecatedMemoryServerArgs(args: unknown): boolean {
   if (!Array.isArray(args)) return false;
+  // Another server may use the same word as its own argument.
+  if (!args.some((arg) => typeof arg === "string" && arg.includes("mcp-memory-service"))) return false;
   const index = args.indexOf("memory-server");
   if (index === -1) return false;
   args.splice(index, 1, "memory", "server");

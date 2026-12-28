@@ -119,7 +119,7 @@ brew="$fixture/brew-jq"
 system="$fixture/system"
 mkdir -p "$brew" "$system"
 for tool in /bin/* /usr/bin/*; do
-  [[ "${tool##*/}" == jq ]] || ln -sf "$tool" "$system/${tool##*/}"
+  [[ "${tool##*/}" == jq ]] || ln -sfn "$tool" "$system/${tool##*/}"
 done
 ln -s "$jq_bin" "$brew/jq"
 cp -R "${script%/checks/*}/checks" "${script%/checks/*}/lib" "$fixture/"

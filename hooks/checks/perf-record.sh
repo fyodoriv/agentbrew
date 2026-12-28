@@ -36,10 +36,7 @@ JQ="${DOTFILES_JQ:-}"
 [ -n "$JQ" ] || exit 0
 
 # Raw input lives only in this hook process; persisted syntax metadata is an enum.
-INPUT=""
-while IFS= read -r -d '' PART || [ -n "$PART" ]; do
-  INPUT+="$PART"
-done
+INPUT="$(cat)"
 SLEEP_LOOP="unknown-v1"
 CODE_ONLY="${ROW_JQ%/*}/shell-code-only.pl"
 if [ -f "$CODE_ONLY" ] && command -v perl >/dev/null 2>&1; then

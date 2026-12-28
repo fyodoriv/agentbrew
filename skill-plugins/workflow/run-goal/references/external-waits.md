@@ -98,7 +98,7 @@ On wake, read the PR once. A check still queued gets one new timer sized the sam
 `--required` waits on nothing when the base requires no checks. Then never enable
 auto-merge: it would merge before the queued check ends.
 The `goal-wait-needs-background` Stop hook blocks a reply that waits on CI while no
-background task runs (two blocks per wait; any background task started since the
+background task runs (one reminder per wait; any background task started since the
 last block resets the count, even one that already ended; six blocks per session at
 most), so this sleep is the
 expected exit. Size it 600 to 1800 seconds from the runner queue. While a background
@@ -262,7 +262,34 @@ watchers.
   owned by <session or task>"), and never list it under the goal's
   **Pending**. The checker reads the chat, and an item under Pending keeps
   the goal open.
-- Same Stop re-fire, no new evidence: never send a second identical status.
-  Act on the checker's reason once (finish the item, or move it outside the
-  goal with an owner). If nothing changed after that, reply with one line.
-  Twelve repeated "still waiting" replies cost tokens and changed nothing.
+- If Stop fires again, check the evidence. Finish any available work.
+  Never send the same waiting sentence twice. If the goal no longer fits,
+  ask the operator for `/goal clear` once. Never clear it yourself.
+
+### One reply per wait
+
+For a review, another chat or CI, verify a live background task by its
+handle. If none exists, start one bounded watch. Say once what event will
+wake it and give its task ID. On another Stop with unchanged evidence,
+keep the live watch and send no status. When it exits, act on the result.
+If the dependency is still pending, re-arm the watch in the same turn.
+
+If only a person can act, record `Goal result: blocked (<action>)` in
+the retro. Send the **BLOCKED** report on the first prompt, including
+the required action. End with `Goal status: impossible without <X>.`
+Then yield so the queued answer can arrive. Never repeat the question.
+Claude Code can evaluate a native goal independently of these hooks.
+
+### Forbidden writes
+
+Check the write rules in Phase 1. A stale note about permissions proves
+nothing. Try an approved write. If a guard refuses it, quote the refusal
+once and do not retry. If a rule already forbids it, skip the attempt.
+Use a permitted issue with the proposed change. Put the evidence in the
+retro and final report so the evaluator can see what closes the item.
+
+- Guard refusal — `run-goal: task https://github.com/example/project/issues/42, write failed: push denied by guard`
+- Explicit rule — `run-goal: task https://github.com/example/project/issues/42, write not attempted: owner forbids source edits`
+
+A bare task ID does not suffice. If filing is also forbidden, report that
+constraint and the action needed from the owner. Never invent an issue.

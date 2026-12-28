@@ -117,6 +117,7 @@ A long task or a user-requested deadline remains valid.
   work already queues. If a hook mixes queued and unqueued heavy work, or
   starts local heavy tests in a hosted-only repo, use its supported path.
 - **Browser tests:** run them through `heavy-run --browser <command>`, git hooks included, and locally only when their inputs change. Put `--browser` on the outer run: a nested one inside a slot does not count.
+- **Goal waits** require a live watch task ID before ending a turn on a review, CI or another chat. Name the wait once. When only a person can act, send the BLOCKED report once and yield.
 - **Watch every start:** start long or background work with `run_in_background: true` (or check `kill -0 $!` in the same call), then confirm a pid, lock or fresh log line before you call it started; a "lock held" or "already running" line means it did not start (hooks `detached-start-needs-watch`, `start-refused-caught`).
 - Run the relevant checks and quote fresh results before claiming completion (hook `verify-before-completion`).
 - **Live proof before presentation:** For a dashboard or tool, verify each claim

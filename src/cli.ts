@@ -381,6 +381,7 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deplo
       ...(applied?.skillsToInstall.length ? { requestedSkills: applied.skillsToInstall } : {}),
     });
     await warnMissingSkillsAfterPull(applied, options);
+    await warnChangedRulesAfterPull(options);
     return "deployed";
   }
   return undefined;
@@ -410,6 +411,20 @@ async function applyAgentfileBeforePull(options: SyncCommandOptions): Promise<Ap
     process.exitCode = 1;
     throw new Error(`Agentfile application failed; update aborted (${target}).`);
   }
+}
+
+/** `--pull` does not reach the sync runner, so it checks the other rules blocks itself (#992). */
+async function warnChangedRulesAfterPull(options: SyncCommandOptions): Promise<void> {
+  if (options.only && !filterSyncModules(buildSyncModules({}), options.only)?.some(({ name }) => name === "rules"))
+    return;
+  const { agentfileRulesSourceId } = await import("./agentfile-apply.js");
+  const { warnChangedAgentfileRules } = await import("./sync/owned-agentfile-rules.js");
+  const { expandHome } = await import("./utils.js");
+  const { loadState } = await import("./state.js");
+  // A dry run does not save what it applied, so leave that owner out.
+  const target = options.agentfile ?? expandHome("~/.config/agentbrew");
+  const applied = agentfileRulesSourceId(/\.ya?ml$/.test(target) ? dirname(target) : target);
+  warnChangedAgentfileRules(loadState(), applied);
 }
 
 /** Install skills the Agentfile requests. Skipped on --dry-run. */

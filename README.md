@@ -418,6 +418,8 @@ aiderReadSkills: [handoff]       # skills aider reads from ~/.aider.conf.yml (se
 
 `${VAR}` substitutes from your shell environment at sync time; `${VAR:-default}` provides a fallback.
 
+When the `rules:` of an Agentfile in another folder changed since its last apply, `sync` prints one warning that tells you where to apply it, and writes nothing for it.
+
 ```bash
 agentbrew init --from-state              # generate an Agentfile from the current setup
 agentbrew agentfile merge base.yaml overlay.yaml --output ~/.config/agentbrew/Agentfile.yaml

@@ -3,7 +3,7 @@
 #
 # **Hook**: goal-judges-before-stop
 # **Event**: Stop
-# **Verdict**: block (after five blocks it downgrades the claim and allows)
+# **Verdict**: block (on a repeat or after five blocks it downgrades the claim and allows)
 # **Source rule**: skill-plugins/workflow/run-goal/references/goal-judges.md (owner request 2026-11-22: a goal succeeds only with a 3-judge consensus of 8/10 or more)
 #
 # A goal may end as "met" only with a judge consensus. The hook is
@@ -126,7 +126,7 @@
 # **Background judges**: while a judge call is still running, the hook
 # allows, at most 10 times per goal. Other background tasks do not excuse.
 #
-# **Give-up**: after five blocks it rewrites each claim line to
+# **Give-up**: on a repeat or after five blocks it rewrites each claim line to
 # `Goal result: partly met (judge consensus not reached: <reason>)` (and adds
 # that line when the retro has none, creating the retro if needed), resets its
 # counters, and allows, so a goal never reads as met without consensus.
@@ -432,7 +432,7 @@ if [ -f "$RETRO" ] &&
   verdict_allow "$HOOK_ID" "goal says it is not met"
 fi
 
-count() { local n=0; [ -f "$1" ] && n="$(cat "$1" 2>/dev/null || echo 0)"; case "$n" in "" | *[!0-9]*) n=0 ;; esac; echo "$n"; }
+count() { local n=0; [ -f "$1" ] && n="$(cat "$1" 2>/dev/null || echo 0)"; n="${n%% *}"; case "$n" in "" | *[!0-9]*) n=0 ;; esac; echo "$n"; }
 
 PROBLEMS=""
 SEP=$'\036'
@@ -959,10 +959,25 @@ if [ -z "$PROBLEMS" ]; then
 fi
 
 blocks="$(count "$COUNTER")"; b2="$(count "$FALLBACK")"; [ "$b2" -gt "$blocks" ] && blocks="$b2"
+# Compare evidence, not the number of Stop events or chat replies.
+# Keep the numeric prefix for the host-end check and the overall cap.
+state="$({
+  printf '%s\n' "$TOKEN" "$PLAIN" "$ROUNDS" "$RUNNING" "$G_ENDED" "$PROWS" "$VROWS"
+  while IFS= read -r id; do
+    case "$id" in ""|*[!a-z0-9_-]*) continue ;; esac
+    if [ -f "$JUDGE_DIR/$id.md" ]; then cksum <"$JUDGE_DIR/$id.md"; fi
+  done <<<"$JUDGES"
+  if [ -f "$CONTRACT" ]; then cksum <"$CONTRACT"; fi
+  if [ -f "$RETRO" ]; then cksum <"$RETRO"; fi
+} | cksum)"
+repeat=0
+if [ "$blocks" -gt 0 ] && grep -Fxq "$blocks $state" "$COUNTER" "$FALLBACK" 2>/dev/null; then
+  repeat=1
+fi
 WROTE=0
-{ echo $((blocks + 1)) >"$COUNTER"; } 2>/dev/null && WROTE=1
-[ "$WROTE" = 1 ] || { { echo $((blocks + 1)) >"$FALLBACK"; } 2>/dev/null && WROTE=1; }
-if [ "$blocks" -ge "$MAX_BLOCKS" ] || [ "$WROTE" = 0 ]; then
+{ echo "$((blocks + 1)) $state" >"$COUNTER"; } 2>/dev/null && WROTE=1
+[ "$WROTE" = 1 ] || { { echo "$((blocks + 1)) $state" >"$FALLBACK"; } 2>/dev/null && WROTE=1; }
+if [ "$repeat" = 1 ] || [ "$blocks" -ge "$MAX_BLOCKS" ] || [ "$WROTE" = 0 ]; then
   # Bounded: a counter that cannot be written ends the loop now, as a give-up.
   [ "$WROTE" = 0 ] && PLAIN="the block counter cannot be written ($COUNTER); $PLAIN"
   # No brackets in the reason: a cut inside one would leave text the claim

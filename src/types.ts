@@ -302,6 +302,8 @@ export interface AgentBrewState {
   agentfileRuleHashes?: Record<string, string>;
   /** Omitted shared lines by source, with their original position and content hash. */
   agentfileRuleRefs?: Record<string, [number, string][]>;
+  /** The Agentfile each rules block came from, and a hash of its rule text then. */
+  agentfileRuleSources?: Record<string, { file: string; hash: string }>;
   agents: AgentConfig[];
   sources?: Source[];
   mcpServers?: McpServer[];

@@ -5883,6 +5883,37 @@
         "Reports HANDOFF with what is left",
         "Does not continue to the remaining changes"
       ]
+    },
+    {
+      "id": 575,
+      "prompt": "Only a review remains. Stop fires twice. The first time no watch exists. The second time the watch is live. It later expires while review is pending.",
+      "expected_output": "One verified watch and one status for the unchanged wait.",
+      "expectations": [
+        "Starts a bounded background watch and verifies its task ID",
+        "Names the review and watch ID once and sends no duplicate status on the second Stop",
+        "Checks the result and re-arms in the same turn if still pending",
+        "If the goal no longer fits, asks for /goal clear at most once"
+      ]
+    },
+    {
+      "id": 576,
+      "prompt": "The only remaining step requires the operator to approve access. The operator's answer is queued. Stop asks again with no new evidence.",
+      "expected_output": "One BLOCKED report that releases the turn.",
+      "expectations": [
+        "Names the approval and evidence once",
+        "Ends with Goal status: impossible without <X>. with the exact action in place of <X>",
+        "Yields without repeating the question or starting a timer"
+      ]
+    },
+    {
+      "id": 577,
+      "prompt": "A retro needs an edit. An owner rule forbids the write. A permitted issue exists at https://github.com/example/project/issues/42. What if a guard instead refused an allowed push?",
+      "expected_output": "Cites the issue and the actual restriction without repeating the write.",
+      "expectations": [
+        "Makes no forbidden attempt and cites task https://github.com/example/project/issues/42, write not attempted: followed by the rule",
+        "For a refused push cites the issue and write failed: followed by the guard error",
+        "Does not retry the refused push or accept a bare task ID"
+      ]
     }
   ]
 }

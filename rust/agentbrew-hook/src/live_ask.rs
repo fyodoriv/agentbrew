@@ -216,7 +216,8 @@ pub fn reminder(bytes: &[u8], questions: Option<&Value>) -> Option<(String, Stri
     if ledger.turn.is_empty() {
         return None;
     }
-    if !calls.is_empty() {
+    // PreToolUse may already see the question it is deciding.
+    if calls.values().any(|(name, _)| name != "AskUserQuestion") {
         return None;
     }
     let reason = if let Some(wanted) = wanted {

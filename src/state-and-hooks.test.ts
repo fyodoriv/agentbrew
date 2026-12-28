@@ -37,6 +37,17 @@ it("merges named agents without restoring removed entries", () => {
   expect(stateModuleDiskIO.read()?.agents).toEqual([{ ...agent("one"), detected: true }, agent("new")]);
 });
 
+it("keeps separate directory registrations from different Agentfiles", () => {
+  const dir = { label: "tools", path: "/tools", origin: "agentfile" };
+  stateModuleDiskIO.write(defaultState());
+  const manager = createStateManager(stateModuleDiskIO);
+  const snapshot = manager.load()!;
+  snapshot.skillSourceDirs = [{ ...dir, agentfile: "/one" }];
+  stateModuleDiskIO.write({ ...defaultState(), skillSourceDirs: [{ ...dir, agentfile: "/two" }] });
+  manager.save(snapshot);
+  expect(stateModuleDiskIO.read()?.skillSourceDirs?.map((entry) => entry.agentfile)).toEqual(["/one", "/two"]);
+});
+
 it("keeps the first writer's settings if the file appeared after load", () => {
   rmSync(getStatePath(), { force: true });
   const manager = createStateManager(stateModuleDiskIO);

@@ -61,7 +61,47 @@ export function readStateForScheduler(): StateReadOutcome {
   return readStateContents(false);
 }
 
-function mergeConcurrentEdits(state: AgentBrewState, baseline: string): void {
+// Apply remote field changes in place so a pull retains its live source references.
+function refreshFields(target: object, before: object, local: object, latest: object): void {
+  for (const key of new Set([...Object.keys(before), ...Object.keys(latest)])) {
+    const original = Reflect.get(before, key);
+    if (!isDeepStrictEqual(original, Reflect.get(local, key))) continue;
+    const persisted = Object.getOwnPropertyDescriptor(latest, key);
+    if (!persisted) {
+      Reflect.deleteProperty(target, key);
+    } else if (!isDeepStrictEqual(original, persisted.value)) {
+      Object.defineProperty(target, key, persisted);
+    }
+  }
+}
+
+function mergeEntries<T extends object>(
+  live: T[] | undefined,
+  before: T[] = [],
+  local: T[] = [],
+  latest: T[] = [],
+  identity: (entry: T) => string,
+): void {
+  if (!live || isDeepStrictEqual(before, local) || isDeepStrictEqual(before, latest)) return;
+  const original = new Map(before.map((item) => [identity(item), item]));
+  const remote = new Map(latest.map((item) => [identity(item), item]));
+  const merged = live.filter((item, index) => {
+    const id = identity(item);
+    const base = original.get(id);
+    const next = remote.get(id);
+    remote.delete(id);
+    if (!base) return true;
+    if (!next) return false;
+    refreshFields(item, base, local[index], next);
+    return true;
+  });
+  // An original entry absent locally was deleted here. Append only new remote entries.
+  for (const [id, item] of remote) if (!original.has(id)) merged.push(item);
+  live.splice(0, live.length, ...merged);
+}
+
+function mergeConcurrentEdits(state: AgentBrewState, baseline: string | null): void {
+  if (baseline === null && !existsSync(STATE_FILE)) return;
   const outcome = readStateContents(true);
   if (
     outcome.kind !== "loaded" ||
@@ -72,18 +112,17 @@ function mergeConcurrentEdits(state: AgentBrewState, baseline: string): void {
     throw new Error("Cannot merge changes without a readable state.yaml.");
   }
   const latest = migrateState(outcome.value as AgentBrewState);
-  const before = JSON.parse(baseline);
-  const local = JSON.parse(JSON.stringify(state));
-  // Refresh only keys changed elsewhere. Keep live references and runtime functions on untouched keys.
-  for (const key of new Set([...Object.keys(before), ...Object.keys(latest)])) {
-    if (!isDeepStrictEqual(before[key], local[key])) continue;
-    const persisted = Object.getOwnPropertyDescriptor(latest, key);
-    if (!persisted) {
-      Reflect.deleteProperty(state, key);
-    } else if (!isDeepStrictEqual(before[key], persisted.value)) {
-      Object.defineProperty(state, key, persisted);
-    }
+  const before: AgentBrewState = baseline === null ? defaultState() : JSON.parse(baseline);
+  const local: AgentBrewState = JSON.parse(JSON.stringify(state));
+  mergeEntries(state.sources, before.sources, local.sources, latest.sources, (entry) => entry.url);
+  mergeEntries(state.agents, before.agents, local.agents, latest.agents, (entry) => entry.name);
+  mergeEntries(state.mcpServers, before.mcpServers, local.mcpServers, latest.mcpServers, (entry) => entry.name);
+  for (const key of ["skillSourceDirs", "agentSourceDirs", "commandSourceDirs"] as const) {
+    mergeEntries(state[key], before[key], local[key], latest[key], (entry) =>
+      JSON.stringify([entry.path, entry.origin, entry.agentfile]),
+    );
   }
+  refreshFields(state, before, local, latest);
 }
 
 const diskIO: StateIO = {
@@ -93,31 +132,29 @@ const diskIO: StateIO = {
     return outcome.kind === "loaded" ? (outcome.value as AgentBrewState) : undefined;
   },
 
-  write(state: AgentBrewState, baseline?: string): false | undefined {
+  write(state: AgentBrewState, baseline?: string | null): false | undefined {
     try {
       mkdirSync(dirname(STATE_FILE), { recursive: true });
-      withConfigLock(
-        STATE_FILE,
-        () => {
-          if (baseline) mergeConcurrentEdits(state, baseline);
-          if (existsSync(STATE_FILE)) {
-            copyFileSync(STATE_FILE, `${STATE_FILE}.bak`);
-          }
-          // Strip non-serializable values (functions, symbols, undefined) before YAML
-          // serialization. AgentConfig.commandTransform is a Function at runtime and
-          // js-yaml throws "unacceptable kind of an object to dump [object Function]"
-          // if it reaches yaml.dump(). JSON.stringify safely drops these.
-          const sanitized = JSON.parse(JSON.stringify(state));
-          const content = yaml.dump(sanitized, {
-            lineWidth: 120,
-            noRefs: true,
-            sortKeys: false,
-          });
-          writeFileSync(STATE_FILE, content, { encoding: "utf-8", mode: 0o600 });
-        },
-        "state.yaml",
-        2000,
-      );
+      const persist = () => {
+        if (baseline !== undefined) mergeConcurrentEdits(state, baseline);
+        if (existsSync(STATE_FILE)) {
+          copyFileSync(STATE_FILE, `${STATE_FILE}.bak`);
+        }
+        // Strip non-serializable values (functions, symbols, undefined) before YAML
+        // serialization. AgentConfig.commandTransform is a Function at runtime and
+        // js-yaml throws "unacceptable kind of an object to dump [object Function]"
+        // if it reaches yaml.dump(). JSON.stringify safely drops these.
+        const sanitized = JSON.parse(JSON.stringify(state));
+        const content = yaml.dump(sanitized, {
+          lineWidth: 120,
+          noRefs: true,
+          sortKeys: false,
+        });
+        writeFileSync(STATE_FILE, content, { encoding: "utf-8", mode: 0o600 });
+      };
+      // Windows supports atomic replacement but lacks the Unix descriptor lock.
+      if (process.platform === "win32") persist();
+      else withConfigLock(STATE_FILE, persist, "state.yaml", 2000);
     } catch (error) {
       const reason = errorMessage(error);
       console.error(chalk.red(`\n✗ Failed to write state.yaml: ${reason}`));

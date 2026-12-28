@@ -463,7 +463,9 @@ the JSON payload. This saves external launches on hosts with slow process
 startup. Run jq filters through `hook_jq` in `stdin-json.sh`. It uses
 an executable `DOTFILES_JQ` when set and looks on PATH otherwise.
 If neither is available after endpoint setup, the library prints installation
-instructions to stderr and exits 2 before reading the event.
+instructions to stderr. It reads the top-level event name with `hook_python`
+only on this error path. It exits 2 for `PreToolUse` or an unreadable event.
+Other events, including `Stop` and `UserPromptSubmit`, exit 0 with the same hint.
 `npm run lint:security` checks production hook scripts for bare jq calls.
 Run Python helpers through `hook_python` in `stdin-json.sh`.
 It uses an explicit `HOOK_PYTHON` override first, then an installed macOS

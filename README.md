@@ -1304,9 +1304,12 @@ AgentBrew has two config files:
 | Edit by hand | Yes | No — agentbrew manages this |
 | Commit to git | **Yes** — this is your portable config | **No** — machine-specific cache, regenerates from `init` |
 
-When commands overlap, each save locks `state.yaml` only while it reads the latest
-file, backs it up and writes the changes. A long `agentbrew update` keeps edits
-to other top-level keys. If both commands change the same key, the last save wins.
+When commands overlap, a save reads the latest `state.yaml` before writing.
+It matches sources by URL and agents and MCP servers by name. A pull keeps
+entries added by another command and skips entries removed during the pull.
+If both commands edit the same field, the last save wins. On macOS and Linux,
+a lock covers the read, backup and write. Windows uses atomic replacement
+without that lock, so writes that overlap during the save can still race.
 
 ## Development
 

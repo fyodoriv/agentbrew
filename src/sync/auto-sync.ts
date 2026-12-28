@@ -157,6 +157,7 @@ function generatedSyncPath(configDir: string, path: string, event: string, known
     "sync-errors.json",
     "manifest.json",
     "state.yaml.bak",
+    "state.yaml.agentbrew.lock",
     "repair-log.json",
     "last-seen.json",
     "backups",

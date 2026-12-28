@@ -27,7 +27,7 @@ export interface StateManager {
 
 export interface StateIO {
   read(): AgentBrewState | undefined;
-  write(state: AgentBrewState, baseline?: string): false | undefined;
+  write(state: AgentBrewState, baseline?: string | null): false | undefined;
 }
 
 /** Validate loaded state for common misconfigurations.
@@ -174,24 +174,24 @@ function normalizeMcpServers(state: AgentBrewState): void {
 export function createStateManager(io: StateIO): StateManager {
   let cached: AgentBrewState | undefined;
   // Each manager keeps its own serialized baseline because callers mutate cached objects in place.
-  let baseline: string | undefined;
+  // null means the manager read an absent file. undefined means it has not read yet.
+  let baseline: string | null | undefined;
   let loaded = false;
   let reportedValidationWarnings = new Set<string>();
 
   function ensureLoaded(): AgentBrewState | undefined {
-    if (!loaded) {
-      const raw = io.read();
-      cached = raw ? migrateState(raw) : undefined;
-      baseline = JSON.stringify(cached);
-      const warnings = new Set(cached ? validateState(cached) : []);
-      for (const warning of warnings) {
-        if (!reportedValidationWarnings.has(warning)) {
-          console.error(chalk.yellow(`  ⚠ state.yaml: ${warning}`));
-        }
+    if (loaded) return cached;
+    const raw = io.read();
+    cached = raw ? migrateState(raw) : undefined;
+    baseline = JSON.stringify(cached) ?? null;
+    const warnings = new Set(cached ? validateState(cached) : []);
+    for (const warning of warnings) {
+      if (!reportedValidationWarnings.has(warning)) {
+        console.error(chalk.yellow(`  ⚠ state.yaml: ${warning}`));
       }
-      reportedValidationWarnings = warnings;
-      loaded = true;
     }
+    reportedValidationWarnings = warnings;
+    loaded = true;
     return cached;
   }
 
@@ -204,7 +204,9 @@ export function createStateManager(io: StateIO): StateManager {
   function save(state: AgentBrewState): false | undefined {
     state.schemaVersion = CURRENT_SCHEMA_VERSION;
     if (io.write(state, baseline) === false) {
-      invalidate();
+      // Reload on the next read, but retain the original comparison for a direct retry.
+      cached = undefined;
+      loaded = false;
       return false;
     }
     cached = state;

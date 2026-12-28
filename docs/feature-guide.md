@@ -45,7 +45,7 @@ This is a source review of [`baa2aea2`](https://github.com/fyodoriv/agentbrew/tr
 | Local skills and source refresh | 4/2 | Keep skills in their owning repo, link them into supported agents, and update from upstream. | Add a source, select a skill, or declare `skillDirectories` for automatic inclusion. Review source trust, name clashes, and conversions to plugins. | [Skill directories](skill-directories.md), [selected pull modules](../README.md#selected-pull-modules) |
 | Agent actions and settings | 3/1 | Give agents the same CLI actions as people and make confirmation and terminal requirements visible. | Run `actions --json` to discover actions and `config` to inspect the effective settings. `config set` saves a change. | [Action registry](../src/actions.ts), [settings](../src/settings.ts) |
 | Repo verification and context loading | 3/1 | Load canonical project docs and run the relevant gate before reporting completion. | Use the built-in context skill or deployed session hook where supported. Run `/verify` from the repo. Large gates can take time. | [Context skill](../skill-plugins/dev/load-project-context/SKILL.md), [verify](../commands/verify.md) |
-| Shell completion | 3/1 | Discover command and argument names while typing. | Install or generate Bash, Zsh, or Fish completions. Reopen the shell if needed. | [Completion commands](../src/commands/cli-completions.ts) |
+| Shell completion | 3/1 | Discover command and argument names while typing. | Install or remove Bash, Zsh, or Fish completions. Reopen the shell if needed. | [Completion commands](../src/commands/cli-completions.ts) |
 
 ## Rank 4 · +1
 

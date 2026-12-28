@@ -51,12 +51,11 @@ const blockedResult = (stderr: string): MemoryInvokeResult => ({
 
 /**
  * Invoke upstream `memory` CLI, falling back to pinned uvx spec. Every
- * subcommand except `stop-dashboard` can open the database, so it runs only
+ * subcommand can open the database, so it runs only
  * when the installed job has the same pin and no other process holds the lock.
  */
 export function invokeMemory(args: string[], options?: MemoryInvokeOptions): MemoryInvokeResult {
   const home = options?.env?.HOME || homedir();
-  if (args[0] === "stop-dashboard") return spawnMemory(args, home, options);
   const release = acquireMemoryDbLock(home);
   if (!release) return blockedResult(MEMORY_DB_BUSY);
   try {

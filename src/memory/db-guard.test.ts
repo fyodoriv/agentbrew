@@ -113,10 +113,9 @@ describe("database guard (#2494)", () => {
     expect(result.stderr).toContain("agentbrew memory upgrade");
   });
 
-  it("keeps maintenance blocked without a check-db fallback, and still stops the dashboard", () => {
+  it("keeps maintenance blocked without a check-db fallback", () => {
     installJobWithPin("mcp-memory-service[sqlite]==11.7.0");
     expect(invokeMemoryMaintenance(RUNS)).toMatchObject({ blocked: true, command: "maintain" });
-    expect(invokeMemory(["stop-dashboard"], RUNS).ok).toBe(true);
     expect(memoryDbBlockReason()).toContain("agentbrew memory upgrade");
   });
 

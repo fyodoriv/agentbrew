@@ -724,7 +724,8 @@ needs to be restarted or rediscovered. Repairs keep the SQLite store, existing
 memory rows, pack ledgers, and stable server metadata.
 
 `memoryPacks` merges base and overlay paths relative to each Agentfile.
-Only `memory pack install` and installed pack updates write records.
+Use `agentbrew memory pack install <id>` to install or refresh one pack.
+Sync refreshes only installed packs.
 Lookups read all pages. Uninstall keeps the ledger until it confirms
 no pack-tagged rows remain.
 Pack ledgers are written atomically, so an interrupted write keeps the old one.
@@ -733,9 +734,9 @@ the file. Move it aside, then run `agentbrew memory pack install <id>` to
 rebuild it.
 A record that the memory service refuses as similar to another memory is
 reported as `not stored <key> (similar to <hash>)`. It never goes into the
-ledger, and a pack update changes only rows that carry the pack's tags, so
-your own memories stay as you wrote them.
-If you delete a pack memory, the next pack update stores it again.
+ledger. Pack installs and syncs change only rows that carry the pack's tags.
+Your own memories stay as you wrote them.
+If you delete a pack memory, the next pack install or sync stores it again.
 When a new pack version drops a record, the update deletes its pack-tagged
 row and its ledger entry (`delete <key>`). A ledger entry with no pack-tagged
 row loses only the entry, so a memory it points at stays.
@@ -1346,7 +1347,8 @@ agentbrew plugin <subcommand>          Manage signed company plugins
 agentbrew hook install --shell         Install shell hook for project detection
 agentbrew upgrade [--check]            Check for / install CLI updates
 agentbrew env {check|sanitize}         Review env vars that could leak across sessions
-agentbrew completions                  Shell completions (bash, zsh, fish)
+agentbrew completions install [shell]  Install shell completions (bash, zsh, fish)
+agentbrew completions uninstall [shell] Remove the installed completion script
 agentbrew telemetry status|on|off|ask|send [--dry-run]
                                        Anonymous performance numbers, only after you say yes;
                                        send --dry-run prints the exact body

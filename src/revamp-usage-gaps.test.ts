@@ -241,6 +241,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         alter table messages add column has_tool_use integer default 0;
         alter table sessions add column final_failure_streak integer default 0;
         alter table sessions add column file_path;
+        alter table sessions add column ended_at;
         alter table sessions add column cwd;
         alter table sessions add column start_cwd default '';
         update sessions set cwd='${home}/apps/one' where id='c1';
@@ -300,6 +301,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       volume: 1000,
       known: 999,
       not_known: 1,
+      open: 0,
       viewer_abandoned: 6,
       abandoned_not_known: 1,
       terminal_compact: 2,
@@ -307,6 +309,40 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
       viewer_misses: 3,
       upper_bound: 4,
     });
+  });
+
+  it("G11 leaves a recent chat with no outcome out as open, up to 6 hours", () => {
+    const now = Date.now();
+    const ago = (ms: number) => new Date(now - ms).toISOString();
+    const hour = 3_600_000;
+    const sample = `update sessions set outcome='unknown', ended_at='${ago(hour)}' where id='c1';
+      update sessions set outcome=null, ended_at='${ago(6 * hour - 1)}' where id='c2';
+      update sessions set outcome='unknown', ended_at='${ago(6 * hour)}' where id='c3';
+      update sessions set outcome='unknown', ended_at='${ago(7 * hour)}' where id='c4';
+      update sessions set outcome='abandoned', ended_at='${ago(hour)}' where id='c5';
+      insert into messages(session_id,role,ordinal,source_subtype) values
+        ('c5','assistant',1,''), ('c5','system',2,'compact_boundary');`;
+    const at = ["--now", ago(0)];
+    expect(JSON.parse(viewerSample("G11", sample, ...at, "--details"))).toMatchObject({
+      volume: 998,
+      known: 996,
+      not_known: 2,
+      open: 2,
+      viewer_abandoned: 1,
+      abandoned_not_known: 0,
+      viewer_misses: 1,
+      upper_bound: 3,
+    });
+    expect(viewerSample("G11", sample, ...at, "--for-gap")).toBe("3 996");
+  });
+
+  it("G11 asks for evidence on finished chats only, so open chats do not block it", () => {
+    viewerSample(
+      "G11",
+      `update sessions set outcome='unknown', ended_at='${daysAgo(0)}' where cast(substr(id,2) as integer) <= 200;`,
+      "--details",
+    );
+    expect(viewerGap("G11")).toEqual(["closed", "0"]);
   });
 
   it("G19 counts one unmarked result per call and ignores exit codes quoted in output", () => {
@@ -471,8 +507,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     const now = new Date().toISOString();
     const claude = viewerSample(
       "G11",
-      `alter table sessions add column ended_at;
-      update sessions set ended_at='${now}',outcome='abandoned' where id='c2';
+      `update sessions set ended_at='${now}',outcome='abandoned' where id='c2';
       insert into messages(session_id,role,ordinal,source_subtype) values
         ('c2','assistant',1,''), ('c2','system',2,'compact_boundary');`,
       ...after,
@@ -781,8 +816,14 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     });
     try {
       put(join(receipts, receiptOnly), "");
-      put(join(receipts, both), "");
+      put(join(receipts, both), "copy\n");
       expect(run(root, home, bin).rows.get("G16")?.slice(1, 3)).toEqual(["closed", "99.7"]);
+      // An empty receipt is from before copies existed, so it was a fresh answer.
+      const split = spawnSync("python3", ["-I", join(root, "revamp/memory-at-start.py")], {
+        encoding: "utf8",
+        env: { ...process.env, HOME: home },
+      });
+      expect(split.stderr.trim()).toBe("receipts: 1 fresh, 1 copy");
     } finally {
       rmSync(receipts, { recursive: true, force: true });
       execFileSync("sqlite3", [db], {

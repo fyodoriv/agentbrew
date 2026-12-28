@@ -157,19 +157,36 @@ clear or a compaction, which drop the earlier text.
 
 - It runs only when `state.yaml` has `memory.enabled: true`.
 - It asks the loopback server for `memory_bootstrap_profile` and waits up to
-  6 s. The server answers one call at a time, so chats that start together
+  2 s. The server answers one call at a time, so chats that start together
   queue. A hung server delays the start by that long.
-- A failure within 1 s gets one retry inside the same 6 s. A later one gets
+- A failure within 1 s gets one retry inside the same 2 s. A later one gets
   none: the server is busy, and a second call would lengthen its queue.
 - It passes at most 3,000 characters, marked as saved notes, not instructions.
-- With no profile, the chat gets one line: shared memory unavailable.
-- A profile delivered at new-chat startup leaves one empty local receipt in
-  `~/.local/state/agentbrew/memory-profile-receipts/`. G16 counts that receipt
+- A late or failed answer gives the last good profile, with a line that says
+  from when it is.
+- With no profile and no copy, the chat gets one line: shared memory
+  unavailable.
+- A profile delivered at new-chat startup leaves one local receipt in
+  `~/.local/state/agentbrew/memory-profile-receipts/`. It holds `fresh` or
+  `copy`. G16 counts that receipt
   or a direct call that returns a valid profile before the second user prompt.
   AgentsView rows that only carry tool results do not count as prompts.
   Each eligible Claude Code chat counts once over the last 14 days. Run
   `python3 -I revamp/memory-at-start.py` from the checkout to see the percentage
-  and sample size.
+  and sample size. It prints the fresh and copy receipts to stderr.
+
+### The last good copy
+
+Each valid answer replaces `~/.local/state/agentbrew/memory-profile/last` in one
+step. The file has mode 600 and its folder mode 700. The memory database in the
+same home folder already holds the same text. The copy is not used after 7 days.
+`agentbrew memory disable` removes it, and so does the next chat start when
+`state.yaml` does not have `memory.enabled: true`.
+
+One server call cannot be made cheaper from the hook. On a busy Mac the
+handshake took under 0.2 s and the profile call took 0.8 to 16 s. The server
+runs its list queries in sequence, and the call arguments only name the agents
+and cut the result.
 
 OpenCode does not read `SessionStart` output, and Codex runs the hook only
 after you trust it in `/hooks`. A chat with no profile and no line calls

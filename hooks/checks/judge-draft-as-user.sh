@@ -35,6 +35,7 @@ set +e
 
 readonly HOOK_ID="judge-draft-as-user"
 readonly MCP_POST='^mcp__[a-zA-Z0-9_-]+__((slack_|chat_|github_)?(send|post|reply)(_[a-zA-Z0-9_-]+)?|(slack_|chat_)?((save|create|update)_draft|draft_message|save_message_draft)|(slack_|chat_|github_)?(add|create)_(issue_|pull_request_)?(message|comment|reply|review))$'
+readonly MCP_CHAT='^mcp__(chat|slack)__((chat_|slack_)?(send|post|reply|send_message|post_message|post_reply|send_reply|reply_in_thread|add_message|create_message|save_draft|create_draft|update_draft|draft_message|save_message_draft))$'
 readonly RUBRIC='Judge a draft that an agent will post as the user (a PR review, an issue or PR comment, a chat message, a DM, or a thread reply). BLOCK when any of these checks fail:
 1. It says who the message is for and what each person must do, or explicitly says no action is needed.
 2. Every PR or issue reference uses "#<number>" (such as #1389) or a Markdown link, and every ticket key uses a Markdown link. A bare ticket key like "Fix ABC-123" without a link fails.
@@ -71,13 +72,23 @@ export HOOK_EVENT_NAME HOOK_TOOL_NAME
 # Show the sentence to the caller. Keep the decision log free of draft text.
 draft_result() {
   case "$1" in
-    0) return ;;
-    2) if ! __verdict_report_only "$HOOK_ID"; then
-         printf '%s\n' "$2" >&2
-       fi ;;
-    *) printf '%s\n' "Check the Python installation and draft checker files." >&2 ;;
+    0)
+      case "$2" in
+        chat:) verdict_allow "$HOOK_ID" "chat draft checked" ;;
+        chat:*) verdict_warn "$HOOK_ID" "${2#chat:}" ;;
+      esac
+      return 0
+      ;;
+    2)
+      if [ -n "$2" ]; then
+        if ! __verdict_report_only "$HOOK_ID"; then
+          printf '%s\n' "$2" >&2
+        fi
+        verdict_block "$HOOK_ID" "Fix the draft check above before saving or sending."
+      fi
+      ;;
   esac
-  verdict_block "$HOOK_ID" "Fix the draft check above before saving or sending."
+  verdict_warn "$HOOK_ID" "Check the Python installation and draft checker files."
 }
 
 DRAFT=""
@@ -94,6 +105,7 @@ case "$HOOK_TOOL_NAME" in
     # Draft extraction skips shell assignments and output redirects without running them.
     DRAFT="$(hook_python "$__HOOK_LIB_DIR/draft-post-command.py" "$CWD" <<<"$COMMAND" 2>/dev/null)"
     draft_result "$?" "$DRAFT"
+    DRAFT="${DRAFT#github:}"
     ;;
   mcp__*)
     [[ "$HOOK_TOOL_NAME" =~ $MCP_POST ]] || verdict_bypass "$HOOK_ID" "not a post-as-user MCP tool"
@@ -102,14 +114,11 @@ case "$HOOK_TOOL_NAME" in
       (.text // .message // .body // .content // .comment // .markdown // .draft // "")
       | select(type == "string")
     ' <<<"$INPUT" 2>/dev/null || true)"
-    case "$HOOK_TOOL_NAME" in
-      *__github*|*comment*|*review*) ;;
-      *)
-        RESULT="$(hook_python "$__HOOK_LIB_DIR/draft-post-command.py" --chat <<<"$DRAFT" 2>/dev/null)"
-        draft_result "$?" "$RESULT"
-        verdict_allow "$HOOK_ID" "chat draft checked"
-        ;;
-    esac
+    if [[ "$HOOK_TOOL_NAME" =~ $MCP_CHAT ]]; then
+      RESULT="$(hook_python "$__HOOK_LIB_DIR/draft-post-command.py" --chat <<<"$DRAFT" 2>/dev/null)"
+      draft_result "$?" "$RESULT"
+      verdict_allow "$HOOK_ID" "chat draft checked"
+    fi
     ;;
   *)
     verdict_bypass "$HOOK_ID" "not Bash or MCP"

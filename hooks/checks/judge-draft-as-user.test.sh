@@ -72,7 +72,14 @@ chat_case() {
   if [ -z "$expect" ]; then
     check "$tool allows $text" "0:" "$rc:$(cat "$TMP/err")"
   else
-    check "$tool holds $text" "2" "$rc"
+    case "$expect" in
+      warn:*)
+        check "$tool advises $text" 0 "$rc"
+        check "warning reaches caller" yes "$(grep -q WARN "$TMP/out" && echo yes || echo no)"
+        expect=${expect#warn:}
+        ;;
+      *) check "$tool holds $text" 2 "$rc" ;;
+    esac
     check "repair for $text" yes "$(grep -Fq -- "$expect" "$TMP/err" && echo yes || echo no)"
   fi
 }
@@ -83,7 +90,7 @@ echo '{"blue lantern":"search page"}' >"$AGENTBREW_DRAFT_GLOSSARY"
 while IFS='|' read -r tool text repair; do
   chat_case "$tool" "$text" "$repair"
 done <<'CASES'
-chat draft|Please leverage the report.|use
+chat draft|Please leverage the report.|warn:use
 chat draft|I will post the notes.|I will post the notes.
 chat send|Thanks. We'll update the page.|We'll update the page.
 mcp__chat__save_draft|I’ll share the link.|when
@@ -98,19 +105,34 @@ chat draft|I'll post on 17 May.|
 chat draft|I will write on June 4.|
 chat draft|I'll reply at 10:30.|
 chat draft|We will update tomorrow.|
+chat draft|I'll reply within 2 hours.|
+chat draft|I will post it in an hour.|
+chat send|We will update in a week.|
+chat draft|I'll reply in two days.|
+chat draft|I will post at the end of the day.|
+chat draft|If the test fails, I'll revert the change.|
+chat draft|I will reply in the thread.|when
+chat send|Please check the API. I updated the README file.|
+chat send|Check the PR, CI, URL, JSON, CLI, SQL and HTML.|
+chat draft|Name In Words (SHORT) is ready. Please check SHORT.|
+chat draft|Please review QRT. I'll post an update.|when
+chat draft|I'll leverage the report.|when
+chat draft delete|I'll post the notes.|
+send-message send|I'll post the notes.|
 chat draft|Will you post the notes?|
 chat draft|We will not post the notes.|
 chat draft|I'll post when.|when
-slack draft save|Open the blue lantern.|search page
+slack draft save|Open the blue lantern.|warn:search page
 chat send|Open the blue lanterns.|
-mcp__slack__save_draft|Please utilize the report.|use
-mcp__chat__create_draft|Review the QRT.|QRT
+mcp__slack__save_draft|Please utilize the report.|warn:use
+mcp__chat__create_draft|Review the QRT.|warn:QRT
 mcp__slack__send_message|Review the queue response time (QRT).|
 chat reply|Check QRT (queue response time).|
 chat send|Check @TEAM and https://example.com/ABC today.|
 chat draft|One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty one two three four five.|
-chat draft|One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty one two three four five six.|25
+chat draft|One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty one two three four five six.|warn:25
 CASES
+chat_case mcp__slack__save_draft $'Please check this.\n```text\nTODO one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty one two three four five six.\n```' ""
 unset AGENTBREW_DRAFT_GLOSSARY
 chat_case "chat draft" "The build passed." ""
 export AGENTBREW_DRAFT_CHECKS
@@ -128,10 +150,25 @@ running|chat draft|The rebuild passed.|
 running|chat draft|The import finished.|
 completed|chat draft|The build passed.|
 completed|mcp__slack__send_message|The export finished.|Wait
-unknown|chat draft|The build passed.|Refresh
+unknown|chat draft|The build passed.|warn:Refresh
 CASES
 unset AGENTBREW_DRAFT_CHECKS
 check "chat drafts make no model calls" 0 "$(calls)"
+
+for interpreter in /usr/bin/false "$TMP/missing-python"; do
+  rc=0
+  bash_event chat "gh pr view 12 --json comments" | HOOK_PYTHON="$interpreter" /bin/bash "$SCRIPT" >"$TMP/out" 2>"$TMP/err" || rc=$?
+  check "checker failure allows read" 0 "$rc"
+  check "checker failure gives advice" yes "$(grep -q 'WARN.*Python' "$TMP/out" && echo yes || echo no)"
+done
+
+start_stub block
+for tool in mcp__x__send_text mcp__web__post_request mcp__slack__send_request; do
+  rc=0
+  hook_jq -nc --arg t "$tool" '{hook_event_name:"PreToolUse",tool_name:$t,tool_input:{text:"grep TODO src. GET. I will post."}}' |
+    /bin/bash "$SCRIPT" >"$TMP/out" 2>"$TMP/err" || rc=$?
+  check "$tool cannot block" 0 "$rc"
+done
 
 # 1. Ordinary Bash and Edit calls never reach the model.
 start_stub block

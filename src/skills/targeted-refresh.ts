@@ -3,7 +3,14 @@ import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import yaml from "js-yaml";
 import type { AgentBrewState } from "../types.js";
-import { acquireRefreshLock, busy, hasPending, interrupted, refreshRoot } from "./refresh-admission.js";
+import {
+  acquireRefreshLock,
+  busy,
+  hasPending,
+  interrupted,
+  RefreshRefusal,
+  refreshRoot,
+} from "./refresh-admission.js";
 import { finishPublication, preparePublication, skillDigest } from "./refresh-publication.js";
 import { canonicalSkill, fullRevision, withRefreshSource } from "./refresh-source.js";
 
@@ -85,8 +92,8 @@ export function targetedRefresh(name: string, recover: boolean): void {
     }
     message = unavailable;
     console.log(recover ? publish() : withRefreshSource(start.source, name, installed, publish));
-  } catch {
+  } catch (error) {
     process.exitCode = 1;
-    console.error(message);
+    console.error(error instanceof RefreshRefusal ? error.message : message);
   }
 }

@@ -141,6 +141,12 @@ mod live_ask {
         ] {
             assert!(pending(&command, "done"), "{command}");
         }
+        // The printed ID can come from another `gh api` command of the same call.
+        let read = "gh api repos/example/demo/pulls/42/reviews/7";
+        for command in [format!("{read} || {delete}"), format!("{delete} || {read}"), format!("{read}; {delete}; true")]
+        {
+            assert!(pending(&command, gone), "{command}");
+        }
         for command in [
             delete.to_owned(),
             format!("cd demo && {delete}"),

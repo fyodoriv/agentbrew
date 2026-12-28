@@ -186,7 +186,7 @@ impl Ledger {
         }
     }
 
-    fn api(&mut self, args: &[&str], result: &Value, proven: bool) {
+    fn api(&mut self, args: &[&str], result: &Value, proven: bool, alone: bool) {
         let Some(path) =
             args.iter().map(|s| s.trim_matches(['\'', '"']).trim_start_matches('/')).find(|s| s.starts_with("repos/"))
         else {
@@ -206,7 +206,8 @@ impl Ledger {
         };
         let review = tail.first().map(|s| s.to_string());
         // Without that proof, only the review in the output shows that the write worked.
-        if method != "create" && !proven && id(result, "id") != review {
+        // A printed ID proves the write only when no other `gh api` command can print it.
+        if method != "create" && !proven && !(alone && id(result, "id") == review) {
             return;
         }
         self.review(format!("{owner}/{repo}"), pr.to_string(), review, method, result);
@@ -262,15 +263,16 @@ impl Ledger {
             let ambiguous = creates > 1 || matches!(content, Value::Array(a) if a.len() != 1);
             let result =
                 if ambiguous && field(result, "state").eq_ignore_ascii_case("pending") { &Value::Null } else { result };
+            let alone = commands.iter().filter(|(_, args)| args.starts_with(&["gh", "api"])).count() == 1;
             for (index, (_, args)) in commands.iter().enumerate() {
-                self.shell_command(args, proven(&commands, index), result, raw, error);
+                self.shell_command(args, proven(&commands, index), alone, result, raw, error);
             }
         }
     }
 
-    fn shell_command(&mut self, args: &[&str], proven: bool, result: &Value, raw: &str, error: bool) {
+    fn shell_command(&mut self, args: &[&str], proven: bool, alone: bool, result: &Value, raw: &str, error: bool) {
         let (target, state) = match args {
-            ["gh", "api", args @ ..] if !error => return self.api(args, result, proven),
+            ["gh", "api", args @ ..] if !error => return self.api(args, result, proven, alone),
             ["gh", "pr", "view", target, ..] => {
                 let n = target.rsplit('/').next().unwrap_or_default();
                 if !number(n) {

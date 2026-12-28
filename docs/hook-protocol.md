@@ -1888,6 +1888,7 @@ and heredoc bodies. An incomplete quote or heredoc leaves the call out.
 A submit or delete clears the reminder when the call succeeds and only
 `&&` follows the command. It must also not depend on `||`. Before `||`,
 `;`, a pipe or a new line, the output must show the ID of that review.
+That ID counts only when the call has one `gh api` command.
 An API creation needs a single JSON result that identifies the review.
 Use `HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK=1` to bypass this check.
 

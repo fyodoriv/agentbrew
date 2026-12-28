@@ -39,4 +39,92 @@ jobs:
           npm ci
       - name: Locks and grader
         if: "!cancelled()"
-        run: npx --no-install vitest run src/core/telemetry-guard.test.ts src/skills/skill-eval.test.ts -t 'orphan lock|guard claimed|local token limit' --reporter verbose
+        run: npx --no-install vitest run src/core/telemetry-guard.test.ts src/core/telemetry.test.ts src/core/telemetry-race.test.ts src/skills/skill-eval.test.ts
+
+  compare:
+    if: github.event.pull_request.draft && github.head_ref == 'fix/second-review-2985'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Read the original fixtures and hooks
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir "$RUNNER_TEMP/baseline"
+          git archive "$BASE" hooks | tar -x -C "$RUNNER_TEMP/baseline"
+      - name: Compare decisions without running fixture commands
+        shell: python
+        run: |
+          """Compare verdicts on public fixture inputs. Never execute the commands."""
+          import json
+          import os
+          import shlex
+          import subprocess
+          import tempfile
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+
+          base = Path(os.environ["RUNNER_TEMP"]) / "baseline"
+          roots = [base, Path.cwd()]
+          columns = {
+              "background-suite-fail-fast": 3, "block-local-tests": 2,
+              "detached-start-needs-watch": 3, "gh-pr-body-file-shared-tmp": 3,
+              "no-destructive-commands": 4, "no-home-crawl": 4,
+              "no-shell-xtrace": 3, "pr-merge-review-record": 3, "pr-merge-guard": 3,
+          }
+          shapes = {}
+          for path in sorted((base / "hooks/checks").glob("*.test.sh")):
+              name = path.name.removesuffix(".test.sh")
+              for line_no, line in enumerate(path.read_text().splitlines(), 1):
+                  try:
+                      args = shlex.split(line, comments=True)
+                  except ValueError:
+                      continue
+                  if not args:
+                      continue
+                  call = args[0]
+                  if call == "check" and name in columns:
+                      idx = columns[name]
+                  elif call == "check_command" and name == "no-git-add-all":
+                      idx = 2
+                  elif call == "check_raised" and name == "background-suite-fail-fast":
+                      idx = 3
+                  elif call in ("run_block", "run_moved", "run_limit") and name == "poll-loop-hint":
+                      idx = 2
+                  elif call == "run_case" and name == "tasks-md-backend-guard" and args[2:3] == ["Bash"]:
+                      idx = 4
+                  else:
+                      continue
+                  if len(args) <= idx:
+                      continue
+                  command = args[idx].strip()
+                  if name == "background-suite-fail-fast":
+                      command = command.replace("$W ", "bash hooks/lib/ci-watch-fail-fast.sh ")
+                  if " " in command and not any(x in command for x in ("~", "HOME", "Users", "home", "session")):
+                      shapes.setdefault(command, (name, line_no))
+
+          def compare(command):
+              with tempfile.TemporaryDirectory() as cwd:
+                  payload = json.dumps(dict(hook_event_name="PreToolUse", tool_name="Bash", cwd=cwd,
+                                            tool_input=dict(command=command, run_in_background=True)))
+                  def verdict(root):
+                      run = subprocess.run(["bash", root / "hooks/checks" / (hook + ".sh")],
+                                           input=payload, text=True, capture_output=True, timeout=12,
+                                           env=dict(os.environ, HOOK_DECISIONS_LOG=cwd + "/decisions"))
+                      if run.returncode not in (0, 2):
+                          raise RuntimeError((shapes[command], run.returncode))
+                      return run.returncode
+                  return tuple(map(verdict, roots))
+
+          with ThreadPoolExecutor(4) as pool:
+              for hook in ("background-suite-fail-fast", "tasks-md-backend-guard"):
+                  results = list(pool.map(compare, shapes))
+                  passed = sum(old == 0 for old, new in results)
+                  regressions = [shapes[c] for c, pair in zip(shapes, results) if pair == (0, 2)]
+                  print(hook, "distinct", len(shapes), "previously allowed", passed, "new refusals", len(regressions), flush=True)
+                  if passed < 500 or regressions:
+                      raise RuntimeError(regressions[:10])

@@ -20,4 +20,14 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm ci
-      - run: npx vitest run src/skills/new-project-task-backend.test.ts
+      - run: npx vitest run src/skills/new-project-task-backend.test.ts src/skills/load-project-context-contract.test.ts src/skills/new-project-contract.test.ts src/core/task-backend.test.ts src/sync/helper-scripts.test.ts src/docs/agent-guide-contract.test.ts
+      - name: Ten runs of the wrap-up file
+        run: |
+          fails=0
+          for i in $(seq 10); do
+            npx vitest run src/skills/wrap-up-open-work.test.ts > run.log 2>&1 || { fails=$((fails + 1)); cat run.log; }
+            grep -E "Tests |Duration" run.log
+          done
+          echo "failed runs: $fails of 10"
+          [ "$fails" -eq 0 ]
+      - run: npx tsc --noEmit

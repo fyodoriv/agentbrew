@@ -40,9 +40,11 @@ jobs:
           if npx vitest run src/checkup-run.test.ts -t 'receives SIGTERM' --reporter=json --outputFile="$RUNNER_TEMP/red.json"; then
             exit 1
           fi
-          jq -e '[.testResults[].assertionResults[] | select(.status=="failed") | .failureMessages[0]] | length==6 and all(.[]; contains("interrupted (status 143)"))' "$RUNNER_TEMP/red.json"
+          jq -r '.testResults[].assertionResults[] | select(.status=="failed") | .fullName, (.failureMessages[0] | split("\n")[:3][])' "$RUNNER_TEMP/red.json"
+          jq -e '[.testResults[].assertionResults[] | select(.status=="failed") | .failureMessages[0]] | length==6 and all(.[]; contains("checkup-run.test.ts:471:"))' "$RUNNER_TEMP/red.json"
 
       - name: Verify the reviewed head
+        if: ${{ !cancelled() }}
         run: |
           for file in scripts/checkup.sh skill-plugins/workflow/new-project/templates/scripts/checkup.sh; do
             git show "274e139ee182a1b7427ab201f0170212e33664c6:$file" > "$file"

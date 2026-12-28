@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import chalk from "chalk";
 import type { Command } from "commander";
 import { cliMissingArg } from "../core/cli-error.js";
@@ -132,8 +133,11 @@ export function registerCoreCommands(program: Command): void {
   const dropFromGlobalAgentfile = async (removed: string, name: string): Promise<void> => {
     const { globalAgentfileDir, removeFromAgentfile } = await import("../agentfile.js");
     if (removed === "skill") removeFromAgentfile(globalAgentfileDir(), name, "skills");
-    else if (removed === "source") removeFromAgentfile(globalAgentfileDir(), name, "sources");
-    else if (removed !== "command-source") removeFromAgentfile(globalAgentfileDir(), name);
+    else if (removed === "source") {
+      // `install ./folder` saves the absolute path. Take out that text and the typed one.
+      for (const source of new Set([name, name.startsWith("./") ? resolve(name) : name]))
+        removeFromAgentfile(globalAgentfileDir(), source, "sources");
+    } else if (removed !== "command-source") removeFromAgentfile(globalAgentfileDir(), name);
   };
 
   program

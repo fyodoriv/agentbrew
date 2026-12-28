@@ -384,6 +384,8 @@ If another gate runs a check, [set `deploy_only` in the machine hook overlay](do
 
 **Scopes.** `install` is global by default (applies to every agent). Use `--local` / `--project` to install into the current repo's `.agentbrew/skills/` — ideal for project-specific conventions or team-shared skills. Skills go to `.agentbrew/skills/`; MCP servers (including `install <name> -- <cmd>` and `@scope/pkg`) go to the project `Agentfile.yaml`. Rules, CLI tools, Claude Code plugins, skills found only in a registered source, source repos, `--from`, and `--recommended` have no project scope yet: with `--local` they exit 1 and install nothing.
 
+**A failed install saves nothing.** When a source cannot be added (a wrong name, no network, a folder that does not exist), `install` changes no file and exits 1. A relative folder such as `./local/skills` is saved as an absolute path, and `agentbrew remove ./local/skills` from the same folder finds it.
+
 **Delegated skill install networking.** Remote skill sources install through Vercel's `skills` CLI. If a proxy blocks it, agentbrew falls back to its native scanner. See [skill install networking](docs/install-details.md#skill-install-networking).
 
 #### Fallback failure modes

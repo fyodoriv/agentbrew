@@ -281,7 +281,17 @@ export function installToProject(directory: string, server: McpServer, options?:
     writeFileAtomicSync(join(directory, "Agentfile.yaml"), "# Agentfile — project agent config\n", "utf-8");
   }
 
-  addToAgentfile(directory, server, options);
+  // First: a damaged file stops with its line number. The load finds the other faults.
+  readAgentfileMapping(findAgentfilePath(directory) ?? join(directory, "Agentfile.yaml"));
+  if (!loadAgentfile(directory)) {
+    console.error(chalk.red(`  ${server.name} was not added: the Agentfile does not load.`));
+    process.exitCode = 1;
+    return;
+  }
+  if (!addToAgentfile(directory, server, options)) {
+    console.log(`  ${server.name} is already in the Agentfile. Nothing was changed.`);
+    return;
+  }
   console.log(`  ${ICON_SUCCESS} Added ${server.name} to Agentfile`);
   console.log(chalk.dim("  Run `agentbrew sync` to deploy to per-project agent configs.\n"));
 }

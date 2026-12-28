@@ -1296,6 +1296,10 @@ including examples in heredoc bodies. It still checks later `git add` commands.
 Use a quoted delimiter such as `<<'BODY'` for literal text. With an unquoted
 delimiter, the hook also checks simple command substitutions in the body.
 
+The staging and commit-flag guards also treat stored heredoc text as data: text
+for `cat`, a commit message read from standard input, or a message built with
+`$(cat <<'BODY' …)`. They still check text that can reach a shell.
+
 For directories and whole-tree adds, the hook uses `git ls-files` to check
 modified and untracked paths without changing the index. It skips deletions,
 respects ignore rules unless forced, and checks only tracked changes for

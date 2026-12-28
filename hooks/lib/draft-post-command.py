@@ -77,11 +77,11 @@ def post_arguments(words):
     if words[0] not in ("chat", "slack"):
         return github_arguments(words)
     if words[1:3] == ["draft", "save"]:
-        return "chat", words[3:]
+        return words[0], words[3:]
     if words[1] == "draft" and len(words) > 2 and not words[2].startswith("-"):
         return None
     if words[1] in ("send", "post", "reply", "draft", "save-draft"):
-        return "chat", words[2:]
+        return words[0], words[2:]
     return None
 
 
@@ -99,7 +99,7 @@ def github_arguments(words):
 
 
 def draft_argument(kind, args):
-    flags = {"-m", "--message", "--text"} if kind == "chat" else {"-b", "--body", "-F", "--body-file"}
+    flags = {"-m", "--message", "--text"} if kind != "gh" else {"-b", "--body", "-F", "--body-file"}
     drafts = []
     words = iter(args)
     for word in words:
@@ -121,8 +121,8 @@ def read_draft(command, cwd):
     if len(posts) != 1:
         return ""
     flag, draft = draft_argument(*posts[0])
-    if draft and posts[0][0] == "chat":
-        check_chat(draft)
+    if draft and posts[0][0] != "gh":
+        check_chat(draft, posts[0][0])
     if flag in ("-F", "--body-file"):
         if not draft or draft == "-":
             return ""
@@ -268,9 +268,49 @@ def status_hold(sentences):
             return f"Wait for {topic} to finish. Check the result and rewrite the status."
 
 
-def check_chat(text):
+def mention_hold(tool, prose):
+    raw = os.getenv("AGENTBREW_DRAFT_MENTIONS")
+    if not raw:
+        return
+    config = json.loads(raw).get(tool)
+    if not config or not config.get("format"):
+        return
+    template = config["format"]
+    if not isinstance(template, str) or "{id}" not in template:
+        raise ValueError
+    recipients = config["notify"]
+    if any(not name.strip() or not user_id.strip() for name, user_id in recipients.items()):
+        raise ValueError
+
+    # Match names in prose only. Keep the original tags for the ID check.
+    plain = re.sub(
+        r"(?m)^[ \t]*>.*|\x60[^\x60\n]*\x60|<[^>\n]+>|https?://\S+"
+        r"|\b[\w.+-]+@[\w.-]+|@[\w.-]+/\S+|/[^\s/]+(?:/\S*)?",
+        " ", prose,
+    )
+    for name, user_id in recipients.items():
+        if not re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", plain, re.I):
+            continue
+        tag = template.replace("{id}", user_id)
+        if tag in prose:
+            continue
+        if template == "<@{id}>" and re.search(r"<@" + re.escape(user_id) + r"\|[^>\n]+>", prose):
+            continue
+        return f"Use a real mention for {name}."
+
+
+def check_chat(text, tool):
     # Return advice on stdout. Reserve exit 2 for an actual hold.
     prose = re.sub(r"(?ms)^ *(`{3,}|~{3,})[^\n]*\n.*?^ *\1 *$", "", text)
+    mention_advice = None
+    try:
+        missing = mention_hold(tool, prose)
+    except (ValueError, KeyError, AttributeError):
+        mention_advice = "chat:Fix AGENTBREW_DRAFT_MENTIONS for this chat tool."
+    else:
+        if missing:
+            print(missing)
+            sys.exit(2)
     sentences = re.split(r"(?<=[.!?])\s+|\n+", prose.strip())
     try:
         hold = status_hold(sentences)
@@ -280,6 +320,9 @@ def check_chat(text):
     if hold:
         print(hold)
         sys.exit(2)
+    if mention_advice:
+        print(mention_advice)
+        sys.exit(0)
     for sentence in sentences:
         reason = promise_timing(sentence)
         if reason:
@@ -301,7 +344,7 @@ def check_chat(text):
 
 if __name__ == "__main__":
     if sys.argv[1] == "--chat":
-        check_chat(sys.stdin.read())
+        check_chat(sys.stdin.read(), sys.argv[2])
     try:
         draft = read_draft(sys.stdin.read(), sys.argv[1])
         if draft:

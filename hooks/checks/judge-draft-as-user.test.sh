@@ -59,7 +59,7 @@ bash_event() {
     '{hook_event_name:"PreToolUse",session_id:$s,cwd:"/tmp",tool_name:"Bash",tool_input:{command:$c}}'
 }
 
-unset AGENTBREW_DRAFT_GLOSSARY AGENTBREW_DRAFT_CHECKS
+unset AGENTBREW_DRAFT_GLOSSARY AGENTBREW_DRAFT_CHECKS AGENTBREW_DRAFT_MENTIONS
 chat_case() {
   local tool="$1" text="$2" expect="$3" event rc=0
   if [[ "$tool" == *" "* ]]; then
@@ -86,6 +86,32 @@ chat_case() {
 }
 
 start_stub allow
+chat_case "slack send" "Sam, please review." ""
+export AGENTBREW_DRAFT_MENTIONS='{"slack":{"format":"<@{id}>","notify":{"Sam":"u1","Lee":"u2"}}}'
+chat_case "slack draft save" "Sam, please review." "Sam"
+chat_case "mcp__slack__save_draft" "<@u1> and Lee, please review." "Lee"
+chat_case "mcp__claude_ai_Slack__slack_send_message" "Please ask sam." "Sam"
+chat_case "slack send" "Sam <@u1>, please review." ""
+chat_case "slack send" "Samantha and Pat wrote it." ""
+chat_case "slack send" "@Sam, please review." "Sam"
+chat_case "slack send" "Write to sam@example.com." ""
+chat_case "slack send" "Install @sam/utils." ""
+chat_case "slack send" "Read /sam/repo." ""
+chat_case "slack send" "See https://example.com/sam." ""
+chat_case "mcp__slack__save_draft" 'Run `Sam` first.' ""
+chat_case "slack send" "> Sam wrote this" ""
+chat_case "slack send" "<@u1|Sam>, please review." ""
+chat_case "slack send" "Sam, see /sam/repo." "Sam"
+chat_case "slack send" "Sam, see <@u1|Sam>." ""
+chat_case "mcp__chat__save_draft" "Sam, please review." ""
+export AGENTBREW_DRAFT_MENTIONS='{'
+chat_case "slack send" "Sam, please review." "warn:Fix AGENTBREW_DRAFT_MENTIONS"
+export AGENTBREW_DRAFT_MENTIONS='{"slack":{"format":"<@id>","notify":{"Sam":"u1"}}}'
+chat_case "slack send" "Sam, please review." "warn:Fix AGENTBREW_DRAFT_MENTIONS"
+export AGENTBREW_DRAFT_MENTIONS='{"chat":{"format":"@[{id}]","notify":{"Sam":"u1"}}}'
+chat_case "chat draft" "Sam <@u1>, please review." "Sam"
+chat_case "chat send" "@[u1], please review." ""
+unset AGENTBREW_DRAFT_MENTIONS
 export AGENTBREW_DRAFT_GLOSSARY="$TMP/terms.json"
 echo '{"blue lantern":"search page"}' >"$AGENTBREW_DRAFT_GLOSSARY"
 while IFS='|' read -r tool text repair; do
@@ -146,6 +172,9 @@ chat_case "chat draft" "The build passed." ""
 export AGENTBREW_DRAFT_CHECKS
 AGENTBREW_DRAFT_CHECKS="$(hook_jq -nc --arg path "$TMP/run.json" --argjson pid "$$" \
   '[{topic:"build",file:$path},{topic:"export",pid:$pid}]')"
+export AGENTBREW_DRAFT_MENTIONS='{'
+chat_case "chat draft" "The export finished." "Wait for export"
+unset AGENTBREW_DRAFT_MENTIONS
 while IFS='|' read -r state tool text repair; do
   printf '{"status":"%s"}\n' "$state" >"$TMP/run.json"
   chat_case "$tool" "$text" "$repair"

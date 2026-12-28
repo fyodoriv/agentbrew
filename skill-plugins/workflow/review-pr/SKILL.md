@@ -51,6 +51,26 @@ stays on the base branch:
 `git -C <base-clone> worktree add <dir> <headRefOid>`. Do not use
 `gh pr checkout`: it switches the clone itself to the PR branch.
 
+### Check component exports
+
+For component changes, run the trusted skill script from the root of the
+clean head worktree with Node 22.5+ and TypeScript installed with the skill
+(or on a trusted `NODE_PATH`). Pass the merge base of the PR and its target.
+
+```bash
+node <skill-dir>/scripts/component-exports.mjs <merge-base-sha>
+```
+
+Exit 1 with a finding fails correctness. Move the helper and its test to a
+separate module. Exit 2 means TypeScript could not load.
+Record script errors as unchecked. Set
+`REVIEW_PR_COMPONENT_GLOBS` to comma-separated globs (default `*.tsx,*.jsx`).
+A slash matches a repo path. Otherwise the glob matches a basename.
+The check covers direct relative named imports. Verify aliases, dynamic
+imports and package consumers before reporting a finding. Check whether
+the framework calls an export such as `loader` or `generateMetadata` by
+convention. Exclude these framework entry points from test-only findings.
+
 ## 2. Find issues, one checklist at a time
 
 1. Read the PR's intent first: title, body, linked issue. A finding is a gap

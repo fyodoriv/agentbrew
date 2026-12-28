@@ -20,7 +20,7 @@ output="$(env -u CI -u GITHUB_ACTIONS CI_WATCH_CASE=prbatchpage bash "$suite")"
 [ "$output" = 'ci-watch-fail-fast: running prbatchpage
 ci-watch-fail-fast: all passed' ] || { echo "$output"; exit 1; }
 
-output="$(env -u CI -u GITHUB_ACTIONS CI_WATCH_CASE='hourly-*' bash "$suite")"
-[ "$output" = 'ci-watch-fail-fast: running hourly-run
-ci-watch-fail-fast: running hourly-pr
+output="$(env -u CI -u GITHUB_ACTIONS CI_WATCH_CASE='origin-*' bash "$suite")"
+[ "$output" = 'ci-watch-fail-fast: running origin-https
+ci-watch-fail-fast: running origin-git@github.com
 ci-watch-fail-fast: all passed' ] || { echo "$output"; exit 1; }

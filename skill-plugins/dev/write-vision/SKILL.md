@@ -6,7 +6,7 @@ description: >
   delegate→contribute→absorb strategy for each competitor.
   Don't use for code-level bugs (use project-audit, if installed),
   one-shot strategic analysis with no durable output (use strategic-review, if installed),
-  or single-feature breakdown (use writing-plans, if installed).
+  or single-feature breakdown. Without these skills, inspect the code or architecture directly.
 ---
 
 ## Role
@@ -70,8 +70,8 @@ Vision doc template (market scan table, delegate/contribute/absorb per competito
   contribute verdict must have a concrete task. A vision without execution
   is aspirational.
 - **Do NOT mix review and vision.** If the user wants a review of an existing
-  project's architecture, run `strategic-review` first, if installed. If they want a
-  durable, decision-framework vision, run this skill.
+  project's architecture, use `strategic-review` if installed. Otherwise assess the architecture directly. For a
+  durable vision, run this skill.
 - **Do NOT let the vision grow past ~500 lines for a large project or ~200
   lines for a small one.** Conciseness is a feature — the doc must be
   readable before every feature PR.

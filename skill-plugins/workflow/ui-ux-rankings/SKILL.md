@@ -7,7 +7,7 @@ description: >
   whole-site usefulness. Triggers include "rate my UI", "judge this page", "UX audit",
   "audit every page of my site for usefulness", "make it look modern" and "iterate on the
   UI until it scores N". Don't use for Lighthouse alone (web-quality-audit) or new creative
-  direction (hallmark).
+  direction.
 ---
 
 # UI and UX rankings

@@ -36,6 +36,7 @@ vi.mock("./mcp/adapters.js", () => ({
 
 import { lint, lintRuleOwnership, validateConfig } from "./lint.js";
 import { getAdapter } from "./mcp/adapters.js";
+import { parseSkillsOff } from "./skills-off.js";
 import { getStatePath, loadState } from "./state.js";
 import { getCanonicalInstructionsPath, getInstructionsSourcePath } from "./sync/instructions-sync.js";
 import { findRuleSkillsNotDeployed, getSkillSources } from "./sync/skills-sync.js";
@@ -77,6 +78,25 @@ afterEach(() => {
 });
 
 describe("lint", () => {
+  it("warns at the unguarded skillsOff pointer without failing lint", () => {
+    const dir = join(testDir, "agentbrew-repo", "skill-plugins", "dev", "demo");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "SKILL.md");
+    writeFileSync(file, "# Demo\n\nUse `demo-helper` if installed.\nOtherwise read\n`demo-helper`.\n");
+    const instructions = join(testDir, "AGENTS.md");
+    writeFileSync(instructions, "# Instructions");
+    vi.mocked(getInstructionsSourcePath).mockReturnValue(instructions);
+    const skillsOff = parseSkillsOff({ skillsOff: ["demo-helper", "unused-helper"] });
+    vi.mocked(loadState).mockReturnValue({ agents: [], catalogVersion: "fixture", skillsOff });
+
+    expect(lint()).toBe(true);
+    const warnings = vi
+      .mocked(console.log)
+      .mock.calls.flat()
+      .filter((line) => String(line).includes("demo-helper"));
+    expect(warnings).toEqual([expect.stringContaining("skill-plugins/dev/demo/SKILL.md:5")]);
+  });
+
   it("fails for a built-in skill that the rules name and warns for another skill", () => {
     const agentsMdPath = join(testDir, "AGENTS.md");
     writeFileSync(agentsMdPath, "# Instructions");

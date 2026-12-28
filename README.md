@@ -448,7 +448,10 @@ Sync keeps dirs owned by other Agentfiles or added by hand. It also keeps dirs r
 
 On macOS, `agentbrew setup opencode` checks which local processes could
 serve the Ollama endpoint. It reuses one healthy server and reports competing
-processes before starting a service. Existing services stay running, but
+processes before starting a service. On conflict, the readiness check names
+the endpoint and the PID that matches the `com.agentbrew.ollama` launchd job.
+If no PID matches, it reports that ownership is unverified.
+Existing services stay running, but
 agentbrew's own launcher reloads when its settings change. Use
 `agentbrew setup opencode --dry-run` for the same readiness check without setup.
 
@@ -924,6 +927,10 @@ bash scripts/measure-context-budget.sh   # cron/launchd wrapper
 agentbrew lint                     # actionable static failures (duplicate headings, section budgets)
 bunx ccusage claude daily --json   # optional Claude runtime (skipped gracefully if missing)
 ```
+
+`agentbrew lint` warns about instructions that rely on a skill disabled by [`skillsOff`](docs/skill-directories.md#turn-a-skill-off). It reports the file and line so you can remove the pointer or add an "if installed" fallback.
+
+In a packaged install, this check covers only the shipped hooks and rule templates. A source checkout also includes skill instructions, commands and `docs/shared-rules.md`.
 
 `agentbrew lint` fails when a deployed global instruction file exceeds 21,370 bytes, and warns above 8 KiB (8,192 bytes). It measures the whole file, including user text and managed rules. It also fails when agentbrew's own text in the file exceeds 12 KiB ([byte budgets](docs/rule-ownership.md#byte-budgets)). Move detailed procedures into on-demand files or skills, then sync.
 

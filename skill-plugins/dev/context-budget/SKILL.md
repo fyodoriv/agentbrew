@@ -72,7 +72,7 @@ Automated measurement for **static config** (agentbrew lint, projected deployed 
 | MCP/skills/agents inventory | snapshot `inventory.*` | Yes |
 | Claude session usage | ccusage / openusage JSON | Optional (graceful skip) |
 | Repo file token tree | Repomix `--token-count-tree` | Optional (`scripts/audit-context-tree.sh`) |
-| Transcript deep-dive | session-report skill, if installed | Manual invoke |
+| Transcript deep-dive | session-report skill, if installed | Otherwise use ccusage for totals |
 
 ## Repo rules over the Codex limit
 

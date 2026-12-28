@@ -739,7 +739,7 @@ export function formatSecretWarnings(findings: SecretFinding[]): string[] {
   const lines: string[] = [];
   lines.push("\n  ⚠ Hardcoded secrets detected — these will be synced to all agent configs:\n");
   for (const f of findings) {
-    lines.push(`    ${f.location}.${f.field}: ${f.pattern} (${f.preview})`);
+    lines.push(`    ${f.location}.${f.field}: ${f.pattern}`);
   }
   // biome-ignore lint/suspicious/noTemplateCurlyInString: literal ${VAR} example for users
   lines.push("\n    Use ${VAR} placeholders in state.yaml and set values in your shell environment.");

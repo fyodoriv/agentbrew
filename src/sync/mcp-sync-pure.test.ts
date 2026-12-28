@@ -174,9 +174,7 @@ describe("computeDiffWithAdapter + JsonAdapter (pure, zero mocks)", () => {
 
 describe("formatSecretWarnings", () => {
   it("formats findings into warning lines", () => {
-    const findings = [
-      { location: "my-server", field: "env.API_KEY", pattern: "OpenAI API key", preview: "sk-proj1...ghij" },
-    ];
+    const findings = [{ location: "my-server", field: "env.API_KEY", pattern: "OpenAI API key" }];
     const lines = formatSecretWarnings(findings);
     expect(lines.some((l) => l.includes("Hardcoded secrets detected"))).toBe(true);
     expect(lines.some((l) => l.includes("my-server.env.API_KEY"))).toBe(true);

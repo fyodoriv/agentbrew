@@ -4,6 +4,7 @@ import { findAgentfilePath } from "./agentfile-mutate.js";
 import { detectAgents, discoverAllSkills } from "./agents.js";
 import { install } from "./catalog/install.js";
 import { checkHookPrerequisites } from "./core/agent-runtime.js";
+import { redactArgs } from "./core/secret-detector.js";
 import { fetchSources } from "./fetch-sources.js";
 import { discoverMcpServers } from "./mcp/mcp.js";
 import { autoRepairOptedOut } from "./settings.js";
@@ -241,7 +242,7 @@ export async function init(options?: { skipInstall?: boolean; skipSync?: boolean
   console.log(chalk.bold("\nDiscovered MCP servers:\n"));
   if (result.mcpServers.length > 0) {
     for (const server of result.mcpServers) {
-      console.log(`  ${chalk.cyan(server.name)} — ${server.command} ${server.args.join(" ")}`);
+      console.log(`  ${chalk.cyan(server.name)} — ${redactArgs([server.command, ...server.args]).join(" ")}`);
     }
   } else {
     console.log("  (none found)");

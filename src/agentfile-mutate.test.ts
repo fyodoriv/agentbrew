@@ -82,7 +82,10 @@ describe("writeAgentfile", () => {
   it("writes content to Agentfile.yaml in the given directory", () => {
     const path = writeAgentfile("/project", "mcp:\n  - context7\n");
     expect(path).toBe("/project/Agentfile.yaml");
-    expect(mockWriteFileSync).toHaveBeenCalledWith("/project/Agentfile.yaml", "mcp:\n  - context7\n", "utf-8");
+    expect(mockWriteFileSync).toHaveBeenCalledWith("/project/Agentfile.yaml", "mcp:\n  - context7\n", {
+      encoding: "utf-8",
+      mode: 0o600,
+    });
   });
 });
 

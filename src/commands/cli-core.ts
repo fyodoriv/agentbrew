@@ -60,7 +60,7 @@ export function registerCoreCommands(program: Command): void {
         }
         const path = writeAgentfile(process.cwd(), content);
         console.log(`  ${ICON_SUCCESS} Agentfile written to ${path}`);
-        console.log(chalk.dim("  Commit this file to share your agent setup with your team.\n"));
+        console.log(chalk.dim("  Check it for secrets, then commit it to share your agent setup with your team.\n"));
         return;
       }
       const { init, initForce } = await import("../init.js");

@@ -85,6 +85,45 @@ describe("importFromAgent", () => {
     expect((saved.mcpServers ?? [])[0].source).toBe("discovered");
   });
 
+  it("hides secret-looking arguments in the printed list (#3095)", async () => {
+    const secret = ["made", "up", "value"].join("-");
+    mockLoadState.mockReturnValue(makeState());
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockReturnValue(
+      JSON.stringify({
+        mcpServers: {
+          "my-db": {
+            command: "npx",
+            args: [
+              "my-pkg",
+              `postgresql://someone:${secret}@db.example.com/app`,
+              "--api-key",
+              secret,
+              "--token",
+              `-${secret}`,
+            ],
+          },
+          "my-web": {
+            command: "npx",
+            args: [
+              `--header`,
+              `Authorization: Bearer ${secret}`,
+              `--token=${secret}`,
+              `https://example.com/?key=${secret}`,
+            ],
+          },
+        },
+      }),
+    );
+
+    await importFromAgent("kiro");
+
+    const printed = vi.mocked(console.log).mock.calls.flat().join("\n");
+    expect(printed).toContain("my-pkg");
+    expect(printed).toContain("db.example.com");
+    expect(printed).not.toContain(secret);
+  });
+
   it("skips servers already in state", async () => {
     mockLoadState.mockReturnValue(
       makeState({

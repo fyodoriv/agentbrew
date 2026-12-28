@@ -49,19 +49,3 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit
-
-  # Temporary red/green proof for the draft PR. Removed before the PR is ready.
-  focused-proof:
-    name: Focused proof
-    if: ${{ github.event.pull_request.draft }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-      - run: npm ci
-      - run: npx vitest run src/sync/judged-delivery-rules.test.ts src/catalog/recommended-rules-budget.test.ts src/docs/readme-byte-budget.test.ts

@@ -450,7 +450,9 @@ function checkLocalOllamaReadiness(): "available" | "reuse" | "invalid" {
     const owner = pids.has(pid)
       ? ` ${AGENTBREW_OLLAMA_LABEL} manages PID ${pid}.`
       : ` No process was verified as managed by ${AGENTBREW_OLLAMA_LABEL}.`;
-    console.error(`  Ollama readiness failed at ${OLLAMA_URL}: ${reason}.${owner} Existing services were left running.`);
+    console.error(
+      `  Ollama readiness failed at ${OLLAMA_URL}: ${reason}.${owner} Existing services were left running.`,
+    );
     process.exitCode = 1;
     return "invalid";
   }

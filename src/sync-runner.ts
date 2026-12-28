@@ -7,20 +7,17 @@ import { collectDrift, formatDriftSummary } from "./drift.js";
 import type { Manifest } from "./manifest.js";
 import { loadManifest, saveManifest } from "./manifest.js";
 import { maybeMeasureContextBudgetAfterSync } from "./measure/context-budget.js";
-import { trackDeployment } from "./measure/delivery-sync.js";
 import { snapshotAgentConfigs } from "./ops.js";
 import { loadState, withStateOverride } from "./state.js";
 import { syncAgentDefs } from "./sync/agents-sync.js";
 import { syncCommands } from "./sync/command-sync.js";
-import { syncHooks } from "./sync/hooks-sync.js";
+import { syncHooks, syncRules, syncSkillsOrThrow } from "./sync/delivery-engines.js";
 import { syncInstructions } from "./sync/instructions-sync.js";
 import { linkedWorktreeToSkip, linkedWorktreeWarning } from "./sync/linked-worktree.js";
 import { syncMcpServers } from "./sync/mcp-sync.js";
 import { warnMissingSkills } from "./sync/missing-skills.js";
 import { syncModels } from "./sync/model-sync.js";
 import { warnChangedAgentfileRules } from "./sync/owned-agentfile-rules.js";
-import { syncRules } from "./sync/rules-sync.js";
-import { syncSkillsOrThrow } from "./sync/skills-sync.js";
 import {
   formatSoftUpdateSummary,
   isAgentbrewProvidedSkillSource,
@@ -479,20 +476,15 @@ export function buildSyncModules(
   // from disk (which causes last-write-wins data loss).
   return [
     { name: "mcp", fn: (shared) => syncMcpServers(options, shared) },
-    { name: "rules", fn: (shared) => trackDeployment("rules", options, () => syncRules(options, shared)) },
+    { name: "rules", fn: (shared) => syncRules(options, shared) },
     { name: "commands", fn: (shared) => syncCommands(options, shared) },
     { name: "agents", fn: (shared) => syncAgentDefs(options, shared) },
     {
       name: "skills",
       fn: (shared, pins) =>
-        trackDeployment("skills", options, () =>
-          syncSkillsOrThrow(
-            { ...options, ...skillOptions, ...(pins?.length ? { requestedSkills: pins } : {}) },
-            shared,
-          ),
-        ),
+        syncSkillsOrThrow({ ...options, ...skillOptions, ...(pins?.length ? { requestedSkills: pins } : {}) }, shared),
     },
-    { name: "hooks", fn: (shared) => trackDeployment("hooks", options, () => syncHooks(options, shared)) },
+    { name: "hooks", fn: (shared) => syncHooks(options, shared) },
     { name: "models", fn: (shared) => syncModels(options, shared) },
     { name: "instructions", fn: (shared) => syncInstructions(options, shared) },
   ];

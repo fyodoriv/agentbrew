@@ -1249,7 +1249,7 @@ enables local history for future syncs.
 
 ```bash
 agentbrew measure change example/tools "Simplify review steps"
-agentbrew measure pr-sync              # use --host github.example.com for another host
+agentbrew measure pr-sync              # optional --host github.example.com or --ticket-prefix PROJ
 agentbrew measure week --owner example
 ```
 

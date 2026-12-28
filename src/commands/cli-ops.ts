@@ -83,9 +83,10 @@ export function registerOpsCommands(program: Command, version = "unknown"): void
     .command("pr-sync")
     .description("Import your merged PR facts via gh and enable deployment history")
     .option("--host <hostname>", "GitHub host (defaults to GH_HOST or github.com)")
-    .action(async (options: { host?: string }) => {
+    .option("--ticket-prefix <prefix...>", "Accept only these project keys")
+    .action(async (options: { host?: string; ticketPrefix?: string[] }) => {
       const { importDelivery } = await import("../measure/delivery-pr.js");
-      console.log(`New merged PRs: ${importDelivery(options.host)}`);
+      console.log(`New merged PRs: ${importDelivery(options.host, options.ticketPrefix)}`);
     });
   measure
     .command("week")

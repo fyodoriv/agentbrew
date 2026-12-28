@@ -190,17 +190,3 @@ jobs:
           path: .metrics/user-files.jsonl
           include-hidden-files: true
           retention-days: 90
-
-  delivery-proof:
-    if: github.event.pull_request.draft && github.head_ref == 'feat/weekly-pr-facts'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version-file: .node-version
-      - run: npm ci
-      - run: npx vitest run src/measure/delivery.test.ts

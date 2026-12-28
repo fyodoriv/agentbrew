@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { sync as writeAtomic } from "write-file-atomic";
-import { deliveryDir, type Fact, readLedger } from "./delivery.js";
+import { resolveTaskBackend } from "../core/task-backend.js";
+import { deliveryDir, type Fact, type Ledger, readLedger } from "./delivery.js";
 
 interface Page {
   pageInfo: { hasNextPage: boolean; endCursor: string };
@@ -57,15 +58,20 @@ function graphql<T>(host: string, document: string, after?: string, id?: string)
   throw new Error("PR import failed. Check gh authentication and host.");
 }
 
-export function hasTicket(text: string): boolean {
-  return /\b(?!UTF-(?:8|16|32)\b|SHA-(?:1|224|256|384|512)\b|ISO-\d+\b|RFC-\d+\b)[A-Z][A-Z0-9]+-[1-9]\d*\b/.test(text);
+export function hasTicket(text: string, prefixes: readonly string[] = []): boolean {
+  for (const [key, prefix] of text.matchAll(/\b([A-Z][A-Z0-9_]+)-[1-9]\d*\b/g)) {
+    if (prefixes.length) {
+      if (prefixes.includes(prefix)) return true;
+    } else if (!/^(UTF-(8|16|32)|SHA-(1|224|256|384|512)|AES-(128|192|256)|(ISO|RFC)-\d+)$/.test(key)) return true;
+  }
+  return false;
 }
 
-function ticketFound(host: string, pr: Pull): boolean {
+function ticketFound(host: string, pr: Pull, prefixes: string[]): boolean {
   let page = pr.commits;
   while (true) {
-    if (page.nodes.some(({ commit }) => hasTicket(commit.message))) return true;
-    if (!page.pageInfo?.hasNextPage) return hasTicket(pr.title) || hasTicket(pr.headRefName);
+    if (page.nodes.some(({ commit }) => hasTicket(commit.message, prefixes))) return true;
+    if (!page.pageInfo?.hasNextPage) return hasTicket(pr.title, prefixes) || hasTicket(pr.headRefName, prefixes);
     const more = `query($id:ID!, $after:String!) { node(id:$id) { ... on PullRequest {
       ${commits.replace("first:100", "first:100,after:$after")}
     } } }`;
@@ -73,36 +79,75 @@ function ticketFound(host: string, pr: Pull): boolean {
   }
 }
 
-function fact(host: string, pr: Pull): Fact {
+function fact(host: string, pr: Pull, prefixes: string[]): Fact {
   return {
     owner: pr.repository.owner.login.toLowerCase(),
     mergedAt: pr.mergedAt,
-    ticket: ticketFound(host, pr),
+    ticket: ticketFound(host, pr, prefixes),
     lines: pr.additions + pr.deletions,
     hours: (Date.parse(pr.mergedAt) - Date.parse(pr.createdAt)) / 3600000,
   };
 }
 
-export function importDelivery(host = process.env.GH_HOST || "github.com"): number {
-  let viewer = graphql<{ viewer: Viewer }>(host, query).viewer;
+function declaredPrefixes(): string[] {
+  const project = resolveTaskBackend(process.cwd()).jira_project;
+  return project ? [project] : [];
+}
+
+function save(path: string, value: unknown) {
+  mkdirSync(deliveryDir(), { recursive: true, mode: 0o700 });
+  writeAtomic(path, JSON.stringify(value), { mode: 0o600 });
+}
+
+interface Progress {
+  ledger: Ledger;
+  after?: string;
+  newest: string;
+}
+
+export function importDelivery(host = process.env.GH_HOST || "github.com", prefixes = declaredPrefixes()): number {
+  const importedAt = new Date().toISOString();
+  const viewer = graphql<{ viewer: Viewer }>(host, query).viewer;
   const account = createHash("sha256").update(`${host.toLowerCase()}/${viewer.login}`).digest("hex");
   const path = join(deliveryDir(), `prs-${account}.json`);
-  const ledger = readLedger(path);
-  const newest = viewer.pullRequests.nodes[0]?.updatedAt;
-  let count = 0;
+  const pending = `${path}.pending`;
+  const policy = createHash("sha256")
+    .update(JSON.stringify([...prefixes].sort()))
+    .digest("hex");
+  const saved = readLedger(path);
+  const resume: Progress | undefined =
+    !existsSync(path) && existsSync(pending) ? JSON.parse(readFileSync(pending, "utf8")) : undefined;
+  const progress: Progress =
+    resume?.ledger.policy === policy
+      ? resume
+      : {
+          ledger: { ...(saved.policy === policy ? saved : { cursor: "", facts: {} }), policy, importedAt },
+          newest: viewer.pullRequests.nodes[0]?.updatedAt ?? "",
+        };
+  try {
+    importPages(host, viewer, prefixes, progress);
+  } catch (error) {
+    if (!existsSync(path) && progress.after) save(pending, progress);
+    throw error;
+  }
+  progress.ledger.cursor = progress.newest;
+  save(path, progress.ledger);
+  rmSync(pending, { force: true });
+  return Object.keys(progress.ledger.facts).filter((id) => !Object.hasOwn(saved.facts, id)).length;
+}
+
+function importPages(host: string, first: Viewer, prefixes: string[], progress: Progress): void {
+  const { ledger } = progress;
   // Keep equal timestamps in the window. Node IDs make overlapping pages idempotent.
   while (true) {
+    const viewer = progress.after ? graphql<{ viewer: Viewer }>(host, query, progress.after).viewer : first;
+    if (viewer.login !== first.login) throw new Error("GitHub account changed during import.");
     const { nodes, pageInfo } = viewer.pullRequests;
     for (const pr of nodes) {
       if (pr.updatedAt < ledger.cursor) break;
-      if (!Object.hasOwn(ledger.facts, pr.id)) count++;
-      ledger.facts[pr.id] = fact(host, pr);
+      ledger.facts[pr.id] = fact(host, pr, prefixes);
     }
     if (!pageInfo.hasNextPage || !nodes.length || nodes[nodes.length - 1].updatedAt < ledger.cursor) break;
-    viewer = graphql<{ viewer: Viewer }>(host, query, pageInfo.endCursor).viewer;
+    progress.after = pageInfo.endCursor;
   }
-  if (newest) ledger.cursor = newest;
-  mkdirSync(deliveryDir(), { recursive: true, mode: 0o700 });
-  writeAtomic(path, JSON.stringify(ledger), { mode: 0o600 });
-  return count;
 }

@@ -42,8 +42,11 @@ Checked values, not goals. Re-measure before you quote them.
 Run `agentbrew measure week --owner example` after a
 [local PR import](observability.md#local-delivery-history). Each row starts
 on Monday UTC. Read the merged PR count, PRs with a ticket, total changed
-lines and mean hours to merge beside that week's tooling changes. A dash
-means no PR merged that week. Compare weeks with similar workloads.
+lines and mean hours to merge beside that week's tooling changes.
+Four dashes mean no import covers the week. A partial week has data
+through only part of the week or lacks coverage for some accounts.
+A full week with zero merges has zero counts and a dash for mean hours.
+Compare full weeks with similar workloads.
 Timing alone cannot establish that a change caused an improvement.
 
 ## Notes

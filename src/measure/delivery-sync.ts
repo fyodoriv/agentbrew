@@ -55,18 +55,27 @@ export async function trackDeployment<T>(
   kind: Kind,
   options: { dryRun?: boolean; discover?: boolean },
   deploy: () => Promise<T>,
-  targets: readonly Target[] = [...AGENT_DEFINITIONS, { name: "shared", skillsDir: VENDOR_NEUTRAL_SKILLS_DIR }],
-  scripts = defaultDeployDir(),
+  targets?: readonly Target[],
+  scripts?: string,
 ): Promise<T> {
   if (options.dryRun || options.discover || !existsSync(deliveryDir())) return deploy();
   let before: Snapshot;
   try {
+    targets ??= [...AGENT_DEFINITIONS, { name: "shared", skillsDir: VENDOR_NEUTRAL_SKILLS_DIR }];
+    scripts ??= defaultDeployDir();
     before = snapshot(kind, targets, scripts);
   } catch {
     logSkipped("delivery/before", "Cannot read deployment");
     return deploy();
   }
-  const result = await deploy();
+  try {
+    return await deploy();
+  } finally {
+    recordChanges(kind, targets, scripts, before);
+  }
+}
+
+function recordChanges(kind: Kind, targets: readonly Target[], scripts: string, before: Snapshot): void {
   try {
     const after = snapshot(kind, targets, scripts);
     const changed: string[] = [];
@@ -84,5 +93,4 @@ export async function trackDeployment<T>(
   } catch {
     logSkipped("delivery/after", "Cannot record deployment");
   }
-  return result;
 }

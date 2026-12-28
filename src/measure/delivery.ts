@@ -17,6 +17,8 @@ export interface Fact {
 
 export interface Ledger {
   cursor: string;
+  importedAt?: string;
+  policy?: string;
   facts: Record<string, Fact>;
 }
 
@@ -58,10 +60,10 @@ interface Week {
   changes: string[];
 }
 
-function* facts(dir: string) {
+function* ledgers(dir: string) {
   for (const file of existsSync(dir) ? readdirSync(dir) : []) {
     if (!file.startsWith("prs-") || !file.endsWith(".json")) continue;
-    yield* Object.values(readLedger(join(dir, file)).facts);
+    yield readLedger(join(dir, file));
   }
 }
 
@@ -77,23 +79,35 @@ export function weeklyDelivery(owner?: string): string {
     return row;
   }
   const matches = (name: string) => !owner || name === owner.toLowerCase();
-  for (const fact of facts(dir)) {
-    if (!matches(fact.owner)) continue;
-    const row = week(fact.mergedAt);
-    row.prs++;
-    row.tickets += Number(fact.ticket);
-    row.lines += fact.lines;
-    row.hours += fact.hours;
+  const through: number[] = [];
+  for (const ledger of ledgers(dir)) {
+    through.push(Date.parse(ledger.importedAt ?? "") || 0);
+    for (const fact of Object.values(ledger.facts)) {
+      if (!matches(fact.owner)) continue;
+      const row = week(fact.mergedAt);
+      row.prs++;
+      row.tickets += Number(fact.ticket);
+      row.lines += fact.lines;
+      row.hours += fact.hours;
+    }
   }
   for (const event of changes(dir)) {
     if ("owner" in event && !matches(event.owner)) continue;
     const label = "summary" in event ? event.summary : event.names.join(", ");
     week(event.at).changes.push(`${event.at.slice(0, 10)} ${label}`);
   }
-  const lines = ["Monday UTC | PRs | With ticket | Lines | Mean hours | Tooling changes"];
+  const lines = ["Monday UTC | PRs | With ticket | Lines | Mean hours | Coverage | Tooling changes"];
   for (const [date, row] of [...weeks].sort(([a], [b]) => a.localeCompare(b))) {
-    const mean = row.prs ? (row.hours / row.prs).toFixed(2) : "-";
-    lines.push([date, row.prs, row.tickets, row.lines, mean, row.changes.join(" / ")].join(" | "));
+    lines.push([date, ...columns(date, row, through), row.changes.join(" / ")].join(" | "));
   }
   return lines.join("\n");
+}
+
+function columns(date: string, row: Week, through: number[]) {
+  const start = Date.parse(date);
+  if (!row.prs && !through.some((time) => time >= start)) return ["-", "-", "-", "-", "missing"];
+  const end = start + 7 * 86400000;
+  const complete = through.every((time) => time >= end);
+  const mean = row.prs ? (row.hours / row.prs).toFixed(2) : "-";
+  return [row.prs, row.tickets, row.lines, mean, complete ? "full" : "partial"];
 }

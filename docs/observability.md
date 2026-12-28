@@ -13,10 +13,11 @@ or `agentbrew measure pr-sync` to start it. The note includes the repository
 and optional `--ticket`. Keep the whole entry on one line within 240 characters.
 Leave out secrets.
 
-Sync compares deployed rule files, hook settings and scripts, and skill
+Sync, sync with pull, and update compare deployed rule files, hook settings and scripts, and skill
 `SKILL.md` files before and after each selected module. A changed module
 adds a UTC timestamp, names and a SHA-256 digest to `changes.jsonl`.
-Previews and unchanged content add nothing. Edits already visible through
+Partial writes count even when deployment fails. Previews and unchanged
+content add nothing. Edits already visible through
 a symlink before sync need a manual note.
 
 `pr-sync` uses authenticated `gh` reads on `--host`, `GH_HOST` or github.com,
@@ -24,7 +25,16 @@ in that order. The first import pages through your merged PRs. Later imports
 stop at the saved update time, including ties. The local record keeps a PR
 ID, owner, merge time, additions plus deletions, hours from open to merge and
 whether a ticket appeared in commits, title or branch, checked in that order.
-Each account and host has its own cursor. A failed import leaves it unchanged.
+Use `--ticket-prefix PROJ` to restrict the search to a project or list
+several prefixes separated by spaces. By default the current repo's
+`jira_project` applies to the import if declared. Otherwise common names
+such as `UTF-8` and `AES-256` are excluded. Changing the prefix selection
+rebuilds the account's ticket flags from GitHub.
+
+Each account and host has its own cursor and import time. A failed refresh
+leaves the previous view unchanged. If the first import fails after a page,
+the next attempt resumes from its private checkpoint. The weekly view
+ignores the checkpoint until the import completes.
 
 `agentbrew measure week [--owner <login>]` reads the history offline.
 It combines accounts and shows global sync changes for every owner.

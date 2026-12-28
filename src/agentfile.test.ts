@@ -903,6 +903,15 @@ describe("addToAgentfile", () => {
 });
 
 describe("removeFromAgentfile", () => {
+  it("removes a skill, so the next sync does not install it again", () => {
+    writeFileSync(join(tmpDir, "Agentfile"), "mcp:\n  - grill-me\nskills:\n  - grill-me\n  - debug\n");
+    expect(removeFromAgentfile(tmpDir, "grill-me", "skills")).toBe(true);
+    const content = readFileSync(join(tmpDir, "Agentfile"), "utf-8");
+    expect(content).toContain("skills:\n  - debug");
+    // A server with the same name stays.
+    expect(content).toContain("mcp:\n  - grill-me");
+  });
+
   it("returns false when no Agentfile exists", () => {
     expect(removeFromAgentfile("/nonexistent", "srv")).toBe(false);
   });

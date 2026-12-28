@@ -13,6 +13,10 @@ vi.mock("../agentfile.js", () => ({
   globalAgentfileDir: vi.fn(() => "/fake/global"),
 }));
 
+vi.mock("../clean.js", () => ({
+  detectItemTypes: vi.fn(() => []),
+}));
+
 vi.mock("../core/cli-error.js", () => ({
   cliMissingArg: vi.fn(),
 }));
@@ -70,6 +74,7 @@ import {
   writeAgentfile,
   writeMergedAgentfile,
 } from "../agentfile.js";
+import { detectItemTypes } from "../clean.js";
 import { cliMissingArg } from "../core/cli-error.js";
 import { healthCheck } from "../health.js";
 import { importAll, importFromAgent } from "../import.js";
@@ -292,6 +297,21 @@ describe("registerCoreCommands", () => {
       const program = buildProgram();
       await program.parseAsync(["node", "test", "remove", "my-server"]);
       expect(mockRemoveFromAgentfile).toHaveBeenCalledWith("/fake/global", "my-server");
+    });
+
+    it("removes a skill from the Agentfile skills list", async () => {
+      mockGlobalAgentfileDir.mockReturnValue("/fake/global");
+      mockRemove.mockResolvedValueOnce("skill");
+      await buildProgram().parseAsync(["node", "test", "remove", "my-skill"]);
+      expect(mockRemoveFromAgentfile).toHaveBeenCalledWith("/fake/global", "my-skill", "skills");
+      expect(console.warn).not.toHaveBeenCalled();
+    });
+
+    it("says so when the sync brings a removed skill back", async () => {
+      mockRemove.mockResolvedValueOnce("skill");
+      vi.mocked(detectItemTypes).mockReturnValueOnce(["skill"]);
+      await buildProgram().parseAsync(["node", "test", "remove", "my-skill"]);
+      expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("skillsOff"));
     });
 
     it("skips sync and removeFromAgentfile in dry-run", async () => {

@@ -64,6 +64,7 @@ beforeEach(() => {
   mkdirSync(mockHome, { recursive: true });
 
   process.env.AGENTBREW_DIR = join(testDir, "agentbrew-repo");
+  mkdirSync(join(testDir, "agentbrew-repo", "skill-plugins", "dev"), { recursive: true });
 
   // expandHome: replace ~ prefix with unique per-test mockHome
   vi.mocked(expandHome).mockImplementation((p: string) => p.replace(/^~/, mockHome));
@@ -161,6 +162,21 @@ describe("lint", () => {
     expect(lint()).toBe(true);
     vi.mocked(findRuleSkillsNotDeployed).mockReturnValueOnce(["demo-built-in"]);
     expect(lint()).toBe(false);
+  });
+
+  it("fails when the built-in skills folder is missing", () => {
+    const agentsMdPath = join(testDir, "AGENTS.md");
+    writeFileSync(agentsMdPath, "# Instructions");
+    vi.mocked(getInstructionsSourcePath).mockReturnValue(agentsMdPath);
+    rmSync(join(testDir, "agentbrew-repo", "skill-plugins"), { recursive: true });
+
+    expect(lint()).toBe(false);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("built-in skills folder is missing"));
+  });
+
+  it("ships the built-in skills folder in the npm package", () => {
+    const manifest = JSON.parse(readFileSync(join(import.meta.dirname, "..", "package.json"), "utf-8"));
+    expect(manifest.files).toContain("skill-plugins/dev");
   });
 
   it("returns true when all config is valid", () => {

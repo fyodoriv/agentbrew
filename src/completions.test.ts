@@ -11,7 +11,7 @@ vi.mock("node:os", async (importOriginal) => {
   return { ...actual, homedir: () => ctx.homedir };
 });
 
-import { generateCompletion, installCompletion } from "./completions.js";
+import { generateCompletion, installCompletion, uninstallCompletion } from "./completions.js";
 
 let testDir: string;
 
@@ -231,6 +231,62 @@ describe("installCompletion", () => {
     expect(process.exitCode).toBe(1);
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Failed to install"));
     ctx.homedir = testDir;
+    process.exitCode = undefined;
+  });
+});
+
+describe("uninstallCompletion", () => {
+  it("removes zsh completion file", () => {
+    const completionDir = join(testDir, ".local", "share", "zsh", "site-functions");
+    mkdirSync(completionDir, { recursive: true });
+    const completionFile = join(completionDir, "_agentbrew");
+    writeFileSync(completionFile, "# completion");
+
+    uninstallCompletion("zsh");
+
+    expect(existsSync(completionFile)).toBe(false);
+  });
+
+  it("removes bash completion file", () => {
+    const completionDir = join(testDir, ".local", "share", "bash-completion", "completions");
+    mkdirSync(completionDir, { recursive: true });
+    const completionFile = join(completionDir, "agentbrew");
+    writeFileSync(completionFile, "# completion");
+
+    uninstallCompletion("bash");
+
+    expect(existsSync(completionFile)).toBe(false);
+  });
+
+  it("removes fish completion file", () => {
+    const completionDir = join(testDir, ".config", "fish", "completions");
+    mkdirSync(completionDir, { recursive: true });
+    const completionFile = join(completionDir, "agentbrew.fish");
+    writeFileSync(completionFile, "# completion");
+
+    uninstallCompletion("fish");
+
+    expect(existsSync(completionFile)).toBe(false);
+  });
+
+  it("handles missing completion file gracefully", () => {
+    expect(() => uninstallCompletion("zsh")).not.toThrow();
+  });
+
+  it("sets exitCode=1 when removing completion file fails", () => {
+    process.exitCode = undefined;
+    const completionDir = join(testDir, ".local", "share", "zsh", "site-functions");
+    mkdirSync(completionDir, { recursive: true });
+    const completionFile = join(completionDir, "_agentbrew");
+    // Create a subdirectory with same name so unlinkSync fails
+    mkdirSync(completionFile, { recursive: true });
+    writeFileSync(join(completionFile, "child"), "block");
+
+    uninstallCompletion("zsh");
+
+    expect(process.exitCode).toBe(1);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Failed to remove"));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Check file permissions"));
     process.exitCode = undefined;
   });
 });

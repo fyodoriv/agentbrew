@@ -119,6 +119,13 @@ export const HELP_COMMAND_GROUPS: ReadonlyArray<{ title: string; names: readonly
   },
 ];
 
+// Remove these migration hints after the first release containing #1567.
+const retiredCommands = new Map([
+  ["completions generate", "agentbrew completions install [shell] to write the script to a file"],
+  ["memory stop-dashboard", "memory stop-dashboard from the upstream memory CLI"],
+  ["memory pack update", "agentbrew memory pack install <id> for one pack or agentbrew sync for installed packs"],
+]);
+
 function configureProgramRoot(program: Command): void {
   program
     .name("agentbrew")
@@ -142,6 +149,11 @@ function configureProgramRoot(program: Command): void {
       const isJson = process.argv.includes("--json");
       const subcommandName = subcommand.name();
       const childToken = _thisCommand.args[1];
+      const path = _thisCommand.args.slice(0, childToken === "pack" ? 3 : 2).join(" ");
+      const replacement = retiredCommands.get(path);
+      if (replacement) {
+        program.error(`error: unknown command '${path}'. Use ${replacement}.`, { code: "commander.unknownCommand" });
+      }
       const nestedCommand = subcommand.commands.find(
         (command) => command.name() === childToken || command.aliases().includes(childToken),
       );

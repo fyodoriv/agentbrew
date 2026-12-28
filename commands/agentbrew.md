@@ -28,6 +28,7 @@ Ask before changing the user's setup or data.
 - `agentbrew agents list` shows which agent definitions reached each tool.
 - `agentbrew agents add-source <label> <path>` registers a directory of external definitions.
 - `agentbrew rules remove <name>` removes an installed catalog rule from shared rules.
+- `agentbrew completions uninstall [shell]` removes the installed completion script for the selected shell.
 - `agentbrew hook remove` removes both Git and shell hooks. Use `--git` or `--shell` to remove just one.
 - `agentbrew memory disable` disconnects shared memory and keeps the local database.
 - `agentbrew memory pack list` finds available packs and their IDs.

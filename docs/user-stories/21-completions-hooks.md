@@ -11,6 +11,7 @@
 ```bash
 agentbrew completions install              # install tab completions for your shell
 agentbrew completions install zsh          # install for a specific shell
+agentbrew completions uninstall            # remove installed completions
 ```
 
 ## Completions

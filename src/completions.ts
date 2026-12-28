@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import chalk from "chalk";
@@ -244,6 +244,32 @@ export function installCompletion(program: Command, shell?: string): void {
   } catch (error) {
     const msg = errorMessage(error);
     console.error(chalk.red(`Failed to install ${targetShell} completion: ${msg}`));
+    console.log(chalk.dim("  Check file permissions and try again, or run with sudo."));
+    process.exitCode = 1;
+  }
+}
+
+export function uninstallCompletion(shell?: string): void {
+  const targetShell = (shell ?? detectShell()) as Shell;
+  const home = homedir();
+
+  const paths: Record<Shell, string> = {
+    bash: join(home, ".local", "share", "bash-completion", "completions", "agentbrew"),
+    zsh: join(home, ".local", "share", "zsh", "site-functions", "_agentbrew"),
+    fish: join(home, ".config", "fish", "completions", "agentbrew.fish"),
+  };
+
+  const completionFile = paths[targetShell];
+  try {
+    if (existsSync(completionFile)) {
+      unlinkSync(completionFile);
+      console.log(`${ICON_SUCCESS} Removed ${targetShell} completion: ${completionFile}`);
+    } else {
+      console.log(chalk.dim(`No ${targetShell} completion found at ${completionFile}`));
+    }
+  } catch (error) {
+    const msg = errorMessage(error);
+    console.error(chalk.red(`Failed to remove ${targetShell} completion: ${msg}`));
     console.log(chalk.dim("  Check file permissions and try again, or run with sudo."));
     process.exitCode = 1;
   }

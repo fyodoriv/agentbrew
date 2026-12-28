@@ -1306,6 +1306,7 @@ agentbrew hook install --shell         Install shell hook for project detection
 agentbrew upgrade [--check]            Check for / install CLI updates
 agentbrew env {check|sanitize}         Review env vars that could leak across sessions
 agentbrew completions install [shell]  Install shell completions (bash, zsh, fish)
+agentbrew completions uninstall [shell] Remove the installed completion script
 agentbrew telemetry status|on|off|ask|send [--dry-run]
                                        Anonymous performance numbers, only after you say yes;
                                        send --dry-run prints the exact body

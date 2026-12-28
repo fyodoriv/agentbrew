@@ -770,17 +770,6 @@ export function registerMemoryCommands(program: Command): void {
 
   const pack = memory.command("pack").description("Memory pack install and reconciliation");
 
-  const { outputError } = pack.configureOutput();
-  pack.configureOutput({
-    outputError(message, write) {
-      if (outputError) outputError(message, write);
-      else write(message);
-      if (message.includes("unknown command 'update'")) {
-        write("Use agentbrew memory pack install <id> to refresh one pack or agentbrew sync for installed packs.\n");
-      }
-    },
-  });
-
   pack
     .command("list")
     .description("List discovered memory packs")

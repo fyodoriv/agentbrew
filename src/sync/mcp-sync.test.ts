@@ -546,7 +546,8 @@ describe("syncMcpServers", () => {
 
     await syncMcpServers({ quiet: true }, { ...createTestContext(state), manifest });
 
-    expect(configFiles[path]).toBe(before);
+    // The sync retires the old receipt in a comment line. The entry itself is unchanged.
+    expect(configFiles[path]).toBe(`# agentbrew MCP header receipts: {}\n${before}`);
   });
 
   it.each(["failed manifest save", "rollback"])("retires owned Codex headers after %s", async (scenario) => {

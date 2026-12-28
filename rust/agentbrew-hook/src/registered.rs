@@ -92,7 +92,8 @@ mod tests {
           "Stop":[{"hooks":[
             {"command":"bash /h/s/dispatch.sh --front /opt/bin/agentbrew-hook c d"},
             {"command":"bash /h/s/dispatch.sh e f"}]}]}}"#;
-        let found: Vec<_> = groups(settings, Path::new("/h/s")).into_iter().map(|g| (g.event, g.matcher, g.checks.join(" "))).collect();
+        let found: Vec<_> =
+            groups(settings, Path::new("/h/s")).into_iter().map(|g| (g.event, g.matcher, g.checks.join(" "))).collect();
         assert_eq!(
             found,
             [

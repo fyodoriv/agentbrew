@@ -330,9 +330,7 @@ fn replay_file(input: &[u8]) -> io::Result<File> {
 fn pipe_script(mut bash: Command, script: &Path, input: &[u8]) -> ExitCode {
     let mut child = match bash.stdin(Stdio::piped()).spawn() {
         Ok(child) => child,
-        Err(error) => {
-            return fail(EXIT_NOT_FOUND, &format!("cannot start bash for {}: {error}", script.display()))
-        }
+        Err(error) => return fail(EXIT_NOT_FOUND, &format!("cannot start bash for {}: {error}", script.display())),
     };
     if let Some(mut stdin) = child.stdin.take() {
         // A script that stops reading early is not an error.
@@ -365,7 +363,9 @@ fn run_bench(options: &bench::Options) -> ExitCode {
     }
     // The groups sync wrote for this user; no file means no group to time.
     let settings = env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude/settings.json"));
-    let groups = settings.and_then(|path| fs::read_to_string(path).ok()).map_or_else(Vec::new, |text| registered::groups(&text, &dir));
+    let groups = settings
+        .and_then(|path| fs::read_to_string(path).ok())
+        .map_or_else(Vec::new, |text| registered::groups(&text, &dir));
     let report = match bench::run_bench(&exe, &dir, bench::manifest_hooks(), groups, options.runs, load) {
         Ok(report) => report,
         Err(error) => return fail(EXIT_NOT_FOUND, &format!("bench failed: {error}")),
@@ -438,10 +438,7 @@ mod tests {
         assert_eq!(parse_args(&args(&["-h"])), Ok(Action::Help));
         assert_eq!(parse_args(&args(&["--version"])), Ok(Action::Version));
         assert_eq!(parse_args(&args(&["-V"])), Ok(Action::Version));
-        assert_eq!(
-            parse_args(&args(&["run", "no-git-add-all"])),
-            Ok(Action::Run("no-git-add-all".to_string()))
-        );
+        assert_eq!(parse_args(&args(&["run", "no-git-add-all"])), Ok(Action::Run("no-git-add-all".to_string())));
         assert_eq!(parse_args(&args(&["run-group", "a", "b"])), Ok(Action::RunGroup(vec!["a".into(), "b".into()])));
     }
 

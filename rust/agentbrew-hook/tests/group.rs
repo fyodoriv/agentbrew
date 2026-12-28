@@ -91,7 +91,9 @@ fn dispatcher(scratch: &Scratch, ids: &[&str], event: &str) -> Outcome {
 }
 
 fn bash_event(command: &str) -> String {
-    format!(r#"{{"session_id":"s-1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#)
+    format!(
+        r#"{{"session_id":"s-1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#
+    )
 }
 
 const CHECKS: [&str; 4] = ["no-shell-xtrace", "no-git-add-all", "no-commit-no-verify", "poll-loop-hint"];

@@ -35,7 +35,7 @@ The full and changed-file lint commands include shipped skill scripts in
 | PR lint (`pr-lint.yml`: `npm run lint`, `npx tsc --noEmit`) | Every pull request | `npm run lint:changed`, `npx tsc --noEmit` |
 | Memory pin upgrade fixture (`memory-pin-upgrade.yml`) | Linux on pull requests that change the memory pin or fixture. It checks the backup, tool policy, and hook guards. It also verifies a synthetic backup and recalls the record after upgrading from 12.9.0 to 14.1.0. | `bash scripts/test-memory-pin-upgrade.sh` in a scratch home |
 | Rust inventory core | Pull requests changing the shared core or its workflow | Runs focused offline Rust controls |
-| Rust agentbrew-hook (`rust-agentbrew-hook.yml`) | Pull requests changing `rust/agentbrew-hook/`, its build script, `hooks/checks/`, `hooks/lib/`, `hooks/manifest.yaml` (the bench builds it in) or the fixture runner. Runs the unit and parity tests, runs the hook fixtures against the binary's [native fronts](hook-protocol.md#native-fronts), then builds the static Linux release archive and the Apple silicon one | `heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml` ([details](hook-protocol.md#native-entry-point)) |
+| Rust agentbrew-hook (`rust-agentbrew-hook.yml`) | Pull requests changing `rust/agentbrew-hook/`, its build script, `hooks/checks/`, `hooks/lib/`, `hooks/manifest.yaml` (the bench builds it in) or the fixture runner. Runs `cargo fmt --check` in `rust/agentbrew-hook` with the crate's `rustfmt.toml`, runs the unit and parity tests, runs the hook fixtures against the binary's [native fronts](hook-protocol.md#native-fronts), then builds the static Linux release archive and the Apple silicon one | `heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml` ([details](hook-protocol.md#native-entry-point)) |
 | Revamp negative controls (`macos-nightly.yml`, `revamp/tests/acceptance-integrity.bats` on fixtures) | Full suite nightly and by hand on macOS. Never on a PR or push | `bats --jobs 4 --no-parallelize-across-files revamp/tests/acceptance-integrity.bats` (parallel tests, no GNU `parallel` needed); the live story run (`bash revamp/run.sh`) stays local |
 | Revamp backup fixtures (`revamp-backup.yml`) | Linux on pull requests that touch the revamp test inputs | `bats -f 'backup retirement\|S15 replacement behavior' revamp/tests/acceptance-integrity.bats` |
 | PR pre-registration | Pull request source or description changes | The changed-task check also runs in `npm run verify:changed` |
@@ -350,6 +350,14 @@ can set it. Never run it on a hosted runner.
 
 If the hosted gate fails where the local gate passed, find the environment
 difference before you trust the local status again.
+
+### Focus a watcher fixture
+
+For a local run, use `CI_WATCH_CASE=green bash hooks/lib/ci-watch-fail-fast.test.sh`.
+Use the name after `selected` or a quoted shell pattern such as `'prbatch*'`.
+Each match runs the whole fixture, including its follow-up checks.
+An unmatched pattern fails. Leave the variable unset to run every fixture.
+Hosted CI rejects the variable even when it is empty.
 
 ### Ad hoc test runs (hook `block-local-tests`)
 

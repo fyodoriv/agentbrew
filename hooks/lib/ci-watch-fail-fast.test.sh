@@ -1,7 +1,12 @@
 #!/bin/bash
 # Test fixture for lib/ci-watch-fail-fast.sh with a fake gh on PATH.
 # Run: bash ci-watch-fail-fast.test.sh
+# CI_WATCH_CASE accepts a fixture name or shell pattern, e.g. 'prbatch*'.
 set -uo pipefail
+if [[ -n ${CI_WATCH_CASE+x} && ( -n ${CI:-} || -n ${GITHUB_ACTIONS:-} ) ]]; then
+  echo "ci-watch-fail-fast: CI_WATCH_CASE is forbidden in CI" >&2
+  exit 1
+fi
 SCRIPT="$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0")")/ci-watch-fail-fast.sh"
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/ci-watch-test.XXXXXX")"
 trap 'rm -rf "$ROOT"' EXIT
@@ -220,10 +225,18 @@ run_case() { # label expected-exit want-text... -- args...
 }
 # Each case has its own shared folder, never the user's.
 fresh() { FIX="$ROOT/$1"; mkdir -p "$FIX"; export CI_WATCH_CACHE_DIR="$FIX/cache"; }
+matched=0
+selected() {
+  # The right side is a shell pattern. No filter means every case.
+  [[ $1 == ${CI_WATCH_CASE-*} ]] || return 1
+  matched=$((matched + 1))
+  fresh "$1"
+  if [ -n "${CI_WATCH_CASE+x}" ]; then echo "ci-watch-fail-fast: running $1"; fi
+}
 
 # Bound the process externally because a stuck parser never reaches --timeout.
-fresh missing
-env -u BASH_ENV -u ENV FIX="$FIX" PATH="$ROOT/bin:$PATH" node - "$SCRIPT" <<'JS' || FAIL=1
+if selected missing; then
+  env -u BASH_ENV -u ENV FIX="$FIX" PATH="$ROOT/bin:$PATH" node - "$SCRIPT" <<'JS' || FAIL=1
 const { spawnSync } = require("node:child_process");
 for (const flag of ["--repo", "--interval", "--timeout", "--no-checks-grace", "--checks-settle"]) {
   const result = spawnSync("bash", [process.argv[2], "1234", flag], { encoding: "utf8", timeout: 1000 });
@@ -233,22 +246,24 @@ for (const flag of ["--repo", "--interval", "--timeout", "--no-checks-grace", "-
   }
 }
 JS
-[ ! -s "$FIX/calls" ] || { echo "FAIL missing value: called gh"; FAIL=1; }
+  [ ! -s "$FIX/calls" ] || { echo "FAIL missing value: called gh"; FAIL=1; }
+fi
 
 # 1. First failure: exits on the first failed job while another still runs.
-fresh first
-echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-1.json"
-echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed failure 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-2.json"
-run_case "first failure" 1 "run=1234567 workflow=CI head=abc123 attempt=1" "FAILED: A" \
-  "AssertionError: expected 406 to be less than 400" "FAIL  src/a.test.ts" "1 job(s) still running" "--rest in the background" \
-  "background timeout of at least 2700 s" -- 1234567
-[ "$(cat "$FIX/jobs.n")" = 2 ] || { echo "FAIL first failure: expected 2 job reads, got $(cat "$FIX/jobs.n")"; FAIL=1; }
+if selected first; then
+  echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-1.json"
+  echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed failure 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-2.json"
+  run_case "first failure" 1 "run=1234567 workflow=CI head=abc123 attempt=1" "FAILED: A" \
+    "AssertionError: expected 406 to be less than 400" "FAIL  src/a.test.ts" "1 job(s) still running" "--rest in the background" \
+    "background timeout of at least 2700 s" -- 1234567
+  [ "$(cat "$FIX/jobs.n")" = 2 ] || { echo "FAIL first failure: expected 2 job reads, got $(cat "$FIX/jobs.n")"; FAIL=1; }
+fi
 
 # A caller that enables errexit must still receive the watcher's exit 1.
 # Use distinct lines so deduplication cannot shrink the input below a pipe buffer.
 for style in strict broad; do
   for attempt in 1 2 3; do
-    fresh "large-$style-$attempt"
+    selected "large-$style-$attempt" || continue
     echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed failure 11),$(job B completed failure 12)]}" >"$FIX/jobs-1.json"
     prefix='AssertionError:'
     [ "$style" = strict ] || prefix='Error:'
@@ -261,127 +276,149 @@ done
 BASH_MODE=()
 
 # 2. --rest waits for every job, then lists all failures in one list.
-fresh rest
-echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed failure 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-1.json"
-echo "{\"status\":\"completed\",\"jobs\":[$(job A completed failure 11),$(job B completed timed_out 12),$(job C completed success 13)]}" >"$FIX/jobs-2.json"
-run_case "rest lists all" 1 "All jobs finished. 2 failed:" "FAILED: A" "FAILED: B" "one fix" -- --rest 1234567
+if selected rest; then
+  echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed failure 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-1.json"
+  echo "{\"status\":\"completed\",\"jobs\":[$(job A completed failure 11),$(job B completed timed_out 12),$(job C completed success 13)]}" >"$FIX/jobs-2.json"
+  run_case "rest lists all" 1 "All jobs finished. 2 failed:" "FAILED: A" "FAILED: B" "one fix" -- --rest 1234567
+fi
 
 # 3. All green: exit 0 with the line verify-before-completion accepts.
+# Other cases also use this snapshot.
 fresh green
 echo "{\"status\":\"completed\",\"jobs\":[$(job A completed success 11),$(job B completed skipped 12)]}" >"$FIX/jobs-1.json"
-run_case "all pass" 0 "Run CI (1234567) completed with 'success'" -- 1234567
+if selected green; then
+  run_case "all pass" 0 "Run CI (1234567) completed with 'success'" -- 1234567
+fi
 
 # 4. PR mode: one early green read is not enough when a slower check registers later.
-fresh pr
-echo "[$(chk lint pass 21)]" >"$FIX/checks-1.json"
-echo "[$(chk lint pass 21),$(chk verify pending 22)]" >"$FIX/checks-2.json"
-echo "[$(chk lint pass 21),$(chk verify fail 22)]" >"$FIX/checks-3.json"
-run_case "pr late check" 1 "pr=1373 head=abc123" "FAILED: verify" -- https://github.com/o/r/pull/1373
+if selected pr; then
+  echo "[$(chk lint pass 21)]" >"$FIX/checks-1.json"
+  echo "[$(chk lint pass 21),$(chk verify pending 22)]" >"$FIX/checks-2.json"
+  echo "[$(chk lint pass 21),$(chk verify fail 22)]" >"$FIX/checks-3.json"
+  run_case "pr late check" 1 "pr=1373 head=abc123" "FAILED: verify" -- https://github.com/o/r/pull/1373
+fi
 
 # 5. PR mode green needs two equal all-pass reads.
+# Other cases also use this snapshot.
 fresh prgreen
 echo "[$(chk lint pass 21),$(chk verify pass 22)]" >"$FIX/checks-1.json"
-run_case "pr green" 0 "All 2 checks on PR 1373 passed." -- 1373
-[ "$(cat "$FIX/checks.n")" = 2 ] || { echo "FAIL pr green: expected 2 reads, got $(cat "$FIX/checks.n")"; FAIL=1; }
+if selected prgreen; then
+  run_case "pr green" 0 "All 2 checks on PR 1373 passed." -- 1373
+  [ "$(cat "$FIX/checks.n")" = 2 ] || { echo "FAIL pr green: expected 2 reads, got $(cat "$FIX/checks.n")"; FAIL=1; }
+fi
 
 # 6. Hard timeout.
-fresh slow
-echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11)]}" >"$FIX/jobs-1.json"
-run_case "timeout" 124 "timed out" -- --timeout 0 1234567
+if selected slow; then
+  echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11)]}" >"$FIX/jobs-1.json"
+  run_case "timeout" 124 "timed out" -- --timeout 0 1234567
+fi
 
 # A pending run can have no jobs while gh prints a multi-line hint.
-fresh backlog
-echo '{"status":"pending","jobs":[]}' >"$FIX/jobs-1.json"
-printf 'hint: waiting for jobs\nhint: try gh event listen\n' >"$FIX/hint"
-run_case "pending with hints" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
+if selected backlog; then
+  echo '{"status":"pending","jobs":[]}' >"$FIX/jobs-1.json"
+  printf 'hint: waiting for jobs\nhint: try gh event listen\n' >"$FIX/hint"
+  run_case "pending with hints" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
 
-# Hints cannot supply a missing conclusion or a real job.
-echo '{"status":"completed","jobs":[]}' >"$FIX/jobs-1.json"
-run_case "empty with hints" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
+  # Hints cannot supply a missing conclusion or a real job.
+  echo '{"status":"completed","jobs":[]}' >"$FIX/jobs-1.json"
+  run_case "empty with hints" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
+fi
 
 # A zero timeout leaves only the first poll to report a terminal conclusion.
-fresh startup
-echo '{"status":"completed","headSha":"","conclusion":"startup_failure","jobs":[]}' >"$FIX/jobs-1.json"
-run_case "startup failure" 1 "startup_failure" "!timed out" "!still running" -- --timeout 0 1234567
-run_case "startup failure rest" 1 "startup_failure" "!timed out" -- --rest --timeout 0 1234567
+if selected startup; then
+  echo '{"status":"completed","headSha":"","conclusion":"startup_failure","jobs":[]}' >"$FIX/jobs-1.json"
+  run_case "startup failure" 1 "startup_failure" "!timed out" "!still running" -- --timeout 0 1234567
+  run_case "startup failure rest" 1 "startup_failure" "!timed out" -- --rest --timeout 0 1234567
+fi
 
-fresh emptygreen
-echo '{"status":"completed","headSha":"abc123","conclusion":"success","jobs":[]}' >"$FIX/jobs-1.json"
-run_case "empty success" 0 "success" "no jobs" "!completed with 'success'" -- --timeout 0 1234567
+if selected emptygreen; then
+  echo '{"status":"completed","headSha":"abc123","conclusion":"success","jobs":[]}' >"$FIX/jobs-1.json"
+  run_case "empty success" 0 "success" "no jobs" "!completed with 'success'" -- --timeout 0 1234567
+fi
 
-fresh queued
-echo '{"status":"queued","conclusion":null,"jobs":[]}' >"$FIX/jobs-1.json"
-echo '{"status":"completed","conclusion":"cancelled","jobs":[]}' >"$FIX/jobs-2.json"
-run_case "cancelled in queue" 1 "cancelled" "!timed out" -- --timeout 3 1234567
+if selected queued; then
+  echo '{"status":"queued","conclusion":null,"jobs":[]}' >"$FIX/jobs-1.json"
+  echo '{"status":"completed","conclusion":"cancelled","jobs":[]}' >"$FIX/jobs-2.json"
+  run_case "cancelled in queue" 1 "cancelled" "!timed out" -- --timeout 3 1234567
+fi
 
 # gh stderr is never read as a job row, even when a line has the row's shape
 # (#2030): a PR with no checks yet waits instead of passing.
-fresh prhint
-echo '[]' >"$FIX/checks-1.json"
-printf 'hint: waiting for checks\nhint\tpass\t\t\n' >"$FIX/hint"
-run_case "pr hints" 124 "pr=1373 head=abc123 mode=" "timed out" "!checks on PR" -- --timeout 1 1373
-printf 'hint\tpass\t\t\n' >"$FIX/hint"
-echo '{"status":"completed","jobs":[]}' >"$FIX/jobs-1.json"
-run_case "run row-shaped hint" 124 "run=1234567 workflow=CI head=abc123 attempt=1 mode=" "timed out" "!completed with 'success'" -- --timeout 0 1234567
+if selected prhint; then
+  echo '[]' >"$FIX/checks-1.json"
+  printf 'hint: waiting for checks\nhint\tpass\t\t\n' >"$FIX/hint"
+  run_case "pr hints" 124 "pr=1373 head=abc123 mode=" "timed out" "!checks on PR" -- --timeout 1 1373
+  printf 'hint\tpass\t\t\n' >"$FIX/hint"
+  echo '{"status":"completed","jobs":[]}' >"$FIX/jobs-1.json"
+  run_case "run row-shaped hint" 124 "run=1234567 workflow=CI head=abc123 attempt=1 mode=" "timed out" "!completed with 'success'" -- --timeout 0 1234567
+fi
 
 # A TLS error in the loop (stderr only) still stops at once with its cause.
-fresh looptls
-echo '[]' >"$FIX/checks-1.json"
-echo 'Get "https://api.github.com/graphql": dial tcp: i/o timeout' >"$FIX/snap-fail"
-run_case "loop tls" 3 "cannot reach GitHub" "dial tcp" -- 1373
+if selected looptls; then
+  echo '[]' >"$FIX/checks-1.json"
+  echo 'Get "https://api.github.com/graphql": dial tcp: i/o timeout' >"$FIX/snap-fail"
+  run_case "loop tls" 3 "cannot reach GitHub" "dial tcp" -- 1373
+fi
 
 # The first read is the receipt. Throttle the next three job reads.
-fresh throttled
-touch "$FIX/error-1"
-for n in 2 3 4; do echo 'HTTP 403: API rate limit exceeded' >"$FIX/error-$n"; done
-cp "$ROOT/green/jobs-1.json" "$FIX/"
-run_case "three rate limits" 0 "Run CI (1234567) completed with 'success'" -- 1234567
-[ "$(paste -sd, "$FIX/sleeps")" = 60,120,240 ] || { echo "FAIL exponential waits"; FAIL=1; }
+if selected throttled; then
+  touch "$FIX/error-1"
+  for n in 2 3 4; do echo 'HTTP 403: API rate limit exceeded' >"$FIX/error-$n"; done
+  cp "$ROOT/green/jobs-1.json" "$FIX/"
+  run_case "three rate limits" 0 "Run CI (1234567) completed with 'success'" -- 1234567
+  [ "$(paste -sd, "$FIX/sleeps")" = 60,120,240 ] || { echo "FAIL exponential waits"; FAIL=1; }
+fi
 
-fresh retryafter
-printf 'HTTP 429: Too Many Requests\r\nretry-after: 420\r\n' >"$FIX/error-1"
-echo 'HTTP 429' >"$FIX/error-3"
-echo "[$(chk lint fail 21)]" >"$FIX/checks-1.json"
-run_case "PR throttle" 1 "head=abc123" "FAILED: lint" -- 1373
-[ "$(paste -sd, "$FIX/sleeps")" = 420,60 ] || { echo "FAIL Retry-After or reset"; FAIL=1; }
+if selected retryafter; then
+  printf 'HTTP 429: Too Many Requests\r\nretry-after: 420\r\n' >"$FIX/error-1"
+  echo 'HTTP 429' >"$FIX/error-3"
+  echo "[$(chk lint fail 21)]" >"$FIX/checks-1.json"
+  run_case "PR throttle" 1 "head=abc123" "FAILED: lint" -- 1373
+  [ "$(paste -sd, "$FIX/sleeps")" = 420,60 ] || { echo "FAIL Retry-After or reset"; FAIL=1; }
+fi
 
-fresh forbidden
-echo 'HTTP 403: Resource not accessible' >"$FIX/snap-fail"
-run_case "permission denied" 3 "gh failed 3 times" -- 1234567
+if selected forbidden; then
+  echo 'HTTP 403: Resource not accessible' >"$FIX/snap-fail"
+  run_case "permission denied" 3 "gh failed 3 times" -- 1234567
+fi
 
-fresh certificate_repo
-echo '[]' >"$FIX/checks-1.json"
-printf '%s\n' 'GET https://api.github.com/repos/o/certificate-service/pulls/1373: HTTP 502' >"$FIX/snap-fail"
-REPO_ARGS="--repo o/certificate-service" run_case "certificate in repo name" 3 \
-  "gh failed 3 times" "!TLS or network error" -- 1373
-[ "$(grep -c '^pr checks ' "$FIX/calls")" = 3 ] || { echo "FAIL certificate repo: expected three snapshot attempts"; FAIL=1; }
+if selected certificate_repo; then
+  echo '[]' >"$FIX/checks-1.json"
+  printf '%s\n' 'GET https://api.github.com/repos/o/certificate-service/pulls/1373: HTTP 502' >"$FIX/snap-fail"
+  REPO_ARGS="--repo o/certificate-service" run_case "certificate in repo name" 3 \
+    "gh failed 3 times" "!TLS or network error" -- 1373
+  [ "$(grep -c '^pr checks ' "$FIX/calls")" = 3 ] || { echo "FAIL certificate repo: expected three snapshot attempts"; FAIL=1; }
+fi
 
-fresh limitedtimeout
-echo 'HTTP 429' >"$FIX/snap-fail"
-run_case "rate limit timeout" 124 "timed out" "rate limit" -- --timeout 0 1234567
+if selected limitedtimeout; then
+  echo 'HTTP 429' >"$FIX/snap-fail"
+  run_case "rate limit timeout" 124 "timed out" "rate limit" -- --timeout 0 1234567
+fi
 
-fresh capped
-for n in 1 2 3 4 5; do echo 'HTTP 429' >"$FIX/error-$n"; done
-cp "$ROOT/green/jobs-1.json" "$FIX/"
-run_case "capped backoff" 0 "completed with 'success'" -- 1234567
-[ "$(paste -sd, "$FIX/sleeps")" = 60,120,240,300,300 ] || { echo "FAIL backoff cap"; FAIL=1; }
+if selected capped; then
+  for n in 1 2 3 4 5; do echo 'HTTP 429' >"$FIX/error-$n"; done
+  cp "$ROOT/green/jobs-1.json" "$FIX/"
+  run_case "capped backoff" 0 "completed with 'success'" -- 1234567
+  [ "$(paste -sd, "$FIX/sleeps")" = 60,120,240,300,300 ] || { echo "FAIL backoff cap"; FAIL=1; }
+fi
 
 # GitHub may still add jobs after the visible ones pass.
-fresh registering
-echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed success 11)]}" >"$FIX/jobs-1.json"
-run_case "run still active" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
+if selected registering; then
+  echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed success 11)]}" >"$FIX/jobs-1.json"
+  run_case "run still active" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
+fi
 
 # 7. No --repo: the watcher reads the repo from the git origin, with no
 #    network call (the fake gh fails `gh repo view`, as the sandbox does).
 for origin in https://github.com/o/r.git git@github.com:o/r.git; do
-  fresh "origin-${origin%%:*}"
+  selected "origin-${origin%%:*}" || continue
   git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin "$origin"
   echo "{\"status\":\"completed\",\"jobs\":[$(job A completed success 11)]}" >"$FIX/jobs-1.json"
   REPO_ARGS="" CWD="$FIX/repo" run_case "origin $origin" 0 "repo=o/r run=1234567" "completed with 'success'" -- 1234567
 done
 
 for origin in ssh://git@alias.example.com/fork/project.git git@alias.example.com:fork/project.git; do
-  fresh "alias-${origin%%:*}"
+  selected "alias-${origin%%:*}" || continue
   git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin "$origin"
   git -C "$FIX/repo" remote add upstream https://github.com/other/project.git
   printf 'other/project\n' >"$FIX/upstream-repo"
@@ -405,107 +442,123 @@ for origin in ssh://git@alias.example.com/fork/project.git git@alias.example.com
   fi
 done
 
-fresh alias_lookup_failed
-git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin git@alias.example.com:fork/project.git
-git -C "$FIX/repo" remote add upstream https://github.com/other/project.git
-printf 'other/project\n' >"$FIX/upstream-repo"
-printf 'hostname github.example.com\n' >"$FIX/ssh-config"
-cp "$ROOT/green/jobs-1.json" "$FIX/"
-REPO_ARGS="" CWD="$FIX/repo" run_case "unresolved SSH repository" 3 "--repo OWNER/REPO" "!repo=other/project" -- 1234567
-if grep -q '^api -i ' "$FIX/calls"; then echo "FAIL unresolved SSH repository: watched a run"; FAIL=1; fi
+if selected alias_lookup_failed; then
+  git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin git@alias.example.com:fork/project.git
+  git -C "$FIX/repo" remote add upstream https://github.com/other/project.git
+  printf 'other/project\n' >"$FIX/upstream-repo"
+  printf 'hostname github.example.com\n' >"$FIX/ssh-config"
+  cp "$ROOT/green/jobs-1.json" "$FIX/"
+  REPO_ARGS="" CWD="$FIX/repo" run_case "unresolved SSH repository" 3 "--repo OWNER/REPO" "!repo=other/project" -- 1234567
+  if grep -q '^api -i ' "$FIX/calls"; then echo "FAIL unresolved SSH repository: watched a run"; FAIL=1; fi
+fi
 
-fresh ssh_lookup_failed
-git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin git@alias.example.com:fork/project.git
-printf 'https://github.com/fork/project\n' >"$FIX/default-repo-url"
-cp "$ROOT/green/jobs-1.json" "$FIX/"
-REPO_ARGS="" CWD="$FIX/repo" run_case "unresolved SSH hostname" 3 "--repo OWNER/REPO" -- 1234567
-if [ -s "$FIX/calls" ]; then echo "FAIL unresolved SSH hostname: invoked gh"; FAIL=1; fi
+if selected ssh_lookup_failed; then
+  git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin git@alias.example.com:fork/project.git
+  printf 'https://github.com/fork/project\n' >"$FIX/default-repo-url"
+  cp "$ROOT/green/jobs-1.json" "$FIX/"
+  REPO_ARGS="" CWD="$FIX/repo" run_case "unresolved SSH hostname" 3 "--repo OWNER/REPO" -- 1234567
+  if [ -s "$FIX/calls" ]; then echo "FAIL unresolved SSH hostname: invoked gh"; FAIL=1; fi
+fi
 
-fresh enterprise
-git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin git@github.example.com:o/r.git
-mkdir -p "$FIX/gh-config"
-printf 'github.example.com:\n    git_protocol: ssh\n' >"$FIX/gh-config/hosts.yml"
-cp "$ROOT/green/jobs-1.json" "$FIX/"
-REPO_ARGS="" CWD="$FIX/repo" run_case "configured enterprise origin" 0 "repo=github.example.com/o/r" -- 1234567
-if grep -q '^repo view ' "$FIX/calls"; then echo "FAIL enterprise: queried gh repo view"; FAIL=1; fi
+if selected enterprise; then
+  git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin git@github.example.com:o/r.git
+  mkdir -p "$FIX/gh-config"
+  printf 'github.example.com:\n    git_protocol: ssh\n' >"$FIX/gh-config/hosts.yml"
+  cp "$ROOT/green/jobs-1.json" "$FIX/"
+  REPO_ARGS="" CWD="$FIX/repo" run_case "configured enterprise origin" 0 "repo=github.example.com/o/r" -- 1234567
+  if grep -q '^repo view ' "$FIX/calls"; then echo "FAIL enterprise: queried gh repo view"; FAIL=1; fi
+fi
 
 # 8. No --repo and no origin: exit 3 with the exact command to re-run.
-fresh norepo
-mkdir -p "$FIX/plain"
-REPO_ARGS="" CWD="$FIX/plain" run_case "no origin" 3 "--repo OWNER/REPO 1234567" -- 1234567
+if selected norepo; then
+  mkdir -p "$FIX/plain"
+  REPO_ARGS="" CWD="$FIX/plain" run_case "no origin" 3 "--repo OWNER/REPO 1234567" -- 1234567
+fi
 
 # 9. A TLS error exits 3 at once with the cause named, even with a long interval.
-fresh tls
-echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11)]}" >"$FIX/jobs-1.json"
-t0=$SECONDS
-FAKE_GH_FAIL='Post "https://api.github.com/graphql": tls: failed to verify certificate: x509: OSStatus -26276' \
-  run_case "tls" 3 "cannot reach GitHub" "x509" "outside the agent sandbox" -- --interval 20 1234567
-[ $((SECONDS - t0)) -lt 10 ] || { echo "FAIL tls: took $((SECONDS - t0))s, want under 10s"; FAIL=1; }
-[ "$(grep -c . "$FIX/calls")" = 1 ] || { echo "FAIL tls: expected one call"; FAIL=1; }
+if selected tls; then
+  echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11)]}" >"$FIX/jobs-1.json"
+  t0=$SECONDS
+  FAKE_GH_FAIL='Post "https://api.github.com/graphql": tls: failed to verify certificate: x509: OSStatus -26276' \
+    run_case "tls" 3 "cannot reach GitHub" "x509" "outside the agent sandbox" -- --interval 20 1234567
+  [ $((SECONDS - t0)) -lt 10 ] || { echo "FAIL tls: took $((SECONDS - t0))s, want under 10s"; FAIL=1; }
+  [ "$(grep -c . "$FIX/calls")" = 1 ] || { echo "FAIL tls: expected one call"; FAIL=1; }
+fi
 
 # 10. Runner capacity: cancelled, 0 steps, and the "not acquired by Runner"
 #     annotation (runs 47372063215 and 47372139525) print RUNNER CAPACITY.
 NOT_ACQUIRED='[{"message":"The job was not acquired by Runner of type hosted even after multiple attempts"}]'
-fresh capacity
-echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed cancelled 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-1.json"
-echo '{"conclusion":"cancelled","steps":[],"run_id":1234567}' >"$FIX/job-11.json"
-echo "$NOT_ACQUIRED" >"$FIX/annotations-11.json"
-run_case "runner capacity" 1 "RUNNER CAPACITY: not a code failure; rerun with gh run rerun 1234567 --failed" \
-  "job: A" "No code fix is needed" "!FAILED: A" "!log not ready" "!Fix this failure" -- 1234567
+if selected capacity; then
+  echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed cancelled 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-1.json"
+  echo '{"conclusion":"cancelled","steps":[],"run_id":1234567}' >"$FIX/job-11.json"
+  echo "$NOT_ACQUIRED" >"$FIX/annotations-11.json"
+  run_case "runner capacity" 1 "RUNNER CAPACITY: not a code failure; rerun with gh run rerun 1234567 --failed" \
+    "job: A" "No code fix is needed" "!FAILED: A" "!log not ready" "!Fix this failure" -- 1234567
+fi
 
 # 11. PR mode reads the job ID from the check link and names capacity too.
-fresh prcapacity
-echo "[$(chk lint pass 21),$(chk macos fail 22)]" >"$FIX/checks-1.json"
-echo '{"conclusion":"cancelled","steps":[],"run_id":7654321}' >"$FIX/job-22.json"
-echo "$NOT_ACQUIRED" >"$FIX/annotations-22.json"
-run_case "pr runner capacity" 1 "RUNNER CAPACITY: not a code failure; rerun with gh run rerun 7654321 --failed" "!FAILED: macos" -- 1373
+if selected prcapacity; then
+  echo "[$(chk lint pass 21),$(chk macos fail 22)]" >"$FIX/checks-1.json"
+  echo '{"conclusion":"cancelled","steps":[],"run_id":7654321}' >"$FIX/job-22.json"
+  echo "$NOT_ACQUIRED" >"$FIX/annotations-22.json"
+  run_case "pr runner capacity" 1 "RUNNER CAPACITY: not a code failure; rerun with gh run rerun 7654321 --failed" "!FAILED: macos" -- 1373
+fi
 
 # 12. A cancel with 0 steps and no annotation (concurrency, manual) stays FAILED.
-fresh concurrency
-echo "{\"status\":\"completed\",\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
-echo '{"conclusion":"cancelled","steps":[],"run_id":1234567}' >"$FIX/job-11.json"
-run_case "plain cancel" 1 "FAILED: A" "!RUNNER CAPACITY" -- 1234567
+if selected concurrency; then
+  echo "{\"status\":\"completed\",\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
+  echo '{"conclusion":"cancelled","steps":[],"run_id":1234567}' >"$FIX/job-11.json"
+  run_case "plain cancel" 1 "FAILED: A" "!RUNNER CAPACITY" -- 1234567
+fi
 
 # 13. Unreadable annotations fall back to "cancelled with 0 steps" as the signal.
-fresh noannotations
-echo "{\"status\":\"completed\",\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
-echo '{"conclusion":"cancelled","steps":[],"run_id":1234567}' >"$FIX/job-11.json"
-touch "$FIX/annotations-11.fail"
-run_case "annotations unreadable" 1 "RUNNER CAPACITY (likely): cancelled with 0 steps" "needs a rerun" "!FAILED: A" -- --rest 1234567
+if selected noannotations; then
+  echo "{\"status\":\"completed\",\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
+  echo '{"conclusion":"cancelled","steps":[],"run_id":1234567}' >"$FIX/job-11.json"
+  touch "$FIX/annotations-11.fail"
+  run_case "annotations unreadable" 1 "RUNNER CAPACITY (likely): cancelled with 0 steps" "needs a rerun" "!FAILED: A" -- --rest 1234567
+fi
 
 # 14. A cancel after steps ran is a real failure: no annotation read.
-fresh cancelsteps
-echo "{\"status\":\"completed\",\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
-echo '{"conclusion":"cancelled","steps":[{"name":"x"}],"run_id":1234567}' >"$FIX/job-11.json"
-echo "$NOT_ACQUIRED" >"$FIX/annotations-11.json"
-run_case "cancel after steps" 1 "FAILED: A" "!RUNNER CAPACITY" -- 1234567
-grep -q annotations "$FIX/calls" && { echo "FAIL cancel after steps: read annotations for a job with steps"; FAIL=1; }
+if selected cancelsteps; then
+  echo "{\"status\":\"completed\",\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
+  echo '{"conclusion":"cancelled","steps":[{"name":"x"}],"run_id":1234567}' >"$FIX/job-11.json"
+  echo "$NOT_ACQUIRED" >"$FIX/annotations-11.json"
+  run_case "cancel after steps" 1 "FAILED: A" "!RUNNER CAPACITY" -- 1234567
+  grep -q annotations "$FIX/calls" && { echo "FAIL cancel after steps: read annotations for a job with steps"; FAIL=1; }
+fi
 
 # 15. A new PR has no check runs yet (#1603): wait, do not count a gh error.
-fresh nochecks
-echo 4 >"$FIX/no-checks"
-echo "[$(chk verify pass 22)]" >"$FIX/checks-1.json"
-run_case "no checks yet" 0 "All 1 checks on PR 1373 passed." "!gh failed" -- --checks-settle 0 1373
+if selected nochecks; then
+  echo 4 >"$FIX/no-checks"
+  echo "[$(chk verify pass 22)]" >"$FIX/checks-1.json"
+  run_case "no checks yet" 0 "All 1 checks on PR 1373 passed." "!gh failed" -- --checks-settle 0 1373
+fi
 
 # 16. After the grace period, a PR that still has no checks exits 3 and says why.
-fresh nochecksever
-echo 1000 >"$FIX/no-checks"
-run_case "no checks grace over" 3 "gh failed 3 times" "no checks reported" -- --no-checks-grace 0 1373
-[ "$(cat "$FIX/no-checks.n")" = 3 ] || { echo "FAIL no checks grace over: expected 3 reads"; FAIL=1; }
+if selected nochecksever; then
+  echo 1000 >"$FIX/no-checks"
+  run_case "no checks grace over" 3 "gh failed 3 times" "no checks reported" -- --no-checks-grace 0 1373
+  [ "$(cat "$FIX/no-checks.n")" = 3 ] || { echo "FAIL no checks grace over: expected 3 reads"; FAIL=1; }
+fi
 
 # 17. After that wait, one small green check is not the set: CI registers later.
+# Other cases also use this snapshot.
 fresh latecheck
 echo 3 >"$FIX/no-checks"
 echo "[$(chk 'OSS Readiness' pass 21)]" >"$FIX/checks-1.json"
 echo "[$(chk 'OSS Readiness' pass 21)]" >"$FIX/checks-2.json"
 echo "[$(chk 'OSS Readiness' pass 21),$(chk CI fail 22)]" >"$FIX/checks-3.json"
-run_case "late CI after wait" 1 "FAILED: CI" "!checks on PR 1373 passed" -- 1373
+if selected latecheck; then
+  run_case "late CI after wait" 1 "FAILED: CI" "!checks on PR 1373 passed" -- 1373
+fi
 
 # 18. The settle wait stays inside --timeout.
-fresh settletimeout
-echo 1 >"$FIX/no-checks"
-echo "[$(chk 'OSS Readiness' pass 21)]" >"$FIX/checks-1.json"
-run_case "settle timeout" 124 "timed out" "!checks on PR" -- --checks-settle=600 --timeout 1 1373
+if selected settletimeout; then
+  echo 1 >"$FIX/no-checks"
+  echo "[$(chk 'OSS Readiness' pass 21)]" >"$FIX/checks-1.json"
+  run_case "settle timeout" 124 "timed out" "!checks on PR" -- --checks-settle=600 --timeout 1 1373
+fi
 
 # 19. Backoff and the hourly limit (#2765). This sleep advances the watcher's
 #     SECONDS, so 30 unchanged minutes need no real waiting.
@@ -522,34 +575,39 @@ slept() { paste -sd, "$FIX/sleeps"; }
 total_slept() { awk '{ s += $1 } END { print s + 0 }' "$FIX/sleeps" 2>/dev/null || echo 0; }
 # 20. The timeout must allow enough empty polls to exhaust the error budget
 # if the watcher stops treating missing checks as pending.
-fresh nocheckstimeout
-echo 1000 >"$FIX/no-checks"
-run_case "no checks timeout" 124 "timed out" -- --no-checks-grace=600 --interval 20 --timeout 120 1373
-[ "$(cat "$FIX/no-checks.n")" -ge 4 ] && [ "$(total_slept)" -gt 0 ] ||
-  { echo "FAIL no checks timeout: expected a wait past three empty polls"; FAIL=1; }
+if selected nocheckstimeout; then
+  echo 1000 >"$FIX/no-checks"
+  run_case "no checks timeout" 124 "timed out" -- --no-checks-grace=600 --interval 20 --timeout 120 1373
+  [ "$(cat "$FIX/no-checks.n")" -ge 4 ] && [ "$(total_slept)" -gt 0 ] ||
+    { echo "FAIL no checks timeout: expected a wait past three empty polls"; FAIL=1; }
+fi
 
-fresh earlycheck
-cp "$ROOT/latecheck"/checks-*.json "$FIX/"
-run_case "late CI without empty poll" 1 "FAILED: CI" "!checks on PR" -- --interval 20 1373
-[ "$(cat "$FIX/checks.n")" = 3 ] || { echo "FAIL late CI: expected exit on first red"; FAIL=1; }
+if selected earlycheck; then
+  cp "$ROOT/latecheck"/checks-*.json "$FIX/"
+  run_case "late CI without empty poll" 1 "FAILED: CI" "!checks on PR" -- --interval 20 1373
+  [ "$(cat "$FIX/checks.n")" = 3 ] || { echo "FAIL late CI: expected exit on first red"; FAIL=1; }
+fi
 
-fresh lonegreen
-cp "$ROOT/latecheck/checks-1.json" "$FIX/"
-run_case "lone green settles" 0 "All 1 checks on PR" -- --interval 20 1373
-[ "$(slept)" = 20,40 ] || { echo "FAIL lone green: expected 60s, got $(slept)"; FAIL=1; }
+if selected lonegreen; then
+  cp "$ROOT/latecheck/checks-1.json" "$FIX/"
+  run_case "lone green settles" 0 "All 1 checks on PR" -- --interval 20 1373
+  [ "$(slept)" = 20,40 ] || { echo "FAIL lone green: expected 60s, got $(slept)"; FAIL=1; }
+fi
 
-fresh complete
-cp "$ROOT/prgreen/checks-1.json" "$FIX/"
-echo "[$(chk verify pass 22),$(chk lint pass 21)]" >"$FIX/checks-2.json"
-run_case "complete list" 0 "All 2 checks on PR" -- --interval 20 1373
-echo "Complete PR time to green: $(total_slept)s"
-[ "$(slept)" = 20 ] || { echo "FAIL complete list: expected one 20s pause"; FAIL=1; }
+if selected complete; then
+  cp "$ROOT/prgreen/checks-1.json" "$FIX/"
+  echo "[$(chk verify pass 22),$(chk lint pass 21)]" >"$FIX/checks-2.json"
+  run_case "complete list" 0 "All 2 checks on PR" -- --interval 20 1373
+  echo "Complete PR time to green: $(total_slept)s"
+  [ "$(slept)" = 20 ] || { echo "FAIL complete list: expected one 20s pause"; FAIL=1; }
+fi
 
-fresh replaced
-cp "$ROOT/prgreen/checks-1.json" "$FIX/"
-echo "[$(chk lint pass 21),$(chk verify pass 23)]" >"$FIX/checks-2.json"
-echo "[$(chk lint pass 21),$(chk verify fail 23)]" >"$FIX/checks-3.json"
-run_case "replacement needs confirmation" 1 "FAILED: verify" "!checks on PR" -- --interval 20 1373
+if selected replaced; then
+  cp "$ROOT/prgreen/checks-1.json" "$FIX/"
+  echo "[$(chk lint pass 21),$(chk verify pass 23)]" >"$FIX/checks-2.json"
+  echo "[$(chk lint pass 21),$(chk verify fail 23)]" >"$FIX/checks-3.json"
+  run_case "replacement needs confirmation" 1 "FAILED: verify" "!checks on PR" -- --interval 20 1373
+fi
 
 # The watcher's SECONDS also counts real time, and it takes that off its pauses
 # (#2786). So the total may be short by the real seconds of the run, 30 at most.
@@ -562,32 +620,35 @@ check_total() { # label want real-seconds-of-the-run
     { echo "FAIL $1: slept ${total}s, want $(($2 - short)) to $2"; FAIL=1; }
 }
 
-fresh unchanged
-echo "{\"status\":\"queued\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-1.json"
-begin=$SECONDS
-run_case "30 unchanged minutes" 124 "timed out after 1800s" -- --interval 20 --timeout 1800 1234567
-reads="$(grep -c '^api -i graphql ' "$FIX/calls")"
-[ "$reads" -le 25 ] || { echo "FAIL unchanged: $reads reads, want at most 25"; FAIL=1; }
-[[ "$(slept)" == 20,40,80,120,120,* ]] || { echo "FAIL unchanged pauses: $(slept)"; FAIL=1; }
-check_total unchanged 1800 $((SECONDS - begin))
+if selected unchanged; then
+  echo "{\"status\":\"queued\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-1.json"
+  begin=$SECONDS
+  run_case "30 unchanged minutes" 124 "timed out after 1800s" -- --interval 20 --timeout 1800 1234567
+  reads="$(grep -c '^api -i graphql ' "$FIX/calls")"
+  [ "$reads" -le 25 ] || { echo "FAIL unchanged: $reads reads, want at most 25"; FAIL=1; }
+  [[ "$(slept)" == 20,40,80,120,120,* ]] || { echo "FAIL unchanged pauses: $(slept)"; FAIL=1; }
+  check_total unchanged 1800 $((SECONDS - begin))
+fi
 
-fresh changed
-for n in 1 2 3; do echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-$n.json"; done
-for n in 4 5; do echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed success 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-$n.json"; done
-echo "{\"status\":\"completed\",\"jobs\":[$(job A completed success 11),$(job B completed success 12)]}" >"$FIX/jobs-6.json"
-run_case "a job change resets the pause" 0 "completed with 'success'" -- --interval 20 1234567
-[ "$(slept)" = 20,40,80,20,40 ] || { echo "FAIL reset pauses: $(slept)"; FAIL=1; }
+if selected changed; then
+  for n in 1 2 3; do echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-$n.json"; done
+  for n in 4 5; do echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed success 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-$n.json"; done
+  echo "{\"status\":\"completed\",\"jobs\":[$(job A completed success 11),$(job B completed success 12)]}" >"$FIX/jobs-6.json"
+  run_case "a job change resets the pause" 0 "completed with 'success'" -- --interval 20 1234567
+  [ "$(slept)" = 20,40,80,20,40 ] || { echo "FAIL reset pauses: $(slept)"; FAIL=1; }
+fi
 
-fresh wide
-echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11)]}" >"$FIX/jobs-1.json"
-run_case "a larger interval stays" 124 "timed out" -- --interval 300 --timeout 700 1234567
-# The last pause is what is left of the time-out, less the real seconds (#2786).
-[[ "$(slept)" =~ ^300,300,(100|9[0-9])$ ]] || { echo "FAIL large interval pauses: $(slept)"; FAIL=1; }
+if selected wide; then
+  echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11)]}" >"$FIX/jobs-1.json"
+  run_case "a larger interval stays" 124 "timed out" -- --interval 300 --timeout 700 1234567
+  # The last pause is what is left of the time-out, less the real seconds (#2786).
+  [[ "$(slept)" =~ ^300,300,(100|9[0-9])$ ]] || { echo "FAIL large interval pauses: $(slept)"; FAIL=1; }
+fi
 
 # The error text of REST (run mode) and of GraphQL (PR mode). Four in a row
 # are more than the three errors that stop a watch.
 for mode in run pr; do
-  fresh "hourly-$mode"
+  selected "hourly-$mode" || continue
   echo '{"resources":{"core":{"remaining":0,"reset":900},"graphql":{"remaining":0,"reset":600}}}' >"$FIX/limits.json"
   touch "$FIX/error-1"
   if [ "$mode" = run ]; then
@@ -606,71 +667,79 @@ for mode in run pr; do
 done
 
 # A limit that resets after --timeout ends the watch on time.
-fresh hourlylate
-echo '{"resources":{"core":{"remaining":9,"reset":600},"graphql":{"remaining":0,"reset":900}}}' >"$FIX/limits.json"
-echo 'HTTP 403: API rate limit exceeded' >"$FIX/snap-fail"
-run_case "hourly limit past the time-out" 124 "timed out" -- --timeout 100 1234567
-[[ "$(slept)" =~ ^(100|9[0-9])$ ]] || { echo "FAIL hourly past time-out: $(slept)"; FAIL=1; }
+if selected hourlylate; then
+  echo '{"resources":{"core":{"remaining":9,"reset":600},"graphql":{"remaining":0,"reset":900}}}' >"$FIX/limits.json"
+  echo 'HTTP 403: API rate limit exceeded' >"$FIX/snap-fail"
+  run_case "hourly limit past the time-out" 124 "timed out" -- --timeout 100 1234567
+  [[ "$(slept)" =~ ^(100|9[0-9])$ ]] || { echo "FAIL hourly past time-out: $(slept)"; FAIL=1; }
+fi
 
 # A limit with quota left is a secondary limit: keep the short backoff.
-fresh secondary
-echo '{"resources":{"core":{"remaining":4000,"reset":900},"graphql":{"remaining":4000,"reset":600}}}' >"$FIX/limits.json"
-touch "$FIX/error-1"
-echo 'HTTP 403: You have exceeded a secondary rate limit' >"$FIX/error-2"
-cp "$ROOT/green/jobs-1.json" "$FIX/"
-run_case "secondary limit" 0 "completed with 'success'" -- 1234567
-[ "$(slept)" = 60 ] || { echo "FAIL secondary limit: $(slept)"; FAIL=1; }
-# A queued job that starts is a change, though it is still pending (#2766).
-fresh started
-for n in 1 2 3; do echo "{\"status\":\"in_progress\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-$n.json"; done
-echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11)]}" >"$FIX/jobs-4.json"
-echo "{\"status\":\"completed\",\"jobs\":[$(job A completed success 11)]}" >"$FIX/jobs-5.json"
-run_case "a started job resets the pause" 0 "completed with 'success'" -- --interval 20 1234567
-[ "$(slept)" = 20,40,80,20 ] || { echo "FAIL started job pauses: $(slept)"; FAIL=1; }
+if selected secondary; then
+  echo '{"resources":{"core":{"remaining":4000,"reset":900},"graphql":{"remaining":4000,"reset":600}}}' >"$FIX/limits.json"
+  touch "$FIX/error-1"
+  echo 'HTTP 403: You have exceeded a secondary rate limit' >"$FIX/error-2"
+  cp "$ROOT/green/jobs-1.json" "$FIX/"
+  run_case "secondary limit" 0 "completed with 'success'" -- 1234567
+  [ "$(slept)" = 60 ] || { echo "FAIL secondary limit: $(slept)"; FAIL=1; }
+  # A queued job that starts is a change, though it is still pending (#2766).
+fi
+if selected started; then
+  for n in 1 2 3; do echo "{\"status\":\"in_progress\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-$n.json"; done
+  echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11)]}" >"$FIX/jobs-4.json"
+  echo "{\"status\":\"completed\",\"jobs\":[$(job A completed success 11)]}" >"$FIX/jobs-5.json"
+  run_case "a started job resets the pause" 0 "completed with 'success'" -- --interval 20 1234567
+  [ "$(slept)" = 20,40,80,20 ] || { echo "FAIL started job pauses: $(slept)"; FAIL=1; }
+fi
 
 # A leading zero is decimal, not octal.
-fresh leadingzero
-echo "{\"status\":\"queued\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-1.json"
-cp "$ROOT/green/jobs-1.json" "$FIX/jobs-2.json"
-run_case "leading zeros" 0 "completed with 'success'" "!value too great" -- --interval 08 --timeout 09 1234567
-[ "$(slept)" = 8 ] || { echo "FAIL leading zero pauses: $(slept)"; FAIL=1; }
+if selected leadingzero; then
+  echo "{\"status\":\"queued\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-1.json"
+  cp "$ROOT/green/jobs-1.json" "$FIX/jobs-2.json"
+  run_case "leading zeros" 0 "completed with 'success'" "!value too great" -- --interval 08 --timeout 09 1234567
+  [ "$(slept)" = 8 ] || { echo "FAIL leading zero pauses: $(slept)"; FAIL=1; }
+fi
 
 # A HOST/OWNER/REPO name reads the limit of its own host.
-fresh hostlimit
-echo '{"resources":{"graphql":{"remaining":0,"reset":900}}}' >"$FIX/limits.json"
-touch "$FIX/error-1"
-echo 'HTTP 403: API rate limit exceeded' >"$FIX/error-2"
-cp "$ROOT/green/jobs-1.json" "$FIX/"
-REPO_ARGS="--repo github.example.com/o/r" run_case "limit of an enterprise host" 0 "until the reset" -- 1234567
-grep -q '^api -i graphql .*--hostname github.example.com$' "$FIX/calls" ||
-  { echo "FAIL enterprise limit: no --hostname in the run read"; FAIL=1; }
-# An external status has no Actions job: its link stays the link (#2771).
-fresh external
-echo '[{"name":"ext","bucket":"fail","state":"FAILURE","link":"https://ci.example.com/build/7"}]' >"$FIX/checks-1.json"
-for rest in "" --rest; do
-  run_case "external check $rest" 1 "FAILED: ext" "  https://ci.example.com/build/7" "(no job log: open the link)" \
-    "!log not ready" -- $rest 1373
-done
-grep -q '/actions/jobs/' "$FIX/calls" && { echo "FAIL external check: asked for a job"; FAIL=1; }
+if selected hostlimit; then
+  echo '{"resources":{"graphql":{"remaining":0,"reset":900}}}' >"$FIX/limits.json"
+  touch "$FIX/error-1"
+  echo 'HTTP 403: API rate limit exceeded' >"$FIX/error-2"
+  cp "$ROOT/green/jobs-1.json" "$FIX/"
+  REPO_ARGS="--repo github.example.com/o/r" run_case "limit of an enterprise host" 0 "until the reset" -- 1234567
+  grep -q '^api -i graphql .*--hostname github.example.com$' "$FIX/calls" ||
+    { echo "FAIL enterprise limit: no --hostname in the run read"; FAIL=1; }
+  # An external status has no Actions job: its link stays the link (#2771).
+fi
+if selected external; then
+  echo '[{"name":"ext","bucket":"fail","state":"FAILURE","link":"https://ci.example.com/build/7"}]' >"$FIX/checks-1.json"
+  for rest in "" --rest; do
+    run_case "external check $rest" 1 "FAILED: ext" "  https://ci.example.com/build/7" "(no job log: open the link)" \
+      "!log not ready" -- $rest 1373
+  done
+  grep -q '/actions/jobs/' "$FIX/calls" && { echo "FAIL external check: asked for a job"; FAIL=1; }
+fi
 
 # A HOST/OWNER/REPO name reads a failed job from its own host (#2771).
-fresh hostlog
-echo "{\"status\":\"completed\",\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
-echo '{"conclusion":"cancelled","steps":[],"run_id":1234567}' >"$FIX/job-11.json"
-REPO_ARGS="--repo github.example.com/o/r" run_case "log of an enterprise job" 1 "FAILED: A" "AssertionError" -- 1234567
-for path in jobs/11 check-runs/11/annotations jobs/11/logs; do
-  grep -q -- '--hostname github.example.com' <<<"$(grep -E "^api .*repos/o/r/(actions/)?$path( |\$)" "$FIX/calls")" ||
-    { echo "FAIL enterprise job: $path not read from its host"; FAIL=1; }
-done
+if selected hostlog; then
+  echo "{\"status\":\"completed\",\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
+  echo '{"conclusion":"cancelled","steps":[],"run_id":1234567}' >"$FIX/job-11.json"
+  REPO_ARGS="--repo github.example.com/o/r" run_case "log of an enterprise job" 1 "FAILED: A" "AssertionError" -- 1234567
+  for path in jobs/11 check-runs/11/annotations jobs/11/logs; do
+    grep -q -- '--hostname github.example.com' <<<"$(grep -E "^api .*repos/o/r/(actions/)?$path( |\$)" "$FIX/calls")" ||
+      { echo "FAIL enterprise job: $path not read from its host"; FAIL=1; }
+  done
+fi
 
 # A queued check that starts is a change, though it is still pending (#2771).
-fresh prstarted
-for n in 1 2 3; do echo '[{"name":"A","bucket":"pending","state":"QUEUED","link":""}]' >"$FIX/checks-$n.json"; done
-echo '[{"name":"A","bucket":"pending","state":"IN_PROGRESS","link":""}]' >"$FIX/checks-4.json"
-echo '[{"name":"A","bucket":"pass","state":"SUCCESS","link":""}]' >"$FIX/checks-5.json"
-CLOCK_ENV="$ROOT/clock.sh"
-run_case "a started check resets the pause" 0 "All 1 checks on PR 1373 passed." -- --interval 20 1373
-[ "$(slept)" = 20,40,80,20,20 ] || { echo "FAIL started check pauses: $(slept)"; FAIL=1; }
+if selected prstarted; then
+  for n in 1 2 3; do echo '[{"name":"A","bucket":"pending","state":"QUEUED","link":""}]' >"$FIX/checks-$n.json"; done
+  echo '[{"name":"A","bucket":"pending","state":"IN_PROGRESS","link":""}]' >"$FIX/checks-4.json"
+  echo '[{"name":"A","bucket":"pass","state":"SUCCESS","link":""}]' >"$FIX/checks-5.json"
+  CLOCK_ENV="$ROOT/clock.sh"
+  run_case "a started check resets the pause" 0 "All 1 checks on PR 1373 passed." -- --interval 20 1373
+  [ "$(slept)" = 20,40,80,20,20 ] || { echo "FAIL started check pauses: $(slept)"; FAIL=1; }
+fi
 CLOCK_ENV=
 
 # 21. `gh event listen` wakes the next read (#2768); the slow poll stays.
@@ -689,121 +758,132 @@ listener_gone() { # label
 }
 
 CLOCK_ENV="$ROOT/clock.sh"
-fresh listenquiet
-echo quiet >"$FIX/listen"
-touch "$FIX/slow-once" # one read takes 2 real seconds
-echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
-begin=$SECONDS
-run_case "30 unchanged minutes with events" 124 "timed out after 1800s" -- --interval 20 --timeout 1800 1373
-reads="$(grep -c '^pr checks ' "$FIX/calls")"
-[ "$reads" -le 8 ] || { echo "FAIL events: $reads reads in 30 unchanged minutes, want at most 8"; FAIL=1; }
-check_total events 1800 $((SECONDS - begin))
-grep -Fq 'event subscription create --resource https://github.com/o/r/pull/1373 --event com.github.pull_request.check_suite.status.changed.v1' "$FIX/calls" ||
-  { echo "FAIL events: wrong subscription call"; FAIL=1; }
-grep -Fq 'event listen --subscription sub_1 --follow' "$FIX/calls" || { echo "FAIL events: wrong listener call"; FAIL=1; }
-listener_gone "time-out"
-freed "time-out"
+if selected listenquiet; then
+  echo quiet >"$FIX/listen"
+  touch "$FIX/slow-once" # one read takes 2 real seconds
+  echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+  begin=$SECONDS
+  run_case "30 unchanged minutes with events" 124 "timed out after 1800s" -- --interval 20 --timeout 1800 1373
+  reads="$(grep -c '^pr checks ' "$FIX/calls")"
+  [ "$reads" -le 8 ] || { echo "FAIL events: $reads reads in 30 unchanged minutes, want at most 8"; FAIL=1; }
+  check_total events 1800 $((SECONDS - begin))
+  grep -Fq 'event subscription create --resource https://github.com/o/r/pull/1373 --event com.github.pull_request.check_suite.status.changed.v1' "$FIX/calls" ||
+    { echo "FAIL events: wrong subscription call"; FAIL=1; }
+  grep -Fq 'event listen --subscription sub_1 --follow' "$FIX/calls" || { echo "FAIL events: wrong listener call"; FAIL=1; }
+  listener_gone "time-out"
+  freed "time-out"
+fi
 
 CLOCK_ENV="$ROOT/clock-real.sh"
-fresh listenwake
-echo event >"$FIX/listen"
-echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
-echo "[$(chk verify fail 22)]" >"$FIX/checks-2.json"
-run_case "an event wakes the read" 1 "FAILED: verify" -- --interval 200 1373
-[ "$(total_slept)" -lt 200 ] || { echo "FAIL wake: waited $(total_slept)s for the second read"; FAIL=1; }
-listener_gone "red"
-freed "red"
+if selected listenwake; then
+  echo event >"$FIX/listen"
+  echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+  echo "[$(chk verify fail 22)]" >"$FIX/checks-2.json"
+  run_case "an event wakes the read" 1 "FAILED: verify" -- --interval 200 1373
+  [ "$(total_slept)" -lt 200 ] || { echo "FAIL wake: waited $(total_slept)s for the second read"; FAIL=1; }
+  listener_gone "red"
+  freed "red"
+fi
 
-fresh listenfail
-echo fail >"$FIX/listen"
-for n in 1 2; do echo "[$(chk verify pending 22)]" >"$FIX/checks-$n.json"; done
-echo "[$(chk verify fail 22)]" >"$FIX/checks-3.json"
-run_case "a listener that fails" 1 "FAILED: verify" "polling only" -- --interval 20 1373
-[ "$(total_slept)" -le 60 ] || { echo "FAIL listener failure: waited $(total_slept)s, want the usual pauses"; FAIL=1; }
+if selected listenfail; then
+  echo fail >"$FIX/listen"
+  for n in 1 2; do echo "[$(chk verify pending 22)]" >"$FIX/checks-$n.json"; done
+  echo "[$(chk verify fail 22)]" >"$FIX/checks-3.json"
+  run_case "a listener that fails" 1 "FAILED: verify" "polling only" -- --interval 20 1373
+  [ "$(total_slept)" -le 60 ] || { echo "FAIL listener failure: waited $(total_slept)s, want the usual pauses"; FAIL=1; }
+fi
 
 # Green: an event never shortens the pause between the two all-pass reads.
-fresh listengreen
-echo quiet >"$FIX/listen"
-for n in 1 2; do echo "[$(chk verify pending 22)]" >"$FIX/checks-$n.json"; done
-echo "[$(chk verify pass 22)]" >"$FIX/checks-3.json"
-CLOCK_ENV="$ROOT/clock.sh"
-begin=$SECONDS
-run_case "green with events" 0 "All 1 checks on PR 1373 passed." -- --interval 120 1373
-check_total green 540 $((SECONDS - begin)) # 120 + 300 + 120
-listener_gone "green"
+if selected listengreen; then
+  echo quiet >"$FIX/listen"
+  for n in 1 2; do echo "[$(chk verify pending 22)]" >"$FIX/checks-$n.json"; done
+  echo "[$(chk verify pass 22)]" >"$FIX/checks-3.json"
+  CLOCK_ENV="$ROOT/clock.sh"
+  begin=$SECONDS
+  run_case "green with events" 0 "All 1 checks on PR 1373 passed." -- --interval 120 1373
+  check_total green 540 $((SECONDS - begin)) # 120 + 300 + 120
+  listener_gone "green"
+fi
 
 CLOCK_ENV="$ROOT/clock-real.sh"
-fresh listendiesgreen
-echo fail >"$FIX/listen"
-touch "$FIX/slow-reads"
-echo "[$(chk lint pass 21),$(chk verify pass 22)]" >"$FIX/checks-1.json"
-run_case "a dead listener during the green confirm" 0 "All 2 checks on PR 1373 passed." -- --interval 20 1373
-[ "$(total_slept)" = 20 ] || { echo "FAIL dead listener: $(total_slept)s between the all-pass reads, want 20"; FAIL=1; }
+if selected listendiesgreen; then
+  echo fail >"$FIX/listen"
+  touch "$FIX/slow-reads"
+  echo "[$(chk lint pass 21),$(chk verify pass 22)]" >"$FIX/checks-1.json"
+  run_case "a dead listener during the green confirm" 0 "All 2 checks on PR 1373 passed." -- --interval 20 1373
+  [ "$(total_slept)" = 20 ] || { echo "FAIL dead listener: $(total_slept)s between the all-pass reads, want 20"; FAIL=1; }
+fi
 
-fresh listennoisygreen
-echo event >"$FIX/listen"
-touch "$FIX/slow-reads"
-echo "[$(chk lint pass 21),$(chk verify pass 22)]" >"$FIX/checks-1.json"
-run_case "an event during the green confirm" 0 "All 2 checks on PR 1373 passed." -- --interval 8 1373
-[ "$(total_slept)" = 8 ] || { echo "FAIL noisy listener: $(total_slept)s between the all-pass reads, want 8"; FAIL=1; }
-listener_gone "noisy green"
+if selected listennoisygreen; then
+  echo event >"$FIX/listen"
+  touch "$FIX/slow-reads"
+  echo "[$(chk lint pass 21),$(chk verify pass 22)]" >"$FIX/checks-1.json"
+  run_case "an event during the green confirm" 0 "All 2 checks on PR 1373 passed." -- --interval 8 1373
+  [ "$(total_slept)" = 8 ] || { echo "FAIL noisy listener: $(total_slept)s between the all-pass reads, want 8"; FAIL=1; }
+  listener_gone "noisy green"
+fi
 CLOCK_ENV="$ROOT/clock.sh"
 
 # No listener for another host, and none for a run number.
-fresh listenenterprise
-echo quiet >"$FIX/listen"
-echo "[$(chk verify fail 22)]" >"$FIX/checks-1.json"
-REPO_ARGS="--repo github.example.com/o/r" run_case "no events on another host" 1 "FAILED: verify" -- 1373
-grep -q '^event ' "$FIX/calls" && { echo "FAIL other host: asked for events"; FAIL=1; }
-fresh listenrun
-echo quiet >"$FIX/listen"
-cp "$ROOT/green/jobs-1.json" "$FIX/"
-run_case "no events for a run" 0 "completed with 'success'" -- 1234567
-grep -q '^event ' "$FIX/calls" && { echo "FAIL run mode: asked for events"; FAIL=1; }
+if selected listenenterprise; then
+  echo quiet >"$FIX/listen"
+  echo "[$(chk verify fail 22)]" >"$FIX/checks-1.json"
+  REPO_ARGS="--repo github.example.com/o/r" run_case "no events on another host" 1 "FAILED: verify" -- 1373
+  grep -q '^event ' "$FIX/calls" && { echo "FAIL other host: asked for events"; FAIL=1; }
+fi
+if selected listenrun; then
+  echo quiet >"$FIX/listen"
+  cp "$ROOT/green/jobs-1.json" "$FIX/"
+  run_case "no events for a run" 0 "completed with 'success'" -- 1234567
+  grep -q '^event ' "$FIX/calls" && { echo "FAIL run mode: asked for events"; FAIL=1; }
+fi
 CLOCK_ENV=
 
 # A killed watcher takes its listener with it.
-fresh listenkill
-echo quiet >"$FIX/listen"
-echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
-env -u BASH_ENV -u ENV -u GH_REPO -u GH_HOST FIX="$FIX" PATH="$ROOT/bin:$PATH" BASH_ENV="$ROOT/clock-real.sh" \
-  bash "$SCRIPT" --repo o/r --interval 20 1373 >"$FIX/out" 2>&1 &
-watcher=$!
-for _ in $(seq 100); do [ -s "$FIX/listener.pid" ] && break; /bin/sleep 0.1; done
-kill "$watcher"
-wait "$watcher" 2>/dev/null
-for _ in $(seq 20); do kill -0 "$(cat "$FIX/listener.pid")" 2>/dev/null || break; /bin/sleep 0.1; done
-listener_gone "kill"
-freed "kill"
+if selected listenkill; then
+  echo quiet >"$FIX/listen"
+  echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+  env -u BASH_ENV -u ENV -u GH_REPO -u GH_HOST FIX="$FIX" PATH="$ROOT/bin:$PATH" BASH_ENV="$ROOT/clock-real.sh" \
+    bash "$SCRIPT" --repo o/r --interval 20 1373 >"$FIX/out" 2>&1 &
+  watcher=$!
+  for _ in $(seq 100); do [ -s "$FIX/listener.pid" ] && break; /bin/sleep 0.1; done
+  kill "$watcher"
+  wait "$watcher" 2>/dev/null
+  for _ in $(seq 20); do kill -0 "$(cat "$FIX/listener.pid")" 2>/dev/null || break; /bin/sleep 0.1; done
+  listener_gone "kill"
+  freed "kill"
+fi
 CLOCK_ENV=
 
 # Another live watcher of the same pull request keeps the subscription.
-fresh listenshared
-echo quiet >"$FIX/listen"
-echo "[$(chk verify fail 22)]" >"$FIX/checks-1.json"
-users="$CI_WATCH_CACHE_DIR/ci-watch-shared/github.com/o/r"
-mkdir -p "$users"
-: >"$users/pr-1373.listen.$$"
-: >"$users/pr-1373.listen.999999999" # its watcher died without a trap
-run_case "a shared subscription" 1 "FAILED: verify" -- 1373
-grep -q '^event subscription delete' "$FIX/calls" && { echo "FAIL shared: deleted a subscription in use"; FAIL=1; }
-rm "$users/pr-1373.listen.$$"
-run_case "the last watcher" 1 "FAILED: verify" -- 1373
-freed "last watcher"
+if selected listenshared; then
+  echo quiet >"$FIX/listen"
+  echo "[$(chk verify fail 22)]" >"$FIX/checks-1.json"
+  users="$CI_WATCH_CACHE_DIR/ci-watch-shared/github.com/o/r"
+  mkdir -p "$users"
+  : >"$users/pr-1373.listen.$$"
+  : >"$users/pr-1373.listen.999999999" # its watcher died without a trap
+  run_case "a shared subscription" 1 "FAILED: verify" -- 1373
+  grep -q '^event subscription delete' "$FIX/calls" && { echo "FAIL shared: deleted a subscription in use"; FAIL=1; }
+  rm "$users/pr-1373.listen.$$"
+  run_case "the last watcher" 1 "FAILED: verify" -- 1373
+  freed "last watcher"
+fi
 
 # After "limit exceeded", no watcher asks for a subscription for an hour.
-fresh listenlimit
-echo limit >"$FIX/listen"
-echo "[$(chk verify fail 22)]" >"$FIX/checks-1.json"
-run_case "a full subscription limit" 1 "FAILED: verify" "no event subscription" -- 1373
-run_case "the next watcher" 1 "FAILED: verify" -- 1374
-asked="$(grep -c '^event subscription create' "$FIX/calls")"
-[ "$asked" = 1 ] || { echo "FAIL limit: $asked requests for a subscription, want 1"; FAIL=1; }
-grep -q '^event listen --subscription' "$FIX/calls" && { echo "FAIL limit: listened"; FAIL=1; }
-echo "$(($(date +%s) - 3601))" >"$CI_WATCH_CACHE_DIR/ci-watch-shared/events-limit"
-run_case "an hour later" 1 "FAILED: verify" -- 1373
-asked="$(grep -c '^event subscription create' "$FIX/calls")"
-[ "$asked" = 2 ] || { echo "FAIL limit: $asked requests after an hour, want 2"; FAIL=1; }
+if selected listenlimit; then
+  echo limit >"$FIX/listen"
+  echo "[$(chk verify fail 22)]" >"$FIX/checks-1.json"
+  run_case "a full subscription limit" 1 "FAILED: verify" "no event subscription" -- 1373
+  run_case "the next watcher" 1 "FAILED: verify" -- 1374
+  asked="$(grep -c '^event subscription create' "$FIX/calls")"
+  [ "$asked" = 1 ] || { echo "FAIL limit: $asked requests for a subscription, want 1"; FAIL=1; }
+  grep -q '^event listen --subscription' "$FIX/calls" && { echo "FAIL limit: listened"; FAIL=1; }
+  echo "$(($(date +%s) - 3601))" >"$CI_WATCH_CACHE_DIR/ci-watch-shared/events-limit"
+  run_case "an hour later" 1 "FAILED: verify" -- 1373
+  asked="$(grep -c '^event subscription create' "$FIX/calls")"
+  [ "$asked" = 2 ] || { echo "FAIL limit: $asked requests after an hour, want 2"; FAIL=1; }
+fi
 
 # 22. Shared reads (#2825): 10 watchers on 5 runs, 30 unchanged minutes. Their
 #     clock is one file. It moves to the earliest wake when all of them sleep.
@@ -860,79 +940,87 @@ simulate_watches() { # target number prefix
     [ "$got" = 124 ] || { echo "FAIL shared: a watcher exited $got, want 124"; FAIL=1; }
   done
 }
-fresh shared
-echo "{\"status\":\"queued\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-1.json"
-simulate_watches 123456
-# Count the first 30 minutes only. Near its time-out each watcher makes its own
-# last pause, as long as the real seconds it took, so the ends are not alike.
-reads="$(awk '$1 <= 1001800 { n++ } END { print n + 0 }' "$FIX/call-times")"
-[ "$reads" -le 30 ] || { echo "FAIL shared: $reads calls for 10 watchers, want at most 30"; FAIL=1; }
-echo "shared: $reads calls for 10 watchers on 5 runs in 30 unchanged minutes"
-[ -z "$(find "$FIX/cache" -perm -040 -o -perm -004)" ] || { echo "FAIL shared: the folder is open to others"; FAIL=1; }
+if selected shared; then
+  echo "{\"status\":\"queued\",\"jobs\":[$(job A queued '' 11)]}" >"$FIX/jobs-1.json"
+  simulate_watches 123456
+  # Count the first 30 minutes only. Near its time-out each watcher makes its own
+  # last pause, as long as the real seconds it took, so the ends are not alike.
+  reads="$(awk '$1 <= 1001800 { n++ } END { print n + 0 }' "$FIX/call-times")"
+  [ "$reads" -le 30 ] || { echo "FAIL shared: $reads calls for 10 watchers, want at most 30"; FAIL=1; }
+  echo "shared: $reads calls for 10 watchers on 5 runs in 30 unchanged minutes"
+  [ -z "$(find "$FIX/cache" -perm -040 -o -perm -004)" ] || { echo "FAIL shared: the folder is open to others"; FAIL=1; }
+fi
 
-fresh prvolume
-share="$FIX/cache/ci-watch-shared/github.com/o/r"
-mkdir -p "$share"
-echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
-# Start the measurement with all PRs watched, as on a steady polling round.
-for pr in 1370 1371 1372 1373 1374; do touch "$share/pr-$pr.want.$$"; done
-simulate_watches 137
-# The steady-state budget covers recurring reads. Report the one-time head
-# lookups separately, as in the ten-PR cold-start comparison below.
-read -r reads heads <<<"$(awk '$1 <= 1001800 && $2 != "event" {
-  if ($2 == "pr" && $3 == "view") heads++; else reads++
-} END { print reads + 0, heads + 0 }' "$FIX/call-times")"
-[ "$reads" -le 30 ] || { echo "FAIL PR volume: $reads polling calls for 10 watchers, want at most 30"; FAIL=1; }
-echo "PR volume: $reads polling calls and $heads startup head lookups for 10 watchers on 5 PRs in 30 unchanged minutes"
+if selected prvolume; then
+  share="$FIX/cache/ci-watch-shared/github.com/o/r"
+  mkdir -p "$share"
+  echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+  # Start the measurement with all PRs watched, as on a steady polling round.
+  for pr in 1370 1371 1372 1373 1374; do touch "$share/pr-$pr.want.$$"; done
+  simulate_watches 137
+  # The steady-state budget covers recurring reads. Report the one-time head
+  # lookups separately, as in the ten-PR cold-start comparison below.
+  read -r reads heads <<<"$(awk '$1 <= 1001800 && $2 != "event" {
+    if ($2 == "pr" && $3 == "view") heads++; else reads++
+  } END { print reads + 0, heads + 0 }' "$FIX/call-times")"
+  [ "$reads" -le 30 ] || { echo "FAIL PR volume: $reads polling calls for 10 watchers, want at most 30"; FAIL=1; }
+  echo "PR volume: $reads polling calls and $heads startup head lookups for 10 watchers on 5 PRs in 30 unchanged minutes"
+fi
 
 # A dead reader does not block: its lock is taken over.
-fresh deadreader
-mkdir -p "$FIX/cache/ci-watch-shared/github.com/o/r/runs.lock"
-echo "999999 $(date +%s)" >"$FIX/cache/ci-watch-shared/github.com/o/r/runs.lock/owner"
-cp "$ROOT/green/jobs-1.json" "$FIX/"
-run_case "dead reader" 0 "completed with 'success'" -- 1234567
+if selected deadreader; then
+  mkdir -p "$FIX/cache/ci-watch-shared/github.com/o/r/runs.lock"
+  echo "999999 $(date +%s)" >"$FIX/cache/ci-watch-shared/github.com/o/r/runs.lock/owner"
+  cp "$ROOT/green/jobs-1.json" "$FIX/"
+  run_case "dead reader" 0 "completed with 'success'" -- 1234567
+fi
 
 # A new watch never ends on the finished answer that an old watch saved.
-fresh rerun
-echo "{\"status\":\"completed\",\"jobs\":[$(job A completed failure 11)]}" >"$FIX/jobs-1.json"
-run_case "old red" 1 "FAILED: A" -- --interval 600 1234567
-cp "$ROOT/green/jobs-1.json" "$FIX/jobs-2.json"
-run_case "a new watch reads a finished run again" 0 "completed with 'success'" -- --interval 600 1234567
+if selected rerun; then
+  echo "{\"status\":\"completed\",\"jobs\":[$(job A completed failure 11)]}" >"$FIX/jobs-1.json"
+  run_case "old red" 1 "FAILED: A" -- --interval 600 1234567
+  cp "$ROOT/green/jobs-1.json" "$FIX/jobs-2.json"
+  run_case "a new watch reads a finished run again" 0 "completed with 'success'" -- --interval 600 1234567
+fi
 
 # A watch of a new head never takes the saved answer of the old one.
-fresh headchange
-echo "[$(chk unit fail 22),$(chk lint pending 21)]" >"$FIX/checks-1.json"
-echo "[$(chk unit pending 32),$(chk lint pending 31)]" >"$FIX/checks-2.json"
-echo oldsha >"$FIX/head"
-run_case "old head is red" 1 "head=oldsha" "FAILED: unit" -- --interval 600 1373
-echo newsha >"$FIX/head"
-run_case "new head" 124 "head=newsha" "timed out" "!FAILED" -- --interval 600 --timeout 0 1373
+if selected headchange; then
+  echo "[$(chk unit fail 22),$(chk lint pending 21)]" >"$FIX/checks-1.json"
+  echo "[$(chk unit pending 32),$(chk lint pending 31)]" >"$FIX/checks-2.json"
+  echo oldsha >"$FIX/head"
+  run_case "old head is red" 1 "head=oldsha" "FAILED: unit" -- --interval 600 1373
+  echo newsha >"$FIX/head"
+  run_case "new head" 124 "head=newsha" "timed out" "!FAILED" -- --interval 600 --timeout 0 1373
+fi
 
 # A second watcher of the same head takes the saved pending answer.
-fresh prshared
-echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
-run_case "first PR watch" 124 "timed out" -- --interval 600 --timeout 0 1373
-run_case "second PR watch" 124 "timed out" -- --interval 600 --timeout 0 1373
-[ "$(grep -c '^pr checks ' "$FIX/calls")" = 1 ] || { echo "FAIL pr shared: want one checks read for two watches"; FAIL=1; }
+if selected prshared; then
+  echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+  run_case "first PR watch" 124 "timed out" -- --interval 600 --timeout 0 1373
+  run_case "second PR watch" 124 "timed out" -- --interval 600 --timeout 0 1373
+  [ "$(grep -c '^pr checks ' "$FIX/calls")" = 1 ] || { echo "FAIL pr shared: want one checks read for two watches"; FAIL=1; }
+fi
 
 # One wave once these ten PR watches are registered. Count the first head
 # lookup of each watcher as well as its checks reads. Help calls use no API.
-fresh prbatch
-share="$FIX/cache/ci-watch-shared/github.com/o/r"
-mkdir -p "$share"
-echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
-for pr in $(seq 1370 1379); do touch "$share/pr-$pr.want.$$"; done
-for pr in $(seq 1370 1379); do
-  run_case "batched PR $pr" 124 "pr=$pr head=abc123" "timed out" -- --interval 120 --timeout 0 "$pr"
-done
-head_reads="$(grep -c '^pr view ' "$FIX/calls")"
-check_reads="$(grep -cE '^(pr checks |api -i graphql .*pullRequest\(number:)' "$FIX/calls")"
-echo "PR batch: $((head_reads + check_reads)) API calls for 10 PRs ($head_reads head lookups, $check_reads checks queries)"
-if [ "$head_reads" != 10 ] || [ "$check_reads" != 1 ] || grep -q '^pr checks ' "$FIX/calls"; then
-  echo "FAIL PR batch: expected one GraphQL checks query for the 10 PRs"
-  FAIL=1
+if selected prbatch; then
+  share="$FIX/cache/ci-watch-shared/github.com/o/r"
+  mkdir -p "$share"
+  echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+  for pr in $(seq 1370 1379); do touch "$share/pr-$pr.want.$$"; done
+  for pr in $(seq 1370 1379); do
+    run_case "batched PR $pr" 124 "pr=$pr head=abc123" "timed out" -- --interval 120 --timeout 0 "$pr"
+  done
+  head_reads="$(grep -c '^pr view ' "$FIX/calls")"
+  check_reads="$(grep -cE '^(pr checks |api -i graphql .*pullRequest\(number:)' "$FIX/calls")"
+  echo "PR batch: $((head_reads + check_reads)) API calls for 10 PRs ($head_reads head lookups, $check_reads checks queries)"
+  if [ "$head_reads" != 10 ] || [ "$check_reads" != 1 ] || grep -q '^pr checks ' "$FIX/calls"; then
+    echo "FAIL PR batch: expected one GraphQL checks query for the 10 PRs"
+    FAIL=1
+  fi
 fi
 
+# Other cases also use this snapshot.
 fresh prbatchred
 share="$FIX/cache/ci-watch-shared/github.com/o/r"
 mkdir -p "$share"
@@ -948,59 +1036,67 @@ cat >"$FIX/rollup-1373.json" <<'JSON'
   ]}
 }}}]}}
 JSON
-run_case "first failure in a batched PR" 1 "FAILED: required-status" "!FAILED: retry" "1 job(s) still running" -- 1373
-if [ "$(grep -c '^api -i graphql .*pullRequest(number:' "$FIX/calls")" != 1 ] || grep -q '^pr checks ' "$FIX/calls"; then
-  echo "FAIL batched PR failure: the watcher did not use one batched read"; FAIL=1
+if selected prbatchred; then
+  run_case "first failure in a batched PR" 1 "FAILED: required-status" "!FAILED: retry" "1 job(s) still running" -- 1373
+  if [ "$(grep -c '^api -i graphql .*pullRequest(number:' "$FIX/calls")" != 1 ] || grep -q '^pr checks ' "$FIX/calls"; then
+    echo "FAIL batched PR failure: the watcher did not use one batched read"; FAIL=1
+  fi
 fi
 
-fresh prbatchname
-share="$FIX/cache/ci-watch-shared/github.com/o/r"
-mkdir -p "$share"
-touch "$share/pr-1374.want.$$"
-jq '.commits.nodes[0].commit.statusCheckRollup.contexts.nodes |= [.[0] | .name = "#pr-changed abc"]' \
-  "$ROOT/prbatchred/rollup-1373.json" >"$FIX/rollup-1373.json"
-run_case "check named like a head change" 1 "FAILED: #pr-changed abc" "!Start a new watch" -- 1373
-[ -f "$share/pr-1373-abc123.snap" ] || { echo "FAIL check name: missing snapshot"; FAIL=1; }
+if selected prbatchname; then
+  share="$FIX/cache/ci-watch-shared/github.com/o/r"
+  mkdir -p "$share"
+  touch "$share/pr-1374.want.$$"
+  jq '.commits.nodes[0].commit.statusCheckRollup.contexts.nodes |= [.[0] | .name = "#pr-changed abc"]' \
+    "$ROOT/prbatchred/rollup-1373.json" >"$FIX/rollup-1373.json"
+  run_case "check named like a head change" 1 "FAILED: #pr-changed abc" "!Start a new watch" -- 1373
+  [ -f "$share/pr-1373-abc123.snap" ] || { echo "FAIL check name: missing snapshot"; FAIL=1; }
+fi
 
 # An incomplete first page cannot give a green or hide a failure on page two.
+# Other cases also use this snapshot.
 fresh prbatchpage
 share="$FIX/cache/ci-watch-shared/github.com/o/r"
 mkdir -p "$share"
 touch "$share/pr-1374.want.$$"
 jq '.commits.nodes[0].commit.statusCheckRollup.contexts.pageInfo.hasNextPage = true' \
   "$ROOT/prbatchred/rollup-1373.json" >"$FIX/rollup-1373.json"
-echo "[$(chk page-two fail 22)]" >"$FIX/checks-1.json"
-run_case "batched PR with another page" 1 "FAILED: page-two" "!FAILED: required-status" -- 1373
-[ "$(grep -c '^pr checks ' "$FIX/calls")" = 1 ] || { echo "FAIL batched PR pagination: want one full read"; FAIL=1; }
-
-# A batch from a different head cannot be published as the requested head.
-fresh prbatchhead
-share="$FIX/cache/ci-watch-shared/github.com/o/r"
-mkdir -p "$share"
-touch "$share/pr-1374.want.$$"
-jq '.headRefOid = "newhead" | .commits.nodes[0].commit.oid = "newhead"' \
-  "$ROOT/prbatchred/rollup-1373.json" >"$FIX/rollup-1373.json"
-echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
-run_case "batched PR with a changed head" 3 "PR 1373 changed from abc123 to newhead" "!checks on PR" -- --timeout 0 1373
-if [ -e "$share/pr-1373-abc123.snap" ] || grep -q '^pr checks ' "$FIX/calls"; then
-  echo "FAIL batched PR head: the old watch read or saved new-head checks"; FAIL=1
+if selected prbatchpage; then
+  echo "[$(chk page-two fail 22)]" >"$FIX/checks-1.json"
+  run_case "batched PR with another page" 1 "FAILED: page-two" "!FAILED: required-status" -- 1373
+  [ "$(grep -c '^pr checks ' "$FIX/calls")" = 1 ] || { echo "FAIL batched PR pagination: want one full read"; FAIL=1; }
 fi
 
-fresh prfallbackhead
-share="$FIX/cache/ci-watch-shared/github.com/o/r"
-echo newhead >"$FIX/advance-head"
-echo "[$(chk verify pass 22)]" >"$FIX/checks-1.json"
-run_case "head changes inside an individual checks read" 3 "PR 1373 changed from abc123 to newhead" "!checks on PR" -- 1373
-[ ! -e "$share/pr-1373-abc123.snap" ] || { echo "FAIL individual PR head: saved under old head"; FAIL=1; }
+# A batch from a different head cannot be published as the requested head.
+if selected prbatchhead; then
+  share="$FIX/cache/ci-watch-shared/github.com/o/r"
+  mkdir -p "$share"
+  touch "$share/pr-1374.want.$$"
+  jq '.headRefOid = "newhead" | .commits.nodes[0].commit.oid = "newhead"' \
+    "$ROOT/prbatchred/rollup-1373.json" >"$FIX/rollup-1373.json"
+  echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+  run_case "batched PR with a changed head" 3 "PR 1373 changed from abc123 to newhead" "!checks on PR" -- --timeout 0 1373
+  if [ -e "$share/pr-1373-abc123.snap" ] || grep -q '^pr checks ' "$FIX/calls"; then
+    echo "FAIL batched PR head: the old watch read or saved new-head checks"; FAIL=1
+  fi
+fi
+
+if selected prfallbackhead; then
+  share="$FIX/cache/ci-watch-shared/github.com/o/r"
+  echo newhead >"$FIX/advance-head"
+  echo "[$(chk verify pass 22)]" >"$FIX/checks-1.json"
+  run_case "head changes inside an individual checks read" 3 "PR 1373 changed from abc123 to newhead" "!checks on PR" -- 1373
+  [ ! -e "$share/pr-1373-abc123.snap" ] || { echo "FAIL individual PR head: saved under old head"; FAIL=1; }
+fi
 
 # A peer's second green read started inside the pause, before the late failure.
-fresh prpeerlate
-share="$FIX/cache/ci-watch-shared/github.com/o/r"
-mkdir -p "$share"
-echo 1000000 >"$FIX/now"
-echo "[$(chk verify pass 22)]" >"$FIX/checks-1.json"
-echo "[$(chk verify pass 22),$(chk late-required fail 23)]" >"$FIX/checks-2.json"
-cat >"$FIX/clock" <<'CLOCK'
+if selected prpeerlate; then
+  share="$FIX/cache/ci-watch-shared/github.com/o/r"
+  mkdir -p "$share"
+  echo 1000000 >"$FIX/now"
+  echo "[$(chk verify pass 22)]" >"$FIX/checks-1.json"
+  echo "[$(chk verify pass 22),$(chk late-required fail 23)]" >"$FIX/checks-2.json"
+  cat >"$FIX/clock" <<'CLOCK'
 sleep() {
   printf '1000001 peer\nverify\tpass\t22\t-\tSUCCESS\n' \
     >"$CI_WATCH_CACHE_DIR/ci-watch-shared/github.com/o/r/pr-1373-abc123.snap"
@@ -1008,117 +1104,130 @@ sleep() {
   SECONDS=$((SECONDS + $1))
 }
 CLOCK
-CLOCK_ENV="$FIX/clock"
-run_case "peer read inside the green pause" 1 "FAILED: late-required" "!checks on PR" -- --checks-settle 0 --interval 20 1373
-CLOCK_ENV=
-[ "$(cat "$FIX/checks.n")" = 2 ] || { echo "FAIL peer green: no confirming read after the pause"; FAIL=1; }
+  CLOCK_ENV="$FIX/clock"
+  run_case "peer read inside the green pause" 1 "FAILED: late-required" "!checks on PR" -- --checks-settle 0 --interval 20 1373
+  CLOCK_ENV=
+  [ "$(cat "$FIX/checks.n")" = 2 ] || { echo "FAIL peer green: no confirming read after the pause"; FAIL=1; }
+fi
 
 # Discover all incomplete rollups in one batch. Later reads skip all ten heads.
-fresh prmanypages
-share="$FIX/cache/ci-watch-shared/github.com/o/r"
-mkdir -p "$share"
-echo "[$(chk page-two pending 22)]" >"$FIX/checks-1.json"
-for pr in $(seq 1370 1379); do
-  echo abc123 >"$share/pr-$pr.want.$$"
-  jq --argjson number "$pr" '.number = $number' "$ROOT/prbatchpage/rollup-1373.json" >"$FIX/rollup-$pr.json"
-done
-for round in 1 2; do
+if selected prmanypages; then
+  share="$FIX/cache/ci-watch-shared/github.com/o/r"
+  mkdir -p "$share"
+  echo "[$(chk page-two pending 22)]" >"$FIX/checks-1.json"
   for pr in $(seq 1370 1379); do
-    run_case "pagination round $round for PR $pr" 124 "timed out" -- --interval 0 --timeout 0 "$pr"
+    echo abc123 >"$share/pr-$pr.want.$$"
+    jq --argjson number "$pr" '.number = $number' "$ROOT/prbatchpage/rollup-1373.json" >"$FIX/rollup-$pr.json"
   done
-done
-[ "$(grep -c '^api -i graphql .*pullRequest(number:' "$FIX/calls")" = 1 ] &&
-  [ "$(grep -c '^pr checks ' "$FIX/calls")" = 20 ] || {
-    echo "FAIL pagination: expected only the discovery batch and 20 individual reads"; FAIL=1
-  }
+  for round in 1 2; do
+    for pr in $(seq 1370 1379); do
+      run_case "pagination round $round for PR $pr" 124 "timed out" -- --interval 0 --timeout 0 "$pr"
+    done
+  done
+  [ "$(grep -c '^api -i graphql .*pullRequest(number:' "$FIX/calls")" = 1 ] &&
+    [ "$(grep -c '^pr checks ' "$FIX/calls")" = 20 ] || {
+      echo "FAIL pagination: expected only the discovery batch and 20 individual reads"; FAIL=1
+    }
+fi
 
 # When the first read returns, a replacement is still inside its own read.
-fresh slowlock
-share="$FIX/cache/ci-watch-shared/github.com/o/r"
-echo 1000000 >"$FIX/now"
-echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
-wait_for_reader() {
-  local i
-  for ((i = 0; i < 100; i++)); do
-    [ ! -f "$FIX/$1.started" ] || return 0
-    /bin/sleep 0.05
-  done
-  echo "FAIL lock takeover: $1 did not start"; FAIL=1
-}
-start_held_reader() {
-  env -u BASH_ENV -u ENV -u GH_REPO -u GH_HOST FIX_READER="$1" FIX="$FIX" PATH="$ROOT/bin:$PATH" \
-    bash "$SCRIPT" --repo o/r --interval 20 --timeout 0 1373 >"$FIX/$1.output" 2>&1 &
-  reader=$!
-}
-start_held_reader slow
-slow=$reader
-wait_for_reader slow
-echo 1000021 >"$FIX/now"
-start_held_reader replacement
-replacement=$reader
-wait_for_reader replacement
-touch "$FIX/slow.release"
-wait "$slow"; got=$?
-[ "$got" = 124 ] && [ -d "$share/prs.lock" ] || {
-  echo "FAIL lock takeover: the old reader removed the replacement lock"; FAIL=1
-}
-touch "$FIX/replacement.release"
-wait "$replacement"; got=$?
-[ "$got" = 124 ] && [ ! -e "$share/prs.lock" ] || {
-  echo "FAIL lock takeover: the replacement did not release its own lock"; FAIL=1
-}
+if selected slowlock; then
+  share="$FIX/cache/ci-watch-shared/github.com/o/r"
+  echo 1000000 >"$FIX/now"
+  echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+  wait_for_reader() {
+    local i
+    for ((i = 0; i < 100; i++)); do
+      [ ! -f "$FIX/$1.started" ] || return 0
+      /bin/sleep 0.05
+    done
+    echo "FAIL lock takeover: $1 did not start"; FAIL=1
+  }
+  start_held_reader() {
+    env -u BASH_ENV -u ENV -u GH_REPO -u GH_HOST FIX_READER="$1" FIX="$FIX" PATH="$ROOT/bin:$PATH" \
+      bash "$SCRIPT" --repo o/r --interval 20 --timeout 0 1373 >"$FIX/$1.output" 2>&1 &
+    reader=$!
+  }
+  start_held_reader slow
+  slow=$reader
+  wait_for_reader slow
+  echo 1000021 >"$FIX/now"
+  start_held_reader replacement
+  replacement=$reader
+  wait_for_reader replacement
+  touch "$FIX/slow.release"
+  wait "$slow"; got=$?
+  [ "$got" = 124 ] && [ -d "$share/prs.lock" ] || {
+    echo "FAIL lock takeover: the old reader removed the replacement lock"; FAIL=1
+  }
+  touch "$FIX/replacement.release"
+  wait "$replacement"; got=$?
+  [ "$got" = 124 ] && [ ! -e "$share/prs.lock" ] || {
+    echo "FAIL lock takeover: the replacement did not release its own lock"; FAIL=1
+  }
+fi
 
 # A failed read is not saved.
-fresh notsaved
-echo 'HTTP 502' >"$FIX/snap-fail"
-run_case "failed reads" 3 "gh failed 3 times" -- --interval 600 1373
-[ -z "$(find "$FIX/cache" -name '*.snap')" ] || { echo "FAIL not saved: a failed read was saved"; FAIL=1; }
+if selected notsaved; then
+  echo 'HTTP 502' >"$FIX/snap-fail"
+  run_case "failed reads" 3 "gh failed 3 times" -- --interval 600 1373
+  [ -z "$(find "$FIX/cache" -name '*.snap')" ] || { echo "FAIL not saved: a failed read was saved"; FAIL=1; }
+fi
 
 # After an event, the answer that another watcher read since then is enough.
 CLOCK_ENV="$ROOT/clock-real.sh"
-fresh sharedevent
-echo shared-event >"$FIX/listen"
-echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
-run_case "an event and a shared read" 1 "FAILED: verify" -- --interval 200 1373
-[ "$(grep -c '^pr checks ' "$FIX/calls")" = 1 ] || { echo "FAIL shared event: the watcher read again"; FAIL=1; }
+if selected sharedevent; then
+  echo shared-event >"$FIX/listen"
+  echo "[$(chk verify pending 22)]" >"$FIX/checks-1.json"
+  run_case "an event and a shared read" 1 "FAILED: verify" -- --interval 200 1373
+  [ "$(grep -c '^pr checks ' "$FIX/calls")" = 1 ] || { echo "FAIL shared event: the watcher read again"; FAIL=1; }
+fi
 CLOCK_ENV=
 
 # One run that GitHub cannot read leaves the batch; the others stay in it.
-fresh badnode
-share="$FIX/cache/ci-watch-shared/github.com/o/r"
-mkdir -p "$share"
-date +%s >"$share/run-9999999.want"
-printf '1 x\nNODE_999\tCI\tabc\t1\n' >"$share/run-9999999.meta"
-cp "$ROOT/green/jobs-1.json" "$FIX/"
-run_case "one bad node" 0 "completed with 'success'" -- 1234567
-grep -q '^run view .*--json jobs' "$FIX/calls" && { echo "FAIL bad node: fell back to gh run view"; FAIL=1; }
-[ ! -e "$share/run-9999999.want" ] || { echo "FAIL bad node: it stays in the batch"; FAIL=1; }
+if selected badnode; then
+  share="$FIX/cache/ci-watch-shared/github.com/o/r"
+  mkdir -p "$share"
+  date +%s >"$share/run-9999999.want"
+  printf '1 x\nNODE_999\tCI\tabc\t1\n' >"$share/run-9999999.meta"
+  cp "$ROOT/green/jobs-1.json" "$FIX/"
+  run_case "one bad node" 0 "completed with 'success'" -- 1234567
+  grep -q '^run view .*--json jobs' "$FIX/calls" && { echo "FAIL bad node: fell back to gh run view"; FAIL=1; }
+  [ ! -e "$share/run-9999999.want" ] || { echo "FAIL bad node: it stays in the batch"; FAIL=1; }
+fi
 
 # "Could not resolve to a node" is not a network error: the next fault counts.
-fresh ownnode
-echo 'HTTP 502: Bad Gateway' >"$FIX/view-fail"
-run_case "own node unreadable and a 502" 3 "gh failed 3 times" "!cannot reach GitHub" -- 9999999
+if selected ownnode; then
+  echo 'HTTP 502: Bad Gateway' >"$FIX/view-fail"
+  run_case "own node unreadable and a 502" 3 "gh failed 3 times" "!cannot reach GitHub" -- 9999999
+fi
 
-fresh nohost
-echo 'curl: (6) Could not resolve host: api.github.com' >"$FIX/snap-fail"
-run_case "a host that does not resolve" 3 "cannot reach GitHub" -- 1373
+if selected nohost; then
+  echo 'curl: (6) Could not resolve host: api.github.com' >"$FIX/snap-fail"
+  run_case "a host that does not resolve" 3 "cannot reach GitHub" -- 1373
+fi
 
 # A folder of the user keeps its files and its mode.
-fresh foreign
-mkdir -p "$FIX/cache/docs" "$FIX/cache/ci-watch-shared"
-for file in "$FIX/cache/docs/notes.txt" "$FIX/cache/docs/run-1.snap" "$FIX/cache/ci-watch-shared/notes.txt" \
-  "$FIX/cache/ci-watch-shared/run-1.snap"; do
-  echo keep >"$file"
-  touch -t 202001010000 "$file"
-done
-chmod 755 "$FIX/cache"
-cp "$ROOT/green/jobs-1.json" "$FIX/"
-run_case "a folder with other files" 0 "completed with 'success'" -- 1234567
-for file in docs/notes.txt docs/run-1.snap ci-watch-shared/notes.txt; do
-  [ -f "$FIX/cache/$file" ] || { echo "FAIL foreign: $file was deleted"; FAIL=1; }
-done
-[ ! -e "$FIX/cache/ci-watch-shared/run-1.snap" ] || { echo "FAIL foreign: an old saved answer stays"; FAIL=1; }
-[ -n "$(find "$FIX/cache" -maxdepth 0 -perm -055)" ] || { echo "FAIL foreign: the mode of the folder changed"; FAIL=1; }
+if selected foreign; then
+  mkdir -p "$FIX/cache/docs" "$FIX/cache/ci-watch-shared"
+  for file in "$FIX/cache/docs/notes.txt" "$FIX/cache/docs/run-1.snap" "$FIX/cache/ci-watch-shared/notes.txt" \
+    "$FIX/cache/ci-watch-shared/run-1.snap"; do
+    echo keep >"$file"
+    touch -t 202001010000 "$file"
+  done
+  chmod 755 "$FIX/cache"
+  cp "$ROOT/green/jobs-1.json" "$FIX/"
+  run_case "a folder with other files" 0 "completed with 'success'" -- 1234567
+  for file in docs/notes.txt docs/run-1.snap ci-watch-shared/notes.txt; do
+    [ -f "$FIX/cache/$file" ] || { echo "FAIL foreign: $file was deleted"; FAIL=1; }
+  done
+  [ ! -e "$FIX/cache/ci-watch-shared/run-1.snap" ] || { echo "FAIL foreign: an old saved answer stays"; FAIL=1; }
+  [ -n "$(find "$FIX/cache" -maxdepth 0 -perm -055)" ] || { echo "FAIL foreign: the mode of the folder changed"; FAIL=1; }
+fi
 
+if [ "$matched" = 0 ]; then
+  echo "ci-watch-fail-fast: no case matches: ${CI_WATCH_CASE-}" >&2
+  exit 1
+fi
 [ "$FAIL" = 0 ] && echo "ci-watch-fail-fast: all passed"
 exit $FAIL

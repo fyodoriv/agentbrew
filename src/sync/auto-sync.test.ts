@@ -54,6 +54,7 @@ vi.mock("./scheduler-paths.js", () => ({
     "/home/test/apps/tooling/agentbrew/dist/cli.js",
     "fix",
   ],
+  buildFixArgs: () => ["/home/test/node/bin/node", "/home/test/agentbrew/dist/cli.js", "fix"],
   buildLaunchAgentPath: () =>
     "/home/test/.nvm/versions/node/v22.0.0/bin:/home/test/apps/tooling/dotfiles/bin:/usr/bin:/bin",
   getAgentBrewBin: () => "/home/test/.local/bin/agentbrew",
@@ -352,7 +353,11 @@ describe("installCron", () => {
   });
 
   it("warns when already installed", async () => {
-    mockExecFileSync.mockReturnValue("# agentbrew auto-sync" as never);
+    mockExecFileSync.mockReturnValue("" as never);
+    mockSpawnSync.mockReturnValue({ status: 0, error: null } as never);
+    await installCron();
+    const written = (mockSpawnSync.mock.calls.at(-1)?.[2] as { input?: string })?.input ?? "";
+    mockExecFileSync.mockReturnValue(written as never);
     await installCron();
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("already installed"));
   });
@@ -621,6 +626,7 @@ describe("autoSyncStatus linux branches", () => {
     Object.defineProperty(process, "platform", { value: "linux" });
     mockExistsSync.mockImplementation((p) => String(p).includes(".timer"));
     mockExecFileSync.mockReturnValue("" as never);
+    mockSpawnSync.mockReturnValue({ status: 0, stdout: "active\n" } as never);
     await autoSyncStatus();
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("systemd timer installed"));
   });

@@ -121,7 +121,13 @@ export function importDelivery(host = process.env.GH_HOST || "github.com", prefi
     resume?.ledger.policy === policy
       ? resume
       : {
-          ledger: { ...(saved.policy === policy ? saved : { cursor: "", facts: {} }), policy, importedAt },
+          ledger: {
+            cursor: saved.policy === policy ? saved.cursor : "",
+            // Keep the previous IDs intact while this import writes its own facts.
+            facts: saved.policy === policy ? { ...saved.facts } : {},
+            policy,
+            importedAt,
+          },
           newest: viewer.pullRequests.nodes[0]?.updatedAt ?? "",
         };
   try {

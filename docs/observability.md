@@ -18,7 +18,8 @@ Sync, sync with pull, and update compare deployed rule files, hook settings and 
 adds a UTC timestamp, names and a SHA-256 digest to `changes.jsonl`.
 Partial writes count even when deployment fails. Previews and unchanged
 content add nothing. Edits already visible through
-a symlink before sync need a manual note.
+a symlink before sync need a manual note. Direct repairs and the install
+command's rule refresh also need manual notes.
 
 `pr-sync` uses authenticated `gh` reads on `--host`, `GH_HOST` or github.com,
 in that order. The first import pages through your merged PRs. Later imports
@@ -33,7 +34,8 @@ rebuilds the account's ticket flags from GitHub.
 
 Each account and host has its own cursor and import time. A failed refresh
 leaves the previous view unchanged. If the first import fails after a page,
-the next attempt resumes from its private checkpoint. The weekly view
+the next attempt resumes from its private checkpoint. The new PR count
+includes only IDs absent from the last completed import. The weekly view
 ignores the checkpoint until the import completes.
 
 `agentbrew measure week [--owner <login>]` reads the history offline.

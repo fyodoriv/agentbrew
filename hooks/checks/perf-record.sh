@@ -36,11 +36,17 @@ JQ="${DOTFILES_JQ:-}"
 [ -n "$JQ" ] || exit 0
 
 # Raw input lives only in this hook process; persisted syntax metadata is an enum.
-INPUT="$(cat)"
+INPUT=""
+while IFS= read -r -d '' PART || [ -n "$PART" ]; do
+  INPUT+="$PART"
+done
 SLEEP_LOOP="unknown-v1"
 CODE_ONLY="${ROW_JQ%/*}/shell-code-only.pl"
 if [ -f "$CODE_ONLY" ] && command -v perl >/dev/null 2>&1; then
-  if COMMAND="$(printf '%s' "$INPUT" | "$JQ" -er 'select(.tool_name == "Bash") | .tool_input.command | select(type == "string")' 2>/dev/null)"; then
+  # A Unicode escape can hide the tool name or any letter of sleep.
+  if [[ "$INPUT" != *'\u'* && ( "$INPUT" != *'"Bash"'* || "$INPUT" != *sleep* ) ]]; then
+    SLEEP_LOOP="not-observed-v1"
+  elif COMMAND="$(printf '%s' "$INPUT" | "$JQ" -er 'select(.tool_name == "Bash") | .tool_input.command | select(type == "string")' 2>/dev/null)"; then
     SLEEP_LOOP="$(printf '%s' "$COMMAND" | perl "$CODE_ONLY" --sleep-loop-signal 2>/dev/null)" || SLEEP_LOOP="unknown-v1"
   fi
 fi

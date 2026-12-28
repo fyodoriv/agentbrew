@@ -2294,6 +2294,11 @@ answers such a call itself and starts no `bash`, `jq`, `perl` or `python`.
   session. The [benchmark](#benchmark) lists a hook without a front as `bash`.
   `perf-record` stays in bash because it matches redaction rules as POSIX
   regular expressions, and the crate has no dependency that can.
+  The shared recorder starts jq once for ordinary calls. If the payload
+  contains both `"Bash"` and `sleep`, or a JSON Unicode escape could hide
+  either, it also uses jq to extract the Bash command for the Perl classifier.
+  A Bash command without `sleep` gets `not-observed-v1`. Missing commands
+  or unavailable classifiers keep `unknown-v1`.
 - **One native block.** `retry-failed-before-stop` blocks often, and its
   script start was the slow part, so its front gives the block too. It prints
   the script's message and writes the script's state file. The parity checks

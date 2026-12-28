@@ -164,9 +164,19 @@ check "lookalike wrapper is not stripped" "$(last_row | jq -e '.key=="not-heavy-
 
 # Count only the hook's helpers. Forward to real tools so row checks still run.
 mkdir "$TMP/bin"
-export REAL_JQ="$(command -v jq)" REAL_PERL="$(command -v perl)" STARTS="$TMP/starts"
-printf '%s\n' '#!/bin/bash' 'echo jq >>"$STARTS"' 'exec "$REAL_JQ" "$@"' >"$TMP/bin/jq"
-printf '%s\n' '#!/bin/bash' 'echo perl >>"$STARTS"' 'exec "$REAL_PERL" "$@"' >"$TMP/bin/perl"
+REAL_JQ="$(command -v jq)"
+REAL_PERL="$(command -v perl)"
+export REAL_JQ REAL_PERL STARTS="$TMP/starts"
+cat >"$TMP/bin/jq" <<'STUB'
+#!/bin/bash
+echo jq >>"$STARTS"
+exec "$REAL_JQ" "$@"
+STUB
+cat >"$TMP/bin/perl" <<'STUB'
+#!/bin/bash
+echo perl >>"$STARTS"
+exec "$REAL_PERL" "$@"
+STUB
 chmod +x "$TMP/bin/jq" "$TMP/bin/perl"
 check_starts() {
   : >"$STARTS"

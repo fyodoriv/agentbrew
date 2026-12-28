@@ -237,7 +237,7 @@ Total rows: 61
 | scripts/check-gitattributes-mergiraf.mjs, setup-mergiraf.mjs | ALREADY-THERE | dotfiles/modules/git/doctor.sh (mergiraf) |
 | scripts/check-launchd-safe-paths.mjs | ALREADY-THERE | dotfiles/skills/launchd-safe-paths/SKILL.md |
 | scripts/check-rule-9-tasksmd-fields.mjs | ALREADY-THERE | tasks.md/packages/lint/src/rule9.ts |
-| scripts/check-rule-3-*, check-pr-vision-trace.mjs, check-vitest timeouts | ALREADY-THERE | agentbrew/scripts/check-rule-3-test-first.mjs, check-pr-vision-trace.mjs, check-vitest-timeouts.mjs |
+| scripts/check-rule-3-*, check-vitest timeouts | ALREADY-THERE | agentbrew/scripts/check-rule-3-test-first.mjs, check-vitest-timeouts.mjs |
 | scripts/check-no-corporate-refs.mjs, check-privacy-data-egress.mjs, check-otel-no-pii.mjs | ALREADY-THERE | ~/.config/oss-readiness pattern gate + agentbrew/docs/plans/public-release-privacy-lints.md |
 | scripts/tasks-md-stale-sweep.mjs, sweep-stale-task-blocks.mjs, check-no-delivered-retained-blocks.mjs | ALREADY-THERE / DROP | tasks.md lint.ts stale handling; DELIVERED-retained block format is minsky-only |
 | scripts/check-touches-field.mjs, check-task-block-citations.mjs | DROP | Touches/citation invariants serve minsky's parallel scheduler |

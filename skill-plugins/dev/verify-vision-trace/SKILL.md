@@ -11,7 +11,7 @@ Companion to the `pr-vision-trace` CI gate. The gate enforces the *presence* of 
 
 - After authoring a PR body's `## Vision trace` block, before opening the PR.
 - During PR review, to spot-check whether the cited goal ids resolve.
-- Inside a CI step that wants stricter enforcement than the regex-only `check-pr-vision-trace.mjs` script.
+- In CI when the repository also checks that cited goals exist.
 
 ## VISION.md frontmatter schema (v1)
 
@@ -81,7 +81,6 @@ exit 1 — 1 invalid goal id
 
 ## Related
 
-- `~/.config/agentbrew/scripts/check-pr-vision-trace.mjs` — the regex-level CI gate that runs on every PR.
 - `competitor-spot-check` skill — for the prior-art line of the Vision trace block.
 - `load-project-context` skill — auto-loads VISION.md into session context at the start of every session.
 - `companion-competitor-watch` skill — weekly refresh of `competitors/*.md` corpus.

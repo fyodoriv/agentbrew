@@ -102,7 +102,7 @@ describe("syncHelperScripts", () => {
   });
 
   it("reports unchanged on a second run with the same source", () => {
-    writeSource("check-pr-vision-trace.mjs", "export {};\n");
+    writeSource("stuck-watch-precheck.mjs", "export {};\n");
     run();
 
     expect(run()[0].action).toBe("unchanged");
@@ -185,7 +185,6 @@ describe("shipped helper scripts", () => {
 
     expect(referenced).toEqual(
       expect.arrayContaining([
-        "check-pr-vision-trace.mjs",
         "competitor-spot-check.sh",
         "load-project-context.sh",
         "verify-vision-trace.sh",

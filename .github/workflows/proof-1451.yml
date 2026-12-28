@@ -17,3 +17,13 @@ jobs:
           for path in .github/workflows/pr-vision-trace.yml scripts/check-pr-vision-trace.mjs src/check-pr-vision-trace.test.ts; do
             if test -e "$path"; then echo "Expected absent, found $path"; exit 1; fi
           done
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - name: Test the delivery tree without this temporary workflow
+        run: |
+          rm .github/workflows/proof-1451.yml
+          git grep -lE 'PULL_REQUEST_TEMPLATE\.md|ARCHITECTURE\.md|README\.md|ci\.md|editing-rules\.md|repo-map\.md|minsky-deep-harvest\.md|SKILL\.md|catalog\.yaml|cli-build-health\.ts|ci-workflows\.test\.ts|helper-scripts(-behavior)?(\.test)?\.ts|agentbrew-session-protocol\.mdc|verify-vision-trace\.sh|tsup\.config\.ts' -- 'src/*.test.ts' tests/ > "$RUNNER_TEMP/tests"
+          printf '%s\n' src/docs/ci-workflows.test.ts src/cli-build-health.test.ts src/sync/helper-scripts{,-behavior}.test.ts src/skills/verify-vision-trace-contract.test.ts src/shared-rules-vision-trace-enterprise.test.ts >> "$RUNNER_TEMP/tests"
+          sort -u "$RUNNER_TEMP/tests" | xargs npx vitest run

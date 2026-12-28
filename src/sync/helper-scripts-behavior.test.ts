@@ -7,8 +7,6 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-// @ts-expect-error — pure-ESM .mjs sibling; vitest resolves it via Node ESM.
-import { checkPrVisionTrace } from "../../scripts/check-pr-vision-trace.mjs";
 import { resolveTaskBackend } from "../core/task-backend.js";
 import { syncHelperScripts } from "./helper-scripts.js";
 
@@ -333,21 +331,18 @@ describe("verify-vision-trace.sh", () => {
   });
 
   it.each([
-    "<!-- vision-trace: not-applicable — dependabot lockfile bump -->",
-    "<!-- Vision Trace: Not Applicable: release bot -->",
-    "<!-- vision-trace: not-applicable — ab -->",
-    "<!-- vision-trace: not-applicable lockfile bump -->",
-    "<!-- vision-trace: not-applicable — no closing marker",
-  ])("agrees with check-pr-vision-trace.mjs on the opt-out marker %s", (marker) => {
+    ["<!-- Vision Trace: Not Applicable: release bot -->", true],
+    ["<!-- vision-trace: not-applicable — ab -->", false],
+    ["<!-- vision-trace: not-applicable lockfile bump -->", false],
+    ["<!-- vision-trace: not-applicable — no closing marker", false],
+  ])("checks opt-out syntax for %s", (marker, valid) => {
     write("VISION.md", VISION_WITH_GOALS);
-    const prBody = `Lockfile bump.\n${marker}\n`;
-    write("pr.md", prBody);
+    write("pr.md", `Lockfile bump.\n${marker}\n`);
 
-    const { out } = runScript("verify-vision-trace.sh", ["pr.md"]);
+    const { status, out } = runScript("verify-vision-trace.sh", ["pr.md"]);
 
-    const gate = checkPrVisionTrace(prBody) as { ok: boolean; reason?: string };
-    const gateOptOut = gate.ok && (gate.reason ?? "").startsWith("opt-out");
-    expect(out.includes("skipped (opt-out")).toBe(gateOptOut);
+    expect(status).toBe(valid ? 0 : 1);
+    expect(out.includes("skipped (opt-out")).toBe(valid);
   });
 
   it("fails when the PR body has no Vision goal line", () => {

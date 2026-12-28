@@ -17,6 +17,7 @@ on:
       # `run-group` hands a group to the dispatcher; tests/group.rs compares them.
       - hooks/dispatch.sh
       - scripts/run-hook-fixtures.sh
+      - scripts/measure-publish-guard.py
       - scripts/hook-native-parity.sh
       # The bench builds in the hook list.
       - hooks/manifest.yaml
@@ -40,6 +41,14 @@ jobs:
           # Some hook fixtures compare the branch with origin/main.
           fetch-depth: 0
           persist-credentials: false
+      - name: Compare default publish guard with the base revision
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff --quiet "$BASE_SHA" HEAD -- hooks/checks/no-cross-workspace-publish.sh scripts/measure-publish-guard.py; then
+            command -v strace || sudo apt-get install -y strace
+            python3 scripts/measure-publish-guard.py "$BASE_SHA"
+          fi
       - name: Check Rust formatting
         working-directory: rust/agentbrew-hook
         run: cargo fmt --check
@@ -50,6 +59,13 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm ci
+      - name: Check publish settings when the guard changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff --quiet "$BASE_SHA" HEAD -- hooks/checks/no-cross-workspace-publish.sh; then
+            npx vitest run src/settings.test.ts src/commands/cli-config.test.ts
+          fi
       - name: Each native front gives its script's result on every hook fixture event
         run: HOOK_FIXTURES_NATIVE=rust/agentbrew-hook/target/debug/agentbrew-hook bash scripts/run-hook-fixtures.sh
       - name: Build the Linux release archive

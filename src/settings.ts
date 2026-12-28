@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { loadAgentDefinitions } from "./core/agents.js";
 import { defaultState, getStatePath, invalidateState, loadState, saveState } from "./state.js";
 import type { AgentBrewState } from "./types.js";
@@ -58,7 +58,7 @@ function modelSetting(key: "plannerModel" | "implementerModel", model: string, h
 }
 
 /**
- * The one table of agentbrew settings. Every value lives in
+ * Settings that people and agents can change. Each value lives in
  * `~/.config/agentbrew/state.yaml`; a key absent there uses its default.
  * `agentbrew config` prints this table with each value's source, and
  * `agentbrew config set <key> <value>` validates and saves one value, so
@@ -189,7 +189,7 @@ export function autoRepairOptedOut(state: AgentBrewState | undefined = loadState
 export interface SettingRow {
   key: string;
   value: string;
-  source: "default" | "state.yaml";
+  source: "default" | "state.yaml" | "publish.conf";
   default: string;
   allowed: readonly string[];
   /** Set for free-text settings, where `allowed` is empty. */
@@ -223,9 +223,36 @@ function rowFor(setting: Setting, state: AgentBrewState | undefined): SettingRow
   };
 }
 
-/** Every setting with the value in effect and its source. Reads state.yaml only. */
+// Machine policy is read-only here. An agent can write state.yaml and run config set.
+const publishConfig = "/etc/agentbrew/publish.conf";
+const publishKeys = {
+  issueOnly: "Hosts or owners that allow only issue creation and comments.",
+  askFirst: "Repositories that need approval once per session.",
+};
+
+export function publishSettings(contents: string): SettingRow[] {
+  return Object.entries(publishKeys).map(([key, description]) => {
+    const values = contents
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith(`${key}=`))
+      .flatMap((line) => line.slice(key.length + 1).split(","))
+      .map((value) => value.trim())
+      .filter(Boolean);
+    return {
+      key,
+      value: values.join(",") || "none",
+      source: values.length ? "publish.conf" : "default",
+      default: "none",
+      allowed: ["administrator only"],
+      help: `${description} An administrator edits ${publishConfig}.`,
+    };
+  });
+}
+
+/** Every setting with the value in effect and its source. */
 export function listSettings(state: AgentBrewState | undefined = loadState()): SettingRow[] {
-  return SETTINGS.map((setting) => rowFor(setting, state));
+  const policy = existsSync(publishConfig) ? readFileSync(publishConfig, "utf8") : "";
+  return [...SETTINGS.map((setting) => rowFor(setting, state)), ...publishSettings(policy)];
 }
 
 /**
@@ -234,6 +261,9 @@ export function listSettings(state: AgentBrewState | undefined = loadState()): S
  * read (saving over it would lose the rest of the file).
  */
 export function setSetting(key: string, input: string | undefined): SetSettingResult {
+  if (Object.hasOwn(publishKeys, key) || key === "approve") {
+    return { ok: false, error: "Only an administrator can change publish settings.", hint: publishConfig };
+  }
   const setting = SETTINGS.find((s) => s.key === key);
   if (!setting) {
     return {

@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import yaml from "js-yaml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { autoRepairOptedOut, listSettings, SETTINGS, setSetting } from "./settings.js";
+import { autoRepairOptedOut, listSettings, publishSettings, SETTINGS, setSetting } from "./settings.js";
 import { defaultState, getStatePath, invalidateState } from "./state.js";
 import type { AgentBrewState } from "./types.js";
 
@@ -101,7 +101,18 @@ describe("settings table", () => {
       ["implementerModel", "claude-sonnet-5-6", "default"],
       ["implementerEffort", "medium", "default"],
       ["implementerAgents", "claude,kimi,codex", "default"],
+      ["issueOnly", "none", "default"],
+      ["askFirst", "none", "default"],
     ]);
+  });
+
+  it("shows machine restrictions without grants and refuses agent changes", () => {
+    const rows = publishSettings("issueOnly=locked,git.example.com\naskFirst=team/app\napprove=sample:team/app");
+    expect(rows.map((r) => [r.key, r.value, r.source])).toEqual([
+      ["issueOnly", "locked,git.example.com", "publish.conf"],
+      ["askFirst", "team/app", "publish.conf"],
+    ]);
+    for (const key of ["issueOnly", "askFirst", "approve"]) expect(setSetting(key, "none").ok).toBe(false);
   });
 
   it("persists a no to the repair job, so every later run honors it", () => {

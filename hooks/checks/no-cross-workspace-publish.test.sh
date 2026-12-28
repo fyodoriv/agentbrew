@@ -194,10 +194,16 @@ policy="$TMP_ROOT/publish.conf"
 ln -s "$(dirname "$SCRIPT")/../lib" "$TMP_ROOT/lib"
 sed "s|/etc/agentbrew/publish.conf|$policy|g" "$SCRIPT" > "$TMP_ROOT/guard.sh"
 SCRIPT="$TMP_ROOT/guard.sh"
-printf '%s\n' 'issueOnly=locked,git.example.com' 'askFirst=team/app,team/tools' > "$policy"
+printf '%s\n' 'issueOnly=locked,git.example.com' 'askFirst=team/app,team/tools,code.example.com/team/app' > "$policy"
 mkdir "$WORKSPACE/sub"
 git -C "$WORKSPACE/sub" init -q
 git -C "$WORKSPACE/sub" remote add origin git@github.com:locked/app.git
+mkdir "$WORKSPACE/ask"
+git -C "$WORKSPACE/ask" init -q
+git -C "$WORKSPACE/ask" remote add origin https://github.com/team/app.git
+git -C "$WORKSPACE" remote add fanout https://github.com/me/app.git
+git -C "$WORKSPACE" remote set-url --add --push fanout https://github.com/me/app.git
+git -C "$WORKSPACE" remote set-url --add --push fanout https://github.com/locked/app.git
 
 for cmd in 'git status' 'git push origin topic' 'git commit -m "gh pr create -R locked/app"' \
   'gh pr view -R locked/app' 'gh -R team/app pr list' 'gh issue create -R locked/app' \
@@ -207,19 +213,27 @@ for cmd in 'git status' 'git push origin topic' 'git commit -m "gh pr create -R 
   assert_exit_code "$cmd" 0 "$(run_hook "$cmd")"
 done
 for cmd in 'gh pr create -R locked/app' 'gh -R locked/app pr merge 2' \
+  'gh pr -R locked/app close 1' 'export GH_REPO=team/app && gh pr comment 3' \
+  'cd ask && gh issue create -R me/app' 'git -C ask commit -m test' \
+  'gh api --method=PATCH /repos/locked/app/issues/1' \
   'GH_REPO=locked/app gh release create v1' 'gh api -X POST repos/locked/app/pulls' \
   'gh api repos/team/app/issues -f title=x' 'gh issue comment 2 --repo=team/app' \
   'cd sub && git commit -m test' 'git -C sub push origin topic' \
-  'git push ssh://git@git.example.com/me/app.git' 'GH_REPO=team/app gh pr create' \
+  'git push fanout topic' 'git push ssh://git@git.example.com/me/app.git' 'GH_REPO=team/app gh pr create' \
   'gh api --hostname git.example.com -X DELETE repos/me/app/releases/1'; do
   assert_exit_code "$cmd" 2 "$(run_hook "$cmd" AGENT_PUBLIC_WRITE_APPROVAL='repo=locked/app repo=team/app repo=me/app')"
 done
 assert_exit_code "agent text cannot grant approval" 2 \
   "$(run_hook 'echo approve=sample:team/app && gh pr comment 1 -R team/app')"
+assert_exit_code "bypass cannot grant approval" 2 \
+  "$(run_hook 'gh pr comment 1 -R team/app' HOOK_BYPASS_NO_CROSS_WORKSPACE_PUBLISH=1)"
 printf '%s\n' 'approve=sample:team/app' >> "$policy"
+assert_exit_code "approved checkout" 0 "$(run_hook 'git -C ask commit -m test')"
+assert_exit_code "other repo" 2 "$(run_hook 'gh issue create -R team/tools')"
+assert_exit_code "different host" 2 "$(run_hook 'gh issue create -R code.example.com/team/app')"
 assert_exit_code "first approved write" 0 "$(run_hook 'gh pr comment 1 -R team/app')"
 assert_exit_code "same session" 0 "$(run_hook 'GH_REPO=team/app gh issue create')"
-assert_exit_code "other repo" 2 "$(run_hook 'gh issue create -R team/tools')"
+assert_exit_code "issue-only still wins" 2 "$(run_hook 'cd ask && gh pr merge 2 -R locked/app')"
 SESSION=next
 assert_exit_code "other session" 2 "$(run_hook 'gh pr comment 1 -R team/app')"
 

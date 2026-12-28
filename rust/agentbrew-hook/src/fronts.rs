@@ -525,6 +525,9 @@ fn no_home_crawl(cx: &Cx) -> Step<Decision> {
 }
 
 fn no_cross_workspace_publish(cx: &Cx) -> Step<Decision> {
+    if fs::metadata("/etc/agentbrew/publish.conf").is_ok_and(|file| file.len() > 0) {
+        return fallback();
+    }
     cx.no_bypass("HOOK_BYPASS_NO_CROSS_WORKSPACE_PUBLISH")?;
     let mut vars = input_vars(cx)?;
     let command = bash_command(cx, &mut vars, EVENT | TOOL, "tool {} is not Bash", Some("no command to check"))?;
@@ -1699,7 +1702,7 @@ pub const FRONTS: &[Front] = &[
     front!("next-task-open-work-first", next_task_open_work_first),
     front!("no-binary-screenshots", no_binary_screenshots, ["git-staging.py"]),
     front!("no-commit-no-verify", no_commit_no_verify, ["git-staging.py"]),
-    front!("no-cross-workspace-publish", no_cross_workspace_publish),
+    front!("no-cross-workspace-publish", no_cross_workspace_publish, ["publish-policy.py"]),
     front!("no-destructive-commands", no_destructive_commands, ["destructive-command.py"]),
     front!("no-force-push-protected", no_force_push_protected, ["git-staging.py", "git"]),
     front!("no-git-add-all", no_git_add_all, ["git-staging.py"]),

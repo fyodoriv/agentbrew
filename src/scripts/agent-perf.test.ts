@@ -774,7 +774,7 @@ describe.skipIf(!hasJq)("perf-record step keys (privacy)", () => {
     ["heavy-run --status", "heavy-run --status"],
     ["heavy-run --help", "heavy-run --help"],
     ["nice -n 15 /fixture/private/heavy-run bash scripts/run-hook-fixtures.sh", "bash run-hook-fixtures.sh"],
-    ["not-heavy-run npm run verify", "not-heavy-run npm"],
+    ["not-heavy-run npm run verify", "not-heavy-run <arg>"],
     ["cd /a/b && FOO=1 env -u X nice -n 5 npm run test:all -- --x", "npm run test:all"],
     ["timeout 60 bats tests/a.bats", "bats <path>"],
     ["git push origin feat/x", "git push"],
@@ -789,7 +789,7 @@ describe.skipIf(!hasJq)("perf-record step keys (privacy)", () => {
     ["npm run build 2>&1 | tail -5", "npm run build"],
     // Subshells, quoted command words, and loops name a real command.
     ["$(npm bin)/vitest run", "vitest run"],
-    ['"$HOME/x.sh" arg', "x.sh arg"],
+    ['"$HOME/x.sh" arg', "x.sh <arg>"],
     ["until [ -f done ]; do sleep 1; done", "until sleep 1"],
     ["for f in a b; do npm test; done", "for npm test"],
     ["$(git rev-parse --show-toplevel)", "git rev-parse"],

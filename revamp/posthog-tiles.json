@@ -1126,7 +1126,7 @@
           ]
         }
       },
-      "description": "Theory: we believe agentbrew's skills make an agent pass more cases. Success: ≥ 10 on 60 cases, low end of the 95% interval above 0, by 30 June 2027 (the owner still has to confirm this line). Pivot: < 5 on 60 cases: rewrite or remove each skill that gains nothing (the owner still has to confirm this line). See revamp/METRICS.md."
+      "description": "Theory: we believe agentbrew's skills make an agent pass more cases. Success: ≥ 10 on 60 cases, low end of the 95% interval above 0, by 30 June 2027. Pivot: < 5 on 60 cases: rewrite or remove each skill that gains nothing. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S29: spend fewer tokens per merged PR",

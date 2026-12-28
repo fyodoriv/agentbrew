@@ -32,16 +32,8 @@ __STDIN_JSON_LIB_DIR="$(CDPATH='' cd -- "${__STDIN_JSON_LIB_DIR:-/}" && pwd)"
 # shellcheck source=./bootstrap-endpoint-path.sh
 source "$__STDIN_JSON_LIB_DIR/bootstrap-endpoint-path.sh"
 
-# Resolve jq after endpoint PATH bootstrap (sandbox hooks lack dotfiles/bin).
 hook_jq() {
-  local jq_bin="${DOTFILES_JQ:-}"
-  if [ -z "$jq_bin" ]; then
-    jq_bin="$(command -v jq 2>/dev/null || true)"
-  fi
-  if [ -z "$jq_bin" ]; then
-    return 127
-  fi
-  "$jq_bin" "$@"
+  "$DOTFILES_JQ" "$@"
 }
 
 # Read the full stdin into a variable. Hook callers should source this and
@@ -64,6 +56,25 @@ hook_python() {
   fi
   "${interpreter:-python3}" -I "$@"
 }
+
+# Only the missing-jq path needs another parser. The dispatcher already read stdin.
+if [[ ! -f "${DOTFILES_JQ:-}" || ! -x "${DOTFILES_JQ:-}" ]]; then
+  DOTFILES_JQ="$(type -P jq 2>/dev/null || true)"
+  if [[ ! -f "$DOTFILES_JQ" || ! -x "$DOTFILES_JQ" ]]; then
+    printf '%s\n' 'Agentbrew hooks require jq. Install it with brew install jq (macOS) or sudo apt install jq (Debian/Ubuntu).' >&2
+    __hook_input="${__DISPATCH_INPUT-$(read_hook_stdin)}"
+    if ! command -v python3 >/dev/null 2>&1 && [[ -x /usr/bin/python3 ]]; then
+      HOOK_PYTHON="${HOOK_PYTHON:-/usr/bin/python3}"
+    fi
+    # Only a recognized non-tool event can pass. Ignore nested event names in tool inputs.
+    if hook_python -c 'import json, sys
+event = json.load(sys.stdin).get("hook_event_name")
+sys.exit(0 if isinstance(event, str) and event and event != "PreToolUse" else 1)' <<<"$__hook_input" 2>/dev/null; then
+      exit 0
+    fi
+    exit 2
+  fi
+fi
 
 # Extract a value from the hook JSON via jq path expression.
 # Returns the raw value (no quotes for strings). Returns empty string on

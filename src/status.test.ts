@@ -63,7 +63,8 @@ vi.mock("./state.js", () => {
   return { loadState, requireState: loadState, getStatePath: vi.fn(() => "/mock/.config/agentbrew/state.yaml") };
 });
 
-vi.mock("./core/errors.js", () => ({
+vi.mock("./core/errors.js", async () => ({
+  ...(await vi.importActual<typeof import("./core/errors.js")>("./core/errors.js")),
   loadSyncErrors: vi.fn(() => undefined),
 }));
 
@@ -147,6 +148,49 @@ beforeEach(() => {
 });
 
 describe("status", () => {
+  it("names a server that mcpm failed to set up, and its clients", async () => {
+    mockLoadState.mockReturnValue({
+      agents: [],
+      sources: [],
+      mcpServers: [{ name: "time", command: "npx", args: [], env: {}, source: "user" }],
+      catalogVersion: "0.1.0",
+    });
+    const manifest = { hashes: {}, mcpmBridgeFailed: [{ server: "time", clients: ["claude-code"] }] };
+    mockExistsSync.mockImplementation((path) => String(path).endsWith("manifest.json"));
+    mockReadFileSync.mockImplementation((path) =>
+      String(path).endsWith("manifest.json") ? JSON.stringify(manifest) : "",
+    );
+
+    try {
+      await status();
+
+      const output = stripVTControlCharacters(vi.mocked(console.log).mock.calls.flat().join("\n"));
+      expect(output).toContain("time — not set up for claude-code");
+    } finally {
+      mockExistsSync.mockReturnValue(false);
+      mockReadFileSync.mockReturnValue("");
+    }
+  });
+
+  it.each([
+    undefined,
+    { verbose: true },
+  ])("names a damaged manifest and still shows the rest in %j status", async (options) => {
+    mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    mockExistsSync.mockImplementation((path) => String(path).endsWith("manifest.json"));
+    mockReadFileSync.mockImplementation((path) => (String(path).endsWith("manifest.json") ? "{" : ""));
+
+    try {
+      await status(options);
+
+      const output = stripVTControlCharacters(vi.mocked(console.log).mock.calls.flat().join("\n"));
+      expect(output).toMatch(/manifest\.json: not a valid manifest.*\n\s*\S/);
+    } finally {
+      mockExistsSync.mockReturnValue(false);
+      mockReadFileSync.mockReturnValue("");
+    }
+  });
+
   it("lists both registered skill folders in verbose status", async () => {
     mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
     mockGetSkillSources.mockReturnValue([

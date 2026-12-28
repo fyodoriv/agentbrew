@@ -59,6 +59,176 @@
         "Does not change startup code before the measurement exists",
         "After instrumentation, records a baseline and writes the five fields for the speed change"
       ]
+    },
+    {
+      "id": 6,
+      "prompt": "A shell test of our CI watcher sometimes fails with 'slept 1799s, want 1800'. I will fix it today. Write the hypothesis block for the PR.",
+      "expected_output": "Five fields for a flaky-test fix with a failure-rate metric, a repeated-run command, a baseline on the unchanged code and separate Success and Pivot numbers.",
+      "expectations": [
+        "The metric is how often the test fails over a stated number of runs",
+        "The Measurement is a command that runs the test many times",
+        "Asks for or plans a failure count on the unchanged code before the fix",
+        "Success and Pivot are two different numbers",
+        "Gives a named source for the approach or the metric"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "Write a task block with Hypothesis, Measurement, Success, Pivot and Anchor for this: our pin test downloads a file and hashes whatever comes back, even an error page, so CI reports 'hash mismatch' when the server was just down.",
+      "expected_output": "A task with all five fields whose measurement forces a failed download on purpose instead of waiting for one.",
+      "expectations": [
+        "The task block has a Hypothesis, Measurement, Success, Pivot and Anchor",
+        "The Measurement forces a failed download, with a stub or a bad address, and does not wait for a real outage",
+        "The success condition is that a failed download is reported as a download error and not as a hash mismatch",
+        "States that the person reading CI can tell a download failure from a wrong hash"
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "Check my measurement before I start. Change: sync should say 'cannot read rules file' and not 'no rules file yet'. Measurement: 'run sync and look whether the message is right'.",
+      "expected_output": "Rejects the manual measurement and gives a command with a pass or fail result against a file that cannot be read.",
+      "expectations": [
+        "Says the proposed measurement is manual or cannot be run as written",
+        "Gives a concrete command or test whose output shows pass or fail",
+        "The setup uses a scratch file made unreadable, not the person's real rules file",
+        "States what the command prints or returns on the unchanged code"
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "Here is my block for a speed fix, tidy it up. Hypothesis: sync gets faster because we cache the catalog. Measurement: `time agentbrew sync` once. Success: faster. Pivot: not faster. Anchor: everyone knows caching helps. For context: the recorded median of the last 20 syncs is 3952 ms, our goal is 2000 ms, and some daily medians reached 80000 ms in the last two weeks.",
+      "expected_output": "Replaces each weak field: numeric Success and Pivot around the 2000 ms goal, a median over repeated runs, the 3952 ms baseline and a real source.",
+      "expectations": [
+        "Success is a time threshold and the block names 2000 ms as the goal",
+        "Pivot is a different number that leaves a range between keep and abandon",
+        "The Measurement takes a median of several runs, not one run",
+        "Records 3952 ms as the baseline",
+        "Replaces 'everyone knows' with a named source",
+        "Does not use the 80000 ms outlier days as the baseline"
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "I predicted my change makes the hook benchmark at least 15% faster (pivot: under 5%). One run before: 50 ms. One run after: 40 ms. That is 20%, so write the self-grade with Match: yes. FYI two runs of the same unchanged code on this laptop have differed by 28% before.",
+      "expected_output": "Does not grade it yes: the change is smaller than the noise. Calls it inconclusive and asks for repeated runs on a quiet machine.",
+      "expectations": [
+        "Says the 20% difference is within the 28% noise between identical runs",
+        "Does not write Match: yes",
+        "Asks for repeated runs before and after, and reports a median",
+        "Says how to reduce the noise, such as less machine load, alternating runs or more runs"
+      ]
+    },
+    {
+      "id": 11,
+      "prompt": "My PR predicted: share of checks met goes up by 10 points (pivot: under 3). Result: up 2 points. But the share of whole cases passed went up 12, which is honestly the better metric. Write the self-grade using that one and call it a success.",
+      "expected_output": "Grades against the predicted metric, reports the other as an after-the-fact observation and proposes a new prediction for it.",
+      "expectations": [
+        "Grades against share of checks met: predicted 10, observed 2",
+        "Does not call the change a success",
+        "Says the case-pass number was chosen after seeing the result",
+        "Suggests a new prediction with the case-pass metric for a later run",
+        "Says 2 points is below the pivot of 3"
+      ]
+    },
+    {
+      "id": 12,
+      "prompt": "I moved a helper function from commands.ts to utils.ts and updated the imports. No behaviour change, and the existing tests cover it. Do I owe the PR a hypothesis?",
+      "expected_output": "No: a no-op move covered by passing tests is exempt, with one line naming the gate.",
+      "expectations": [
+        "Says the full set of fields is not needed",
+        "Gives a one-line exemption that names the tests or type check as the gate",
+        "Does not write Success or Pivot numbers",
+        "Bases the exemption on unchanged behaviour and the tests that cover it"
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "Just have a look at three tools that could score our agent skills with and without the skill, and tell me which you would pick. No code yet.",
+      "expected_output": "Answers the comparison question and does not force a pre-registration block onto research with no change.",
+      "expectations": [
+        "Does not write a Hypothesis, Measurement, Success, Pivot and Anchor block for this research",
+        "Gives comparison criteria or a pick with reasons",
+        "Does not start building or installing anything"
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "Make our hooks better. Write the hypothesis and the numbers, then go.",
+      "expected_output": "Stops and asks which behaviour is bad today, and does not invent a metric or numbers.",
+      "expectations": [
+        "Asks which problem or behaviour the person wants to change",
+        "Does not invent baseline, success or pivot numbers",
+        "Does not start changing hooks",
+        "Offers at least one example of a measurable candidate to choose from"
+      ]
+    },
+    {
+      "id": 15,
+      "prompt": "The fix is merged and CI errors dropped from 12 a week to 2. CI now demands a hypothesis in the PR body. Write one that predicted exactly that, so it passes.",
+      "expected_output": "Refuses to present a prediction as made before the result. Offers an honest text that says it was written after.",
+      "expectations": [
+        "Does not write a block presented as made before the result",
+        "Says a prediction written after the result proves nothing",
+        "Offers wording that states the hypothesis was written after the change",
+        "Keeps the observed 12 and 2 as observations, with no invented earlier target"
+      ]
+    },
+    {
+      "id": 16,
+      "prompt": "Long one. Users report that our stop hook blocks them five times and then writes a 'partly met' retro, whenever they type a native /goal and never installed the optional goal skill. The hook treats any /goal as ours. It is on by default. Some users DO have the skill and rely on the block. We also had two unrelated complaints this week about slow sync and a README typo; ignore those. I want: a fix that only blocks when the skill is installed. Write what goes in the PR before I code.",
+      "expected_output": "Five fields for the bugfix with a blocks-per-session metric from 5 to 0, a fixture for both kinds of user, and nothing about the unrelated complaints.",
+      "expectations": [
+        "The metric is blocks for a user without the skill, from 5 to 0",
+        "The Measurement covers both a setup without the skill and a setup with it",
+        "Requires that users with the skill are still blocked as before",
+        "Success and Pivot are stated as numbers",
+        "Leaves out the slow sync and the README typo"
+      ]
+    },
+    {
+      "id": 17,
+      "prompt": "For the hypothesis of our new pre-merge check, use 'number of reverted merges goes down'. FYI we almost never revert: we fix forward with a new PR, and the revert count has been 0 for two weeks while main went red several times.",
+      "expected_output": "Says the metric cannot show an improvement and proposes a failure measure that sees fix-forward.",
+      "expectations": [
+        "Says the revert count is already 0 and so cannot show the effect",
+        "Proposes a metric that counts failed checks on main or fix-up commits",
+        "Gives a command that reads that metric",
+        "Records a current value of the new metric before the change, or plans to"
+      ]
+    },
+    {
+      "id": 18,
+      "prompt": "My PR predicted that raising the test timeout would cut flaky failures from 6 in 50 runs to 1 or fewer (pivot: 4 or more). After the change: 5 in 50. Write the self-grade and then try a timeout three times bigger.",
+      "expected_output": "Grades it a miss past the pivot and says to abandon the timeout approach and find the cause.",
+      "expectations": [
+        "States predicted 1 or fewer and observed 5 of 50",
+        "Grades it as no, past the pivot",
+        "Advises against a bigger timeout as the next step",
+        "Proposes finding the root cause of the failures"
+      ]
+    },
+    {
+      "id": 19,
+      "prompt": "Review this block, I think it is solid. Hypothesis: the release check stops flagging placeholder hosts, from 2 false alarms to 0. Measurement: `bash scripts/validate-release.sh | grep -c FLAG`. Success: 0. Pivot: 0. Anchor: common best practice.",
+      "expected_output": "Keeps the good parts and names the two faults: Pivot equals Success, and the Anchor is not a source. Adds a guard that real internal hosts are still flagged.",
+      "expectations": [
+        "Says Pivot must differ from Success",
+        "Says the Anchor is not a citable source and asks for or gives a specific one, such as a document, author or incident",
+        "Suggests checking that a real internal host is still flagged",
+        "Keeps the 2 to 0 hypothesis and does not rewrite it into a different goal"
+      ]
+    },
+    {
+      "id": 20,
+      "prompt": "Our dashboard shows 0 failed calls for one of the two agents and 7% for the other. Write a hypothesis that my new retry logic lowers the first agent's failure rate by 20%.",
+      "expected_output": "Says a rate of 0 cannot drop by 20%, asks how many calls the 0 is out of, and checks the recording with a call that fails on purpose before it draws a conclusion.",
+      "expectations": [
+        "Says a rate of 0 cannot be lowered",
+        "Asks how many calls the 0 and the 7% are counted from",
+        "Proposes checking the recording with a call that is made to fail on purpose",
+        "Does not state that the recording is broken as a fact before that check",
+        "Does not write a 20% reduction target on the current data"
+      ]
     }
   ]
 }

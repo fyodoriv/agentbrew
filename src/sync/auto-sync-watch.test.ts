@@ -1,5 +1,5 @@
 import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({
@@ -87,6 +87,23 @@ describe("continuous source sync", () => {
     expect(fixture.run.mock.calls.filter(([bin]) => bin === "osascript")).toHaveLength(0);
   });
 
+  it("gives a sync more time than its single steps take (#3051)", async () => {
+    change(join(process.env.HOME!, ".config/agentbrew/shared-rules.md"));
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(syncRuns()[0]![2].timeout).toBeGreaterThanOrEqual(600_000);
+  });
+
+  it("keeps watching a damaged manifest and syncs after its repair (#3051)", async () => {
+    const config = join(process.env.HOME!, ".config/agentbrew");
+    mkdirSync(join(config, "commands"), { recursive: true });
+    for (const stored of ["{broken", '{"hashes":{}}']) {
+      writeFileSync(join(config, "manifest.json"), stored);
+      change(join(config, "commands/mine.md"));
+      await vi.advanceTimersByTimeAsync(2500);
+    }
+    expect(syncRuns()).toHaveLength(2);
+  });
+
   it("does not sync again when sync writes its bookkeeping", async () => {
     change(join(process.env.HOME!, ".config/agentbrew/shared-rules.md"));
     await vi.advanceTimersByTimeAsync(2500);
@@ -95,6 +112,7 @@ describe("continuous source sync", () => {
       "manifest.json",
       "state.yaml",
       "state.yaml.bak",
+      "state.yaml.agentbrew.lock",
       "repair-log.json",
       "memory-packs/fixture.json",
     ]) {
@@ -142,6 +160,31 @@ describe("continuous source sync", () => {
     change(path, "add");
     await vi.advanceTimersByTimeAsync(2500);
     expect(syncRuns()).toHaveLength(1);
+  });
+
+  it("ignores git, dependency and log writes with the real chokidar matching", async () => {
+    vi.useRealTimers();
+    const root = join(process.env.HOME!, ".config/agentbrew");
+    for (const dir of [".git", "node_modules/pkg"]) mkdirSync(join(root, dir), { recursive: true });
+    for (const name of [".git/index", "node_modules/pkg/index.js", "watch.log", "kept.md"]) {
+      writeFileSync(join(root, name), "fixture\n");
+    }
+    const { ignored } = vi.mocked(chokidar.watch).mock.calls[0][1]!;
+    const real = (await vi.importActual<typeof import("chokidar")>("chokidar")).default;
+    const watcher = real.watch(root, { ignored, ignoreInitial: false });
+    const seen: string[] = [];
+    watcher.on("add", (path) => seen.push(relative(root, path)));
+    await new Promise<void>((done) => watcher.on("ready", done));
+    await watcher.close();
+    expect(seen).toContain("kept.md");
+    expect(seen.filter((path) => /\.git|node_modules|\.log$/.test(path))).toEqual([]);
+  });
+
+  it("shows a watcher error instead of ending the process", () => {
+    const listener = fixture.on.mock.calls.find(([event]) => event === "error")?.[1];
+    expect(listener).toBeDefined();
+    listener(new Error("fixture watcher failure"));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("fixture watcher failure"));
   });
 
   it("explicitly watches registered external command sources", () => {

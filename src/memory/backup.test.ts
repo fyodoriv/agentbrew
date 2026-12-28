@@ -2,7 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   backupAgeSec,
@@ -71,25 +71,61 @@ it("checks a record as well as counts and refuses rollback while a reader holds 
   }
 });
 
+/** A synthetic copy with `rows` active rows, dated `day` (a higher day is newer). */
+function copyWithRows(dir: string, day: number, rows: number): string {
+  const file = join(dir, `agentbrew-memory_202610${String(day).padStart(2, "0")}_031500.db`);
+  const values = Array.from({ length: rows }, () => "(NULL)").join(",");
+  const insert = rows > 0 ? `INSERT INTO memories VALUES ${values};` : "";
+  execFileSync("sqlite3", [file, `CREATE TABLE memories (deleted_at TEXT); ${insert}`]);
+  utimesSync(file, 1_700_000_000 + day, 1_700_000_000 + day);
+  return file;
+}
+
 describe("pruneMemoryBackups", () => {
   it("keeps the newest backups and leaves other files alone", () => {
     const dir = mkdtempSync(join(tmpdir(), "agentbrew-backup-prune-"));
     try {
-      for (let i = 0; i < 5; i++) {
-        const file = join(dir, `agentbrew-memory_2026100${i}_031500.db`);
-        writeFileSync(file, "x");
-        utimesSync(file, 1_700_000_000 + i, 1_700_000_000 + i);
-      }
+      for (let day = 1; day <= 5; day++) copyWithRows(dir, day, 1);
       writeFileSync(join(dir, "notes.txt"), "keep me");
 
       const removed = pruneMemoryBackups(dir, 2);
 
       expect(removed).toHaveLength(3);
       expect(readdirSync(dir).sort()).toEqual([
-        "agentbrew-memory_20261003_031500.db",
         "agentbrew-memory_20261004_031500.db",
+        "agentbrew-memory_20261005_031500.db",
         "notes.txt",
       ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the good copy through 14 nights of empty copies", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agentbrew-backup-empty-nights-"));
+    try {
+      const good = copyWithRows(dir, 1, 3);
+      for (let night = 2; night <= 15; night++) copyWithRows(dir, night, 0);
+
+      pruneMemoryBackups(dir, 14);
+
+      expect(readdirSync(dir)).toContain(basename(good));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not count a copy that cannot be read as one of the kept copies", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agentbrew-backup-unreadable-"));
+    try {
+      const good = copyWithRows(dir, 1, 1);
+      const broken = join(dir, "agentbrew-memory_20261002_031500.db");
+      writeFileSync(broken, "x");
+      utimesSync(broken, 1_700_000_002, 1_700_000_002);
+      copyWithRows(dir, 3, 1);
+
+      expect(pruneMemoryBackups(dir, 2)).toEqual([]);
+      expect(readdirSync(dir)).toContain(basename(good));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -102,21 +138,13 @@ describe("pruneMemoryBackups", () => {
   it("removes the SQLite -shm and -wal sidecars of pruned backups", () => {
     const dir = mkdtempSync(join(tmpdir(), "agentbrew-backup-sidecars-"));
     try {
-      for (let i = 0; i < 2; i++) {
-        const file = join(dir, `agentbrew-memory_2026100${i}_031500.db`);
-        for (const path of [file, `${file}-shm`, `${file}-wal`]) {
-          writeFileSync(path, "x");
-          utimesSync(path, 1_700_000_000 + i, 1_700_000_000 + i);
-        }
-      }
+      const old = copyWithRows(dir, 1, 1);
+      const newest = copyWithRows(dir, 2, 1);
+      for (const path of [`${old}-shm`, `${old}-wal`]) writeFileSync(path, "");
 
       pruneMemoryBackups(dir, 1);
 
-      expect(readdirSync(dir).sort()).toEqual([
-        "agentbrew-memory_20261001_031500.db",
-        "agentbrew-memory_20261001_031500.db-shm",
-        "agentbrew-memory_20261001_031500.db-wal",
-      ]);
+      expect(readdirSync(dir)).toEqual([basename(newest)]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -146,6 +174,22 @@ describe("writeMemoryBackup", () => {
 });
 
 describe("rotateMemoryBackup", () => {
+  it("removes a copy that fails the check", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agentbrew-backup-failed-"));
+    try {
+      const source = join(dir, "source.db");
+      execFileSync("sqlite3", [source, "CREATE TABLE other (id INTEGER);"]);
+      const backupsDir = join(dir, "backups");
+
+      const result = rotateMemoryBackup(source, backupsDir);
+
+      expect(result.ok).toBe(false);
+      expect(readdirSync(backupsDir)).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("reports a failure instead of throwing when the source database is missing", () => {
     const dir = mkdtempSync(join(tmpdir(), "agentbrew-backup-rotate-"));
     try {

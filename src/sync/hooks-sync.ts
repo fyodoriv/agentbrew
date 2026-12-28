@@ -18,6 +18,7 @@ import { nativePinWarning } from "../hooks/native-pins.js";
 import { defaultSourceRepoCandidates, staleRuntimeWarning } from "../hooks/stale-runtime.js";
 import type { Manifest } from "../manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
+import { repairSavedStepKeys } from "../metrics/step-key.js";
 import { loadState } from "../state.js";
 import type { AgentBrewState, AgentConfig, HooksFormat, ManagedHook, SyncOptions } from "../types.js";
 import { AGENT_DEFINITIONS } from "../types.js";
@@ -972,6 +973,16 @@ interface DeployManifestHooksOptions {
   state: AgentBrewState;
 }
 
+/**
+ * Runs only after a deploy without errors, so the new hook writes only safe keys from
+ * here on. An old hook would write unsafe keys after the repair sets its marker.
+ */
+function repairAgentTimeLog(log: Logger, deployErrors: unknown[]): void {
+  if (deployErrors.length > 0) return;
+  const repaired = repairSavedStepKeys();
+  if (repaired > 0) log.log(`Repaired ${repaired} saved step key(s) in the agent time log`);
+}
+
 async function loadAndDeployManifestHooks(
   repoRoot: string,
   deployDir: string,
@@ -1000,6 +1011,7 @@ async function loadAndDeployManifestHooks(
       prune: opts.prune,
     });
     logOrphanScripts(deployResult.orphans, deployDir, log);
+    repairAgentTimeLog(log, deployResult.errors);
     if (verbose && deployResult.deployed > 0) {
       log.log(`Deployed ${deployResult.deployed} hook script(s) to ${deployDir}`);
     }

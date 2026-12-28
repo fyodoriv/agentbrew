@@ -70,10 +70,18 @@ function homebrewOptNode(execPath: string): string | undefined {
 }
 
 /** fnm's default alias for an fnm-installed Node: `<fnm>/node-versions/<v>/installation/bin/node`
- *  becomes `<fnm>/aliases/default/bin/node`. fnm moves that alias when the default changes. */
+ *  becomes `<fnm>/aliases/default/bin/node` (on Windows, `installation\node.exe`).
+ *  fnm moves that alias when the default changes. */
 function fnmDefaultNode(execPath: string): string | undefined {
-  const match = /^(.+)\/node-versions\/[^/]+\/installation\/bin\/node$/u.exec(execPath);
-  return match ? `${match[1]}/aliases/default/bin/node` : undefined;
+  const match = /^(.+)([\\/])node-versions[\\/][^\\/]+[\\/]installation[\\/](bin[\\/]node|node\.exe)$/u.exec(execPath);
+  if (!match) return undefined;
+  const [, root, separator, binary] = match;
+  return [root, "aliases", "default", binary].join(separator);
+}
+
+/** fnm gives each shell its own `fnm_multishells/<id>` folder; a job must not keep that path. */
+function isPerShellPath(path: string): boolean {
+  return /[\\/]fnm_multishells[\\/]/u.test(path);
 }
 
 function resolveUncached(execPath: string, override: string | undefined, stableLinks: readonly string[]): string {
@@ -89,7 +97,7 @@ function resolveUncached(execPath: string, override: string | undefined, stableL
   for (const candidate of [...managerLinks, ...stableLinks]) {
     if (existsSync(candidate) && realpathOrSelf(candidate) === real) return candidate;
   }
-  return execPath;
+  return isPerShellPath(execPath) ? real : execPath;
 }
 
 /**
@@ -265,14 +273,15 @@ function stableSchedulerCli(cliJs: string): string {
   }
   const runtimeDir = expandHome("~/.local/share/agentbrew-runtimes");
   const runtimeRoot = existsSync(runtimeDir) ? realpathOrSelf(runtimeDir) : runtimeDir;
-  if (!real.startsWith(`${runtimeRoot}/`) && !isLinkedWorktree(dirname(dirname(real)))) return cliJs;
-  return STABLE_CLI_CANDIDATES().find((candidate) => existsSync(candidate)) ?? cliJs;
+  const own = isPerShellPath(cliJs) ? real : cliJs;
+  if (!real.startsWith(`${runtimeRoot}/`) && !isLinkedWorktree(dirname(dirname(real)))) return own;
+  return STABLE_CLI_CANDIDATES().find((candidate) => existsSync(candidate)) ?? own;
 }
 
 /** dist/cli.js entry used by LaunchAgent/cron — never a shebang symlink or bash wrapper. */
 export function resolveAgentBrewCliJsPath(): string {
   const argv1 = process.argv[1];
-  if (argv1?.endsWith("/dist/cli.js") && existsSync(argv1)) {
+  if (argv1 && /[\\/]dist[\\/]cli\.js$/u.test(argv1) && existsSync(argv1)) {
     return stableSchedulerCli(argv1);
   }
   if (argv1?.endsWith("/src/cli.ts")) {
@@ -304,10 +313,15 @@ export function resolveAgentBrewCliJsPath(): string {
   return join(expandHome("~"), "apps/tooling/agentbrew/dist/cli.js");
 }
 
+/** The repair command of every scheduler job: stable Node, stable cli.js, `fix`. */
+export function buildFixArgs(): string[] {
+  return [resolveSchedulerNode(), resolveAgentBrewCliJsPath(), "fix"];
+}
+
 /** Explicit Node/CLI arguments, optionally behind the selected machine queue. */
 export function buildLaunchAgentFixArgs(): string[] {
   const policy = scheduledRepairQueuePolicy();
-  const args = [resolveSchedulerNode(), resolveAgentBrewCliJsPath(), "fix"];
+  const args = buildFixArgs();
   if (policy === "direct") return args;
   const queue = join(resolveDotfilesBinPath(expandHome("~")), "heavy-run");
   return ["/bin/sh", "-c", SCHEDULED_REPAIR_GUARD, "agentbrew-scheduled-repair", queue, ...args];

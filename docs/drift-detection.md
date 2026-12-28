@@ -75,7 +75,11 @@ The `Auto-repair` line in `agentbrew status` shows what the scheduler really doe
 - `failing` — the last run exited with an error. The line names the exit code and the log file.
 - `not run yet` or `unverified` — no run history exists yet, or agentbrew cannot read it (Windows Task Scheduler).
 
-Run `agentbrew auto-sync install` to reinstall and reload the job. On macOS, agentbrew reads the job state from `launchctl print` and the last-run time from the job's log files. launchd, the user crontab, and the systemd user manager are per user, not per `HOME`.
+Run `agentbrew auto-sync install` to reinstall and reload the job. It rewrites a stale cron line or Windows task.
+
+On Linux and Windows, every job starts Node with `dist/cli.js`, as the macOS job does. On Linux without a systemd user session, `install` uses cron and removes the unit files. It first stops an older active timer. If that fails, or systemd cannot say whether an enabled timer runs, it adds no cron job and prints what to do. Without `crontab`, `auto-sync status` says the timer is `not running`. If `crontab -l` fails for any reason but `no crontab for <user>`, agentbrew leaves your crontab unchanged and says why.
+
+On macOS, agentbrew reads the job state from `launchctl print` and the last-run time from the job's log files. launchd, the user crontab, and the systemd user manager are per user, not per `HOME`.
 
 Say `HOME` is not your home folder (a scratch `HOME` in a test or a sandbox). Then agentbrew never loads, unloads, enables, or restarts a launchd job. It never writes your crontab and never runs a changing `systemctl --user` command.
 

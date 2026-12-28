@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -46,6 +47,18 @@ describe("invokeMemory", () => {
     expect(args.slice(0, 2)).toEqual(["--python", MEMORY_PYTHON_VERSION]);
     expect(args.slice(args.indexOf("memory") - 2, args.indexOf("memory"))).toEqual(["--with", "tokenizers==0.23.3"]);
     expect(args.at(-1)).toBe("check-db");
+  });
+});
+
+describe("a `memory` program on PATH (#3063)", () => {
+  it("is not used in place of the pinned service", () => {
+    vi.stubEnv("AGENTBREW_MEMORY_BIN", "");
+    vi.mocked(execFileSync).mockReturnValueOnce("/fixture/bin/memory\n");
+    spawnSync.mockReset().mockReturnValueOnce({ status: 0, stdout: "", stderr: "" });
+    invokeMemory(["check-db"], { uvxBin: "/opt/homebrew/bin/uvx" });
+    expect(spawnSync.mock.calls[0]?.[0]).toBe("/opt/homebrew/bin/uvx");
+    vi.mocked(execFileSync).mockReset();
+    vi.unstubAllEnvs();
   });
 });
 

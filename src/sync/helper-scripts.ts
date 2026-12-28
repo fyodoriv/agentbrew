@@ -14,7 +14,7 @@ import { errorMessage } from "../core/errors.js";
 import { logSkipped } from "../core/logger.js";
 import { readOpencodeMajor } from "../core/opencode-version.js";
 import type { Manifest } from "../manifest.js";
-import { contentHash, isUserModified } from "../manifest.js";
+import { contentHash, isUserModified, recordWrittenFile } from "../manifest.js";
 import { HELPER_SCRIPTS_DIR } from "../paths.js";
 import { expandHome } from "../utils.js";
 import { resolveSchedulerNode } from "./scheduler-paths.js";
@@ -119,7 +119,7 @@ export function syncHelperScripts(options: SyncHelperScriptsOptions): HelperScri
         mkdirSync(targetDir, { recursive: true });
         writeFileAtomicSync(target, content, { mode: EXECUTABLE_MODE });
         chmodSync(target, EXECUTABLE_MODE);
-        manifest.hashes[target] = contentHash(content);
+        recordWrittenFile(target, contentHash(content), manifest);
       }
       return [{ name, target, action }];
     } catch (err) {

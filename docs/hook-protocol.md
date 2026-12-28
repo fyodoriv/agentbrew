@@ -424,6 +424,8 @@ merge on github.com. Put the PR number first and use
 Supply the full head commit with
 `--match-head-commit`. The check reads GitHub once and stops the merge
 when the head changed, the PR is unready, or the checks are incomplete.
+One `2>&1` at the end of the command is accepted. A quoted heredoc that feeds
+`git commit -F -` is the commit message, so a merge command in it is data.
 The PR hooks recognize a repository flag before `pr` as well as after the
 action. Merge preflight still requires an explicit `github.com` target and
 the expected head SHA. CI polling with `pr checks --watch` remains blocked
@@ -461,7 +463,11 @@ A hook that reads the session file reads only rows of the type `user` and
 Use Bash parameter expansion for startup paths and `read_hook_stdin` for
 the JSON payload. This saves external launches on hosts with slow process
 startup. Run jq filters through `hook_jq` in `stdin-json.sh`. It uses
-`DOTFILES_JQ` when set and looks on PATH otherwise.
+an executable `DOTFILES_JQ` when set and looks on PATH otherwise.
+If neither is available after endpoint setup, the library prints installation
+instructions to stderr. It reads the top-level event name with `hook_python`
+only on this error path. It exits 2 for `PreToolUse` or an unreadable event.
+Other events, including `Stop` and `UserPromptSubmit`, exit 0 with the same hint.
 `npm run lint:security` checks production hook scripts for bare jq calls.
 Run Python helpers through `hook_python` in `stdin-json.sh`.
 It uses an explicit `HOOK_PYTHON` override first, then an installed macOS
@@ -1295,6 +1301,10 @@ argument. It ignores image names in commit messages and PR descriptions,
 including examples in heredoc bodies. It still checks later `git add` commands.
 Use a quoted delimiter such as `<<'BODY'` for literal text. With an unquoted
 delimiter, the hook also checks simple command substitutions in the body.
+
+The staging and commit-flag guards also treat stored heredoc text as data: text
+for `cat`, a commit message read from standard input, or a message built with
+`$(cat <<'BODY' …)`. They still check text that can reach a shell.
 
 For directories and whole-tree adds, the hook uses `git ls-files` to check
 modified and untracked paths without changing the index. It skips deletions,
@@ -2320,7 +2330,8 @@ overrides the setting; the test suite sets it to `0`.
   the dispatcher, so its `exit`, `set`, variables and `cd` end with it.
 - Checks run in the order of the arguments. The first check that exits 2 ends
   the run: its stderr and exit code 2 are the result, and no later check runs.
-  The message is the check's own.
+  The message is the check's own. After it, stderr carries the texts of the JSON
+  that earlier checks printed: the agent reads no JSON on exit 2.
 - Any other exit code is a non-blocking error, as before. Its stderr passes on
   and the run goes on. With no JSON to print, the first such code is the exit
   code. With JSON to print the exit code is 0, because the agent reads JSON

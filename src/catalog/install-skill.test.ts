@@ -290,3 +290,43 @@ describe("owner-preserving named catalog installs", () => {
     expect(lockSource).toHaveBeenCalledWith(written, [skill.name]);
   });
 });
+
+describe("install by name from an agentbrew checkout with test fixtures", () => {
+  const skill: CatalogSkill = {
+    name: "fixture-twin",
+    description: "Shares its name with a test fixture",
+    source: "public/example",
+    category: "development",
+    recommended: false,
+  };
+  let checkout: string;
+  let staged: string;
+
+  beforeEach(() => {
+    checkout = mkdtempSync(join(tmpdir(), "agentbrew-fixture-checkout-"));
+    writeFileSync(join(checkout, "package.json"), JSON.stringify({ name: "agentbrew" }));
+    staged = join(expandHome(INSTALLED_SKILLS_DIR), skill.name);
+    vi.mocked(getSourceCachePath).mockReturnValue(checkout);
+    vi.mocked(loadState).mockReturnValue({ agents: [], mcpServers: [], catalogVersion: "0.1.0" });
+  });
+
+  afterEach(() => {
+    rmSync(checkout, { recursive: true, force: true });
+    rmSync(staged, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  it("copies the real skill, not the shallower fixture of the same name", async () => {
+    // The fixture sits higher in the tree, so an unfiltered search finds it first.
+    const fixtureSkill = join(checkout, "real-e2e", "fixtures", "case", "source-repo", skill.name);
+    const realSkill = join(checkout, "teams", "a", "b", "c", "d", skill.name);
+    mkdirSync(fixtureSkill, { recursive: true });
+    writeFileSync(join(fixtureSkill, "SKILL.md"), "# Fixture");
+    mkdirSync(realSkill, { recursive: true });
+    writeFileSync(join(realSkill, "SKILL.md"), "# Real");
+
+    await installSkill(skill, { alreadyInstalled: [], failedSourceSkips: new Map() });
+
+    expect(readFileSync(join(staged, "SKILL.md"), "utf-8")).toBe("# Real");
+  });
+});

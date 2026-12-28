@@ -3,7 +3,8 @@ import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
 import { AgentBrewError, errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
-import { buildMcpmClientList } from "../core/mcp-agent-map.js";
+import { buildMcpmClientList, MCP_INTERSECTION_AGENTS } from "../core/mcp-agent-map.js";
+import { loadManifest, type Manifest } from "../manifest.js";
 import { getAdapter } from "../mcp/adapters.js";
 import { mcpSetupRoute } from "../mcp/direct-setup.js";
 import { isManagedMemoryServer } from "../memory/enable.js";
@@ -11,7 +12,13 @@ import { requireState, saveState } from "../state.js";
 import type { AgentConfig, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 import { delegateMcpUninstall, isMcpmAvailable } from "./mcp-delegate.js";
-import { getMcpTargetAgents, getNativeHttpTargetAgents, syncMcpServers } from "./mcp-sync.js";
+import { isOwnDirectEntry } from "./mcp-handover.js";
+import {
+  getMcpTargetAgents,
+  getNativeHttpTargetAgents,
+  requiresNativeHttpTransport,
+  syncMcpServers,
+} from "./mcp-sync.js";
 
 interface AddMcpServerOptions {
   /** Candidate publication reports success only after its final readback. */
@@ -208,10 +215,61 @@ export async function removeMcpServer(name: string, ctx?: Context): Promise<void
   if (mcpmAvailable && isManagedMemoryServer(removed)) {
     mcpAgents.push(...getNativeHttpTargetAgents(state.agents).filter((agent) => agent.name === "codex"));
   }
-  // A direct server has its own entry in the intersection clients; mcpm does not remove it.
-  if (mcpmAvailable && removed && mcpSetupRoute(removed) === "direct") {
-    mcpAgents.push(...getNativeHttpTargetAgents(state.agents).filter((a) => !mcpAgents.some((b) => b.name === a.name)));
-  }
-  pruneServerFromAgents(name, mcpAgents, log);
+  pruneRemovedServer(removed, state.agents, mcpAgents, { mcpmAvailable, manifest: ctx?.manifest, log });
   log.log("");
+}
+
+/**
+ * Remove the server by name, except where sync writes it itself and keeps the user's own entry: a
+ * direct server in intersection clients, and a remote HTTPS server in the ones mcpm bridges.
+ */
+function pruneRemovedServer(
+  server: McpServer,
+  agents: AgentConfig[],
+  mcpAgents: AgentConfig[],
+  { mcpmAvailable, manifest, log }: { mcpmAvailable: boolean; manifest?: Manifest; log: Logger },
+): void {
+  const direct = mcpSetupRoute(server) === "direct";
+  const nativeHttp = mcpmAvailable && requiresNativeHttpTransport(server);
+  const shared = direct || nativeHttp ? getNativeHttpTargetAgents(agents) : [];
+  const inShared = (agent: AgentConfig) => shared.some((other) => other.name === agent.name);
+  const inFirstPass = (agent: AgentConfig) => mcpAgents.some((other) => other.name === agent.name);
+  // Without mcpm, the first pass also holds intersection clients that load no remote entry.
+  const guarded = direct
+    ? [...shared, ...mcpAgents.filter((a) => MCP_INTERSECTION_AGENTS.has(a.name) && !inShared(a))]
+    : shared.filter((a) => !inFirstPass(a));
+  pruneServerFromAgents(
+    server.name,
+    mcpAgents.filter((a) => !guarded.some((b) => b.name === a.name)),
+    log,
+  );
+
+  const receipts = direct ? ((manifest ?? loadManifest()).directMcpLaunches ?? {}) : {};
+  const reason = direct ? "it is your own entry" : "its URL differs from the one agentbrew wrote";
+  pruneOwnEntries(server, guarded, log, reason, (agent, entry) =>
+    direct ? isOwnDirectEntry(agent, server, entry, receipts) : entry.url === server.url,
+  );
+}
+
+/** Remove a server's entry only where `isOwn` says agentbrew wrote it; name each one kept. */
+function pruneOwnEntries(
+  server: McpServer,
+  agents: AgentConfig[],
+  log: Logger,
+  reason: string,
+  isOwn: (agent: AgentConfig, entry: Record<string, unknown>) => boolean,
+): void {
+  const owned = agents.filter((agent) => {
+    if (!agent.mcpConfig) return false;
+    try {
+      const entries = getAdapter(agent).readEntries(expandHome(agent.mcpConfig), agent.mcpKey ?? "mcpServers");
+      const entry = entries[server.name];
+      if (!entry || isOwn(agent, entry)) return true;
+      log.warn(`  ${agent.name} — kept '${server.name}': ${reason}.`);
+    } catch (err) {
+      log.log(`  ${log.red("✗")} ${agent.name} — ${log.red(errorMessage(err))}`);
+    }
+    return false;
+  });
+  pruneServerFromAgents(server.name, owned, log);
 }

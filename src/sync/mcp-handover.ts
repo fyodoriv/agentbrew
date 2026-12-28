@@ -77,6 +77,18 @@ function isOwnDirect(
   return entry.command === server.command && matchesCatalogPinnedLaunch(server.command, entry.args, server.args);
 }
 
+/** True when sync treats the client's same-name entry as agentbrew's (see `handOverOne`). */
+export function isOwnDirectEntry(
+  agent: AgentConfig,
+  server: McpServer,
+  entry: Record<string, unknown>,
+  receipts: Record<string, string>,
+): boolean {
+  if (!canSetUpDirectly(server, agent.name)) return false;
+  const desired = getAdapter(agent).toEntry(server, agent.name);
+  return isOwnDirect(entry, desired, server, receipts[`${agent.name}/${server.name}`]);
+}
+
 type Outcome = HandoverWrite & { kept?: "wrapper" | "entry" };
 
 const UNCHANGED: Outcome = { added: 0, updated: 0, pruned: 0 };

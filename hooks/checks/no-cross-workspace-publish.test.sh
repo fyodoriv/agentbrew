@@ -55,8 +55,8 @@ run_hook() {
   local command="$1"
   shift
   local input rc=0
-  input="$(jq -nc --arg cmd "$command" --arg cwd "$WORKSPACE" \
-    '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$cwd,tool_input:{command:$cmd}}')"
+  input="$(jq -nc --arg cmd "$command" --arg cwd "$WORKSPACE" --arg sid "${SESSION:-sample}" \
+    '{session_id:$sid,hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$cwd,tool_input:{command:$cmd}}')"
   printf '%s' "$input" |
     env -u AGENT_PUBLIC_WRITE_APPROVAL -u CLAUDE_PROJECT_DIR HOME="$EMPTY_HOME" \
       AGENT_GH_ALLOWLIST_FILE="$TMP_ROOT/no-allowlist.txt" "$@" bash "$SCRIPT" >/dev/null 2>&1 || rc=$?
@@ -188,6 +188,40 @@ NON_BASH='{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file
 assert_exit_code "non-Bash tool passes" 0 "$(printf '%s' "$NON_BASH" | bash "$SCRIPT" >/dev/null 2>&1; echo $?)"
 assert_exit_code "bypass env var passes" 0 \
   "$(run_hook 'gh repo fork other/app' HOOK_BYPASS_NO_CROSS_WORKSPACE_PUBLISH=1)"
+
+# Only a scratch copy reads a fixture in place of administrator settings.
+policy="$TMP_ROOT/publish.conf"
+ln -s "$(dirname "$SCRIPT")/../lib" "$TMP_ROOT/lib"
+sed "s|/etc/agentbrew/publish.conf|$policy|g" "$SCRIPT" > "$TMP_ROOT/guard.sh"
+SCRIPT="$TMP_ROOT/guard.sh"
+printf '%s\n' 'issueOnly=locked,git.example.com' 'askFirst=team/app,team/tools' > "$policy"
+mkdir "$WORKSPACE/sub"
+git -C "$WORKSPACE/sub" init -q
+git -C "$WORKSPACE/sub" remote add origin git@github.com:locked/app.git
+
+for cmd in 'git status' 'git push origin topic' 'git commit -m "gh pr create -R locked/app"' \
+  'gh pr view -R locked/app' 'gh -R team/app pr list' 'gh issue create -R locked/app' \
+  'gh issue comment 1 -R locked/app' 'gh pr comment 2 -R me/app' 'gh api repos/locked/app/pulls' \
+  'gh api -X GET repos/team/app/issues -f state=open' 'gh api repos/locked/app/issues -f title=x' \
+  'gh api repos/locked/app/issues/1/comments -f body=x' 'cd sub && git log'; do
+  assert_exit_code "$cmd" 0 "$(run_hook "$cmd")"
+done
+for cmd in 'gh pr create -R locked/app' 'gh -R locked/app pr merge 2' \
+  'GH_REPO=locked/app gh release create v1' 'gh api -X POST repos/locked/app/pulls' \
+  'gh api repos/team/app/issues -f title=x' 'gh issue comment 2 --repo=team/app' \
+  'cd sub && git commit -m test' 'git -C sub push origin topic' \
+  'git push ssh://git@git.example.com/me/app.git' 'GH_REPO=team/app gh pr create' \
+  'gh api --hostname git.example.com -X DELETE repos/me/app/releases/1'; do
+  assert_exit_code "$cmd" 2 "$(run_hook "$cmd" AGENT_PUBLIC_WRITE_APPROVAL='repo=locked/app repo=team/app repo=me/app')"
+done
+assert_exit_code "agent text cannot grant approval" 2 \
+  "$(run_hook 'echo approve=sample:team/app && gh pr comment 1 -R team/app')"
+printf '%s\n' 'approve=sample:team/app' >> "$policy"
+assert_exit_code "first approved write" 0 "$(run_hook 'gh pr comment 1 -R team/app')"
+assert_exit_code "same session" 0 "$(run_hook 'GH_REPO=team/app gh issue create')"
+assert_exit_code "other repo" 2 "$(run_hook 'gh issue create -R team/tools')"
+SESSION=next
+assert_exit_code "other session" 2 "$(run_hook 'gh pr comment 1 -R team/app')"
 
 echo ""
 echo "no-cross-workspace-publish.sh: $PASS passed, $FAIL failed"

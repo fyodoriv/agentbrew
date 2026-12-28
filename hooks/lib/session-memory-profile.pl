@@ -146,10 +146,13 @@ sub save_copy {
     sysopen my $out, $temp, O_WRONLY | O_CREAT | O_EXCL, 0600 or return;
     utf8::encode($text);
     my $written = print {$out} $text;
+    my $closed = close $out;
     # Memory may be turned off while the server answers. `memory disable` saves
     # the setting and then removes this folder, the temporary file included, so
     # a check between the write and the rename needs no lock.
-    unlink $temp if !(close($out) && $written && memory_enabled() && rename($temp, $copy));
+    my $enabled = memory_enabled();
+    return remove_copy() if defined $enabled && !$enabled;
+    unlink $temp if !($closed && $written && $enabled && rename($temp, $copy));
 }
 
 # The text and the time of the last good answer, unless it is too old.

@@ -71,6 +71,7 @@ import { withCodexConfigLock } from "../core/codex-config-lock.js";
 import { errorMessage } from "../core/errors.js";
 import { logSkipped } from "../core/logger.js";
 import { buildMcpmClientList, toMcpmClient } from "../core/mcp-agent-map.js";
+import { mcpmEnv } from "../mcp/mcpm-env.js";
 import type { McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 
@@ -128,13 +129,18 @@ function recordsEqual(left: Record<string, string> | undefined, right: Record<st
   return JSON.stringify(leftEntries) === JSON.stringify(rightEntries);
 }
 
-/** Compare only transport fields that mcpm persists for a server definition. */
-export function mcpServerConfigEquals(left: McpServer, right: McpServer | undefined): boolean {
+/** Normalize only the desired side so stale MCPM overrides still trigger repair. */
+export function mcpServerConfigEquals(
+  left: McpServer,
+  right: McpServer | undefined,
+  target: "mcpm" | "native" = "mcpm",
+): boolean {
   if (!right) return false;
   if ((left.url ?? "") !== (right.url ?? "")) return false;
   if (!left.url && left.command !== right.command) return false;
   if (JSON.stringify(left.args) !== JSON.stringify(right.args)) return false;
-  return recordsEqual(left.env, right.env) && recordsEqual(left.headers, right.headers);
+  const env = target === "mcpm" && !left.url ? mcpmEnv(left.env ?? {}) : left.env;
+  return recordsEqual(env, right.env) && recordsEqual(left.headers, right.headers);
 }
 
 /**
@@ -600,13 +606,9 @@ function buildMcpmNewArgs(opts: DelegateMcpNewOptions): string[] {
     if (args && args.length > 0) {
       argv.push("--args", args.join(" "));
     }
-    if (env && Object.keys(env).length > 0) {
-      argv.push(
-        "--env",
-        Object.entries(env)
-          .map(([k, v]) => `${k}=${v}`)
-          .join(","),
-      );
+    const overrides = Object.entries(mcpmEnv(env ?? {}));
+    if (overrides.length > 0) {
+      argv.push("--env", overrides.map(([k, v]) => `${k}=${v}`).join(","));
     }
   }
   return argv;

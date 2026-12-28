@@ -154,7 +154,7 @@ function publicationTargetMatches(server: McpServer, agent: AgentConfig): boolea
       .some(
         (entry) =>
           (entry.name === server.name || entry.name === `${MCPM_PREFIX}${server.name}`) &&
-          mcpServerConfigEquals(server, entry),
+          mcpServerConfigEquals(server, entry, "native"),
       );
   }
   const entries = adapter.readEntries(path, key);

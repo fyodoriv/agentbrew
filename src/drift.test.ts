@@ -97,6 +97,7 @@ import {
   collectDrift,
   formatDriftSummary,
 } from "./drift.js";
+import { isAgentDetected, isMcpServerDeployed } from "./drift-checks/mcp.js";
 import { loadManifest } from "./manifest.js";
 import { getAdapter } from "./mcp/adapters.js";
 import { validateMcpEnvVars } from "./mcp/mcp-setup.js";
@@ -1001,6 +1002,25 @@ describe("collectDrift", () => {
     expect(result.some((d) => d.type === "mcp")).toBe(true);
     expect(result.some((d) => d.type === "mcp-env-vars")).toBe(true);
     expect(result.some((d) => d.type === "skills")).toBe(true);
+  });
+});
+
+describe("machine without the program or the server (#3112)", () => {
+  function kiroState(detected: boolean) {
+    return makeState({ agents: [{ ...makeMcpAgentDef("kiro", { mcpConfig: "/tmp/mcp.json" }), detected }] });
+  }
+
+  it.each([
+    ["a detected agent that has the server", true, "fixture", true],
+    ["a server that is gone", true, "other", false],
+    ["an agent that is not detected", false, "fixture", false],
+  ])("counts a probe record only for %s", (_label, detected, name, expected) => {
+    mockLoadState.mockReturnValue(kiroState(detected));
+    mockGetAdapter.mockReturnValue({ readEntries: () => ({ fixture: {} }) } as unknown as ReturnType<
+      typeof getAdapter
+    >);
+    expect(isMcpServerDeployed("kiro", name)).toBe(expected);
+    expect(isAgentDetected("kiro")).toBe(detected);
   });
 });
 

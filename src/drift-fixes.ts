@@ -72,3 +72,11 @@ export function syncRepairs(type: DriftItem["type"]): boolean {
 export function driftFix(item: Pick<DriftItem, "type">): string {
   return DRIFT_FIXES[item.type];
 }
+
+/** Things the person added. Reported for information, never drift. */
+export const USER_ADDITION_TYPES: ReadonlySet<DriftItem["type"]> = new Set([
+  "mcp-user-added",
+  "skills-user-added",
+  "commands-user-added",
+  "statusline-user-added",
+]);

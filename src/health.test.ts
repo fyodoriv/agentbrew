@@ -83,6 +83,11 @@ vi.mock("./mcp/heal-cycle.js", () => ({
   runMcpHealCycle: vi.fn(async () => ({ initial: [], final: [], attempts: [] })),
 }));
 
+vi.mock("./mcp/health-snapshot.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./mcp/health-snapshot.js")>()),
+  checkMcpStaleDrift: vi.fn(() => []),
+}));
+
 vi.mock("./core/env-sanitize.js", () => ({
   checkEnvHygiene: vi.fn(() => []),
 }));
@@ -120,6 +125,7 @@ import { detectHosts, type OrcaHost } from "./core/hosts.js";
 import { checkClaudeDesktopMcpDrift } from "./drift-checks/claude-desktop-mcp.js";
 import { fix, healthCheck } from "./health.js";
 import { runMcpHealCycle } from "./mcp/heal-cycle.js";
+import { checkMcpStaleDrift } from "./mcp/health-snapshot.js";
 import { validateMcpEnvVars } from "./mcp/mcp-setup.js";
 import { validateAllSkills } from "./skills/validate.js";
 import { loadState } from "./state.js";
@@ -405,6 +411,18 @@ describe("healthCheck --ci mode", () => {
     await healthCheck({ autoFix: false, ci: true });
     expect(process.exitCode).toBe(0);
     expect(console.log).toHaveBeenCalledWith("drift=0 status=clean");
+  });
+
+  it("fails on a check that only sync ran before (#3112)", async () => {
+    const stale = { agent: "kiro", type: "mcp-stale" as const, detail: "fixture has had no ok probe for 2d" };
+    vi.mocked(checkMcpStaleDrift).mockReturnValueOnce([stale]);
+    mockLoadState.mockReturnValue(makeState());
+    mockExistsSync.mockReturnValue(false);
+
+    await healthCheck({ autoFix: false, ci: true });
+
+    expect(console.error).toHaveBeenCalledWith("drift=1 status=failed");
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(stale.detail));
   });
 
   it("outputs plain text and exits 1 on drift", async () => {

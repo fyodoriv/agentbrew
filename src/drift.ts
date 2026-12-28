@@ -16,6 +16,8 @@ import {
   checkMcpPermissionDrift,
   checkPlaywrightIsolatedDrift,
   checkUserAddedMcpServers,
+  isAgentDetected,
+  isMcpServerDeployed,
 } from "./drift-checks/mcp.js";
 import { checkModelsDrift } from "./drift-checks/models.js";
 import { checkRulesDrift } from "./drift-checks/rules.js";
@@ -82,17 +84,21 @@ export function formatDriftSummary(items: DriftItem[]): string {
   return parts.length > 0 ? `(${parts.join(", ")})` : "";
 }
 
-/** Collect all drift items without side effects (for API consumption). */
-export function collectDrift(): DriftItem[] {
+/**
+ * The one list of drift checks, without side effects. `sync`, `status --fix`
+ * and `status --ci` all read it, so none of them misses what another reports.
+ */
+export function collectDrift(options: { envHygiene?: DriftItem[]; unknownJobs?: string[] } = {}): DriftItem[] {
   return [
     ...checkMcpDrift(),
     ...checkMcpEnvVarsDrift(),
     ...checkBarePlaceholdersDrift(),
     ...checkCatalogPinDrift(),
     ...checkPlaywrightIsolatedDrift(),
-    ...checkMcpStaleDrift(),
+    // A probe record outlives its server and app: keep only what is still there.
+    ...checkMcpStaleDrift(undefined, undefined, isMcpServerDeployed),
     ...checkClaudeDesktopMcpDrift(),
-    ...checkEnvHygieneDrift(),
+    ...(options.envHygiene ?? checkEnvHygieneDrift()),
     ...checkMcpPermissionDrift(),
     ...checkRulesDrift(),
     ...checkSkillsDrift(),
@@ -100,13 +106,14 @@ export function collectDrift(): DriftItem[] {
     ...checkSkillsValidity(),
     ...checkCommandsDrift(),
     ...checkHooksDrift(),
-    ...checkLaunchAgentPathDrift(),
+    ...checkLaunchAgentPathDrift(options.unknownJobs),
     ...checkInstructionsDrift(),
     ...checkUserAddedMcpServers(),
     ...checkUserCreatedSkills(),
     ...checkUserCreatedCommands(),
     ...checkAgentDefsDrift(),
     ...checkModelsDrift(),
-    ...checkClaudePluginDrift(),
+    // A plugin record is no drift on a machine without Claude Code.
+    ...checkClaudePluginDrift().filter((d) => d.type !== "claude-plugin" || isAgentDetected("claude-code")),
   ];
 }

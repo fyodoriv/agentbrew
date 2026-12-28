@@ -1,34 +1,14 @@
 import chalk from "chalk";
 import { getConfigServers, getStateSources } from "./agentfile.js";
-import { checkRetiredModsDrift } from "./catalog/claude-plugin.js";
 import { installedSkillClashes } from "./catalog/skill-owners.js";
 import { builtCliRoot, checkCliBuildDrift, rebuildCli } from "./cli-build-health.js";
 import { reportFinding } from "./core/events.js";
 import { detectHosts, orcaHostCiLines, orcaHostLines } from "./core/hosts.js";
 import type { DriftItem } from "./drift.js";
-import {
-  checkAgentDefsDrift,
-  checkBarePlaceholdersDrift,
-  checkBrokenSymlinks,
-  checkCommandsDrift,
-  checkHooksDrift,
-  checkInstructionsDrift,
-  checkLaunchAgentPathDrift,
-  checkMcpDrift,
-  checkMcpEnvVarsDrift,
-  checkModelsDrift,
-  checkRulesDrift,
-  checkSkillsDrift,
-  checkSkillsValidity,
-  checkUserAddedMcpServers,
-  checkUserCreatedCommands,
-  checkUserCreatedSkills,
-  formatDriftSummary,
-} from "./drift.js";
-import { checkClaudeDesktopMcpDrift } from "./drift-checks/claude-desktop-mcp.js";
+import { collectDrift, formatDriftSummary } from "./drift.js";
 import { classifyEnvHygiene } from "./drift-checks/env.js";
 import { checkUserStatusLine } from "./drift-checks/statusline.js";
-import { driftFix } from "./drift-fixes.js";
+import { AUTO_FIXABLE_TYPES, driftFix, USER_ADDITION_TYPES } from "./drift-fixes.js";
 import { outdatedPinsInUnmanagedAgents } from "./mcp/catalog-pin-sweep.js";
 import { findOrcaMcpDuplicates, orcaMcpWarningLines } from "./mcp/orca-ownership.js";
 import { fix } from "./repair.js";
@@ -203,6 +183,7 @@ interface DriftSections {
   skillValidity: DriftItem[];
   cliBuildDrift: DriftItem[];
   retiredModsDrift: DriftItem[];
+  attentionDrift: DriftItem[];
   userAddedDrift: DriftItem[];
   allDrift: DriftItem[];
 }
@@ -266,6 +247,7 @@ async function displayInteractiveDrift(sections: DriftSections, autoFix: boolean
     skillValidity,
     cliBuildDrift,
     retiredModsDrift,
+    attentionDrift,
     userAddedDrift,
     allDrift,
   } = sections;
@@ -306,6 +288,7 @@ async function displayInteractiveDrift(sections: DriftSections, autoFix: boolean
   printSkillValiditySection(skillValidity);
   printCliBuildDriftSection(cliBuildDrift);
   printWarningSection("Retired Claude Code mods", retiredModsDrift, false);
+  printWarningSection("Needs attention", attentionDrift, true);
 
   // Show user-added items (informational — never auto-repaired, never counted as drift)
   printUserAdditionsSection(userAddedDrift, verbose);
@@ -358,61 +341,35 @@ export async function healthCheck(options?: {
     });
   }
 
-  const mcpDrift = checkMcpDrift();
-  const mcpEnvDrift = checkMcpEnvVarsDrift();
-  const mcpBarePlaceholdersDrift = checkBarePlaceholdersDrift();
   // Session vars set by the calling agent are warnings; shell-startup exports stay drift (#348).
-  const { drift: envHygieneDrift, sessionWarnings } = classifyEnvHygiene({
+  const { drift: envHygiene, sessionWarnings } = classifyEnvHygiene({
     ignoreSessionEnv: options?.ignoreSessionEnv,
   });
-  const desktopMcpDrift = checkClaudeDesktopMcpDrift();
-  const rulesDrift = checkRulesDrift();
-  const skillsDrift = checkSkillsDrift();
-  const brokenSymlinks = checkBrokenSymlinks();
-  const skillValidity = checkSkillsValidity();
-  const commandsDrift = checkCommandsDrift();
-  const hooksDrift = checkHooksDrift();
-  const launchagentDrift = checkLaunchAgentPathDrift();
-  const instructionsDrift = checkInstructionsDrift();
-  const userAddedMcp = checkUserAddedMcpServers();
-  const userCreatedSkills = checkUserCreatedSkills();
-  const userCreatedCommands = checkUserCreatedCommands();
-  const agentDefsDrift = checkAgentDefsDrift();
-  const modelsDrift = checkModelsDrift();
-  const retiredModsDrift = checkRetiredModsDrift();
+  const found = [...collectDrift({ envHygiene }), ...checkUserStatusLine()];
   let cliBuildDrift = checkCliBuildDrift();
   const cliRoot = builtCliRoot();
   if (autoFix && cliBuildDrift.length > 0 && cliRoot && rebuildCli(cliRoot)) {
     cliBuildDrift = checkCliBuildDrift();
   }
-  // Sync drift = auto-fixable via `agentbrew sync`; skill-validity and env var drift = needs manual action
-  const syncDrift = [
-    ...mcpDrift,
-    ...mcpBarePlaceholdersDrift,
-    ...rulesDrift,
-    ...skillsDrift,
-    ...brokenSymlinks,
-    ...commandsDrift.filter((item) => item.type !== "commands-merge"),
-    ...hooksDrift,
-    ...launchagentDrift,
-    ...instructionsDrift,
-    ...agentDefsDrift,
-    ...modelsDrift,
-  ];
   // User-added items are informational — never auto-repaired, never counted as drift.
   // They surface in their own `User additions` section in the human-readable output
   // and as a separate `userAdditions` field in JSON/CI modes.
-  const userAddedDrift = [...userAddedMcp, ...userCreatedSkills, ...userCreatedCommands, ...checkUserStatusLine()];
-  const allDrift = [
-    ...syncDrift,
-    ...commandsDrift.filter((item) => item.type === "commands-merge"),
-    ...skillValidity,
-    ...mcpEnvDrift,
-    ...envHygieneDrift,
-    ...desktopMcpDrift,
-    ...cliBuildDrift,
-    ...retiredModsDrift,
-  ];
+  const userAddedDrift = found.filter((item) => USER_ADDITION_TYPES.has(item.type));
+  const drift = found.filter((item) => !USER_ADDITION_TYPES.has(item.type));
+  // Sync drift is what `agentbrew sync` can repair. The rest needs the person.
+  const isSyncDrift = (item: DriftItem) => AUTO_FIXABLE_TYPES.has(item.type) || item.type === "memory-launchagent";
+  const syncDrift = drift.filter(isSyncDrift);
+  const manualDrift = drift.filter((item) => !isSyncDrift(item));
+  const allDrift = [...syncDrift, ...manualDrift, ...cliBuildDrift];
+  const ofType = (type: DriftItem["type"]) => manualDrift.filter((item) => item.type === type);
+  const ownSection = new Set<DriftItem["type"]>([
+    "mcp-env-vars",
+    "env-hygiene",
+    "claude-desktop-mcp",
+    "commands-merge",
+    "skill-validity",
+    "retired-mod",
+  ]);
 
   if (options?.json) {
     outputHealthJson(state, allDrift, userAddedDrift);
@@ -433,12 +390,13 @@ export async function healthCheck(options?: {
   await displayInteractiveDrift(
     {
       syncDrift,
-      mcpEnvDrift,
-      envHygieneDrift,
-      desktopMcpDrift,
-      skillValidity,
+      mcpEnvDrift: ofType("mcp-env-vars"),
+      envHygieneDrift: ofType("env-hygiene"),
+      desktopMcpDrift: ofType("claude-desktop-mcp"),
+      skillValidity: ofType("skill-validity"),
       cliBuildDrift,
-      retiredModsDrift,
+      retiredModsDrift: ofType("retired-mod"),
+      attentionDrift: manualDrift.filter((item) => !ownSection.has(item.type)),
       userAddedDrift,
       allDrift,
     },

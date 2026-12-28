@@ -99,7 +99,7 @@ vi.mock("./drift.js", () => ({
   checkModelsDrift: vi.fn(() => []),
   checkSkillsValidity: vi.fn(() => []),
   checkMcpEnvVarsDrift: vi.fn(() => []),
-  collectDrift: vi.fn(() => []),
+  collectDrift: vi.fn(),
   formatDriftSummary: vi.fn(() => "(summary)"),
 }));
 
@@ -196,6 +196,20 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   mockGetLogDir.mockReturnValue("/tmp/agentbrew-logs");
   mockDedupeSharedRulesFile.mockReturnValue({ content: "# Rules\n", removedCount: 0, removed: [] });
+  // The repair reads one list. Compose it from the single checks, so a test can set any one of them.
+  mockCollectDrift.mockImplementation((options) => [
+    ...checkMcpDrift(),
+    ...checkMcpPermissionDrift(),
+    ...checkRulesDrift(),
+    ...checkSkillsDrift(),
+    ...checkBrokenSymlinks(),
+    ...checkCommandsDrift(),
+    ...checkInstructionsDrift(),
+    ...checkHooksDrift(),
+    ...checkLaunchAgentPathDrift(options?.unknownJobs),
+    ...checkAgentDefsDrift(),
+    ...checkModelsDrift(),
+  ]);
 });
 
 describe("fix", () => {
@@ -303,15 +317,26 @@ describe("fix", () => {
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("/fixture/mcp.json"));
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("/fixture/settings.json"));
     const [collector, selected] = vi.mocked(saveSyncErrors).mock.calls[0] ?? [];
-    expect(collector?.errors.map((error) => error.module)).toEqual(["mcp", "models"]);
+    expect(collector?.errors.map((error) => (error as { module?: string }).module)).toEqual(["mcp", "models"]);
     expect(selected).toEqual(expect.arrayContaining(["mcp", "rules", "skills", "models"]));
     expect(recordEvent).toHaveBeenCalledWith(expect.objectContaining({ event: "repair", ok: false }));
     expect(process.exitCode).toBe(1);
   });
 
+  it("does not call drift fixed when the pass leaves it (#3112)", async () => {
+    const pin = { agent: "kiro", type: "mcp-catalog-pin", detail: "fixture pin is old" } as const;
+    mockLoadState.mockReturnValue(makeState() as never);
+    mockCollectDrift.mockReturnValueOnce([pin]).mockReturnValueOnce([pin]);
+
+    await fix();
+
+    expect(mockSaveRepairLog).toHaveBeenCalledWith([]);
+    expect(process.exitCode).toBe(1);
+  });
+
   it("records one content-free repair event with the drift counts", async () => {
     mockLoadState.mockReturnValue(makeState() as never);
-    mockCollectDrift.mockReturnValue([
+    mockCollectDrift.mockReturnValueOnce([
       { agent: "kiro", type: "mcp", detail: "missing server: a" },
       { agent: "kiro", type: "rules", detail: "no managed section" },
     ]);
@@ -334,7 +359,7 @@ describe("fix", () => {
 
   it("a repair that clears 2 drift items records 10 estimated seconds saved", async () => {
     mockLoadState.mockReturnValue(makeState() as never);
-    mockCollectDrift.mockReturnValue([
+    mockCollectDrift.mockReturnValueOnce([
       { agent: "kiro", type: "mcp", detail: "missing server: a" },
       { agent: "kiro", type: "rules", detail: "no managed section" },
     ]);
@@ -628,7 +653,7 @@ describe("fix", () => {
   it("logs repaired drift when some issues are fixed", async () => {
     mockLoadState.mockReturnValue(makeState());
     // Before: 2 issues. After: 1 remains. So 1 was repaired.
-    mockCollectDrift.mockReturnValue([
+    mockCollectDrift.mockReturnValueOnce([
       { agent: "amp", type: "mcp", detail: "missing server: foo" },
       { agent: "claude-code", type: "rules", detail: "stale section" },
     ]);
@@ -647,7 +672,7 @@ describe("fix", () => {
     // and survive every repair loop. See the User additions display path in
     // health.ts and AUTO_FIXABLE_TYPES in repair.ts.
     mockLoadState.mockReturnValue(makeState());
-    mockCollectDrift.mockReturnValue([
+    mockCollectDrift.mockReturnValueOnce([
       { agent: "claude-code", type: "skills-user-added", detail: "user-created skill: my-custom" },
       { agent: "amp", type: "commands-user-added", detail: "user-created command: my-cmd.md" },
       { agent: "warp", type: "mcp-user-added", detail: "user-added server: my-proxy" },
@@ -674,7 +699,7 @@ describe("fix", () => {
   it("only auto-fixable drift types count toward the Fixed N issue(s) line", async () => {
     mockLoadState.mockReturnValue(makeState());
     // Before: 1 real drift + 2 user-added items = 3 total collected
-    mockCollectDrift.mockReturnValue([
+    mockCollectDrift.mockReturnValueOnce([
       { agent: "amp", type: "mcp", detail: "missing server: foo" },
       { agent: "claude-code", type: "skills-user-added", detail: "user-created skill: my-skill" },
       { agent: "amp", type: "commands-user-added", detail: "user-created command: my.md" },
@@ -746,7 +771,7 @@ describe("fix", () => {
         type: testCase.name as never,
         detail: testCase.detail,
       };
-      mockCollectDrift.mockReturnValue([persistentItem]);
+      mockCollectDrift.mockReturnValueOnce([persistentItem]);
       testCase.mockFn().mockReturnValue([persistentItem]);
 
       await fix();

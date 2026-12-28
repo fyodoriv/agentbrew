@@ -12,21 +12,7 @@ import { recordEvent } from "./core/events.js";
 import { repairGain } from "./core/gains.js";
 import { logSkipped } from "./core/logger.js";
 import type { DriftItem } from "./drift.js";
-import {
-  checkAgentDefsDrift,
-  checkBarePlaceholdersDrift,
-  checkBrokenSymlinks,
-  checkCommandsDrift,
-  checkHooksDrift,
-  checkInstructionsDrift,
-  checkMcpDrift,
-  checkMcpPermissionDrift,
-  checkModelsDrift,
-  checkRulesDrift,
-  checkSkillsDrift,
-  collectDrift,
-  formatDriftSummary,
-} from "./drift.js";
+import { collectDrift, formatDriftSummary } from "./drift.js";
 import { checkLaunchAgentPathDrift } from "./drift-checks/launchagent-path.js";
 import { AUTO_FIXABLE_TYPES, driftFix } from "./drift-fixes.js";
 import { runMcpHealCycle } from "./mcp/heal-cycle.js";
@@ -270,46 +256,19 @@ async function runFix(started: number): Promise<void> {
     saveSyncErrors(repairErrors, steps);
   }
 
-  // Re-check only auto-fixable drift types (skill-validity requires manual fixes).
-  // Every check that contributes to `driftBefore` (via `collectDrift`) and is in
-  // `AUTO_FIXABLE_TYPES` must also appear here — otherwise the diff between
-  // `driftBefore` and `remainingItems` falsely classifies the drift as "fixed"
-  // even though sync didn't actually clear it. The mcp-permissions / hooks /
-  // agents history: each was missing here at one point, so every `status --fix`
-  // run reported "Fixed N issue(s)" for those types indefinitely.
-  const mcpDrift = checkMcpDrift();
-  const mcpBarePlaceholdersDrift = checkBarePlaceholdersDrift();
-  const mcpPermissionsDrift = checkMcpPermissionDrift().filter((item) => item.type === "mcp-permissions");
-  const rulesDrift = checkRulesDrift();
-  const skillsDrift = checkSkillsDrift();
-  const brokenSymlinks = checkBrokenSymlinks();
-  const commandsDrift = checkCommandsDrift();
-  const instructionsDrift = checkInstructionsDrift();
-  const hooksDrift = checkHooksDrift();
+  // Re-check with the same list as `driftBefore`. A second list here once called
+  // the drift it left out "fixed" on every run.
   const unknownJobs: string[] = [];
-  const launchagentDrift = checkLaunchAgentPathDrift(unknownJobs);
-  const agentsDrift = checkAgentDefsDrift();
-  const modelsDrift = checkModelsDrift();
-  const remainingItems = [
-    ...mcpDrift,
-    ...mcpBarePlaceholdersDrift,
-    ...mcpPermissionsDrift,
-    ...rulesDrift,
-    ...skillsDrift,
-    ...brokenSymlinks,
-    ...commandsDrift,
-    ...instructionsDrift,
-    ...hooksDrift,
-    ...launchagentDrift,
-    ...agentsDrift,
-    ...modelsDrift,
-  ];
+  const remainingItems = collectDrift({ unknownJobs }).filter(
+    // Not repairable by sync, but the person must still hear of these two.
+    (d) => AUTO_FIXABLE_TYPES.has(d.type) || d.type === "commands-merge" || d.type === "memory-launchagent",
+  );
 
   // Log what was repaired (drift that existed before but not after)
   const remainingKeys = new Set(remainingItems.map((d) => `${d.agent}:${d.type}:${d.detail}`));
   // A job that did not load is not fixed, although its rewritten plist passes the drift check.
   unloaded.push(
-    ...launchagentDrift.filter((d) => d.detail.includes(": the job is not loaded")).map((d) => d.detail.split(": ")[0]),
+    ...remainingItems.filter((d) => d.detail.includes(": the job is not loaded")).map((d) => d.detail.split(": ")[0]),
   );
   const { repairedDrift, unverified } = verifiedRepairs(driftBefore, remainingKeys, unloaded, unknownJobs);
   const repaired: RepairAction[] = repairedDrift.map((d) => ({ type: d.type, agent: d.agent, detail: d.detail }));

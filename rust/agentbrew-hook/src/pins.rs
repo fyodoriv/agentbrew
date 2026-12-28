@@ -94,7 +94,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/goal-judge-hosted.py", 0xd18eebcb3ecab47b),
     ("lib/goal-judge-hosted.sh", 0x5e8593740fdce117),
     ("lib/goal-judge-path.awk", 0x902e6514f2aa4e2e),
-    ("lib/goal-judge-prompt.sh", 0x0f1d1c3ee83d521b),
+    ("lib/goal-judge-prompt.sh", 0x263c4bd1d1dba58f),
     ("lib/goal-judge-verdicts.jq", 0x85fcf5ebb900cb24),
     ("lib/goal-overseer-prompt.sh", 0xa6b2cbeb2c8ac216),
     ("lib/goal-state.sh", 0xe05351d40f06d9f7),

@@ -526,6 +526,29 @@ describe("syncMcpServers", () => {
     expect(configFiles[path]).toBe(before.replace("/old", "/new"));
   });
 
+  it("keeps a Codex URL that a person changed, despite an older header receipt", async () => {
+    const path = expandHome("~/.codex/config.toml");
+    const before = '[mcp_servers.remote]\nurl = "https://example.com/person"\n';
+    configFiles[path] = before;
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [makeServer({ name: "remote", url: "https://example.com/new" })],
+      catalogVersion: "0.1.0",
+    };
+    const manifest: Manifest = {
+      hashes: {},
+      mcpEntryOwners: { "codex/remote": entryRecord({ url: "https://example.com/old" }) },
+      codexMcpHeaders: { [path]: { remote: { bearer_token_env_var: "older-receipt" } } },
+    };
+
+    await syncMcpServers({ quiet: true }, { ...createTestContext(state), manifest });
+
+    expect(configFiles[path]).toBe(before);
+  });
+
   it.each(["failed manifest save", "rollback"])("retires owned Codex headers after %s", async (scenario) => {
     const server = makeServer({
       name: "remote",
@@ -810,7 +833,11 @@ describe("syncMcpServers no-prune: removal paths outside the per-client diff", (
       "/claude_desktop_config.json",
       { mcpServers: { figma, "test-server": stdio } },
       { prune },
-      { hashes: {}, mcpEntryOwners: { "claude-desktop/figma": entryRecord(figma) } },
+      {
+        hashes: {},
+        managedMcpServers: ["figma"],
+        mcpEntryOwners: { "claude-desktop/figma": entryRecord(figma) },
+      },
     );
 
     const servers = after.mcpServers as Record<string, unknown>;

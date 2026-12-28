@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestContext } from "../core/context.js";
-import { loadManifest, type Manifest, saveManifest } from "../manifest.js";
+import { contentHash, loadManifest, type Manifest, saveManifest } from "../manifest.js";
 import { makeMcpAgentDef } from "../test-utils/mcp-fixtures.js";
 import type { AgentBrewState, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
@@ -18,6 +18,7 @@ vi.mock("./mcp-delegate.js", async (original) => ({
 }));
 vi.mock("../import.js", () => ({ discoverUnmanagedServers: vi.fn(() => []) }));
 
+import { launchOf } from "./mcp-ownership.js";
 import { syncMcpServers } from "./mcp-sync.js";
 
 const CONFIG = expandHome("~/.kiro/settings/mcp.json");
@@ -102,6 +103,21 @@ describe("entries that agentbrew wrote", () => {
     writeConfig({ notes: mine });
     expect(await sync([moved], manifest, true)).toEqual([expect.stringContaining('MCP "notes"')]);
     expect(readConfig().notes).toEqual(mine);
+  });
+
+  it("stay after a person adds a value, even when the launch receipt still matches", async () => {
+    const manifest: Manifest = { hashes: {} };
+    await sync([server("notes")], manifest);
+    const written = readConfig().notes as Record<string, unknown>;
+    manifest.directMcpLaunches = { "kiro/notes": contentHash(launchOf(written)) };
+    const changed = { ...written, env: { MODE: "mine" } };
+    writeConfig({ notes: changed });
+
+    await sync([{ ...server("notes"), env: { MODE: "theirs" } }], manifest);
+    expect(readConfig().notes).toEqual(changed);
+
+    await sync([server("other")], manifest, true);
+    expect(readConfig().notes).toEqual(changed);
   });
 
   it("are removed by prune when no longer wanted", async () => {

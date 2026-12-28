@@ -493,7 +493,7 @@ function keepOrRemoveAgentfileRuleBlock(block: string[], seen: Set<string>, kept
  * Only exact repeats are removed, and only within these generated blocks, so
  * no directive is lost and hand-written sections are untouched.
  */
-function dedupeAgentfileRulesBlocks(content: string): { content: string; removed: string[] } {
+export function dedupeAgentfileRulesBlocks(content: string): { content: string; removed: string[] } {
   const lines = content.split("\n");
   const kept: string[] = [];
   const removed: string[] = [];

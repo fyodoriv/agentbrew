@@ -1479,6 +1479,7 @@ describe("status Orca host", () => {
       expect(output).toContain("Codex home (system) /home/user/.codex");
       expect(output).toContain("Codex home (Orca) /home/user/Library/Application Support/orca/codex-runtime-home/home");
       expect(output).not.toContain("Duplicate server names:");
+      expect(output).not.toContain("validate bot-tools.json");
     }
   });
 

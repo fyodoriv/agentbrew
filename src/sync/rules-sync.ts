@@ -403,12 +403,7 @@ export async function syncRules(options?: SyncOptions, ctx?: Partial<Context>): 
   const state = ctx?.state?.require({ quiet }) ?? requireState({ quiet });
   if (!state) return;
 
-  // `applyAgentfile` runs earlier in the same sync and re-emits every source's
-  // rule list, so the house rules every repo declares — commit convention,
-  // test-before-commit — land in shared-rules once per Agentfile. Deduping here
-  // rather than only in `status --fix` is what makes the saving stick: without
-  // it sync deploys the duplicates to every agent and the next drift check
-  // reports the file dirty again, on every run.
+  // Older shared files can still contain duplicates before any Agentfile is applied.
   const save = (next: AgentBrewState) => {
     if (ctx?.state) ctx.state.save(next);
     else saveState(next);

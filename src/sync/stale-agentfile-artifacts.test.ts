@@ -53,6 +53,28 @@ describe("stale Agentfile ownership", () => {
     expect(result.content).toContain("owner prose");
   });
 
+  it("keeps a duplicate-only owner across cleanup and restores its rule when the first checkout disappears", () => {
+    const rule = "Run tests first.";
+    const state = defaultState();
+    const left = join(homedir(), "left");
+    const right = join(homedir(), "right");
+    for (const dir of [left, right]) {
+      mkdirSync(dir);
+      writeFileSync(join(dir, "Agentfile.yaml"), `rules: ${rule}\n`);
+    }
+    saveState(state);
+    const apply = (dir: string) =>
+      applyAgentfile(relative(process.cwd(), dir), { quiet: true, includeSkillInstallReport: false });
+    apply(left);
+    apply(right);
+    expect(cleanupStaleAgentfileArtifacts({ dryRun: false }).changed).toBe(false);
+    expect(apply(right)?.rulesUpdated).toBe(false);
+    rmSync(left, { recursive: true });
+    const result = cleanupStaleAgentfileArtifacts({ dryRun: false });
+    expect(result.content).toContain(block("right", rule));
+    expect(cleanupStaleAgentfileArtifacts({ dryRun: false }).changed).toBe(false);
+  });
+
   it("keeps a shared pack while any recorded owner checkout exists", () => {
     const live = join(homedir(), "shared-live");
     mkdirSync(live);

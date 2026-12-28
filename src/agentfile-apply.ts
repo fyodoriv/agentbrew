@@ -27,7 +27,7 @@ import { MEMORY_MANAGED_SERVER_NAME } from "./memory/constants.js";
 import { ensureMemoryMcpServer, mergeMemoryPackPaths } from "./memory/enable.js";
 import { resolveMemoryPackPaths } from "./memory/pack-paths.js";
 import { SHARED_RULES_PATH } from "./paths.js";
-import { stripRulesDuplicatingExisting } from "./rules-hygiene.js";
+import { dedupeAgentfileRulesBlocks, stripRulesDuplicatingExisting } from "./rules-hygiene.js";
 import { offSkillKeys } from "./skills-off.js";
 import {
   backsHandInstalledSkill,
@@ -36,7 +36,12 @@ import {
 } from "./source-skill-prune.js";
 import { loadState, saveState } from "./state.js";
 import { indexOfMarkerAtLineStart } from "./sync/marker-utils.js";
-import { hashAgentfileRuleBody, recordMemoryPackOwners } from "./sync/stale-agentfile-artifacts.js";
+import {
+  hashAgentfileRuleBody,
+  reapplyRuleOwners,
+  recordMemoryPackOwners,
+  ruleHashes,
+} from "./sync/stale-agentfile-artifacts.js";
 import type { AgentBrewState, ManagedHook, McpServer } from "./types.js";
 import { ICON_SUCCESS } from "./ui/output.js";
 import { expandHome } from "./utils.js";
@@ -340,6 +345,12 @@ export function mergeRulesIntoSharedContent(
   rulesContent: string,
   sourceId: string,
 ): { content: string; changed: boolean } {
+  const merged = dedupeAgentfileRulesBlocks(replaceRuleBlock(existing, rulesContent, sourceId));
+  const content = merged.removed.length ? `${merged.content.trimEnd()}\n` : merged.content;
+  return { content, changed: content !== existing };
+}
+
+function replaceRuleBlock(existing: string, rulesContent: string, sourceId: string): string {
   const open = `<!-- agentfile-rules: ${sourceId} -->`;
   const close = `<!-- /agentfile-rules: ${sourceId} -->`;
   const body = stripRulesDuplicatingExisting(existing, rulesContent, { excludeSourceId: sourceId });
@@ -350,26 +361,26 @@ export function mergeRulesIntoSharedContent(
   // Nothing left to add (no rules, or every rule already exists elsewhere):
   // drop this source's block instead of writing an empty one.
   if (body === "") {
-    if (!hasBlock) return { content: existing, changed: false };
+    if (!hasBlock) return existing;
     const after = existing.slice(closeIdx + close.length).replace(/^\n/, "");
-    return { content: `${existing.slice(0, openIdx)}${after}`, changed: true };
+    return `${existing.slice(0, openIdx)}${after}`;
   }
   if (hasBlock) {
     const current = existing.slice(openIdx + open.length, closeIdx).trim();
-    if (current === body) return { content: existing, changed: false };
+    if (current === body) return existing;
     const before = existing.slice(0, openIdx);
     const after = existing.slice(closeIdx + close.length);
-    return { content: `${before}${open}\n${body}\n${close}${after}`, changed: true };
+    return `${before}${open}\n${body}\n${close}${after}`;
   }
 
   const occurrence = findUnmanagedOccurrence(existing, body);
   if (occurrence !== -1) {
     const before = existing.slice(0, occurrence);
     const after = existing.slice(occurrence + body.length);
-    return { content: `${before}${open}\n${body}\n${close}${after}`, changed: true };
+    return `${before}${open}\n${body}\n${close}${after}`;
   }
 
-  return { content: insertAgentfileRulesBlock(existing, open, body, close), changed: true };
+  return insertAgentfileRulesBlock(existing, open, body, close);
 }
 
 /** The rule text of a `rules:` value. `missing` names a rules file that is not there. */
@@ -400,15 +411,14 @@ function mergeAgentfileRules(
 
   const rulesPath = expandHome(SHARED_RULES_PATH);
   const existing = existsSync(rulesPath) ? readFileSync(rulesPath, "utf-8") : "";
-  const { content, changed } = mergeRulesIntoSharedContent(existing, rulesContent, agentfileRulesSourceId(baseDir));
   const id = agentfileRulesSourceId(baseDir);
-  if (content.includes(`<!-- agentfile-rules: ${id} -->`)) {
+  const merged = mergeRulesIntoSharedContent(existing, rulesContent, id);
+  const content = merged.changed ? reapplyRuleOwners(state, existing, merged.content, id) : existing;
+  if (rulesContent) {
     state.agentfileRuleOwners = { ...state.agentfileRuleOwners, [id]: resolve(baseDir) };
-    const bodyStart = content.indexOf(`<!-- agentfile-rules: ${id} -->`) + `<!-- agentfile-rules: ${id} -->`.length;
-    const bodyEnd = content.indexOf(`<!-- /agentfile-rules: ${id} -->`, bodyStart);
     state.agentfileRuleHashes = {
       ...state.agentfileRuleHashes,
-      [id]: hashAgentfileRuleBody(content.slice(bodyStart, bodyEnd)),
+      [id]: ruleHashes(content).get(id) ?? hashAgentfileRuleBody(""),
     };
     const isFile = directoryOrPath.endsWith(".yaml") || directoryOrPath.endsWith(".yml");
     const file = resolve(isFile ? directoryOrPath : standardAgentfilePath(directoryOrPath));
@@ -417,7 +427,7 @@ function mergeAgentfileRules(
   } else {
     delete state.agentfileRuleSources?.[id];
   }
-  if (!changed) return false;
+  if (content === existing) return false;
   if (dryRun) return true;
 
   writeFileAtomicSync(rulesPath, content, "utf-8");

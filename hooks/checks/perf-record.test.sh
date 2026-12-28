@@ -25,7 +25,15 @@ check() { # $1 label, $2 condition result (0 = pass)
   fi
 }
 
-log_file() { ls "$XDG_STATE_HOME"/agentbrew/perf/*.jsonl 2>/dev/null | head -1; }
+log_file() {
+  local file
+  for file in "$XDG_STATE_HOME"/agentbrew/perf/*.jsonl; do
+    [ -f "$file" ] || continue
+    printf '%s\n' "$file"
+    return 0
+  done
+  return 1
+}
 last_row() { tail -1 "$(log_file)"; }
 run_hook() { printf '%s' "$1" | /bin/bash "$SCRIPT" >"$TMP/out" 2>&1; echo $?; }
 bash_payload() { # $1 command
@@ -50,7 +58,7 @@ check "Test 1a (exit 0)" "$([ "$RC" = 0 ] && echo 0 || echo 1)"
 check "Test 1b (prints nothing)" "$([ ! -s "$TMP/out" ] && echo 0 || echo 1)"
 ROW="$(last_row)"
 check "Test 1c (row fields: $ROW)" "$(printf '%s' "$ROW" | jq -e '.project=="myrepo" and .tool=="Bash" and .ms==1163 and .ok==true and .key=="sleep 1" and .id=="toolu_redacted" and .agent==null and .sid=="11111111-2222-3333-4444-555555555555" and (.ts|test("^[0-9]{4}-"))' >/dev/null && echo 0 || echo 1)"
-check "Test 1d (file named YYYY-MM.jsonl)" "$(basename "$(log_file)" | grep -Eq '^[0-9]{4}-[0-9]{2}\.jsonl$' && echo 0 || echo 1)"
+check "Test 1d (file named YYYY-MM.jsonl)" "$(grep -Eq '^[0-9]{4}-[0-9]{2}\.jsonl$' <<<"$(basename "$(log_file)")" && echo 0 || echo 1)"
 
 # Test 2: PostToolUseFailure in a linked worktree → ok false, project = main repo.
 run_hook "$POST_TOOL_FAILURE" >/dev/null
@@ -158,9 +166,26 @@ run_hook "$(bash_payload "heavy-run make check")" >/dev/null
 check "heavy-run make check key" "$(last_row | jq -e '.key=="make check"' >/dev/null && echo 0 || echo 1)"
 run_hook "$(bash_payload "GH_TOKEN=$TOKEN env -u UNUSED time /fixture/private/bin/heavy-run npm run verify --token=$TOKEN /fixture/private/payload.txt")" >/dev/null
 check "nested heavy-run preserves safe key" "$(last_row | jq -e '.key=="npm run verify"' >/dev/null && echo 0 || echo 1)"
-check "wrapped secret and raw path absent" "$(last_row | grep -Eq "$TOKEN|/fixture/private|payload.txt" && echo 1 || echo 0)"
+check "wrapped secret and raw path absent" "$(grep -Eq "$TOKEN|/fixture/private|payload.txt" <<<"$(last_row)" && echo 1 || echo 0)"
 run_hook "$(bash_payload "not-heavy-run npm run verify")" >/dev/null
 check "lookalike wrapper is not stripped" "$(last_row | jq -e '.key=="not-heavy-run npm"' >/dev/null && echo 0 || echo 1)"
+
+# A lint key should only include time from a direct lint call.
+lint_key() {
+  run_hook "$(bash_payload "$1")" >/dev/null
+  check "$1 → $2" "$(last_row | jq -e --arg key "$2" '.key==$key and .ms==5' >/dev/null && echo 0 || echo 1)"
+}
+lint_key "npx biome check src" "npx biome"
+lint_key "cd src && npm run lint:changed | tail" "npm run lint:changed"
+lint_key "npx biome check src && npm run lint:changed" "compound npx biome"
+lint_key "npm run lint:changed; npx vitest run" "compound npm run lint:changed"
+lint_key "heavy-run npm run lint:changed" "heavy-run npm run lint:changed"
+lint_key "env -u UNUSED /bin/heavy-run --no-pause npx biome check src" "heavy-run npx biome"
+lint_key "heavy-run npx biome check src && npm test" "compound npx biome"
+lint_key "npx biome check heavy-run" "npx biome"
+lint_key "heavy-run --status" "heavy-run --status"
+lint_key "npm run lint:changed && sleep 1" "compound npm run lint:changed"
+lint_key "for f in src; do npx biome check src; done" "for npx biome"
 
 # Count only the hook's helpers. Forward to real tools so row checks still run.
 mkdir "$TMP/bin"

@@ -20,6 +20,46 @@ fn number(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
+// Select a command head without interpreting quoted text or heredoc data.
+fn command_words(command: &str) -> Vec<&str> {
+    let mut start = 0;
+    let mut quote = None;
+    let mut chars = command.char_indices();
+    let mut heredoc = false;
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' if quote != Some('\'') => {
+                chars.next();
+            }
+            _ if quote == Some(c) => quote = None,
+            _ if quote.is_some() => {}
+            '\'' | '"' => quote = Some(c),
+            '<' if command[i..].starts_with("<<") => heredoc = true,
+            '|' | ';' | '\n' | '&' if c != '&' || command[i..].starts_with("&&") => {
+                let part = &command[start..i];
+                let mut words = part.split_whitespace();
+                if matches!(
+                    (words.next(), words.next()),
+                    (Some("gh"), Some("api" | "pr"))
+                        | (Some("git"), Some("branch"))
+                        | (Some("record" | "scripts/record" | "./scripts/record"), _)
+                ) {
+                    return part.split_whitespace().collect();
+                }
+                if c == '\n' && heredoc {
+                    return Vec::new();
+                }
+                if c == '&' {
+                    chars.next();
+                }
+                start = i + if c == '&' { 2 } else { 1 };
+            }
+            _ => {}
+        }
+    }
+    command[start..].split_whitespace().collect()
+}
+
 fn targets(questions: &Value, bare: bool) -> Vec<String> {
     let mut found = Vec::new();
     if let Value::Array(items) = questions {
@@ -95,8 +135,12 @@ impl Ledger {
     }
 
     fn api(&mut self, args: &[&str], result: &Value) {
-        let Some(path) = args.iter().find(|s| s.trim_start_matches('/').starts_with("repos/")) else { return };
-        let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+        let Some(path) =
+            args.iter().map(|s| s.trim_matches(['\'', '"']).trim_start_matches('/')).find(|s| s.starts_with("repos/"))
+        else {
+            return;
+        };
+        let parts: Vec<_> = path.split('/').collect();
         if let ["repos", _, _, "pulls", pr] = parts.as_slice() {
             self.probes.insert(format!("pr {pr}"), status(field(result, "state"), false));
             return;
@@ -148,16 +192,8 @@ impl Ledger {
                 self.review(repo, pr, id(input, "reviewId"), method, result);
             }
         } else if name == "Bash" {
-            let cmd = field(input, "command");
-            // Allow a trailing formatter and input pipes. Leave 2>&1 intact.
-            let cmd = cmd.trim().trim_end_matches(';').rsplit("&&").next().unwrap_or_default();
-            let mut parts = cmd.rsplit(['|', ';', '\n']).map(str::trim).filter(|s| !s.is_empty());
-            let Some(mut cmd) = parts.next() else { return };
-            if cmd == "cat" || cmd.starts_with("jq ") {
-                let Some(source) = parts.next() else { return };
-                cmd = source;
-            }
-            let args: Vec<_> = cmd.split_whitespace().collect();
+            let cmd = field(input, "command").replace("\\\n", "");
+            let args = command_words(&cmd);
             let (target, state) = match args.as_slice() {
                 ["gh", "api", args @ ..] if !error => return self.api(args, result),
                 ["gh", "pr", "view", target, ..] => {
@@ -233,7 +269,10 @@ impl Ledger {
         }
         if let Some(wanted) = wanted {
             let reason = wanted.iter().find_map(|target| match self.probes.get(target) {
-                None => Some(format!("Check {target} live this turn before asking.")),
+                None => Some(match target.strip_prefix("pr ") {
+                    Some(n) => format!("Run gh pr view {n} --json state before asking about PR #{n}."),
+                    None => format!("Check {target} live this turn before asking."),
+                }),
                 Some(Status::Gone) => Some(format!("Skip this question. The probe shows {target} is gone.")),
                 _ => None,
             })?;

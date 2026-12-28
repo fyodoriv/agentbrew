@@ -1733,7 +1733,8 @@ the call and result. The hooks never execute a probe.
 The warning repeats only when the turn, target or reason changes. Stop
 blocks once for the same set of pending reviews across turns. Verify that
 the review is still pending before asking. Each check creates an empty
-marker under its state directory. Missing session data, unreadable transcripts
+marker under its state directory. When it writes a marker, it removes empty
+`.asked` files older than a week. Missing session data, unreadable transcripts
 and marker write failures leave the reminder silent. Script-only installs
 retain the existing rules below.
 

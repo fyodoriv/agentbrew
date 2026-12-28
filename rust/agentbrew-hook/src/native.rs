@@ -79,6 +79,18 @@ pub struct Block {
     pub reason: String,
 }
 
+fn prune_asked(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    let cutoff = SystemTime::now() - Duration::from_secs(7 * 86_400);
+    for entry in entries.flatten() {
+        if entry.path().extension().is_some_and(|ext| ext == "asked")
+            && entry.metadata().is_ok_and(|m| m.is_file() && m.len() == 0 && m.modified().is_ok_and(|t| t < cutoff))
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 impl Block {
     /// The state first, then the message, as the script does. A state write
     /// failure only means one more reminder later.
@@ -88,6 +100,7 @@ impl Block {
             if fs::create_dir_all(dir).and_then(|()| fs::File::create_new(&self.file)).is_err() {
                 return false;
             }
+            prune_asked(dir);
             if event == "PreToolUse" {
                 let _ = writeln!(
                     io::stdout(),
@@ -607,6 +620,21 @@ mod tests {
             assert_eq!(fs::read_to_string(&log).unwrap(), format!("{row}{row}"));
         }
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn live_ask_prunes_only_expired_markers() {
+        let dir = std::env::temp_dir().join(format!("agentbrew-asked-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for name in ["old.asked", "old.blocks"] {
+            fs::File::create(dir.join(name)).unwrap().set_modified(UNIX_EPOCH).unwrap();
+        }
+        fs::write(dir.join("fresh.asked"), "").unwrap();
+        prune_asked(&dir);
+        assert!(!dir.join("old.asked").exists());
+        assert!(dir.join("old.blocks").exists());
+        assert!(dir.join("fresh.asked").exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -7,9 +7,10 @@ mod live_ask {
     const VIEW: &str = "gh pr view 42 --json state";
 
     fn call(command: &str, output: &str) -> String {
+        let command = json_str(command);
         let output = json_str(output);
         format!(
-            r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"a","name":"Bash","input":{{"command":"{command}"}}}}]}}}}
+            r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"a","name":"Bash","input":{{"command":{command}}}}}]}}}}
 {{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"a","content":{output}}}]}}}}"#
         )
     }
@@ -19,6 +20,10 @@ mod live_ask {
     }
 
     fn marker(rows: &str, question: Option<&str>) -> Option<std::path::PathBuf> {
+        timed_marker(rows, question).0
+    }
+
+    fn timed_marker(rows: &str, question: Option<&str>) -> (Option<std::path::PathBuf>, std::time::Duration) {
         let dir =
             std::env::temp_dir().join(format!("live-ask-{}-{:?}", std::process::id(), std::thread::current().id()));
         fs::create_dir_all(&dir).unwrap();
@@ -36,7 +41,9 @@ mod live_ask {
         };
         let event = format!(r#"{{"session_id":"s","transcript_path":{path},{extra}}}"#);
         let env = [("XDG_STATE_HOME", dir.to_str().unwrap())];
+        let start = std::time::Instant::now();
         let result = decide(id, &env, &event);
+        let elapsed = start.elapsed();
         if let Ok(Some(block)) = result.as_ref().map(|d| d.block.as_ref()) {
             assert_eq!(result.as_ref().unwrap().decision, if question.is_some() { "warn" } else { "block" });
             assert!(block.once);
@@ -45,7 +52,26 @@ mod live_ask {
             assert!(!decide(id, &env, &event).is_ok_and(|d| d.block.is_some()));
         }
         fs::remove_dir_all(dir).unwrap();
-        result.ok()?.block.map(|b| b.file)
+        (result.ok().and_then(|d| d.block).map(|b| b.file), elapsed)
+    }
+
+    #[test]
+    fn review_command_forms() {
+        let pending = r#"{"state":"PENDING","id":7}"#;
+        for cmd in [
+            "gh api 'repos/example/demo/pulls/42/reviews' -X POST",
+            "gh api \\\n  \"repos/example/demo/pulls/42/reviews\" \\\n  -X POST",
+            "gh api repos/example/demo/pulls/42/reviews -f 'body=first; second | third'",
+            "gh api repos/example/demo/pulls/42/reviews --input - <<'EOF'\n{}\nEOF",
+        ] {
+            assert!(check(&call(cmd, pending), None), "{cmd}");
+        }
+        for cmd in [
+            "printf 'text; gh api repos/example/demo/pulls/42/reviews -X POST'",
+            "cat <<EOF\ngh api repos/example/demo/pulls/42/reviews -X POST\nEOF",
+        ] {
+            assert!(!check(&call(cmd, pending), None), "{cmd}");
+        }
     }
 
     #[test]
@@ -83,6 +109,10 @@ mod live_ask {
 
     #[test]
     fn missing_probe() {
+        let mut ledger = crate::live_ask::Ledger::default();
+        ledger.observe(0, &crate::json::parse(TURN.as_bytes()).unwrap()).unwrap();
+        let questions = crate::json::parse(br#"[{"question":"Review PR 42?"}]"#).unwrap();
+        assert!(ledger.reminder(Some(&questions)).unwrap().1.contains(VIEW));
         assert!(check("", Some(ASK)));
         assert_ne!(marker("", Some(ASK)), marker(&call(VIEW, "MERGED"), Some(ASK)));
         assert_ne!(marker("", Some(ASK)), marker("", Some("Review PR 43?")));
@@ -119,6 +149,7 @@ mod live_ask {
                 .stdout
         };
         assert_eq!(probe("[]"), b"gone\n");
+        assert!(probe(r#"{"number":42}"#).is_empty());
         assert_eq!(probe(r#"{"state":"MERGED"}"#), b"gone\n");
         assert_eq!(probe(r#"{"state": "OPEN"}"#), b"live\n");
         assert_eq!(probe("OPEN"), b"live\n");
@@ -141,10 +172,11 @@ mod live_ask {
                 3 => (call(&format!("record draft d-{n} -- probe"), "live"), format!("Read draft d-{n}?")),
                 _ => (call(CREATE, r#"{"state":"COMMENTED","id":7}"#), format!("Check issue #{n}?")),
             };
-            let start = std::time::Instant::now();
-            warnings += usize::from(check(&rows, Some(&question)));
-            blocks += usize::from(check(&rows, None));
-            elapsed.push(start.elapsed());
+            let (warning, ask_time) = timed_marker(&rows, Some(&question));
+            let (block, stop_time) = timed_marker(&rows, None);
+            warnings += usize::from(warning.is_some());
+            blocks += usize::from(block.is_some());
+            elapsed.push(ask_time + stop_time);
         }
         elapsed.sort();
         writeln!(

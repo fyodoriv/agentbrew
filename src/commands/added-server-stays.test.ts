@@ -137,16 +137,20 @@ describe("a server a person adds stays through the syncs that follow", () => {
     expect(stateServer("added-server")).toBeDefined();
   });
 
-  it("keeps a server from `install --git`", async () => {
-    const repo = join(projectDir, "git-server");
-    makeServerRepo(repo);
+  it(
+    "keeps a server from `install --git`",
+    async () => {
+      const repo = join(projectDir, "git-server");
+      makeServerRepo(repo);
 
-    await agentbrew("install", "--git", repo, "--yes");
-    await syncTwice();
+      await agentbrew("install", "--git", repo, "--yes");
+      await syncTwice();
 
-    expect(agentServers()["git-server"]).toBeDefined();
-    expect(stateServer("git-server")).toBeDefined();
-  }, GIT_INSTALL_TEST_MS);
+      expect(agentServers()["git-server"]).toBeDefined();
+      expect(stateServer("git-server")).toBeDefined();
+    },
+    GIT_INSTALL_TEST_MS,
+  );
 });
 
 describe("an added server keeps its url and headers", () => {

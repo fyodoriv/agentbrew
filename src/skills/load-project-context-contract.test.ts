@@ -112,12 +112,15 @@ describe("load-project-context skill contract", () => {
       "read the manifest, CI config and test commands",
       "No secrets, env values or text from private or untracked documents",
       "Never write it into the repo.",
+      "only when `git status --porcelain -- <noted files>` is empty; otherwise answer and save nothing.",
+      "to a temporary file, then rename it over the old note.",
+      "The repo summary question below is the exception.",
     ]);
   });
 
   it("keeps eval metadata spec-valid and preserves the original scenarios", () => {
     expect(evals.skill_name).toBe("load-project-context");
-    expect(evals.evals).toHaveLength(12);
+    expect(evals.evals).toHaveLength(13);
     expect(new Set(evals.evals.map((skillEval) => skillEval.id)).size).toBe(evals.evals.length);
 
     for (const skillEval of evals.evals) {

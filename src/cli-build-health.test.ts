@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { BUILD_INFO_FILE, BUILD_INPUTS, builtCliRoot, checkCliBuildDrift, rebuildCli } from "./cli-build-health.js";
+import { BUILD_INFO_FILE, BUILD_INPUTS, builtCliRoot, checkCliBuildDrift, checkPathBuildDrift, rebuildCli } from "./cli-build-health.js";
 
 let root: string;
 
@@ -273,4 +273,28 @@ describe("BUILD_INPUTS", () => {
       }
     }
   });
+});
+
+it("reports every stale PATH link with a repair command and skips a current install", () => {
+  const built = commitFile("hooks/manifest.yaml", "old");
+  const head = commitFile("hooks/manifest.yaml", "new");
+  git("update-ref", "refs/remotes/origin/main", head);
+  const prefix = join(root, "old");
+  const entries = ["old", "alias", "current"].map((name) => join(root, name, "bin"));
+  for (const [index, dir] of entries.entries()) {
+    const pkg = join(index === 2 ? join(root, "current") : prefix, "lib/node_modules/agentbrew");
+    recordBuild(index === 2 ? head : built, pkg);
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "agentbrew" }));
+    const cli = join(pkg, "dist/cli.js");
+    writeFileSync(cli, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    mkdirSync(dir, { recursive: true });
+    symlinkSync(cli, join(dir, "agentbrew"));
+  }
+  const drift = checkPathBuildDrift([...entries, entries[0]].join(":"), [root]);
+  expect(drift).toHaveLength(2);
+  for (const [index, item] of drift.entries()) {
+    expect(item.detail).toContain(join(entries[index], "agentbrew"));
+    expect(item.detail).toContain("npm install --global --prefix");
+    expect(item.detail).toContain(prefix);
+  }
 });

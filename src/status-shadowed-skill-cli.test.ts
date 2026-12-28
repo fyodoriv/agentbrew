@@ -103,6 +103,37 @@ afterEach(() => {
 });
 
 describe("status with a skill copy that hides a built-in skill", () => {
+  it.each(["codex-runtime-home", "codex-accounts/fixture"])("reports an Orca copy in %s and gives a working repair", {
+    timeout: ADVICE_TEST_TIMEOUT_MS,
+  }, async (location) => {
+    const state = join(home, ".config/agentbrew/state.yaml");
+    writeFileSync(
+      state,
+      `${readFileSync(state, "utf8")}  - name: codex\n    detected: true\n    skillsDir: ~/.codex/skills\n`,
+    );
+    mkdirSync(join(home, ".codex"));
+    makeRemote(["review-pr"]);
+    const directory = join("Library/Application Support/orca", location, "home/skills");
+    const file = plantCopy(directory, "review-pr");
+
+    const output = await cli("status");
+
+    expect(output).toContain(`review-pr: your own copy in ~/${directory} hides the built-in skill`);
+    expect(output).toContain(`move ~/${directory}/review-pr aside, then run \`agentbrew install review-pr\``);
+    expect(readFileSync(file, "utf8")).toContain("kept by hand");
+    expect(JSON.parse(await cli("status", "--json")).shadowingSkills).toEqual([
+      { name: "review-pr", directory: `~/${directory}`, command: "agentbrew install review-pr" },
+    ]);
+
+    renameSync(dirname(file), join(home, "aside"));
+    await cli("install", "review-pr");
+    expect(lstatSync(dirname(file)).isSymbolicLink()).toBe(true);
+    expect(readFileSync(file, "utf8")).toEqual(
+      readFileSync(join(repo, "skill-plugins/workflow/review-pr/SKILL.md"), "utf8"),
+    );
+    expect(JSON.parse(await cli("status", "--json")).shadowingSkills).toEqual([]);
+  });
+
   it("offers the adopt command and leaves the copy alone", { timeout: CLI_TEST_TIMEOUT_MS }, async () => {
     // review-pr is a catalog skill that agentbrew ships. No detected agent here
     // lists ~/.agents/skills, but the agent's skill folder links into it.

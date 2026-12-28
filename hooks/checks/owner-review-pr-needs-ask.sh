@@ -21,7 +21,9 @@
 #
 # It also blocks when the last assistant message leaves work waiting on the
 # owner ("ready for review", "awaiting your approval"; negated forms do not
-# count) and the session never asked for merge approval: an AskUserQuestion or
+# count), there is something to merge (this session ran `gh pr
+# create|edit|ready|merge` or a create-pull-request tool, or the waiting line
+# names a merge) and the session never asked for merge approval: an AskUserQuestion or
 # a next-step (`wrap_up`) ask that names merge or approval, or a "Needed from
 # you" line (owner rule, 2026-11-30: ask for merge approval right away). Without this, a draft that says "the owner
 # reviews it" can wait for weeks while the owner never hears about it.
@@ -69,7 +71,7 @@ READY_RE='ready for (your |the owner.s |owner )?(review|approval)|awaiting (your
 # lib/shell-code-only.pl drops that text; `gh` must then start a command: at
 # the start, after ; & | ( { or do/then/else, behind optional VAR=value words
 # or `command`. Global flags (-R X, --repo=X, ...) may sit before `pr` or its action.
-GH_WRITE_RE="(^|[;&|({]|(^|[;[:space:]])(do|then|else)[[:space:]])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+)*(command[[:space:]]+)?gh([[:space:]]+$GH_GLOBAL_FLAGS_RE)*[[:space:]]+pr([[:space:]]+$GH_GLOBAL_FLAGS_RE)*[[:space:]]+(create|edit)([^A-Za-z0-9_-]|$)"
+GH_WRITE_RE="(^|[;&|({]|(^|[;[:space:]])(do|then|else)[[:space:]])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+)*(command[[:space:]]+)?gh([[:space:]]+$GH_GLOBAL_FLAGS_RE)*[[:space:]]+pr([[:space:]]+$GH_GLOBAL_FLAGS_RE)*[[:space:]]+(create|edit|ready|merge)([^A-Za-z0-9_-]|$)"
 CWD="$(json_get "$INPUT" '.cwd')"
 # "<tool_use id><TAB><body marked><TAB><shell code>" per accepted command; newlines become ";".
 TAB="$(printf '\t')"
@@ -94,11 +96,11 @@ while IFS= read -r -d '' id && IFS= read -r -d '' cmd; do
   fi
   CODES="$CODES$id$TAB$marked$TAB$code
 "
-done < <(grep -E "gh([[:space:]]+$GH_JSON_GLOBAL_FLAGS_RE)*[[:space:]]+pr([[:space:]]+$GH_JSON_GLOBAL_FLAGS_RE)*[[:space:]]+(create|edit)" "$TRANSCRIPT" 2>/dev/null \
+done < <(grep -E "gh([[:space:]]+$GH_JSON_GLOBAL_FLAGS_RE)*[[:space:]]+pr([[:space:]]+$GH_JSON_GLOBAL_FLAGS_RE)*[[:space:]]+(create|edit|ready|merge)" "$TRANSCRIPT" 2>/dev/null \
   | hook_jq -j --arg gflags "$GH_GLOBAL_FLAGS_RE" 'select(type == "object") | .message.content? | arrays | .[]
       | select(.type == "tool_use" and .name == "Bash")
       | (.input.command // "") as $cmd
-      | select($cmd | test("\\bgh(?:\\s+" + $gflags + ")*\\s+pr(?:\\s+" + $gflags + ")*\\s+(create|edit)\\b"))
+      | select($cmd | test("\\bgh(?:\\s+" + $gflags + ")*\\s+pr(?:\\s+" + $gflags + ")*\\s+(create|edit|ready|merge)\\b"))
       | (.id // "" | tostring) + "\u0000" + $cmd + "\u0000"' 2>/dev/null)
 
 # One row per candidate PR: "<n><TAB><asked 0|1><TAB><PR URL or n>".
@@ -133,6 +135,10 @@ ROWS="$(hook_jq -rs --arg neg "$NEG_RE" --arg ready "$READY_RE" --arg codes "$CO
     # "Needed from you" line.
     ( ($final | gsub($neg; ""; "i") | gsub("(not|n.t|never) (yet )?(ready|awaiting|waiting)"; ""; "i")) as $f
       | select($f | test($ready; "i"))
+      # Nothing to merge (a plan, a form, a PR of another person): no ask.
+      | select(($code | length) > 0
+          or any($blocks[]; .type == "tool_use" and (.name | test("create_pull_request$")))
+          or any($f | splits("\n"); test($ready; "i") and test("\\bmerg"; "i")))
       | [ $blocks[] | select(.type == "tool_use" and (.name | test("wrap_up$"))) | .input.ask? // "" | tostring ] as $wraps
       | [ "READY", (if (any(($asks + $wraps)[]; test("merg|approv"; "i")) or ($needed | length > 0)) then "1" else "0" end), "-" ]
       | @tsv ) )

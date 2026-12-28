@@ -369,6 +369,29 @@ T_BLOB2="$TMP/blob2.jsonl"
 OUT="$(run_hook "$T_BLOB2" s-blob2)"
 check "copied calls keep one block that names the PR once ($OUT)" "$([ "${OUT%%|*}" = 2 ] && [ "$(grep -o '#381' <<<"$OUT" | wc -l | tr -d ' ')" = "$(run_hook "$T1" s-blob3 | grep -o '#381' | wc -l | tr -d ' ')" ] && echo 0 || echo 1)"
 
+# Issue #3098 case 3: "ready for review" with nothing to merge does not stop.
+n=0
+for text in "The travel plan is ready for review in docs/trip.md." \
+  "The visa form is filled in and ready for your review. I did not press Submit." \
+  "PR 88 from Sam is still waiting for review from the platform team." \
+  "Your refund is awaiting approval by the bank."; do
+  n=$((n + 1))
+  { user "x"; say "$text"; } >"$TMP/nopr.jsonl"
+  OUT="$(run_hook "$TMP/nopr.jsonl" "nopr$n")"
+  check "no PR of this session → allow: $text ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+done
+# Each way a session owns a PR still stops.
+n=0
+for command in "gh pr create --fill" "gh pr ready 500" "gh -R o/r pr edit 500 --title x" "gh pr merge 500 --auto"; do
+  n=$((n + 1))
+  { user "x"; bashj own "$command"; result own ok; say "The change is ready for review."; } >"$TMP/own.jsonl"
+  OUT="$(run_hook "$TMP/own.jsonl" "own$n")"
+  check "own PR by '$command' → block ($OUT)" "$([ "${OUT%%|*}" = 2 ] && echo 0 || echo 1)"
+done
+{ user "x"; call mc mcp__github__create_pull_request '{"title":"x"}'; result mc ok; say "Awaiting your review."; } >"$TMP/own.jsonl"
+OUT="$(run_hook "$TMP/own.jsonl" own-mcp)"
+check "own PR by an MCP tool → block ($OUT)" "$([ "${OUT%%|*}" = 2 ] && echo 0 || echo 1)"
+
 echo ""
 echo "owner-review-pr-needs-ask.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

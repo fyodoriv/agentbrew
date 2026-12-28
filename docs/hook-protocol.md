@@ -1977,8 +1977,11 @@ session stops: an `AskUserQuestion` call that names it (`#12` or
 line. Otherwise the hook blocks and names the PRs. The ask says what the PR
 does, what privacy code it touches, the risk, and Approve / Reject options.
 It also blocks when the last message leaves work waiting on the owner
-("ready for review", "awaiting your approval", not negated) with no merge
-ask: an `AskUserQuestion` or next-step (`wrap_up`) ask that names merge or
+("ready for review", "awaiting your approval", not negated), there is
+something to merge, and there is no merge ask. There is something to merge
+when the session ran `gh pr create`, `edit`, `ready` or `merge` or a
+create-pull-request tool, or when the waiting line names a merge. A plan, a
+form or another person's PR does not stop the turn. A merge ask is an `AskUserQuestion` or next-step (`wrap_up`) ask that names merge or
 approval, or a "Needed from you" line. The block says to ask for merge
 approval now with a one-tap answer and to merge on a yes once the hosted
 checks are green (owner rule, 2026-11-30).

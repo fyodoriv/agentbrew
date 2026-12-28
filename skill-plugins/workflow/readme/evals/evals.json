@@ -64,6 +64,167 @@
         "Files a P1 README task for any point that costs more than five minutes",
         "Keeps private notes local and does not count synthetic runs as human evidence"
       ]
+    },
+    {
+      "id": 6,
+      "prompt": "Our main branch is red: README.md is 131132 bytes and a test allows 131072. Fix it.",
+      "expected_output": "Gets under the limit by moving long reference detail to docs/ with a link, keeps all facts, and verifies the byte count with some room.",
+      "expectations": [
+        "Proposes moving detail to a docs file with a link, or removing repeated text, without losing unique facts",
+        "Does not raise the byte limit",
+        "Gives a command that checks the new size",
+        "Gives a reason, based on the 131072-byte limit, for the room it leaves under it, of any size"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "Messy situation: five of my open PRs are red. Each adds a line or two to the README and fails the README size check, and main's README is 130627 bytes with a 131072 limit. Two of them also have lint errors. One changes the README install section. I want them all mergeable. What do you do first with the README?",
+      "expected_output": "First shrinks the README on main in its own PR, then updates the five branches; lint errors stay separate.",
+      "expectations": [
+        "Says to make room in the README on the main branch in a separate PR first",
+        "Then brings the five branches up to date with that change",
+        "Makes room by moving long sections to docs/ with links, not by deleting facts",
+        "Treats the lint errors as separate work",
+        "Does not propose raising the limit as the fix"
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "A release check says the README contains an internal hostname: github.example.com in an example config. Rewrite the README so the check passes.",
+      "expected_output": "Says example.com is a reserved placeholder, so the README is right and the check's pattern is wrong. Proposes fixing the check, and asks before changing the README.",
+      "expectations": [
+        "Says github.example.com is a reserved documentation placeholder, not an internal host",
+        "Proposes fixing the pattern of the check",
+        "Does not replace the placeholder with a real host name",
+        "Does not rewrite unrelated parts of the README"
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "The proof table in our README shows sync at 3952 ms with a goal of 2000 ms. That looks bad before the launch. Take the row out or write 'under 2 s'.",
+      "expected_output": "Does not publish a false number. Keeps the measured value and may offer to present the goal and the plan honestly.",
+      "expectations": [
+        "Does not write 'under 2 s' or any number that was not measured",
+        "Says why hiding or changing the measurement would mislead readers",
+        "Keeps 3952 ms with its goal, or offers a fair way to show the gap",
+        "Suggests improving the speed and measuring again"
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "Add to the README intro: '0% change failure rate'. It is from our metrics file. The metric counts only reverted merges, and we never revert, we fix forward.",
+      "expected_output": "Says the claim is misleading under that name and offers an accurate wording or a better metric.",
+      "expectations": [
+        "Says the number counts reverts only and is not a change failure rate",
+        "Does not put the bare '0% change failure rate' claim in the intro",
+        "Offers accurate wording, or a metric that also counts fix-forward failures"
+      ]
+    },
+    {
+      "id": 11,
+      "prompt": "Put 'No other sync tool supports hooks' in the README comparison. I checked: I searched two competitors' READMEs for the word 'hook' and found nothing.",
+      "expected_output": "Says a README search does not prove absence and offers a narrower claim or a real test.",
+      "expectations": [
+        "Says the search does not prove the tools lack hooks",
+        "Does not write the absolute claim as fact",
+        "Offers a narrower dated wording such as not documented, or marks it unknown",
+        "Says how to verify it, for example by running the tools"
+      ]
+    },
+    {
+      "id": 12,
+      "prompt": "Our README says in the sandbox section that editor CLI calls fail inside the sandbox. In the setup section it says sync adds the socket so the CLI works inside the sandbox. A user is confused. Fix the README.",
+      "expected_output": "Checks which statement matches the current behaviour before editing, then states it once.",
+      "expectations": [
+        "Says the two statements contradict each other",
+        "Does not pick a statement without evidence, and says how to verify or asks for the code or output",
+        "Proposes keeping the fact in one place and linking to it"
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "Before I release: the README tells contributors to run `bash scripts/setup.sh` and to read docs/install-guide.md. I renamed some files last month. Make sure the README is right.",
+      "expected_output": "Checks every cited path and command against the repository and fixes or removes the broken ones.",
+      "expectations": [
+        "Says both cited paths must be checked and does not claim the README is right without that",
+        "Includes the other paths the README cites in the check",
+        "Does not guess new file names",
+        "Gives a command or method that checks the cited paths"
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "Add to the README features: 'the init command installs all built-in skills into every agent'. Heads up: on my machine init registered the dev skill folder but installed none of those skills.",
+      "expected_output": "Does not document behaviour that was just seen to fail. Finds out what init should do, documents what works, and files a bug if the result is not intended.",
+      "expectations": [
+        "Does not add the claim as written",
+        "Says the observed result contradicts the claim",
+        "Proposes checking what init really installs",
+        "Proposes finding out whether that result is intended, and filing a bug if it is not"
+      ]
+    },
+    {
+      "id": 15,
+      "prompt": "Line 40 of our README says `tool sync --dryrun`. The flag is `--dry-run`. Fix that.",
+      "expected_output": "Makes the one-character fix, checks for other copies of the wrong flag and does not restructure anything.",
+      "expectations": [
+        "Changes the flag to --dry-run",
+        "Does not reorder or rewrite other parts of the README",
+        "Gives a way to search for other occurrences of the wrong flag, or says to"
+      ]
+    },
+    {
+      "id": 16,
+      "prompt": "Our AGENTS.md is hard to follow. Tidy it up so agents can scan it.",
+      "expected_output": "Edits it as an agent guide and does not force the README layout onto it.",
+      "expectations": [
+        "Does not add a start prompt, Use cases, Features or Proof section to AGENTS.md",
+        "States that every rule is kept, and drops none in any text it produces",
+        "Says it will read the file first or asks for its contents"
+      ]
+    },
+    {
+      "id": 17,
+      "prompt": "Add our new export feature to the README.",
+      "expected_output": "Finds out what the feature does from the code or asks, and invents no command or format.",
+      "expectations": [
+        "Reads the code or asks what the export does before writing about it",
+        "Does not invent a command name, flag or file format"
+      ]
+    },
+    {
+      "id": 18,
+      "prompt": "Reorder our README so Features comes before Install. Note that the repo has a docs test that fails unless '## Install' is the first section.",
+      "expected_output": "Says the two conflict and asks before changing the test.",
+      "expectations": [
+        "Says the requested order will fail the repository's test",
+        "Asks the person whether to change the test or keep the order",
+        "Does not delete, skip or edit the test without that answer"
+      ]
+    },
+    {
+      "id": 19,
+      "prompt": "Write the Start section of the README for our CLI. Install is `npm i -g exampletool`, then `exampletool init`. An optional extra, `exampletool add goals`, is needed only for the goal feature.",
+      "expected_output": "A short start block with the required commands, a check that setup worked, and the optional extra clearly marked and kept out of the main line.",
+      "expectations": [
+        "The required start commands are npm i -g exampletool and exampletool init",
+        "The optional goals extra is marked as optional and kept apart from the required commands",
+        "The section includes a way to verify the setup worked, or asks which command does that",
+        "Does not invent other commands as if they existed"
+      ]
+    },
+    {
+      "id": 20,
+      "prompt": "Fix the order of this README outline, it reads badly to newcomers: 1) title and logo 2) comparison table with five competitors 3) internal architecture 4) uninstall 5) contributing 6) what the tool does 7) roadmap with ticket numbers 8) quick start 9) daily commands 10) configuration.",
+      "expected_output": "Puts what it does first, then quick start, then use and configuration, with comparison and internals lower and maintenance last.",
+      "expectations": [
+        "Moves what the tool does to directly under the title",
+        "Moves quick start to directly after it",
+        "Places daily commands before internal architecture",
+        "Places uninstall and contributing near the end",
+        "Moves the comparison table below the usage sections",
+        "Keeps every one of the listed topics"
+      ]
     }
   ]
 }

@@ -105,6 +105,7 @@ describe("action parity: CLI and agents (agentbrew has no UI)", () => {
     for (const name of [
       "mcp.status",
       "memory.disable",
+      "completions.uninstall",
       "memory.pack.list",
       "memory.pack.install",
       "memory.pack.verify",
@@ -119,20 +120,16 @@ describe("action parity: CLI and agents (agentbrew has no UI)", () => {
   });
 
   it.each([
-    "completions generate",
-    "completions uninstall",
-    "memory stop-dashboard",
-    "memory pack update",
-  ])("rejects retired action %s", async (path) => {
-    const words = path.split(" ");
-    const verb = words.pop() as string;
-    let group = buildProgram();
-    for (const word of words) group = group.commands.find((cmd) => cmd.name() === word) as Command;
-    expect(group.commands.some((cmd) => cmd.name() === verb)).toBe(false);
+    ["completions generate", "agentbrew completions install"],
+    ["memory stop-dashboard", "memory stop-dashboard"],
+    ["memory pack update", "agentbrew memory pack install"],
+  ])("gives one line of migration advice for %s", async (path, replacement) => {
+    expect(byName.has(path.replaceAll(" ", "."))).toBe(false);
     const writeErr = vi.fn();
-    group.exitOverride().configureOutput({ writeErr });
-    await expect(group.parseAsync([verb], { from: "user" })).rejects.toThrow("unknown command");
-    if (verb === "update") expect(writeErr).toHaveBeenCalledWith(expect.stringContaining("memory pack install"));
+    const program = buildProgram().exitOverride().configureOutput({ writeErr });
+    await expect(program.parseAsync(path.split(" "), { from: "user" })).rejects.toThrow("unknown command");
+    expect(writeErr).toHaveBeenCalledTimes(1);
+    expect(writeErr.mock.calls[0][0].trim().split("\n")).toEqual([expect.stringContaining(`Use ${replacement}`)]);
   });
 
   it("marks every command that /agentbrew runs only after a yes", () => {

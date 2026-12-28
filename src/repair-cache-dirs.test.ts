@@ -46,18 +46,20 @@ it("tracks a catalog checkout, drops only the unmatched entry and saves once acr
   writeFileSync(marker, "keep");
 
   expect(validateState(state)).toHaveLength(2);
-  await repairCacheDirs(state, { interactive: false, yes: true });
+  await repairCacheDirs(state, { interactive: false, approveCacheRepairs: true });
   expect(state.sources).toMatchObject([{ url: "sample/tools", type: "github", skillsInstalled: ["demo"] }]);
   expect(state.skillSourceDirs).toEqual([known, local]);
   expect(readFileSync(marker, "utf8")).toBe("keep");
   expect(validateState(state)).toEqual([]);
-  await repairCacheDirs(state, { interactive: false, yes: true });
+  await repairCacheDirs(state, { interactive: false, approveCacheRepairs: true });
   expect(storage.saveState).toHaveBeenCalledTimes(1);
   expect(confirm).not.toHaveBeenCalled();
 });
 
 it("skips unattended repairs without explicit approval", async () => {
+  const hint = vi.spyOn(console, "error").mockImplementation(() => {});
   await repairCacheDirs(state, { interactive: false });
+  expect(hint).toHaveBeenCalledWith(expect.stringContaining("agentbrew status --fix --approve-cache-repairs"));
   expect(confirm).not.toHaveBeenCalled();
   expect(storage.saveState).not.toHaveBeenCalled();
   expect(validateState(state)).toHaveLength(2);

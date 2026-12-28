@@ -148,7 +148,7 @@ describe("staleRuntimeWarning", () => {
     const source = join(runtime, "fixture's checkout");
     renameSync(sourceRepo(["a-hook", "new-hook"]), source);
     const warning = staleRuntimeWarning(runtime, [source]);
-    const cd = warning?.match(/Repair:  (cd .+) && npm run build/)?.[1];
+    const cd = warning?.match(/Repair: +(cd .+) && npm run build/)?.[1];
     expect(cd).toBeDefined();
     const cwd = execFileSync("sh", ["-c", `${cd} && pwd`], { encoding: "utf8" });
     expect(cwd.trim()).toBe(source);
@@ -168,6 +168,7 @@ describe("staleRuntimeWarning", () => {
     const source = sourceRepo(["z-hook", "a-hook", "m-hook"]);
     expect(staleRuntimeWarning(runtime, [source])).toBe(
       [
+        "[stale-runtime]",
         "This agentbrew runtime is older than the source repo, so sync skipped 2 hook(s): m-hook, z-hook.",
         `  Runtime: ${runtime}`,
         `  Source:  ${source}`,

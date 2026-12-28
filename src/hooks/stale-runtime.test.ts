@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,9 +72,10 @@ describe("staleRuntimeWarning", () => {
     await syncHooks({ compact: true });
     expect(stderr).toHaveBeenCalledWith(expect.stringContaining("changed-hook, missing-hook"));
     expect(stderr).toHaveBeenCalledWith(
-      expect.stringContaining(`cd ${source} && npm run build && node dist/cli.js sync`),
+      expect.stringContaining(`cd '${source}' && npm run build && node dist/cli.js sync`),
     );
 
+    expect(stderr.mock.calls.filter(([line]) => String(line).includes("[stale-runtime]"))).toHaveLength(1);
     expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("same-hook"));
     root.mockReturnValue(source);
     await syncHooks();
@@ -96,7 +97,7 @@ describe("staleRuntimeWarning", () => {
     const warning = staleRuntimeWarning(runtime, [source]);
     expect(warning).toContain("goal-judges-before-stop");
     expect(warning).toContain(runtime);
-    expect(warning).toContain(`cd ${source} && npm run build && node dist/cli.js sync`);
+    expect(warning).toContain(`cd '${source}' && npm run build && node dist/cli.js sync`);
   });
 
   it("stays quiet when the runtime has every source hook", () => {
@@ -135,11 +136,31 @@ describe("staleRuntimeWarning", () => {
     expect(warning).toContain(current);
   });
 
+  it("continues past missing and plain copies to the git source", () => {
+    const runtime = repoWithHooks(["a-hook"]);
+    const plain = repoWithHooks(["a-hook"]);
+    const source = sourceRepo(["a-hook", "new-hook"]);
+    expect(staleRuntimeWarning(runtime, [join(plain, "missing"), plain, source])).toContain("new-hook");
+  });
+
+  it("prints a repair command that enters a path with spaces and a quote", () => {
+    const runtime = repoWithHooks(["a-hook"]);
+    const source = join(runtime, "fixture's checkout");
+    renameSync(sourceRepo(["a-hook", "new-hook"]), source);
+    const warning = staleRuntimeWarning(runtime, [source]);
+    const cd = warning?.match(/Repair:  (cd .+) && npm run build/)?.[1];
+    expect(cd).toBeDefined();
+    const cwd = execFileSync("sh", ["-c", `${cd} && pwd`], { encoding: "utf8" });
+    expect(cwd.trim()).toBe(source);
+  });
+
   it("ignores a source copy without git history, even with a newer file time", () => {
     const runtime = repoWithHooks(["a-hook"]);
-    const current = sourceRepo(["a-hook"], "2020-01-01T00:00:00Z");
+    const current = sourceRepo(["a-hook", "new-hook"], "2020-01-01T00:00:00Z");
     const plainCopy = repoWithHooks(["a-hook", "only-in-plain-copy"]);
-    expect(staleRuntimeWarning(runtime, [plainCopy, current])).toBeNull();
+    const warning = staleRuntimeWarning(runtime, [plainCopy, current]);
+    expect(warning).toContain("new-hook");
+    expect(warning).not.toContain("only-in-plain-copy");
   });
 
   it("prints the exact warning, with missing hooks sorted and counted", () => {
@@ -150,7 +171,7 @@ describe("staleRuntimeWarning", () => {
         "This agentbrew runtime is older than the source repo, so sync skipped 2 hook(s): m-hook, z-hook.",
         `  Runtime: ${runtime}`,
         `  Source:  ${source}`,
-        `  Repair:  cd ${source} && npm run build && node dist/cli.js sync`,
+        `  Repair:  cd '${source}' && npm run build && node dist/cli.js sync`,
       ].join("\n"),
     );
   });
@@ -297,6 +318,14 @@ describe("defaultSourceRepoCandidates", () => {
     const list = defaultSourceRepoCandidates();
     expect(list.slice(0, 2)).toEqual(["/env/src", join("/repos", "agentbrew")]);
     expect(list).toHaveLength(4);
+  });
+
+  it("skips an empty source override", () => {
+    process.env.AGENTBREW_SOURCE_REPO = "";
+    delete process.env.DOTFILES_REPOS_DIR;
+    const list = defaultSourceRepoCandidates();
+    expect(list).not.toContain("");
+    expect(list).toHaveLength(2);
   });
 
   it("lists only the two home checkouts without the env vars", () => {

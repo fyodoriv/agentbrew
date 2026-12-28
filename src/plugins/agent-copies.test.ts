@@ -254,25 +254,33 @@ fs.writeFileSync(${JSON.stringify(registry)}, JSON.stringify(registry));`);
     expect(process.exitCode).toBe(1);
   });
 
-  it("shows nothing that the claude program printed, on the real CLI's stdout and stderr", () => {
-    writeClaude(
-      `process.stdout.write(${JSON.stringify(SECRET)}); process.stderr.write(${JSON.stringify(SECRET)}); process.exit(1);`,
-    );
-    const cli = fileURLToPath(new URL("../cli.ts", import.meta.url));
+  it(
+    "shows nothing that the claude program printed, on the real CLI's stdout and stderr",
+    () => {
+      writeClaude(
+        `process.stdout.write(${JSON.stringify(SECRET)}); process.stderr.write(${JSON.stringify(SECRET)}); process.exit(1);`,
+      );
+      const cli = fileURLToPath(new URL("../cli.ts", import.meta.url));
 
-    const child = spawnSync(process.execPath, ["--import", "tsx", cli, "plugin", "update", "acme", "v1.1.0", "--yes"], {
-      encoding: "utf-8",
-      env: process.env,
-      timeout: 90_000,
-    });
+      const child = spawnSync(
+        process.execPath,
+        ["--import", "tsx", cli, "plugin", "update", "acme", "v1.1.0", "--yes"],
+        {
+          encoding: "utf-8",
+          env: process.env,
+          timeout: 90_000,
+        },
+      );
 
-    const output = `${child.stdout}${child.stderr}`;
-    expect(claudeCalls()).toHaveLength(1);
-    expect(child.status).toBe(1);
-    expect(output).toContain("stale in claude-code");
-    expect(output).not.toContain("ghp_fixtureSecret");
-    expect(output).not.toContain("git.example.com/private");
-  }, CLI_SPAWN_TIMEOUT_MS);
+      const output = `${child.stdout}${child.stderr}`;
+      expect(claudeCalls()).toHaveLength(1);
+      expect(child.status).toBe(1);
+      expect(output).toContain("stale in claude-code");
+      expect(output).not.toContain("ghp_fixtureSecret");
+      expect(output).not.toContain("git.example.com/private");
+    },
+    CLI_SPAWN_TIMEOUT_MS,
+  );
 
   it("does not run claude when Claude Code has no installed copy", async () => {
     rmSync(registry);

@@ -1,10 +1,73 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, symlinkSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createStateManager } from "./core/state-manager.js";
-import { defaultState, stateModuleDiskIO } from "./state.js";
+import { defaultState, getStatePath, stateModuleDiskIO } from "./state.js";
+import type { Source } from "./types.js";
+
+function source(url: string): Source {
+  return { url, type: "local", addedAt: "2026-01-01", skillsInstalled: [], availableItems: [] };
+}
+
+it("keeps additions and removals while a pull updates source metadata", () => {
+  stateModuleDiskIO.write({ ...defaultState(), sources: [source("/one"), source("/removed")] });
+  const pull = createStateManager(stateModuleDiskIO);
+  const snapshot = pull.load()!;
+  createStateManager(stateModuleDiskIO).update((state) => {
+    state.sources = [{ ...source("/one"), skillsInstalled: ["example"] }, source("/added")];
+  });
+  for (const entry of snapshot.sources!) entry.indexedAt = "2026-02-01";
+  pull.save(snapshot);
+  expect(stateModuleDiskIO.read()?.sources).toEqual([
+    { ...source("/one"), skillsInstalled: ["example"], indexedAt: "2026-02-01" },
+    source("/added"),
+  ]);
+});
+
+it("merges named agents without restoring removed entries", () => {
+  const agent = (name: string) => ({ name, detected: false, skillsDir: "/skills" });
+  stateModuleDiskIO.write({ ...defaultState(), agents: [agent("one"), agent("old")] });
+  const manager = createStateManager(stateModuleDiskIO);
+  const snapshot = manager.load()!;
+  snapshot.agents[0].detected = true;
+  stateModuleDiskIO.write({ ...defaultState(), agents: [agent("one"), agent("new")] });
+  manager.save(snapshot);
+  expect(stateModuleDiskIO.read()?.agents).toEqual([{ ...agent("one"), detected: true }, agent("new")]);
+});
+
+it("keeps the first writer's settings if the file appeared after load", () => {
+  rmSync(getStatePath(), { force: true });
+  const manager = createStateManager(stateModuleDiskIO);
+  expect(manager.load()).toBeUndefined();
+  stateModuleDiskIO.write({ ...defaultState(), sources: [source("/first")] });
+  manager.save({ ...defaultState(), sources: [source("/second")] });
+  expect(stateModuleDiskIO.read()?.sources).toEqual(expect.arrayContaining([source("/first"), source("/second")]));
+});
+
+it("preserves concurrent edits on a direct retry after a rejected write", () => {
+  stateModuleDiskIO.write(defaultState());
+  const write = vi.fn(stateModuleDiskIO.write).mockReturnValueOnce(false);
+  const manager = createStateManager({ ...stateModuleDiskIO, write });
+  const snapshot = manager.load()!;
+  snapshot.catalogVersion = "2";
+  expect(manager.save(snapshot)).toBe(false);
+  stateModuleDiskIO.write({ ...defaultState(), declinedMcpServers: ["example"] });
+  manager.save(snapshot);
+  expect(stateModuleDiskIO.read()).toMatchObject({ declinedMcpServers: ["example"], catalogVersion: "2" });
+});
+
+it("saves on Windows without a Unix descriptor lock", () => {
+  const platform = process.platform;
+  try {
+    Object.defineProperty(process, "platform", { value: "win32" });
+    expect(stateModuleDiskIO.write(defaultState())).toBeUndefined();
+    expect(stateModuleDiskIO.read()).toEqual(defaultState());
+  } finally {
+    Object.defineProperty(process, "platform", { value: platform });
+  }
+});
 
 it("keeps an intervening edit when a slow writer saves its own changes twice", () => {
   const slow = createStateManager(stateModuleDiskIO);
@@ -45,14 +108,18 @@ it.each([
   expect(result.stdout + result.stderr).toContain("brew install jq");
 }, 20000);
 
-it("refuses a hook with a single installation hint when jq is absent", () => {
+it.each([
+  ["selectors-pure", "PreToolUse", 2],
+  ["verify-before-completion", "Stop", 0],
+  ["goal-set-loads-run-goal", "UserPromptSubmit", 0],
+] as const)("reports missing jq once for %s on %s", (script, event, expected) => {
   const home = mkdtempSync(join(homedir(), "hook-"));
   symlinkSync("/usr/bin/dirname", join(home, "dirname"));
-  const result = spawnSync("/bin/bash", ["hooks/checks/selectors-pure.sh"], {
+  const result = spawnSync("/bin/bash", [`hooks/checks/${script}.sh`], {
     env: { HOME: home, PATH: home },
     encoding: "utf8",
-    input: "{}",
+    input: JSON.stringify({ hook_event_name: event }),
   });
-  expect(result.status).toBe(2);
+  expect(result.status).toBe(expected);
   expect(result.stderr.match(/brew install jq/g)).toHaveLength(1);
 });

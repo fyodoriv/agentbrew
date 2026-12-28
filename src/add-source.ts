@@ -543,19 +543,20 @@ function handleClonedRemoteSource(
   return true;
 }
 
-export async function addSource(source: string, options: AddSourceOptions): Promise<void> {
+/** Returns false when the source failed and was not saved. */
+export async function addSource(source: string, options: AddSourceOptions): Promise<boolean> {
   const state = requireState();
-  if (!state) return;
+  if (!state) return false;
 
   if (options.list) {
     await listSourceItems(source);
-    return;
+    return true;
   }
   // The install ends with a pin, so a damaged lock file stops it here.
   readLock();
 
   const sourceType = detectSourceType(source);
-  if (!validateLocalSource(source, sourceType)) return;
+  if (!validateLocalSource(source, sourceType)) return false;
 
   console.log(chalk.bold(`\nAdding source: ${redactUrlCredentials(source)}\n`));
   console.log(chalk.dim(`  Type: ${sourceType}`));
@@ -584,11 +585,11 @@ export async function addSource(source: string, options: AddSourceOptions): Prom
       addedAt: "",
     });
     maybeRunSkillsCliDelegation(source, options, state, clonedItems?.items, cachePath);
-    if (clonedItems && handleClonedRemoteSource(state, source, sourceType, clonedItems, options)) return;
-    if (!delegateRemoteSkill(source, options, wantsNonSkill, state)) return;
+    if (clonedItems && handleClonedRemoteSource(state, source, sourceType, clonedItems, options)) return true;
+    if (!delegateRemoteSkill(source, options, wantsNonSkill, state)) return false;
   }
 
-  await finalizeSource({ state, source, sourceType, isRemote, wantsNonSkill, options });
+  return finalizeSource({ state, source, sourceType, isRemote, wantsNonSkill, options });
 }
 
 /** Register, index, install non-skills, lock, and save a source. */
@@ -599,7 +600,7 @@ async function finalizeSource(args: {
   isRemote: boolean;
   wantsNonSkill: boolean;
   options: AddSourceOptions;
-}): Promise<void> {
+}): Promise<boolean> {
   const { state, source, sourceType, isRemote, wantsNonSkill, options } = args;
   registerSource({
     state,
@@ -614,7 +615,7 @@ async function finalizeSource(args: {
     console.error(
       chalk.red(`  Internal error: source '${redactUrlCredentials(source)}' not found after registration.`),
     );
-    return;
+    return false;
   }
 
   const items = indexAndLockSource(source, targetSource, isRemote, options.skill);
@@ -633,6 +634,7 @@ async function finalizeSource(args: {
     console.log(chalk.dim("  No items found in this source yet."));
   }
   console.log("  Run `agentbrew catalog --sources` to see all tracked sources.\n");
+  return true;
 }
 
 async function installMcpFromSource(cachePath: string, serverName: string): Promise<void> {

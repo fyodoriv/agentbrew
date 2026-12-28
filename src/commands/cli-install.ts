@@ -300,6 +300,16 @@ async function handleLegacyFlagInstall(
   return true;
 }
 
+/** Add a source, then list it in the Agentfile and sync. A failed source does neither. */
+async function addAndListSource(source: string, options: InstallOptions): Promise<void> {
+  if (!(await addSource(source, { yes: options.yes }))) {
+    process.exitCode = 1;
+    return;
+  }
+  addSourceToAgentfile(globalAgentfileDir(), source);
+  await autoSync();
+}
+
 /** Handle install of a source repo path (GitHub shorthand or URL). Returns true if handled. */
 async function handleSourceRepoInstall(name: string, options: InstallOptions): Promise<boolean> {
   if (!isSourceRepoPath(name)) return false;
@@ -310,9 +320,7 @@ async function handleSourceRepoInstall(name: string, options: InstallOptions): P
     return true;
   }
   assertAgentfileReadable(globalAgentfileDir());
-  await addSource(name, { yes: options.yes });
-  addSourceToAgentfile(globalAgentfileDir(), name);
-  await autoSync();
+  await addAndListSource(name, options);
   return true;
 }
 
@@ -326,9 +334,7 @@ async function handleLocalFolderInstall(name: string, options: InstallOptions): 
     return true;
   }
   assertAgentfileReadable(globalAgentfileDir());
-  await addSource(name, { yes: options.yes });
-  addSourceToAgentfile(globalAgentfileDir(), name);
-  await autoSync();
+  await addAndListSource(name, options);
   return true;
 }
 

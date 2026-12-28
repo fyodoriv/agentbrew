@@ -28,7 +28,7 @@ vi.mock("../sync/rules-sync.js", () => ({
 }));
 
 vi.mock("../add-source.js", () => ({
-  addSource: vi.fn(),
+  addSource: vi.fn(async () => true),
 }));
 
 vi.mock("../sync/mcp-sync-commands.js", () => ({

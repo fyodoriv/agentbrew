@@ -1707,8 +1707,9 @@ Use `HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP=1` to bypass this reminder.
 
 With the native runner, Stop also checks for an unsubmitted review.
 It pairs successful `gh api` and GitHub MCP review calls with their results
-by tool ID. A `PENDING` result with a review ID opens a reminder in the
-session transcript. Submitting or deleting the review clears it. A completed
+by tool ID. A `PENDING` result with a review ID or the MCP text
+`pending pull request created` opens a reminder. Submitting or deleting the
+review clears it when the transcript records the action. A completed
 `AskUserQuestion` that names the PR after creation also clears it.
 Use `HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK=1` to bypass this check.
 
@@ -1716,8 +1717,10 @@ The native `skill-scoped-limits` check (opt in) checks explicit targets in
 `AskUserQuestion` before the question reaches the user. Probe a PR with
 `gh pr view 42 --json state` or MCP `pull_request_read`. For a branch use
 `git branch --list fix/demo`. Use the same user turn as the question.
-Tool results do not start a new turn. Missing probes and confirmed gone
-targets block the question. Failed or ambiguous results stay silent.
+Tool results and skill text do not start a new turn. A missing probe or a
+confirmed gone target gives the agent a warning and lets the question through.
+An empty local branch list cannot rule out a remote branch. Failed and
+ambiguous probe results stay silent.
 Use `HOOK_BYPASS_SKILL_SCOPED_LIMITS=1` to bypass the check.
 
 For another read-only probe, run `scripts/record <kind> <target> -- <probe>`.
@@ -1727,8 +1730,10 @@ Use `pr`, `branch`, `draft` or `tab` and a single target token. For example,
 absent. A failed command exits without a verdict. The transcript records
 the call and result. The hooks never execute a probe.
 
-Each check blocks at most once per user turn. It creates an empty marker
-under its state directory. Missing session data, unreadable transcripts
+The warning repeats only when the turn, target or reason changes. Stop
+blocks once for the same set of pending reviews across turns. Verify that
+the review is still pending before asking. Each check creates an empty
+marker under its state directory. Missing session data, unreadable transcripts
 and marker write failures leave the reminder silent. Script-only installs
 retain the existing rules below.
 

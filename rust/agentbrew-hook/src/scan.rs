@@ -222,40 +222,51 @@ fn breaks_owner_reader(block: &Value) -> bool {
 
 /// owner-review-pr-needs-ask: no command can create or edit a PR, and the last
 /// assistant message cannot leave work waiting on a review or an approval.
-pub fn no_owner_review_open(transcript: &[u8]) -> bool {
+#[cfg(test)]
+fn no_owner_review_open(transcript: &[u8]) -> bool {
+    owner_review_rows(transcript, |_, _| {}).unwrap_or(false)
+}
+
+pub fn owner_review_rows(transcript: &[u8], mut visit: impl FnMut(usize, &Value)) -> Option<bool> {
     let mut last = String::new();
-    // `jq -s` reads every row, so each one must parse.
-    for line in lines(transcript) {
-        let Some(row) = json::parse(line) else { return false };
-        if !matches!(row, Value::Object(_)) {
-            continue;
-        }
-        if !matches!(row.get("message"), None | Some(Value::Null | Value::Object(_))) {
-            return false;
-        }
-        // A string block makes `.type` fail in the script.
-        if let Some(Value::Array(items)) = content(&row) {
-            if !items.iter().all(|item| matches!(item, Value::Object(_))) {
-                return false;
-            }
-        }
-        if any_blocks(&row).any(breaks_owner_reader) {
-            return false;
-        }
-        let Some(all) = commands(&row) else { return false };
-        let writes = |c: &&str| c.contains("gh") && c.contains("pr") && (c.contains("create") || c.contains("edit"));
-        if all.iter().any(writes) {
-            return false;
-        }
-        if text(row.get("type")) == Some("assistant") {
-            let Some(message) = said(content(&row)) else { return false };
-            if !message.is_empty() {
-                last = message;
-            }
-        }
+    let mut clear = true;
+    for (index, line) in lines(transcript).enumerate() {
+        let row = json::parse(line)?;
+        visit(index, &row);
+        clear = clear && owner_review_row(&row, &mut last);
     }
     let last = last.to_ascii_lowercase();
-    !last.contains("review") && !last.contains("approval")
+    Some(clear && !last.contains("review") && !last.contains("approval"))
+}
+
+fn owner_review_row(row: &Value, last: &mut String) -> bool {
+    if !matches!(row, Value::Object(_)) {
+        return true;
+    }
+    if !matches!(row.get("message"), None | Some(Value::Null | Value::Object(_))) {
+        return false;
+    }
+    // A string block makes `.type` fail in the script.
+    if let Some(Value::Array(items)) = content(row) {
+        if !items.iter().all(|item| matches!(item, Value::Object(_))) {
+            return false;
+        }
+    }
+    if any_blocks(row).any(breaks_owner_reader) {
+        return false;
+    }
+    let Some(all) = commands(row) else { return false };
+    let writes = |c: &&str| c.contains("gh") && c.contains("pr") && (c.contains("create") || c.contains("edit"));
+    if all.iter().any(writes) {
+        return false;
+    }
+    if text(row.get("type")) == Some("assistant") {
+        let Some(message) = said(content(row)) else { return false };
+        if !message.is_empty() {
+            *last = message;
+        }
+    }
+    true
 }
 
 #[cfg(test)]

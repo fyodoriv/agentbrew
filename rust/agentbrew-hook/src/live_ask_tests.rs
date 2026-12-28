@@ -15,6 +15,10 @@ mod live_ask {
     }
 
     fn check(rows: &str, question: Option<&str>) -> bool {
+        marker(rows, question).is_some()
+    }
+
+    fn marker(rows: &str, question: Option<&str>) -> Option<std::path::PathBuf> {
         let dir =
             std::env::temp_dir().join(format!("live-ask-{}-{:?}", std::process::id(), std::thread::current().id()));
         fs::create_dir_all(&dir).unwrap();
@@ -34,13 +38,14 @@ mod live_ask {
         let env = [("XDG_STATE_HOME", dir.to_str().unwrap())];
         let result = decide(id, &env, &event);
         if let Ok(Some(block)) = result.as_ref().map(|d| d.block.as_ref()) {
+            assert_eq!(result.as_ref().unwrap().decision, if question.is_some() { "warn" } else { "block" });
             assert!(block.once);
             fs::create_dir_all(block.file.parent().unwrap()).unwrap();
             fs::write(&block.file, "").unwrap();
             assert!(!decide(id, &env, &event).is_ok_and(|d| d.block.is_some()));
         }
         fs::remove_dir_all(dir).unwrap();
-        result.is_ok_and(|d| d.block.is_some())
+        result.ok()?.block.map(|b| b.file)
     }
 
     #[test]
@@ -49,6 +54,8 @@ mod live_ask {
         let ask = r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"q","name":"AskUserQuestion","input":{"questions":[{"question":"Submit #42?"}]}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q","content":"yes"}]}}"##;
         assert!(check(&create, None));
+        assert_eq!(marker(&create, None), marker(&format!("{create}\n{}", TURN.replace("turn-a", "turn-b")), None));
+        assert!(check(&call(&format!("printf '{{}}' | {CREATE} --input -"), r#"{"state":"PENDING","id":7}"#), None));
         assert!(check(&format!("{ask}\n{create}"), None));
         assert!(!check(&format!("{create}\n{ask}"), None));
         assert!(check(&format!("{create}\n{}", ask.replace("#42", "#420")), None));
@@ -64,7 +71,7 @@ mod live_ask {
     #[test]
     fn mcp_review() {
         let create = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"r","name":"mcp__github__pull_request_review_write","input":{"method":"create","owner":"example","repo":"demo","pullNumber":42}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"r","content":[{"type":"text","text":"{\"state\":\"PENDING\",\"id\":7}"}]}]}}"#;
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"r","content":[{"type":"text","text":"pending pull request created"}]}]}}"#;
         assert!(check(create, None));
         for action in ["submit", "delete"] {
             assert!(!check(
@@ -77,6 +84,16 @@ mod live_ask {
     #[test]
     fn missing_probe() {
         assert!(check("", Some(ASK)));
+        assert_ne!(marker("", Some(ASK)), marker(&call(VIEW, "MERGED"), Some(ASK)));
+        assert_ne!(marker("", Some(ASK)), marker("", Some("Review PR 43?")));
+        assert!(!check(&call(&format!("{VIEW} 2>&1"), "OPEN"), Some(ASK)));
+        assert!(!check(&call(&format!("true && {VIEW} | jq -r .state"), "OPEN"), Some(ASK)));
+        assert!(!check(
+            &format!("{}\n{}", call(VIEW, "OPEN"), r#"{"type":"user","isMeta":true,"message":{"content":"skill"}}"#),
+            Some(ASK)
+        ));
+        assert!(!check("", Some("Create branch fix/x?")));
+        assert!(!check("", Some("Write a draft follow-up?")));
         assert!(check(&format!("{}\n{TURN}", call(VIEW, "OPEN")), Some(ASK)));
         assert!(check(&call(&VIEW.replace("42", "420"), "OPEN"), Some(ASK)));
         assert!(!check(&call(VIEW, "timeout"), Some(ASK)));
@@ -88,7 +105,7 @@ mod live_ask {
     fn merged_target() {
         assert!(check(&call(VIEW, r#"{"state":"MERGED"}"#), Some(ASK)));
         assert!(check(&call(VIEW, "CLOSED"), Some(ASK)));
-        assert!(check(&call("git branch --list fix/demo", ""), Some("Delete branch fix/demo?")));
+        assert!(!check(&call("git branch --list fix/demo", ""), Some("Delete branch fix/demo?")));
         assert!(check(&call("scripts/record tab 9 -- probe", "gone"), Some("Open tab 9?")));
     }
 
@@ -102,13 +119,17 @@ mod live_ask {
                 .stdout
         };
         assert_eq!(probe("[]"), b"gone\n");
+        assert_eq!(probe(r#"{"state":"MERGED"}"#), b"gone\n");
+        assert_eq!(probe(r#"{"state": "OPEN"}"#), b"live\n");
         assert_eq!(probe("OPEN"), b"live\n");
     }
 
     #[test]
     fn valid_transcripts() {
+        use std::io::Write;
         let mut elapsed = Vec::new();
         let mut blocks = 0;
+        let mut warnings = 0;
         for n in 1..=200 {
             let (rows, question) = match n % 5 {
                 0 => (
@@ -121,12 +142,18 @@ mod live_ask {
                 _ => (call(CREATE, r#"{"state":"COMMENTED","id":7}"#), format!("Check issue #{n}?")),
             };
             let start = std::time::Instant::now();
-            blocks += usize::from(check(&rows, Some(&question)));
+            warnings += usize::from(check(&rows, Some(&question)));
             blocks += usize::from(check(&rows, None));
             elapsed.push(start.elapsed());
         }
         elapsed.sort();
-        eprintln!("false blocks {blocks}/200, paired p95 {:?}", elapsed[189]);
+        writeln!(
+            std::io::stderr(),
+            "false blocks {blocks}/200, false warnings {warnings}/200, paired p95 {:?}",
+            elapsed[189]
+        )
+        .unwrap();
+        assert_eq!(warnings, 0);
         assert_eq!(blocks, 0);
         assert!(elapsed[189].as_millis() < 50);
     }

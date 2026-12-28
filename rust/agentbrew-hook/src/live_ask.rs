@@ -1,7 +1,7 @@
 //! Reconstruct pending reviews and current-turn probes from completed tool calls.
 //! The transcript is the session ledger. Never execute its contents.
 use crate::json::{self, Value};
-use crate::scan::{lines, text};
+use crate::scan::{self, text};
 use std::collections::{BTreeMap, HashMap};
 
 fn field<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -24,6 +24,15 @@ fn targets(questions: &Value, bare: bool) -> Vec<String> {
     let mut found = Vec::new();
     if let Value::Array(items) = questions {
         for item in items {
+            let question = field(item, "question");
+            if !bare
+                && question
+                    .to_ascii_lowercase()
+                    .split_whitespace()
+                    .any(|w| matches!(w, "create" | "new" | "make" | "recreate"))
+            {
+                continue;
+            }
             let mut prev = String::new();
             let mut pull = false;
             for word in field(item, "question").split_whitespace() {
@@ -37,7 +46,7 @@ fn targets(questions: &Value, bare: bool) -> Vec<String> {
                     && !word.is_empty()
                     && (number(word)
                         || word.contains('/')
-                        || word.contains('-')
+                        || word.contains('-') && word.bytes().any(|b| b.is_ascii_digit())
                         || word.contains('_')
                         || word == "main"
                         || word.len() < 200 && field(item, "question").contains(&format!("`{word}`")))
@@ -60,7 +69,8 @@ enum Status {
 }
 
 #[derive(Default)]
-struct Ledger {
+pub struct Ledger {
+    calls: HashMap<String, (String, Value)>,
     pending: BTreeMap<(String, String), String>,
     probes: HashMap<String, Status>,
     turn: String,
@@ -128,17 +138,24 @@ impl Ledger {
                 _ => return,
             };
             let Some(pr) = id(input, "pullNumber").or_else(|| id(input, "pull_number")) else { return };
-            self.review(
-                format!("{}/{}", field(input, "owner"), field(input, "repo")),
-                pr,
-                id(input, "reviewId"),
-                method,
-                result,
-            );
+            let repo = format!("{}/{}", field(input, "owner"), field(input, "repo"));
+            if method == "create"
+                && number(&pr)
+                && raw.to_ascii_lowercase().trim_end_matches('.') == "pending pull request created"
+            {
+                self.pending.insert((repo, format!("call-{}", field(block, "tool_use_id"))), pr);
+            } else {
+                self.review(repo, pr, id(input, "reviewId"), method, result);
+            }
         } else if name == "Bash" {
             let cmd = field(input, "command");
-            if cmd.contains([';', '|', '&', '\n']) {
-                return;
+            // Allow a trailing formatter and input pipes. Leave 2>&1 intact.
+            let cmd = cmd.trim().trim_end_matches(';').rsplit("&&").next().unwrap_or_default();
+            let mut parts = cmd.rsplit(['|', ';', '\n']).map(str::trim).filter(|s| !s.is_empty());
+            let Some(mut cmd) = parts.next() else { return };
+            if cmd == "cat" || cmd.starts_with("jq ") {
+                let Some(source) = parts.next() else { return };
+                cmd = source;
             }
             let args: Vec<_> = cmd.split_whitespace().collect();
             let (target, state) = match args.as_slice() {
@@ -155,7 +172,7 @@ impl Ledger {
                     (format!("{kind} {}", target.trim_start_matches('#')), raw)
                 }
                 ["git", "branch", "--list", branch] => {
-                    (format!("branch {branch}"), if raw.is_empty() { "gone" } else { "live" })
+                    (format!("branch {branch}"), if raw.is_empty() { "unknown" } else { "live" })
                 }
                 _ => return,
             };
@@ -175,63 +192,65 @@ fn status(state: &str, error: bool) -> Status {
     }
 }
 
-pub fn reminder(bytes: &[u8], questions: Option<&Value>) -> Option<(String, String)> {
-    let wanted = questions.map(|q| targets(q, false));
-    if wanted.as_ref().is_some_and(Vec::is_empty) {
-        return None;
-    }
-    let mut ledger = Ledger::default();
-    let mut calls = HashMap::new();
-    for (index, line) in lines(bytes).enumerate() {
-        let row = json::parse(line)?;
-        let Some(message) = row.get("message") else { continue };
+impl Ledger {
+    pub fn observe(&mut self, index: usize, row: &Value) -> Option<()> {
+        let Some(message) = row.get("message") else { return Some(()) };
         let role = text(row.get("type")).unwrap_or_else(|| field(message, "role"));
         if !matches!(role, "user" | "assistant") {
-            continue;
+            return Some(());
         }
         let content = message.get("content")?;
-        if role == "user"
-            && (matches!(content, Value::Str(_))
-                || matches!(content,Value::Array(items) if items.iter().any(|b|field(b,"type")=="text") && !items.iter().any(|b|field(b,"type")=="tool_result")))
-        {
-            ledger.turn = id(&row, "uuid").unwrap_or_else(|| format!("row-{index}"));
-            ledger.probes.clear();
-            calls.clear();
+        if scan::starts_turn(row) {
+            self.turn = id(row, "uuid").unwrap_or_else(|| format!("row-{index}"));
+            self.probes.clear();
+            self.calls.clear();
         }
-        let Value::Array(items) = content else { continue };
+        let Value::Array(items) = content else { return Some(()) };
         for block in items {
             match (role, field(block, "type")) {
                 ("assistant", "tool_use") => {
-                    calls.insert(id(block, "id")?, (field(block, "name").to_owned(), block.get("input")?.clone()));
+                    self.calls.insert(id(block, "id")?, (field(block, "name").to_owned(), block.get("input")?.clone()));
                 }
                 ("user", "tool_result") => {
-                    if let Some((name, input)) = calls.remove(&id(block, "tool_use_id")?) {
-                        ledger.complete(&name, &input, block);
+                    if let Some((name, input)) = self.calls.remove(&id(block, "tool_use_id")?) {
+                        self.complete(&name, &input, block);
                     }
                 }
                 _ => {}
             }
         }
+        Some(())
     }
-    if ledger.turn.is_empty() {
-        return None;
-    }
-    // PreToolUse may already see the question it is deciding.
-    if calls.values().any(|(name, _)| name != "AskUserQuestion") {
-        return None;
-    }
-    let reason = if let Some(wanted) = wanted {
-        wanted.iter().find_map(|target| match ledger.probes.get(target) {
-            None => Some(format!("Check {target} live this turn before asking.")),
-            Some(Status::Gone) => Some(format!("Skip this question. The probe shows {target} is gone.")),
-            _ => None,
-        })?
-    } else {
-        let prs = ledger.pending.values().map(|n| format!("PR #{n}")).collect::<Vec<_>>();
-        if prs.is_empty() {
+
+    pub fn reminder(self, questions: Option<&Value>) -> Option<(String, String)> {
+        let wanted = questions.map(|q| targets(q, false));
+        if self.turn.is_empty() {
             return None;
         }
-        format!("Ask the user about the pending review on {} before stopping.", prs.join(", "))
-    };
-    Some((ledger.turn, reason))
+        // PreToolUse may already see the question it is deciding.
+        if self.calls.values().any(|(name, _)| name != "AskUserQuestion") {
+            return None;
+        }
+        if let Some(wanted) = wanted {
+            let reason = wanted.iter().find_map(|target| match self.probes.get(target) {
+                None => Some(format!("Check {target} live this turn before asking.")),
+                Some(Status::Gone) => Some(format!("Skip this question. The probe shows {target} is gone.")),
+                _ => None,
+            })?;
+            Some((format!("{}:{reason}", self.turn), reason))
+        } else {
+            let prs = self.pending.values().map(|n| format!("PR #{n}")).collect::<Vec<_>>();
+            if prs.is_empty() {
+                return None;
+            }
+            let key = format!("{:?}", self.pending.keys());
+            Some((
+                key,
+                format!(
+                    "Check whether the review on {} is still pending. If so, ask the user before stopping.",
+                    prs.join(", ")
+                ),
+            ))
+        }
+    }
 }

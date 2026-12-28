@@ -91,7 +91,7 @@ impl Block {
             if event == "PreToolUse" {
                 let _ = writeln!(
                     io::stdout(),
-                    r#"{{"hookSpecificOutput":{{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":{}}}}}"#,
+                    r#"{{"hookSpecificOutput":{{"hookEventName":"PreToolUse","additionalContext":{}}}}}"#,
                     jq_str(&self.reason)
                 );
                 return true;

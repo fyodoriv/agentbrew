@@ -10,6 +10,7 @@
   },
   "files": [
     "dist",
+    "scripts/record",
     "hooks",
     "!hooks/**/*.test.sh",
     "templates/rules",

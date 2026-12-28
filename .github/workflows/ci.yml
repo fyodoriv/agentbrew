@@ -48,14 +48,6 @@ env:
   AGENTBREW_EVENTS: "0"
 
 jobs:
-  live-ask-proof:
-    if: github.event.pull_request.draft && github.head_ref == 'fix/live-ask-1522'
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: cargo test --manifest-path rust/agentbrew-hook/Cargo.toml --bin agentbrew-hook live_ask -- --nocapture
-
   verify:
     name: ${{ github.event.pull_request.draft && 'Draft, not run' || 'Linux verification' }}
     if: ${{ !github.event.pull_request.draft }}

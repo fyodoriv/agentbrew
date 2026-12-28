@@ -1,6 +1,5 @@
 # agentbrew
 
-[![npm version](https://img.shields.io/npm/v/agentbrew.svg)](https://www.npmjs.com/package/agentbrew)
 [![license](https://img.shields.io/npm/l/agentbrew.svg)](LICENSE)
 
 **One CLI that syncs skills, MCP servers, rules, and commands across every AI coding agent on your machine.**
@@ -21,12 +20,7 @@ Or set it up in one line (clone, back up, install, heal, verify; it ends with th
 git clone https://github.com/fyodoriv/agentbrew.git ~/agentbrew || git -C ~/agentbrew pull --ff-only && bash ~/agentbrew/scripts/install.sh run --yes  # ends with the doctor
 ```
 
-Or try it without a clone:
-
-```bash
-npx agentbrew              # try it — detects agents, installs recommended set, schedules drift repair
-npm install -g agentbrew   # or install globally for faster startup + tab completion
-```
+Pasting it again updates the clone. With Homebrew instead: `brew install fyodoriv/tap/agentbrew`. `--yes` accepts the plan that `install.sh plan` prints.
 
 Requires Node.js 20.11+ and git. Shell hooks also require `jq`. Run
 `brew install jq` on macOS or `sudo apt install jq` on Debian or Ubuntu.

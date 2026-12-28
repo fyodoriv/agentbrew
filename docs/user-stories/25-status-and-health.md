@@ -119,8 +119,9 @@ Drop into a CI pipeline to catch config drift before a PR merges:
 
 ```yaml
 # .github/workflows/agent-config.yml
-- run: npx agentbrew lint
-- run: npx agentbrew status --ci
+- run: git clone --depth 1 https://github.com/fyodoriv/agentbrew.git /tmp/agentbrew && cd /tmp/agentbrew && npm ci && npm run build
+- run: node /tmp/agentbrew/dist/cli.js lint
+- run: node /tmp/agentbrew/dist/cli.js status --ci
 ```
 
 This turns "my agent config is broken" into a PR-blocking failure. Same pattern as `npm audit --audit-level=high` in npm pipelines. See [US 18: Lint & validate](18-lint-validate.md) for what `lint` covers — the two commands are complementary (`lint` checks config files are well-formed; `status --ci` checks the deployed state matches the declared state).

@@ -9,13 +9,13 @@
 **E2E**: [`us01-get-started.test.ts`](../../real-e2e/scenarios/us01-get-started.test.ts), [`us01-one-command-start.test.ts`](../../real-e2e/scenarios/us01-one-command-start.test.ts), [`us01-one-step-install.test.ts`](../../real-e2e/scenarios/us01-one-step-install.test.ts), [`us01-us21-npm-package-hooks.test.ts`](../../real-e2e/scenarios/us01-us21-npm-package-hooks.test.ts)
 
 ```bash
-npm install -g agentbrew
+brew install fyodoriv/tap/agentbrew
 agentbrew
 ```
 
 That's it. On first run, agentbrew auto-detects your agents, installs recommended skills + MCP servers, syncs everything, and sets up background drift repair. No separate `init` step needed.
 
-If you prefer not to install globally: `npx agentbrew` works the same way.
+Without Homebrew, use the one-line install in the [README](../../README.md). The npm package is frozen at an old version.
 
 Every later run of `agentbrew` (or `/agentbrew` in an agent) prints the state, what needs you, and a `Next:` line with the exact command. It changes nothing. `agentbrew config set <key> <value>` changes a setting. An agent finds every other command with `agentbrew actions --json`, including which ones the user must run in their own terminal and which need a yes first.
 

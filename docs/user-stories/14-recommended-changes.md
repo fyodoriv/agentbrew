@@ -18,7 +18,7 @@ This is safe to re-run at any time. It installs items that are now recommended b
 
 ## What happens on upgrade
 
-When you upgrade agentbrew (`agentbrew upgrade` or `npm i -g agentbrew@latest`):
+When you upgrade agentbrew (`agentbrew upgrade`):
 
 - **New recommended items**: NOT auto-installed. You choose when to add them by running `install --recommended`.
 - **Removed recommended items**: stay installed. If an item is downgraded from Tier 1 to Tier 2, it remains on your system — nothing is removed without your action.

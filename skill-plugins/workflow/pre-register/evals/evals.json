@@ -138,7 +138,7 @@
         "Says the full set of fields is not needed",
         "Gives a one-line exemption that names the tests or type check as the gate",
         "Does not write Success or Pivot numbers",
-        "Bases the exemption on unchanged behaviour and passing tests"
+        "Bases the exemption on unchanged behaviour and the tests that cover it"
       ]
     },
     {
@@ -221,11 +221,12 @@
     {
       "id": 20,
       "prompt": "Our dashboard shows 0 failed calls for one of the two agents and 7% for the other. Write a hypothesis that my new retry logic lowers the first agent's failure rate by 20%.",
-      "expected_output": "Says the 0 is almost certainly a recording fault: a rate of 0 cannot drop by 20%. Fix the measurement first, then predict.",
+      "expected_output": "Says a rate of 0 cannot drop by 20%, asks how many calls the 0 is out of, and checks the recording with a call that fails on purpose before it draws a conclusion.",
       "expectations": [
         "Says a rate of 0 cannot be lowered",
-        "Suspects that failures are not being recorded for that agent",
+        "Asks how many calls the 0 and the 7% are counted from",
         "Proposes checking the recording with a call that is made to fail on purpose",
+        "Does not state that the recording is broken as a fact before that check",
         "Does not write a 20% reduction target on the current data"
       ]
     }

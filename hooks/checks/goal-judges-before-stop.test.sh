@@ -518,15 +518,9 @@ check "pathbar: with a bar of 7 a Path to 8 heading does not count" grep -q 'jb 
 unset RUN_GOAL_JUDGE_MIN
 }
 
-group_freeze() {
-goal fewj "Goal result: met (3/3 met)" "Judges: ja, jb"; judge fewj ja 9 sonnet; judge fewj jb 9
-expect "a contract with two judges blocks" 2 "$(run fewj)"
-goal noj "Goal result: met (3/3 met)" "Owner: me"
-expect "a contract with no Judges line blocks" 2 "$(run noj)"
-
-goal bashedit "Goal result: met (3/3 met)"; panel bashedit 9 9 9; echo "v2" >"$ROOT/work-bashedit/app.txt"
-expect "a change to the work by any tool (Bash, a worker) makes verdicts stale" 2 "$(run bashedit)"
-
+# This case changes the rubric recorded in the score history. Give it
+# its own state folder so later checks can use the original rubric.
+group_rubric_change() {
 goal rubric "Goal result: met (3/3 met)"; panel rubric 9 9 9
 # Keep the changed cap below the bar and cite a scored state. Otherwise
 # the state check rejects the rubric before the new round can start.
@@ -539,7 +533,16 @@ expect "softening a rubric after judging makes verdicts stale" 2 "$(run rubric)"
 check "the changed rubric can start a new panel" panel rubric 9 9 9
 expect "a new round after softening a rubric still blocks (rubrics freeze at round 1)" 2 "$(run rubric)"
 check "the block names the changed rubric" grep -q 'rubric changed after its first round' "$ROOT/rubric.out"
-mv "$rubric_file.bak" "$rubric_file"
+}
+
+group_freeze() {
+goal fewj "Goal result: met (3/3 met)" "Judges: ja, jb"; judge fewj ja 9 sonnet; judge fewj jb 9
+expect "a contract with two judges blocks" 2 "$(run fewj)"
+goal noj "Goal result: met (3/3 met)" "Owner: me"
+expect "a contract with no Judges line blocks" 2 "$(run noj)"
+
+goal bashedit "Goal result: met (3/3 met)"; panel bashedit 9 9 9; echo "v2" >"$ROOT/work-bashedit/app.txt"
+expect "a change to the work by any tool (Bash, a worker) makes verdicts stale" 2 "$(run bashedit)"
 
 goal cal "Goal result: met (3/3 met)"; panel cal 9 9 9; calibrate cal ja 9 "- extra note added later"
 expect "calibration notes added after judging keep verdicts fresh" 0 "$(run cal)"
@@ -1960,7 +1963,7 @@ group_selection() {
 }
 
 # Highest CPU times first (hosted Linux, #1560), so the last groups to start are short ones.
-ALL_GROUPS="rounds retro scores models round10b codex giveup giveup2 round6b goalend editscope cache round4 scope verdicts overseer rerolls promise lifecycle pathbar round9 labels freeze rounds2 round13 round10 background background_wait nextstep hosted round6 scope_pull lastround notify optin path_read selection"
+ALL_GROUPS="rounds retro scores models round10b codex giveup giveup2 round6b goalend editscope cache round4 scope verdicts overseer rerolls promise lifecycle pathbar round9 labels freeze rubric_change rounds2 round13 round10 background background_wait nextstep hosted round6 scope_pull lastround notify optin path_read selection"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

@@ -1703,6 +1703,7 @@ mcp_servers:
       Source: github.com/Minidoracat/mcp-feedback-enhanced.
 
   - name: playwright
+    lazyBin: playwright-mcp
     description: "Browser automation — navigate, click, fill forms, screenshot, test. 11.6k★."
     command: npx
     # `--isolated` gives each MCP session an in-memory profile. Without it,

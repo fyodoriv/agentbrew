@@ -40,6 +40,21 @@ jobs:
           # Some hook fixtures compare the branch with origin/main.
           fetch-depth: 0
           persist-credentials: false
+      - name: Reproduce lazy MCP regressions on the previous head
+        if: github.event.action == 'synchronize'
+        env:
+          PREVIOUS: ${{ github.event.before }}
+        run: |
+          crate=rust/agentbrew-hook
+          testfile="$crate/tests/lazy-regressions.mjs"
+          git cat-file -e "$PREVIOUS:$crate/src/lazy_mcp.rs" 2>/dev/null || exit 0
+          if git cat-file -e "$PREVIOUS:$testfile" 2>/dev/null; then exit 0; fi
+          git archive "$PREVIOUS" "$crate" hooks/manifest.yaml hooks/lib/verification-results.jq | tar -x -C "$RUNNER_TEMP"
+          cargo build --locked --offline --manifest-path "$RUNNER_TEMP/$crate/Cargo.toml"
+          STARTER="$RUNNER_TEMP/$crate/target/debug/agentbrew-hook" node --test --test-reporter=tap "$testfile" > "$RUNNER_TEMP/baseline.tap" 2>&1 && exit 1
+          cat "$RUNNER_TEMP/baseline.tap"
+          grep -q '^not ok ' "$RUNNER_TEMP/baseline.tap"
+          echo "Previous head failed the new regression tests as expected."
       - name: Check Rust formatting
         working-directory: rust/agentbrew-hook
         run: cargo fmt --check
@@ -50,6 +65,12 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm ci
+      - name: Check lazy MCP shutdown, protocol isolation and fallbacks
+        run: node rust/agentbrew-hook/tests/lazy-regressions.mjs rust/agentbrew-hook/target/debug/agentbrew-hook
+      - name: Check lazy MCP lifecycle and idle RSS
+        run: node rust/agentbrew-hook/tests/lazy-mcp.mjs rust/agentbrew-hook/target/debug/agentbrew-hook
+      - name: Check catalog launch selection
+        run: npx vitest run src/mcp/lazy-launch.test.ts
       - name: Each native front gives its script's result on every hook fixture event
         run: HOOK_FIXTURES_NATIVE=rust/agentbrew-hook/target/debug/agentbrew-hook bash scripts/run-hook-fixtures.sh
       - name: Build the Linux release archive

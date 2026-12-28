@@ -143,6 +143,19 @@ If a hook settings write fails, `agentbrew sync` records an error that names the
 file and exits with code 1. Other hook targets can still sync. The failed target
 keeps its previous managed hook keys and IDs so a retry can remove stale hooks.
 
+### On-demand MCP servers
+
+For a pinned `npx -y` entry, set `lazyBin` to the package executable
+(for Playwright, `playwright-mcp`). Only opt in servers whose discovery
+data is safe to reuse across workspaces. Sync applies catalog pins, then
+matches the name, command and arguments before writing any agent config.
+Claude Code, Codex and the other targets share the same launch decision.
+State keeps the portable command. A different command, a URL, or a missing
+or older native binary keeps the original launch.
+
+See [the native starter](hook-protocol.md#native-entry-point) for cache and
+startup behavior. To disable this for an entry, remove `lazyBin` and sync.
+
 ### Deterministic hooks
 
 Before deployment, `hooks-sync.ts` calls `hooks/stale-runtime.ts` to compare

@@ -13,6 +13,7 @@ mod deadline;
 mod fronts;
 mod group;
 mod json;
+mod lazy_mcp;
 mod native;
 mod pins;
 mod registered;
@@ -73,6 +74,8 @@ const USAGE: &str = "\
 agentbrew-hook: one native entry point for agentbrew's agent hooks
 
 Usage:
+  agentbrew-hook lazy-mcp [--npm-bin <name>] <command> [args...]
+                             Start a stdio MCP server on first use.
   agentbrew-hook run <id>    Run the hook <id> on the hook event from stdin. The
                              binary gives a cheap allow or bypass verdict itself,
                              and the block of retry-failed-before-stop; for every
@@ -403,6 +406,9 @@ fn check_pins(dir: &Path, sources: &[(String, PathBuf)]) -> ExitCode {
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "lazy-mcp") {
+        return lazy_mcp::run(&args[1..]);
+    }
     match parse_args(&args) {
         Ok(Action::Help) => {
             let _ = io::stdout().write_all(USAGE.as_bytes());

@@ -17,6 +17,12 @@ vi.mock("./core/hosts.js", async (importOriginal) => ({
 
 vi.mock("./mcp/git-checkout-lag.js", () => ({ knownGitCheckoutLag: vi.fn(() => []) }));
 
+// Every file read is faked here, so the plugin lock is faked too.
+vi.mock("./lock.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./lock.js")>()),
+  readLock: () => ({ locked: [] }),
+}));
+
 vi.mock("node:fs", async () => {
   const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
   return { ...actual, existsSync: vi.fn(() => false), readFileSync: vi.fn(() => ""), readdirSync: vi.fn(() => []) };

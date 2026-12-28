@@ -148,6 +148,23 @@ function printDeclinedMcp(declined: string[]): void {
   );
 }
 
+/** Short names the Agentfile lists that no catalog knows, for example after an upgrade. */
+function unresolvedNames(agentfile: Agentfile, resolved: McpServer[]): Set<string> {
+  const known = new Set(resolved.map((s) => s.name));
+  return new Set((agentfile.mcp ?? []).filter((e): e is string => typeof e === "string" && !known.has(e)));
+}
+
+/** Printed also by a quiet sync: the person must learn that the catalog no longer has the server. */
+function warnKeptUnknown(servers: McpServer[]): void {
+  for (const { name } of servers) {
+    console.warn(
+      chalk.yellow(
+        `  ⚠ MCP server '${name}' is not in the catalog. Kept your saved settings. Next: write its command or url under mcp: in the Agentfile, or run \`agentbrew remove ${name}\`.`,
+      ),
+    );
+  }
+}
+
 /** Merge MCP servers from Agentfile into state. Returns names added/updated/removed. */
 function mergeAgentfileMcp(
   agentfile: Agentfile,
@@ -205,8 +222,13 @@ function mergeAgentfileMcp(
     // Servers `init` found already configured in an agent (source "discovered")
     // belong to the person, not to any Agentfile. Dropping them here made the
     // next MCP sync prune them from ~/.claude.json, ~/.kiro/settings/mcp.json, etc.
+    const unknownNames = unresolvedNames(manifest, resolvedServers);
+    warnKeptUnknown(stateServers.filter((s) => unknownNames.has(s.name)));
     const isKept = (s: McpServer): boolean =>
-      agentfileServerNames.has(s.name) || preservedNames.has(s.name) || s.source === "discovered";
+      agentfileServerNames.has(s.name) ||
+      unknownNames.has(s.name) ||
+      preservedNames.has(s.name) ||
+      s.source === "discovered";
     finalServers = stateServers.filter(isKept);
     removed = stateServers.filter((s) => !isKept(s)).map((s) => s.name);
   }

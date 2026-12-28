@@ -696,6 +696,23 @@ describe("applyAgentfile", () => {
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("agentbrew init"));
   });
 
+  it("keeps a saved server that left the catalog and says so, also when quiet (#3095)", () => {
+    writeFileSync(join(tmpDir, "Agentfile"), "mcp:\n  - gone-server\n  - context7\n");
+    const gone = { name: "gone-server", command: "npx", args: ["gone"], env: {}, source: "agentfile" };
+    const old = { name: "old-server", command: "npx", args: ["old"], env: {}, source: "agentfile" };
+    const state = { agents: [], sources: [], mcpServers: [gone, old], catalogVersion: "0.1.0" };
+    mockLoadState.mockReturnValue(state);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = applyAgentfile(tmpDir, { quiet: true, authoritative: true });
+
+    expect(result?.serversRemoved).toEqual(["old-server"]);
+    expect(state.mcpServers.map((s) => s.name)).toEqual(["gone-server", "context7"]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("agentbrew remove gone-server"));
+    warn.mockRestore();
+  });
+
   it("adds MCP servers from Agentfile to state", () => {
     writeFileSync(join(tmpDir, "Agentfile"), "mcp:\n  - context7\n  - playwright\n");
     const state = {

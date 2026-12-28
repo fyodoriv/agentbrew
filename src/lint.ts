@@ -23,6 +23,7 @@ import {
   type InstructionsWriterBytes,
   measureWriterBytes,
 } from "./global-instructions-size.js";
+import { lintPins } from "./lint-pins.js";
 import { getAdapter } from "./mcp/adapters.js";
 import { sweepCatalogPins } from "./mcp/catalog-pin-sweep.js";
 import { sweepPlaywrightIsolated } from "./mcp/playwright-isolated-sweep.js";
@@ -617,6 +618,9 @@ export function lintRuleOwnership(cwd = process.cwd()): { errors: number; warnin
   console.log(chalk.bold("Rule conflicts\n"));
   const canonicalPath = getCanonicalInstructionsPath();
   const bytes = lintGlobalInstructionBytes();
+  const pins = lintPins(cwd);
+  for (const message of pins) console.error(message);
+  bytes.errors += pins.length;
   const canonical = readRuleSource(canonicalPath, { homePaths: true });
   const sources: RuleSource[] = canonical ? [canonical] : [];
   const repoGuide = readRuleSource(join(cwd, "AGENTS.md"), { budgetBytes: REPO_GUIDE_BYTE_BUDGET, repoRoot: cwd });

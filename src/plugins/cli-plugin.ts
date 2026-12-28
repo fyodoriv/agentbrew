@@ -4,6 +4,7 @@ import { confirm } from "@inquirer/prompts";
 import chalk from "chalk";
 import type { Command } from "commander";
 import yaml from "js-yaml";
+import { reportFinding } from "../core/events.js";
 import { redactUrlCredentials } from "../core/redact-url.js";
 import { ICON_SUCCESS } from "../ui/output.js";
 import { refreshClaudeCopy } from "./agent-copies.js";
@@ -11,18 +12,35 @@ import { migrateOverlay, scaffoldPlugin, testPlugin } from "./authoring.js";
 import { CapabilityError } from "./capabilities.js";
 import { policyFragment, publishPluginChange } from "./claude-native.js";
 import { pluginRulesFor } from "./contributions.js";
+import { auditHistory } from "./history-audit.js";
 import { auditRepo, LeakPatternError } from "./leak-audit.js";
 import {
   NATIVE_PUBLICATION_RELEASE_COMMAND,
   NATIVE_PUBLICATION_RELEASE_CONFIRM,
   releaseStaleNativePublication,
 } from "./native-publication-lock.js";
+import { comparePorts } from "./port-sync.js";
 import { repoIdOf } from "./scope.js";
 import { SignerCommitBusyError } from "./signer-commit-fence.js";
 import { revokeSigner, trustSigner } from "./signers.js";
 import { applyAdd, listPlugins, planAdd, removePlugin, rollbackPlugin } from "./store.js";
 import { applyUpdate, planUpdate } from "./update.js";
-import { pluginSkillShadows, pluginUpdateChoices } from "./update-guidance.js";
+import { pluginSkillShadows, pluginUpdateChoices, refreshReleaseTag } from "./update-guidance.js";
+
+function runLeakAudit({ cwd = process.cwd(), history, fresh }: { cwd?: string; history?: boolean; fresh?: boolean }) {
+  try {
+    const messages =
+      history || fresh
+        ? auditHistory(cwd, fresh)
+        : auditRepo(cwd).map((f) => `✗ ${f.file}:${f.line} matches a leak pattern of plugin ${f.plugin}`);
+    for (const message of messages) console.error(message);
+    if (messages.length) process.exitCode = 1;
+    else console.log(history || fresh ? "History audit passed" : "✓ leak audit: no plugin leak pattern matches");
+  } catch (e) {
+    console.error(chalk.red(`✗ leak audit failed closed: ${e instanceof Error ? e.message : String(e)}`));
+    process.exitCode = e instanceof LeakPatternError ? e.exitCode : 2;
+  }
+}
 
 function fail(error: unknown): void {
   console.error(chalk.red(`✗ ${redactUrlCredentials(error instanceof Error ? error.message : String(error))}`));
@@ -171,6 +189,8 @@ export function registerPluginCommands(program: Command): void {
           process.exitCode = 1;
           return;
         }
+        const current = listPlugins().find((plugin) => plugin.name === name);
+        refreshReleaseTag(current);
         const plan = planUpdate(name, ref);
         console.log(plan.diff);
         const tty = process.stdin.isTTY === true;
@@ -223,6 +243,20 @@ export function registerPluginCommands(program: Command): void {
     });
 
   plugin
+    .command("port-sync <dir>")
+    .description("Compare port-sync.yaml file pairs with the current base checkout without changing either copy")
+    .action((dir: string) => {
+      const { differences, errors } = comparePorts(dir, process.cwd());
+      for (const pair of differences) console.log(pair);
+      for (const error of errors) console.error(error);
+      if (errors.length) process.exitCode = 2;
+      else if (differences.length) {
+        reportFinding();
+        process.exitCode = 1;
+      }
+    });
+
+  plugin
     .command("migrate <overlay-dir>")
     .description("Draft agentbrew-plugin.yaml from a legacy team overlay; changes nothing")
     .action((overlayDir: string) => {
@@ -244,17 +278,9 @@ export function registerPluginCommands(program: Command): void {
       "Fail when tracked files match an installed plugin's leak patterns (exit 1), or patterns are unreadable (exit 2)",
     )
     .option("--cwd <dir>", "Repo checkout to audit (default: current directory)")
-    .action((options: { cwd?: string }) => {
-      try {
-        const findings = auditRepo(options.cwd ?? process.cwd());
-        for (const f of findings) console.error(`✗ ${f.file}:${f.line} matches a leak pattern of plugin ${f.plugin}`);
-        if (findings.length > 0) process.exitCode = 1;
-        else console.log("✓ leak audit: no plugin leak pattern matches");
-      } catch (e) {
-        console.error(chalk.red(`✗ leak audit failed closed: ${e instanceof Error ? e.message : String(e)}`));
-        process.exitCode = e instanceof LeakPatternError ? e.exitCode : 2;
-      }
-    });
+    .option("--history", "Check all local refs with OSS readiness patterns and Gitleaks")
+    .option("--fresh", "Check history and require one commit on main with no other refs")
+    .action(runLeakAudit);
 
   plugin
     .command("policy <name>")

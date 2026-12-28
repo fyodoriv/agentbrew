@@ -48,12 +48,14 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--finished-at` | knob | Supplies the assessment completion time. The recorder cannot infer it from its own start time. |
 | `--fix` | disruptive | Lets `status` rewrite agent configs; `status` stays read-only by default. |
 | `--force` | disruptive | Re-runs work that is already done or overwrites; unsafe as a default. |
+| `--fresh` | knob | Checks a new public repo: one commit on `main` and no other refs. A normal repo has more history, so the default would fail it. |
 | `--fresh-runtime` | disruptive | Starts with new cache-local runtime state and copies no application data; explicit consent is required, even with `--yes`. |
 | `--from` | knob | Names the source agent or repo; input, not behavior. |
 | `--from-state` | knob | Generates an Agentfile instead of running init; a different job. |
 | `--git` | knob | Names a git URL or picks the git hook; input, not behavior. |
 | `--global` | knob | Scope choice for install. |
 | `--headers` | knob | Supplies HTTP headers; input, not behavior. |
+| `--history` | disruptive | Reads every commit of every local ref and needs Gitleaks. The default `leak-audit` checks only the current files. |
 | `--if-stale` | knob | Skips a fresh snapshot after a given age; the value is the knob. |
 | `--ignore-session-env` | opt-out | Agent callers are already detected by default (CLAUDECODE set, no tty); the flag forces the same warning-not-drift handling for a caller with a tty. |
 | `--include-other-roots` | disruptive | Also forgets ledger entries of other projects roots; their moved projects then lose protection, so the next sync there can delete rows. |

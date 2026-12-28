@@ -70,6 +70,8 @@ export interface CatalogMcpProbeSuppression {
 }
 
 export interface CatalogMcpServer {
+  /** Installed executable of a pinned npx server that can defer startup. */
+  lazyBin?: string;
   name: string;
   description: string;
   /**

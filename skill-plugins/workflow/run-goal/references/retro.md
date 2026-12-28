@@ -22,6 +22,10 @@ try:
   question that did not change the plan was not needed.
 - **Interruptions after intake**: the target is zero. Count each time you
   stopped and waited for the user.
+- **Sign-in requests**: fail the handoff unless the record shows a running watcher
+  on the same tab in the same turn. A promise to resume is insufficient.
+  After sign-in, check that the agent verified the live app on the expected
+  host and resumed without a user reply. See `sso-background-work`.
 - **Metric**: baseline → final, against Success and Pivot.
 
 ## 2. What went wrong / what to improve

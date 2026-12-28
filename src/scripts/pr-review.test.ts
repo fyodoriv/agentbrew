@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, it } from "vitest";
@@ -145,12 +145,19 @@ it("reads small metadata pages, caches files, and reads mutable evidence again",
 
 it("judges the same head again when the risky-path rule changes", () => {
   const entry = join(dir, "pr-review.mjs");
+  const alias = join(dir, "review-link.mjs");
+  symlinkSync(entry, alias);
   writeFileSync(entry, readFileSync(join(import.meta.dirname, "../../hooks/lib/pr-review.mjs")));
   const rules = join(dir, "risky-paths.tsv");
   const header = "repo\tpath_regex\twhy\n";
   writeFileSync(rules, header);
   pages([head]);
-  const runMerged = () => JSON.parse(run(["check-merged", repo, since], undefined, entry).stdout);
+  const runMerged = () => {
+    const result = run(["check-merged", repo, since], undefined, alias);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).not.toBe("");
+    return JSON.parse(result.stdout);
+  };
   expect(runMerged()).toMatchObject([{ review: null }]);
   writeFileSync(rules, `${header}*\t^src/status\\.ts$\tfixture\n`);
   expect(runMerged()).toMatchObject([{ review: expect.stringContaining("needs two reviews") }]);

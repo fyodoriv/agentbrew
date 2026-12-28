@@ -78,6 +78,58 @@ afterEach(() => {
 });
 
 describe("lint", () => {
+  it("checks a pin only in its named file and stays silent without the list", () => {
+    const sentence = "Keep this rule.";
+    const owner = expandHome("~/.config/agentbrew/shared-rules.md");
+    mkdirSync(join(mockHome, ".config/agentbrew"), { recursive: true });
+    writeFileSync(owner, sentence);
+    writeFileSync(join(testDir, "SKILL.md"), sentence);
+    expect(lintRuleOwnership(testDir).errors).toBe(0);
+    const logs = vi.mocked(console.log).mock.calls.slice();
+    vi.mocked(console.log).mockClear();
+    const pins = [
+      { file: "shared-rules", sentence },
+      { file: "SKILL.md", sentence },
+    ];
+    writeFileSync(join(testDir, ".agentbrew-lint.json"), JSON.stringify({ pins }));
+    expect(lintRuleOwnership(testDir).errors).toBe(0);
+    expect(vi.mocked(console.log).mock.calls).toEqual(logs);
+    expect(console.error).not.toHaveBeenCalled();
+    writeFileSync(owner, "Another rule.");
+    expect(lintRuleOwnership(testDir).errors).toBe(1);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(sentence));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Restore the sentence"));
+    rmSync(join(testDir, "SKILL.md"));
+    expect(lintRuleOwnership(testDir).errors).toBe(2);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("SKILL.md"));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Check the path"));
+  });
+
+  it("reports retired calls with line numbers and a repeatable search", () => {
+    const config = { retiredCommands: ["example old"] };
+    writeFileSync(join(testDir, ".agentbrew-lint.json"), JSON.stringify(config));
+    writeFileSync(join(testDir, "CHANGELOG.md"), "Removed example old.\n");
+    expect(lintRuleOwnership(testDir).errors).toBe(0);
+    writeFileSync(join(testDir, "run.sh"), "#!/bin/sh\nexample old --flag\nexample old-extra\nexample old\n");
+    expect(lintRuleOwnership(testDir).errors).toBe(2);
+    const messages = vi.mocked(console.error).mock.calls.flat().join("\n");
+    expect(messages).toContain("run.sh:2");
+    expect(messages).toContain("run.sh:4");
+    expect(messages).toContain("rg --no-config");
+    expect(messages).toContain("Replace or remove");
+    expect(messages).not.toContain("--flag");
+  });
+
+  it.each([
+    "{",
+    '{"pins":[{"file":"SKILL.md","sentence":""}]}',
+    '{"pins":false}',
+  ])("fails on invalid pin settings %s", (text) => {
+    writeFileSync(join(testDir, ".agentbrew-lint.json"), text);
+    expect(lintRuleOwnership(testDir).errors).toBe(1);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(".agentbrew-lint.json"));
+  });
+
   it("warns at the unguarded skillsOff pointer without failing lint", () => {
     const dir = join(testDir, "agentbrew-repo", "skill-plugins", "dev", "demo");
     mkdirSync(dir, { recursive: true });

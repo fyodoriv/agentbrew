@@ -34,7 +34,7 @@
 #               its first verdict
 #   D <tool_use_id> [<blocker title, base64>]
 #               a missing label (no title) or one labelled blocker
-#   O <tool_use_id> <state> <model> <type_ok> <messaged> <prompt, base64>
+#   O <tool_use_id> <state> <model> <type_ok> <messaged> <tools> <prompt, base64>
 #               one per overseer call (GOAL-OVERSEER-PROMPT header)
 #   Q <tool_use_id> <judge> <score>
 #               a ruling from the overseer's last GOAL-OVERSEER-VERDICT block
@@ -45,7 +45,7 @@
 #               header, or a Bash call that starts a model (`claude -p`,
 #               `codex exec`, `ollama run`, `llm`, or an Ollama HTTP call, in
 #               command position), whose result or notification holds a
-#               filled-in verdict block (GOAL-JUDGE-VERDICT, Judge:, Score: N).
+#               filled-in verdict for a contract judge (Judge:, Score: N).
 #               A review that only quotes the template produces no verdict, so
 #               it never counts.
 #
@@ -106,6 +106,17 @@ def direct_codex_body:
 def codex_body: hosted_body, direct_codex_body;
 # A field line in a verdict block; tolerates list, quote, and bold marks.
 def f($k): "[ \t>*_-]*" + $k + "[*_]*:[*_ \t]*([^\r\n<*_][^\r\n<]*?)[*_ \t]*(?:\r?\n|(?=<)|$)";
+# The harness appends usage to a foreground result or puts it outside
+# the result in a task notification. Match the entire trailer in either case.
+def overseer_tools:
+  (if startswith("<task-notification>") then
+     split("</result>") | last | capture("^(?<note>\\s*<usage>[\\s\\S]*</usage>)\\s*</task-notification>\\s*\\z").note
+   else . end
+   | capture("(?:^|\\n)\\s*<usage>\\s*(?:" +
+       "(?:<(?<token>[a-zA-Z0-9_]+_tokens)>[0-9]+</\\k<token>>\\s*)?<tool_uses>(?<xml>[0-9]+)</tool_uses>(?:\\s*<duration_ms>[0-9]+</duration_ms>)?" +
+       "|(?:[a-zA-Z0-9_]+_tokens:[ \\t]*[0-9]+\\s+)?tool_uses:[ \\t]*(?<plain>[0-9]+)(?:\\s+duration_ms:[ \\t]*[0-9]+)?" +
+       ")\\s*</usage>\\s*\\z")
+   | (.xml // .plain) | select(test("^[1-9][0-9]*$"))) // "0";
 def judge_verdicts:
   [ scan("[*_]*GOAL-JUDGE-VERDICT[*_]*[ \t]*\r?\n" + f("Judge") + f("Score") + f("Cache") + f("State"))
     | map(trim | gsub("^`|`$"; "")) ];
@@ -217,7 +228,8 @@ else
    | group_by(.id) | map({key: .[0].id, value: (map(.text) | join("\n"))}) | from_entries) as $outs
 | ("[*_]*GOAL-JUDGE-VERDICT[*_]*[ \t]*\r?\n" + f("Judge") + "[ \t>*_-]*Score[*_]*:[*_ \t]*[0-9]") as $filled
 | ([ $rows[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
-     | select(($outs[.id] // "") | test($filled))
+     | select(($outs[.id] // "") | any(scan($filled);
+         (.[0] | trim | gsub("^`|`$"; "") | ascii_downcase) as $id | $canon[$id] != null))
      | select(
          ((.name == "Agent" or .name == "Task")
            and ($agents[.id].overseer | not)
@@ -282,9 +294,9 @@ else
        | (($aid != "" and ($sent | index($aid)) != null)
           or ($call.name != "" and ($sent | index($call.name)) != null))) as $msg
     | ($outs[$id] // "") as $out
-    # Tool calls the overseer made, from its usage note ("-" when unknown:
-    # an empty field would collapse in the hook's tab-split read).
-    | ([ $out | scan("<tool_uses>([0-9]+)</tool_uses>|tool_uses:[ \t]*([0-9]+)") | map(select(. != null))[0] ] | last // "-") as $tools
+    # Use the last message alone. An async launch result precedes the notification.
+    | (([ $notes[] | select(.id == $id) | .text ] | last) // $rtext[$id] // ""
+       | overseer_tools) as $tools
     | (["O", $id, $call.state, $call.model, $call.typeok, (if $msg then "1" else "0" end), $tools, ($call.prompt | @base64)] | @tsv),
       ( ($out | [splits("GOAL-OVERSEER-VERDICT")] | if length > 1 then last else "" end)
         | ( [ scan("(?m)^[ \t>*_-]*Ruling[ \t]+([A-Za-z0-9_.-]+)[*_]*:[*_ \t]*([0-9]+(?:\\.[0-9]+)?)[ \t]*/[ \t]*10[*_ \t]*(?:[-:\u2013\u2014][ \t]*)?([^\n]*)") ][]

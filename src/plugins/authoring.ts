@@ -40,6 +40,7 @@ export function scaffoldPlugin(dir: string, name: string): void {
   );
   write(dir, "leak-patterns.yaml", yaml.dump({ patterns: [] }));
   write(dir, ".gitignore", "node_modules/\n.DS_Store\n");
+  write(dir, "check-release.sh", "#!/bin/sh\nexec agentbrew plugin test .\n");
   write(
     dir,
     "README.md",
@@ -49,8 +50,8 @@ export function scaffoldPlugin(dir: string, name: string): void {
       "An agentbrew company plugin.",
       "",
       "- Add repos where the rules apply to `capabilities.repos.include`.",
-      "- Run `agentbrew plugin test .` before each release.",
-      "- Release with an SSH-signed tag: `git tag -s v0.1.0 -m v0.1.0`.",
+      "- From the plugin root, run `sh check-release.sh` to run `agentbrew plugin test .`.",
+      "- Sign only after the check passes: `sh check-release.sh && git tag -s v0.1.0 -m v0.1.0`.",
       "",
     ].join("\n"),
   );

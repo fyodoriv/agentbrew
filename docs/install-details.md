@@ -98,3 +98,25 @@ Every delegation failure prints `Delegated skill install networking` at the top 
 | `getaddrinfo ENOTFOUND registry.npmjs.org` (or `ENOTCACHED` / `ECONNREFUSED`) | Registry unreachable: cold offline, DNS broken, or first-run-without-cache. | Run `npx --yes skills --version` once online to warm the cache, then offline retries work. For permanently-offline machines, run `agentbrew config set skillInstallMode native`. |
 
 The above list is anchored to the 4 failure-mode scenarios pinned in `src/add-source.test.ts` (`fallback failure-mode: …`). If a new failure mode shows up in the wild, add a test row in `src/add-source.test.ts` AND a row here so the doc + code surfaces stay aligned.
+
+## Compare a plugin with the public base
+
+Run `agentbrew plugin port-sync <plugin-folder>` from the root of the public
+base checkout. List pairs in an optional `port-sync.yaml` beside the plugin's
+`agentbrew-plugin.yaml`. Keep the manifest unchanged so older installs still
+accept it. Each path is relative to its own checkout.
+
+```yaml
+port_sync:
+  - plugin: rules/local.md
+    base: rules/shared.md
+```
+
+The command compares bytes and prints only differing pairs as
+`rules/local.md <> rules/shared.md`. It changes neither checkout.
+Use regular files and forward slashes. Symlinks and parent paths are rejected.
+
+- Exit 0 means every pair matches, the list is empty or `port-sync.yaml` is absent.
+- Exit 1 means files differ.
+- Exit 2 means the manifest or pair list is invalid, or a pair could not be read.
+  Other readable pairs are still compared.

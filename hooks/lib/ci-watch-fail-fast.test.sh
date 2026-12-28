@@ -689,6 +689,14 @@ listener_gone() { # label
 }
 
 CLOCK_ENV="$ROOT/clock.sh"
+fresh shortdeadline
+echo quiet >"$FIX/listen"
+for n in 1 2; do echo "[$(chk verify pending 22)]" >"$FIX/checks-$n.json"; done
+echo "[$(chk verify pass 22)]" >"$FIX/checks-3.json"
+run_case "lost event near deadline" 0 "All 1 checks on PR 1373 passed." -- --interval 20 --timeout 180 1373
+reads="$(grep -c '^pr checks ' "$FIX/calls")"
+[ "$reads" -eq 4 ] || { echo "FAIL short deadline: expected two pending and two green reads, got $reads"; FAIL=1; }
+
 fresh listenquiet
 echo quiet >"$FIX/listen"
 touch "$FIX/slow-once" # one read takes 2 real seconds

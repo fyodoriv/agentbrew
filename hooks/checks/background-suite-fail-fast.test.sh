@@ -178,6 +178,7 @@ some-tool --timeout 60"
 check_raised "wrapper before semicolon ignored" 2700000 "timeout 600 git fetch; $W 1373"
 check_raised "raise uses the watcher flag" 900000 "$W 1373 --timeout 900
 some-tool --timeout 3600" 600000
+check_raised "sequential watchers share the tool budget" 5400000 "$W 1373 && $W 1374"
 check "watcher over the longest tool limit blocked" 2 "$W 1373 --timeout 9000" true 600000 "may run 9000 s"
 check "watcher flag on continued line applies" 0 "$W 1373 "$'\\\n'"  --timeout 600" true
 # agentbrew#1791: a plain watcher has the same 2700 s default limit as the wrapped one, so it gets the same verdict.

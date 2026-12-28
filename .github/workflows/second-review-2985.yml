@@ -1,0 +1,42 @@
+name: Second review regressions
+on:
+  pull_request:
+    types: [opened, synchronize]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  regressions:
+    if: github.event.pull_request.draft && github.head_ref == 'fix/second-review-2985'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AGENTBREW_EVENTS: "0"
+      DO_NOT_TRACK: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Sequential watcher budgets
+        run: bash hooks/checks/background-suite-fail-fast.test.sh
+      - name: Task paths
+        if: "!cancelled()"
+        run: bash hooks/checks/tasks-md-backend-guard.test.sh
+      - name: Pending deadline
+        if: "!cancelled()"
+        run: bash hooks/lib/ci-watch-fail-fast.test.sh
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: "!cancelled()"
+        with:
+          node-version-file: .node-version
+      - name: Install test dependencies
+        if: "!cancelled()"
+        run: |
+          node scripts/check-lockfile-integrity.mjs --github-actions
+          npm ci
+      - name: Locks and grader
+        if: "!cancelled()"
+        run: npx --no-install vitest run src/core/telemetry-guard.test.ts src/skills/skill-eval.test.ts -t 'orphan lock|guard claimed|local token limit' --reporter verbose

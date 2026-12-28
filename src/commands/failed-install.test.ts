@@ -1,0 +1,88 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import yaml from "js-yaml";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The commands run for real, in the scratch HOME. Off: the sync after a command,
+// `npx` (it fails, as for a wrong name or no network) and the clone of a remote.
+vi.mock("../sync-runner.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../sync-runner.js")>();
+  return { ...actual, autoSync: vi.fn(async () => {}) };
+});
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  const run = actual.execFileSync as (...args: unknown[]) => unknown;
+  const execFileSync = (file: string, ...rest: unknown[]) => {
+    if (file === "npx") throw new Error("Command failed: npx");
+    return run(file, ...rest);
+  };
+  return { ...actual, execFileSync };
+});
+vi.mock("../catalog/index-source.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../catalog/index-source.js")>();
+  return {
+    ...actual,
+    indexSource: (source: Parameters<typeof actual.indexSource>[0]) =>
+      source.type === "local" ? actual.indexSource(source) : [],
+  };
+});
+
+import { saveState } from "../state.js";
+import { autoSync } from "../sync-runner.js";
+import { registerCoreCommands } from "./cli-core.js";
+import { registerInstallCommand } from "./cli-install.js";
+import { buildTestProgram } from "./test-program.js";
+
+const configDir = () => join(homedir(), ".config", "agentbrew");
+const agentfile = () => join(configDir(), "Agentfile.yaml");
+const stateFile = () => join(configDir(), "state.yaml");
+const AGENTFILE = "# Agentfile\nsources:\n  - kept/repo\n";
+let savedArgv: string[];
+
+async function agentbrew(...args: string[]): Promise<void> {
+  process.argv = ["node", "agentbrew", ...args];
+  const program = buildTestProgram((p) => {
+    registerInstallCommand(p);
+    registerCoreCommands(p);
+  });
+  await program.parseAsync(process.argv);
+}
+
+/** Everything that the command printed. */
+const output = () =>
+  [console.log, console.warn, console.error].flatMap((print) => vi.mocked(print).mock.calls.flat()).join("\n");
+
+beforeEach(() => {
+  savedArgv = process.argv;
+  process.exitCode = undefined;
+  vi.mocked(autoSync).mockClear();
+  rmSync(configDir(), { recursive: true, force: true });
+  mkdirSync(configDir(), { recursive: true });
+  vi.spyOn(process, "cwd").mockReturnValue(mkdtempSync(join(homedir(), "project-")));
+  saveState({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" } as never);
+  writeFileSync(agentfile(), AGENTFILE);
+  for (const level of ["log", "warn", "error"] as const) vi.spyOn(console, level).mockImplementation(() => {});
+});
+
+afterEach(() => {
+  process.argv = savedArgv;
+  process.exitCode = undefined;
+  vi.restoreAllMocks();
+});
+
+describe("an install of a source that fails", () => {
+  it.each([
+    ["a repository that npx cannot add", () => "user/no-such-repo"],
+    ["a local folder that does not exist", () => join(homedir(), "no-such-folder")],
+  ])("changes nothing and exits 1: %s", async (_case, source) => {
+    const before = readFileSync(stateFile(), "utf8");
+
+    await agentbrew("install", source(), "--yes");
+
+    expect(process.exitCode).toBe(1);
+    expect(readFileSync(agentfile(), "utf8")).toBe(AGENTFILE);
+    expect(readFileSync(stateFile(), "utf8")).toBe(before);
+    expect(autoSync).not.toHaveBeenCalled();
+  });
+});

@@ -2003,8 +2003,79 @@ group_selection() {
   check "an empty intersection names the filter" grep -Fq -- 'no group matches ONLY=notify' <<<"$output"
 }
 
+group_allowspace() {
+  goal tabs "Goal result: met"
+  panel tabs 9 9 9
+  expect "the default list admits this panel" 0 "$(run tabs)"
+  expect "tab-separated allowed families admit the same panel" 0 "$(
+    RUN_GOAL_JUDGE_ALLOWED_FAMILIES=$'sonnet\thaiku' run tabs
+  )"
+}
+
+group_evidence() {
+  local s usage p st c first
+  for s in absent body xml trailing zero valid; do
+    goal "$s" "Goal result: met"
+    case "$s" in
+      absent) usage="" ;;
+      body) usage=$'\ntool_uses: 9' ;;
+      xml) usage=$'\n<tool_uses>9</tool_uses>' ;;
+      trailing) usage=$'\n<usage><tool_uses>9</tool_uses></usage>\nMore text' ;;
+      zero) usage=$'\ntool_uses: 9\n<usage><tool_uses>0</tool_uses></usage>' ;;
+      valid) usage=$'\n<usage>total_tokens: 240\ntool_uses: 3\nduration_ms: 102</usage>' ;;
+    esac
+    OUSAGE="$usage" panel "$s" 9 9 9
+    if [ "$s" = valid ]; then
+      expect "a final harness usage note counts" 0 "$(run "$s")"
+    else
+      expect "reject $s usage even for unchanged scores" 2 "$(run "$s")"
+    fi
+  done
+  goal frozen "Goal result: met"
+  c="$RUN_GOAL_STATE_DIR/frozen.contract.md"
+  panel frozen 9 9 9
+  st="$(token frozen)"
+  mkdir "$ROOT/extra"
+  sed -i.bak "s|^Judged paths: .*|Judged paths: $ROOT/extra|" "$c"
+  for p in "$(prompt frozen ja "$st")" "$(GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$c" "$ROOT/frozen.jsonl")"; do
+    check "keep the original ownerless path" grep -Fxq -- "- $ROOT/work-frozen" <<<"$p"
+    check "include new evidence" grep -Fxq -- "- $ROOT/extra" <<<"$p"
+    check "bind judge-evidence.md to a commit" grep -q 'judge-evidence.md.*commit=<sha>' <<<"$p"
+    check "repeat the smallest check for absent or stale evidence" grep -q 'missing.*differs.*smallest' <<<"$p"
+    check "give a Mac timeout fallback" grep -q 'gtimeout 120' <<<"$p"
+  done
+  first="$(bash "$STATE_SH" "$c")"
+  echo changed >"$ROOT/work-frozen/app.txt"
+  check "the state still covers the original path" test "$first" != "$(bash "$STATE_SH" "$c")"
+}
+
+group_otherjudges() {
+  local kind id note t s
+  for kind in text array user attachment queue; do
+    s="other$kind"
+    goal "$s" "Goal result: met"
+    for id in chat-draft reviewer-ask review; do
+      call "$s" Agent "$id" haiku "Review as $id"
+      t="$(block_text "$id" 9 unrelated)"
+      note="<task-notification><tool-use-id>$id</tool-use-id><result>$t</result></task-notification>"
+      case "$kind" in
+        text) jq -cn --arg id "$id" --arg t "$t" '{type:"user",message:{content:[{type:"tool_result",tool_use_id:$id,content:$t}]}}' ;;
+        array) result "$s" "$id" "$t" ;;
+        user) jq -cn --arg t "$note" '{type:"user",message:{content:$t}}' ;;
+        attachment) jq -cn --arg t "$note" '{type:"attachment",attachment:{prompt:$t}}' ;;
+        queue) jq -cn --arg t "$note" '{type:"queue-operation",content:$t}' ;;
+      esac >>"$ROOT/$s.jsonl"
+    done
+    panel "$s" 9 9 9
+    expect "$kind: only the contract panel uses a round" 0 "$(run "$s" RUN_GOAL_JUDGE_ROUNDS=1)"
+    check "$kind: exactly one round" grep -q 'used 1 judging rounds (0 of them unofficial' <(run_out "$s" RUN_GOAL_JUDGE_ROUNDS=0)
+  done
+}
+
 # Highest CPU times first (hosted Linux, #1560), so the last groups to start are short ones.
 ALL_GROUPS="rounds retro scores models round10b codex giveup giveup2 round6b goalend editscope cache round4 scope verdicts overseer rerolls promise lifecycle pathbar round9 labels freeze rubric_change rounds2 round13 round10 background background_wait nextstep hosted round6 scope_pull lastround notify optin path_read selection"
+
+ALL_GROUPS="$ALL_GROUPS allowspace evidence otherjudges"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

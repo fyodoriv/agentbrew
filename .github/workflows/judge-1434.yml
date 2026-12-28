@@ -1,0 +1,47 @@
+name: Judge fixtures 1434
+on:
+  push:
+    branches: [fix/goal-judge-evidence-1434]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare the allow-list parser
+        run: |
+          suite=hooks/checks/goal-judges-before-stop.test.sh
+          hook=hooks/checks/goal-judges-before-stop.sh
+          cp -R hooks "$RUNNER_TEMP/"
+          git show 71243ae9:"$hook" > "$RUNNER_TEMP/$hook"
+          if bash "$RUNNER_TEMP/$suite" allowspace > old.log 2>&1; then cat old.log; exit 1; fi
+          cat old.log
+          grep -q 'tab-separated allowed families.*expected 0, got 2' old.log
+          ! grep -q 'FAIL: .*default list' old.log
+          bash "$suite" allowspace
+      - name: Measure warm Stop on the base and the branch
+        if: always()
+        run: |
+          suite=hooks/checks/goal-judges-before-stop.test.sh
+          mkdir baseline
+          git archive 740b46e3a hooks | tar -x -C baseline
+          bash "baseline/$suite" --bench 2>&1 | tee before.log
+          bash "$suite" --bench 2>&1 | tee after.log
+          python3 - <<'PY'
+          import statistics
+          def median(path):
+              times = [round(float(s.split()[1])*1000) for s in open(path) if s.startswith("real ")]
+              assert len(times) == 3
+              return statistics.median(times)
+          before, after = map(median, ["before.log", "after.log"])
+          print("Median ms", before, after)
+          assert after <= before + 20
+          PY
+      - name: Check goal evidence and round counting
+        if: always()
+        run: bash hooks/checks/goal-judges-before-stop.test.sh evidence otherjudges

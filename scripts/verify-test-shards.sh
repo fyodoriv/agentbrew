@@ -36,6 +36,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   shard="$1"
   export VERIFY_BUILT_CLI_STATUS=1
   unset VERIFY_TEST_FILES
+  if [ "$shard" = hooks ] || [ "$shard" = verify ]; then
+    set --
+    for area in $(test_shards); do
+      set -- "$@" "$(test_shard_files "$area")"
+    done
+    files="$(node scripts/verify-test-part.mjs "$shard" "$@")"
+    exec env VERIFY_TEST_FILES="$files" node node_modules/vitest/vitest.mjs run
+  fi
   if [ "$shard" = remainder ]; then
     set --
     for area in $(test_shards); do

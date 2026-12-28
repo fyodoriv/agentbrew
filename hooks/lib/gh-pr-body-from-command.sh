@@ -35,11 +35,18 @@ gh_command_without_heredocs() {
 # gh_in_command_position COMMAND SUBCOMMAND_ERE
 # Succeeds when `gh [global flags] <subcommand>` runs as a command: at a line
 # start, or after ; & | ( or $(, with optional VAR=value prefixes. A mention
-# inside quoted text (an echo, a Python string) does not match.
+# inside quoted text (an echo, a Python string) does not match. A comment or
+# PR body, a commit message and a search pattern are data as a whole, also at a
+# line start or after `|` (shell-code-only.pl --mask-data).
 # Example: gh_in_command_position "$COMMAND" 'pr[[:space:]]+(create|edit)'
 gh_in_command_position() {
   local command="$1"
   local subcommand="$2"
+  local masked
+  if [[ "$command" == *[\"\']* ]] &&
+    masked="$(perl "$__HOOK_LIB_DIR/shell-code-only.pl" --mask-data <<<"$command" 2>/dev/null)"; then
+    command="$masked"
+  fi
   if [[ "$command" == *'<<'* ]]; then
     command="$(gh_command_without_heredocs "$command")"
   fi

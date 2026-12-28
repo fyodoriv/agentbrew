@@ -86,7 +86,10 @@ describe("lint", () => {
     expect(lintRuleOwnership(testDir).errors).toBe(0);
     const logs = vi.mocked(console.log).mock.calls.slice();
     vi.mocked(console.log).mockClear();
-    const pins = [{ file: "shared-rules", sentence }, { file: "SKILL.md", sentence }];
+    const pins = [
+      { file: "shared-rules", sentence },
+      { file: "SKILL.md", sentence },
+    ];
     writeFileSync(join(testDir, ".agentbrew-lint.json"), JSON.stringify({ pins }));
     expect(lintRuleOwnership(testDir).errors).toBe(0);
     expect(vi.mocked(console.log).mock.calls).toEqual(logs);
@@ -111,14 +114,15 @@ describe("lint", () => {
     expect(messages).not.toContain("--flag");
   });
 
-  it.each(["{", '{"pins":[{"file":"SKILL.md","sentence":""}]}', '{"pins":false}'])(
-    "fails on invalid pin settings %s",
-    (text) => {
-      writeFileSync(join(testDir, ".agentbrew-lint.json"), text);
-      expect(lintRuleOwnership(testDir).errors).toBe(1);
-      expect(console.error).toHaveBeenCalledWith(expect.stringContaining(".agentbrew-lint.json"));
-    },
-  );
+  it.each([
+    "{",
+    '{"pins":[{"file":"SKILL.md","sentence":""}]}',
+    '{"pins":false}',
+  ])("fails on invalid pin settings %s", (text) => {
+    writeFileSync(join(testDir, ".agentbrew-lint.json"), text);
+    expect(lintRuleOwnership(testDir).errors).toBe(1);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(".agentbrew-lint.json"));
+  });
 
   it("fails for a built-in skill that the rules name and warns for another skill", () => {
     const agentsMdPath = join(testDir, "AGENTS.md");

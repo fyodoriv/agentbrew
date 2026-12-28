@@ -9,7 +9,7 @@ import {
   summarizeAgentBloat,
 } from "./agent-bloat-lint.js";
 import { AGENTFILE_NAMES, getStateServers, getStateSources, loadAgentfile, validateAgentfileMcp } from "./agentfile.js";
-import { isBuiltInSkill } from "./catalog/builtin-skill.js";
+import { isBuiltInSkill, missingBuiltInSkillsDir } from "./catalog/builtin-skill.js";
 import { renderDeployRules } from "./catalog/covered-rules.js";
 import { loadCatalog } from "./catalog/types.js";
 import { errorMessage } from "./core/errors.js";
@@ -673,7 +673,15 @@ function lintRuleSkillNames(): { errors: number; warnings: number } {
     const icon = builtIn ? ICON_ERROR : ICON_WARNING;
     console.log(`  ${icon} rules name the skill \`${name}\`, but no source installs it — agentbrew install ${name}`);
   }
-  return { errors, warnings: pointerWarnings + missing.length - errors };
+  return { errors: errors + lintBuiltInSkillsDir(), warnings: pointerWarnings + missing.length - errors };
+}
+
+/** Fail when this install lacks the built-in skills folder; returns the error count. */
+function lintBuiltInSkillsDir(): number {
+  const lost = missingBuiltInSkillsDir();
+  if (!lost) return 0;
+  console.log(`  ${ICON_ERROR} the built-in skills folder is missing: ${lost} — reinstall agentbrew`);
+  return 1;
 }
 
 /** Validate skill sources are accessible. */

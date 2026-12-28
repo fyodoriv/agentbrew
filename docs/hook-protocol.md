@@ -1439,19 +1439,22 @@ In Claude Code and Codex it also checks `gh issue create` when `--label` or
 the text of the command. After changing directories in a command, use an absolute
 body file path. If a field is missing or blank, the hook asks for `--body-file`
 with the absolute path of an existing file that contains all five fields.
-Other issue labels pass. See the [task path regression](../hooks/checks/tasks-md-backend-guard.test.sh). Bypass once with
+Other issue labels pass. Both task checks use a Homebrew `jq` when the system
+folders hold none. See the [task path regression](../hooks/checks/tasks-md-backend-guard.test.sh). Bypass once with
 `HOOK_BYPASS_TASKS_MD_BACKEND_GUARD=1`.
 
 
 ## Edit the source, not the generated file
 
-`generated-targets` is on by default. It blocks a Write or Edit to a file
-that `agentbrew sync` generates, and the block message names the source file
+`generated-targets` is on by default. It blocks a Write or Edit that changes
+what `agentbrew sync` generates, and the block message names the source file
 and `agentbrew sync`.
 
-- Rules files such as `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. The
-  hook blocks only a file that carries an `<!-- agentbrew:` marker. A
-  hand-written file with no marker stays editable. The list matches the
+- Rules files such as `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. In a
+  file that carries an `<!-- agentbrew:` marker, the hook protects the marked
+  blocks. Sync keeps the text around them, so a change that leaves each block
+  and its marker lines as they are passes. A file whose markers do not pair is
+  blocked as a whole. A hand-written file with no marker stays editable. The list matches the
   `rulesFile:` entries in `src/core/agents.yaml`; the fixture checks it.
 - Generated hook entries in `~/.claude/settings.json` and
   `~/.codex/hooks.json`. An Edit is blocked when its old or new text holds a

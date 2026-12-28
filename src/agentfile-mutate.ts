@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import chalk from "chalk";
@@ -8,8 +8,10 @@ import { loadAgentfile } from "./agentfile.js";
 import { assertAgentfileReadable, readAgentfileMapping } from "./agentfile-readable.js";
 import { loadCatalog } from "./catalog/types.js";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
+import { logSkipped } from "./core/logger.js";
 import { literalSecretFields, literalSensitiveHeaders } from "./core/secret-detector.js";
 import { copySkillDirectory, projectSkillRelativePath } from "./skills/copy-skill-directory.js";
+import { parseSkillsOff } from "./skills-off.js";
 import { loadState, saveState } from "./state.js";
 import type { AgentBrewState, McpServer } from "./types.js";
 import { ICON_SUCCESS } from "./ui/output.js";
@@ -179,25 +181,25 @@ export function addToAgentfile(
   return true;
 }
 
-/** Remove an MCP server from the Agentfile by name. */
-export function removeFromAgentfile(directory: string, serverName: string): boolean {
+/** Remove an MCP server, or with `kind` a skill, from the Agentfile by name. */
+export function removeFromAgentfile(directory: string, name: string, kind: "mcp" | "skills" = "mcp"): boolean {
   const filePath = findAgentfilePath(directory);
   if (!filePath) return false;
 
   const raw = readAgentfileMapping(filePath);
-  if (!Array.isArray(raw.mcp)) return false;
+  const list = raw[kind];
+  if (!Array.isArray(list)) return false;
 
-  const before = raw.mcp.length;
-  const filtered = (raw.mcp as (string | Record<string, unknown>)[]).filter((entry) => {
-    if (typeof entry === "string") return entry !== serverName;
+  const filtered = (list as (string | Record<string, unknown>)[]).filter((entry) => {
+    if (typeof entry === "string") return entry !== name;
     if (typeof entry === "object" && entry !== null && "name" in entry)
-      return (entry as { name: string }).name !== serverName;
+      return (entry as { name: string }).name !== name;
     return true;
   });
 
-  if (filtered.length === before) return false;
-  if (filtered.length === 0) delete raw.mcp;
-  else raw.mcp = filtered;
+  if (filtered.length === list.length) return false;
+  if (filtered.length === 0) delete raw[kind];
+  else raw[kind] = filtered;
 
   writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
   return true;
@@ -217,6 +219,28 @@ export function addSkillToAgentfile(directory: string, skillName: string): boole
   raw.skills = [...skills, skillName];
   writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
   return true;
+}
+
+/**
+ * Turn a skill off for this machine: add it to `skillsOff:` of the Agentfile,
+ * in the form (map or list) that the file already uses. Returns the file, or
+ * undefined when the file cannot be read, so it is never overwritten blind.
+ */
+export function addSkillOffToAgentfile(directory: string, name: string): string | undefined {
+  try {
+    const filePath = ensureAgentfile(directory);
+    const raw = (yaml.load(readFileSync(filePath, "utf-8")) as Record<string, unknown> | undefined) ?? {};
+    const off = Object.keys(parseSkillsOff(raw) ?? {});
+    if (off.some((entry) => entry.toLowerCase() === name.toLowerCase())) return filePath;
+    raw.skillsOff = Array.isArray(raw.skillsOff)
+      ? [...raw.skillsOff, name]
+      : { ...(raw.skillsOff as Record<string, string> | null), [name]: "removed with agentbrew remove" };
+    writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
+    return filePath;
+  } catch (e) {
+    logSkipped("agentfile-mutate/skillsOff", e);
+    return undefined;
+  }
 }
 
 /** Add a source URL to the Agentfile. */

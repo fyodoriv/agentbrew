@@ -39,10 +39,17 @@ export function findNativeHookBinary(env: NodeJS.ProcessEnv = process.env): stri
   return found && isAbsolute(found) ? found : undefined;
 }
 
-/** The hook id when `command` is exactly `bash <deployDir>/<id>.sh`, the one
+/** The command that runs deployed hook `id`. A folder with a space is quoted. */
+export function deployedScriptCommand(deployDir: string, id: string): string {
+  return `bash ${shellWord(join(deployDir, `${id}.sh`))}`;
+}
+
+/** The hook id when `command` is exactly {@link deployedScriptCommand}, the one
  *  form that `agentbrew-hook run <id>` starts. */
 export function deployedHookId(command: string, deployDir: string): string | undefined {
-  return scriptId(command, `bash ${join(deployDir, "/")}`);
+  const id = /\/([^/']+)\.sh'?$/u.exec(command)?.[1];
+  if (!id || !HOOK_ID.test(id)) return undefined;
+  return command === deployedScriptCommand(deployDir, id) ? id : undefined;
 }
 
 function scriptId(command: string, prefix: string): string | undefined {

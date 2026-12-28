@@ -1,0 +1,30 @@
+name: SSO watcher proof
+on:
+  push:
+    branches: [test/sso-1527-json-proof]
+permissions:
+  contents: read
+jobs:
+  watcher:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - run: node scripts/check-lockfile-integrity.mjs --base origin/main
+      - run: npm ci
+      - name: Confirm quoted marker fails on the reviewed watcher
+        run: |
+          rule=templates/rules/sso-background-work.mdc
+          git show 2bc3a13f34bfdf9d9b0a97026dcb7d5f1560919a:"$rule" > "$rule"
+          if npx vitest run src/sync/sso-background-rules.test.ts -t 'quoted marker' > baseline.log 2>&1; then
+            exit 1
+          fi
+          grep -m1 AssertionError baseline.log
+          git show HEAD:"$rule" > "$rule"
+      - run: npx vitest run src/sync/sso-background-rules.test.ts src/skills/run-goal-retro-fast-check.test.ts

@@ -139,7 +139,6 @@ verify/guard pairs in [`references/report-and-examples.md`](references/report-an
 
 - **Superpowers refactor-under-TDD** — structural changes without metric targets (rename, extract, move)
 - **Superpowers systematic-debugging** — single-pass bug investigation and fixing
-- **`project-audit`** (if installed) — discover what metrics need improvement
 
 ## Constraints (Do NOT)
 

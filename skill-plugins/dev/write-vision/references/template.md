@@ -13,10 +13,10 @@ reappears the day the user base grows past one — name that threshold.
 
 | This skill | Not this skill |
 |---|---|
-| Produces durable `docs/VISION.md` | One-time analysis document (use `strategic-review`, if installed) |
-| Articulates per-competitor delegate/contribute/absorb verdicts | Code-level task generation (use `project-audit`, if installed) |
-| Defines the permanent scope and the triggers that shrink it | Single-feature breakdown (use `writing-plans`, if installed) |
-| Works for new projects AND existing ones whose strategy shifted | PR-level review (use `requesting-code-review`, if installed) |
+| Produces durable `docs/VISION.md` | One-time analysis document |
+| Articulates per-competitor delegate/contribute/absorb verdicts | Code-level task generation |
+| Defines the permanent scope and the triggers that shrink it | Single-feature breakdown |
+| Works for new projects AND existing ones whose strategy shifted | PR-level review |
 | Forces the 80%+ overlap test on every competitor | Pure architectural review of an in-house codebase |
 
 ## Phase 0 — Project identity

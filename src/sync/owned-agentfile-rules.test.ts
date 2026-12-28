@@ -1,54 +1,33 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyAgentfile } from "../agentfile.js";
 import { loadState, saveState } from "../state.js";
 import { runSyncParallel } from "../sync-runner.js";
 import type { AgentBrewState } from "../types.js";
-import { syncRules } from "./rules-sync.js";
 
 const HOME = process.env.HOME as string;
 const CONFIG = join(HOME, ".config", "agentbrew");
-const SHARED = join(CONFIG, "shared-rules.md");
-const STATE = join(CONFIG, "state.yaml");
-const ELSEWHERE = join(HOME, "elsewhere");
-const OVERLAY = join(HOME, "sample-overlay");
-const OLD = "- Put sample orders in the blue queue before noon.";
-const NEW = "- Put sample orders in the green queue before noon.";
+const [ONE, TWO] = [join(HOME, "sample-one"), join(HOME, "sample-two")];
+let output: string[] = [];
 
-let output: string[];
-
-function writeAgentfile(dir: string, content: string): void {
+const write = (dir: string, rule: string, name = "Agentfile.yaml") => {
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "Agentfile.yaml"), content);
-}
+  writeFileSync(join(dir, name), `rules: |\n  ${rule}\n`);
+};
+const apply = (path: string) => applyAgentfile(path, { quiet: true });
+const bytes = () => ["shared-rules.md", "state.yaml"].map((name) => readFileSync(join(CONFIG, name), "utf-8"));
 
-const rulesYaml = (rule: string) => `rules: |\n  ${rule}\n`;
-
-function firstApply(dir: string, content = rulesYaml(OLD)): void {
-  writeAgentfile(dir, content);
-  applyAgentfile(dir, { quiet: true });
-}
-
-async function sync(dryRun = false): Promise<string> {
+/** Syncs from a folder without an Agentfile and returns the rule warnings. */
+async function sync(dryRun = false): Promise<string[]> {
   output = [];
-  await runSyncParallel([{ name: "rules", fn: (shared) => syncRules({ quiet: true, dryRun }, shared) }], {
-    dryRun,
-    syncModules: ["rules"],
-    installAgentfileItems: false,
-  });
-  return output.join("\n");
+  await runSyncParallel([], { dryRun, installAgentfileItems: false });
+  return output.filter((line) => line.includes("The rules of"));
 }
-
-const shared = () => readFileSync(SHARED, "utf-8");
 
 beforeEach(() => {
-  rmSync(CONFIG, { recursive: true, force: true });
-  mkdirSync(CONFIG, { recursive: true });
-  mkdirSync(ELSEWHERE, { recursive: true });
   saveState({ agents: [], mcpServers: [], sources: [] } as unknown as AgentBrewState);
-  vi.spyOn(process, "cwd").mockReturnValue(ELSEWHERE);
-  output = [];
+  vi.spyOn(process, "cwd").mockReturnValue(HOME);
   for (const method of ["log", "warn", "error"] as const) {
     vi.spyOn(console, method).mockImplementation((...args) => void output.push(args.join(" ")));
   }
@@ -56,101 +35,53 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  if (existsSync(join(OVERLAY, "Agentfile.yaml"))) chmodSync(join(OVERLAY, "Agentfile.yaml"), 0o600);
-  rmSync(OVERLAY, { recursive: true, force: true });
+  for (const dir of [CONFIG, ONE, TWO]) rmSync(dir, { recursive: true, force: true });
 });
 
-describe("sync refreshes the rules of an owned Agentfile in another folder", () => {
-  it("applies the changed rules once, then changes nothing", async () => {
-    firstApply(OVERLAY);
-    writeAgentfile(OVERLAY, rulesYaml(NEW));
+describe("sync warns about changed rules of an Agentfile in another folder", () => {
+  it.each([false, true])("prints one line and writes nothing (dry run: %s)", async (dryRun) => {
+    write(ONE, "- Use the blue queue.");
+    apply(ONE);
+    expect(await sync(dryRun)).toEqual([]);
+    write(ONE, "- Use the green queue.");
+    const before = bytes();
 
-    const first = await sync();
+    const lines = await sync(dryRun);
 
-    expect(shared()).toContain(NEW);
-    expect(shared()).not.toContain(OLD);
-    expect(first).toContain("Refreshed Agentfile rules from ~/sample-overlay/Agentfile.yaml");
-    const bytes = [shared(), readFileSync(STATE, "utf-8")];
-    const second = await sync();
-    expect([shared(), readFileSync(STATE, "utf-8")]).toEqual(bytes);
-    expect(second).not.toContain("Agentfile rules");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("~/sample-one/Agentfile.yaml changed. Run `agentbrew sync` in ~/sample-one.");
+    expect(bytes()).toEqual(before);
   });
 
-  it("names the change on a dry run and writes nothing", async () => {
-    firstApply(OVERLAY);
-    writeAgentfile(OVERLAY, rulesYaml(NEW));
-    const bytes = [shared(), readFileSync(STATE, "utf-8")];
+  it("compares the file that was applied, not the standard one beside it", async () => {
+    write(ONE, "- Use the blue queue.", "custom.yaml");
+    write(ONE, "- Use the green queue.");
+    apply(join(ONE, "custom.yaml"));
 
-    const printed = await sync(true);
-
-    expect(printed).toContain("Would refresh Agentfile rules from ~/sample-overlay/Agentfile.yaml");
-    expect([shared(), readFileSync(STATE, "utf-8")]).toEqual(bytes);
+    expect(await sync()).toEqual([]);
   });
 
-  it("applies rules only", async () => {
-    firstApply(OVERLAY);
-    writeAgentfile(
-      OVERLAY,
-      `${rulesYaml(NEW)}skills: [sample-skill]\nmcp:\n  - name: sample-server\n    command: sample-command\nhooks:\n  - event: Stop\n    command: sample-hook\n`,
-    );
+  it("says nothing for state from before the record", async () => {
+    write(ONE, "- Use the blue queue.");
+    apply(ONE);
+    saveState({ ...(loadState() as AgentBrewState), agentfileRuleSources: undefined });
+    write(ONE, "- Use the green queue.");
 
-    await sync();
-
-    expect(shared()).toContain(NEW);
-    const state = loadState();
-    expect(state?.mcpServers ?? []).toEqual([]);
-    expect(state?.hooks ?? []).toEqual([]);
-    expect(state?.agentfileSkills).toBeUndefined();
+    expect(await sync()).toEqual([]);
   });
 
-  it.each([
-    ["is gone", () => rmSync(join(OVERLAY, "Agentfile.yaml"))],
-    ["is not readable", () => chmodSync(join(OVERLAY, "Agentfile.yaml"), 0o000)],
-    ["does not parse", () => writeAgentfile(OVERLAY, "rules: [unclosed\n")],
-    ["names a missing rules file", () => writeAgentfile(OVERLAY, "rules: ./missing.md\n")],
-    ["has no rules any more", () => writeAgentfile(OVERLAY, "skills: []\n")],
-  ])("keeps the old block and warns once when the Agentfile %s", async (_name, breakIt) => {
-    firstApply(OVERLAY);
-    breakIt();
-    const before = shared();
+  it("is not stopped by a broken owner, and quotes nothing from it", async () => {
+    write(ONE, "- Use the blue queue.");
+    write(TWO, "- Label each parcel.");
+    apply(ONE);
+    apply(TWO);
+    writeFileSync(join(ONE, "Agentfile.yaml"), "rules: [sample-secret\n");
+    write(TWO, "- Label each box.");
 
-    const printed = await sync();
+    const lines = await sync();
 
-    expect(shared()).toBe(before);
-    const warnings = printed.split("\n").filter((line) => line.includes("Kept the old rules block"));
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain("~/sample-overlay");
-    expect(warnings[0]).not.toContain(HOME);
-  });
-
-  it("keeps a block that was edited by hand", async () => {
-    firstApply(OVERLAY);
-    writeFileSync(SHARED, shared().replace("blue queue", "red queue"));
-    writeAgentfile(OVERLAY, rulesYaml(NEW));
-
-    const printed = await sync();
-
-    expect(shared()).toContain("red queue");
-    expect(shared()).not.toContain(NEW);
-    expect(printed).toContain("edited by hand");
-  });
-
-  it("stays quiet on a second sync when two owners share a rule", async () => {
-    const other = join(HOME, "sample-team");
-    const common = "- Label every sample parcel with its queue color.";
-    firstApply(OVERLAY);
-    firstApply(other, rulesYaml(common));
-    writeAgentfile(OVERLAY, `rules: |\n  ${NEW}\n  ${common}\n`);
-
-    await sync();
-    const second = await sync();
-    const bytes = shared();
-    const third = await sync();
-
-    expect(shared()).toBe(bytes);
-    expect(shared()).toContain(NEW);
-    expect(shared().split(common)).toHaveLength(2);
-    expect(`${second}\n${third}`).not.toContain("Agentfile rules");
-    rmSync(other, { recursive: true, force: true });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("~/sample-two");
+    expect(output.join("\n")).not.toContain("sample-secret");
   });
 });

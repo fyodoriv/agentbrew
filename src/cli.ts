@@ -370,7 +370,6 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deplo
     // Apply the Agentfile to state first, so the pull sees corrected source URLs
     // and does not fetch (or fail on) entries the Agentfile already dropped.
     const applied = await applyAgentfileBeforePull(options);
-    await refreshOwnedRulesBeforePull(options);
     // Install before the pull, so the pull's deploy includes skills the
     // Agentfile newly requests.
     await installAgentfileItemsBeforePull(applied, options);
@@ -382,6 +381,7 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deplo
       ...(applied?.skillsToInstall.length ? { requestedSkills: applied.skillsToInstall } : {}),
     });
     await warnMissingSkillsAfterPull(applied, options);
+    await warnChangedRulesAfterPull(options);
     return "deployed";
   }
   return undefined;
@@ -413,16 +413,18 @@ async function applyAgentfileBeforePull(options: SyncCommandOptions): Promise<Ap
   }
 }
 
-/** `--pull` does not reach the sync runner, so it refreshes the other owned rules blocks itself (#992). */
-async function refreshOwnedRulesBeforePull(options: SyncCommandOptions): Promise<void> {
+/** `--pull` does not reach the sync runner, so it checks the other rules blocks itself (#992). */
+async function warnChangedRulesAfterPull(options: SyncCommandOptions): Promise<void> {
   if (options.only && !filterSyncModules(buildSyncModules({}), options.only)?.some(({ name }) => name === "rules"))
     return;
-  const { refreshOwnedAgentfileRules } = await import("./sync/owned-agentfile-rules.js");
+  const { agentfileRulesSourceId } = await import("./agentfile-apply.js");
+  const { warnChangedAgentfileRules } = await import("./sync/owned-agentfile-rules.js");
   const { expandHome } = await import("./utils.js");
-  refreshOwnedAgentfileRules({
-    dryRun: options.dryRun ?? false,
-    skipDirs: [expandHome("~/.config/agentbrew"), options.agentfile && dirname(options.agentfile)],
-  });
+  const { loadState } = await import("./state.js");
+  // A dry run does not save what it applied, so leave that owner out.
+  const target = options.agentfile ?? expandHome("~/.config/agentbrew");
+  const applied = agentfileRulesSourceId(/\.ya?ml$/.test(target) ? dirname(target) : target);
+  warnChangedAgentfileRules(loadState(), applied);
 }
 
 /** Install skills the Agentfile requests. Skipped on --dry-run. */

@@ -1,4 +1,3 @@
-import { dirname } from "node:path";
 import chalk from "chalk";
 import type { ApplyAgentfileResult } from "./agentfile.js";
 import { applyAgentfile } from "./agentfile.js";
@@ -18,7 +17,7 @@ import { linkedWorktreeToSkip, linkedWorktreeWarning } from "./sync/linked-workt
 import { syncMcpServers } from "./sync/mcp-sync.js";
 import { warnMissingSkills } from "./sync/missing-skills.js";
 import { syncModels } from "./sync/model-sync.js";
-import { refreshOwnedAgentfileRules } from "./sync/owned-agentfile-rules.js";
+import { warnChangedAgentfileRules } from "./sync/owned-agentfile-rules.js";
 import { syncRules } from "./sync/rules-sync.js";
 import { syncSkillsOrThrow } from "./sync/skills-sync.js";
 import {
@@ -47,6 +46,8 @@ interface SyncRunnerOptions {
   syncModules?: readonly string[];
   /** Skills listed by an Agentfile the caller applied, to check after sync. */
   requestedSkills?: readonly string[];
+  /** True for the sync that other commands run after their own change. */
+  skipAgentfileRulesCheck?: boolean;
 }
 
 interface PreparedSync {
@@ -176,18 +177,9 @@ function applyProjectAgentfile(
   }
 }
 
-/** Refresh the rules blocks of owned Agentfiles that the two applies here do not read (#992). */
-function refreshOtherOwnedRules(
-  options: SyncRunnerOptions | undefined,
-  globalDir: string,
-  dryRun: boolean,
-  state: AgentBrewState | undefined,
-): void {
-  if (options?.syncModules && !options.syncModules.includes("rules")) return;
-  const explicitDir = options?.agentfilePath && dirname(options.agentfilePath);
-  // Applied by this sync, or replaced by the explicit Agentfile.
-  const skipDirs = [globalDir, process.cwd(), explicitDir, options?.agentfileBaseDir];
-  refreshOwnedAgentfileRules({ dryRun, state, skipDirs });
+function warnOtherAgentfileRules(options: SyncRunnerOptions | undefined, state: AgentBrewState | undefined): void {
+  if (options?.skipAgentfileRulesCheck || options?.syncModules?.includes("rules") === false) return;
+  warnChangedAgentfileRules(state ?? loadState());
 }
 
 /** Apply global and project Agentfiles, install requested skills, and snapshot configs. */
@@ -235,7 +227,7 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
 
   const projectResult = applyProjectAgentfile(options, installAgentfileItems, dryRun, virtualState);
 
-  refreshOtherOwnedRules(options, globalDir, dryRun, virtualState);
+  warnOtherAgentfileRules(options, virtualState);
 
   // Install skills/recommended requested by Agentfiles
   try {
@@ -508,6 +500,7 @@ export async function autoSync(options?: { installAgentfileItems?: boolean }): P
   console.log(chalk.dim("\n  Syncing to all agents..."));
   await runSyncWithErrorCollection(buildSyncModules({ quiet: true }, { warnOnSkillNameClashes: true }), {
     installAgentfileItems: options?.installAgentfileItems ?? true,
+    skipAgentfileRulesCheck: true,
   });
   console.log(chalk.dim("  ✓ Synced."));
 }

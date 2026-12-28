@@ -58,6 +58,8 @@ export async function applyAgentfileAndInstall(
 }
 
 interface InstallOptions {
+  refresh?: boolean;
+  recoverRefresh?: boolean;
   recommended?: boolean;
   refreshRules?: boolean;
   yes?: boolean;
@@ -382,6 +384,8 @@ export function registerInstallCommand(program: Command): void {
   program
     .command("install [name]")
     .description("Install a skill, MCP server, rule, source repo, or local folder")
+    .option("--refresh", "Refresh one verified managed skill without running sync")
+    .option("--recover-refresh", "Verify an interrupted refresh and retain the published copy")
     .option("--recommended", "Install all recommended items")
     .option(
       "--refresh-rules",
@@ -408,6 +412,15 @@ export function registerInstallCommand(program: Command): void {
     .allowUnknownOption()
     .allowExcessArguments(true)
     .action(async (name: string | undefined, options: InstallOptions, cmd: Command) => {
+      if (options.refresh || options.recoverRefresh) {
+        if (!name || cmd.args.length !== 1 || Object.keys(options).length !== 1) {
+          console.error("Use install <name> with only --refresh or --recover-refresh.");
+          process.exitCode = 1;
+          return;
+        }
+        const { targetedRefresh } = await import("../skills/targeted-refresh.js");
+        return targetedRefresh(name, !!options.recoverRefresh);
+      }
       await executeInstall(name, options, cmd.args, commandFlags(cmd));
     })
     .addHelpText(

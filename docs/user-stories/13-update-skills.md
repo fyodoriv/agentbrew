@@ -10,7 +10,7 @@
 
 ```bash
 agentbrew sync --pull                    # pull latest, refresh installed skills, re-sync to all agents
-agentbrew sync --pull debug              # update a single skill by name
+agentbrew install debug --refresh        # update a single skill by name
 agentbrew sync --pull --dry-run          # show what would be updated without changing files
 ```
 
@@ -45,10 +45,26 @@ agentbrew catalog release-stale "$lease_id" "$checkout" --confirm-git-stopped
 ## Update a single skill
 
 ```bash
-agentbrew sync --pull debug              # update just the "debug" skill from its source
+agentbrew install debug --refresh
 ```
 
-This fetches the latest from the source that provides the named skill, refreshes only that skill's files, and re-syncs. Other installed skills are untouched.
+Use this for an installed Git skill with a unique owner and a recorded revision.
+It reads a temporary clone and compares the installed files with the recorded
+version. Save local edits before restoring an edited copy. Resolve duplicate
+owners or dirty checkouts before retrying.
+
+The command exchanges the staged directory in one step. Existing links to
+that directory follow the new version. It skips sync and prune and leaves the
+source checkout and shared lockfile alone. It requires Linux or macOS with
+system Python 3 and a filesystem that supports atomic directory exchange.
+
+If interrupted, check the skill name in `refresh-pending/record.json` in the
+agentbrew configuration directory. Run `agentbrew install debug --recover-refresh`
+with that name. Recovery checks both copies and keeps whichever version is
+already published. Retry the refresh if the old version remains.
+If either copy differs or the record is missing, keep both copies and
+resolve the differences manually before moving the pending directory aside.
+Completed exchanges keep the prior copy in a private `refresh-backup-*` directory.
 
 ## Preview before applying
 

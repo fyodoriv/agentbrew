@@ -2,11 +2,14 @@ import { fork, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
+  closeSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -78,6 +81,13 @@ function refreshHome() {
   git("commit", "-qam", "after");
   const digest = () => {
     const hash = createHash("sha256").update(readFileSync(state));
+    for (const entry of readdirSync(home).filter((name) => name === "origin")) {
+      const root = join(home, entry);
+      for (const file of readdirSync(root, { recursive: true, encoding: "utf8" }).sort()) {
+        const path = join(root, file);
+        if (statSync(path).isFile()) hash.update(file).update(readFileSync(path));
+      }
+    }
     for (const entry of readdirSync(installed, { recursive: true, encoding: "utf8" }).sort()) {
       if (entry.split("/")[0] === "sample") continue;
       const path = join(installed, entry);
@@ -89,7 +99,8 @@ function refreshHome() {
   const run = (...args: string[]) => {
     const cli = fileURLToPath(new URL("../cli.ts", import.meta.url));
     const before = digest();
-    const result = spawnSync(process.execPath, [...workerArgs, cli, "install", "sample", "--refresh", ...args], {
+    const flags = args.length ? args : ["--refresh"];
+    const result = spawnSync(process.execPath, [...workerArgs, cli, "install", "sample", ...flags], {
       cwd: home,
       env,
       encoding: "utf8",
@@ -104,6 +115,81 @@ function refreshHome() {
 }
 
 describe("install sample --refresh", () => {
+  it.each(["before", "after", "edited"])("checks both trees on recovery %s exchange", (phase) => {
+    const f = refreshHome();
+    try {
+      expect(f.run().status).toBe(0);
+      const backup = readdirSync(f.config).find((name) => name.startsWith("refresh-backup-"));
+      if (!backup) throw new Error("Missing saved copy");
+      const pending = join(f.config, "refresh-pending");
+      renameSync(join(f.config, backup), pending);
+      rmSync(join(f.config, "refresh-sample.json"));
+      if (phase === "before") {
+        renameSync(f.target, join(f.home, "new"));
+        renameSync(join(pending, "copy"), f.target);
+        renameSync(join(f.home, "new"), join(pending, "copy"));
+      }
+      if (phase === "edited") writeFileSync(join(f.target, "SKILL.md"), "mine");
+      expect(f.run().stderr).toContain("--recover-refresh");
+      const result = f.run("--recover-refresh");
+      expect(result.status).toBe(phase === "edited" ? 1 : 0);
+      expect(result.content).toBe(phase === "before" ? "old" : phase === "edited" ? "mine" : "new");
+      if (phase !== "edited") expect(f.run().content).toBe("new");
+      else expect(readdirSync(f.config)).toContain("refresh-pending");
+    } finally {
+      rmSync(f.home, { recursive: true, force: true });
+    }
+  }, 60000);
+  it.runIf(process.platform === "linux")(
+    "refuses a concurrent shared writer before publication",
+    () => {
+      const f = refreshHome();
+      const fd = openSync(f.config, "r");
+      try {
+        expect(
+          spawnSync("/usr/bin/flock", ["-s", "-n", "3"], { stdio: ["ignore", "ignore", "ignore", fd] }).status,
+        ).toBe(0);
+        const result = f.run();
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain("retry");
+        expect(result.content).toBe("old");
+        expect(readdirSync(f.config)).not.toContain("refresh-pending");
+      } finally {
+        closeSync(fd);
+        rmSync(f.home, { recursive: true, force: true });
+      }
+    },
+    STATE_CASE_TIMEOUT_MS,
+  );
+  it.each(["ambiguous", "alias", "missing", "edited", "dirty", "offline", "interrupted", "duplicate path"])(
+    "refuses %s and retains the installed bytes",
+    (fault) => {
+      const f = refreshHome();
+      try {
+        if (fault === "ambiguous") f.seed([f.owner, { ...f.owner, url: join(f.home, "other") }]);
+        if (fault === "alias") f.seed([f.owner, { ...f.owner, skillsInstalled: ["Sample"] }]);
+        if (fault === "missing") f.seed([]);
+        if (fault === "edited") writeFileSync(join(f.target, "SKILL.md"), "mine");
+        if (fault === "dirty") f.write(f.source, "sample", "pending");
+        if (fault === "offline") rmSync(f.source, { recursive: true });
+        if (fault === "interrupted") mkdirSync(join(f.config, "refresh-pending"), { mode: 0o700 });
+        if (fault === "duplicate path") {
+          f.write(join(f.source, "nested"), "sample", "duplicate");
+          f.git("add", ".");
+          f.git("commit", "-qm", "duplicate");
+        }
+        const result = f.run();
+        expect(result.status).toBe(1);
+        expect(result.content).toBe(fault === "edited" ? "mine" : "old");
+        expect(result.stderr.trim().split("\n")).toHaveLength(1);
+        expect(result.stderr).toMatch(/check|recover|restore|resolve|retry/i);
+        expect(result.stderr).not.toContain(f.home);
+      } finally {
+        rmSync(f.home, { recursive: true, force: true });
+      }
+    },
+    STATE_CASE_TIMEOUT_MS,
+  );
   it(
     "updates only the named skill through an existing agent link",
     () => {
@@ -114,6 +200,9 @@ describe("install sample --refresh", () => {
         expect(result.status).toBe(0);
         expect(result.stdout).toContain("1 updated");
         expect(f.run().stdout).toContain("unchanged");
+        f.write(f.source, "sample", "third");
+        f.git("commit", "-qam", "third");
+        expect(f.run().content).toBe("third");
       } finally {
         rmSync(f.home, { recursive: true, force: true });
       }

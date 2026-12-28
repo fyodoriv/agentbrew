@@ -77,7 +77,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/verify-before-completion.sh", 0xbc19e0a6d53ef6b6),
     ("lib/always-on-watch-stop.py", 0x9f77d44c2bb91425),
     ("lib/background-launches.jq", 0xc8744ac9f2d5b0bd),
-    ("lib/banned-items.py", 0xc1082e72efdc8017),
+    ("lib/banned-items.py", 0x8625c46079c7b92e),
     ("lib/banned-items.tsv", 0x5c68ccce9e05e6d8),
     ("lib/bootstrap-endpoint-path.sh", 0x70faf171a192b47e),
     ("lib/ci-watch-fail-fast.sh", 0x27315ad6b8d7c78e),

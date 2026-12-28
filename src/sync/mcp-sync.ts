@@ -541,13 +541,17 @@ function keepPersonalEntries(
 /** Carve-out: shared. After a verified write, every wanted entry that was not kept is agentbrew's. */
 function recordOwned(
   ownership: McpOwnership | undefined,
-  target: string,
-  servers: readonly McpServer[],
-  kept: ReadonlySet<string>,
-  entries: Record<string, unknown>,
+  write: {
+    dryRun: boolean;
+    target: string;
+    servers: readonly McpServer[];
+    kept: ReadonlySet<string>;
+    entries: Record<string, unknown>;
+  },
 ): void {
-  const written = servers.map((server) => server.name).filter((name) => !kept.has(name));
-  ownership?.record(target, written, Object.keys(entries));
+  if (write.dryRun) return;
+  const written = write.servers.map((server) => server.name).filter((name) => !write.kept.has(name));
+  ownership?.record(write.target, written, Object.keys(write.entries));
 }
 
 /** Carve-out: shared (every carve-out's per-agent native write goes through this). */
@@ -581,8 +585,7 @@ export function syncWithAdapter(
     return { added: 0, updated: 0, pruned: 0, error: `read failed: ${errorMessage(err)}` };
   }
 
-  const ownership = options?.ownership;
-  const target = options?.target ?? agentName;
+  const { ownership, target = agentName } = options ?? {};
   let kept: Set<string>;
   let diff: McpAgentDiff;
   let headerReceipts: CodexHeaderReceipts | undefined;
@@ -632,7 +635,7 @@ export function syncWithAdapter(
     }
   }
 
-  if (!dryRun) recordOwned(ownership, target, servers, kept, entries);
+  recordOwned(ownership, { dryRun, target, servers, kept, entries });
 
   return { added: diff.added, updated: diff.updated, pruned: diff.pruned };
 }

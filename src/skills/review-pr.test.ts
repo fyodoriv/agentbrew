@@ -50,6 +50,41 @@ beforeEach(() => {
   mkdirSync(join(root, "home"));
 });
 
+describe("component exports", () => {
+  it("fails helpers imported only by tests and respects component globs", () => {
+    const script = join(SKILL, "scripts", "component-exports.mjs");
+    const check = (globs = "") =>
+      spawnSync(process.execPath, [script, "HEAD"], {
+        cwd: root,
+        env: env({ REVIEW_PR_COMPONENT_GLOBS: globs }),
+        encoding: "utf8",
+      });
+    const git = (...args: string[]) => {
+      const result = spawnSync("git", args, { cwd: root, env: env(), encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+    };
+    git("init", "-q");
+    git("-c", "user.name=Fixture", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "base");
+    mkdirSync(join(root, "ui"));
+    writeFileSync(join(root, "ui/Card.tsx"), "export const label = () => 1; export function Card() {}");
+    writeFileSync(join(root, "Card.spec.ts"), 'import { label as format, Card } from "./ui/Card";');
+    git("add", "ui/Card.tsx", "Card.spec.ts");
+    const result = check();
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stdout).toContain("ui/Card.tsx:1");
+    expect(result.stdout).toContain("label");
+    expect(check("*.jsx").status).toBe(0);
+    expect(check("ui/*.tsx").status).toBe(1);
+    writeFileSync(join(root, "page.ts"), 'import { label } from "./ui/Card.js";');
+    git("add", "page.ts");
+    expect(check().status).toBe(0);
+    writeFileSync(join(root, "ui/Text.jsx"), "function trim() {} export { trim };");
+    writeFileSync(join(root, "Text.test.js"), 'import { trim } from "./ui/Text";');
+    git("add", "ui/Text.jsx", "Text.test.js");
+    expect(check().stdout).toContain("ui/Text.jsx:1");
+  });
+});
+
 describe("review-run.mjs run folder", () => {
   it("merge and report stop with exit 2 when REVIEW_DIR is unset", () => {
     for (const step of ["merge", "report"]) {

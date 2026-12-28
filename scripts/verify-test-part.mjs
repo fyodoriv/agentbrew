@@ -19,14 +19,15 @@ const [part, ...groups] = process.argv.slice(2);
 const all = discover();
 const cached = groups.flatMap((group) => group.split(" "));
 const remaining = all.filter((file) => !cached.includes(file));
-// Run 4814 reached half the remaining Vitest time near src/revamp.
-const left = remaining.filter((file) => file < "src/revamp");
-const right = remaining.filter((file) => file >= "src/revamp");
-const union = [...cached, ...left, ...right].sort();
+// Run 4814: move about 150 seconds to the existing hook runner.
+const boundary = "src/i";
+const hooks = remaining.filter((file) => file < boundary);
+const verify = remaining.filter((file) => file >= boundary);
+const union = [...cached, ...hooks, ...verify].sort();
 if (new Set(union).size !== union.length || JSON.stringify(union) !== JSON.stringify(all)) {
   throw new Error("Test parts must cover every Vitest file exactly once");
 }
-const selected = { left, right }[part];
+const selected = { hooks, verify }[part];
 if (!selected?.length || JSON.stringify(discover(selected)) !== JSON.stringify(selected)) {
   throw new Error("Vitest selection differs from the planned part");
 }

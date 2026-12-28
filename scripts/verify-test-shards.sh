@@ -36,7 +36,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   shard="$1"
   export VERIFY_BUILT_CLI_STATUS=1
   unset VERIFY_TEST_FILES
-  if [ "$shard" = left ] || [ "$shard" = right ]; then
+  if [ "$shard" = hooks ] || [ "$shard" = verify ]; then
     set --
     for area in $(test_shards); do
       set -- "$@" "$(test_shard_files "$area")"

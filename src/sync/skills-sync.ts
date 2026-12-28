@@ -693,8 +693,9 @@ function resolveExistingDest(
   knownSourcePaths: Set<string>,
   recordedSource?: string,
 ): "replace" | "copy" | "skip-symlink" | "skip-directory" | "none" {
-  if (!existsSync(dest)) return "none";
-  const destStat = lstatSync(dest);
+  // lstat, not existsSync: a broken link is an entry too (#3075).
+  const destStat = lstatSync(dest, { throwIfNoEntry: false });
+  if (!destStat) return "none";
   if (destStat.isSymbolicLink()) {
     const resolvedTarget = symlinkTargetPath(dest, skillsDir);
     const builtInSuffix = join(sep, "skill-plugins", "dev", symlink.name);

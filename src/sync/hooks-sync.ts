@@ -555,17 +555,22 @@ function setManagedIdsForTarget(manifest: Manifest, target: HooksTarget, managed
 }
 
 function setManagedKeysForTarget(manifest: Manifest, target: HooksTarget, managedKeys: string[]): void {
-  const next = { ...(manifest.managedHookKeysByAgent ?? {}) };
-  if (managedKeys.length > 0) {
-    next[target.agentName] = managedKeys;
-  } else {
-    delete next[target.agentName];
+  // An empty record stays. Without it, the next sync would read the general
+  // list as a manifest from before the records per agent (#3075).
+  manifest.managedHookKeysByAgent = { ...manifest.managedHookKeysByAgent, [target.agentName]: managedKeys };
+}
+
+/**
+ * Read the old Claude Code keys and keep them in its own record. The record
+ * stays until a sync reads the settings and writes its own. Call it before the
+ * loop over the targets, which adds the records of the other agents.
+ */
+function carryClaudeRecord(manifest: Manifest, dryRun: boolean): string[] {
+  const legacyKeys = legacyClaudeHookKeys(manifest);
+  if (!dryRun && !manifest.managedHookKeysByAgent?.["claude-code"]) {
+    manifest.managedHookKeysByAgent = { ...manifest.managedHookKeysByAgent, "claude-code": legacyKeys };
   }
-  if (Object.keys(next).length > 0) {
-    manifest.managedHookKeysByAgent = next;
-  } else {
-    delete manifest.managedHookKeysByAgent;
-  }
+  return legacyKeys;
 }
 
 function resolveHooksSyncOptions(options?: SyncOptions): {
@@ -715,8 +720,7 @@ function logTargetResult(diff: HooksDiffAction[], agentName: string, ctx: SyncHo
 function processHooksTargets(targets: HooksTarget[], hooks: ManagedHook[], sctx: SyncHooksContext): number {
   let total = 0;
   const orcaNotes: OrcaNotes = { missingScripts: new Set(), uncheckedScripts: new Set(), duplicates: new Set() };
-  // Read before the loop, which adds the records per agent.
-  const legacyKeys = legacyClaudeHookKeys(sctx.manifest);
+  const legacyKeys = carryClaudeRecord(sctx.manifest, sctx.dryRun);
   for (const target of targets) {
     let result: ReturnType<typeof syncSingleTarget>;
     try {

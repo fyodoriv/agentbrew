@@ -2,9 +2,9 @@
 name: readme
 description: >
   Write or fix a repo's README.md so a busy developer gets value from the top
-  down: what it does and why (1-3 lines), a Claude-first start prompt plus a
-  one-line shell fallback, use cases, the full feature list, then everything
-  else sorted by how useful it is. No fact appears twice. Plain Simple
+  down. Lead with what it does and why. Use the default quick start or show
+  features before installation when requested. Keep one agent prompt and a
+  one-line shell fallback. No fact appears twice. Plain Simple
   Technical English for developers with ADHD. Runs a checker script. Use when
   the user says "update the README", "fix the readme", "make the README
   readable", or when a change adds a feature or setup step. Don't use for
@@ -14,10 +14,39 @@ description: >
 
 # README
 
-One README shape for every app and tool. A reader with little time or
-attention gets the most useful facts first.
+Write for someone deciding whether the app solves a problem. Verify the
+workflow against the current branch, its controls and its install guide.
+Keep preview features and commands on the branch that ships them.
 
-## The order (top to bottom)
+## Features before installation
+
+Use this order when the user or project asks to explain capabilities first.
+Otherwise use the default order below.
+
+1. Name the reader's task and the result in one to three sentences.
+2. Start with `## Features`, optionally preceded by `## Use cases`. Walk
+   through one real task from action to outcome. Use the labels people see.
+   If two controls share a name, say where to find each one. Explain which
+   action commits a change and which one only previews it.
+3. Show the limits that affect the decision to install. Put relevant
+   screenshots beside the steps. Label simulated data. Link to the details.
+4. Link `INSTALL.md` before the first code block. Give one short `text`
+   prompt, then a one-line `bash` fallback. If `./setup` already runs the
+   checks, use that command. Verify the actual installer before saying so.
+   Explain the first sign of success, how long a slow step can take and
+   what to do if it fails.
+5. Keep supporting evidence and help after setup. Preserve any existing
+   `## Proof` checks. Do not invent a chart for an unmeasured claim.
+   Put history and the origin of the name once at the end.
+
+Run the same mode before and after editing. This mode checks structure.
+Read the copy to assess usefulness, accuracy and placement of the history.
+
+```sh
+python3 <skill-dir>/scripts/check-readme.py --features-first README.md
+```
+
+## Default order (top to bottom)
 
 1. **What and why**: the H1, then 1-3 short sentences. What it does. Why you
    need it.
@@ -76,13 +105,20 @@ Prove each claim. Be honest about how strong the proof is.
 ## Steps
 
 1. Read the README, `INSTALL.md`, and the repo's `AGENTS.md`.
-2. Run the checker and note each failure:
+2. Run the checker for the chosen order and note each failure. Default:
    `python3 <skill-dir>/scripts/check-readme.py README.md`
 3. Fix the order first, then repeats, then wording.
 4. Run the checker again until it prints `0 problems`.
 5. Run the repo's own docs tests and gate. A repo test that pins the README
    wins over this skill: keep both green.
 6. In the PR, paste the checker output before and after.
+
+When asked for independent reviews, give reviewers the same draft and
+criteria. Cover plain language, a newcomer's first task and accuracy
+against the app. Set the pass marks before review. Ask each reviewer to
+score readability and practical guidance separately and cite blockers.
+Revise, then have every reviewer read the final text. Report the lowest
+scores and unresolved issues. Averages can hide a failed review.
 
 ## First-run usability test
 
@@ -92,7 +128,8 @@ Measure three unfamiliar people on clean setups against a five-minute median.
 
 ## Reader-priority tiers
 
-Use the tiers to judge "everything else". Tag each section, then sort by tier.
+Use the tiers for the default order. For features first, move the walkthrough
+and relevant limits ahead of setup.
 
 | Tier | Reader question | Content |
 |---|---|---|
@@ -123,7 +160,7 @@ A broken citation is debt. Fix it or remove it.
 ## The checker
 
 `scripts/check-readme.py` prints one line per problem and exits 1 when any
-exist. It checks:
+exist. By default it checks:
 
 - the intro under the H1 has 1-3 sentences,
 - the first fenced block is `text` and links `INSTALL.md`,

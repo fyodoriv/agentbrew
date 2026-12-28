@@ -96,3 +96,38 @@ describe("README byte budget", () => {
     });
   });
 });
+
+describe("README feature order", () => {
+  const intro = "# Sample\n\nFind a file on your Mac.\n\n";
+  const features = "## Features\n\nSearch by name and preview a match.\n\n";
+  const setup = [
+    "## Install",
+    "[Requirements](INSTALL.md#requirements)",
+    "```text\nSet up Sample.\n```",
+    "```bash\n./setup\n```",
+  ].join("\n\n");
+
+  it("allows the feature-led order only when requested", () => {
+    withReadme((root, run) => {
+      writeFileSync(join(root, "README.md"), intro + features + setup);
+      expect(run("--features-first").status).toBe(0);
+      expect(run().status).toBe(1);
+    });
+  });
+
+  it.each([
+    [setup + "\n\n" + features, "order:"],
+    ["## Features\n\n" + setup, "order:"],
+    [features + setup.replace("INSTALL.md", "missing.md"), "start:"],
+    [features + setup.replace("./setup", "echo ./setup"), "start:"],
+    [features + setup.replace("./setup", "./setup\n./setup"), "start:"],
+    [features + setup.replace("Set up Sample.", ""), "start:"],
+  ])("reports %s", (body, problem) => {
+    withReadme((root, run) => {
+      writeFileSync(join(root, "README.md"), intro + body);
+      const result = run("--features-first");
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain(problem);
+    });
+  });
+});

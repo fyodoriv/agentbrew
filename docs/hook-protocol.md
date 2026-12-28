@@ -836,9 +836,8 @@ are `-m`, `-s`, `-C`, `--color`, `-c model=`, `-c model_reasoning_effort=`,
 judge, and the same verdict logged twice in its output counts once. Any
 unofficial judge run (an Agent call without the header, or `claude -p`, any
 other `codex exec`, `ollama run`, `llm`, or an Ollama HTTP call in command
-position in Bash, whose result holds a filled-in verdict block) uses up one
-round of the cap. A
-review that only quotes the template returns no verdict, so it is free.
+position in Bash, whose result holds a filled-in verdict for a contract
+judge) uses one round. Reviews for unrelated judge IDs use no rounds.
 The block message lists `Next step:`, the numbered problems, the honest
 exit, and each judge's pass rate from `<state dir>/goal-judge-history.tsv`
 (one line per counted verdict). Each judge prompt carries a review role
@@ -879,6 +878,14 @@ in the prompt.
 On the last allowed round, check `Next step` for missing verdicts.
 Once all judges report, run the overseer. The round can still pass.
 If the final scores fall short after the rulings, file the unmet findings as tasks.
+
+The first judge prompt saves the paths even without an owner file. Both
+prompts and the state token keep removed paths until the next goal.
+Both prompts require `judge-evidence.md` to identify the tested commit.
+Missing or stale evidence requires a fresh focused check.
+
+The hook requires a positive tool count in the harness's final `<usage>`
+note. An overseer report alone cannot establish the count.
 
 After the judges, one overseer Agent call per state must run, on a
 family other than the runner's, with the exact output of

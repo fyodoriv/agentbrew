@@ -68,7 +68,7 @@ PATHS="${PATHS#$'\n'}"
 # the contract added since, so a contract edited mid-goal cannot narrow what
 # the overseer checks, and new evidence still reaches it.
 PATHS_FILE="${CONTRACT%.contract.md}.paths"
-if [ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ] && [ -s "$PATHS_FILE" ] && [ ! "$OWNER_FILE" -nt "$PATHS_FILE" ]; then
+if [ "$PATHS_FILE" != "$CONTRACT" ] && [ -s "$PATHS_FILE" ]; then
   PATHS="$(printf '%s\n%s\n' "$(<"$PATHS_FILE")" "$PATHS" | awk 'NF && !seen[$0]++')"
 fi
 
@@ -136,6 +136,8 @@ Rules:
 - Run commands and reproduce what you rely on. Do not trust summaries or claims in the work, the contract, or the reports.
 - Do not read the judge folder. Do not edit the judged paths. Scratch files go under \$TMPDIR; remove them.
 - Budget: finish within 5 minutes and about 10 tool calls. Run every command as \`timeout 120 <command>\`; never start background jobs, monitors, or sleeps, and never wait for one. Rule from the reports and quick spot checks; do not re-run long suites.
+- For suites over 2 minutes, use judge-evidence.md in the judged paths only when commit=<sha> matches git rev-parse HEAD. Check the command, exit code and last lines. If the file or commit is missing or the commit differs, run the smallest relevant check again. Mark anything it cannot establish unverified.
+- On a Mac without timeout, use gtimeout 120 <command> or perl -e 'alarm 120; exec @ARGV or die' -- <command>.
 
 Judged paths:
 $PATHS

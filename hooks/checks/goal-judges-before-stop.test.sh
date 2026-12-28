@@ -137,13 +137,14 @@ panel() { # session, a, b, c scores on sonnet, haiku, and haiku; then the overse
   judge "$1" ja "$2" sonnet; judge "$1" jb "$3" haiku; judge "$1" jc "$4" haiku
   oversee "$1" sonnet "$2" "$3" "$4"
 }
+HARNESS_USAGE=$'\n<usage><tool_uses>4</tool_uses></usage>'
 oversee() { # session, [model], [ruling a b c], [prompt suffix], [extra input json]
   local s="$1" m="${2:-sonnet}" id="o$RANDOM$RANDOM" st p
   st="${panel_token:-$(token "$s")}"
   p="$(GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/$s.contract.md" "$ROOT/$s.jsonl")" || return 1
   call "$s" Agent "$id" "$m" "$p${6:-}" "${7:-}"
   result "$s" "$id" "$(printf 'Checked the three reports.\n\nGOAL-OVERSEER-VERDICT\nState: %s\nBlockers: 0\nRuling ja: %s/10 - kept; the deduction was a follow-up\nRuling jb: %s/10 - kept; the deduction was a follow-up\nRuling jc: %s/10 - kept; the deduction was a follow-up\n' \
-    "$st" "${3:-9}" "${4:-9}" "${5:-9}")${OUSAGE:-}"
+    "$st" "${3:-9}" "${4:-9}" "${5:-9}")${OUSAGE-$HARNESS_USAGE}"
 }
 run_out() { # session, [env] -> inspect the first reminder for this input
   # A repeat would downgrade the claim and omit the diagnostic under test.
@@ -178,7 +179,7 @@ oraw() { # session, id, state line, ruling lines; adds Blockers: 0 unless they h
   case "$4" in *Blockers*) b="" ;; esac
   [ -n "${NOBLOCKERS:-}" ] && b=""
   call "$1" Agent "$2" sonnet "$(GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/$1.contract.md" "$ROOT/$1.jsonl")"
-  result "$1" "$2" "$(printf 'Checked.\n\nGOAL-OVERSEER-VERDICT\nState: %s\n%s%s\n' "${3:-$st}" "$b" "$4")"
+  result "$1" "$2" "$(printf 'Checked.\n\nGOAL-OVERSEER-VERDICT\nState: %s\n%s%s\n' "${3:-$st}" "$b" "$4")$HARNESS_USAGE"
 }
 # Issue #1691: the owner's Codex judges count. An official Codex judge run is
 # one foreground Bash `codex exec ... <<'TAG'` call whose heredoc body is the
@@ -1365,7 +1366,7 @@ goal gtwo "Goal result: met (3/3 met)"; judge gtwo ja 9 sonnet; judge gtwo jb 9 
 expect "a second overseer on one state blocks (a re-roll)" 2 "$(run gtwo)"
 goal gq "Goal result: met (3/3 met)"; judge gq ja 9 sonnet; judge gq jb 9 haiku; judge gq jc 9 haiku
 st="$(token gq)"; oid=oq1; call gq Agent "$oid" sonnet "$(GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/gq.contract.md" "$ROOT/gq.jsonl")"
-result gq "$oid" "$(printf 'Quoting ja:\n%s\n\nGOAL-OVERSEER-VERDICT\nState: %s\nBlockers: 0\nRuling ja: 9/10 - ok\nRuling jb: 9/10 - ok\nRuling jc: 9/10 - ok\n' "$(block_text ja 3 "$st")" "$st")"
+result gq "$oid" "$(printf 'Quoting ja:\n%s\n\nGOAL-OVERSEER-VERDICT\nState: %s\nBlockers: 0\nRuling ja: 9/10 - ok\nRuling jb: 9/10 - ok\nRuling jc: 9/10 - ok\n' "$(block_text ja 3 "$st")" "$st")$HARNESS_USAGE"
 expect "an overseer that quotes a judge block is not a practice run" 0 "$(run gq)"
 }
 
@@ -2014,7 +2015,7 @@ group_allowspace() {
 
 group_evidence() {
   local s usage p st c first
-  for s in absent body xml trailing zero valid; do
+  for s in absent body xml trailing zero valid notification embedded; do
     goal "$s" "Goal result: met"
     case "$s" in
       absent) usage="" ;;
@@ -2023,12 +2024,24 @@ group_evidence() {
       trailing) usage=$'\n<usage><tool_uses>9</tool_uses></usage>\nMore text' ;;
       zero) usage=$'\ntool_uses: 9\n<usage><tool_uses>0</tool_uses></usage>' ;;
       valid) usage=$'\n<usage>total_tokens: 240\ntool_uses: 3\nduration_ms: 102</usage>' ;;
+      notification) usage="" ;;
+      embedded) usage="$HARNESS_USAGE" ;;
     esac
     OUSAGE="$usage" panel "$s" 9 9 9
-    if [ "$s" = valid ]; then
+    if [ "$s" = notification ] || [ "$s" = embedded ]; then
+      local trailer=""
+      [ "$s" != notification ] || trailer="$HARNESS_USAGE"
+      jq -cs --arg trailer "$trailer" '
+        .[-1].message.content[0] as $r |
+        .[:-1][], {type:"user",message:{content:
+          "<task-notification><tool-use-id>\($r.tool_use_id)</tool-use-id><result>\($r.content[0].text)</result>\($trailer)</task-notification>"}}' \
+        "$ROOT/$s.jsonl" >"$ROOT/note" && mv "$ROOT/note" "$ROOT/$s.jsonl"
+    fi
+    if [ "$s" = valid ] || [ "$s" = notification ]; then
       expect "a final harness usage note counts" 0 "$(run "$s")"
     else
       expect "reject $s usage even for unchanged scores" 2 "$(run "$s")"
+      check "$s counts as zero tools" grep -q 'no verified tool calls' "$ROOT/$s.out"
     fi
   done
   goal frozen "Goal result: met"

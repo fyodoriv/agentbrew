@@ -17,13 +17,31 @@ jobs:
         run: |
           suite=hooks/checks/goal-judges-before-stop.test.sh
           hook=hooks/checks/goal-judges-before-stop.sh
-          cp -R hooks "$RUNNER_TEMP/"
-          git show 71243ae9:"$hook" > "$RUNNER_TEMP/$hook"
+          git archive c9efcab0d hooks | tar -x -C "$RUNNER_TEMP"
+          cp "$suite" "$RUNNER_TEMP/$suite"
+          # The pre-squash commit is local. Restore its exact hook and check the blob ID.
+          python3 - "$RUNNER_TEMP/$hook" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          s = p.read_text()
+          a = s.index(" | tr -s", s.index("ALLOWED="))
+          b = s.index(') "', a)
+          s = s[:a] + " | tr ',' ' '" + s[b:]
+          for name in ['model', 'omodel', 'RUNNER']:
+              for suffix in [':-?', ':-an unknown model']:
+                  s = s.replace('$' + '{' + name + suffix + '}', '$' + name)
+          p.write_text(s)
+          PY
+          test "$(git hash-object "$RUNNER_TEMP/$hook")" = da51b69c1992bed9aed2e48a81fa388e171ee36a
           if bash "$RUNNER_TEMP/$suite" allowspace > old.log 2>&1; then cat old.log; exit 1; fi
           cat old.log
           grep -q 'tab-separated allowed families.*expected 0, got 2' old.log
-          ! grep -q 'FAIL: .*default list' old.log
-          bash "$suite" allowspace
+          if grep -q 'FAIL: .*default list' old.log; then exit 1; fi
+          mkdir main-hook
+          git archive 740b46e3a hooks | tar -x -C main-hook
+          cp "$suite" "main-hook/$suite"
+          bash "main-hook/$suite" allowspace
       - name: Measure warm Stop on the base and the branch
         if: always()
         run: |
@@ -44,4 +62,4 @@ jobs:
           PY
       - name: Check goal evidence and round counting
         if: always()
-        run: bash hooks/checks/goal-judges-before-stop.test.sh evidence otherjudges
+        run: bash hooks/checks/goal-judges-before-stop.test.sh

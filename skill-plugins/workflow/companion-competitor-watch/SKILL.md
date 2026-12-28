@@ -204,7 +204,7 @@ Use this structure:
 ```
 
 The "Strategic notes" section observes; it does not decide. Decisions
-go to a `strategic-review` session (if installed), not here.
+go to the project owner.
 
 ### Step 6: File P3 TASKS.md entries for actionable diffs
 

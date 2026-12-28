@@ -5,7 +5,7 @@ description: >
   "/review-pr" or "why is this PR red". Use a fresh folder, apply team checklists, verify
   serious findings at the head, recheck threads and CI, and get approval before posting.
   Don't use for your own pre-merge review or feedback on your PR
-  (receiving-code-review if installed).
+  (use receiving-code-review if installed, otherwise address each comment directly).
 argument-hint: "<PR URL or number> [owner/repo]"
 ---
 
@@ -185,5 +185,3 @@ file.
 
 - [references/draft-judge.md](references/draft-judge.md): the same judge for
   every message an agent drafts as the user (chat, DM, thread reply, comment).
-- `requesting-code-review` (if installed): send a reviewer over your own work before merge.
-- `receiving-code-review` (if installed): answer review feedback on your own PR.

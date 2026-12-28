@@ -2,8 +2,11 @@
  * `contributes.enableRules` (#826): a plugin turns on opt-in core rules in its
  * own repos, so an overlay does not copy their text.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { Command } from "commander";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadCatalog } from "../catalog/types.js";
 import { SHARED_RULES_PATH } from "../paths.js";
@@ -11,10 +14,17 @@ import { fixtureKey, pluginFixture } from "../test-utils/plugin-fixture.js";
 import { expandHome } from "../utils.js";
 import { testPlugin } from "./authoring.js";
 import { checkCapabilities } from "./capabilities.js";
+import { emitClaudeNative, marketplaceDir } from "./claude-native.js";
+import { registerPluginCommands } from "./cli-plugin.js";
 import { enabledRuleReport, pluginRulesFor } from "./contributions.js";
 import { validateManifest } from "./manifest.js";
 import { addPlugin, removePlugin } from "./store.js";
 import { planUpdate } from "./update.js";
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:child_process")>();
+  return { ...real, spawnSync: vi.fn(real.spawnSync) };
+});
 
 process.env.GIT_CONFIG_GLOBAL = "/dev/null";
 process.env.GIT_CONFIG_NOSYSTEM = "1";
@@ -47,6 +57,22 @@ function firstLine(name: string): string {
 }
 
 const count = (text: string, part: string): number => text.split(part).length - 1;
+
+/** The `git config` processes that one call of `plugin rules` output starts. */
+function gitConfigCalls(): number {
+  vi.mocked(spawnSync).mockClear();
+  pluginRulesFor("claude-code", REPO);
+  return vi.mocked(spawnSync).mock.calls.filter(([command, args]) => command === "git" && args?.[0] === "config")
+    .length;
+}
+
+/** A checkout whose origin is REPO. */
+function checkout(): string {
+  const dir = mkdtempSync(join(tmpdir(), "enable-rules-repo-"));
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  execFileSync("git", ["remote", "add", "origin", `https://${REPO}.git`], { cwd: dir });
+  return dir;
+}
 
 let printed: string[] = [];
 beforeEach(() => {
@@ -128,6 +154,38 @@ describe("contributes.enableRules", () => {
     const report = enabledRuleReport().join("\n");
     expect(report).toContain("functional-judge — turned on by plugin acme");
     expect(report).toContain('plugin acme names unknown core rule "no-such-rule"');
+  });
+
+  it("starts no git process for rules that need no variable", () => {
+    install("acme", ["functional-judge"]);
+    install("beta", ["judged-drafts"]);
+    expect(gitConfigCalls()).toBe(0);
+  });
+
+  it("reads the git name once for all plugins when a served rule needs it", () => {
+    install("acme", ["agent-attribution-footer"]);
+    install("beta", ["judged-drafts"]);
+    expect(gitConfigCalls()).toBe(1);
+  });
+
+  it("delivers each rule once when Claude Code runs the hook of each plugin", async () => {
+    install("acme", ["functional-judge"]);
+    install("beta", ["functional-judge", "judged-drafts"]);
+    emitClaudeNative();
+    const cwd = checkout();
+    printed = [];
+    // Claude Code runs the same command once per plugin, each with its own CLAUDE_PLUGIN_ROOT.
+    for (const name of ["acme", "beta"]) {
+      vi.stubEnv("CLAUDE_PLUGIN_ROOT", join(marketplaceDir(), "plugins", name));
+      const program = new Command().exitOverride();
+      registerPluginCommands(program);
+      await program.parseAsync(["node", "t", "plugin", "rules", "--cwd", cwd]);
+    }
+    vi.unstubAllEnvs();
+    const session = printed.join("\n");
+    expect(count(session, "<!-- plugin: acme ")).toBe(1);
+    expect(count(session, "<!-- plugin: beta ")).toBe(1);
+    expect(count(session, firstLine("functional-judge"))).toBe(1);
   });
 
   it("needs the agents in capabilities", () => {

@@ -448,7 +448,10 @@ Sync keeps dirs owned by other Agentfiles or added by hand. It also keeps dirs r
 
 On macOS, `agentbrew setup opencode` checks which local processes could
 serve the Ollama endpoint. It reuses one healthy server and reports competing
-processes before starting a service. Existing services stay running, but
+processes before starting a service. On conflict, the readiness check names
+the endpoint and the PID that matches the `com.agentbrew.ollama` launchd job.
+If no PID matches, it reports that ownership is unverified.
+Existing services stay running, but
 agentbrew's own launcher reloads when its settings change. Use
 `agentbrew setup opencode --dry-run` for the same readiness check without setup.
 

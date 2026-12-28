@@ -1097,6 +1097,10 @@ when it would hide an Orca URL tool with the same name. Sync preserves
 Orca project trust settings and leaves authentication files alone.
 Run `agentbrew sync --dry-run` to preview changes.
 
+When Codex is detected, `agentbrew status` also checks Orca's runtime and
+account skill folders. If your copy hides a shipped skill, status names
+the folder and shows the command to run after you move the copy aside.
+
 Run `agentbrew status` to see where Orca's MCP tools overlap with
 registrations Agentbrew syncs to Orca Codex homes. Keep one owner for each
 server the client uses. Agentbrew remains the shared memory source. If

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectSecretsInServers, literalSecretFields, redactArgs, type McpServerLike } from "./secret-detector.js";
+import { detectSecretsInServers, literalSecretFields, type McpServerLike, redactArgs } from "./secret-detector.js";
 
 // All record/args edge cases ride through `detectSecretsInServers` so the
 // tests pin the public API surface that callers (src/lint.ts) actually use.
@@ -223,16 +223,29 @@ describe("redactArgs", () => {
   const secret = ["made", "up", "value"].join("-");
 
   it.each([
-    [["--api-key", secret], ["--api-key", "***"]],
+    [
+      ["--api-key", secret],
+      ["--api-key", "***"],
+    ],
     [[`API_TOKEN=${secret}`], ["API_TOKEN=***"]],
-    [["-H", `X-Api-Key: ${secret}`], ["-H", "X-Api-Key: ***"]],
+    [
+      ["-H", `X-Api-Key: ${secret}`],
+      ["-H", "X-Api-Key: ***"],
+    ],
     [[`host=db password=${secret}`], ["host=db password=***"]],
   ])("hides the value in %j", (args, shown) => {
     expect(redactArgs(args)).toEqual(shown);
   });
 
   it("leaves ordinary arguments and references as written", () => {
-    const args = ["-y", "@upstash/context7-mcp@latest", "--token", "${TOKEN}", "Authorization: Bearer ${TOKEN}", "/tmp/a"];
+    const args = [
+      "-y",
+      "@upstash/context7-mcp@latest",
+      "--token",
+      "${TOKEN}",
+      "Authorization: Bearer ${TOKEN}",
+      "/tmp/a",
+    ];
     expect(redactArgs(args)).toEqual(args);
     expect(literalSecretFields({ name: "a", args, env: { API_KEY: "${API_KEY}" } })).toEqual([]);
   });

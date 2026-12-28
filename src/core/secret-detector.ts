@@ -184,7 +184,7 @@ export function literalSecretFields({ args = [], env = {}, headers = {}, url = "
   const shown = redactArgs(args);
   const inRecord = (record: Record<string, string>, prefix: string): string[] =>
     Object.entries(record)
-      .filter(([name, value]) => value !== "" && !isReference(value))
+      .filter(([, value]) => value !== "" && !isReference(value))
       .filter(([name, value]) => SECRET_NAME.test(name) || redactValue(value) !== value)
       .map(([name]) => `${prefix}${name}`);
   return [

@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
@@ -64,9 +73,9 @@ import {
   parseAgentfile,
   removeFromAgentfile,
   resolveAgentfileMcp,
-  writeAgentfile,
   resolveMcpEntry,
   validateAgentfileMcp,
+  writeAgentfile,
 } from "./agentfile.js";
 import { loadCatalog } from "./catalog/types.js";
 import { loadState, requireState, saveState } from "./state.js";

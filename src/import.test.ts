@@ -98,7 +98,12 @@ describe("importFromAgent", () => {
           },
           "my-web": {
             command: "npx",
-            args: [`--header`, `Authorization: Bearer ${secret}`, `--token=${secret}`, `https://example.com/?key=${secret}`],
+            args: [
+              `--header`,
+              `Authorization: Bearer ${secret}`,
+              `--token=${secret}`,
+              `https://example.com/?key=${secret}`,
+            ],
           },
         },
       }),

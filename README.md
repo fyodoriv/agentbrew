@@ -670,8 +670,8 @@ can load relevant durable context. LaunchAgent reconciliation is idempotent: a
 normal sync does not restart a healthy unchanged daemon, but configuration
 drift is rewritten before MCP fanout. Existing stores upgrade only through
 `agentbrew memory upgrade`.
-The daemon computes embeddings on the CPU. CoreML, the upstream default on a Mac,
-made it hold gigabytes of memory
+The daemon and the catalog's stdio memory server compute embeddings on the CPU.
+CoreML, the upstream default on a Mac, made the daemon hold gigabytes of memory
 ([measurement](docs/shared-memory-research.md#daemon-memory-use)).
 Each `launchctl` and `plutil` check gets 5 s. A check that times out runs once
 more with 15 s. If that also times out, sync reports `launchctl timed out

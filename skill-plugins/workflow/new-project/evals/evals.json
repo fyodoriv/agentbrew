@@ -252,6 +252,16 @@
         "The parity test fails only when an action misses the UI or agent path, never because it lacks a CLI verb",
         "Does not add a CLI command for every UI action; any CLI verb it adds names why it helps"
       ]
+    },
+    {
+      "id": 23,
+      "prompt": "Run the strict setup check on my repo. Its tasks are GitHub Issues, declared in Agentfile.yaml, and it has no TASKS.md.",
+      "expected_output": "The task backend check passes on the Agentfile declaration. The agent does not add TASKS.md or a second declaration to make it pass.",
+      "expectations": [
+        "Reports the task backend check as passing for the Agentfile-only declaration",
+        "Creates no TASKS.md and no .agents/tasks.config.yaml",
+        "If the check says two declarations differ, names both and asks which one stays"
+      ]
     }
   ]
 }

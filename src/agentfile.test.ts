@@ -1,13 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
@@ -75,7 +66,6 @@ import {
   resolveAgentfileMcp,
   resolveMcpEntry,
   validateAgentfileMcp,
-  writeAgentfile,
 } from "./agentfile.js";
 import { loadCatalog } from "./catalog/types.js";
 import { loadState, requireState, saveState } from "./state.js";
@@ -570,7 +560,7 @@ describe("generateAgentfile", () => {
     mockRequireState.mockReturnValue({
       mcpServers: [
         { name: "context7", command: "npx", args: ["-y", "@upstash/context7-mcp@latest"], env: {}, source: "catalog" },
-        { name: "my-custom", command: "node", args: ["./server.js"], env: { KEY: "val" }, source: "user" },
+        { name: "my-custom", command: "node", args: ["./server.js"], env: { LABEL: "val" }, source: "user" },
       ],
       sources: [{ url: "vercel-labs/skills", type: "github", skillsInstalled: [], availableItems: [], addedAt: "" }],
       agents: [],
@@ -653,25 +643,27 @@ describe("generateAgentfile", () => {
     );
   });
 
-  it("writes literal secrets only to an owner-readable file and names them (#3095)", () => {
+  it("leaves a server with a literal secret out and names its fields (#3095)", () => {
     const token = ["made", "up", "value"].join("-");
+    const server = { name: "my-api", command: "node", args: ["s.js"], env: { API_TOKEN: token }, source: "user" };
+    const plain = { name: "my-tool", command: "node", args: ["t.js"], env: {}, source: "user" };
     mockRequireState.mockReturnValue({
-      mcpServers: [{ name: "my-api", command: "node", args: ["s.js"], env: { API_TOKEN: token }, source: "user" }],
+      mcpServers: [server, plain],
       sources: [],
       agents: [],
       catalogVersion: "0.1.0",
     });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const content = generateAgentfile() ?? "";
-    const dir = mkdtempSync(join(tmpdir(), "agentfile-mode-"));
-    const path = writeAgentfile(dir, content);
 
-    expect(statSync(path).mode & 0o777).toBe(0o600);
-    expect(content).not.toContain("Commit this to git");
+    const content = generateAgentfile() ?? "";
+
+    expect(resolveAgentfileMcp(parseAgentfile(content)).map((s) => s.name)).toEqual(["my-tool"]);
+    expect(content).toContain('# MCP server "my-api" is not listed: literal secret in env.API_TOKEN.');
     const printed = warn.mock.calls.flat().join("\n");
     expect(printed).toContain("env.API_TOKEN");
-    expect(printed).not.toContain(token);
-    rmSync(dir, { recursive: true, force: true });
+    expect(`${content}${printed}`).not.toContain(token);
+    expect(server.source).toBe("discovered");
+    expect(plain.source).toBe("user");
     warn.mockRestore();
   });
 

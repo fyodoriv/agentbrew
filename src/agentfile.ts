@@ -5,11 +5,10 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
-import { buildEntry } from "./agentfile-mutate.js";
+import { buildEntry, leaveOutSecretServers } from "./agentfile-mutate.js";
 import { LOCAL_SKILL_DIRECTORY_ORIGIN } from "./agentfile-skill-directories.js";
 import { loadCatalog } from "./catalog/types.js";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
-import { literalSecretFields } from "./core/secret-detector.js";
 import { fixDeprecatedMemoryServerArgs } from "./mcp/mcpm-hygiene.js";
 import { MEMORY_MANAGED_SERVER_NAME, MEMORY_MANAGED_SOURCE } from "./memory/constants.js";
 import { SHARED_RULES_PATH } from "./paths.js";
@@ -710,22 +709,6 @@ export function getStateSources(state: AgentBrewState): Source[] {
   return [...state.sources];
 }
 
-/** Name each field that puts a literal secret into the Agentfile. Never print the value. */
-function warnLiteralSecrets(servers: McpServer[]): boolean {
-  let found = false;
-  for (const server of servers) {
-    const fields = literalSecretFields(server);
-    if (fields.length === 0) continue;
-    found = true;
-    console.warn(
-      chalk.yellow(
-        `  ⚠ Agentfile: MCP server '${server.name}' holds a literal secret in ${fields.join(", ")}. Use a \${NAME} reference before you share the file.`,
-      ),
-    );
-  }
-  return found;
-}
-
 // ── Generate Agentfile from state ─────────────────────────────────────────────
 
 /** Generate an Agentfile YAML string from the current agentbrew state. */
@@ -779,16 +762,15 @@ export function generateAgentfile(): string | undefined {
   }
 
   // MCP servers
-  let holdsSecrets = false;
-  if (servers.length > 0) {
-    // A catalog name alone means "the catalog's settings" to the next sync, so a
-    // server the person changed is written in full.
-    const mcpEntries = servers
-      .filter((server) => !(server.name === MEMORY_MANAGED_SERVER_NAME && server.source === MEMORY_MANAGED_SOURCE))
-      .map(buildEntry);
-    holdsSecrets = warnLiteralSecrets(servers);
-    if (mcpEntries.length > 0) agentfile.mcp = mcpEntries;
-  }
+  // A catalog name alone means "the catalog's settings" to the next sync, so a
+  // server the person changed is written in full.
+  const { listed, notes } = leaveOutSecretServers(
+    state,
+    servers.filter(
+      (server) => !(server.name === MEMORY_MANAGED_SERVER_NAME && server.source === MEMORY_MANAGED_SOURCE),
+    ),
+  );
+  if (listed.length > 0) agentfile.mcp = listed.map(buildEntry);
 
   if (state.memory?.enabled) {
     agentfile.memory = { enabled: true };
@@ -819,10 +801,7 @@ export function generateAgentfile(): string | undefined {
     if (rulesContent) agentfile.rules = rulesContent;
   }
 
-  const advice = holdsSecrets
-    ? "# This file holds literal secrets. Do not commit or share it before you replace them."
-    : "# Commit this to git. Run `agentbrew sync` to deploy.";
-  const header = `# Agentfile — declarative agent configuration manifest\n${advice}\n\n`;
+  const header = `# Agentfile — declarative agent configuration manifest\n# Commit this to git. Run \`agentbrew sync\` to deploy.\n${notes.map((note) => `# ${note}\n`).join("")}\n`;
   return header + yaml.dump(agentfile, { lineWidth: 120, quotingType: '"', forceQuotes: false });
 }
 

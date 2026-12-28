@@ -254,6 +254,11 @@ describe("plugin update guidance", () => {
   it("lists installed names and the newest remote tag when arguments are missing", async () => {
     const relativeSource = relative(pluginsRoot(), f.dir);
     addPlugin(`${relativeSource}@v1.0.0`, { yes: true, signer: KEY.pub });
+    saveState(defaultState());
+    const { status } = await import("../status.js");
+    await status();
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).not.toContain("highest known tag");
+    vi.mocked(console.log).mockClear();
     f.release("v2.0.0", { "README.md": "new version\n" });
     const program = new Command().exitOverride();
     registerPluginCommands(program);
@@ -264,6 +269,9 @@ describe("plugin update guidance", () => {
     expect(output).toContain("v2.0.0");
     expect(output).toContain("unverified");
     expect(output).toContain("agentbrew plugin update <name> <ref>");
+    rmSync(f.dir, { recursive: true, force: true });
+    await status();
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toMatch(/acme.*v1.0.0.*highest known tag.*v2.0.0/);
   });
 
   it("suggests the registered name for an unknown plugin", async () => {

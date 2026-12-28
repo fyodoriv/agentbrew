@@ -57,6 +57,8 @@ If agentbrew saves you time, you can [sponsor its author on GitHub](https://gith
 
 ## Features
 
+With Node 22 and a running agent browser, [ui-ux-rankings](skill-plugins/workflow/ui-ux-rankings/SKILL.md) checks a background tab for console errors, exceptions and failed requests through page load and network idle. It reports counts by cause. Exit 0 means clean within that window, 1 means errors and 2 means incomplete capture.
+
 The [feature guide](docs/feature-guide.md) ranks what ships by usefulness and attention cost. It includes activation steps, host limits, and links to the source and measured results.
 
 Most developers use multiple AI coding tools. Each stores config in its own format (JSON, TOML, YAML, markdown). Add an MCP server: edit several config files. Add a skill: copy into each agent's skill directory.

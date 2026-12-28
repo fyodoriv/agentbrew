@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
@@ -88,7 +88,7 @@ export function stopSystemdTimer(): boolean {
   }
 }
 
-/** Remove unit files that systemd could not enable, so they do not count as a job. */
+/** Remove the enable link and both units after the timer is safe to remove. */
 export function removeSystemdUnits(): void {
   for (const path of [getSystemdWantsPath(), getSystemdTimerPath(), getSystemdServicePath()])
     rmSync(path, { force: true });
@@ -137,15 +137,15 @@ export async function uninstallSystemdTimer(): Promise<void> {
     return;
   }
 
-  try {
-    runSystemctlUser(["disable", "--now", "agentbrew-check.timer"]);
-  } catch (e) {
-    logSkipped("sync/systemd/execFileSync", e);
-    // May not be active
+  if (userSchedulersTargetThisHome() && !stopSystemdTimer()) {
+    console.error(chalk.yellow("The systemd timer may still run. Kept both unit files."));
+    console.error("  In a login session: systemctl --user disable --now agentbrew-check.timer");
+    console.error("  Then: agentbrew auto-sync uninstall");
+    process.exitCode = 1;
+    return;
   }
 
-  if (existsSync(timerPath)) unlinkSync(timerPath);
-  if (existsSync(servicePath)) unlinkSync(servicePath);
+  removeSystemdUnits();
 
   try {
     runSystemctlUser(["daemon-reload"]);

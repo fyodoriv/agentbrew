@@ -77,6 +77,8 @@ Run `agentbrew auto-sync install` to reinstall and reload the job. It rewrites a
 
 On Linux and Windows, every job starts Node with `dist/cli.js`, as the macOS job does. On Linux without a systemd user session, `install` uses cron and removes the unit files. It first stops an older active timer. If that fails, or systemd cannot say whether an enabled timer runs, it adds no cron job and prints what to do. Without `crontab`, `auto-sync status` says the timer is `not running`. If `crontab -l` fails for any reason but `no crontab for <user>`, agentbrew leaves your crontab unchanged and says why.
 
+On Linux, if the systemd timer may still run, `agentbrew auto-sync uninstall` keeps the timer and service files and exits with code 1. In a login session, run `systemctl --user disable --now agentbrew-check.timer`. When it succeeds, run `agentbrew auto-sync uninstall` again.
+
 On macOS, agentbrew reads the job state from `launchctl print` and the last-run time from the job's log files. launchd, the user crontab, and the systemd user manager are per user, not per `HOME`.
 
 Say `HOME` is not your home folder (a scratch `HOME` in a test or a sandbox). Then agentbrew never loads, unloads, enables, or restarts a launchd job. It never writes your crontab and never runs a changing `systemctl --user` command.

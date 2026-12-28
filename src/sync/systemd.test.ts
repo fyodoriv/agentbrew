@@ -12,12 +12,13 @@ vi.mock("../core/home-guard.js", () => ({ homeIsUsersHome: () => true }));
 
 vi.mock("node:child_process", () => ({
   execFileSync: vi.fn(),
+  spawnSync: vi.fn(() => ({ status: 0, stdout: "active\n" })),
 }));
 
 vi.mock("node:fs", () => ({
   existsSync: vi.fn<() => boolean>(),
   mkdirSync: vi.fn(),
-  unlinkSync: vi.fn(),
+  rmSync: vi.fn(),
 }));
 
 vi.mock("write-file-atomic", () => ({
@@ -37,15 +38,14 @@ vi.mock("./scheduler-paths.js", () => ({
   getNodeBinDir: () => "/home/user/.nvm/versions/node/v22.0.0/bin",
 }));
 
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, unlinkSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { hasSystemctl, installSystemdTimer, isSystemdTimerInstalled, uninstallSystemdTimer } from "./systemd.js";
 
 const mockExecFileSync = vi.mocked(execFileSync);
 const mockExistsSync = vi.mocked(existsSync);
 const mockMkdirSync = vi.mocked(mkdirSync);
-const mockUnlinkSync = vi.mocked(unlinkSync);
 const mockWriteFileAtomicSync = vi.mocked(writeFileAtomicSync);
 
 beforeEach(() => {
@@ -162,24 +162,42 @@ describe("uninstallSystemdTimer", () => {
       expect.arrayContaining(["--user", "disable", "--now", "agentbrew-check.timer"]),
       expect.anything(),
     );
-    expect(mockUnlinkSync).toHaveBeenCalledWith(expect.stringContaining("agentbrew-check.timer"));
-    expect(mockUnlinkSync).toHaveBeenCalledWith(expect.stringContaining("agentbrew-check.service"));
+    expect(rmSync).toHaveBeenCalledWith(expect.stringContaining("timers.target.wants/agentbrew-check.timer"), {
+      force: true,
+    });
+    expect(rmSync).toHaveBeenCalledWith(expect.stringContaining("user/agentbrew-check.timer"), { force: true });
+    expect(rmSync).toHaveBeenCalledWith(expect.stringContaining("agentbrew-check.service"), { force: true });
   });
 
   it("does nothing when neither unit file exists", async () => {
     mockExistsSync.mockReturnValue(false);
     await uninstallSystemdTimer();
     expect(mockExecFileSync).not.toHaveBeenCalled();
-    expect(mockUnlinkSync).not.toHaveBeenCalled();
+    expect(rmSync).not.toHaveBeenCalled();
   });
 
-  it("still removes files when systemctl disable throws", async () => {
+  it.each([
+    { reason: "disable fails", state: "active" },
+    { reason: "an enabled timer has no user bus", state: "" },
+  ])("keeps both units and reports failure when $reason", async ({ state }) => {
     mockExistsSync.mockReturnValue(true);
+    vi.mocked(spawnSync).mockReturnValueOnce({ status: state ? 0 : 1, stdout: state } as never);
     mockExecFileSync.mockImplementationOnce(() => {
-      throw new Error("not active");
+      throw new Error("disable failed");
     });
-    await uninstallSystemdTimer();
-    expect(mockUnlinkSync).toHaveBeenCalled();
+    const previousExitCode = process.exitCode;
+    try {
+      process.exitCode = undefined;
+      await uninstallSystemdTimer();
+      expect(rmSync).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+      expect(console.error).toHaveBeenCalledWith(
+        expect.stringContaining("systemctl --user disable --now agentbrew-check.timer"),
+      );
+      expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("uninstalled"));
+    } finally {
+      process.exitCode = previousExitCode;
+    }
   });
 
   it("runs daemon-reload after removing units", async () => {

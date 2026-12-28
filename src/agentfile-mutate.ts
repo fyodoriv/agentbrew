@@ -134,6 +134,8 @@ export function addToAgentfile(
     }
   }
 
+  // First: it stops on a damaged file or section, which the load below does not.
+  const raw = readAgentfileMapping(filePath);
   const agentfile = loadAgentfile(directory);
   if (!agentfile) return false;
 
@@ -142,7 +144,6 @@ export function addToAgentfile(
   if (present && !options?.replace) return false;
 
   // Parse, modify, serialize
-  const raw = readAgentfileMapping(filePath);
   const list: unknown[] = Array.isArray(raw.mcp) ? [...raw.mcp] : [];
   const at = list.findIndex((entry) => nameOf(entry) === server.name);
   const newEntry = buildEntry(server);

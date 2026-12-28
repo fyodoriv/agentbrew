@@ -323,12 +323,10 @@ export function addPlugin(spec: string, options: AddPluginOptions): PluginLockEn
  */
 export function swapPluginDir(name: string, stagedDir: string, save: () => void): void {
   const live = pluginDir(name);
-  const aside = join(pluginsRoot(), `.replaced-${name}`);
+  // A new name each time: a folder left by a killed run may be the only copy.
+  const aside = join(pluginsRoot(), `.replaced-${name}-${process.pid}-${Date.now()}`);
   const installed = existsSync(live);
-  if (installed) {
-    rmSync(aside, { recursive: true, force: true });
-    renameSync(live, aside);
-  }
+  if (installed) renameSync(live, aside);
   try {
     renameSync(stagedDir, live);
     save();

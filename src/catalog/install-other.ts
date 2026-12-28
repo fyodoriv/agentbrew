@@ -3,6 +3,7 @@ import { join } from "node:path";
 import chalk from "chalk";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { addToAgentfile, globalAgentfileDir } from "../agentfile.js";
+import { assertAgentfileReadable } from "../agentfile-readable.js";
 import { cliError } from "../core/cli-error.js";
 import { buildMcpmClientList } from "../core/mcp-agent-map.js";
 import { mcpSetupRoute } from "../mcp/direct-setup.js";
@@ -163,6 +164,7 @@ export async function installMcpServer(server: CatalogMcpServer): Promise<void> 
   // (otherwise an HTTP-only entry like `Acme Portal MCP Remote` fails with
   // "MCP server has an empty command. Stdio servers require a non-empty
   // command." despite the catalog entry having a valid `url:` field).
+  assertAgentfileReadable(globalAgentfileDir());
   await addMcpServer(server.name, server.command ?? "", server.args ?? [], server.env ?? {}, {
     ...(server.url ? { url: server.url } : {}),
     ...(server.headers ? { headers: server.headers } : {}),

@@ -23,6 +23,8 @@ export interface UpdatePlan {
   entry: PluginLockEntry;
   diff: string;
   capabilitiesChanged: boolean;
+  /** The installed commit that the diff compares with. */
+  fromCommit: string;
   /** Delete the staged checkout without applying. */
   discard(): void;
   staged: Staged;
@@ -134,6 +136,7 @@ export function planUpdate(name: string, ref: string): UpdatePlan {
       name,
       entry: staged.entry,
       diff: lines.join("\n"),
+      fromCommit: current.commit,
       capabilitiesChanged: staged.entry.capabilitiesHash !== current.capabilitiesHash,
       discard,
       staged,
@@ -162,6 +165,9 @@ export function applyUpdate(plan: UpdatePlan, options: UpdateOptions): PluginLoc
       const lock = readLock();
       const current = lock.plugins?.find((p) => p.name === plan.name);
       if (!current) throw new Error(unknownPluginMessage(plan.name, lock.plugins ?? []));
+      if (current.commit !== plan.fromCommit) {
+        throw new Error(`Plugin "${plan.name}" changed while it was fetched. Nothing was changed; run it again.`);
+      }
       const entry: PluginLockEntry = { ...plan.entry, previous: { ...current, previous: undefined } };
       lock.plugins = (lock.plugins ?? []).map((p) => (p.name === plan.name ? entry : p));
       swapPluginDir(plan.name, plan.staged.dir, () => writeLock(lock));

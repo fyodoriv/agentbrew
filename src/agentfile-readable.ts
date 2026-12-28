@@ -3,13 +3,19 @@ import { join } from "node:path";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 import { readYamlFile, UnreadableFileError } from "./core/unreadable-file.js";
 
+/** The sections that commands add to. Another shape there would be replaced. */
+const LIST_SECTIONS = ["mcp", "skills", "sources"];
+
 /** The mapping in an Agentfile that exists, `{}` when the file holds nothing. */
 export function readAgentfileMapping(filePath: string): Record<string, unknown> {
   const raw = readYamlFile(filePath) ?? {};
   if (typeof raw !== "object" || Array.isArray(raw)) {
     throw new UnreadableFileError(filePath, { reason: "it is not a list of `key: value` settings" });
   }
-  return raw as Record<string, unknown>;
+  const mapping = raw as Record<string, unknown>;
+  const section = LIST_SECTIONS.find((key) => mapping[key] != null && !Array.isArray(mapping[key]));
+  if (section) throw new UnreadableFileError(filePath, { reason: `its \`${section}\` section is not a list` });
+  return mapping;
 }
 
 /**

@@ -137,6 +137,7 @@ async function handleDashDashInstall(name: string | undefined, options: InstallO
     installToProject(process.cwd(), { ...server, source: "user" }, { replace: true });
     return true;
   }
+  assertAgentfileReadable(globalAgentfileDir());
   await addMcpServer(name, serverCommand, serverArgs, env, {
     url: options.url,
     headers: Object.keys(headers).length > 0 ? headers : undefined,
@@ -168,6 +169,7 @@ async function handleNpxShorthand(name: string, options: InstallOptions): Promis
     return true;
   }
   const { addMcpServer } = await import("../sync/mcp-sync-commands.js");
+  assertAgentfileReadable(globalAgentfileDir());
   await addMcpServer(shortName, "npx", ["-y", name], {});
   addToAgentfile(
     globalAgentfileDir(),
@@ -252,6 +254,7 @@ async function executeLegacyInstall(name: string, options: InstallOptions, allAr
   const env = options.env ? parseKeyValuePairs(options.env) : {};
   const headers = options.headers ? parseKeyValuePairs(options.headers) : {};
   const { addMcpServer } = await import("../sync/mcp-sync-commands.js");
+  assertAgentfileReadable(globalAgentfileDir());
   await addMcpServer(name, options.command ?? "", allArgs, env, { url: options.url, headers });
   addToAgentfile(
     globalAgentfileDir(),

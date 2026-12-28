@@ -1753,7 +1753,8 @@ code edit in the turn. It reads `file_path` for `Write`, `Edit` and
 JavaScript and TypeScript modules (`.mjs`, `.cjs`, `.mts`, `.cts`) and
 Jupyter notebooks (`.ipynb`). See the [path matcher](../hooks/lib/verification-results.jq)
 for all supported extensions. Scratch files outside Git working trees
-need no check.
+need no check. An edit whose result is an error (it failed, was rejected,
+or a hook refused it) changed no file and needs no check.
 
 ## Local checks before Stop
 

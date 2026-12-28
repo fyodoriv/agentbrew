@@ -191,11 +191,11 @@ elif ($ARGS.named.mode // "") == "edited-paths" then
 else
 # `last` names the latest counted edit: it tells one open point from the next.
 # A count cannot: it drops when the folder of an edit is removed.
-# `last` names the latest counted edit: it tells one open point from the next.
-# A count cannot: it drops when the folder of an edit is removed.
+# `made` holds each edit call of the turn. A failed, rejected or refused edit
+# changed no file, so it counts for nothing.
 reduce transcript_rows as $row
-  ({edits: 0, checks: {}};
-    if $row | starts_turn then {edits: 0, checks: {}}
+  ({made: [], checks: {}};
+    if $row | starts_turn then {made: [], checks: {}}
     else
       reduce ($row | completed_check) as $done (.;
         if .checks[$done.call].task == $done.task then .checks[$done.call].passed = true
@@ -204,7 +204,7 @@ reduce transcript_rows as $row
       ($entry | code_edit_path // null) as $path |
       # The hook excludes scratch paths outside any Git working tree.
       if $path != null and (($ARGS.named.outside // []) | index($path) == null) then
-        .edits += 1 | .last = ($entry.id // "\(.edits)") | .paths[$path] = true
+        .made += [{id: ($entry.id // "\(.made | length + 1)"), path: $path}]
       elif $entry.type == "tool_use" and $entry.name == "Bash" and
            ($entry.id | type) == "string" and $entry.id != "" then
         ($entry.input.command | without_leading_cd) as $command |
@@ -213,12 +213,15 @@ reduce transcript_rows as $row
         .checks[$entry.id] as $attempt |
         if $attempt == null then
           .checks[$entry.id] = {command: (if $gate == null then null else $command end), gate: $gate,
-            background: $background, after_edit: .edits, cwd: ($row.cwd // ""), cd: ($entry.input.command | cd_folder)}
+            background: $background, after_edit: (.made | length), cwd: ($row.cwd // ""), cd: ($entry.input.command | cd_folder)}
         elif $gate == null or $attempt.gate != $gate or $attempt.command != $command or
-             $attempt.background != $background or $attempt.after_edit != .edits then
+             $attempt.background != $background or $attempt.after_edit != (.made | length) then
           .checks[$entry.id] = {duplicate: true}
         else .checks[$entry.id].cd |= (if . == "" then $entry.input.command | cd_folder else . end)
         end
+      elif $entry.type == "tool_result" and $entry.is_error == true and
+           any(.made[]; .id == $entry.tool_use_id) then
+        .made |= map(if .id == $entry.tool_use_id then .failed = true else . end)
       elif $entry.type == "tool_result" and ($entry.tool_use_id | type) == "string" and
            .checks[$entry.tool_use_id] != null then
         .checks[$entry.tool_use_id] |= (
@@ -236,8 +239,10 @@ reduce transcript_rows as $row
           end)
       else . end)
     end)
-| .edits as $edits
-| [.checks[] | select(.passed and .after_edit == $edits)] as $passed
+| .made as $made
+| [$made[] | select(.failed | not)] as $alive
+# A check passes for the turn when no edit that changed a file came after it.
+| [.checks[] | select(.passed and (.after_edit as $after | all($made[$after:][]; .failed)))] as $passed
 # One line for each passed check that needs facts: the hook reads them.
 | if ($ARGS.named.mode // "") == "folder-checks" then
     $passed[] | select(.gate.repo or .gate.at) |
@@ -245,7 +250,7 @@ reduce transcript_rows as $row
     join("\u001f")
   else
     # Keep the current turn's paths for the pending watch check.
-    ([$edits, ([$passed[] | select((.gate.repo or .gate.at) | not)] | length), .last] | @tsv),
-    ((.paths // {}) | keys[])
+    ([($alive | length), ([$passed[] | select((.gate.repo or .gate.at) | not)] | length), $alive[-1].id] | @tsv),
+    ($alive | map(.path) | unique[])
   end
 end

@@ -644,6 +644,28 @@ printf '{"hook_event_name":"Stop","transcript_path":"%s"}' "$TMP/names.jsonl" | 
 assert_exit_code "the block names what counts" 0 \
   "$(grep -q 'swift test' "$TMP/names.err" && grep -q 'npm' "$TMP/names.err"; echo $?)"
 
+# Issue #3098 case 2: an edit that failed, was rejected or was refused changed
+# no file.
+edit_call() { # $1 = id, $2 = file below the repo
+  jq -cn --arg id "$1" --arg path "$REPO/$2" '{message:{content:[{type:"tool_use",name:"Edit",id:$id,input:{file_path:$path,old_string:"a",new_string:"b"}}]}}'
+}
+edit_result() { # $1 = id, $2 = is_error, $3 = text
+  jq -cn --arg id "$1" --argjson error "$2" --arg text "$3" '{message:{content:[{type:"tool_result",tool_use_id:$id,is_error:$error,content:$text}]}}'
+}
+USER_GO='{"type":"user","message":{"role":"user","content":"go"}}'
+ONE="$(edit_call e1 src/a.ts)"
+ONE_OK="$(edit_result e1 false updated)"
+TWO="$(edit_call e2 src/b.ts)"
+for text in "String to replace not found in file." "Tool use was rejected." "PreToolUse hook refused the edit"; do
+  TWO_BAD="$(edit_result e2 true "$text")"
+  run_transcript "a lone failed edit needs no check: $text" 0 "$USER_GO" "$TWO" "$TWO_BAD"
+  run_transcript "a failed edit after a passed check: $text" 0 "$USER_GO" "$ONE" "$ONE_OK" "$BASH_TEST" "$BASH_OK" "$TWO" "$TWO_BAD"
+  run_transcript "a failed edit does not hide an unchecked edit: $text" 2 "$USER_GO" "$ONE" "$ONE_OK" "$TWO" "$TWO_BAD"
+done
+run_transcript "a good edit after a passed check still needs one" 2 "$USER_GO" "$ONE" "$ONE_OK" "$BASH_TEST" "$BASH_OK" "$TWO" "$(edit_result e2 false updated)"
+# The check and the failed edit can be in flight at the same time.
+run_transcript "a failed edit that ends after the check" 0 "$USER_GO" "$ONE" "$ONE_OK" "$TWO" "$BASH_TEST" "$BASH_OK" "$(edit_result e2 true 'not found')"
+
 echo ""
 echo "verify-before-completion.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

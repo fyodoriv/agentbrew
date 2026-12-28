@@ -74,7 +74,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/tasks-md-backend-guard.sh", 0x064e3d6589af68e2),
     ("checks/tasks-md-lint-on-edit.sh", 0xa4a6885862181f90),
     ("checks/tests-adapt-to-production.sh", 0x8f6ca567dc5fa302),
-    ("checks/verify-before-completion.sh", 0x9d1dc2d5ca1d45a5),
+    ("checks/verify-before-completion.sh", 0x937ae43423c01a1e),
     ("lib/always-on-watch-stop.py", 0xa015cdd662d2213a),
     ("lib/background-launches.jq", 0xc8744ac9f2d5b0bd),
     ("lib/banned-items.py", 0x8625c46079c7b92e),
@@ -123,7 +123,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/test-suite.sh", 0x3e8669d415803f00),
     ("lib/transcript-rows.jq", 0xa7c096bcfc51b003),
     ("lib/verdict.sh", 0x97c3fbf677b5121a),
-    ("lib/verification-results.jq", 0x5bc29eaf379d2b61),
+    ("lib/verification-results.jq", 0xbe1c1c8c78e5155c),
     ("lib/work-machine-label.sh", 0x9fd916b56ab5057d),
 ];
 

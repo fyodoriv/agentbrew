@@ -22,6 +22,7 @@
 #   - Edits outside any git working tree (scratch scripts in /tmp, $TMPDIR,
 #     ~/.cache, the agent scratchpad): no repo gate applies to them
 #   - Pure docs / markdown sessions (no code-shaped files touched)
+#   - An edit that failed, was rejected or was refused (it changed no file)
 #   - Listed checks joined with `&&`
 #   - A successful foreground check after the latest code edit, also as
 #     `cd <path> && <check>` (one leading cd only) or `uv run pytest`,

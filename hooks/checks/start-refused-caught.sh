@@ -36,24 +36,35 @@ if ! grep -qE 'nohup|setsid|disown|&[[:space:]]*($|;)|refill|ship\.sh|claude -p|
   && [ "$(json_get "$INPUT" '.tool_input.run_in_background')" != "true" ]; then
   verdict_allow "$HOOK_ID" "not a start"
 fi
-# Check every stage. A launcher can send its output to a reader.
-if [[ "$CMD" != *[$'\n;&`']* && "$CMD" != *'$('* && "$CMD" != *'<('* && "$CMD" != *'>('* ]]; then
+# Mask quoted patterns before splitting a pipeline. Keep substitution checks
+# on the original command because double quotes can contain a launch.
+code="$CMD"
+if [[ "$CMD" == *\"* || "$CMD" == *\'* ]]; then
+  code="$(perl "$__HOOK_LIB_DIR/shell-code-only.pl" <<<"$CMD" 2>/dev/null)" || code="$CMD"
+fi
+if [[ "$code" != *[$'\n;&']* && "$CMD" != *'`'* && "$CMD" != *'$('* && "$CMD" != *'<('* && "$CMD" != *'>('* ]]; then
+  fallback='^(.*)\|\|[[:space:]]*true[[:space:]]*$'
+  if [[ "$code" =~ $fallback ]]; then
+    code="${BASH_REMATCH[1]}"
+  fi
   reader='(rg|grep|cat|bat|batcat|less|head|tail|sed|jq|echo|printf|git (log|show|diff|grep))'
   ci_read='gh[[:space:]]+run[[:space:]]+(view|list|watch)'
   test_script='(npm|pnpm|yarn|bun)[[:space:]]+run[[:space:]]+test'
-  if [[ "$CMD" == *'|'* ]]; then
-    IFS='|' read -r -a stages <<<"$CMD"
+  if [[ "$code" == *'|'* ]]; then
+    IFS='|' read -r -a stages <<<"$code"
+    allowed="$reader|$ci_read"
     reads_only=true
     for stage in "${stages[@]}"; do
-      if ! [[ "$stage" =~ ^[[:space:]]*($reader|$ci_read)([[:space:]]|$) ]]; then
+      if ! [[ "$stage" =~ ^[[:space:]]*($allowed)([[:space:]]|$) ]]; then
         reads_only=false
         break
       fi
+      allowed="$reader|$ci_read|wc|sort|uniq|cut|tr|awk|column"
     done
     if [ "$reads_only" = true ]; then
       verdict_allow "$HOOK_ID" "reader pipeline"
     fi
-  elif [[ "$CMD" =~ ^[[:space:]]*($reader|$ci_read|$test_script)([[:space:]]|$) ]]; then
+  elif [[ "$code" =~ ^[[:space:]]*($reader|$ci_read|$test_script)([[:space:]]|$) ]]; then
     verdict_allow "$HOOK_ID" "a read or test script"
   # After --, a launcher can pass the flag to a child.
   elif [[ "$CMD" =~ [[:space:]]--help[[:space:]]*$ && ! "$CMD" =~ [[:space:]]--[[:space:]] ]]; then

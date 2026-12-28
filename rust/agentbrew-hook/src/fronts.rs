@@ -1793,7 +1793,7 @@ pub const FRONTS: &[Front] = &[
     front!("selectors-pure", selectors_pure),
     front!("skill-names-user-facing-verbs", skill_names_user_facing_verbs),
     front!("skill-scoped-limits", skill_scoped_limits, ["skill-scoped-limits.py", "shell-code-only.pl"]),
-    front!("start-refused-caught", start_refused_caught),
+    front!("start-refused-caught", start_refused_caught, ["shell-code-only.pl"]),
     front!(
         "tasks-md-backend-guard",
         tasks_md_backend_guard,

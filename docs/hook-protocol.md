@@ -1547,7 +1547,9 @@ text, and a start inside an interpreter's heredoc script, can get through.
 `start-refused-caught` checks the output for signs that a launch failed,
 such as "lock held" or "already running". A standalone read, printed
 example or launcher help request can quote a refusal. A pipeline is exempt
-only when every stage reads, as in `cat scripts/ship.sh | head`. A launch after
+only when every stage reads. Quoted search patterns can contain separators.
+For example, `rg 'nohup|setsid' scripts/ship.sh | sort | uniq || true` is a read.
+The hook still checks a launch before a filter or a trailing `|| true`. A launch after
 a read still counts, as does a launcher passing `-- --help` to a child.
 It skips standalone `gh run view`,
 `gh run list`, `gh run watch` and `run test` scripts from npm, pnpm, Yarn

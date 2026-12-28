@@ -32,4 +32,4 @@ jobs:
       - name: Install
         run: npm ci
 
-      - run: npx vitest run src/sync/mcp-delegate.test.ts
+      - run: npx vitest run src/sync/mcp-delegate.test.ts src/catalog/install.test.ts src/sync/mcp-sync.test.ts src/mcp/env-vars.test.ts

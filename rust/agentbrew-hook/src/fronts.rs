@@ -1687,7 +1687,11 @@ pub const FRONTS: &[Front] = &[
     front!("issue-work-machine-label", issue_work_machine_label, ["work-machine-label.sh"]),
     front!("jira-no-grandchildren", jira_no_grandchildren),
     front!("judge-ask-full-context", judge_ask_full_context, ["local-judge.sh", "local-judge.pl"]),
-    front!("judge-draft-as-user", judge_draft_as_user, ["draft-post-command.py", "local-judge.sh", "local-judge.pl"]),
+    front!(
+        "judge-draft-as-user",
+        judge_draft_as_user,
+        ["draft-glossary.json", "draft-post-command.py", "local-judge.sh", "local-judge.pl"]
+    ),
     front!(
         "judge-plain-language-stop",
         judge_plain_language_stop,

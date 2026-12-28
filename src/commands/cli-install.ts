@@ -114,15 +114,8 @@ async function handleDashDashInstall(name: string | undefined, options: InstallO
   const headers = options.headers ? parseKeyValuePairs(options.headers) : {};
   const { addMcpServer } = await import("../sync/mcp-sync-commands.js");
   if (isLocalInstall(options)) {
-    installToProject(process.cwd(), {
-      name,
-      command: serverCommand,
-      args: serverArgs,
-      env,
-      source: "user",
-      url: options.url,
-      headers,
-    });
+    const server = { name, command: serverCommand, args: serverArgs, env, url: options.url, headers };
+    installToProject(process.cwd(), { ...server, source: "user" }, { replace: true });
     return true;
   }
   await addMcpServer(name, serverCommand, serverArgs, env, {
@@ -132,7 +125,7 @@ async function handleDashDashInstall(name: string | undefined, options: InstallO
   addToAgentfile(
     globalAgentfileDir(),
     { name, command: serverCommand, args: serverArgs, env, url: options.url, headers, source: "user" },
-    { create: true },
+    { create: true, replace: true },
   );
   await autoSync();
   return true;
@@ -148,13 +141,11 @@ async function handleNpxShorthand(name: string, options: InstallOptions): Promis
     return true;
   }
   if (isLocalInstall(options)) {
-    installToProject(process.cwd(), {
-      name: shortName,
-      command: "npx",
-      args: ["-y", name],
-      env: {},
-      source: "user",
-    });
+    installToProject(
+      process.cwd(),
+      { name: shortName, command: "npx", args: ["-y", name], env: {}, source: "user" },
+      { replace: true },
+    );
     return true;
   }
   const { addMcpServer } = await import("../sync/mcp-sync-commands.js");
@@ -162,7 +153,7 @@ async function handleNpxShorthand(name: string, options: InstallOptions): Promis
   addToAgentfile(
     globalAgentfileDir(),
     { name: shortName, command: "npx", args: ["-y", name], env: {}, source: "user" },
-    { create: true },
+    { create: true, replace: true },
   );
   await autoSync();
   return true;
@@ -246,7 +237,7 @@ async function executeLegacyInstall(name: string, options: InstallOptions, allAr
   addToAgentfile(
     globalAgentfileDir(),
     { name, command: options.command ?? "", args: allArgs, env, url: options.url, headers, source: "user" },
-    { create: true },
+    { create: true, replace: true },
   );
   await autoSync();
 }

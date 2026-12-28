@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
@@ -63,8 +64,35 @@ function buildFullSpec(server: McpServer): Record<string, unknown> {
   return entry;
 }
 
-/** Add an MCP server to the Agentfile. Creates the file if `create` is true. */
-export function addToAgentfile(directory: string, server: McpServer, options?: { create?: boolean }): boolean {
+/** The transport settings of one server, without empty fields, for comparison. */
+function settingsOf(server: Partial<McpServer>): Partial<McpServer> {
+  const { command, args, env, url, headers } = server;
+  return {
+    command: command ?? "",
+    args: args ?? [],
+    env: env ?? {},
+    url: url ?? "",
+    headers: headers ?? {},
+  };
+}
+
+/** A catalog name stays shorthand only while its settings are the catalog's. */
+function buildEntry(server: McpServer): string | Record<string, unknown> {
+  const shipped = loadCatalog().mcp_servers.find((s) => s.name === server.name);
+  if (!shipped) return buildFullSpec(server);
+  return isDeepStrictEqual(settingsOf(shipped), settingsOf(server)) ? server.name : buildFullSpec(server);
+}
+
+/**
+ * Add an MCP server to the Agentfile. Creates the file if `create` is true.
+ * An entry with the same name stays, unless `replace` is true: a person who
+ * gives new settings means them, and the next sync reads this file.
+ */
+export function addToAgentfile(
+  directory: string,
+  server: McpServer,
+  options?: { create?: boolean; replace?: boolean },
+): boolean {
   let filePath = findAgentfilePath(directory);
   if (!filePath) {
     if (options?.create) {
@@ -77,24 +105,19 @@ export function addToAgentfile(directory: string, server: McpServer, options?: {
   const agentfile = loadAgentfile(directory);
   if (!agentfile) return false;
 
-  // Check if already present
-  const existing = agentfile.mcp ?? [];
-  const alreadyPresent = existing.some((entry) => {
-    if (typeof entry === "string") return entry === server.name;
-    return entry.name === server.name;
-  });
-  if (alreadyPresent) return false;
-
-  // Determine entry format: catalog shorthand or full spec
-  const catalog = loadCatalog();
-  const isCatalogItem = catalog.mcp_servers.some((s) => s.name === server.name);
-
-  const newEntry = isCatalogItem ? server.name : buildFullSpec(server);
+  const nameOf = (entry: unknown) => (typeof entry === "string" ? entry : (entry as { name?: string } | null)?.name);
+  const present = (agentfile.mcp ?? []).some((entry) => nameOf(entry) === server.name);
+  if (present && !options?.replace) return false;
 
   // Parse, modify, serialize
   const raw = safeLoadYaml(filePath);
-  const mcpList = Array.isArray(raw.mcp) ? [...raw.mcp, newEntry] : [newEntry];
-  raw.mcp = mcpList;
+  const list: unknown[] = Array.isArray(raw.mcp) ? [...raw.mcp] : [];
+  const at = list.findIndex((entry) => nameOf(entry) === server.name);
+  const newEntry = buildEntry(server);
+  if (at === -1) list.push(newEntry);
+  else if (isDeepStrictEqual(list[at], newEntry)) return false;
+  else list[at] = newEntry;
+  raw.mcp = list;
   writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
   return true;
 }
@@ -157,14 +180,14 @@ export function addSourceToAgentfile(directory: string, sourceUrl: string): bool
  * Install an MCP server to the project Agentfile only (not global state).
  * Creates an Agentfile if none exists. Then syncs to per-project agent configs.
  */
-export function installToProject(directory: string, server: McpServer): void {
+export function installToProject(directory: string, server: McpServer, options?: { replace?: boolean }): void {
   // Create Agentfile if it doesn't exist
   const existing = findAgentfilePath(directory);
   if (!existing) {
     writeFileAtomicSync(join(directory, "Agentfile.yaml"), "# Agentfile — project agent config\n", "utf-8");
   }
 
-  addToAgentfile(directory, server);
+  addToAgentfile(directory, server, options);
   console.log(`  ${ICON_SUCCESS} Added ${server.name} to Agentfile`);
   console.log(chalk.dim("  Run `agentbrew sync` to deploy to per-project agent configs.\n"));
 }

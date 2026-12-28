@@ -184,7 +184,7 @@ describe("status", () => {
       await status(options);
 
       const output = stripVTControlCharacters(vi.mocked(console.log).mock.calls.flat().join("\n"));
-      expect(output).toMatch(/manifest\.json: not a valid manifest.*\n.*\S/);
+      expect(output).toMatch(/manifest\.json: not a valid manifest.*\n\s*\S/);
     } finally {
       mockExistsSync.mockReturnValue(false);
       mockReadFileSync.mockReturnValue("");

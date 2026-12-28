@@ -339,13 +339,14 @@ describe("paged memory packs", () => {
 
   it("changes nothing while another process holds the database lock", async () => {
     const { client, rows } = pagedServer(3);
+    const store = vi.spyOn(client, "memoryStore");
     mkdirSync(dirname(memoryDbLockPath()), { recursive: true });
     symlinkSync(String(process.ppid), memoryDbLockPath());
     try {
       await expect(uninstallPack(client, packId, { confirm: true })).rejects.toThrow(MEMORY_DB_BUSY);
       await expect(reconcileInstalledPack(client, fixtureDir)).rejects.toThrow(MEMORY_DB_BUSY);
       expect(rows).toHaveLength(3);
-      expect(client.memoryStore).not.toHaveBeenCalled();
+      expect(store).not.toHaveBeenCalled();
       expect(await uninstallPack(client, packId)).toEqual({ deleted: 3, dryRun: true });
     } finally {
       rmSync(memoryDbLockPath(), { force: true });

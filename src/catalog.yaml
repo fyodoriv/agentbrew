@@ -2252,6 +2252,68 @@ rules:
       Keep raw private records and credentials local. Never copy account
       sessions, privacy opt-ins, or schedules between hosts.
 
+  - name: review-ask-post
+    description: "Post review asks as new channel posts with live proof, then thank helpers in the request thread."
+    category: collaboration
+    recommended: false
+    content: |
+      Post a major update (a feature review ask, demo or launch) as a new
+      top-level post in your configured team channel, not as a reply in an old
+      thread. Attach the demo video and screenshots to the draft yourself. It
+      is ready only when a read-back shows the files.
+      Before each ask, a fresh judge rechecks every blocker live. Never copy a
+      blocker list from an older post.
+      Ask for review or merge only when the merge cannot ship a broken or
+      unflagged feature. First do every change possible outside the PRs
+      (config, flags, registrations).
+      On a re-review, @-mention the reviewer who commented first, then the team
+      handle for the other approvals.
+      When a result someone helped with is confirmed live, post or draft a
+      confirmation and thanks in the original request thread. An emoji
+      reaction is the minimum.
+
+  - name: ask-for-volunteers
+    description: "Ask for volunteers in drafts that split work, and never assign other people."
+    category: collaboration
+    recommended: false
+    content: |
+      In a draft that splits work across people, ask for volunteers and rely on
+      the current state, such as the assignee already in the issue tracker.
+      Never propose an owner for another person. Name a person as owner only
+      when the tracker assigns them or they agreed.
+
+  - name: task-fields
+    description: "Give every new task eight fields that say why, where to start and when to change course."
+    category: task-management
+    recommended: false
+    content: |
+      Give every new task these eight fields, next to the fields your task
+      queue already requires:
+      - Why: the problem it solves.
+      - What: the change.
+      - Theory: the hypothesis the task proves.
+      - Done when: the concrete end state.
+      - Signal: the metric or dashboard panel the task moves.
+      - Start here: the first file or command.
+      - Pivot: a trigger and the action it starts, not just a retry.
+      - Ambition: the goal beyond the goal.
+
+  - name: session-watch-state
+    description: "Show each session's state as a title color and watch what it waits on."
+    category: workflow
+    recommended: false
+    content: |
+      Start the session title with a status color and set it yourself each
+      turn: red = needs the user, yellow = working, green = done or waiting
+      only on others, white = background.
+      A session that waits only on others stays green for 24 hours after its
+      newest ask. With no answer by then, turn yellow and follow up.
+      While you wait only on others, switch to watch mode without asking. First
+      write a handoff file in the configured handoff folder and ask to compact.
+      Then start a background monitor on every PR and thread you wait on, and
+      start it again when it expires. For a chat thread no shell can poll, use
+      a session cron that stays silent until a new reply arrives.
+
   - name: conventional-commits
     description: Enforce conventional commit format
     category: git

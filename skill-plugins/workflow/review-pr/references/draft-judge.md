@@ -39,6 +39,18 @@ has not seen the reasoning.
 9. For a reply, open every attachment on that message yourself.
    Reject if any attachment stayed unopened, or the draft is about something
    other than what it shows.
+10. When the optional `review-ask-post` rule applies to a review ask, demo or
+    launch, check live, not from an older post. Reject a reply in an old thread,
+    media that a read-back does not show, a listed blocker that was not
+    rechecked, an ask whose merge would ship a broken or unflagged feature, or a
+    re-review that does not mention the earlier commenter first.
+11. When the optional `ask-for-volunteers` rule applies, reject a draft that
+    assigns or proposes an owner for another person, unless the source shows
+    that the tracker assigns them or they agreed.
+12. When the optional `task-fields` rule applies to a new task or issue draft,
+    reject it if a field is missing or empty: Why, What, Theory, Done when,
+    Signal, Start here, Pivot, Ambition. A Pivot with no trigger or no action
+    beyond a retry also fails.
 
 ## Judge answer
 

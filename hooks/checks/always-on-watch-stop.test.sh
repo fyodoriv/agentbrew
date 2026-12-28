@@ -57,6 +57,9 @@ cases = [
     ("C36", 0, {"config": True, "folder": "example-project", "bad_detector": True}),
     ("C37", 2, {"config": True, "watch": "cron=test", "stamp_age": 120, "age": "60"}),
     ("C38", 0, {"config": True, "watch": "cron=test", "stamp_age": 120, "age": 60, "env_age": "300"}),
+    ("C39", 0, {"config": True, "folder": "example-project", "env_enrollment": True, "age_only": True}),
+    ("C40", 0, {"config": True, "folder": "example-project", "env_enrollment": True}),
+    ("C41", 2, {"config": True, "folder": "other", "override": True}),
 ]
 
 
@@ -121,6 +124,10 @@ def run_case(root, name, expected, options):
         config = case / ".config/agentbrew/always-on-watch.json"
         config.parent.mkdir(parents=True)
         settings = {"ALWAYS_ON_DIR": str(stamps), "ALWAYS_ON_PROJECTS": "example-project"}
+        if options.get("env_enrollment"):
+            environment.update(settings)
+        if options.get("age_only"):
+            settings = {"ALWAYS_ON_CRON_MAX_AGE": 2100}
         if "folder" in options:
             (stamps / "session.project").unlink()
             folder = case / options["folder"]

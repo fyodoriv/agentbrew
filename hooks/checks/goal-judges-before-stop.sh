@@ -356,7 +356,7 @@ if ($op eq "save") {
 $key = sha256_hex(do { local $/; <STDIN> } // ""); print "$size\n$key\n";
 open(my $c, "<", $cache) or exit 1; chomp(my $k = <$c> // ""); chomp(my $s = <$c> // ""); chomp(my $b = <$c> // "");
 exit 1 unless $k eq $key && $s =~ /^[0-9]+$/ && $s <= $size && before($s) eq $b;
-exit 1 if piece($s, $size - $s) =~ m{GOAL-JUDGE|GOAL-OVERSEER|<command-name>/goal</command-name>|"Bash"|task-notification|SendMessage|agentId|Async agent launched|tool_uses};
+exit 1 if piece($s, $size - $s) =~ m{GOAL-JUDGE|GOAL-OVERSEER|<command-name>/goal</command-name>|"Bash"|task-notification|SendMessage|agentId|Async agent launched|tool_uses|agent-usage-guard};
 print "$s\n"; print while <$c>; exit 0;'
 parse() {
   [ -n "$TRANSCRIPT" ] || return 0
@@ -388,7 +388,7 @@ SEL=""
 # A host goal_status row that ends the goal: select the judge prompts too, so
 # mode g can name the goal's final judged state.
 case "$SEL" in *'"met":true'* | *'"failed":true'*)
-  SEL="$(grep -nF -e '<command-name>/goal</command-name>' -e '"goal_status"' -e 'GOAL-JUDGE-PROMPT' "$TRANSCRIPT" 2>/dev/null || true)" ;;
+  SEL="$(grep -nF -e '<command-name>/goal</command-name>' -e '"goal_status"' -e 'GOAL-JUDGE-PROMPT' -e 'agent-usage-guard' "$TRANSCRIPT" 2>/dev/null || true)" ;;
 esac
 if [ -n "$SEL" ]; then
   G_ROW="$(hook_jq -L "$LIB_REAL" -R -r -n --argjson canon '{}' --arg lib "$LIB_REAL" --arg contract "$CONTRACT" --arg mode g -f "$VJQ" <<<"$SEL" 2>/dev/null || true)"
@@ -1039,6 +1039,9 @@ fi
 # cap, finish that round first. An extra round already exceeds the limit.
 if [ "$NR_ROUNDS" -gt "$ROUNDS" ] || { [ "$NR_ROUNDS" -eq "$ROUNDS" ] && [ "$ONLY_LOW" = 1 ]; }; then
   NEXT="no judging rounds left (cap $ROUNDS): file one task per unmet judge finding (each overseer blocker and open Path to $MIN item) in the repo's task backend, after a duplicate search, each with Hypothesis, Measurement, Success, Pivot and Anchor, then write Goal result: partly met (N tasks filed: <ids>) in the retro and continue"
+fi
+if [ "$MODELS" -gt 1 ] && [ "$(awk '{for (i=1;i<=NF;i++) if (!seen[$i]++) n++} END {print n+0}' <<<"$ALLOWED")" -eq 1 ]; then
+  NEXT="RUN_GOAL_JUDGE_ALLOWED_FAMILIES permits only one family ($ALLOWED), but RUN_GOAL_JUDGE_MODELS=$MODELS requires more. Allow more families or set RUN_GOAL_JUDGE_MODELS=1 before launching judges."
 fi
 LIST="$(printf '%s' "$PROBLEMS" | tr "$SEP" '\n' | sed -E 's/^ +//; /^$/d' | awk '{ printf "  %d. %s\n", NR, $0 }')"
 RATE=""

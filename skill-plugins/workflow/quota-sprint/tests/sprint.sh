@@ -119,7 +119,7 @@ MESSAGE=STOPPED
 run resume
 run resume
 count 'agent launch' 1
-count 'CONTINUATION' 1
+count 'CONTINUATION for example/project#2.' 1
 count 'Reuse the live job handle' 2
 check_wait 2
 check_compactions 2
@@ -170,6 +170,8 @@ echo 1800002400 > "$files/reset"
 printf 'example/project\trepo-id\ttask-fix-example\n' > "$files/queue"
 SPRINT_DIR="$files" run launch
 [[ -s "$files/workers/example@project-task-fix-example/path" ]]
+SPRINT_DIR="$files" CLOCK=1800002400 STATUS=idle MESSAGE=STOPPED run resume
+count 'CONTINUATION for TASKS.md entry fix-example in example/project.' 1
 # One refused send must not skip the workers after its batch of 8.
 many="$temp/many"
 mkdir -p "$many/workers"

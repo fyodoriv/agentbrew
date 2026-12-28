@@ -56,7 +56,12 @@ describe("templates/rules — SSO background parallel work", () => {
       exec 3>&2
     `;
     const result = spawnSync("bash", ["-c", browser + script, "watch", ...replies], {
-      env: { PATH: process.env.PATH, TARGET_URL: target, TARGET_ORIGIN: new URL(target).origin, APP_MARKER: "Dashboard" },
+      env: {
+        PATH: process.env.PATH,
+        TARGET_URL: target,
+        TARGET_ORIGIN: new URL(target).origin,
+        APP_MARKER: "Dashboard",
+      },
       encoding: "utf8",
       timeout: 4000,
     });

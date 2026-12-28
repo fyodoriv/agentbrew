@@ -151,6 +151,30 @@ function describeBusyOwner(path: string, owner: number): string {
   return stopped ? `${verify} ${releaseAdvice()}` : verify;
 }
 
+interface ReleasableRecord {
+  bytes: Buffer | undefined;
+  pid: number | undefined;
+}
+
+/** Admit a record whose writer stopped, or an empty one that no writer filled. */
+function releasableRecord(fd: number, identity: Stats): ReleasableRecord {
+  const bytes = readOwnerBytes(fd, identity.size);
+  const pid = ownerPid(bytes);
+  if (pid !== undefined) {
+    requireStoppedOwner(pid);
+  } else if (!isAbandonedEmpty(identity)) {
+    const wait = identity.size === 0 ? " An empty record can be archived after one minute." : "";
+    throw new Error(`Owner PID unavailable. The publication record was preserved.${wait}`);
+  }
+  return { bytes, pid };
+}
+
+function isUnchangedRecord(fd: number, identity: Stats, current: Stats, record: ReleasableRecord): boolean {
+  if (record.pid === undefined) return current.size === 0;
+  const checked = readOwnerBytes(fd, identity.size);
+  return !!checked && !!record.bytes?.equals(checked);
+}
+
 /** Archive one dead writer's record, or an abandoned empty one, when the caller explicitly requests recovery. */
 export function releaseStaleNativePublication(): string {
   const home = realpathSync.native(homedir());
@@ -166,14 +190,7 @@ export function releaseStaleNativePublication(): string {
     if (status === "busy") throw new Error("Claude native publication recovery is already running.");
     if (status !== "locked") throw new Error("Claude native publication recovery could not lock the owner record.");
 
-    const bytes = readOwnerBytes(fd, identity.size);
-    const pid = ownerPid(bytes);
-    const abandoned = isAbandonedEmpty(identity);
-    if (pid === undefined && !abandoned) {
-      const wait = identity.size === 0 ? " An empty record can be archived after one minute." : "";
-      throw new Error(`Owner PID unavailable. The publication record was preserved.${wait}`);
-    }
-    if (pid !== undefined) requireStoppedOwner(pid);
+    const record = releasableRecord(fd, identity);
 
     const timestamp = new Date().toISOString().replaceAll(":", "-");
     const archive = `${path}.released-${timestamp}-${randomUUID()}`;
@@ -186,14 +203,13 @@ export function releaseStaleNativePublication(): string {
     ) {
       throw new Error("Claude native publication cannot verify a private recovery directory.");
     }
-    if (pid !== undefined) requireStoppedOwner(pid);
-    const checked = readOwnerBytes(fd, identity.size);
+    if (record.pid !== undefined) requireStoppedOwner(record.pid);
     const current = lstatSync(path, { throwIfNoEntry: false });
     if (
       !current ||
       !isPrivateOwnerRecord(current, directory.uid) ||
       !sameFile(current, identity) ||
-      (abandoned ? current.size !== 0 : !checked || !bytes?.equals(checked))
+      !isUnchangedRecord(fd, identity, current, record)
     ) {
       throw new Error("Claude native publication ownership changed. The current record was preserved.");
     }

@@ -47,14 +47,18 @@ describe.skipIf(process.platform === "win32")("MCP publication lease", () => {
   it.each([
     ["a living owner", `${process.pid} fixture-token`],
     ["an owner from an older release", "fixture-token"],
-  ])("keeps the lease of %s and prints the repair", async (_owner, record) => {
-    leftLease(record);
+  ])(
+    "keeps the lease of %s and prints the repair",
+    async (_owner, record) => {
+      leftLease(record);
 
-    await expect(publicationLease()).rejects.toThrow(`mv '${lease}' '${lease}.moved'`);
+      await expect(publicationLease()).rejects.toThrow(`mv '${lease}' '${lease}.moved'`);
 
-    expect(readFileSync(owner, "utf8")).toBe(record);
-    expect(aside()).toEqual([]);
-  }, 20_000);
+      expect(readFileSync(owner, "utf8")).toBe(record);
+      expect(aside()).toEqual([]);
+    },
+    20_000,
+  );
 
   it("removes its own lease when the owner write finds the disk full", async () => {
     vi.mocked(writeFileSync).mockImplementationOnce(() => {

@@ -8,14 +8,7 @@ import { fetchSources } from "./fetch-sources.js";
 import { discoverMcpServers } from "./mcp/mcp.js";
 import { autoRepairOptedOut } from "./settings.js";
 import { installShellHook, isShellHookInstalled } from "./shell-hook.js";
-import {
-  defaultState,
-  getStatePath,
-  invalidateState,
-  loadState,
-  moveDamagedStateAside,
-  saveState,
-} from "./state.js";
+import { defaultState, getStatePath, invalidateState, loadState, moveDamagedStateAside, saveState } from "./state.js";
 import { applySchemaMigrations, printMigrationHints } from "./state-migrations.js";
 import { installAutoSync, isAutoSyncInstalled } from "./sync/auto-sync.js";
 import { autoSync } from "./sync-runner.js";

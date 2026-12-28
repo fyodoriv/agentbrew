@@ -107,6 +107,8 @@ function deepScanSkillDirs(rootPath: string, maxDepth = 6): string[] {
     for (const entry of readDirEntriesSafe(current.dir)) {
       if (!isScanCandidate(entry)) continue;
       const entryPath = join(current.dir, entry.name);
+      // Skip before the name is recorded, so a fixture never hides a real skill.
+      if (isOwnTestFixture(entryPath)) continue;
       if (existsSync(join(entryPath, "SKILL.md")) && !seenNames.has(entry.name)) {
         seenNames.add(entry.name);
         results.push(entryPath);
@@ -148,8 +150,8 @@ export function scanSkillDirs(sourcePath: string): string[] {
   // Deep-scan fallback: only when standard locations found nothing. This avoids
   // double-discovering skills for repos with the standard root/skills layout
   // while still finding skills in repos like team-skills (nested under teams/).
-  const found = results.length === 0 ? deepScanSkillDirs(sourcePath) : results;
-  return found.filter((dir) => !isOwnTestFixture(dir));
+  if (results.length === 0) return deepScanSkillDirs(sourcePath);
+  return results.filter((dir) => !isOwnTestFixture(dir));
 }
 
 /** Carve-out: shared (legacy `format: tasks-md` source layout — read by every

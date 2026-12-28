@@ -1,0 +1,21 @@
+name: Watch Stop fixtures
+on:
+  pull_request:
+    paths:
+      - hooks/checks/always-on-watch-stop.test.sh
+      - hooks/checks/always-on-watch-stop.sh
+      - hooks/lib/always-on-watch-stop.py
+permissions:
+  contents: read
+jobs:
+  watch:
+    if: github.head_ref == 'fix/watch-config-1529'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: |
+          git show HEAD^1:hooks/checks/always-on-watch-stop.sh > hooks/checks/base-watch.sh
+          WATCH_BASE_HOOK=hooks/checks/base-watch.sh bash hooks/checks/always-on-watch-stop.test.sh

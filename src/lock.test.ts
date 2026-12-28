@@ -70,12 +70,21 @@ describe("lock", () => {
       expect(lock.locked[0].skills).toEqual(["debug"]);
     });
 
-    it("handles malformed lock file gracefully", () => {
-      mkdirSync(lockDir, { recursive: true });
-      writeFileSync(lockFile, "not valid yaml: [", "utf-8");
+    it("stops on a lock file with a YAML error, and names the file and the line", () => {
+      writeFileSync(lockFile, "locked: []\n<<<<<<< HEAD\n", "utf-8");
 
-      const lock = lockModule.readLock();
-      expect(lock.locked).toEqual([]);
+      expect(() => lockModule.readLock()).toThrow(/agentbrew\.lock, line \d+: .*Nothing was changed/);
+    });
+
+    it.each([
+      "plugins: []\n",
+      "locked: 3\n",
+      "locked: []\nplugins: none\n",
+      "half a li",
+    ])("stops on a lock file without its lists: %j", (content) => {
+      writeFileSync(lockFile, content, "utf-8");
+
+      expect(() => lockModule.readLock()).toThrow(/Nothing was changed/);
     });
   });
 
@@ -99,6 +108,19 @@ describe("lock", () => {
       expect(content).toContain("# agentbrew.lock");
       expect(content).toContain("test/repo");
       expect(content).toContain("abc123");
+    });
+  });
+
+  describe("a damaged lock file", () => {
+    const damaged = "locked:\n  - source: kept/repo\n<<<<<<< HEAD\n";
+
+    it("is not saved over by a new pin or a re-lock", () => {
+      writeFileSync(lockFile, damaged, "utf-8");
+      const source: Source = { url: "test/repo", type: "github", skillsInstalled: ["debug"] } as Source;
+
+      expect(() => lockModule.lockSource(source)).toThrow(/Nothing was changed/);
+      expect(() => lockModule.updateLock([source])).toThrow(/Nothing was changed/);
+      expect(readFileSync(lockFile, "utf-8")).toBe(damaged);
     });
   });
 

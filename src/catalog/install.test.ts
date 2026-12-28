@@ -82,6 +82,7 @@ vi.mock("./index-source.js", async (importOriginal) => {
 
 vi.mock("../lock.js", () => ({
   lockSource: vi.fn(),
+  readLock: vi.fn(),
 }));
 
 vi.mock("../skills/skill-versions.js", () => ({

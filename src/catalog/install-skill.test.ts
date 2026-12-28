@@ -43,7 +43,7 @@ vi.mock("../state.js", () => ({
   saveState: vi.fn(),
 }));
 
-vi.mock("../lock.js", () => ({ lockSource: vi.fn() }));
+vi.mock("../lock.js", () => ({ lockSource: vi.fn(), readLock: vi.fn() }));
 vi.mock("../skills/skill-versions.js", () => ({ recordSourceSha: vi.fn() }));
 
 // install-skill.ts resolves the installed-skills dir at import time, so the

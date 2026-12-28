@@ -7,6 +7,7 @@ import { sync as writeFileSync } from "write-file-atomic";
 import { SOURCE_LEASE_RECOVERY_URL } from "./catalog/source-checkout-lease.js";
 import { logSkipped } from "./core/logger.js";
 import { redactUrlCredentials } from "./core/redact-url.js";
+import { readYamlFile, UnreadableFileError } from "./core/unreadable-file.js";
 import { pluginDrift } from "./plugins/store.js";
 import { getGitHeadSha } from "./skills/skill-versions.js";
 import type { Source } from "./types.js";
@@ -46,8 +47,19 @@ export interface LockFile {
   plugins?: PluginLockEntry[];
 }
 
+/**
+ * The lock, or an empty one when the file is absent. A file that is there but
+ * does not parse stops the caller: read as empty, the next write would drop
+ * every pin in it.
+ */
 export function readLock(): LockFile {
-  return readStoredLock() ?? { locked: [] };
+  if (!existsSync(LOCK_FILE)) return { locked: [] };
+  const parsed = readYamlFile(LOCK_FILE) as LockFile | null | undefined;
+  if (parsed === null || parsed === undefined) return { locked: [] };
+  if (!Array.isArray(parsed.locked) || !Array.isArray(parsed.plugins ?? [])) {
+    throw new UnreadableFileError(LOCK_FILE, { reason: "it has no `locked:` list, or `plugins:` is not a list" });
+  }
+  return parsed;
 }
 
 /** Keep an absent or unreadable lock distinct from a recorded empty lock. */

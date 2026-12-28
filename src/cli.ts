@@ -386,6 +386,9 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deplo
   }
   if (options.pull) {
     if (options.only && !filterSyncModules(buildSyncModules({}), options.only)) return "stopped";
+    // The pull ends by writing new pins, so a damaged lock file stops it first.
+    const { readLock } = await import("./lock.js");
+    readLock();
     // Apply the Agentfile to state first, so the pull sees corrected source URLs
     // and does not fetch (or fail on) entries the Agentfile already dropped.
     const applied = await applyAgentfileBeforePull(options);

@@ -758,6 +758,15 @@ listener_gone() { # label
 }
 
 CLOCK_ENV="$ROOT/clock.sh"
+if selected shortdeadline; then
+  echo quiet >"$FIX/listen"
+  for n in 1 2; do echo "[$(chk verify pending 22)]" >"$FIX/checks-$n.json"; done
+  echo "[$(chk verify pass 22)]" >"$FIX/checks-3.json"
+  run_case "lost event near deadline" 0 "All 1 checks on PR 1373 passed." -- --interval 20 --timeout 180 1373
+  reads="$(grep -c '^pr checks ' "$FIX/calls")"
+  [ "$reads" -eq 4 ] || { echo "FAIL short deadline: expected two pending and two green reads, got $reads"; FAIL=1; }
+fi
+
 if selected listenquiet; then
   echo quiet >"$FIX/listen"
   touch "$FIX/slow-once" # one read takes 2 real seconds
@@ -765,7 +774,8 @@ if selected listenquiet; then
   begin=$SECONDS
   run_case "30 unchanged minutes with events" 124 "timed out after 1800s" -- --interval 20 --timeout 1800 1373
   reads="$(grep -c '^pr checks ' "$FIX/calls")"
-  [ "$reads" -le 8 ] || { echo "FAIL events: $reads reads in 30 unchanged minutes, want at most 8"; FAIL=1; }
+  # One extra read near the deadline can still start a green confirmation.
+  [ "$reads" -le 9 ] || { echo "FAIL events: $reads reads in 30 unchanged minutes, want at most 9"; FAIL=1; }
   check_total events 1800 $((SECONDS - begin))
   grep -Fq 'event subscription create --resource https://github.com/o/r/pull/1373 --event com.github.pull_request.check_suite.status.changed.v1' "$FIX/calls" ||
     { echo "FAIL events: wrong subscription call"; FAIL=1; }

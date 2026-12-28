@@ -98,8 +98,20 @@ def check_commands(source, rules):
     return None
 
 
-def shell_commands(source, shell, depth=0):
+def task_word(match):
+    # NUL cannot occur in a shell argument. Keep literal dollars distinct until path resolution.
+    word = match.group()
+    if word.startswith("'"):
+        return word.replace("$", "\0")
+    if word.startswith('"'):
+        return re.sub(r"\\.", lambda m: "\0" if m.group() == r"\$" else m.group(), word)
+    return "\0" if word == r"\$" else word
+
+
+def shell_commands(source, shell, depth=0, *, task_paths=False):
     for command, _ in shell["simple_commands"](source):
+        if task_paths and "$" in command:
+            command = shell["SHELL"].sub(task_word, command)
         lexer = shlex.shlex(command.replace("\\\n", ""), posix=True, punctuation_chars="<>")
         lexer.whitespace_split = True
         try:
@@ -122,7 +134,8 @@ def shell_commands(source, shell, depth=0):
                 if not flag.startswith("-") or flag == "--":
                     break
                 if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", flag) and index + 1 < len(args):
-                    yield from shell_commands(args[index + 1], shell, depth + 1)
+                    nested = args[index + 1].replace("\0", "$") if task_paths else args[index + 1]
+                    yield from shell_commands(nested, shell, depth + 1, task_paths=task_paths)
                     break
         yield name, args
 
@@ -130,7 +143,7 @@ def shell_commands(source, shell, depth=0):
 def task_body_file(value, cwd):
     if not value or value == "-" or any(char in value for char in "$`*?[]"):
         return None
-    path = Path(value)
+    path = Path(value.replace("\0", "$"))
     if not path.is_absolute():
         if cwd is None:
             return None
@@ -176,7 +189,9 @@ def has_task_field(body, field):
 
 def missing_task_issue_fields(source, cwd):
     shell = runpy.run_path(str(LIB / "destructive-command.py"))
-    for name, args in shell_commands(source, shell):
+    if "\0" in source:
+        return list(TASK_FIELDS)
+    for name, args in shell_commands(source, shell, task_paths=True):
         if name == "cd":
             cwd = None
         if name != "gh issue":
@@ -191,7 +206,7 @@ def missing_task_issue_fields(source, cwd):
             if flag in {"-l", "--label"}:
                 labels.update(label.strip().lower() for label in next(csv.reader([value])))
             elif flag in {"-b", "--body"}:
-                body = value
+                body = value.replace("\0", "$")
             elif flag in {"-F", "--body-file"}:
                 body_file = value
         if "tasks.md" not in labels:

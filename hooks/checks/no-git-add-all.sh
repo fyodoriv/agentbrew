@@ -46,9 +46,7 @@ if [ -z "$COMMAND" ]; then
 fi
 
 if [[ "$COMMAND" == *git* ]]; then
-  cwd="$(json_get "$INPUT" '.cwd')"
-  scratchpad="$(json_get "$INPUT" '.scratchpad_dir')"
-  decision="$(hook_python "$__HOOK_LIB_DIR/git-staging.py" --broad-staging "$cwd" "$scratchpad" <<<"$COMMAND")" ||
+  decision="$(hook_python "$__HOOK_LIB_DIR/git-staging.py" --hook-input <<<"$INPUT")" ||
     verdict_block "$HOOK_ID" "Could not check Git arguments. Check the hook Python installation."
   if [ "$decision" = block ]; then
     verdict_block "$HOOK_ID" "Broad staging can include other agents' edits. Stage named files with git add -- <files>, then run git commit without -a or --all."

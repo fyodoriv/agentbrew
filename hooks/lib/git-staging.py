@@ -320,13 +320,22 @@ if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "--broad-staging"
     cwd = sys.argv[2] if mode in ("--screenshots", "--force-push") else ""
     source = sys.stdin.read()
+    scratch = None
+    if mode == "--hook-input":
+        # One process reads the whole hook event, so the hook starts fewer.
+        import json
+
+        event = json.loads(source, strict=False)
+        mode = "--broad-staging"
+        source = event["tool_input"]["command"]
+        scratch = (event.get("cwd") or "", event.get("scratchpad_dir") or "")
     results = inspect_shell(source, cwd or os.getcwd(), mode)
     if mode == "--commit-messages":
         print("\n".join(results))
         sys.exit(0)
     result = next(results, False)
-    if result and mode == "--broad-staging" and len(sys.argv) == 4:
-        result = not scratch_add(source, sys.argv[2], sys.argv[3])
+    if result and scratch:
+        result = not scratch_add(source, *scratch)
     if mode == "--screenshots":
         print(result or "")
     else:

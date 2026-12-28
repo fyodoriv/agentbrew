@@ -6,6 +6,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { editAgentfile } from "./agentfile-edit.js";
 import { addSkillToAgentfile, addSourceToAgentfile, addToAgentfile, removeFromAgentfile } from "./agentfile-mutate.js";
 
+// Debug lines are part of the output that must not quote the file.
+vi.hoisted(() => {
+  process.env.AGENTBREW_DEBUG = "1";
+});
+
 const server = { name: "mine", command: "node", args: ["a.js"], env: {}, source: "user" as const };
 const ENTRY = "  - name: mine\n    command: node\n    args:\n      - a.js\n";
 
@@ -93,5 +98,22 @@ describe("a change of one Agentfile list", () => {
     );
 
     expect(read()).toBe(`skillsOff:\n  a: old # why\n  b: new\n# below\n`);
+  });
+
+  it("prints no line of the file when a layout needs a rewrite", () => {
+    const printed: unknown[] = [];
+    for (const stream of ["log", "warn", "error"] as const) {
+      vi.spyOn(console, stream).mockImplementation((...parts) => {
+        printed.push(...parts);
+      });
+    }
+    // The anchor goes with the first entry, so the edited text does not parse.
+    write("mcp:\n  - &d context7\n  - name: x\n    command: c\n    env:\n      TOKEN: made-up-value\nskills: [*d]\n");
+
+    expect(removeFromAgentfile(dir, "context7")).toBe(true);
+
+    expect(printed.join("\n")).toContain("needs a rewrite of");
+    expect(printed.join("\n")).toContain("agentfile-edit/lines");
+    expect(printed.join("\n")).not.toContain("made-up-value");
   });
 });

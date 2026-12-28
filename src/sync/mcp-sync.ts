@@ -1081,6 +1081,12 @@ function persistManagedNames(manifest: Manifest, managedNames: Set<string>, befo
   }
 }
 
+/** The entry records go into the manifest before it is saved. A dry run saves nothing. */
+function saveRunRecords(ownership: McpOwnership, run: ReturnType<typeof loadMcpManifest>, dryRun: boolean): void {
+  ownership.commit();
+  if (!dryRun) persistManagedNames(run.manifest, run.managedNames, run.before);
+}
+
 /** The Orca Codex homes in the shape of an app. */
 function orcaTargetAgents(targets: ReadonlyArray<{ configPath: string; label: string }>) {
   return targets.map(({ configPath, label }) => ({
@@ -1418,9 +1424,8 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     runPostSyncMcpmHygieneSweep(state.agents, servers, quarantined, log, cleanup);
     recordMcpmBridgeFingerprint(manifest, viaMcpm, state.agents, mcpmAvailable);
     releaseNamesAfterFanOut(managedNames, state, orca.targets, agentResults, unparsable);
-    persistManagedNames(manifest, managedNames, before);
   }
-  ownership.commit();
+  saveRunRecords(ownership, { manifest, managedNames, before }, dryRun);
   for (const line of ownership.keptLines()) log.warn(line);
 
   if (!quiet) {

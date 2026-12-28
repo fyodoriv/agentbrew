@@ -179,7 +179,8 @@ export function createMcpOwnership(
         settle(target);
         saveApp(records, target, ours.get(target.name) ?? new Set());
       }
-      if (persist) manifest.mcpEntryOwners = records;
+      // No empty map in a manifest that had none: that alone would cause a save.
+      if (persist && (manifest.mcpEntryOwners || Object.keys(records).length > 0)) manifest.mcpEntryOwners = records;
     },
     keptLines: () =>
       [...kept]

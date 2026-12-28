@@ -5,6 +5,11 @@ import { getStatePath, invalidateState } from "../state.js";
 import { registerConfigCommand } from "./cli-config.js";
 import { buildTestProgram } from "./test-program.js";
 
+vi.mock(import("../paths.js"), async (original) => ({
+  ...(await original()),
+  PUBLISH_CONFIG_PATH: `${process.env.HOME}/publish.conf`,
+}));
+
 // Real settings and state modules on the scratch HOME from vitest.isolated-home.ts.
 async function run(...args: string[]): Promise<{ out: string; err: string; exitCode: number }> {
   let out = "";

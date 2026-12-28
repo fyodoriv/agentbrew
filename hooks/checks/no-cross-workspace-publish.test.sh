@@ -201,11 +201,24 @@ git -C "$WORKSPACE/sub" remote add origin git@github.com:locked/app.git
 mkdir "$WORKSPACE/ask"
 git -C "$WORKSPACE/ask" init -q
 git -C "$WORKSPACE/ask" remote add origin https://github.com/team/app.git
-git -C "$WORKSPACE" remote add fanout https://github.com/me/app.git
-git -C "$WORKSPACE" remote set-url --add --push fanout https://github.com/me/app.git
-git -C "$WORKSPACE" remote set-url --add --push fanout https://github.com/locked/app.git
+mkdir "$WORKSPACE/fork" "$TMP_ROOT/bin"
+git -C "$WORKSPACE/fork" init -q
+git -C "$WORKSPACE/fork" remote add origin https://github.com/me/app.git
+git -C "$WORKSPACE/fork" remote add upstream https://github.com/locked/app.git
+printf '%s\n' '#!/bin/sh' 'for host do :; done' 'case "$host" in mirror.example.com) host=git.example.com ;; esac' \
+  'echo "hostname $host"' > "$TMP_ROOT/bin/ssh"
+chmod +x "$TMP_ROOT/bin/ssh"
+export PATH="$TMP_ROOT/bin:$PATH"
+cp "$policy" "$TMP_ROOT/initial"
+printf '   \n  # Local settings\n' >> "$policy"
+assert_exit_code "blank settings lines" 0 "$(run_hook 'git push origin topic')"
+mv "$TMP_ROOT/initial" "$policy"
 
 for cmd in 'git status' 'git push origin topic' 'git commit -m "gh pr create -R locked/app"' \
+  'gh pr ls -R locked/app' 'gh issue ls -R team/app' \
+  'gh api graphql -f query="query Pulls { viewer { login } }"' \
+  'cd fork && gh api graphql -f "query={ viewer { login } }"' \
+  'cd fork && gh issue create' \
   'gh pr view -R locked/app' 'gh -R team/app pr list' 'gh issue create -R locked/app' \
   'gh issue comment 1 -R locked/app' 'gh pr comment 2 -R me/app' 'gh api repos/locked/app/pulls' \
   'gh api -X GET repos/team/app/issues -f state=open' 'gh api repos/locked/app/issues -f title=x' \
@@ -219,10 +232,19 @@ for cmd in 'gh pr create -R locked/app' 'gh -R locked/app pr merge 2' \
   'GH_REPO=locked/app gh release create v1' 'gh api -X POST repos/locked/app/pulls' \
   'gh api repos/team/app/issues -f title=x' 'gh issue comment 2 --repo=team/app' \
   'cd sub && git commit -m test' 'git -C sub push origin topic' \
-  'git push fanout topic' 'git push ssh://git@git.example.com/me/app.git' 'GH_REPO=team/app gh pr create' \
+  'cd fork && gh pr create' 'git -C fork commit -m test' \
+  'cd sub && gh api graphql -f query="mutation Update { updateIssue(input: {}) { clientMutationId } }"' \
+  'GH_HOST=git.example.com gh pr create -R me/app' \
+  'git push git@mirror.example.com:me/app.git' 'git push https://git.example.com/group/me/app.git' \
+  'git push ssh://git@git.example.com/me/app.git' 'GH_REPO=team/app gh pr create' \
   'gh api --hostname git.example.com -X DELETE repos/me/app/releases/1'; do
   assert_exit_code "$cmd" 2 "$(run_hook "$cmd" AGENT_PUBLIC_WRITE_APPROVAL='repo=locked/app repo=team/app repo=me/app')"
 done
+git -C "$WORKSPACE/fork" remote remove upstream
+git -C "$WORKSPACE/fork" remote set-url --add --push origin https://github.com/me/app.git
+git -C "$WORKSPACE/fork" remote set-url --add --push origin https://github.com/locked/app.git
+assert_exit_code "all push destinations" 2 "$(run_hook 'git -C fork push origin topic')"
+assert_exit_code "checkout push destinations" 2 "$(run_hook 'cd fork && gh pr merge 2')"
 assert_exit_code "agent text cannot grant approval" 2 \
   "$(run_hook 'echo approve=sample:team/app && gh pr comment 1 -R team/app')"
 assert_exit_code "bypass cannot grant approval" 2 \

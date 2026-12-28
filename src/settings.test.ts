@@ -2,9 +2,14 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import yaml from "js-yaml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { autoRepairOptedOut, listSettings, publishSettings, SETTINGS, setSetting } from "./settings.js";
+import { autoRepairOptedOut, listSettings, SETTINGS, setSetting } from "./settings.js";
 import { defaultState, getStatePath, invalidateState } from "./state.js";
 import type { AgentBrewState } from "./types.js";
+
+vi.mock(import("./paths.js"), async (original) => ({
+  ...(await original()),
+  PUBLISH_CONFIG_PATH: `${process.env.HOME}/publish.conf`,
+}));
 
 // Real state.yaml round trips in the scratch HOME from vitest.isolated-home.ts.
 function readStateFile(): Record<string, unknown> {
@@ -107,7 +112,10 @@ describe("settings table", () => {
   });
 
   it("shows machine restrictions without grants and refuses agent changes", () => {
-    const rows = publishSettings("issueOnly=locked,git.example.com\naskFirst=team/app\napprove=sample:team/app");
+    const file = `${process.env.HOME}/publish.conf`;
+    writeFileSync(file, "  issueOnly=locked,git.example.com  \n   \naskFirst=team/app\napprove=sample:team/app");
+    const rows = listSettings().filter((row) => row.source === "publish.conf");
+    rmSync(file);
     expect(rows.map((r) => [r.key, r.value, r.source])).toEqual([
       ["issueOnly", "locked,git.example.com", "publish.conf"],
       ["askFirst", "team/app", "publish.conf"],

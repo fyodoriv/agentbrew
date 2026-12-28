@@ -86,6 +86,22 @@ it.skipIf(!scanner)("refuses a ref that git log would silently skip", () => {
   expect(() => auditHistory(repo, false, settings)).toThrow(/complete Git history/);
 });
 
+it.skipIf(!scanner)("checks added lines after a NUL byte with Gitleaks", () => {
+  const token = `ghp_${createHash("sha256").update("revamp-gitleaks-fixture").digest("hex").slice(0, 36)}`;
+  writeFileSync(join(repo, "data.txt"), `header\0\ntoken = "${token}"\n`);
+  git("add", "data.txt");
+  git("commit", "-m", "add data");
+  const sha = git("rev-parse", "HEAD");
+  expect(auditHistory(repo, false, settings)).toEqual([`${sha} added line: secret`]);
+});
+
+it.skipIf(!scanner)("matches an anchored email pattern against the bare tagger address", () => {
+  writeFileSync(settings, `OSS_READINESS_INTERNAL_PATTERN='^${marker}@example[.]com$'\n`);
+  git("tag", "-a", "release", "-m", marker);
+  const tag = git("rev-parse", "refs/tags/release");
+  expect(auditHistory(repo, false, settings)).toEqual([`${tag} tagger email: private pattern`]);
+});
+
 it.skipIf(!scanner)("reports all surfaces on a side branch without printing private text", () => {
   git("checkout", "-q", "-b", marker);
   writeFileSync(join(repo, ".gitleaks.toml"), "invalid config");

@@ -870,3 +870,14 @@ it("prints one session id per agent session, and records it", () => {
   answer({ body: `Author session: ${author.stdout}`, comments: [{ author: { login: "fyodoriv" }, body }] });
   expect(ready().stderr).toContain("ignored 1 approval");
 });
+
+it("#3123 refuses a malformed author session before saving an approval", () => {
+  answer({ body: "Author session: abc123" });
+  expect(record().stderr).toContain("Author session");
+  expect(existsSync(join(dir, "comment"))).toBe(false);
+});
+
+it("#3123 ignores a truncated reviewer session on a saved approval", () => {
+  authored([withSession("one", "abc123")]);
+  expect(ready().stderr).toContain("ignored 1 approval");
+});

@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestContext } from "../core/context.js";
-import type { Manifest } from "../manifest.js";
+import { loadManifest, type Manifest, saveManifest } from "../manifest.js";
 import { makeMcpAgentDef } from "../test-utils/mcp-fixtures.js";
 import type { AgentBrewState, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
@@ -82,32 +82,85 @@ describe("a same-name MCP entry that a person wrote", () => {
   it("stays when agentbrew manages that name in another app only", async () => {
     writeConfig({ notes: mine });
 
-    await sync([server("notes")], { hashes: {}, managedMcpServers: ["notes"], mcpEntryOwners: { cursor: ["notes"] } });
+    await sync([server("notes")], { hashes: {}, managedMcpServers: ["notes"] });
 
     expect(readConfig().notes).toEqual(mine);
   });
 });
 
 describe("entries that agentbrew wrote", () => {
-  const old = { command: "node", args: ["/opt/example/old-notes.js"], env: {} };
+  const equal = { command: "node", args: ["/opt/example/notes.js"] };
 
-  it("still update after an upgrade from a manifest with no entry records", async () => {
-    writeConfig({ notes: old, extra: mine });
+  it("update while the saved hash matches, and stay after a person edits them", async () => {
+    const manifest: Manifest = { hashes: {} };
+    await sync([server("notes")], manifest);
+
+    const moved = { ...server("notes"), args: ["/opt/example/moved.js"] };
+    expect(await sync([moved], manifest)).toEqual([]);
+    expect(readConfig().notes).toMatchObject({ args: moved.args });
+
+    writeConfig({ notes: mine });
+    expect(await sync([moved], manifest, true)).toEqual([expect.stringContaining('MCP "notes"')]);
+    expect(readConfig().notes).toEqual(mine);
+  });
+
+  it("are removed by prune when no longer wanted", async () => {
+    const manifest: Manifest = { hashes: {} };
+    await sync([server("notes")], manifest);
+
+    await sync([server("other")], manifest, true);
+
+    expect(readConfig().notes).toBeUndefined();
+  });
+
+  it("are taken over silently when equal and the manifest has no records", async () => {
+    writeConfig({ notes: equal });
     const manifest: Manifest = { hashes: {}, managedMcpServers: ["notes"] };
 
     expect(await sync([server("notes")], manifest)).toEqual([]);
 
-    expect(readConfig().notes).toMatchObject({ args: ["/opt/example/notes.js"] });
-    expect(readConfig().extra).toEqual(mine);
-    expect(manifest.mcpEntryOwners).toEqual({ kiro: ["notes"] });
+    expect(Object.keys(manifest.mcpEntryOwners ?? {})).toEqual(["kiro/notes"]);
   });
 
-  it("are taken over silently when equal and the manifest is missing", async () => {
-    writeConfig({ notes: { command: "node", args: ["/opt/example/notes.js"] } });
-    const manifest: Manifest = { hashes: {} };
+  it("are not claimed on their name alone when no longer wanted", async () => {
+    writeConfig({ "ask-human": mine });
+    const manifest: Manifest = { hashes: {}, managedMcpServers: ["ask-human"] };
 
-    expect(await sync([server("notes")], manifest)).toEqual([]);
+    await sync([server("ask-human")], manifest, true);
+    await sync([server("other")], manifest, true);
 
-    expect(manifest.mcpEntryOwners).toEqual({ kiro: ["notes"] });
+    expect(readConfig()["ask-human"]).toEqual(mine);
+  });
+});
+
+describe("the saved ownership records", () => {
+  const path = expandHome("~/.config/agentbrew/manifest.json");
+  const stored = (value: unknown): void => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify(value));
+  };
+
+  it.each([
+    { mcpEntryOwners: null },
+    { mcpEntryOwners: ["notes"] },
+    { mcpEntryOwners: { "kiro/notes": 1 } },
+    { managedMcpServers: "notes" },
+  ])("are rejected when damaged: %o", (damaged) => {
+    stored({ hashes: {}, ...damaged });
+
+    expect(() => loadManifest()).toThrow("not a valid manifest");
+  });
+
+  it("keep both changes when two syncs save records of one app", () => {
+    stored({ hashes: {}, mcpEntryOwners: { "kiro/old": "1" } });
+    const first = loadManifest();
+    const second = loadManifest();
+    first.mcpEntryOwners = { ...first.mcpEntryOwners, "kiro/a": "2" };
+    second.mcpEntryOwners = { "kiro/b": "3" };
+
+    saveManifest(first);
+    saveManifest(second);
+
+    expect(loadManifest().mcpEntryOwners).toEqual({ "kiro/a": "2", "kiro/b": "3" });
   });
 });

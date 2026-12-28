@@ -38,6 +38,14 @@ jobs:
         with:
           node-version-file: .node-version
 
+      - name: Watcher regression proof
+        run: |
+          sed -i 's/--no-checks-grace=600/--no-checks-grace=0/' hooks/lib/ci-watch-fail-fast.test.sh
+          if bash hooks/lib/ci-watch-fail-fast.test.sh > mutant.log; then exit 1; fi
+          grep 'FAIL no checks timeout' mutant.log
+          git restore hooks/lib/ci-watch-fail-fast.test.sh
+          bash hooks/lib/ci-watch-fail-fast.test.sh
+
       - name: Check lockfile integrity before install
         run: node scripts/check-lockfile-integrity.mjs --github-actions
 

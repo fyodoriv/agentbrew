@@ -1359,8 +1359,9 @@ A hidden command needs a reason in `NOT_ACTIONS`. Some commands are scheduled fo
 ### Pin local rules and find retired commands
 
 Run `agentbrew lint` or `agentbrew lint --rules-only` from the repository
-root. Both read an optional `.agentbrew-lint.json` there. Without the
-file, neither command prints additional output.
+root. Both look for `.agentbrew-lint.json` only in the current directory.
+They skip parent directories. Without the file, neither command prints
+additional output.
 
 ```json
 {
@@ -1381,7 +1382,7 @@ For retired commands, install ripgrep (`rg`). Use command words separated
 by spaces, without options. Lint reports matching file names and line
 numbers with the exact search to rerun. Save that output with the
 retirement review. The search includes hidden files, respects ignore
-rules and skips Git metadata and the list itself. Check matches in prose
+rules and skips Git metadata, `CHANGELOG.md` and the list itself. Check matches in prose
 and examples too. A match or a failed search fails lint.
 
 ## Status and roadmap

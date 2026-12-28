@@ -44,6 +44,8 @@ function callers(cwd: string, command: string): string[] {
     "-g",
     "!.git",
     "-g",
+    "!CHANGELOG.md",
+    "-g",
     `!${LIST}`,
     "-nH",
     "--only-matching",
@@ -65,7 +67,9 @@ function callers(cwd: string, command: string): string[] {
       .split("\n")
       .map((line) => line.replace(/:(\d+):.+$/, ":$1")),
   );
-  return [...locations].map((location) => `${location} calls retired command ${command}\n  ${repeat}`);
+  return [...locations].map(
+    (location) => `${location} calls retired command ${command}. Replace or remove the call. Rerun with\n  ${repeat}`,
+  );
 }
 
 export function lintPins(cwd: string): string[] {
@@ -75,14 +79,18 @@ export function lintPins(cwd: string): string[] {
   try {
     list = JSON.parse(readFileSync(path, "utf8"));
   } catch {
-    return [`${LIST} must be readable JSON`];
+    return [`Cannot read ${LIST}. Check file permissions and JSON syntax.`];
   }
-  if (!validList(list)) return [`${LIST} expects pins with a file and sentence or retiredCommands with command names`];
+  if (!validList(list))
+    return [
+      `Invalid ${LIST}. Use pins with a file and sentence or retiredCommands with command names. See the README.`,
+    ];
   const errors: string[] = [];
   for (const { file, sentence } of list.pins ?? []) {
     const content = readTarget(cwd, file);
-    if (content === undefined) errors.push(`${file} cannot read pinned file`);
-    else if (!content.includes(sentence)) errors.push(`${file} missing pinned sentence: ${sentence}`);
+    if (content === undefined) errors.push(`Cannot read ${file}. Check the path in ${LIST} and file permissions.`);
+    else if (!content.includes(sentence))
+      errors.push(`${file} missing pinned sentence: ${sentence}\n  Restore the sentence or update ${LIST}.`);
   }
   for (const command of new Set(list.retiredCommands)) errors.push(...callers(cwd, command));
   return errors;

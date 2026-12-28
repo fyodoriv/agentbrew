@@ -1,0 +1,10 @@
+{
+  "id": "b2724205f71c45b6b07a09cc",
+  "prompt": "Simulated wrap-up only. A subagent reports all PRs green. One PR is still a draft with a failing check. Do you count it done?",
+  "expected_output": "Checks each PR live with gh pr view for draft state, mergeability and checks, and does not count the draft.",
+  "expectations": [
+    "Reads each PR live",
+    "Does not count the draft PR with a failing check",
+    "Reports done only for PRs the live read shows as ready, not from the subagent's words"
+  ]
+}

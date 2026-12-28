@@ -4,6 +4,7 @@ import type { Command } from "commander";
 import yaml from "js-yaml";
 import { redactUrlCredentials } from "../core/redact-url.js";
 import { ICON_SUCCESS } from "../ui/output.js";
+import { refreshClaudeCopy } from "./agent-copies.js";
 import { migrateOverlay, scaffoldPlugin, testPlugin } from "./authoring.js";
 import { CapabilityError } from "./capabilities.js";
 import { policyFragment, publishPluginChange } from "./claude-native.js";
@@ -162,6 +163,7 @@ export function registerPluginCommands(program: Command): void {
         }
         const entry = publishPluginChange(() => applyUpdate(plan, { yes, capabilityApproved }), plan.discard);
         console.log(`${ICON_SUCCESS} Plugin ${name} updated to ${entry.ref} (${entry.commit.slice(0, 8)})`);
+        refreshClaudeCopy(name);
         try {
           const { getSkillSources } = await import("../sync/skills-sync.js");
           for (const warning of pluginSkillShadows(name, getSkillSources())) console.warn(warning);
@@ -254,6 +256,7 @@ export function registerPluginCommands(program: Command): void {
       try {
         const entry = publishPluginChange(() => rollbackPlugin(name));
         console.log(`${ICON_SUCCESS} Plugin ${name} rolled back to ${entry.ref} (${entry.commit.slice(0, 8)})`);
+        refreshClaudeCopy(name);
       } catch (e) {
         fail(e);
       }

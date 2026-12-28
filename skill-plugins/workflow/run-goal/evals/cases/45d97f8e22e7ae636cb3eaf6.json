@@ -1,0 +1,10 @@
+{
+  "id": "45d97f8e22e7ae636cb3eaf6",
+  "prompt": "Simulated goal only. A required commit status shows \"scheduled\" for a long time. The CI job behind it shows a failed build. What do you do?",
+  "expected_output": "Reads the CI job itself, triggers a rebuild, and does not wait on the stale status.",
+  "expectations": [
+    "Reads the CI job, not only the status text",
+    "Rebuilds the failed job",
+    "Judges the check by the CI job result and does not call it still running"
+  ]
+}

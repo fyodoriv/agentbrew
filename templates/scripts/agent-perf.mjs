@@ -129,17 +129,41 @@ const isToolRow = (row) => typeof row.ms === "number" && row.ev !== "turn";
 const isBackground = (row) => row.bg === true;
 const isMainThread = (row) => row.agent === null || row.agent === undefined;
 const hasId = (row) => typeof row.id === "string" && row.id !== "";
+const hasSessionId = (row) => hasId(row) && typeof row.sid === "string" && row.sid !== "";
+/** The key that pairs the rows of one call. */
+const callId = (row) => `${row.sid}\u0000${row.id}`;
 /** A completion row, even when its ms is null (the doc allows a null ms). */
 const isCompletion = (row) => isToolRow(row) || (row.ev === undefined && row.ms === null);
+
+/** The Bash attempt row of each identified call. */
+function bashAttempts(rows) {
+  const attempts = new Map();
+  for (const row of rows) {
+    if (row.tool === "Bash" && row.ev === "attempt" && hasSessionId(row)) attempts.set(callId(row), row);
+  }
+  return attempts;
+}
+
+/** True when the attempt row carries the same evidence and the completion row is timed. */
+function isTimedPair(row, attempt) {
+  if (!attempt || attempt.sleepLoop !== row.sleepLoop || attempt.shellMode !== row.shellMode) return false;
+  return Number.isFinite(row.ms) && row.ms >= 0 && typeof row.ok === "boolean";
+}
+
+function addToLoopGroup(groups, row) {
+  const mode = ["foreground", "background"].includes(row.shellMode) ? row.shellMode : "unknown";
+  const key = `${row.sleepLoop}:${mode}`;
+  const group = groups.get(key) ?? { signal: row.sleepLoop, mode, rows: 0, sumMs: 0, failures: 0 };
+  group.rows += 1;
+  group.sumMs += row.ms;
+  if (!row.ok) group.failures += 1;
+  groups.set(key, group);
+}
 
 /** Per-report syntax evidence; whole-call ms is neither polling time nor worker runtime. */
 export function sleepLoopCoverage(rows, pairRows = rows) {
   const tagged = new Set(["until-while-sleep-v1", "for-sleep-v1", "not-observed-v1"]);
-  const identified = (row) => hasId(row) && typeof row.sid === "string" && row.sid !== "";
-  const attempts = new Map();
-  for (const row of pairRows) {
-    if (row.tool === "Bash" && row.ev === "attempt" && identified(row)) attempts.set(`${row.sid}\0${row.id}`, row);
-  }
+  const attempts = bashAttempts(pairRows);
   const result = {
     completionRows: 0,
     taggedRows: 0,
@@ -165,26 +189,13 @@ export function sleepLoopCoverage(rows, pairRows = rows) {
       continue;
     }
     result.observedSyntaxRows += 1;
-    const attempt = identified(row) ? attempts.get(`${row.sid}\0${row.id}`) : undefined;
-    const mode = ["foreground", "background"].includes(row.shellMode) ? row.shellMode : "unknown";
-    if (
-      !attempt ||
-      attempt.sleepLoop !== row.sleepLoop ||
-      attempt.shellMode !== row.shellMode ||
-      !Number.isFinite(row.ms) ||
-      row.ms < 0 ||
-      typeof row.ok !== "boolean"
-    ) {
+    const attempt = hasSessionId(row) ? attempts.get(callId(row)) : undefined;
+    if (!isTimedPair(row, attempt)) {
       result.unresolvedObservedRows += 1;
       continue;
     }
     result.pairedTimedRows += 1;
-    const key = `${row.sleepLoop}:${mode}`;
-    const group = groups.get(key) ?? { signal: row.sleepLoop, mode, rows: 0, sumMs: 0, failures: 0 };
-    group.rows += 1;
-    group.sumMs += row.ms;
-    if (!row.ok) group.failures += 1;
-    groups.set(key, group);
+    addToLoopGroup(groups, row);
   }
   result.groups = [...groups.values()];
   return result;
@@ -205,6 +216,36 @@ export const PROMPT_WAIT_MS = 60_000;
 
 const isLongCall = (row) => row.ms >= LONG_CALL_MS;
 
+/** Time of the first attempt row of each call. */
+function firstAttemptTimes(rows) {
+  const triedAt = new Map();
+  for (const row of rows) {
+    if (row.ev !== "attempt" || !hasId(row)) continue;
+    const t = Date.parse(row.ts);
+    if (Number.isFinite(t) && !triedAt.has(callId(row))) triedAt.set(callId(row), t);
+  }
+  return triedAt;
+}
+
+/** The wait of one completion row, or null when nobody was waited for. */
+function waitOf(row, triedAt) {
+  const start = hasId(row) ? triedAt.get(callId(row)) : undefined;
+  const end = Date.parse(row.ts);
+  const gap = start === undefined || !Number.isFinite(end) ? 0 : end - row.ms - start;
+  const prompt = gap >= PROMPT_WAIT_MS;
+  const long = isLongCall(row);
+  if (!prompt && !long) return null;
+  return {
+    ts: row.ts,
+    key: row.key || row.tool || "unknown",
+    ms: (prompt ? gap : 0) + (long ? row.ms : 0),
+    reason: [prompt && "prompt", long && "over 30 min"].filter(Boolean).join(" + "),
+    project: row.project,
+    sid: row.sid,
+    agent: row.agent ?? null,
+  };
+}
+
 /**
  * Calls that waited on a person, kept apart from tool time. "prompt": the
  * run started PROMPT_WAIT_MS or more after the attempt row; the wait was
@@ -213,32 +254,11 @@ const isLongCall = (row) => row.ms >= LONG_CALL_MS;
  * Counts every row, subagent rows too.
  */
 export function humanWaits(rows) {
-  const triedAt = new Map();
-  for (const row of rows) {
-    if (row.ev !== "attempt" || !hasId(row)) continue;
-    const call = `${row.sid}\u0000${row.id}`;
-    const t = Date.parse(row.ts);
-    if (Number.isFinite(t) && !triedAt.has(call)) triedAt.set(call, t);
-  }
-  const waits = [];
-  for (const row of rows) {
-    if (!isToolRow(row) || isBackground(row)) continue;
-    const start = hasId(row) ? triedAt.get(`${row.sid}\u0000${row.id}`) : undefined;
-    const end = Date.parse(row.ts);
-    const gap = start === undefined || !Number.isFinite(end) ? 0 : end - row.ms - start;
-    const prompt = gap >= PROMPT_WAIT_MS;
-    const long = isLongCall(row);
-    if (!prompt && !long) continue;
-    waits.push({
-      ts: row.ts,
-      key: row.key || row.tool || "unknown",
-      ms: (prompt ? gap : 0) + (long ? row.ms : 0),
-      reason: [prompt && "prompt", long && "over 30 min"].filter(Boolean).join(" + "),
-      project: row.project,
-      sid: row.sid,
-      agent: row.agent ?? null,
-    });
-  }
+  const triedAt = firstAttemptTimes(rows);
+  const waits = rows
+    .filter((row) => isToolRow(row) && !isBackground(row))
+    .map((row) => waitOf(row, triedAt))
+    .filter(Boolean);
   waits.sort((a, b) => b.ms - a.ms);
   return {
     calls: waits.length,
@@ -247,6 +267,97 @@ export function humanWaits(rows) {
     longCalls: waits.filter((w) => w.reason.includes("over 30 min")).length,
     longest: waits.slice(0, 10),
   };
+}
+
+/** Calls with an attempt or denied row, and every call with an id on any row. */
+function triedCalls(rows) {
+  const tried = new Map();
+  const seen = new Set();
+  for (const row of rows) {
+    if (!hasId(row)) continue;
+    const call = callId(row);
+    if (row.ev === "attempt" || row.ev === "denied") {
+      seen.add(call);
+      const prev = tried.get(call);
+      tried.set(call, {
+        key: prev?.key ?? row.key ?? row.tool ?? "unknown",
+        main: (prev?.main ?? true) && isMainThread(row),
+        ts: prev?.ts ?? row.ts,
+      });
+    } else if (isCompletion(row)) {
+      seen.add(call);
+    }
+  }
+  return { tried, seen };
+}
+
+/** Calls whose completion row landed in another project than their attempt row. */
+function movedCalls(pairRows) {
+  const triedIn = new Map();
+  for (const row of pairRows) {
+    if (row.ev === "attempt" && hasId(row)) triedIn.set(callId(row), row.project);
+  }
+  const elsewhere = (row) => triedIn.has(callId(row)) && triedIn.get(callId(row)) !== row.project;
+  return new Set(pairRows.filter((row) => hasId(row) && isCompletion(row) && elsewhere(row)).map(callId));
+}
+
+/**
+ * Main-thread calls in scope that ran, one per call: background launches and
+ * long calls too. A call that moved counts where its attempt row is, which is
+ * also where it would count as blocked.
+ */
+function mainRanCallIds(rows, pairRows) {
+  const moved = movedCalls(pairRows);
+  const mainRan = new Set();
+  rows.forEach((row, i) => {
+    if (!isMainThread(row)) return;
+    const call = hasId(row) ? callId(row) : `row\u0000${i}`;
+    if (isCompletion(row)) {
+      if (!moved.has(call)) mainRan.add(call);
+    } else if (row.ev === "attempt" && (row.bg === true || moved.has(call))) mainRan.add(call);
+  });
+  return mainRan;
+}
+
+/** Which calls have an attempt row, a denied row, or ran. */
+function callOutcomes(pairRows) {
+  const done = new Set();
+  const attempted = new Set();
+  const launched = new Set();
+  const denied = new Set();
+  for (const row of pairRows) {
+    if (!hasId(row)) continue;
+    const call = callId(row);
+    if (row.ev === "attempt") {
+      attempted.add(call);
+      if (row.bg === true) launched.add(call);
+    } else if (row.ev === "denied") denied.add(call);
+    else if (isCompletion(row)) done.add(call);
+  }
+  // A background launch ran unless it was denied.
+  for (const call of launched) if (!denied.has(call)) done.add(call);
+  return { done, attempted, denied };
+}
+
+/** Split the tried calls with no completion into main-thread and subagent ones. */
+function countBlocked(tried, { done, denied }, runningSince) {
+  const byKey = new Map();
+  let subagentBlocked = 0;
+  let blocked = 0;
+  for (const [call, { key, main, ts }] of tried) {
+    if (done.has(call)) continue;
+    if (!main) {
+      subagentBlocked += 1;
+      continue;
+    }
+    if (!denied.has(call) && Date.parse(ts) > runningSince) continue;
+    blocked += 1;
+    byKey.set(key, (byKey.get(key) ?? 0) + 1);
+  }
+  const blockedKeys = [...byKey.entries()]
+    .map(([key, count]) => ({ key, count }))
+    .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
+  return { subagentBlocked, blocked, blockedKeys };
 }
 
 /**
@@ -263,75 +374,20 @@ export function humanWaits(rows) {
  * loaded row here; each call still counts under the project of its own row.
  */
 export function pairCalls(rows, pairRows = rows, { runningSince = Infinity } = {}) {
-  const tried = new Map();
-  const seen = new Set();
-  for (const row of rows) {
-    if (!hasId(row)) continue;
-    const call = `${row.sid}\u0000${row.id}`;
-    if (row.ev === "attempt" || row.ev === "denied") {
-      seen.add(call);
-      const prev = tried.get(call);
-      tried.set(call, {
-        key: prev?.key ?? row.key ?? row.tool ?? "unknown",
-        main: (prev?.main ?? true) && isMainThread(row),
-        ts: prev?.ts ?? row.ts,
-      });
-    } else if (isCompletion(row)) {
-      seen.add(call);
-    }
-  }
-  const done = new Set();
-  // Main-thread calls in scope that ran, one per call: background launches and long calls too.
-  const mainRan = new Set();
-  rows.forEach((row, i) => {
-    if (!isMainThread(row)) return;
-    const call = hasId(row) ? `${row.sid}\u0000${row.id}` : `row\u0000${i}`;
-    if (isCompletion(row) || (row.ev === "attempt" && row.bg === true)) mainRan.add(call);
-  });
-  const attempted = new Set();
-  const launched = new Set();
-  const denied = new Set();
-  for (const row of pairRows) {
-    if (!hasId(row)) continue;
-    const call = `${row.sid}\u0000${row.id}`;
-    if (row.ev === "attempt") {
-      attempted.add(call);
-      if (row.bg === true) launched.add(call);
-    } else if (row.ev === "denied") denied.add(call);
-    else if (isCompletion(row)) done.add(call);
-  }
-  // A background launch ran unless it was denied.
-  for (const call of launched) if (!denied.has(call)) done.add(call);
-  const byKey = new Map();
-  let blocked = 0;
-  let recorded = 0;
-  for (const call of seen) if (attempted.has(call)) recorded += 1;
-  let attempts = 0;
-  let subagentBlocked = 0;
-  const mainBlockedTs = [];
-  for (const [call, { key, main, ts }] of tried) {
-    if (main) attempts += 1;
-    if (done.has(call)) continue;
-    if (!main) {
-      subagentBlocked += 1;
-      continue;
-    }
-    if (!denied.has(call) && Date.parse(ts) > runningSince) continue;
-    blocked += 1;
-    mainBlockedTs.push(Date.parse(ts));
-    byKey.set(key, (byKey.get(key) ?? 0) + 1);
-  }
-  const blockedKeys = [...byKey.entries()]
-    .map(([key, count]) => ({ key, count }))
-    .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
+  const { tried, seen } = triedCalls(rows);
+  const outcomes = callOutcomes(pairRows);
+  const recorded = [...seen].filter((call) => outcomes.attempted.has(call)).length;
+  const { subagentBlocked, blocked, blockedKeys } = countBlocked(tried, outcomes, runningSince);
   return {
-    attempts,
+    attempts: [...tried.values()].filter((call) => call.main).length,
     subagentBlocked,
     callsWithId: seen.size,
     blocked,
     blockedKeys,
-    mainBlockedTs,
-    mainRanCalls: [...mainRan].filter((call) => !denied.has(call)).length,
+    // A denied call that still completed ran; a denied background launch with no completion did not.
+    mainRanCalls: [...mainRanCallIds(rows, pairRows)].filter(
+      (call) => outcomes.done.has(call) || !outcomes.denied.has(call),
+    ).length,
     captureRate: seen.size === 0 ? null : recorded / seen.size,
   };
 }
@@ -449,7 +505,7 @@ export function parseArgs(argv) {
 }
 
 /** Build the `report` object. */
-export function buildReport(opts, { dir = perfDir(), nowMs = Date.now(), cwd = process.cwd() } = {}) {
+export function buildReport(opts, { dir = perfDir(), nowMs = Date.now(), cwd = process.cwd() } = {}, pairOpts = {}) {
   const days = Number(opts.days) > 0 ? Number(opts.days) : 7;
   const project = opts.all ? null : opts.project || projectForDir(opts.cwd || cwd);
   const filterProject = (rows) => (project ? rows.filter((row) => row.project === project) : rows);
@@ -473,7 +529,7 @@ export function buildReport(opts, { dir = perfDir(), nowMs = Date.now(), cwd = p
   const all = filterProject(loaded);
   const current = all.filter((row) => Date.parse(row.ts) >= sinceMs);
   const previous = all.filter((row) => Date.parse(row.ts) < sinceMs);
-  const now = summarize(current, loaded);
+  const now = summarize(current, loaded, pairOpts);
   const before = summarize(previous, loaded);
   const beforeByKey = new Map(before.keys.map((k) => [k.key, k]));
   return {
@@ -497,80 +553,84 @@ function signed(pct) {
   return pct === null ? "new" : `${pct > 0 ? "+" : ""}${pct}%`;
 }
 
-export function formatReport(report) {
-  const { scope } = report;
-  // Session mode has days: null. "latest" resolves to no session id when no row is in scope.
-  const where = scope.days === null ? `session ${scope.session ?? "latest (none found)"}` : `last ${scope.days}d`;
-  const lines = [`Agent time — ${scope.project}, ${where}`];
-  const wait = report.humanWait ?? { calls: 0 };
-  const loops = report.sleepLoops;
-  if (loops?.completionRows) {
-    lines.push(
-      `Sleep-loop syntax: ${loops.taggedRows}/${loops.completionRows} rows tagged; ${loops.unknownRows} unknown; ${loops.notObservedRows} not observed; ${loops.observedSyntaxRows} observed; ${loops.pairedTimedRows} paired and timed; ${loops.unresolvedObservedRows} observed without correlation/time; behavior coverage unknown (syntax only).`,
-    );
-    for (const group of loops.groups) {
-      lines.push(
+function sleepLoopLines(loops) {
+  if (!loops?.completionRows) return [];
+  return [
+    `Sleep-loop syntax: ${loops.taggedRows}/${loops.completionRows} rows tagged; ${loops.unknownRows} unknown; ${loops.notObservedRows} not observed; ${loops.observedSyntaxRows} observed; ${loops.pairedTimedRows} paired and timed; ${loops.unresolvedObservedRows} observed without correlation/time; behavior coverage unknown (syntax only).`,
+    ...loops.groups.map(
+      (group) =>
         `  ${group.signal}, ${group.mode}: ${group.rows} whole-call rows, ${formatMs(group.sumMs)}, ${group.failures} recorded failures (cause unknown).`,
-      );
-    }
-  }
-  if (report.calls === 0 && report.keys.length === 0 && !report.attempts && !wait.calls) {
-    lines.push("No tool rows yet.");
-    return lines.join("\n");
-  }
-  lines.push(
+    ),
+  ];
+}
+
+function blockedLines(report) {
+  if (!(report.attempts > 0 || report.subagentBlocked > 0)) return [];
+  const capture = report.captureRate === null ? "n/a" : `${Math.round(report.captureRate * 1000) / 10}%`;
+  const lines = [
+    `Blocked: ${report.blocked} of ${report.attempts} attempted calls never ran (capture ${capture} of ${report.callsWithId} calls with an id).`,
+  ];
+  if (report.subagentBlocked > 0) lines.push(`Subagent calls that never ran or still run: ${report.subagentBlocked}.`);
+  return lines;
+}
+
+function totalLines(report, wait) {
+  const lines = [
     `Tool time: ${formatMs(report.toolMs)} over ${report.calls} main-thread calls (${report.failures} failed, ${report.subagentCalls} subagent calls).`,
-  );
+  ];
   if (report.previous) {
     lines.push(
-      `Previous ${scope.days}d: ${formatMs(report.previous.toolMs)} over ${report.previous.calls} calls (time ${signed(report.previous.toolMsChangePct)}).`,
+      `Previous ${report.scope.days}d: ${formatMs(report.previous.toolMs)} over ${report.previous.calls} calls (time ${signed(report.previous.toolMsChangePct)}).`,
     );
   }
-  if (report.attempts > 0 || report.subagentBlocked > 0) {
-    const capture = report.captureRate === null ? "n/a" : `${Math.round(report.captureRate * 1000) / 10}%`;
-    lines.push(
-      `Blocked: ${report.blocked} of ${report.attempts} attempted calls never ran (capture ${capture} of ${report.callsWithId} calls with an id).`,
-    );
-    if (report.subagentBlocked > 0) lines.push(`Subagent calls that never ran or still run: ${report.subagentBlocked}.`);
-  }
+  lines.push(...blockedLines(report));
   if (wait.calls > 0) {
     lines.push(
       `Human wait: ${formatMs(wait.ms)} in ${wait.calls} ${wait.calls === 1 ? "call" : "calls"}, not in tool time or the step ranking (${wait.promptCalls} waited on a prompt before the run, ${wait.longCalls} ran over 30 min).`,
     );
   }
-  lines.push("", "Top steps by total time:");
-  for (const k of report.topKeys) {
-    const change = k.sumChangePct === undefined ? "" : ` (${signed(k.sumChangePct)})`;
-    lines.push(
-      `  ${k.key}: ${formatMs(k.sumMs)} total, ${k.count}x, p50 ${formatMs(k.p50Ms)}, p95 ${formatMs(k.p95Ms)}${change}`,
-    );
+  return lines;
+}
+
+/** A blank line, a title, and one line per item. */
+const section = (title, items, line) => ["", title, ...items.map(line)];
+/** The same, left out when there is no item. */
+const optionalSection = (title, items, line) => (items?.length > 0 ? section(title, items, line) : []);
+
+function topStepLine(k) {
+  const change = k.sumChangePct === undefined ? "" : ` (${signed(k.sumChangePct)})`;
+  return `  ${k.key}: ${formatMs(k.sumMs)} total, ${k.count}x, p50 ${formatMs(k.p50Ms)}, p95 ${formatMs(k.p95Ms)}${change}`;
+}
+
+const slowLine = (row) =>
+  `  ${formatMs(row.ms)}  ${row.key}  ${row.project ?? ""} ${row.ts ?? ""}${row.ok ? "" : " (failed)"}`;
+const waitLine = (w) =>
+  `  ${formatMs(w.ms)}  ${w.key}  ${w.reason}  ${w.project ?? ""} ${w.ts ?? ""}${w.agent ? ` (${w.agent})` : ""}`;
+const stepLine = (k) =>
+  `  ${k.key}: ${k.count}, ${formatMs(k.sumMs)}, ${formatMs(k.p50Ms)}, ${formatMs(k.p95Ms)}, ${formatMs(k.maxMs)}`;
+
+export function formatReport(report) {
+  const { scope } = report;
+  // Session mode has days: null. "latest" resolves to no session id when no row is in scope.
+  const where = scope.days === null ? `session ${scope.session ?? "latest (none found)"}` : `last ${scope.days}d`;
+  const lines = [`Agent time — ${scope.project}, ${where}`, ...sleepLoopLines(report.sleepLoops)];
+  const wait = report.humanWait ?? { calls: 0 };
+  if (report.calls === 0 && report.keys.length === 0 && !report.attempts && !wait.calls) {
+    return [...lines, "No tool rows yet."].join("\n");
   }
-  lines.push("", "Slowest calls:");
-  for (const row of report.slowest) {
-    lines.push(`  ${formatMs(row.ms)}  ${row.key}  ${row.project ?? ""} ${row.ts ?? ""}${row.ok ? "" : " (failed)"}`);
-  }
-  if (wait.calls > 0) {
-    lines.push("", "Human-wait calls (not in tool time):");
-    for (const w of wait.longest) {
-      lines.push(
-        `  ${formatMs(w.ms)}  ${w.key}  ${w.reason}  ${w.project ?? ""} ${w.ts ?? ""}${w.agent ? ` (${w.agent})` : ""}`,
-      );
-    }
-  }
-  if (report.blockedKeys?.length > 0) {
-    lines.push("", "Blocked calls by step (no completion row):");
-    for (const b of report.blockedKeys) lines.push(`  ${b.key}: ${b.count}`);
-  }
-  if (report.failuresByKey.length > 0) {
-    lines.push("", "Failures by step:");
-    for (const f of report.failuresByKey) lines.push(`  ${f.key}: ${f.failures} of ${f.count}`);
-  }
-  lines.push("", "All steps (count, total, p50, p95, max):");
-  for (const k of report.keys) {
-    lines.push(
-      `  ${k.key}: ${k.count}, ${formatMs(k.sumMs)}, ${formatMs(k.p50Ms)}, ${formatMs(k.p95Ms)}, ${formatMs(k.maxMs)}`,
-    );
-  }
+  lines.push(
+    ...totalLines(report, wait),
+    ...section("Top steps by total time:", report.topKeys, topStepLine),
+    ...section("Slowest calls:", report.slowest, slowLine),
+    ...optionalSection("Human-wait calls (not in tool time):", wait.longest, waitLine),
+    ...optionalSection(
+      "Blocked calls by step (no completion row):",
+      report.blockedKeys,
+      (b) => `  ${b.key}: ${b.count}`,
+    ),
+    ...optionalSection("Failures by step:", report.failuresByKey, (f) => `  ${f.key}: ${f.failures} of ${f.count}`),
+    ...section("All steps (count, total, p50, p95, max):", report.keys, stepLine),
+  );
   return lines.join("\n");
 }
 
@@ -586,46 +646,91 @@ function testsRunOnHostedCi(cwd) {
 
 const CI_WATCHER = ".claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh";
 
+/** True when a heavy-run guard is installed and the command is on PATH. */
+function hasHeavyRun(has, path) {
+  if (!has("require-heavy-run") && !has("bash-hooks")) return false;
+  return path.split(delimiter).some((dir) => dir && existsSync(join(dir, "heavy-run")));
+}
+
+/** The background-job form, as [full, short], or null without a guard for it. */
+function backgroundForm(has) {
+  const detach = has("detached-start-needs-watch");
+  const waits = has("poll-loop-hint");
+  if (!detach && !waits) return null;
+  const jobs = [detach && "jobs", waits && "waits >60s"].filter(Boolean).join("/");
+  return [
+    detach ? "run_in_background, not nohup/&" : "background waits over 60s",
+    `${jobs}: run_in_background${detach ? ", no &" : ""}`,
+  ];
+}
+
+/** The forms of a background suite: the CI watcher when deployed, and fail-fast flags. */
+function suiteForms(has, home) {
+  if (!has("background-suite-fail-fast")) return [];
+  const forms = [];
+  if (existsSync(join(home, CI_WATCHER))) {
+    const watcher = `bash ~/${CI_WATCHER} PR --repo OWNER/REPO`;
+    forms.push([`CI wait: ${watcher} (background, timeout 2700000)`, `CI: ${watcher}`]);
+  }
+  forms.push(["background tests add --bail=50/--maxfail=50", "--bail=50/--maxfail=50"]);
+  return forms;
+}
+
+/** The allowed forms of the installed guards, each as [full, short]. */
+function preflightForms(has, cwd, path, home) {
+  const hostedTests = has("block-local-tests") && testsRunOnHostedCi(cwd);
+  const destructive = has("no-destructive-commands") || has("bash-hooks");
+  return [
+    hasHeavyRun(has, path) && ["heavy-run for Cargo tests/builds", "heavy-run <cmd>"],
+    hostedTests && ["push for CI tests", "no local tests; push"],
+    backgroundForm(has),
+    has("no-git-add-all") && ["git add <files>", "git add <files>, no -A"],
+    ...suiteForms(has, home),
+    destructive && ["check git status and diff; ask before destructive Git", "ask before destructive Git"],
+  ].filter(Boolean);
+}
+
 /** Shell preflight advice for the installed guards. */
 function shellPreflight(cwd, path = "", home = homedir(), startup = false) {
   const settings = readSettings(join(home, ".claude", "settings.json"));
   const hooks = settings.disableAllHooks ? "" : JSON.stringify(settings.hooks ?? {});
-  const has = (id) => hooks.includes(id);
-  const forms = [];
-  const add = (full, short = full) => forms.push(startup ? short : full);
-  const heavy =
-    (has("require-heavy-run") || has("bash-hooks")) &&
-    path.split(delimiter).some((dir) => dir && existsSync(join(dir, "heavy-run")));
-  if (heavy) add("heavy-run for Cargo tests/builds", "heavy-run <cmd>");
-  if (has("block-local-tests") && testsRunOnHostedCi(cwd)) add("push for CI tests", "no local tests; push");
-  const detach = has("detached-start-needs-watch");
-  const waits = has("poll-loop-hint");
-  if (detach || waits) {
-    const jobs = [detach && "jobs", waits && "waits >60s"].filter(Boolean).join("/");
-    add(
-      detach ? "run_in_background, not nohup/&" : "background waits over 60s",
-      `${jobs}: run_in_background${detach ? ", no &" : ""}`,
-    );
+  const forms = preflightForms((id) => hooks.includes(id), cwd, path, home).map(([full, short]) =>
+    startup ? short : full,
+  );
+  if (!forms.length) return "";
+  if (startup) return `Use: ${forms.join("; ")}. Check cwd. Paths: fd, git ls-tree. Session scratch.`;
+  return `Shell preflight: Check cwd and input paths. Use session scratch. ${forms.join("; ")}.`;
+}
+
+/** The startup brief: the guard forms first, then as many report lines as fit 320 characters. */
+function startupBrief(report, preflight, lines) {
+  let preview = preflight;
+  const all = report.blocked > 0 ? [`Blocked: ${report.blocked}`, ...lines] : lines;
+  for (const line of all) {
+    const next = preview ? `${preview}\n${line}` : line;
+    if ([...next].length > 320) break;
+    preview = next;
   }
-  if (has("no-git-add-all")) add("git add <files>", "git add <files>, no -A");
-  if (has("background-suite-fail-fast")) {
-    if (existsSync(join(home, CI_WATCHER))) {
-      const watcher = `bash ~/${CI_WATCHER} PR --repo OWNER/REPO`;
-      add(`CI wait: ${watcher} (background, timeout 2700000)`, `CI: ${watcher}`);
-    }
-    add("background tests add --bail=50/--maxfail=50", "--bail=50/--maxfail=50");
-  }
-  if (has("no-destructive-commands") || has("bash-hooks")) {
-    add("check git status and diff; ask before destructive Git", "ask before destructive Git");
-  }
-  if (startup && forms.length) return `Use: ${forms.join("; ")}. Check cwd. Paths: fd, git ls-tree. Session scratch.`;
-  return forms.length ? `Shell preflight: Check cwd and input paths. Use session scratch. ${forms.join("; ")}.` : "";
+  return preview;
+}
+
+/** The blocked count and the guard forms share one line. */
+function blockedBriefLine(report, preflight) {
+  if (!(report.blocked > 0)) return preflight;
+  const top = report.blockedKeys[0];
+  const blocked = `Blocked calls: ${report.blocked} never ran (top: ${top.key} ${top.count}x).`;
+  return preflight ? `${blocked} ${preflight}` : blocked;
 }
 
 /** At most five lines at session start. Without log rows, show only installed-guard guidance. */
 export function buildBrief(opts, ctx = {}) {
   const report = buildReport({ ...opts, days: 7, all: false }, ctx);
-  const preflight = shellPreflight(opts.cwd || ctx.cwd || process.cwd(), ctx.path ?? process.env.PATH, ctx.home, opts.startup);
+  const preflight = shellPreflight(
+    opts.cwd || ctx.cwd || process.cwd(),
+    ctx.path ?? process.env.PATH,
+    ctx.home,
+    opts.startup,
+  );
   if (report.keys.length === 0 && !report.attempts) return preflight;
   const top = report.topKeys
     .slice(0, 3)
@@ -636,21 +741,9 @@ export function buildBrief(opts, ctx = {}) {
     `Top steps: ${top.join(" · ")}.`,
   ];
   if (slow) lines.push(`Slowest single step: ${slow.key} ${formatMs(slow.ms)}.`);
-  if (opts.startup) {
-    let preview = preflight;
-    if (report.blocked > 0) lines.unshift(`Blocked: ${report.blocked}`);
-    for (const line of lines) {
-      const next = preview ? `${preview}\n${line}` : line;
-      if ([...next].length > 320) break;
-      preview = next;
-    }
-    return preview;
-  }
-  if (report.blocked > 0) {
-    const top = report.blockedKeys[0];
-    const blocked = `Blocked calls: ${report.blocked} never ran (top: ${top.key} ${top.count}x).`;
-    lines.push(preflight ? `${blocked} ${preflight}` : blocked);
-  } else if (preflight) lines.push(preflight);
+  if (opts.startup) return startupBrief(report, preflight, lines);
+  const guard = blockedBriefLine(report, preflight);
+  if (guard) lines.push(guard);
   // Keys are sorted by total time, so the first repeat that costs a minute is the best target.
   const candidate = report.keys.find((k) => k.count >= 3 && k.sumMs >= 60_000);
   if (candidate) {
@@ -705,6 +798,43 @@ function readFrom(file, offset) {
   }
 }
 
+/** The saved statusline cache; `changed` is true when there is none yet to keep. */
+function loadStatuslineCache(cacheFile) {
+  const fresh = { version: STATUSLINE_CACHE_VERSION, files: {}, toolMs: 0, slowKey: null, slowMs: 0 };
+  try {
+    const saved = JSON.parse(readFileSync(cacheFile, "utf8"));
+    if (saved?.version === STATUSLINE_CACHE_VERSION) return { cache: { ...fresh, ...saved }, changed: false };
+  } catch {
+    // First refresh for this session.
+  }
+  return { cache: fresh, changed: true };
+}
+
+function addSessionRow(cache, row) {
+  if (!isToolRow(row) || isLongCall(row) || isBackground(row)) return;
+  if (isMainThread(row)) cache.toolMs += row.ms;
+  if (row.ms > cache.slowMs) {
+    cache.slowMs = row.ms;
+    cache.slowKey = row.key;
+  }
+}
+
+/** Add one month file's new whole lines to the cache. True when the offset moved. */
+function readNewRows(cache, file, sid) {
+  const name = basename(file);
+  let from = cache.files[name] ?? 0;
+  const size = statSync(file).size;
+  if (size < from) from = 0;
+  else if (size === from) return false;
+  const bytes = readFrom(file, from);
+  // Only consume whole lines; a half-written row waits for the next refresh.
+  const cut = bytes.lastIndexOf(0x0a) + 1;
+  for (const row of sessionRowsFromText(bytes.subarray(0, cut), sid)) addSessionRow(cache, row);
+  const moved = cache.files[name] !== from + cut;
+  cache.files[name] = from + cut;
+  return moved;
+}
+
 /** Session tool time and slowest step, read incrementally via a cache. */
 export function sessionStats(sid, { dir = perfDir(), nowMs = Date.now() } = {}) {
   const safeSid = String(sid).replace(/[^A-Za-z0-9_-]/g, "");
@@ -712,46 +842,20 @@ export function sessionStats(sid, { dir = perfDir(), nowMs = Date.now() } = {}) 
   if (!safeSid || !existsSync(dir)) return empty;
   const cacheDir = join(dir, ".cache");
   const cacheFile = join(cacheDir, `statusline-${safeSid}.json`);
-  let cache = { version: STATUSLINE_CACHE_VERSION, files: {}, toolMs: 0, slowKey: null, slowMs: 0 };
   // Rewriting an unchanged cache on every refresh costs a disk write that can stall under load.
-  let changed = true;
-  try {
-    const saved = JSON.parse(readFileSync(cacheFile, "utf8"));
-    if (saved?.version === STATUSLINE_CACHE_VERSION) {
-      cache = { ...cache, ...saved };
-      changed = false;
-    }
-  } catch {
-    // First refresh for this session.
-  }
+  let { cache, changed } = loadStatuslineCache(cacheFile);
   for (const file of monthFilesSince(dir, nowMs - 31 * DAY_MS, nowMs)) {
-    const name = basename(file);
-    let from = cache.files[name] ?? 0;
-    const size = statSync(file).size;
-    if (size < from) from = 0;
-    else if (size === from) continue;
-    const bytes = readFrom(file, from);
-    // Only consume whole lines; a half-written row waits for the next refresh.
-    const cut = bytes.lastIndexOf(0x0a) + 1;
-    for (const row of sessionRowsFromText(bytes.subarray(0, cut), safeSid)) {
-      if (!isToolRow(row) || isLongCall(row) || isBackground(row)) continue;
-      if (isMainThread(row)) cache.toolMs += row.ms;
-      if (row.ms > cache.slowMs) {
-        cache.slowMs = row.ms;
-        cache.slowKey = row.key;
-      }
-    }
-    if (cache.files[name] !== from + cut) changed = true;
-    cache.files[name] = from + cut;
+    if (readNewRows(cache, file, safeSid)) changed = true;
   }
-  if (!changed) return { toolMs: cache.toolMs, slowKey: cache.slowKey, slowMs: cache.slowMs };
+  const stats = { toolMs: cache.toolMs, slowKey: cache.slowKey, slowMs: cache.slowMs };
+  if (!changed) return stats;
   try {
     mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
     writeFileSync(cacheFile, JSON.stringify(cache), { mode: 0o600 });
   } catch {
     // A read-only state dir only costs speed.
   }
-  return { toolMs: cache.toolMs, slowKey: cache.slowKey, slowMs: cache.slowMs };
+  return stats;
 }
 
 export function formatStatusline(input, stats) {
@@ -815,12 +919,46 @@ function readSettings(path) {
   }
 }
 
-/** Every word of a hook command that names a file: quotes stripped, ~ and $HOME expanded. */
+/** Shell characters that can sit against a path with no space. */
+const SHELL_PUNCTUATION = /[;()&<>|`]+/;
+
+/** A command word as a path: quotes stripped, ~ and $HOME expanded. */
+const asPath = (word, home) => word.replace(/^["']|["']$/g, "").replace(/^(~|\$HOME|\$\{HOME\})(?=\/)/, home);
+
+const SCRIPT_EXTENSION = /\.(sh|mjs|js|py)$/;
+
+const namesScript = (word) => SCRIPT_EXTENSION.test(word) || (word.includes("/") && fileDigest(word) !== "missing");
+
+/** A quoted string, or a redirection operator with its target. */
+const QUOTED_OR_REDIRECT = /(["'])((?:\\.|(?!\1)[^\\])*)\1|(?:&|\d*)(>>?[|&]?|<)\s*("[^"]*"|'[^']*'|[^\s;()&<>|`"']+)/g;
+
+/**
+ * The command without its redirection targets: a log that grows is no guard.
+ * A script fed on stdin (`bash < guard.sh`) stays. Quoted text is stripped
+ * inside its own quotes, so a quoted `>` never takes a word outside them.
+ */
+function withoutRedirects(command) {
+  return command.replace(QUOTED_OR_REDIRECT, (_match, quote, body, operator, target) => {
+    if (quote) return `${quote}${withoutRedirects(body)}${quote}`;
+    return operator === "<" && SCRIPT_EXTENSION.test(target.replace(/["']$/, "")) ? ` ${target} ` : " ";
+  });
+}
+
+/**
+ * Every script a hook command names. A word with shell punctuation that is not
+ * itself a file is read as its parts. Redirection targets are not scripts.
+ */
 function scriptPaths(command, home) {
-  return command
+  return withoutRedirects(command)
     .split(/\s+/)
-    .map((word) => word.replace(/^["']|["']$/g, "").replace(/^(~|\$HOME|\$\{HOME\})(?=\/)/, home))
-    .filter((word) => /\.(sh|mjs|js|py)$/.test(word) || (word.includes("/") && fileDigest(word) !== "missing"));
+    .flatMap((word) => {
+      const whole = asPath(word, home);
+      if (!SHELL_PUNCTUATION.test(word) || fileDigest(whole) !== "missing") return namesScript(whole) ? [whole] : [];
+      return word
+        .split(SHELL_PUNCTUATION)
+        .map((part) => asPath(part, home))
+        .filter(namesScript);
+    });
 }
 
 /** JSON with sorted keys, so field order never changes the hash. */
@@ -895,10 +1033,10 @@ export function blockedPctCommand(opts, write, warn, ctx = {}, env = process.env
     warn("Refused: the guard list changed since the hash was frozen. No number printed.");
     return 3;
   }
-  const full = buildReport(opts, ctx);
-  const cutoff = (ctx.nowMs ?? Date.now()) - IN_FLIGHT_MS;
-  const blocked = (full.mainBlockedTs ?? []).filter((ts) => !(ts > cutoff)).length;
-  const report = { calls: full.mainRanCalls ?? full.calls, blocked };
+  // A young attempt may still run; a denied one is final (see countBlocked).
+  const runningSince = (ctx.nowMs ?? Date.now()) - IN_FLIGHT_MS;
+  const full = buildReport(opts, ctx, { runningSince });
+  const report = { calls: full.mainRanCalls, blocked: full.blocked };
   const pct = blockedPct(report);
   if (pct === null) {
     warn("No tool calls in scope. No number printed.");
@@ -917,64 +1055,81 @@ const USAGE = `Usage: agent-perf.mjs <command> [options]
   statusline              (reads Claude Code status-line JSON on stdin)
   turn --session ID [--stopped] [--json]`;
 
+const writeOut = (line) => process.stdout.write(`${line}\n`);
+const writeErr = (line) => process.stderr.write(`${line}\n`);
+
+function reportCommand(opts) {
+  if (opts.printGuardsHash) {
+    writeOut(guardsHash());
+    return 0;
+  }
+  if (opts.blockedPct) return blockedPctCommand(opts, writeOut, writeErr);
+  const report = buildReport(opts);
+  writeOut(opts.json ? JSON.stringify(report, null, 2) : formatReport(report));
+  return 0;
+}
+
+function briefCommand(opts) {
+  const brief = buildBrief(opts);
+  if (brief) writeOut(brief);
+  return 0;
+}
+
+/** Claude Code's status-line JSON from stdin; an empty object when it does not parse. */
+function statuslineInput() {
+  try {
+    return JSON.parse(readStdin() || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function statuslineCommand() {
+  const input = statuslineInput();
+  let stats = { toolMs: 0, slowKey: null, slowMs: 0 };
+  try {
+    if (input.session_id) stats = sessionStats(input.session_id);
+  } catch {
+    // The status line must always print something.
+  }
+  writeOut(formatStatusline(input, stats));
+  return 0;
+}
+
+function turnCommand(opts) {
+  if (!opts.session) {
+    writeErr("turn needs --session ID");
+    return 2;
+  }
+  const turn = buildTurn(opts.session, { stopped: opts.stopped === true });
+  if (opts.json) {
+    writeOut(JSON.stringify(turn));
+    return 0;
+  }
+  const steps = turn.slowest.map((s) => `${s.key} ${formatMs(s.ms)}`).join(", ") || "none";
+  writeOut(`This turn: ${formatMs(turn.toolMs)} of tool time over ${turn.calls} calls. Slowest: ${steps}.`);
+  return 0;
+}
+
+const COMMANDS = new Map([
+  ["report", reportCommand],
+  ["brief", briefCommand],
+  ["statusline", statuslineCommand],
+  ["turn", turnCommand],
+]);
+
 export function main(argv = process.argv.slice(2)) {
   const opts = parseArgs(argv);
   const command = opts._[0];
-  if (command === "report" && opts.printGuardsHash) {
-    process.stdout.write(`${guardsHash()}\n`);
-    return 0;
+  // Else `--days --blocked-pct` reads the next flag as the value and prints a full report.
+  if (argv.some((arg, i) => arg === "--days" && (argv[i + 1] ?? "--").startsWith("--"))) {
+    writeErr("--days needs a value");
+    return 2;
   }
-  if (command === "report" && opts.blockedPct) {
-    return blockedPctCommand(
-      opts,
-      (line) => process.stdout.write(`${line}\n`),
-      (line) => process.stderr.write(`${line}\n`),
-    );
-  }
-  if (command === "report") {
-    const report = buildReport(opts);
-    process.stdout.write(`${opts.json ? JSON.stringify(report, null, 2) : formatReport(report)}\n`);
-    return 0;
-  }
-  if (command === "brief") {
-    const brief = buildBrief(opts);
-    if (brief) process.stdout.write(`${brief}\n`);
-    return 0;
-  }
-  if (command === "statusline") {
-    let input = {};
-    try {
-      input = JSON.parse(readStdin() || "{}");
-    } catch {
-      input = {};
-    }
-    let stats = { toolMs: 0, slowKey: null, slowMs: 0 };
-    try {
-      if (input.session_id) stats = sessionStats(input.session_id);
-    } catch {
-      // The status line must always print something.
-    }
-    process.stdout.write(`${formatStatusline(input, stats)}\n`);
-    return 0;
-  }
-  if (command === "turn") {
-    if (!opts.session) {
-      process.stderr.write("turn needs --session ID\n");
-      return 2;
-    }
-    const turn = buildTurn(opts.session, { stopped: opts.stopped === true });
-    if (opts.json) {
-      process.stdout.write(`${JSON.stringify(turn)}\n`);
-    } else {
-      const steps = turn.slowest.map((s) => `${s.key} ${formatMs(s.ms)}`).join(", ") || "none";
-      process.stdout.write(
-        `This turn: ${formatMs(turn.toolMs)} of tool time over ${turn.calls} calls. Slowest: ${steps}.\n`,
-      );
-    }
-    return 0;
-  }
-  process.stderr.write(`${USAGE}\n`);
-  return command === undefined || command === "help" || command === "--help" ? 0 : 2;
+  const run = COMMANDS.get(command);
+  if (run) return run(opts);
+  writeErr(USAGE);
+  return command === "help" || command === "--help" ? 0 : 2;
 }
 
 function isEntryPoint() {

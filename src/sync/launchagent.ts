@@ -4,6 +4,7 @@ import { userInfo } from "node:os";
 import { basename, dirname } from "node:path";
 import chalk from "chalk";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
+import { errorMessage } from "../core/errors.js";
 import { launchdTargetsThisHome, runLaunchctl } from "../core/launchctl.js";
 import { logSkipped } from "../core/logger.js";
 import {
@@ -165,13 +166,27 @@ function reloadLaunchAgentPlist(plistPath: string): boolean {
   return !launchdTargetsThisHome() || launchctlSucceeds(["print", `gui/${userInfo().uid}/${label}`]);
 }
 
+/** Write a plist and reload its job. Returns why it failed, so one bad plist never stops the others. */
+function rewritePlist(plistPath: string, content: string): string | undefined {
+  try {
+    writeFileAtomicSync(plistPath, content, "utf-8");
+  } catch (e) {
+    return `not rewritten: ${errorMessage(e)}`;
+  }
+  if (reloadLaunchAgentPlist(plistPath)) return undefined;
+  return `rewritten, but the job did not load. Run: launchctl load "${plistPath}"`;
+}
+
 /**
  * Update every com.agentbrew.* LaunchAgent whose PATH lacks the required
  * node + dotfiles/bin prefixes or that sets no locale. Skips
  * com.agentbrew.check — installLaunchAgent rewrites that plist wholesale.
  */
-export async function repairAgentbrewLaunchAgentPaths(): Promise<{ repaired: number; failed: string[] }> {
-  const failed: string[] = [];
+export async function repairAgentbrewLaunchAgentPaths(): Promise<{
+  repaired: number;
+  failed: { plist: string; reason: string }[];
+}> {
+  const failed: { plist: string; reason: string }[] = [];
   if (process.platform !== "darwin") return { repaired: 0, failed };
 
   const home = expandHome("~");
@@ -198,9 +213,9 @@ export async function repairAgentbrewLaunchAgentPaths(): Promise<{ repaired: num
     const updated = ensurePlistLocale(withPath);
     if (updated === content) continue;
 
-    writeFileAtomicSync(plistPath, updated, "utf-8");
-    if (!reloadLaunchAgentPlist(plistPath)) {
-      failed.push(plistPath);
+    const reason = rewritePlist(plistPath, updated);
+    if (reason) {
+      failed.push({ plist: plistPath, reason });
       continue;
     }
     repaired++;

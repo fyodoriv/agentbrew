@@ -234,10 +234,10 @@ async function runFix(started: number): Promise<void> {
       try {
         // The check job itself only when the user wants it; the other agentbrew jobs always.
         if (!autoRepairOptedOut(state)) await installLaunchAgent();
-        unloaded = (await repairAgentbrewLaunchAgentPaths()).failed;
-        for (const plist of unloaded) {
-          const message = `${plist}: rewritten, but the job did not load. Run: launchctl load "${plist}"`;
-          repairErrors.add(new SyncError("launchagent", message));
+        const { failed } = await repairAgentbrewLaunchAgentPaths();
+        unloaded = failed.map((f) => f.plist);
+        for (const { plist, reason } of failed) {
+          repairErrors.add(new SyncError("launchagent", `${plist}: ${reason}`));
         }
       } catch (e) {
         logSkipped("repair/installLaunchAgent", e);

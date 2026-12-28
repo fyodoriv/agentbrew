@@ -12,6 +12,9 @@
 #    symlinked node_modules breaks src/cli.test.ts.
 # 3. Otherwise run `npm ci --prefer-offline --no-audit --no-fund`.
 #
+# An install whose version comparison did not finish leaves a "pending" mark,
+# node_modules/.worktree-deps-pending.json, so the next run only compares.
+#
 # Usage: run from the checkout or worktree root.
 #   bash scripts/worktree-deps.sh [main-checkout]
 # The main checkout defaults to the first entry of `git worktree list`.
@@ -26,6 +29,9 @@ npm_bin="${WORKTREE_DEPS_NPM:-npm}"
 python_bin="${WORKTREE_DEPS_PYTHON:-python3}"
 target="$PWD"
 stamp="$target/node_modules/.worktree-deps-lock.json"
+pending="$target/node_modules/.worktree-deps-pending.json"
+# What a comparison timeout means at the current step.
+on_timeout="retry this script, no reinstall needed"
 main="${1:-}"
 if [[ -z "$main" ]]; then
   main="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
@@ -36,22 +42,36 @@ verified_versions() {
   local status=0
   node "$script_dir/check-locked-dependencies.mjs" "$1" "$npm_bin" "${@:2}" || status=$?
   if ((status == 75)); then
-    echo "worktree-deps: npm comparison timed out; retry this script, no reinstall needed" >&2
+    echo "worktree-deps: npm comparison timed out; $on_timeout" >&2
     exit 75
   fi
   return "$status"
 }
 
 publish_verified_stamp() {
+  # A timeout exits inside the comparison and leaves this mark for the next run.
+  if [[ -d "$target/node_modules" && ! -L "$target/node_modules" ]]; then
+    rm -f "$pending"
+    cp "$target/package-lock.json" "$pending"
+  fi
+  on_timeout="the install is kept; retry this script: it only compares, no reinstall"
   if ! verified_versions "$target" --publish-worktree-stamp; then
+    rm -f "$pending"
     echo "worktree-deps: could not qualify this install; check the reason above and run npm ci" >&2
     exit 1
   fi
+  rm -f "$pending"
 }
 
 npm_ci() {
   echo "worktree-deps: $1; running npm ci"
+  local before
+  before="$(cksum <"$target/package-lock.json")"
   "$npm_bin" ci --prefer-offline --no-audit --no-fund
+  if [[ "$(cksum <"$target/package-lock.json")" != "$before" ]]; then
+    echo "worktree-deps: npm ci changed package-lock.json; check git diff before you keep it" >&2
+    exit 1
+  fi
   publish_verified_stamp
 }
 
@@ -66,17 +86,36 @@ if [[ ! -f "$target/package-lock.json" ]]; then
   echo "worktree-deps: no package-lock.json in $target" >&2
   exit 1
 fi
+# `npm ci` through a linked node_modules can empty another checkout's folder, so
+# remove the link (no trailing slash: never its content) before any mark is read.
+if [[ -L "$target/node_modules" ]]; then
+  echo "worktree-deps: node_modules is a symbolic link; removing the link to make a real folder here"
+  rm "$target/node_modules"
+fi
 if [[ -L "$stamp" || ( -e "$stamp" && ! -f "$stamp" ) ]]; then
   echo "worktree-deps: the readiness stamp is not a regular file" >&2
   exit 1
 fi
 if [[ -d "$target/node_modules" ]] && cmp -s "$target/package-lock.json" "$stamp"; then
+  # A timeout exits inside the comparison and keeps the pending mark.
   if ! verified_versions "$target"; then
+    rm -f "$pending"
     echo "worktree-deps: stamped dependencies differ from the lock; run npm ci" >&2
     exit 1
   fi
+  rm -f "$pending"
   echo "worktree-deps: node_modules already matches package-lock.json; nothing to do"
   exit 0
+fi
+if [[ -f "$pending" && ! -L "$pending" ]] && cmp -s "$target/package-lock.json" "$pending"; then
+  on_timeout="the install is kept; retry this script: it only compares, no reinstall"
+  if verified_versions "$target" --publish-worktree-stamp; then
+    rm -f "$pending"
+    echo "worktree-deps: compared the earlier install with package-lock.json; it matches"
+    exit 0
+  fi
+  rm -f "$pending"
+  echo "worktree-deps: the earlier install does not match package-lock.json; installing again"
 fi
 if [[ "$(cd "$main" && pwd -P)" == "$(pwd -P)" ]]; then
   npm_ci "this is the main checkout"
@@ -87,10 +126,17 @@ if [[ ! -d "$main/node_modules" ]]; then
   exit 0
 fi
 if ! cmp -s "$target/package-lock.json" "$main/package-lock.json"; then
+  edited=0
+  git -C "$target" diff --quiet HEAD -- package-lock.json 2>/dev/null || edited=$?
+  if ((edited == 1)); then
+    echo "worktree-deps: package-lock.json has uncommitted changes here (\`npm install\` can rewrite it)."
+    echo "worktree-deps: if you did not change dependencies, run \`git restore package-lock.json\`, then this script"
+  fi
   npm_ci "package-lock.json differs from the main checkout"
   exit 0
 fi
 
+on_timeout="nothing was installed here; retry this script"
 if ! verified_versions "$main"; then
   npm_ci "main checkout dependencies failed version verification"
   exit 0

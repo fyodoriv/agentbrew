@@ -566,9 +566,13 @@ A PR has no check runs for a short time after `gh pr create`. In PR mode the
 watcher counts `no checks reported` as pending for 600 seconds
 (`--no-checks-grace S` changes this). After that it counts it as a `gh` error
 and exits 3 after three in a row. `--timeout` still ends the wait.
-The first check can register before `CI` does. So after such a wait the watcher
-reports green only when the PR listed no new check for 60 seconds
-(`--checks-settle S` changes this).
+The watcher confirms green with two matching all-pass lists. A replacement
+job needs a fresh confirmation even if the count stays the same. If a read
+shows zero or one check, the watcher also waits for 60 seconds without a new
+check (`--checks-settle S` changes this). A failure still stops the default
+watch immediately. A PR that starts with multiple checks keeps the normal
+confirmation pause. GitHub can still register a check after confirmation.
+Use the required checks on the current head for merge decisions.
 
 Many watchers share one GitHub limit, so a watcher reads less while nothing
 changes. The pause starts at `--interval` (20 seconds) and doubles up to 120

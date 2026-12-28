@@ -493,12 +493,7 @@ echo 1000 >"$FIX/no-checks"
 run_case "no checks grace over" 3 "gh failed 3 times" "no checks reported" -- --no-checks-grace 0 1373
 [ "$(cat "$FIX/no-checks.n")" = 3 ] || { echo "FAIL no checks grace over: expected 3 reads"; FAIL=1; }
 
-# 17. --timeout still ends the wait inside the grace period.
-fresh nocheckstimeout
-echo 1000 >"$FIX/no-checks"
-run_case "no checks timeout" 124 "timed out" -- --no-checks-grace=600 --timeout 0 1373
-
-# 18. After that wait, one small green check is not the set: CI registers later.
+# 17. After that wait, one small green check is not the set: CI registers later.
 fresh latecheck
 echo 3 >"$FIX/no-checks"
 echo "[$(chk 'OSS Readiness' pass 21)]" >"$FIX/checks-1.json"
@@ -506,13 +501,13 @@ echo "[$(chk 'OSS Readiness' pass 21)]" >"$FIX/checks-2.json"
 echo "[$(chk 'OSS Readiness' pass 21),$(chk CI fail 22)]" >"$FIX/checks-3.json"
 run_case "late CI after wait" 1 "FAILED: CI" "!checks on PR 1373 passed" -- 1373
 
-# 19. The settle wait stays inside --timeout.
+# 18. The settle wait stays inside --timeout.
 fresh settletimeout
 echo 1 >"$FIX/no-checks"
 echo "[$(chk 'OSS Readiness' pass 21)]" >"$FIX/checks-1.json"
 run_case "settle timeout" 124 "timed out" "!checks on PR" -- --checks-settle=600 --timeout 1 1373
 
-# 20. Backoff and the hourly limit (#2765). This sleep advances the watcher's
+# 19. Backoff and the hourly limit (#2765). This sleep advances the watcher's
 #     SECONDS, so 30 unchanged minutes need no real waiting.
 cat >"$ROOT/clock.sh" <<'CLOCK'
 listener_up() {
@@ -525,6 +520,37 @@ CLOCK
 CLOCK_ENV="$ROOT/clock.sh"
 slept() { paste -sd, "$FIX/sleeps"; }
 total_slept() { awk '{ s += $1 } END { print s + 0 }' "$FIX/sleeps" 2>/dev/null || echo 0; }
+# 20. The timeout must allow enough empty polls to exhaust the error budget
+# if the watcher stops treating missing checks as pending.
+fresh nocheckstimeout
+echo 1000 >"$FIX/no-checks"
+run_case "no checks timeout" 124 "timed out" -- --no-checks-grace=600 --interval 20 --timeout 120 1373
+[ "$(cat "$FIX/no-checks.n")" -ge 4 ] && [ "$(total_slept)" -gt 0 ] ||
+  { echo "FAIL no checks timeout: expected a wait past three empty polls"; FAIL=1; }
+
+fresh earlycheck
+cp "$ROOT/latecheck"/checks-*.json "$FIX/"
+run_case "late CI without empty poll" 1 "FAILED: CI" "!checks on PR" -- --interval 20 1373
+[ "$(cat "$FIX/checks.n")" = 3 ] || { echo "FAIL late CI: expected exit on first red"; FAIL=1; }
+
+fresh lonegreen
+cp "$ROOT/latecheck/checks-1.json" "$FIX/"
+run_case "lone green settles" 0 "All 1 checks on PR" -- --interval 20 1373
+[ "$(slept)" = 20,40 ] || { echo "FAIL lone green: expected 60s, got $(slept)"; FAIL=1; }
+
+fresh complete
+cp "$ROOT/prgreen/checks-1.json" "$FIX/"
+echo "[$(chk verify pass 22),$(chk lint pass 21)]" >"$FIX/checks-2.json"
+run_case "complete list" 0 "All 2 checks on PR" -- --interval 20 1373
+echo "Complete PR time to green: $(total_slept)s"
+[ "$(slept)" = 20 ] || { echo "FAIL complete list: expected one 20s pause"; FAIL=1; }
+
+fresh replaced
+cp "$ROOT/prgreen/checks-1.json" "$FIX/"
+echo "[$(chk lint pass 21),$(chk verify pass 23)]" >"$FIX/checks-2.json"
+echo "[$(chk lint pass 21),$(chk verify fail 23)]" >"$FIX/checks-3.json"
+run_case "replacement needs confirmation" 1 "FAILED: verify" "!checks on PR" -- --interval 20 1373
+
 # The watcher's SECONDS also counts real time, and it takes that off its pauses
 # (#2786). So the total may be short by the real seconds of the run, 30 at most.
 # It may never be long.
@@ -710,15 +736,15 @@ CLOCK_ENV="$ROOT/clock-real.sh"
 fresh listendiesgreen
 echo fail >"$FIX/listen"
 touch "$FIX/slow-reads"
-echo "[$(chk lint pass 21)]" >"$FIX/checks-1.json"
-run_case "a dead listener during the green confirm" 0 "All 1 checks on PR 1373 passed." -- --interval 20 1373
+echo "[$(chk lint pass 21),$(chk verify pass 22)]" >"$FIX/checks-1.json"
+run_case "a dead listener during the green confirm" 0 "All 2 checks on PR 1373 passed." -- --interval 20 1373
 [ "$(total_slept)" = 20 ] || { echo "FAIL dead listener: $(total_slept)s between the all-pass reads, want 20"; FAIL=1; }
 
 fresh listennoisygreen
 echo event >"$FIX/listen"
 touch "$FIX/slow-reads"
-echo "[$(chk lint pass 21)]" >"$FIX/checks-1.json"
-run_case "an event during the green confirm" 0 "All 1 checks on PR 1373 passed." -- --interval 8 1373
+echo "[$(chk lint pass 21),$(chk verify pass 22)]" >"$FIX/checks-1.json"
+run_case "an event during the green confirm" 0 "All 2 checks on PR 1373 passed." -- --interval 8 1373
 [ "$(total_slept)" = 8 ] || { echo "FAIL noisy listener: $(total_slept)s between the all-pass reads, want 8"; FAIL=1; }
 listener_gone "noisy green"
 CLOCK_ENV="$ROOT/clock.sh"
@@ -983,7 +1009,7 @@ sleep() {
 }
 CLOCK
 CLOCK_ENV="$FIX/clock"
-run_case "peer read inside the green pause" 1 "FAILED: late-required" "!checks on PR" -- --interval 20 1373
+run_case "peer read inside the green pause" 1 "FAILED: late-required" "!checks on PR" -- --checks-settle 0 --interval 20 1373
 CLOCK_ENV=
 [ "$(cat "$FIX/checks.n")" = 2 ] || { echo "FAIL peer green: no confirming read after the pause"; FAIL=1; }
 

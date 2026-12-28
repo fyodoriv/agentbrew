@@ -26,7 +26,9 @@ describe("watch-issues second review (#1549)", () => {
   it("stops on a missing base, a failed diff and an empty diff", () => {
     const block = /```sh\n(# review-input:[\s\S]*?)\n```/.exec(read("references", "second-review.md"))?.[1] ?? "";
     const dir = mkdtempSync(join(tmpdir(), "review-input-"));
-    const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+    // A Git hook sets GIT_DIR: without this filter the commits below could go to the caller's repository.
+    const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+    const env = { ...clean, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
     const git = (...args: string[]) =>
       execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir, env });
     const run = () => spawnSync("bash", ["-c", block], { cwd: dir, env, encoding: "utf-8" });

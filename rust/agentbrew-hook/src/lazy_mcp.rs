@@ -88,6 +88,11 @@ impl Relay<'_> {
                     }
                     writeln!(io::stdout(), "{line}")?;
                 }
+                // A stop during the start does not wait for the handshake.
+                Event::Close if process::stopped() => {
+                    server.terminate();
+                    break;
+                }
                 Event::Close => self.closing.set(true),
                 Event::End => break,
             }

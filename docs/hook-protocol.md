@@ -2441,7 +2441,7 @@ and arguments, including the package version. If the cache is unavailable,
 the starter runs the server without caching.
 With `--npm-bin <name>` before the command, the starter resolves the pinned
 package and launches its executable directly. If lookup fails or takes
-more than three seconds, the starter uses the original command.
+more than 30 seconds, the starter uses the original command.
 
 On a hit, the starter answers initialization, ping and tool discovery.
 Notifications alone leave the server idle.
@@ -2450,6 +2450,7 @@ checks the tool list. A change triggers `notifications/tools/list_changed`.
 On input closure, termination or loss of the client process, the starter
 closes the server input and drains replies. After three seconds it sends
 SIGTERM to the server group. After another second it sends SIGKILL if needed.
+On termination or client loss during a server start, it sends SIGTERM at once.
 
 `agentbrew-hook run <id>` first asks the hook's [native front](#native-fronts)
 for a verdict. A front gives only the cheap allow and bypass verdicts, and

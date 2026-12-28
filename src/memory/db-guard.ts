@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmdirSync, rmSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -52,14 +53,25 @@ function storeIdentity(home: string): string | undefined {
 }
 
 /** An upgrade receipt is valid only for this SQLite file and this package pin. */
-export function memoryUpgradeRecorded(home = homedir()): boolean {
+export function memoryUpgradeRecorded(home = homedir(), pin: string = MEMORY_PINNED_SPEC): boolean {
   try {
     const identity = storeIdentity(home);
     const receipt = JSON.parse(readFileSync(upgradeMarkerPath(home), "utf8"));
-    return identity !== undefined && receipt.store === identity && receipt.pin === MEMORY_PINNED_SPEC;
+    return identity !== undefined && receipt.store === identity && receipt.pin === pin;
   } catch {
     return false;
   }
+}
+
+/** An older pin may open the store unless a receipt says that another pin or file was upgraded (#3062). */
+export function olderMemoryPinBlockReason(home: string, pin: string): string | undefined {
+  try {
+    if (!lstatSync(upgradeMarkerPath(home), { throwIfNoEntry: false })) return undefined;
+    if (!lstatSync(defaultMemoryDbPath(home), { throwIfNoEntry: false })) return undefined;
+  } catch {
+    return MEMORY_UPGRADE_REQUIRED;
+  }
+  return memoryUpgradeRecorded(home, pin) ? undefined : MEMORY_UPGRADE_REQUIRED;
 }
 
 export function recordMemoryUpgrade(home: string): void {
@@ -94,7 +106,7 @@ export function memoryUpgradeStartAuthorized(home: string): boolean {
       Number.isSafeInteger(receipt.pid) &&
       receipt.pid > 0 &&
       readlinkSync(memoryDbLockPath(home)) === String(receipt.pid) &&
-      processExists(receipt.pid)
+      lockHolderAlive(memoryDbLockPath(home), receipt.pid)
     );
   } catch {
     return false;
@@ -129,9 +141,32 @@ export function processExists(pid: number): boolean {
   }
 }
 
+/** Room for a clock step between the start of the holder and its lock. */
+const LOCK_START_SLACK_MS = 10_000;
+
+/** When a process started, from its `[[dd-]hh:]mm:ss` age; undefined when `ps` cannot say. */
+function processStartMs(pid: number): number | undefined {
+  const result = spawnSync("/bin/ps", ["-o", "etime=", "-p", String(pid)], { encoding: "utf8", timeout: 5_000 });
+  const age = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/u.exec(result.stdout?.trim() ?? "");
+  if (!age) return undefined;
+  const [days = 0, hours = 0, minutes = 0, seconds = 0] = age.slice(1).map((part) => Number(part ?? 0));
+  return Date.now() - (((days * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000;
+}
+
+/**
+ * The link's own time says when the holder took the lock. A process that started
+ * later only reuses its number, for example after a power loss (#3062).
+ */
+function lockHolderAlive(path: string, holder: number): boolean {
+  if (!processExists(holder)) return false;
+  const taken = lstatSync(path, { throwIfNoEntry: false })?.mtimeMs;
+  const started = processStartMs(holder);
+  return taken === undefined || started === undefined || started <= taken + LOCK_START_SLACK_MS;
+}
+
 /** Serialize stale-lock removal and recheck the PID before removing the link. */
 function recoverMemoryDbLock(path: string, holder: number): boolean {
-  if (processExists(holder)) return false;
+  if (lockHolderAlive(path, holder)) return false;
   const recovery = `${path}.recovery`;
   try {
     mkdirSync(recovery);
@@ -152,8 +187,8 @@ function recoverMemoryDbLock(path: string, holder: number): boolean {
 /**
  * Take the database lock: a symlink whose target is the holder's process ID, so
  * creating it is atomic. Returns the release function, or undefined when another
- * live process holds it. The same process may take it again. A dead holder's
- * lock is replaced.
+ * live process holds it. The same process may take it again. The lock of a dead
+ * holder, or of a reused process number, is replaced.
  */
 export function acquireMemoryDbLock(home = homedir()): (() => void) | undefined {
   return acquireDbLockPath(memoryDbLockPath(home));
@@ -179,6 +214,11 @@ export function acquireMemoryUpgradeLocks(home = homedir()): (() => void) | unde
   }
 }
 
+/** Its own number on an older link is an earlier process, so the age counts too. */
+function holdsOwnLock(path: string, holder: number): boolean {
+  return holder === process.pid && lockHolderAlive(path, holder);
+}
+
 function acquireDbLockPath(path: string): (() => void) | undefined {
   mkdirSync(dirname(path), { recursive: true });
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -196,7 +236,7 @@ function acquireDbLockPath(path: string): (() => void) | undefined {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
       throw error;
     }
-    if (holder === process.pid) return () => {};
+    if (holdsOwnLock(path, holder)) return () => {};
     if (!recoverMemoryDbLock(path, holder)) return undefined;
   }
   return undefined;

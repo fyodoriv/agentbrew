@@ -132,6 +132,20 @@ An upgrade waits while a Codex memory entry has unmatched rules. For a custom en
 add the corresponding rules using the table. Restart Codex and run `agentbrew memory upgrade` again.
 [Codex configuration reference](https://developers.openai.com/codex/config-reference)
 
+### The job after an update or a reboot
+
+- `sync`, `memory fix` and `memory upgrade` rewrite agentbrew's own job when
+  Node or agentbrew moved. The job must have the shape
+  `<path>/node <path>/dist/cli.js memory serve-managed --`, then the `uvx`
+  that agentbrew uses now. Any other program is refused.
+- `memory serve-managed` also starts the argument lists and pins of earlier
+  releases. An older pin does not start on a store whose upgrade marker names
+  another pin.
+- A database lock does not keep a reused process number: a process that
+  started more than 10 seconds after the lock was made is not its holder.
+- The `memory` CLI is the pinned service. A `memory` program on `PATH` is not
+  used. Set `AGENTBREW_MEMORY_BIN` to use another one.
+
 Run `agentbrew memory upgrade` with the stand-alone memory clients closed.
 Upgrade and rollback hold the lock beside the database and the legacy lock
 in the current state folder.
@@ -275,7 +289,8 @@ read. If one does, the command exits 1 and nothing changes. If another writer ho
 for more than 10 s, the command exits 1 with `memory database is busy; nothing
 changed; backup kept at <path>; retry`. Upstream has no tool to edit metadata for many records, so this is a
 direct database update inside the protected-backup path. Daily backup rotation
-keeps only the newest few, so copy the repair backup if you want to keep it.
+keeps the newest few (and older copies with more active rows), so copy the repair
+backup if you want to keep it.
 
 The scan covers every memory type. Upstream's profile reads only some types,
 so a record of another type is listed even when it cannot fail the profile.

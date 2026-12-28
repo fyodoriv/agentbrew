@@ -84,6 +84,12 @@ expect "block exits 2" "$RC" 2
 expect "block message" "$ERR" "[hook block-b] no way — use the other tool"
 [ ! -e "$D/ran.txt" ] || fail "a check after a block ran"
 
+# 2b. Answers printed before a block reach the agent too: it reads no JSON on exit 2.
+run "$EVENT" ctx-a ctx-b perm-allow block-b early-exit
+expect "block after answers exits 2" "$RC" 2
+expect "block message, then earlier answers" "$ERR" "$(printf '[hook block-b] no way — use the other tool\nnote A\nnote B')"
+expect "nothing on stdout with a block" "$OUT" ""
+
 # 3. A crash (exit 1) is not a block: the run goes on and the error shows. With nothing to print the code is kept.
 rm -f "$D/ran.txt"
 run "$EVENT" fail-1 early-exit

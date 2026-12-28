@@ -168,7 +168,7 @@ run_hook "$(bash_payload "GH_TOKEN=$TOKEN env -u UNUSED time /fixture/private/bi
 check "nested heavy-run preserves safe key" "$(last_row | jq -e '.key=="npm run verify"' >/dev/null && echo 0 || echo 1)"
 check "wrapped secret and raw path absent" "$(grep -Eq "$TOKEN|/fixture/private|payload.txt" <<<"$(last_row)" && echo 1 || echo 0)"
 run_hook "$(bash_payload "not-heavy-run npm run verify")" >/dev/null
-check "lookalike wrapper is not stripped" "$(last_row | jq -e '.key=="not-heavy-run npm"' >/dev/null && echo 0 || echo 1)"
+check "lookalike wrapper is not stripped" "$(last_row | jq -e '.key=="not-heavy-run <arg>"' >/dev/null && echo 0 || echo 1)"
 
 # A lint key should only include time from a direct lint call.
 lint_key() {
@@ -186,6 +186,41 @@ lint_key "npx biome check heavy-run" "npx biome"
 lint_key "heavy-run --status" "heavy-run --status"
 lint_key "npm run lint:changed && sleep 1" "compound npm run lint:changed"
 lint_key "for f in src; do npx biome check src; done" "for npx biome"
+
+# A second word stays only when it is a known subcommand or a plain long flag.
+# "zzword" stands for free text: no row may keep it.
+key_is() {
+  run_hook "$(bash_payload "$1")" >/dev/null
+  check "$1 → $2 (got $(last_row | jq -r .key))" "$(last_row | jq -e --arg key "$2" '.key==$key' >/dev/null && echo 0 || echo 1)"
+}
+key_is "echo zzword" "echo <arg>"
+key_is "echo --zzword" "echo <arg>"
+key_is "printf zzword\\n" "printf <arg>"
+key_is "say build" "say <arg>"
+key_is "echo run zzword" "echo <arg>"
+key_is "curl -uzzword:zzpass example.com" "curl <arg>"
+key_is "mysql -pzzword" "mysql <arg>"
+key_is "grep zzword notes.txt" "grep <arg>"
+key_is "git zzword" "git <arg>"
+key_is "git --zzword=value" "git <arg>"
+key_is "ssh zzword@host" "ssh <arg>"
+key_is "open zzword.txt" "open <arg>"
+key_is "cargo run zzword" "cargo run <arg>"
+key_is "docker run zzword" "docker run <arg>"
+key_is "npm run zzword" "npm run <arg>"
+key_is "npm run test:zzword" "npm run <arg>"
+key_is "make zzword" "make <arg>"
+key_is "npm run lint:changed" "npm run lint:changed"
+key_is "gh pr view 12" "gh pr"
+key_is "gh run watch 12" "gh run watch"
+key_is "git commit -m zzword" "git commit"
+key_is "rg --files src" "rg --files"
+key_is "sleep 30" "sleep 30"
+key_is "bash -c zzword" "bash -c"
+key_is "python3 -m zzword" "python3 -m"
+key_is "tail -40 zzword" "tail -40"
+key_is "uv run pytest tests" "uv run pytest"
+check "no free word in any key" "$(jq -r '.key // empty' "$(log_file)" | grep -q 'zz' && echo 1 || echo 0)"
 
 # Count only the hook's helpers. Forward to real tools so row checks still run.
 mkdir "$TMP/bin"

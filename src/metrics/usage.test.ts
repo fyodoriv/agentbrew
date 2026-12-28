@@ -207,6 +207,19 @@ describe("agentbrew metrics", () => {
   it("keeps only plain command words in shared step keys", () => {
     expect(shareStepKey("npm run verify")).toBe("npm run verify");
     expect(shareStepKey("python3 night_lanes.py")).toBe("python3 <arg>");
-    expect(shareStepKey("<path> -m")).toBe("<path> -m");
+    expect(shareStepKey("<path> -m")).toBe("<path> <arg>");
+    expect(shareStepKey("echo zzword")).toBe("echo <arg>");
+    expect(shareStepKey("heavy-run npm run lint:changed")).toBe("heavy-run npm run lint:changed");
+    expect(shareStepKey("agent:zzword")).toBe("<arg>");
+  });
+
+  it("shares a program name only when it is on the public list", () => {
+    expect(shareStepKey("zzword")).toBe("<arg>");
+    expect(shareStepKey("zzword --help")).toBe("<arg> --help");
+    expect(shareStepKey("heavy-run zzword-deploy")).toBe("heavy-run <arg>");
+    expect(shareStepKey("until zzword <arg>")).toBe("until <arg> <arg>");
+    for (const program of ["git", "gh", "npm", "node", "cargo", "rg", "bash", "curl", "jq", "sleep"]) {
+      expect(shareStepKey(program)).toBe(program);
+    }
   });
 });

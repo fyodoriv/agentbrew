@@ -10,7 +10,7 @@ import { loadCatalog } from "./catalog/types.js";
 import { checkCliBuildDrift, checkPathBuildDrift } from "./cli-build-health.js";
 import { type AgentRuntime, inspectAgentRuntime, unmanagedAgentSkills } from "./core/agent-runtime.js";
 import { checkEnvHygiene } from "./core/env-sanitize.js";
-import { loadSyncErrors } from "./core/errors.js";
+import { ConfigError, loadSyncErrors } from "./core/errors.js";
 import { detectOrcaHost, orcaHostLines } from "./core/hosts.js";
 import { logSkipped } from "./core/logger.js";
 import { redactUrlCredentials } from "./core/redact-url.js";
@@ -20,7 +20,7 @@ import { type MissingDeclaredHook, missingDeclaredHooks } from "./drift-checks/d
 import { checkMcpmLiteralPlaceholders } from "./drift-checks/mcp.js";
 import { loadManifestFile, overlayManifestPath } from "./hooks/manifest.js";
 import { silentLintCounts } from "./lint.js";
-import { loadManifest } from "./manifest.js";
+import { loadManifest, type Manifest } from "./manifest.js";
 import { formatUnmanagedPinLines, outdatedPinsInUnmanagedAgents } from "./mcp/catalog-pin-sweep.js";
 import { knownGitCheckoutLag } from "./mcp/git-checkout-lag.js";
 import {
@@ -821,8 +821,17 @@ function printCompactModelLine(state: NonNullable<ReturnType<typeof requireState
 
 /** Name the servers whose last mcpm setup failed, with the clients that miss them. */
 function printMcpmBridgeFailures(): void {
+  let failed: Manifest["mcpmBridgeFailed"];
+  try {
+    failed = loadManifest().mcpmBridgeFailed;
+  } catch (error) {
+    // A damaged manifest stops a sync. Status names it and still shows the rest.
+    if (!(error instanceof ConfigError)) throw error;
+    console.log(`  Manifest:     ${chalk.red(error.message)}`);
+    return;
+  }
   const registered = new Set(getConfigServers().map((server) => server.name));
-  for (const { server, clients } of loadManifest().mcpmBridgeFailed ?? []) {
+  for (const { server, clients } of failed ?? []) {
     if (!registered.has(server)) continue;
     console.log(`  MCPM bridge:  ${chalk.yellow(server)} ${chalk.dim(`— not set up for ${clients.join(", ")}`)}`);
   }

@@ -714,7 +714,9 @@ ordering should start memory before the IDE.
 
 `memory fix` runs the same maintenance as `memory maintain`: a schema check
 followed by a verified backup rotation. It refreshes the maintenance success
-marker only after the backup verifies. When the backup fails (for example,
+marker only after the backup verifies. The rotation removes a copy that fails
+the check. It keeps the 14 newest readable copies, and every older copy with
+more active rows than the newest one. When the backup fails (for example,
 `sqlite3` is missing or the backup disk is full), `memory fix` exits 1 with
 the backup error and leaves the previous marker untouched.
 

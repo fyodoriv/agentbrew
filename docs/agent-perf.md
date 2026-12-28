@@ -94,7 +94,7 @@ secrets. It holds only a short step key:
 
 | Tool | Key |
 |---|---|
-| Bash | First two words of the dominant command, plus the third when the second is `run` (`npm run verify`). |
+| Bash | The program of the dominant command and one known word, plus one more after `run` (`npm run verify`). |
 | Edit, Write, Read, MultiEdit, NotebookEdit | `<tool>:<file extension>` (`Edit:ts`). |
 | Agent / Task | `agent:<subagent_type>`. |
 | Skill | `skill:<name>`. |
@@ -107,7 +107,7 @@ dominant command, so the cheap prefix does not hide the slow step:
 - Otherwise the first known build, test, or package command wins (`make`, `npm`, `npx`, `vitest`, `bats`, `cargo`, `bash`, …): `pgrep -lf foo ; make check` → `make check`.
 - Otherwise the last command that is not trivial (`cd`, `echo`, `export`, `[`) wins.
 - A loop or `if` header is not a candidate. Its keyword prefixes the body command: `until [ -f done ]; do sleep 1; done` → `until sleep 1`.
-- Quoted text and `$(…)` do not split the line. A command that is only `$(…)` keys the command inside it. A quoted or `$(…)`-prefixed command word keeps its file name: `$(npm bin)/vitest run` → `vitest run`, `"$HOME/x.sh" arg` → `x.sh arg`.
+- Quoted text and `$(…)` do not split the line. A command that is only `$(…)` keys the command inside it. A quoted or `$(…)`-prefixed command word keeps its file name: `$(npm bin)/vitest run` → `vitest run`, `"$HOME/x.sh" arg` → `x.sh <arg>`.
 
 Why this rule and not "always the last command": a pipe puts the slow
 producer first, and a check-then-build line puts it last. The known-heavy list
@@ -124,13 +124,26 @@ For each simple command, the hook first drops `cd X &&`, `VAR=value`, `(`, and t
 flags. Then it checks each kept word:
 
 - A path keeps only a script file name (`bash scripts/run-hook-fixtures.sh` → `bash run-hook-fixtures.sh`). Other paths become `<path>`.
-- A `NAME=value` word keeps only `NAME=`.
 - A word of 20 or more characters with a digit, or a known token prefix (`ghp_`, `sk-`, `AKIA`, …), becomes `<redacted>`.
-- Any other word that is not a plain word or flag becomes `<arg>`.
+- The word after the program stays only when it is a known subcommand of that program (`git commit`, `gh pr`), a plain long flag without a value (`rg --files`), a script name built from known words after `make`, `just`, `pnpm`, `yarn`, or `bun` (`make check`), a script file name after an interpreter, the number of a `sleep`, or the line count of `head` and `tail`. Any other word becomes `<arg>`, `NAME=value` words and unlisted short flags included.
+- After `run`, a package manager keeps a script name built from known words (`npm run test:all`). `gh` and `uv` keep their own known words (`gh run watch`).
+- `echo`, `printf`, `say`, and similar programs never keep an argument.
 
-The rules live in `hooks/lib/perf-row.jq`. `hooks/checks/perf-record.test.sh`
-and `src/scripts/agent-perf.test.ts` prove that a token-like argument and a
-path never reach the log.
+The rule lives in `hooks/lib/perf-row.jq`, and the known words in
+`hooks/lib/step-words.json`. Add a subcommand there when its key should stay
+readable. `src/metrics/step-key.ts` applies the same rule to saved rows and to
+`agentbrew metrics --share`, which also hides script file names. A shared
+snapshot names a program only when it is in the public `programs` list of that
+file. Every other program name becomes `<arg>`, so a private tool name is not
+shared.
+
+The next `agentbrew sync` rewrites the keys of saved Bash rows once and prints
+only the number of changed rows. It runs only when every hook deployed without
+an error, so an old hook cannot write new unsafe keys afterwards. All other fields stay. Two syncs at the same
+time are safe: one of them does the work.
+
+`hooks/checks/perf-record.test.sh` and `src/scripts/agent-perf.test.ts` prove
+that free words, a token-like argument, and a path never reach the log.
 
 ## Measurement windows after wrapper changes
 

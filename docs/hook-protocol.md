@@ -2655,7 +2655,10 @@ It lists missing or different scripts, ignoring local edits to tracked
 source scripts. A difference alone cannot tell which copy is newer.
 
 Check that the listed source is a trusted checkout on current `main`.
-Run the printed repair command (`cd <source> && npm run build && node dist/cli.js sync`).
+Run the printed repair command (`cd '<source>' && npm run build && node dist/cli.js sync`).
+Keep the shell quotes so spaces and apostrophes in the path survive.
+To count warnings in saved sync output, run `grep -Fc '[stale-runtime]' sync.log`.
+Each warning has one marker, even when several scripts differ.
 It deploys the checkout's scripts to `~/.claude/codeassist/hooks-scripts/`.
 Sync leaves identical files in place. For a changed check, dispatcher or
 library file, it writes a temporary file beside the destination, sets its

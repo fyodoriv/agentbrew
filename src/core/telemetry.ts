@@ -815,6 +815,7 @@ function takeOverStale(file: string, token: string, staleMs: number, seam?: Lock
   try {
     seam?.("guard-held");
     // A lower guard that is live now belongs to a takeover that this one must not join.
+    const abandoned = left.map((guard) => ({ guard, owner: readFileSync(guard, "utf-8") }));
     if (!left.every((guard) => staleFile(guard))) return false;
     if (!staleFile(file, staleMs) || readOrUndefined(file) !== dead) return false;
     writeFileSync(mine, token, { mode: 0o600 });
@@ -826,8 +827,11 @@ function takeOverStale(file: string, token: string, staleMs: number, seam?: Lock
       return false;
     }
     linkSync(mine, file);
-    // The lock is live again, so no takeover needs what the dead ones left.
-    for (const guard of left) removeTakeoverFile(guard);
+    // A paused winner can resume after another takeover reused the lower names.
+    for (const { guard, owner } of abandoned) {
+      if (readOrUndefined(file) !== token) break;
+      if (readOrUndefined(guard) === owner) removeTakeoverFile(guard);
+    }
     return true;
   } finally {
     removeTakeoverFile(mine);

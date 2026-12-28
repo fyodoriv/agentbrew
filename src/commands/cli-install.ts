@@ -2,6 +2,7 @@ import chalk from "chalk";
 import type { Command } from "commander";
 import { addSource } from "../add-source.js";
 import { addSourceToAgentfile, addToAgentfile, globalAgentfileDir, installToProject } from "../agentfile.js";
+import { assertAgentfileReadable } from "../agentfile-readable.js";
 import { install, refuseLocalInstall } from "../catalog/install.js";
 import { isLocalFolderPath, isNpxScopedPackage, isSourceRepoPath } from "../cli-helpers.js";
 import { cliMissingArg } from "../core/cli-error.js";
@@ -305,6 +306,7 @@ async function handleSourceRepoInstall(name: string, options: InstallOptions): P
     console.log(`  ${chalk.blue("~")} Would add source: ${chalk.cyan(redactUrlCredentials(name))}\n`);
     return true;
   }
+  assertAgentfileReadable(globalAgentfileDir());
   await addSource(name, { yes: options.yes });
   addSourceToAgentfile(globalAgentfileDir(), name);
   await autoSync();
@@ -320,6 +322,7 @@ async function handleLocalFolderInstall(name: string, options: InstallOptions): 
     console.log(`  ${chalk.blue("~")} Would add local source: ${chalk.cyan(name)}\n`);
     return true;
   }
+  assertAgentfileReadable(globalAgentfileDir());
   await addSource(name, { yes: options.yes });
   addSourceToAgentfile(globalAgentfileDir(), name);
   await autoSync();

@@ -137,6 +137,9 @@ export function registerCoreCommands(program: Command): void {
         removeFromProject(process.cwd(), name);
         return;
       }
+      // Before `remove` changes state: this command writes the Agentfile last.
+      const { assertAgentfileReadable } = await import("../agentfile-readable.js");
+      if (!options.dryRun) assertAgentfileReadable(globalAgentfileDir());
       const { remove } = await import("../remove.js");
       const { autoSync } = await import("../sync-runner.js");
       const removed = await remove(name, { dryRun: options.dryRun, yes: options.yes });

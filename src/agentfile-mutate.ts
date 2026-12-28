@@ -181,8 +181,16 @@ export function addToAgentfile(
   return true;
 }
 
-/** Remove an MCP server, or with `kind` a skill, from the Agentfile by name. */
-export function removeFromAgentfile(directory: string, name: string, kind: "mcp" | "skills" = "mcp"): boolean {
+/**
+ * Remove an MCP server, or with `kind` a skill, from the Agentfile by name.
+ * True when the file lists it. `dryRun` writes nothing.
+ */
+export function removeFromAgentfile(
+  directory: string,
+  name: string,
+  kind: "mcp" | "skills" = "mcp",
+  dryRun = false,
+): boolean {
   const filePath = findAgentfilePath(directory);
   if (!filePath) return false;
 
@@ -198,6 +206,7 @@ export function removeFromAgentfile(directory: string, name: string, kind: "mcp"
   });
 
   if (filtered.length === list.length) return false;
+  if (dryRun) return true;
   if (filtered.length === 0) delete raw[kind];
   else raw[kind] = filtered;
 
@@ -302,10 +311,14 @@ export function installSkillToProject(
 /**
  * Remove an MCP server from the project Agentfile only (not global state).
  */
-export function removeFromProject(directory: string, serverName: string): boolean {
-  const removed = removeFromAgentfile(directory, serverName);
+export function removeFromProject(directory: string, serverName: string, options?: { dryRun?: boolean }): boolean {
+  const removed = removeFromAgentfile(directory, serverName, "mcp", options?.dryRun);
   if (removed) {
-    console.log(`  ${ICON_SUCCESS} Removed ${serverName} from Agentfile`);
+    console.log(
+      options?.dryRun
+        ? `  ${chalk.blue("~")} Would remove ${serverName} from Agentfile`
+        : `  ${ICON_SUCCESS} Removed ${serverName} from Agentfile`,
+    );
   }
   return removed;
 }

@@ -339,6 +339,7 @@ describe("registerCoreCommands", () => {
 
     it("calls removeFromProject when --project is passed", async () => {
       const program = buildProgram();
+      mockRemoveFromProject.mockReturnValueOnce(true);
       await program.parseAsync(["node", "test", "remove", "my-item", "--project"]);
       expect(mockRemoveFromProject).toHaveBeenCalledOnce();
       expect(mockRemove).not.toHaveBeenCalled();

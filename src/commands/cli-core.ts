@@ -148,7 +148,10 @@ export function registerCoreCommands(program: Command): void {
       }
       const { globalAgentfileDir, removeFromAgentfile, removeFromProject } = await import("../agentfile.js");
       if (options.project) {
-        removeFromProject(process.cwd(), name);
+        if (!removeFromProject(process.cwd(), name, { dryRun: options.dryRun })) {
+          console.error(chalk.red(`'${name}' not found in the project Agentfile.`));
+          process.exitCode = 1;
+        }
         return;
       }
       // Before `remove` changes state: this command writes the Agentfile last.

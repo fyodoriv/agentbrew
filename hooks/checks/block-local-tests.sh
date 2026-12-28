@@ -20,6 +20,9 @@
 # and posts the PR's `local-gate` status), and any command outside an
 # agentbrew checkout. A checkout is a folder (or a parent of
 # it) that holds both hooks/manifest.yaml and src/hooks/manifest.ts.
+# The folders looked at: the session folder, each `cd` target, and the folder
+# flags of the test command. A command that starts with its one `cd` into an
+# existing folder runs there, so the session folder does not count.
 # Opt-out: AGENTBREW_ALLOW_LOCAL_TESTS=1 (or HOOK_BYPASS_BLOCK_LOCAL_TESTS=1),
 # exported before the agent starts. Setting it inside an agent command has no
 # effect: the hook reads its own environment, not the command text.
@@ -51,8 +54,8 @@ cwd="$(json_get "$input" '.cwd' 2>/dev/null || true)"
 # shellcheck source=../lib/test-suite.sh
 source "$__HOOK_LIB_DIR/test-suite.sh"
 
-# True when dir (or a parent of it) is an agentbrew checkout.
-_is_agentbrew_checkout() {
+# A folder word of the command as an absolute path.
+_absolute_dir() {
   local d="$1"
   # shellcheck disable=SC2016,SC2088  # the patterns match literal text
   case "$d" in
@@ -63,6 +66,13 @@ _is_agentbrew_checkout() {
     '${HOME}/'*) d="$HOME/${d#\$\{HOME\}/}" ;;
   esac
   case "$d" in /*) ;; *) d="$cwd/$d" ;; esac
+  printf '%s' "$d"
+}
+
+# True when dir (or a parent of it) is an agentbrew checkout.
+_is_agentbrew_checkout() {
+  local d
+  d="$(_absolute_dir "$1")"
   while [ -n "$d" ] && [ "$d" != / ]; do
     if [ -f "$d/hooks/manifest.yaml" ] && [ -f "$d/src/hooks/manifest.ts" ]; then
       return 0
@@ -74,15 +84,56 @@ _is_agentbrew_checkout() {
 
 stripped="$(printf '%s\n' "$command" | _strip_text)"
 
-# Folders the command may run in: the session folder plus every `cd X`,
-# `-C X`, `--prefix X` and `--dir X` target it names.
-dirs=("$cwd")
-while IFS= read -r d; do
-  [ -n "$d" ] && dirs+=("$d")
-done < <(printf '%s\n' "$stripped" \
-  | perl -ne 'while (/(?:^|[;&|(]\s*|\s)(?:cd|-C|--prefix|--dir|--directory)[ \t=]+([^\s;&|()]+)/g) { print "$1\n" }')
-
 _has_test_run "$stripped" || exit 0
+
+# The folders that the given flags name in a text.
+_flag_targets() {
+  printf '%s\n' "$2" \
+    | FLAGS="$1" perl -ne 'while (/(?:^|[;&|(]\s*|\s)(?:$ENV{FLAGS})[ \t=]+([^\s;&|()]+)/g) { print "$1\n" }'
+}
+
+# Folders the test may run in.
+dirs=("$cwd")
+leading_cd=""
+
+# A command that starts with `cd <existing folder>` and never changes folder
+# again runs there. A lone `&` would run that `cd` in a subshell.
+lead='^[[:space:]]*cd[[:blank:]]+([^[:space:];&|()<>]+)[[:blank:]]*(&&|;|'$'\n'')'
+if [[ "$stripped" =~ $lead ]]; then
+  target="$(_absolute_dir "${BASH_REMATCH[1]}")"
+  lists="${stripped//&&/}"
+  lists="${lists//>&/}"
+  lists="${lists//<&/}"
+  lists="${lists//&>/}"
+  changes="$(printf '%s\n' "$stripped" | grep -owE 'cd|pushd|popd' | wc -l)"
+  if [[ "$lists" != *'&'* ]] && [ "$changes" -eq 1 ] && real="$(CDPATH='' cd -- "$target" 2>/dev/null && pwd -P)"; then
+    dirs=("$real")
+    leading_cd=1
+  fi
+fi
+
+# The leading `cd` is the only one, and its folder is already listed.
+if [ -z "$leading_cd" ]; then
+  while IFS= read -r d; do
+    [ -n "$d" ] && dirs+=("$d")
+  done < <(_flag_targets 'cd' "$stripped")
+fi
+
+folder_flags='-C|--prefix|--dir|--directory'
+# Adds the folders of one test command; fails so that the scan goes on.
+_add_flag_dirs() {
+  local d
+  while IFS= read -r d; do
+    [ -n "$d" ] && dirs+=("$d")
+  done < <(_flag_targets "$folder_flags" "$1")
+  return 1
+}
+# A shell string runs where its launcher does, so then every flag counts.
+if [[ "$stripped" == *'-c Q'* || "$stripped" == *'eval Q'* ]]; then
+  _add_flag_dirs "$stripped" || true
+else
+  _has_test_run "$stripped" _add_flag_dirs || true
+fi
 
 for d in "${dirs[@]}"; do
   if _is_agentbrew_checkout "$d"; then

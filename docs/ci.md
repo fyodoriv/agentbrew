@@ -368,7 +368,7 @@ Outside the hosted and local gates, run lint, typecheck and build on your machin
 - It allows lint, typecheck, build, `shellcheck`, one hook's own `.test.sh`, a lookup such as `command -v vitest`, `bash scripts/local-gate.sh <pr>`, and every command outside an agentbrew checkout.
 - Turn it on: add `block-local-tests` under `enabled:` in your hooks overlay, then `agentbrew sync`.
 - Opt out: `export AGENTBREW_ALLOW_LOCAL_TESTS=1` before the agent starts. Setting it inside an agent command does nothing: the hook reads its own environment.
-- It is a guardrail, not a security boundary. A command name built at run time (`$(which vitest)`) passes. `npm run verify:build-pipeline` (a build check) is allowed. The session folder always counts, so `cd ~ && npx vitest` started in a checkout is blocked too.
+- It is a guardrail, not a security boundary. A command name built at run time (`$(which vitest)`) passes. `npm run verify:build-pipeline` (a build check) is allowed. The session folder counts, unless the command starts with its one `cd` into an existing folder, as in `cd ~/other-repo && npm test`. A folder flag counts on the test command itself, so `git -C <checkout> log; npm test` from another repo passes.
 
 The clean health-check fixture in `src/integration.test.ts` deploys its own
 commands and hooks. You can filter it by its test name to check it in isolation.

@@ -738,7 +738,7 @@ Run this from the checkout. Replace `12` with the number of PRs merged in
 the same repositories over the last 14 days.
 
 ```sh
-python3 hooks/lib/issue-cost.py --merged-prs 12
+python3 hooks/lib/session-cost.py --merged-prs 12
 ```
 
 The reader opens AgentsView and [chat facts](#chat-facts) in SQLite

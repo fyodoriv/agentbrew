@@ -3,7 +3,7 @@ set -euo pipefail
 here=$(dirname "$0")
 # shellcheck source=./stdin-json.sh
 source "$here/stdin-json.sh"
-hook_python -S - "$here/issue-cost.py" <<'PY'
+hook_python -S - "$here/session-cost.py" <<'PY'
 import json
 import os
 from pathlib import Path
@@ -57,5 +57,5 @@ with TemporaryDirectory() as tmp:
     assert lines[3].split() == 'TOTAL - 3 1.50 24 80 16 3 2 2 2'.split(), lines
     assert lines[4] == 'merged_prs=3 tokens_per_merged_pr=40.00', lines
     assert before == [path.read_bytes() for path in (viewer, facts)]
-    print("issue-cost fixture passed")
+    print("session-cost fixture passed")
 PY

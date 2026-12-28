@@ -17,6 +17,7 @@ import { redactUrlCredentials } from "./core/redact-url.js";
 import { checkMcpEnvVarsDrift } from "./drift.js";
 import { readDesktopMcpFailures } from "./drift-checks/claude-desktop-mcp.js";
 import { type MissingDeclaredHook, missingDeclaredHooks } from "./drift-checks/declared-hooks.js";
+import { loadManifestFile, overlayManifestPath } from "./hooks/manifest.js";
 import { silentLintCounts } from "./lint.js";
 import { formatUnmanagedPinLines, outdatedPinsInUnmanagedAgents } from "./mcp/catalog-pin-sweep.js";
 import { knownGitCheckoutLag } from "./mcp/git-checkout-lag.js";
@@ -88,6 +89,7 @@ interface StatusData {
   statePath: string;
   nativePublication?: NativePublicationStatus;
   missingHooks?: MissingDeclaredHook[];
+  deployOnlyHooks?: string[];
 }
 
 // ── Shared helpers (private) ─────────────────────────────────────────────────
@@ -717,6 +719,7 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
   const unhealthy = unhealthyMcpEntries(snapshot);
   const sourceWarnings = sourceCheckoutWarnings(state);
   const missingHooks = missingDeclaredHooks();
+  const deployOnlyHooks = deployOnlyHookIds();
 
   return {
     agents,
@@ -730,6 +733,7 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
     syncErrors,
     ...(sourceWarnings.length ? { sourceWarnings } : {}),
     ...(missingHooks.length ? { missingHooks } : {}),
+    ...(deployOnlyHooks.length ? { deployOnlyHooks } : {}),
     mcpHealth: snapshot ? { failing: unhealthy.length, generatedAt: snapshot.generatedAt } : undefined,
     skillNameClashes: installedSkillClashes(getStateSources(state)),
     commandNameClashes: commandNameClashes(state),
@@ -739,8 +743,20 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
   };
 }
 
-/** One line per declared hook an agent does not have, with the folder that declares it (#2782). */
-function printMissingHooks(indent: string): void {
+function deployOnlyHookIds(): string[] {
+  try {
+    // Report the configured IDs without running machine detection during status.
+    return [...new Set(loadManifestFile(overlayManifestPath())?.deploy_only)];
+  } catch (err) {
+    logSkipped("status/deployOnlyHookIds", err);
+    return [];
+  }
+}
+
+/** Show intentional omissions separately from missing project hooks (#2782). */
+function printHookStatus(indent: string): void {
+  const ids = deployOnlyHookIds();
+  if (ids.length) console.log(`${indent}Deploy-only hooks: ${ids.join(", ")}`);
   for (const hook of missingDeclaredHooks()) {
     const where = `${hook.synced ? "declared in" : "not synced yet, declared in"} ${hook.folder}; not in ${hook.agents.join(", ")}`;
     console.log(
@@ -878,7 +894,7 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
 
   // Config validation summary
   printCompactConfigLine();
-  printMissingHooks("  ");
+  printHookStatus("  ");
 
   const autoRepair = describeAutoRepair(probeAutoRepairHealth());
   const autoRepairDetail = autoRepair.tone === "ok" ? `(${autoRepair.detail})` : `— ${autoRepair.detail}`;
@@ -917,7 +933,7 @@ async function statusVerbose(state: NonNullable<ReturnType<typeof requireState>>
   printSkillNameClashes(state, "  ");
   printUnmanagedOutdatedPins(state, "  ");
   printSourceCheckoutWarnings(state);
-  printMissingHooks("  ");
+  printHookStatus("  ");
   printVerboseSkillsSection();
   printVerboseCommandsSection();
   printVerboseInstructionsSection();

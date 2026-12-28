@@ -29,9 +29,9 @@ const script = "#!/bin/bash\nexit 0\n";
 writeFileSync(join(root, "hooks", "checks", "sample.sh"), script);
 beforeEach(() => {
   saveState({
-    agents: [{ name: "claude-code", detected: true }],
+    agents: [{ name: "claude-code", detected: true, skillsDir: join(root, "skills") }],
     catalogVersion: "0.1.0",
-  } as Parameters<typeof saveState>[0]);
+  });
 });
 afterAll(() => {
   vi.unstubAllEnvs();
@@ -47,20 +47,24 @@ it("removes the registration and keeps the script through repeated pruning", asy
   await syncHooks({ quiet: true });
   expect(readFileSync(settings, "utf8")).toContain("sample");
   writeFileSync(overlay, "version: 1\ndeploy_only: [sample]\n");
+  const updated = script.replace("exit 0", "exit 1");
+  writeFileSync(join(root, "hooks", "checks", "sample.sh"), updated);
   for (const prune of [false, true, true]) {
     await syncHooks({ quiet: true, prune });
     expect(readFileSync(settings, "utf8")).not.toContain("sample");
-    expect(readFileSync(join(defaultDeployDir(), "sample.sh"), "utf8")).toBe(script);
+    expect(readFileSync(join(defaultDeployDir(), "sample.sh"), "utf8")).toBe(updated);
   }
 });
 
 it("names the selected hook in status", async () => {
-  vi.stubEnv("AGENTBREW_REPO_ROOT", root);
   writeFileSync(overlay, "version: 1\ndeploy_only: [sample]\n");
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   try {
     await status();
     expect(log.mock.calls.flat().join("\n")).toMatch(/deploy.only.*sample/i);
+    log.mockClear();
+    await status({ json: true });
+    expect(JSON.parse(log.mock.calls[0][0]).deployOnlyHooks).toEqual(["sample"]);
   } finally {
     log.mockRestore();
   }

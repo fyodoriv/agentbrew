@@ -217,12 +217,13 @@ def should_remind(event):
         if info.st_uid != os.geteuid() or info.st_mode & 0o022:
             return False
         project = stamp(fd, session, "project")
+        # A watched or wrapped-up session needs no project, so it starts no detector.
+        if stamp(fd, session, "wrapup") is not None or watch_active(stamp(fd, session, "watch"), max_age):
+            return False
         project_id = project[0] if project is not None else None
         if project is None and file_enrollment:
             project_id = detect_project(event, config.get("ALWAYS_ON_PROJECT_COMMAND"))
         if project_id not in projects or not IDENTIFIER.fullmatch(project_id):
-            return False
-        if stamp(fd, session, "wrapup") is not None or watch_active(stamp(fd, session, "watch"), max_age):
             return False
         request = latest_user_request(event.get("transcript_path"))
         targets = claimed_targets(event)

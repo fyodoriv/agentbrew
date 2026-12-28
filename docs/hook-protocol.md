@@ -1599,6 +1599,7 @@ directory and stamps free of group and other-user write permission.
 An overlay can instead write `always-on-watch.json` in the user's
 `.config/agentbrew` directory. The hook reads a regular, user-owned file
 of at most 16 KiB with no group or other-user write permission.
+A settings file that is a symbolic link is ignored.
 Environment variables override the directory, project list and cron age
 shown below, including empty values. The detector command is file-only.
 

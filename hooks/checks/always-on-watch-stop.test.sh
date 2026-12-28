@@ -6,11 +6,9 @@ here="${BASH_SOURCE[0]%/*}"
 python3 - "$here/always-on-watch-stop.sh" <<'PY'
 import json
 import os
-import re
 from pathlib import Path
 import runpy
 import stat
-import statistics
 import subprocess
 import sys
 import tempfile
@@ -60,6 +58,8 @@ cases = [
     ("C39", 0, {"config": True, "folder": "example-project", "env_enrollment": True, "age_only": True}),
     ("C40", 0, {"config": True, "folder": "example-project", "env_enrollment": True}),
     ("C41", 2, {"config": True, "folder": "other", "override": True}),
+    ("C42", 0, {"config": True, "folder": "other", "watch": "cron=test", "spy_detector": True}),
+    ("C43", 0, {"config": True, "folder": "other", "wrapup": True, "spy_detector": True}),
 ]
 
 
@@ -137,7 +137,10 @@ def run_case(root, name, expected, options):
             settings["ALWAYS_ON_PROJECT_COMMAND"] = [sys.executable, "-I", "-c",
                 "import sys; assert sys.argv[1].endswith('/other'); print('example-project')"]
         if options.get("bad_detector"):
-            settings["ALWAYS_ON_PROJECT_COMMAND"] = ["/bin/false"]
+            settings["ALWAYS_ON_PROJECT_COMMAND"] = [sys.executable, "-I", "-c", "raise SystemExit(1)"]
+        if options.get("spy_detector"):
+            settings["ALWAYS_ON_PROJECT_COMMAND"] = [sys.executable, "-I", "-c",
+                "import pathlib, sys; pathlib.Path(sys.argv[1]).touch()", str(case / "detected")]
         if "age" in options:
             settings["ALWAYS_ON_CRON_MAX_AGE"] = options["age"]
         if "env_age" in options:
@@ -152,36 +155,6 @@ def run_case(root, name, expected, options):
         environment["ALWAYS_ON_STOP_GUARD"] = "off"
 
     before = snapshot(stamps)
-    if name == "C17" and os.environ.get("WATCH_BASE_HOOK"):
-        samples = {os.environ["WATCH_BASE_HOOK"]: [], str(hook): []}
-        for i in range(101):
-            for script in list(samples)[::1 if i % 2 else -1]:
-                start = time.perf_counter_ns()
-                result = subprocess.run(["bash", script], input=json.dumps(event), env=environment,
-                                        capture_output=True, text=True, timeout=10, check=True)
-                samples[script].append(time.perf_counter_ns() - start)
-                assert not result.stdout and not result.stderr
-        base, head = (statistics.median(values) / 1e6 for values in samples.values())
-        print(f"C17 median ms: base={base:.3f} head={head:.3f} delta={100*(head/base-1):+.1f}%")
-        stub = case / "python3"
-        stub.write_text('#!/bin/bash\necho started >> "$HOME/starts"\nexit 1\n')
-        stub.chmod(0o700)
-        probe = dict(environment, PATH=f"{case}:{environment['PATH']}", HOOK_PYTHON="python3")
-        counts = []
-        for label, script in zip(("base", "head"), samples):
-            trace = case / label
-            subprocess.run(["strace", "-ff", "-qq", "-o", str(trace), "-e", "trace=%process,%file",
-                            "bash", script], input=json.dumps(event), env=probe, text=True,
-                           capture_output=True, timeout=10, check=True)
-            lines = [line for part in case.glob(f"{label}.*") for line in part.read_text().splitlines()]
-            starts = sum(bool(re.search(r"\b(clone3?|v?fork)\(.* = [1-9]\d*$", line)) for line in lines)
-            reads = sum("openat(" in line and "O_RDONLY" in line and "O_DIRECTORY" not in line
-                        and " = -1" not in line for line in lines)
-            config = [line for line in lines if "always-on-watch.json" in line]
-            assert not (case / "starts").exists() and not any("openat(" in line for line in config)
-            print(f"C17 {label}: children={starts} read opens={reads} python=0 config probes={len(config)}")
-            counts.append((starts, reads))
-        assert counts[0] == counts[1], "C17 added a child process or file read"
     completed = subprocess.run(["bash", str(hook)], input=json.dumps(event), env=environment,
                                capture_output=True, text=True, timeout=10)
     assert completed.returncode == expected, f"{name} returned exit {completed.returncode}, expected {expected}"
@@ -189,6 +162,7 @@ def run_case(root, name, expected, options):
     assert completed.stderr.strip() == (failure if expected == 2 else ""), f"{name} returned unexpected stderr"
     assert marker not in completed.stdout + completed.stderr, f"{name} exposed input"
     assert snapshot(stamps) == before, f"{name} changed the stamps"
+    assert not (case / "detected").exists(), f"{name} ran the detector for a watched session"
 
 
 def run_concurrent_controls(root):

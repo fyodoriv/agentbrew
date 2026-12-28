@@ -12,6 +12,8 @@ import { tryLockPluginDescriptor } from "./plugins/file-descriptor-lock.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const ROUNDS = 20;
+/** Two Node processes start with tsx, and a busy lock is waited for twice. */
+const RACE_TIMEOUT_MS = 60_000;
 
 /** One sync run. `load` reads the manifest; `save` applies the changes and saves it. */
 const WORKER = `
@@ -74,7 +76,7 @@ beforeEach(async () => {
   writeFileSync(join(home, "run.mjs"), WORKER);
   runs = [startRun(), startRun()];
   await Promise.all(runs.map((run) => run.ready));
-}, 60_000);
+}, RACE_TIMEOUT_MS);
 
 afterEach(() => {
   for (const run of runs) run.child.kill("SIGKILL");
@@ -82,100 +84,124 @@ afterEach(() => {
 });
 
 describe("two syncs that overlap (#3061)", () => {
-  it("keeps the hashes of both runs in every round", async () => {
-    const [first, second] = runs;
-    const expected: string[] = [];
-    for (let round = 0; round < ROUNDS; round += 1) {
+  it(
+    "keeps the hashes of both runs in every round",
+    async () => {
+      const [first, second] = runs;
+      const expected: string[] = [];
+      for (let round = 0; round < ROUNDS; round += 1) {
+        await Promise.all(runs.map((run) => run.send({ step: "load" })));
+        const paths = [`/synthetic/first-${round}`, `/synthetic/second-${round}`];
+        expected.push(...paths);
+        await Promise.all([
+          first.send({ step: "save", record: { [paths[0]]: "one" } }),
+          second.send({ step: "save", record: { [paths[1]]: "two" } }),
+        ]);
+      }
+      expect(Object.keys(readStored().hashes).sort()).toEqual(expected.sort());
+    },
+    RACE_TIMEOUT_MS,
+  );
+
+  it(
+    "keeps a removal and joins the server names",
+    async () => {
+      const [first, second] = runs;
+      seed({ hashes: { "/removed": "old", "/kept": "old" }, managedMcpServers: ["gone", "stays"] });
       await Promise.all(runs.map((run) => run.send({ step: "load" })));
-      const paths = [`/synthetic/first-${round}`, `/synthetic/second-${round}`];
-      expected.push(...paths);
-      await Promise.all([
-        first.send({ step: "save", record: { [paths[0]]: "one" } }),
-        second.send({ step: "save", record: { [paths[1]]: "two" } }),
-      ]);
-    }
-    expect(Object.keys(readStored().hashes).sort()).toEqual(expected.sort());
-  }, 60_000);
 
-  it("keeps a removal and joins the server names", async () => {
-    const [first, second] = runs;
-    seed({ hashes: { "/removed": "old", "/kept": "old" }, managedMcpServers: ["gone", "stays"] });
-    await Promise.all(runs.map((run) => run.send({ step: "load" })));
+      await first.send({ step: "save", remove: ["/removed"], servers: ["stays", "from-first"] });
+      await second.send({ step: "save", record: { "/added": "new" }, servers: ["gone", "stays", "from-second"] });
 
-    await first.send({ step: "save", remove: ["/removed"], servers: ["stays", "from-first"] });
-    await second.send({ step: "save", record: { "/added": "new" }, servers: ["gone", "stays", "from-second"] });
+      const result = readStored();
+      expect(Object.keys(result.hashes).sort()).toEqual(["/added", "/kept"]);
+      expect(result.managedMcpServers?.sort()).toEqual(["from-first", "from-second", "stays"]);
+    },
+    RACE_TIMEOUT_MS,
+  );
 
-    const result = readStored();
-    expect(Object.keys(result.hashes).sort()).toEqual(["/added", "/kept"]);
-    expect(result.managedMcpServers?.sort()).toEqual(["from-first", "from-second", "stays"]);
-  }, 60_000);
+  it(
+    "keeps the other run's additions when a run removes a whole map or list",
+    async () => {
+      const [first, second] = runs;
+      const before = { claude: ["a"] };
+      seed({
+        hashes: {},
+        managedHookIdsByAgent: before,
+        managedHookKeysByAgent: before,
+        mcpmBridgeAttemptedMissing: ["a"],
+      });
+      await Promise.all(runs.map((run) => run.send({ step: "load" })));
+      const added = { claude: ["a"], cursor: ["b"] };
+      const fields = ["managedHookIdsByAgent", "managedHookKeysByAgent", "mcpmBridgeAttemptedMissing"];
 
-  it("keeps the other run's additions when a run removes a whole map or list", async () => {
-    const [first, second] = runs;
-    const before = { claude: ["a"] };
-    seed({
-      hashes: {},
-      managedHookIdsByAgent: before,
-      managedHookKeysByAgent: before,
-      mcpmBridgeAttemptedMissing: ["a"],
-    });
-    await Promise.all(runs.map((run) => run.send({ step: "load" })));
-    const added = { claude: ["a"], cursor: ["b"] };
-    const fields = ["managedHookIdsByAgent", "managedHookKeysByAgent", "mcpmBridgeAttemptedMissing"];
+      await first.send({
+        step: "save",
+        set: { managedHookIdsByAgent: added, managedHookKeysByAgent: added, mcpmBridgeAttemptedMissing: ["a", "b"] },
+      });
+      await second.send({ step: "save", unset: fields });
 
-    await first.send({
-      step: "save",
-      set: { managedHookIdsByAgent: added, managedHookKeysByAgent: added, mcpmBridgeAttemptedMissing: ["a", "b"] },
-    });
-    await second.send({ step: "save", unset: fields });
+      expect(readStored()).toEqual({
+        hashes: {},
+        managedHookIdsByAgent: { cursor: ["b"] },
+        managedHookKeysByAgent: { cursor: ["b"] },
+        mcpmBridgeAttemptedMissing: ["b"],
+      });
+    },
+    RACE_TIMEOUT_MS,
+  );
 
-    expect(readStored()).toEqual({
-      hashes: {},
-      managedHookIdsByAgent: { cursor: ["b"] },
-      managedHookKeysByAgent: { cursor: ["b"] },
-      mcpmBridgeAttemptedMissing: ["b"],
-    });
-  }, 60_000);
+  it(
+    "keeps a removed map entry removed when the other run removed the whole map",
+    async () => {
+      const [first, second] = runs;
+      seed({ hashes: {}, managedHookIdsByAgent: { claude: ["a"] } });
+      await Promise.all(runs.map((run) => run.send({ step: "load" })));
 
-  it("keeps a removed map entry removed when the other run removed the whole map", async () => {
-    const [first, second] = runs;
-    seed({ hashes: {}, managedHookIdsByAgent: { claude: ["a"] } });
-    await Promise.all(runs.map((run) => run.send({ step: "load" })));
+      await first.send({ step: "save", unset: ["managedHookIdsByAgent"] });
+      await second.send({ step: "save", set: { managedHookIdsByAgent: { claude: ["a"], cursor: ["b"] } } });
 
-    await first.send({ step: "save", unset: ["managedHookIdsByAgent"] });
-    await second.send({ step: "save", set: { managedHookIdsByAgent: { claude: ["a"], cursor: ["b"] } } });
+      expect(readStored().managedHookIdsByAgent).toEqual({ cursor: ["b"] });
+    },
+    RACE_TIMEOUT_MS,
+  );
 
-    expect(readStored().managedHookIdsByAgent).toEqual({ cursor: ["b"] });
-  }, 60_000);
+  it(
+    "writes nothing while another process keeps the lock",
+    async () => {
+      const [first] = runs;
+      seed({ hashes: { "/kept": "old" } });
+      await first.send({ step: "load" });
+      const fd = openSync(`${stored()}.agentbrew.lock`, "a");
+      try {
+        expect(tryLockPluginDescriptor(fd)).toBe("locked");
+        await first.send({ step: "save", record: { "/added": "new" } });
+        expect(Object.keys(readStored().hashes)).toEqual(["/kept"]);
+      } finally {
+        closeSync(fd);
+      }
 
-  it("writes nothing while another process keeps the lock", async () => {
-    const [first] = runs;
-    seed({ hashes: { "/kept": "old" } });
-    await first.send({ step: "load" });
-    const fd = openSync(`${stored()}.agentbrew.lock`, "a");
-    try {
-      expect(tryLockPluginDescriptor(fd)).toBe("locked");
-      await first.send({ step: "save", record: { "/added": "new" } });
-      expect(Object.keys(readStored().hashes)).toEqual(["/kept"]);
-    } finally {
-      closeSync(fd);
-    }
+      await first.send({ step: "save" });
+      expect(Object.keys(readStored().hashes).sort()).toEqual(["/added", "/kept"]);
+    },
+    RACE_TIMEOUT_MS,
+  );
 
-    await first.send({ step: "save" });
-    expect(Object.keys(readStored().hashes).sort()).toEqual(["/added", "/kept"]);
-  }, 60_000);
+  it(
+    "keeps the hash that matches the file when both runs wrote it",
+    async () => {
+      const [first, second] = runs;
+      const path = join(home, "deployed.md");
+      seed({ hashes: { [path]: contentHash("old") } });
+      await Promise.all(runs.map((run) => run.send({ step: "load" })));
 
-  it("keeps the hash that matches the file when both runs wrote it", async () => {
-    const [first, second] = runs;
-    const path = join(home, "deployed.md");
-    seed({ hashes: { [path]: contentHash("old") } });
-    await Promise.all(runs.map((run) => run.send({ step: "load" })));
+      // The second run saves last, but the first run wrote the file last.
+      writeFileSync(path, "from-first");
+      await first.send({ step: "save", record: { [path]: "from-first" } });
+      await second.send({ step: "save", record: { [path]: "from-second" } });
 
-    // The second run saves last, but the first run wrote the file last.
-    writeFileSync(path, "from-first");
-    await first.send({ step: "save", record: { [path]: "from-first" } });
-    await second.send({ step: "save", record: { [path]: "from-second" } });
-
-    expect(readStored().hashes[path]).toBe(contentHash("from-first"));
-  }, 60_000);
+      expect(readStored().hashes[path]).toBe(contentHash("from-first"));
+    },
+    RACE_TIMEOUT_MS,
+  );
 });

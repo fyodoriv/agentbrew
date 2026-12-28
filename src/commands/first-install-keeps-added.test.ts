@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
@@ -23,6 +23,7 @@ import { addSkillToAgentfile, globalAgentfileDir } from "../agentfile.js";
 import { loadCatalog } from "../catalog/types.js";
 import { saveState } from "../state.js";
 import { autoSync, buildSyncModules, runSyncWithErrorCollection } from "../sync-runner.js";
+import { registerCoreCommands } from "./cli-core.js";
 import { registerInstallCommand } from "./cli-install.js";
 import { registerMcpCommands } from "./cli-mcp.js";
 import { buildTestProgram } from "./test-program.js";
@@ -46,6 +47,7 @@ async function agentbrew(...args: string[]): Promise<void> {
   const program = buildTestProgram((p) => {
     registerInstallCommand(p);
     registerMcpCommands(p, autoSync);
+    registerCoreCommands(p);
   });
   await program.parseAsync(process.argv);
 }
@@ -73,6 +75,8 @@ beforeEach(() => {
   process.exitCode = undefined;
   process.env.AGENTBREW_MCPM_BIN = join(homedir(), "no-mcpm-here");
   for (const dir of [configDir(), join(homedir(), ".kiro")]) rmSync(dir, { recursive: true, force: true });
+  // No project Agentfile: the sync must not read the one of this repository.
+  vi.spyOn(process, "cwd").mockReturnValue(mkdtempSync(join(homedir(), "project-")));
   mkdirSync(configDir(), { recursive: true });
   mkdirSync(join(homedir(), ".kiro", "settings"), { recursive: true });
   writeFileSync(agentConfig(), '{ "mcpServers": {} }\n');
@@ -136,6 +140,42 @@ describe("the first install keeps the servers a person added before", () => {
 
     expect(agentServers()["added-server"]).toMatchObject({ args: ["server.js"] });
     expect(stateServer("added-server")).toBeDefined();
+  });
+
+  it("keeps an imported server that an Agentfile listed on the other machine", async () => {
+    const bundle = join(homedir(), "bundle.yaml");
+    const imported = { name: "imported-server", command: "node", args: ["imported.js"], env: {}, source: "agentfile" };
+    writeFileSync(bundle, yaml.dump({ version: "1", mcpServers: [imported], sources: [] }));
+    await agentbrew("import", "--bundle", bundle);
+
+    await addTool();
+    await syncTwice();
+
+    expect(agentServers()["imported-server"]).toMatchObject({ args: ["imported.js"] });
+    expect(stateServer("imported-server")).toBeDefined();
+  });
+
+  it("lets only the owner read the new global Agentfile", async () => {
+    await agentbrew("mcp", "add", "added-server", "--command", "node", "--env", "MODE=own");
+
+    await addTool();
+
+    expect(statSync(join(configDir(), "Agentfile.yaml")).mode & 0o777).toBe(0o600);
+  });
+
+  it("keeps a server away after the person removed it from the Agentfile", async () => {
+    await agentbrew("mcp", "add", "added-server", "--command", "node", "--args", "server.js");
+    await addTool();
+    const file = join(configDir(), "Agentfile.yaml");
+    const listed = yaml.load(agentfileText()) as { mcp: Array<{ name: string }> };
+    writeFileSync(file, yaml.dump({ ...listed, mcp: listed.mcp.filter((e) => e.name !== "added-server") }));
+
+    await agentbrew("install", "other", "--command", "node", "--args", "other.js");
+    await syncTwice();
+
+    expect(agentfileText()).not.toContain("added-server");
+    expect(stateServer("added-server")).toBeUndefined();
+    expect(agentServers()["added-server"]).toBeUndefined();
   });
 
   it("does not take over a server that `init` found", async () => {

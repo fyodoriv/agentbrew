@@ -1122,7 +1122,7 @@ describe("catalog-installed skills (no tasks-md skillSourceDir)", () => {
     const result = await syncSkills({ quiet: false });
 
     // Claude should fail, but amp should still succeed
-    expect(result).toMatchObject({ skillCount: 1, failed: 1 });
+    expect(result).toMatchObject({ skillCount: 1, failed: 1, failedDestinations: [defs[0].skillsDir] });
     expect(existsSync(join(ampSkillsDir, "test-skill"))).toBe(true);
 
     // Restore

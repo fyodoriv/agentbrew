@@ -857,6 +857,10 @@ agentbrew status --ci          # exit 1 on drift (CI-friendly)
 agentbrew status --ci --ignore-session-env  # for health checks run by an agent
 ```
 
+If a skill link fails, `agentbrew status --fix` lists each blocked destination,
+links writable agents, finishes the other repairs and exits with code 1.
+Check for a conflicting file or missing write access, then retry.
+
 If sync warns that no tracked source owns a `skillSourceDirs` entry, run
 `agentbrew status --fix`. It asks before tracking a matching catalog source
 and keeping the skills currently in the entry. Without a unique match, it

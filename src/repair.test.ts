@@ -132,9 +132,9 @@ import {
   collectDrift,
 } from "./drift.js";
 import { checkLaunchAgentPathDrift } from "./drift-checks/launchagent-path.js";
+import { runMcpHealCycle } from "./mcp/heal-cycle.js";
 import { snapshotAgentConfigs } from "./ops.js";
 import { fix } from "./repair.js";
-import { runMcpHealCycle } from "./mcp/heal-cycle.js";
 import { saveRepairLog } from "./repair-log.js";
 import { loadState } from "./state.js";
 import { syncAgentDefs } from "./sync/agents-sync.js";
@@ -243,6 +243,8 @@ describe("fix", () => {
       expect(console.error).toHaveBeenCalledWith(expect.stringContaining(dest));
     }
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("agentbrew status --fix"));
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("All drift resolved"));
+    expect(vi.mocked(saveSyncErrors).mock.calls[0]?.[0].count).toBe(2);
     expect(recordEvent).toHaveBeenCalledWith(expect.objectContaining({ event: "repair", ok: false }));
     expect(process.exitCode).toBe(1);
   });
@@ -261,7 +263,7 @@ describe("fix", () => {
       expect(collector?.errors.map((error) => error.message)).toEqual([
         "[rules] cannot read the rules file /x (EACCES)",
       ]);
-      expect(selected).toEqual(["rules"]);
+      expect(selected).toEqual(["rules", "skills"]);
       expect(vi.mocked(recordEvent)).toHaveBeenCalledWith(expect.objectContaining({ event: "repair", ok: false }));
       expect(process.exitCode).toBe(1);
     } finally {

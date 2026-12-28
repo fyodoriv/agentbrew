@@ -216,6 +216,8 @@ queued, waiting, requested, pending, running, open or `in_progress`.
 Use `completed`, `success`, `failed`, `cancelled`, `closed` or `done` for a final state.
 Missing or unknown states give a warning. Refresh the file before reporting.
 A promise in the same sentence does not cancel the status check.
+In a promise sentence, a clause after when, once, after or if is not a claim.
+This applies only without a past word such as was, passed or merged.
 For example, “The build passed and I will deploy after lunch” waits while
 the build runs. “I will update the build” gets timing advice only.
 Questions and reports about other topics pass this check.
@@ -1599,6 +1601,7 @@ directory and stamps free of group and other-user write permission.
 An overlay can instead write `always-on-watch.json` in the user's
 `.config/agentbrew` directory. The hook reads a regular, user-owned file
 of at most 16 KiB with no group or other-user write permission.
+A settings file that is a symbolic link is ignored.
 Environment variables override the directory, project list and cron age
 shown below, including empty values. The detector command is file-only.
 
@@ -1658,7 +1661,7 @@ follows “Replaced by” or “Superseded by” references in a closed PR's
 recent comments or body. It reads the new set together. Failed or
 incomplete reads retry with a growing pause until `--timeout`. Quiet
 reads also double the pause up to 120 seconds by default. A rate limit,
-missing repository or TLS verification error stops the watch with exit 3.
+missing repository or PR, or TLS verification error stops the watch with exit 3.
 The first change in PR state, head or aggregate check state ends the
 watch. A red change exits 1. Other changes exit 0. Timeout exits 124.
 
@@ -1883,6 +1886,10 @@ review clears it when the transcript records the action. A completed
 `AskUserQuestion` that names the PR after creation also clears it.
 The Bash reader checks each simple command in order. It skips comments
 and heredoc bodies. An incomplete quote or heredoc leaves the call out.
+A submit or delete clears the reminder when the call succeeds and only
+`&&` follows the command. It must also not depend on `||`. Before `||`,
+`;`, a pipe or a new line, the output must show the ID of that review.
+That ID counts only when the call has one `gh api` command.
 An API creation needs a single JSON result that identifies the review.
 Use `HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK=1` to bypass this check.
 
@@ -2437,7 +2444,7 @@ and arguments, including the package version. If the cache is unavailable,
 the starter runs the server without caching.
 With `--npm-bin <name>` before the command, the starter resolves the pinned
 package and launches its executable directly. If lookup fails or takes
-more than three seconds, the starter uses the original command.
+more than 30 seconds, the starter uses the original command.
 
 On a hit, the starter answers initialization, ping and tool discovery.
 Notifications alone leave the server idle.
@@ -2446,6 +2453,7 @@ checks the tool list. A change triggers `notifications/tools/list_changed`.
 On input closure, termination or loss of the client process, the starter
 closes the server input and drains replies. After three seconds it sends
 SIGTERM to the server group. After another second it sends SIGKILL if needed.
+On termination or client loss during a server start, it sends SIGTERM at once.
 
 `agentbrew-hook run <id>` first asks the hook's [native front](#native-fronts)
 for a verdict. A front gives only the cheap allow and bypass verdicts, and

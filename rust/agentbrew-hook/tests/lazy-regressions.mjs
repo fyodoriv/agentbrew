@@ -6,18 +6,25 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const binary = resolve(process.env.STARTER ?? process.argv[2]);
 const fixture = fileURLToPath(new URL("./lazy-mcp.mjs", import.meta.url));
 const old = "2025-06-18";
 const next = "2025-11-25";
+// A first npx download can take longer than a few seconds.
+const SLOW_DOWNLOAD_MS = 29000;
+const STALLED_LOOKUP_TIMEOUT_MS = 45000;
+// Well under the 30 second limit of the server start.
+const PROMPT_STOP_MS = 2500;
+const PROMPT_STOP_TIMEOUT_MS = 10000;
 
 function session(t, stubborn = false) {
   const home = mkdtempSync(join(tmpdir(), "lazy-regression-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const pid = join(home, "pid");
-  async function connect(protocolVersion = old, prefix = [], cache = home) {
+  async function connect(protocolVersion = old, prefix = [], cache = home, handshake = true) {
     rmSync(pid, { force: true });
     const proc = spawn(binary, ["lazy-mcp", ...prefix, process.execPath, fixture, "fake"], {
       cwd: home,
@@ -45,7 +52,12 @@ function session(t, stubborn = false) {
       assert(!line.done, "expected a response before EOF");
       return JSON.parse(line.value).result;
     }
+    function terminate() {
+      proc.kill("SIGTERM");
+      return exit;
+    }
     send("initialize", 1, { protocolVersion });
+    if (!handshake) return { terminate };
     assert.equal((await read())?.protocolVersion, protocolVersion);
     send("notifications/initialized");
     send("tools/list", 2);
@@ -54,7 +66,7 @@ function session(t, stubborn = false) {
       proc.stdin.end();
       return exit;
     }
-    return { read, send, close, started: existsSync(pid) };
+    return { read, send, close, terminate, started: existsSync(pid) };
   }
   return { connect, home, pid };
 }
@@ -113,13 +125,39 @@ test("an unusable cache still allows discovery", async (t) => {
   await (await connect(old, [], file)).close();
 });
 
-test("a stalled lookup falls back to the original command", { timeout: 12000 }, async (t) => {
+async function assertPromptStop(client, pid) {
+  while (!existsSync(pid) || !readFileSync(pid, "utf8")) await delay(20);
+  const server = Number(readFileSync(pid));
+  const start = performance.now();
+  await client.terminate();
+  assert(performance.now() - start < PROMPT_STOP_MS);
+  assert.throws(() => process.kill(server, 0), { code: "ESRCH" });
+}
+
+test("TERM during a server start signals its group at once", { timeout: PROMPT_STOP_TIMEOUT_MS }, async (t) => {
+  const { connect, home, pid } = session(t);
+  await (await connect()).close();
+  writeFileSync(join(home, "stall"), "");
+  const client = await connect();
+  client.send("tools/call", 3);
+  await assertPromptStop(client, pid);
+});
+
+test("TERM during a cold start signals its group at once", { timeout: PROMPT_STOP_TIMEOUT_MS }, async (t) => {
+  const { connect, home, pid } = session(t);
+  writeFileSync(join(home, "stall"), "");
+  await assertPromptStop(await connect(old, [], home, false), pid);
+});
+
+test("a stalled lookup falls back to the original command", { timeout: STALLED_LOOKUP_TIMEOUT_MS }, async (t) => {
   const { connect, home } = session(t);
   writeFileSync(
     join(home, "npx"),
-    '#!/bin/sh\nif [ "$2" = "--package" ]; then exec sleep 20; fi\nshift 2\nexec "$@"\n',
+    '#!/bin/sh\nif [ "$2" = "--package" ]; then exec sleep 60; fi\nshift 2\nexec "$@"\n',
     { mode: 0o700 },
   );
+  const start = performance.now();
   const client = await connect(old, ["--npm-bin", "fixture", "npx", "-y", "fixture@1.0.0"]);
+  assert(performance.now() - start >= SLOW_DOWNLOAD_MS);
   await client.close();
 });

@@ -2195,6 +2195,12 @@ mod tests {
 
         let enrolled = [("ALWAYS_ON_DIR", "/d"), ("ALWAYS_ON_PROJECTS", "p")];
         assert_eq!(decide("always-on-watch-stop", &enrolled, ""), Err(Stop::Fallback));
+        let home = std::env::temp_dir().join(format!("watch-front-{}", std::process::id()));
+        fs::create_dir_all(home.join(".config/agentbrew")).unwrap();
+        fs::write(home.join(".config/agentbrew/always-on-watch.json"), "{}").unwrap();
+        let from_file = [("HOME", home.to_str().unwrap())];
+        assert_eq!(decide("always-on-watch-stop", &from_file, ""), Err(Stop::Fallback));
+        fs::remove_dir_all(home).unwrap();
         let off = [("ALWAYS_ON_STOP_GUARD", "off")];
         assert_eq!(decide("always-on-watch-stop", &off, "").unwrap().reason, "disabled");
     }

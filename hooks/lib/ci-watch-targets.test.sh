@@ -75,6 +75,7 @@ print(json.dumps({"data": {
     watcher = lib / "ci-watch-fail-fast.sh"
     for message, reason in (("API rate limit exceeded", "rate limit"),
                             ("Could not resolve to a Repository", "repository"),
+                            ("gh: Could not resolve to a PullRequest with the number of 123.", "missing"),
                             ("tls: failed to verify certificate", "TLS")):
         result = subprocess.run(["bash", watcher, "owner/repo#123"], env=dict(env, GH_PROBLEM=message),
                                 text=True, capture_output=True, timeout=5)

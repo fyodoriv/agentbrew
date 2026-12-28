@@ -1,0 +1,33 @@
+name: Shared rule source replay
+on:
+  push:
+    branches: [test/shared-rule-replay-2970]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - name: Verify the regression on the reviewed implementation
+        run: |
+          git switch --detach 991266ba639f848acadb3f13c3baee2b2693ff8e
+          if npx vitest run src/sync/owned-agentfile-rules.test.ts -t 'shared rule source replay' --reporter=json --outputFile="$RUNNER_TEMP/red.json"; then
+            echo 'Expected a regression on the review baseline'
+            exit 1
+          fi
+          jq -r '.testResults[].assertionResults[] | [.status, .title] | @tsv' "$RUNNER_TEMP/red.json"
+          jq -e '[.testResults[].assertionResults[] | select(.status=="failed" and (.title | contains("fully shared long paragraph")))] | length > 0' "$RUNNER_TEMP/red.json"
+      - name: Test the PR head
+        if: always()
+        run: |
+          git switch --detach db9133a833beddfd7b71c97e45c8067c1ef98975
+          npx vitest run src/agentfile-apply.test.ts src/rules-hygiene.test.ts src/sync/stale-agentfile-artifacts.test.ts src/sync/owned-agentfile-rules.test.ts src/sync/rules-sync.test.ts

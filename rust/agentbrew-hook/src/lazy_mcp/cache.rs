@@ -22,10 +22,17 @@ pub fn location(args: &[OsString]) -> io::Result<PathBuf> {
         .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
         .ok_or(io::ErrorKind::NotFound)?;
     let dir = base.join("agentbrew/mcp");
-    DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
     let mut hash = DefaultHasher::new();
     args.hash(&mut hash);
-    Ok(dir.join(format!("v1-{:016x}", hash.finish())))
+    let dir = dir.join(format!("v2-{:016x}", hash.finish()));
+    DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+    Ok(dir)
+}
+
+pub fn file(dir: &Path, protocol: &str) -> PathBuf {
+    let mut hash = DefaultHasher::new();
+    protocol.hash(&mut hash);
+    dir.join(format!("{:016x}", hash.finish()))
 }
 
 pub fn complete(list: &str) -> bool {
@@ -34,20 +41,21 @@ pub fn complete(list: &str) -> bool {
 }
 
 impl Discovery {
-    pub fn read(path: &Path) -> Option<Self> {
-        let data = fs::read_to_string(path).ok()?;
+    pub fn read(dir: &Path, requested: &str) -> Option<Self> {
+        let data = fs::read_to_string(file(dir, requested)).ok()?;
         let mut lines = data.lines();
         let protocol = lines.next()?;
         let init = lines.next()?;
         let list = lines.next()?;
         json::fields(init)?.field("protocolVersion")?;
-        if !complete(list) || lines.next().is_some() {
+        if protocol != requested || !complete(list) || lines.next().is_some() {
             return None;
         }
         Some(Self { protocol: protocol.into(), init: init.into(), list: list.into() })
     }
 
-    pub fn save(&self, path: &Path) -> io::Result<()> {
+    pub fn save(&self, dir: &Path) -> io::Result<()> {
+        let path = file(dir, &self.protocol);
         let temp = path.with_extension(std::process::id().to_string());
         let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
         let result =

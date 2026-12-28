@@ -5,6 +5,7 @@ mod process;
 use crate::json;
 use cache::Discovery;
 use process::Server;
+use std::cell::Cell;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::Path;
@@ -15,6 +16,7 @@ use std::time::{Duration, Instant};
 enum Event {
     Client(String),
     Server(String),
+    Close,
     End,
 }
 
@@ -29,7 +31,7 @@ impl<'a> Fields<'a> for Vec<(String, &'a str)> {
 }
 
 fn send(server: &mut Server, line: &str) -> io::Result<()> {
-    writeln!(server.0.stdin.as_mut().unwrap(), "{line}")
+    writeln!(server.0.stdin.as_mut().ok_or(io::ErrorKind::BrokenPipe)?, "{line}")
 }
 
 fn reply(id: &str, result: &str) -> io::Result<()> {
@@ -59,14 +61,15 @@ const CHANGED: &str = r#"{"jsonrpc":"2.0","method":"notifications/tools/list_cha
 
 struct Relay<'a> {
     args: &'a [OsString],
-    path: &'a Path,
+    dir: Option<&'a Path>,
+    closing: Cell<bool>,
     tx: SyncSender<Event>,
     rx: Receiver<Event>,
 }
 
 impl Relay<'_> {
     fn start(&self) -> io::Result<Server> {
-        process::start(self.args, self.path.parent().unwrap(), self.tx.clone())
+        process::start(self.args, self.dir, self.tx.clone())
     }
 
     // Only consume replies to our own handshake. The client can pipeline calls
@@ -85,6 +88,7 @@ impl Relay<'_> {
                     }
                     writeln!(io::stdout(), "{line}")?;
                 }
+                Event::Close => self.closing.set(true),
                 Event::End => break,
             }
         }
@@ -100,27 +104,43 @@ impl Relay<'_> {
             writeln!(io::stdout(), "{CHANGED}")?;
         }
         saved.list = list;
-        if cache::complete(&saved.list) {
-            let _ = saved.save(self.path);
-        } else {
-            let _ = std::fs::remove_file(self.path);
+        if let Some(dir) = self.dir {
+            if cache::complete(&saved.list) {
+                let _ = saved.save(dir);
+            } else {
+                let _ = std::fs::remove_file(cache::file(dir, &saved.protocol));
+            }
         }
         Ok(server)
     }
 
-    fn warm(&self, mut saved: Discovery) -> io::Result<()> {
-        let mut init = String::new();
+    fn idle(&self, dir: &Path) -> io::Result<()> {
+        while let Ok(Event::Client(line)) = self.rx.recv() {
+            let fields = json::fields(&line).unwrap_or_default();
+            match (fields.field("method"), fields.field("id")) {
+                (Some(_), None) => continue,
+                (Some(r#""ping""#), Some(id)) => reply(id, "{}")?,
+                (Some(r#""initialize""#), Some(id)) => {
+                    let Some(saved) = Discovery::read(dir, &protocol(&fields)) else {
+                        return self.cold(Some(line));
+                    };
+                    reply(id, &saved.init)?;
+                    return self.warm(saved, line);
+                }
+                _ => return self.cold(Some(line)),
+            }
+        }
+        Ok(())
+    }
+
+    fn warm(&self, mut saved: Discovery, init: String) -> io::Result<()> {
         let mut ready = READY.to_owned();
         while let Ok(Event::Client(line)) = self.rx.recv() {
             let fields = json::fields(&line).unwrap_or_default();
             match (fields.field("method"), fields.field("id")) {
-                (Some(r#""initialize""#), Some(id)) if protocol(&fields) == saved.protocol => {
-                    reply(id, &saved.init)?;
-                    init = line;
-                }
                 (Some(r#""ping""#), Some(id)) => reply(id, "{}")?,
-                _ if init.is_empty() => return self.cold(Some(line)),
                 (Some(r#""notifications/initialized""#), None) => ready = line,
+                (Some(_), None) => continue,
                 (Some(r#""tools/list""#), Some(id)) if first_page(&fields) => reply(id, &saved.list)?,
                 _ => {
                     let mut pending = vec![line];
@@ -142,7 +162,7 @@ impl Relay<'_> {
 
     fn cold(&self, first: Option<String>) -> io::Result<()> {
         match self.start() {
-            Ok(server) => self.forward(server, Some(Capture::default()), first),
+            Ok(server) => self.forward(server, self.dir.map(|_| Capture::default()), first),
             Err(_) => {
                 if let Some(request) = first {
                     failed(&request);
@@ -155,6 +175,9 @@ impl Relay<'_> {
     }
 
     fn forward(&self, mut server: Server, mut capture: Option<Capture>, first: Option<String>) -> io::Result<()> {
+        if self.closing.get() {
+            server.close_input();
+        }
         for event in first.map(Event::Client).into_iter().chain(&self.rx) {
             match event {
                 Event::Client(line) => {
@@ -169,12 +192,15 @@ impl Relay<'_> {
                 Event::Server(line) => {
                     if let Some(c) = &mut capture {
                         if let Some(saved) = c.response(&line) {
-                            let _ = saved.save(self.path);
+                            if let Some(dir) = self.dir {
+                                let _ = saved.save(dir);
+                            }
                             capture = None;
                         }
                     }
                     writeln!(io::stdout(), "{line}")?;
                 }
+                Event::Close => server.close_input(),
                 Event::End => {
                     if let Some(id) = capture.and_then(|c| c.init_id.or(c.list_id)) {
                         failed(&format!(r#"{{"id":{id}}}"#));
@@ -233,16 +259,13 @@ pub fn run(args: &[OsString]) -> ExitCode {
     if args.is_empty() {
         return ExitCode::from(crate::EXIT_USAGE);
     }
-    let Ok(path) = cache::location(args) else {
-        eprintln!("Cannot open the MCP cache. Check the cache directory permissions.");
-        return ExitCode::FAILURE;
-    };
+    let dir = cache::location(args).ok();
     let (tx, rx) = mpsc::sync_channel(128);
     process::watch(tx.clone());
-    let relay = Relay { args, path: &path, tx, rx };
-    let result = match Discovery::read(&path) {
-        Some(saved) => relay.warm(saved),
-        None => relay.cold(None),
+    let relay = Relay { args, dir: dir.as_deref(), closing: Cell::new(false), tx, rx };
+    let result = match dir.as_deref() {
+        Some(dir) if std::fs::read_dir(dir).is_ok_and(|mut files| files.next().is_some()) => relay.idle(dir),
+        _ => relay.cold(None),
     };
     if result.is_ok() {
         ExitCode::SUCCESS

@@ -51,7 +51,7 @@ jobs:
           if git cat-file -e "$PREVIOUS:$testfile" 2>/dev/null; then exit 0; fi
           git archive "$PREVIOUS" "$crate" hooks/manifest.yaml hooks/lib/verification-results.jq | tar -x -C "$RUNNER_TEMP"
           cargo build --locked --offline --manifest-path "$RUNNER_TEMP/$crate/Cargo.toml"
-          node "$testfile" "$RUNNER_TEMP/$crate/target/debug/agentbrew-hook" > "$RUNNER_TEMP/baseline.tap" 2>&1 && exit 1
+          STARTER="$RUNNER_TEMP/$crate/target/debug/agentbrew-hook" node --test --test-reporter=tap "$testfile" > "$RUNNER_TEMP/baseline.tap" 2>&1 && exit 1
           cat "$RUNNER_TEMP/baseline.tap"
           grep -q '^not ok ' "$RUNNER_TEMP/baseline.tap"
           echo "Previous head failed the new regression tests as expected."

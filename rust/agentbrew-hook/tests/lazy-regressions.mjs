@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-const binary = resolve(process.argv[2]);
+const binary = resolve(process.env.STARTER ?? process.argv[2]);
 const fixture = fileURLToPath(new URL("./lazy-mcp.mjs", import.meta.url));
 const old = "2025-06-18";
 const next = "2025-11-25";
 
-function session(t) {
+function session(t, stubborn = false) {
   const home = mkdtempSync(join(tmpdir(), "lazy-regression-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const pid = join(home, "pid");
@@ -21,7 +21,14 @@ function session(t) {
     rmSync(pid, { force: true });
     const proc = spawn(binary, ["lazy-mcp", ...prefix, process.execPath, fixture, "fake"], {
       cwd: home,
-      env: { ...process.env, PATH: `${home}:${process.env.PATH}`, HOME: home, XDG_CACHE_HOME: cache, TOOL: "one" },
+      env: {
+        ...process.env,
+        PATH: `${home}:${process.env.PATH}`,
+        HOME: home,
+        XDG_CACHE_HOME: cache,
+        TOOL: "one",
+        STUBBORN: stubborn ? "1" : "",
+      },
       stdio: ["pipe", "pipe", "inherit"],
     });
     const exit = once(proc, "exit");
@@ -85,6 +92,18 @@ test("an idle notification does not wake the server", async (t) => {
   await client.read();
   assert(!existsSync(pid));
   await client.close();
+});
+
+test("a stubborn server receives EOF and TERM before forced cleanup", { timeout: 10000 }, async (t) => {
+  const { connect, home, pid } = session(t, true);
+  const client = await connect();
+  const server = Number(readFileSync(pid));
+  const start = performance.now();
+  await client.close();
+  assert(existsSync(join(home, "eof")));
+  assert(existsSync(join(home, "term")));
+  assert(performance.now() - start >= 3900);
+  assert.throws(() => process.kill(server, 0), { code: "ESRCH" });
 });
 
 test("an unusable cache still allows discovery", async (t) => {

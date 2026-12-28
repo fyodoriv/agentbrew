@@ -11,6 +11,7 @@ const lines = (stream) => createInterface({ input: stream })[Symbol.asyncIterato
 const send = (stream, data) => stream.write(`${JSON.stringify({ jsonrpc: "2.0", ...data })}\n`);
 if (process.argv[2] === "fake") {
   writeFileSync("pid", String(process.pid));
+  if (process.env.STUBBORN) process.on("SIGTERM", () => writeFileSync("term", "received"));
   let ready = false;
   for await (const line of lines(process.stdin)) {
     const { method, id, params } = JSON.parse(line);
@@ -28,6 +29,11 @@ if (process.argv[2] === "fake") {
           ? { tools: [{ name: process.env.TOOL }] }
           : { called: id };
     send(process.stdout, { id, result });
+  }
+  if (process.env.STUBBORN) {
+    writeFileSync("eof", "received");
+    setInterval(() => {}, 1000);
+    await new Promise(() => {});
   }
   process.exit(0);
 }

@@ -165,6 +165,7 @@ def should_remind(event):
     if not isinstance(session, str) or not SESSION.fullmatch(session):
         return False
     config = watch_config()
+    file_enrollment = any(key in config and key not in os.environ for key in ("ALWAYS_ON_DIR", "ALWAYS_ON_PROJECTS"))
     directory = os.environ.get("ALWAYS_ON_DIR", config.get("ALWAYS_ON_DIR", ""))
     names = os.environ.get("ALWAYS_ON_PROJECTS", config.get("ALWAYS_ON_PROJECTS", ""))
     if not isinstance(directory, str) or not isinstance(names, str):
@@ -182,7 +183,7 @@ def should_remind(event):
             return False
         project = stamp(fd, session, "project")
         project_id = project[0] if project is not None else None
-        if project is None and config:
+        if project is None and file_enrollment:
             project_id = detect_project(event, config.get("ALWAYS_ON_PROJECT_COMMAND"))
         if project_id not in projects or not IDENTIFIER.fullmatch(project_id):
             return False

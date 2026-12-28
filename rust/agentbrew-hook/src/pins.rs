@@ -75,7 +75,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/tasks-md-lint-on-edit.sh", 0xa4a6885862181f90),
     ("checks/tests-adapt-to-production.sh", 0x8f6ca567dc5fa302),
     ("checks/verify-before-completion.sh", 0xbc19e0a6d53ef6b6),
-    ("lib/always-on-watch-stop.py", 0xcabb17d09512e82a),
+    ("lib/always-on-watch-stop.py", 0xbf590d52f2a128b8),
     ("lib/background-launches.jq", 0xc8744ac9f2d5b0bd),
     ("lib/banned-items.py", 0x8625c46079c7b92e),
     ("lib/banned-items.tsv", 0x5c68ccce9e05e6d8),

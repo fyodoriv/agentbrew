@@ -1491,7 +1491,8 @@ directory and stamps free of group and other-user write permission.
 An overlay can instead write `always-on-watch.json` in the user's
 `.config/agentbrew` directory. The hook reads a regular, user-owned file
 of at most 16 KiB with no group or other-user write permission.
-Environment variables override each matching key, including empty values.
+Environment variables override the directory, project list and cron age
+shown below, including empty values. The detector command is file-only.
 
 ```json
 {
@@ -1501,9 +1502,10 @@ Environment variables override each matching key, including empty values.
 }
 ```
 
-The project stamp takes priority. Without a stamp, a file-configured
-watcher matches the last folder name in the Stop event's absolute `cwd`
-against the list. Environment-only enrollment still needs a stamp.
+The project stamp takes priority. Without a stamp, the hook can match
+the last folder name in the Stop event's absolute `cwd` against the list
+only if the file supplies the directory or project list. When both come
+from the environment, a stamp is required even if the file sets the age.
 To replace folder matching, add `"ALWAYS_ON_PROJECT_COMMAND": ["/opt/bin/watch-project"]`
 to the file. Use an absolute executable and optional fixed arguments.
 The hook appends the folder as one argument, without a shell. The detector

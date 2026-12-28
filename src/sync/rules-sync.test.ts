@@ -931,6 +931,28 @@ describe("fenced rules markers (#1907)", () => {
     expect(sync("fresh", before).newContent).toBe(`${example}\n${wrapManaged("fresh")}\nafter`);
   });
 
+  const list = ["1. ```bash", "   echo example", "   ```"].join("\n");
+  it.each([
+    ["list above", list, ""],
+    ["list below", "", list],
+    ["unfinished example below", "", "```md\nexample"],
+  ])("updates a single section with %s", (_, before, after) => {
+    const file = (body: string) => [before, wrapManaged(body), after].join("\n");
+    expect(sync("fresh", file("old")).newContent).toBe(file("fresh"));
+    expect(sync("fresh", file("fresh")).action).toBe("up-to-date");
+  });
+
+  it.each([list, "~~~md"])("accepts marker-free shared rules with %s", (rules) => {
+    const first = sync(rules, "intro").newContent;
+    expect(first).toBe(`intro\n\n${START_MARKER}\n${rules}\n${END_MARKER}\n`);
+    expect(sync(rules, first!).action).toBe("up-to-date");
+  });
+
+  it("appends a real section after a closed example containing the only pair", () => {
+    const example = ["~~~", wrapManaged("sample"), "~~~"].join("\n");
+    expect(sync("fresh", example).newContent).toBe(`${example}\n\n${wrapManaged("fresh")}\n`);
+  });
+
   it.each(["intro\n~~~md", ["intro", "```", START_MARKER].join("\n")])("leaves an open fence untouched", (existing) => {
     const diff = sync("fresh", existing);
     expect(diff.action).toBe("error");
@@ -947,8 +969,13 @@ describe("fenced rules markers (#1907)", () => {
     expect(diff.newContent).toBeUndefined();
   });
 
-  it.each([START_MARKER, END_MARKER, wrapManaged("nested"), "~~~md"])("refuses unsafe source %s", (rules) => {
-    expect(() => wrapManaged(rules)).toThrow(/shared-rules\.md:1/);
+  it.each([
+    START_MARKER,
+    END_MARKER,
+    wrapManaged("nested"),
+    `~~~md\n${END_MARKER}`,
+  ])("refuses unsafe source %s", (rules) => {
+    expect(() => wrapManaged(rules)).toThrow(/shared-rules\.md:\d+/);
     const diff = sync(rules, "keep");
     expect(diff.action).toBe("error");
     expect(diff.newContent).toBeUndefined();

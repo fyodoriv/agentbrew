@@ -30,7 +30,8 @@ function baseState(extra: Partial<AgentBrewState> = {}): AgentBrewState {
 beforeEach(() => {
   process.env.AGENTBREW_REPO_ROOT = home("empty-repo");
   process.env.AGENTBREW_DIR = home("empty-repo");
-  mkdirSync(home("empty-repo"), { recursive: true });
+  mkdirSync(home("empty-repo", "hooks"), { recursive: true });
+  writeFileSync(home("empty-repo", "hooks", "manifest.yaml"), "version: 1\nhooks: []\n");
 });
 
 afterEach(() => {

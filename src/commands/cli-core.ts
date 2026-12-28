@@ -67,7 +67,7 @@ export function registerCoreCommands(program: Command): void {
       if (options.force) {
         await initForce({ skipInstall: options.skipInstall, skipSync: options.skipSync });
       } else {
-        await init({ skipInstall: options.skipInstall, skipSync: options.skipSync });
+        await init({ skipInstall: options.skipInstall, skipSync: options.skipSync, moveDamagedState: true });
       }
     });
 

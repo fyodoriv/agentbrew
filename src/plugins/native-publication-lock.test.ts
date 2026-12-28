@@ -8,6 +8,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -19,7 +20,7 @@ import { releaseStaleNativePublication, withNativePublicationLock } from "./nati
 
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
-  return { ...fs, readFileSync: vi.fn(fs.readFileSync) };
+  return { ...fs, readFileSync: vi.fn(fs.readFileSync), writeFileSync: vi.fn(fs.writeFileSync) };
 });
 
 vi.mock("node:os", async (original) => {
@@ -225,5 +226,38 @@ it.skipIf(process.platform === "win32")("allows only one recovery to hold a reco
     } finally {
       probe.mockRestore();
     }
+  });
+});
+
+it.skipIf(process.platform === "win32")("removes its own record when the first write finds the disk full", () => {
+  inScratchHome((owner) => {
+    const publish = vi.fn();
+    vi.mocked(writeFileSync).mockImplementationOnce(() => {
+      throw Object.assign(new Error("fixture: no space left"), { code: "ENOSPC" });
+    });
+    expect(() => withNativePublicationLock(publish)).toThrow("no space left");
+    expect(publish).not.toHaveBeenCalled();
+    expect(existsSync(owner)).toBe(false);
+  });
+});
+
+it.skipIf(process.platform === "win32")("archives an empty record that a stopped writer left", () => {
+  inScratchHome((owner) => {
+    writeFileSync(owner, "", { mode: 0o600 });
+    utimesSync(owner, 1, 1);
+    expect(() => withNativePublicationLock(vi.fn())).toThrow("release-stale-publication");
+    const archive = releaseStaleNativePublication();
+    expect(statSync(archive).size).toBe(0);
+    expect(existsSync(owner)).toBe(false);
+  });
+});
+
+it.skipIf(process.platform === "win32")("keeps a new empty record, which a living writer may still fill", () => {
+  inScratchHome((owner) => {
+    writeFileSync(owner, "", { mode: 0o600 });
+    expect(() => withNativePublicationLock(vi.fn())).toThrow("Wait one minute. To archive the record");
+    expect(() => releaseStaleNativePublication()).toThrow("after one minute");
+    expect(existsSync(owner)).toBe(true);
+    expect(readdirSync(dirname(owner))).toHaveLength(1);
   });
 });

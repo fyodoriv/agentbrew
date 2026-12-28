@@ -1,4 +1,5 @@
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -138,6 +139,67 @@ function mergeConcurrentEdits(state: AgentBrewState, baseline: string | null): v
   refreshFields(state, before, local, latest);
 }
 
+/**
+ * Run one change of state.yaml under its lock. A system with no working lock
+ * tool (BusyBox `flock`, an older `lockf`) still saves. A busy lock refuses.
+ */
+function withStateLock(update: () => void): void {
+  // Windows supports atomic replacement but lacks the Unix descriptor lock.
+  if (process.platform === "win32") {
+    update();
+    return;
+  }
+  try {
+    withConfigLock(STATE_FILE, update, "state.yaml", 2000);
+  } catch (error) {
+    const status = error instanceof Error ? error.cause : undefined;
+    if (status !== "unavailable" && status !== "unsupported") throw error;
+    logSkipped("state/lock", error);
+    update();
+  }
+}
+
+function isStateDocument(content: string): boolean {
+  try {
+    const value = yaml.load(content);
+    return !!value && typeof value === "object" && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+/** True when state.yaml exists, opens, and is not a state document. */
+export function isStateDamaged(): boolean {
+  try {
+    return !isStateDocument(readFileSync(STATE_FILE, "utf-8"));
+  } catch {
+    // A missing file is not damaged, and one that cannot be opened is not known to be.
+    return false;
+  }
+}
+
+/**
+ * For `init` only: move a state.yaml that holds no state out of the way, so a
+ * new one can be written. The backup gets a second copy, because the next save
+ * writes over `state.yaml.bak`.
+ */
+export function moveDamagedStateAside(): void {
+  if (!isStateDamaged()) return;
+  withStateLock(() => {
+    // Another run may have written a new file while this one waited for the lock.
+    if (!isStateDamaged()) return;
+    const stamp = `${new Date().toISOString().replaceAll(":", "-")}-${randomUUID()}`;
+    const aside = `${STATE_FILE}.damaged-${stamp}`;
+    renameSync(STATE_FILE, aside);
+    console.log(chalk.yellow(`state.yaml was damaged. Moved it to ${aside}`));
+    if (existsSync(`${STATE_FILE}.bak`)) {
+      const backup = `${STATE_FILE}.bak.${stamp}`;
+      copyFileSync(`${STATE_FILE}.bak`, backup, constants.COPYFILE_EXCL);
+      console.log(chalk.yellow(`The last backup is kept at ${backup}`));
+    }
+  });
+}
+
 const diskIO: StateIO = {
   read(): AgentBrewState | undefined {
     if (!existsSync(STATE_FILE)) return undefined;
@@ -165,9 +227,7 @@ const diskIO: StateIO = {
         });
         writeFileSync(STATE_FILE, content, { encoding: "utf-8", mode: 0o600 });
       };
-      // Windows supports atomic replacement but lacks the Unix descriptor lock.
-      if (process.platform === "win32") persist();
-      else withConfigLock(STATE_FILE, persist, "state.yaml", 2000);
+      withStateLock(persist);
     } catch (error) {
       const reason = errorMessage(error);
       console.error(chalk.red(`\n✗ Failed to write state.yaml: ${reason}`));

@@ -13,23 +13,29 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   assertSourceCheckoutLease,
   noteSourceGitFailure,
+  releaseStaleSourceCheckout,
   SourceCheckoutLeaseRefusal,
   sourceCheckoutKey,
   withSourceCheckoutLeaseSync,
   withSourceCheckoutLeases,
 } from "./source-checkout-lease.js";
 
+const testWrite = vi.hoisted(() => ({ diskFull: false }));
 const testMkdir = vi.hoisted(() => ({ intercept: undefined as ((path: PathLike) => boolean) | undefined }));
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return {
     ...actual,
+    writeFileSync: (...args: Parameters<typeof actual.writeFileSync>) => {
+      if (testWrite.diskFull) throw Object.assign(new Error("fixture: no space left"), { code: "ENOSPC" });
+      return actual.writeFileSync(...args);
+    },
     mkdirSync: (...args: Parameters<typeof actual.mkdirSync>) => {
       if (testMkdir.intercept?.(args[0])) return;
       return actual.mkdirSync(...args);
@@ -47,6 +53,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   testMkdir.intercept = undefined;
+  testWrite.diskFull = false;
   // These fixtures launch no Git children. Retained locks are synthetic, owned test data.
   rmSync(leaseRoot, { recursive: true, force: true });
   rmSync(root, { recursive: true, force: true });
@@ -228,6 +235,55 @@ describe("source checkout lease ownership", () => {
     utimesSync(path, 1, 1);
     expect(() => withSourceCheckoutLeaseSync(checkout, () => {})).toThrow(/busy/);
     expect(readFileSync(join(path, "owner"), "utf8")).toBe(record);
+  });
+
+  it("removes its own new lease when the owner write finds the disk full", () => {
+    const checkout = target();
+    testWrite.diskFull = true;
+    expect(() => withSourceCheckoutLeaseSync(checkout, () => {})).toThrow("no space left");
+    expect(existsSync(lockPath(checkout.path))).toBe(false);
+  });
+
+  it("keeps the owner record that another run wrote first", () => {
+    const checkout = target();
+    const directory = lockPath(checkout.path);
+    testMkdir.intercept = (path) => {
+      if (path !== directory) return false;
+      testMkdir.intercept = undefined;
+      mkdirSync(directory, { mode: 0o700 });
+      writeFileSync(join(directory, "owner"), "successor", { mode: 0o600 });
+      return true;
+    };
+
+    expect(() => withSourceCheckoutLeaseSync(checkout, () => {})).toThrow("EEXIST");
+
+    expect(readFileSync(join(directory, "owner"), "utf8")).toBe("successor");
+  });
+
+  it.each([
+    ["no owner record", undefined],
+    ["an empty owner record", ""],
+  ])("releases an old lease with %s", (_shape, record) => {
+    const checkout = target();
+    withSourceCheckoutLeaseSync(checkout, () => {});
+    const path = lockPath(checkout.path);
+    mkdirSync(path, { mode: 0o700 });
+    if (record !== undefined) writeFileSync(join(path, "owner"), record, { mode: 0o600 });
+    utimesSync(path, 1, 1);
+
+    const { archived } = releaseStaleSourceCheckout(basename(path), checkout.path);
+
+    expect(existsSync(archived)).toBe(true);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it("keeps a new lease with no owner record, which a living owner may still write", () => {
+    const checkout = target();
+    withSourceCheckoutLeaseSync(checkout, () => {});
+    const path = lockPath(checkout.path);
+    mkdirSync(path, { mode: 0o700 });
+    expect(() => releaseStaleSourceCheckout(basename(path), checkout.path)).toThrow();
+    expect(existsSync(path)).toBe(true);
   });
 
   it("refuses a forged symlink in the private lease namespace", () => {

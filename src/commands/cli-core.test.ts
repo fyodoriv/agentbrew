@@ -159,7 +159,7 @@ describe("registerCoreCommands", () => {
     it("calls init() with default options", async () => {
       const program = buildProgram();
       await program.parseAsync(["node", "test", "init"]);
-      expect(mockInit).toHaveBeenCalledWith({ skipInstall: undefined, skipSync: undefined });
+      expect(mockInit).toHaveBeenCalledWith({ skipInstall: undefined, skipSync: undefined, moveDamagedState: true });
     });
 
     it("calls initForce when --force is passed", async () => {
@@ -179,13 +179,13 @@ describe("registerCoreCommands", () => {
     it("passes --skip-install to init", async () => {
       const program = buildProgram();
       await program.parseAsync(["node", "test", "init", "--skip-install"]);
-      expect(mockInit).toHaveBeenCalledWith({ skipInstall: true, skipSync: undefined });
+      expect(mockInit).toHaveBeenCalledWith({ skipInstall: true, skipSync: undefined, moveDamagedState: true });
     });
 
     it("passes --skip-sync to init", async () => {
       const program = buildProgram();
       await program.parseAsync(["node", "test", "init", "--skip-sync"]);
-      expect(mockInit).toHaveBeenCalledWith({ skipInstall: undefined, skipSync: true });
+      expect(mockInit).toHaveBeenCalledWith({ skipInstall: undefined, skipSync: true, moveDamagedState: true });
     });
 
     it("calls generateAgentfile and writeAgentfile when --from-state is passed", async () => {

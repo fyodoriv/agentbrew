@@ -6,15 +6,17 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmdirSync,
   statSync,
   unlinkSync,
-  writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { sync as writeAtomic } from "write-file-atomic";
+import { withConfigLock } from "../core/codex-config-lock.js";
+import { writeFreshOwner } from "../core/fresh-lock.js";
 import { stripUrlCredentials } from "../core/redact-url.js";
 import type { McpServer } from "../types.js";
 import {
@@ -429,6 +431,46 @@ export function acceptCandidate(candidate: GitCandidate, unattended: boolean): v
   candidate.receipt = accepted;
 }
 
+function stoppedLeaseOwner(path: string): boolean {
+  try {
+    const pid = Number(/^([1-9]\d*) /u.exec(readFileSync(join(path, "owner"), "utf8"))?.[1]);
+    if (!pid) return false;
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
+/** Move a stopped owner's lease aside. A kernel lock lets only one process do it. */
+function setAsideStoppedLease(path: string): void {
+  if (!stoppedLeaseOwner(path)) return;
+  try {
+    withConfigLock(
+      path,
+      () => {
+        if (!stoppedLeaseOwner(path)) return;
+        const aside = `${path}.stopped-${randomUUID()}`;
+        renameSync(path, aside);
+        console.log(`A stopped run left the MCP publication lease. Moved it to ${aside}`);
+      },
+      "MCP publication lease",
+      1_000,
+    );
+  } catch {
+    // Without the kernel lock the lease stays, and the refusal names the repair.
+  }
+}
+
+/** True when no lease is there. Refuses one that this user does not own. */
+function leaseIsGone(path: string): boolean {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return true;
+  if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.())
+    fail("publication lease ownership is unknown");
+  return false;
+}
+
 /** Short cooperative publication lease. It never covers clone/build or owns a workload slot. */
 export async function publicationLease(): Promise<() => void> {
   ensureBuildRoot(true);
@@ -440,23 +482,27 @@ export async function publicationLease(): Promise<() => void> {
       mkdirSync(path, { mode: 0o700 });
       break;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || Date.now() >= end)
-        fail("publication lease is unavailable; no unlocked fallback");
-      const stat = lstatSync(path);
-      if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.())
-        fail("publication lease ownership is unknown");
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") fail("publication lease cannot be created");
+      setAsideStoppedLease(path);
+      // The folder is gone when this run or another one moved it, so try again at once.
+      if (leaseIsGone(path)) continue;
+      if (Date.now() >= end)
+        fail(
+          `publication lease is unavailable; no unlocked fallback. When no other agentbrew install or update runs, move it aside: mv '${path}' '${path}.moved'`,
+        );
       await new Promise((done) => setTimeout(done, 20));
     }
   }
   const inode = lstatSync(path).ino;
   const owner = join(path, "owner");
-  writeFileSync(owner, token, { flag: "wx", mode: 0o600 });
+  const record = `${process.pid} ${token}`;
+  writeFreshOwner(path, record);
   return () => {
     if (
       lstatSync(path).ino !== inode ||
       !lstatSync(owner).isFile() ||
       lstatSync(owner).isSymbolicLink() ||
-      readFileSync(owner, "utf8") !== token
+      readFileSync(owner, "utf8") !== record
     )
       fail("publication lease identity changed");
     unlinkSync(owner);

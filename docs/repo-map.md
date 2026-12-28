@@ -211,6 +211,11 @@ MCP entries. A removed `playwright` catalog shorthand stays off even when
 an authoritative manifest restores it. Filtering before resolution keeps any
 custom definition alongside that shorthand. Explicit installation clears the removal.
 
+`agentfile-edit.ts` is the one writer for commands. It locks the Agentfile,
+changes only the lines of one key, and keeps the other bytes. The catalog pin
+sweep and the playwright `--isolated` sweep use the MCP ownership record, so
+they leave a person's own entries.
+
 Run `npm run dev -- lint` after editing it to validate syntax and catalog shorthands. Use `agentbrew sync --dry-run --agentfile ./Agentfile.yaml` to preview state/skill changes without mutating `state.yaml`, then run `agentbrew sync --agentfile ./Agentfile.yaml` when you intentionally want those repo-local tools deployed. Use [`docs/agent-guide-baseline.md`](agent-guide-baseline.md) when refreshing agent-tool repo guides so Agentfile lifecycle, source ownership, task policy, and verification stay structurally aligned without copy/paste drift.
 
 ### Skill Sources

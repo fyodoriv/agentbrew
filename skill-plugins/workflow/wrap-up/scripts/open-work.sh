@@ -33,7 +33,7 @@
 set -uo pipefail
 
 NO_FETCH="${OPEN_WORK_NO_FETCH:-0}"
-fetch_helper="$(dirname "$0")/fetch_repos.py"
+fetch_helper="$(dirname "$0")/fetch-repos.sh"
 NO_GH="${OPEN_WORK_NO_GH:-0}"
 open=0
 
@@ -74,7 +74,7 @@ default_branch() {
     return
   }
   # No local origin/HEAD (common in fresh clones): ask the remote.
-  if [ "$2" = ok ] && ref="$(python3 "$fetch_helper" --remote-head "$1" | sed -n 's#^ref: refs/heads/\([^[:space:]]*\)[[:space:]]*HEAD$#\1#p')" && [ -n "$ref" ]; then
+  if [ "$2" = ok ] && ref="$(bash "$fetch_helper" --remote-head "$1" | sed -n 's#^ref: refs/heads/\([^[:space:]]*\)[[:space:]]*HEAD$#\1#p')" && [ -n "$ref" ]; then
     echo "$ref"
     return
   fi
@@ -282,7 +282,7 @@ statuses=()
 if [ "$NO_FETCH" != 1 ]; then
   while IFS= read -r line; do
     statuses+=("${line%% *}")
-  done < <(python3 "$fetch_helper" -- "${tops[@]}")
+  done < <(bash "$fetch_helper" -- "${tops[@]}")
 fi
 for i in "${!tops[@]}"; do
   check_repo "${tops[i]}" "${statuses[i]:-fail}" || rc=2

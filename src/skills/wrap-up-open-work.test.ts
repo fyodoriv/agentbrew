@@ -53,6 +53,12 @@ function run(...repos: string[]) {
 }
 
 describe("wrap-up open-work.sh", () => {
+  it("bounds parallel fetches and preserves local refs", () => {
+    const result = spawnSync("python3", ["scripts/test-fetch-repos.py", "-v"], { env, encoding: "utf8" });
+    expect(result.status, result.error?.message ?? result.stderr).toBe(0);
+    console.info(result.stdout.trim());
+  });
+
   it("prints none and exits 0 for a clean, pushed repo", () => {
     const work = repo("clean");
     const r = run(work);
@@ -606,6 +612,7 @@ case "$2" in
   *) reject ;;
 esac
 case "$3" in
+  config) [ "\${*:4}" = '--get core.sshCommand' ] || reject; exit 1 ;;
   fetch)
     [ "\${*:3}" = '${fetchArgs.join(" ")}' ] || reject
     event fetch

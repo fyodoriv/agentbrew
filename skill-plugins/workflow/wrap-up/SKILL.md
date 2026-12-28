@@ -45,7 +45,7 @@ Before you add, claim, or close a task, detect each repo's backend
    Wrap-up uses Python 3 to fetch up to 8 checkouts at once. Each fetch has
    60 seconds. A failure or timeout marks that checkout as possibly stale.
    Set `OPEN_WORK_NO_FETCH=1` to use local refs only.
-   From the agentbrew root, run
+   From the installed wrap-up skill folder, run
    `scripts/fetch-repos.sh [--timeout SECONDS] [--jobs N] PATH...` to refresh
    only origin tracking branches. Each line starts with `ok`, `timeout` or
    `fail`, then the path in input order. Exit 0 means all succeeded, 1 means

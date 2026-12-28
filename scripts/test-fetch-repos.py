@@ -9,32 +9,40 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-HELPER = ROOT / "scripts/fetch-repos.sh"
 CALLER = ROOT / "skill-plugins/workflow/wrap-up/scripts/open-work.sh"
+HELPER = CALLER.with_name("fetch-repos.sh")
 STUB = """#!/bin/bash
 case "$3" in
   rev-parse) echo "$2"; exit ;;
   symbolic-ref) echo origin/main; exit ;;
   branch) echo main; exit ;;
   rev-list) echo 0; exit ;;
+  config) echo 'ssh -F config'; exit ;;
   fetch) ;;
   *) exit 0 ;;
 esac
+echo start >> events
+trap 'echo stop >> events' EXIT
 case "$2" in
   slow*) sleep 0.4; exit ;;
   bad) exit 1 ;;
   hang)
-    trap '' TERM
-    sleep 600 &
+    trap 'touch terminated; exit 1' TERM
+    (trap '' TERM; exec sleep 600) &
     echo $! > child
     wait ;;
   a|b)
     touch "$2.started"
-    until [ -e a.started ] && [ -e b.started ]; do sleep 0.02; done
+    for ((i=0; i<250; i++)); do
+      [ -e a.started ] && [ -e b.started ] && break
+      sleep 0.02
+    done
+    [ "$i" -lt 250 ] || exit 1
     touch released ;;
   c) test -e released || exit 1 ;;
 esac
-[ "$GIT_TERMINAL_PROMPT" = 0 ] && [[ "$GIT_SSH_COMMAND" == *BatchMode=yes* ]] &&
+[ "$GIT_TERMINAL_PROMPT" = 0 ] && [[ "$GIT_SSH_COMMAND" == "$EXPECTED_SSH"*BatchMode=yes* ]] &&
+  ! "$GIT_ASKPASS" && ! "$SSH_ASKPASS" &&
   ! read -r input
 """
 
@@ -48,7 +56,10 @@ class Fetch(unittest.TestCase):
         git.write_text(STUB)
         git.chmod(0o700)
         self.env = dict(os.environ, PATH=f"{self.cwd}:{os.environ['PATH']}",
-                        OPEN_WORK_NO_GH="1", OPEN_WORK_NO_FETCH="0")
+                        OPEN_WORK_NO_GH="1", OPEN_WORK_NO_FETCH="0", EXPECTED_SSH="ssh -F config")
+        self.env.pop("GIT_SSH_COMMAND", None)
+        self.env.pop("BASH_ENV", None)
+        self.env.pop("ENV", None)
 
     def invoke(self, *args):
         return subprocess.run(args, cwd=self.cwd, env=self.env, timeout=30,
@@ -61,15 +72,22 @@ class Fetch(unittest.TestCase):
         self.assertEqual(result.stdout.count("git fetch failed"), 1)
 
     def test_queue(self):
+        self.env["GIT_SSH_COMMAND"] = self.env["EXPECTED_SSH"] = "ssh -p 2222"
         result = self.invoke(HELPER, "--jobs", "2", "--timeout", "8", "a", "b", "c")
         self.assertEqual(result.returncode, 0, result)
         self.assertEqual(result.stdout.splitlines(), ["ok a", "ok b", "ok c"])
+        live = peak = 0
+        for event in (self.cwd / "events").read_text().splitlines():
+            live += 1 if event == "start" else -1
+            peak = max(peak, live)
+        self.assertEqual((peak, live), (2, 0))
 
     def test_timeout(self):
         result = self.invoke(HELPER, "--jobs", "1", "--timeout", "3", "hang", "bad", "with space")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout.splitlines(), ["timeout hang", "fail bad", "ok with space"])
         pid = (self.cwd / "child").read_text().strip()
+        self.assertTrue((self.cwd / "terminated").exists())
         state = subprocess.run(["ps", "-o", "stat=", "-p", pid], capture_output=True, text=True)
         self.assertTrue(not state.stdout.strip() or state.stdout.strip().startswith("Z"))
 
@@ -91,6 +109,9 @@ class Fetch(unittest.TestCase):
         git("branch", "topic")
         git("tag", "incoming")
         git("clone", "-q", "--no-tags", ".", "work")
+        before = git("-C", "work", "rev-parse", "refs/heads/main")
+        git("-c", "user.name=Fixture", "-c", "user.email=test@example.com",
+            "commit", "-qm", "advance remote", "--allow-empty")
         git("branch", "-D", "topic")
         git("-C", "work", "config", "--unset", "remote.origin.tagOpt")
         git("-C", "work", "config", "--add", "remote.origin.fetch", "+refs/heads/*:refs/heads/copied/*")
@@ -98,6 +119,8 @@ class Fetch(unittest.TestCase):
         git("-C", "work", "config", "fetch.pruneTags", "true")
         git("branch", "new")
         self.invoke(HELPER, "work").check_returncode()
+        self.assertEqual(git("-C", "work", "rev-parse", "refs/heads/main"), before)
+        self.assertEqual(git("-C", "work", "rev-parse", "origin/main"), git("rev-parse", "HEAD"))
         self.assertEqual(git("-C", "work", "tag"), "local\n")
         self.assertEqual(git("-C", "work", "branch", "--format=%(refname:short)"), "main\n")
         refs = git("-C", "work", "branch", "-r")

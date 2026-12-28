@@ -106,6 +106,29 @@ describe("detectOrcaHost", () => {
     expect(detectOrcaHost({ env: {}, home, appPaths: [appPath], platform: darwin })).toBeNull();
   });
 
+  it("finds a configured bundle outside an Orca session", () => {
+    const custom = join(home, "Custom Apps", "Orca.app");
+    installApp(custom);
+    const env = { AGENTBREW_ORCA_APP_PATH: custom };
+    const host = detectOrcaHost({ env, home, appPaths: [], platform: darwin });
+    expect(host).toMatchObject({ appPath: custom, inSession: false, version: "1.4.287" });
+  });
+
+  it("uses the bundle containing the CLI even inside another .app directory", () => {
+    const custom = join(home, "Outer.app", "Orca.app");
+    installApp(custom);
+    const env = { ORCA_CLI_BIN_DIR: join(custom, "Contents", "Resources", "bin") };
+    expect(detectOrcaHost({ env, home, appPaths: [], platform: darwin })?.appPath).toBe(custom);
+  });
+
+  it("uses Windows roaming data for a version-only session", () => {
+    const env = { ORCA_APP_VERSION: "1.4.287", APPDATA: join(home, "Redirected") };
+    const host = detectOrcaHost({ env, home, platform: "win32" });
+    expect(host?.userDataPath).toBe(join(env.APPDATA, "orca"));
+    const fallback = detectOrcaHost({ env: { ORCA_APP_VERSION: "1" }, home, platform: "win32" });
+    expect(fallback?.userDataPath).toBe(join(home, "AppData", "Roaming", "orca"));
+  });
+
   it("finds a custom install from the Orca CLI env vars", () => {
     const custom = join(home, "Custom Apps", "Orca.app");
     installApp(custom);

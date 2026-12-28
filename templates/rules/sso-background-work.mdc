@@ -16,7 +16,7 @@ Coordinate with `sso-browser-isolation` (attach-first, poll loop) and `page-zero
 
 Treat the page as SSO-blocked when any of these match:
 
-- **URL**: `accounts.google.com`, or any host in `SSO_HOSTS` (space-separated host substrings; the org overlay supplies them) / page-zero `ssoBlocked`
+- **URL**: `accounts.google.com`, a host in `SSO_HOSTS`, or page-zero `ssoBlocked`. The overlay supplies space-separated host substrings for detection only.
 - **Title / snapshot**: Sign-in, Login, authenticator, verification, approve
 - **page-zero-errors**: exit 2 with SSO redirect / `ssoBlocked`
 - **Empty snapshot** on a URL that should render an authenticated app shell
@@ -31,7 +31,7 @@ Treat the page as SSO-blocked when any of these match:
 6. If the page is wrong or the session died, reopen the same stable headed session and verify again before asking. After a second failure, report that the handoff is unavailable; do not ask the user to authenticate.
 7. **Present the SSO screenshot in chat before asking.** Save it as `~/apps/agent-scratch/screenshots/sso-handoff-<purpose>-browser.png` (`AGENT_SCREENSHOT_DIR`) and embed it in the **same turn** as the sign-in request (markdown image to the absolute PNG path). Never ask for SSO without a screenshot attached in that message.
 8. **Tell the user exactly what is needed**: which page needs sign-in and which browser it is in — for example: “SSO is blocking `<target>`. The sign-in page is open in a tab of the shared agents Chrome (port 9223). Switch to it when it suits you; I will resume and verify automatically.” The user switches to it themselves. Do not ask them to find a headless port or repeat a step already completed.
-9. Start the mandatory **background auth listener** below, then keep productive work moving in parallel. Do not rely on the user replying “done.”
+9. Confirm the **background auth listener** is running in this turn. Keep working in parallel.
 
 ## Parallel productive work
 
@@ -43,46 +43,39 @@ Switch to work that does **not** require that page:
 
 ## Background auth listener (mandatory after user handoff)
 
-After asking the user to authenticate, start a background watcher against the
-exact headed browser/tab. Poll URL, title, and DOM/HTML every **2–5 seconds**.
-The watcher must emit one stable completion sentinel and exit as soon as the
-page leaves SSO and the DOM no longer contains auth controls.
+Start in the same turn. Poll the pinned tab every 3 seconds for 2 minutes,
+then every 15 seconds until 4 hours have elapsed. Set TARGET_ORIGIN to the app
+origin (scheme and host, optional port, no slash). Choose an APP_MARKER unique
+to the signed-in DOM. It must never appear on the login page, even in scripts.
+Treat about:blank, empty replies, browser errors and other hosts as not loaded.
 
 ```bash
-PORT=9333   # headed Google SSO; use the headed port for this task
-SESSION='<agent>-<task>'   # the session that opened the SSO page; never another agent's
-SSO_HOSTS="${SSO_HOSTS:-}"   # extra SSO host substrings from the org overlay
-agent-browser --session "$SESSION" --pin-tab connect "$PORT"
-is_sso_url() {
-  case "$1" in *accounts.google.com*) return 0 ;; esac
-  for host in $SSO_HOSTS; do
-    case "$1" in *"$host"*) return 0 ;; esac
-  done
-  return 1
-}
-while true; do
-  current_url=$(agent-browser --session "$SESSION" get url 2>/dev/null || true)
-  title=$(agent-browser --session "$SESSION" get title 2>/dev/null || true)
-  html=$(agent-browser --session "$SESSION" eval 'document.documentElement.outerHTML' 2>/dev/null || true)
-  if ! is_sso_url "$current_url"; then
-    if ! printf '%s' "$title $html" | \
-      rg -qi 'sign.?in|login|authenticator|verification|approve'; then
-      echo "SSO_AUTH_COMPLETE"
-      exit 0
-    fi
+# Use only your own headed port and session name.
+: "${PORT:?}" "${SESSION:?}" "${TARGET_ORIGIN:?}" "${APP_MARKER:?}"
+args=$(node -p 'JSON.stringify(process.argv.slice(1))' -- "$TARGET_ORIGIN" "$APP_MARKER") || exit 1
+check="(([o,m])=>location.origin===o && document.readyState==='complete' && document.documentElement.outerHTML.includes(m))($args)"
+agent-browser --session "$SESSION" --pin-tab connect "$PORT" >/dev/null || exit 1
+start=$((SECONDS - ${WATCH_AGE:-0}))
+while (( SECONDS - start < 14400 )); do
+  if ok=$(agent-browser --session "$SESSION" eval "$check" 2>/dev/null) &&
+     [[ $ok == true ]] && (( SECONDS - start < 14400 )); then
+    echo SSO_AUTH_COMPLETE
+    exit 0
   fi
-  sleep 3
+  elapsed=$((SECONDS - start))
+  delay=$((elapsed < 120 ? 3 : 15))
+  remaining=$((14400 - elapsed))
+  (( remaining > 0 )) || break
+  sleep "$((delay < remaining ? delay : remaining))" || exit 1
 done
+echo "SSO watcher timed out after 4 hours. Check the sign-in tab." >&2
+exit 1
 ```
 
-Pass the same `--session` on every watcher call. On the shared agents Chrome, a
-call without `--session` can read another agent's tab and report a false
-login.
-
-Run this as a background/monitored shell job; keep its output quiet except for
-`SSO_AUTH_COMPLETE`. When that sentinel arrives, immediately execute the resume
-protocol in the same turn—do not wait for another user message or task boundary.
-If the watcher process dies, restart it once after confirming the browser port.
+Record the start time. Monitor the background job. If the shell times out
+early, check the port and pinned tab. Restart the same loop with WATCH_AGE
+set to seconds since the original start. Stop at 4 hours and inspect the tab.
+On `SSO_AUTH_COMPLETE`, resume immediately. Do not wait for another user message.
 
 ## Unexpected state discovered while waiting
 

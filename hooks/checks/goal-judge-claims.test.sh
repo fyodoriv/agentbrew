@@ -221,6 +221,18 @@ else
   FAIL=$((FAIL + 1))
   echo "  FAIL: only the edit that drops a path should warn once and name the paths file"
 fi
+# A disjoint rubric warns on stderr without changing the signed prompt.
+printf '%s\n' 'Applies: hooks' >"$paths_root/ja.md"
+printf '%s\n' 'Judges: ja' 'Judged paths: scripts/example.sh' >"$paths_root/fit.contract.md"
+GOAL_STATE_TOKEN="$paths_token" bash "$PROMPT_SH" "$paths_root/fit.contract.md" ja "$paths_root" \
+  >"$paths_root/fit.out" 2>"$paths_root/fit.err"
+if [ "$(<"$paths_root/fit.err")" = "WARN: check rubric fit for ja against the judged paths" ] &&
+   ! grep -qF 'WARN: check rubric fit' "$paths_root/fit.out"; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  echo "  FAIL: a hooks rubric for a scripts path must warn only on stderr"
+fi
 # A delivery report remains judgeable after the checkout is gone.
 cat >"$paths_root/ja.md" <<'EOF'
 Field: testing

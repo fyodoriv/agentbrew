@@ -66,9 +66,19 @@ review (every round plus the overseer) stays under 30 minutes. The time
 limits in the prompts are hard: a judge reports by minute 8 and the overseer
 by minute 5, every command runs under `timeout 120`, and neither starts or
 waits on background jobs. A check that needs longer is unverified, not run.
-So before you launch judges, record each long suite's result in the judged
+On a Mac without `timeout`, use `gtimeout 120 <command>` or
+`perl -e 'alarm 120; exec @ARGV or die' -- <command>`.
+
+Before launching judges, record each suite over 2 minutes in the judged
 paths (a `judge-evidence.md` with the command, `git rev-parse HEAD`, exit
-code, and last lines).
+code, and last lines). Write the tested commit as `commit=<sha>`. Use
+one file per goal for all evidence. If the file or commit is missing or
+the commit differs from HEAD, both judges and the overseer run the
+smallest relevant check again and mark any remaining claims unverified.
+
+The overseer must use tools. Keep the harness's final `<usage>` note.
+A missing note or zero calls blocks the report even when all scores
+stay the same. Counts in the report body do not count.
 
 **Tests.** Use the focused claims suite for fast feedback:
 `bash hooks/checks/goal-judge-claims.test.sh` took 0.47 seconds on the hosted
@@ -202,14 +212,14 @@ the panel cannot finish. Never lower the vendor requirement to pass.
    `<state dir>/<session id>.answer.md` (next to the contract; the write is
    pre-approved) and judges that file.
    For a delivery goal that ends with merges, list the absolute path
-   `<state dir>/<session id>.evidence.md` from the start. Put fresh PR
+   `<state dir>/<session id>/judge-evidence.md` from the start. Put fresh PR
    state, merge commit SHAs, suite `Ran` or `OK` lines, and the remaining
    open tasks in that file before the first judge prompt. Put PR URLs in
    the evidence file. Use stable local paths for other files the judges
    need to grade. Avoid temporary worktrees that will be removed.
    Run GitHub CLI readbacks outside the Bash sandbox when permitted.
    The sandbox can block GitHub TLS.
-   The first judge prompt after `/goal` saves the judged paths to
+   The first judge prompt saves the paths even without an owner file, in
    `<state dir>/<session id>.paths`. Each later prompt appends the paths
    newly added to the `Judged paths:` line, and the state token and the
    overseer read the same list. So the list can grow mid-goal but never
@@ -233,7 +243,7 @@ the panel cannot finish. Never lower the vendor requirement to pass.
    write leaves no list for later judges.
    When proof lives where a judge cannot reach (a signed-in site, Apple
    Reminders, a phone), write the fresh read-backs to
-   `<state dir>/<session id>.evidence.md` and list it in `Judged paths:`
+   `<state dir>/<session id>/judge-evidence.md` and list it in `Judged paths:`
    before the first judge prompt: added later, it misses round 1 and costs a
    round. Before a re-judge, check the new prompt's `Judged paths:` list for
    every path you added.
@@ -394,9 +404,8 @@ notifications, and official Codex judge runs (bold field names are fine).
 Your own text and other Bash output never count. An Agent call without the
 header, or a `claude -p`, `ollama run`, or other `codex exec` Bash call,
 whose result holds a filled-in
-verdict block, is an unofficial run: it uses up one round of
-`RUN_GOAL_JUDGE_ROUNDS`, so practice runs cannot farm scores. A code review
-that only quotes the template returns no verdict, so it is free. The block
+verdict block for a contract judge, is an unofficial run: it uses up one round of
+`RUN_GOAL_JUDGE_ROUNDS`, so practice runs cannot farm scores. Chat drafts and reviews for other judge IDs use no rounds. The block
 message lists `Next step:` (the first problem to fix), the numbered
 problems, the honest exit, and each judge's pass rate so far. A result with two verdict blocks counts for none. While a judge
 runs in the background with its exact official prompt, the hook lets Stop

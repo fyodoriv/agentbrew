@@ -48,13 +48,15 @@ function defaultAppPaths(home: string): string[] {
 
 /** The `.app` folder that holds an Orca CLI path, such as `<app>/Contents/Resources/bin/orca`. */
 function appFromCliPath(path: string | undefined): string | undefined {
-  return path ? expandHome(path).match(/^(.*?\.app)(?:\/|$)/)?.[1] : undefined;
+  return path ? expandHome(path).match(/^(.*\.app)\/Contents\/Resources\/bin(?:\/|$)/)?.[1] : undefined;
 }
 
-/** App paths to search, in order: a custom install the Orca CLI env vars point at, then the defaults. */
+/** App paths to search, in order: CLI hints, explicit setting, then defaults. */
 function candidateAppPaths(env: NodeJS.ProcessEnv, defaults: string[]): string[] {
   const fromCli = [env.ORCA_CLI_COMMAND, env.ORCA_CLI_BIN_DIR].map(appFromCliPath);
-  return [...new Set([...fromCli.filter((path): path is string => Boolean(path)), ...defaults])];
+  const paths = fromCli.filter((path): path is string => Boolean(path));
+  if (env.AGENTBREW_ORCA_APP_PATH) paths.push(expandHome(env.AGENTBREW_ORCA_APP_PATH));
+  return [...new Set([...paths, ...defaults])];
 }
 
 function plistString(plist: string, key: string): string | undefined {
@@ -78,6 +80,7 @@ function readOrcaBundle(appPath: string): { version?: string } | undefined {
 /** Electron's default user-data dir for an app named orca. */
 function defaultUserDataPath(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home: string): string {
   if (platform === "darwin") return join(home, "Library", "Application Support", "orca");
+  if (platform === "win32") return join(env.APPDATA || join(home, "AppData", "Roaming"), "orca");
   return join(env.XDG_CONFIG_HOME || join(home, ".config"), "orca");
 }
 

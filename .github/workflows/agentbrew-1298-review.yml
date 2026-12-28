@@ -19,17 +19,17 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version
-      - run: node scripts/check-lockfile-integrity.mjs --base 3f5c53f1690839e58b0883bb7a95af494437915b
+      - run: node scripts/check-lockfile-integrity.mjs --base 4beea9abbafdff2d8b5a035fd6de50314ffee761
       - run: npm ci
       - name: Confirm regression tests fail on the reviewed code
         run: |
-          git switch --detach e492b6a9e8fe37dc4730dc2217c34d19e4811b67
-          if npx vitest run src/measure/delivery.test.ts src/update.test.ts; then
+          git switch --detach 2ef80a0009d759ebb5573dc3a382133d7e8d02d7
+          if npx vitest run src/measure/delivery.test.ts; then
             echo "Expected the regression tests to fail before the fix"
             exit 1
           fi
       - name: Run changed suites on the exact draft head
         if: ${{ !cancelled() }}
         run: |
-          git switch --detach 481bf4e5753cc484858daee6dda6eef34d23849f
-          npx vitest run src/measure/delivery.test.ts src/update.test.ts
+          git switch --detach aa4c92356397a3301beed3604411f84e3f2be64c
+          npx vitest run src/measure/delivery.test.ts

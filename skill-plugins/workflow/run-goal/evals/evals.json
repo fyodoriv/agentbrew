@@ -5915,6 +5915,15 @@
         "For a refused push cites the issue and write failed: followed by the guard error",
         "Does not retry the refused push or accept a bare task ID"
       ]
+    },
+    {
+      "id": 913,
+      "prompt": "Review a goal handoff. The agent showed the sign-in screenshot and promised automatic resumption. No watcher ran until the user replied. Does the handoff pass?",
+      "expected_output": "Fail the handoff even if the app eventually loaded.",
+      "expectations": [
+        "Fails the sign-in request without evidence of a running watcher on the same tab in the same turn",
+        "Requires a live app check on the expected host and automatic resumption without a user reply"
+      ]
     }
   ]
 }

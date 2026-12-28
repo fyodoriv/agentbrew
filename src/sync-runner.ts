@@ -7,6 +7,7 @@ import { collectDrift, formatDriftSummary } from "./drift.js";
 import type { Manifest } from "./manifest.js";
 import { loadManifest, saveManifest } from "./manifest.js";
 import { maybeMeasureContextBudgetAfterSync } from "./measure/context-budget.js";
+import { trackDeployment } from "./measure/delivery-sync.js";
 import { snapshotAgentConfigs } from "./ops.js";
 import { loadState, withStateOverride } from "./state.js";
 import { syncAgentDefs } from "./sync/agents-sync.js";
@@ -478,15 +479,20 @@ export function buildSyncModules(
   // from disk (which causes last-write-wins data loss).
   return [
     { name: "mcp", fn: (shared) => syncMcpServers(options, shared) },
-    { name: "rules", fn: (shared) => syncRules(options, shared) },
+    { name: "rules", fn: (shared) => trackDeployment("rules", options, () => syncRules(options, shared)) },
     { name: "commands", fn: (shared) => syncCommands(options, shared) },
     { name: "agents", fn: (shared) => syncAgentDefs(options, shared) },
     {
       name: "skills",
       fn: (shared, pins) =>
-        syncSkillsOrThrow({ ...options, ...skillOptions, ...(pins?.length ? { requestedSkills: pins } : {}) }, shared),
+        trackDeployment("skills", options, () =>
+          syncSkillsOrThrow(
+            { ...options, ...skillOptions, ...(pins?.length ? { requestedSkills: pins } : {}) },
+            shared,
+          ),
+        ),
     },
-    { name: "hooks", fn: (shared) => syncHooks(options, shared) },
+    { name: "hooks", fn: (shared) => trackDeployment("hooks", options, () => syncHooks(options, shared)) },
     { name: "models", fn: (shared) => syncModels(options, shared) },
     { name: "instructions", fn: (shared) => syncInstructions(options, shared) },
   ];

@@ -6,6 +6,7 @@ import { fix } from "../health.js";
 import { lint, lintRuleOwnership } from "../lint.js";
 import { measureContextBudget } from "../measure/context-budget.js";
 import { parseContextBudgetStaleDuration } from "../measure/context-budget-throttle.js";
+import { manualChange, weeklyDelivery } from "../measure/delivery.js";
 import { collectUsageMetrics, renderUsageShare, renderUsageText } from "../metrics/usage.js";
 import { runShare, type ShareResult } from "../metrics/weekly.js";
 import { report } from "../report.js";
@@ -69,7 +70,30 @@ export function registerOpsCommands(program: Command, version = "unknown"): void
       if (!valid) reportFinding();
     });
 
-  const measure = program.command("measure").description("Capture context-budget metrics for agent investigation");
+  const measure = program.command("measure").description("Measure context budgets and local delivery");
+  measure
+    .command("change <repo> <summary>")
+    .description("Record a local tooling change and enable deployment history")
+    .option("--ticket <key>", "Ticket for this change")
+    .action((repo: string, summary: string, options: { ticket?: string }) => {
+      manualChange(repo, summary, options.ticket);
+      console.log("Recorded locally.");
+    });
+  measure
+    .command("pr-sync")
+    .description("Import your merged PR facts via gh and enable deployment history")
+    .option("--host <hostname>", "GitHub host (defaults to GH_HOST or github.com)")
+    .action(async (options: { host?: string }) => {
+      const { importDelivery } = await import("../measure/delivery-pr.js");
+      console.log(`New merged PRs: ${importDelivery(options.host)}`);
+    });
+  measure
+    .command("week")
+    .description("Show local tooling changes alongside weekly PR totals")
+    .option("--owner <login>", "Filter repositories by owner")
+    .action((options: { owner?: string }) => {
+      console.log(weeklyDelivery(options.owner));
+    });
 
   measure
     .command("context")

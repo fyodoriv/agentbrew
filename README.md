@@ -1243,6 +1243,16 @@ See [docs/COMPETITION.md](docs/COMPETITION.md) for the full analysis. Run `npm r
 
 ## CLI reference
 
+Compare tooling changes with [weekly delivery](docs/observability.md#local-delivery-history).
+Start with a short note or import your merged pull requests. Either action
+enables local history for future syncs.
+
+```bash
+agentbrew measure change example/tools "Simplify review steps"
+agentbrew measure pr-sync              # use --host github.example.com for another host
+agentbrew measure week --owner example
+```
+
 Run `agentbrew doctor` to check the real Codex startup list outside a project.
 It reports description coverage, duplicates, characters and the largest installed sources.
 Run `agentbrew sync` to repair the list. See [Codex skill selection](docs/skill-directories.md#codex-skill-selection)

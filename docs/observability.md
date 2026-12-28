@@ -6,6 +6,35 @@ reporter ([`VISION.md`](VISION.md) § Non-goals). Two things can leave it, each
 only after you say yes: [field telemetry](#field-telemetry) (anonymous
 performance numbers) and the [weekly metrics share](#weekly-metrics-share-opt-in).
 
+## Local delivery history
+
+History starts off. Run `agentbrew measure change <owner/repo> "<summary>"`
+or `agentbrew measure pr-sync` to start it. The note includes the repository
+and optional `--ticket`. Keep the whole entry on one line within 240 characters.
+Leave out secrets.
+
+Sync compares deployed rule files, hook settings and scripts, and skill
+`SKILL.md` files before and after each selected module. A changed module
+adds a UTC timestamp, names and a SHA-256 digest to `changes.jsonl`.
+Previews and unchanged content add nothing. Edits already visible through
+a symlink before sync need a manual note.
+
+`pr-sync` uses authenticated `gh` reads on `--host`, `GH_HOST` or github.com,
+in that order. The first import pages through your merged PRs. Later imports
+stop at the saved update time, including ties. The local record keeps a PR
+ID, owner, merge time, additions plus deletions, hours from open to merge and
+whether a ticket appeared in commits, title or branch, checked in that order.
+Each account and host has its own cursor. A failed import leaves it unchanged.
+
+`agentbrew measure week [--owner <login>]` reads the history offline.
+It combines accounts and shows global sync changes for every owner.
+See [weekly delivery](metrics.md#weekly-delivery) for how to read the columns.
+
+The records stay in `$XDG_STATE_HOME/agentbrew/telemetry/` (default
+`~/.local/state/agentbrew/telemetry/`) with file mode `0600`. Delivery commands
+skip the shared event log and daily send. Neither field telemetry nor metrics
+sharing reads this history. Delete the folder to erase it and stop recording.
+
 ## Field telemetry
 
 agentbrew can send the content-free event log to PostHog EU as anonymous

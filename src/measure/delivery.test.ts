@@ -1,5 +1,17 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Command } from "commander";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { registerOpsCommands } from "../commands/cli-ops.js";
 
 function measure() {
@@ -12,4 +24,145 @@ it("exposes changes, imports and weekly delivery under measure", () => {
   expect(measure().commands.map((command) => command.name())).toEqual(
     expect.arrayContaining(["change", "pr-sync", "week"]),
   );
+});
+
+let root: string;
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  if (root) rmSync(root, { recursive: true, force: true });
+});
+
+function scratch() {
+  root = mkdtempSync(join(tmpdir(), "delivery-"));
+  vi.stubEnv("XDG_STATE_HOME", root);
+  vi.stubEnv("PATH", `${root}:${process.env.PATH}`);
+  vi.stubEnv("BASH_ENV", undefined);
+  vi.stubEnv("ENV", undefined);
+  return join(root, "agentbrew", "telemetry");
+}
+
+function run(...args: string[]) {
+  return measure().parseAsync(args, { from: "user" });
+}
+
+it("imports once across pages and retries, keeping only owner-filterable facts", async () => {
+  const dir = scratch();
+  const pr = {
+    id: "first",
+    createdAt: "2026-01-02T23:00:00Z",
+    mergedAt: "2026-01-03T01:30:00Z",
+    updatedAt: "2026-01-03T01:30:00Z",
+    additions: 12,
+    deletions: 8,
+    repository: { owner: { login: "Example" } },
+    title: "discard UTF-8",
+    headRefName: "discard",
+    commits: { nodes: [{ commit: { message: "discard PROJ-123" } }] },
+  };
+  const other = { ...pr, id: "second", repository: { owner: { login: "other" } }, commits: { nodes: [] } };
+  const older = {
+    ...other,
+    id: "old",
+    updatedAt: "2026-01-03T00:00:00Z",
+    mergedAt: "2026-01-03T00:00:00Z",
+    repository: { owner: { login: "third" } },
+  };
+  function page(nodes: (typeof pr)[], hasNextPage: boolean) {
+    return JSON.stringify({
+      data: {
+        viewer: { login: "viewer", pullRequests: { nodes, pageInfo: { hasNextPage, endCursor: "next-page" } } },
+      },
+    });
+  }
+  writeFileSync(
+    join(root, "gh"),
+    `#!/bin/sh
+echo "$1 $2 $3 $4" >> "$XDG_STATE_HOME/calls"
+case "$*" in
+  *next-page*) echo '${page([older], false)}';;
+  *graphql*) echo '${page([{ ...pr, updatedAt: "2026-01-04T00:00:00Z" }, other], true)}';;
+  *) exit 1;;
+esac
+`,
+    { mode: 0o700 },
+  );
+  const output = vi.spyOn(console, "log").mockImplementation(() => {});
+  await run("change", "example/tools", "short note");
+  await run("pr-sync", "--host", "github.example.com");
+  await run("pr-sync", "--host", "github.example.com");
+  const calls = readFileSync(join(root, "calls"), "utf8").trim().split("\n");
+  expect(calls).toHaveLength(3);
+  expect(calls[0]).toContain("github.example.com");
+  const ledger = readdirSync(dir).find((name) => name.startsWith("prs-"));
+  if (!ledger) throw new Error("No saved PR cursor");
+  const saved = readFileSync(join(dir, ledger), "utf8");
+  expect(JSON.parse(saved).cursor).toBe("2026-01-04T00:00:00Z");
+  writeFileSync(join(root, "gh"), "#!/bin/sh\necho discard >&2\nexit 1\n");
+  await expect(run("pr-sync", "--host", "github.example.com")).rejects.toThrow("PR import failed");
+  expect(readFileSync(join(dir, ledger), "utf8")).toBe(saved);
+  output.mockClear();
+  await run("week", "--owner", "EXAMPLE");
+  expect(output.mock.calls.flat().join("\n")).toContain("2025-12-29 | 1 | 1 | 20 | 2.50");
+  expect(output.mock.calls.flat().join("\n")).toContain("short note");
+  output.mockClear();
+  await run("week", "--owner", "other");
+  expect(output.mock.calls.flat().join("\n")).toContain("2025-12-29 | 1 | 0 | 20 | 2.50");
+  expect(output.mock.calls.flat().join("\n")).not.toContain("short note");
+  output.mockClear();
+  await run("week", "--owner", "third");
+  expect(output.mock.calls.flat().join("\n")).toContain("2025-12-29 | 1 | 0 | 20 | 1.00");
+  for (const file of readdirSync(dir)) {
+    const path = join(dir, file);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(readFileSync(path, "utf8")).not.toMatch(/discard|PROJ-123/);
+  }
+});
+
+it("ignores encoding and digest names while keeping real ticket references", async () => {
+  const { hasTicket } = await import("./delivery-pr.js");
+  expect(hasTicket("UTF-8 UTF-16 SHA-256 RFC-3339 ISO-8601")).toBe(false);
+  expect(hasTicket("fix/PROJ-123-summary")).toBe(true);
+});
+
+it("keeps the weekly view offline and read-only when disabled", async () => {
+  const dir = scratch();
+  const { buildProgram } = await import("../cli.js");
+  const telemetry = await import("../core/telemetry-auto.js");
+  const send = vi.spyOn(telemetry, "startDailySend").mockReturnValue(false);
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  await buildProgram().parseAsync(["measure", "week"], { from: "user" });
+  expect(send).not.toHaveBeenCalled();
+  expect(existsSync(dir)).toBe(false);
+});
+
+it("records only deployed changes and stops when the folder is deleted", async () => {
+  const { trackDeployment } = await import("./delivery-sync.js");
+  const dir = scratch();
+  const rulesFile = join(root, "rules.md");
+  const skillsDir = join(root, "skills");
+  const hooksFile = join(root, "hooks.json");
+  const targets = [{ name: "example", rulesFile, skillsDir, hooksFile }];
+  const deploy = (kind: "rules" | "skills" | "hooks", action: () => void, dryRun = false) =>
+    trackDeployment(kind, { dryRun }, async () => action(), targets, join(root, "scripts"));
+  await deploy("rules", () => writeFileSync(rulesFile, "discard old"));
+  expect(existsSync(dir)).toBe(false);
+  mkdirSync(dir, { recursive: true });
+  await deploy("rules", () => writeFileSync(rulesFile, "discard preview"), true);
+  await deploy("rules", () => writeFileSync(rulesFile, "discard new"));
+  await deploy("rules", () => writeFileSync(rulesFile, "discard new"));
+  await deploy("skills", () => {
+    mkdirSync(join(skillsDir, "example"), { recursive: true });
+    writeFileSync(join(skillsDir, "example", "SKILL.md"), "discard skill");
+  });
+  await deploy("hooks", () => writeFileSync(hooksFile, JSON.stringify({ hooks: { Stop: ["discard hook"] } })));
+  const changes = readFileSync(join(dir, "changes.jsonl"), "utf8");
+  expect(changes.trim().split("\n")).toHaveLength(3);
+  expect(changes).toMatch(/[a-f0-9]{64}/);
+  expect(changes).toContain("skills:example");
+  expect(changes).not.toContain("discard");
+  expect(changes).not.toContain(root);
+  rmSync(dir, { recursive: true });
+  await deploy("rules", () => rmSync(rulesFile));
+  expect(existsSync(dir)).toBe(false);
 });

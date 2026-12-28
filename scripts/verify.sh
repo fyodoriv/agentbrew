@@ -308,10 +308,25 @@ PLAN
 
 plan_file="$metrics_dir/.gate-plan"
 if [ -n "${VERIFY_PLAN:-}" ]; then cp "$VERIFY_PLAN" "$plan_file"; else default_plan >"$plan_file"; fi
+part=""
+if [ "${1:-}" = --without-hook-fixtures ]; then
+  part="${2:-}"
+  case "$part" in
+    ""|verify|hooks) ;;
+    *) echo "Unknown verification part: $part" >&2; exit 2 ;;
+  esac
+fi
 while read -r -a line; do
   [ "${#line[@]}" -gt 1 ] || continue
   # Hosted Linux runs the hook suite in its own job, "Linux hook fixtures".
   if [ "${1:-}" = --without-hook-fixtures ] && [ "${line[0]}" = hook-fixtures ]; then continue; fi
+  case "$part:${line[0]}" in
+    # The hook runner needs the built CLI. Only verification needs the
+    # pinned task lint package and the cacheable suites.
+    hooks:build-pipeline) ;;
+    hooks:test-all|verify:test-all) line=(test-all bash scripts/verify-test-shards.sh "$part") ;;
+    hooks:*) continue ;;
+  esac
   step "${line[@]}" </dev/null
 done <"$plan_file"
 

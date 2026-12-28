@@ -24,6 +24,8 @@ Run both writers from the same seed home into two scratch homes. Then:
 2. It parses JSON, JSONC and TOML, so key order and spacing do not count.
 3. It compares the comment text of JSONC and TOML files too: full-line,
    end-of-line and `/* */` comments. A `#` or `//` inside a string is not a comment.
+   The TOML scan follows single-line and multiline basic and literal strings.
+   Only basic strings use backslash escapes.
 4. It checks each home on its own against a seed spec: the hand-written
    entries and comments that every writer must keep. This catches an entry
    that both writers drop.
@@ -54,9 +56,11 @@ prints one line to stderr. These are usage errors:
 
 - A home path that is not a directory. Both homes are writer outputs, so a
   missing one is a typo, never an empty home that passes.
-- A seed spec that cannot be read.
+- A missing, unreadable, empty or whitespace-only seed spec. A spec with
+  only a `#` note still allows a comparison without seed requirements.
 - A spec row without exactly three tab-separated columns, with a kind other
   than `key` or `comment`, or with a path that is not JSON, JSONC or TOML.
+  The error names the line number and omits the row contents.
 
 TOML dates, times and datetimes compare by value. A date and the same text as
 a string are different values.

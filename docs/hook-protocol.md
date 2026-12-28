@@ -369,8 +369,12 @@ retry, a hook skips its check with no error. When both attempts fail this
 way, `json_get` prints a `json_get ERROR` line to stderr and returns the
 `jq` exit status, never a false empty value. `json_get_default` and
 `json_has` pass that status on. To test this, override `hook_jq`
-after you source `stdin-json.sh`. Do not use a fake `jq` on `PATH`: the
-bootstrap picks `jq` again.
+after you source `stdin-json.sh`. The endpoint bootstrap reuses absolute
+executable paths in `DOTFILES_JQ`, `DOTFILES_FIND`, `DOTFILES_PYTHON3` and
+`DOTFILES_PYTHON3_13`. The jq path must end in `/jq`.
+When logging loads it again in the same shell,
+it skips setup if PATH is unchanged and all those programs still exist.
+An exported marker alone cannot skip setup.
 The managed command hook default is 15 seconds. Codex SessionEnd and
 Interrupt keep their three-second limit.
 
@@ -2500,6 +2504,10 @@ See the README "Releases" section.
    status 2. Use `ONLY=notify bash hooks/checks/goal-judges-before-stop.test.sh
    --list` to see which groups match before running them. The `selection`
    group checks the filter in the hosted hook fixtures.
+   The runner prints each start and finish. Read `group wall s (cpu):`
+   for elapsed and CPU seconds per group. It replays failed groups' output
+   in full. Missing functions, unlisted groups, duplicate selections and
+   groups that return an error or report no checks fail the run.
    The slowest group sets the run time, so keep the groups about equal: split
    a group that grows at a `goal <session>` line, and list the slowest groups
    first. Each process start costs about 10 ms on a Mac with the dotfiles

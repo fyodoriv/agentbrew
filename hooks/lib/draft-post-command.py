@@ -1,5 +1,7 @@
 """Read a literal draft from one supported posting command without running it."""
 
+import json
+import os
 import re
 import shlex
 import sys
@@ -72,7 +74,7 @@ def skip_repo_option(words):
 def post_arguments(words):
     if len(words) < 2:
         return None
-    if words[0] in ("chat", "slack", "send-message") and words[1] in ("send", "post", "reply"):
+    if words[0] in ("chat", "slack", "send-message") and words[1] in ("send", "post", "reply", "draft", "save-draft"):
         return "chat", words[2:]
     if words[0] != "gh":
         return None
@@ -109,6 +111,8 @@ def read_draft(command, cwd):
     if len(posts) != 1:
         return ""
     flag, draft = draft_argument(*posts[0])
+    if draft and posts[0][0] == "chat":
+        check_chat(draft)
     if flag in ("-F", "--body-file"):
         if not draft or draft == "-":
             return ""
@@ -125,7 +129,62 @@ def read_draft(command, cwd):
     return draft[:32768]
 
 
+
+def glossary():
+    terms = {}
+    paths = [Path(__file__).with_name("draft-glossary.json")]
+    if os.getenv("AGENTBREW_DRAFT_GLOSSARY"):
+        paths.append(Path(os.environ["AGENTBREW_DRAFT_GLOSSARY"]).expanduser())
+    for path in paths:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError
+        for term, replacement in data.items():
+            if not term.strip() or not isinstance(replacement, str) or not replacement.strip():
+                raise ValueError
+            terms[term.lower()] = replacement
+    return terms
+
+
+def plain_language(sentence, terms, explained):
+    if len(sentence.split()) > 25:
+        return "Split this sentence into sentences of at most 25 words."
+    prose = re.sub(r"https?://\\S+|<[^>]+>|[@#][\\w-]+|\x60[^\x60]+\x60", " ", sentence)
+    for term, replacement in terms.items():
+        if re.search(r"(?<!\\w)" + re.escape(term) + r"(?!\\w)", prose, re.I):
+            return f"Replace '{term}' with '{replacement}'."
+    for match in re.finditer(r"(?<![\\w-])[A-Z]{3,}(?![\\w-])", prose):
+        term = match[0]
+        if term in explained:
+            continue
+        before, after = prose[:match.start()], prose[match.end():]
+        words = re.findall(r"[A-Za-z]+", before)
+        initials = "".join(word[0].upper() for word in words[-len(term):])
+        if (before.endswith("(") and after.startswith(")") and initials == term
+                or re.match(r"\\s+\\([a-zA-Z][^()]* [^()]+\\)", after)):
+            explained.add(term)
+        else:
+            return f"Spell out {term} on first use."
+
+
+def check_chat(text):
+    try:
+        terms = glossary()
+    except (OSError, ValueError, RuntimeError):
+        print("Fix the draft glossary. Use a readable JSON object of terms and replacements.")
+        sys.exit(2)
+    explained = set()
+    for sentence in re.split(r"(?<=[.!?])\\s+|\\n+", text.strip()):
+        reason = plain_language(sentence, terms, explained)
+        if reason:
+            print(reason, sentence)
+            sys.exit(2)
+    sys.exit(0)
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "--chat":
+        check_chat(sys.stdin.read())
     try:
         sys.stdout.write(read_draft(sys.stdin.read(), sys.argv[1]))
     except (OSError, ValueError):

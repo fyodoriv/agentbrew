@@ -134,13 +134,30 @@ not per group. Hooks that share an event and matcher land in one group, with
 state hooks first. A manifest hook is dropped only when a state hook has the
 same event, matcher, and command.
 
+## Local chat draft checks
+
+Enable the draft judges below for Bash and MCP. Chat needs no model.
+The hook checks literal `chat` and `slack` commands with `draft`, `draft save`,
+`save-draft`, `send`, `post` or `reply` and `-m`, `--message` or `--text`.
+It also checks MCP chat sends and saves such as `save_draft`, `create_draft`,
+`update_draft` and `draft_message` with a text field.
+A failure exits 2. The caller sees the sentence and a repair.
+The decision log omits the draft. The shell limits below still apply.
+
+Split sentences over 25 words. Explain capitalized abbreviations of at least
+three letters on first use, as in “queue response time (QRT)”.
+Replace jargon using [the glossary](../hooks/lib/draft-glossary.json).
+An overlay can set `AGENTBREW_DRAFT_GLOSSARY` to a local JSON file path.
+Use an object such as `{"move the needle":"make progress"}`.
+Its literal terms extend or replace the defaults without regard to case.
+
 ## Local-model judges
 
 Claude Code can use Ollama to check long Stop replies, questions from
-`AskUserQuestion`, and drafts sent as the user. Short replies skip the
+`AskUserQuestion`, and GitHub posts. Short replies skip the
 model. Edit calls and ordinary Bash commands skip it too. Draft checks cover
-literal `gh pr comment`, `gh issue comment`, and `gh pr review` bodies, chat
-send commands, and supported MCP message fields. If a compound Bash command
+literal `gh pr comment`, `gh issue comment`, and `gh pr review` bodies and
+supported MCP comments and reviews. If a compound Bash command
 uses a relative body file, the hook skips it because the posting command can
 run in a different directory. The draft hook reads one posting command at a
 time and skips calls with multiple posts or shell syntax it cannot resolve.
@@ -173,7 +190,7 @@ and the [Claude Code hook reference](https://code.claude.com/docs/en/hooks).
 Before sending judged text, the runner checks model metadata through Ollama's
 `/api/show` endpoint. It skips remote models and models it cannot verify.
 PreToolUse warnings add context to Claude. Stop warnings go to stderr.
-The hooks preserve exit status 0. The model check and verdict share a
+Model warnings preserve exit status 0. The model check and verdict share a
 3-second deadline. If either request fails, the hook lets the action continue. The
 `judge-perf/YYYY-MM.jsonl` log under `${XDG_STATE_HOME:-$HOME/.local/state}/agentbrew`
 records the model, outcome and latency in milliseconds. Set

@@ -59,6 +59,44 @@ bash_event() {
     '{hook_event_name:"PreToolUse",session_id:$s,cwd:"/tmp",tool_name:"Bash",tool_input:{command:$c}}'
 }
 
+unset AGENTBREW_DRAFT_GLOSSARY AGENTBREW_DRAFT_CHECKS
+chat_case() {
+  local tool="$1" text="$2" expect="$3" event rc=0
+  if [[ "$tool" == *" "* ]]; then
+    event="$(bash_event chat "$tool --text \"$text\"")"
+  else
+    event="$(hook_jq -nc --arg t "$tool" --arg d "$text" \
+      '{hook_event_name:"PreToolUse",session_id:"chat",tool_name:$t,tool_input:{text:$d}}')"
+  fi
+  /bin/bash "$SCRIPT" <<<"$event" >"$TMP/out" 2>"$TMP/err" || rc=$?
+  if [ -z "$expect" ]; then
+    check "$tool allows $text" "0:" "$rc:$(cat "$TMP/err")"
+  else
+    check "$tool holds $text" "2" "$rc"
+    check "repair for $text" yes "$(grep -Fq -- "$expect" "$TMP/err" && echo yes || echo no)"
+  fi
+}
+
+start_stub allow
+export AGENTBREW_DRAFT_GLOSSARY="$TMP/terms.json"
+echo '{"blue lantern":"search page"}' >"$AGENTBREW_DRAFT_GLOSSARY"
+while IFS='|' read -r tool text repair; do
+  chat_case "$tool" "$text" "$repair"
+done <<'CASES'
+chat draft|Please leverage the report.|use
+slack draft save|Open the blue lantern.|search page
+chat send|Open the blue lanterns.|
+mcp__slack__save_draft|Please utilize the report.|use
+mcp__chat__create_draft|Review the QRT.|QRT
+mcp__slack__send_message|Review the queue response time (QRT).|
+chat reply|Check QRT (queue response time).|
+chat send|Check @TEAM and https://example.com/ABC today.|
+chat draft|One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty one two three four five.|
+chat draft|One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty one two three four five six.|25
+CASES
+unset AGENTBREW_DRAFT_GLOSSARY
+check "chat drafts make no model calls" 0 "$(calls)"
+
 # 1. Ordinary Bash and Edit calls never reach the model.
 start_stub block
 for cmd in "git status" "npm run build" "gh pr view 12 --json comments" "rg 'gh pr comment' hooks/"; do
@@ -70,12 +108,12 @@ check "ordinary Bash and Edit make zero model calls" "0" "$(calls)"
 OUT="$(bash_event s0 "rg -m 1 'use chat send' README.md" | /bin/bash "$SCRIPT")"
 check "quoted chat command in search makes zero model calls" "0" "$(calls)"
 OUT="$(bash_event s0 "chat send -m 'Thanks, no action needed.'" | /bin/bash "$SCRIPT")"
-check "actual chat send is judged" "1" "$(calls)"
+check "chat send stays local" "0" "$(calls)"
 
 for separator in $'\n' '; ' ' && ' ' || ' ' | '; do
   start_stub allow
   OUT="$(bash_event s0 "cd work${separator}chat send -m 'Please review ABC-123'" | /bin/bash "$SCRIPT")"
-  check "chat send after $(printf '%q' "$separator") is judged" "1" "$(calls)"
+  check "chat send after $(printf '%q' "$separator") stays local" "0" "$(calls)"
 done
 start_stub allow
 OUT="$(bash_event s0 "echo ';' chat send -m 'This is quoted shell text'" | /bin/bash "$SCRIPT")"
@@ -155,7 +193,7 @@ stop_stub
 
 # 4. MCP post tool with recorded BLOCK warns; non-post MCP tool never calls model.
 start_stub block "no owner or action stated"
-MCP_OUT="$(hook_jq -nc '{hook_event_name:"PreToolUse",session_id:"s3",tool_name:"mcp__slack__send_message",tool_input:{channel:"C1",text:"Deploy is broken"}}' | /bin/bash "$SCRIPT" 2>"$TMP/err")"
+MCP_OUT="$(hook_jq -nc '{hook_event_name:"PreToolUse",session_id:"s3",tool_name:"mcp__github__add_issue_comment",tool_input:{channel:"C1",text:"Deploy is broken"}}' | /bin/bash "$SCRIPT" 2>"$TMP/err")"
 grep -q 'WARN.*Draft-as-user check' <<<"$MCP_OUT"
 check "MCP post BLOCK warns" "0" "$?"
 check "MCP post called model once" "1" "$(calls)"

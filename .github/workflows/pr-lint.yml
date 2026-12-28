@@ -34,6 +34,25 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Check chat draft decisions before and after the change
+        if: github.event.pull_request.draft
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          fixture=hooks/checks/judge-draft-as-user.test.sh
+          git diff --quiet "$BASE"...HEAD -- "$fixture" && exit 0
+          if ! git cat-file -e "$BASE:hooks/lib/draft-glossary.json" 2>/dev/null; then
+            before=$(mktemp -d)
+            git archive "$BASE" hooks scripts/assert-warning-context.jq | tar -x -C "$before"
+            cp "$fixture" "$before/$fixture"
+            if bash "$before/$fixture" >"$before/log" 2>&1; then
+              echo "Expected the old hook to miss unsafe drafts"
+              exit 1
+            fi
+            grep -F 'FAIL: chat draft holds Please leverage' "$before/log"
+          fi
+          bash "$fixture"
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version

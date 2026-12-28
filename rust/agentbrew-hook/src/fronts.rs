@@ -448,7 +448,9 @@ fn judge_draft_as_user(cx: &Cx) -> Step<Decision> {
             if command.is_empty() {
                 return Ok(vars.bypass("no command"));
             }
-            if !any_in(&command, &["comment", "review", "send", "post", "reply"]) || !might_post_draft(&command) {
+            if !any_in(&command, &["comment", "review", "send", "post", "reply", "draft"])
+                || !might_post_draft(&command)
+            {
                 return Ok(vars.bypass("not a post-as-user command"));
             }
             fallback()
@@ -2183,6 +2185,7 @@ mod tests {
             "gh issue comment 2 -b 'hi'",
             "gh pr review 3 --approve",
             "slack send --text 'hi'",
+            "chat draft --text hello",
         ] {
             assert_eq!(decide("judge-draft-as-user", &[], &bash(command)), Err(Stop::Fallback), "{command}");
         }

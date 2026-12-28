@@ -3,7 +3,7 @@
 #
 # **Hook**: judge-draft-as-user (also deployed as judge-draft-as-user-mcp)
 # **Event**: PreToolUse (Bash and selected MCP write tools)
-# **Verdict**: warn (warn-only first; never blocks a post)
+# **Verdict**: block for local chat checks, warn for model judgments
 # **Source rule**: docs/shared-rules.md "Judge every draft sent as the user" and skill-plugins/workflow/review-pr/references/draft-judge.md (issue #1389)
 # **Bypass**: HOOK_BYPASS_JUDGE_DRAFT_AS_USER=1
 #
@@ -14,7 +14,7 @@
 # Off the hot path: ordinary Bash and Edit calls never reach the model.
 # Bash commands are screened first (and by the native front when installed)
 # for an actual `gh pr comment`, `gh issue comment`, `gh pr review`, or chat
-# send command; everything else bypasses before any model call. MCP calls
+# save or send command; everything else bypasses before any model call. MCP calls
 # only reach the script when their tool name matches a post/comment/reply/
 # message/review pattern. Uses lib/local-judge.sh (3s timeout, fail-open).
 
@@ -34,7 +34,7 @@ source "$__HOOK_LIB_DIR/local-judge.sh"
 set +e
 
 readonly HOOK_ID="judge-draft-as-user"
-readonly MCP_POST='^mcp__[a-zA-Z0-9_-]+__((slack_|chat_|github_)?(send|post|reply)(_[a-zA-Z0-9_-]+)?|(slack_|chat_|github_)?(add|create)_(issue_|pull_request_)?(message|comment|reply|review))$'
+readonly MCP_POST='^mcp__[a-zA-Z0-9_-]+__((slack_|chat_|github_)?(send|post|reply)(_[a-zA-Z0-9_-]+)?|(slack_|chat_)?((save|create|update)_draft|draft_message|save_message_draft)|(slack_|chat_|github_)?(add|create)_(issue_|pull_request_)?(message|comment|reply|review))$'
 readonly RUBRIC='Judge a draft that an agent will post as the user (a PR review, an issue or PR comment, a chat message, a DM, or a thread reply). BLOCK when any of these checks fail:
 1. It says who the message is for and what each person must do, or explicitly says no action is needed.
 2. Every PR or issue reference uses "#<number>" (such as #1389) or a Markdown link, and every ticket key uses a Markdown link. A bare ticket key like "Fix ABC-123" without a link fails.
@@ -68,19 +68,32 @@ HOOK_EVENT_NAME="$(json_get "${INPUT:-{\}}" '.hook_event_name' 2>/dev/null || tr
 HOOK_TOOL_NAME="$(json_get "${INPUT:-{\}}" '.tool_name' 2>/dev/null || true)"
 export HOOK_EVENT_NAME HOOK_TOOL_NAME
 
+# Show the sentence to the caller. Keep the decision log free of draft text.
+draft_result() {
+  case "$1" in
+    0) return ;;
+    2) if ! __verdict_report_only "$HOOK_ID"; then
+         printf '%s\n' "$2" >&2
+       fi ;;
+    *) printf '%s\n' "Check the Python installation and draft checker files." >&2 ;;
+  esac
+  verdict_block "$HOOK_ID" "Fix the draft check above before saving or sending."
+}
+
 DRAFT=""
 case "$HOOK_TOOL_NAME" in
   Bash)
     COMMAND="$(json_get "${INPUT:-{\}}" '.tool_input.command' 2>/dev/null || true)"
     [ -n "$COMMAND" ] || verdict_bypass "$HOOK_ID" "no command"
     case "$COMMAND" in
-      *comment*|*review*|*send*|*post*|*reply*) ;;
+      *comment*|*review*|*send*|*post*|*reply*|*draft*) ;;
       *) verdict_bypass "$HOOK_ID" "not a post-as-user command" ;;
     esac
     might_post_draft "$COMMAND" || verdict_bypass "$HOOK_ID" "not a post-as-user command"
     CWD="$(json_get "$INPUT" '.cwd' 2>/dev/null || true)"
     # Draft extraction skips shell assignments and output redirects without running them.
-    DRAFT="$(hook_python "$__HOOK_LIB_DIR/draft-post-command.py" "$CWD" <<<"$COMMAND" 2>/dev/null || true)"
+    DRAFT="$(hook_python "$__HOOK_LIB_DIR/draft-post-command.py" "$CWD" <<<"$COMMAND" 2>/dev/null)"
+    draft_result "$?" "$DRAFT"
     ;;
   mcp__*)
     [[ "$HOOK_TOOL_NAME" =~ $MCP_POST ]] || verdict_bypass "$HOOK_ID" "not a post-as-user MCP tool"
@@ -89,6 +102,14 @@ case "$HOOK_TOOL_NAME" in
       (.text // .message // .body // .content // .comment // .markdown // .draft // "")
       | select(type == "string")
     ' <<<"$INPUT" 2>/dev/null || true)"
+    case "$HOOK_TOOL_NAME" in
+      *__github*|*comment*|*review*) ;;
+      *)
+        RESULT="$(hook_python "$__HOOK_LIB_DIR/draft-post-command.py" --chat <<<"$DRAFT" 2>/dev/null)"
+        draft_result "$?" "$RESULT"
+        verdict_allow "$HOOK_ID" "chat draft checked"
+        ;;
+    esac
     ;;
   *)
     verdict_bypass "$HOOK_ID" "not Bash or MCP"

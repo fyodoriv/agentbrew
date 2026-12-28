@@ -261,6 +261,8 @@ export function mergeInstructionsWithManagedSection(
   const endIdx = indexOfMarkerAtLineStart(existingBody, INSTRUCTIONS_END);
   if (startIdx !== -1 && endIdx !== -1) {
     const before = existingBody.slice(0, startIdx);
+    // A rules block the user moved above this one already stays in `before`.
+    const rulesAbove = indexOfMarkerAtLineStart(before, MANAGED_END_MARKER) !== -1;
     const afterEnd = endIdx + INSTRUCTIONS_END.length;
     // Everything after instruction markers but before managed rules markers (if any)
     let after = existingBody.slice(afterEnd);
@@ -269,7 +271,7 @@ export function mergeInstructionsWithManagedSection(
     if (managedStartInAfter !== -1) {
       after = after.slice(0, managedStartInAfter);
     }
-    return `${before}${wrappedInstructions}${after.trimEnd()}${managedBlock}${ending}`;
+    return `${before}${wrappedInstructions}${after.trimEnd()}${rulesAbove ? "" : managedBlock}${ending}`;
   }
 
   // No instruction markers yet — first deployment.

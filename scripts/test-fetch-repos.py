@@ -77,6 +77,33 @@ class Fetch(unittest.TestCase):
         for args in [[], ["--jobs", "0", "a"], ["--timeout", "x", "a"], ["--unknown"]]:
             self.assertEqual(self.invoke(HELPER, *args).returncode, 2)
 
+    def test_refs(self):
+        self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+        def git(*args):
+            result = self.invoke("git", *args)
+            result.check_returncode()
+            return result.stdout
+
+        git("init", "-q", "-b", "main")
+        git("-c", "user.name=Fixture", "-c", "user.email=test@example.com",
+            "commit", "-qm", "seed", "--allow-empty")
+        git("branch", "topic")
+        git("tag", "incoming")
+        git("clone", "-q", "--no-tags", ".", "work")
+        git("branch", "-D", "topic")
+        git("-C", "work", "config", "--unset", "remote.origin.tagOpt")
+        git("-C", "work", "config", "--add", "remote.origin.fetch", "+refs/heads/*:refs/heads/copied/*")
+        git("-C", "work", "tag", "local")
+        git("-C", "work", "config", "fetch.pruneTags", "true")
+        git("branch", "new")
+        self.invoke(HELPER, "work").check_returncode()
+        self.assertEqual(git("-C", "work", "tag"), "local\n")
+        self.assertEqual(git("-C", "work", "branch", "--format=%(refname:short)"), "main\n")
+        refs = git("-C", "work", "branch", "-r")
+        self.assertIn("origin/new", refs)
+        self.assertNotIn("origin/topic", refs)
+
     def test_measure(self):
         repos = [f"slow{i}" for i in range(4)]
         start = time.monotonic()

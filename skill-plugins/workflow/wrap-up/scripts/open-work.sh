@@ -33,6 +33,7 @@
 set -uo pipefail
 
 NO_FETCH="${OPEN_WORK_NO_FETCH:-0}"
+fetch_helper="$(dirname "$0")/fetch_repos.py"
 NO_GH="${OPEN_WORK_NO_GH:-0}"
 open=0
 
@@ -73,7 +74,7 @@ default_branch() {
     return
   }
   # No local origin/HEAD (common in fresh clones): ask the remote.
-  if [ "$NO_FETCH" != 1 ] && ref="$(git -C "$1" ls-remote --symref origin HEAD 2>/dev/null | sed -n 's#^ref: refs/heads/\([^[:space:]]*\)[[:space:]]*HEAD$#\1#p')" && [ -n "$ref" ]; then
+  if [ "$2" = ok ] && ref="$(python3 "$fetch_helper" --remote-head "$1" | sed -n 's#^ref: refs/heads/\([^[:space:]]*\)[[:space:]]*HEAD$#\1#p')" && [ -n "$ref" ]; then
     echo "$ref"
     return
   fi
@@ -87,14 +88,10 @@ default_branch() {
 }
 
 check_repo() {
-  local repo="$1" top base current n
-  if ! top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)"; then
-    echo "open-work: not a git checkout: $repo" >&2
-    return 2
-  fi
+  local top="$1" base current n
   echo "$top"
-  [ "$NO_FETCH" = 1 ] || git -C "$top" fetch -q --prune origin 2>/dev/null || say unknown "git fetch failed; results may be stale"
-  base="$(default_branch "$top")"
+  [ "$NO_FETCH" = 1 ] || [ "$2" = ok ] || say unknown "git fetch failed; results may be stale"
+  base="$(default_branch "$top" "$2")"
   current="$(git -C "$top" branch --show-current)"
 
   n="$(git -C "$top" status --porcelain | grep -c .)"
@@ -269,8 +266,26 @@ unanswered() {
 
 [ "$#" -gt 0 ] || set -- .
 rc=0
+tops=()
 for repo in "$@"; do
-  check_repo "$repo" || rc=2
+  if top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)"; then
+    tops+=("$top")
+  else
+    echo "open-work: not a git checkout: $repo" >&2
+    rc=2
+  fi
+done
+[ "${#tops[@]}" -gt 0 ] || exit 2
+
+# The helper reports in input order, including failed and timed-out fetches.
+statuses=()
+if [ "$NO_FETCH" != 1 ]; then
+  while IFS= read -r line; do
+    statuses+=("${line%% *}")
+  done < <(python3 "$fetch_helper" -- "${tops[@]}")
+fi
+for i in "${!tops[@]}"; do
+  check_repo "${tops[i]}" "${statuses[i]:-fail}" || rc=2
 done
 [ "$rc" = 2 ] && exit 2
 [ "$open" = 1 ] && exit 1

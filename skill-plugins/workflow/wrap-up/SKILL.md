@@ -42,6 +42,14 @@ Before you add, claim, or close a task, detect each repo's backend
    A `reply` line is a comment or review body by someone else on your open PR,
    posted after your last reply: answer each one. `OPEN_WORK_IGNORE_AUTHORS`
    and `OPEN_WORK_IGNORE_BODIES` (extended regexes) skip bots and noise.
+   Wrap-up uses Python 3 to fetch up to 8 checkouts at once. Each fetch has
+   60 seconds. A failure or timeout marks that checkout as possibly stale.
+   Set `OPEN_WORK_NO_FETCH=1` to use local refs only.
+   From the agentbrew root, run
+   `scripts/fetch-repos.sh [--timeout SECONDS] [--jobs N] PATH...` to refresh
+   only origin tracking branches. Each line starts with `ok`, `timeout` or
+   `fail`, then the path in input order. Exit 0 means all succeeded, 1 means
+   a fetch failed or timed out, and 2 means invalid arguments.
 3. Add what no script can see: promises in the transcript ("I'll add a test
    later", a step the user asked for that you skipped), failing checks you
    left, review comments you did not answer, and steps that need the owner

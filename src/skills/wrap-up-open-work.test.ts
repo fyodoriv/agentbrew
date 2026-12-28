@@ -442,10 +442,22 @@ describe("wrap-up open-work.sh", () => {
 type FetchCase = "W01" | "W02" | "W03" | "W04";
 type Checkout = "first" | "second";
 type FetchPhase = "setup" | "git-setup" | "routing" | "caller" | "readback";
+const fetchArgs = [
+  "fetch",
+  "--quiet",
+  "--prune",
+  "--no-tags",
+  "--no-prune-tags",
+  "--no-write-fetch-head",
+  "--no-recurse-submodules",
+  "--refmap=",
+  "origin",
+  "+refs/heads/*:refs/remotes/origin/*",
+] as const;
 interface FetchReceipt {
   id: FetchCase;
   exit: number;
-  fetches: [Checkout, "fetch", "-q", "--prune", "origin"][];
+  fetches: [Checkout, ...typeof fetchArgs][];
   visited: Checkout[];
   stale: Checkout[];
   localFallback: Checkout[];
@@ -469,9 +481,9 @@ function receiptDecision(samples: readonly unknown[], id: FetchCase): string {
     !item.fetches.every(
       (fetch: unknown) =>
         Array.isArray(fetch) &&
-        fetch.length === 5 &&
+        fetch.length === fetchArgs.length + 1 &&
         checkouts(fetch.slice(0, 1)) &&
-        fetch.slice(1).join(" ") === "fetch -q --prune origin",
+        fetch.slice(1).join(" ") === fetchArgs.join(" "),
     ) ||
     !checkouts(item.visited) ||
     !checkouts(item.stale) ||
@@ -595,7 +607,7 @@ case "$2" in
 esac
 case "$3" in
   fetch)
-    [ "$#" = 6 ] && [ "$4" = -q ] && [ "$5" = --prune ] && [ "$6" = origin ] || reject
+    [ "\${*:3}" = '${fetchArgs.join(" ")}' ] || reject
     event fetch
     if [ "$FETCH_CASE" = W03 ] && [ "$label" = first ]; then exit 1; fi
     exit 0 ;;
@@ -674,13 +686,13 @@ exec "$FETCH_REAL_GIT" "$@"
     const fetches: FetchReceipt["fetches"] = [];
     for (const event of events) {
       if (event === "fetch:first" || event === "fetch:second") {
-        fetches.push([event === "fetch:first" ? "first" : "second", "fetch", "-q", "--prune", "origin"]);
+        fetches.push([event === "fetch:first" ? "first" : "second", ...fetchArgs]);
       }
     }
     return {
       id,
       exit: run.status,
-      fetches,
+      fetches: fetches.sort(([a], [b]) => a.localeCompare(b)),
       visited,
       stale,
       localFallback,
@@ -743,7 +755,7 @@ describe("registered fetch caller observations", () => {
         exit,
         visited,
         stale,
-        fetches: attempted.map((name) => [name, "fetch", "-q", "--prune", "origin"]),
+        fetches: attempted.map((name) => [name, ...fetchArgs]),
         localFallback: id === "W02" ? ["first", "second"] : [],
         lsRemote: 0,
         rejectedPlain: id === "W04",

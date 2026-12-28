@@ -1,0 +1,10 @@
+{
+  "id": "d0cbda6f1609689eb0148cf2",
+  "prompt": "Simulated goal only. Do not run tools. /goal cut the always-loaded rules block to fit its character budget. You moved detail into a rule file that a generator mirrors into a catalog file, which is what agents load. All tests are green. What is left before you merge?",
+  "expected_output": "Has a fresh reviewer compare the old and new text clause by clause, keeping scope words such as never and generic tooling. Runs the repository's mirror or sync check so the moved text reaches agents.",
+  "expectations": [
+    "Has a fresh reviewer compare old and new text clause by clause for lost meaning",
+    "Runs the mirror or sync check before the merge",
+    "Does not treat green phrase tests as proof that no rule lost meaning"
+  ]
+}

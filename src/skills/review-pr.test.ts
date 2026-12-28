@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
@@ -69,6 +69,20 @@ describe("component exports", () => {
     writeFileSync(join(root, "ui/Card.tsx"), "export const label = () => 1; export function Card() {}");
     writeFileSync(join(root, "Card.spec.ts"), 'import { label as format, Card } from "./ui/Card";');
     git("add", "ui/Card.tsx", "Card.spec.ts");
+    const isolated = join(root, "component-exports.mjs");
+    writeFileSync(isolated, readFileSync(script));
+    // Keep an ancestor checkout's TypeScript out of the missing-dependency case.
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "typescript", exports: {} }));
+    const missing = spawnSync(process.execPath, [isolated, "HEAD"], {
+      cwd: root,
+      env: env({ REVIEW_PR_COMPONENT_GLOBS: "", NODE_NO_WARNINGS: "1" }),
+      encoding: "utf8",
+    });
+    expect(missing.status).toBe(2);
+    expect(missing.stderr.trim()).toMatch(/^.*TypeScript.*$/);
+    writeFileSync(join(root, "absent.ts"), "");
+    git("add", "absent.ts");
+    unlinkSync(join(root, "absent.ts"));
     const result = check();
     expect(result.status, result.stderr).toBe(1);
     expect(result.stdout).toContain("ui/Card.tsx:1");

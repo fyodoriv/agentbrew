@@ -62,11 +62,14 @@ node <skill-dir>/scripts/component-exports.mjs <merge-base-sha>
 ```
 
 Exit 1 with a finding fails correctness. Move the helper and its test to a
-separate module. Record script errors as unchecked. Set
+separate module. Exit 2 means TypeScript could not load.
+Record script errors as unchecked. Set
 `REVIEW_PR_COMPONENT_GLOBS` to comma-separated globs (default `*.tsx,*.jsx`).
 A slash matches a repo path. Otherwise the glob matches a basename.
 The check covers direct relative named imports. Verify aliases, dynamic
-imports and package consumers before reporting a finding.
+imports and package consumers before reporting a finding. Check whether
+the framework calls an export such as `loader` or `generateMetadata` by
+convention. Exclude these framework entry points from test-only findings.
 
 ## 2. Find issues, one checklist at a time
 

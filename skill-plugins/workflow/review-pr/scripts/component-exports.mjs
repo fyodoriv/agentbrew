@@ -17,8 +17,16 @@ const changed = paths("diff", "--name-only", "-z", "--diff-filter=ACMR", base, "
 );
 if (!changed.length) process.exit(0);
 
-const ts = createRequire(import.meta.url)("typescript");
-const files = paths("ls-files", "-z").filter((f) => /\.[cm]?[jt]sx?$/.test(f) && lstatSync(f).isFile());
+let ts;
+try {
+  ts = createRequire(import.meta.url)("typescript");
+} catch {
+  console.error("Cannot load TypeScript. Install it with the trusted review skill or set NODE_PATH.");
+  process.exit(2);
+}
+const files = paths("ls-files", "-z").filter(
+  (f) => /\.[cm]?[jt]sx?$/.test(f) && lstatSync(f, { throwIfNoEntry: false })?.isFile(),
+);
 const parse = (file) => ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
 const components = new Map();
 for (const file of changed) {

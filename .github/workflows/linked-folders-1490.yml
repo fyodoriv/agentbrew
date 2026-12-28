@@ -1,0 +1,36 @@
+name: Linked folder regression proof
+on:
+  push:
+    branches: [test/linked-folders-1490]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DO_NOT_TRACK: "1"
+      AGENTBREW_EVENTS: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - name: Verify linked directory regressions and fixes
+        run: |
+          set -eu
+          prove() {
+            git switch --detach "$1^"
+            if npx vitest run "$2" -t "$3"; then
+              echo "Expected the linked directory regression on the reviewed code"
+              exit 1
+            fi
+            git switch --detach "$1"
+            npx vitest run "$2" "$4"
+          }
+          prove db80f78ebb69181f2a9a1e6ec6232b2656e8ff94 src/memory/launchagent.test.ts "moves maintenance" src/sync/scheduler-paths.test.ts
+          prove 57488127a543a312e7ff27cb0c4c8856f3620d67 src/cli-build-health.test.ts "recognizes a literal exec wrapper" src/core/state-manager.test.ts

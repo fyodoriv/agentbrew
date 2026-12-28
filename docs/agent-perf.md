@@ -582,8 +582,39 @@ Treat even a 10% saving with no new failures as preliminary. Below 5%
 or with two more failures, keep the tools. A missing protection rules
 out rollout. No result changes settings.
 
-Codex CLI 0.177.4 reports the freeform patch feature as removed in
-`codex features list`. The remaining patch flags concern output events
-or line endings. The [configuration reference](https://developers.openai.com/codex/config-reference/)
-lists no switch to remove the patch tool. Skip Codex until the tool set
-can be controlled and verified.
+### Codex worker trial
+
+Preview with `node scripts/file-tools/trial.mjs --codex`. Add `--run`
+once to start up to four workers. Use `--report` to read results offline.
+The trial rotates three arms over the same tasks for three rounds.
+It reserves separate slots in the sibling `codex` directory and uses
+the same Git tree and policy replay checks.
+
+Each attempt runs `codex exec --ephemeral --json` in a fresh workspace
+with `gpt-6.3-astra`, medium effort and the workspace-write sandbox.
+Use the official login. An empty Codex home had no login on the pilot
+machine, so the runner uses the normal home with per-run overrides.
+It disables hooks and memories, enables `skip_host_skill_discovery`
+and sets `project_doc_max_bytes=0` across arms. It saves only task
+labels, outcomes and counters. It never copies the login or worker files.
+
+| Arm | Codex CLI 0.177.4 settings |
+| --- | --- |
+| default | Keep worker tool settings and enabled MCP servers. |
+| no-mcp | Use `--ignore-user-config` to omit configured servers. Disable `apps` and `plugins` to exclude their tools. This also drops other user settings. |
+| minimal | Start with no-mcp. Set `web_search="disabled"` and `skills.bundled.enabled=false`. Disable `view_image`, `image_generation`, `multi_agent`, `multi_agent_v2`, `sleep_tool` and `tool_suggest`. |
+
+Use `--disable` for features and `-c` for settings. Check
+`codex features list`, `codex debug models` and the
+[configuration reference](https://developers.openai.com/codex/config-reference/)
+when versions change. Keep `shell_tool` and `unified_exec` for file work.
+No independent switch was found for plan updates or `apply_patch`.
+The CLI lists `apply_patch_freeform` as removed. The JSON stream reports
+actions, so it cannot verify the full list of tools offered.
+
+Codex input already includes cached input. Steps count completed
+actions and messages, excluding reasoning and startup notices.
+Time is in seconds. For startup cost, compare identical one-response
+prompts with no tool calls across arms. Divide the input difference by
+120,000 for the estimated share of a worker turn. Require at least 7%
+with no lost task. Below 3%, keep the current settings.

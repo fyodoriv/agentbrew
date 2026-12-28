@@ -59,6 +59,7 @@ import {
 import { applyAgentfile, mergeRulesIntoSharedContent } from "./agentfile-apply.js";
 import { loadCatalog } from "./catalog/types.js";
 import { MEMORY_MANAGED_SERVER_NAME, MEMORY_MANAGED_SOURCE, MEMORY_MCP_URL } from "./memory/constants.js";
+import { dedupeSharedRulesContent } from "./rules-hygiene.js";
 import { loadState, saveState } from "./state.js";
 import type { AgentBrewState, McpServer, Source } from "./types.js";
 
@@ -1295,5 +1296,54 @@ describe("applyAgentfile", () => {
       expect(result?.excludedAgents).toEqual([]);
       expect(state.agents[0]?.detected).toBe(true);
     });
+  });
+});
+
+describe("shared rule owners", () => {
+  const shared = "Run tests first.";
+  const first = "Check the diff.";
+  const last = "Keep edits small.";
+  const a = [first, shared].join("\n");
+  const b = [shared, last].join("\n");
+
+  function fixture(left = a, right = b) {
+    let content = "";
+    function sync(id: string, rules: string) {
+      const merged = mergeRulesIntoSharedContent(content, rules, id);
+      const clean = dedupeSharedRulesContent(merged.content);
+      content = clean.content;
+      return { content, changed: merged.changed || clean.removedCount > 0 };
+    }
+    sync("a", left);
+    const initial = sync("b", right).content;
+    return { initial, sync };
+  }
+
+  it("reports no change on repeat and keeps one copy within the original budget", () => {
+    const { initial, sync } = fixture();
+    const baseline = `<!-- agentfile-rules: a -->\n${a}\n<!-- /agentfile-rules: a -->\n\n<!-- agentfile-rules: b -->\n${last}\n<!-- /agentfile-rules: b -->\n`;
+    process.stdout.write(
+      `Shared rules bytes: ${Buffer.byteLength(baseline)} before, ${Buffer.byteLength(initial)} after\n`,
+    );
+    expect(Buffer.byteLength(initial)).toBeLessThanOrEqual(Buffer.byteLength(baseline));
+    expect(initial.split(shared)).toHaveLength(2);
+    expect(sync("b", b)).toEqual({ content: initial, changed: false });
+    expect(sync("a", a)).toEqual({ content: initial, changed: false });
+  });
+
+  it("keeps an all-duplicate owner stable", () => {
+    const { initial, sync } = fixture(a, shared);
+    expect(sync("b", shared)).toEqual({ content: initial, changed: false });
+  });
+
+  it("is stable for every nonempty subset of a small rule list", () => {
+    const list = (mask: number) => [first, shared, last].filter((_, i) => mask & (1 << i)).join("\n");
+    for (let i = 1; i < 8; i++) {
+      for (let j = 1; j < 8; j++) {
+        const { initial, sync } = fixture(list(i), list(j));
+        expect(sync("a", list(i))).toEqual({ content: initial, changed: false });
+        expect(sync("b", list(j))).toEqual({ content: initial, changed: false });
+      }
+    }
   });
 });

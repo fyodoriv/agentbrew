@@ -2,33 +2,56 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
+import { mergeRulesIntoSharedContent } from "../agentfile-apply.js";
 import { SHARED_RULES_PATH } from "../paths.js";
 import { loadState, saveState } from "../state.js";
 import type { AgentBrewState } from "../types.js";
 import { expandHome } from "../utils.js";
+import { readOwnedRules } from "./owned-agentfile-rules.js";
 
 export function hashAgentfileRuleBody(body: string): string {
   return createHash("sha256").update(body.trim()).digest("hex");
+}
+
+const RULE_BLOCK =
+  /^<!--[ \t]*agentfile-rules:[ \t]*(\S+)[ \t]*-->\r?\n([\s\S]*?)^<!--[ \t]*\/agentfile-rules:[ \t]*\1[ \t]*-->[ \t]*\r?\n?/gm;
+
+export function ruleHashes(content: string): Map<string, string> {
+  return new Map([...content.matchAll(RULE_BLOCK)].map((match) => [match[1], hashAgentfileRuleBody(match[2])]));
+}
+
+/** Replay visible blocks in file order, then sources suppressed as whole paragraphs. */
+export function reapplyRuleOwners(state: AgentBrewState, before: string, content: string, skipId?: string): string {
+  const sources = state.agentfileRuleSources;
+  const hashes = state.agentfileRuleHashes;
+  if (!sources || !hashes) return content;
+  const previous = ruleHashes(before);
+  for (const id of new Set([...previous.keys(), ...Object.keys(sources)])) {
+    if (id === skipId || !sources[id] || hashes[id] !== (previous.get(id) ?? hashAgentfileRuleBody(""))) continue;
+    const text = readOwnedRules(state, id);
+    if (text && hashAgentfileRuleBody(text) === sources[id].hash) {
+      content = mergeRulesIntoSharedContent(content, text, id).content;
+    }
+  }
+  refreshAgentfileRuleHashesAfterRewrite(state, before, content);
+  return content;
 }
 
 /** Refresh only still-owned bodies across the caller's trusted automatic rewrite. */
 export function refreshAgentfileRuleHashesAfterRewrite(state: AgentBrewState, before: string, after: string): boolean {
   const hashes = state.agentfileRuleHashes;
   if (!hashes) return false;
-  const bodies = (content: string) =>
-    new Map(
-      [
-        ...content.matchAll(
-          /^<!--[ \t]*agentfile-rules:[ \t]*(\S+)[ \t]*-->\r?\n([\s\S]*?)^<!--[ \t]*\/agentfile-rules:[ \t]*\1[ \t]*-->[ \t]*\r?\n?/gm,
-        ),
-      ].map((match) => [match[1], hashAgentfileRuleBody(match[2])]),
-    );
-  const previous = bodies(before);
-  const rewritten = bodies(after);
+  const previous = ruleHashes(before);
+  const rewritten = ruleHashes(after);
   let changed = false;
   for (const [id, hash] of Object.entries(hashes)) {
     const next = rewritten.get(id);
-    if (state.agentfileRuleOwners?.[id] && previous.get(id) === hash && next && next !== hash) {
+    if (
+      state.agentfileRuleOwners?.[id] &&
+      (previous.get(id) ?? hashAgentfileRuleBody("")) === hash &&
+      next &&
+      next !== hash
+    ) {
       hashes[id] = next;
       changed = true;
     }
@@ -75,18 +98,17 @@ export function pruneStaleAgentfileArtifacts(
       .filter(([, root]) => checkoutAbsent(root))
       .map(([id]) => id),
   );
-  const content = rules.replace(
-    /^<!--[ \t]*agentfile-rules:[ \t]*(\S+)[ \t]*-->\r?\n([\s\S]*?)^<!--[ \t]*\/agentfile-rules:[ \t]*\1[ \t]*-->[ \t]*\r?\n?/gm,
-    (whole, id: string, body: string) => {
-      const emptyLegacy = body.split(/\r?\n/).every((line) => !line.trim() || line.trim() === "## Team Rules");
-      const unchangedOwned = missing.has(id) && state.agentfileRuleHashes?.[id] === hashAgentfileRuleBody(body);
-      return unchangedOwned || emptyLegacy ? "" : whole;
-    },
-  );
+  let content = rules.replace(RULE_BLOCK, (whole, id: string, body: string) => {
+    const emptyLegacy = body.split(/\r?\n/).every((line) => !line.trim() || line.trim() === "## Team Rules");
+    const unchangedOwned = missing.has(id) && state.agentfileRuleHashes?.[id] === hashAgentfileRuleBody(body);
+    return unchangedOwned || (emptyLegacy && !state.agentfileRuleSources?.[id]) ? "" : whole;
+  });
   for (const id of missing) {
     delete owners[id];
     delete state.agentfileRuleHashes?.[id];
+    delete state.agentfileRuleSources?.[id];
   }
+  if (content !== rules) content = reapplyRuleOwners(state, rules, content);
   const packOwners = state.memory?.packOwners;
   if (packOwners) {
     const stale = new Set(

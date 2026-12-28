@@ -18,7 +18,7 @@ The agent explains what will change, asks your preferences, backs up your curren
 Or set it up in one line (clone, back up, install, heal, verify; it ends with the doctor, `agentbrew status --ci`):
 
 ```bash
-git clone https://github.com/fyodoriv/agentbrew.git ~/agentbrew && bash ~/agentbrew/scripts/install.sh run  # ends with the doctor
+git clone https://github.com/fyodoriv/agentbrew.git ~/agentbrew || git -C ~/agentbrew pull --ff-only && bash ~/agentbrew/scripts/install.sh run --yes  # ends with the doctor
 ```
 
 Or try it without a clone:

@@ -456,6 +456,32 @@ esac
     expect(restored.stdout).toContain("moved to");
   });
 
+  it("the README one-line install installs, and pasting it again updates", () => {
+    const { root, env } = sandbox();
+    const readme = readFileSync(join(import.meta.dirname, "..", "README.md"), "utf-8");
+    const line = readme.match(/```bash\n(.*)\n```/)?.[1] ?? "";
+    // Stub git: a clone copies the real installer; a second clone fails like git does.
+    writeFileSync(
+      join(root, "stubs", "git"),
+      `#!/bin/bash
+if [ "$1" = clone ]; then
+  [ -e "$3" ] && { echo "fatal: destination path '$3' already exists" >&2; exit 128; }
+  mkdir -p "$3/.git" && cd "${join(import.meta.dirname, "..")}" || exit 1
+  for f in scripts/install.sh package.json src/core/agents.yaml src/catalog.yaml templates/AGENTS.md hooks/manifest.yaml; do
+    mkdir -p "$3/$(dirname "$f")" && cp "$f" "$3/$f"
+  done
+fi
+exit 0
+`,
+    );
+    chmodSync(join(root, "stubs", "git"), 0o755);
+    for (const paste of ["first", "second"]) {
+      const result = spawnSync("bash", ["-c", line], { env, encoding: "utf-8" });
+      expect(result.status, `${paste} paste: ${result.stdout}${result.stderr}`).toBe(0);
+      expect(result.stdout).toContain("agentbrew is installed");
+    }
+  });
+
   it("does not say 'back to how it was' when an override puts agent files outside HOME", () => {
     const { root, env, runEnv } = sandbox("lint");
     const result = runEnv({ ...env, CLAUDE_CONFIG_DIR: join(root, "elsewhere") }, "run", "--yes");

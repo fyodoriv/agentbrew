@@ -1382,7 +1382,7 @@ The step is cached until a package file changes. npm 10 comes from the npx cache
 
 That works only when lefthook installs the repo's hooks. A global `core.hooksPath` that does not call lefthook skips it, and then `npm run verify` is the catch.
 
-`scripts/build-pipeline-guard.sh` and `scripts/worktree-deps.sh` compare the installed packages with `package-lock.json` through `npm query`. Each npm call has 30 seconds (`AGENTBREW_DEPS_COMPARE_TIMEOUT_MS` changes it). When npm runs out of time, nothing was compared: both scripts exit 75 and say to retry, not to reinstall. A real version mismatch exits 1 and says to run `npm ci`.
+`scripts/build-pipeline-guard.sh` and `scripts/worktree-deps.sh` compare the installed packages with `package-lock.json` through `npm query`. Each npm call has 30 seconds (`AGENTBREW_DEPS_COMPARE_TIMEOUT_MS` changes it). When npm runs out of time, nothing was compared: both scripts exit 75 and say to retry. After a fresh install or copy, `worktree-deps.sh` keeps a pending mark, so the retry only compares. A real version mismatch exits 1 and says to run `npm ci`. `worktree-deps.sh` also fails when `npm ci` changes `package-lock.json`. To set up a new worktree, use this script, not `npm install`: `npm install` can rewrite the lock file, and then the script cannot copy `node_modules` from the main checkout.
 
 ### Dependency security
 

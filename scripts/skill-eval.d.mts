@@ -87,6 +87,11 @@ export function formatSummary(summary: ReturnType<typeof summarize>, mark?: stri
 export function parseArgs(argv: string[]): { out: string; repeat: number };
 export function seededRandom(seed: number): () => number;
 export function misfits(answers: Answer[]): string[];
-export function noScoreReasons(gaps: string[], total: SummaryRow, tooLong?: string[]): string[];
+export function noScoreReasons(
+  gaps: string[],
+  total: SummaryRow,
+  tooLong?: string[],
+  context?: number | null,
+): string[];
 export function runPromptfoo(config: unknown, options: { repeat: number; dir: string; bin?: string }): unknown[];
 export function main(argv: string[], deps?: { promptfoo?: (config: unknown, options: unknown) => unknown[] }): number;

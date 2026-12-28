@@ -577,6 +577,21 @@ exit 7
     );
   });
 
+  it("omits the local token limit for another grader", () => {
+    const rows = ["with", "without"].map((arm) => {
+      const row = resultRow(arm, 1, [null]);
+      row.vars.skill = "command";
+      Object.assign(row.gradingResult.componentResults[0], { reason: "input exceeds the context length" });
+      return row;
+    });
+    const out = join(scratch, "other-grader.json");
+    const { printed } = run(["--skill-dir", dir, "--case", "1", "--grader", grader, "--out", out], {
+      promptfoo: () => rows,
+    });
+    expect(printed).toContain("2 judge prompt(s) do not fit the grader context");
+    expect(printed).not.toContain("8192");
+  });
+
   it.each([
     "request (9000 tokens) exceeds the available context size (8192 tokens)",
     "the input length exceeds the context length",

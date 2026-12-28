@@ -775,6 +775,12 @@ def may_run_text(command):
         return not git_text_only(words, texts)
     if name == "gh":
         sub = texts[1] if len(texts) > 1 else ""
+        # A repository selector can precede the action. Only skip it for
+        # PR creation, since repo clone can forward arguments to Git.
+        if sub in ("--repo", "-R") and texts[3:5] == ["pr", "create"]:
+            return False
+        if sub.startswith("--repo=") and texts[2:4] == ["pr", "create"]:
+            return False
         return sub not in SAFE_GH or (sub == "repo" and "--" in texts)
     if name == "sed":
         return sed_executes(texts[1:])

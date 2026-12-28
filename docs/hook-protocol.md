@@ -1357,6 +1357,11 @@ substitutions, and a heredoc or pipe that feeds a shell, also one that `su`,
 and then runs. When the script name is a variable, a glob or a pipe, a text
 file such as `body.md` counts only if the call can be seen to pick it.
 
+A quoted PR title and a heredoc written to a PR body file can contain
+a prose ampersand. The hook accepts `--repo` or `-R` before or after
+`pr create`. It still checks programs named by `git fetch --upload-pack`
+or passed to Git after `gh repo clone ... --`.
+
 Text stays text. An `&` can sit in a quoted argument, a URL, a regular
 expression, a redirect such as `2>&1`, or a heredoc for a file or a
 non-shell program. Searches such as `rg -n nohup` and lookups such as

@@ -15,6 +15,13 @@ vi.mock("./state.js", () => ({
   loadState: vi.fn(),
 }));
 
+// The file mock gives the plugin lock no content. The real reader calls that a damaged
+// file and stops, and the broken-link check then has no skill folders to compare with.
+vi.mock("./lock.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./lock.js")>()),
+  readLock: vi.fn(() => ({ locked: [] })),
+}));
+
 // collectDrift reads two real per-user files: the Claude Desktop log and the MCP health
 // snapshot. Neutralise both so a developer's machine cannot change these assertions.
 vi.mock("./drift-checks/claude-desktop-mcp.js", () => ({ checkClaudeDesktopMcpDrift: vi.fn(() => []) }));

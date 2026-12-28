@@ -2226,8 +2226,10 @@ rules:
       Say how you check and when the next check runs. Examples include a
       monitor, a scheduled check, and a per-turn check.
       Needed from you: name the exact action, or say nothing is needed.
-      Ask for a needed yes with your question tool (`AskUserQuestion`), with
-      full context. A line, box, or title is not an ask.
+      Ask for a needed yes with your question tool (`AskUserQuestion`) or an
+      equivalent one, with full context. With no question tool,
+      ask a direct question in the chat.
+      A line, box, or title is not an ask.
       Use "nothing" for an empty line. Check each listed job and watch live.
       For a pending answer, check replies and reactions on your request.
       A clear reply or reaction from the person asked counts as an answer.

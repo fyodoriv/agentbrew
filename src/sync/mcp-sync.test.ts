@@ -82,6 +82,7 @@ import { loadState, saveState } from "../state.js";
 import {
   delegateMcpClientEdit,
   delegateMcpNew,
+  delegateMcpUninstall,
   isMcpmAvailable,
   mcpServerConfigEquals,
   readMcpmServer,
@@ -146,6 +147,49 @@ function makeServer(overrides: Partial<McpServer> = {}): McpServer {
 }
 
 describe("syncMcpServers", () => {
+  it.each([
+    "match",
+    "custom",
+    "no-prune",
+    "read-only",
+  ] as const)("moves passthroughs to native clients: %s", async (mode) => {
+    const server = makeServer({
+      name: "fixture",
+      command: "node",
+      args: ["fixture.js"],
+      env: { FIXTURE: "${FIXTURE}" },
+    });
+    const state: AgentBrewState = {
+      agents: ["codex", "claude-code", "claude-desktop", ...(mode === "read-only" ? ["goose"] : [])].map((name) =>
+        makeMcpAgentDef(name),
+      ),
+      sources: [],
+      mcpServers: [server],
+      catalogVersion: "0.1.0",
+    };
+    const path = expandHome("~/.codex/config.toml");
+    configFiles[path] = '[mcp_servers.mcpm_fixture]\ncommand = "mcpm"\nargs = ["run", "fixture"]\n';
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+    mockReadMcpmServer.mockReturnValue({ ...server, command: mode === "custom" ? "other" : server.command });
+    try {
+      const ctx = {
+        ...createTestContext(state),
+        manifest: { hashes: {}, managedMcpServers: ["fixture"] } satisfies Manifest,
+      };
+      await syncMcpServers({ quiet: true, prune: mode !== "no-prune" }, ctx);
+      expect(mockDelegateMcpNew).not.toHaveBeenCalled();
+      const entries = adapters.getAdapter({ name: "codex", mcpFormat: "toml" }).readEntries(path, "mcp_servers");
+      expect(entries.fixture).toMatchObject({ command: "node", env_vars: ["FIXTURE"] });
+      expect(entries.fixture.env).toBeUndefined();
+      const claude = JSON.parse(configFiles[expandHome("~/.claude.json")]);
+      expect(claude.mcpServers.fixture.env).toEqual({ FIXTURE: "${FIXTURE:-}" });
+      expect(delegateMcpUninstall).toHaveBeenCalledTimes(mode === "match" ? 1 : 0);
+    } finally {
+      mockReadMcpmServer.mockReturnValue(undefined);
+    }
+  });
+
   it("returns early when not initialized", async () => {
     mockLoadState.mockReturnValue(undefined);
     await syncMcpServers();

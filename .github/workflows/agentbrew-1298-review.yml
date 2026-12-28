@@ -1,0 +1,35 @@
+name: Weekly delivery review tests
+on:
+  push:
+    branches: [proof/agentbrew-1298-review]
+permissions:
+  contents: read
+env:
+  DO_NOT_TRACK: "1"
+  AGENTBREW_EVENTS: "0"
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - run: node scripts/check-lockfile-integrity.mjs --base 3f5c53f1690839e58b0883bb7a95af494437915b
+      - run: npm ci
+      - name: Confirm regression tests fail on the reviewed code
+        run: |
+          git switch --detach e492b6a9e8fe37dc4730dc2217c34d19e4811b67
+          if npx vitest run src/measure/delivery.test.ts src/update.test.ts; then
+            echo "Expected the regression tests to fail before the fix"
+            exit 1
+          fi
+      - name: Run changed suites on the exact draft head
+        if: ${{ !cancelled() }}
+        run: |
+          git switch --detach 481bf4e5753cc484858daee6dda6eef34d23849f
+          npx vitest run src/measure/delivery.test.ts src/update.test.ts

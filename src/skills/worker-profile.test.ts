@@ -1,5 +1,14 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -50,7 +59,7 @@ test("Codex gets one launch override only while on", () => {
   const child = run("codex", "exec", "two words", "*");
   expect(child.status).toBe(7);
   expect(child.stdout.trim().split("\n")).toEqual([
-    folder,
+    realpathSync(folder),
     "-c",
     "model_auto_compact_token_limit=200000",
     "exec",

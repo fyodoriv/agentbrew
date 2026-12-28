@@ -63,10 +63,15 @@ jobs:
         run: npm ci
 
       - run: HOMEBREW_NO_AUTO_UPDATE=1 brew install bats-core ripgrep
+      - name: Identify Python side effects in an empty synthetic home
+        run: |
+          cd "$(mktemp -d)"
+          env -i HOME="$PWD" PATH=/usr/bin:/bin:/usr/local/bin python3 -c 'import pathlib; pathlib.Path("sample.txt").write_text("clean")'
+          find . -type f | cut -d/ -f1-4 | sort | uniq -c
       - run: npx vitest run src/revamp/daily-dashboards.test.ts src/file-tools-trial.test.ts src/scripts/pr-review.test.ts src/skills/worker-profile.test.ts
       - if: ${{ !cancelled() }}
         run: |
-          bats --print-output-on-failure -f 'metrics: every gauge|S29 has a status-only' revamp/tests/acceptance-integrity.bats
+          bats --print-output-on-failure -f 'metrics: dry run writes|metrics: every gauge|S29 has a status-only' revamp/tests/acceptance-integrity.bats
 
   verify:
     name: verify (macos-latest)

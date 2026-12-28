@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -17,13 +17,16 @@ const writers = {
 };
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), "tree-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // Keep interpreter caches outside the tree that the trial scores.
+  const home = mkdtempSync(join(tmpdir(), "tree-"));
+  const dir = join(home, "repo");
+  mkdirSync(dir);
+  t.after(() => rmSync(home, { recursive: true, force: true }));
   const exec = (cwd, [cmd, ...args], options) =>
     spawnSync(cmd, args, {
       cwd,
       encoding: "utf8",
-      env: { PATH: "/usr/bin:/bin:/usr/local/bin", HOME: dir },
+      env: { PATH: "/usr/bin:/bin:/usr/local/bin", HOME: home },
       ...options,
     });
   assert.equal(exec(dir, ["git", "init", "-q"]).status, 0);
@@ -40,6 +43,7 @@ for (const [name, command] of Object.entries(writers)) {
       writeFileSync(join(dir, "sample.txt"), "old\n");
       assert.equal(exec(dir, ["bash", "-ec", command, "writer", text]).status, 0);
       const tree = captureTree(exec, dir);
+      assert.equal(exec(dir, ["git", "ls-tree", "-r", "--name-only", tree.tree]).stdout, "sample.txt\n");
       writeFileSync(join(dir, "other"), "changed");
       writeFileSync(join(dir, "sample.txt"), "replacement");
       assert.equal(exec(dir, ["git", "add", "-A"]).status, 0);

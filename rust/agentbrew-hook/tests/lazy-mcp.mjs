@@ -17,9 +17,10 @@ if (process.argv[2] === "fake") {
     if (method === "notifications/initialized") ready = true;
     if (id === undefined) continue;
     if (method === "initialize") {
-      assert.equal(params.protocolVersion, "2025-06-18");
+      assert(["2025-06-18", "2025-11-25"].includes(params.protocolVersion));
       await delay(25);
     } else assert(ready);
+    if (method === "tools/call" && params?.delay) await delay(params.delay);
     const result =
       method === "initialize"
         ? { protocolVersion: params.protocolVersion, capabilities: { tools: {} } }
@@ -126,7 +127,11 @@ if (process.argv[2] === "parent") {
     parent.kill("SIGKILL");
     assert((await replies.next()).done);
     assert.throws(() => process.kill(server, 0), { code: "ESRCH" });
-    writeFileSync(join(home, "npx"), '#!/bin/sh\necho $$ > "$HOME/lookup"\necho "$HOME/fixture"\n', { mode: 0o700 });
+    writeFileSync(
+      join(home, "npx"),
+      '#!/bin/sh\n[ "$2" = "--package" ] || exit 1\necho $$ > "$HOME/lookup"\necho "$HOME/fixture"\n',
+      { mode: 0o700 },
+    );
     writeFileSync(join(home, "fixture"), '#!/bin/sh\nexec "$@"\n', { mode: 0o700 });
     const pinned = (version) => ["--npm-bin", "fixture", "npx", "-y", `fixture@${version}`, process.execPath];
     writeFileSync(join(home, "package.json"), JSON.stringify({ name: "fixture", version: "1.0.0" }));

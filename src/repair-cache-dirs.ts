@@ -3,6 +3,7 @@ import { confirm } from "@inquirer/prompts";
 import { getSourceCacheDir } from "./catalog/index-source.js";
 import { loadCatalog } from "./catalog/types.js";
 import { redactUrlCredentials } from "./core/redact-url.js";
+import { isOwnTestFixture } from "./core/repo-root.js";
 import { isWithin, unownedCacheDirs } from "./core/state-manager.js";
 import { detectSourceType, isAbsoluteGitRemote, isGithubShorthand } from "./git-source-url.js";
 import { saveState } from "./state.js";
@@ -46,10 +47,21 @@ async function approved(
   return confirm({ message, default: false });
 }
 
+/** Saved entries for agentbrew's own test fixtures need no approval to drop (#3042). */
+function dropOwnTestFixtures(state: AgentBrewState): void {
+  const saved = state.skillSourceDirs ?? [];
+  const kept = saved.filter((dir) => !isOwnTestFixture(expandHome(dir.path)));
+  if (kept.length === saved.length) return;
+  state.skillSourceDirs = kept;
+  if (saveState(state) === false) throw new Error("Could not save skill cache repairs");
+  console.error(`  Dropped saved test fixture skill folders: ${saved.length - kept.length}`);
+}
+
 export async function repairCacheDirs(
   state: AgentBrewState,
   options: { approveCacheRepairs?: boolean; interactive: boolean },
 ): Promise<void> {
+  dropOwnTestFixtures(state);
   const dirs = unownedCacheDirs(state);
   if (!dirs.length) return;
 

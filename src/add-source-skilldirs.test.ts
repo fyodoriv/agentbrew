@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { findSkillParentDirs } from "./add-source.js";
+import { scanSkillDirs } from "./sync/skills-sync.js";
 
 let tmp: string;
 
@@ -64,6 +65,20 @@ describe("findSkillParentDirs", () => {
     writeFileSync(join(tmp, "src", "index.ts"), "// code");
 
     expect(findSkillParentDirs(tmp)).toEqual([]);
+  });
+
+  it("skips the test fixtures of an agentbrew checkout, not those of another repo", () => {
+    const fixtureSource = join(tmp, "real-e2e", "fixtures", "case", "source-repo");
+    mkdirSync(join(fixtureSource, "fixture-skill"), { recursive: true });
+    writeFileSync(join(fixtureSource, "fixture-skill", "SKILL.md"), "# No frontmatter");
+    writeFileSync(join(tmp, "package.json"), JSON.stringify({ name: "other" }));
+    expect(findSkillParentDirs(tmp)).toEqual([fixtureSource]);
+    expect(scanSkillDirs(fixtureSource)).toHaveLength(1);
+
+    writeFileSync(join(tmp, "package.json"), JSON.stringify({ name: "agentbrew" }));
+    expect(findSkillParentDirs(tmp)).toEqual([]);
+    expect(scanSkillDirs(fixtureSource)).toEqual([]);
+    expect(scanSkillDirs(tmp)).toEqual([]);
   });
 
   it("skips node_modules and .git", () => {

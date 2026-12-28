@@ -28,7 +28,7 @@ import { errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import { createLogger, logSkipped } from "../core/logger.js";
 import { redactUrlCredentials } from "../core/redact-url.js";
-import { findAgentbrewRepoRoot } from "../core/repo-root.js";
+import { findAgentbrewRepoRoot, isOwnTestFixture } from "../core/repo-root.js";
 import { loadManifest, type Manifest, saveManifest } from "../manifest.js";
 import { BACKUPS_DIR, INSTALLED_SKILLS_DIR } from "../paths.js";
 import { pluginSkillDirs } from "../plugins/contributions.js";
@@ -148,10 +148,8 @@ export function scanSkillDirs(sourcePath: string): string[] {
   // Deep-scan fallback: only when standard locations found nothing. This avoids
   // double-discovering skills for repos with the standard root/skills layout
   // while still finding skills in repos like team-skills (nested under teams/).
-  if (results.length === 0) {
-    return deepScanSkillDirs(sourcePath);
-  }
-  return results;
+  const found = results.length === 0 ? deepScanSkillDirs(sourcePath) : results;
+  return found.filter((dir) => !isOwnTestFixture(dir));
 }
 
 /** Carve-out: shared (legacy `format: tasks-md` source layout — read by every

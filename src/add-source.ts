@@ -11,6 +11,7 @@ import {
 } from "./core/agent-name-map.js";
 import { logSkipped } from "./core/logger.js";
 import { redactUrlCredentials } from "./core/redact-url.js";
+import { isOwnTestFixture } from "./core/repo-root.js";
 import { detectSourceType } from "./git-source-url.js";
 import { lockSource } from "./lock.js";
 import { COMMANDS_DIR } from "./paths.js";
@@ -338,6 +339,7 @@ function scanDirForSkillParents(
     if (!entry.isDirectory()) continue;
     if (shouldSkipDir(entry.name, depth)) continue;
     const entryPath = join(dir, entry.name);
+    if (isOwnTestFixture(entryPath)) continue;
     if (hasSkillDefinition(entryPath)) {
       parents.add(dir);
     } else {

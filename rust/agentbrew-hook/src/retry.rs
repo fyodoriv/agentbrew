@@ -116,7 +116,10 @@ fn only<'a>(all: &[(&str, &'a Value)], id: &str) -> Option<&'a Value> {
 
 fn done_calls(turn: &[Value]) -> Step<Vec<Done<'_>>> {
     let pick = |wanted: &str, key: &str| -> Vec<(&str, &Value)> {
-        turn.iter().filter(|block| kind(block) == wanted).filter_map(|block| Some((id_of(block, key)?, block))).collect()
+        turn.iter()
+            .filter(|block| kind(block) == wanted)
+            .filter_map(|block| Some((id_of(block, key)?, block)))
+            .collect()
     };
     let calls = pick("tool_use", "id");
     let results = pick("tool_result", "tool_use_id");
@@ -170,11 +173,8 @@ fn unreachable(said: &str) -> bool {
 fn denied(said: &str) -> Step<bool> {
     let said = folded(said);
     // (the words before the `.`, the words after it)
-    let marks = [
-        ("user doesn", Some("t want to proceed")),
-        ("user denied", None),
-        ("tool use was rejected by the user", None),
-    ];
+    let marks =
+        [("user doesn", Some("t want to proceed")), ("user denied", None), ("tool use was rejected by the user", None)];
     for (head, tail) in marks {
         for (at, _) in said.match_indices(head) {
             let mut end = at + head.len();
@@ -545,8 +545,18 @@ fn git_reads(mut words: &[&str]) -> bool {
         };
     }
     const READS: [&str; 12] = [
-        "grep", "show", "log", "diff", "status", "rev-parse", "ls-tree", "ls-files", "ls-remote", "merge-base",
-        "merge-tree", "blame",
+        "grep",
+        "show",
+        "log",
+        "diff",
+        "status",
+        "rev-parse",
+        "ls-tree",
+        "ls-files",
+        "ls-remote",
+        "merge-base",
+        "merge-tree",
+        "blame",
     ];
     words.first().is_some_and(|&word| READS.contains(&word) || word == "cat-file")
 }
@@ -563,9 +573,7 @@ fn gh_reads(words: &[&str]) -> bool {
     };
     matches!(
         words,
-        ["pr", "view" | "checks" | "diff" | "list", ..]
-            | ["issue", "view" | "list", ..]
-            | ["run", "view" | "list", ..]
+        ["pr", "view" | "checks" | "diff" | "list", ..] | ["issue", "view" | "list", ..] | ["run", "view" | "list", ..]
     )
 }
 
@@ -614,7 +622,9 @@ mod tests {
 
     #[test]
     fn a_denial_needs_whole_words() {
-        for said in ["The user doesn't want to proceed with this", "User denied it", "the tool use was rejected by the user."] {
+        for said in
+            ["The user doesn't want to proceed with this", "User denied it", "the tool use was rejected by the user."]
+        {
             assert_eq!(denied(said), Ok(true), "{said}");
         }
         for said in ["superuser denied", "user denieds", "boom"] {
@@ -626,8 +636,10 @@ mod tests {
     #[test]
     fn a_row_without_the_message_key_starts_no_turn() {
         let go = r#"{"type":"user","message":{"content":"go"}}"#;
-        let call = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Edit","input":{}}]}}"#;
-        let failed = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true}]}}"#;
+        let call =
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Edit","input":{}}]}}"#;
+        let failed =
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true}]}}"#;
         let escaped = go.replace("\"message\"", "\"mess\\u0061ge\"");
         let rows = [go, call, failed, &escaped].join("\n");
         assert!(check(rows.as_bytes(), "").unwrap().is_some());

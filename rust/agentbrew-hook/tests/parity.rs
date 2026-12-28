@@ -76,16 +76,8 @@ fn assert_parity(id: &str, event: &str, expected_exit: i32) -> Output {
     let got = through_binary(&dir, id, &scratch.0, event.as_bytes());
     assert_eq!(want.status.code(), Some(expected_exit), "{id}: the direct run is the baseline");
     assert_eq!(got.status.code(), want.status.code(), "{id}: exit code");
-    assert_eq!(
-        String::from_utf8_lossy(&got.stdout),
-        String::from_utf8_lossy(&want.stdout),
-        "{id}: stdout"
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&got.stderr),
-        String::from_utf8_lossy(&want.stderr),
-        "{id}: stderr"
-    );
+    assert_eq!(String::from_utf8_lossy(&got.stdout), String::from_utf8_lossy(&want.stdout), "{id}: stdout");
+    assert_eq!(String::from_utf8_lossy(&got.stderr), String::from_utf8_lossy(&want.stderr), "{id}: stderr");
     got
 }
 

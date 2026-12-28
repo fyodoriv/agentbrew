@@ -163,7 +163,11 @@ fn check_hook(id: &str, cases: &[Case], prepare: &(dyn Fn(&Scratch) + Sync)) -> 
 }
 
 /// Checks each hook on its own thread; a script run is slow.
-fn check_all(hooks: &[&str], cases_for: &(dyn Fn(&str, &Scratch) -> Vec<Case> + Sync), prepare: &(dyn Fn(&Scratch) + Sync)) {
+fn check_all(
+    hooks: &[&str],
+    cases_for: &(dyn Fn(&str, &Scratch) -> Vec<Case> + Sync),
+    prepare: &(dyn Fn(&Scratch) + Sync),
+) {
     let failures: Vec<String> = std::thread::scope(|scope| {
         let threads: Vec<_> = hooks
             .iter()
@@ -285,10 +289,7 @@ fn bash_hooks_answer_as_their_scripts() {
 #[test]
 fn pending_human_comms_allows_questions_and_leaves_blocks_to_the_script() {
     let cases = [
-        case(
-            Front::Answers,
-            r#"{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{}}"#,
-        ),
+        case(Front::Answers, r#"{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{}}"#),
         case(Front::StepsAside, bash_call("cat ask_human.md")),
     ];
     let failures = check_hook("async-human-comms-blocks", &cases, &|scratch| {
@@ -341,7 +342,10 @@ fn a_command_a_hook_may_stop_reaches_its_script() {
         ("no-cross-workspace-publish", &["git push origin x", "gh pr create", "gh repo fork"]),
         ("block-local-tests", &["npx vitest run", "npm run verify", "npm test", "npm run checkup"]),
         ("poll-loop-hint", &["until gh run view 1; do sleep 5; done", "while true; do sleep 1; done", "sleep 90"]),
-        ("judge-draft-as-user", &["gh pr comment 1 --body 'hi'", "gh issue comment 2 -b 'hi'", "gh pr review 3 --approve"]),
+        (
+            "judge-draft-as-user",
+            &["gh pr comment 1 --body 'hi'", "gh issue comment 2 -b 'hi'", "gh pr review 3 --approve"],
+        ),
     ];
     let hooks: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();
     let cases_for = |id: &str, _: &Scratch| -> Vec<Case> {
@@ -360,19 +364,13 @@ fn assert_draft_reaches_runner(command: &str) {
         native,
         &scratch,
         "draft.jsonl",
-        &[
-            ("AGENTBREW_HOOK_SCRIPTS_DIR", checks.to_str().unwrap()),
-            ("AGENTBREW_JUDGE_OLLAMA_URL", "fixture-disabled"),
-        ],
+        &[("AGENTBREW_HOOK_SCRIPTS_DIR", checks.to_str().unwrap()), ("AGENTBREW_JUDGE_OLLAMA_URL", "fixture-disabled")],
         bash_call(command).as_bytes(),
     );
     assert_eq!(outcome.code, Some(0), "{command}: {outcome:?}");
     // The runner produces an allow decision when it refuses the fixture URL.
     // A bypass means the draft never reached it.
-    assert!(
-        outcome.rows.iter().any(|row| row.contains(r#""reason":"fail-open""#)),
-        "{command}: {outcome:?}"
-    );
+    assert!(outcome.rows.iter().any(|row| row.contains(r#""reason":"fail-open""#)), "{command}: {outcome:?}");
 }
 
 #[test]
@@ -451,9 +449,13 @@ fn edit_cases(id: &str, scratch: &Scratch) -> Vec<Case> {
     ] {
         cases.push(case(Front::May, edit_call(tool, path, text)));
     }
-    cases.push(case(Front::May, r#"{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":7}}"#));
+    cases
+        .push(case(Front::May, r#"{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":7}}"#));
     cases.push(case(Front::May, r#"{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":[]}"#));
-    cases.push(case(Front::May, r#"{"hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"/w/a.ts"}}"#));
+    cases.push(case(
+        Front::May,
+        r#"{"hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"/w/a.ts"}}"#,
+    ));
     cases.push(case(Front::May, r#"{"session_id":"s-1","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/w/a.ts"}}"#));
     cases
 }
@@ -483,7 +485,8 @@ fn an_edit_a_hook_may_stop_reaches_its_script() {
         ("skill-names-user-facing-verbs", "/w/skills/x/SKILL.md", "name: x"),
         ("tasks-md-backend-guard", "/w/TASKS.md", "- [ ] x"),
     ];
-    let hooks: Vec<&str> = cases.iter().map(|(id, _, _)| *id).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let hooks: Vec<&str> =
+        cases.iter().map(|(id, _, _)| *id).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     let cases_for = |id: &str, _: &Scratch| -> Vec<Case> {
         cases
             .iter()
@@ -512,7 +515,9 @@ fn stop_cases(_: &str, scratch: &Scratch) -> Vec<Case> {
     let mut cases = vec![
         case(
             Front::Answers,
-            format!(r#"{{"session_id":"s-1","transcript_path":{empty},"cwd":"/w","hook_event_name":"Stop","stop_hook_active":false}}"#),
+            format!(
+                r#"{{"session_id":"s-1","transcript_path":{empty},"cwd":"/w","hook_event_name":"Stop","stop_hook_active":false}}"#
+            ),
         ),
         case(
             Front::Answers,
@@ -776,12 +781,7 @@ fn a_doubtful_failed_call_reaches_the_script() {
     let go = said("user", r#""go""#);
     let failed = tool_result(r#","is_error":true"#, "boom");
     let float = tool_use("Bash", r#"{"command":"make","timeout":1.5}"#);
-    let twice = [
-        float.clone(),
-        failed.clone(),
-        float.replace("t1", "t2"),
-        failed.replace("t1", "t2"),
-    ];
+    let twice = [float.clone(), failed.clone(), float.replace("t1", "t2"), failed.replace("t1", "t2")];
     let week = Scratch::new();
     let table = week.path("report-only.tsv");
     fs::write(&table, "hook\tsince\tuntil\nretry-failed-before-stop\t2026-01-01\t2099-01-01\n").unwrap();
@@ -857,9 +857,13 @@ fn an_active_goal_reaches_the_script() {
 }
 
 fn prompt_cases(_: &str, _: &Scratch) -> Vec<Case> {
-    let prompt = |text: &str| format!(r#"{{"session_id":"s-1","cwd":"/w","hook_event_name":"UserPromptSubmit","prompt":{}}}"#, js(text));
+    let prompt = |text: &str| {
+        format!(r#"{{"session_id":"s-1","cwd":"/w","hook_event_name":"UserPromptSubmit","prompt":{}}}"#, js(text))
+    };
     let mut cases = vec![case(Front::Answers, prompt("Summarize the README."))];
-    for text in ["", "next-tasks", "/goals", "  /goal\n", "/goal", "what is the next task?", "\n\nhello\n/goal x", "goal"] {
+    for text in
+        ["", "next-tasks", "/goals", "  /goal\n", "/goal", "what is the next task?", "\n\nhello\n/goal x", "goal"]
+    {
         cases.push(case(Front::May, prompt(text)));
     }
     cases.push(case(Front::May, r#"{"session_id":"s-1","prompt":null}"#));
@@ -888,7 +892,10 @@ fn a_goal_or_next_task_prompt_reaches_the_script() {
 
 fn mcp_cases(_: &str, _: &Scratch) -> Vec<Case> {
     let call = |tool: &str, input: &str| {
-        format!(r#"{{"session_id":"s-1","cwd":"/w","hook_event_name":"PreToolUse","tool_name":{},"tool_input":{input}}}"#, js(tool))
+        format!(
+            r#"{{"session_id":"s-1","cwd":"/w","hook_event_name":"PreToolUse","tool_name":{},"tool_input":{input}}}"#,
+            js(tool)
+        )
     };
     let mut cases = Vec::new();
     for tool in [
@@ -986,7 +993,9 @@ fn an_answer_starts_no_other_program() {
     assert_eq!(answer.code, Some(0), "{answer:?}");
     assert_eq!(
         answer.rows,
-        [r#""hookId":"no-git-add-all","decision":"allow","reason":"no add-all pattern detected","toolName":"Bash","event":"PreToolUse","sessionId":"s-1"}"#]
+        [
+            r#""hookId":"no-git-add-all","decision":"allow","reason":"no add-all pattern detected","toolName":"Bash","event":"PreToolUse","sessionId":"s-1"}"#
+        ]
     );
 
     // `AGENTBREW_HOOK_NATIVE=0` turns the fronts off: the script must start, and cannot.
@@ -1024,18 +1033,11 @@ fn a_hook_with_no_front_is_undecided_in_only_mode() {
 #[test]
 fn a_rebuilt_command_reaches_the_skill_limits_script() {
     let cases_for = |_: &str, _: &Scratch| -> Vec<Case> {
-        let mut cases: Vec<Case> = [
-            "en>&1v",
-            "print>&2env",
-            "env\\x",
-            "tsc --wa>&1tch",
-            "tsc -->&1-watch",
-            "e<&->&1nv",
-            "np>&1m i",
-        ]
-        .iter()
-        .map(|command| case(Front::StepsAside, bash_call(command)))
-        .collect();
+        let mut cases: Vec<Case> =
+            ["en>&1v", "print>&2env", "env\\x", "tsc --wa>&1tch", "tsc -->&1-watch", "e<&->&1nv", "np>&1m i"]
+                .iter()
+                .map(|command| case(Front::StepsAside, bash_call(command)))
+                .collect();
         cases.push(case(Front::Answers, bash_call("git status 2>&1")));
         cases.push(case(
             Front::May,

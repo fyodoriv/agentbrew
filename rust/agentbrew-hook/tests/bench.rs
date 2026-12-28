@@ -57,7 +57,10 @@ fn prints_a_numeric_median_and_skips_what_is_not_deployed() {
     assert!(number_after(&json, "{", "median_ms") > 0.0);
     assert_eq!(number_after(&json, "{", "hooks_timed"), 1.0);
     assert_eq!(number_after(&json, "{", "runs_per_fixture"), 2.0);
-    assert!(json.contains(r#""id":"no-git-add-all","script":"no-git-add-all","event":"PreToolUse","tool":"Bash""#), "{json}");
+    assert!(
+        json.contains(r#""id":"no-git-add-all","script":"no-git-add-all","event":"PreToolUse","tool":"Bash""#),
+        "{json}"
+    );
     // A stand-in is not the script the binary was built from, so no front answers.
     assert!(json.contains(r#""timed_out":false,"native":false}"#), "{json}");
     assert_eq!(number_after(&json, "{", "hooks_native"), 0.0);

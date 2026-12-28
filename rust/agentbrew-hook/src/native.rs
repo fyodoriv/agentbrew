@@ -409,12 +409,7 @@ pub fn utc_stamp(secs: u64) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.000Z",
-        rest / 3_600,
-        rest % 3_600 / 60,
-        rest % 60
-    )
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.000Z", rest / 3_600, rest % 3_600 / 60, rest % 60)
 }
 
 /// A JSON string as `jq -c` writes it.
@@ -512,10 +507,7 @@ fn rotate_log(path: &Path, line: &str) {
 /// `YYYY-MM-DD`, the only names that rotation makes and may delete.
 fn is_day(text: &str) -> bool {
     text.len() == 10
-        && text
-            .bytes()
-            .enumerate()
-            .all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() })
+        && text.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() })
 }
 
 fn prune_rotated(path: &Path, stem: &str) {
@@ -524,9 +516,7 @@ fn prune_rotated(path: &Path, stem: &str) {
     let cutoff = SystemTime::now() - Duration::from_secs(ROTATED_DAYS * 86_400);
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let day = name
-            .to_str()
-            .and_then(|name| name.strip_prefix(stem)?.strip_prefix('.')?.strip_suffix(".jsonl"));
+        let day = name.to_str().and_then(|name| name.strip_prefix(stem)?.strip_prefix('.')?.strip_suffix(".jsonl"));
         let dated = day.is_some_and(|suffix| match suffix.split_once('.') {
             Some((day, part)) => is_day(day) && !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()),
             None => is_day(suffix),
@@ -617,10 +607,7 @@ mod tests {
         fs::write(&fresh, "x").unwrap();
         let near_cutoff = |part, age| {
             let path = dir.join(format!("hook-decisions.2000-01-02.{part}.jsonl"));
-            fs::File::create(&path)
-                .unwrap()
-                .set_modified(SystemTime::now() - Duration::from_secs(age))
-                .unwrap();
+            fs::File::create(&path).unwrap().set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
             path
         };
         let kept = near_cutoff(1, 30 * 86_400 - 60);

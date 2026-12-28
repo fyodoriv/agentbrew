@@ -143,6 +143,24 @@ export async function fix(): Promise<void> {
   }
 }
 
+async function repairSkills(errors: SyncErrorCollector): Promise<void> {
+  try {
+    const result = await syncSkills({ quiet: true });
+    for (const dest of result?.failedDestinations ?? []) {
+      errors.add(
+        new SyncError(
+          "skills",
+          `Cannot deploy to ${dest}. Check for a conflicting file or missing write access, then retry agentbrew status --fix.`,
+        ),
+      );
+    }
+    // Also clean up when syncSkills returns early because it detected no agents.
+    cleanBrokenSymlinksGlobally();
+  } catch (e) {
+    errors.add(new SyncError("skills", errorMessage(e)));
+  }
+}
+
 async function runFix(started: number): Promise<void> {
   const state = requireState();
   if (!state) return;
@@ -183,30 +201,27 @@ async function runFix(started: number): Promise<void> {
   await step("mcp", () => syncMcpServers());
   // syncRules dedupes shared-rules.md before it deploys the rules.
   // A rules file it cannot read must not stop the other repairs (#1910).
-  const ruleErrors = new SyncErrorCollector();
+  const repairErrors = new SyncErrorCollector();
   await step("rules", async () => {
     try {
       await syncRules();
     } catch (e) {
-      ruleErrors.add(new SyncError("rules", errorMessage(e)));
+      repairErrors.add(new SyncError("rules", errorMessage(e)));
     }
   });
-  // Record the failure, or drop an old rules error that this run fixed.
-  if (ruleErrors.hasErrors || loadSyncErrors()?.errors?.some((error) => error.module === "rules")) {
-    saveSyncErrors(ruleErrors, ["rules"]);
-  }
   // Rules before instructions, as in `agentbrew sync` (runSequentialFileShareModules):
   // instructions sync drops template sections whose headings the fresh rules
   // block repeats. In the other order the drift check sees a stale block (#1426).
   await step("instructions", () => syncInstructions({ quiet: true }));
   await step("commands", () => syncCommands());
-  await step("skills", async () => {
-    await syncSkills({ quiet: true });
-    // syncSkills calls cleanBrokenSymlinksGlobally internally, but fix() still
-    // invokes it explicitly: a syncSkills early-return (e.g. "no agents
-    // detected") should not leave broken symlinks when the user asked for repair.
-    cleanBrokenSymlinksGlobally();
-  });
+  await step("skills", () => repairSkills(repairErrors));
+  const modules = ["rules", "skills"];
+  if (
+    repairErrors.hasErrors ||
+    loadSyncErrors()?.errors?.some((error) => error.module && modules.includes(error.module))
+  ) {
+    saveSyncErrors(repairErrors, modules);
+  }
   await step("agents", () => syncAgentDefs({ quiet: true }));
   // syncHooks is the only path that materializes hooks drift fixes — without
   // this call, hooks items in `driftBefore` would be falsely classified as
@@ -274,7 +289,7 @@ async function runFix(started: number): Promise<void> {
   recordEvent({
     event: "repair",
     story: "US06",
-    ok: remainingItems.length === 0 && !ruleErrors.hasErrors,
+    ok: remainingItems.length === 0 && !repairErrors.hasErrors,
     ms: Date.now() - started,
     driftBefore: driftBefore.length,
     repaired: repaired.length,
@@ -293,9 +308,9 @@ async function runFix(started: number): Promise<void> {
     console.log();
   }
 
-  reportRemainingDrift(remainingItems, driftBefore);
-  for (const error of ruleErrors.errors) console.error(chalk.red(`✗ ${error.message}`));
-  if (remainingItems.length > 0 || ruleErrors.hasErrors) process.exitCode = 1;
+  if (remainingItems.length > 0 || !repairErrors.hasErrors) reportRemainingDrift(remainingItems, driftBefore);
+  for (const error of repairErrors.errors) console.error(chalk.red(`✗ ${error.message}`));
+  if (remainingItems.length > 0 || repairErrors.hasErrors) process.exitCode = 1;
 
   // Opt-in weekly metrics share (#346). Off unless `metrics share --schedule weekly`.
   maybeScheduledShare();

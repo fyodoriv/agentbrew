@@ -31,15 +31,8 @@ const RUN_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_micros(100);
 
 /// Events that fire on every turn or tool call, so they add to agent latency.
-const PER_CALL_EVENTS: [&str; 7] = [
-    "PreToolUse",
-    "PostToolUse",
-    "PostToolUseFailure",
-    "PermissionDenied",
-    "UserPromptSubmit",
-    "Stop",
-    "SubagentStop",
-];
+const PER_CALL_EVENTS: [&str; 7] =
+    ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied", "UserPromptSubmit", "Stop", "SubagentStop"];
 
 /// Events that fire once per session. Their hooks may start background work
 /// (a context measure, a memory sync), so the bench does not run them.
@@ -445,8 +438,9 @@ pub fn run_bench(
         let native = !fronts_off
             && time_once(&env, target, event.as_bytes(), Some("only"))?.exit != Some(i32::from(EXIT_UNDECIDED));
         let time = time_runs(&env, target, event.as_bytes(), runs, mode)?;
-        let tool = matches!(hook.event.as_str(), "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionDenied")
-            .then(|| fixture_tool(hook.matcher.as_deref()));
+        let tool =
+            matches!(hook.event.as_str(), "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionDenied")
+                .then(|| fixture_tool(hook.matcher.as_deref()));
         timed.push(HookResult {
             median_ms: time.median_ms,
             min_ms: time.min_ms,
@@ -707,11 +701,24 @@ hooks:
     #[test]
     fn session_hooks_and_missing_scripts_are_skipped() {
         let dir = Path::new("/no/such/dir");
-        let session = Hook { id: "s".into(), event: "SessionStart".into(), matcher: None, script: "s".into(), verdict: String::new() };
+        let session = Hook {
+            id: "s".into(),
+            event: "SessionStart".into(),
+            matcher: None,
+            script: "s".into(),
+            verdict: String::new(),
+        };
         assert!(skip_reason(&session, dir).unwrap().contains("once per session"));
-        let missing = Hook { id: "m".into(), event: "Stop".into(), matcher: None, script: "m".into(), verdict: String::new() };
+        let missing =
+            Hook { id: "m".into(), event: "Stop".into(), matcher: None, script: "m".into(), verdict: String::new() };
         assert_eq!(skip_reason(&missing, dir).as_deref(), Some("script not deployed"));
-        let future = Hook { id: "f".into(), event: "Elicitation".into(), matcher: None, script: "f".into(), verdict: String::new() };
+        let future = Hook {
+            id: "f".into(),
+            event: "Elicitation".into(),
+            matcher: None,
+            script: "f".into(),
+            verdict: String::new(),
+        };
         assert!(skip_reason(&future, dir).unwrap().contains("no fixture"));
     }
 

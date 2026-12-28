@@ -100,6 +100,7 @@ shared-rules.md                  →  rules-sync.ts                →  Managed 
 ~/.config/agentbrew/commands/    →  command-sync.ts              →  Source text written by agentbrew, through each
                                                                       agent's transform
 installed skills + opt-in dirs  →  skills-sync.ts               →  ~/.*/skills/* (symlinks — agents with readsFrom are skipped)
+                                 →  repair.ts                    →  Failed skill destinations in the repair summary
 ~/.config/agentbrew/agents/      →  agents-sync.ts               →  ~/.claude/agents/*.md, ~/.codex/agents/*.md, etc.
 templates/AGENTS.md              →  instructions-sync.ts         →  ~/.claude/CLAUDE.md, ~/.augment/guidelines.md, etc.
   (aider: aider-read.ts)                                             ~/.aider.conf.yml read: (adds AGENTS.md + aiderReadSkills)

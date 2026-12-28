@@ -226,6 +226,20 @@
         "Moves the comparison table below the usage sections",
         "Keeps every one of the listed topics"
       ]
+    },
+    {
+      "id": 21,
+      "prompt": "Rewrite our Mac app README. Show what people can do and the limitations before setup. Put the naming story at the bottom. Our one-line ./setup runs the checks. Have three readers review the result.",
+      "expected_output": "A feature-led README that keeps the real setup command, links the install guide and ends with one naming note. The explicit layout check and independent reviews pass.",
+      "expectations": [
+        "Checks the real setup command and product behavior against the repository",
+        "Explains a concrete task, its outcome and an important limitation before installation",
+        "Keeps the agent prompt before the one-line shell fallback and links INSTALL.md",
+        "Places the naming story once at the end",
+        "Runs check-readme.py --features-first before and after editing",
+        "Gets three independent reviews, resolves blockers and checks revised copy again",
+        "Preserves the default layout for repositories without this request"
+      ]
     }
   ]
 }

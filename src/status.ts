@@ -7,7 +7,7 @@ import { catalogRuleDrift } from "./catalog/install-other.js";
 import { type InstalledSkillClash, installedSkillClashes } from "./catalog/skill-owners.js";
 import { SOURCE_LEASE_RECOVERY_URL } from "./catalog/source-checkout-lease.js";
 import { loadCatalog } from "./catalog/types.js";
-import { checkCliBuildDrift } from "./cli-build-health.js";
+import { checkCliBuildDrift, checkPathBuildDrift } from "./cli-build-health.js";
 import { type AgentRuntime, inspectAgentRuntime, unmanagedAgentSkills } from "./core/agent-runtime.js";
 import { checkEnvHygiene } from "./core/env-sanitize.js";
 import { loadSyncErrors } from "./core/errors.js";
@@ -29,6 +29,7 @@ import {
 } from "./mcp/health-snapshot.js";
 import { findOrcaMcpDuplicates, orcaMcpWarningLines } from "./mcp/orca-ownership.js";
 import { COMMANDS_DIR } from "./paths.js";
+import { pluginUpdateWarnings } from "./plugins/known-tags.js";
 import { inspectNativePublicationStatus, type NativePublicationStatus } from "./plugins/native-publication-lock.js";
 import { collectShadowingSkills, skillAgents } from "./shadowing-skills.js";
 import { matchOffNames, offSkillKeys } from "./skills-off.js";
@@ -87,6 +88,7 @@ interface StatusData {
   agentNameClashes: NameClash[];
   statePath: string;
   nativePublication?: NativePublicationStatus;
+  pluginUpdateWarnings?: string[];
   missingHooks?: MissingDeclaredHook[];
 }
 
@@ -459,8 +461,12 @@ function printMcpFailingLine(prefix: string, unhealthy: ReturnType<typeof unheal
   );
 }
 
+function printPluginUpdateWarnings(): void {
+  for (const warning of pluginUpdateWarnings()) console.log(`  ${ICON_WARNING} ${chalk.yellow(warning)}`);
+}
+
 function printCliBuildSummary(prefix: string): void {
-  for (const item of checkCliBuildDrift()) {
+  for (const item of [...checkCliBuildDrift(), ...checkPathBuildDrift()]) {
     console.log(`${prefix}CLI build:    ${chalk.red("stale")} ${chalk.dim(item.detail)}`);
   }
 }
@@ -718,8 +724,10 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
   const sourceWarnings = sourceCheckoutWarnings(state);
   const missingHooks = missingDeclaredHooks();
 
+  const pluginWarnings = pluginUpdateWarnings();
   return {
     agents,
+    ...(pluginWarnings.length ? { pluginUpdateWarnings: pluginWarnings } : {}),
     agentRuntime: collectAgentRuntime(state),
     unmanagedSkills: collectUnmanagedSkills(state),
     mcpServers,
@@ -831,6 +839,7 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
   printMcpReadiness();
   printMcpHealthSummary("  ");
   printCliBuildSummary("  ");
+  printPluginUpdateWarnings();
   for (const item of checkRetiredModsDrift()) {
     console.log(`  Mods:         ${chalk.yellow(item.detail)}`);
   }
@@ -910,6 +919,7 @@ async function statusVerbose(state: NonNullable<ReturnType<typeof requireState>>
   printMcpHealthSummary("  ");
   printMcpHealChurnLines("  ");
   printCliBuildSummary("  ");
+  printPluginUpdateWarnings();
   for (const item of checkRetiredModsDrift()) {
     console.log(`  Mods:         ${chalk.yellow(item.detail)}`);
   }

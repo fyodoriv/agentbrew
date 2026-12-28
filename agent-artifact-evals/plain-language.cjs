@@ -60,7 +60,10 @@ function sentencesOf(paragraph) {
 }
 
 function wordCount(sentence) {
-  return sentence.replace(/`[^`]*`/g, "code").split(/\s+/).filter(Boolean).length;
+  return sentence
+    .replace(/`[^`]*`/g, "code")
+    .split(/\s+/)
+    .filter(Boolean).length;
 }
 
 function checkSentences(paragraphs, diagnostics) {
@@ -131,7 +134,10 @@ function checkComments(text, diagnostics) {
       diagnostics.push({ id: "long-comment", detail: `${block.length}-line comment block` });
     }
   }
-  checkSentences(blocks.map((block) => block.join(" ")), diagnostics);
+  checkSentences(
+    blocks.map((block) => block.join(" ")),
+    diagnostics,
+  );
 }
 
 function diagnosticsFor(surface, text) {

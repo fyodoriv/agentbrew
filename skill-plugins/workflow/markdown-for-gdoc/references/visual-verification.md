@@ -18,10 +18,10 @@ Load this file during the visual verification loop in `SKILL.md`.
 
 ## When the browser hits SSO
 
-If browser hits SSO, run the initial attach-first poll. If still blocked,
-open the doc URL in a stable **headed** SSO session and bring that Chrome
-window forward before asking the user to sign in. Never describe a headless
-CDP tab as visible. Start the `sso-background-work` URL/title/HTML listener
-immediately after the handoff; do not wait for the user to say “done.”
-Keep fixing from structured reads, then return to visual verification as soon
-as the listener emits `SSO_AUTH_COMPLETE`.
+Run the initial attach-first poll. If sign-in still blocks the document,
+keep your headed tab in the background. Follow `sso-background-work` for the
+screenshot and sign-in request. Start the pinned watcher in the same turn.
+Check the expected origin and a signed-in editor marker together every 3
+seconds for 2 minutes, then every 15 seconds for the rest of the 4-hour limit.
+Continue independent work. On `SSO_AUTH_COMPLETE`, resume visual verification
+without waiting for a reply. A redirect alone cannot confirm sign-in.

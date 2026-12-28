@@ -37,7 +37,7 @@ What you will see:
 1. The agent reads the repo and takes a baseline. It changes nothing yet.
 2. It prints a goal contract: done-criteria, a metric, and a pivot.
 3. It asks at most one round of questions. You can skip it.
-4. It works alone and prints a `Goal check` line per criterion.
+4. It works alone and prints a `Goal check` line when a criterion changes.
 5. It ends with a published Artifact report, a retro, and any needed skill fixes.
 
 Tips: name an end state, not an activity. Add "and ship it" if a PR is approved. A filled-in example: [references/goal-contract.md](references/goal-contract.md). `/goal deliver` alone takes this session's work to merged, live, and proved, wherever you are: [shorthand goals](references/goal-intake.md#shorthand-goals).
@@ -61,7 +61,7 @@ Follow this order, even for a small goal:
    at every milestone; on resume, find and reuse it. A goal owns one Artifact per topic: search before you publish, and edit in place ([one artifact per topic](references/goal-report.md#one-artifact-per-topic)). Verify visibility and follow the private fallback in the [goal report](references/goal-report.md).
    At creation and each milestone, request an independent review using the
    [plan artifact judge](references/plan-artifact-judge.md); on resume, review the existing artifact and its identity before continuing.
-5. Work, printing a `Goal check` line after each done-criterion (Phase 4).
+5. Work, printing `Goal check` lines (Phase 4).
 6. Verify with fresh evidence (Phase 5), then the retro, the final report, and the judges (Phase 6).
 
 A small goal gets a short contract, not none. Without it, the goal checker cannot verify done and the user cannot review your plan.
@@ -214,8 +214,8 @@ When only an external wait remains, [start or reuse a live watch](references/ext
   The trigger runs wrap-up, Phase 5 and Phase 6. Verify the saved trigger and
   record its id, local time, timezone and numeric `Clock wrap-up epoch: <unix>`
   on its own line in the contract. If no scheduler exists, report that limit;
-  do not pretend a wakeup is armed. Until the deadline, print one goal-check
-  line per turn naming the trigger and time. The draft retro may say
+  do not pretend a wakeup is armed. Name the trigger
+  and time once. The draft retro may say
   `Goal result: in progress (clock goal, wrap-up at HH:MM)`; this defers the
   retro hook only before the numeric deadline. After the trigger fires or
   the deadline passes, finish verification and the final retro; never claim
@@ -246,7 +246,7 @@ When only an external wait remains, [start or reuse a live watch](references/ext
   outside the workspace, spending money) and that the contract does not
   cover: park it. Do all the other work first. Ask about it at the end, in
   one batch.
-- After each done-criterion, print a goal check line:
+- Print a goal check line only when a criterion changes, and at the end:
   `Goal check 2/4 ✅ <criterion> — <evidence>`.
   When the criterion covers a list (tasks moved, events made), name every
   item and quote the tool's own result lines (titles, saved times, version).

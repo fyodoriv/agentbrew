@@ -26,6 +26,8 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
 - Research subagents use web fetch and search only, never browser tools: a
   browser call can hang for hours. Give each fact two fetch attempts, then
   keep it marked unverified with the reason, and save after each file.
+- A price page that fetches as only a title renders in a browser: open it
+  there yourself before you write "not verified".
 - Probe a live tool (Slack, Jira, a browser form) only on a throwaway
   target you own, such as your own self-DM, never on the deliverable. One
   probe saved a "test" draft in a team thread; another attached `t.txt` to
@@ -41,7 +43,8 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   run deleted the live app's real database.
 - Before you trust a loop's pass count, read one run's result line. In zsh,
   `"$T[0]"` is a subscript and expands to empty (indexes start at 1), so pytest
-  got no path: a 20-run loop of one test ran the whole suite.
+  got no path: a 20-run loop of one test ran the whole suite. Nor does zsh
+  split `$files`: use `xargs < listfile`.
 - When a task's measurement names one object (a fixture, a generated file) and
   your run makes a new one, say so and measure the new one too. A rerun made a
   new output that the re-applied fix did not cover.

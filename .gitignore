@@ -1,4 +1,5 @@
 local/
+.agentbrew-lint.json
 .idea/
 node_modules/
 dist/

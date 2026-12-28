@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -47,7 +48,7 @@ function setup(
     revision?: number;
   } = {},
 ) {
-  const root = mkdtempSync(join(tmpdir(), "revamp-dashboards-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "revamp-dashboards-")));
   roots.push(root);
   const bin = join(root, "bin");
   const revamp = join(root, "revamp");

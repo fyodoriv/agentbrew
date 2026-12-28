@@ -50,13 +50,13 @@ describe("repairAgentbrewLaunchAgentPaths", () => {
   it("rewrites stale PATHs but never the memory daemon plist", async () => {
     const repaired = await repairAgentbrewLaunchAgentPaths();
 
-    expect(repaired).toBe(1);
+    expect(repaired).toEqual({ repaired: 1, failed: [] });
     const written = vi.mocked(writeFileAtomicSync).mock.calls.map(([path]) => String(path));
     expect(written).toEqual(["/home/user/Library/LaunchAgents/com.agentbrew.competitor-watch.plist"]);
   });
 
   // `launchctl load` can exit 0 when launchd refuses the job, so `print` decides (#3076).
-  it.each(["load", "print"])("reports the load command, not success, when %s fails", async (failing) => {
+  it.each(["load", "print"])("returns the job as failed, with no success line, when %s fails", async (failing) => {
     vi.mocked(runLaunchctl).mockImplementation((args) => {
       if (args[0] === failing) throw new Error("refused");
       return "";
@@ -64,9 +64,11 @@ describe("repairAgentbrewLaunchAgentPaths", () => {
 
     const repaired = await repairAgentbrewLaunchAgentPaths();
 
-    const lines = [...vi.mocked(console.log).mock.calls, ...vi.mocked(console.error).mock.calls].join("\n");
-    expect(repaired).toBe(0);
+    const lines = vi.mocked(console.log).mock.calls.join("\n");
+    expect(repaired).toEqual({
+      repaired: 0,
+      failed: ["/home/user/Library/LaunchAgents/com.agentbrew.competitor-watch.plist"],
+    });
     expect(lines).not.toContain("Repaired environment");
-    expect(lines).toContain('launchctl load "/home/user/Library/LaunchAgents/com.agentbrew.competitor-watch.plist"');
   });
 });

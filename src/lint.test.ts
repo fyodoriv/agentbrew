@@ -175,24 +175,30 @@ describe("lint", () => {
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("built-in skills folder is missing"));
   });
 
-  it("ships every built-in skill in the packed npm archive", () => {
-    const root = join(import.meta.dirname, "..");
-    // A dry run lists the archive without network access and without build scripts.
-    const output = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts", "--offline"], {
-      cwd: root,
-      encoding: "utf-8",
-      env: { ...process.env, npm_config_cache: join(testDir, "npm-cache") },
-    });
-    // npm prints a list, or in newer versions a map by package name.
-    const [archive] = Object.values(JSON.parse(output)) as Array<{ files: Array<{ path: string }> }>;
-    const packed = new Set(archive?.files.map((file) => file.path));
-    const skills = readdirSync(join(root, "skill-plugins", "dev"))
-      .map((name) => `skill-plugins/dev/${name}/SKILL.md`)
-      .filter((path) => existsSync(join(root, path)));
+  const NPM_PACK_TIMEOUT_MS = 60_000;
 
-    expect(skills.length).toBeGreaterThan(0);
-    expect(skills.filter((skill) => !packed.has(skill))).toEqual([]);
-  }, 60_000);
+  it(
+    "ships every built-in skill in the packed npm archive",
+    () => {
+      const root = join(import.meta.dirname, "..");
+      // A dry run lists the archive without network access and without build scripts.
+      const output = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts", "--offline"], {
+        cwd: root,
+        encoding: "utf-8",
+        env: { ...process.env, npm_config_cache: join(testDir, "npm-cache") },
+      });
+      // npm prints a list, or in newer versions a map by package name.
+      const [archive] = Object.values(JSON.parse(output)) as Array<{ files: Array<{ path: string }> }>;
+      const packed = new Set(archive?.files.map((file) => file.path));
+      const skills = readdirSync(join(root, "skill-plugins", "dev"))
+        .map((name) => `skill-plugins/dev/${name}/SKILL.md`)
+        .filter((path) => existsSync(join(root, path)));
+
+      expect(skills.length).toBeGreaterThan(0);
+      expect(skills.filter((skill) => !packed.has(skill))).toEqual([]);
+    },
+    NPM_PACK_TIMEOUT_MS,
+  );
 
   it("returns true when all config is valid", () => {
     const agentsMdPath = join(testDir, "AGENTS.md");

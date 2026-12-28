@@ -59,7 +59,11 @@ check() { # label, command...
 run() {
   jq -cn --arg s "$1" --arg p "$ROOT/$1.jsonl" '{hook_event_name:"Stop",session_id:$s,transcript_path:$p}' |
     env ${2:-X=1} bash "$SCRIPT" >"$ROOT/$1.out" 2>&1
-  echo $?
+  local rc=$?
+  if [ "$rc" = 1 ]; then
+    grep -m1 'goal-judges-before-stop.sh: line ' "$ROOT/$1.out" >&2 || true
+  fi
+  echo "$rc"
 }
 judge_file() { # id
   [ -f "$RUN_GOAL_JUDGE_DIR/$1.md" ] && return 0

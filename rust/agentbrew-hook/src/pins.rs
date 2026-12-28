@@ -89,7 +89,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/draft-glossary.json", 0xcd7bc138a54028bd),
     ("lib/draft-post-command.py", 0x9849cb49781823f0),
     ("lib/generated-targets.jq", 0x1298f7338f0c12b1),
-    ("lib/gh-pr-body-from-command.sh", 0xb64fe0f378d5e23d),
+    ("lib/gh-pr-body-from-command.sh", 0xa41ca8dabbc9506d),
     ("lib/git", 0x23541069ece47320),
     ("lib/git-staging.py", 0xd1a794362cef3d6d),
     ("lib/goal-bash-scope.pl", 0xed9425b0917e315b),

@@ -43,6 +43,8 @@ gh_in_command_position() {
   local command="$1"
   local subcommand="$2"
   local masked
+  # Most commands never name gh: answer them without starting a program.
+  [[ "$command" == *gh* ]] || return 1
   if [[ "$command" == *[\"\']* ]] &&
     masked="$(perl "$__HOOK_LIB_DIR/shell-code-only.pl" --mask-data <<<"$command" 2>/dev/null)"; then
     command="$masked"

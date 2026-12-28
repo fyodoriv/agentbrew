@@ -334,8 +334,15 @@ it("recognizes a literal exec wrapper without executing it and excludes the runn
   writeFileSync(join(copy, "package.json"), JSON.stringify({ name: "agentbrew" }));
   const cli = join(copy, "dist/cli.js");
   writeFileSync(cli, "throw Error('do not execute')");
-  const wrapper = join(root, "agentbrew");
+  const linked = join(root, "linked");
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  symlinkSync(bin, linked, "dir");
+  symlinkSync(copy, join(linked, "running"), "dir");
+  const wrapper = join(linked, "agentbrew");
   writeFileSync(wrapper, `#!/bin/sh\nexec node "${cli}" "$@"\n`, { mode: 0o755 });
-  expect(checkPathBuildDrift(root, [root])[0]?.detail).toContain(wrapper);
-  expect(checkPathBuildDrift(root, [root], copy)).toEqual([]);
+  const detail = checkPathBuildDrift(linked, [root])[0]?.detail;
+  expect(detail).toContain(wrapper);
+  expect.soft(detail).toContain(`ln '${wrapper}' '${wrapper}.bak' &&`);
+  expect(checkPathBuildDrift(linked, [root], join(linked, "running"))).toEqual([]);
 });

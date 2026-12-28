@@ -41,11 +41,11 @@ if (process.argv[2] === "parent") {
   const timeout = setTimeout(() => {
     throw Error("starter stalled");
   }, 60000);
-  function client(tool = "one", command = process.execPath) {
+  function client(tool = "one", command = [process.execPath]) {
     rmSync(pid, { force: true });
-    const child = spawn(binary, ["lazy-mcp", command, process.argv[1], "fake"], {
+    const child = spawn(binary, ["lazy-mcp", ...command, process.argv[1], "fake"], {
       cwd: home,
-      env: { ...process.env, HOME: home, XDG_CACHE_HOME: home, TOOL: tool },
+      env: { ...process.env, PATH: `${home}:${process.env.PATH}`, HOME: home, XDG_CACHE_HOME: home, TOOL: tool },
       stdio: ["pipe", "pipe", "inherit"],
     });
     const output = lines(child.stdout);
@@ -126,7 +126,25 @@ if (process.argv[2] === "parent") {
     parent.kill("SIGKILL");
     assert((await replies.next()).done);
     assert.throws(() => process.kill(server, 0), { code: "ESRCH" });
-    const broken = client("one", "./missing-server");
+    writeFileSync(join(home, "npx"), '#!/bin/sh\necho $$ > "$HOME/lookup"\necho "$HOME/fixture"\n', { mode: 0o700 });
+    writeFileSync(join(home, "fixture"), '#!/bin/sh\nexec "$@"\n', { mode: 0o700 });
+    const pinned = (version) => ["--npm-bin", "fixture", "npx", "-y", `fixture@${version}`, process.execPath];
+    writeFileSync(join(home, "package.json"), JSON.stringify({ name: "fixture", version: "1.0.0" }));
+    const installed = client("one", pinned("1.0.0"));
+    await installed.discover("one");
+    assert.throws(() => process.kill(Number(readFileSync(join(home, "lookup"))), 0), { code: "ESRCH" });
+    await installed.close();
+    const mismatch = client("two", pinned("2.0.0"));
+    mismatch.request("initialize", 9, { protocolVersion: "2025-06-18" });
+    assert.match((await mismatch.read()).error.message, /install|check/i);
+    rmSync(join(home, "fixture"));
+    const unavailable = client("one", pinned("1.0.0"));
+    await unavailable.discover("one");
+    unavailable.request("tools/call", 10);
+    const failure = await unavailable.read();
+    assert.equal(failure.id, 10);
+    assert.match(failure.error.message, /install|check/i);
+    const broken = client("one", ["./missing-server"]);
     broken.request("initialize", 8);
     assert.match((await broken.read()).error.message, /install|check/i);
   } finally {

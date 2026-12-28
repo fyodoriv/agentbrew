@@ -150,6 +150,34 @@ describe("remove -P <skill>", () => {
     expect(confirm).toHaveBeenCalledTimes(flags.length === 0 ? 1 : 0);
   });
 
+  it.each([".agentbrew", ".agentbrew/skills"])("keeps a skill that %s links to outside the project", async (link) => {
+    const shared = join(root, "shared");
+    const skill = write(join(shared, link === ".agentbrew" ? "skills/demo" : "demo", "SKILL.md"), "shared\n");
+    mkdirSync(join(project, link, ".."), { recursive: true });
+    symlinkSync(shared, join(project, link));
+    const file = write(join(project, "Agentfile.yaml"), "skills:\n  - demo\n  - other\n");
+
+    await run("demo", "-P");
+
+    expect(confirm).not.toHaveBeenCalled();
+    expect(existsSync(skill)).toBe(true);
+    expect(readFileSync(file, "utf-8")).toBe("skills:\n  - other\n");
+    expect(output.join("\n")).toContain("Kept .agentbrew/skills/demo");
+  });
+
+  it("removes the server first and keeps the skill with the same name", async () => {
+    const { folder } = projectSkill();
+    const file = write(join(project, "Agentfile.yaml"), "mcp:\n  - demo\nskills:\n  - demo\n");
+
+    await run("demo", "-P");
+
+    expect(confirm).not.toHaveBeenCalled();
+    expect(existsSync(folder)).toBe(true);
+    expect(readFileSync(file, "utf-8")).toContain("skills:\n  - demo");
+    expect(readFileSync(file, "utf-8")).not.toContain("mcp:\n  - demo");
+    expect(output.join("\n")).toContain("skill demo is still listed");
+  });
+
   it("deletes no folder for a listed name that is not one folder name", async () => {
     const outside = write(join(project, ".agentbrew/keep.txt"), "keep\n");
     write(join(project, "Agentfile.yaml"), "skills:\n  - ..\n");

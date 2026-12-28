@@ -1,0 +1,35 @@
+# Temporary: red and green proof for #3096 while the PR is a draft. Removed before review.
+name: tmp-3096
+on:
+  push:
+    branches: [fix/3096-install-commands]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - name: Green, with the fix
+        run: >-
+          npx vitest run src/install-script.test.ts src/lint.test.ts src/lint-silent.test.ts
+          src/catalog/ src/commands/cli-install.test.ts src/commands/cli-core.test.ts
+          src/commands/cli-ops.test.ts src/upgrade.test.ts src/auto-upgrade.test.ts src/motd.test.ts
+          src/docs/ src/action-parity.test.ts
+      - name: Red, the new tests against origin/main sources
+        if: always()
+        run: |
+          git checkout origin/main -- README.md INSTALL.md docs scripts/install.sh \
+            src/lint.ts src/catalog/install.ts src/upgrade.ts src/auto-upgrade.ts
+          if npx vitest run src/install-script.test.ts src/lint.test.ts src/catalog/install-new-machine.test.ts \
+            src/upgrade.test.ts src/auto-upgrade.test.ts src/docs/agent-guide-contract.test.ts; then
+            echo "expected failures on origin/main sources" && exit 1
+          fi

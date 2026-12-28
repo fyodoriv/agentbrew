@@ -351,7 +351,8 @@ do_backup() {
   printf 'created=%s\nrepo=%s\n' "$id" "$REPO_DIR" > "$dir/manifest.txt"
   BACKUP_ID="$id"
   say "  ✓ Backed up ${#existing[@]} item(s) to $dir"
-  name_uncovered "$dir"
+  # A path outside the backup is named, not a failure: only a restore depends on it.
+  name_uncovered "$dir" || :
 }
 
 # Name each path the backup does not hold. Fails when there is one.

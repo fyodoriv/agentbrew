@@ -495,10 +495,18 @@ exit 0
     expect(result.stdout).not.toContain("Critical error");
   });
 
+  it("installs when an override puts agent files outside HOME, and names them", () => {
+    const { root, env, runEnv } = sandbox();
+    const result = runEnv({ ...env, CLAUDE_CONFIG_DIR: join(root, "elsewhere") }, "run", "--yes");
+    expect(result.status, result.stdout).toBe(0);
+    expect(result.stdout).toContain(`check it by hand: ${join(root, "elsewhere", "settings.json")}`);
+  });
+
   it("does not say 'back to how it was' when an override puts agent files outside HOME", () => {
     const { root, env, runEnv } = sandbox("lint");
     const result = runEnv({ ...env, CLAUDE_CONFIG_DIR: join(root, "elsewhere") }, "run", "--yes");
     expect(result.status).toBe(1);
+    expect(result.stdout).toContain("Critical error during verification");
     expect(result.stdout).toContain(`check it by hand: ${join(root, "elsewhere", "settings.json")}`);
     expect(result.stdout).not.toContain("back to how it was");
   });

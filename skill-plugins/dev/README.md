@@ -42,7 +42,7 @@ would naturally live.
 | **agentbrew-status** | Check agentbrew health: agents, MCP servers, drift. |
 | **context-budget** | Investigate agentbrew context budget via `~/.config/agentbrew/metrics/latest.json` and `agentbrew measure context`. |
 | **agentfile-init** | Generate an `Agentfile.yaml` for the current project. |
-| **load-project-context** | Run the canonical-doc discovery script + read every VISION / ARCHITECTURE / MILESTONES / user-stories / competitors file the agentbrew `load-project-context` catalog rule expects. The invokable companion to the rule + Claude Code SessionStart hook shipped from `~/.config/agentbrew/`. |
+| **load-project-context** | Run the canonical-doc discovery script + read every VISION / ARCHITECTURE / MILESTONES / user-stories / competitors file the agentbrew `load-project-context` catalog rule expects. The invokable companion to the rule + Claude Code SessionStart hook shipped from `~/.config/agentbrew/`. Also answers what a repo does and how to test it, from a dated note kept outside the repo. |
 | **sync-agent-config** | Syncs all agent rules, memories, skills, and config across tools (Claude Code, Codex, and more). |
 | **prefer-reuse-over-reinvent** | Reuse existing tools, choose a primary upstream, and plan how to retire the local repo and contribute there. Includes compatibility probes and scheduled updates. |
 | **verify-vision-trace** | Checks goal IDs in a PR’s Vision trace block against the repository’s VISION.md. |

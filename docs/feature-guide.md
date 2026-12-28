@@ -131,7 +131,7 @@ Scores here use the same baseline. Each row covers skills that solve a similar p
 
 | Skills (U/A) | Benefit and attention |
 |---|---|
-| [`load-project-context`](../skill-plugins/dev/load-project-context/SKILL.md), [`detect-task-backend`](../skill-plugins/dev/detect-task-backend/SKILL.md) (4/1) | Load project conventions and find the one place a repo tracks pending work. Usually automatic or a quick lookup. |
+| [`load-project-context`](../skill-plugins/dev/load-project-context/SKILL.md), [`detect-task-backend`](../skill-plugins/dev/detect-task-backend/SKILL.md) (4/1) | Load project conventions, say what a repo does and how to test it, and find the one place a repo tracks pending work. Usually automatic or a quick lookup. |
 | [`agentbrew-status`](../skill-plugins/dev/agentbrew-status/SKILL.md), [`sync-agent-config`](../skill-plugins/dev/sync-agent-config/SKILL.md), [`agentfile-init`](../skill-plugins/dev/agentfile-init/SKILL.md) (4/2) | Diagnose, resync or declare a setup with familiar steps. Review writes to managed configuration. |
 | [`agentbrew-add-skill`](../skill-plugins/dev/agentbrew-add-skill/SKILL.md), [`agentbrew-add-command`](../skill-plugins/dev/agentbrew-add-command/SKILL.md), [`agentbrew-add-catalog-source`](../skill-plugins/dev/agentbrew-add-catalog-source/SKILL.md) (4/2) | Add reusable assets in their proper source. Choose names, scope, and sources. |
 | [`agentbrew-add-mcp`](../skill-plugins/dev/agentbrew-add-mcp/SKILL.md), [`agentbrew-manage-permissions`](../skill-plugins/dev/agentbrew-manage-permissions/SKILL.md) (4/3) | Add a connection or control tool access. Review execution trust, credentials and permissions. |

@@ -70,6 +70,14 @@ run_case "Edit text that occurs twice" "$(edit "$own" 'rule' 'x')" 2
 run_case "Edit text that is not in the file" "$(edit "$own" 'absent words' 'x')" 2
 run_case "Replace all that reaches a block" "$("$jq_bin" -c '.tool_input.replace_all=true' <<<"$(edit "$own" 'rule' 'x')")" 2
 run_case "Write that changes a block" "$(write "$own" "$(sed 's/shared rule/mine/' "$own")")" 2
+# Sync skips markers inside a closed code fence, so a fence can change the blocks.
+run_case "Edit adds a code example to own note" "$(edit "$own" 'note between' $'note between\n```sh\nls\n```')" 0
+run_case "Edit opens a fence above the blocks" "$(edit "$own" '- I use pnpm.' '```')" 2
+run_case "Write fences a block" "$(write "$own" "$(sed $'s/^<!-- agentbrew:start -->$/```\\\n&/; s/^<!-- agentbrew:end -->$/&\\\n```/' "$own")")" 2
+cp "$own" "$fixture/own.md"
+printf '%s\n' '```' '<!-- agentbrew:start -->' 'example' '<!-- agentbrew:end -->' '```' >> "$own"
+run_case "Edit removes the fence of an example" "$(edit "$own" $'```\n<!-- agentbrew:start -->' '<!-- agentbrew:start -->')" 2
+cp "$fixture/own.md" "$own"
 printf '%s\n' 'note' '<!-- agentbrew:start -->' 'no end marker' > "$home/.copilot/AGENTS.md"
 run_case "Edit a file with a lone marker" "$(edit "$own" 'note' 'x')" 2
 

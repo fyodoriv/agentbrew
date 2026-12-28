@@ -61,9 +61,8 @@ _absolute_dir() {
   case "$d" in
     "~") d="$HOME" ;;
     "~/"*) d="$HOME/${d#\~/}" ;;
-    '$HOME'|'${HOME}') d="$HOME" ;;
+    '$HOME') d="$HOME" ;;
     '$HOME/'*) d="$HOME/${d#\$HOME/}" ;;
-    '${HOME}/'*) d="$HOME/${d#\$\{HOME\}/}" ;;
   esac
   case "$d" in /*) ;; *) d="$cwd/$d" ;; esac
   printf '%s' "$d"
@@ -82,6 +81,10 @@ _is_agentbrew_checkout() {
   return 1
 }
 
+# Read `${HOME}` as `$HOME`: the text and word rules below stop at braces.
+braced='${HOME}'
+plain='$HOME'
+command="${command//"$braced"/$plain}"
 stripped="$(printf '%s\n' "$command" | _strip_text)"
 
 _has_test_run "$stripped" || exit 0

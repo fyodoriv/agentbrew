@@ -87,6 +87,11 @@ check 2 "npm --prefix $CHECKOUT test" "$OTHER"
 check 2 "git -C $OTHER log -1; npm test"
 check 2 "env -C $CHECKOUT npm test" "$OTHER"
 check 2 "env -C $CHECKOUT bash -c 'npm test'" "$OTHER"
+# The braced home variable names the same folder as the plain one.
+for c in 'cd ${HOME}/agentbrew && npm test' 'cd "${HOME}/agentbrew" && npm test' \
+         'npm --prefix ${HOME}/agentbrew test' 'npm --prefix "${HOME}/agentbrew" test'; do
+  check 2 "$c" "$OTHER" "HOME=$TMP"
+done
 
 # Opt-out from the hook's own environment.
 check 0 "npm test" "$CHECKOUT" "AGENTBREW_ALLOW_LOCAL_TESTS=1"

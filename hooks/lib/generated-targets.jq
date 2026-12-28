@@ -2,21 +2,35 @@
 # True when the Write or Edit leaves every agentbrew block as it is. Sync
 # rewrites only those blocks and keeps the text around them.
 
-# The marked blocks, marker lines included. null when there is no block, or
-# when the markers do not pair.
+# The open code fence after this line, or null. The same rules as nextFence in
+# src/sync/marker-utils.ts: sync skips the markers inside a closed fence.
+def fence($line):
+  . as $open
+  | if $open == null then
+      ([$line | capture("^\\s*(?:(?:[-+*]|[0-9]{1,9}[.)])[ \\t]+)?(?<marks>`{3,}|~{3,})(?<info>[^\r]*)")] | first) as $m
+      | if $m == null or (($m.marks | startswith("`")) and ($m.info | contains("`"))) then null else $m.marks end
+    else
+      ([$line | capture("^\\s*(?<marks>`{3,}|~{3,})(?<info>[^\r]*)")] | first) as $m
+      | if $m != null and ($m.marks | startswith($open)) and ($m.info | test("^[ \\t]*$")) then null else $open end
+    end;
+
+# The marked blocks, marker lines included, each with the fence it starts in,
+# and the fence left open at the end. A fence added or removed around a block
+# changes one of these. null when there is no block, or the markers do not pair.
 def blocks:
-  reduce split("\n")[] as $line ({kind: null, block: [], done: [], bad: false};
+  reduce split("\n")[] as $line ({kind: null, block: [], done: [], bad: false, fence: null, at: null};
+    .fence |= fence($line) |
     ([$line | capture("^<!-- agentbrew:(?<kind>(instructions:)?)(?<edge>start|end) -->")] | first) as $mark
     | if $mark == null then
         if ($line | startswith("<!-- agentbrew:")) then .bad = true
         elif .kind != null then .block += [$line]
         else . end
       elif $mark.edge == "start" then
-        if .kind != null then .bad = true else .kind = $mark.kind | .block = [$line] end
+        if .kind != null then .bad = true else .kind = $mark.kind | .block = [$line] | .at = .fence end
       elif .kind == $mark.kind then
-        .done += [.block + [$line]] | .kind = null
+        .done += [{at, block: (.block + [$line])}] | .kind = null
       else .bad = true end)
-  | if .bad or .kind != null or (.done | length) == 0 then null else .done end;
+  | if .bad or .kind != null or (.done | length) == 0 then null else {done, fence} end;
 
 # The texts the file can hold after the call. Empty when that is not known.
 def results:

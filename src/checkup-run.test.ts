@@ -466,15 +466,19 @@ function observeCheckup(producer: Producer, runTwice: boolean, control?: CallerC
 }
 
 describe.each(["agentbrew", "fixture-project"] as const)("%s checkup interruption", (producer) => {
-  it.each(["doctor", "gate", "metrics"] as const)("stops when %s receives SIGTERM", (step) => {
-    const [attempt] = observeCheckup(producer, false, step).attempts;
-    const ports = ["show", "open-work", "doctor", "gate", "metrics"];
-    expect(attempt.evidence.ports).toEqual(ports.slice(0, ports.indexOf(step) + 1));
-    expect(attempt.receipt.exit).toBe(143);
-    expect(attempt.evidence.stdout).toContain(`checkup: ${step} interrupted (status 143), log: <scratch>/`);
-    expect(attempt.evidence.logSaved).toBe(true);
-    expect(attempt.evidence.reportExists).toBe(false);
-  }, INTERRUPTED_CHECKUP_TIMEOUT_MS);
+  it.each(["doctor", "gate", "metrics"] as const)(
+    "stops when %s receives SIGTERM",
+    (step) => {
+      const [attempt] = observeCheckup(producer, false, step).attempts;
+      const ports = ["show", "open-work", "doctor", "gate", "metrics"];
+      expect(attempt.evidence.ports).toEqual(ports.slice(0, ports.indexOf(step) + 1));
+      expect(attempt.receipt.exit).toBe(143);
+      expect(attempt.evidence.stdout).toContain(`checkup: ${step} interrupted (status 143), log: <scratch>/`);
+      expect(attempt.evidence.logSaved).toBe(true);
+      expect(attempt.evidence.reportExists).toBe(false);
+    },
+    INTERRUPTED_CHECKUP_TIMEOUT_MS,
+  );
 });
 
 describe.runIf(process.env.CHECKUP_RUN_OBSERVATION === "1")("checkup run record", () => {

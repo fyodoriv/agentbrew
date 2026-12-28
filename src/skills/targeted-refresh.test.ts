@@ -189,30 +189,34 @@ describe("install sample --refresh", () => {
     },
     STATE_CASE_TIMEOUT_MS,
   );
-  it.each(["before", "after", "edited"])("checks both trees on recovery %s exchange", (phase) => {
-    const f = refreshHome();
-    try {
-      expect(f.run().status).toBe(0);
-      const backup = readdirSync(f.config).find((name) => name.startsWith("refresh-backup-"));
-      if (!backup) throw new Error("Missing saved copy");
-      const pending = join(f.config, "refresh-pending");
-      renameSync(join(f.config, backup), pending);
-      if (phase === "before") {
-        renameSync(f.target, join(f.home, "new"));
-        renameSync(join(pending, "copy"), f.target);
-        renameSync(join(f.home, "new"), join(pending, "copy"));
+  it.each(["before", "after", "edited"])(
+    "checks both trees on recovery %s exchange",
+    (phase) => {
+      const f = refreshHome();
+      try {
+        expect(f.run().status).toBe(0);
+        const backup = readdirSync(f.config).find((name) => name.startsWith("refresh-backup-"));
+        if (!backup) throw new Error("Missing saved copy");
+        const pending = join(f.config, "refresh-pending");
+        renameSync(join(f.config, backup), pending);
+        if (phase === "before") {
+          renameSync(f.target, join(f.home, "new"));
+          renameSync(join(pending, "copy"), f.target);
+          renameSync(join(f.home, "new"), join(pending, "copy"));
+        }
+        if (phase === "edited") writeFileSync(join(f.target, "SKILL.md"), "mine");
+        expect(f.run().stderr).toContain("--recover-refresh");
+        const result = f.run("--recover-refresh");
+        expect(result.status).toBe(phase === "edited" ? 1 : 0);
+        expect(result.content).toBe(phase === "before" ? "old" : phase === "edited" ? "mine" : "new");
+        if (phase !== "edited") expect(f.run().content).toBe("new");
+        else expect(readdirSync(f.config)).toContain("refresh-pending");
+      } finally {
+        rmSync(f.home, { recursive: true, force: true });
       }
-      if (phase === "edited") writeFileSync(join(f.target, "SKILL.md"), "mine");
-      expect(f.run().stderr).toContain("--recover-refresh");
-      const result = f.run("--recover-refresh");
-      expect(result.status).toBe(phase === "edited" ? 1 : 0);
-      expect(result.content).toBe(phase === "before" ? "old" : phase === "edited" ? "mine" : "new");
-      if (phase !== "edited") expect(f.run().content).toBe("new");
-      else expect(readdirSync(f.config)).toContain("refresh-pending");
-    } finally {
-      rmSync(f.home, { recursive: true, force: true });
-    }
-  }, RECOVERY_CASE_TIMEOUT_MS);
+    },
+    RECOVERY_CASE_TIMEOUT_MS,
+  );
   it(
     "reports the full path of a busy refresh lock",
     () => {

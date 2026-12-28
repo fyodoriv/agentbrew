@@ -109,6 +109,6 @@ In that case, your recovery path is the declarative state:
 
 1. If your Agentfile is committed to git and you know it's good: `agentbrew sync --agentfile ~/dotfiles/Agentfile.yaml` re-deploys from that source.
 2. If `state.yaml` is intact: `agentbrew sync` re-deploys from state.
-3. If both are corrupted: `agentbrew init --force` re-discovers agents and rebuilds state, then `agentbrew install --recommended && agentbrew sync` rebuilds from the catalog.
+3. If both are corrupted: `agentbrew init --force` re-discovers agents and rebuilds state, then `agentbrew install --recommended && agentbrew sync` rebuilds from the catalog. `init` moves a damaged or empty `state.yaml` to `state.yaml.damaged-<time>`, keeps a copy of `state.yaml.bak` as `state.yaml.bak.<time>`, and prints both paths. To get your earlier settings back, copy that backup over `state.yaml`.
 
 The declarative source of truth (Agentfile or state.yaml) is the deep backup. Snapshot rollback is the fast path; re-sync from declared state is the always-works fallback. Neither requires you to remember what was installed.

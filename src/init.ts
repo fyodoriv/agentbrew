@@ -8,7 +8,14 @@ import { fetchSources } from "./fetch-sources.js";
 import { discoverMcpServers } from "./mcp/mcp.js";
 import { autoRepairOptedOut } from "./settings.js";
 import { installShellHook, isShellHookInstalled } from "./shell-hook.js";
-import { defaultState, getStatePath, loadState, saveState } from "./state.js";
+import {
+  defaultState,
+  getStatePath,
+  invalidateState,
+  loadState,
+  moveDamagedStateAside,
+  saveState,
+} from "./state.js";
 import { applySchemaMigrations, printMigrationHints } from "./state-migrations.js";
 import { installAutoSync, isAutoSyncInstalled } from "./sync/auto-sync.js";
 import { autoSync } from "./sync-runner.js";
@@ -140,7 +147,8 @@ function detectAndSave(previousState?: AgentBrewState): InitResult | undefined {
   // `src/state-migrations.ts` for the registry and how to add a new migration.
   printMigrationHints(applySchemaMigrations(previousState));
 
-  saveState(state);
+  // A failed save has printed its reason. Do not go on and report it as saved.
+  if (saveState(state) === false) return undefined;
 
   return { agents, detectedAgents, skills, mcpServers: state.mcpServers };
 }
@@ -223,7 +231,16 @@ async function postInit(result: InitResult, options?: { skipInstall?: boolean; s
   printInitSummary(result, options);
 }
 
-export async function init(options?: { skipInstall?: boolean; skipSync?: boolean }): Promise<void> {
+export async function init(options?: {
+  skipInstall?: boolean;
+  skipSync?: boolean;
+  /** Set by the `init` command. A first-run `sync` must not reset a damaged file on its own. */
+  moveDamagedState?: boolean;
+}): Promise<void> {
+  if (options?.moveDamagedState) {
+    moveDamagedStateAside();
+    invalidateState();
+  }
   const existingState = loadState();
   if (existingState) {
     console.log(chalk.dim(`Refreshing agentbrew (state file: ${getStatePath()})...\n`));
@@ -261,6 +278,8 @@ export async function init(options?: { skipInstall?: boolean; skipSync?: boolean
 
 export async function initForce(options?: { skipInstall?: boolean; skipSync?: boolean }): Promise<void> {
   console.log(chalk.dim("Re-initializing agentbrew...\n"));
+  moveDamagedStateAside();
+  invalidateState();
 
   const previousState = loadState();
   const result = detectAndSave(previousState);

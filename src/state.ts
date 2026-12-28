@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -156,6 +156,43 @@ function withStateLock(update: () => void): void {
     logSkipped("state/lock", error);
     update();
   }
+}
+
+function isStateDocument(content: string): boolean {
+  try {
+    const value = yaml.load(content);
+    return !!value && typeof value === "object" && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * For `init` only: move a state.yaml that holds no state out of the way, so a
+ * new one can be written. The backup gets a second copy, because the next save
+ * writes over `state.yaml.bak`.
+ */
+export function moveDamagedStateAside(): void {
+  if (!existsSync(STATE_FILE)) return;
+  withStateLock(() => {
+    let content: string;
+    try {
+      content = readFileSync(STATE_FILE, "utf-8");
+    } catch {
+      // A file that cannot be opened is not known to be damaged.
+      return;
+    }
+    if (isStateDocument(content)) return;
+    const stamp = new Date().toISOString().replaceAll(":", "-");
+    const aside = `${STATE_FILE}.damaged-${stamp}`;
+    renameSync(STATE_FILE, aside);
+    console.log(chalk.yellow(`state.yaml was damaged. Moved it to ${aside}`));
+    if (existsSync(`${STATE_FILE}.bak`)) {
+      const backup = `${STATE_FILE}.bak.${stamp}`;
+      copyFileSync(`${STATE_FILE}.bak`, backup);
+      console.log(chalk.yellow(`The last backup is kept at ${backup}`));
+    }
+  });
 }
 
 const diskIO: StateIO = {

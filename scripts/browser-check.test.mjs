@@ -153,8 +153,7 @@ async function probe(t, scenario, ...args) {
   const calls = [];
   sockets.on("connection", (socket) =>
     socket.on("message", (raw) => {
-      if (slowReply(String(raw), scenario))
-        setTimeout(() => reply(socket, raw, calls, scenario), slowLoadMs);
+      if (slowReply(String(raw), scenario)) setTimeout(() => reply(socket, raw, calls, scenario), slowLoadMs);
       else reply(socket, raw, calls, scenario);
       if (scenario === "cancel" && calls.at(-1) === "Runtime.evaluate") child.kill("SIGINT");
     }),

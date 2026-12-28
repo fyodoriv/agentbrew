@@ -24,13 +24,13 @@ goals:
     description: Public catalog stays org-agnostic. org-specific tools live in company plugin repos installed via `agentbrew plugin add`.
   - id: G3
     name: One sync command does everything
-    description: `agentbrew sync` is the single entry point. Never asks the user to run two commands.
+    description: '`agentbrew sync` is the single entry point. Never asks the user to run two commands.'
   - id: G4
     name: Every agent from a single source of truth
     description: One Agentfile.yaml drives Claude Code, Codex, OpenCode, Kiro, Amp, Goose, Cline, Roo Code, and every other agent in `agents.yaml`.
   - id: G5
     name: Drift detection + auto-repair
-    description: `agentbrew fix` runs every 30 minutes via launchagent. State and MCP runtime health are verifiable; config corruption and common MCP regressions are detectable and automatically corrected.
+    description: '`agentbrew fix` runs every 30 minutes via launchagent. State and MCP runtime health are verifiable; config corruption and common MCP regressions are detectable and automatically corrected.'
   - id: G6
     name: Full automatic parity across primary agents
     description: |

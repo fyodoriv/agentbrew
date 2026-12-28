@@ -28,6 +28,12 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe("command-to-skill generators are frozen (AGENTS.md rule 8c)", () => {
+  it("tracks the frozen bridge paths in rule 8c", () => {
+    const rules = readFileSync(join(ROOT, "docs/editing-rules.md"), "utf8");
+    const command = rules.match(/^8c\..*?`git log --since=4\.weeks --oneline -- ([^`]+)`/m);
+    expect(command?.[1].split(" ")).toEqual(FROZEN_BRIDGE_FILES);
+  });
+
   it("lets only the frozen bridge files mention command skills", () => {
     const mentions = ["src", "scripts", "hooks"]
       .flatMap(sourceFiles)

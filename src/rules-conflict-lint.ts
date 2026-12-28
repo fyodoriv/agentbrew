@@ -325,7 +325,7 @@ function findRetiredNames(source: RuleSource, retired: readonly RetiredName[]): 
         ruleId: RULE_CONFLICT.RETIRED_NAME,
         path: source.path,
         line,
-        message: `names retired tool "${hit[0]}" without saying it was removed`,
+        message: `names retired tool "${hit[0]}" without context. Use one of: removed, retired, archived, frozen, deprecated, history.`,
       });
     }
   }

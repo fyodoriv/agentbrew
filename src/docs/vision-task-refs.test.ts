@@ -2,7 +2,14 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFile
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
+
+it("parses the vision-v1 frontmatter in the root VISION.md", () => {
+  const vision = readFileSync(resolve(import.meta.dirname, "..", "..", "VISION.md"), "utf8");
+  const frontmatter = vision.split(/^---\r?$/m)[1];
+  expect(load(frontmatter)).toMatchObject({ schema: "vision-v1" });
+});
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Verifier helpers — extracted in PR #729 so VISION.md, COMPETITION.md, the

@@ -962,7 +962,11 @@ blocks="$(count "$COUNTER")"; b2="$(count "$FALLBACK")"; [ "$b2" -gt "$blocks" ]
 # Compare evidence, not the number of Stop events or chat replies.
 # Keep the numeric prefix for the host-end check and the overall cap.
 state="$({
-  printf '%s\n' "$TOKEN" "$PLAIN" "$ROUNDS" "$RUNNING"
+  printf '%s\n' "$TOKEN" "$PLAIN" "$ROUNDS" "$RUNNING" "$G_ENDED" "$PROWS" "$VROWS"
+  while IFS= read -r id; do
+    case "$id" in ""|*[!a-z0-9_-]*) continue ;; esac
+    if [ -f "$JUDGE_DIR/$id.md" ]; then cksum <"$JUDGE_DIR/$id.md"; fi
+  done <<<"$JUDGES"
   if [ -f "$CONTRACT" ]; then cksum <"$CONTRACT"; fi
   if [ -f "$RETRO" ]; then cksum <"$RETRO"; fi
 } | cksum)"

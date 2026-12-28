@@ -31,7 +31,7 @@ expect() {
 }
 run() {
   jq -cn --arg s "$1" --arg p "$TX" '{hook_event_name:"Stop",session_id:$s,transcript_path:$p}' |
-    env ${2:-X=1} bash "$SCRIPT" >/dev/null 2>&1
+    env ${2:-X=1} bash "$SCRIPT" >"$ROOT/$1.out" 2>&1
   echo $?
 }
 has() { [ -f "$RUN_GOAL_STATE_DIR/$1" ] && echo 1 || echo 0; }
@@ -92,7 +92,7 @@ expect "a bare task number still blocks" 2 "$(run taskhash)"
 touch "$RUN_GOAL_STATE_DIR/taskdidnot.contract.md"
 printf -- '- write-changelog: fixed, commit 4a0ac04\n- run-goal: task retro-x, Write failed: sandbox did not allow the write\n' >"$RUN_GOAL_STATE_DIR/taskdidnot.retro.md"
 expect "an error text with 'did not' still allows" 0 "$(run taskdidnot)"
-msg=$(jq -cn --arg s taskdated --arg p "$TX" '{hook_event_name:"Stop",session_id:$s,transcript_path:$p}' | bash "$SCRIPT" 2>&1 >/dev/null)
+msg="$(cat "$ROOT/taskdated.out")"
 case "$msg" in *"task <id>, write failed: <error>"*) ok=0 ;; *) ok=1 ;; esac
 expect "the block message shows the task form" 0 "$ok"
 case "$msg" in *"Start with - run-goal:"*) ok=0 ;; *) ok=1 ;; esac
@@ -100,6 +100,15 @@ expect "a bare task points to the skill that needs evidence" 0 "$ok"
 touch "$RUN_GOAL_STATE_DIR/taskprose.contract.md"
 printf -- '- write-changelog: fixed, commit 4a0ac04\n- run-goal: added the task step, commit 1fcff84\n' >"$RUN_GOAL_STATE_DIR/taskprose.retro.md"
 expect "prose about a task with a commit allows" 0 "$(run taskprose)"
+touch "$RUN_GOAL_STATE_DIR/guard.contract.md"
+refusal() {
+  printf -- '- write-changelog: fixed, commit 4a0ac04\n- run-goal: task %s, write not attempted: %s\n' "$1" "$2" >"$RUN_GOAL_STATE_DIR/guard.retro.md"
+  run guard
+}
+expect "rule without issue link blocks" 2 "$(refusal abc 'owner prohibits writes')"
+expect "empty rule blocks" 2 "$(refusal https://github.com/example/project/issues/42 '')"
+expect "issue and refusal allow without trying the write" 0 "$(refusal https://github.com/example/project/issues/42 'owner prohibits writes')"
+
 # Work goes on and uses a new skill: the gate must still see it.
 jq -cn '{type:"assistant",message:{content:[{type:"tool_use",name:"Skill",input:{skill:"code-review"}}]}}' >>"$TX"
 expect "a skill used after the retro blocks again" 2 "$(run s1)"
@@ -115,15 +124,6 @@ expect "changed contract gets a fresh reminder" 2 "$(run s2)"
 expect "same contract allows again" 0 "$(run s2)"
 expect "contract kept after giving up" 1 "$(has s2.contract.md)"
 expect "stays given up on the next Stop" 0 "$(run s2)"
-
-touch "$RUN_GOAL_STATE_DIR/guard.contract.md"
-refusal() {
-  printf -- '- write-changelog: fixed, commit 4a0ac04\n- run-goal: task %s, write not attempted: %s\n' "$1" "$2" >"$RUN_GOAL_STATE_DIR/guard.retro.md"
-  run guard
-}
-expect "rule without issue link blocks" 2 "$(refusal abc 'owner prohibits writes')"
-expect "empty rule blocks" 2 "$(refusal https://github.com/example/project/issues/42 '')"
-expect "issue and refusal allow without trying the write" 0 "$(refusal https://github.com/example/project/issues/42 'owner prohibits writes')"
 
 # Issue #305: a goal that waits on background workers ends turns mid-goal.
 # The retro belongs at the end, so the hook must not block while a launched
@@ -352,7 +352,7 @@ jq -cn '{type:"assistant",message:{content:[{type:"tool_use",name:"Skill",input:
 touch "$RUN_GOAL_STATE_DIR/close1.contract.md"
 printf -- '%b' "${SKILLS_OK}Goal result: met (3/3 met)\n" >"$RUN_GOAL_STATE_DIR/close1.retro.md"
 expect "final Goal result without closeout blocks" 2 "$(run close1)"
-out="$(jq -cn --arg p "$TX" '{hook_event_name:"Stop",session_id:"close1",transcript_path:$p}' | bash "$SCRIPT" 2>&1)"
+out="$(cat "$ROOT/close1.out")"
 case "$out" in *"Still missing: Accomplished: Why useful: Next task:"*) r=1 ;; *) r=0 ;; esac
 expect "closeout block names every missing line" 1 "$r"
 printf -- '%b' "${SKILLS_OK}Goal result: met (3/3 met)\nAccomplished: merged PR #9 that adds X\nWhy useful: the owner no longer does Y by hand\n" >"$RUN_GOAL_STATE_DIR/close1.retro.md"
@@ -408,7 +408,8 @@ expect "blocked goal with full closeout allows" 0 "$(run close5)"
 touch "$RUN_GOAL_STATE_DIR/close6.contract.md"
 for _ in 1 2 3; do run close6 >/dev/null; done
 printf -- '%b' "${SKILLS_OK}Goal result: met\n" >"$RUN_GOAL_STATE_DIR/close6.retro.md"
-expect "closeout same contract allows again like the skills check" 0 "$(run close6)"
+expect "changed retro now needs closeout" 2 "$(run close6)"
+expect "unchanged closeout allows" 0 "$(run close6)"
 TX="$TX_SAVE"
 
 # Issue #2120: the host ends a native goal with a goal_status row (met or

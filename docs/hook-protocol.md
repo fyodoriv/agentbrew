@@ -468,7 +468,7 @@ still reaches stderr and the helper attempts to log the decision.
 ## Stop block limit
 
 A Stop block starts another turn. A hook that cannot be satisfied would do
-that without end, so three of them stop at three blocks for one open point.
+that without end, so the first two hooks below stop at three blocks for one open point.
 The fourth Stop goes through. The person sees a `Stop limit reached`
 warning (`systemMessage`), and the decision log gets a `warn` row that
 starts with `gave up`. The hosted gate still stops a bad merge.
@@ -477,7 +477,7 @@ starts with `gave up`. The hosted gate still stops a bad merge.
 |---|---|---|
 | `verify-before-completion` | code edits with no passed check | a new code edit |
 | `a-pr-is-not-ready` | one PR, one problem (failing, behind, conflicts), one head commit | a push, another problem or another PR |
-| `goal-retro-before-stop` | an unfinished retro | a retro that passes, or another goal |
+| `goal-retro-before-stop` | one reminder for an unfinished retro | changed contract, retro or missing items |
 
 A passed retro clears the `goal-retro-before-stop` count. A skill used after
 that opens a new point, so one long goal can see more than three blocks.
@@ -931,7 +931,7 @@ While a judge with its exact official prompt
 runs in the background it allows up to 10 times and rewrites a met result
 line to `in progress (waiting on N judge(s) ...)`; if it cannot rewrite it,
 it blocks. The state token ignores `Goal result` lines in the session's own
-retro, so this rewrite never changes the judged state. A failed counter write never turns a block into an allow. After five blocks it rewrites the result to
+retro, so this rewrite never changes the judged state. A failed counter write never turns a block into an allow. On the second Stop with unchanged judged state, problems and retro, or after five blocks, it rewrites the result to
 `partly met (judge consensus not reached: ...)`, resets its counters, and
 allows. `goal-contract-before-edit` pre-approves Write and Edit of judge
 files and of `<session>.answer.md` while a contract exists.
@@ -966,7 +966,7 @@ such as "no checks are still running". A separate wait in the same reply
 ("no checks are pending, but CI is queued") still counts. Claude Code's native
 `/goal` check holds off only while background work runs, so the block tells the
 agent to start one bounded background `sleep` that never calls GitHub. It blocks
-two times per wait (`<session_id>.waitblocks`); a running background launch
+once per wait (`<session_id>.waitblocks`). A running background launch
 clears the count. A launch is finished when a task notice names it (in a `user`,
 `attachment` or `queue-operation` row), when TaskStop or KillShell stopped it, or
 after `RUN_GOAL_WAIT_MAX_AGE` seconds (default 7200) with neither. Bypass: `HOOK_BYPASS_GOAL_WAIT_NEEDS_BACKGROUND=1`.
@@ -1015,11 +1015,14 @@ Two lines need no commit (issue
 met"), `<skill>: goal met, no edit` passes. `<skill>: weekly batch` passes
 while the machine-local batch file `<state dir>/retro-batch.md` holds a
 line `- YYYY-MM-DD <skill>: <change>`; the retro ships that batch as one PR
-per repo once a week. A rule that also required a merged
-`run-goal` PR was removed: goal sessions in other folders cannot write the
-agentbrew repo through the sandbox, so the gate blocked three times and gave
-up. Such runs file a task and cite its id instead. It gives up after
-three blocks, so a goal can always end. It never deletes the contract: a
+per repo once a week.
+
+An explicit rule can prohibit even a first attempt. Cite
+`run-goal: task https://github.com/example/project/issues/42, write not attempted: owner forbids edits`.
+For an actual refusal, cite the issue and `write failed: <guard error>`.
+Never retry a prohibited operation. A bare task ID is insufficient.
+The hook saves a checksum of the contract, retro and missing items.
+It warns and allows on a repeat. It never deletes the contract: a
 retro often passes mid-goal (an earlier version deleted it on the first
 passing Stop, so a goal lost its contract four times in one run and a skill
 used later was no longer checked). Starting a different goal or clearing

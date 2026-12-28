@@ -16,3 +16,14 @@ jobs:
         run: bash hooks/checks/goal-retro-before-stop.test.sh
       - if: always()
         run: bash hooks/checks/goal-judges-before-stop.test.sh
+  skill:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - run: npx vitest run src/skills/run-goal-external-waits.test.ts

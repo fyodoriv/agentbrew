@@ -21,7 +21,8 @@
 # **Retro file**: `<state dir>/<session_id>.retro.md`. Each skill used needs a
 # line that names it and its update: a commit SHA, a PR or issue (`#123`,
 # `/pull/` URL or `/issues/` URL), or `task` with the quoted error of a write
-# that failed (`write failed: <error>`). A bare task id does not count: a live
+# that failed (`write failed: <error>`). An explicit ban needs an issue URL
+# and `write not attempted: <rule>`. A bare task id does not count: a live
 # goal (2026-11-06) parked an approved retro update as a task from a stale
 # memory note without trying the write. A line that reports no update before
 # its first reference ("not updated", "no change", "no new edit",
@@ -316,6 +317,7 @@ fi
 # change the contract, the retro or the list of outstanding work.
 state="$({
   cksum <"$CONTRACT"
+  if [ -f "$BATCH" ] && [ -f "$RETRO" ] && grep -qi "weekly batch" "$RETRO"; then cksum <"$BATCH"; fi
   if [ -f "$RETRO" ]; then cksum <"$RETRO"; fi
   printf '%s\n' "$MISSING" "$CLOSEOUT_MISSING"
 } | cksum)"

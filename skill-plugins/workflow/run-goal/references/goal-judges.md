@@ -541,9 +541,9 @@ and the exact scope the operator approved.
   judge again. Report the lowest and median score.
 - No path to 8 within the budget or the rounds: file the unmet findings as
   tasks ("When the rounds run out") and write `Goal result: partly met (N
-  tasks filed: <ids>)`. Never claim met without it. After five blocks the
-  hook writes that line for you (five, not three like the retro hook: each
-  round needs the judges to run between two Stops).
+  tasks filed: <ids>)`. Never claim met without it. On a repeated Stop with
+  unchanged evidence, the hook downgrades the claim to partly met.
+  The overall limit remains five blocks.
   A rule the owner set is never a blocker: that includes the pass rule,
   where one of three or more judges may sit one point under the bar.
 

@@ -392,7 +392,7 @@ start it again after the edits; never report its result for the new code.
   renumbered every golden after it.
 - A retro skill update covered by a standing approval is done in this
   session (worktree, PR, merge), not filed as a task. A memory saying the
-  sandbox blocks the repo is a claim: try the write first.
+  sandbox blocks the repo is a claim. Try permitted writes first. For a rule or guard refusal, follow [Forbidden writes](external-waits.md#forbidden-writes).
 
 ## Outgoing message scope
 

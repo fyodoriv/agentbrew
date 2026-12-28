@@ -44,6 +44,10 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Check interrupted checkups
+        if: github.event.pull_request.draft && github.head_ref == 'fix/checkup-interruption-1458'
+        run: npx vitest run src/checkup-run.test.ts
+
       - name: Lint
         run: npm run lint
 

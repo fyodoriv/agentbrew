@@ -49,20 +49,3 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit
-
-      - name: Reproduce list and first-install failures on the reviewed scanner
-        if: github.event.pull_request.draft && github.event.number == 2953
-        run: |
-          scanner=src/sync/marker-utils.ts
-          trap 'git show "HEAD:$scanner" > "$scanner"' EXIT
-          git show 8550bb93207d6e2033998f9e58a22007fd85cfd4:"$scanner" > "$scanner"
-          if npx vitest run src/sync/rules-sync.test.ts -t 'first install|between list examples|inside and after' \
-            --reporter=json --outputFile="$RUNNER_TEMP/red.json"; then
-            exit 1
-          fi
-          jq -er '.testResults[].assertionResults[] | select(.status == "failed") | .title' "$RUNNER_TEMP/red.json"
-          jq -e '.numFailedTests == 4' "$RUNNER_TEMP/red.json"
-
-      - name: Check the corrected scanner and its callers
-        if: always() && github.event.pull_request.draft && github.event.number == 2953
-        run: npx vitest run src/sync/rules-sync.test.ts src/sync/marker-utils.test.ts src/agentfile-apply.test.ts

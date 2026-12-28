@@ -634,7 +634,7 @@ describe("syncSkills", () => {
     mkdirSync(claudeSkillsDir, { recursive: true });
 
     // Create a broken symlink (target doesn't exist)
-    symlinkSync("/tmp/nonexistent-deleted-skill-target", join(claudeSkillsDir, "deleted-skill"));
+    symlinkSync(join(minskySkillsDir, "deleted-skill"), join(claudeSkillsDir, "deleted-skill"));
     expect(lstatSync(join(claudeSkillsDir, "deleted-skill")).isSymbolicLink()).toBe(true);
     expect(existsSync(join(claudeSkillsDir, "deleted-skill"))).toBe(false); // broken
 
@@ -658,7 +658,7 @@ describe("syncSkills", () => {
     createSkill(join(testDir, "dotfiles", "my-skills"), "mine");
     symlinkSync(realSkillsDir, claudeSkillsDir);
     symlinkSync("../../my-skills/mine", join(realSkillsDir, "mine"));
-    symlinkSync("../../my-skills/gone", join(realSkillsDir, "gone"));
+    symlinkSync("../../../minsky/skills/gone", join(realSkillsDir, "gone"));
     expect(existsSync(join(claudeSkillsDir, "mine", "SKILL.md"))).toBe(true);
 
     await syncSkills({ quiet: true });
@@ -1132,12 +1132,11 @@ describe("catalog-installed skills (no tasks-md skillSourceDir)", () => {
 
 describe("cleanBrokenSymlinksGlobally — issue 3/4 of sync-idempotent-and-complete", () => {
   it("removes broken symlinks from non-detected agent skill dirs", async () => {
-    // Simulate a prior agentbrew install that left stale symlinks in
-    // claude + amp skills dirs. No live skill source — every symlink's
-    // target is gone, so every symlink is broken.
+    // Stale symlinks in claude + amp skills dirs: their targets in a known
+    // source folder are gone, so every symlink is broken.
     mkdirSync(claudeSkillsDir, { recursive: true });
     mkdirSync(ampSkillsDir, { recursive: true });
-    const deletedTarget = join(testDir, "deleted-source");
+    const deletedTarget = minskySkillsDir;
     symlinkSync(join(deletedTarget, "skill-a"), join(claudeSkillsDir, "skill-a"));
     symlinkSync(join(deletedTarget, "skill-b"), join(ampSkillsDir, "skill-b"));
 
@@ -1164,7 +1163,7 @@ describe("cleanBrokenSymlinksGlobally — issue 3/4 of sync-idempotent-and-compl
     mkdirSync(liveTarget, { recursive: true });
     writeFileSync(join(liveTarget, "SKILL.md"), "# live");
     symlinkSync(liveTarget, join(claudeSkillsDir, "live"));
-    symlinkSync(join(testDir, "gone"), join(claudeSkillsDir, "dead"));
+    symlinkSync(join(minskySkillsDir, "gone"), join(claudeSkillsDir, "dead"));
     writeFileSync(join(claudeSkillsDir, "user-note.md"), "# user-owned");
 
     const { cleanBrokenSymlinksGlobally } = await import("./skills-sync.js");
@@ -1182,7 +1181,7 @@ describe("cleanBrokenSymlinksGlobally — issue 3/4 of sync-idempotent-and-compl
     createSkill(join(testDir, "dotfiles", "my-skills"), "mine");
     symlinkSync(realSkillsDir, claudeSkillsDir);
     symlinkSync("../../my-skills/mine", join(realSkillsDir, "mine"));
-    symlinkSync("../../my-skills/gone", join(realSkillsDir, "gone"));
+    symlinkSync("../../../minsky/skills/gone", join(realSkillsDir, "gone"));
 
     const { cleanBrokenSymlinksGlobally } = await import("./skills-sync.js");
     expect(cleanBrokenSymlinksGlobally()).toBe(1);

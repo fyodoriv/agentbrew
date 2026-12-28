@@ -348,16 +348,42 @@ function retireDanglingDeclaredSkillLink(
   }
 }
 
+/**
+ * Whether a broken link to `target` can be agentbrew's: the target is inside a
+ * folder agentbrew deploys skills from. Any other broken link is the person's,
+ * for example a folder on a drive that is not connected (#3075).
+ */
+function skillSourceTargets(): (target: string) => boolean {
+  // Read on the first broken link only: most folders hold none.
+  let roots: string[] | undefined;
+  return (target) => {
+    roots ??= [
+      ...getSkillSources().map((source) => source.path),
+      ...(loadState()?.sources ?? []).map(sourceRootPath),
+      expandHome(INSTALLED_SKILLS_DIR),
+      // Git sources, also removed ones (CACHE_DIR in catalog/index-source.ts).
+      expandHome("~/.cache/agentbrew/sources"),
+    ];
+    return roots.some((root) => isWithinPath(target, root));
+  };
+}
+
 /** Carve-out: shared (per-entry user-data preserver; isolating this keeps
  *  {@link cleanSymlinks} under biome's cognitive-complexity limit).
- *  Removes broken/agentbrew-managed symlinks and `.agentbrew-filtered`-marked
+ *  Removes agentbrew's symlinks (working or broken) and `.agentbrew-filtered`
  *  directories; preserves user-created symlinks pointing at non-source paths. */
-function cleanEntry(entryPath: string, directory: string, knownSourcePaths: Set<string>): boolean {
+function cleanEntry(
+  entryPath: string,
+  directory: string,
+  knownSourcePaths: Set<string>,
+  isSourceTarget: (target: string) => boolean,
+): boolean {
   try {
     const stat = lstatSync(entryPath);
     if (stat.isSymbolicLink()) {
       // Dangling only when following the link fails, as the OS would.
-      if (!existsSync(entryPath) || knownSourcePaths.has(symlinkTargetPath(entryPath, directory))) {
+      const target = symlinkTargetPath(entryPath, directory);
+      if (knownSourcePaths.has(target) || (!existsSync(entryPath) && isSourceTarget(target))) {
         unlinkSync(entryPath);
         return true;
       }
@@ -374,11 +400,12 @@ function cleanEntry(entryPath: string, directory: string, knownSourcePaths: Set<
 /** Carve-out: shared (every carve-out's skillsDir is swept by this before redeploy). */
 function cleanSymlinks(directory: string, knownSourcePaths: Set<string>, protectedPaths: ReadonlySet<string>): number {
   if (!existsSync(directory)) return 0;
+  const isSourceTarget = skillSourceTargets();
   let removed = 0;
   try {
     for (const entry of readdirSync(directory)) {
       const path = join(directory, entry);
-      if (!protectedPaths.has(path) && cleanEntry(path, directory, knownSourcePaths)) removed++;
+      if (!protectedPaths.has(path) && cleanEntry(path, directory, knownSourcePaths, isSourceTarget)) removed++;
     }
   } catch (e) {
     logSkipped("sync/skills-sync/cleanSymlinks", e);
@@ -392,6 +419,8 @@ function removeBrokenSymlinksFromDir(
   skillsDir: string,
   protectedPaths: ReadonlySet<string>,
   unavailable: (path: string) => boolean,
+  isSourceTarget: (target: string) => boolean,
+  kept: Set<string>,
 ): number {
   let removed = 0;
   try {
@@ -402,9 +431,14 @@ function removeBrokenSymlinksFromDir(
         if (!lstatSync(entryPath).isSymbolicLink()) continue;
         // Follow the link itself, so a relative target resolves against the
         // real folder even when `skillsDir` is a symlink (#1920).
-        if (!existsSync(entryPath) && !unavailable(symlinkTargetPath(entryPath, skillsDir))) {
+        if (existsSync(entryPath)) continue;
+        const target = symlinkTargetPath(entryPath, skillsDir);
+        if (unavailable(target)) continue;
+        if (isSourceTarget(target)) {
           unlinkSync(entryPath);
           removed++;
+        } else {
+          kept.add(entryPath);
         }
       } catch (e) {
         logSkipped("sync/skills-sync/removeBrokenSymlinksFromDir/unlink", e);
@@ -429,6 +463,8 @@ function removeBrokenSymlinksFromDir(
 export function cleanBrokenSymlinksGlobally(
   protectedPaths: ReadonlySet<string> = protectedLocalSkillPaths(loadManifest()),
   unavailable = unavailableSkillSourcePaths(loadState()),
+  /** Collects the broken links that stay because agentbrew did not make them. */
+  kept: Set<string> = new Set(),
 ): number {
   const targets = AGENT_DEFINITIONS.filter((a) => existsSync(expandHome(a.skillsDir))).map((a) =>
     expandHome(a.skillsDir),
@@ -436,9 +472,10 @@ export function cleanBrokenSymlinksGlobally(
   const vendorNeutral = expandHome(VENDOR_NEUTRAL_SKILLS_DIR);
   if (existsSync(vendorNeutral)) targets.push(vendorNeutral);
 
+  const isSourceTarget = skillSourceTargets();
   let removed = 0;
-  for (const skillsDir of targets) {
-    removed += removeBrokenSymlinksFromDir(skillsDir, protectedPaths, unavailable);
+  for (const skillsDir of new Set(targets)) {
+    removed += removeBrokenSymlinksFromDir(skillsDir, protectedPaths, unavailable, isSourceTarget, kept);
   }
   return removed;
 }
@@ -656,8 +693,9 @@ function resolveExistingDest(
   knownSourcePaths: Set<string>,
   recordedSource?: string,
 ): "replace" | "copy" | "skip-symlink" | "skip-directory" | "none" {
-  if (!existsSync(dest)) return "none";
-  const destStat = lstatSync(dest);
+  // lstat, not existsSync: a broken link is an entry too (#3075).
+  const destStat = lstatSync(dest, { throwIfNoEntry: false });
+  if (!destStat) return "none";
   if (destStat.isSymbolicLink()) {
     const resolvedTarget = symlinkTargetPath(dest, skillsDir);
     const builtInSuffix = join(sep, "skill-plugins", "dev", symlink.name);
@@ -1278,7 +1316,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     if (diff.skipped.length > 0) skippedByTarget[diff.label] = diff.skipped;
   }
 
-  sweepBrokenSymlinksPostSync({ dryRun, verbose, log, protectedPaths, unavailable });
+  sweepBrokenSymlinksPostSync({ dryRun, quiet, verbose, log, protectedPaths, unavailable });
   if (
     !dryRun &&
     !ctx?.manifest &&
@@ -1408,13 +1446,18 @@ function logSyncOutput(opts: LogSyncOutputOpts): void {
  *  so `sync` converges to zero drift in one pass without `status --fix`). */
 function sweepBrokenSymlinksPostSync(options: {
   dryRun: boolean;
+  quiet: boolean;
   verbose: boolean;
   log: Logger;
   protectedPaths: ReadonlySet<string>;
   unavailable: (path: string) => boolean;
 }): void {
   if (options.dryRun) return;
-  const globallyRemoved = cleanBrokenSymlinksGlobally(options.protectedPaths, options.unavailable);
+  const kept = new Set<string>();
+  const globallyRemoved = cleanBrokenSymlinksGlobally(options.protectedPaths, options.unavailable, kept);
+  if (kept.size > 0 && !options.quiet) {
+    options.log.warn(`Kept broken skill link(s) that agentbrew did not make: ${[...kept].join(", ")}`);
+  }
   if (globallyRemoved > 0 && options.verbose) {
     options.log.log(options.log.dim(`  ✓ cleaned ${globallyRemoved} broken symlink(s) from non-synced agent dirs`));
   }

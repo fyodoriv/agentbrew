@@ -15,7 +15,7 @@ import { loadManagedHooksFromManifest, manifestEntryToManagedHook, type Resolved
 import { findNativeHookBinary, type NativeEntryOptions, withNativeEntryPoint } from "../hooks/native-entry.js";
 import { loadManifest } from "../manifest.js";
 import { loadState } from "../state.js";
-import { filterHooksForTarget } from "../sync/hooks-sync.js";
+import { filterHooksForTarget, legacyClaudeHookKeys } from "../sync/hooks-sync.js";
 import {
   findFileWritePermissionPatterns,
   findLegacyShellPermissionPatterns,
@@ -215,7 +215,7 @@ interface ManagedHookOwnership {
 function managedOwnershipForAgent(manifest: ReturnType<typeof loadManifest>, agent: HooksAgent): ManagedHookOwnership {
   const keys =
     manifest.managedHookKeysByAgent?.[agent.name] ??
-    (agent.name === "claude-code" ? manifest.managedHookKeys : undefined);
+    (agent.name === "claude-code" ? legacyClaudeHookKeys(manifest) : undefined);
   const ids = manifest.managedHookIdsByAgent?.[agent.name];
   return { keys: new Set(keys), ids: ids && new Set(ids) };
 }

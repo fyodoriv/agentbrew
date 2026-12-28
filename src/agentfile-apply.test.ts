@@ -877,6 +877,20 @@ describe("applyAgentfile", () => {
       expect(written.match(/Shared body/g)).toHaveLength(2);
     });
 
+    it("updates the existing block after a fenced list item without appending another", () => {
+      const existing = [
+        "1. ```bash",
+        "   echo example",
+        "   ```",
+        "<!-- agentfile-rules: example -->",
+        "old rule",
+        "<!-- /agentfile-rules: example -->",
+      ].join("\n");
+      const updated = mergeRulesIntoSharedContent(existing, "new rule", "example");
+      expect(updated.content).toBe(existing.replace("old rule", "new rule"));
+      expect(mergeRulesIntoSharedContent(updated.content, "new rule", "example").changed).toBe(false);
+    });
+
     it("strips duplicate subsections already present in shared-rules before merge", () => {
       const divider = "─".repeat(20);
       const duplicate = `── Tooling/oncall repo delivery mandate ${divider}\nduplicate body`;

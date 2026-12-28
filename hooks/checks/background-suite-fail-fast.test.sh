@@ -84,6 +84,19 @@ for want in 'cargo nextest' '--no-fail-fast' '--fail-fast'; do
 done
 
 # bats stops on its first failure with --abort (agentbrew#1697: a background heavy-run bats --abort was blocked).
+check "bats trace is not a limit" 2 "bats -x x.bats" true
+check "bats trace with a pytest argument" 2 "heavy-run bats -x pytest x.bats" true
+check "wrapper flag before pytest" 2 "bash -x pytest" true
+check "pytest positional argument" 2 "pytest -- -x" true
+check "pytest exit first" 0 "pytest -x" true
+check "pytest module exit first" 0 "heavy-run python -m pytest -x" true
+check "quoted pytest filter" 2 "pytest -k '-x'" true
+check "other suite with -x" 2 "npx vitest run -x" true
+check "continued bats abort" 0 $'heavy-run bats \\\n  --abort x.bats' true
+check "bats pipe filter" 0 "heavy-run bats --filter 'a|b' --abort x.bats" true
+check "bats semicolon filter" 0 'heavy-run bats --filter "a;b" --abort x.bats' true
+check "bats flag as filter text" 2 "bats --filter '--abort' x.bats" true
+check "abort in another command" 2 "bats x.bats && echo --abort" true
 check "bg bats abort ok" 0 "heavy-run bats --abort revamp/tests/acceptance-integrity.bats" true
 check "bg bats abort after path ok" 0 "bats revamp/tests/acceptance-integrity.bats --abort" true
 check "bg bats blocked" 2 "heavy-run bats revamp/tests/acceptance-integrity.bats" true

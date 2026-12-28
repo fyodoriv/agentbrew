@@ -30,6 +30,7 @@ PASS=0
 FAIL=0
 FAIL_DETAILS=()
 GROUP=""
+panel_token=""
 
 # One scratch folder per run; each group gets BASE/<group> as its ROOT.
 BASE="$(mktemp -d "${TMPDIR:-/tmp}/goal-judges.XXXXXX")" || { echo "mktemp failed" >&2; exit 1; }
@@ -109,17 +110,17 @@ call() { # session, tool, id, model, prompt, [extra input json]
 result() { # session, id, text
   jq -cn --arg id "$2" --arg t "$3" '{type:"user",message:{content:[{type:"tool_result",tool_use_id:$id,content:[{type:"text",text:$t}]}]}}' >>"$ROOT/$1.jsonl"
 }
-calibrate() { # session, judge, score, [line]
-  printf -- '%s\n' "${4:-- 2026-11-22 session $1 state $(token "$1"): $3/10. Caught: x. Missed: y.}" >>"$RUN_GOAL_JUDGE_DIR/$2.md"
+calibrate() { # session, judge, score, [line], [state]
+  printf -- '%s\n' "${4:-- 2026-11-22 session $1 state ${5:-$(token "$1")}: $3/10. Caught: x. Missed: y.}" >>"$RUN_GOAL_JUDGE_DIR/$2.md"
 }
 judge() { # session, judge, score, [model], [tool], [prompt suffix]
   local s="$1" j="$2" sc="$3" st id="t$RANDOM$RANDOM"
-  st="$(token "$s")"
+  st="${panel_token:-$(token "$s")}"
   local m="${4-default}"
   [ "$m" = default ] && case "$j" in ja) m=sonnet ;; jb) m=haiku ;; jc) m=haiku ;; *) m=sonnet ;; esac
   call "$s" "${5:-Agent}" "$id" "$m" "$(prompt "$s" "$j" "$st")${6:-}"
   result "$s" "$id" "$(block_text "$j" "$sc" "$st")"
-  [ -n "${NOCAL:-}" ] || calibrate "$s" "$j" "$sc"
+  [ -n "${NOCAL:-}" ] || calibrate "$s" "$j" "$sc" "" "$st"
 }
 bash_call() { # session, id, command, [extra input json]
   local x="${4:-}"; [ -n "$x" ] || x='{}'
@@ -127,12 +128,18 @@ bash_call() { # session, id, command, [extra input json]
     '{type:"assistant",message:{model:"claude-opus-5-5",content:[{type:"tool_use",id:$id,name:"Bash",input:({command:$c} + $x)}]}}' >>"$ROOT/$1.jsonl"
 }
 panel() { # session, a, b, c scores on sonnet, haiku, and haiku; then the overseer keeps each score
+  # Only transcript rows and score lines change within a panel. Neither
+  # affects the state key. Scope both values to this call.
+  local panel_token GOAL_CONTRACT_SHA
+  panel_token="$(token "$1")" || return 1
+  GOAL_CONTRACT_SHA="$(bash "$STATE_SH" --file-sha "$RUN_GOAL_STATE_DIR/$1.contract.md")" || return 1
+  export GOAL_CONTRACT_SHA
   judge "$1" ja "$2" sonnet; judge "$1" jb "$3" haiku; judge "$1" jc "$4" haiku
   oversee "$1" sonnet "$2" "$3" "$4"
 }
 oversee() { # session, [model], [ruling a b c], [prompt suffix], [extra input json]
   local s="$1" m="${2:-sonnet}" id="o$RANDOM$RANDOM" st p
-  st="$(token "$s")"
+  st="${panel_token:-$(token "$s")}"
   p="$(GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/$s.contract.md" "$ROOT/$s.jsonl")" || return 1
   call "$s" Agent "$id" "$m" "$p${6:-}" "${7:-}"
   result "$s" "$id" "$(printf 'Checked the three reports.\n\nGOAL-OVERSEER-VERDICT\nState: %s\nBlockers: 0\nRuling ja: %s/10 - kept; the deduction was a follow-up\nRuling jb: %s/10 - kept; the deduction was a follow-up\nRuling jc: %s/10 - kept; the deduction was a follow-up\n' \
@@ -182,7 +189,7 @@ codex_judge() { # session, judge, score, [command head], [body suffix], [output 
   out="$(block_text "$j" "$sc" "$st")"
   [ "${6:-1}" = 2 ] && out="$(printf 'codex\n%s\ntokens used: 1\n%s' "$out" "$out")"
   result "$s" "$id" "$out"
-  calibrate "$s" "$j" "$sc"
+  calibrate "$s" "$j" "$sc" "" "$st"
 }
 
 group_retro() {
@@ -1936,8 +1943,8 @@ group_selection() {
   check "an empty intersection names the filter" grep -Fq -- 'no group matches ONLY=notify' <<<"$output"
 }
 
-# Slowest groups first, so the last groups to start are short ones.
-ALL_GROUPS="scope scope_pull path_read rounds giveup2 round10 round6 giveup models background_wait scores nextstep background notify cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin lifecycle editscope labels overseer selection"
+# Highest CPU times first (hosted Linux, #1560), so the last groups to start are short ones.
+ALL_GROUPS="rounds retro scores models round10b codex giveup giveup2 round6b goalend editscope cache round4 scope verdicts overseer rerolls promise lifecycle pathbar round9 labels freeze rounds2 round13 round10 background background_wait nextstep hosted round6 scope_pull lastround notify optin path_read selection"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()
@@ -1945,6 +1952,11 @@ run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   export HOOK_DECISIONS_LOG="$ROOT/decisions.jsonl" TMPDIR="$ROOT/tmp"
   mkdir -p "$RUN_GOAL_STATE_DIR" "$RUN_GOAL_JUDGE_DIR" "$TMPDIR" || exit 1
   "group_$1"
+  local status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "group_$1 returned $status" >&2
+    exit "$status"
+  fi
   for d in "${FAIL_DETAILS[@]+"${FAIL_DETAILS[@]}"}"; do echo "  FAIL: [$1] $d"; done >"$BASE/$1.fails"
   # The counts file is written last: a group that dies early has none.
   echo "$PASS $FAIL" >"$BASE/$1.counts"
@@ -1978,6 +1990,13 @@ case "${1:-}" in
   --bench) run_group bench; exit ;;
   -h | --help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
+# Check the whole registry even for a filtered run. The benchmark is opt-in.
+for g in $(compgen -A function group_); do
+  case " $ALL_GROUPS " in
+    *" ${g#group_} "*) ;;
+    *) [ "$g" = group_bench ] || { echo "$g missing from ALL_GROUPS" >&2; exit 2; } ;;
+  esac
+done
 groups="$ALL_GROUPS"
 if [ "$#" -gt 0 ] && [ "$1" != --list ]; then
   for g in "$@"; do
@@ -1985,6 +2004,15 @@ if [ "$#" -gt 0 ] && [ "$1" != --list ]; then
   done
   groups="$*"
 fi
+
+seen=""
+for g in $ALL_GROUPS; do
+  declare -F "group_$g" >/dev/null || { echo "missing group_$g" >&2; exit 2; }
+done
+for g in $groups; do
+  case " $seen " in *" $g "*) echo "duplicate group_$g" >&2; exit 2 ;; esac
+  seen="$seen $g"
+done
 
 if [ -n "${ONLY:-}" ]; then
   matching=()
@@ -2007,21 +2035,40 @@ if [ -n "${ONLY:-}" ]; then
 fi
 
 jobs_max="${GOAL_JUDGES_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
-case "$jobs_max" in '' | *[!0-9]* | 0) jobs_max=4 ;; esac
+case "$jobs_max" in '' | *[!0-9]* | 0*) jobs_max=4 ;; esac
+TIMEFORMAT='%R %U %S'
 for g in $groups; do
-  while [ "$(jobs -pr | wc -l | tr -d ' ')" -ge "$jobs_max" ]; do sleep 0.2; done
-  (run_group "$g") &
+  while :; do
+    jobs -pr >"$BASE/running"
+    running=0
+    while read -r _; do running=$((running + 1)); done <"$BASE/running"
+    [ "$running" -lt "$jobs_max" ] && break
+    sleep 0.2
+  done
+  echo "  starting [$g]" >&2
+  (
+    { time run_group "$g" >"$BASE/$g.log" 2>&1; } 2>"$BASE/$g.time"
+    echo "  finished [$g]" >&2
+  ) &
 done
 wait
 
-PASS=0; FAIL=0
+PASS=0; FAIL=0; total=0
 for g in $groups; do
-  if [ -f "$BASE/$g.counts" ]; then
-    read -r p f <"$BASE/$g.counts"; PASS=$((PASS + p)); FAIL=$((FAIL + f))
+  total=$((total + 1))
+  if [ -s "$BASE/$g.counts" ] && read -r p f <"$BASE/$g.counts" && [ "$((p + f))" -gt 0 ]; then
+    PASS=$((PASS + p)); FAIL=$((FAIL + f))
+    [ "$f" -eq 0 ] && continue
   else
-    FAIL=$((FAIL + 1)); echo "  FAIL: [$g] the group stopped before its last check" >"$BASE/$g.fails"
+    FAIL=$((FAIL + 1))
+    echo "  FAIL: [$g] the group stopped before reporting checks"
   fi
+  cat "$BASE/$g.log"
+  if [ -s "$BASE/$g.fails" ]; then cat "$BASE/$g.fails"; fi
 done
-for g in $groups; do cat "$BASE/$g.fails" 2>/dev/null; done
-echo "goal-judges-before-stop: $PASS passed, $FAIL failed ($(echo $groups | wc -w | tr -d ' ') groups)"
+echo "goal-judges-before-stop: $PASS passed, $FAIL failed ($total groups)"
+awk 'BEGIN { printf "  group wall s (cpu):" }
+  { sub(/^.*\//, "", FILENAME); sub(/\.time$/, "", FILENAME)
+    printf " %s %.2fs (%.2fs)", FILENAME, $1, $2 + $3 }
+  END { print "" }' "$BASE"/*.time
 [ "$FAIL" -eq 0 ]

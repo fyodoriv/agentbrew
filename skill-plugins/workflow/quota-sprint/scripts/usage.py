@@ -120,12 +120,17 @@ def parse_kimi(output, now):
         name, left, date = match.groups()
         try:
             current = dt.datetime.fromtimestamp(now, UTC)
-            dates = [
-                dt.datetime.strptime(f"{year} {date}", "%Y %a %b %d %H:%M UTC").replace(
-                    tzinfo=UTC
-                )
-                for year in (current.year, current.year + 1)
-            ]
+            dates = []
+            for year in (current.year, current.year + 1):
+                try:
+                    candidate = dt.datetime.strptime(
+                        f"{year} {date}", "%Y %a %b %d %H:%M UTC"
+                    )
+                except ValueError:
+                    continue
+                dates.append(candidate.replace(tzinfo=UTC))
+            if not dates:
+                continue
             end = min(dates, key=lambda d: abs((d - current).total_seconds()))
             if (
                 end.strftime("%a") != date[:3]

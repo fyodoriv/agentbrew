@@ -499,6 +499,33 @@ limit_out="$(jq -cn --arg p "$TX" '{hook_event_name:"Stop",session_id:"limit",tr
 expect "limit: Stop 2 allows" 0 "$?"
 expect "limit: Stop 2 warns the person" true "$(jq -r '.systemMessage | test("Stop limit reached")' <<<"$limit_out")"
 
+# Changing progress alone must never keep an incomplete goal open forever.
+TX="$ROOT/churn.jsonl"
+skill_row "$TX" run-goal
+touch "$RUN_GOAL_STATE_DIR/churn.contract.md"
+for turn in 1 2 3 4 5; do
+  printf 'Progress: %s\n' "$turn" >"$RUN_GOAL_STATE_DIR/churn.retro.md"
+  if [ "$turn" -le 3 ]; then
+    expect "changed retro blocks on Stop $turn" 2 "$(run churn)"
+  else
+    expect "changed retro allows on Stop $turn" 0 "$(run churn)"
+    expect "Stop $turn warns at the cap" true "$(jq -r '.systemMessage | contains("Stop limit reached")' "$ROOT/churn.out")"
+  fi
+done
+printf 'run-goal: PR #130\n' >"$RUN_GOAL_STATE_DIR/churn.retro.md"
+expect "complete retro allows after the cap" 0 "$(run churn)"
+expect "passing clears the count even at the cap" 0 "$(has churn.stopblocks)"
+printf 'New work\n' >"$RUN_GOAL_STATE_DIR/churn.retro.md"
+expect "new work after a pass gets a reminder" 2 "$(run churn)"
+
+touch "$RUN_GOAL_STATE_DIR/legacy.contract.md"
+printf '2\n' >"$RUN_GOAL_STATE_DIR/legacy.stopblocks"
+printf 'Progress: pending\n' >"$RUN_GOAL_STATE_DIR/legacy.retro.md"
+expect "old numeric counter has one block left" 2 "$(run legacy)"
+printf 'Progress: changed\n' >"$RUN_GOAL_STATE_DIR/legacy.retro.md"
+expect "old counter reaches the limit despite changed evidence" 0 "$(run legacy)"
+expect "upgraded counter warns at the cap" true "$(jq -r '.systemMessage | contains("Stop limit reached")' "$ROOT/legacy.out")"
+
 echo "goal-retro-before-stop.test.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then
   for detail in "${FAIL_DETAILS[@]}"; do echo "  FAIL: $detail"; done

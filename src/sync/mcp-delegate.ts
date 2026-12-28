@@ -165,7 +165,9 @@ export function readMcpmServer(serverName: string): McpServer | undefined {
 
 /** Every server in the MCPM file, from one read. */
 export function readMcpmServers(): McpServer[] {
-  return Object.entries(readMcpmFile()).map(([name, entry]) => ({ ...toMcpServer(entry), name }));
+  return Object.entries(readMcpmFile())
+    .filter(([, entry]) => entry)
+    .map(([name, entry]) => ({ ...toMcpServer(entry), name }));
 }
 
 function readMcpmFile(): Record<string, McpmServerEntry> {

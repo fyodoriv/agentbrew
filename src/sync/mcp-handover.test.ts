@@ -183,6 +183,11 @@ describe("checkMcpmLiteralPlaceholders", () => {
     expect(JSON.stringify(items)).not.toContain(VALUE);
   });
 
+  it("skips a null entry in the MCPM file", () => {
+    writeFileSync(definitionPath(), JSON.stringify({ broken: null, fixture: server }));
+    expect(checkMcpmLiteralPlaceholders().map((item) => item.agent)).toEqual(["fixture"]);
+  });
+
   it("is quiet when the MCPM file holds no placeholder", () => {
     writeDefinition({ env: {} });
     expect(checkMcpmLiteralPlaceholders()).toEqual([]);

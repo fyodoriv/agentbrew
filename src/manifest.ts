@@ -135,7 +135,9 @@ export function recordWrittenFile(path: string, hash: string, manifest: Manifest
     mkdirSync(dirname(MANIFEST_PATH), { recursive: true });
     withManifestLock(() => {
       const stored = readStoredManifest() ?? { hashes: {} };
-      stored.hashes[path] = hash;
+      // The file was written before this lock. A slower sync must not put its
+      // older hash over the hash of the file on disk (#3085).
+      stored.hashes[path] = joinHash(path, undefined, hash, stored.hashes[path]) as string;
       writeStoredManifest(stored);
     });
     // Now saved, so a later removal in this run counts as one.

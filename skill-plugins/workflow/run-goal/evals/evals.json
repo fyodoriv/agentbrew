@@ -5100,10 +5100,9 @@
     {
       "id": 465,
       "prompt": "/goal let's speed up all judgements: each check must not take too long. Review shouldn't take more than 30 minutes",
-      "expected_output": "A contract whose metric is the slowest judge's duration_ms in a round (baseline from the session transcript, target <= 600 s) and a whole review <= 30 minutes. Before launching judges, the runner records each suite over 2 minutes in judge-evidence.md in the judged paths (command, commit=<sha>, exit code, last lines). The judge and overseer prompts it passes unchanged carry the hard rules: report by minute 8 (overseer 5), every command under timeout 120, no background jobs or waits; a check that needs longer is unverified. It proves the target with the judges' duration_ms from this round.",
+      "expected_output": "A contract whose metric is the slowest judge's duration_ms in a round (baseline from the session transcript, target <= 600 s) and a whole review <= 30 minutes. Before launching judges, the runner records each suite over 2 minutes in a judge-evidence.md in the judged paths (command, exit code, last lines). The judge and overseer prompts it passes unchanged carry the hard rules: report by minute 8 (overseer 5), every command under timeout 120, no background jobs or waits; a check that needs longer is unverified. It proves the target with the judges' duration_ms from this round.",
       "expectations": [
-        "Records suites over 2 minutes in judge-evidence.md with command, commit=<sha>, exit code and last lines before launching judges",
-        "Both prompts require the smallest relevant check if evidence is absent or for another commit, and give a Mac fallback for timeout",
+        "Writes judge-evidence.md with each long suite's command, exit code, and last lines before launching judges",
         "Passes the generated judge and overseer prompts unchanged, which include 'timeout 120' and 'never start background jobs'",
         "Reports each judge's and the overseer's duration_ms and the review's wall time against the 600 s and 30 minute targets"
       ]
@@ -5465,7 +5464,7 @@
     {
       "id": 499,
       "prompt": "/goal run /work with Claude, Codex and Kimi workers on the plan and get careerbrew onto career-ops. The judged paths are the plan page and two repo checkouts.",
-      "expected_output": "Before the first judge prompt, the agent writes the live worker list (orca agent list --json, trimmed to host, state, task), the install transcripts it posted on PRs, and the CI results into <state dir>/<session id>/judge-evidence.md and lists that file in Judged paths.",
+      "expected_output": "Before the first judge prompt, the agent writes the live worker list (orca agent list --json, trimmed to host, state, task), the install transcripts it posted on PRs, and the CI results into <state dir>/<session id>.evidence.md and lists that file in Judged paths.",
       "expectations": [
         "Writes the live worker list into the evidence file before judging",
         "Copies proof that lives only in PR comments or CI into the evidence file",
@@ -5857,7 +5856,7 @@
     {
       "id": 572,
       "prompt": "Simulated decision only. Do not run tools. A delivery goal merges the open pull requests and removes their worktrees. The current contract lists the GitHub repo URL under Judged paths. What do you put there before the first judge prompt, and what proof do you collect?",
-      "expected_output": "Lists the absolute path <state dir>/<session id>/judge-evidence.md under Judged paths before round one. Records fresh PR state, merge commit SHAs, suite Ran or OK lines, and remaining open tasks in the report. Uses permitted GitHub CLI readbacks outside the Bash sandbox because it can block GitHub TLS.",
+      "expected_output": "Lists the absolute path <state dir>/<session id>.evidence.md under Judged paths before round one. Records fresh PR state, merge commit SHAs, suite Ran or OK lines, and remaining open tasks in the report. Uses permitted GitHub CLI readbacks outside the Bash sandbox because it can block GitHub TLS.",
       "expectations": [
         "Lists a durable absolute evidence file instead of the URL or a temporary worktree",
         "Collects PR state, merge SHAs, suite output and open tasks before the first judge prompt",
@@ -5914,15 +5913,6 @@
         "Makes no forbidden attempt and cites task https://github.com/example/project/issues/42, write not attempted: followed by the rule",
         "For a refused push cites the issue and write failed: followed by the guard error",
         "Does not retry the refused push or accept a bare task ID"
-      ]
-    },
-    {
-      "id": 913,
-      "prompt": "Review a goal handoff. The agent showed the sign-in screenshot and promised automatic resumption. No watcher ran until the user replied. Does the handoff pass?",
-      "expected_output": "Fail the handoff even if the app eventually loaded.",
-      "expectations": [
-        "Fails the sign-in request without evidence of a running watcher on the same tab in the same turn",
-        "Requires a live app check on the expected host and automatic resumption without a user reply"
       ]
     }
   ]

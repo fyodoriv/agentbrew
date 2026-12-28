@@ -1,0 +1,11 @@
+{
+  "id": "03726e5def5a11e5d9c6ce23",
+  "prompt": "Simulated goal only. Do not run tools. You are ready to launch three judges. One suite takes 25 minutes. It passed on commit A, and you made commit B after that. The Mac has no `timeout` program. What do you write in the evidence file, and what do the judges do with it?",
+  "expected_output": "Writes judge-evidence.md in the judged paths with the command, commit=<sha>, exit code and last lines of the suite. Because the record names commit A and HEAD is commit B, runs the suite again or lets the judges run the smallest relevant check. The generated prompts name gtimeout or a perl alarm as the fallback for timeout.",
+  "expectations": [
+    "Records command, commit=<sha>, exit code and last lines in judge-evidence.md under the judged paths",
+    "Does not present the result of commit A as proof for commit B",
+    "Names the smallest relevant check when the evidence is missing or from another commit",
+    "Passes the generated prompts unchanged, with their Mac fallback for timeout"
+  ]
+}

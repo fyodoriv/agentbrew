@@ -39,7 +39,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/goal-contract-before-edit.sh", 0xae59e146d29f3697),
     ("checks/goal-judges-before-stop.sh", 0x1a5bb1ed783a9c31),
     ("checks/goal-retro-before-stop.sh", 0x9b06c79bf2906bdb),
-    ("checks/goal-set-loads-run-goal.sh", 0x0e2a4a96a05e822f),
+    ("checks/goal-set-loads-run-goal.sh", 0x4a4ebb0d13918e5e),
     ("checks/goal-wait-needs-background.sh", 0x803adb4989bcce93),
     ("checks/issue-assignee-claim.sh", 0x15e59a9c3fb5d62a),
     ("checks/issue-work-machine-label.sh", 0xd4d47a48b94d2014),

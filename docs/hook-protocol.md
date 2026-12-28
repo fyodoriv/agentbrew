@@ -2643,7 +2643,12 @@ Sync leaves identical files in place. For a changed check, dispatcher or
 library file, it writes a temporary file beside the destination, sets its
 permissions and renames it into place. A running hook can finish reading
 the previous file.
-It leaves the pinned runtime in place. Update your launcher before using
+When sync writes scheduled jobs from a runtime copy, it uses the stable
+checkout's built CLI if available. Memory maintenance then reads hooks from
+that checkout. Without a built checkout, jobs keep the original CLI.
+Only the tool that created the copy should remove it.
+
+Sync leaves the pinned runtime in place. Update your launcher before using
 it again, or it can overwrite the repaired scripts.
 
 Sync looks for the source in `AGENTBREW_SOURCE_REPO`, `$DOTFILES_REPOS_DIR/agentbrew`,

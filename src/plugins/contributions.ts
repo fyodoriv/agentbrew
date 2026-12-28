@@ -58,19 +58,25 @@ function stripFrontMatter(text: string): string {
  * (`contributes.enableRules`) go to `capabilities.agents`. Empty when nothing
  * applies.
  */
-export function pluginRulesFor(agentName: string, repoId: string | undefined): string {
-  const blocks: string[] = [];
+export function pluginRulesFor(agentName: string, repoId: string | undefined, only?: string): string {
+  const blocks = new Map<string, string>();
   const coreRulesOf = enabledRuleBodies();
-  for (const plugin of activePlugins()) {
+  const plugins = activePlugins();
+  for (const plugin of plugins) {
     if (!repoAllowed(repoId, plugin.manifest.capabilities?.repos)) continue;
     const rules = rulesForAgent(plugin, agentName);
     const declared = plugin.manifest.capabilities?.agents ?? [];
     if (declared.some((a) => agentMatches(a, agentName))) rules.push(...coreRulesOf(plugin.manifest));
     if (rules.length === 0) continue;
     const name = plugin.entry.name;
-    blocks.push(`<!-- plugin: ${name} ${plugin.entry.version} -->\n${rules.join("\n\n")}\n<!-- /plugin: ${name} -->`);
+    blocks.set(
+      name,
+      `<!-- plugin: ${name} ${plugin.entry.version} -->\n${rules.join("\n\n")}\n<!-- /plugin: ${name} -->`,
+    );
   }
-  return blocks.join("\n\n");
+  // Claude Code runs the hook of each plugin, so each run prints its own block.
+  if (only && plugins.some((p) => p.entry.name === only)) return blocks.get(only) ?? "";
+  return [...blocks.values()].join("\n\n");
 }
 
 function rulesForAgent(plugin: ActivePlugin, agentName: string): string[] {

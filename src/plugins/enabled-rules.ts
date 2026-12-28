@@ -5,7 +5,12 @@
  * is written to `shared-rules.md`, so removing the plugin removes them.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { applyRuleTemplate, resolveTemplateVars } from "../catalog/rule-template.js";
+import {
+  applyRuleTemplate,
+  hasTemplateVars,
+  resolveTemplateVars,
+  type TemplateVars,
+} from "../catalog/rule-template.js";
 import { type CatalogRule, loadCatalog } from "../catalog/types.js";
 import { SHARED_RULES_PATH } from "../paths.js";
 import { expandHome } from "../utils.js";
@@ -46,24 +51,29 @@ function installedCheck(): (name: string) => boolean {
  */
 export function enabledRuleBodies(): (manifest: PluginManifest) => string[] {
   const served = new Set<string>();
+  // One load for all plugins of this call, and none that no rule needs.
+  let known: Map<string, CatalogRule> | undefined;
+  let installed: ((name: string) => boolean) | undefined;
+  let vars: TemplateVars | undefined;
+  const render = (content: string): string => {
+    if (!hasTemplateVars(content)) return content.trim();
+    vars ??= resolveTemplateVars();
+    return applyRuleTemplate(content, vars).trim();
+  };
   return (manifest) => {
-    const names = enabledRuleNames(manifest);
-    if (names.length === 0) return [];
-    const known = coreRules();
-    const installed = installedCheck();
-    const vars = resolveTemplateVars();
     const bodies: string[] = [];
-    for (const name of names) {
+    for (const name of enabledRuleNames(manifest)) {
+      known ??= coreRules();
+      installed ??= installedCheck();
       const rule = known.get(name);
       if (!rule || served.has(name) || installed(name)) continue;
       served.add(name);
-      bodies.push(applyRuleTemplate(rule.content, vars).trim());
+      bodies.push(render(rule.content));
     }
     return bodies;
   };
 }
 
-/** One `status --verbose` line per rule that one plugin names. */
 export function enabledRuleLines(plugin: string, manifest: PluginManifest): string[] {
   const names = enabledRuleNames(manifest);
   if (names.length === 0) return [];

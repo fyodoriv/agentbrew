@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { confirm } from "@inquirer/prompts";
 import chalk from "chalk";
 import type { Command } from "commander";
@@ -25,6 +27,22 @@ import { pluginSkillShadows, pluginUpdateChoices } from "./update-guidance.js";
 function fail(error: unknown): void {
   console.error(chalk.red(`✗ ${redactUrlCredentials(error instanceof Error ? error.message : String(error))}`));
   process.exitCode = error instanceof CapabilityError || error instanceof SignerCommitBusyError ? error.exitCode : 1;
+}
+
+/**
+ * The plugin whose hook runs this command. Claude Code runs the same command
+ * once per plugin and sets `CLAUDE_PLUGIN_ROOT` to that plugin's folder.
+ */
+function hookPluginName(root = process.env.CLAUDE_PLUGIN_ROOT): string | undefined {
+  if (!root) return undefined;
+  try {
+    const manifest = JSON.parse(readFileSync(join(root, ".claude-plugin", "plugin.json"), "utf-8")) as {
+      name?: string;
+    };
+    return manifest.name;
+  } catch {
+    return undefined; // Not a plugin folder: print every block.
+  }
 }
 
 /** Registers `agentbrew plugin add|list|remove` (v2 company plugins, #208). */
@@ -135,7 +153,8 @@ export function registerPluginCommands(program: Command): void {
     .option("--agent <name>", "Agent name", "claude-code")
     .option("--cwd <dir>", "Repo checkout to scope the rules to (default: current directory)")
     .action((options: { agent: string; cwd?: string }) => {
-      const block = pluginRulesFor(options.agent, repoIdOf(options.cwd ?? process.cwd()));
+      const repoId = repoIdOf(options.cwd ?? process.cwd());
+      const block = pluginRulesFor(options.agent, repoId, hookPluginName());
       if (block) console.log(block);
     });
 

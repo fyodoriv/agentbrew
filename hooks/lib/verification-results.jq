@@ -48,7 +48,7 @@ def known_checks: [
   {name: "bun test, deno test", re: ("(?:bun|deno)" + unless_flag("--no-run") + "\\s+test(?=\\s|$)")},
   {name: "pytest, python -m pytest|unittest", re: ("(?:pytest\\b|" + python_check + "(?=\\s|$))")},
   {name: "poetry run or uv run pytest|ruff check",
-   re: ("uv\\s+run" + uv_flags + "\\s+(?:pytest|ruff\\s+check|pyright|" + python_check + "(?=\\s|$))\\b")},
+   re: ("uv\\s+run" + uv_flags + "\\s+(?:pytest|ruff\\s+check" + unless_flag("--fix|--fix-only") + "|pyright|" + python_check + "(?=\\s|$))\\b")},
   {name: null,
    re: ("poetry\\s+run\\s+(?:pytest|mypy|ruff\\s+check" + unless_flag("--fix|--fix-only") + "|" + python_check + ")(?=\\s|$)")},
   {name: "tox",
@@ -60,15 +60,15 @@ def known_checks: [
    re: ("(?:cargo\\s+(?:test|check)\\b|cargo\\s+clippy" + unless_flag("--fix") + "(?:\\s+[A-Za-z0-9_./~+@:,=%-]+)*\\s*$|" +
         "cargo\\s+nextest\\s+run" + unless_flag("--no-run") + "(?=\\s|$))")},
   {name: "swift test",
-   re: ("swift\\s+test" + unless_flag("list|--list-tests|--show-bin-path|--show-codecov-path|--show-code-coverage-path") + "(?=\\s|$)")},
+   re: ("swift\\s+test" + unless_flag("-l|list|--list-tests|--show-bin-path|--show-codecov-path|--show-code-coverage-path") + "(?=\\s|$)")},
   {name: "xcodebuild test",
    re: ("xcodebuild" + unless_flag("-showBuildSettings|-showTestPlans|-showdestinations|-list|-enumerate-tests") +
         "\\s+(?:[^\\n]*\\s)?test(?:-without-building)?(?=\\s|$)")},
   {name: "gradlew test",
    re: ("(?:\\./)?gradlew?" + unless_flag("-x|--exclude-task|-m") +
-        "\\s+(?:(?:clean|-\\S+)\\s+)*(?::?[A-Za-z0-9_-]+:)*(?:test|check)(?=\\s|$)")},
+        "\\s+(?:(?:clean|-\\S+)\\s+)*(?::|(?::?[A-Za-z0-9_-]+:)+)?(?:test|check)(?=\\s|$)")},
   {name: "mvn test",
-   re: ("(?:\\./)?mvnw?(?![^\\n]*(?:skipTests|maven\\.test\\.skip))" +
+   re: ("(?:\\./)?mvnw?(?![^\\n]*(?:skipTests|maven\\.test\\.skip)(?!=false(?:\\s|$)))" +
         "\\s+(?:(?:clean|(?:-f|-pl|-P)\\s+[^\\s-]\\S*|-\\S+)\\s+)*(?:test|verify|integration-test)(?=\\s|$)")},
   {name: "dotnet test", re: ("dotnet\\s+test" + unless_flag("-t|--list-tests") + "(?=\\s|$)")},
   {name: "rspec", re: ("(?:bundle\\s+exec\\s+|(?:\\./)?bin/)?rspec" + unless_flag("-v|--init") + "(?=\\s|$)")},
@@ -77,7 +77,7 @@ def known_checks: [
         unless_flag("--list-suites|--list-groups|--list-test-files|--generate-configuration|--migrate-configuration|--check-version|--atleast-version") +
         "(?=\\s|$)")},
   {name: "sbt test", re: "sbt(?:\\s+clean)?\\s+\"?test(?:Only)?(?=[\\s\"]|$)"},
-  {name: "ctest", re: ("ctest" + unless_flag("-N|--show-only|--print-labels") + "(?=\\s|$)")},
+  {name: "ctest", re: ("ctest" + unless_flag("-N|--list-presets|--show-only|--print-labels") + "(?=\\s|$)")},
   {name: "make test|check|lint|verify|ci",
    re: "make\\s+(?:test|check|lint|lint-full|test-all|test-changed|verify|ci)(?=\\s|$)\\b"},
   {name: "node --test, bats, shellcheck", re: "(?:node\\s+--test(?=\\s|$)|bats\\b|shellcheck\\b)"},

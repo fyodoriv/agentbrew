@@ -1,5 +1,5 @@
 /** `plugin update` with a semantic diff: step 11 of #208. */
-import { rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import yaml from "js-yaml";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,10 +16,25 @@ const { home, previousHome } = vi.hoisted(() => {
   return { home: dir, previousHome: previous };
 });
 
-import { readLock } from "../lock.js";
+// Stands in for a second command that runs while this one fetches a plugin.
+const meanwhile = vi.hoisted(() => ({ run: undefined as (() => void) | undefined }));
+vi.mock("./manifest.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./manifest.js")>();
+  return {
+    ...actual,
+    readManifest: (dir: string) => {
+      const run = meanwhile.run;
+      meanwhile.run = undefined;
+      run?.();
+      return actual.readManifest(dir);
+    },
+  };
+});
+
+import { lockSource, readLock } from "../lock.js";
 import { fixtureKey, type PluginFixture, pluginFixture } from "../test-utils/plugin-fixture.js";
-import { addPlugin, rollbackPlugin } from "./store.js";
-import { planUpdate, updatePlugin } from "./update.js";
+import { addPlugin, pluginDir, pluginsRoot, removePlugin, rollbackPlugin } from "./store.js";
+import { applyUpdate, planUpdate, updatePlugin } from "./update.js";
 
 const KEY = fixtureKey();
 const MANIFEST = {
@@ -124,5 +139,80 @@ describe("updatePlugin", () => {
     f.release("v2", { "agentbrew-plugin.yaml": yaml.dump(manifest) });
     expect(() => updatePlugin("acme", "v2", { yes: true, capabilityApproved: false })).toThrow(/capabilit/i);
     expect(updatePlugin("acme", "v2", { yes: true, capabilityApproved: true }).ref).toBe("v2");
+  });
+});
+
+describe("another command runs while rollback fetches", () => {
+  beforeEach(() => {
+    f.release("v2", { "rules/style.md": "Changed.\n" });
+    updatePlugin("acme", "v2", { yes: true, capabilityApproved: false });
+  });
+
+  it("keeps a pin that the other command saved", () => {
+    meanwhile.run = () => {
+      lockSource({ url: "other/repo", type: "github", commitSha: "a".repeat(40), skillsInstalled: [] } as never);
+    };
+
+    expect(rollbackPlugin("acme").ref).toBe("v1");
+
+    expect(readLock().locked.map((entry) => entry.source)).toContain("other/repo");
+  });
+
+  it("does not bring back a plugin that the other command removed", () => {
+    meanwhile.run = () => removePlugin("acme");
+
+    expect(() => rollbackPlugin("acme")).toThrow(/changed/);
+
+    expect(readLock().plugins ?? []).toEqual([]);
+    expect(existsSync(pluginDir("acme"))).toBe(false);
+  });
+});
+
+describe("a plugin folder that is missing", () => {
+  it("is installed again by `plugin update`", () => {
+    f.release("v2", { "rules/style.md": "Changed.\n" });
+    rmSync(pluginDir("acme"), { recursive: true, force: true });
+
+    expect(updatePlugin("acme", "v2", { yes: true, capabilityApproved: false }).ref).toBe("v2");
+
+    expect(readFileSync(join(pluginDir("acme"), "rules", "style.md"), "utf-8")).toBe("Changed.\n");
+  });
+
+  it("is not left behind when the new folder cannot move in", () => {
+    f.release("v2", { "rules/style.md": "Changed.\n" });
+    const plan = planUpdate("acme", "v2");
+    rmSync(plan.staged.dir, { recursive: true, force: true });
+
+    expect(() => applyUpdate(plan, { yes: true, capabilityApproved: false })).toThrow(/ENOENT/);
+
+    expect(readFileSync(join(pluginDir("acme"), "rules", "style.md"), "utf-8")).toBe("Use short sentences.\n");
+    expect(readLock().plugins?.[0]?.ref).toBe("v1");
+  });
+});
+
+describe("two updates of one plugin overlap", () => {
+  it("keeps the pin that was applied first", () => {
+    f.release("v2", { "rules/style.md": "Second.\n" });
+    f.release("v3", { "rules/style.md": "Third.\n" });
+    const slow = planUpdate("acme", "v2");
+    updatePlugin("acme", "v3", { yes: true, capabilityApproved: false });
+
+    expect(() => applyUpdate(slow, { yes: true, capabilityApproved: false })).toThrow(/changed/);
+
+    expect(readLock().plugins?.[0]?.ref).toBe("v3");
+    expect(readFileSync(join(pluginDir("acme"), "rules", "style.md"), "utf-8")).toBe("Third.\n");
+  });
+});
+
+describe("a folder that an interrupted swap set aside", () => {
+  it("is kept by the next update", () => {
+    const left = join(pluginsRoot(), ".replaced-acme");
+    mkdirSync(left, { recursive: true });
+    writeFileSync(join(left, "only-copy"), "kept");
+    f.release("v2", { "rules/style.md": "Changed.\n" });
+
+    updatePlugin("acme", "v2", { yes: true, capabilityApproved: false });
+
+    expect(readFileSync(join(left, "only-copy"), "utf-8")).toBe("kept");
   });
 });

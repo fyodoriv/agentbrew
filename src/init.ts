@@ -4,11 +4,20 @@ import { findAgentfilePath } from "./agentfile-mutate.js";
 import { detectAgents, discoverAllSkills } from "./agents.js";
 import { install } from "./catalog/install.js";
 import { checkHookPrerequisites } from "./core/agent-runtime.js";
+import { redactArgs } from "./core/secret-detector.js";
 import { fetchSources } from "./fetch-sources.js";
 import { discoverMcpServers } from "./mcp/mcp.js";
 import { autoRepairOptedOut } from "./settings.js";
 import { installShellHook, isShellHookInstalled } from "./shell-hook.js";
-import { defaultState, getStatePath, loadState, saveState } from "./state.js";
+import {
+  defaultState,
+  getStatePath,
+  invalidateState,
+  isStateDamaged,
+  loadState,
+  moveDamagedStateAside,
+  saveState,
+} from "./state.js";
 import { applySchemaMigrations, printMigrationHints } from "./state-migrations.js";
 import { installAutoSync, isAutoSyncInstalled } from "./sync/auto-sync.js";
 import { autoSync } from "./sync-runner.js";
@@ -140,7 +149,8 @@ function detectAndSave(previousState?: AgentBrewState): InitResult | undefined {
   // `src/state-migrations.ts` for the registry and how to add a new migration.
   printMigrationHints(applySchemaMigrations(previousState));
 
-  saveState(state);
+  // A failed save has printed its reason. Do not go on and report it as saved.
+  if (saveState(state) === false) return undefined;
 
   return { agents, detectedAgents, skills, mcpServers: state.mcpServers };
 }
@@ -223,7 +233,32 @@ async function postInit(result: InitResult, options?: { skipInstall?: boolean; s
   printInitSummary(result, options);
 }
 
-export async function init(options?: { skipInstall?: boolean; skipSync?: boolean }): Promise<void> {
+/**
+ * Move a damaged state.yaml aside, but only when this run can write a new one.
+ * Returns false when it cannot; the file then stays where it is.
+ */
+function repairDamagedState(): boolean {
+  if (!isStateDamaged()) return true;
+  if (!detectAgents().some((agent) => agent.detected)) {
+    console.error(
+      "Cannot repair state.yaml: install an AI coding agent (Claude Code, Codex, Gemini CLI), then run this again.",
+    );
+  } else if (checkGitAvailable()) {
+    moveDamagedStateAside();
+    invalidateState();
+    return true;
+  }
+  process.exitCode = 1;
+  return false;
+}
+
+export async function init(options?: {
+  skipInstall?: boolean;
+  skipSync?: boolean;
+  /** Set by the `init` command. A first-run `sync` must not reset a damaged file on its own. */
+  moveDamagedState?: boolean;
+}): Promise<void> {
+  if (options?.moveDamagedState && !repairDamagedState()) return;
   const existingState = loadState();
   if (existingState) {
     console.log(chalk.dim(`Refreshing agentbrew (state file: ${getStatePath()})...\n`));
@@ -241,7 +276,7 @@ export async function init(options?: { skipInstall?: boolean; skipSync?: boolean
   console.log(chalk.bold("\nDiscovered MCP servers:\n"));
   if (result.mcpServers.length > 0) {
     for (const server of result.mcpServers) {
-      console.log(`  ${chalk.cyan(server.name)} — ${server.command} ${server.args.join(" ")}`);
+      console.log(`  ${chalk.cyan(server.name)} — ${redactArgs([server.command, ...server.args]).join(" ")}`);
     }
   } else {
     console.log("  (none found)");
@@ -261,6 +296,8 @@ export async function init(options?: { skipInstall?: boolean; skipSync?: boolean
 
 export async function initForce(options?: { skipInstall?: boolean; skipSync?: boolean }): Promise<void> {
   console.log(chalk.dim("Re-initializing agentbrew...\n"));
+  if (!repairDamagedState()) return;
+  invalidateState();
 
   const previousState = loadState();
   const result = detectAndSave(previousState);

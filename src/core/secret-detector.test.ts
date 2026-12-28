@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectSecretsInServers, type McpServerLike } from "./secret-detector.js";
+import { detectSecretsInServers, literalSecretFields, type McpServerLike, redactArgs } from "./secret-detector.js";
 
 // All record/args edge cases ride through `detectSecretsInServers` so the
 // tests pin the public API surface that callers (src/lint.ts) actually use.
@@ -16,7 +16,6 @@ describe("detectSecretsInServers — env-record edge cases", () => {
     expect(findings[0].location).toBe("my-server");
     expect(findings[0].field).toBe("env.GITHUB_TOKEN");
     expect(findings[0].pattern).toBe("GitHub PAT (classic)");
-    expect(findings[0].preview).toContain("...");
   });
 
   it("detects a fine-grained GitHub PAT", () => {
@@ -128,13 +127,10 @@ describe("detectSecretsInServers — env-record edge cases", () => {
     expect(findings).toHaveLength(2);
   });
 
-  it("truncates preview for long secrets", () => {
-    const findings = detectSecretsInServers([
-      { name: "server", env: { TOKEN: "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop" } },
-    ]);
-    expect(findings[0].preview).toContain("...");
-    // Full secret should never appear in preview
-    expect(findings[0].preview.length).toBeLessThan(20);
+  it("keeps no part of the value in a finding (#3095)", () => {
+    const value = ["ghp", "A".repeat(36)].join("_");
+    const findings = detectSecretsInServers([{ name: "server", env: { TOKEN: value } }]);
+    expect(findings).toEqual([{ location: "server", field: "env.TOKEN", pattern: "GitHub PAT (classic)" }]);
   });
 });
 
@@ -216,5 +212,49 @@ describe("detectSecretsInServers", () => {
     const servers: McpServerLike[] = [{ name: "server", url: "${SSE_URL}" }];
     const findings = detectSecretsInServers(servers);
     expect(findings).toHaveLength(0);
+  });
+});
+
+describe("redactArgs", () => {
+  const secret = ["made", "up", "value"].join("-");
+
+  it.each([
+    [
+      ["--api-key", secret],
+      ["--api-key", "***"],
+    ],
+    [[`API_TOKEN=${secret}`], ["API_TOKEN=***"]],
+    [
+      ["-H", `X-Api-Key: ${secret}`],
+      ["-H", "X-Api-Key: ***"],
+    ],
+    [[`host=db password=${secret}`], ["host=db password=***"]],
+    [
+      ["--token", `-${secret}`],
+      ["--token", "***"],
+    ],
+    [
+      ["--token", `--${secret}!`],
+      ["--token", "***"],
+    ],
+    [
+      ["--auth", "--verbose", "-y"],
+      ["--auth", "--verbose", "-y"],
+    ],
+  ])("hides the value in %j", (args, shown) => {
+    expect(redactArgs(args)).toEqual(shown);
+  });
+
+  it("leaves ordinary arguments and references as written", () => {
+    const args = [
+      "-y",
+      "@upstash/context7-mcp@latest",
+      "--token",
+      "${TOKEN}",
+      "Authorization: Bearer ${TOKEN}",
+      "/tmp/a",
+    ];
+    expect(redactArgs(args)).toEqual(args);
+    expect(literalSecretFields({ name: "a", args, env: { API_KEY: "${API_KEY}" } })).toEqual([]);
   });
 });

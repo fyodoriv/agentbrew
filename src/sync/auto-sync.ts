@@ -139,7 +139,7 @@ function syncWatchRoots(configDir: string): string[] {
       .filter((source) => source.origin === LOCAL_SKILL_DIRECTORY_ORIGIN)
       .map((source) => dirname(source.path)),
   );
-  directories.push(...(state?.memory?.packPaths ?? []), ...activePlugins().map((plugin) => plugin.dir));
+  directories.push(...(state?.memory?.packPaths ?? []), ...watcherPluginDirs());
   for (const source of state?.sources ?? []) {
     directories.push(source.type === "local" ? source.url : getSourceCacheDir(source));
   }
@@ -153,6 +153,16 @@ function watcherManifest(): Manifest {
   } catch (e) {
     log(errorMessage(e));
     return { hashes: {} };
+  }
+}
+
+/** The same for a damaged lock file: the watcher runs on, without plugin folders. */
+function watcherPluginDirs(): string[] {
+  try {
+    return activePlugins().map((plugin) => plugin.dir);
+  } catch (e) {
+    log(errorMessage(e));
+    return [];
   }
 }
 
@@ -178,6 +188,7 @@ function generatedSyncPath(configDir: string, path: string, event: string, known
     "manifest.json",
     "state.yaml.bak",
     "state.yaml.agentbrew.lock",
+    "agentbrew.lock.agentbrew.lock",
     "repair-log.json",
     "last-seen.json",
     "backups",

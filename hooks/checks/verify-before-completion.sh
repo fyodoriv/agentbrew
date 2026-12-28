@@ -9,8 +9,7 @@
 # At the end of every agent turn (Stop event), check the transcript for
 # evidence that verification was actually run. If the agent modified code
 # files with Write, Edit, MultiEdit or NotebookEdit but never completed a
-# verify command (npm test / npx vitest / tsc / npm run build /
-# npm run verify / make lint / make check / pytest / shellcheck), BLOCK the Stop — the agent
+# command of the list `known_checks` in lib/verification-results.jq, BLOCK the Stop — the agent
 # can't claim "done" without empirical proof.
 #
 # **What gets blocked**:
@@ -23,6 +22,8 @@
 #   - Edits outside any git working tree (scratch scripts in /tmp, $TMPDIR,
 #     ~/.cache, the agent scratchpad): no repo gate applies to them
 #   - Pure docs / markdown sessions (no code-shaped files touched)
+#   - An edit that failed, was rejected or was refused (it changed no file)
+#   - Listed checks joined with `&&`
 #   - A successful foreground check after the latest code edit, also as
 #     `cd <path> && <check>` (one leading cd only) or `uv run pytest`,
 #     `uv run ruff check`, `uv run pyright`
@@ -296,7 +297,8 @@ if [ "$VERIFY_CMDS" = "0" ]; then
   if [ -n "$GATE_NOTE" ]; then
     NEXT="$GATE_NOTE Do not repeat that gate."
   else
-    NEXT=" After the last edit, run a permitted project check on its own without a pipe. Wait for a passing result."
+    NAMES="$(hook_jq -L "$__HOOK_LIB_DIR" -nr --arg mode check-names -f "$__HOOK_LIB_DIR/verification-results.jq" 2>/dev/null)" || NAMES=""
+    NEXT=" After the last edit, run a project check on its own or joined with &&, without a pipe. Wait for a passing result. These count: $NAMES."
   fi
   verdict_stop_block "$HOOK_ID" "${CHAT:-$TRANSCRIPT_PATH}" "edit $LAST_EDIT" "Verify Before Completion: found $CODE_EDITS code edit(s) and no successful check result.$NEXT For hosted CI, start bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id> in the background from the edited worktree. Use the run ID for HEAD, not the PR number. Read the final result before claiming success."
 fi

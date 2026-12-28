@@ -8,7 +8,7 @@
 
 /// A file below `hooks/`, then its FNV-1a hash (`native::fnv1a`).
 pub const REVIEWED: &[(&str, u64)] = &[
-    ("checks/a-pr-is-not-ready.sh", 0xa7f4360f0303ec68),
+    ("checks/a-pr-is-not-ready.sh", 0xcf129be9d7064d0b),
     ("checks/always-on-watch-stop.sh", 0xb8be4a08b3046334),
     ("checks/async-human-comms-blocks.sh", 0x97d617c8bd4b0191),
     ("checks/background-suite-fail-fast.sh", 0x32a57a98b763af72),
@@ -34,7 +34,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/gh-pr-body-requires-docs.sh", 0x4dd346804df26a91),
     ("checks/gh-pr-body-requires-rationale.sh", 0x0a590ebd0b968f0a),
     ("checks/gh-pr-body-requires-validation.sh", 0xaf3d7e61f89cae63),
-    ("checks/gh-pr-skill-requires-evals.sh", 0xaac5718487a899c8),
+    ("checks/gh-pr-skill-requires-evals.sh", 0x31698dcd1e83e28c),
     ("checks/git-strip-agent-attribution.sh", 0x6da1c5fc791ec92e),
     ("checks/goal-contract-before-edit.sh", 0xae59e146d29f3697),
     ("checks/goal-judges-before-stop.sh", 0xcb674806d147a6c2),
@@ -57,7 +57,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/no-git-add-all.sh", 0xc69a44876c32a302),
     ("checks/no-home-crawl.sh", 0x8fd69e0b7791ebdc),
     ("checks/no-shell-xtrace.sh", 0x438baef4d764ca92),
-    ("checks/owner-review-pr-needs-ask.sh", 0xb0a3ebb6ef2d714e),
+    ("checks/owner-review-pr-needs-ask.sh", 0x5c724266a3d3e628),
     ("checks/owner-text-warnings.sh", 0x26df9b87679aed7e),
     ("checks/pending-internal-work-needs-ticket.sh", 0xf83ff80d975ee130),
     ("checks/perf-task-review.sh", 0xb8e84d8d1aec558a),
@@ -70,11 +70,11 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/selectors-pure.sh", 0xbae9a0994cd8d1c4),
     ("checks/skill-names-user-facing-verbs.sh", 0x42944e62e477cb9e),
     ("checks/skill-scoped-limits.sh", 0x8cc1db00387b3a24),
-    ("checks/start-refused-caught.sh", 0xfeb0e518d724b685),
+    ("checks/start-refused-caught.sh", 0xca3750a4b5aad998),
     ("checks/tasks-md-backend-guard.sh", 0x064e3d6589af68e2),
     ("checks/tasks-md-lint-on-edit.sh", 0xa4a6885862181f90),
     ("checks/tests-adapt-to-production.sh", 0x8f6ca567dc5fa302),
-    ("checks/verify-before-completion.sh", 0xbc19e0a6d53ef6b6),
+    ("checks/verify-before-completion.sh", 0x937ae43423c01a1e),
     ("lib/always-on-watch-stop.py", 0xa015cdd662d2213a),
     ("lib/background-launches.jq", 0xc8744ac9f2d5b0bd),
     ("lib/banned-items.py", 0x8625c46079c7b92e),
@@ -123,7 +123,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/test-suite.sh", 0x3e8669d415803f00),
     ("lib/transcript-rows.jq", 0xa7c096bcfc51b003),
     ("lib/verdict.sh", 0x97c3fbf677b5121a),
-    ("lib/verification-results.jq", 0xa56628b9e0775780),
+    ("lib/verification-results.jq", 0x866ba8a6d8e323d9),
     ("lib/work-machine-label.sh", 0x9fd916b56ab5057d),
 ];
 

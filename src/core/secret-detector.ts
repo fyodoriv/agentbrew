@@ -3,6 +3,7 @@
  * Warns when values look like hardcoded API tokens, keys, or credentials
  * that should use ${VAR} placeholders instead.
  */
+import { redactUrlCredentials } from "./redact-url.js";
 
 export interface SecretFinding {
   /** Which server or config section the secret was found in. */
@@ -11,8 +12,6 @@ export interface SecretFinding {
   field: string;
   /** Which pattern matched. */
   pattern: string;
-  /** Truncated preview of the value (never the full secret). */
-  preview: string;
 }
 
 interface SecretPattern {
@@ -58,12 +57,6 @@ export function literalSensitiveHeaders(headers: Record<string, string>): string
     .map(([name]) => name);
 }
 
-/** Truncate a secret value for safe display. */
-function truncateSecret(value: string): string {
-  if (value.length <= 12) return `${value.slice(0, 4)}****`;
-  return `${value.slice(0, 8)}...${value.slice(-4)}`;
-}
-
 /**
  * Scan a set of key-value pairs for values that look like resolved secrets.
  * Skips values that contain ${VAR} placeholders — those are intentional references.
@@ -78,7 +71,6 @@ function detectSecretsInRecord(record: Record<string, string>, location: string,
           location,
           field: `${fieldPrefix}${key}`,
           pattern: pattern.label,
-          preview: truncateSecret(value),
         });
         break; // one match per value is enough
       }
@@ -101,7 +93,6 @@ function detectSecretsInArgs(args: string[], location: string): SecretFinding[] 
           location,
           field: `args[${i}]`,
           pattern: pattern.label,
-          preview: truncateSecret(value),
         });
         break;
       }
@@ -123,7 +114,7 @@ function detectSecretInValue(value: string, location: string, field: string): Se
   if (!value || isPlaceholder(value)) return undefined;
   for (const pattern of SECRET_PATTERNS) {
     if (pattern.regex.test(value)) {
-      return { location, field, pattern: pattern.label, preview: truncateSecret(value) };
+      return { location, field, pattern: pattern.label };
     }
   }
   return undefined;
@@ -143,4 +134,54 @@ export function detectSecretsInServers(servers: McpServerLike[]): SecretFinding[
     if (server.headers) findings.push(...detectSecretsInRecord(server.headers, server.name, "headers."));
   }
   return findings;
+}
+
+/** A name that marks the value beside it as a secret. */
+const SECRET_NAME =
+  /token|secret|passw(?:or)?d|pwd$|api[-_]?key|auth|credential|cookie|private[-_]?key|access[-_]?key|(?:^|[-_])(?:key|pat|sig)$/i;
+const HIDDEN = "***";
+
+/** A value that is only a `${NAME}` reference, with or without a scheme word. */
+function isReference(value: string): boolean {
+  return /^(?:(?:Bearer|Basic|Token)\s+)?\$\{[^}]+\}$/i.test(value);
+}
+
+/** `value` without the parts that look secret. Safe to print. */
+function redactValue(value: string): string {
+  if (SECRET_PATTERNS.some(({ regex }) => regex.test(value))) return HIDDEN;
+  // `Name: value` (a header) or `NAME=value` (a flag or a variable).
+  const pair = /^(-*[A-Za-z_][\w.-]*)(:\s*(?!\/\/)|=)(.+)$/s.exec(value);
+  if (pair && SECRET_NAME.test(pair[1])) return isReference(pair[3]) ? value : `${pair[1]}${pair[2]}${HIDDEN}`;
+  return redactUrlCredentials(value)
+    .replace(/([?&;\s]([\w.-]+)=)([^&;#\s"']+)/g, (match, prefix: string, name: string, part: string) =>
+      SECRET_NAME.test(name) && !isReference(part) ? `${prefix}${HIDDEN}` : match,
+    )
+    .replace(/\b(Bearer|Basic)\s+(?!\$\{)[^\s"',*]+/g, `$1 ${HIDDEN}`);
+}
+
+/** Command arguments with each secret-looking value hidden, also the one after `--api-key`. */
+export function redactArgs(args: string[]): string[] {
+  let hideNext = false;
+  return args.map((arg) => {
+    // A secret can begin with "-", so only a flag-shaped word ends the wait.
+    const hidden = hideNext && !/^(?:--[A-Za-z][\w-]*(?:=.*)?|-[A-Za-z])$/.test(arg) && !isReference(arg);
+    hideNext = !hidden && /^--?[\w-]+$/.test(arg) && SECRET_NAME.test(arg);
+    return hidden ? HIDDEN : redactValue(arg);
+  });
+}
+
+/** Names of a server's fields that hold a literal secret. Never the values. */
+export function literalSecretFields({ args = [], env = {}, headers = {}, url = "" }: McpServerLike): string[] {
+  const shown = redactArgs(args);
+  const inRecord = (record: Record<string, string>, prefix: string): string[] =>
+    Object.entries(record)
+      .filter(([, value]) => value !== "" && !isReference(value))
+      .filter(([name, value]) => SECRET_NAME.test(name) || redactValue(value) !== value)
+      .map(([name]) => `${prefix}${name}`);
+  return [
+    ...args.flatMap((arg, index) => (shown[index] === arg ? [] : [`args[${index}]`])),
+    ...inRecord(env, "env."),
+    ...inRecord(headers, "headers."),
+    ...(redactValue(url) === url ? [] : ["url"]),
+  ];
 }

@@ -37,6 +37,8 @@ doc="$fixture/docs/guide.md"
 skill="$fixture/skills/demo/SKILL.md"
 
 # Links.
+run_case "Existing folder is silent" "$(edit "$doc" 'x' 'See [skills](../skills/).')" 0 "" "WARN"
+run_case "Missing folder warns" "$(edit "$doc" 'x' 'See [gone](../missing/).')" 0 "link target does not exist: ../missing/"
 run_case "Broken relative link warns" "$(edit "$doc" 'x' 'See [gone](missing.md).')" 0 "link target does not exist: missing.md"
 run_case "Valid relative link is silent" "$(edit "$doc" 'x' 'See [ok](exists.md).')" 0 "" "WARN"
 run_case "Link with valid anchor is silent" "$(edit "$doc" 'x' 'See [ok](exists.md#top).')" 0 "" "WARN"

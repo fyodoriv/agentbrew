@@ -11,10 +11,10 @@ import {
   rmdirSync,
   type Stats,
   unlinkSync,
-  writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { writeFreshOwner } from "../core/fresh-lock.js";
 import { redactUrlCredentials } from "../core/redact-url.js";
 
 export class SourceCheckoutLeaseRefusal extends Error {}
@@ -47,6 +47,8 @@ export const SOURCE_LEASE_RECOVERY_URL =
 
 const LEASE_WAIT_MS = 5_000;
 const LEASE_POLL_MS = 20;
+// An owner writes its record at once. Only an older lease without one was abandoned.
+const UNWRITTEN_LEASE_GRACE_MS = 60_000;
 const LEASE_ROOT = join(homedir(), ".cache", "agentbrew", "source-checkout-leases");
 /** Invocation-owned permission follows async calls. Expired inherited contexts cannot acquire again. */
 const checkoutScopes = new AsyncLocalStorage<CheckoutScope>();
@@ -132,10 +134,7 @@ function tryAcquire(target: PreparedTarget): HeldCheckout | undefined {
   }
   const inode = assertPrivateDirectory(target.lockPath).ino;
   const token = randomUUID();
-  writeFileSync(join(target.lockPath, "owner"), JSON.stringify({ token, pid: process.pid }), {
-    flag: "wx",
-    mode: 0o600,
-  });
+  writeFreshOwner(target.lockPath, JSON.stringify({ token, pid: process.pid }));
   return { ...target, inode, token, active: true, poisoned: false };
 }
 
@@ -208,6 +207,31 @@ function assertNoGitLocks(checkout: string): void {
   }
 }
 
+/** No owner record was ever written, so no Git work started under this lease. */
+function isUnwrittenLease(lockPath: string): boolean {
+  if (Date.now() - assertPrivateDirectory(lockPath).mtimeMs < UNWRITTEN_LEASE_GRACE_MS) return false;
+  const files = readdirSync(lockPath);
+  if (files.length === 0) return true;
+  if (files.length !== 1 || files[0] !== "owner") return false;
+  const owner = lstatSync(join(lockPath, "owner"));
+  return owner.isFile() && owner.size === 0;
+}
+
+function assertDeadOwnerLease(lockPath: string, actual: string, original: Stats): void {
+  const { pid, token } = readLeaseOwner(lockPath);
+  const status = ownerLiveness(pid);
+  if (status !== "dead") refusal(`lease owner PID ${pid} is ${status}`);
+  assertUnambiguousCheckoutPath(actual);
+  assertNoGitLocks(actual);
+  if (ownerLiveness(pid) !== "dead") refusal(`cannot verify that lease owner PID ${pid} is dead`);
+  const current = assertPrivateDirectory(lockPath);
+  const owner = readLeaseOwner(lockPath);
+  if (current.ino !== original.ino || current.dev !== original.dev || owner.token !== token || owner.pid !== pid)
+    refusal("lease identity changed");
+  const files = readdirSync(lockPath);
+  if (files.length !== 1 || files[0] !== "owner") refusal("lease contains unexpected files");
+}
+
 /** Explicit recovery only. The caller has checked for Git workers that can run without lock files. */
 export function releaseStaleSourceCheckout(leaseId: string, checkout: string): { lockPath: string; archived: string } {
   const [target] = prepareTargets([{ path: checkout }]);
@@ -229,18 +253,15 @@ export function releaseStaleSourceCheckout(leaseId: string, checkout: string): {
   const archived = `${lockPath}.released-${randomUUID()}`;
   try {
     const original = assertPrivateDirectory(lockPath);
-    const { pid, token } = readLeaseOwner(lockPath);
-    const status = ownerLiveness(pid);
-    if (status !== "dead") refusal(`lease owner PID ${pid} is ${status}`);
-    assertUnambiguousCheckoutPath(actual);
-    assertNoGitLocks(actual);
-    if (ownerLiveness(pid) !== "dead") refusal(`cannot verify that lease owner PID ${pid} is dead`);
-    const current = assertPrivateDirectory(lockPath);
-    const owner = readLeaseOwner(lockPath);
-    if (current.ino !== original.ino || current.dev !== original.dev || owner.token !== token || owner.pid !== pid)
-      refusal("lease identity changed");
-    const files = readdirSync(lockPath);
-    if (files.length !== 1 || files[0] !== "owner") refusal("lease contains unexpected files");
+    if (isUnwrittenLease(lockPath)) {
+      assertUnambiguousCheckoutPath(actual);
+      assertNoGitLocks(actual);
+      const current = assertPrivateDirectory(lockPath);
+      if (current.ino !== original.ino || current.dev !== original.dev || !isUnwrittenLease(lockPath))
+        refusal("lease identity changed");
+    } else {
+      assertDeadOwnerLease(lockPath, actual, original);
+    }
 
     // Move the directory as a unit. Its original name is now free for a new writer.
     renameSync(lockPath, archived);

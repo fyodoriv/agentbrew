@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
+import { buildEntry, leaveOutSecretServers } from "./agentfile-mutate.js";
 import { LOCAL_SKILL_DIRECTORY_ORIGIN } from "./agentfile-skill-directories.js";
 import { loadCatalog } from "./catalog/types.js";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
@@ -708,18 +709,6 @@ export function getStateSources(state: AgentBrewState): Source[] {
   return [...state.sources];
 }
 
-function serializeAgentfileMcpEntry(server: McpServer, catalogNames: ReadonlySet<string>): AgentfileMcpEntry {
-  if (catalogNames.has(server.name)) return server.name;
-
-  const entry: Exclude<AgentfileMcpEntry, string> = { name: server.name };
-  if (server.command) entry.command = server.command;
-  if (server.args.length > 0) entry.args = server.args;
-  if (Object.keys(server.env).length > 0) entry.env = server.env;
-  if (server.url) entry.url = server.url;
-  if (server.headers && Object.keys(server.headers).length > 0) entry.headers = server.headers;
-  return entry;
-}
-
 // ── Generate Agentfile from state ─────────────────────────────────────────────
 
 /** Generate an Agentfile YAML string from the current agentbrew state. */
@@ -773,13 +762,15 @@ export function generateAgentfile(): string | undefined {
   }
 
   // MCP servers
-  if (servers.length > 0) {
-    const catalogNames = new Set(catalog.mcp_servers.map((s) => s.name));
-    const mcpEntries = servers
-      .filter((server) => !(server.name === MEMORY_MANAGED_SERVER_NAME && server.source === MEMORY_MANAGED_SOURCE))
-      .map((server) => serializeAgentfileMcpEntry(server, catalogNames));
-    if (mcpEntries.length > 0) agentfile.mcp = mcpEntries;
-  }
+  // A catalog name alone means "the catalog's settings" to the next sync, so a
+  // server the person changed is written in full.
+  const { listed, notes } = leaveOutSecretServers(
+    state,
+    servers.filter(
+      (server) => !(server.name === MEMORY_MANAGED_SERVER_NAME && server.source === MEMORY_MANAGED_SOURCE),
+    ),
+  );
+  if (listed.length > 0) agentfile.mcp = listed.map(buildEntry);
 
   if (state.memory?.enabled) {
     agentfile.memory = { enabled: true };
@@ -810,8 +801,7 @@ export function generateAgentfile(): string | undefined {
     if (rulesContent) agentfile.rules = rulesContent;
   }
 
-  const header =
-    "# Agentfile — declarative agent configuration manifest\n# Commit this to git. Run `agentbrew sync` to deploy.\n\n";
+  const header = `# Agentfile — declarative agent configuration manifest\n# Commit this to git. Run \`agentbrew sync\` to deploy.\n${notes.map((note) => `# ${note}\n`).join("")}\n`;
   return header + yaml.dump(agentfile, { lineWidth: 120, quotingType: '"', forceQuotes: false });
 }
 

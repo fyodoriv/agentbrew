@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,6 +44,20 @@ describe("ensureAiderReadsRules", () => {
     expect(run({ dryRun: true }).status).toBe("manual");
     expect(run().status).toBe("manual");
     expect(readFileSync(configPath, "utf-8")).toBe(before);
+  });
+
+  // A write in place empties the file first, so a full disk would leave nothing.
+  it("writes a new file and moves it into place when it adds to a read: list", () => {
+    const before = "api-key: placeholder\nread:\n  - /kept.md\n";
+    writeFileSync(configPath, before, { mode: 0o600 });
+    const sameFile = join(dir, "same-file");
+    linkSync(configPath, sameFile);
+
+    expect(run().status).toBe("added");
+
+    expect(readFileSync(sameFile, "utf-8")).toBe(before);
+    expect(readFileSync(configPath, "utf-8")).toContain(rulesPath);
+    expect(statSync(configPath).mode & 0o777).toBe(0o600);
   });
 
   it("is a no-op when read: already lists the rules file, as a list or a ~ scalar", () => {

@@ -60,14 +60,14 @@ export function registerCoreCommands(program: Command): void {
         }
         const path = writeAgentfile(process.cwd(), content);
         console.log(`  ${ICON_SUCCESS} Agentfile written to ${path}`);
-        console.log(chalk.dim("  Commit this file to share your agent setup with your team.\n"));
+        console.log(chalk.dim("  Check it for secrets, then commit it to share your agent setup with your team.\n"));
         return;
       }
       const { init, initForce } = await import("../init.js");
       if (options.force) {
         await initForce({ skipInstall: options.skipInstall, skipSync: options.skipSync });
       } else {
-        await init({ skipInstall: options.skipInstall, skipSync: options.skipSync });
+        await init({ skipInstall: options.skipInstall, skipSync: options.skipSync, moveDamagedState: true });
       }
     });
 
@@ -151,6 +151,9 @@ export function registerCoreCommands(program: Command): void {
         removeFromProject(process.cwd(), name);
         return;
       }
+      // Before `remove` changes state: this command writes the Agentfile last.
+      const { assertAgentfileReadable } = await import("../agentfile-readable.js");
+      if (!options.dryRun) assertAgentfileReadable(globalAgentfileDir());
       const { remove } = await import("../remove.js");
       const { autoSync } = await import("../sync-runner.js");
       const removed = await remove(name, { dryRun: options.dryRun, yes: options.yes });
@@ -215,12 +218,12 @@ Examples:
 
   program
     .command("upgrade")
-    .description("Check for and install agentbrew CLI updates from npm")
-    .option("--check", "Only check for updates without installing")
+    .description("Check for a newer agentbrew release and name the command that installs it")
+    .option("--check", "Same as without it: upgrade only checks")
     .action(async (options: { check?: boolean }) => {
       const { upgrade } = await import("../upgrade.js");
       const result = await upgrade(options);
-      if (!result.upgraded && (result.updateAvailable || !result.latestVersion)) {
+      if (result.updateAvailable || !result.latestVersion) {
         process.exitCode = 1;
       }
     });

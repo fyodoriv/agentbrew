@@ -25,8 +25,8 @@ agentbrew sync --pull --dry-run  # preview what would change without applying
 To sync manual changes from one agent to all others, run `agentbrew import` first — it discovers MCP servers you added directly to agent configs and brings them into agentbrew state. Or run `agentbrew sync --discover` to see which servers exist in agent configs but not in agentbrew.
 
 ```bash
-agentbrew upgrade               # check for agentbrew CLI updates from npm
-agentbrew upgrade --check       # check only, don't install
+agentbrew upgrade               # compare with the newest GitHub release and name the command that gets it
+agentbrew upgrade --check       # the same: upgrade never installs by itself
 ```
 
 ## When agentbrew itself is updated

@@ -23,10 +23,10 @@ update and send fixes from." Options:
 - `~/agentbrew`
 - Another folder (let the person type a path)
 
-Then clone it, or update it if the folder already holds a clone:
+Then clone it. If the folder already holds a clone, run `git -C <DIR> pull --ff-only` instead:
 
 ```bash
-git clone https://github.com/fyodoriv/agentbrew.git <DIR>   # or: git -C <DIR> pull --ff-only
+git clone https://github.com/fyodoriv/agentbrew.git <DIR>
 ```
 
 If you install dotfiles too, use the dotfiles playbook instead: it installs
@@ -55,8 +55,8 @@ The backup holds each file and folder that the agent definitions
 content behind it. A
 restore moves what it replaces, files made after the backup included, into the
 backup folder; it does not delete them. Only your user can read the backup
-folders. It names each path it does not cover (an override such as
-`CLAUDE_CONFIG_DIR` can put one outside the home folder).
+folders. It also holds files that an override such as `CLAUDE_CONFIG_DIR` puts
+outside the home folder. It names each path it does not cover.
 
 If the plan lists a missing tool, help install it first, then show the plan
 again. For an old Node.js, the plan names the version it found and one
@@ -98,7 +98,8 @@ Ask these together, in one round:
 Map the answers to flags: No to 1 → `--no-recommended`, No to 2 →
 `--no-auto-repair`, No to 3 → `--no-shell-hook`, Yes to 4 →
 `--keep-claude-permissions` (it runs `agentbrew config set
-claudePermissions keep` before setup).
+claudePermissions keep` before setup). Yes to 2 → `--auto-repair`: without
+either flag, a saved answer stays.
 
 For question 5: No → `--no-telemetry`. Yes → after the install, run
 `agentbrew telemetry on` (it records the yes and prints the example and the
@@ -135,7 +136,8 @@ When dotfiles installs agentbrew, dotfiles' receipt holds the earlier "before".
 The script backs up, builds, links the `agentbrew` command, runs
 `agentbrew init`, heals with `agentbrew status --fix`, verifies with
 `agentbrew lint`, and ends with the doctor, `agentbrew status --ci`, which
-names the fix for any drift left. On a critical error it restores the backup by itself and
+names the fix for any drift left. A lint finding in the person's own files (a
+literal token, a long instructions file) only warns. On a critical error it restores the backup by itself and
 exits 1. Then tell the person what failed, that their settings are back, and
 offer to open an issue with the output.
 

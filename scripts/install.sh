@@ -13,6 +13,7 @@
 # Flags for `run` (the answers to the INSTALL.md questions):
 #   --no-recommended   Skip the recommended skills and MCP servers
 #   --no-auto-repair   Do not install the background repair job (every 30 min); saved as autoRepair off (default: on)
+#   --auto-repair      Install it, also after an earlier no. With neither flag, a saved answer stays
 #   --no-shell-hook    Do not add the project-detection line to your shell rc file
 #   --keep-claude-permissions
 #                      Keep Claude Code permission prompts on (config set claudePermissions keep)
@@ -44,7 +45,7 @@ LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
 say() { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
 
-usage() { sed -n '3,24p' "$0" | sed -E 's/^# ?//'; }
+usage() { sed -n '3,25p' "$0" | sed -E 's/^# ?//'; }
 
 node_major() { node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0; }
 
@@ -179,7 +180,7 @@ cmd_plan() {
   say "  You can also undo by hand any time: bash $REPO_DIR/scripts/install.sh restore"
   step "Your choices (the agent asks you these)"
   say "  - Install the recommended skills and MCP servers? (default yes)"
-  say "  - Install the background repair job? (default yes)"
+  say "  - Install the background repair job? (default yes; a saved answer stays)"
   say "  - Add the project-detection hook to your shell rc file? (default yes)"
   say "  - Keep Claude Code permission prompts on? (default no: prompts off)"
   say "  - Share anonymous performance numbers? Asked last, in your terminal, with an"
@@ -224,7 +225,7 @@ override_path() {
 }
 
 # All paths to back up, relative to $HOME. A path that an override moves out of
-# $HOME is printed as an absolute path: the backup cannot hold it.
+# $HOME is printed as an absolute path.
 backup_paths() {
   local rel moved home orca="Library/Application Support/orca"
   {
@@ -243,6 +244,8 @@ backup_paths() {
     esac
   done | awk '!seen[$0]++'
 }
+
+full_path() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$HOME" "$1" ;; esac; }
 
 # The path that a chain of links ends at. It can be a path with no file yet.
 link_end() {
@@ -272,8 +275,8 @@ holds_more_than_settings() {
 # copy of that file or folder too: one "kind number target" line in links.txt.
 backup_link_target() {
   local dir="$1" rel="$2" n="$3" target
-  if ! target="$(link_end "$HOME/$rel")"; then
-    printf '%s\n' "$HOME/$rel" >> "$dir/uncovered.txt"
+  if ! target="$(link_end "$(full_path "$rel")")"; then
+    printf '%s\n' "$(full_path "$rel")" >> "$dir/uncovered.txt"
   elif [ ! -e "$target" ]; then
     printf 'none\t%s\t%s\n' "$n" "$target" >> "$dir/links.txt"
   elif [ -d "$target" ] && holds_more_than_settings "$target"; then
@@ -307,7 +310,7 @@ restore_link_targets() {
 }
 
 do_backup() {
-  local id base dir rel plist existing=() all=() links=0 count=1
+  local id base dir rel plist existing=() all=() inside=() outside=() links=0 count=1
   # The backup holds settings that can have tokens: only the user may read it.
   mkdir -p "$BACKUP_ROOT" && chmod 700 "$BACKUP_ROOT" || return 1
   base="$(date +%Y%m%d-%H%M%S)"
@@ -324,8 +327,7 @@ do_backup() {
   # A list without the agent files would call a partial backup a full one.
   [ -n "$(agent_paths)" ] || return 1
   for rel in "${all[@]}"; do
-    case "$rel" in /*) printf '%s\n' "$rel" >> "$dir/uncovered.txt"; continue ;; esac
-    if [ -e "$HOME/$rel" ] || [ -L "$HOME/$rel" ]; then existing+=("$rel"); else printf '%s\n' "$rel" >> "$dir/absent.txt"; fi
+    if [ -e "$(full_path "$rel")" ] || [ -L "$(full_path "$rel")" ]; then existing+=("$rel"); else printf '%s\n' "$rel" >> "$dir/absent.txt"; fi
   done
   if [ -d "$LAUNCH_AGENTS_DIR" ]; then
     : > "$dir/launchagents.txt"
@@ -338,20 +340,28 @@ do_backup() {
   mkdir -p "$dir/targets" || return 1
   for rel in ${existing[@]+"${existing[@]}"}; do
     # The launcher is a link to a build, not to a setting.
-    [ -L "$HOME/$rel" ] && [ "$rel" != .local/bin/agentbrew ] || continue
+    [ -L "$(full_path "$rel")" ] && [ "$rel" != .local/bin/agentbrew ] || continue
     links=$((links + 1))
     backup_link_target "$dir" "$rel" "$links" || return 1
   done
-  if [ "${#existing[@]}" -gt 0 ]; then
-    (cd "$HOME" && tar -czf "$dir/files.tar.gz" "${existing[@]}") || return 1
+  # Paths outside $HOME go into a second archive that keeps them absolute (-P).
+  for rel in ${existing[@]+"${existing[@]}"}; do
+    case "$rel" in /*) outside+=("$rel") ;; *) inside+=("$rel") ;; esac
+  done
+  if [ "${#inside[@]}" -gt 0 ]; then
+    (cd "$HOME" && tar -czf "$dir/files.tar.gz" "${inside[@]}") || return 1
   else
     tar -czf "$dir/files.tar.gz" -T /dev/null || return 1
+  fi
+  if [ "${#outside[@]}" -gt 0 ]; then
+    tar -cPzf "$dir/outside.tar.gz" "${outside[@]}" || return 1
   fi
   printf '%s\n' "${existing[@]+"${existing[@]}"}" > "$dir/present.txt"
   printf 'created=%s\nrepo=%s\n' "$id" "$REPO_DIR" > "$dir/manifest.txt"
   BACKUP_ID="$id"
   say "  ✓ Backed up ${#existing[@]} item(s) to $dir"
-  name_uncovered "$dir"
+  # A path outside the backup is named, not a failure: only a restore depends on it.
+  name_uncovered "$dir" || :
 }
 
 # Name each path the backup does not hold. Fails when there is one.
@@ -362,10 +372,14 @@ name_uncovered() {
   return 1
 }
 
-# Move $HOME/$1 into folder $2: a restore must not destroy what was made after the backup.
+# Move path $1 (relative to $HOME, or absolute) into folder $2: a restore must
+# not destroy what was made after the backup.
 set_aside() {
-  [ -e "$HOME/$1" ] || [ -L "$HOME/$1" ] || return 0
-  mkdir -p "$2/$(dirname "$1")" && mv "$HOME/$1" "$2/$1"
+  local src dest="$2/$1"
+  case "$1" in /*) dest="$2/outside-home$1" ;; esac
+  src="$(full_path "$1")"
+  [ -e "$src" ] || [ -L "$src" ] || return 0
+  mkdir -p "$(dirname "$dest")" && mv "$src" "$dest"
 }
 
 # The account's home folder from the user directory. On macOS this lookup goes
@@ -425,6 +439,7 @@ do_restore() {
   # -P: a parent folder can be a link (~/.claude in a dotfiles repo). Without it
   # tar refuses to write through the link, after the files are already removed.
   (cd "$HOME" && tar ${exclude[@]+"${exclude[@]}"} -xPzf "$dir/files.tar.gz") || return 1
+  if [ -f "$dir/outside.tar.gz" ]; then tar -xPzf "$dir/outside.tar.gz" || return 1; fi
   restore_link_targets "$dir" "$aside" || return 1
   say "  ✓ Restored your settings from backup $id"
   [ ! -d "$aside" ] || say "  - What the restore replaced, new files included, was moved to $aside"
@@ -553,11 +568,12 @@ critical() {
 }
 
 cmd_run() {
-  local yes=0 recommended=1 auto_repair=1 shell_hook=1 keep_perms=0 telemetry=1 init_args=()
+  local yes=0 recommended=1 auto_repair="" shell_hook=1 keep_perms=0 telemetry=1 init_args=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --yes) yes=1 ;;
       --no-recommended) recommended=0 ;;
+      --auto-repair) auto_repair=1 ;;
       --no-auto-repair) auto_repair=0 ;;
       --no-shell-hook) shell_hook=0 ;;
       --keep-claude-permissions) keep_perms=1 ;;
@@ -602,17 +618,24 @@ cmd_run() {
 
   step "5/7 Set up your agents"
   [ "$recommended" -eq 1 ] || init_args+=(--skip-install)
-  [ "$auto_repair" -eq 1 ] || export AGENTBREW_NO_AUTO_SYNC=1
+  [ "$auto_repair" != 0 ] || export AGENTBREW_NO_AUTO_SYNC=1
   [ "$shell_hook" -eq 1 ] || export AGENTBREW_NO_SHELL_HOOK=1
   if [ "$keep_perms" -eq 1 ]; then
     # Through the CLI, by the path the installer already uses: it validates and owns every setting.
     "$AGENTBREW_CMD" config set claudePermissions keep || critical "saving claudePermissions keep"
     say "  ✓ Claude Code permission prompts stay on (agentbrew config set claudePermissions keep)"
   fi
-  # Save the repair-job answer before init, so init and every later run honor it (a yes undoes an earlier no).
-  local repair_answer=on
-  [ "$auto_repair" -eq 1 ] || repair_answer=off
-  "$AGENTBREW_CMD" config set autoRepair "$repair_answer" || say "  ! Could not save it; run: agentbrew config set autoRepair $repair_answer"
+  # Save the repair-job answer before init, so init and every later run honor it.
+  # With no flag there is no answer: a saved one stays, and the first install saves on.
+  local repair_answer=on saved_repair=""
+  [ "$auto_repair" != 0 ] || repair_answer=off
+  [ -n "$auto_repair" ] ||
+    saved_repair="$(sed -n 's/^autoRepair: *//p' "$HOME/.config/agentbrew/state.yaml" 2>/dev/null | tr -d "\"'")"
+  if [ -n "$saved_repair" ]; then
+    say "  - Background repair: your saved answer ($saved_repair) stays. Change it: --auto-repair or --no-auto-repair"
+  else
+    "$AGENTBREW_CMD" config set autoRepair "$repair_answer" || say "  ! Could not save it; run: agentbrew config set autoRepair $repair_answer"
+  fi
   AGENTBREW_NO_AUTO_INIT=1 "$AGENTBREW_CMD" init ${init_args[@]+"${init_args[@]}"} || critical "agent setup (agentbrew init)"
 
   step "6/7 Heal"
@@ -621,7 +644,7 @@ cmd_run() {
   fi
 
   step "7/7 Verify"
-  "$AGENTBREW_CMD" lint || critical "verification (agentbrew lint)"
+  "$AGENTBREW_CMD" lint --own-content-warns || critical "verification (agentbrew lint)"
   # The install event: how long the install took to reach a clean status check. The
   # clean check is this run, so no second status run is needed. Seconds, as the receipt counts them.
   local status_clean=1 clean_at_s

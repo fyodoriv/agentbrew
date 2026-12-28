@@ -560,7 +560,7 @@ describe("generateAgentfile", () => {
     mockRequireState.mockReturnValue({
       mcpServers: [
         { name: "context7", command: "npx", args: ["-y", "@upstash/context7-mcp@latest"], env: {}, source: "catalog" },
-        { name: "my-custom", command: "node", args: ["./server.js"], env: { KEY: "val" }, source: "user" },
+        { name: "my-custom", command: "node", args: ["./server.js"], env: { LABEL: "val" }, source: "user" },
       ],
       sources: [{ url: "vercel-labs/skills", type: "github", skillsInstalled: [], availableItems: [], addedAt: "" }],
       agents: [],
@@ -624,6 +624,49 @@ describe("generateAgentfile", () => {
     expect(parsed.modelOverrides).toEqual({ codex: "gpt-5.1-codex" });
   });
 
+  it("keeps a person's settings for a server with a catalog name (#3095)", () => {
+    const own = [
+      {
+        name: "context7",
+        command: "npx",
+        args: ["-y", "@upstash/context7-mcp@latest", "--flag", "mine"],
+        env: {} as Record<string, string>,
+      },
+      { name: "playwright", command: "npx", args: ["-y", "@anthropic/mcp-playwright"], env: { DEBUG: "1" } },
+    ].map((server) => ({ ...server, source: "discovered" }));
+    mockRequireState.mockReturnValue({ mcpServers: own, sources: [], agents: [], catalogVersion: "0.1.0" });
+
+    const resolved = resolveAgentfileMcp(parseAgentfile(generateAgentfile() ?? ""));
+
+    expect(resolved.map(({ name, command, args, env }) => ({ name, command, args, env }))).toEqual(
+      own.map(({ source: _source, ...server }) => server),
+    );
+  });
+
+  it("leaves a server with a literal secret out and names its fields (#3095)", () => {
+    const token = ["made", "up", "value"].join("-");
+    const server = { name: "my-api", command: "node", args: ["s.js"], env: { API_TOKEN: token }, source: "user" };
+    const plain = { name: "my-tool", command: "node", args: ["t.js"], env: {}, source: "user" };
+    mockRequireState.mockReturnValue({
+      mcpServers: [server, plain],
+      sources: [],
+      agents: [],
+      catalogVersion: "0.1.0",
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const content = generateAgentfile() ?? "";
+
+    expect(resolveAgentfileMcp(parseAgentfile(content)).map((s) => s.name)).toEqual(["my-tool"]);
+    expect(content).toContain('# MCP server "my-api" is not listed: literal secret in env.API_TOKEN.');
+    const printed = warn.mock.calls.flat().join("\n");
+    expect(printed).toContain("env.API_TOKEN");
+    expect(`${content}${printed}`).not.toContain(token);
+    expect(server.source).toBe("discovered");
+    expect(plain.source).toBe("user");
+    warn.mockRestore();
+  });
+
   it("returns undefined when state has no data", () => {
     mockRequireState.mockReturnValue(undefined);
     expect(generateAgentfile()).toBeUndefined();
@@ -657,6 +700,23 @@ describe("applyAgentfile", () => {
     expect(result).toBeUndefined();
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("not initialized"));
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("agentbrew init"));
+  });
+
+  it("keeps a saved server that left the catalog and says so, also when quiet (#3095)", () => {
+    writeFileSync(join(tmpDir, "Agentfile"), "mcp:\n  - gone-server\n  - context7\n");
+    const gone = { name: "gone-server", command: "npx", args: ["gone"], env: {}, source: "agentfile" };
+    const old = { name: "old-server", command: "npx", args: ["old"], env: {}, source: "agentfile" };
+    const state = { agents: [], sources: [], mcpServers: [gone, old], catalogVersion: "0.1.0" };
+    mockLoadState.mockReturnValue(state);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = applyAgentfile(tmpDir, { quiet: true, authoritative: true });
+
+    expect(result?.serversRemoved).toEqual(["old-server"]);
+    expect(state.mcpServers.map((s) => s.name)).toEqual(["gone-server", "context7"]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("agentbrew remove gone-server"));
+    warn.mockRestore();
   });
 
   it("adds MCP servers from Agentfile to state", () => {

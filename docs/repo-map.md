@@ -170,6 +170,7 @@ under the lock file `manifest.json.agentbrew.lock`. A removal stays removed.
 When both runs wrote one file, the hash that matches the file wins. The kernel
 frees the lock when a process dies. A save that finds the lock busy waits twice,
 then reports an error and writes nothing. With no lock tool the save still runs.
+A damaged manifest stops the save with a `ConfigError` and stays unchanged.
 
 ### On-demand MCP servers
 

@@ -80,7 +80,7 @@ It needs `summary.skills` (3 or more), `summary.repeats_per_case` (3 or more), `
 and a `grader` object with `agreement_pct` (85 or more), `labels` (30 or more) and `labels_by: "person"`.
 Today's `npm run eval:skills` record has no such fields yet (#2706, #2707), so S28 is not green.
 
-The goal lines (a gain of 10 points or more on 60 cases, stop under 5) are a choice that the owner still has to confirm.
+The owner confirmed the goal lines on 26 December 2026: a gain of 10 points or more on 60 cases, stop under 5.
 The stop lines in [`docs/VISION.md`](../docs/VISION.md) stay as they are.
 
 ## The S05 review rule

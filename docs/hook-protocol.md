@@ -461,7 +461,11 @@ A hook that reads the session file reads only rows of the type `user` and
 Use Bash parameter expansion for startup paths and `read_hook_stdin` for
 the JSON payload. This saves external launches on hosts with slow process
 startup. Run jq filters through `hook_jq` in `stdin-json.sh`. It uses
-`DOTFILES_JQ` when set and looks on PATH otherwise.
+an executable `DOTFILES_JQ` when set and looks on PATH otherwise.
+If neither is available after endpoint setup, the library prints installation
+instructions to stderr. It reads the top-level event name with `hook_python`
+only on this error path. It exits 2 for `PreToolUse` or an unreadable event.
+Other events, including `Stop` and `UserPromptSubmit`, exit 0 with the same hint.
 `npm run lint:security` checks production hook scripts for bare jq calls.
 Run Python helpers through `hook_python` in `stdin-json.sh`.
 It uses an explicit `HOOK_PYTHON` override first, then an installed macOS
@@ -1295,6 +1299,10 @@ argument. It ignores image names in commit messages and PR descriptions,
 including examples in heredoc bodies. It still checks later `git add` commands.
 Use a quoted delimiter such as `<<'BODY'` for literal text. With an unquoted
 delimiter, the hook also checks simple command substitutions in the body.
+
+The staging and commit-flag guards also treat stored heredoc text as data: text
+for `cat`, a commit message read from standard input, or a message built with
+`$(cat <<'BODY' …)`. They still check text that can reach a shell.
 
 For directories and whole-tree adds, the hook uses `git ls-files` to check
 modified and untracked paths without changing the index. It skips deletions,

@@ -277,6 +277,17 @@ describe("uninstallShellHook", () => {
     expect(cleaned).not.toContain("shell-hook.fish");
   });
 
+  it("keeps and names the shell-hook lines of other tools", () => {
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockReturnValue(
+      '# agentbrew shell hook\nsource "/home/user/.config/agentbrew/shell-hook.sh"\nsource "/opt/other/shell-hook.sh"\n',
+    );
+    uninstallShellHook();
+    const written = mockWriteFileSync.mock.calls.find((c) => String(c[0]).includes(".zshrc"));
+    expect(written?.[1]).toBe('source "/opt/other/shell-hook.sh"\n');
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("/opt/other/shell-hook.sh"));
+  });
+
   it("does not rewrite rc file when guard is absent", () => {
     mockExistsSync.mockImplementation((p) => {
       const path = String(p);

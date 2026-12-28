@@ -87,6 +87,23 @@ describe("continuous source sync", () => {
     expect(fixture.run.mock.calls.filter(([bin]) => bin === "osascript")).toHaveLength(0);
   });
 
+  it("gives a sync more time than its single steps take (#3051)", async () => {
+    change(join(process.env.HOME!, ".config/agentbrew/shared-rules.md"));
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(syncRuns()[0]![2].timeout).toBeGreaterThanOrEqual(600_000);
+  });
+
+  it("keeps watching a damaged manifest and syncs after its repair (#3051)", async () => {
+    const config = join(process.env.HOME!, ".config/agentbrew");
+    mkdirSync(join(config, "commands"), { recursive: true });
+    for (const stored of ["{broken", '{"hashes":{}}']) {
+      writeFileSync(join(config, "manifest.json"), stored);
+      change(join(config, "commands/mine.md"));
+      await vi.advanceTimersByTimeAsync(2500);
+    }
+    expect(syncRuns()).toHaveLength(2);
+  });
+
   it("does not sync again when sync writes its bookkeeping", async () => {
     change(join(process.env.HOME!, ".config/agentbrew/shared-rules.md"));
     await vi.advanceTimersByTimeAsync(2500);
@@ -95,6 +112,7 @@ describe("continuous source sync", () => {
       "manifest.json",
       "state.yaml",
       "state.yaml.bak",
+      "state.yaml.agentbrew.lock",
       "repair-log.json",
       "memory-packs/fixture.json",
     ]) {

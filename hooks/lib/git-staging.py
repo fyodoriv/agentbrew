@@ -22,6 +22,39 @@ COMMIT_VALUES = {
 }
 
 
+# A commit message or PR body built from a quoted heredoc is text, not commands.
+MESSAGE_HEREDOC = re.compile(
+    r"""((?:-[a-zA-Z]*m|--message|--body)(?:[ \t]+|=))"\$\(cat <<[ \t]*(['"])(\w[\w.-]*)\2\n"""
+    r"""(?:(?!\3\n).*\n)*?\3\n[ \t]*\)\""""
+)
+PIPE_TO_SHELL = re.compile(r"\|&?\s*(?:\S*/)?(?:env\s+)?(?:ba|z|da|k)?sh\b")
+
+
+def takes_data(words):
+    """True when a command only stores its heredoc: cat, or a commit message."""
+    while words and re.match(r"[a-zA-Z_][a-zA-Z_0-9]*=", words[0]):
+        words = words[1:]
+    if words[:1] == ["cat"]:
+        return True
+    reads_message = re.search(r" (?:-F ?|--file[= ])-(?: |$)", " ".join(words))
+    return words[:1] == ["git"] and "commit" in words and reads_message is not None
+
+
+def data_end(source, pos, pending):
+    """Position after the bodies when each one is inert text, else None."""
+    for tabs, delimiter, expands, data in pending:
+        end = body_end(tabs, delimiter).search(source, pos)
+        if not data or not end or (expands and re.search(r"\$\(|`", source[pos:end.start()])):
+            return None
+        pos = end.end()
+    return pos
+
+
+def body_end(tabs, delimiter):
+    prefix = r"^\t*" if tabs else "^"
+    return re.compile(prefix + re.escape(delimiter) + "\n", re.M)
+
+
 def overrides_hooks(config):
     return config.partition("=")[0].strip().lower() == "core.hookspath"
 
@@ -233,27 +266,37 @@ def blocked_image(cwd, args):
     return next((path for path in files if screenshot(path)), None)
 
 
-def segments(source, skip_heredocs):
+def segments(source, skip_heredocs, skip_data=False):
     pending = []
     start = pos = 0
+    # A pipe or a group on the line may hand a heredoc to another program.
+    shared = False
+    piped = skip_data and PIPE_TO_SHELL.search(source) is not None
     while True:
         match = SHELL.search(source, pos)
         if not match:
             return
         pos = match.end()
-        if skip_heredocs and match["delimiter"] is not None:
+        if (skip_heredocs or skip_data) and match["delimiter"] is not None:
             delimiter = shlex.split(match["delimiter"])[0]
-            pending.append((match["tabs"], delimiter, delimiter == match["delimiter"]))
+            data = takes_data(source[start:match.start()].split())
+            pending.append((match["tabs"], delimiter, delimiter == match["delimiter"], data))
         if match["end"] is None:
             continue
         yield source[start:match.start()].replace("\\\n", "")
         # Bodies start after the entire command line, in redirection order.
         # Resume scanning past each delimiter so quotes in data cannot
         # consume a later command. Leave unmatched markers alone.
-        if match["end"] == "\n" and pending:
-            for tabs, delimiter, expands in pending:
-                prefix = r"^\t*" if tabs else "^"
-                end = re.compile(prefix + re.escape(delimiter) + "\n", re.M).search(source, pos)
+        shared |= match["end"] in ("|", "(", ")")
+        if match["end"] == "\n" and skip_data:
+            if pending and not shared and not piped:
+                after = data_end(source, pos, pending)
+                pos = pos if after is None else after
+            pending.clear()
+            shared = False
+        elif match["end"] == "\n" and pending:
+            for tabs, delimiter, expands, _ in pending:
+                end = body_end(tabs, delimiter).search(source, pos)
                 if not end:
                     break
                 # An unquoted delimiter still permits command substitution.
@@ -267,7 +310,10 @@ def segments(source, skip_heredocs):
 
 
 def inspect_shell(source, cwd, mode):
-    for segment in segments(source + "\n", mode in ("--screenshots", "--force-push", "--commit-messages")):
+    skip_all = mode in ("--screenshots", "--force-push", "--commit-messages")
+    if not skip_all:
+        source = MESSAGE_HEREDOC.sub(r'\1"message"', source)
+    for segment in segments(source + "\n", skip_all, not skip_all):
         if "git" not in segment:
             continue
         lexer = shlex.shlex(segment, posix=True, punctuation_chars="<>")

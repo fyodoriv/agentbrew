@@ -7,6 +7,8 @@ import { addMcpServer, removeMcpServer } from "./mcp-sync-commands.js";
 
 vi.mock("./mcp-sync.js", () => ({
   getMcpTargetAgents: vi.fn().mockReturnValue([]),
+  getNativeHttpTargetAgents: vi.fn().mockReturnValue([]),
+  requiresNativeHttpTransport: vi.fn((server: { url?: string }) => server.url?.startsWith("https:") === true),
   syncMcpServers: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -364,5 +366,64 @@ describe("removeMcpServer — bridge to mcpm", () => {
     expect(ctx.stateManager.require()?.mcpServers).toHaveLength(0);
     const allLogs = [...logSpy.mock.calls, ...errorSpy.mock.calls].flat().join(" ");
     expect(allLogs).not.toContain("Removed mcpm client configs from");
+  });
+});
+
+describe("removeMcpServer — remote server in intersection clients", () => {
+  it("removes the entry agentbrew wrote and keeps, and names, one with another URL", async () => {
+    const { getNativeHttpTargetAgents } = await import("./mcp-sync.js");
+    const { getAdapter } = await import("../mcp/adapters.js");
+    const url = "https://mcp.example.com/mcp";
+    const entries: Record<string, Record<string, { url: string }>> = {
+      "/tmp/claude.json": { remote: { url } },
+      "/tmp/gemini.json": { remote: { url: "https://other.example.com/mcp" } },
+    };
+    const removeServer = vi.fn((_path: string) => true);
+    vi.mocked(getAdapter).mockReturnValue({
+      readEntries: (path: string) => entries[path],
+      removeServer,
+    } as never);
+    vi.mocked(getNativeHttpTargetAgents).mockReturnValueOnce([
+      { name: "claude-code", detected: true, mcpConfig: "/tmp/claude.json" },
+      { name: "gemini-cli", detected: true, mcpConfig: "/tmp/gemini.json" },
+    ] as never);
+    const ctx = createTestContext(
+      makeState({ mcpServers: [{ name: "remote", command: "", args: [], env: {}, url, source: "user" }] }),
+    );
+    const warnSpy = vi.spyOn(ctx.logger, "warn");
+
+    await removeMcpServer("remote", ctx);
+
+    expect(removeServer.mock.calls.map(([path]) => path)).toEqual(["/tmp/claude.json"]);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("gemini-cli — kept 'remote'"));
+  });
+
+  it("keeps a direct server's same-name entry that the user wrote", async () => {
+    const { getNativeHttpTargetAgents } = await import("./mcp-sync.js");
+    const { getAdapter } = await import("../mcp/adapters.js");
+    const desired = { command: "npx", args: ["-y", "tool"], env: { TOKEN: "${TOKEN}" } };
+    const entries: Record<string, Record<string, Record<string, unknown>>> = {
+      "/tmp/claude.json": { tool: desired },
+      "/tmp/gemini.json": { tool: { command: "my-own-tool" } },
+    };
+    const removeServer = vi.fn((_path: string) => true);
+    vi.mocked(getAdapter).mockReturnValue({
+      readEntries: (path: string) => entries[path],
+      toEntry: () => desired,
+      removeServer,
+    } as never);
+    vi.mocked(getNativeHttpTargetAgents).mockReturnValue([
+      { name: "claude-code", detected: true, mcpConfig: "/tmp/claude.json" },
+      { name: "gemini-cli", detected: true, mcpConfig: "/tmp/gemini.json" },
+    ] as never);
+    const server = { name: "tool", command: "npx", args: ["-y", "tool"], env: { TOKEN: "${TOKEN}" }, source: "user" };
+    const ctx = createTestContext(makeState({ mcpServers: [server] }));
+    const warnSpy = vi.spyOn(ctx.logger, "warn");
+
+    await removeMcpServer("tool", ctx);
+
+    vi.mocked(getNativeHttpTargetAgents).mockReturnValue([]);
+    expect(removeServer.mock.calls.map(([path]) => path)).toEqual(["/tmp/claude.json"]);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("gemini-cli — kept 'tool'"));
   });
 });

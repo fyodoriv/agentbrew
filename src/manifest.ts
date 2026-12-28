@@ -4,7 +4,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { sync as writeFileSync } from "write-file-atomic";
-import { withCodexConfigLock } from "./core/codex-config-lock.js";
+import { withConfigLock } from "./core/codex-config-lock.js";
+import { ConfigError } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
 import type { CodexHeaderReceipts } from "./types.js";
 
@@ -60,6 +61,8 @@ export interface Manifest {
    *  never makes reachable does not cost every sync its mcpm spawns (#580).
    *  See `src/mcp/mcpm-bridge-fingerprint.ts`. */
   mcpmBridgeFingerprint?: string;
+  /** Servers whose last mcpm setup failed; `status` names them. */
+  mcpmBridgeFailed?: { server: string; clients: string[] }[];
 }
 
 export function contentHash(content: string): string {
@@ -84,19 +87,62 @@ export function isUserModified(filePath: string, manifest: Manifest): boolean {
   }
 }
 
+/**
+ * Read the manifest. A missing file is empty. A damaged one throws: read as
+ * empty it would be saved over, and every deployed file would then count as
+ * the person's own and stop updating.
+ */
 export function loadManifest(): Manifest {
   const manifest = readStoredManifest() ?? { hashes: {} };
   lastSeen.set(manifest, structuredClone(manifest));
   return manifest;
 }
 
+/** The manifest on disk now; undefined when there is none, ConfigError when it is damaged. */
 function readStoredManifest(): Manifest | undefined {
   if (!existsSync(MANIFEST_PATH)) return undefined;
+  let parsed: unknown;
   try {
-    return JSON.parse(readFileSync(MANIFEST_PATH, "utf-8")) as Manifest;
+    parsed = JSON.parse(readFileSync(MANIFEST_PATH, "utf-8"));
+  } catch (cause) {
+    throw damagedManifest(cause);
+  }
+  if (!isRecord(parsed)) throw damagedManifest();
+  const { hashes = {} } = parsed;
+  if (!isRecord(hashes) || !Object.values(hashes).every((hash) => typeof hash === "string")) throw damagedManifest();
+  return { ...parsed, hashes: hashes as Record<string, string> };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function damagedManifest(cause?: unknown): ConfigError {
+  return new ConfigError(
+    MANIFEST_PATH,
+    "not a valid manifest, so agentbrew stopped and left it unchanged. Restore it from a backup, or move it aside: agentbrew then keeps deployed files that differ from its own as yours.",
+    { cause },
+  );
+}
+
+/**
+ * Put one written file's hash on disk at once. A sync that is stopped before
+ * its final save must not leave its own files looking like the person's edits.
+ */
+export function recordWrittenFile(path: string, hash: string, manifest: Manifest): void {
+  manifest.hashes[path] = hash;
+  try {
+    mkdirSync(dirname(MANIFEST_PATH), { recursive: true });
+    withManifestLock(() => {
+      const stored = readStoredManifest() ?? { hashes: {} };
+      stored.hashes[path] = hash;
+      writeStoredManifest(stored);
+    });
+    // Now saved, so a later removal in this run counts as one.
+    const base = lastSeen.get(manifest);
+    if (base) base.hashes[path] = hash;
   } catch (e) {
-    logSkipped("manifest/parse", e);
-    return undefined;
+    logSkipped("manifest/record", e);
   }
 }
 
@@ -109,14 +155,19 @@ export function saveManifest(manifest: Manifest): void {
     mkdirSync(dirname(MANIFEST_PATH), { recursive: true });
     withManifestLock(() => {
       const base = lastSeen.get(manifest);
-      const stored = base && readStoredManifest();
-      const next = stored ? joinManifests(base, manifest, stored) : manifest;
-      writeFileSync(MANIFEST_PATH, `${JSON.stringify(next, null, 2)}\n`, { encoding: "utf-8", mode: 0o600 });
+      // Read for every save: a damaged file is never saved over.
+      const stored = readStoredManifest();
+      writeStoredManifest(base && stored ? joinManifests(base, manifest, stored) : manifest);
     });
     lastSeen.set(manifest, structuredClone(manifest));
   } catch (e) {
+    if (e instanceof ConfigError) throw e;
     logSkipped("manifest/save", e);
   }
+}
+
+function writeStoredManifest(manifest: Manifest): void {
+  writeFileSync(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, { encoding: "utf-8", mode: 0o600 });
 }
 
 /**
@@ -128,10 +179,11 @@ export function saveManifest(manifest: Manifest): void {
 function withManifestLock(update: () => void, waits = 2): void {
   let entered = false;
   try {
-    withCodexConfigLock(MANIFEST_PATH, () => {
+    const locked = () => {
       entered = true;
       update();
-    });
+    };
+    withConfigLock(MANIFEST_PATH, locked, "deploy records", 3000);
   } catch (e) {
     if (entered) throw e;
     if (e instanceof Error && e.cause === "busy") {
@@ -191,12 +243,17 @@ function dropIfEmptied<T>(joined: T, size: number, mine: unknown, theirs: unknow
   return size === 0 && (mine === undefined || theirs === undefined) ? undefined : joined;
 }
 
+function isNameList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
 /** A value this run left alone keeps the stored one; so a removal stays removed.
  *  Lists of names are sets: apply what this run added and took out. */
 function joinValue(base: unknown, mine: unknown, theirs: unknown): unknown {
   if (isDeepStrictEqual(mine, base)) return theirs;
   const sides = [mine, theirs];
-  if (!sides.some(Array.isArray) || !sides.every((side) => side === undefined || Array.isArray(side))) return mine;
+  // A list of records, such as mcpmBridgeFailed, is one run's whole result.
+  if (!sides.some(isNameList) || !sides.every((side) => side === undefined || isNameList(side))) return mine;
   const [own, other] = [mine ?? [], theirs ?? []] as unknown[][];
   const was: unknown[] = Array.isArray(base) ? base : [];
   const removed = new Set(was.filter((item) => !own.includes(item)));
@@ -216,10 +273,6 @@ function joinHash(path: string, base: unknown, mine: unknown, theirs: unknown): 
     }
   }
   return joinValue(base, mine, theirs);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -246,7 +299,7 @@ export function writeIfChanged(path: string, content: string, manifest?: Manifes
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content, "utf-8");
 
-  if (manifest) manifest.hashes[path] = hash;
+  if (manifest) recordWrittenFile(path, hash, manifest);
   return true;
 }
 

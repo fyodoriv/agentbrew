@@ -3,6 +3,7 @@ import { generateAgentfile, globalAgentfileDir, writeAgentfile } from "./agentfi
 import { findAgentfilePath } from "./agentfile-mutate.js";
 import { detectAgents, discoverAllSkills } from "./agents.js";
 import { install } from "./catalog/install.js";
+import { checkHookPrerequisites } from "./core/agent-runtime.js";
 import { fetchSources } from "./fetch-sources.js";
 import { discoverMcpServers } from "./mcp/mcp.js";
 import { autoRepairOptedOut } from "./settings.js";
@@ -74,6 +75,7 @@ const STATE_KEYS_ON_INIT: Record<keyof AgentBrewState, "rebuild" | "keep"> = {
 };
 
 function detectAndSave(previousState?: AgentBrewState): InitResult | undefined {
+  checkHookPrerequisites();
   const agents = detectAgents();
   const detectedAgents = agents.filter((a) => a.detected);
 

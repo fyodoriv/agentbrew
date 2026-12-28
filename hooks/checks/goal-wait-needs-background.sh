@@ -152,8 +152,19 @@ seen=""
 total=0
 [ -f "$COUNTER" ] && read -r blocks seen total previous_goal <"$COUNTER" 2>/dev/null || true
 case "$blocks" in "" | *[!0-9]*) blocks=0 ;; esac
-case "$seen" in "") seen="$LAUNCHED" ;; *[!0-9]*) seen=0 ;; esac
 case "$total" in "" | *[!0-9]*) total="$blocks" ;; esac
+# Migrate once, even when this Stop allows. Otherwise every later launch
+# looks like it was already seen, including launches between two Stops.
+case "$seen" in
+  "")
+    seen="$LAUNCHED"
+    if [ -f "$COUNTER" ] && [ "$RUNNING" -eq 0 ]; then
+      previous_goal="$GOAL_START"
+      echo "$blocks $seen $total $previous_goal" >"$COUNTER"
+    fi
+    ;;
+  *[!0-9]*) seen=0 ;;
+esac
 if [ "$RUNNING" -gt 0 ]; then
   if [ -f "$COUNTER" ]; then
     echo "0 $LAUNCHED $total $GOAL_START" >"$COUNTER"

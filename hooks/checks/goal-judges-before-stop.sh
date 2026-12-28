@@ -67,7 +67,7 @@
 # SendMessage after launch does not count. An unofficial judge run (an
 # Agent call without the header, or `claude -p`, `ollama run`, or a `codex
 # exec` that is not an official Codex judge run (below) in Bash, whose result
-# holds a filled-in verdict block) uses up one round of
+# holds a filled-in verdict for a contract judge) uses up one round of
 # the cap: practice runs would let the runner tune the work to the judges.
 # A review that only quotes the template returns no verdict, so it is free.
 #
@@ -704,9 +704,10 @@ PROWS="$(printf '%s\n' "$ROWS" | awk -F'\t' '$1=="P"')"
 # A full round judges every judge; a state that judged fewer is a focused
 # re-judge of the failing judge(s), counted against its own cap.
 # Earlier scopes supply only full rounds on the same contract.
-read -r NR_ROUNDS NR_FOCUSED <<<"$(printf '%s\n' "$ROWS" | awk -F'\t' -v nj="${NJ:-0}" '
+read -r NR_ROUNDS NR_FOCUSED <<<"$(printf '%s\n' "$ROWS" | JUDGES_LIST="$JUDGES" awk -F'\t' -v nj="${NJ:-0}" '
+  BEGIN { n=split(ENVIRON["JUDGES_LIST"], ids, "\n"); for (i=1; i<=n; i++) named[ids[i]]=1 }
   $1 == "H" && $2 >= nj { full++ }
-  $1 == "P" && !seen[$5 FS $3]++ { judges[$5]++ }
+  $1 == "P" && ($3 in named) && !seen[$5 FS $3]++ { judges[$5]++ }
   END {
     for (state in judges) {
       if (judges[state] >= nj) full++
@@ -836,6 +837,7 @@ if [ -n "$TOKEN" ]; then
       add "the overseer was launched $no times on state $TOKEN (a re-roll); change the work, then judge all again"
     else
       IFS=$'\t' read -r _ OID _ omodel otype omsg otools oprompt <<<"$OROWS"
+      [ "$otools" != 0 ] || add "the overseer has no verified tool calls in its final usage note; the report cannot count"
       canon_o="$(printf '%s\n' "$ROWS" | awk -F'\t' '$1=="J"' | GOAL_STATE_TOKEN="$TOKEN" GOAL_CONTRACT_SHA="$NOW_CONTRACT" \
         RUN_GOAL_JUDGE_DIR="$JUDGE_DIR" RUN_GOAL_JUDGE_MIN="$MIN" bash "$__HOOK_LIB_DIR/goal-overseer-prompt.sh" "$CONTRACT" - 2>/dev/null || true)"
       got="$(printf '%s' "$oprompt" | hook_jq -Rr '@base64d' 2>/dev/null || true)"

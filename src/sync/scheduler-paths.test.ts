@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { expandHome } from "../utils.js";
 
 vi.mock("node:child_process", () => ({
   execFileSync: vi.fn(),
@@ -142,6 +143,22 @@ describe("resolveAgentBrewCliJsPath", () => {
       expect(resolveAgentBrewCliJsPath()).toBe("/repo/agentbrew/dist/cli.js");
     } finally {
       process.argv[1] = original;
+    }
+  });
+
+  it("keeps scheduled memory jobs on the repo build when invoked from a runtime copy", () => {
+    const original = process.argv[1];
+    const copy = expandHome("~/.local/share/agentbrew-runtimes/memory-test/dist/cli.js");
+    const stable = expandHome("~/apps/tooling/agentbrew/dist/cli.js");
+    process.argv[1] = copy;
+    vi.mocked(existsSync).mockImplementation((path) => path === copy || path === stable);
+    try {
+      expect(resolveAgentBrewCliJsPath()).toBe(stable);
+      vi.mocked(existsSync).mockImplementation((path) => path === copy);
+      expect(resolveAgentBrewCliJsPath()).toBe(copy);
+    } finally {
+      process.argv[1] = original;
+      vi.mocked(existsSync).mockReset();
     }
   });
 

@@ -29,6 +29,9 @@ const safeguards = {
     "Check each listed job and watch live",
     "check replies and reactions",
     "invented watch",
+    "`AskUserQuestion`",
+    "A line, box, or title is not an ask.",
+    "a yes awaited without that question",
   ],
   "recommended-option-first": ["recommended option first", "Recommended", "fresh-reader judge fails", "first thoughts"],
   "chat-merge-recent-message": [

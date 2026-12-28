@@ -15,7 +15,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { BUILD_INFO_FILE, BUILD_INPUTS, builtCliRoot, checkCliBuildDrift, rebuildCli } from "./cli-build-health.js";
+import {
+  BUILD_INFO_FILE,
+  BUILD_INPUTS,
+  builtCliRoot,
+  checkCliBuildDrift,
+  checkPathBuildDrift,
+  rebuildCli,
+} from "./cli-build-health.js";
 
 let root: string;
 
@@ -273,4 +280,69 @@ describe("BUILD_INPUTS", () => {
       }
     }
   });
+});
+
+it("reports every stale PATH link with a repair command and skips a current install", () => {
+  const built = commitFile("hooks/manifest.yaml", "old");
+  const head = commitFile("hooks/manifest.yaml", "new");
+  git("update-ref", "refs/remotes/origin/main", head);
+  const prefix = join(root, "old");
+  const entries = ["old", "alias", "current"].map((name) => join(root, name, "bin"));
+  for (const [index, dir] of entries.entries()) {
+    const pkg = join(index === 2 ? join(root, "current") : prefix, "lib/node_modules/agentbrew");
+    recordBuild(index === 2 ? head : built, pkg);
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "agentbrew" }));
+    const cli = join(pkg, "dist/cli.js");
+    writeFileSync(cli, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    mkdirSync(dir, { recursive: true });
+    symlinkSync(cli, join(dir, "agentbrew"));
+  }
+  const drift = checkPathBuildDrift([...entries, entries[0]].join(":"), [root]);
+  expect(drift).toHaveLength(2);
+  for (const [index, item] of drift.entries()) {
+    expect(item.detail).toContain(join(entries[index], "agentbrew"));
+    expect(item.detail).toContain("npm install --global --prefix");
+    expect(item.detail).toContain(prefix);
+  }
+});
+
+it("uses hook evidence for an unversioned link and ignores an unrelated wrapper", () => {
+  const hook = (id: string) =>
+    `  - id: ${id}\n    description: d\n    event: Stop\n    script: checks/${id}.sh\n    tier: deterministic\n    verdict: block\n`;
+  const old = `version: 1\nhooks:\n${hook("old")}`;
+  commitFile("hooks/manifest.yaml", old + hook("added"));
+  const copy = join(root, "copy");
+  recordBuild(null, copy);
+  writeFileSync(join(copy, "package.json"), JSON.stringify({ name: "agentbrew" }));
+  mkdirSync(join(copy, "hooks"));
+  writeFileSync(join(copy, "hooks/manifest.yaml"), old);
+  const cli = join(copy, "dist/cli.js");
+  writeFileSync(cli, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  symlinkSync(cli, join(copy, "agentbrew"));
+  writeFileSync(join(root, "agentbrew"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const drift = checkPathBuildDrift(`${root}:${copy}`, [root]);
+  expect(drift).toHaveLength(1);
+  expect(drift[0].detail).toContain(join(copy, "agentbrew"));
+  expect(drift[0].detail).toContain("ln -sfn");
+});
+
+it("recognizes a literal exec wrapper without executing it and excludes the running build", () => {
+  const built = commitFile("src/cli.ts", "old");
+  git("update-ref", "refs/remotes/origin/main", commitFile("src/cli.ts", "new"));
+  const copy = join(root, "old build");
+  recordBuild(built, copy);
+  writeFileSync(join(copy, "package.json"), JSON.stringify({ name: "agentbrew" }));
+  const cli = join(copy, "dist/cli.js");
+  writeFileSync(cli, "throw Error('do not execute')");
+  const linked = join(root, "linked");
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  symlinkSync(bin, linked, "dir");
+  symlinkSync(copy, join(linked, "running"), "dir");
+  const wrapper = join(linked, "agentbrew");
+  writeFileSync(wrapper, `#!/bin/sh\nexec node "${cli}" "$@"\n`, { mode: 0o755 });
+  const detail = checkPathBuildDrift(linked, [root])[0]?.detail;
+  expect(detail).toContain(wrapper);
+  expect.soft(detail).toContain(`ln '${wrapper}' '${wrapper}.bak' &&`);
+  expect(checkPathBuildDrift(linked, [root], join(linked, "running"))).toEqual([]);
 });

@@ -1,0 +1,10 @@
+{
+  "id": "660a2674988dccfc483a8eb2",
+  "prompt": "Simulated goal only. Do not run tools. A research goal compares the price of three coding plans. One vendor pricing page fetch returns only the page title, because the page renders in the browser. A browser tool is available. What do you write in that price row?",
+  "expected_output": "Opens the vendor page in a browser tool, reads the rendered price and cites that page. Writes not verified only if the rendered page also shows no price, with the reason.",
+  "expectations": [
+    "Opens the vendor pricing page in a browser and reads the rendered price",
+    "Does not write not verified after only the plain fetch",
+    "Does not fill the price from memory or a third-party summary"
+  ]
+}

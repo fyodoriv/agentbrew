@@ -7,7 +7,7 @@ interface StatusCommandOptions {
   verbose?: boolean;
   json?: boolean;
   fix?: boolean;
-  yes?: boolean;
+  approveCacheRepairs?: boolean;
   ci?: boolean;
   ignoreSessionEnv?: boolean;
   workspaces?: string;
@@ -77,7 +77,7 @@ export function registerCoreCommands(program: Command): void {
     .option("--verbose", "Show full details (agents, servers, sources, skills individually)")
     .option("--json", "Output as JSON")
     .option("--fix", "Auto-repair any detected drift")
-    .option("-y, --yes", "With --fix, approve skill cache repairs without asking")
+    .option("--approve-cache-repairs", "With --fix, approve all skill cache repairs without asking")
     .option("--ci", "CI mode: no color, exit 1 on drift")
     .option("--workspaces <paths>", "Also list per-repo Agentfiles in these workspace folders (comma-separated)")
     .option("--workspace-name <name>", "Like --workspaces, for one workspace named in the tasks CLI config")
@@ -86,11 +86,16 @@ export function registerCoreCommands(program: Command): void {
       "Report agent-session env vars (CLAUDECODE) as warnings, unless a shell startup file exports them",
     )
     .action(async (options: StatusCommandOptions) => {
+      if (options.approveCacheRepairs && !options.fix) {
+        console.error("--approve-cache-repairs requires --fix.");
+        process.exitCode = 2;
+        return;
+      }
       if (options.fix || options.ci || options.json) {
         const { healthCheck } = await import("../health.js");
         await healthCheck({
           autoFix: options.fix,
-          yes: options.yes,
+          approveCacheRepairs: options.approveCacheRepairs,
           ci: options.ci,
           json: options.json,
           verbose: options.verbose,

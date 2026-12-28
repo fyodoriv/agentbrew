@@ -236,7 +236,9 @@ describe("registerCoreCommands", () => {
 
     it("forwards explicit approval for cache repairs", async () => {
       await buildProgram().parseAsync(["node", "test", "status", "--fix", "--approve-cache-repairs"]);
-      expect(mockHealthCheck).toHaveBeenCalledWith(expect.objectContaining({ autoFix: true, approveCacheRepairs: true }));
+      expect(mockHealthCheck).toHaveBeenCalledWith(
+        expect.objectContaining({ autoFix: true, approveCacheRepairs: true }),
+      );
     });
 
     it("rejects cache approval without --fix before reading or changing state", async () => {

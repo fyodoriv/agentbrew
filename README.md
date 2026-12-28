@@ -859,8 +859,9 @@ If sync warns that no tracked source owns a `skillSourceDirs` entry, run
 `agentbrew status --fix`. It asks before tracking a matching catalog source
 and keeping the skills currently in the entry. Without a unique match, it
 offers to remove the entry from state. The folder stays on disk.
-Without a terminal, cache repairs require `agentbrew status --fix --yes`.
-This approves all proposed cache repairs.
+Without a terminal, use `agentbrew status --fix --approve-cache-repairs`
+to approve all proposed cache repairs. Without `--fix`, the approval flag
+prints an error and exits with code 2.
 
 Agent-session env, drift fix lines, stale builds, the `Auto-repair` states, the job's Node path, and maintenance logs: [drift detection details](docs/drift-detection.md#status-output).
 
@@ -1246,7 +1247,7 @@ agentbrew audit-skills [--json] [--into <repo>]
 agentbrew init [--force] [--skip-install] [--skip-sync]
                                        Detect agents + install recommended + sync (idempotent)
                                        --skip-install: no source fetch, no skill installs
-agentbrew status [--verbose] [--fix [--yes]] [--ci] [--json]
+agentbrew status [--verbose] [--fix [--approve-cache-repairs]] [--ci] [--json]
                                        Show agents, servers, sources, skills, drift
 agentbrew sync [--dry-run] [--no-prune] [--only <modules>] [--rollback]
                                        Deploy + repair drift (prunes by default)

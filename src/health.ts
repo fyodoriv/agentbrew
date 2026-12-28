@@ -327,7 +327,7 @@ async function displayInteractiveDrift(sections: DriftSections, autoFix: boolean
  */
 export async function healthCheck(options?: {
   autoFix?: boolean;
-  yes?: boolean;
+  approveCacheRepairs?: boolean;
   ci?: boolean;
   json?: boolean;
   verbose?: boolean;
@@ -345,7 +345,10 @@ export async function healthCheck(options?: {
 
   if (autoFix) {
     const { repairCacheDirs } = await import("./repair-cache-dirs.js");
-    await repairCacheDirs(state, { yes: options?.yes, interactive: !ci && !options?.json });
+    await repairCacheDirs(state, {
+      approveCacheRepairs: options?.approveCacheRepairs,
+      interactive: !ci && !options?.json,
+    });
   }
 
   const mcpDrift = checkMcpDrift();

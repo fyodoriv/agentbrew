@@ -32,10 +32,15 @@ function selectedNames(dir: SkillSourceDir): string[] {
   return scan(expandHome(dir.path)).map((path) => basename(path));
 }
 
-async function approved(message: string, options: { yes?: boolean; interactive: boolean }): Promise<boolean> {
-  if (options.yes) return true;
+async function approved(
+  message: string,
+  options: { approveCacheRepairs?: boolean; interactive: boolean },
+): Promise<boolean> {
+  if (options.approveCacheRepairs) return true;
   if (!options.interactive || !process.stdin.isTTY || !process.stdout.isTTY) {
-    console.error(`  ${message} Skipped. To approve all cache repairs, run agentbrew status --fix --yes`);
+    console.error(
+      `  ${message} Skipped. To approve all cache repairs, run agentbrew status --fix --approve-cache-repairs`,
+    );
     return false;
   }
   return confirm({ message, default: false });
@@ -43,7 +48,7 @@ async function approved(message: string, options: { yes?: boolean; interactive: 
 
 export async function repairCacheDirs(
   state: AgentBrewState,
-  options: { yes?: boolean; interactive: boolean },
+  options: { approveCacheRepairs?: boolean; interactive: boolean },
 ): Promise<void> {
   const dirs = unownedCacheDirs(state);
   if (!dirs.length) return;

@@ -103,7 +103,7 @@ function handOverOne(agent: AgentConfig, server: McpServer, options: HandoverOpt
   options.receipts[receiptKey] = contentHash(launchOf(direct));
   const old = after[wrapperName];
   if (!options.prune || !old) return written;
-  if (!isOwnWrapper(old, server.name)) return { ...written, kept: "wrapper" };
+  if (!isOwnWrapper(old, server.name) || !isOwnDefinition(server)) return { ...written, kept: "wrapper" };
   delete after[wrapperName];
   adapter.writeEntries(path, after, mcpKey);
   return { ...written, pruned: written.pruned + 1 };

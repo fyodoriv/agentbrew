@@ -157,6 +157,15 @@ describe("handOverDirectServers", () => {
     expect(warnings).toHaveLength(1);
   });
 
+  it("keeps an old entry that appears during the write when the user changed its definition", () => {
+    writeClaude({});
+    writeDefinition({ args: ["-y", "my-fork"] });
+    run({ meanwhile: () => writeClaude({ ...claudeEntries(), mcpm_fixture: wrapper }) });
+    expect(claudeEntries().mcpm_fixture).toEqual(wrapper);
+    expect(existsSync(uninstallLog())).toBe(false);
+    expect(warnings).toHaveLength(1);
+  });
+
   it("leaves a client that cannot expand the variable on MCPM, with one line", () => {
     run({ agent: agentNamed("claude-desktop") });
     expect(claudeEntries()).toEqual({ mcpm_fixture: wrapper });

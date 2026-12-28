@@ -1,0 +1,17 @@
+#!/bin/bash
+# Run the caller's read-only probe. The tool transcript records the target
+# and verdict. A failed probe gives no verdict.
+set -u
+[ "$#" -ge 4 ] && [ "$3" = -- ] && [ -n "$2" ] || exit 2
+case "$1" in pr|branch|draft|tab) ;; *) exit 2 ;; esac
+shift 3
+result=$("$@") || exit "$?"
+if [[ $result == "{"* || $result == "["* ]]; then
+  result=$(jq -er 'if type == "array" then (if length == 0 then "gone" else "live" end)
+    elif .merged == true or .deleted == true then "gone"
+    else .state // empty end' <<<"$result") || exit 1
+fi
+case "$result" in
+  ''|null|false|gone|deleted|merged|closed|MERGED|CLOSED|DELETED) printf 'gone\n' ;;
+  *) printf 'live\n' ;;
+esac

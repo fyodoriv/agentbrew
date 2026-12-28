@@ -1751,6 +1751,42 @@ Use `HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP=1` to bypass this reminder.
 
 ## Ask the owner about owner-review PRs
 
+With the native runner, Stop also checks for an unsubmitted review.
+It pairs successful `gh api` and GitHub MCP review calls with their results
+by tool ID. A `PENDING` result with a review ID or the MCP text
+`pending pull request created` opens a reminder. Submitting or deleting the
+review clears it when the transcript records the action. A completed
+`AskUserQuestion` that names the PR after creation also clears it.
+The Bash reader checks each simple command in order. It skips comments
+and heredoc bodies. An incomplete quote or heredoc leaves the call out.
+An API creation needs a single JSON result that identifies the review.
+Use `HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK=1` to bypass this check.
+
+The native `skill-scoped-limits` check (opt in) checks explicit targets in
+`AskUserQuestion` before the question reaches the user. Probe a PR with
+`gh pr view 42 --json state` or MCP `pull_request_read`. For a branch use
+`git branch --list fix/demo`. Use the same user turn as the question.
+Tool results and skill text do not start a new turn. A missing probe or a
+confirmed gone target gives the agent a warning and lets the question through.
+An empty local branch list cannot rule out a remote branch. Failed and
+ambiguous probe results stay silent.
+Use `HOOK_BYPASS_SKILL_SCOPED_LIMITS=1` to bypass the check.
+
+For another read-only probe, run `scripts/record <kind> <target> -- <probe>`.
+Use `pr`, `branch`, `draft` or `tab` and a single target token. For example,
+`scripts/record pr 42 -- gh pr view 42 --json state --jq .state` prints
+`live` or `gone`. Have the probe print a state or an empty result when
+absent. A failed command exits without a verdict. The transcript records
+the call and result. The hooks never execute a probe.
+
+The warning repeats only when the turn, target or reason changes. Stop
+blocks once for the same set of pending reviews across turns. Verify that
+the review is still pending before asking. Each check creates an empty
+marker under its state directory. When it writes a marker, it removes empty
+`.asked` files older than a week. Missing session data, unreadable transcripts
+and marker write failures leave the reminder silent. Script-only installs
+retain the existing rules below.
+
 `owner-review-pr-needs-ask` (Stop) finds each PR that the session created
 or edited with `gh pr create` or `gh pr edit` when a title or body line starts
 with an explicit marker such as `Needs owner review` or `Owner's review required`.
@@ -2327,8 +2363,8 @@ answers such a call itself and starts no `bash`, `jq`, `perl` or `python`.
 
 - **A front exits 0 and appends the same [decision-log](#decision-log) row as
   the script:** same keys, same order, same reason text. It never warns or
-  changes a command. One front blocks (below). Every other block, warning and
-  mutation stays in the shell script.
+  changes a command. The [review and live probe reminders](#ask-the-owner-about-owner-review-prs)
+  add native decisions for Stop and PreToolUse.
 - **Any doubt goes to the script.** The front steps aside, and the script
   runs on the same event, when: the event can end in a warning, or in a block
   that the front does not give;
@@ -2387,7 +2423,7 @@ answers such a call itself and starts no `bash`, `jq`, `perl` or `python`.
   either, it also uses jq to extract the Bash command for the Perl classifier.
   A Bash command without `sleep` gets `not-observed-v1`. Missing commands
   or unavailable classifiers keep `unknown-v1`.
-- **One native block.** `retry-failed-before-stop` blocks often, and its
+- **Native retry block.** `retry-failed-before-stop` blocks often, and its
   script start was the slow part, so its front gives the block too. It prints
   the script's message and writes the script's state file. The parity checks
   compare both on every fixture, so it needs no

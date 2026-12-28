@@ -26,6 +26,9 @@ export interface Manifest {
   /** Set of MCP server names that agentbrew has deployed. Used by prune to
    *  distinguish agentbrew-managed servers from user-added ones. */
   managedMcpServers?: string[];
+  /** `<agent>/<server>` to a hash of the MCP entry agentbrew wrote or took over.
+   *  An entry without a matching hash is not agentbrew's to change or remove (#3084). */
+  mcpEntryOwners?: Record<string, string>;
   /** `<agent>/<server>` to a hash of the launch written for a server that skips
    *  MCPM. A different launch in that client is the user's own and is kept. */
   directMcpLaunches?: Record<string, string>;
@@ -109,12 +112,22 @@ function readStoredManifest(): Manifest | undefined {
   }
   if (!isRecord(parsed)) throw damagedManifest();
   const { hashes = {} } = parsed;
-  if (!isRecord(hashes) || !Object.values(hashes).every((hash) => typeof hash === "string")) throw damagedManifest();
-  return { ...parsed, hashes: hashes as Record<string, string> };
+  if (!isHashMap(hashes) || !hasValidOwnership(parsed)) throw damagedManifest();
+  return { ...parsed, hashes };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isHashMap(value: unknown): value is Record<string, string> {
+  return isRecord(value) && Object.values(value).every((hash) => typeof hash === "string");
+}
+
+/** These fields allow a sync to change or remove an entry, so a damaged one stops it. */
+function hasValidOwnership({ managedMcpServers, mcpEntryOwners, directMcpLaunches }: Record<string, unknown>): boolean {
+  if (managedMcpServers !== undefined && !isNameList(managedMcpServers)) return false;
+  return [mcpEntryOwners, directMcpLaunches].every((map) => map === undefined || isHashMap(map));
 }
 
 function damagedManifest(cause?: unknown): ConfigError {
@@ -135,7 +148,9 @@ export function recordWrittenFile(path: string, hash: string, manifest: Manifest
     mkdirSync(dirname(MANIFEST_PATH), { recursive: true });
     withManifestLock(() => {
       const stored = readStoredManifest() ?? { hashes: {} };
-      stored.hashes[path] = hash;
+      // The file was written before this lock. A slower sync must not put its
+      // older hash over the hash of the file on disk (#3085).
+      stored.hashes[path] = joinHash(path, undefined, hash, stored.hashes[path]) as string;
       writeStoredManifest(stored);
     });
     // Now saved, so a later removal in this run counts as one.

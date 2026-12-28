@@ -80,9 +80,32 @@ function reportUnfixableDrift(remainingItems: DriftItem[], driftBefore: DriftIte
   }
 }
 
-function reportRemainingDrift(remainingItems: DriftItem[], driftBefore: DriftItem[] = []): void {
+/**
+ * The drift that is gone after the repair. A job that did not load is not fixed,
+ * although its rewritten plist passes the drift check. A job whose state launchd
+ * cannot tell is not verified: say so and count it in `unverified`.
+ */
+function verifiedRepairs(
+  driftBefore: DriftItem[],
+  remainingKeys: Set<string>,
+  unloaded: string[],
+  unknownJobs: string[],
+): { repairedDrift: DriftItem[]; unverified: number } {
+  for (const plist of unknownJobs) {
+    console.log(chalk.yellow(`${plist}: launchd gave no answer, so the job's state is unknown.`));
+  }
+  const isOf = (plists: string[], d: DriftItem): boolean => plists.some((plist) => d.detail.startsWith(`${plist}:`));
+  return {
+    repairedDrift: driftBefore.filter(
+      (d) => !remainingKeys.has(driftKey(d)) && !isOf(unknownJobs, d) && !isOf(unloaded, d),
+    ),
+    unverified: driftBefore.filter((d) => isOf(unknownJobs, d)).length,
+  };
+}
+
+function reportRemainingDrift(remainingItems: DriftItem[], driftBefore: DriftItem[] = [], unknown = false): void {
   if (remainingItems.length === 0) {
-    console.log(ICON_SUCCESS + chalk.bold(" All drift resolved.\n"));
+    if (!unknown) console.log(ICON_SUCCESS + chalk.bold(" All drift resolved.\n"));
     return;
   }
   reportUnfixableDrift(remainingItems, driftBefore);
@@ -268,7 +291,8 @@ async function runFix(started: number): Promise<void> {
   const commandsDrift = checkCommandsDrift();
   const instructionsDrift = checkInstructionsDrift();
   const hooksDrift = checkHooksDrift();
-  const launchagentDrift = checkLaunchAgentPathDrift();
+  const unknownJobs: string[] = [];
+  const launchagentDrift = checkLaunchAgentPathDrift(unknownJobs);
   const agentsDrift = checkAgentDefsDrift();
   const modelsDrift = checkModelsDrift();
   const remainingItems = [
@@ -289,17 +313,16 @@ async function runFix(started: number): Promise<void> {
   // Log what was repaired (drift that existed before but not after)
   const remainingKeys = new Set(remainingItems.map((d) => `${d.agent}:${d.type}:${d.detail}`));
   // A job that did not load is not fixed, although its rewritten plist passes the drift check.
-  const repairedDrift = driftBefore.filter(
-    (d) =>
-      !remainingKeys.has(`${d.agent}:${d.type}:${d.detail}`) &&
-      !unloaded.some((plist) => d.detail.startsWith(`${plist}:`)),
+  unloaded.push(
+    ...launchagentDrift.filter((d) => d.detail.includes(": the job is not loaded")).map((d) => d.detail.split(": ")[0]),
   );
+  const { repairedDrift, unverified } = verifiedRepairs(driftBefore, remainingKeys, unloaded, unknownJobs);
   const repaired: RepairAction[] = repairedDrift.map((d) => ({ type: d.type, agent: d.agent, detail: d.detail }));
   saveRepairLog(repaired);
   recordEvent({
     event: "repair",
     story: "US06",
-    ok: remainingItems.length === 0 && !repairErrors.hasErrors,
+    ok: remainingItems.length === 0 && !repairErrors.hasErrors && unverified === 0,
     ms: Date.now() - started,
     driftBefore: driftBefore.length,
     repaired: repaired.length,
@@ -318,9 +341,11 @@ async function runFix(started: number): Promise<void> {
     console.log();
   }
 
-  if (remainingItems.length > 0 || !repairErrors.hasErrors) reportRemainingDrift(remainingItems, driftBefore);
+  if (remainingItems.length > 0 || !repairErrors.hasErrors) {
+    reportRemainingDrift(remainingItems, driftBefore, unknownJobs.length > 0);
+  }
   for (const error of repairErrors.errors) console.error(chalk.red(`✗ ${error.message}`));
-  if (remainingItems.length > 0 || repairErrors.hasErrors) process.exitCode = 1;
+  if (remainingItems.length > 0 || repairErrors.hasErrors || unverified > 0) process.exitCode = 1;
 
   // Opt-in weekly metrics share (#346). Off unless `metrics share --schedule weekly`.
   maybeScheduledShare();

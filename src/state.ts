@@ -75,17 +75,19 @@ function refreshFields(target: object, before: object, local: object, latest: ob
   }
 }
 
+/** Merge into `live`. When this run removed the whole list, return the entries
+ *  that another command added meanwhile, for the caller to put back (#3085). */
 function mergeEntries<T extends object>(
   live: T[] | undefined,
   before: T[] = [],
   local: T[] = [],
   latest: T[] = [],
   identity: (entry: T) => string,
-): void {
-  if (!live || isDeepStrictEqual(before, local) || isDeepStrictEqual(before, latest)) return;
+): T[] | undefined {
+  if ((live && isDeepStrictEqual(before, local)) || isDeepStrictEqual(before, latest)) return;
   const original = new Map(before.map((item) => [identity(item), item]));
   const remote = new Map(latest.map((item) => [identity(item), item]));
-  const merged = live.filter((item, index) => {
+  const merged = (live ?? []).filter((item, index) => {
     const id = identity(item);
     const base = original.get(id);
     const next = remote.get(id);
@@ -97,6 +99,7 @@ function mergeEntries<T extends object>(
   });
   // An original entry absent locally was deleted here. Append only new remote entries.
   for (const [id, item] of remote) if (!original.has(id)) merged.push(item);
+  if (!live) return merged.length > 0 ? merged : undefined;
   live.splice(0, live.length, ...merged);
 }
 
@@ -115,13 +118,22 @@ function mergeConcurrentEdits(state: AgentBrewState, baseline: string | null): v
   const latest = migrateState(outcome.value as AgentBrewState);
   const before: AgentBrewState = baseline === null ? defaultState() : JSON.parse(baseline);
   const local: AgentBrewState = JSON.parse(JSON.stringify(state));
-  mergeEntries(state.sources, before.sources, local.sources, latest.sources, (entry) => entry.url);
+  const sources = mergeEntries(state.sources, before.sources, local.sources, latest.sources, (entry) => entry.url);
+  if (sources) state.sources = sources;
   mergeEntries(state.agents, before.agents, local.agents, latest.agents, (entry) => entry.name);
-  mergeEntries(state.mcpServers, before.mcpServers, local.mcpServers, latest.mcpServers, (entry) => entry.name);
+  const servers = mergeEntries(
+    state.mcpServers,
+    before.mcpServers,
+    local.mcpServers,
+    latest.mcpServers,
+    (entry) => entry.name,
+  );
+  if (servers) state.mcpServers = servers;
   for (const key of ["skillSourceDirs", "agentSourceDirs", "commandSourceDirs"] as const) {
-    mergeEntries(state[key], before[key], local[key], latest[key], (entry) =>
+    const added = mergeEntries(state[key], before[key], local[key], latest[key], (entry) =>
       JSON.stringify([entry.path, entry.origin, entry.agentfile]),
     );
+    if (added) state[key] = added;
   }
   refreshFields(state, before, local, latest);
 }

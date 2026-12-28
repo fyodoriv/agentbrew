@@ -23,7 +23,14 @@ vi.mock("./core/logger.js", () => ({
 }));
 
 import type { Manifest } from "./manifest.js";
-import { contentHash, loadManifest, removeFromManifest, saveManifest, writeIfChanged } from "./manifest.js";
+import {
+  contentHash,
+  loadManifest,
+  recordWrittenFile,
+  removeFromManifest,
+  saveManifest,
+  writeIfChanged,
+} from "./manifest.js";
 
 let testDir: string;
 
@@ -252,6 +259,22 @@ describe("the records survive a damaged or stopped sync (#3051)", () => {
     writeIfChanged(path, "deployed", { hashes: {} });
 
     expect(loadManifest().hashes).toMatchObject({ "/other": "kept", [path]: contentHash("deployed") });
+    rmSync(stored);
+  });
+
+  it.each([
+    ["the older sync records last", ["newer", "older"]],
+    ["the newer sync records last", ["older", "newer"]],
+  ])("saves the hash of the file on disk when %s (#3085)", (_order, records) => {
+    const path = join(testDir, "shared.md");
+    const runs = records.map((content) => ({ content, manifest: loadManifest() }));
+    writeFileSync(path, "newer");
+
+    for (const run of runs) recordWrittenFile(path, contentHash(run.content), run.manifest);
+    expect(loadManifest().hashes[path]).toBe(contentHash("newer"));
+    for (const run of runs) saveManifest(run.manifest);
+
+    expect(loadManifest().hashes[path]).toBe(contentHash("newer"));
     rmSync(stored);
   });
 });

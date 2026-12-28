@@ -13,6 +13,11 @@ When load per core is above 1.0, the tick does not heal timeouts. The snapshot m
 A caller's shell (for example an agent shell pointing `DOTFILES_DIR` at a development checkout) never changes a plist. It accepts Dotfiles' secure shim-first PATH repair, so a Chezmoi worktree is not replaced with a guessed checkout. It also adds `LANG=C.UTF-8` to any `com.agentbrew.*` LaunchAgent without a locale, because launchd sets none and the Dotfiles `awk` shim (Homebrew gawk) then fails unanchored regex matches.
 
 Repair rewrites the plist and reloads it; a job you disabled stays disabled.
+The same check reports a written `com.agentbrew.*` job that launchd did not load.
+It asks `launchctl list` once, and asks more only about a job that is not there.
+All these probes share a 5 s limit. A job that gets no answer is unknown, not
+loaded: `agentbrew fix` says so, does not count it as repaired, and does not
+print `All drift resolved`. It exits 1 if it was trying to repair that job.
 
 On macOS, scheduled repair can enter Dotfiles' shared machine queue before it
 runs sync or MCP probes:

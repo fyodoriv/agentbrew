@@ -195,7 +195,7 @@ describe("repairOneMcpConfig", () => {
   // Regression: a deleted checkout left `atlassian` pointing at a missing
   // launcher in 26 per-project blocks, so every Claude Code session started in
   // one of those directories reported a failed Jira MCP connection.
-  it("prunes an unresolvable command from a per-project block", () => {
+  it("reports an unresolvable command in a per-project block and keeps it", () => {
     const path = write("claude.json", {
       mcpServers: { context7: { command: "npx", args: ["-y", "pkg"] } },
       projects: {
@@ -216,14 +216,14 @@ describe("repairOneMcpConfig", () => {
       exists,
     });
 
-    expect(result.fixedCount).toBe(1);
+    expect(result.fixedCount).toBe(0);
     expect(result.findings[0]).toMatchObject({
       path: "projects./Users/me/app.mcpServers.atlassian",
       server: "atlassian",
-      kind: "prune-unresolvable-command",
+      kind: "report-unresolvable-command",
     });
     const after = read(path) as { projects: Record<string, { mcpServers: Record<string, unknown> }> };
-    expect(Object.keys(after.projects["/Users/me/app"].mcpServers)).toEqual(["context7"]);
+    expect(Object.keys(after.projects["/Users/me/app"].mcpServers)).toEqual(["atlassian", "context7"]);
   });
 
   it("reports an untracked home-relative script and leaves the file byte-for-byte unchanged", () => {
@@ -358,7 +358,7 @@ describe("repairOneMcpConfig", () => {
     expect(Object.keys((read(path) as { mcpServers: object }).mcpServers)).toEqual(["context7"]);
   });
 
-  it("prunes the mcpm-prefixed copy and per-project copies of a quarantined server", () => {
+  it("prunes the mcpm-prefixed copy of a quarantined server and keeps per-project copies", () => {
     const path = write("quarantined-mcpm.json", {
       mcpServers: { mcpm_blocked: { url: "http://localhost:8098/blocked" } },
       projects: { "/Users/me/app": { mcpServers: { blocked: { url: "http://localhost:8098/blocked" } } } },
@@ -372,10 +372,10 @@ describe("repairOneMcpConfig", () => {
       exists,
     });
 
-    expect(result.fixedCount).toBe(2);
+    expect(result.fixedCount).toBe(1);
     const after = read(path) as { mcpServers: object; projects: Record<string, { mcpServers: object }> };
     expect(after.mcpServers).toEqual({});
-    expect(after.projects["/Users/me/app"].mcpServers).toEqual({});
+    expect(Object.keys(after.projects["/Users/me/app"].mcpServers)).toEqual(["blocked"]);
   });
 
   it("keeps quarantined entries with pruning disabled", () => {

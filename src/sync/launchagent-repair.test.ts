@@ -78,6 +78,15 @@ describe("repairAgentbrewLaunchAgentPaths", () => {
     expect(lines).not.toContain("Repaired environment");
   });
 
+  it("does not fail a job that the user disabled (#3081)", async () => {
+    vi.mocked(runLaunchctl).mockImplementation((args) => {
+      if (args[0] === "print") throw new Error("Could not find service");
+      return args[0] === "print-disabled" ? '"com.agentbrew.competitor-watch" => disabled' : "";
+    });
+
+    expect(await repairAgentbrewLaunchAgentPaths()).toEqual({ repaired: 1, failed: [] });
+  });
+
   it("keeps an earlier load failure when a later plist cannot be written", async () => {
     plists.splice(0, plists.length, "first", "second");
     vi.mocked(runLaunchctl).mockImplementation((args) => {

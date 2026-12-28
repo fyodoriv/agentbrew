@@ -4,6 +4,9 @@
  * agentbrew changes or removes an entry only when it can show that it wrote it
  * there: the saved content hash of `<app>/<name>` equals the entry. An entry
  * that holds nothing beyond what agentbrew would write now is taken over.
+ *
+ * Limit: `commit()` hashes the file as the run leaves it, because the post-sync
+ * sweeps rewrite entries. An edit saved during a sync gets agentbrew's record.
  */
 import { existsSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
@@ -21,6 +24,8 @@ type Entry = Record<string, unknown>;
 /** Sync-run scope: one instance per `syncMcpServers` call. */
 export interface McpOwnership {
   owns(target: string, name: string): boolean;
+  /** A hash of an earlier write is saved. Older receipts then prove nothing. */
+  recorded(target: string, name: string): boolean;
   /** agentbrew added this entry, or it holds nothing of a person's. */
   claim(target: string, name: string): void;
   /** Notes an update left out, with the entry agentbrew would have written. */
@@ -87,9 +92,10 @@ export function entryRecord(entry: Entry): string {
   return contentHash(spelled(entry));
 }
 
-/** A saved hash, or the launch receipt of a direct server, equals this entry. */
+/** The saved hash decides. The launch receipt is for an entry with no saved hash. */
 function proves(manifest: Manifest, key: string, entry: Entry): boolean {
-  if (manifest.mcpEntryOwners?.[key] === entryRecord(entry)) return true;
+  const record = manifest.mcpEntryOwners?.[key];
+  if (record !== undefined) return record === entryRecord(entry);
   return manifest.directMcpLaunches?.[key] === contentHash(launchOf(entry));
 }
 
@@ -161,6 +167,7 @@ export function createMcpOwnership(
 
   return {
     owns,
+    recorded: (target, name) => manifest.mcpEntryOwners?.[`${target}/${name}`] !== undefined,
     claim,
     keep,
     mayRemove,

@@ -549,8 +549,10 @@ function keepPersonalEntries(
     const existing = entries[name];
     const server = servers.find((candidate) => candidate.name === name);
     if (action.type !== "update" || !existing || !server) return true;
-    if (ownership.owns(target, name) || wroteHeaders?.(name)) return true;
+    if (ownership.owns(target, name)) return true;
     const wanted = freshEntry(server, agentName, adapter);
+    // A header receipt covers headers. With a saved hash that differs, it covers no URL change.
+    if (wroteHeaders?.(name) && (!ownership.recorded(target, name) || existing.url === wanted.url)) return true;
     if (holdsOnly(existing, wanted)) return true;
     kept.add(name);
     ownership.keep(target, name, wanted);
@@ -1087,6 +1089,11 @@ function saveRunRecords(ownership: McpOwnership, run: ReturnType<typeof loadMcpM
   if (!dryRun) persistManagedNames(run.manifest, run.managedNames, run.before);
 }
 
+/** Each app with the MCP file, key and format that the writes use. A state file can lack them. */
+function appsAsWritten(agents: readonly AgentConfig[]) {
+  return agents.map((agent) => AGENT_DEFINITIONS.find((def) => def.name === agent.name) ?? agent);
+}
+
 /** The Orca Codex homes in the shape of an app. */
 function orcaTargetAgents(targets: ReadonlyArray<{ configPath: string; label: string }>) {
   return targets.map(({ configPath, label }) => ({
@@ -1368,7 +1375,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // client instead — see `requiresNativeHttpTransport`.
   // A server that needs a variable also skips mcpm — see `mcpSetupRoute`.
   const viaMcpm = servers.filter((server) => !requiresNativeHttpTransport(server) && mcpSetupRoute(server) === "mcpm");
-  const ownership = createMcpOwnership(manifest, [...state.agents, ...orcaTargetAgents(orca.targets)], {
+  const ownership = createMcpOwnership(manifest, [...appsAsWritten(state.agents), ...orcaTargetAgents(orca.targets)], {
     managed: managedNames,
     persist: !dryRun,
   });

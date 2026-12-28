@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
@@ -8,6 +9,7 @@ import { loadCatalog } from "./catalog/types.js";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 import { logSkipped } from "./core/logger.js";
 import { copySkillDirectory, projectSkillRelativePath } from "./skills/copy-skill-directory.js";
+import { loadState } from "./state.js";
 import type { McpServer } from "./types.js";
 import { ICON_SUCCESS } from "./ui/output.js";
 import { expandHome } from "./utils.js";
@@ -43,13 +45,39 @@ export function writeAgentfile(directory: string, content: string): string {
   return path;
 }
 
-/** Ensure an Agentfile exists in the directory. Creates Agentfile.yaml if none found. */
+/** The transport settings of one server, without empty fields, for comparison. */
+function transportOf({ command, args, env, url, headers }: Partial<McpServer>): Partial<McpServer> {
+  return { command: command ?? "", args: args ?? [], env: env ?? {}, url: url ?? "", headers: headers ?? {} };
+}
+
+/**
+ * The servers a person added, as entries of a new global Agentfile. An apply
+ * drops a server that this file does not list. A catalog name stays shorthand
+ * only while its settings are the catalog's.
+ */
+function addedServerEntries(): Array<string | Record<string, unknown>> {
+  const added = (loadState()?.mcpServers ?? []).filter((server) => server.source === "user");
+  if (added.length === 0) return [];
+  const catalog = loadCatalog().mcp_servers;
+  return added.map((server) => {
+    const shipped = catalog.find((s) => s.name === server.name);
+    const unchanged = shipped && isDeepStrictEqual(transportOf(shipped), transportOf(server));
+    return unchanged ? server.name : buildFullSpec(server);
+  });
+}
+
+/**
+ * Ensure an Agentfile exists in the directory. Creates Agentfile.yaml if none found.
+ * A new global one starts with the servers a person already added.
+ */
 export function ensureAgentfile(directory: string): string {
   const existing = findAgentfilePath(directory);
   if (existing) return existing;
   const newPath = join(directory, "Agentfile.yaml");
   mkdirSync(directory, { recursive: true });
-  writeFileAtomicSync(newPath, "# Agentfile — declarative agent configuration manifest\n", "utf-8");
+  const added = directory === globalAgentfileDir() ? addedServerEntries() : [];
+  const body = added.length > 0 ? yaml.dump({ mcp: added }, { lineWidth: 120, quotingType: '"' }) : "";
+  writeFileAtomicSync(newPath, `# Agentfile — declarative agent configuration manifest\n${body}`, "utf-8");
   return newPath;
 }
 
@@ -59,6 +87,7 @@ function buildFullSpec(server: McpServer): Record<string, unknown> {
   if (server.args.length > 0) entry.args = server.args;
   if (Object.keys(server.env).length > 0) entry.env = server.env;
   if (server.url) entry.url = server.url;
+  if (server.headers && Object.keys(server.headers).length > 0) entry.headers = server.headers;
   return entry;
 }
 

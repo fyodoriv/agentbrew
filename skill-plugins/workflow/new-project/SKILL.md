@@ -5,7 +5,7 @@ description: >
   scaffold and score the repo. Use for "new project", "start a repo", "bootstrap",
   "scaffold", "set up a new assistant" or "create a side project". Don't use for existing
   repo docs (docs/agent-guide-baseline.md), a single Agentfile (agentfile-init) or a
-  throwaway spike (prototype).
+  throwaway spike.
 ---
 
 # New project

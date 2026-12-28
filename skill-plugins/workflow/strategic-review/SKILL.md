@@ -3,9 +3,7 @@ name: strategic-review
 description: >
   Assess project direction and architecture, including build/buy/kill decisions, for
   "should we pivot?", "what architecture changes are needed?", "strategic review", "is this
-  the right direction?" or "what's the big picture?". Don't use for bugs or tasks
-  (project-audit), implementation (writing-plans) or a specific PR
-  (requesting-code-review).
+  the right direction?" or "what's the big picture?". Don't use for bug reports, code audits, implementation or a specific PR.
 ---
 
 ## Role
@@ -25,21 +23,18 @@ This skill answers **"are we building the right thing the right way?"** — not 
 | Live UX walkthrough — runs the app, uses agent-browser | Static code-only analysis |
 | Interactive: asks the user 5-8 targeted questions | Silent, fully automated audit |
 
-`project-audit` and `strategic-review` are complementary, not sequential — run either independently based on what you need.
-
-
 Phases 0–4 (live UX walkthrough, code scan, interactive questions, analysis doc template, TASKS.md handoff): read `references/phases.md`.
 
 ## Constraints (Do NOT)
 
 - **Do NOT fabricate business context** — if you don't know it, ask. Never assume product-market fit, revenue model, or user base.
-- **Do NOT produce code-level findings** — bug reports, dead code, missing error handling, and line-number findings are `project-audit` territory; every finding here must be structural or strategic.
+- **Do NOT produce code-level findings** — keep every finding structural or strategic.
 - **Do NOT skip Phase 2** — the interactive questions are what make this strategic, not just architectural. Code-only analysis misses half the picture.
 - **Do NOT recommend rewrites without evidence** — "rewrite in Rust" is not a strategy. Every recommendation needs concrete signals from the scan.
 - **Do NOT ignore what's working** — the "What NOT to Change" section is mandatory. Preserving strengths is as important as fixing weaknesses.
 - **Do NOT produce a wall of text** — use tables, scores, and rankings. The user should be able to scan the executive summary in 30 seconds and dive deeper where needed.
 - **Do NOT assume one architecture is always better** — monoliths can be excellent. Microservices can be wrong. Evaluate fitness for THIS project's context.
-- **Do NOT treat project-audit as a prerequisite** — run Phase 1 independently; the two skills are complementary, not sequential.
+- **Run Phase 1 independently.** No prior code audit is needed.
 
 ## Self-Improvement Notes (required at end of output)
 

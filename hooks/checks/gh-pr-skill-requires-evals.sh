@@ -37,7 +37,66 @@ if [ -z "$REPO_DIR" ]; then
   REPO_DIR="$(pwd -P)"
 fi
 
+# Parse arguments without evaluating the command. A quoted title or body
+# that mentions --base must never change the diff.
+pr_base() {
+  hook_python -c '
+import os, shlex, subprocess, sys
+
+try:
+    lexer = shlex.shlex(sys.stdin.read().replace("\\\n", ""), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    words = list(lexer)
+    if any(w and set(w) <= set(";&|()<>") for w in words):
+        sys.exit(1)
+    repo, target, action = [], [], ""
+    args = iter(words)
+    for word in args:
+        flag, sep, value = word.partition("=")
+        if flag in ("-R", "--repo"):
+            repo = ["--repo", value if sep else next(args)]
+        elif word.startswith("-R"):
+            repo = ["--repo", word[2:]]
+        elif not action:
+            if word in ("create", "edit"):
+                action = word
+        elif flag in ("--base", "-B"):
+            print(value if sep else next(args))
+            sys.exit()
+        elif word.startswith("-B"):
+            print(word[2:])
+            sys.exit()
+        elif not sep and (flag in ("-b", "--body", "-F", "--body-file", "-t", "--title", "--attach",
+                                   "-m", "--milestone") or flag.startswith(("--add-", "--remove-")) and
+                          flag != "--remove-milestone"):
+            next(args)
+        elif action == "edit" and not word.startswith("-") and not target:
+            target = [word]
+    if action == "edit":
+        result = subprocess.run(["gh", "pr", "view", *target, *repo, "--json", "baseRefName", "--jq", ".baseRefName"],
+                                cwd=sys.argv[1], timeout=3, capture_output=True, text=True, check=True,
+                                env={**os.environ, "GH_PROMPT_DISABLED": "1"})
+        print(result.stdout.strip())
+except (ValueError, StopIteration, OSError, subprocess.SubprocessError):
+    sys.exit(1)
+' "$REPO_DIR" <<<"$COMMAND"
+}
+
 resolve_base_ref() {
+  local base ref
+  base="$(pr_base 2>/dev/null || true)"
+  if [ -z "$base" ] && gh_in_command_position "$COMMAND" 'pr[[:space:]]+create'; then
+    base="$(git -C "$REPO_DIR" config --get "branch.$(git -C "$REPO_DIR" branch --show-current).gh-merge-base" || true)"
+  fi
+  if [ -n "$base" ] && git check-ref-format "refs/heads/$base"; then
+    for ref in "refs/remotes/origin/$base" "refs/heads/$base"; do
+      if git -C "$REPO_DIR" show-ref --verify --quiet "$ref"; then
+        printf '%s' "$ref"
+        return
+      fi
+    done
+  fi
   if git -C "$REPO_DIR" rev-parse --verify -q origin/HEAD >/dev/null; then
     printf '%s' "origin/HEAD"
   elif git -C "$REPO_DIR" rev-parse --verify -q main >/dev/null; then

@@ -2244,7 +2244,11 @@ coverage.
   reviewer edits. They still check edits with `--body`, `-b`,
   `--body-file` or `-F`, even when the file cannot be read.
 - `gh-pr-skill-requires-evals` checks `skill-plugins/<plugin>/<skill>/SKILL.md`
-  for every plugin, including `workflow`. New skills must include
+  for every plugin, including `workflow`. It compares with `--base` or `-B`,
+  the current branch's `gh-merge-base` on create, or the PR base from
+  `gh pr view` on edit. It prefers the origin ref over the local branch.
+  If the base is unavailable, it keeps the default branch check.
+  New skills must include
   `evals/evals.json` in the same PR. Edits to existing skills without
   eval changes trigger a warning.
 

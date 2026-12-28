@@ -1090,6 +1090,44 @@ describe("blocked-pct gaps (issue 1512)", () => {
     expect(measure("alpha")).toEqual(["blocked 5 of 10 calls", "50.0"]);
   });
 
+  it.each([
+    "bash ~/guard.sh >>~/guard.log",
+    "bash ~/guard.sh >> ~/guard.log",
+    "bash ~/guard.sh > $HOME/guard.log",
+    'bash ~/guard.sh >"$HOME/guard.log"',
+    "bash ~/guard.sh 2>~/guard.log",
+    "bash ~/guard.sh 2> ~/guard.log",
+    "bash ~/guard.sh &>~/guard.log",
+    "bash ~/guard.sh>>~/guard.log",
+    "sh -c 'bash ~/guard.sh >> ~/guard.log'",
+    "wc -l < ~/guard.log; bash ~/guard.sh",
+  ])("keeps the guard hash when a redirection file grows: %s", (command) => {
+    const env = guardEnv(command);
+    const log = join(env.HOME as string, "guard.log");
+    writeFileSync(log, "one\n");
+    const before = guardsHash(env);
+    appendFileSync(log, "two\n");
+
+    expect(guardsHash(env)).toBe(before);
+    expect(guardsHash(guardEnv(command, "exit 0\n"))).not.toBe(before);
+  });
+
+  it.each(["bash < ~/guard.sh", 'echo "->" ~/guard.sh'])("still hashes the script in: %s", (command) => {
+    const before = guardsHash(guardEnv(command));
+    expect(guardsHash(guardEnv(command, "exit 0\n"))).not.toBe(before);
+  });
+
+  it("counts a denied call as ran once its completion arrives", () => {
+    const fresh = { ts: at(5 * 60_000) };
+    const denied: Row[] = [attempt("git push", "d1", fresh), { ...attempt("git push", "d1", fresh), ev: "denied" }];
+    writeRows(denied);
+    expect(measure("alpha")).toEqual(["blocked 1 of 1 calls", "100.0"]);
+
+    writeRows([tool("git push", 10, { ...fresh, id: "d1" })]);
+    expect(measure("alpha")).toEqual(["blocked 0 of 1 calls", "0.0"]);
+    expect(buildReport({ all: true }, ctx())).toMatchObject({ mainRanCalls: 1, blocked: 0 });
+  });
+
   it("exits 2 when --days has no value", () => {
     for (const args of [
       ["report", "--all", "--days", "--json"],

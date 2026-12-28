@@ -384,7 +384,10 @@ export function pairCalls(rows, pairRows = rows, { runningSince = Infinity } = {
     callsWithId: seen.size,
     blocked,
     blockedKeys,
-    mainRanCalls: [...mainRanCallIds(rows, pairRows)].filter((call) => !outcomes.denied.has(call)).length,
+    // A denied call that still completed ran; a denied background launch with no completion did not.
+    mainRanCalls: [...mainRanCallIds(rows, pairRows)].filter(
+      (call) => outcomes.done.has(call) || !outcomes.denied.has(call),
+    ).length,
     captureRate: seen.size === 0 ? null : recorded / seen.size,
   };
 }
@@ -922,21 +925,40 @@ const SHELL_PUNCTUATION = /[;()&<>|`]+/;
 /** A command word as a path: quotes stripped, ~ and $HOME expanded. */
 const asPath = (word, home) => word.replace(/^["']|["']$/g, "").replace(/^(~|\$HOME|\$\{HOME\})(?=\/)/, home);
 
-const namesScript = (word) => /\.(sh|mjs|js|py)$/.test(word) || (word.includes("/") && fileDigest(word) !== "missing");
+const SCRIPT_EXTENSION = /\.(sh|mjs|js|py)$/;
+
+const namesScript = (word) => SCRIPT_EXTENSION.test(word) || (word.includes("/") && fileDigest(word) !== "missing");
+
+/** A quoted string, or a redirection operator with its target. */
+const QUOTED_OR_REDIRECT = /(["'])((?:\\.|(?!\1)[^\\])*)\1|(?:&|\d*)(>>?[|&]?|<)\s*("[^"]*"|'[^']*'|[^\s;()&<>|`"']+)/g;
+
+/**
+ * The command without its redirection targets: a log that grows is no guard.
+ * A script fed on stdin (`bash < guard.sh`) stays. Quoted text is stripped
+ * inside its own quotes, so a quoted `>` never takes a word outside them.
+ */
+function withoutRedirects(command) {
+  return command.replace(QUOTED_OR_REDIRECT, (_match, quote, body, operator, target) => {
+    if (quote) return `${quote}${withoutRedirects(body)}${quote}`;
+    return operator === "<" && SCRIPT_EXTENSION.test(target.replace(/["']$/, "")) ? ` ${target} ` : " ";
+  });
+}
 
 /**
  * Every script a hook command names. A word with shell punctuation that is not
- * itself a file is read as its parts; a /dev/ redirect target is not a script.
+ * itself a file is read as its parts. Redirection targets are not scripts.
  */
 function scriptPaths(command, home) {
-  return command.split(/\s+/).flatMap((word) => {
-    const whole = asPath(word, home);
-    if (!SHELL_PUNCTUATION.test(word) || fileDigest(whole) !== "missing") return namesScript(whole) ? [whole] : [];
-    return word
-      .split(SHELL_PUNCTUATION)
-      .map((part) => asPath(part, home))
-      .filter((part) => !part.startsWith("/dev/") && namesScript(part));
-  });
+  return withoutRedirects(command)
+    .split(/\s+/)
+    .flatMap((word) => {
+      const whole = asPath(word, home);
+      if (!SHELL_PUNCTUATION.test(word) || fileDigest(whole) !== "missing") return namesScript(whole) ? [whole] : [];
+      return word
+        .split(SHELL_PUNCTUATION)
+        .map((part) => asPath(part, home))
+        .filter(namesScript);
+    });
 }
 
 /** JSON with sorted keys, so field order never changes the hash. */

@@ -1,9 +1,10 @@
-import { realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { isBuiltInSkill } from "./catalog/builtin-skill.js";
 import { loadCatalog } from "./catalog/types.js";
 import { unmanagedAgentSkills } from "./core/agent-runtime.js";
 import { offSkillKeys } from "./skills-off.js";
+import { getOrcaCodexHomes } from "./sync/orca-codex-homes.js";
 import { getSkillSources } from "./sync/skills-sync.js";
 import { type AgentBrewState, VENDOR_NEUTRAL_SKILLS_DIR } from "./types.js";
 import { expandHome } from "./utils.js";
@@ -33,7 +34,21 @@ function isSource(path: string, sources: ReadonlySet<string>): boolean {
 
 /** Skill folders that hide a skill agentbrew ships. Reads only. */
 export function collectShadowingSkills(state: AgentBrewState): ShadowingSkill[] {
-  const directories = new Set(skillAgents(state).map((agent) => agent.skillsDir));
+  const agents = skillAgents(state);
+  const directories = new Set(agents.map((agent) => agent.skillsDir));
+  if (agents.some((agent) => agent.name === "codex")) {
+    try {
+      for (const { path } of getOrcaCodexHomes()) {
+        const skills = join(path, "skills");
+        // Like sync, skip a linked skills directory that Orca does not own.
+        if (lstatSync(skills, { throwIfNoEntry: false })?.isDirectory()) {
+          directories.add(join("~", relative(expandHome("~"), skills)));
+        }
+      }
+    } catch {
+      // Unreadable Orca accounts must not hide warnings for other agents.
+    }
+  }
   // Sync deploys here too, even when no detected agent lists this folder.
   if (process.env.AGENTBREW_VENDOR_NEUTRAL !== "0") directories.add(VENDOR_NEUTRAL_SKILLS_DIR);
   const catalog = new Set(

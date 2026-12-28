@@ -272,27 +272,41 @@ def mention_hold(tool, prose):
     raw = os.getenv("AGENTBREW_DRAFT_MENTIONS")
     if not raw:
         return
-    try:
-        config = json.loads(raw).get(tool)
-        if not config or not config.get("format"):
-            return
-        template = config["format"]
-        if not isinstance(template, str) or "{id}" not in template:
-            raise ValueError
-        for name, user_id in config["notify"].items():
-            if not name.strip() or not user_id.strip():
-                raise ValueError
-            tag = template.replace("{id}", user_id)
-            if re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", prose, re.I) and tag not in prose:
-                return f"Use a real mention for {name}."
-    except (ValueError, KeyError, AttributeError):
-        return "Fix AGENTBREW_DRAFT_MENTIONS for this chat tool."
+    config = json.loads(raw).get(tool)
+    if not config or not config.get("format"):
+        return
+    template = config["format"]
+    if not isinstance(template, str) or "{id}" not in template:
+        raise ValueError
+    recipients = config["notify"]
+    if any(not name.strip() or not user_id.strip() for name, user_id in recipients.items()):
+        raise ValueError
+
+    # Match names in prose only. Keep the original tags for the ID check.
+    plain = re.sub(
+        r"(?m)^[ \t]*>.*|\x60[^\x60\n]*\x60|<[^>\n]+>|https?://\S+"
+        r"|\b[\w.+-]+@[\w.-]+|@[\w.-]+/\S+|/[^\s/]+(?:/\S*)?",
+        " ", prose,
+    )
+    for name, user_id in recipients.items():
+        if not re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", plain, re.I):
+            continue
+        tag = template.replace("{id}", user_id)
+        if tag in prose:
+            continue
+        if template == "<@{id}>" and re.search(r"<@" + re.escape(user_id) + r"\|[^>\n]+>", prose):
+            continue
+        return f"Use a real mention for {name}."
 
 
 def check_chat(text, tool):
     # Return advice on stdout. Reserve exit 2 for an actual hold.
     prose = re.sub(r"(?ms)^ *(`{3,}|~{3,})[^\n]*\n.*?^ *\1 *$", "", text)
-    missing = mention_hold(tool, prose)
+    try:
+        missing = mention_hold(tool, prose)
+    except (ValueError, KeyError, AttributeError):
+        print("chat:Fix AGENTBREW_DRAFT_MENTIONS for this chat tool.")
+        sys.exit(0)
     if missing:
         print(missing)
         sys.exit(2)

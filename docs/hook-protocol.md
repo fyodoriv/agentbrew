@@ -174,8 +174,9 @@ On the `chat`, `slack` and `claude_ai_Slack` MCP servers, it checks tools such a
 `update_draft` and `draft_message`.
 Other matched MCP calls can only warn.
 
-Only a status report with a matching active work check blocks the call
-with exit 2. Timing advice, wording advice and checker errors let the call proceed.
+A status report with a matching active work check or a missing required
+mention blocks the call with exit 2. Timing advice, wording advice and
+checker errors let the call proceed.
 The caller sees the word or sentence to review. The decision log records
 only a fixed reason. The shell limits below still apply.
 
@@ -197,7 +198,8 @@ that start with “when”, “once”, “if” or “after”.
 
 ### Require a mention for a chat recipient
 
-Set `AGENTBREW_DRAFT_MENTIONS` in the hook environment for a draft.
+Set `AGENTBREW_DRAFT_MENTIONS` in the hook environment. It applies to
+every draft in the session that inherits this setting.
 List only people who must receive a notification. Use local values for names
 and IDs. The CLI and MCP use the same tool keys.
 
@@ -206,8 +208,10 @@ and IDs. The CLI and MCP use the same tool keys.
 ```
 
 The judge holds “Sam, please review” until the draft includes `<@u1>`.
-It matches whole names without regard to case. Set a separate `chat` entry
-for another format such as `@[{id}]`. A tool without a format skips this check.
+It matches whole names without regard to case. It ignores quoted lines,
+code, links, addresses, package paths and tags when looking for names.
+An invalid setting gives advice and lets the call proceed.
+Set a separate `chat` entry for another format such as `@[{id}]`. A tool without a format skips this check.
 
 ### Hold a status report while work runs
 

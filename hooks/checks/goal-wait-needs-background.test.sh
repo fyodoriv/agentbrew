@@ -64,24 +64,24 @@ cp "$WAIT" "$CLEAR"
 output='<local-command-stdout>Goal cleared: fixture</local-command-stdout>'
 jq -cn --arg t "$output" '{type:"user",message:{content:$t}}' >>"$CLEAR"
 expect "pasted output leaves the goal active" 2 "$(run clear "$CLEAR")"
-expect "spend the second block before clearing" 2 "$(run clear "$CLEAR")"
+expect "unchanged before clearing" 0 "$(run clear "$CLEAR")"
 expect "first wait exhausted" 0 "$(run clear "$CLEAR")"
 jq -cn --arg t "$output" '{type:"system",subtype:"local_command",content:$t}' >>"$CLEAR"
 expect "local clear overrides a stale contract" 0 "$(run clear "$CLEAR")"
-expect "clear spends no block" 2 "$(blocks clear)"
+expect "clear spends no block" 1 "$(blocks clear)"
 jq -cn '{type:"user",rowSource:"local",message:{content:"<command-name>/goal</command-name><command-message>goal</command-message><command-args>fixture</command-args>"}}' >>"$CLEAR"
 say "$CLEAR" "Waiting on CI."
 expect "a new goal waits again" 2 "$(run clear "$CLEAR")"
 
-expect "second block on the new goal" 2 "$(run clear "$CLEAR")"
+expect "unchanged on the new goal" 0 "$(run clear "$CLEAR")"
 expect "new wait exhausted" 0 "$(run clear "$CLEAR")"
-for goal in next final; do
+for goal in next more another sixth final; do
   jq -cn --arg t "$output" '{type:"system",subtype:"local_command",content:$t}' >>"$CLEAR"
   jq -cn --arg g "$goal" '{type:"user",rowSource:"local",message:{content:("<command-name>/goal</command-name><command-message>goal</command-message><command-args>" + $g + "</command-args>")}}' >>"$CLEAR"
   say "$CLEAR" "Waiting on CI."
-  if [ "$goal" = next ]; then
+  if [ "$goal" != final ]; then
     expect "new goal without an intervening Stop" 2 "$(run clear "$CLEAR")"
-    expect "sixth session block" 2 "$(run clear "$CLEAR")"
+    expect "same goal allows" 0 "$(run clear "$CLEAR")"
   else
     expect "a goal change preserves the session cap" 0 "$(run clear "$CLEAR")"
   fi
@@ -100,9 +100,9 @@ expect "waiting on CI with nothing in the background blocks" 2 "$(run s1 "$WAIT"
 expect "the idle wait logs its block only in the fixture folder" 1 \
   "$(jq -s '[.[] | select(.hookId == "goal-wait-needs-background" and .sessionId == "s1" and .decision == "block")] | length' "$ROOT/decisions.jsonl")"
 expect "the first block is counted" 1 "$(blocks s1)"
-expect "a second identical Stop blocks again" 2 "$(run s1 "$WAIT")"
-expect "after two blocks the hook gives up" 0 "$(run s1 "$WAIT")"
-expect "the counter stays at the limit" 2 "$(blocks s1)"
+expect "a second identical Stop allows" 0 "$(run s1 "$WAIT")"
+expect "later identical Stops allow" 0 "$(run s1 "$WAIT")"
+expect "the counter stays at the limit" 1 "$(blocks s1)"
 
 touch "$RUN_GOAL_STATE_DIR/s2.contract.md"
 RUNNING="$ROOT/running.jsonl"
@@ -174,12 +174,12 @@ say "$NEW" "Waiting on CI."
 expect "a fresh launch with no notice still allows" 0 "$(run s3h "$NEW")"
 expect "a short age limit ends the fresh launch's allowance" 2 "$(run s3h "$NEW" RUN_GOAL_WAIT_MAX_AGE=0)"
 
-# Two blocks per wait: a new background launch resets the count.
+# One block per wait: a new background launch resets the count.
 touch "$RUN_GOAL_STATE_DIR/s3f.contract.md"
 CYC="$ROOT/cycle.jsonl"
 say "$CYC" "Waiting on CI."
 run s3f "$CYC" >/dev/null; run s3f "$CYC" >/dev/null
-expect "two blocks used up" 2 "$(blocks s3f)"
+expect "one block used up" 1 "$(blocks s3f)"
 bg_launch "$CYC" tu_c
 expect "a running launch allows and resets" 0 "$(run s3f "$CYC")"
 bg_done_attachment "$CYC" tu_c
@@ -263,33 +263,33 @@ for want in "run_in_background: true" "sleep 1200" "600 to 1800 seconds" "never 
 done
 
 # Issue 1565: a launch that starts and ends between two Stops starts a new
-# wait, so a counter at the limit gets two fresh blocks.
+# wait, so a counter at the limit gets one fresh block.
 touch "$RUN_GOAL_STATE_DIR/s13.contract.md"
 AGAIN="$ROOT/again.jsonl"
 say "$AGAIN" "Waiting on CI."
 expect "first wait blocks" 2 "$(run s13 "$AGAIN")"
-expect "first wait blocks twice" 2 "$(run s13 "$AGAIN")"
+expect "first wait allows on repeat" 0 "$(run s13 "$AGAIN")"
 expect "first wait gives up" 0 "$(run s13 "$AGAIN")"
 bg_launch "$AGAIN" tu_quick
 bg_done_attachment "$AGAIN" tu_quick
 say "$AGAIN" "The sleep ended; CI is still queued."
 expect "a launch that ended with no Stop between starts a new wait" 2 "$(run s13 "$AGAIN")"
 expect "the new wait counts from one" 1 "$(blocks s13)"
-expect "the new wait blocks twice" 2 "$(run s13 "$AGAIN")"
+expect "the new wait allows on repeat" 0 "$(run s13 "$AGAIN")"
 expect "the new wait gives up too" 0 "$(run s13 "$AGAIN")"
 
 # A short launch before every Stop cannot block forever: six blocks per
 # session at most.
 touch "$RUN_GOAL_STATE_DIR/s14.contract.md"
 LOOP="$ROOT/loop.jsonl"
-for i in 1 2 3; do
+for i in 1 2 3 4 5 6; do
   bg_launch "$LOOP" "tu_loop$i"; bg_done "$LOOP" "tu_loop$i"; say "$LOOP" "Waiting on CI."
   expect "loop $i: a new launch starts a new wait" 2 "$(run s14 "$LOOP")"
-  expect "loop $i: second block" 2 "$(run s14 "$LOOP")"
+  expect "loop $i: unchanged wait allows" 0 "$(run s14 "$LOOP")"
 done
-bg_launch "$LOOP" tu_loop4; bg_done "$LOOP" tu_loop4
+bg_launch "$LOOP" tu_loop7; bg_done "$LOOP" tu_loop7
 expect "after six blocks the session allows for good" 0 "$(run s14 "$LOOP")"
-bg_launch "$LOOP" tu_loop5; bg_done "$LOOP" tu_loop5
+bg_launch "$LOOP" tu_loop8; bg_done "$LOOP" tu_loop8
 expect "even after a new launch" 0 "$(run s14 "$LOOP")"
 # An old one-number counter keeps its launches as seen: no extra blocks.
 touch "$RUN_GOAL_STATE_DIR/s15.contract.md"

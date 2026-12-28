@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { registerPluginCommands } from "./cli-plugin.js";
 import { auditHistory } from "./history-audit.js";
 
+const LARGE_HISTORY_TIMEOUT_MS = 120_000;
 const marker = "synthetic564";
 const scanner = spawnSync("gitleaks", ["version"]).status === 0;
 let root: string;
@@ -153,5 +154,5 @@ it.skipIf(process.env.HISTORY_AUDIT_TIMING !== "1")(
     expect(auditHistory(repo, false, settings)).toEqual([]);
     console.log(`5000 commits: ${Math.round(performance.now() - start)} ms`);
   },
-  120_000,
+  LARGE_HISTORY_TIMEOUT_MS,
 );

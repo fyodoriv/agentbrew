@@ -6,6 +6,8 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { lintMdcBloat } from "../agent-bloat-lint.js";
 
 const REPO_ROOT = join(import.meta.dirname, "..", "..");
+const WATCH_RUN_TIMEOUT_MS = 15_000;
+const WATCH_TEST_TIMEOUT_MS = 20_000;
 
 describe("templates/rules — SSO background parallel work", () => {
   const ssoBackground = readFileSync(join(REPO_ROOT, "templates/rules/sso-background-work.mdc"), "utf-8");
@@ -21,9 +23,11 @@ describe("templates/rules — SSO background parallel work", () => {
     { replies: ["https://app.example.com.invalid/?next=app.example.com"], polls: 992, status: 1 },
     { replies: ["empty-page", "login", "eval-error", "no-marker", "error-text", target], polls: 6, status: 0 },
     { replies: ["login"], polls: 992, status: 1 },
-  ])("runs the watcher on $replies", ({ replies, polls, status }) => {
-    const script = ssoBackground.split("```bash\n")[1].split("```")[0];
-    const browser = `
+  ])(
+    "runs the watcher on $replies",
+    ({ replies, polls, status }) => {
+      const script = ssoBackground.split("```bash\n")[1].split("```")[0];
+      const browser = `
       replies=("$@")
       node() { "$NODE" "$@"; }
       PATH=/missing
@@ -74,28 +78,30 @@ describe("templates/rules — SSO background parallel work", () => {
       }
       exec 3>&2
     `;
-    const cwd = mkdtempSync(join(tmpdir(), "sso-watch-"));
-    onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
-    const result = spawnSync("bash", ["-c", browser + script, "watch", ...replies], {
-      cwd,
-      env: {
-        NODE: process.execPath,
-        PORT: "9333",
-        SESSION: "test-watch",
-        PATH: process.env.PATH,
-        TARGET_URL: target,
-        TARGET_ORIGIN: new URL(target).origin,
-        APP_MARKER: 'data-testid="app-shell"',
-      },
-      encoding: "utf8",
-      timeout: 15000,
-    });
-    expect(result.error).toBeUndefined();
-    expect(result.stdout).toBe(status === 0 ? "SSO_AUTH_COMPLETE\n" : "");
-    const timeout = status === 1 ? "SSO watcher timed out after 4 hours. Check the sign-in tab.\n" : "";
-    expect(result.stderr).toBe("poll\n".repeat(polls) + timeout);
-    expect(result.status).toBe(status);
-  }, 20000);
+      const cwd = mkdtempSync(join(tmpdir(), "sso-watch-"));
+      onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
+      const result = spawnSync("bash", ["-c", browser + script, "watch", ...replies], {
+        cwd,
+        env: {
+          NODE: process.execPath,
+          PORT: "9333",
+          SESSION: "test-watch",
+          PATH: process.env.PATH,
+          TARGET_URL: target,
+          TARGET_ORIGIN: new URL(target).origin,
+          APP_MARKER: 'data-testid="app-shell"',
+        },
+        encoding: "utf8",
+        timeout: WATCH_RUN_TIMEOUT_MS,
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.stdout).toBe(status === 0 ? "SSO_AUTH_COMPLETE\n" : "");
+      const timeout = status === 1 ? "SSO watcher timed out after 4 hours. Check the sign-in tab.\n" : "";
+      expect(result.stderr).toBe("poll\n".repeat(polls) + timeout);
+      expect(result.status).toBe(status);
+    },
+    WATCH_TEST_TIMEOUT_MS,
+  );
 
   it("sso-background-work.mdc requires background + parallel work, not idle polling", () => {
     expect(ssoBackground).toMatch(/do not sit idle/i);

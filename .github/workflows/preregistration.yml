@@ -11,7 +11,7 @@ permissions:
 jobs:
   preregistration:
     name: PR and changed tasks have a prediction
-    if: github.event.pull_request.state != 'closed' && (github.event.pull_request.state == 'open' || github.ref != 'refs/heads/main')
+    if: github.event.pull_request.state != 'closed' && (github.event.pull_request.state == 'open' || github.ref != 'refs/heads/main') && (github.event.action != 'edited' || github.event.changes.body != null || github.event.changes.base != null)
     concurrency:
       group: preregistration-${{ github.event.pull_request.number || format('run-{0}', github.run_id) }}-${{ github.event.action }}
       cancel-in-progress: true
@@ -28,6 +28,7 @@ jobs:
       - name: Check the pull request description
         run: node skill-plugins/workflow/pre-register/scripts/check-preregistration.mjs "$GITHUB_EVENT_PATH" --pull-request-event
       - name: Check new or changed tasks
+        if: github.event.action != 'edited' || github.event.changes.base != null || hashFiles('TASKS.md') != ''
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git rev-parse --verify HEAD^2 > /dev/null

@@ -113,10 +113,13 @@ describe("hosted workflows", () => {
 
   it("checks changed tasks once per push and still validates edited predictions", () => {
     const text = workflows.find((workflow) => workflow.name === "preregistration.yml")?.text ?? "";
+    expect(text).toContain(
+      "&& (github.event.action != 'edited' || github.event.changes.body != null || github.event.changes.base != null)",
+    );
     const { jobs } = load(text) as { jobs: { preregistration: { steps: { name: string; if?: string }[] } } };
     const steps = jobs.preregistration.steps;
     expect(steps.find((step) => step.name === "Check new or changed tasks")?.if).toBe(
-      "github.event.action != 'edited' || github.event.changes.base != null",
+      "github.event.action != 'edited' || github.event.changes.base != null || hashFiles('TASKS.md') != ''",
     );
     const description = steps.find((step) => step.name === "Check the pull request description");
     expect(description).toBeDefined();

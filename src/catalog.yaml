@@ -2337,7 +2337,7 @@ rules:
     description: "Add `## Vision trace` to PR bodies only when the repo has adopted the pr-vision-trace CI gate — never on enterprise GHE product repos."
     category: quality
     recommended: true
-    rationale: "The `load-project-context` rule loads VISION/user-story context for reasoning, but most repos — especially enterprise GHE product repos — do not run the pr-vision-trace CI gate. Agents were polluting those PRs with Vision trace sections copied from other repos' templates. This rule scopes Vision trace to repos that explicitly adopted `scripts/check-pr-vision-trace.mjs` + `.github/workflows/pr-vision-trace.yml`."
+    rationale: "The `load-project-context` rule loads VISION/user-story context for reasoning, but most repos — especially enterprise GHE product repos — do not run the pr-vision-trace CI gate. Agents were polluting those PRs with Vision trace sections copied from other repos' templates. This rule scopes Vision trace to repos that have a check script or workflow for the block."
     coveredBy: { section: "Session entry", phrases: ["pr-vision-trace CI gate", "check script or workflow", "cite Jira"] }
     content: |
       Add `## Vision trace` only if root has pr-vision-trace CI gate (check script or workflow). Otherwise omit; enterprise GHE cites Jira. See shared-rules **## Session entry**.

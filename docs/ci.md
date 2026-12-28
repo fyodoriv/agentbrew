@@ -23,7 +23,7 @@ CI is Linux only; macOS coverage is the local gate and the nightly job.
 - Linux also checks the macOS socket lookup in `src/sync/hooks-sync.test.ts`. The test passes `"darwin"` to `orcaSocketDir` so a missing `lstatSync` mock fails on either platform.
 - Why the full gate is back on PRs: on 2026-12-14 the local-gate route (#2080) gave no passing result in six hours, while hosted runs finished in under an hour (#2097).
 
-For the Linux gate, a new PR update or main push replaces the previous check for that branch. Manual repro runs replace an older manual run on the same ref. Scheduled runs have their own group. Manual vision-trace checks replace a run only when it targets the same PR.
+For the Linux gate, a new PR update or main push replaces the previous check for that branch. Manual repro runs replace an older manual run on the same ref. Scheduled runs have their own group.
 
 The full and changed-file lint commands include shipped skill scripts in
 `skill-plugins/*/*/scripts/`. Skill pages and eval data use their own checks.

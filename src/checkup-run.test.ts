@@ -215,7 +215,14 @@ function captureContext(output: string, workStart: number, previous: RunReceipt[
   return null;
 }
 
-type CallerControl = "interrupt" | "degraded" | "refuse-healthy" | "refuse-degraded" | "missing-launcher";
+type InterruptedStep = "doctor" | "gate" | "metrics";
+type CallerControl =
+  | InterruptedStep
+  | "interrupt"
+  | "degraded"
+  | "refuse-healthy"
+  | "refuse-degraded"
+  | "missing-launcher";
 
 function observeCheckup(producer: Producer, runTwice: boolean, control?: CallerControl) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "checkup-record-observation-"));
@@ -229,7 +236,8 @@ function observeCheckup(producer: Producer, runTwice: boolean, control?: CallerC
   const recorderTrace = join(root, "recorder-ports");
   const recordPath = join(state, "checkups", `${producer}.json`);
   const wrapUp = join(root, "wrap-up");
-  const launcher = process.env.CHECKUP_RUN_TEST_CLI;
+  const interruptChild = control === "doctor" || control === "gate" || control === "metrics";
+  const launcher = interruptChild ? undefined : process.env.CHECKUP_RUN_TEST_CLI;
   function writeScript(path: string, script: string) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, script, { mode: 0o700 });
@@ -305,7 +313,13 @@ function observeCheckup(producer: Producer, runTwice: boolean, control?: CallerC
     for (const name of ["gh", "npm", "ssh", "curl"]) {
       writeScript(join(bin, name), port(`unexpected:${name}`) + "exit 126\n");
     }
-    if (control === "missing-launcher") {
+    if (interruptChild) {
+      writeScript(join(bin, "agentbrew"), '#!/bin/bash\necho "$2" >> "$CHECKUP_FIXTURE_TRACE"\n');
+      const doctor = isAgentbrew ? join(bin, "npx") : join(repo, "scripts/doctor.sh");
+      const gate = join(repo, isAgentbrew ? "scripts/verify.sh" : "scripts/check.sh");
+      const child = { doctor, gate, metrics: join(repo, "scripts/metrics.sh") }[control];
+      writeScript(child, port(control) + 'echo "step output"\nkill -TERM "$$"\n');
+    } else if (control === "missing-launcher") {
       const discovery = spawnSync("/bin/bash", ["-c", "command -v agentbrew"], { cwd: repo, env, stdio: "ignore" });
       if (discovery.status !== 1) throw new Error("fixture missing launcher isolation");
     } else if (launcher !== undefined) {
@@ -353,6 +367,7 @@ function observeCheckup(producer: Producer, runTwice: boolean, control?: CallerC
       const workStart = output.indexOf(isAgentbrew ? "## 0. Open work" : "== Open work");
       const ports = readFileSync(trace, "utf8").trim().split("\n");
       const reportExists = existsSync(report);
+      const interruptedLog = interruptChild ? /^checkup: .* interrupted .* log: (.+)$/mu.exec(output)?.[1] : undefined;
       const assessmentCompleted =
         !run.error &&
         !run.signal &&
@@ -387,6 +402,13 @@ function observeCheckup(producer: Producer, runTwice: boolean, control?: CallerC
         evidence: {
           ports,
           reportExists,
+          ...(interruptChild
+            ? {
+                logSaved:
+                  interruptedLog?.startsWith(temp + "/") &&
+                  readFileSync(interruptedLog, "utf8").includes("step output"),
+              }
+            : {}),
           workStart,
           ...(launcher === undefined
             ? {}
@@ -439,6 +461,18 @@ function observeCheckup(producer: Producer, runTwice: boolean, control?: CallerC
     rmSync(root, { recursive: true, force: true });
   }
 }
+
+describe.each(["agentbrew", "fixture-project"] as const)("%s checkup interruption", (producer) => {
+  it.each(["doctor", "gate", "metrics"] as const)("stops when %s receives SIGTERM", (step) => {
+    const [attempt] = observeCheckup(producer, false, step).attempts;
+    const ports = ["show", "open-work", "doctor", "gate", "metrics"];
+    expect(attempt.evidence.ports).toEqual(ports.slice(0, ports.indexOf(step) + 1));
+    expect(attempt.receipt.exit).toBe(143);
+    expect(attempt.evidence.stdout).toContain(`checkup: ${step} interrupted (status 143), log: <scratch>/`);
+    expect(attempt.evidence.logSaved).toBe(true);
+    expect(attempt.evidence.reportExists).toBe(false);
+  }, 30_000);
+});
 
 describe.runIf(process.env.CHECKUP_RUN_OBSERVATION === "1")("checkup run record", () => {
   it.each([

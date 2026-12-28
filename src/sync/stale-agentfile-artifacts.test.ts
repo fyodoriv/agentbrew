@@ -63,7 +63,8 @@ describe("stale Agentfile ownership", () => {
       writeFileSync(join(dir, "Agentfile.yaml"), `rules: ${rule}\n`);
     }
     saveState(state);
-    const apply = (dir: string) => applyAgentfile(relative(process.cwd(), dir), { quiet: true, includeSkillInstallReport: false });
+    const apply = (dir: string) =>
+      applyAgentfile(relative(process.cwd(), dir), { quiet: true, includeSkillInstallReport: false });
     apply(left);
     apply(right);
     expect(cleanupStaleAgentfileArtifacts({ dryRun: false }).changed).toBe(false);

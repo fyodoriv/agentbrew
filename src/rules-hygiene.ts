@@ -457,6 +457,7 @@ function isAgentfileRulesBoundary(line: string): boolean {
 }
 
 function agentfileRuleBlockAt(lines: string[], index: number): { end: number; block: string[] } | undefined {
+  if (isAgentfileRulesBoundary(lines[index])) return undefined;
   const isSubsection = subsectionMarkerText(lines[index]) !== undefined;
   if (!isSubsection && !isWholeRuleLine(lines, index)) return undefined;
   const end = isSubsection ? consumeSubsectionBlock(lines, index) : index + 1;
@@ -486,7 +487,10 @@ type OmittedLine = (source: string, position: number, line: string) => void;
  * Only exact repeats are removed, and only within these generated blocks, so
  * no directive is lost and hand-written sections are untouched.
  */
-export function dedupeAgentfileRulesBlocks(content: string, onOmit?: OmittedLine): { content: string; removed: string[] } {
+export function dedupeAgentfileRulesBlocks(
+  content: string,
+  onOmit?: OmittedLine,
+): { content: string; removed: string[] } {
   const lines = content.split("\n");
   const kept: string[] = [];
   const removed: string[] = [];
@@ -504,7 +508,7 @@ export function dedupeAgentfileRulesBlocks(content: string, onOmit?: OmittedLine
     }
     if (/^\s*<!--\s*\/agentfile-rules:/.test(line)) source = undefined;
 
-    if (!source || isAgentfileRulesBoundary(line)) {
+    if (!source) {
       kept.push(line);
       i++;
       continue;

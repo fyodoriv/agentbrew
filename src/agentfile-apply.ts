@@ -36,7 +36,13 @@ import {
 } from "./source-skill-prune.js";
 import { loadState, saveState } from "./state.js";
 import { indexOfMarkerAtLineStart } from "./sync/marker-utils.js";
-import { compactSharedLines, hashAgentfileRuleBody, recordMemoryPackOwners, restoreSharedLines, type RuleState } from "./sync/stale-agentfile-artifacts.js";
+import {
+  compactSharedLines,
+  hashAgentfileRuleBody,
+  type RuleState,
+  recordMemoryPackOwners,
+  restoreSharedLines,
+} from "./sync/stale-agentfile-artifacts.js";
 import type { AgentBrewState, ManagedHook, McpServer } from "./types.js";
 import { ICON_SUCCESS } from "./ui/output.js";
 import { expandHome } from "./utils.js";
@@ -875,7 +881,8 @@ export function applyAgentfile(
     : [];
   const { skillDirsChanged, commandDirs, agentDirs, skillsToInstall, requestedSkills } =
     prepareSelectedAgentfileDirectories(agentfile, state, baseDir, pruneOwnedDirs, options);
-  const ruleOwnership = () => JSON.stringify([state.agentfileRuleOwners, state.agentfileRuleHashes, state.agentfileRuleRefs]);
+  const ruleOwnership = () =>
+    JSON.stringify([state.agentfileRuleOwners, state.agentfileRuleHashes, state.agentfileRuleRefs]);
   const previousRuleOwners = ruleOwnership();
   const rulesUpdated = rulesSelected && mergeAgentfileRules(agentfile, baseDir, dryRun, state);
   const ruleOwnersChanged = previousRuleOwners !== ruleOwnership();

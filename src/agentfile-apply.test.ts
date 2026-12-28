@@ -1323,7 +1323,9 @@ describe("shared rule owners", () => {
   it("reports no change on repeat and keeps one copy within the original budget", () => {
     const { initial, sync } = fixture();
     const baseline = `<!-- agentfile-rules: a -->\n${a}\n<!-- /agentfile-rules: a -->\n\n<!-- agentfile-rules: b -->\n${last}\n<!-- /agentfile-rules: b -->\n`;
-    process.stdout.write(`Shared rules bytes: ${Buffer.byteLength(baseline)} before, ${Buffer.byteLength(initial)} after\n`);
+    process.stdout.write(
+      `Shared rules bytes: ${Buffer.byteLength(baseline)} before, ${Buffer.byteLength(initial)} after\n`,
+    );
     expect(Buffer.byteLength(initial)).toBeLessThanOrEqual(Buffer.byteLength(baseline));
     expect(initial.split(shared)).toHaveLength(2);
     expect(sync("b", b)).toEqual({ content: initial, changed: false });

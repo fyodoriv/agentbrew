@@ -122,7 +122,8 @@ verdict_stop_block() {
 }
 
 # Keep stderr for diagnostics. Stop context would start another turn.
-# Usage: verdict_warn "hookId" "warning message"
+# Pass a fixed log reason when only the caller should see the details.
+# Usage: verdict_warn "hookId" "warning message" [log_reason]
 verdict_warn() {
   local hook_id="$1"
   local message="$2"
@@ -134,7 +135,7 @@ verdict_warn() {
         '{hookSpecificOutput: {hookEventName: $event, additionalContext: $hint}}' || true
       ;;
   esac
-  log_decision "$hook_id" "warn" "$message" || true
+  log_decision "$hook_id" "warn" "${3:-$message}" || true
   exit 0
 }
 

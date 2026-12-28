@@ -163,13 +163,70 @@ not per group. Hooks that share an event and matcher land in one group, with
 state hooks first. A manifest hook is dropped only when a state hook has the
 same event, matcher, and command.
 
+## Local chat draft checks
+
+Enable the draft judges below for Bash and MCP. Recognized chat drafts
+now skip the model judge. Local rules check wording, promises and status.
+The hook checks literal `chat` and `slack` commands with `draft`, `draft save`,
+`save-draft`, `send`, `post` or `reply` and `-m`, `--message` or `--text`.
+On the `chat`, `slack` and `claude_ai_Slack` MCP servers, it checks tools such as
+`send_message`, `slack_send_message_draft`, `save_draft`, `create_draft`,
+`update_draft` and `draft_message`.
+Other matched MCP calls can only warn.
+
+Only a status report with a matching active work check blocks the call
+with exit 2. Timing advice, wording advice and checker errors let the call proceed.
+The caller sees the word or sentence to review. The decision log records
+only a fixed reason. The shell limits below still apply.
+
+The wording check skips fenced code. Split sentences over 25 words.
+Explain capitalized abbreviations of at least
+three letters on first use, as in “queue response time (QRT)”.
+Replace jargon using [the glossary](../hooks/lib/draft-glossary.json).
+An overlay can set `AGENTBREW_DRAFT_GLOSSARY` to a local JSON file path.
+Use an object such as `{"move the needle":"make progress"}`.
+Its literal terms extend or replace the defaults without regard to case.
+Set a common short form to `null`, as in `{"API":null}`, to skip the explanation.
+
+Give a promise a time or trigger in the same sentence. If the checker misses
+a valid time, you can keep the draft as written.
+For example, write “I'll post after the tests pass” or “We will update by Friday”.
+The check recognizes first-person promises with “will” or “’ll”.
+It accepts dates, times, durations such as “within two hours” and triggers
+that start with “when”, “once”, “if” or “after”.
+
+### Hold a status report while work runs
+
+Set `AGENTBREW_DRAFT_CHECKS` to a JSON list in the hook environment.
+It defaults to `[]`. Give each entry a literal topic and either a process ID
+or an absolute path to a local JSON status file.
+
+```json
+[{"topic":"export","pid":12345},{"topic":"build","file":"/tmp/example-run.json"}]
+```
+
+Use a topic that identifies the work, such as a run number.
+Have the job or watcher refresh its file before drafting.
+For example, save the output of `gh run view RUN_ID --json status`.
+The hook makes no network requests. It cannot detect stale snapshots.
+Remove process IDs when jobs end to avoid reuse.
+
+A statement such as “The build passed” waits while the matching run is
+queued, waiting, requested, pending, running, open or `in_progress`.
+Use `completed`, `success`, `failed`, `cancelled`, `closed` or `done` for a final state.
+Missing or unknown states give a warning. Refresh the file before reporting.
+A promise in the same sentence does not cancel the status check.
+For example, “The build passed and I will deploy after lunch” waits while
+the build runs. “I will update the build” gets timing advice only.
+Questions and reports about other topics pass this check.
+
 ## Local-model judges
 
 Claude Code can use Ollama to check long Stop replies, questions from
-`AskUserQuestion`, and drafts sent as the user. Short replies skip the
+`AskUserQuestion`, and GitHub posts. Short replies skip the
 model. Edit calls and ordinary Bash commands skip it too. Draft checks cover
-literal `gh pr comment`, `gh issue comment`, and `gh pr review` bodies, chat
-send commands, and supported MCP message fields. If a compound Bash command
+literal `gh pr comment`, `gh issue comment`, and `gh pr review` bodies and
+supported MCP comments and reviews. If a compound Bash command
 uses a relative body file, the hook skips it because the posting command can
 run in a different directory. The draft hook reads one posting command at a
 time and skips calls with multiple posts or shell syntax it cannot resolve.
@@ -202,7 +259,7 @@ and the [Claude Code hook reference](https://code.claude.com/docs/en/hooks).
 Before sending judged text, the runner checks model metadata through Ollama's
 `/api/show` endpoint. It skips remote models and models it cannot verify.
 PreToolUse warnings add context to Claude. Stop warnings go to stderr.
-The hooks preserve exit status 0. The model check and verdict share a
+Model warnings preserve exit status 0. The model check and verdict share a
 3-second deadline. If either request fails, the hook lets the action continue. The
 `judge-perf/YYYY-MM.jsonl` log under `${XDG_STATE_HOME:-$HOME/.local/state}/agentbrew`
 records the model, outcome and latency in milliseconds. Set

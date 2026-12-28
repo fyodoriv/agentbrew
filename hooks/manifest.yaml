@@ -942,24 +942,24 @@ hooks:
     defaultEnabled: false  # opt in via the overlay `enabled:` after `ollama pull qwen3:4b`
 
   - id: judge-draft-as-user
-    description: Warn when a Bash command that posts as the user (gh pr/issue comment, gh pr review, chat send) breaks the draft-as-user checks; ordinary Bash calls bypass before any model call
+    description: Check chat drafts locally before saving or sending and warn on GitHub review or comment findings
     event: PreToolUse
     matcher: Bash
     script: checks/judge-draft-as-user.sh
     tier: local-judge
-    verdict: warn
+    verdict: block
     bypassEnvVar: HOOK_BYPASS_JUDGE_DRAFT_AS_USER
     sourceRule: 'docs/shared-rules.md "Judge every draft sent as the user" and skill-plugins/workflow/review-pr/references/draft-judge.md (issue #1389)'
     agents: ["claude-code"]
     defaultEnabled: false  # opt in via the overlay `enabled:` after `ollama pull qwen3:4b`
 
   - id: judge-draft-as-user-mcp
-    description: Warn when an MCP send/post/comment/reply/message/review call posts a draft as the user that breaks the draft-as-user checks
+    description: Check MCP chat saves and sends locally and warn on review or comment findings
     event: PreToolUse
-    matcher: '^mcp__[a-zA-Z0-9_-]+__((slack_|chat_|github_)?(send|post|reply)(_[a-zA-Z0-9_-]+)?|(slack_|chat_|github_)?(add|create)_(issue_|pull_request_)?(message|comment|reply|review))$'
+    matcher: '^mcp__[a-zA-Z0-9_-]+__((slack_|chat_|github_)?(send|post|reply)(_[a-zA-Z0-9_-]+)?|(slack_|chat_)?((save|create|update)_draft|draft_message|save_message_draft)|(slack_|chat_|github_)?(add|create)_(issue_|pull_request_)?(message|comment|reply|review))$'
     script: checks/judge-draft-as-user.sh
     tier: local-judge
-    verdict: warn
+    verdict: block
     bypassEnvVar: HOOK_BYPASS_JUDGE_DRAFT_AS_USER
     sourceRule: 'docs/shared-rules.md "Judge every draft sent as the user" and skill-plugins/workflow/review-pr/references/draft-judge.md (issue #1389)'
     agents: ["claude-code"]

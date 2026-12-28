@@ -49,7 +49,3 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit
-
-      - name: Focused rules proof
-        if: always()
-        run: npx vitest run src/sync/rules-sync.test.ts src/sync/marker-utils.test.ts

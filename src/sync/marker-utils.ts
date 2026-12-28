@@ -12,7 +12,10 @@ interface Fence {
 
 /** A closer must use the opening character, be at least as long and have no trailing text. */
 function nextFence(line: string, offset: number, open?: Fence): Fence | undefined {
-  const match = /^ {0,3}(`{3,}|~{3,})(.*)/.exec(line);
+  const text = line.trimStart();
+  const match = open
+    ? /^(`{3,}|~{3,})(.*)/.exec(text)
+    : /^(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})(.*)/.exec(text);
   if (!match) return open;
   const [, marks, info] = match;
   if (open) return marks.startsWith(open.marks) && /^[ \t]*$/.test(info) ? undefined : open;
@@ -30,8 +33,7 @@ function markerCandidates(content: string, startMarker: string, endMarker?: stri
   // Split on LF alone so offsets still include the CR in CRLF files.
   for (const line of content.split("\n")) {
     const next = nextFence(line, offset, fence);
-    // Only discard candidates once the example closes. A list item's closer
-    // can look like an opener and would otherwise hide every later marker.
+    // Only a closed example can hide markers. Keep candidates until it closes.
     if (!fence && next) {
       savedStarts = starts.length;
       savedEnds = ends.length;
@@ -95,13 +97,13 @@ export function describeMarkerPairing(
   path: string,
 ): string | undefined {
   const { startIdx, endIdx, duplicate, fence } = scanMarkers(content, startMarker, endMarker);
+  if (startIdx === -1 && endIdx === -1) return undefined;
   if (fence) {
     return `${path}:${lineNumberAt(content, fence.offset)}: Unclosed code fence. Review any copied text and close the fence before syncing. File unchanged.`;
   }
   if (duplicate !== -1) {
     return `${path}:${lineNumberAt(content, duplicate)}: Repeated marker. Review any copied text and keep one marker pair before syncing. File unchanged.`;
   }
-  if (startIdx === -1 && endIdx === -1) return undefined;
   if (startIdx === -1) {
     return `${path}:${lineNumberAt(content, endIdx)}: "${endMarker}" has no matching "${startMarker}". Add the missing marker or remove this one, then sync again.`;
   }

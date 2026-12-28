@@ -57,13 +57,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Measure Stop fixture and check group failure
+      - name: Verify group failures and time Stop fixtures
         run: |
-          suite=hooks/checks/goal-judges-before-stop.test.sh
-          nproc
-          time bash "$suite"
-          command -v strace || sudo apt-get install -y strace
-          strace -f -qq -e trace=execve,clock_nanosleep -T -o "$RUNNER_TEMP/profile" bash "$suite" rounds
-          awk -F'"' '/execve\(/ && / = 0/ {n=split($2,p,"/"); a[p[n]]++} /clock_nanosleep/ {s++} END {print "sleeps",s+0;for(i in a)print a[i],i}' "$RUNNER_TEMP/profile" | sort -rn | head -25
-          sed '/^group_selection() {/a\  echo broken-group >&2; return 17' "$suite" > "$suite.broken"
-          if bash "$suite.broken" selection; then echo "accepted broken group"; exit 1; fi
+          bash hooks/lib/goal-judge-runner.test.sh
+          echo 'Before: 583 checks'
+          time bash hooks/checks/goal-judges-before-stop.test.sh | tee "$RUNNER_TEMP/result"
+          grep -F 'goal-judges-before-stop: 583 passed, 0 failed' "$RUNNER_TEMP/result"

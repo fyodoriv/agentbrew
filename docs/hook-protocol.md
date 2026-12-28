@@ -2490,6 +2490,10 @@ See the README "Releases" section.
    status 2. Use `ONLY=notify bash hooks/checks/goal-judges-before-stop.test.sh
    --list` to see which groups match before running them. The `selection`
    group checks the filter in the hosted hook fixtures.
+   The runner prints each start and finish. Read `group wall s (cpu):`
+   for elapsed and CPU seconds per group. It replays failed groups' output
+   in full. Missing functions, unlisted groups, duplicate selections and
+   groups that return an error or report no checks fail the run.
    The slowest group sets the run time, so keep the groups about equal: split
    a group that grows at a `goal <session>` line, and list the slowest groups
    first. Each process start costs about 10 ms on a Mac with the dotfiles

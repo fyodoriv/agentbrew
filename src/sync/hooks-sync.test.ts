@@ -52,6 +52,10 @@ vi.mock("../hooks/deploy.js", () => ({
   })),
 }));
 
+vi.mock("../metrics/step-key.js", () => ({
+  repairSavedStepKeys: vi.fn(() => 0),
+}));
+
 vi.mock("../types.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../types.js")>();
   return {
@@ -100,6 +104,7 @@ import { findExecutable } from "../core/agent-runtime.js";
 import { deployHookScripts } from "../hooks/deploy.js";
 import { loadManagedHooksFromManifest } from "../hooks/manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
+import { repairSavedStepKeys } from "../metrics/step-key.js";
 import { loadState } from "../state.js";
 import type { ManagedHook } from "../types.js";
 import {
@@ -979,6 +984,31 @@ describe("syncHooks", () => {
     expect(content.hooks).toBeUndefined();
     expect(content.otherKey).toBe("preserved");
     expect(content.permissions.defaultMode).toBe("bypassPermissions");
+  });
+
+  it("repairs the saved time log only when every hook deployed", async () => {
+    mockLoadState.mockReturnValue({
+      mcpServers: [],
+      agents: [{ name: "claude-code", detected: true }],
+      hooks: [],
+    } as never);
+    mockLoadManifest.mockReturnValue({ hashes: {}, managedHookKeys: [] } as never);
+    mockExistsSync.mockReturnValue(false);
+    const failed = {
+      deployed: 0,
+      skipped: 0,
+      errors: [{ id: "perf-record", error: "copy failed" }],
+      pruned: [],
+      orphans: [],
+    };
+    mockDeployHookScripts.mockReturnValueOnce(failed);
+
+    await syncHooks({ quiet: true });
+    expect(mockDeployHookScripts).toHaveBeenCalledOnce();
+    expect(repairSavedStepKeys).not.toHaveBeenCalled();
+
+    await syncHooks({ quiet: true });
+    expect(repairSavedStepKeys).toHaveBeenCalledOnce();
   });
 
   it("should save manifest after sync", async () => {

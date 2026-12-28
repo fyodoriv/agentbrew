@@ -3,6 +3,16 @@
   "interpreters": ["bash", "sh", "zsh", "node", "python", "python3", "ruby", "perl", "tsx", "deno", "bun"],
   "packageManagers": ["npm", "pnpm", "yarn", "bun"],
   "taskRunners": ["make", "just", "pnpm", "yarn", "bun"],
+  "programs": [
+    "agent-board", "agent-browser", "agentbrew", "awk", "bash", "bats", "biome", "brew", "bun", "bunx", "cargo", "cat",
+    "cd", "chmod", "cp", "curl", "cut", "date", "deno", "diff", "docker", "du", "echo", "env", "eslint", "export", "fd",
+    "find", "gh", "git", "go", "gradle", "grep", "head", "heavy-run", "jest", "jq", "just", "kill", "knip", "kubectl",
+    "launchctl", "lsof", "ls", "make", "mkdir", "mv", "mvn", "node", "npm", "npx", "orca", "perl", "pgrep", "pip",
+    "pip3", "pkill", "playwright", "pnpm", "printf", "ps", "pwd", "pytest", "python", "python3", "read", "rg", "rm",
+    "rsync", "ruby", "rustc", "rustup", "sd", "sed", "set", "sh", "shellcheck", "sleep", "sort", "swift", "tail", "tar",
+    "test", "timeout", "tmux", "touch", "tr", "tsc", "tsx", "uniq", "uv", "vitest", "wc", "which", "xargs",
+    "xcodebuild", "xh", "yarn", "yq", "zsh"
+  ],
   "scriptWords": [
     "all", "audit", "bench", "build", "changed", "check", "checkup", "ci", "clean", "compile", "coverage", "deploy",
     "dev", "docs", "doctor", "e2e", "fix", "format", "gate", "generate", "install", "integration", "lint", "perf",

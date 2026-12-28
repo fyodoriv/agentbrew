@@ -23,7 +23,7 @@ import { logSkipped } from "../core/logger.js";
 import { HELPER_SCRIPTS_DIR } from "../paths.js";
 import { expandHome } from "../utils.js";
 import { collectFailureCauses, type FailureCauses, failureLines } from "./failures.js";
-import { safeStepKey, splitStepKey } from "./step-key.js";
+import { isPublicProgram, safeStepKey, splitStepKey } from "./step-key.js";
 
 const DAY_MS = 86_400_000;
 
@@ -297,15 +297,15 @@ export function renderUsageText(m: UsageMetrics): string {
 }
 
 /**
- * Step key for the share snapshot: the saved-key rule, and no script or
- * program name that can name a private project.
+ * Step key for the share snapshot: the saved-key rule, only public program
+ * names, and no script name that can name a private project.
  */
 export function shareStepKey(key: string): string {
   const { prefixes, command } = splitStepKey(safeStepKey(key));
   const [program = "", ...args] = command;
   const words = [
     ...prefixes,
-    /^(<arg>|<path>|[a-z][a-z0-9-]*)$/.test(program) ? program : "<arg>",
+    ["<arg>", "<path>"].includes(program) || isPublicProgram(program) ? program : "<arg>",
     ...args.map((word) => (word === "<redacted>" || /\.[a-z]+$/.test(word) ? "<arg>" : word)),
   ];
   return words.join(" ");

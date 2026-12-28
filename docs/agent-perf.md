@@ -132,10 +132,14 @@ flags. Then it checks each kept word:
 The rule lives in `hooks/lib/perf-row.jq`, and the known words in
 `hooks/lib/step-words.json`. Add a subcommand there when its key should stay
 readable. `src/metrics/step-key.ts` applies the same rule to saved rows and to
-`agentbrew metrics --share`, which also hides script file names.
+`agentbrew metrics --share`, which also hides script file names. A shared
+snapshot names a program only when it is in the public `programs` list of that
+file. Every other program name becomes `<arg>`, so a private tool name is not
+shared.
 
 The next `agentbrew sync` rewrites the keys of saved Bash rows once and prints
-only the number of changed rows. All other fields stay. Two syncs at the same
+only the number of changed rows. It runs only when every hook deployed without
+an error, so an old hook cannot write new unsafe keys afterwards. All other fields stay. Two syncs at the same
 time are safe: one of them does the work.
 
 `hooks/checks/perf-record.test.sh` and `src/scripts/agent-perf.test.ts` prove

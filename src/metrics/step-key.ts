@@ -27,6 +27,7 @@ interface StepWords {
   packageManagers: string[];
   taskRunners: string[];
   scriptWords: string[];
+  programs: string[];
   subcommands: Record<string, string[]>;
   afterRun: Record<string, string[]>;
 }
@@ -80,6 +81,11 @@ function thirdWord(words: StepWords, program: string, word: string): string {
 }
 
 /** Split a saved key into its prefixes ("heavy-run", "until", …) and the command words. */
+/** Program names that are public tools. A shared snapshot names no other program. */
+export function isPublicProgram(name: string): boolean {
+  return stepWords()?.programs.includes(name) ?? false;
+}
+
 export function splitStepKey(key: string): { prefixes: string[]; command: string[] } {
   const command = key.split(/\s+/).filter(Boolean);
   const prefixes: string[] = [];

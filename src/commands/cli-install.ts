@@ -6,6 +6,7 @@ import { install, refuseLocalInstall } from "../catalog/install.js";
 import { isLocalFolderPath, isNpxScopedPackage, isSourceRepoPath } from "../cli-helpers.js";
 import { cliMissingArg } from "../core/cli-error.js";
 import { redactUrlCredentials } from "../core/redact-url.js";
+import { literalSensitiveHeaders } from "../core/secret-detector.js";
 import type { DriftItem } from "../drift.js";
 import { syncRules } from "../sync/rules-sync.js";
 import { autoSync } from "../sync-runner.js";
@@ -98,6 +99,22 @@ function globalOnlyRoute(name: string | undefined, options: InstallOptions): str
   return undefined;
 }
 
+/** A project Agentfile is often committed, so it takes `${NAME}` references only. */
+function refuseLiteralHeaders(headers: Record<string, string>): boolean {
+  const names = literalSensitiveHeaders(headers);
+  if (names.length === 0) return false;
+  for (const name of names) {
+    console.error(
+      chalk.red(
+        `Cannot write header ${name} to a project Agentfile: it holds a literal value. ` +
+          `Pass ${name}=\${NAME} and set NAME in your environment.`,
+      ),
+    );
+  }
+  process.exitCode = 1;
+  return true;
+}
+
 /** Handle `install <name> -- <command> [args...]` syntax. Returns true if handled. */
 async function handleDashDashInstall(name: string | undefined, options: InstallOptions): Promise<boolean> {
   const dashDashIdx = process.argv.indexOf("--");
@@ -114,6 +131,7 @@ async function handleDashDashInstall(name: string | undefined, options: InstallO
   const headers = options.headers ? parseKeyValuePairs(options.headers) : {};
   const { addMcpServer } = await import("../sync/mcp-sync-commands.js");
   if (isLocalInstall(options)) {
+    if (refuseLiteralHeaders(headers)) return true;
     const server = { name, command: serverCommand, args: serverArgs, env, url: options.url, headers };
     installToProject(process.cwd(), { ...server, source: "user" }, { replace: true });
     return true;

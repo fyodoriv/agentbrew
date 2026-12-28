@@ -8,6 +8,7 @@ import { loadAgentfile } from "./agentfile.js";
 import { loadCatalog } from "./catalog/types.js";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 import { logSkipped } from "./core/logger.js";
+import { literalSensitiveHeaders } from "./core/secret-detector.js";
 import { copySkillDirectory, projectSkillRelativePath } from "./skills/copy-skill-directory.js";
 import type { McpServer } from "./types.js";
 import { ICON_SUCCESS } from "./ui/output.js";
@@ -62,6 +63,15 @@ function buildFullSpec(server: McpServer): Record<string, unknown> {
   if (server.url) entry.url = server.url;
   if (server.headers && Object.keys(server.headers).length > 0) entry.headers = server.headers;
   return entry;
+}
+
+/** Name the headers that hold a literal value. Never print the value. */
+function noteLiteralHeaders(server: McpServer): void {
+  for (const name of literalSensitiveHeaders(server.headers ?? {})) {
+    console.warn(
+      `  Agentfile: header ${name} holds a literal value. Better: ${name}=\${NAME}, with NAME in your environment.`,
+    );
+  }
 }
 
 /** The transport settings of one server, without empty fields, for comparison. */
@@ -119,6 +129,7 @@ export function addToAgentfile(
   else list[at] = newEntry;
   raw.mcp = list;
   writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
+  if (directory === globalAgentfileDir()) noteLiteralHeaders(server);
   return true;
 }
 

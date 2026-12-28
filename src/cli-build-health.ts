@@ -196,7 +196,7 @@ function pathRepairCommand(entry: string, root: string, source: string): string 
 function pathBuildRoot(entry: string): string | undefined {
   if (!existsSync(entry)) return;
   const cli = pathTarget(entry);
-  if (!cli || !cli.endsWith("/dist/cli.js") || !statSync(cli).isFile()) return;
+  if (!cli?.endsWith("/dist/cli.js") || !statSync(cli).isFile()) return;
   return dirname(dirname(cli));
 }
 

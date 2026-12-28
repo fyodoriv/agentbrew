@@ -306,9 +306,7 @@ export async function uninstallPack(
   packId: string,
   options: { confirm?: boolean; dryRun?: boolean } = {},
 ): Promise<{ deleted: number; dryRun: boolean }> {
-  const ledger = readPackLedger(packId);
-  if (!ledger) return { deleted: 0, dryRun: !!options.dryRun };
-
+  // The ledger is written last, so an install that stopped halfway has rows and no ledger (#3063).
   const rows = await fetchPackExistingRows(client, packId);
   const toDelete = rows.filter((row) => {
     const tags = filterSupersededTags(row.tags);

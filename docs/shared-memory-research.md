@@ -143,6 +143,8 @@ add the corresponding rules using the table. Restart Codex and run `agentbrew me
   another pin.
 - A database lock does not keep a reused process number: a process that
   started more than 10 seconds after the lock was made is not its holder.
+- The `memory` CLI is the pinned service. A `memory` program on `PATH` is not
+  used. Set `AGENTBREW_MEMORY_BIN` to use another one.
 
 Run `agentbrew memory upgrade` with the stand-alone memory clients closed.
 Upgrade and rollback hold the lock beside the database and the legacy lock

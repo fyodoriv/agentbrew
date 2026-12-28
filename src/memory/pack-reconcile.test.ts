@@ -317,6 +317,13 @@ describe("paged memory packs", () => {
     expect(ledgers.has(packId)).toBe(false);
   });
 
+  it("removes the rows of a half-finished install that has no ledger (#3063)", async () => {
+    const { client, rows } = pagedServer(3);
+    expect(await uninstallPack(client, packId)).toEqual({ deleted: 3, dryRun: true });
+    expect(await uninstallPack(client, packId, { confirm: true })).toEqual({ deleted: 3, dryRun: false });
+    expect(rows).toHaveLength(0);
+  });
+
   it("keeps the ledger without deleting a pack-tagged row missing its record tag", async () => {
     const client = mockClient([{ id: "one", content: "test", tags: [packTag] }]);
     ledgers.set(packId, { packId });

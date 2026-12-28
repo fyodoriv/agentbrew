@@ -129,20 +129,24 @@ describe("lock", () => {
 
   // Two commands that both read, then both write, would drop one change.
   describe("while another command holds the lock file", () => {
-    it("saves nothing", async () => {
-      const { withConfigLock } = await import("./core/codex-config-lock.js");
-      writeFileSync(lockFile, "locked: []\n", "utf-8");
-      const source = { url: "test/repo", type: "github", skillsInstalled: [] } as unknown as Source;
+    it(
+      "saves nothing",
+      async () => {
+        const { withConfigLock } = await import("./core/codex-config-lock.js");
+        writeFileSync(lockFile, "locked: []\n", "utf-8");
+        const source = { url: "test/repo", type: "github", skillsInstalled: [] } as unknown as Source;
 
-      withConfigLock(
-        lockFile,
-        () => expect(() => lockModule.lockSource(source)).toThrow(/Cannot lock/),
-        "the test",
-        1000,
-      );
+        withConfigLock(
+          lockFile,
+          () => expect(() => lockModule.lockSource(source)).toThrow(/Cannot lock/),
+          "the test",
+          1000,
+        );
 
-      expect(readFileSync(lockFile, "utf-8")).toBe("locked: []\n");
-    }, BUSY_LOCK_TIMEOUT_MS);
+        expect(readFileSync(lockFile, "utf-8")).toBe("locked: []\n");
+      },
+      BUSY_LOCK_TIMEOUT_MS,
+    );
   });
 
   describe("lockSource", () => {

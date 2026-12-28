@@ -75,6 +75,26 @@ pos_rc echoed "echo 'gh -R o/r pr create --body x'" 'pr[[:space:]]+(create|edit)
 pos_rc heredoc-data $'cat > release.sh <<\'EOF\'\ngh -R o/r pr create --body x\nEOF' 'pr[[:space:]]+(create|edit)' 1
 pos_rc heredoc-stdin $'gh -R o/r pr create --body-file - <<\'EOF\'\n## Summary\nEOF' 'pr[[:space:]]+(create|edit)' 0
 
+# Quoted text of a comment, commit message or search is data, not a command.
+create='pr[[:space:]]+(create|edit)'
+pos_rc quoted-comment $'gh issue comment 5 --body "Run:\ngh pr create --title x --body y"' "$create" 1
+pos_rc quoted-commit $'git commit -m "fix: x\n\ngh pr create --body y"' "$create" 1
+pos_rc quoted-commit-equals "git -C d commit --message='x; gh pr create'" "$create" 1
+pos_rc quoted-search 'rg -n "gh pr edit|gh pr create" docs' "$create" 1
+pos_rc quoted-grep "grep -E 'a|gh pr create' README.md" "$create" 1
+pos_rc commit-heredoc $'git commit -m "$(cat <<\'EOF\'\nfix: x\ngh pr create\nEOF\n)"' "$create" 1
+# Still a command: these run it.
+pos_rc after-commit 'git commit -m "gh pr create" && gh pr create --body x' "$create" 0
+pos_rc after-search 'rg "x|y" docs; gh pr edit 5 --body y' "$create" 0
+pos_rc substitution-in-body 'gh issue comment 5 --body "$(gh pr create --fill)"' "$create" 0
+pos_rc backticks-in-message 'git commit -m "x `gh pr create --fill`"' "$create" 0
+pos_rc shell-string "bash -c 'cd x && gh pr create --body y'" "$create" 0
+pos_rc remote-shell "ssh host 'cd x; gh pr create --body y'" "$create" 0
+pos_rc rebase-exec 'git rebase -x "true; gh pr create --body y" main' "$create" 0
+pos_rc after-commit-heredoc $'git commit -m "$(cat <<\'EOF\'\nfix: x\nEOF\n)" &&\ngh pr create --body x' "$create" 0
+pos_rc search-into-shell 'rg -N "true; gh pr create" notes | sh' "$create" 0
+pos_rc unclosed-quote $'git commit -m "x\ngh pr create --body y' "$create" 0
+
 edit_rc() {
   local rc=0
   gh_pr_edit_without_body "$2" || rc=1

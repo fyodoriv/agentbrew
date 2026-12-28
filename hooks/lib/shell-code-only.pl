@@ -20,6 +20,120 @@ local $/;
 my $s = <STDIN>;
 $s = '' unless defined $s;
 
+# --mask-data: the command with the data strings emptied, for
+# gh_in_command_position. A text it cannot read fails, and the caller then
+# keeps the command as it is.
+if (@ARGV && $ARGV[0] eq '--mask-data') {
+  # A pipe into a shell can run what a search prints.
+  if ($s =~ /\|&?\s*(?:(?:\S*\/)?(?:ba|z|da|k)?sh|xargs|source)\b/) { print $s; exit 0; }
+  pos($s) = 0;
+  print mask_code('', 0);
+  exit 0;
+}
+
+# True when a quoted string that starts now is data, not code: a search
+# pattern, a commit message or a gh title or body. $start is the part of the
+# word before the quote, such as `--body=`.
+sub is_data {
+  my ($start, @words) = @_;
+  shift @words while @words && $words[0] =~ /\A[A-Za-z_]\w*=/;
+  my $program = @words ? $words[0] : '';
+  $program =~ s{\A.*/}{};
+  return 1 if @words && $program =~ /\A(?:rg|grep|egrep|fgrep)\z/;
+  my $flag = $start eq '' && @words ? $words[-1] : $start;
+  my $joined = $start ne '';
+  if ($program eq 'git') {
+    return 0 unless grep { /\A(?:commit|tag|notes|merge|stash)\z/ } @words;
+    return $flag =~ ($joined ? qr/\A(?:--message=|-[A-Za-z]*m)\z/ : qr/\A(?:--message|-[A-Za-z]*m)\z/);
+  }
+  if ($program eq 'gh') {
+    return 1 if $start =~ /\A(?:body|title)=\z/;
+    return $flag =~ ($joined ? qr/\A(?:--(?:body|title|notes)=|-[bt])\z/ : qr/\A(?:--body|--title|--notes|-[bt])\z/);
+  }
+  return 0;
+}
+
+# Scans code from pos($s) up to $close (')', '`' or '' for the end). Inside a
+# substitution ($depth > 0) heredocs go away with their bodies.
+sub mask_code {
+  my ($close, $depth) = @_;
+  my ($out, $word, $parens, @words, @heredocs) = ('', undef, 0);
+  my $end_word = sub { push @words, $word if defined $word; $word = undef; };
+  while (pos($s) < length $s) {
+    if (@heredocs && $s =~ /\G\n/gc) {
+      $out .= "\n";
+      for my $h (@heredocs) {
+        my ($delim, $strip) = @$h;
+        while ($s =~ /\G([^\n]*)(\n|\z)/gc) {
+          my ($line, $nl) = ($1, $2);
+          $out .= "$line$nl" unless $depth;
+          $line =~ s/\A\t+// if $strip;
+          last if $line eq $delim || $nl eq '';
+        }
+      }
+      @heredocs = ();
+      $end_word->();
+      @words = ();
+    } elsif ($close eq ')' && !$parens && $s =~ /\G\)/gc) {
+      return $out;
+    } elsif ($close eq '`' && $s =~ /\G`/gc) {
+      return $out;
+    } elsif ($s =~ /\G(\\.)/gcs) {
+      $out .= $1;
+      $word .= $1 unless $1 eq "\\\n";
+    } elsif ($s =~ /\G(\$?'(?:(?<=\$')(?:[^'\\]|\\.)*|[^']*)')/gc) {
+      my $quoted = $1;
+      $out .= is_data($word // '', @words) ? "''" : $quoted;
+      $word .= 'Q';
+    } elsif ($s =~ /\G"/gc) {
+      my $from = pos($s) - 1;
+      my @code;
+      while (1) {
+        next if $s =~ /\G(?:[^"\\\$`]+|\\.)/gcs;
+        last if $s =~ /\G"/gc;
+        if ($s =~ /\G\$\(/gc) { push @code, mask_code(')', $depth + 1); next; }
+        if ($s =~ /\G`/gc) { push @code, mask_code('`', $depth + 1); next; }
+        next if $s =~ /\G\$/gc;
+        die "unclosed quote\n";
+      }
+      $out .= is_data($word // '', @words)
+        ? '""' . join('', map { "\$($_)" } @code)
+        : substr($s, $from, pos($s) - $from);
+      $word .= 'Q';
+    } elsif (!defined($word) && $s =~ /\G(#[^\n]*)/gc) {
+      $out .= $1;
+    } elsif ($s =~ /\G<<</gc) {
+      $out .= '<<<';
+      $end_word->();
+    } elsif ($s =~ /\G(<<(-?)[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([A-Za-z_0-9]+)))/gc) {
+      push @heredocs, [$3 // $4 // $5, $2 eq '-'];
+      $out .= $1 unless $depth;
+      $end_word->();
+    } elsif ($s =~ /\G(\$\(|`)/gc) {
+      my $open = $1;
+      my $shut = $open eq '`' ? '`' : ')';
+      $out .= $open . mask_code($shut, $depth + 1) . $shut;
+      $word .= 'S';
+    } elsif ($s =~ /\G([;&|()\n])/gc) {
+      my $c = $1;
+      $parens++ if $c eq '(';
+      $parens-- if $c eq ')';
+      $out .= $c;
+      $end_word->();
+      @words = ();
+    } elsif ($s =~ /\G([ \t\r]+)/gc) {
+      $out .= $1;
+      $end_word->();
+    } else {
+      $s =~ /\G(.)/gcs;
+      $out .= $1;
+      $word .= $1;
+    }
+  }
+  die "unclosed substitution\n" if $close ne '';
+  return $out;
+}
+
 # A quoted nextest option is still an argument, even when it disables fail-fast.
 # Keep single option words and limit values, never whole quoted descriptions.
 my $skill_limits = @ARGV && $ARGV[0] eq '--skill-limits';

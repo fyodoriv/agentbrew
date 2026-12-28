@@ -2,7 +2,9 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import yaml from "js-yaml";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Catalog } from "../catalog/types.js";
 import {
   delegateMcpClientEdit,
   delegateMcpInstall,
@@ -379,6 +381,40 @@ describe("delegateMcpUninstall — subprocess behavior", () => {
 // non-interactively to register a user-defined server with mcpm.
 
 describe("delegateMcpNew — argv construction", () => {
+  it("keeps passthroughs and resolved values out of the MCPM env file across the catalog", () => {
+    const catalog = yaml.load(readFileSync(join(import.meta.dirname, "../catalog.yaml"), "utf8")) as Catalog;
+    const bin = join(testRoot, "mcpm");
+    process.env.AGENTBREW_MCPM_CONFIG_DIR = testRoot;
+    process.env.AGENTBREW_MCPM_BIN = bin;
+    writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const i = args.indexOf("--env");
+const env = i < 0 ? {} : Object.fromEntries(args[i+1].split(",").map(pair => pair.split("=")));
+const name = args[1];
+require("node:fs").writeFileSync(process.env.AGENTBREW_MCPM_CONFIG_DIR + "/servers.json",
+  JSON.stringify({[name]: { name, command: "node", args: [], env }}));
+`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("FIXTURE_KEY", "resolved-fixture");
+    try {
+      const cases = catalog.mcp_servers.filter((s) => s.env && s.command);
+      expect(cases.length).toBeGreaterThan(0);
+      for (const { name, env } of [...cases, { name: "mixed", env: { FIXTURE_KEY: "${FIXTURE_KEY}", MODE: "test" } }]) {
+        expect(delegateMcpNew({ serverName: name, command: "node", env }).ok).toBe(true);
+        const saved = readMcpmServer(name);
+        expect(JSON.stringify(saved?.env)).not.toMatch(/\$\{|resolved-fixture/);
+        expect(mcpServerConfigEquals({ name, command: "node", args: [], env: env ?? {} }, saved)).toBe(true);
+        if (name === "mixed") expect(saved?.env).toEqual({ MODE: "test" });
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      delete process.env.AGENTBREW_MCPM_CONFIG_DIR;
+    }
+  });
+
   it("builds the stdio argv with command + args + env", () => {
     // Fake binary that records the exact argv to a file so the test
     // can assert `mcpm new --type stdio` was invoked correctly.

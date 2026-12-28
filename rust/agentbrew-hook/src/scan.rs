@@ -166,9 +166,8 @@ fn commands(row: &Value) -> Option<Vec<&str>> {
 fn has_word(said: &str, word: &str) -> bool {
     let bytes = said.as_bytes();
     let part = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
-    said.match_indices(word).any(|(at, _)| {
-        !(at > 0 && part(&bytes[at - 1])) && !bytes.get(at + word.len()).is_some_and(part)
-    })
+    said.match_indices(word)
+        .any(|(at, _)| !(at > 0 && part(&bytes[at - 1])) && !bytes.get(at + word.len()).is_some_and(part))
 }
 
 fn unquoted(command: &str) -> String {
@@ -187,8 +186,7 @@ pub fn no_pr_command(transcript: &[u8]) -> bool {
         if !is_turn_row(&row) {
             return true;
         }
-        commands(&row)
-            .is_some_and(|all| all.iter().all(|c| !has_word(c, "pr") && !has_word(&unquoted(c), "pr")))
+        commands(&row).is_some_and(|all| all.iter().all(|c| !has_word(c, "pr") && !has_word(&unquoted(c), "pr")))
     })
 }
 
@@ -270,7 +268,9 @@ mod tests {
     }
 
     fn call(name: &str, input: &str) -> String {
-        format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"t1","name":"{name}","input":{input}}}]}}}}"#)
+        format!(
+            r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"t1","name":"{name}","input":{input}}}]}}}}"#
+        )
     }
 
     fn bash(command: &str) -> String {
@@ -344,7 +344,8 @@ mod tests {
     fn a_shape_the_owner_review_jq_stops_on_is_left_to_the_script() {
         let number = bash("ls").replace(r#""id":"t1""#, r#""id":5"#);
         assert!(!no_owner_review_open(&file(&[number])));
-        let result = r#"{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":{}}]}]}}"#;
+        let result =
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":{}}]}]}}"#;
         assert!(!no_owner_review_open(&file(&[result.to_string()])));
         let said = r#"{"type":"assistant","message":{"content":[{"type":"text","text":{}}]}}"#;
         assert!(!no_owner_review_open(&file(&[said.to_string()])));

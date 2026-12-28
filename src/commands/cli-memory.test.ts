@@ -149,6 +149,13 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllEnvs());
 
+it("rejects unsupported deep maintenance before running it (#2354)", async () => {
+  await expect(buildProgram().parseAsync(["node", "test", "memory", "maintain", "--deep"])).rejects.toThrow(
+    "unknown option '--deep'",
+  );
+  expect(invokeMemoryMaintenance).not.toHaveBeenCalled();
+});
+
 describe("memory maintain with another installed pin (#2494)", () => {
   it.each([
     ["the scheduled job ends cleanly", "1", undefined],

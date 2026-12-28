@@ -53,6 +53,9 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Check the browser skill against a fake debug port
+        run: node --test scripts/browser-check.test.mjs
+
       - name: Lint
         run: npm run lint
 

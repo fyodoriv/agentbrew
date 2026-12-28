@@ -104,7 +104,8 @@
     "tsup": "8.5.1",
     "tsx": "4.21.0",
     "typescript": "6.0.3",
-    "vitest": "4.1.12"
+    "vitest": "4.1.12",
+    "ws": "8.21.0"
   },
   "overrides": {
     "@hono/node-server": "2.1.6",

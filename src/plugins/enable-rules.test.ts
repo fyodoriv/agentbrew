@@ -11,7 +11,7 @@ import { fixtureKey, pluginFixture } from "../test-utils/plugin-fixture.js";
 import { expandHome } from "../utils.js";
 import { testPlugin } from "./authoring.js";
 import { checkCapabilities } from "./capabilities.js";
-import { pluginRulesFor } from "./contributions.js";
+import { enabledRuleReport, pluginRulesFor } from "./contributions.js";
 import { validateManifest } from "./manifest.js";
 import { addPlugin, removePlugin } from "./store.js";
 import { planUpdate } from "./update.js";
@@ -123,9 +123,9 @@ describe("contributes.enableRules", () => {
     expect(plan.diff).toContain("turns on rules: - functional-judge");
   });
 
-  it("names the plugin that turned a rule on in status --verbose", async () => {
+  it("names the plugin that turned a rule on in status --verbose", () => {
     install("acme", ["functional-judge", "no-such-rule"]);
-    const report = (await import("./enabled-rules.js")).enabledRuleReport().join("\n");
+    const report = enabledRuleReport().join("\n");
     expect(report).toContain("functional-judge — turned on by plugin acme");
     expect(report).toContain('plugin acme names unknown core rule "no-such-rule"');
   });

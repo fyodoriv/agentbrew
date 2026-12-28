@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join, normalize } from "node:path";
 import yaml from "js-yaml";
 import { checkCapabilities } from "./capabilities.js";
+import { unknownRuleWarnings } from "./enabled-rules.js";
 import { leakPatternsIn } from "./leak-audit.js";
 import { MANIFEST_FILE, type PluginManifest, readManifest, validateManifest } from "./manifest.js";
 import { readPluginMcpServers, validateMcpServers } from "./mcp-launcher.js";
@@ -67,6 +68,7 @@ export function testPlugin(dir: string, warn?: (message: string) => void): strin
     return [`manifest cannot be read: ${e instanceof Error ? e.message : String(e)}`];
   }
   const problems: string[] = [];
+  for (const warning of unknownRuleWarnings(manifest)) warn?.(warning);
   if (manifest.contributes?.catalog !== undefined) {
     warn?.("contributes.catalog is ignored at runtime. Move the entries to supported plugin contributions.");
   }

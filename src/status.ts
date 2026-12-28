@@ -29,6 +29,7 @@ import {
 } from "./mcp/health-snapshot.js";
 import { findOrcaMcpDuplicates, orcaMcpWarningLines } from "./mcp/orca-ownership.js";
 import { COMMANDS_DIR } from "./paths.js";
+import { enabledRuleReport } from "./plugins/contributions.js";
 import { inspectNativePublicationStatus, type NativePublicationStatus } from "./plugins/native-publication-lock.js";
 import { collectShadowingSkills, skillAgents } from "./shadowing-skills.js";
 import { matchOffNames, offSkillKeys } from "./skills-off.js";
@@ -617,6 +618,20 @@ function printVerboseCatalogRulesSection(): void {
   }
 }
 
+/** Core rules that installed plugins turn on (`contributes.enableRules`). */
+function printVerbosePluginRulesSection(): void {
+  let lines: string[];
+  try {
+    lines = enabledRuleReport();
+  } catch (e) {
+    logSkipped("status/plugin-rules", e);
+    return;
+  }
+  if (lines.length === 0) return;
+  console.log(chalk.bold("\nPlugin Rules"));
+  for (const line of lines) console.log(`  ${line}`);
+}
+
 const HELPER_SCRIPT_PROBLEMS: Readonly<Record<string, string>> = {
   "kept-user-file": "kept — agentbrew did not write this file, so sync leaves it",
   installed: "missing — run `agentbrew sync`",
@@ -922,6 +937,7 @@ async function statusVerbose(state: NonNullable<ReturnType<typeof requireState>>
   printVerboseCommandsSection();
   printVerboseInstructionsSection();
   printVerboseCatalogRulesSection();
+  printVerbosePluginRulesSection();
   printVerboseHelperScriptsSection();
   printVerboseSyncSection();
 

@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type { PluginLockEntry } from "../lock.js";
 import { readLock } from "../lock.js";
 import { frontMatter } from "./capabilities.js";
+import { enabledRuleBodies, enabledRuleLines } from "./enabled-rules.js";
 import { type PluginManifest, readManifest } from "./manifest.js";
 import { repoAllowed } from "./scope.js";
 import { pluginDir, pluginDrift } from "./store.js";
@@ -53,13 +54,18 @@ function stripFrontMatter(text: string): string {
  * section. A plugin applies only when `repoId` matches its
  * `capabilities.repos` (public hosts excluded by default). A rule goes to the
  * agents in its front matter `agents:`, or to every agent in
- * `capabilities.agents` when it names none. Empty when nothing applies.
+ * `capabilities.agents` when it names none. The core rules it turns on
+ * (`contributes.enableRules`) go to `capabilities.agents`. Empty when nothing
+ * applies.
  */
 export function pluginRulesFor(agentName: string, repoId: string | undefined): string {
   const blocks: string[] = [];
+  const coreRulesOf = enabledRuleBodies();
   for (const plugin of activePlugins()) {
     if (!repoAllowed(repoId, plugin.manifest.capabilities?.repos)) continue;
     const rules = rulesForAgent(plugin, agentName);
+    const declared = plugin.manifest.capabilities?.agents ?? [];
+    if (declared.some((a) => agentMatches(a, agentName))) rules.push(...coreRulesOf(plugin.manifest));
     if (rules.length === 0) continue;
     const name = plugin.entry.name;
     blocks.push(`<!-- plugin: ${name} ${plugin.entry.version} -->\n${rules.join("\n\n")}\n<!-- /plugin: ${name} -->`);
@@ -81,6 +87,11 @@ function rulesForAgent(plugin: ActivePlugin, agentName: string): string[] {
     if (targets.some((a) => declared.includes(a) && agentMatches(a, agentName))) rules.push(stripFrontMatter(text));
   }
   return rules;
+}
+
+/** `status --verbose` lines: which plugin turned on which core rule. */
+export function enabledRuleReport(): string[] {
+  return activePlugins().flatMap(({ entry, manifest }) => enabledRuleLines(entry.name, manifest));
 }
 
 /** Skill dirs of active plugins; every skill in them deploys. */

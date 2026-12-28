@@ -111,3 +111,34 @@ payload=$("$jq_bin" -nc --arg file "$issues/TASKS.md" --arg cwd "$issues" \
 HOOK_BYPASS_TASKS_MD_BACKEND_GUARD=1 HOOK_DECISIONS_LOG="$fixture/decisions.jsonl" \
   /bin/bash "$script" <<<"$payload" >/dev/null 2>&1
 printf '%s\n' "Bypass env var: exit 0"
+
+# jq only in the Homebrew folder: hide the system jq in a copy of the hooks.
+brew="$fixture/brew-jq"
+system="$fixture/system"
+mkdir -p "$brew" "$system" "$fixture/home"
+for tool in /bin/* /usr/bin/*; do
+  [[ "${tool##*/}" == jq ]] || ln -sf "$tool" "$system/${tool##*/}"
+done
+cp -R "${script%/checks/*}/checks" "${script%/checks/*}/lib" "$fixture/"
+sed -e "s|^export PATH=/usr/bin:/bin$|export PATH=$system|" \
+  -e "s|/opt/homebrew/bin/jq|$brew/jq|g" -e "s|/usr/local/bin/jq|$fixture/none/jq|g" \
+  -e "s|/home/linuxbrew/.linuxbrew/bin/jq|$fixture/none/jq|g" "$script" >"$fixture/checks/tasks-md-backend-guard.sh"
+brew_case() {
+  local label="$1" tool="$2" input="$3" expected="$4" message="${5:-}" payload output rc=0
+  payload=$("$jq_bin" -nc --arg tool "$tool" --arg file "$input" --arg cwd "$issues" \
+    '{hook_event_name:"PreToolUse",tool_name:$tool,cwd:$cwd,tool_input:
+      (if $tool == "Bash" then {command:$file} else {file_path:$file} end)}')
+  output=$(env -i HOME="$fixture/home" PATH="$system" HOOK_DECISIONS_LOG="$fixture/decisions.jsonl" \
+    /bin/bash "$fixture/checks/tasks-md-backend-guard.sh" <<<"$payload" 2>&1) || rc=$?
+  if [[ "$rc" != "$expected" || ( -n "$message" && "$output" != *"$message"* ) ]]; then
+    printf '%s: expected exit %s %s, received %s: %s\n' "$label" "$expected" "$message" "$rc" "$output" >&2
+    exit 1
+  fi
+  printf '%s: exit %s\n' "$label" "$rc"
+}
+brew_case "No jq anywhere still refuses" Bash ls 2 "require jq"
+ln -s "$jq_bin" "$brew/jq"
+brew_case "Homebrew jq runs ls" Bash ls 0
+brew_case "Homebrew jq refuses a TASKS.md write" Write "$issues/TASKS.md" 2 "gh issue create"
+brew_case "Homebrew jq refuses a TASKS.md edit" Edit TASKS.md 2 "github-issues"
+brew_case "Homebrew jq refuses an incomplete task" Bash "gh issue create --label tasks.md" 2 "Hypothesis"

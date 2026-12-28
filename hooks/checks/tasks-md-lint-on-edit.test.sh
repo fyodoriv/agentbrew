@@ -38,6 +38,7 @@ printf '%s\n' 'synthetic-private-marker' >&2
 exit 1
 LINTER
 chmod +x "$trusted_bin/tasks-lint"
+cp "$trusted_bin/tasks-lint" "$fixture/linter"
 
 run_case() {
   local label="$1" tool="$2" file="$3" fixture_path="$4" expected="$5" message="${6:-}"
@@ -112,3 +113,22 @@ run_case "Timed-out linter" Edit "$project/TASKS.md" "$fixture_path" 0 "reached 
 [[ ! -e "$trusted_bin/late-write" ]]
 cmp "$fixture/expected.md" "$project/TASKS.md"
 ! grep -qF synthetic-private-marker "$fixture/decisions.jsonl"
+
+# jq only in the Homebrew folder: hide the system jq in a copy of the hooks.
+brew="$fixture/brew-jq"
+system="$fixture/system"
+mkdir -p "$brew" "$system"
+for tool in /bin/* /usr/bin/*; do
+  [[ "${tool##*/}" == jq ]] || ln -sf "$tool" "$system/${tool##*/}"
+done
+ln -s "$jq_bin" "$brew/jq"
+cp -R "${script%/checks/*}/checks" "${script%/checks/*}/lib" "$fixture/"
+sed -e "s|^export PATH=/usr/bin:/bin$|export PATH=$system|" \
+  -e "s|/opt/homebrew/bin/jq|$brew/jq|g" -e "s|/usr/local/bin/jq|$fixture/none/jq|g" \
+  -e "s|/home/linuxbrew/.linuxbrew/bin/jq|$fixture/none/jq|g" "$script" >"$fixture/checks/tasks-md-lint-on-edit.sh"
+rm "$trusted_bin/jq"
+# Put the quick linter back after the slow one.
+cp "$fixture/linter" "$trusted_bin/tasks-lint"
+write_tasks invalid
+script="$fixture/checks/tasks-md-lint-on-edit.sh"
+run_case "Homebrew jq still checks the edit" Write TASKS.md "$trusted_bin:$system" 2 "Run tasks-lint --require-prereg TASKS.md"

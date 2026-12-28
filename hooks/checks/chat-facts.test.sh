@@ -113,6 +113,9 @@ with TemporaryDirectory(prefix="chat-facts-") as scratch:
         if not database.exists():
             return {}
         with sqlite3.connect(database) as db:
+            # The background sweep creates the private file before it creates the table.
+            if not db.execute("select 1 from sqlite_master where type='table' and name='facts'").fetchone():
+                return {}
             return {row[0]: row[1:] for row in db.execute(f"select {','.join(columns)} from facts")}
 
     def check(name, got, want):

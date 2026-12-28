@@ -77,6 +77,8 @@ run_case "Complete absolute file after cd" Bash "$issues" "cd nested && gh issue
 run_case "Relative file after cd" Bash "$issues" 'cd nested && gh issue create -l tasks.md -F "task body.md"' 2 'Pass --body-file with the absolute path of an existing file'
 run_case "Body file in a variable" Bash "$issues" "BODY='$issues/task body.md'; gh issue create -l tasks.md --body-file \"\$BODY\"" 0
 run_case "Body file under a directory variable" Bash "$issues" "D=$issues"$'\n''gh issue create -l tasks.md --body-file "${D}/task body.md"' 0
+cp "$issues/task body.md" "$issues/"'$B'
+run_case "One path case reads a different file than the command uses" Bash "$issues" "B=blank.md; gh issue create -l tasks.md -F '\$B'" 0
 run_case "Variable set twice" Bash "$issues" "B=missing.md; B='$issues/task body.md'; gh issue create -l tasks.md -F \"\$B\"" 2 'Pass --body-file'
 run_case "Variable from a command" Bash "$issues" 'B=$(mktemp); gh issue create -l tasks.md -F "$B"' 2 'Pass --body-file'
 run_case "Variable with blank fields" Bash "$issues" "B='$issues/blank.md'; gh issue create -l tasks.md -F \"\$B\"" 2 'Hypothesis'

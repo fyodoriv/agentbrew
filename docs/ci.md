@@ -617,11 +617,11 @@ This wait is not a `gh` error.
 In PR mode on github.com the watcher also runs `gh event listen` (gh 2.108.0 or
 newer). While checks are pending, a finished check suite starts the next read
 at once. No event shortens the pause between the two all-pass reads. While
-checks are pending and the answer stays the same, it reads every 5 minutes, so a
-red job in
-a suite that still runs can show up to 5 minutes late. Events can be lost, so
-the slow poll stays. Without the command, for a run ID, on another host, or when
-the listener ends, the watcher only polls. The listener ends with the watcher.
+checks are pending and the answer stays the same, it reads every 5 minutes.
+Near the deadline it can shorten a pending wait to leave time for a second
+green read if an event was lost. This can add one poll. A red job in a
+suite that still runs can show up to 5 minutes late. Without the command,
+for a run ID, on another host, or when the listener ends, the watcher only polls. The listener ends with the watcher.
 After `kill -9` of the watcher it lives on until its own time-out, `--timeout`
 plus 60 seconds.
 

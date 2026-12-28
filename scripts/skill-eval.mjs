@@ -496,10 +496,11 @@ export function misfits(answers) {
 }
 
 /** Why the run has no score. An empty list means the score stands. */
-export function noScoreReasons(gaps, total, tooLong = [], context = GRADER_CONTEXT) {
+export function noScoreReasons(gaps, total, tooLong = [], context = null) {
   const ungraded = total.with.ungraded + total.without.ungraded;
+  const limit = context === null ? "" : ` of ${context} tokens`;
   return [
-    ...(tooLong.length ? [`${tooLong.length} judge prompt(s) do not fit the grader context of ${context} tokens`] : []),
+    ...(tooLong.length ? [`${tooLong.length} judge prompt(s) do not fit the grader context${limit}`] : []),
     ...(gaps.length ? [`${gaps.length} answer(s) missing or failed`] : []),
     ...(ungraded > MAX_UNGRADED ? [`${ungraded} ungraded expectations, the limit is ${MAX_UNGRADED}`] : []),
     ...(!gaps.length && total.gain_points === null ? ["no try was graded whole in both arms"] : []),
@@ -704,10 +705,11 @@ function generate(argv, promptfoo) {
     const summary = summarize(answers);
     const gaps = findGaps(cases, answers, options.repeat);
     const tooLong = misfits(answers);
-    const noScore = noScoreReasons(gaps, summary.total, tooLong);
     const { model, grader, repeat } = options;
+    const context = graderContext(grader);
+    const noScore = noScoreReasons(gaps, summary.total, tooLong, context);
     const ranAt = new Date().toISOString();
-    const record = { ranAt, model, grader, graderContext: graderContext(grader), repeat, skipped, noScore, gaps };
+    const record = { ranAt, model, grader, graderContext: context, repeat, skipped, noScore, gaps };
     writeRecord(options.out, {
       ...record,
       summary: noScore.length ? null : summary,

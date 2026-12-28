@@ -1,4 +1,5 @@
-import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { lutimesSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -152,5 +153,22 @@ describe("database guard (#2494)", () => {
     expect(release).toBeDefined();
     expect(invokeMemory(["check-db"], RUNS).ok).toBe(true);
     release?.();
+  });
+});
+
+describe("a reused process number (#3062)", () => {
+  it("does not keep a lock that is older than the process with its number", () => {
+    const other = spawn("sleep", ["30"], { stdio: "ignore" });
+    try {
+      holdLock(other.pid as number);
+      expect(acquireMemoryDbLock()).toBeUndefined();
+      const beforeThePowerLoss = new Date(Date.now() - 3_600_000);
+      lutimesSync(memoryDbLockPath(), beforeThePowerLoss, beforeThePowerLoss);
+      const release = acquireMemoryDbLock();
+      expect(release).toBeDefined();
+      release?.();
+    } finally {
+      other.kill();
+    }
   });
 });

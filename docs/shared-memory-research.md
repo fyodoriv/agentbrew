@@ -132,6 +132,18 @@ An upgrade waits while a Codex memory entry has unmatched rules. For a custom en
 add the corresponding rules using the table. Restart Codex and run `agentbrew memory upgrade` again.
 [Codex configuration reference](https://developers.openai.com/codex/config-reference)
 
+### The job after an update or a reboot
+
+- `sync`, `memory fix` and `memory upgrade` rewrite agentbrew's own job when
+  Node or agentbrew moved. The job must have the shape
+  `<path>/node <path>/dist/cli.js memory serve-managed --`, then the `uvx`
+  that agentbrew uses now. Any other program is refused.
+- `memory serve-managed` also starts the argument lists and pins of earlier
+  releases. An older pin does not start on a store whose upgrade marker names
+  another pin.
+- A database lock does not keep a reused process number: a process that
+  started more than 10 seconds after the lock was made is not its holder.
+
 Run `agentbrew memory upgrade` with the stand-alone memory clients closed.
 Upgrade and rollback hold the lock beside the database and the legacy lock
 in the current state folder.

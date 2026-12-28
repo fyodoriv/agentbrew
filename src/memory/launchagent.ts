@@ -53,6 +53,7 @@ import {
   memoryDbBlockReason,
   memoryPlistPath,
   memoryUpgradeStartAuthorized,
+  olderMemoryPinBlockReason,
   processExists,
   readMemoryJobPin,
   recordMemoryUpgrade,
@@ -77,14 +78,45 @@ function managedLauncherPrefix(): string[] {
   return [resolveSchedulerNode(), resolveAgentBrewCliJsPath(), "memory", "serve-managed", "--"];
 }
 
-function hasManagedLauncher(args: unknown[]): boolean {
+function isCurrentLauncher(args: unknown[]): boolean {
   return managedLauncherPrefix().every((arg, index) => args[index] === arg);
+}
+
+/** True for a launcher that agentbrew wrote, also with the Node and cli.js paths of an earlier install (#3062). */
+function hasManagedLauncher(args: unknown[]): boolean {
+  if (isCurrentLauncher(args)) return true;
+  const [, , ...words] = managedLauncherPrefix();
+  const [node, cli] = args;
+  const isPath = (value: unknown, end: string) => typeof value === "string" && isAbsolute(value) && value.endsWith(end);
+  return isPath(node, "/node") && isPath(cli, "/dist/cli.js") && words.every((word, index) => args[index + 2] === word);
+}
+
+/** Why a job with this pin must not open the store, or undefined. A new store gets its upgrade marker here. */
+function storeStartBlockReason(home: string, pin: string): string | undefined {
+  const pinned = pin === MEMORY_PINNED_SPEC;
+  if (pinned && memoryUpgradeStartAuthorized(home)) return undefined;
+  const release = acquireMemoryDbLock();
+  if (!release) return MEMORY_DB_BUSY;
+  try {
+    const blocked = pinned ? memoryDbBlockReason(home) : olderMemoryPinBlockReason(home, pin);
+    if (blocked) return blocked;
+    const db = defaultMemoryDbPath(home);
+    if (pinned && knownPathAbsent(db)) {
+      mkdirSync(dirname(db), { recursive: true });
+      closeSync(openSync(db, "wx", 0o600));
+      recordMemoryUpgrade(home);
+    }
+    return undefined;
+  } finally {
+    release();
+  }
 }
 
 /** Launchd uses this entry on boot and after crashes, so the guard runs on every start. */
 export function serveManagedMemory(uvxBin: string, args: string[]): number {
-  if (!isAbsolute(uvxBin) || basename(uvxBin) !== "uvx" || JSON.stringify(args) !== JSON.stringify(DAEMON_ARGS)) {
-    console.error("The managed memory launch arguments do not match the pinned service.");
+  // A job from an earlier release keeps its own arguments and pin until `memory upgrade` (#3062).
+  if (!isAbsolute(uvxBin) || basename(uvxBin) !== "uvx" || !isOlderUvxArgs(args)) {
+    console.error("agentbrew did not write these memory launch arguments.");
     return 1;
   }
   const home = homedir();
@@ -92,27 +124,10 @@ export function serveManagedMemory(uvxBin: string, args: string[]): number {
     console.error("Move aside the memory dotenv file before starting the managed service.");
     return 1;
   }
-  if (!memoryUpgradeStartAuthorized(home)) {
-    const release = acquireMemoryDbLock();
-    if (!release) {
-      console.error(MEMORY_DB_BUSY);
-      return 1;
-    }
-    try {
-      const blocked = memoryDbBlockReason(home);
-      if (blocked) {
-        console.error(blocked);
-        return 1;
-      }
-      const db = defaultMemoryDbPath(home);
-      if (knownPathAbsent(db)) {
-        mkdirSync(dirname(db), { recursive: true });
-        closeSync(openSync(db, "wx", 0o600));
-        recordMemoryUpgrade(home);
-      }
-    } finally {
-      release();
-    }
+  const blocked = storeStartBlockReason(home, args[args.indexOf("--from") + 1] as string);
+  if (blocked) {
+    console.error(blocked);
+    return 1;
   }
   return (
     spawnSync(uvxBin, args, {
@@ -587,8 +602,9 @@ export function classifyMemoryDaemonPlist(
   const env = memoryEnvironmentShape(plist.EnvironmentVariables, home);
   if (typeof env === "object") return env;
   const program = plist.ProgramArguments;
-  const args =
-    Array.isArray(program) && hasManagedLauncher(program) ? program.slice(managedLauncherPrefix().length) : program;
+  const guarded = Array.isArray(program) && hasManagedLauncher(program);
+  const moved = guarded && !isCurrentLauncher(program);
+  const args = guarded ? program.slice(managedLauncherPrefix().length) : program;
   // The configured uvx is trusted; this check prevents switching launchers.
   if (!Array.isArray(args) || !isAbsolute(uvxBin) || basename(uvxBin) !== "uvx" || args[0] !== uvxBin) {
     return { foreign: "the launcher program differs" };
@@ -599,7 +615,7 @@ export function classifyMemoryDaemonPlist(
   }
   if (!isOlderUvxArgs(args.slice(1))) return { foreign: "the launch arguments differ" };
   const current = JSON.stringify(args.slice(1)) === JSON.stringify([...MEMORY_UVX_ARGS, ...MEMORY_DAEMON_SERVER_ARGS]);
-  return env === "older" || !current ? "older" : "current";
+  return env === "older" || moved || !current ? "older" : "current";
 }
 
 const PLIST_KEYS = [

@@ -36,6 +36,7 @@ vi.mock("../core/launchctl.js", async (importOriginal) => ({
 }));
 
 import { ProbeTimeoutError, probeLaunchctl, runLaunchctl, spawnProbe } from "../core/launchctl.js";
+import { resolveAgentBrewCliJsPath, resolveSchedulerNode } from "../sync/scheduler-paths.js";
 import { fakePlutil, parsePlistXml } from "../test-utils/fake-plutil.js";
 import * as backup from "./backup.js";
 import { MEMORY_PINNED_SPEC, MEMORY_STDIO_SPEC, MEMORY_UVX_ARGS, memoryUvCacheDir } from "./constants.js";
@@ -147,6 +148,49 @@ it("escapes every path in both job files", () => {
 });
 
 describe("memory daemon upgrade guard", () => {
+  const savedLauncher = (node: string, cli: string) =>
+    buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx", undefined, true)
+      .replace(`<string>${resolveSchedulerNode()}</string>`, `<string>${node}</string>`)
+      .replace(`<string>${resolveAgentBrewCliJsPath()}</string>`, `<string>${cli}</string>`);
+  const loadedLauncherOutput = () => {
+    const saved = parsePlistXml(readFileSync(plist, "utf8")) as { ProgramArguments: string[] };
+    const [program = ""] = saved.ProgramArguments;
+    return loadedJobOutput(plist)
+      .replace(/\targuments = \{\n[\s\S]*?\t\}\n/u, () => {
+        return `\targuments = {\n${saved.ProgramArguments.map((arg) => `\t\t${arg}\n`).join("")}\t}\n`;
+      })
+      .replace("\tprogram = /fixture/uvx", `\tprogram = ${program}`);
+  };
+
+  it("rewrites its own job after Node and agentbrew moved (#3062)", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    writeFileSync(plist, savedLauncher("/fixture/old-node/bin/node", "/fixture/old-install/dist/cli.js"));
+    vi.mocked(probeLaunchctl).mockReturnValueOnce({ status: 0, stdout: loadedLauncherOutput() });
+    fakeLaunchd(MEMORY_AGENT_LABEL);
+    expect(installMemoryLaunchAgents()).toMatchObject({ installed: true, daemonRestarted: true });
+    const rewritten = parsePlistXml(readFileSync(plist, "utf8")) as { ProgramArguments: string[] };
+    expect(rewritten.ProgramArguments.slice(0, 2)).toEqual([resolveSchedulerNode(), resolveAgentBrewCliJsPath()]);
+  });
+
+  it.each([
+    ["/fixture/bin/wrapper", "/fixture/old-install/dist/cli.js"],
+    ["/fixture/old-node/bin/node", "/fixture/other-tool/run.js"],
+    ["node", "/fixture/old-install/dist/cli.js"],
+  ])("refuses a launcher it did not write: %s %s", (node, cli) => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    const foreign = savedLauncher(node, cli);
+    writeFileSync(plist, foreign);
+    vi.mocked(probeLaunchctl).mockReturnValueOnce({ status: 0, stdout: loadedLauncherOutput() });
+    expect(installMemoryLaunchAgents()).toMatchObject({
+      installed: false,
+      reason: "memory upgrade refused: the launcher program differs",
+    });
+    expect(readFileSync(plist, "utf-8")).toBe(foreign);
+    expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
+  });
+
   it("leaves an existing 11.7 daemon untouched until the controlled upgrade", () => {
     vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
     mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });

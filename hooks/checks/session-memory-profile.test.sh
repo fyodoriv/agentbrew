@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 script = sys.argv[1]
 header = "=== BEHAVIORAL PROFILE (v1) ===\n"
-mode = {"text": "", "fail": 0, "delay": 0, "calls": 0, "number": False}
+mode = {"text": "", "fail": 0, "delay": 0, "calls": 0, "number": False, "inside": 0, "most": 0}
 # The real memory server answers one profile call at a time.
 busy = threading.Lock()
 
@@ -31,8 +31,11 @@ class Handler(BaseHTTPRequestHandler):
             mode["calls"] += 1
             name = body["params"]["name"]
             mode["names"].append(name)
+            mode["inside"] += 1
+            mode["most"] = max(mode["most"], mode["inside"])
             with busy:
                 time.sleep(mode["delay"])
+            mode["inside"] -= 1
             if mode["fail"] >= mode["calls"]:
                 self.send_error(500)
                 return
@@ -96,6 +99,26 @@ def age_copy(days):
 def state(text):
     with open(os.path.join(state_dir, "state.yaml"), "w") as handle:
         handle.write(text)
+
+
+def together(count):
+    """Give every hook its input before the first wait, so their calls overlap."""
+    env = {"HOME": home, "PATH": "/usr/bin:/bin", "SESSION_MEMORY_PROFILE_URL": url}
+    mode.update(inside=0, most=0)
+    chats = [
+        subprocess.Popen(["/bin/bash", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+        for _ in range(count)
+    ]
+    for chat in chats:
+        chat.stdin.write(b'{"hook_event_name": "SessionStart"}')
+        chat.stdin.close()
+    outputs = []
+    for chat in chats:
+        outputs.append(chat.stdout.read())
+        chat.stdout.close()
+        assert chat.wait(timeout=60) == 0
+    assert mode["most"] > 1, "the calls did not overlap"
+    return [json.loads(out)["hookSpecificOutput"]["additionalContext"] for out in outputs]
 
 
 def run(target=url, event="SessionStart", text=header + "- note\n", fail=0, delay=0, extra=None, tool="memory_bootstrap_profile"):
@@ -210,10 +233,24 @@ for off in ("memory:\n  enabled: false\n", None):
     assert not os.path.exists(copy_dir), f"the copy stayed with state {off!r}"
     state("memory:\n  enabled: true\n")
 
+# Memory turned off while the server is still answering: nothing is saved again.
+forget()
+mode.update(text=header + "- note\n", fail=0, delay=1, calls=0, names=[], tool="memory_bootstrap_profile")
+env = {"HOME": home, "PATH": "/usr/bin:/bin", "SESSION_MEMORY_PROFILE_URL": url}
+chat = subprocess.Popen(["/bin/bash", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+chat.stdin.write(b'{"hook_event_name": "SessionStart"}')
+chat.stdin.close()
+while not mode["calls"]:
+    time.sleep(0.01)
+state("memory:\n  enabled: false\n")
+chat.stdout.read()
+assert chat.wait(timeout=60) == 0
+assert not os.path.exists(copy_dir), "a late answer saved the profile after memory was turned off"
+state("memory:\n  enabled: true\n")
+
 # Starts at the same time never leave a half written copy.
 forget()
-env = {"HOME": home, "PATH": "/usr/bin:/bin", "SESSION_MEMORY_PROFILE_URL": url}
-mode.update(text="", fail=0, delay=0, calls=0, names=[], tool="memory_bootstrap_profile", number=True)
+mode.update(text="", fail=0, delay=0.1, calls=0, names=[], tool="memory_bootstrap_profile", number=True)
 whole = re.compile(re.escape(header) + r"([a-z])\1{1999}END\Z")
 torn = []
 stop = threading.Event()
@@ -233,12 +270,7 @@ def watch():
 watcher = threading.Thread(target=watch)
 watcher.start()
 for _ in range(4):
-    pair = [
-        subprocess.Popen(["/bin/bash", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
-        for _ in range(4)
-    ]
-    for chat in pair:
-        chat.communicate(b'{"hook_event_name": "SessionStart"}', timeout=60)
+    together(4)
 stop.set()
 watcher.join()
 assert not torn, f"a reader saw a partial copy of {torn[:3]} characters"
@@ -247,18 +279,14 @@ assert os.listdir(copy_dir) == ["last"]
 mode["number"] = False
 
 # Workers start in batches, so eight calls queue behind each other.
-results = []
 # With the copy, the last chats in the queue get the profile too.
 run()
 mode.update(text=header + "- note\n", fail=0, delay=0.5, calls=0, names=[], tool="memory_bootstrap_profile")
-batch = [
-    subprocess.Popen(["/bin/bash", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
-    for _ in range(8)
-]
-for chat in batch:
-    results.append(chat.communicate(b'{"hook_event_name": "SessionStart"}', timeout=60)[0])
-loaded = sum(b"- note" in out for out in results)
+results = together(8)
+loaded = sum("- note" in text for text in results)
 assert loaded == 8, f"only {loaded} of 8 chats that start together got the profile"
+copies = sum(from_copy(text) for text in results)
+assert 0 < copies < 8, f"{copies} of 8 queued chats used the copy"
 
 
 def start(source, session_id=chat_id):

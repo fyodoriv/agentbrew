@@ -23,6 +23,8 @@ vi.mock("./state.js", () => {
   return { loadState, requireState: loadState };
 });
 
+vi.mock("./mcp/heal-cycle.js", () => ({ runMcpHealCycle: vi.fn() }));
+
 vi.mock("./sync/mcp-sync.js", () => ({
   syncMcpServers: vi.fn(),
 }));
@@ -132,6 +134,7 @@ import {
 import { checkLaunchAgentPathDrift } from "./drift-checks/launchagent-path.js";
 import { snapshotAgentConfigs } from "./ops.js";
 import { fix } from "./repair.js";
+import { runMcpHealCycle } from "./mcp/heal-cycle.js";
 import { saveRepairLog } from "./repair-log.js";
 import { loadState } from "./state.js";
 import { syncAgentDefs } from "./sync/agents-sync.js";
@@ -216,6 +219,32 @@ describe("fix", () => {
     } finally {
       process.exitCode = previousExit;
     }
+  });
+
+  it("reports each blocked skill destination after running later repairs (#2419)", async () => {
+    mockLoadState.mockReturnValue(makeState() as never);
+    const failedDestinations = ["/fixture/a/skills/debug", "/fixture/b/skills"];
+    mockSyncSkills.mockResolvedValueOnce({
+      agentCount: 3,
+      skillCount: 1,
+      failed: failedDestinations.length,
+      failedDestinations,
+      bySource: {},
+      vendorNeutral: false,
+      skipped: {},
+      replacedCopies: [],
+    });
+    await fix();
+    expect(mockSyncAgentDefs).toHaveBeenCalledOnce();
+    expect(mockSyncHooks).toHaveBeenCalledOnce();
+    expect(mockSyncModels).toHaveBeenCalledOnce();
+    expect(runMcpHealCycle).toHaveBeenCalledOnce();
+    for (const dest of failedDestinations) {
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining(dest));
+    }
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("agentbrew status --fix"));
+    expect(recordEvent).toHaveBeenCalledWith(expect.objectContaining({ event: "repair", ok: false }));
+    expect(process.exitCode).toBe(1);
   });
 
   it("goes on after a rules failure, records it and ends with a failure (#1910)", async () => {

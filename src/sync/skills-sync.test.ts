@@ -698,7 +698,7 @@ describe("syncSkills", () => {
 
     const result = await syncSkills({ compact: true });
 
-    expect(result).toMatchObject({ skillCount: 1, failed: 1 });
+    expect(result).toMatchObject({ skillCount: 1, failed: 1, failedDestinations: [blockedLink] });
     expect(console.error).toHaveBeenCalledWith(
       expect.stringContaining(`Failed to deploy skill debug to ${blockedLink}`),
     );

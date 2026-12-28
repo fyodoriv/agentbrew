@@ -22,7 +22,9 @@
 # line that names it and its update: a commit SHA, a PR or issue (`#123`,
 # `/pull/` URL or `/issues/` URL), or `task` with the quoted error of a write
 # that failed (`write failed: <error>`). An explicit ban needs an issue URL
-# and `write not attempted: <rule>`. A bare task id does not count: a live
+# and `write not attempted: <rule>`. In a `TASKS.md` repo the citation is
+# `task TASKS.md#<id>`, and the session folder's `TASKS.md` (or the one at its
+# git root) must hold that id (issue 1441). A bare task id does not count: a live
 # goal (2026-11-06) parked an approved retro update as a task from a stale
 # memory note without trying the write. A line that reports no update before
 # its first reference ("not updated", "no change", "no new edit",
@@ -222,6 +224,16 @@ has_local_skill() {
   return 1
 }
 
+# Exit 0 when the goal repo's TASKS.md holds the task id $1.
+has_repo_task() {
+  local root
+  [ -n "$SESSION_CWD" ] || return 1
+  root="$(git -C "$SESSION_CWD" rev-parse --show-toplevel 2>/dev/null || true)"
+  # -q exits 0 on a match even when one of the two files is missing.
+  grep -qsE "^[[:space:]]*- \*\*ID\*\*: $1[[:space:]]*$" \
+    "$SESSION_CWD/TASKS.md" ${root:+"$root/TASKS.md"}
+}
+
 # **Met goal, no edit** (issue 1626): once the retro holds a final
 # `Goal result: met` line (not "partly met"), a skill line may say
 # "goal met, no edit". A goal that went as planned needs no skill commit.
@@ -248,10 +260,14 @@ for skill in $SKILLS; do
         "$skill:"*|"\`$skill\`:"*) line="${line#*:}" ;;
         *) continue ;;
       esac
-      # A rule can bar even the first attempt. Require a numbered issue
-      # and a reason. Never treat references in the quoted rule as edits.
+      # A rule can bar even the first attempt. Require a numbered issue or a
+      # task in the repo's TASKS.md, and a reason. Never treat references in
+      # the quoted rule as edits.
       if grep -qiE 'write not attempted:' <<<"$line"; then
         if grep -qiE '^ *task https://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+/issues/[0-9]+, *write not attempted: *[^[:space:]]' <<<"$line"; then
+          ok=1
+        elif [[ "$line" =~ ^\ *task\ TASKS\.md#([A-Za-z0-9_-]+),\ *[Ww]rite\ not\ attempted:\ *[^\ ] ]] &&
+          has_repo_task "${BASH_REMATCH[1]}"; then
           ok=1
         fi
         continue
@@ -364,4 +380,4 @@ fi
 CLOSEOUT_NOTE=""
 [ -n "$CLOSEOUT_MISSING" ] && CLOSEOUT_NOTE=" The closeout lines are missing too (run-goal Final report):$CLOSEOUT_MISSING"
 first=${MISSING# }
-verdict_block "$HOOK_ID" "Open $RETRO and update the Skills updated list with the Write tool (pre-approved). Start with - ${first%% *}: followed by its commit SHA or PR. Repeat for each missing skill. Only for Goal result: met, a skill needing no change can say goal met, no edit. For weekly batch, first record the low-severity change in $BATCH (- YYYY-MM-DD <skill>: <change>). Use host-served, no source only without a local SKILL.md. A task alone cannot replace an approved update. For a failed write use task <id>, write failed: <error>. If a rule forbids the write, use task <issue URL>, write not attempted: <rule>. Never retry a forbidden write. Still missing:$MISSING.$CLOSEOUT_NOTE"
+verdict_block "$HOOK_ID" "Open $RETRO and update the Skills updated list with the Write tool (pre-approved). Start with - ${first%% *}: followed by its commit SHA or PR. Repeat for each missing skill. Only for Goal result: met, a skill needing no change can say goal met, no edit. For weekly batch, first record the low-severity change in $BATCH (- YYYY-MM-DD <skill>: <change>). Use host-served, no source only without a local SKILL.md. A task alone cannot replace an approved update. For a failed write use task <id>, write failed: <error>. If a rule forbids the write, use task <issue URL or TASKS.md#id>, write not attempted: <rule>. Never retry a forbidden write. Still missing:$MISSING.$CLOSEOUT_NOTE"

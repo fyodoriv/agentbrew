@@ -28,6 +28,8 @@ import { getStatePath, invalidateState, loadState } from "./state.js";
 const path = getStatePath();
 const directory = dirname(path);
 const skip = { skipInstall: true, skipSync: true };
+// What the `init` command passes.
+const command = { ...skip, moveDamagedState: true };
 const kept = (prefix: string) => readdirSync(directory).filter((name) => name.startsWith(prefix));
 const output = () => vi.mocked(console.log).mock.calls.flat().join("\n");
 
@@ -51,7 +53,7 @@ describe.each([
 ])("a state.yaml %s", (_shape, damaged) => {
   it.each([
     ["init --force", () => initForce(skip)],
-    ["init", () => init({ ...skip, moveDamagedState: true })],
+    ["init", () => init(command)],
   ])("is moved aside by %s, which then writes a new one", async (_command, run) => {
     writeFileSync(path, damaged);
     writeFileSync(`${path}.bak`, "schemaVersion: 1\nsources: []\n");

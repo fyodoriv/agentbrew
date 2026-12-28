@@ -13,6 +13,8 @@ vi.mock("../plugins/file-descriptor-lock.js", () => ({ tryLockPluginDescriptor: 
 const root = dirname(MCP_BUILD_DIR);
 const lease = join(root, "mcp-git-publication.lock");
 const owner = join(lease, "owner");
+// The refusal comes only after the whole wait for the lease.
+const WAITS_FOR_LEASE_MS = 20_000;
 const aside = () => readdirSync(root).filter((name) => name.startsWith("mcp-git-publication.lock.stopped-"));
 
 function leftLease(record: string): void {
@@ -57,7 +59,7 @@ describe.skipIf(process.platform === "win32")("MCP publication lease", () => {
       expect(readFileSync(owner, "utf8")).toBe(record);
       expect(aside()).toEqual([]);
     },
-    20_000,
+    WAITS_FOR_LEASE_MS,
   );
 
   it("removes its own lease when the owner write finds the disk full", async () => {

@@ -2,8 +2,7 @@
 # verify-vision-trace.sh — check that the goal ids a PR body cites on its
 # `Vision goal:` line exist in the repo's VISION.md frontmatter goals list.
 # Spec: the `verify-vision-trace` skill
-# (skill-plugins/dev/verify-vision-trace/SKILL.md in agentbrew). The shape
-# gate for the whole `## Vision trace` block is check-pr-vision-trace.mjs.
+# (skill-plugins/dev/verify-vision-trace/SKILL.md in agentbrew).
 #
 # Usage: verify-vision-trace.sh <path-to-pr-body.md>
 # Exit:  0 = valid, skipped, or soft warning; 1 = a cited id is not a goal,
@@ -107,7 +106,7 @@ awk -v root="$repo_root" -v vision_rel="$vision_rel" -v body_name="$body_file" -
   # --- PR body ---
   {
     l = tolower($0)
-    # Same opt-out shape as check-pr-vision-trace.mjs: separator, reason (3+ chars), then -->.
+    # Opt-out syntax: separator, reason (3+ chars), then -->.
     if (optout == "" && match(l, /<!--[ \t]*vision[- ]?trace:[ \t]*not[- ]?applicable[ \t]*(—|-|:)[ \t]*/)) {
       rest = substr($0, RSTART + RLENGTH)
       if (match(rest, /[ \t]*-->/)) {
@@ -128,7 +127,7 @@ awk -v root="$repo_root" -v vision_rel="$vision_rel" -v body_name="$body_file" -
     if (optout != "") { print "  PR body: " body_name; print "  skipped (opt-out: " optout ")"; exit 0 }
     if (value_count == 0) {
       print "  PR body: " body_name
-      print "  ✗ no `Vision goal:` line in the PR body — add the ## Vision trace block (see check-pr-vision-trace.mjs)"
+      print "  ✗ no `Vision goal:` line in the PR body — add the ## Vision trace block"
       print "exit 1 — nothing to verify"
       exit 1
     }

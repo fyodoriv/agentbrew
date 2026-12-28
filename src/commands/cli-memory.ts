@@ -711,9 +711,8 @@ export function registerMemoryCommands(program: Command): void {
   memory
     .command("maintain")
     .description("Run upstream memory maintenance (schema check, backup rotation)")
-    .option("--deep", "Run deep maintenance when supported")
     .option("--json", "Output as JSON")
-    .action((options: { deep?: boolean; json?: boolean }) => {
+    .action((options: { json?: boolean }) => {
       const { result, backup } = performMemoryMaintenance();
       // The scheduled job did the safe thing by not opening the database: log it and end cleanly.
       if (result.blocked && process.env[MEMORY_MAINTENANCE_TRACE_ENV] === "1") {

@@ -80,7 +80,6 @@ describe("hosted workflows", () => {
       "memory-pin-upgrade.yml": ["pull_request"],
       "oss-readiness.yml": ["pull_request", "push", "workflow_dispatch"],
       "pr-lint.yml": ["pull_request"],
-      "pr-vision-trace.yml": ["workflow_dispatch"],
       "preregistration.yml": ["pull_request"],
       "publish.yml": ["push"],
       [RELEASE]: ["workflow_run", "workflow_dispatch"],
@@ -349,7 +348,7 @@ describe("hosted workflows", () => {
     expect(group).not.toContain("github.sha");
     // The shared Mac queue has its own exact concurrency assertion below.
     if (name === "macos-nightly.yml") return;
-    expect(group).toContain(name === "pr-vision-trace.yml" ? "inputs.pr_number" : "github.ref");
+    expect(group).toContain("github.ref");
     if ("pull_request" in workflow.on) expect(group).toContain("github.head_ref");
     // A release must finish even when a newer push supersedes CI.
     expect(workflow.concurrency?.["cancel-in-progress"]).toBe(!("workflow_run" in workflow.on));
@@ -452,17 +451,13 @@ describe("hosted workflows", () => {
     }
   });
 
-  it.each([
-    {
-      name: "ci.yml",
-      // A manual run on main must not share a group with a branch named main-manual.
-      selector: "github.event_name == 'workflow_dispatch' && 'manual' || 'branch' }}-${{ github.head_ref",
-    },
-    { name: "pr-vision-trace.yml", selector: "${{ inputs.pr_number }}" },
-  ])("$name isolates manual runs by their target", ({ name, selector }) => {
-    const text = workflows.find((workflow) => workflow.name === name)?.text ?? "";
+  it("ci.yml isolates manual runs from branch runs", () => {
+    const text = workflows.find((workflow) => workflow.name === "ci.yml")?.text ?? "";
     const workflow = load(text) as { concurrency: { group: string } };
-    expect(workflow.concurrency.group).toContain(selector);
+    // A manual run on main must not share a group with a branch named main-manual.
+    expect(workflow.concurrency.group).toContain(
+      "github.event_name == 'workflow_dispatch' && 'manual' || 'branch' }}-${{ github.head_ref",
+    );
   });
 
   it("queues manual Mac runs behind the nightly without replacing pending runs", () => {

@@ -86,15 +86,24 @@ if [[ ! -f "$target/package-lock.json" ]]; then
   echo "worktree-deps: no package-lock.json in $target" >&2
   exit 1
 fi
+# `npm ci` through a linked node_modules can empty another checkout's folder, so
+# remove the link (no trailing slash: never its content) before any mark is read.
+if [[ -L "$target/node_modules" ]]; then
+  echo "worktree-deps: node_modules is a symbolic link; removing the link to make a real folder here"
+  rm "$target/node_modules"
+fi
 if [[ -L "$stamp" || ( -e "$stamp" && ! -f "$stamp" ) ]]; then
   echo "worktree-deps: the readiness stamp is not a regular file" >&2
   exit 1
 fi
 if [[ -d "$target/node_modules" ]] && cmp -s "$target/package-lock.json" "$stamp"; then
+  # A timeout exits inside the comparison and keeps the pending mark.
   if ! verified_versions "$target"; then
+    rm -f "$pending"
     echo "worktree-deps: stamped dependencies differ from the lock; run npm ci" >&2
     exit 1
   fi
+  rm -f "$pending"
   echo "worktree-deps: node_modules already matches package-lock.json; nothing to do"
   exit 0
 fi
@@ -127,7 +136,7 @@ if ! cmp -s "$target/package-lock.json" "$main/package-lock.json"; then
   exit 0
 fi
 
-on_timeout="nothing was installed or changed here; retry this script"
+on_timeout="nothing was installed here; retry this script"
 if ! verified_versions "$main"; then
   npm_ci "main checkout dependencies failed version verification"
   exit 0

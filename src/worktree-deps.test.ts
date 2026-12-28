@@ -6,6 +6,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -342,7 +343,57 @@ printf '%s\\n' '{"name":"leaf","version":"1.0.0"}' > "$5/leaf/package.json"
     );
     const result = run();
     expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("does not match package-lock.json; installing again");
+    expect(existsSync(join(wt, "node_modules", ".worktree-deps-pending.json"))).toBe(false);
     expect(npmCalls().trim().split("\n")).toHaveLength(2);
+  });
+
+  it.each([
+    { way: "a copy from the main checkout", worktreeLock: '{"lock":1}\n', mark: "other" },
+    { way: "npm ci for a different lock", worktreeLock: '{"lock":2}', mark: "other" },
+    { way: "a pending mark in the linked folder", worktreeLock: '{"lock":2}', mark: "lock" },
+  ])("replaces a linked node_modules and keeps the linked folder: $way", ({ worktreeLock, mark }) => {
+    const { wt, runIn } = setup({ worktreeLock });
+    const other = join(wt, "..", "other");
+    installFixture(other);
+    const linked = join(other, "node_modules");
+    const lock = readFileSync(join(wt, "package-lock.json"), "utf8");
+    writeFileSync(join(linked, ".worktree-deps-pending.json"), mark === "lock" ? lock : mark);
+    writeFileSync(join(linked, ".worktree-deps-lock.json"), "another lock");
+    const snapshot = () =>
+      readdirSync(linked, { recursive: true, encoding: "utf8" })
+        .sort()
+        .map((name) => {
+          const path = join(linked, name);
+          return [name, lstatSync(path).isFile() ? readFileSync(path, "utf8") : ""];
+        });
+    const before = snapshot();
+    symlinkSync(linked, join(wt, "node_modules"));
+    const copy = join(wt, "..", "fixture-clone");
+    writeFileSync(copy, '#!/bin/sh\ncp -R -- "$4" "$5"\n', { mode: 0o700 });
+    const result = runIn(wt, { WORKTREE_DEPS_PYTHON: copy });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("node_modules is a symbolic link");
+    expect(snapshot()).toEqual(before);
+    expect(lstatSync(join(wt, "node_modules")).isDirectory()).toBe(true);
+  });
+
+  it("clears a left-over pending mark after a stamped result and keeps it on a timeout", () => {
+    const { wt, run, runIn } = setup({ worktreeLock: '{"lock":2}' });
+    const mark = join(wt, "node_modules", ".worktree-deps-pending.json");
+    expect(run().status).toBe(0);
+    writeFileSync(mark, "left over");
+    expect(runIn(wt, { SLOW_COMPARE: "1", AGENTBREW_DEPS_COMPARE_TIMEOUT_MS: "200" }).status).toBe(75);
+    expect(existsSync(mark)).toBe(true);
+    expect(run().status).toBe(0);
+    expect(existsSync(mark)).toBe(false);
+    writeFileSync(mark, "left over");
+    writeFileSync(
+      join(wt, "node_modules", "leaf", "package.json"),
+      JSON.stringify({ ...leafFixture, version: "1.0.0" }),
+    );
+    expect(run().status).toBe(1);
+    expect(existsSync(mark)).toBe(false);
   });
 
   it("says nothing was installed when comparing the main checkout times out", () => {
@@ -351,6 +402,7 @@ printf '%s\\n' '{"name":"leaf","version":"1.0.0"}' > "$5/leaf/package.json"
     expect(result.status).toBe(75);
     expect(result.stderr).toContain("nothing was installed");
     expect(result.stderr).not.toContain("no reinstall needed");
+    expect(result.stderr).not.toContain("or changed");
     expect(existsSync(join(wt, "node_modules"))).toBe(false);
     expect(npmCalls()).toBe("");
   });

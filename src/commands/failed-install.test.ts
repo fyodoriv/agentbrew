@@ -108,3 +108,17 @@ describe("a source folder that is typed as a relative path", () => {
     expect(savedSources()).toEqual([]);
   });
 });
+
+describe("an install of a URL with a password that fails", () => {
+  it("never prints the password and saves nothing", async () => {
+    const password = "example-password";
+
+    await agentbrew("install", `https://someone:${password}@git.example.com/team/repo.git`, "--yes");
+
+    expect(process.exitCode).toBe(1);
+    expect(output()).toContain("Running: npx skills add");
+    expect(output()).not.toContain(password);
+    expect(savedSources()).toEqual([]);
+    expect(readFileSync(agentfile(), "utf8")).toBe(AGENTFILE);
+  });
+});

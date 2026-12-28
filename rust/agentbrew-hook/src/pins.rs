@@ -109,7 +109,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/no-home-crawl.py", 0x70a7bb7d8840eab6),
     ("lib/owner-text-warnings.py", 0xf6bd06a825b971cf),
     ("lib/plain-language-prefilter.pl", 0xa014f8d84ab8fef3),
-    ("lib/pr-command-target.py", 0xd26c39e608a8d485),
+    ("lib/pr-command-target.py", 0x3bc3e50dcf980225),
     ("lib/pr-merge-guard.py", 0x0bd0b97475d6d4e2),
     ("lib/pr-review.mjs", 0xc4968057f5d67aa8),
     ("lib/publish-policy.py", 0xfab366f4ce95b59a),

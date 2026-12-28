@@ -87,6 +87,26 @@ check 'verified URL request' 0 1 "$url" "$(jq -c '.number = 73 | .url = "https:/
 grep -Fxq 73 "$GH_FIXTURE_RECEIPT"
 grep -Fxq github.com/fixture/alternate "$GH_FIXTURE_RECEIPT"
 check 'unrelated text' 0 0 "printf '%s' '$explicit'" "$ready"
+for flag in '-F -' '--file -' '--file=-'; do
+  check "quoted commit message is data ($flag)" 0 0 "git commit $flag <<'EOF'
+Explain how to run $explicit
+EOF" "$ready"
+done
+check 'unquoted commit heredoc is not data' 2 0 "git commit -F - <<EOF
+$explicit
+EOF" "$ready"
+check 'command after a commit heredoc still checked' 2 0 "git commit -F - <<'EOF'
+note
+EOF
+$explicit" "$ready"
+check 'shell heredoc is not data' 2 0 "bash <<'EOF'
+$explicit
+EOF" "$ready"
+check 'trailing descriptor redirect' 0 1 "$explicit 2>&1" "$ready"
+check 'redirect before a pipe stays refused' 2 0 "$explicit 2>&1 | tail -1" "$ready"
+check 'redirect to a file stays refused' 2 0 "$explicit >out.txt 2>&1" "$ready"
+check 'escaped space is not a redirect separator' 2 0 "$explicit\\ 2>&1" "$ready"
+check 'redirect keeps the head requirement' 2 0 'gh pr merge 42 -R github.com/fixture/repo 2>&1' "$ready"
 check 'issue search uses PR and merge as values' 0 0 'gh issue list --label pr --search merge' "$ready"
 check 'issue search with global repo flag' 0 0 'gh -R fixture/repo issue list --label pr --search merge' "$ready"
 check 'missing head precondition' 2 0 'gh pr merge 42 -R github.com/fixture/repo --squash' "$ready"

@@ -424,6 +424,8 @@ merge on github.com. Put the PR number first and use
 Supply the full head commit with
 `--match-head-commit`. The check reads GitHub once and stops the merge
 when the head changed, the PR is unready, or the checks are incomplete.
+One `2>&1` at the end of the command is accepted. A quoted heredoc that feeds
+`git commit -F -` is the commit message, so a merge command in it is data.
 The PR hooks recognize a repository flag before `pr` as well as after the
 action. Merge preflight still requires an explicit `github.com` target and
 the expected head SHA. CI polling with `pr checks --watch` remains blocked
@@ -2316,7 +2318,8 @@ overrides the setting; the test suite sets it to `0`.
   the dispatcher, so its `exit`, `set`, variables and `cd` end with it.
 - Checks run in the order of the arguments. The first check that exits 2 ends
   the run: its stderr and exit code 2 are the result, and no later check runs.
-  The message is the check's own.
+  The message is the check's own. After it, stderr carries the texts of the JSON
+  that earlier checks printed: the agent reads no JSON on exit 2.
 - Any other exit code is a non-blocking error, as before. Its stderr passes on
   and the run goes on. With no JSON to print, the first such code is the exit
   code. With JSON to print the exit code is 0, because the agent reads JSON

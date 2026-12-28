@@ -17,5 +17,6 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - run: |
+          command -v strace || (sudo apt-get update -qq && sudo apt-get install -y strace)
           git show HEAD^1:hooks/checks/always-on-watch-stop.sh > hooks/checks/base-watch.sh
           WATCH_BASE_HOOK=hooks/checks/base-watch.sh bash hooks/checks/always-on-watch-stop.test.sh

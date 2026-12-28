@@ -241,13 +241,8 @@ export function addSourceToAgentfile(directory: string, sourceUrl: string): bool
  * Creates an Agentfile if none exists. Then syncs to per-project agent configs.
  */
 export function installToProject(directory: string, server: McpServer, options?: { replace?: boolean }): void {
-  // Create Agentfile if it doesn't exist
-  const existing = findAgentfilePath(directory);
-  if (!existing) {
-    writeFileAtomicSync(join(directory, "Agentfile.yaml"), "# Agentfile — project agent config\n", "utf-8");
-  }
-
-  addToAgentfile(directory, server, options);
+  // `create` makes the file under the lock, so two first installs keep both entries.
+  addToAgentfile(directory, server, { ...options, create: true });
   console.log(`  ${ICON_SUCCESS} Added ${server.name} to Agentfile`);
   console.log(chalk.dim("  Run `agentbrew sync` to deploy to per-project agent configs.\n"));
 }

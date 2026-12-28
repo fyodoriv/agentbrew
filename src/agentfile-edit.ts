@@ -73,7 +73,8 @@ function changedText(path: string, raw: Record<string, unknown>, { key, next }: 
     const text = editSection(String(readFileSync(path, "utf-8") ?? ""), key, raw[key], next);
     if (text !== undefined && isDeepStrictEqual(yaml.load(text) ?? {}, expected)) return text;
   } catch (e) {
-    logSkipped("agentfile-edit/lines", e);
+    // The message of a parse error quotes lines of the file, which can hold env values.
+    logSkipped("agentfile-edit/lines", (e as Error).name);
   }
   console.warn(`  Agentfile: the layout of \`${key}\` needs a rewrite of ${path}, so its comments are gone.`);
   return yaml.dump(expected, DUMP);

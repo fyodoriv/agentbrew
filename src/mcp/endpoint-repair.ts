@@ -79,6 +79,8 @@ export interface EndpointRepairSweepOptions {
   prune?: boolean;
   /** Config keys derived from current and previously managed server names. */
   managedEntryKeys?: ReadonlySet<string>;
+  /** Asked before each removal. */
+  mayRemove?: (agent: string, name: string, entry: unknown) => boolean;
   /** Active state names get their command from regular sync. */
   stateServerNames?: ReadonlySet<string>;
   /** Config keys held back by quarantine, derived from state. */
@@ -260,6 +262,7 @@ export function repairOneMcpConfig(
     dryRun,
     prune = false,
     managedEntryKeys = new Set<string>(),
+    mayRemove = () => true,
     stateServerNames,
     quarantinedEntryKeys = new Set<string>(),
     caBundlePath,
@@ -268,6 +271,8 @@ export function repairOneMcpConfig(
     dryRun: boolean;
     prune?: boolean;
     managedEntryKeys?: ReadonlySet<string>;
+    /** Asked before each removal of a top-level entry. */
+    mayRemove?: (name: string, entry: unknown) => boolean;
     stateServerNames: ReadonlySet<string>;
     quarantinedEntryKeys?: ReadonlySet<string>;
     caBundlePath?: string;
@@ -289,8 +294,16 @@ export function repairOneMcpConfig(
     const finding = findRepair(slice, context);
     return finding ? [{ slice, finding }] : [];
   });
-  const findings = planned.map((item) => item.finding);
-  const repairs = planned.filter(({ finding }) => finding.kind !== "report-unresolvable-command");
+  // A nested entry, such as one of a project, is never agentbrew's to remove.
+  const checked = planned.map(({ slice, finding }) => {
+    const removal = finding.kind === "prune-unresolvable-command" || finding.kind === "prune-quarantined-server";
+    if (!removal || (slice.container === config[mcpKey] && mayRemove(slice.server, slice.entry))) {
+      return { slice, finding };
+    }
+    return { slice, finding: { ...finding, kind: "report-unresolvable-command" as const } };
+  });
+  const findings = checked.map((item) => item.finding);
+  const repairs = checked.filter(({ finding }) => finding.kind !== "report-unresolvable-command");
   if (repairs.length === 0 || dryRun) return { fixedCount: 0, findings };
 
   for (const { slice, finding } of repairs) {
@@ -308,6 +321,10 @@ export function repairOneMcpConfig(
     logSkipped("mcp/endpoint-repair/write", e);
     return { fixedCount: 0, findings };
   }
+}
+
+function removalGate(agent: string, mayRemove: EndpointRepairSweepOptions["mayRemove"]) {
+  return mayRemove && ((name: string, entry: unknown) => mayRemove(agent, name, entry));
 }
 
 /**
@@ -338,6 +355,7 @@ export function sweepMcpEndpointRepairs(options: EndpointRepairSweepOptions = {}
       dryRun,
       prune,
       managedEntryKeys,
+      mayRemove: removalGate(agent.name, options.mayRemove),
       stateServerNames,
       quarantinedEntryKeys,
       caBundlePath,

@@ -53,6 +53,8 @@ export interface McpmHygieneSweepOptions {
   dryRun?: boolean;
   prune?: boolean;
   managedNames?: ReadonlySet<string>;
+  /** Asked before each removal. */
+  mayRemove?: (agent: string, name: string, entry: unknown) => boolean;
   detected?: AgentConfig[];
   stateServerNames?: ReadonlySet<string>;
   /** Pass from callers that already import agent definitions. The lazy
@@ -341,8 +343,12 @@ export function sweepMcpmHygiene(options: McpmHygieneSweepOptions = {}): McpmHyg
     agentDefinitions,
     brokenRegistryServers = BROKEN_MCPM_REGISTRY_SERVERS,
   } = options;
-  const collectRemovals = (servers: Record<string, unknown>) =>
-    prune ? collectHygieneRemovals(servers, stateServerNames, managedNames, brokenRegistryServers) : [];
+  const collectRemovals = (agent: string) => (servers: Record<string, unknown>) =>
+    prune
+      ? collectHygieneRemovals(servers, stateServerNames, managedNames, brokenRegistryServers).filter(
+          (name) => options.mayRemove?.(agent, name, servers[name]) ?? true,
+        )
+      : [];
   const detectedNames = detected
     ? new Set(detected.filter((agent) => agent.detected).map((agent) => agent.name))
     : undefined;
@@ -355,7 +361,13 @@ export function sweepMcpmHygiene(options: McpmHygieneSweepOptions = {}): McpmHyg
     if (!handler) continue;
     const path = expandHome(agent.mcpConfig);
     const mcpKey = agent.mcpKey ?? "mcpServers";
-    const { removedKeys, fixedGithub, fixedMemory } = sweepOneConfig(path, mcpKey, collectRemovals, dryRun, handler);
+    const { removedKeys, fixedGithub, fixedMemory } = sweepOneConfig(
+      path,
+      mcpKey,
+      collectRemovals(agent.name),
+      dryRun,
+      handler,
+    );
     if (removedKeys.length === 0 && !fixedGithub && !fixedMemory) continue;
     results.push({ path, agentName: agent.name, removedKeys, fixedGithub, fixedMemory });
   }
@@ -457,7 +469,7 @@ export function reconcileIntersectionClientEntries(
   agentDefinitions: readonly Omit<AgentConfig, "detected">[],
   detectedAgents: readonly string[],
   stateServers: readonly McpServer[],
-  options: { prune: boolean },
+  options: { prune: boolean; mayPrune?: (agent: string, name: string) => boolean },
 ): Set<string> {
   const detected = new Set(detectedAgents.filter((name) => MCP_INTERSECTION_AGENTS.has(name)));
   const unreachable = new Set<string>();
@@ -470,6 +482,7 @@ export function reconcileIntersectionClientEntries(
       agent.mcpKey ?? "mcpServers",
       stateServers,
       options.prune,
+      (name) => options.mayPrune?.(agent.name, name) ?? true,
     );
     if (!servers) continue;
     for (const server of stateServers) {
@@ -489,6 +502,7 @@ function pruneStaleBareEntries(
   mcpKey: string,
   stateServers: readonly McpServer[],
   prune: boolean,
+  mayPrune: (name: string) => boolean,
 ): Record<string, unknown> | undefined {
   if (!existsSync(path)) return undefined;
   let config: Record<string, unknown>;
@@ -500,8 +514,8 @@ function pruneStaleBareEntries(
   }
   const rawServers = config[mcpKey];
   const servers = isRecord(rawServers) ? rawServers : {};
-  const stale = findStaleBareKeys(servers, stateServers);
-  if (stale.length === 0 || !prune) return servers;
+  const stale = prune ? findStaleBareKeys(servers, stateServers).filter(mayPrune) : [];
+  if (stale.length === 0) return servers;
   for (const key of stale) delete servers[key];
   try {
     JSON_HANDLER.write(path, config);

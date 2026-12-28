@@ -672,14 +672,20 @@ describe("init with a secret in a server's arguments", () => {
     ]);
     mockDiscoverAllSkills.mockReturnValue(new Map());
     mockDiscoverMcpServers.mockReturnValue([
-      { name: "my-api", command: "npx", args: ["my-pkg", "--api-key", secret], env: {}, source: "discovered" },
+      {
+        name: "my-api",
+        command: "npx",
+        args: ["my-pkg", "--api-key", secret, "--token", `-${secret}`],
+        env: {},
+        source: "discovered",
+      },
     ]);
     mockCheckGitAvailable.mockReturnValue(true);
 
     await init({ skipInstall: true, skipSync: true });
 
     const printed = vi.mocked(console.log).mock.calls.flat().join("\n");
-    expect(printed).toContain("npx my-pkg --api-key ***");
+    expect(printed).toContain("npx my-pkg --api-key *** --token ***");
     expect(printed).not.toContain(secret);
   });
 });

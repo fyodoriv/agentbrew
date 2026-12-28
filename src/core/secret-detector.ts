@@ -163,8 +163,9 @@ function redactValue(value: string): string {
 export function redactArgs(args: string[]): string[] {
   let hideNext = false;
   return args.map((arg) => {
-    const hidden = hideNext && !arg.startsWith("-") && !isReference(arg);
-    hideNext = /^--?[\w-]+$/.test(arg) && SECRET_NAME.test(arg);
+    // A secret can begin with "-", so only a flag-shaped word ends the wait.
+    const hidden = hideNext && !/^(?:--[A-Za-z][\w-]*(?:=.*)?|-[A-Za-z])$/.test(arg) && !isReference(arg);
+    hideNext = !hidden && /^--?[\w-]+$/.test(arg) && SECRET_NAME.test(arg);
     return hidden ? HIDDEN : redactValue(arg);
   });
 }

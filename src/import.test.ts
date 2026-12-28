@@ -94,7 +94,14 @@ describe("importFromAgent", () => {
         mcpServers: {
           "my-db": {
             command: "npx",
-            args: ["my-pkg", `postgresql://someone:${secret}@db.example.com/app`, "--api-key", secret],
+            args: [
+              "my-pkg",
+              `postgresql://someone:${secret}@db.example.com/app`,
+              "--api-key",
+              secret,
+              "--token",
+              `-${secret}`,
+            ],
           },
           "my-web": {
             command: "npx",

@@ -229,6 +229,18 @@ describe("redactArgs", () => {
       ["-H", "X-Api-Key: ***"],
     ],
     [[`host=db password=${secret}`], ["host=db password=***"]],
+    [
+      ["--token", `-${secret}`],
+      ["--token", "***"],
+    ],
+    [
+      ["--token", `--${secret}!`],
+      ["--token", "***"],
+    ],
+    [
+      ["--auth", "--verbose", "-y"],
+      ["--auth", "--verbose", "-y"],
+    ],
   ])("hides the value in %j", (args, shown) => {
     expect(redactArgs(args)).toEqual(shown);
   });

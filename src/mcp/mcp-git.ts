@@ -5,7 +5,7 @@ import { basename, join, resolve } from "node:path";
 import { ExitPromptError } from "@inquirer/core";
 import { confirm, password } from "@inquirer/prompts";
 import chalk from "chalk";
-import { addToAgentfile, getStateServers, globalAgentfileDir } from "../agentfile.js";
+import { addToAgentfile, findAgentfilePath, getStateServers, globalAgentfileDir } from "../agentfile.js";
 import { sourceCheckoutTerminationUnknown, withSourceCheckoutLeaseSync } from "../catalog/source-checkout-lease.js";
 import { errorMessage } from "../core/errors.js";
 import { logSkipped } from "../core/logger.js";
@@ -643,8 +643,22 @@ function publicationFailed(outcome: GitPublicationOutcome): void {
 }
 
 /** The next sync reads the global Agentfile, so it gets the published runtime too. */
-function keepInAgentfile(server: McpServer): void {
-  addToAgentfile(globalAgentfileDir(), server, { replace: true });
+function keepInAgentfile(server: McpServer): boolean {
+  const directory = globalAgentfileDir();
+  try {
+    addToAgentfile(directory, server, { replace: true });
+    return true;
+  } catch (error) {
+    logSkipped("mcp-git/keepInAgentfile", error);
+    process.exitCode = 1;
+    console.error(
+      chalk.red(
+        `  MCP publication is partial: ${server.name} is registered, but ${findAgentfilePath(directory)} ` +
+          "could not be written. Update its entry there, or the next sync can undo this change.",
+      ),
+    );
+    return false;
+  }
 }
 
 /** Build in a fresh directory, then publish only its validated runtime identity. */
@@ -685,7 +699,7 @@ export async function installMcpFromGit(gitUrl: string, options?: GitInstallOpti
       publicationFailed(outcome);
       return;
     }
-    keepInAgentfile(desired);
+    if (!keepInAgentfile(desired)) return;
     console.log(`  ${ICON_SUCCESS} ${name} installed from git (${desired.gitRef})`);
     console.log(chalk.dim(`    Runtime retained at: ${candidate.root}\n`));
   } catch (error) {
@@ -747,7 +761,7 @@ export async function updateMcpFromGit(
       publicationFailed(outcome);
       return outcome;
     }
-    keepInAgentfile(desired);
+    if (!keepInAgentfile(desired)) return "partial-or-unknown";
     console.log(`  ${ICON_SUCCESS} ${name} updated to ${desired.gitRef}\n`);
     return "verified";
   } catch (error) {

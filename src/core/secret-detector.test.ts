@@ -16,7 +16,6 @@ describe("detectSecretsInServers — env-record edge cases", () => {
     expect(findings[0].location).toBe("my-server");
     expect(findings[0].field).toBe("env.GITHUB_TOKEN");
     expect(findings[0].pattern).toBe("GitHub PAT (classic)");
-    expect(findings[0].preview).toContain("...");
   });
 
   it("detects a fine-grained GitHub PAT", () => {
@@ -128,13 +127,10 @@ describe("detectSecretsInServers — env-record edge cases", () => {
     expect(findings).toHaveLength(2);
   });
 
-  it("truncates preview for long secrets", () => {
-    const findings = detectSecretsInServers([
-      { name: "server", env: { TOKEN: "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop" } },
-    ]);
-    expect(findings[0].preview).toContain("...");
-    // Full secret should never appear in preview
-    expect(findings[0].preview.length).toBeLessThan(20);
+  it("keeps no part of the value in a finding (#3095)", () => {
+    const value = ["ghp", "A".repeat(36)].join("_");
+    const findings = detectSecretsInServers([{ name: "server", env: { TOKEN: value } }]);
+    expect(findings).toEqual([{ location: "server", field: "env.TOKEN", pattern: "GitHub PAT (classic)" }]);
   });
 });
 

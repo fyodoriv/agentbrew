@@ -832,9 +832,7 @@ function lintSecrets(): { errors: number } {
     return { errors: 0 };
   }
   for (const finding of findings) {
-    console.error(
-      `  ${ICON_WARNING} ${chalk.yellow(finding.location)}.${finding.field} — ${finding.pattern} (${chalk.dim(finding.preview)})`,
-    );
+    console.error(`  ${ICON_WARNING} ${chalk.yellow(finding.location)}.${finding.field} — ${finding.pattern}`);
   }
   console.log(chalk.dim(`\n  Use \${VAR} placeholders instead of hardcoded secrets.`));
   console.log(chalk.dim(`  Run ${chalk.white("agentbrew setup")} to configure secrets via env vars or Keychain.\n`));

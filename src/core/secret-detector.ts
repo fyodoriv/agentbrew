@@ -12,8 +12,6 @@ export interface SecretFinding {
   field: string;
   /** Which pattern matched. */
   pattern: string;
-  /** Truncated preview of the value (never the full secret). */
-  preview: string;
 }
 
 interface SecretPattern {
@@ -59,12 +57,6 @@ export function literalSensitiveHeaders(headers: Record<string, string>): string
     .map(([name]) => name);
 }
 
-/** Truncate a secret value for safe display. */
-function truncateSecret(value: string): string {
-  if (value.length <= 12) return `${value.slice(0, 4)}****`;
-  return `${value.slice(0, 8)}...${value.slice(-4)}`;
-}
-
 /**
  * Scan a set of key-value pairs for values that look like resolved secrets.
  * Skips values that contain ${VAR} placeholders — those are intentional references.
@@ -79,7 +71,6 @@ function detectSecretsInRecord(record: Record<string, string>, location: string,
           location,
           field: `${fieldPrefix}${key}`,
           pattern: pattern.label,
-          preview: truncateSecret(value),
         });
         break; // one match per value is enough
       }
@@ -102,7 +93,6 @@ function detectSecretsInArgs(args: string[], location: string): SecretFinding[] 
           location,
           field: `args[${i}]`,
           pattern: pattern.label,
-          preview: truncateSecret(value),
         });
         break;
       }
@@ -124,7 +114,7 @@ function detectSecretInValue(value: string, location: string, field: string): Se
   if (!value || isPlaceholder(value)) return undefined;
   for (const pattern of SECRET_PATTERNS) {
     if (pattern.regex.test(value)) {
-      return { location, field, pattern: pattern.label, preview: truncateSecret(value) };
+      return { location, field, pattern: pattern.label };
     }
   }
   return undefined;

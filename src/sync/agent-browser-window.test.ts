@@ -32,7 +32,17 @@ const PAGES = [
   { id: "tab-2", type: "page", url: SIGN_IN_URL, title: "Sign in" },
 ];
 
-async function fakeBrowser(product: string, { pages = PAGES, noWindow = false, redirect = false } = {}) {
+async function fakeBrowser(
+  product: string,
+  {
+    pages = PAGES,
+    noWindow = false,
+    redirect = false,
+    newTitle = "Sign in",
+    closes = false,
+    windowState = "normal",
+  } = {},
+) {
   const paths: string[] = [];
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const tabs = [{ id: "worker", type: "service_worker", url: SIGN_IN_URL, title: "Worker" }, ...pages];
@@ -67,12 +77,12 @@ async function fakeBrowser(product: string, { pages = PAGES, noWindow = false, r
       const { id, method, params } = unframe(chunk);
       calls.push({ method, params });
       if (method === "Target.createTarget") {
-        tabs.push({ id: "new-tab", type: "page", url: String(params.url), title: "Sign in" });
+        if (!closes) tabs.push({ id: "new-tab", type: "page", url: String(params.url), title: newTitle });
         socket.write(frame({ id, result: { targetId: "new-tab" } }));
       } else if (noWindow) {
         socket.write(frame({ id, error: { message: "Browser window not found" } }));
       } else {
-        socket.write(frame({ id, result: { windowId: 1 } }));
+        socket.write(frame({ id, result: { windowId: 1, bounds: { windowState } } }));
       }
     });
   });
@@ -169,6 +179,40 @@ describe("agent-browser-window.mjs", () => {
     expect(paths.filter((path) => path.startsWith("/json/activate"))).toEqual([]);
     expect(result.stdout).toContain(`window titled "Sign in"`);
     expect(result.stdout).toContain(`port ${port}`);
+  });
+
+  it("says that the window is minimized (#1526)", async () => {
+    const { port } = await fakeBrowser("Chrome", { windowState: "minimized" });
+    const result = await run([port]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("minimized");
+  });
+
+  it("ends with an error when the new window is gone (#1044)", async () => {
+    const { port } = await fakeBrowser("Chrome", { pages: PAGES.slice(0, 1), closes: true });
+    const result = await run([port, "--show", SIGN_IN_URL, "--temp-browser"]);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toMatch(/new window closed/);
+    expect(result.stderr).not.toContain("next=app");
+  });
+
+  it.each([
+    "",
+    "login.example.com/?next=app",
+  ])("names only the host when the new window has the title %j (#1044)", async (newTitle) => {
+    const { port } = await fakeBrowser("Chrome", { pages: PAGES.slice(0, 1), newTitle });
+    const result = await run([port, "--show", SIGN_IN_URL, "--temp-browser"]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`window titled "login.example.com"`);
+    expect(result.stdout).not.toContain("next=app");
+  });
+
+  it("says that a tab id opens a fresh copy (#1044)", async () => {
+    const { port } = await fakeBrowser("Chrome");
+    const result = await run([port, "--show", "tab-2", "--temp-browser"]);
+    expect(result.stdout).toContain("fresh copy");
+    expect(result.stdout).not.toContain("next=app");
   });
 
   it("opens a window only on the shared agent port or a port the caller names (#1044)", async () => {

@@ -81,24 +81,31 @@ try {
     if (!open[0]) noWindow(port, "has no open page");
     const answer = await ask("Browser.getWindowForTarget", { targetId: open[0].id });
     if (answer.error) noWindow(port, "has no window");
-    console.log(`WINDOW: the browser on port ${port} has a window.`);
+    const minimized = answer.result.bounds?.windowState === "minimized" ? " It is minimized." : "";
+    console.log(`WINDOW: the browser on port ${port} has a window.${minimized}`);
   } else {
     const same = open.filter((tab) => tab.url === wanted);
     if (same.length > 1)
       fail(`Two or more tabs have that address: ${same.map((tab) => tab.id).join(", ")}. Pass one id.`);
-    const url = open.find((tab) => tab.id === wanted)?.url ?? wanted;
+    const copied = open.find((tab) => tab.id === wanted);
+    const url = copied?.url ?? wanted;
     if (!/^https?:\/\//.test(url)) fail(`Not a web address or a tab id on port ${port}.`);
     const answer = await ask("Target.createTarget", { url, newWindow: true, background: true });
     if (answer.error) fail(`The browser on port ${port} opened no window: ${answer.error.message}`);
     const { targetId } = answer.result;
+    let opened;
     let title = "";
     for (let tries = 0; tries < 10 && !title; tries++) {
       if (tries) await new Promise((done) => setTimeout(done, 300));
-      title = (await pages(port)).find((tab) => tab.id === targetId)?.title ?? "";
+      opened = (await pages(port)).find((tab) => tab.id === targetId);
+      // Without a title, Chrome can give the address. It can hold private values.
+      title = /^\S*[/?#=]\S*$/.test(opened?.title ?? "") ? "" : (opened?.title ?? "");
     }
+    if (!opened) fail(`The new window closed at once. No sign-in window is open on port ${port}.`);
     const browser = String(version.Browser).split("/")[0];
+    const fresh = copied ? " It is a fresh copy of that tab's address, so a half-done sign-in can start again." : "";
     console.log(
-      `Opened a new window titled "${title || url}" in the agent browser (${browser}, port ${port}), tab ${targetId}. It did not take focus.`,
+      `Opened a new window titled "${title || new URL(url).host}" in the agent browser (${browser}, port ${port}), tab ${targetId}. It did not take focus.${fresh}`,
     );
   }
 } catch (error) {

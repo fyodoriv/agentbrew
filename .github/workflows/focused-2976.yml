@@ -4,6 +4,9 @@ on:
     branches: [ci/agentbrew-2976-proof]
 permissions:
   contents: read
+env:
+  DO_NOT_TRACK: "1"
+  AGENTBREW_EVENTS: "0"
 jobs:
   focused:
     runs-on: ubuntu-latest
@@ -11,14 +14,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: 1043dacd02f2689adf86b8b75fd41d68b1d51015
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version
       - run: npm ci
-      - name: Verify the regression tests reject main and the injected warning
-        run: |
-          sed -i 's/if (duplicates.length === 0) return \[\];/if (duplicates.length === 0) return orcaMcpWarningLines(null);/' src/mcp/orca-ownership.ts
-          if npx vitest run src/docs/vision-task-refs.test.ts src/docs/command-skill-generator-freeze.test.ts src/status.test.ts src/rules-conflict-lint.test.ts -t 'parses the vision-v1|tracks the frozen bridge|accepts a dated removal|shows the Orca version' --reporter=json --outputFile="$RUNNER_TEMP/red.json"; then exit 1; fi
-          jq -r '.testResults[].assertionResults[] | select(.status=="failed") | .title, .failureMessages[0][:210]' "$RUNNER_TEMP/red.json"
-          jq -e '.numFailedTests == 4' "$RUNNER_TEMP/red.json"
+      - run: npx vitest run src/docs/vision-task-refs.test.ts src/docs/command-skill-generator-freeze.test.ts src/status.test.ts src/rules-conflict-lint.test.ts
+      - run: bash hooks/checks/perf-record.test.sh
+      - run: bash hooks/checks/goal-judges-before-stop.test.sh hosted
+      - run: shellcheck hooks/checks/perf-record.test.sh
+      - run: shellcheck -S warning hooks/checks/goal-judges-before-stop.test.sh

@@ -32,16 +32,17 @@ __STDIN_JSON_LIB_DIR="$(CDPATH='' cd -- "${__STDIN_JSON_LIB_DIR:-/}" && pwd)"
 # shellcheck source=./bootstrap-endpoint-path.sh
 source "$__STDIN_JSON_LIB_DIR/bootstrap-endpoint-path.sh"
 
-# Resolve jq after endpoint PATH bootstrap (sandbox hooks lack dotfiles/bin).
+# Check once before callers enter command substitutions or redirect parser errors.
+if [[ ! -f "${DOTFILES_JQ:-}" || ! -x "${DOTFILES_JQ:-}" ]]; then
+  DOTFILES_JQ="$(type -P jq 2>/dev/null || true)"
+  if [[ ! -f "$DOTFILES_JQ" || ! -x "$DOTFILES_JQ" ]]; then
+    printf '%s\n' 'Agentbrew hooks require jq. Install it with brew install jq (macOS) or sudo apt install jq (Debian/Ubuntu).' >&2
+    exit 2
+  fi
+fi
+
 hook_jq() {
-  local jq_bin="${DOTFILES_JQ:-}"
-  if [ -z "$jq_bin" ]; then
-    jq_bin="$(command -v jq 2>/dev/null || true)"
-  fi
-  if [ -z "$jq_bin" ]; then
-    return 127
-  fi
-  "$jq_bin" "$@"
+  "$DOTFILES_JQ" "$@"
 }
 
 # Read the full stdin into a variable. Hook callers should source this and

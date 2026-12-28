@@ -36,6 +36,14 @@ export function findExecutable(binary: string, path: string): string | undefined
   return undefined;
 }
 
+export function checkHookPrerequisites(): boolean {
+  if (findExecutable("jq", process.env.PATH ?? "")) return true;
+  console.error(
+    "Agentbrew hooks require jq. Install it with brew install jq (macOS) or sudo apt install jq (Debian/Ubuntu).",
+  );
+  return false;
+}
+
 function readVersion(executable: string): string | undefined {
   const version = spawnSync(executable, ["--version"], { encoding: "utf-8", timeout: 1000, maxBuffer: 4096 });
   if (version.status !== 0) return undefined;

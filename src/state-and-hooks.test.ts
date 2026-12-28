@@ -29,15 +29,19 @@ it("keeps an intervening edit when a slow writer saves its own changes twice", (
   expect(saved).not.toHaveProperty("agentfileSkills");
 });
 
-it("names the required helper and installation command in status --ci", () => {
+it.each([
+  ["status", "--ci"],
+  ["status"],
+  ["init", "--skip-install", "--skip-sync"],
+])("names the required helper and installation command in %s %s", (...args) => {
   const home = mkdtempSync(join(homedir(), "status-"));
-  const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "status", "--ci"], {
+  const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", ...args], {
     env: { HOME: home, PATH: home, AGENTBREW_EVENTS: "0", DO_NOT_TRACK: "1" },
     encoding: "utf8",
     timeout: 15000,
   });
   expect(result.error).toBeUndefined();
-  expect(result.status).toBe(1);
+  if (args.includes("--ci")) expect(result.status).toBe(1);
   expect(result.stdout + result.stderr).toContain("brew install jq");
 }, 20000);
 

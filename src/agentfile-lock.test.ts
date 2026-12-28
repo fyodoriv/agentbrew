@@ -2,10 +2,13 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Command } from "commander";
 import yaml from "js-yaml";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { addSkillToAgentfile, installToProject } from "./agentfile-mutate.js";
+import { registerCoreCommands } from "./commands/cli-core.js";
 import { withConfigLock } from "./core/codex-config-lock.js";
+import { defaultState, saveState } from "./state.js";
 import { expandHome } from "./utils.js";
 
 /** What the kernel lock answered, and a way to take the kernel lock away. */
@@ -81,7 +84,7 @@ describe("the Agentfile lock", () => {
     expect(read()).toBe(`${BEFORE}  - b\n`);
   });
 
-  it("keeps both entries of two first installs at once", () => {
+  it("lets the second of two first installs work after a retry", () => {
     rmSync(join(dir, "Agentfile.yaml"));
     let waits = false;
     race.beforeWrite = () => {
@@ -99,5 +102,27 @@ describe("the Agentfile lock", () => {
 
     const { mcp } = yaml.load(read()) as { mcp: { name: string }[] };
     expect(mcp.map((entry) => entry.name).sort()).toEqual(["first", "second"]);
+  }, 20_000);
+
+  it("keeps an install that runs while init --from-state writes", async () => {
+    saveState({ ...defaultState(), mcpServers: [server("exported")] });
+    vi.spyOn(process, "cwd").mockReturnValue(dir);
+    const program = new Command();
+    registerCoreCommands(program);
+    let waits = false;
+    race.beforeWrite = () => {
+      try {
+        installToProject(dir, server("late"));
+      } catch (e) {
+        expect((e as Error).message).toContain("Cannot lock the Agentfile");
+        waits = true;
+      }
+    };
+
+    await program.parseAsync(["node", "test", "init", "--from-state"]);
+    if (waits) installToProject(dir, server("late"));
+
+    expect(read()).toContain("exported");
+    expect(read()).toContain("late");
   }, 20_000);
 });

@@ -528,11 +528,18 @@ goal bashedit "Goal result: met (3/3 met)"; panel bashedit 9 9 9; echo "v2" >"$R
 expect "a change to the work by any tool (Bash, a worker) makes verdicts stale" 2 "$(run bashedit)"
 
 goal rubric "Goal result: met (3/3 met)"; panel rubric 9 9 9
-sed -i.bak 's/capped at 5 on a hole/capped at 9 on a hole/' "$RUN_GOAL_JUDGE_DIR/jb.md"; rm -f "$RUN_GOAL_JUDGE_DIR/jb.md.bak"
+# Keep the changed cap below the bar and cite a scored state. Otherwise
+# the state check rejects the rubric before the new round can start.
+prior="$(token rubric)"
+expect "the original rubric passes" 0 "$(run rubric)"
+rubric_file="$RUN_GOAL_JUDGE_DIR/jb.md"
+sed -i.bak 's/capped at 5 on a hole/capped at 6 on a hole/' "$rubric_file"
+printf -- '- Rubric %s: missed a case in %s\n' "$(bash "$STATE_SH" --rubric-sha "$rubric_file")" "$prior" >>"$rubric_file"
 expect "softening a rubric after judging makes verdicts stale" 2 "$(run rubric)"
-panel rubric 9 9 9
+check "the changed rubric can start a new panel" panel rubric 9 9 9
 expect "a new round after softening a rubric still blocks (rubrics freeze at round 1)" 2 "$(run rubric)"
-sed -i.bak 's/capped at 9 on a hole/capped at 5 on a hole/' "$RUN_GOAL_JUDGE_DIR/jb.md"; rm -f "$RUN_GOAL_JUDGE_DIR/jb.md.bak"
+check "the block names the changed rubric" grep -q 'rubric changed after its first round' "$ROOT/rubric.out"
+mv "$rubric_file.bak" "$rubric_file"
 
 goal cal "Goal result: met (3/3 met)"; panel cal 9 9 9; calibrate cal ja 9 "- extra note added later"
 expect "calibration notes added after judging keep verdicts fresh" 0 "$(run cal)"

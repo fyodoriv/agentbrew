@@ -113,9 +113,10 @@ Prove each claim. Be honest about how strong the proof is.
    wins over this skill: keep both green.
 6. In the PR, paste the checker output before and after.
 
-When asked for independent reviews, give reviewers the same draft and
-criteria. Cover plain language, a newcomer's first task and accuracy
-against the app. Set the pass marks before review. Ask each reviewer to
+When asked for a panel, use three independent readers unless the user
+specifies another number. Give them the same draft and criteria. Cover
+plain language, a newcomer's first task and accuracy against the app.
+Set the pass marks before review. Ask each reader to
 score readability and practical guidance separately and cite blockers.
 Revise, then have every reviewer read the final text. Report the lowest
 scores and unresolved issues. Averages can hide a failed review.

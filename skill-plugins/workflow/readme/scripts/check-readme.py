@@ -9,6 +9,9 @@ import sys
 from pathlib import Path
 
 
+INSTALL_LINK = re.compile(r"\[[^\]\n]*\]\((?:\./)?INSTALL\.md(?:#[^)]+)?\)")
+
+
 def feature_order(head: str) -> list[str]:
     """Check the part a reader sees before the first fenced setup example."""
     sections = re.split(r"^## (.+)$", head, flags=re.M)
@@ -16,6 +19,7 @@ def feature_order(head: str) -> list[str]:
     if headings[:1] != ["Features"] and headings[:2] != ["Use cases", "Features"]:
         return ["order: put ## Features before setup, optionally after ## Use cases"]
     content = sections[2::2][headings.index("Features")]
+    content = INSTALL_LINK.sub("", content)
     if not any(re.search(r"\w", line) for line in content.splitlines() if not line.startswith("#")):
         return ["order: describe a task under ## Features before setup"]
     return []
@@ -28,6 +32,7 @@ def problems(text: str, features_first: bool = False) -> list[str]:
     head = text.split("```", 1)[0]
     opening = head
     if features_first:
+        head = re.sub(r"<!--.*?-->", "", head, flags=re.S)
         title = re.search(r"^# .+$", head, re.M)
         opening = head[title.end():] if title else ""
         opening = re.split(r"^## ", opening, maxsplit=1, flags=re.M)[0]
@@ -39,7 +44,7 @@ def problems(text: str, features_first: bool = False) -> list[str]:
         out.extend(feature_order(head))
         if not blocks or blocks[0][0] != "text" or not blocks[0][1].strip():
             out.append("start: the first code block must contain a text prompt")
-        if not re.search(r"\]\((?:\./)?INSTALL\.md(?:#[^)]+)?\)", head):
+        if not INSTALL_LINK.search(head):
             out.append("start: link INSTALL.md before the prompt")
     elif not blocks or blocks[0][0] != "text" or "INSTALL.md" not in blocks[0][1]:
         out.append("start: the first code block must be a `text` prompt that links INSTALL.md")
@@ -69,7 +74,7 @@ def problems(text: str, features_first: bool = False) -> list[str]:
         if i + 1 >= len(h2) or h2[i + 1] != "Proof":
             out.append("proof: want a `## Proof` section right after ## Features")
     if "Proof" in h2:
-        sec = text.split("\n## Proof\n", 1)[1].split("\n## ", 1)[0]
+        sec = re.split(r"^## Proof$", text, maxsplit=1, flags=re.M)[1].split("\n## ", 1)[0]
         if "```mermaid" not in sec:
             out.append("proof: the Proof section needs a Mermaid chart")
         rows = [r for r in sec.splitlines() if r.startswith("|") and not re.match(r"\|[\s:-]+\|", r)][1:]

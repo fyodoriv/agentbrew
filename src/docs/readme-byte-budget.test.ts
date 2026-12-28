@@ -118,6 +118,9 @@ describe("README feature order", () => {
   it.each([
     [setup + "\n\n" + features, "order:"],
     ["## Features\n\n" + setup, "order:"],
+    [setup.replace("## Install", "## Features"), "order:"],
+    [setup.replace("## Install", "## Features\n\n<!-- draft -->"), "order:"],
+    [features + setup + "\n\n## Proof", "proof:"],
     [features + setup.replace("INSTALL.md", "missing.md"), "start:"],
     [features + setup.replace("./setup", "echo ./setup"), "start:"],
     [features + setup.replace("./setup", "./setup\n./setup"), "start:"],

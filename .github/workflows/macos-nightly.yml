@@ -106,17 +106,6 @@ jobs:
           printf 'probe-sleep sleep 75\n' > "$RUNNER_TEMP/gate-probe.plan"
           printf 'VERIFY_PLAN=%s/gate-probe.plan\nNO_CACHE=1\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
-      - name: Compare checksum parsing on stock Bash
-        if: github.event_name == 'workflow_dispatch' && !inputs.gate_timeout_probe
-        run: |
-          for ref in dd48f6d963c03860fed5938f6d82931c1f3b9cc2 HEAD; do
-            echo "Checking $ref"
-            git show "$ref:hooks/checks/goal-judges-before-stop.sh" | sed -n '/^state="\$({/,/^} | cksum)"/p' > "$RUNNER_TEMP/checksum.sh"
-            echo 'printf "Checksum %s\n" "$state"' >> "$RUNNER_TEMP/checksum.sh"
-            env -i PATH=/usr/bin:/bin JUDGES=ja /bin/bash -e -o pipefail "$RUNNER_TEMP/checksum.sh" || echo "exit $?"
-          done
-          npx vitest run src/revamp/daily-dashboards.test.ts src/file-tools-trial.test.ts src/scripts/pr-review.test.ts src/skills/worker-profile.test.ts
-
       - name: Gate (npm run verify)
         timeout-minutes: ${{ inputs.gate_timeout_probe && 1 || 40 }}
         run: npm run verify

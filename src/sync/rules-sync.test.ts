@@ -291,10 +291,7 @@ describe("syncRules", () => {
     expect(mockSaveManifest).toHaveBeenCalled();
   });
 
-  // `applyAgentfile` runs earlier in the same sync and re-emits every source's
-  // rule list, so duplicates reappear on every run. Deduping only in
-  // `status --fix` meant sync deployed them to every targeted agent and drift
-  // reported the file dirty again immediately.
+  // Older shared files can still contain duplicates before any Agentfile is applied.
   it("dedupes the shared rules source before deploying", async () => {
     mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
     mockExistsSync.mockReturnValue(true);

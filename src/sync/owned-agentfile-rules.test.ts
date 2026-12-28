@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyAgentfile } from "../agentfile.js";
@@ -83,5 +83,96 @@ describe("sync warns about changed rules of an Agentfile in another folder", () 
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("~/sample-two");
     expect(output.join("\n")).not.toContain("sample-secret");
+  });
+});
+
+describe("shared rule source replay", () => {
+  const shared = "Run tests first.";
+  const left = "Check the diff.";
+  const right = "Keep edits small.";
+  const third = join(HOME, "sample-three");
+  const rulesPath = join(CONFIG, "shared-rules.md");
+  const rules = () => readFileSync(rulesPath, "utf8");
+  function set(dir: string, ...lines: string[]) {
+    write(dir, lines.join("\n  "));
+    return apply(dir);
+  }
+  function pair() {
+    set(ONE, left, shared);
+    set(TWO, shared, right);
+  }
+
+  afterEach(() => rmSync(third, { recursive: true, force: true }));
+
+  it("keeps a fully shared long paragraph when the first owner changes", () => {
+    const list = [
+      "Check each generated file against its source before publishing.",
+      "Keep every manual edit when refreshing the generated rules.",
+    ];
+    set(ONE, ...list);
+    set(TWO, ...list);
+    expect(loadState()?.agentfileRuleSources?.["sample-two"]).toBeDefined();
+    set(ONE, left);
+    expect(rules()).toContain(list.join("\n"));
+    expect(apply(TWO)?.rulesUpdated).toBe(false);
+  });
+
+  it.each([left, ""])("restores the second list when the first changes to %j", (next) => {
+    pair();
+    set(ONE, next);
+    expect(rules()).toContain(`<!-- agentfile-rules: sample-two -->\n${shared}\n${right}\n`);
+    expect(apply(TWO)?.rulesUpdated).toBe(false);
+  });
+
+  it("uses file order across three owners and keeps duplicate-only sources", () => {
+    set(ONE, shared);
+    set(third, shared);
+    set(TWO, shared);
+    set(ONE, "");
+    expect(rules()).toContain(`<!-- agentfile-rules: sample-three -->\n${shared}\n`);
+    expect(rules().split(shared)).toHaveLength(2);
+    set(third, "");
+    expect(rules()).toContain(`<!-- agentfile-rules: sample-two -->\n${shared}\n`);
+    expect(loadState()?.agentfileRuleSources?.["sample-three"]).toBeUndefined();
+  });
+
+  it("leaves a hand-edited kept copy intact and recovers from the other file", () => {
+    pair();
+    const manual = "Run the extra checks.";
+    writeFileSync(rulesPath, rules().replace(shared, manual));
+    set(third, "Review changes carefully.");
+    expect(rules()).toContain(manual);
+    expect(rules()).toContain([shared, right].join("\n"));
+  });
+
+  it("skips a manually edited second block", () => {
+    pair();
+    writeFileSync(rulesPath, rules().replace(right, "Keep manual wording."));
+    set(ONE, left);
+    expect(rules()).toContain("Keep manual wording.");
+    expect(rules()).not.toContain(shared);
+  });
+
+  it.each(["changed", "missing"])("skips a %s source until it is applied", (kind) => {
+    pair();
+    if (kind === "changed") write(TWO, "Apply this later.");
+    else rmSync(join(TWO, "Agentfile.yaml"));
+    set(ONE, left);
+    expect(rules()).not.toContain(shared);
+    expect(rules()).not.toContain("Apply this later.");
+    expect(rules()).toContain(right);
+    expect(loadState()?.agentfileRuleSources?.["sample-two"]).toBeDefined();
+  });
+
+  it("writes neither state nor rules on repeat", () => {
+    pair();
+    const snapshot = () =>
+      ["shared-rules.md", "state.yaml"].map((name) => statSync(join(CONFIG, name), { bigint: true }).mtimeNs);
+    const before = snapshot();
+    const content = bytes();
+    expect(apply(ONE)?.rulesUpdated).toBe(false);
+    expect(apply(TWO)?.rulesUpdated).toBe(false);
+    expect(snapshot()).toEqual(before);
+    expect(bytes()).toEqual(content);
   });
 });

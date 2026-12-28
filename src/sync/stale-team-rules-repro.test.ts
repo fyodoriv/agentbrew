@@ -1,13 +1,12 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("./native-rules.js", () => ({
   nativeRules: vi.fn((agents: string[], sharedRules: string) => new Map(agents.map((name) => [name, sharedRules]))),
 }));
 
-import { applyAgentfile } from "../agentfile.js";
 import { defaultState, loadState, saveState } from "../state.js";
 import { AGENT_DEFINITIONS } from "../types.js";
 import { nativeRules } from "./native-rules.js";
@@ -23,17 +22,26 @@ describe("removed-worktree heading regression", () => {
     const live = join(homedir(), "composition-live");
     const removed = join(homedir(), "composition-removed");
     const duplicate = "Run tests before committing.";
+    // Older versions wrote both copies before sync deduped the shared file.
+    const state = defaultState();
+    const blocks: string[] = [];
     for (const [root, unique] of [
       [live, "Keep the live rule."],
       [removed, "Remove this stale rule."],
     ]) {
       mkdirSync(root, { recursive: true });
-      writeFileSync(join(root, "Agentfile.yaml"), `rules: |\n  ${duplicate}\n  ${unique}\n`);
+      const id = basename(root);
+      const file = join(root, "Agentfile.yaml");
+      writeFileSync(file, `rules: |\n  ${duplicate}\n  ${unique}\n`);
+      const body = `${duplicate}\n${unique}`;
+      const hash = hashAgentfileRuleBody(body);
+      state.agentfileRuleOwners = { ...state.agentfileRuleOwners, [id]: root };
+      state.agentfileRuleHashes = { ...state.agentfileRuleHashes, [id]: hash };
+      state.agentfileRuleSources = { ...state.agentfileRuleSources, [id]: { file, hash } };
+      blocks.push(`<!-- agentfile-rules: ${id} -->\n${body}\n<!-- /agentfile-rules: ${id} -->\n\n`);
     }
-    saveState(defaultState());
-    saveSharedRules("");
-    applyAgentfile(live, { quiet: true, includeSkillInstallReport: false });
-    applyAgentfile(removed, { quiet: true, includeSkillInstallReport: false });
+    saveState(state);
+    saveSharedRules(blocks.join(""));
     expect(loadSharedRules()?.split(duplicate)).toHaveLength(3);
     const manual = "Keep my manual instruction.";
     const addEdit = () =>

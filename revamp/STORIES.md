@@ -390,6 +390,10 @@ across all agents in the last 24 hours, resident workers marked done for over
 does not answer or the session archive cannot be read, because `usage-gaps.sh`
 counts an unreadable gap as open. The block holds no chat text, id or path.
 
+G11 counts abandoned chats plus finished chats with no known outcome. A chat
+with no outcome and an event in the last 6 hours is open: it is in neither the
+count nor the volume, and `viewer-outcomes.py G11` prints it as `open`.
+
 G05 counts Claude sessions started in the last 14 days with at least five
 compactions, including completed sessions. It measures context churn.
 It cannot tell whether a process still runs. The limit stays at three.

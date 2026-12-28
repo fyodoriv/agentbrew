@@ -16,6 +16,7 @@ import { MARKETPLACE_NAME, marketplaceDir } from "./claude-native.js";
 
 interface InstalledCopy {
   scope?: unknown;
+  projectPath?: unknown;
   version?: unknown;
 }
 
@@ -61,34 +62,49 @@ function stale(detail: string): void {
   process.exitCode = 1;
 }
 
+/** A project or local copy is the person's follow-up, so it does not fail the command. */
+function followUp(detail: string): void {
+  console.warn(`⚠ claude-code: ${detail}`);
+}
+
 /**
  * Bring Claude Code's installed copy of plugin `name` to the published
- * version. When that fails, name the stale copy and the command, and set a
- * non-zero exit code. Never throws: agentbrew's own update already happened.
+ * version. A user-scope copy that stays old sets a non-zero exit code. A
+ * project or local copy only gets a line: agentbrew publishes for the user
+ * scope. Never throws: agentbrew's own update already happened.
  */
 export function refreshClaudeCopy(name: string): void {
   const key = `${name}@${MARKETPLACE_NAME}`;
   const command = (scope: string) => `claude plugin update ${key} --scope ${scope}`;
+  const report = (scope: string, problem: string) => {
+    if (scope === "user") stale(`${problem}. Run: ${command(scope)}`);
+    else followUp(`${problem}. Run in that project's folder: ${command(scope)}`);
+  };
   try {
+    const copies = installedCopies(key);
+    if (copies.length === 0) return;
     const wanted = publishedVersion(name);
-    if (!wanted) return;
-    const before = installedCopies(key).filter((copy) => copy.version !== wanted);
-    if (before.length === 0) return;
-    const scopes = [...new Set(before.map(scopeOf))];
-    if (scopes.includes("user")) runClaudeUpdate(key);
-    const now = installedCopies(key);
-    let repaired = true;
-    for (const scope of scopes) {
-      const copies = now.filter((copy) => scopeOf(copy) === scope);
-      // A copy that left the list is not proof of an update.
-      if (copies.length === 0) stale(`could not check the installed copy of ${key}. Run: ${command(scope)}`);
-      else if (copies.some((copy) => copy.version !== wanted)) {
-        const where = scope === "user" ? "" : " in that project's folder";
-        stale(`the ${scope} copy of ${key} is not ${wanted}. Run${where}: ${command(scope)}`);
-      } else continue;
-      repaired = false;
+    if (!wanted) {
+      // Publication skips a plugin that drifted from its lock; Claude Code keeps its old copy.
+      for (const scope of new Set(copies.map(scopeOf)))
+        report(scope, `could not compare the ${scope} copy of ${key}: the marketplace names no version`);
+      return;
     }
-    if (repaired) {
+    const before = copies.filter((copy) => copy.version !== wanted);
+    const userWasOld = before.some((copy) => scopeOf(copy) === "user");
+    if (userWasOld) runClaudeUpdate(key);
+    const now = installedCopies(key);
+    let userRepaired = userWasOld;
+    for (const old of before) {
+      const scope = scopeOf(old);
+      const current = now.find((copy) => scopeOf(copy) === scope && copy.projectPath === old.projectPath);
+      if (current?.version === wanted) continue;
+      if (scope === "user") userRepaired = false;
+      // A copy that left the list is not proof of an update.
+      if (!current) report(scope, `could not check the installed ${scope} copy of ${key}`);
+      else report(scope, `the ${scope} copy of ${key} is not ${wanted}`);
+    }
+    if (userRepaired) {
       console.log(`${ICON_SUCCESS} Claude Code's copy of ${key} is now ${wanted}. Restart Claude Code to apply it.`);
     }
   } catch {

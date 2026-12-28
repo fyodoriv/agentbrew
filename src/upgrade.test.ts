@@ -78,4 +78,12 @@ describe("upgrade", () => {
     expect(printed()).toContain("npm gets no releases");
     expect(printed()).toContain("brew upgrade fyodoriv/tap/agentbrew");
   });
+
+  it("names the release page for an npm install when GitHub cannot be reached", async () => {
+    github(undefined);
+    await upgrade({ root: install("node_modules/agentbrew", "3.0.0") });
+    expect(printed()).toContain("https://github.com/fyodoriv/agentbrew/releases/latest");
+    expect(printed()).not.toContain("<");
+    expect(printed()).not.toContain("npm install");
+  });
 });

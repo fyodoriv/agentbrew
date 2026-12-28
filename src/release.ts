@@ -64,8 +64,6 @@ export function upgradeCommand(root: string, latest: string | undefined): string
     case "clone":
       return `cd "${root}" && git pull --ff-only && npm ci && npm run build`;
     default:
-      return latest
-        ? `npm install -g ${RELEASES}/download/v${latest}/agentbrew-${latest}.tgz`
-        : `npm install -g <the .tgz file of the newest release at ${RELEASES}/latest>`;
+      return latest ? `npm install -g ${RELEASES}/download/v${latest}/agentbrew-${latest}.tgz` : `${RELEASES}/latest`;
   }
 }

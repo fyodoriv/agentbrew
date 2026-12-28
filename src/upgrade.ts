@@ -39,6 +39,9 @@ export async function upgrade(options: { check?: boolean; root?: string } = {}):
       return result;
     }
   }
-  console.log(`\n  To get the newest release, run:\n  ${chalk.cyan(upgradeCommand(root, latest))}\n`);
+  const next = upgradeCommand(root, latest);
+  // With no release number there is no npm command to give, only the release page.
+  const verb = next.startsWith("https://") ? "open" : "run";
+  console.log(`\n  To get the newest release, ${verb}:\n  ${chalk.cyan(next)}\n`);
   return result;
 }

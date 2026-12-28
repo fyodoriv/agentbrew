@@ -1638,13 +1638,18 @@ pub const FRONTS: &[Front] = &[
         [
             "ci-watch-fail-fast.sh",
             "ci-watch-pr-rows.jq",
+            "ci-watch-targets.py",
             "gh-pr-body-from-command.sh",
             "shell-code-only.pl",
             "test-suite.sh"
         ]
     ),
     front!("banned-items", banned_items, ["banned-items.py", "banned-items.tsv", "destructive-command.py"]),
-    front!("block-local-tests", block_local_tests, ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "test-suite.sh"]),
+    front!(
+        "block-local-tests",
+        block_local_tests,
+        ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "ci-watch-targets.py", "test-suite.sh"]
+    ),
     front!("closeout-before-stop", closeout_before_stop, ["closeout-before-stop.py"]),
     front!("code-no-timestamps", code_no_timestamps),
     front!("comment-adjacency", comment_adjacency),
@@ -1773,7 +1778,7 @@ pub const FRONTS: &[Front] = &[
     front!(
         "poll-loop-hint",
         poll_loop_hint,
-        ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "shell-code-only.pl", "test-suite.sh"]
+        ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "ci-watch-targets.py", "shell-code-only.pl", "test-suite.sh"]
     ),
     front!(
         "pr-merge-guard",
@@ -1802,7 +1807,13 @@ pub const FRONTS: &[Front] = &[
     front!(
         "verify-before-completion",
         verify_before_completion,
-        ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "transcript-rows.jq", "verification-results.jq"]
+        [
+            "ci-watch-fail-fast.sh",
+            "ci-watch-pr-rows.jq",
+            "ci-watch-targets.py",
+            "transcript-rows.jq",
+            "verification-results.jq"
+        ]
     ),
 ];
 

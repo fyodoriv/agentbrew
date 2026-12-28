@@ -11,6 +11,7 @@
 #      print every failure in one list. Fold them into the same fix, then push.
 #
 # Usage:
+#   ci-watch-fail-fast.sh [--interval S] [--timeout S] OWNER/REPO#N ... (exit on change)
 #   ci-watch-fail-fast.sh [--repo OWNER/REPO] [--interval S] [--timeout S] [--no-checks-grace S] [--checks-settle S] [--rest] <run-id|pr-number|pr-url>
 #   A number with 6 or more digits is a run ID; a shorter number or a PR URL is a PR.
 #   Without --repo: GH_REPO, a recognized git origin, then gh repo view.
@@ -56,6 +57,7 @@ NO_CHECKS_GRACE=600
 CHECKS_SETTLE=60
 REST=0
 TARGET=""
+targets=()
 LOG_LINES=40
 
 usage() { sed -n '13,20p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 3; }
@@ -80,13 +82,21 @@ while [ $# -gt 0 ]; do
     --rest) REST=1; shift ;;
     -h|--help) usage ;;
     -*) echo "ci-watch-fail-fast: unknown flag $1" >&2; usage ;;
-    *) TARGET="$1"; shift ;;
+    *) TARGET="$1"; targets+=("$1"); shift ;;
   esac
 done
 [ -n "$TARGET" ] || usage
 case "$INTERVAL$TIMEOUT$NO_CHECKS_GRACE$CHECKS_SETTLE" in *[!0-9]*) echo "ci-watch-fail-fast: --interval, --timeout, --no-checks-grace and --checks-settle take whole seconds" >&2; exit 3 ;; esac
 # A leading zero is decimal: bash arithmetic would read 08 as a bad octal number.
 INTERVAL=$((10#0$INTERVAL)) TIMEOUT=$((10#0$TIMEOUT))
+
+if [ "${#targets[@]}" -gt 1 ] || [[ "$TARGET" =~ ^[^/]+/[^/]+[[:space:]#] ]]; then
+  lib="$(dirname "${BASH_SOURCE[0]}")"
+  # shellcheck source=stdin-json.sh
+  source "$lib/stdin-json.sh"
+  hook_python -S "$lib/ci-watch-targets.py" "$INTERVAL" "$TIMEOUT" "${targets[@]}"
+  exit $?
+fi
 
 MODE="pr"
 if [[ "$TARGET" =~ ^[0-9]{6,}$ ]]; then MODE=run

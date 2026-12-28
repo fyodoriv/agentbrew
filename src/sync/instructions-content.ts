@@ -282,9 +282,12 @@ export function mergeInstructionsWithManagedSection(
   // If the file already has content from a pre-marker era (template was deployed
   // without markers), check if it starts with the template. If so, replace it.
   // Otherwise, prepend the template and keep existing content.
-  if (isInstructionsUpToDate(bodyWithoutManaged, instructionsContent)) {
-    // File starts with the old template — replace with marked version
-    return `${wrappedInstructions}${managedBlock}${ending}`;
+  const template = instructionsContent.trimEnd();
+  const below = bodyWithoutManaged.slice(template.length);
+  if (bodyWithoutManaged.startsWith(template) && /^(\r?\n|$)/u.test(below)) {
+    // File starts with the old template: mark that part and keep the notes below it.
+    const notes = below.replace(/^[\r\n]+/u, "").trimEnd();
+    return `${wrappedInstructions}${notes ? `\n\n${notes}` : ""}${managedBlock}${ending}`;
   }
 
   // File has user-only content (no template deployed before).

@@ -11,20 +11,33 @@ import { WebSocketServer } from "ws";
 
 const script = "skill-plugins/workflow/ui-ux-rankings/scripts/browser-check.mjs";
 const url = "https://site.example.com/";
-function emitFailures(scenario, send, event) {
+function emitFailures(scenario, send, event, reloaded = true) {
   send({
     sessionId: "foreign",
     method: "Runtime.exceptionThrown",
     params: { exceptionDetails: { text: "foreign" } },
   });
   if (scenario === "login") event("Page.frameNavigated", { frame: { url: "https://login.example.com/" } });
+  const frame = { url: `${url}app.js?private#private`, lineNumber: 4, columnNumber: 2 };
+  const stackTrace = { callFrames: [frame] };
+  if (scenario === "policy" && reloaded)
+    event("Log.entryAdded", { entry: { source: "security", level: "error", text: "private", ...frame } });
+  if (scenario === "cancelled") event("Network.loadingFailed", { canceled: true });
   if (scenario === "broken") {
-    event("Runtime.consoleAPICalled", { type: "error", args: [{ value: "private" }] });
-    event("Runtime.exceptionThrown", { exceptionDetails: { text: "private" } });
-    for (const status of [404, 503]) event("Network.responseReceived", { response: { status, url: `${url}private` } });
-    event("Network.loadingFailed", { errorText: "private" });
+    event("Runtime.consoleAPICalled", { type: "error", stackTrace, args: [{ value: "private" }] });
+    event("Runtime.exceptionThrown", { exceptionDetails: { text: "private", ...frame } });
+    for (const status of [404, 503]) {
+      const requestId = String(status);
+      const address = `${url}${status}?private#private`;
+      event("Network.requestWillBeSent", { requestId, request: { url: address }, initiator: { stack: stackTrace } });
+      event("Network.responseReceived", { requestId, response: { status, url: address } });
+      event("Log.entryAdded", { entry: { source: "network", level: "error", networkRequestId: requestId } });
+    }
+    event("Network.requestWillBeSent", { requestId: "lost", request: { url: `${url}lost?private` } });
+    event("Network.loadingFailed", { requestId: "lost", errorText: "private" });
   }
-  if (scenario === "allowed") event("Network.responseReceived", { response: { status: 404, url: `${url}icon` } });
+  if (scenario === "allowed")
+    event("Network.responseReceived", { response: { status: 404, url: `${url}icon?private` } });
 }
 function documentReply(method, params, socket, scenario) {
   if (method === "Runtime.evaluate") {
@@ -66,11 +79,18 @@ function reply(socket, raw, calls, scenario) {
   if (method === "Page.navigate") {
     assert.equal(sessionId, "owned");
     assert.ok(calls.includes("Runtime.enable") && calls.includes("Network.enable"));
-    emitFailures(scenario, send, event);
-    result = { loaderId: "doc" };
+    emitFailures(scenario, send, event, false);
+    result = { loaderId: "doc", frameId: "main" };
     event("Page.lifecycleEvent", { name: "load", loaderId: "doc" });
     if (scenario !== "partial") event("Page.lifecycleEvent", { name: "networkIdle", loaderId: "doc" });
     else socket.close();
+  }
+  if (method === "Page.reload") {
+    assert.equal(params.ignoreCache, true);
+    event("Page.lifecycleEvent", { frameId: "main", name: "init", loaderId: "new" });
+    emitFailures(scenario, send, event);
+    event("Page.lifecycleEvent", { frameId: "main", name: "load", loaderId: "new" });
+    event("Page.lifecycleEvent", { frameId: "main", name: "networkIdle", loaderId: "new" });
   }
   if (method === "Target.closeTarget") {
     assert.equal(params.targetId, "ours");
@@ -123,7 +143,28 @@ test("clean and explicitly allowed responses pass", async (t) => {
 test("capture early failures by cause without printing page data", async (t) => {
   const { code, output } = await probe(t, "broken");
   assert.equal(code, 1);
-  assert.deepEqual(JSON.parse(output), { console: 1, exception: 1, 404: 1, 503: 1, failed: 1 });
+  const source = { url: `${url}app.js`, line: 5, column: 3 };
+  assert.deepEqual(JSON.parse(output), [
+    { cause: "console", source },
+    { cause: "exception", source },
+    { cause: "http", status: 404, url: `${url}404`, source },
+    { cause: "http", status: 503, url: `${url}503`, source },
+    { cause: "failed", url: `${url}lost` },
+  ]);
+});
+test("browser security errors during a cache-free reload fail the check", async (t) => {
+  const { code, output, calls } = await probe(t, "policy");
+  assert.equal(code, 1);
+  assert.deepEqual(JSON.parse(output), [{ cause: "security", source: { url: `${url}app.js`, line: 5, column: 3 } }]);
+  assert.deepEqual(
+    calls.filter((x) =>
+      ["Log.enable", "Page.navigate", "Log.clear", "Runtime.discardConsoleEntries", "Page.reload"].includes(x),
+    ),
+    ["Log.enable", "Page.navigate", "Log.clear", "Runtime.discardConsoleEntries", "Page.reload"],
+  );
+});
+test("cancelled requests are harmless", async (t) => {
+  assert.equal((await probe(t, "cancelled")).code, 0);
 });
 test("lost capture or unverified cleanup never passes", async (t) => {
   for (const scenario of ["partial", "stuck"]) assert.equal((await probe(t, scenario)).code, 2);

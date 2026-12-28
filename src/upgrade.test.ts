@@ -1,141 +1,80 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("node:child_process", () => ({
-  execFileSync: vi.fn(),
-}));
-
-vi.mock("node:fs", () => ({
-  readFileSync: vi.fn(() => JSON.stringify({ version: "0.1.0" })),
-}));
-
 import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { upgrade } from "./upgrade.js";
 
-const mockExecFileSync = vi.mocked(execFileSync);
+let dir: string;
+
+/** A fake curl: GitHub answers with this release tag, or cannot be reached. */
+function github(tag: string | undefined): void {
+  const curl = join(dir, "bin", "curl");
+  writeFileSync(curl, tag ? `#!/bin/sh\necho '{"tag_name":"${tag}"}'\n` : "#!/bin/sh\nexit 28\n");
+  chmodSync(curl, 0o755);
+}
+
+/** An installed package at this path, with this package.json version. */
+function install(path: string, version: string): string {
+  const root = join(dir, path);
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, "package.json"), JSON.stringify({ version }));
+  return root;
+}
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  dir = mkdtempSync(join(tmpdir(), "agentbrew-upgrade-"));
+  mkdirSync(join(dir, "bin"));
+  vi.stubEnv("PATH", `${join(dir, "bin")}${delimiter}${process.env.PATH}`);
+  vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
   vi.spyOn(console, "log").mockImplementation(() => {});
-  vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const printed = () => vi.mocked(console.log).mock.calls.flat().join("\n");
+
 describe("upgrade", () => {
-  it("reports already up to date when versions match", async () => {
-    mockExecFileSync.mockImplementation((_cmd, args) => {
-      const argStr = Array.isArray(args) ? args.join(" ") : "";
-      if (argStr.includes("view agentbrew version")) return "0.1.0\n" as never;
-      if (argStr.includes("prefix -g")) return "/usr/local" as never;
-      return "" as never;
-    });
-    const result = await upgrade();
-    expect(result.updateAvailable).toBe(false);
-    expect(result.currentVersion).toBe("0.1.0");
-    expect(result.latestVersion).toBe("0.1.0");
-    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("up to date"));
+  it("names brew for a Homebrew install that is behind the newest release", async () => {
+    github("v3.1.5");
+    const root = install("Cellar/agentbrew/3.0.0/libexec", "3.0.0");
+    expect(await upgrade({ root })).toMatchObject({ latestVersion: "3.1.5", updateAvailable: true });
+    expect(printed()).toContain("brew upgrade fyodoriv/tap/agentbrew");
   });
 
-  it("detects available update with --check", async () => {
-    mockExecFileSync.mockImplementation((_cmd, args) => {
-      const argStr = Array.isArray(args) ? args.join(" ") : "";
-      if (argStr.includes("view agentbrew version")) return "1.0.0\n" as never;
-      if (argStr.includes("view agentbrew versions")) return '["0.1.0","0.2.0","1.0.0"]' as never;
-      if (argStr.includes("prefix -g")) return "/usr/local" as never;
-      return "" as never;
-    });
-    const result = await upgrade({ check: true });
-    expect(result.updateAvailable).toBe(true);
-    expect(result.upgraded).toBe(false);
-    expect(result.latestVersion).toBe("1.0.0");
+  it("takes a clone's version from its release tag and names git pull and a build", async () => {
+    github("v3.1.5");
+    const root = install("clone", "1.0.0");
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
+    git("init", "-q");
+    git("add", "package.json");
+    git("commit", "-qm", "one");
+    git("tag", "v3.1.5");
+    expect(await upgrade({ root })).toMatchObject({ currentVersion: "3.1.5", updateAvailable: false });
+    git("tag", "-d", "v3.1.5");
+    git("tag", "v3.0.0");
+    expect(await upgrade({ root })).toMatchObject({ currentVersion: "3.0.0", updateAvailable: true });
+    expect(printed()).toMatch(/git pull --ff-only && npm ci && npm run build/);
   });
 
-  it("handles npm registry failure gracefully", async () => {
-    mockExecFileSync.mockImplementation(() => {
-      throw new Error("network error");
-    });
-    const result = await upgrade();
+  it("names the release file for an npm install, never the frozen registry package", async () => {
+    github("v3.1.5");
+    await upgrade({ root: install("lib/node_modules/agentbrew", "0.3.4") });
+    expect(printed()).toContain(
+      "npm install -g https://github.com/fyodoriv/agentbrew/releases/download/v3.1.5/agentbrew-3.1.5.tgz",
+    );
+  });
+
+  it("does not say up to date when GitHub cannot be reached", async () => {
+    github(undefined);
+    const result = await upgrade({ root: install("Cellar/agentbrew/3.0.0/libexec", "3.0.0") });
     expect(result.latestVersion).toBeUndefined();
-    expect(result.updateAvailable).toBe(false);
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Could not reach"));
-  });
-
-  it("detects npx install method", async () => {
-    const origArgv1 = process.argv[1];
-    process.argv[1] = "/home/user/.npm/_npx/abc123/node_modules/.bin/agentbrew";
-    mockExecFileSync.mockImplementation((_cmd, args) => {
-      const argStr = Array.isArray(args) ? args.join(" ") : "";
-      if (argStr.includes("view agentbrew version")) return "2.0.0\n" as never;
-      if (argStr.includes("view agentbrew versions")) return '["0.1.0","2.0.0"]' as never;
-      return "" as never;
-    });
-    const result = await upgrade();
-    expect(result.method).toBe("npx");
-    expect(result.upgraded).toBe(false);
-    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("npx"));
-    process.argv[1] = origArgv1;
-  });
-
-  it("runs npm install -g for global installs", async () => {
-    const origArgv1 = process.argv[1];
-    process.argv[1] = "/usr/local/lib/node_modules/agentbrew/dist/cli.js";
-    mockExecFileSync.mockImplementation((_cmd, args) => {
-      const argStr = Array.isArray(args) ? args.join(" ") : "";
-      if (argStr.includes("view agentbrew version")) return "2.0.0\n" as never;
-      if (argStr.includes("view agentbrew versions")) return '["0.1.0","2.0.0"]' as never;
-      if (argStr.includes("prefix -g")) return "/usr/local" as never;
-      if (argStr.includes("install -g")) return "" as never;
-      return "" as never;
-    });
-    const result = await upgrade();
-    expect(result.method).toBe("global");
-    expect(result.upgraded).toBe(true);
-    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Upgraded to"));
-    process.argv[1] = origArgv1;
-  });
-
-  it("handles global install failure", async () => {
-    const origArgv1 = process.argv[1];
-    process.argv[1] = "/usr/local/lib/node_modules/agentbrew/dist/cli.js";
-    mockExecFileSync.mockImplementation((_cmd, args) => {
-      const argStr = Array.isArray(args) ? args.join(" ") : "";
-      if (argStr.includes("view agentbrew version")) return "2.0.0\n" as never;
-      if (argStr.includes("view agentbrew versions")) return '["0.1.0","2.0.0"]' as never;
-      if (argStr.includes("prefix -g")) return "/usr/local" as never;
-      if (argStr.includes("install -g")) throw new Error("permission denied");
-      return "" as never;
-    });
-    const result = await upgrade();
-    expect(result.method).toBe("global");
-    expect(result.upgraded).toBe(false);
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("failed"));
-    process.argv[1] = origArgv1;
-  });
-
-  it("detects local install method", async () => {
-    const origArgv1 = process.argv[1];
-    process.argv[1] = "/home/user/projects/agentbrew/dist/cli.js";
-    mockExecFileSync.mockImplementation((_cmd, args) => {
-      const argStr = Array.isArray(args) ? args.join(" ") : "";
-      if (argStr.includes("view agentbrew version")) return "2.0.0\n" as never;
-      if (argStr.includes("view agentbrew versions")) return '["0.1.0","2.0.0"]' as never;
-      if (argStr.includes("prefix -g")) return "/usr/local" as never;
-      return "" as never;
-    });
-    const result = await upgrade();
-    expect(result.method).toBe("local");
-    expect(result.upgraded).toBe(false);
-    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("local install"));
-    process.argv[1] = origArgv1;
-  });
-
-  it("handles older latest version (e.g. prerelease downgrade)", async () => {
-    mockExecFileSync.mockImplementation((_cmd, args) => {
-      const argStr = Array.isArray(args) ? args.join(" ") : "";
-      if (argStr.includes("view agentbrew version")) return "0.0.9\n" as never;
-      if (argStr.includes("prefix -g")) return "/usr/local" as never;
-      return "" as never;
-    });
-    const result = await upgrade();
-    expect(result.updateAvailable).toBe(false);
-    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("up to date"));
+    expect(printed()).not.toContain("up to date");
+    expect(printed()).toContain("npm gets no releases");
+    expect(printed()).toContain("brew upgrade fyodoriv/tap/agentbrew");
   });
 });

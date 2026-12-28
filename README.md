@@ -1238,7 +1238,7 @@ agentbrew setup --all [--yes] [--dry-run] [--force] [--dir <dir>]
 agentbrew plugin <subcommand>          Manage signed company plugins
 agentbrew hook install --shell         Install shell hook for project detection
 agentbrew hook uninstall --shell       Remove the shell hook lines agentbrew wrote
-agentbrew upgrade [--check]            Check for / install CLI updates
+agentbrew upgrade [--check]            Name the command that gets the newest release
 agentbrew env {check|sanitize}         Review env vars that could leak across sessions
 agentbrew completions install [shell]  Install shell completions (bash, zsh, fish)
 agentbrew completions uninstall [shell] Remove the installed completion script

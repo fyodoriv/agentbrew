@@ -57,7 +57,7 @@ vi.mock("../sync-runner.js", () => ({
 }));
 
 vi.mock("../upgrade.js", () => ({
-  upgrade: vi.fn(() => ({ upgraded: true })),
+  upgrade: vi.fn(() => ({ latestVersion: "1.0.0", updateAvailable: false })),
 }));
 
 // ── Imports (after mocks) ──────────────────────────────────────────────────

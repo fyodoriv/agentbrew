@@ -199,12 +199,12 @@ Examples:
 
   program
     .command("upgrade")
-    .description("Check for and install agentbrew CLI updates from npm")
-    .option("--check", "Only check for updates without installing")
+    .description("Check for a newer agentbrew release and name the command that installs it")
+    .option("--check", "Same as without it: upgrade only checks")
     .action(async (options: { check?: boolean }) => {
       const { upgrade } = await import("../upgrade.js");
       const result = await upgrade(options);
-      if (!result.upgraded && (result.updateAvailable || !result.latestVersion)) {
+      if (result.updateAvailable || !result.latestVersion) {
         process.exitCode = 1;
       }
     });

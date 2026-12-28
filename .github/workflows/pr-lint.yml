@@ -44,6 +44,9 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Check quota sprint regressions
+        run: npx vitest run src/sync/quota-schedule.test.ts src/skills/quota-sprint.test.ts -t 'retired timer across|checkpoints quota|limits continuous'
+
       - name: Lint
         run: npm run lint
 

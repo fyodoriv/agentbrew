@@ -21,7 +21,7 @@
 #
 # It also blocks when the last assistant message leaves work waiting on the
 # owner ("ready for review", "awaiting your approval"; negated forms do not
-# count), there is something to merge (this session ran `gh pr
+# count), there is something to merge (this session ran, with success, `gh pr
 # create|edit|ready|merge` or a create-pull-request tool, or the waiting line
 # names a merge) and the session never asked for merge approval: an AskUserQuestion or
 # a next-step (`wrap_up`) ask that names merge or approval, or a "Needed from
@@ -136,8 +136,11 @@ ROWS="$(hook_jq -rs --arg neg "$NEG_RE" --arg ready "$READY_RE" --arg codes "$CO
     ( ($final | gsub($neg; ""; "i") | gsub("(not|n.t|never) (yet )?(ready|awaiting|waiting)"; ""; "i")) as $f
       | select($f | test($ready; "i"))
       # Nothing to merge (a plan, a form, a PR of another person): no ask.
-      | select(($code | length) > 0
-          or any($blocks[]; .type == "tool_use" and (.name | test("create_pull_request$")))
+      # A call that failed made no PR.
+      | [ $blocks[] | select(.type == "tool_result" and .is_error != true) | .tool_use_id // "" | tostring ] as $ok
+      | select(any($blocks[];
+            .type == "tool_use" and ($code[.id // ""] != null or (.name | test("create_pull_request$")))
+            and (.id // "" | tostring | IN($ok[])))
           or any($f | splits("\n"); test($ready; "i") and test("\\bmerg"; "i")))
       | [ $blocks[] | select(.type == "tool_use" and (.name | test("wrap_up$"))) | .input.ask? // "" | tostring ] as $wraps
       | [ "READY", (if (any(($asks + $wraps)[]; test("merg|approv"; "i")) or ($needed | length > 0)) then "1" else "0" end), "-" ]

@@ -57,7 +57,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/no-git-add-all.sh", 0xc69a44876c32a302),
     ("checks/no-home-crawl.sh", 0x8fd69e0b7791ebdc),
     ("checks/no-shell-xtrace.sh", 0x438baef4d764ca92),
-    ("checks/owner-review-pr-needs-ask.sh", 0xce5ef110d980cbfb),
+    ("checks/owner-review-pr-needs-ask.sh", 0x5c724266a3d3e628),
     ("checks/owner-text-warnings.sh", 0x26df9b87679aed7e),
     ("checks/pending-internal-work-needs-ticket.sh", 0xf83ff80d975ee130),
     ("checks/perf-task-review.sh", 0xb8e84d8d1aec558a),

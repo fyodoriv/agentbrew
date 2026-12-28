@@ -391,6 +391,16 @@ done
 { user "x"; call mc mcp__github__create_pull_request '{"title":"x"}'; result mc ok; say "Awaiting your review."; } >"$TMP/own.jsonl"
 OUT="$(run_hook "$TMP/own.jsonl" own-mcp)"
 check "own PR by an MCP tool → block ($OUT)" "$([ "${OUT%%|*}" = 2 ] && echo 0 || echo 1)"
+# A create call that failed made no PR.
+failed() { # $1 id
+  printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","is_error":true,"content":"Exit code 1"}]}}\n' "$1"
+}
+{ user "x"; bashj bad "gh pr create --fill"; failed bad; say "The change is ready for review."; } >"$TMP/bad.jsonl"
+OUT="$(run_hook "$TMP/bad.jsonl" bad-bash)"
+check "a failed gh pr create → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+{ user "x"; call bm mcp__github__create_pull_request '{"title":"x"}'; failed bm; say "Awaiting your review."; } >"$TMP/bad.jsonl"
+OUT="$(run_hook "$TMP/bad.jsonl" bad-mcp)"
+check "a failed MCP create → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
 
 echo ""
 echo "owner-review-pr-needs-ask.sh: $PASS passed, $FAIL failed"

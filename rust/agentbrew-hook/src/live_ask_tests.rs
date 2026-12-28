@@ -118,6 +118,41 @@ mod live_ask {
     }
 
     #[test]
+    fn a_review_is_cleared_only_by_a_command_that_is_proven_to_succeed() {
+        let create = call(CREATE, r#"{"state":"PENDING","id":7}"#);
+        let delete = "gh api -X DELETE repos/example/demo/pulls/42/reviews/7";
+        let gone = r#"{"id":7,"state":"PENDING"}"#;
+        let missing = r#"{"message":"Not Found","status":"404"}"#;
+        let pending = |command: &str, output: &str| check(&format!("{create}\n{}", call(command, output)), None);
+        for command in [
+            format!("{delete} || true"),
+            format!("{delete} || echo failed"),
+            format!("{delete} | cat"),
+            format!("{delete}; true"),
+        ] {
+            assert!(!pending(&command, gone), "{command}");
+            assert!(pending(&command, missing), "{command}");
+            assert!(pending(&command, ""), "{command}");
+        }
+        for command in [
+            format!("false && {delete}; echo done"),
+            format!("true || {delete}"),
+            format!("test -f x || {delete}\necho done"),
+        ] {
+            assert!(pending(&command, "done"), "{command}");
+        }
+        for command in [
+            delete.to_owned(),
+            format!("cd demo && {delete}"),
+            format!("echo start; {delete} && echo done"),
+            format!("true |\n{delete}"),
+            format!("{delete} &&\n echo done\n"),
+        ] {
+            assert!(!pending(&command, ""), "{command}");
+        }
+    }
+
+    #[test]
     fn mcp_review() {
         let create = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"r","name":"mcp__github__pull_request_review_write","input":{"method":"create","owner":"example","repo":"demo","pullNumber":42}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"r","content":[{"type":"text","text":"pending pull request created"}]}]}}"#;

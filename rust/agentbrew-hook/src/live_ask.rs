@@ -21,9 +21,12 @@ fn number(s: &str) -> bool {
 }
 
 // Finish parsing before changing the ledger. Unclosed quotes and missing
-// heredoc terminators make the whole call ambiguous.
-fn simple_commands(mut rest: &str) -> Option<Vec<Vec<&str>>> {
+// heredoc terminators make the whole call ambiguous. Each command comes with
+// the operator before it.
+fn simple_commands(mut rest: &str) -> Option<Vec<(&str, Vec<&str>)>> {
     let mut commands = Vec::new();
+    let mut before = "";
+    let mut after_command = "";
     let mut words = Vec::new();
     let mut docs = Vec::new();
     while !rest.is_empty() {
@@ -52,14 +55,14 @@ fn simple_commands(mut rest: &str) -> Option<Vec<Vec<&str>>> {
             continue;
         }
         if rest.starts_with([';', '|', '\n']) || rest.starts_with("&&") {
-            if rest.starts_with("||") {
-                return None;
-            }
+            let length = if rest.starts_with("&&") || rest.starts_with("||") { 2 } else { 1 };
             if !words.is_empty() {
-                commands.push(std::mem::take(&mut words));
+                commands.push((before, std::mem::take(&mut words)));
+                after_command = &rest[..length];
             }
+            before = after_command;
             let newline = rest.starts_with('\n');
-            rest = &rest[if rest.starts_with("&&") { 2 } else { 1 }..];
+            rest = &rest[length..];
             if newline {
                 for (delimiter, tabs) in docs.drain(..) {
                     loop {
@@ -97,9 +100,16 @@ fn simple_commands(mut rest: &str) -> Option<Vec<Vec<&str>>> {
         return None;
     }
     if !words.is_empty() {
-        commands.push(words)
+        commands.push((before, words))
     }
     Some(commands)
+}
+
+// The exit status of a call speaks for a command only when no later operator
+// can hide its failure and no `||` can skip it.
+fn proven(commands: &[(&str, Vec<&str>)], index: usize) -> bool {
+    let start = (0..=index).rev().find(|&i| commands[i].0 != "|").unwrap_or(0);
+    commands[start].0 != "||" && commands[index + 1..].iter().all(|(before, _)| *before == "&&")
 }
 
 fn targets(questions: &Value, bare: bool) -> Vec<String> {
@@ -176,7 +186,7 @@ impl Ledger {
         }
     }
 
-    fn api(&mut self, args: &[&str], result: &Value) {
+    fn api(&mut self, args: &[&str], result: &Value, proven: bool) {
         let Some(path) =
             args.iter().map(|s| s.trim_matches(['\'', '"']).trim_start_matches('/')).find(|s| s.starts_with("repos/"))
         else {
@@ -194,7 +204,12 @@ impl Ledger {
             [_] if args.contains(&"DELETE") => "delete",
             _ => return,
         };
-        self.review(format!("{owner}/{repo}"), pr.to_string(), tail.first().map(|s| s.to_string()), method, result);
+        let review = tail.first().map(|s| s.to_string());
+        // Without that proof, only the review in the output shows that the write worked.
+        if method != "create" && !proven && id(result, "id") != review {
+            return;
+        }
+        self.review(format!("{owner}/{repo}"), pr.to_string(), review, method, result);
     }
 
     fn complete(&mut self, name: &str, input: &Value, block: &Value) {
@@ -239,7 +254,7 @@ impl Ledger {
             // A single response cannot identify which of several review writes created it.
             let creates = commands
                 .iter()
-                .filter(|args| {
+                .filter(|(_, args)| {
                     args.starts_with(&["gh", "api"])
                         && args.iter().any(|word| word.trim_matches(['\'', '"']).ends_with("/reviews"))
                 })
@@ -247,15 +262,15 @@ impl Ledger {
             let ambiguous = creates > 1 || matches!(content, Value::Array(a) if a.len() != 1);
             let result =
                 if ambiguous && field(result, "state").eq_ignore_ascii_case("pending") { &Value::Null } else { result };
-            for args in commands {
-                self.shell_command(&args, result, raw, error);
+            for (index, (_, args)) in commands.iter().enumerate() {
+                self.shell_command(args, proven(&commands, index), result, raw, error);
             }
         }
     }
 
-    fn shell_command(&mut self, args: &[&str], result: &Value, raw: &str, error: bool) {
+    fn shell_command(&mut self, args: &[&str], proven: bool, result: &Value, raw: &str, error: bool) {
         let (target, state) = match args {
-            ["gh", "api", args @ ..] if !error => return self.api(args, result),
+            ["gh", "api", args @ ..] if !error => return self.api(args, result, proven),
             ["gh", "pr", "view", target, ..] => {
                 let n = target.rsplit('/').next().unwrap_or_default();
                 if !number(n) {

@@ -1884,6 +1884,9 @@ review clears it when the transcript records the action. A completed
 `AskUserQuestion` that names the PR after creation also clears it.
 The Bash reader checks each simple command in order. It skips comments
 and heredoc bodies. An incomplete quote or heredoc leaves the call out.
+A submit or delete clears the reminder when the call succeeds and only
+`&&` follows the command. It must also not depend on `||`. Before `||`,
+`;`, a pipe or a new line, the output must show the ID of that review.
 An API creation needs a single JSON result that identifies the review.
 Use `HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK=1` to bypass this check.
 

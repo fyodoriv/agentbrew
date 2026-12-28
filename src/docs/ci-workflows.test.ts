@@ -51,8 +51,10 @@ describe("hosted workflows", () => {
     const eventLines = codeLines(text).filter((line) => line.includes("github.event."));
     // A job name may pick one of two fixed texts by the draft flag, a boolean.
     const draftName = /^name: \$\{\{ github\.event\.pull_request\.draft && '[^']+' \|\| '[^']+' \}\}$/;
+    // The base commit is a hash that GitHub sets, not text that a person writes.
+    const baseCommit = "BASE_SHA: ${{ github.event.pull_request.base.sha }}";
     for (const line of eventLines) {
-      if (draftName.test(line.trim())) continue;
+      if (draftName.test(line.trim()) || line.trim() === baseCommit) continue;
       expect(line.trim()).toMatch(/^(if|group|cancel-in-progress):/);
     }
     // The release workflow alone reads one secret, for the Homebrew tap. Its

@@ -190,9 +190,10 @@ function checkRepairQueueDrift(plistPath: string, content: string, home: string)
  * Detect stale environment on com.agentbrew.* LaunchAgents — PATH missing the
  * node bin dir or dotfiles/bin, or no locale — and a Node path on the
  * auto-repair plist that is gone or does not survive upgrades. Also report a
- * written job that launchd did not load.
+ * written job that launchd did not load; `unknownJobs` collects the plists
+ * whose job state launchctl could not tell.
  */
-export function checkLaunchAgentPathDrift(): DriftItem[] {
+export function checkLaunchAgentPathDrift(unknownJobs?: string[]): DriftItem[] {
   if (process.platform !== "darwin") return [];
 
   const home = expandHome("~");
@@ -235,5 +236,5 @@ export function checkLaunchAgentPathDrift(): DriftItem[] {
     }
   }
 
-  return [...items, ...checkUnloadedJobs(written)];
+  return [...items, ...checkUnloadedJobs(written, unknownJobs)];
 }

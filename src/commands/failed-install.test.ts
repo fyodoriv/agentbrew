@@ -49,6 +49,9 @@ async function agentbrew(...args: string[]): Promise<void> {
   await program.parseAsync(process.argv);
 }
 
+const savedSources = () =>
+  ((yaml.load(readFileSync(stateFile(), "utf8")) as { sources?: { url: string }[] }).sources ?? []).map((s) => s.url);
+
 /** Everything that the command printed. */
 const output = () =>
   [console.log, console.warn, console.error].flatMap((print) => vi.mocked(print).mock.calls.flat()).join("\n");
@@ -84,5 +87,24 @@ describe("an install of a source that fails", () => {
     expect(readFileSync(agentfile(), "utf8")).toBe(AGENTFILE);
     expect(readFileSync(stateFile(), "utf8")).toBe(before);
     expect(autoSync).not.toHaveBeenCalled();
+  });
+});
+
+describe("a source folder that is typed as a relative path", () => {
+  it("is saved as an absolute path, and `remove` finds it by the typed text", async () => {
+    const folder = join(process.cwd(), "local", "skills");
+    mkdirSync(join(folder, "greet"), { recursive: true });
+    writeFileSync(join(folder, "greet", "SKILL.md"), "---\nname: greet\ndescription: greet\n---\nhi\n");
+
+    await agentbrew("install", "./local/skills", "--yes");
+
+    expect(process.exitCode).toBeUndefined();
+    expect(savedSources()).toEqual([folder]);
+    expect((yaml.load(readFileSync(agentfile(), "utf8")) as { sources: string[] }).sources).toContain(folder);
+
+    await agentbrew("remove", "./local/skills", "--yes");
+
+    expect(process.exitCode).toBeUndefined();
+    expect(savedSources()).toEqual([]);
   });
 });

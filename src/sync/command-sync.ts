@@ -318,13 +318,14 @@ function refreshCanonicalCommandSources(
   sourceFiles: ReadonlyArray<{ filename: string; content: string; builtinName?: boolean }>,
   opts: { dryRun: boolean; prune: boolean; manifest: Manifest; quiet: boolean; log: Logger },
 ): void {
+  if (opts.dryRun) return;
   const canonicalDir = getCommandsDir();
   mkdirSync(canonicalDir, { recursive: true });
-  if (opts.prune && !opts.dryRun) pruneCanonicalCommandMirrors(canonicalDir, sourceFiles, opts.manifest);
+  if (opts.prune) pruneCanonicalCommandMirrors(canonicalDir, sourceFiles, opts.manifest);
   // Never copy plugin commands into the canonical dir: the copy would outlive the plugin.
   const fromPlugins = new Set(pluginCommandDirs().flatMap((d) => readdirSync(d)));
   for (const { filename, content, builtinName } of sourceFiles) {
-    if (opts.dryRun || builtinName || fromPlugins.has(filename)) continue;
+    if (builtinName || fromPlugins.has(filename)) continue;
     const path = join(canonicalDir, filename);
     if (isUserModified(path, opts.manifest)) {
       // The later source wins the deploy, so this copy only misleads lint and status (#571).

@@ -551,6 +551,31 @@ printf 'Progress: changed\n' >"$RUN_GOAL_STATE_DIR/legacy.retro.md"
 expect "old counter reaches the limit despite changed evidence" 0 "$(run legacy)"
 expect "upgraded counter warns at the cap" true "$(jq -r '.systemMessage | contains("Stop limit reached")' "$ROOT/legacy.out")"
 
+# Issue 1441: the goal repo forbids work outside its folder, so the retro
+# writes a task in that repo's TASKS.md. The first Stop must pass.
+TX="$ROOT/repo-rule.jsonl"
+skill_row "$TX" run-goal
+REPO="$ROOT/repo-rule"
+mkdir -p "$REPO/sub" && git -C "$REPO" init -q
+printf '# Tasks\n\n## P2\n\n- [ ] Update run-goal\n  - **ID**: update-run-goal\n' >"$REPO/TASKS.md"
+run_in() {
+  jq -cn --arg s "$1" --arg p "$TX" --arg c "$2" '{hook_event_name:"Stop",session_id:$s,transcript_path:$p,cwd:$c}' |
+    bash "$SCRIPT" >"$ROOT/$1.out" 2>&1
+  echo $?
+}
+rule_line() { printf -- '- run-goal: task %s, write not attempted: %s\n' "$1" "$2" >"$RUN_GOAL_STATE_DIR/$3.retro.md"; }
+for name in repotask reposub repomissing repoprefix reponorule; do touch "$RUN_GOAL_STATE_DIR/$name.contract.md"; done
+rule_line 'TASKS.md#update-run-goal' 'AGENTS.md forbids leaving this folder' repotask
+expect "repo rule: a task in TASKS.md allows the first Stop" 0 "$(run_in repotask "$REPO")"
+rule_line 'TASKS.md#update-run-goal' 'AGENTS.md forbids leaving this folder' reposub
+expect "repo rule: a subfolder session reads the root TASKS.md" 0 "$(run_in reposub "$REPO/sub")"
+rule_line 'TASKS.md#no-such-task' 'AGENTS.md forbids leaving this folder' repomissing
+expect "repo rule: a task that TASKS.md does not hold blocks" 2 "$(run_in repomissing "$REPO")"
+rule_line 'TASKS.md#update-run' 'AGENTS.md forbids leaving this folder' repoprefix
+expect "repo rule: a part of a task id blocks" 2 "$(run_in repoprefix "$REPO")"
+rule_line 'TASKS.md#update-run-goal' '' reponorule
+expect "repo rule: a task line without the rule blocks" 2 "$(run_in reponorule "$REPO")"
+
 echo "goal-retro-before-stop.test.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then
   for detail in "${FAIL_DETAILS[@]}"; do echo "  FAIL: $detail"; done

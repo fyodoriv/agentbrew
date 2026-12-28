@@ -27,6 +27,8 @@ try:
   After sign-in, check that the agent verified the live app on the expected
   host and resumed without a user reply. See `sso-background-work`.
 - **Metric**: baseline → final, against Success and Pivot.
+- **Agent usage** (Orca route): the table from
+  [Usage in the retro](orca-workers.md#usage-in-the-retro).
 
 ## 2. What went wrong / what to improve
 
@@ -135,6 +137,23 @@ the loop. In a goal run:
   `python -m scripts.aggregate_benchmark` prints "No eval directories found",
   still exits 0, and writes a benchmark with 0% pass rates and "Delta +0.00".
   Treat that line or a run count of 0 as a failed benchmark, not a result.
+
+### A repo rule limits retro writes
+
+Two sources can disagree: the **owner's standing approval** for retro skill
+updates, and the **goal repo's rules** (`AGENTS.md`). Decided in issue 1441.
+Follow this and ask no question:
+
+- The standing approval wins. Ship the update in the skill's own repo. The goal
+  repo's rules still govern writes inside that repo.
+- Exception: the goal repo's rules forbid work outside its folder. Then do not
+  open the skill's source. Write a task with the proposed change in that repo's
+  [task backend](task-backend.md), and cite it in the retro file:
+  - `TASKS.md`: `<skill>: task TASKS.md#<id>, write not attempted: <rule>`
+  - issues: `<skill>: task <issue URL>, write not attempted: <rule>`
+
+The `goal-retro-before-stop` hook reads `TASKS.md` in the session folder or at
+its git root, and accepts the line only when that file holds the id.
 
 ## Goal record
 

@@ -288,7 +288,14 @@ describe("checkHooksDrift", () => {
     });
     mockLoadManagedHooks.mockReturnValueOnce({
       managed: [hook],
-      resolved: { hooks: [entry], disabledByOverlay: [], enabledByOverlay: [], offByDefault: [], overrides: [] },
+      resolved: {
+        hooks: [entry],
+        disabledByOverlay: [],
+        enabledByOverlay: [],
+        deployOnly: [],
+        offByDefault: [],
+        overrides: [],
+      },
     });
     mockExistsSync.mockImplementation((path) => files.has(String(path)));
     const descriptorPaths: string[] = [];
@@ -459,8 +466,8 @@ describe("checkHooksDrift", () => {
 
     const drift = checkHooksDrift();
     expect(drift).toEqual([]);
-    // Should not even call existsSync for settings file
-    expect(mockExistsSync).not.toHaveBeenCalled();
+    // It looks for shared deploy-only scripts, never for an agent settings file.
+    expect(mockExistsSync.mock.calls.flat().filter((path) => String(path).includes("settings"))).toEqual([]);
   });
 
   it("should handle malformed settings JSON gracefully", () => {
@@ -760,7 +767,14 @@ describe("checkHooksDrift with the agentbrew-hook binary", () => {
     });
     mockLoadManagedHooks.mockReturnValueOnce({
       managed: [bashHook()],
-      resolved: { hooks: [entry], disabledByOverlay: [], enabledByOverlay: [], offByDefault: [], overrides: [] },
+      resolved: {
+        hooks: [entry],
+        disabledByOverlay: [],
+        enabledByOverlay: [],
+        deployOnly: [],
+        offByDefault: [],
+        overrides: [],
+      },
     });
     mockExistsSync.mockImplementation((path) => files.has(String(path)));
     const descriptorPaths: string[] = [];

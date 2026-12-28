@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **Breaking change (#1567)**. These commands print a replacement for one release.
+  - `agentbrew completions generate` printed a script. Use `agentbrew completions install [shell]`
+    to write it to disk. Remove any shell startup line that evaluates the old output.
+    Use `agentbrew completions uninstall [shell]` to undo installation.
+  - `agentbrew memory pack update` refreshed packs. Use `agentbrew memory pack install <id>`
+    for one pack or `agentbrew sync` for installed packs.
+  - `agentbrew memory stop-dashboard` stopped the dashboard. Run the pinned
+    `uvx` command shown by the old command to stop it through the upstream CLI.
+
 - The `storybook-screenshot` command, its binary and its catalog entry. No user
   story needed it. If you installed it, delete your copy:
   `rm ~/.config/agentbrew/commands/storybook-screenshot.md`, then run

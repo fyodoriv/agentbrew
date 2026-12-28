@@ -30,6 +30,7 @@ import {
 import { buildProgram } from "./cli.js";
 import { COMMAND_NAMES } from "./core/events.js";
 import { validateAgentbrewCommand } from "./docs/runnable-examples.js";
+import { MEMORY_PINNED_SPEC, MEMORY_PYTHON_VERSION } from "./memory/constants.js";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -98,6 +99,44 @@ describe("action parity: CLI and agents (agentbrew has no UI)", () => {
     for (const word of ["`agentbrew actions --json`", "`terminal_only`", "`confirm`", "`agent_note`"]) {
       expect(doc).toContain(word);
     }
+  });
+
+  it("guides agents through infrequent setup and recovery actions", () => {
+    const doc = readFileSync(join(ROOT, "commands", "agentbrew.md"), "utf-8");
+    for (const name of [
+      "mcp.status",
+      "memory.disable",
+      "completions.uninstall",
+      "memory.pack.list",
+      "memory.pack.install",
+      "memory.pack.verify",
+      "memory.pack.uninstall",
+      "rules.remove",
+      "agents.list",
+      "agents.add-source",
+      "hook.remove",
+    ]) {
+      expect(doc.includes(`\`${byName.get(name)?.command}`), name).toBe(true);
+    }
+  });
+
+  it.each([
+    ["completions generate", "agentbrew completions install"],
+    ["memory stop-dashboard", `uvx --python ${MEMORY_PYTHON_VERSION} --system-certs --from '${MEMORY_PINNED_SPEC}'`],
+    ["memory pack update", "agentbrew memory pack install"],
+  ])("gives one line of migration advice for %s", async (path, replacement) => {
+    expect(byName.has(path.replaceAll(" ", "."))).toBe(false);
+    const writeErr = vi.fn();
+    const program = buildProgram();
+    let group = program.exitOverride().configureOutput({ writeErr });
+    for (const word of path.split(" ").slice(0, -1)) {
+      group = group.commands.find((cmd) => cmd.name() === word) as Command;
+      group.exitOverride().configureOutput({ writeErr });
+    }
+    await expect(program.parseAsync(path.split(" "), { from: "user" })).rejects.toThrow("unknown command");
+    expect(writeErr).toHaveBeenCalledTimes(1);
+    if (path === "memory stop-dashboard") expect(writeErr.mock.calls[0][0]).toContain(" memory stop-dashboard");
+    expect(writeErr.mock.calls[0][0].trim().split("\n")).toEqual([expect.stringContaining(`Use ${replacement}`)]);
   });
 
   it("marks every command that /agentbrew runs only after a yes", () => {

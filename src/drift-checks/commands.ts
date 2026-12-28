@@ -1,12 +1,12 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { filterReadsFromAgents } from "../core/agents.js";
 import { logSkipped } from "../core/logger.js";
-import { loadManifest } from "../manifest.js";
+import { isUserModified, loadManifest } from "../manifest.js";
 import { COMMANDS_DIR } from "../paths.js";
 import { loadState } from "../state.js";
 import { codexCommandSkillDrift } from "../sync/codex-command-skills.js";
-import { getAllSourceCommands } from "../sync/command-sync.js";
+import { canonicalCommandSources, getAllSourceCommands } from "../sync/command-sync.js";
 import { AGENT_DEFINITIONS } from "../types.js";
 import { expandHome } from "../utils.js";
 import type { DriftItem } from "./types.js";
@@ -55,6 +55,23 @@ function checkCommandsDriftForAgent(agent: (typeof AGENT_DEFINITIONS)[number], s
   return drift;
 }
 
+function keptCommandDrift(commandsDir: string, sources: ReturnType<typeof getAllSourceCommands>): DriftItem[] {
+  const manifest = loadManifest();
+  const kept: DriftItem[] = [];
+  for (const { filename, content } of canonicalCommandSources(sources)) {
+    const path = join(commandsDir, filename);
+    if (!isUserModified(path, manifest)) continue;
+    try {
+      if (readFileSync(path, "utf-8") !== content) {
+        kept.push({ agent: "agentbrew", type: "commands-merge", detail: `kept ${path} needs a merge` });
+      }
+    } catch (e) {
+      logSkipped("drift/kept-command", e);
+    }
+  }
+  return kept;
+}
+
 export function checkCommandsDrift(): DriftItem[] {
   const state = loadState();
   if (!state) return [];
@@ -62,13 +79,16 @@ export function checkCommandsDrift(): DriftItem[] {
   const codex = state.agents.some((agent) => agent.name === "codex" && agent.detected)
     ? AGENT_DEFINITIONS.find((agent) => agent.name === "codex")
     : undefined;
-  const leaves = codex ? codexCommandSkillDrift(getAllSourceCommands(), expandHome(codex.skillsDir)) : [];
+  const commandsDir = expandHome(COMMANDS_DIR);
+  // Only a configured source can override a copy here. Plugins and built-ins never write mirrors.
+  const checkMirrors = state.commandSourceDirs?.length && existsSync(commandsDir);
+  const sources = codex || checkMirrors ? getAllSourceCommands() : [];
+  const leaves = codex ? codexCommandSkillDrift(sources, expandHome(codex.skillsDir)) : [];
   const nativeDrift: DriftItem[] = leaves.map((path) => ({
     agent: "codex",
     type: "commands",
     detail: `native command skill missing or out of date: ${path} — Run: agentbrew sync`,
   }));
-  const commandsDir = expandHome(COMMANDS_DIR);
   if (!existsSync(commandsDir)) return nativeDrift;
 
   let sourceFiles: string[];
@@ -80,11 +100,12 @@ export function checkCommandsDrift(): DriftItem[] {
   }
   if (sourceFiles.length === 0) return nativeDrift;
 
+  const kept = checkMirrors ? keptCommandDrift(commandsDir, sources) : [];
   const detectedNames = new Set(state.agents.filter((a) => a.detected).map((a) => a.name));
   const allTargets = AGENT_DEFINITIONS.filter((a) => a.commandsDir !== undefined && detectedNames.has(a.name));
   const targets = filterReadsFromAgents(allTargets, detectedNames);
 
-  return [...nativeDrift, ...targets.flatMap((agent) => checkCommandsDriftForAgent(agent, sourceFiles))];
+  return [...nativeDrift, ...kept, ...targets.flatMap((agent) => checkCommandsDriftForAgent(agent, sourceFiles))];
 }
 
 /** Scan a single agent's command dir for untracked (user-created) commands. */

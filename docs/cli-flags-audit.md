@@ -56,6 +56,7 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--global` | knob | Scope choice for install. |
 | `--headers` | knob | Supplies HTTP headers; input, not behavior. |
 | `--history` | disruptive | Reads every commit of every local ref and needs Gitleaks. The default `leak-audit` checks only the current files. |
+| `--host` | knob | Names the GitHub host for one `pr-sync` import; the default is `GH_HOST` or github.com. |
 | `--if-stale` | knob | Skips a fresh snapshot after a given age; the value is the knob. |
 | `--ignore-session-env` | opt-out | Agent callers are already detected by default (CLAUDECODE set, no tty); the flag forces the same warning-not-drift handling for a caller with a tty. |
 | `--include-other-roots` | disruptive | Also forgets ledger entries of other projects roots; their moved projects then lose protection, so the next sync there can delete rows. |
@@ -72,6 +73,7 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--no-install` | opt-out | Opt-out of a default (install runs by default). |
 | `--no-prune` | opt-out | Opt-out of a default (sync prunes by default). |
 | `--no-recommended` | opt-out | Opt-out of a default (sync installs the recommended set by default). |
+| `--owner` | knob | Filters the weekly delivery report to one repo owner; the default counts every owner. |
 | `--off` | opt-out | Offering upstream reports is the default; `agentbrew report --off` turns the offers off on this machine. |
 | `--on` | knob | Undoes `agentbrew report --off`; offers are already on by default. |
 | `--only` | knob | Limits sync to named modules; the default syncs all. |
@@ -83,6 +85,8 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--ready` | knob | Checks only the readiness contract; a narrower job. |
 | `--recommended` | knob | Installs the whole recommended set instead of one named item. |
 | `--ref` | knob | Git ref for a source; input, not behavior. |
+| `--recover-refresh` | disruptive | Finishes an interrupted skill refresh and keeps the published copy; a person must first look at the warning. |
+| `--refresh` | knob | Refreshes one named managed skill without a sync; a different job from an install. |
 | `--refresh-rules` | disruptive | Replaces edited catalog rule blocks; must stay explicit. |
 | `--replace` | disruptive | Overwrites existing items on import; unsafe as a default. |
 | `--repo` | knob | Names the repo to report to; the default is the upstream of the current checkout. |
@@ -109,6 +113,8 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--sources` | knob | Filters browse output to sources. |
 | `--threshold` | knob | Coverage threshold value for `--ci`. |
 | `--timeout` | knob | Probe timeout value. |
+| `--ticket` | knob | Supplies the ticket of a change that a person records by hand; input, not behavior. |
+| `--ticket-prefix` | knob | Accepts only the named project keys as tickets; by default every key counts. |
 | `--title` | knob | Supplies the PR title; input, not behavior. |
 | `--unset` | knob | Removes an explicit override. |
 | `--url` | knob | Supplies a server URL; input, not behavior. |

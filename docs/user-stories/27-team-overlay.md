@@ -67,6 +67,7 @@ capabilities:                       # deny by default
   mcp_servers: [acme-jira]
 contributes:
   rules: rules/
+  enableRules: [functional-judge]   # opt-in core rules, by catalog name
   skills: skills/
   commands: commands/
   hooks: hooks/hooks.json
@@ -81,6 +82,8 @@ contributes:
 3. Validates the manifest, the capabilities, and the MCP entries. It runs no plugin code.
 4. Shows the capabilities and the signer, and asks once.
 5. Writes the commit, tree hash, capabilities hash, and signer into `agentbrew.lock`.
+
+A plugin can also turn on opt-in rules of the core with `contributes.enableRules: [<rule name>]`, so it keeps no copy of their text ([details](../../README.md#company-plugins)).
 
 On every `agentbrew sync`, skills and commands come straight from the locked checkout. Rules apply only in included repos and never go into global rules files. Claude Code gets a native plugin with the hooks, MCP launchers, and a session hook for the rules. A checkout that drifts from the lock stops `sync`.
 

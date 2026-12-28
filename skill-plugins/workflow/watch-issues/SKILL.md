@@ -12,8 +12,7 @@ argument-hint: "[repo paths; default: ~/.config/watch-issues/repos, else this re
 # Watch issues
 
 One pass finds what needs work, ships what it can, and says only what changed.
-Then the next pass runs on a schedule. New work gets fixed within one interval
-instead of waiting for someone to start a session.
+The next pass runs on a schedule.
 
 ## Which repos
 
@@ -111,15 +110,16 @@ Before you add, claim, or close a task, detect each repo's backend
 4. **Ship each one** through the repo's own delivery rules (its `AGENTS.md`):
    a worktree, the baseline measurement, a failing test first for a bug, the
    repo gate, a PR (`Fixes #N` for an issue), and a merge when green (except
-   outside issues, above). Read the gate's `rc=` line in its own call, then
-   merge in the next one. Never chain the merge after a log read: a run
-   merged on `rc=1` because the command printed the log and merged anyway.
+   outside issues, above). Before each merge,
+   [a second vendor reviews it](references/second-review.md) (`codex review`);
+   a failed run labels the PR `cross-review-pending`: no merge. Read the
+   gate's `rc=` line in its own call; merge in the next, never chained: one
+   run merged on `rc=1`.
    After a rebase that touches a file the gate checks (a size budget, a
    shared doc), re-run the gate before you merge. Before the first full
    gate, run the touched test files on the base branch (except the new
-   reproduction test, which must fail there): a test that already
-   fails there is a base fix for the same PR, not your regression, and you
-   save one failed full run.
+   reproduction test, which must fail there): a failure
+   there is a base fix for the same PR.
    Before any worker or subagent starts, pick the route per item with the
    shared task rule in `run-goal` `references/orca-workers.md` (Tasks):
    `ORCA_AGENT_SESSION_ID` first, then both opt-outs ("no workers", or the
@@ -141,9 +141,10 @@ Before you add, claim, or close a task, detect each repo's backend
    that needs a person, or an unclear issue you turned into a task, file (or
    keep) a task whose `Blocked` line names the issue or PR, then mark the issue
    or PR key done (step 6), so it stops taking a slot.
-6. **Mark each handled item** as soon as its PR is open (merged or not), or
-   (for an issue or PR) it is parked in a task. A PR that breaks later comes
-   back on its own as a `pr` item:
+6. **Mark each handled item** once its PR is open or it is parked in a task,
+   but not a `cross-review-pending` PR:
+   [retry it each pass](references/second-review.md#act-on-the-result). A PR
+   that breaks later returns as a `pr` item:
    `bash <skill-dir>/scripts/watch-pass.sh --done "<kind> <key>"` with the
    line's middle column, for example `--done "issue fyodoriv/dotfiles#244"`.
    It exits 1 with `cannot write` when the seen list is read-only (the Bash

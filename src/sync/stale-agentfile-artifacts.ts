@@ -43,15 +43,14 @@ export function refreshAgentfileRuleHashesAfterRewrite(state: AgentBrewState, be
   if (!hashes) return false;
   const previous = ruleHashes(before);
   const rewritten = ruleHashes(after);
+  const empty = hashAgentfileRuleBody("");
   let changed = false;
   for (const [id, hash] of Object.entries(hashes)) {
-    const next = rewritten.get(id);
-    if (
-      state.agentfileRuleOwners?.[id] &&
-      (previous.get(id) ?? hashAgentfileRuleBody("")) === hash &&
-      next &&
-      next !== hash
-    ) {
+    const prior = previous.get(id);
+    if (!state.agentfileRuleOwners?.[id] || (prior ?? empty) !== hash) continue;
+    // Only the rewrite can claim a removal. A block already missing stays untouched.
+    const next = rewritten.get(id) ?? (prior === undefined ? undefined : empty);
+    if (next !== undefined && next !== hash) {
       hashes[id] = next;
       changed = true;
     }

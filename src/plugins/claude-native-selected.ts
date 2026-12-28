@@ -350,8 +350,13 @@ function withPinnedManifest(plugin: ActivePlugin): ActivePlugin {
 
 function declaredNativeFacets(plugin: ActivePlugin, asked: Iterable<NativeFacet>): NativeFacet[] {
   const declarations = plugin.manifest.contributes;
-  const facets = { hooks: declarations?.hooks, mcp: declarations?.mcp_servers, rules: declarations?.rules };
-  return [...asked].filter((facet) => typeof facets[facet] === "string");
+  const facets = {
+    hooks: declarations?.hooks,
+    mcp: declarations?.mcp_servers,
+    // Core rules that a plugin turns on need the same rules SessionStart hook.
+    rules: declarations?.rules ?? declarations?.enableRules,
+  };
+  return [...asked].filter((facet) => facets[facet] !== undefined);
 }
 
 function readPluginOutputReceipt(

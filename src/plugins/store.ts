@@ -8,6 +8,7 @@ import { redactUrlCredentials } from "../core/redact-url.js";
 import { type PluginLockEntry, readLock, writeLock } from "../lock.js";
 import { cacheGitEnv } from "../mcp/git-ref.js";
 import { assertCapabilities, checkCapabilities } from "./capabilities.js";
+import { enabledRuleNames, unknownRuleWarnings } from "./enabled-rules.js";
 import { capabilitiesHash, MANIFEST_FILE, type PluginManifest, parseManifest, readManifest } from "./manifest.js";
 import { assertMcpServers } from "./mcp-launcher.js";
 import { assertTagName, normalizeKey, signersFor, tagObject, trustSigner, verifySignedTag } from "./signers.js";
@@ -270,6 +271,9 @@ export function planAdd(spec: string, options: { signer?: string }): AddPlan {
       chalk.bold(`Plugin ${manifest.name} ${manifest.version} (${redactUrlCredentials(url)}@${ref}) asks for:`),
     );
     console.log(describeCapabilities(manifest));
+    const turnedOn = enabledRuleNames(manifest);
+    if (turnedOn.length > 0) console.log(`  turns on these rules: ${turnedOn.join(", ")}`);
+    for (const warning of unknownRuleWarnings(manifest)) console.warn(chalk.yellow(`  ⚠ ${warning}`));
     console.log(
       `  signed by: ${entry.signer}${signersFor(manifest.name).includes(entry.signer) ? "" : " (new signer)"}`,
     );

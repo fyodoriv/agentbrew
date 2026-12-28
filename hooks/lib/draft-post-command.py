@@ -1,5 +1,7 @@
 """Read a literal draft from one supported posting command without running it."""
 
+import json
+import os
 import re
 import shlex
 import sys
@@ -72,8 +74,18 @@ def skip_repo_option(words):
 def post_arguments(words):
     if len(words) < 2:
         return None
-    if words[0] in ("chat", "slack", "send-message") and words[1] in ("send", "post", "reply"):
+    if words[0] not in ("chat", "slack"):
+        return github_arguments(words)
+    if words[1:3] == ["draft", "save"]:
+        return "chat", words[3:]
+    if words[1] == "draft" and len(words) > 2 and not words[2].startswith("-"):
+        return None
+    if words[1] in ("send", "post", "reply", "draft", "save-draft"):
         return "chat", words[2:]
+    return None
+
+
+def github_arguments(words):
     if words[0] != "gh":
         return None
     words = skip_repo_option(words[1:])
@@ -109,6 +121,8 @@ def read_draft(command, cwd):
     if len(posts) != 1:
         return ""
     flag, draft = draft_argument(*posts[0])
+    if draft and posts[0][0] == "chat":
+        check_chat(draft)
     if flag in ("-F", "--body-file"):
         if not draft or draft == "-":
             return ""
@@ -125,8 +139,160 @@ def read_draft(command, cwd):
     return draft[:32768]
 
 
-if __name__ == "__main__":
+
+def glossary():
+    terms = {}
+    familiar = set()
+    paths = [Path(__file__).with_name("draft-glossary.json")]
+    if os.getenv("AGENTBREW_DRAFT_GLOSSARY"):
+        paths.append(Path(os.environ["AGENTBREW_DRAFT_GLOSSARY"]).expanduser())
+    for path in paths:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError
+        for term, replacement in data.items():
+            if replacement is None and term.isupper():
+                familiar.add(term)
+                continue
+            if not term.strip() or not isinstance(replacement, str) or not replacement.strip():
+                raise ValueError
+            terms[term.lower()] = replacement
+    return terms, familiar
+
+
+def plain_language(sentence, terms, explained):
+    if len(sentence.split()) > 25:
+        return "Split this sentence into sentences of at most 25 words."
+    prose = re.sub(r"https?://\S+|<[^>]+>|[@#][\w-]+|\x60[^\x60]+\x60", " ", sentence)
+    for term, replacement in terms.items():
+        if re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", prose, re.I):
+            return f"Replace '{term}' with '{replacement}'."
+    for match in re.finditer(r"(?<![\w-])[A-Z]{3,}(?![\w-])", prose):
+        term = match[0]
+        if term in explained:
+            continue
+        before, after = prose[:match.start()], prose[match.end():]
+        if (re.search(r"\b[A-Za-z]+\s+[A-Za-z]+\s+\($", before) and after.startswith(")")
+                or re.match(r"\s+\([a-zA-Z][^()]* [^()]+\)", after)):
+            explained.add(term)
+        else:
+            return f"Spell out {term} on first use."
+
+
+PROMISE = re.compile(
+    r"\b(?:i|we)(?:['’]ll|\s+will)\s+(?!(?:not|never)\b)[a-z]+", re.I
+)
+PROMISE_CLAUSE = re.compile(PROMISE.pattern + r"[^,;]*?(?=[,;]|\b(?:and|but)\b|$)", re.I)
+MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+DAY = r"\d{1,2}(?:st|nd|rd|th)?"
+TIMING = re.compile(
+    r"\b(?:"
+    r"(?:when|once|after|before|if|as soon as)\s+\w+"
+    r"|today|tomorrow|tonight|now|immediately|noon|midnight"
+    r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day|mon|tues?|wed|thur?s?|fri|sat|sun"
+    r"|(?:this|next)\s+(?:morning|afternoon|evening|week|month)"
+    r"|(?:by|at)\s+(?:the\s+)?end of (?:the )?(?:day|week|month)"
+    r"|(?:in|within)\s+(?:\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+    r"\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?)"
+    r"|(?:at|by) \d{1,2}|\d{1,2}:\d{2}|\d{1,2}\s*[ap]m"
+    r"|\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(?:/\d{2,4})?"
+    rf"|{DAY} {MONTH}|{MONTH} {DAY}"
+    r")\b", re.I
+)
+
+
+def promise_timing(sentence):
+    prose = re.sub(r"https?://\S+", "", sentence)
+    if PROMISE.search(prose) and not TIMING.search(prose):
+        return "Say when you will act. Add a time, date or trigger to this promise."
+
+
+STATUS = re.compile(
+    r"\b(?:status|update|done|complete[ds]?|finished|ended|passed|failed|green|red|"
+    r"ready|succeeded|shipped|deployed|merged|fixed|resolved|running|in progress)\b", re.I
+)
+
+
+def running(check):
+    if "pid" in check:
+        pid = check["pid"]
+        if type(pid) is not int or pid <= 0 or "file" in check:
+            raise ValueError
+        try:
+            os.kill(pid, 0)  # Check existence without sending a signal.
+        except PermissionError:
+            return True
+        except ProcessLookupError:
+            return False
+        return True
+    path = Path(check["file"])
+    if not path.is_absolute() or not path.is_file() or path.stat().st_size > 65536:
+        raise ValueError
+    state = json.loads(path.read_text(encoding="utf-8"))["status"]
+    if state in ("queued", "pending", "requested", "waiting", "in_progress", "running", "open"):
+        return True
+    if state in ("completed", "success", "failed", "cancelled", "closed", "done"):
+        return False
+    raise ValueError
+
+
+def status_hold(sentences):
+    if not os.getenv("AGENTBREW_DRAFT_CHECKS"):
+        return
+    # Match both the topic and the status outside promises in the same sentence.
+    statements = (PROMISE_CLAUSE.sub(" ", s) for s in sentences if not s.endswith("?"))
+    reports = [s for s in statements if STATUS.search(s)]
+    if not reports:
+        return
+    checks = json.loads(os.environ["AGENTBREW_DRAFT_CHECKS"])
+    if not isinstance(checks, list):
+        raise ValueError
+    for check in checks:
+        topic = check["topic"]
+        if not isinstance(topic, str) or not topic.strip():
+            raise ValueError
+        pattern = re.compile(r"(?<!\w)" + re.escape(topic) + r"(?!\w)", re.I)
+        if any(pattern.search(s) for s in reports) and running(check):
+            return f"Wait for {topic} to finish. Check the result and rewrite the status."
+
+
+def check_chat(text):
+    # Return advice on stdout. Reserve exit 2 for an actual hold.
+    prose = re.sub(r"(?ms)^ *(`{3,}|~{3,})[^\n]*\n.*?^ *\1 *$", "", text)
+    sentences = re.split(r"(?<=[.!?])\s+|\n+", prose.strip())
     try:
-        sys.stdout.write(read_draft(sys.stdin.read(), sys.argv[1]))
+        hold = status_hold(sentences)
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        print("chat:Refresh the local status record or fix AGENTBREW_DRAFT_CHECKS before reporting.")
+        sys.exit(0)
+    if hold:
+        print(hold)
+        sys.exit(2)
+    for sentence in sentences:
+        reason = promise_timing(sentence)
+        if reason:
+            print("chat:" + reason, sentence)
+            sys.exit(0)
+    try:
+        terms, explained = glossary()
+    except (OSError, ValueError, RuntimeError):
+        print("chat:Fix the draft glossary. Use a readable JSON object of terms and replacements.")
+        sys.exit(0)
+    for sentence in sentences:
+        reason = plain_language(sentence, terms, explained)
+        if reason:
+            print("chat:" + reason)
+            sys.exit(0)
+    print("chat:")
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "--chat":
+        check_chat(sys.stdin.read())
+    try:
+        draft = read_draft(sys.stdin.read(), sys.argv[1])
+        if draft:
+            sys.stdout.write("github:" + draft)
     except (OSError, ValueError):
         pass

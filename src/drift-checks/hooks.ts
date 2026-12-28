@@ -271,6 +271,7 @@ function trackedHookScripts(repoRoot: string, deployDir: string, manifest?: Reso
   if (!manifest?.hooks.length) return [];
   const ownedIds = new Set(readDeployedHookIds(deployDir));
   const offByDefault = new Set(manifest.offByDefault);
+  for (const id of manifest.deployOnly ?? []) offByDefault.delete(id);
   return manifest.hooks
     .filter((entry) => ownedIds.has(entry.id) && !offByDefault.has(entry.id) && basename(entry.id) === entry.id)
     .map((entry) => ({
@@ -309,16 +310,19 @@ function hookScriptDrift(
   const registered = new Set(present.map(hookIdentity));
   // A check that runs through a dispatcher command is registered when that command is.
   const dispatched = new Set(present.flatMap((hook) => dispatchedIds(hook.command ?? "", ownership.deployDir) ?? []));
-  return scripts
-    .filter(
-      (script) => (registered.has(hookIdentity(script.hook)) || dispatched.has(script.id)) && hookScriptIsStale(script),
-    )
-    .map((script) => ({
-      agent: agentName,
-      type: "hooks",
-      detail: `stale deployed hook script: ${script.id} — Run: agentbrew sync --only hooks`,
-      diff: { updated: [script.id] },
-    }));
+  return staleScriptDrift(
+    agentName,
+    scripts.filter((script) => registered.has(hookIdentity(script.hook)) || dispatched.has(script.id)),
+  );
+}
+
+function staleScriptDrift(agentName: string, scripts: TrackedHookScript[]): DriftItem[] {
+  return scripts.filter(hookScriptIsStale).map((script) => ({
+    agent: agentName,
+    type: "hooks",
+    detail: `stale deployed hook script: ${script.id} — Run: agentbrew sync --only hooks`,
+    diff: { updated: [script.id] },
+  }));
 }
 
 function mergeManagedHooks(stateHooks: ManagedHook[], manifestHooks: ManagedHook[]): ManagedHook[] {
@@ -408,17 +412,22 @@ export function checkHooksDrift(onDotfilesFallback?: NativeEntryOptions["onDotfi
   const manifest = loadManifest();
   const detectedNames = new Set(state.agents.filter((a) => a.detected).map((a) => a.name));
   const hookAgents = AGENT_DEFINITIONS.filter((agent) => agent.hooksFile && detectedNames.has(agent.name));
-  if (hookAgents.length === 0) return [];
 
   const repoRoot = process.env.AGENTBREW_REPO_ROOT ?? findAgentbrewRepoRoot() ?? process.cwd();
   const deployDir = defaultDeployDir();
   const manifestHooks = loadManifestManagedHooks(repoRoot, deployDir);
   const managedHooks = mergeManagedHooks(liveStateHooks(state.hooks ?? []), manifestHooks?.managed ?? []);
-  const scripts = trackedHookScripts(repoRoot, deployDir, manifestHooks?.resolved);
+  const tracked = trackedHookScripts(repoRoot, deployDir, manifestHooks?.resolved);
+  // Deploy-only scripts are shared. Check them once even without an agent settings file.
+  const deployOnly = new Set(manifestHooks?.resolved.deployOnly);
+  const drift = staleScriptDrift(
+    "agentbrew",
+    tracked.filter((script) => deployOnly.has(script.id)),
+  );
+  const scripts = tracked.filter((script) => !deployOnly.has(script.id));
 
   const native = { binary: findNativeHookBinary() ?? null, onDotfilesFallback };
   const dispatch = { enabled: dispatcherEnabled(process.env, state), deployDir };
-  const drift: DriftItem[] = [];
 
   for (const agent of hookAgents) {
     drift.push(

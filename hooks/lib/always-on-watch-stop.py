@@ -1,5 +1,6 @@
 """Read enrolled watcher stamps and decide whether to remind a Claude session."""
 
+import fcntl
 import json
 import os
 import re
@@ -75,6 +76,40 @@ def watch_active(watch, max_age):
         # Signal zero can identify an existing process without sending a signal.
         return True
     return True
+
+
+def claimed_targets(event):
+    text = event.get("last_assistant_message")
+    if not isinstance(text, str):
+        return None
+    lines = re.findall(r"^\s*Watching:([^\n]*)", text, re.I | re.M)
+    if not lines:
+        return None
+    claims = re.sub(
+        r"https://github\.com/([a-z0-9-]+/[a-z0-9_.-]+)/pull/([1-9][0-9]*)\b",
+        r"\1#\2", " ".join(lines).lower(),
+    )
+    return set(re.findall(r"[a-z0-9-]+/[a-z0-9_.-]+#[1-9][0-9]*\b", claims))
+
+
+def covers_claim(directory, session, targets):
+    if not targets:
+        return False
+    name = session + ".pr-watch"
+    try:
+        stream, info = trusted_file(name, directory)
+        with stream:
+            data = stream.read(16385)
+            if len(data) > 16384 or not targets.issubset(data.decode().lower().split()):
+                return False
+            try:
+                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                verify_current_file(stream, info, name, directory)
+                return True
+    except (OSError, ValueError):
+        return False
+    return False
 
 
 def latest_user_request(path):
@@ -190,9 +225,10 @@ def should_remind(event):
         if stamp(fd, session, "wrapup") is not None or watch_active(stamp(fd, session, "watch"), max_age):
             return False
         request = latest_user_request(event.get("transcript_path"))
-        if request is None:
+        targets = claimed_targets(event)
+        if not targets and request is None:
             return False
-        first_sentence = re.split(r"(?<=[.!?])\s+", request, maxsplit=1)[0]
+        first_sentence = re.split(r"(?<=[.!?])\s+", request or "", maxsplit=1)[0]
         if STOP_REQUEST.search(first_sentence):
             return False
 
@@ -201,7 +237,9 @@ def should_remind(event):
             return False
         if project != stamp(fd, session, "project") or watch_active(stamp(fd, session, "watch"), max_age):
             return False
-        return stamp(fd, session, "wrapup") is None
+        if stamp(fd, session, "wrapup") is not None:
+            return False
+        return not targets or not covers_claim(fd, session, targets)
     finally:
         os.close(fd)
 

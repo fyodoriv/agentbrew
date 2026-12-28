@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import type { Command } from "commander";
 import { contribute } from "../contribute.js";
 import { reportFinding } from "../core/events.js";
@@ -6,6 +6,7 @@ import { fix } from "../health.js";
 import { lint, lintRuleOwnership } from "../lint.js";
 import { measureContextBudget } from "../measure/context-budget.js";
 import { parseContextBudgetStaleDuration } from "../measure/context-budget-throttle.js";
+import { manualChange, weeklyDelivery } from "../measure/delivery.js";
 import { collectUsageMetrics, renderUsageShare, renderUsageText } from "../metrics/usage.js";
 import { runShare, type ShareResult } from "../metrics/weekly.js";
 import { report } from "../report.js";
@@ -37,16 +38,30 @@ function printShareResult(result: ShareResult): void {
   if (result.dryRun && result.payload.length) console.log("Run it again (or pass --send) to send this payload.");
 }
 
+async function warnAboutHookOverlay(): Promise<void> {
+  const { overlayManifestPath, resolveManifest } = await import("../hooks/manifest.js");
+  if (existsSync(overlayManifestPath())) {
+    const { findAgentbrewRepoRoot } = await import("../core/repo-root.js");
+    const root = process.env.AGENTBREW_REPO_ROOT ?? findAgentbrewRepoRoot("hooks/manifest.yaml") ?? process.cwd();
+    try {
+      for (const message of resolveManifest(root).overlayWarnings ?? []) console.warn(message);
+    } catch (error) {
+      console.warn(error instanceof Error ? error.message : String(error));
+    }
+  }
+}
+
 export function registerOpsCommands(program: Command, version = "unknown"): void {
   program
     .command("doctor")
-    .description("Check native hook pins and the combined Codex startup skill list")
+    .description("Check hook safety, native hook pins and the combined Codex startup skill list")
     .option("--find <name>", "Locate an installed Codex skill by exact name")
     .action(async ({ find }: { find?: string }) => {
       const { nativePinWarning } = await import("../hooks/native-pins.js");
       const { defaultDeployDir } = await import("../hooks/deploy.js");
       const warning = nativePinWarning(defaultDeployDir(), "doctor");
       if (warning) console.warn(warning);
+      await warnAboutHookOverlay();
       const { doctorCodexSkills } = await import("../measure/codex-skills.js");
       const result = await doctorCodexSkills(find);
       console.log(result.message);
@@ -69,7 +84,31 @@ export function registerOpsCommands(program: Command, version = "unknown"): void
       if (!valid) reportFinding();
     });
 
-  const measure = program.command("measure").description("Capture context-budget metrics for agent investigation");
+  const measure = program.command("measure").description("Measure context budgets and local delivery");
+  measure
+    .command("change <repo> <summary>")
+    .description("Record a local tooling change and enable deployment history")
+    .option("--ticket <key>", "Ticket for this change")
+    .action((repo: string, summary: string, options: { ticket?: string }) => {
+      manualChange(repo, summary, options.ticket);
+      console.log("Recorded locally.");
+    });
+  measure
+    .command("pr-sync")
+    .description("Import your merged PR facts via gh and enable deployment history")
+    .option("--host <hostname>", "GitHub host (defaults to GH_HOST or github.com)")
+    .option("--ticket-prefix <prefix...>", "Accept only these project keys")
+    .action(async (options: { host?: string; ticketPrefix?: string[] }) => {
+      const { importDelivery } = await import("../measure/delivery-pr.js");
+      console.log(`New merged PRs: ${importDelivery(options.host, options.ticketPrefix)}`);
+    });
+  measure
+    .command("week")
+    .description("Show local tooling changes alongside weekly PR totals")
+    .option("--owner <login>", "Filter repositories by owner")
+    .action((options: { owner?: string }) => {
+      console.log(weeklyDelivery(options.owner));
+    });
 
   measure
     .command("context")

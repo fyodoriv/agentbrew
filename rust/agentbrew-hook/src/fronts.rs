@@ -1,5 +1,5 @@
 //! The native front of each hook: its allow and bypass paths that need no
-//! child process, and the one block of retry-failed-before-stop (`retry.rs`).
+//! child process, plus retry and live question checks.
 //!
 //! Each function follows its script in `hooks/checks/` line by line up to the
 //! first step that needs `perl`, `python`, `git` or a transcript. From there
@@ -448,7 +448,10 @@ fn judge_draft_as_user(cx: &Cx) -> Step<Decision> {
             if command.is_empty() {
                 return Ok(vars.bypass("no command"));
             }
-            if !any_in(&command, &["comment", "review", "send", "post", "reply"]) || !might_post_draft(&command) {
+            let chat_draft = command.rsplit_once("draft").is_some_and(|(prefix, _)| any_in(prefix, &["chat", "slack"]));
+            if !(chat_draft || any_in(&command, &["comment", "review", "send", "post", "reply"]))
+                || !might_post_draft(&command)
+            {
                 return Ok(vars.bypass("not a post-as-user command"));
             }
             fallback()
@@ -525,11 +528,18 @@ fn no_home_crawl(cx: &Cx) -> Step<Decision> {
 }
 
 fn no_cross_workspace_publish(cx: &Cx) -> Step<Decision> {
-    cx.no_bypass("HOOK_BYPASS_NO_CROSS_WORKSPACE_PUBLISH")?;
+    let managed = fs::metadata("/etc/agentbrew/publish.conf").is_ok_and(|file| file.len() > 0);
+    if !managed {
+        cx.no_bypass("HOOK_BYPASS_NO_CROSS_WORKSPACE_PUBLISH")?;
+    }
     let mut vars = input_vars(cx)?;
     let command = bash_command(cx, &mut vars, EVENT | TOOL, "tool {} is not Bash", Some("no command to check"))?;
     // Match the script's screen and let it parse flags, quotes, and wrappers.
-    if command.contains("push") || (command.contains("gh") && any_in(&command, &["create", "fork"])) {
+    if managed {
+        if any_in(&command, &["git", "gh"]) {
+            return fallback();
+        }
+    } else if command.contains("push") || (command.contains("gh") && any_in(&command, &["create", "fork"])) {
         return fallback();
     }
     Ok(vars.allow("no publishing command"))
@@ -1081,7 +1091,7 @@ fn retry_failed_before_stop(cx: &Cx) -> Step<Decision> {
     let ids = report.ids.iter().map(String::as_str).filter(|id| !id.contains('\n'));
     let all: Vec<&str> = seen.split('\n').chain(ids).filter(|id| !id.is_empty()).collect();
     let state = all[all.len().saturating_sub(KEEP_IDS)..].iter().map(|id| format!("{id}\n")).collect();
-    let block = Block { file: file.into(), state, reason: report.reason };
+    let block = Block { file: file.into(), state, reason: report.reason, once: false };
     Ok(vars.block("asked to check unresolved tool failures", block))
 }
 
@@ -1125,12 +1135,48 @@ fn owner_review_counter(cx: &Cx, session: &str) -> Step<String> {
     Ok(format!("{state}/agentbrew/owner-review-pr-needs-ask/{session}.blocks"))
 }
 
+fn live_reminder(cx: &Cx, vars: &Vars, ledger: crate::live_ask::Ledger, questions: Option<&Value>) -> Step<()> {
+    if !usable_session(&vars.session) {
+        return Ok(());
+    }
+    let Some((key, reason)) = ledger.reminder(questions) else { return Ok(()) };
+    let id = if questions.is_some() { "skill-scoped-limits" } else { "owner-review-pr-needs-ask" };
+    let table = env_or_home(cx, "HOOK_REPORT_ONLY_FILE", ".config/agentbrew/hook-report-only.tsv")?;
+    if is_file(&table) && fs::read_to_string(table).map_or(true, |s| s.contains(id)) {
+        return Ok(());
+    }
+    let state = env_or_home(cx, "XDG_STATE_HOME", ".local/state")?;
+    let file = format!("{state}/agentbrew/{id}/{}.{}.asked", vars.session, cksum_name(key.as_bytes()));
+    if is_file(&file) {
+        return Ok(());
+    }
+    let block = Block { file: file.into(), state: String::new(), reason, once: true };
+    let mut decision = vars.block("check pending review or live target", block);
+    if questions.is_some() {
+        decision.decision = "warn";
+    }
+    decision.event = cx.s(&["hook_event_name"])?;
+    done(decision)
+}
+
 fn owner_review_pr_needs_ask(cx: &Cx) -> Step<Decision> {
     cx.no_bypass("HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK")?;
     let vars = input_vars(cx)?;
     let Some(path) = transcript_file(cx)? else { return Ok(vars.bypass("no transcript")) };
     let counter = owner_review_counter(cx, &vars.session)?;
-    scan_transcript(&path, scan::no_owner_review_open)?;
+    let bytes = read_transcript(&path)?;
+    let mut ledger = crate::live_ask::Ledger::default();
+    let mut valid = cx.s(&["stop_hook_active"])? != "true";
+    let clear = scan::owner_review_rows(&bytes, |index, row| {
+        valid = valid && ledger.observe(index, row).is_some();
+    })
+    .ok_or(Stop::Fallback)?;
+    if valid {
+        live_reminder(cx, &vars, ledger, None)?;
+    }
+    if !clear {
+        return fallback();
+    }
     // As the script's `rm -f`: a missing counter is not an error.
     let _ = fs::remove_file(counter);
     Ok(vars.allow("every owner-review PR was put to the owner"))
@@ -1262,10 +1308,21 @@ fn skill_scoped_limits(cx: &Cx) -> Step<Decision> {
                 }
             }
             "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => no_skill_call(cx)?,
-            "AskUserQuestion"
-                if cx.env("AGENTBREW_UNATTENDED")? == "1" || cx.env("CLAUDE_CODE_ENTRYPOINT")?.starts_with("sdk") =>
-            {
-                no_skill_call(cx)?
+            "AskUserQuestion" => {
+                if cx.env("AGENTBREW_UNATTENDED")? == "1" || cx.env("CLAUDE_CODE_ENTRYPOINT")?.starts_with("sdk") {
+                    no_skill_call(cx)?
+                }
+                if let Some(path) = transcript_file(cx)? {
+                    if let Ok(bytes) = read_transcript(&path) {
+                        let mut ledger = crate::live_ask::Ledger::default();
+                        let complete = scan::lines(&bytes).enumerate().all(|(i, line)| {
+                            crate::json::parse(line).and_then(|row| ledger.observe(i, &row)).is_some()
+                        });
+                        if complete {
+                            live_reminder(cx, &vars, ledger, Some(cx.value(&["tool_input", "questions"])?))?;
+                        }
+                    }
+                }
             }
             _ => {}
         }
@@ -1584,13 +1641,18 @@ pub const FRONTS: &[Front] = &[
         [
             "ci-watch-fail-fast.sh",
             "ci-watch-pr-rows.jq",
+            "ci-watch-targets.py",
             "gh-pr-body-from-command.sh",
             "shell-code-only.pl",
             "test-suite.sh"
         ]
     ),
     front!("banned-items", banned_items, ["banned-items.py", "banned-items.tsv", "destructive-command.py"]),
-    front!("block-local-tests", block_local_tests, ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "test-suite.sh"]),
+    front!(
+        "block-local-tests",
+        block_local_tests,
+        ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "ci-watch-targets.py", "test-suite.sh"]
+    ),
     front!("closeout-before-stop", closeout_before_stop, ["closeout-before-stop.py"]),
     front!("code-no-timestamps", code_no_timestamps),
     front!("comment-adjacency", comment_adjacency),
@@ -1688,7 +1750,11 @@ pub const FRONTS: &[Front] = &[
     front!("issue-work-machine-label", issue_work_machine_label, ["work-machine-label.sh"]),
     front!("jira-no-grandchildren", jira_no_grandchildren),
     front!("judge-ask-full-context", judge_ask_full_context, ["local-judge.sh", "local-judge.pl"]),
-    front!("judge-draft-as-user", judge_draft_as_user, ["draft-post-command.py", "local-judge.sh", "local-judge.pl"]),
+    front!(
+        "judge-draft-as-user",
+        judge_draft_as_user,
+        ["draft-glossary.json", "draft-post-command.py", "local-judge.sh", "local-judge.pl"]
+    ),
     front!(
         "judge-plain-language-stop",
         judge_plain_language_stop,
@@ -1702,7 +1768,7 @@ pub const FRONTS: &[Front] = &[
     front!("next-task-open-work-first", next_task_open_work_first),
     front!("no-binary-screenshots", no_binary_screenshots, ["git-staging.py"]),
     front!("no-commit-no-verify", no_commit_no_verify, ["git-staging.py"]),
-    front!("no-cross-workspace-publish", no_cross_workspace_publish),
+    front!("no-cross-workspace-publish", no_cross_workspace_publish, ["detached-start.py", "publish-policy.py"]),
     front!("no-destructive-commands", no_destructive_commands, ["destructive-command.py"]),
     front!("no-force-push-protected", no_force_push_protected, ["git-staging.py", "git"]),
     front!("no-git-add-all", no_git_add_all, ["git-staging.py"]),
@@ -1719,7 +1785,7 @@ pub const FRONTS: &[Front] = &[
     front!(
         "poll-loop-hint",
         poll_loop_hint,
-        ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "shell-code-only.pl", "test-suite.sh"]
+        ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "ci-watch-targets.py", "shell-code-only.pl", "test-suite.sh"]
     ),
     front!(
         "pr-merge-guard",
@@ -1748,7 +1814,13 @@ pub const FRONTS: &[Front] = &[
     front!(
         "verify-before-completion",
         verify_before_completion,
-        ["ci-watch-fail-fast.sh", "ci-watch-pr-rows.jq", "transcript-rows.jq", "verification-results.jq"]
+        [
+            "ci-watch-fail-fast.sh",
+            "ci-watch-pr-rows.jq",
+            "ci-watch-targets.py",
+            "transcript-rows.jq",
+            "verification-results.jq"
+        ]
     ),
 ];
 
@@ -1759,6 +1831,7 @@ pub fn find(id: &str) -> Option<&'static Front> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    include!("live_ask_tests.rs");
 
     #[test]
     fn the_state_file_name_is_the_one_of_cksum() {
@@ -2180,12 +2253,17 @@ mod tests {
     #[test]
     fn judge_draft_as_user_bypasses_non_posts_and_steps_aside_for_posts() {
         assert_eq!(reason("judge-draft-as-user", &bash("git status")).as_deref(), Some("not a post-as-user command"));
+        assert_eq!(
+            reason("judge-draft-as-user", &bash("gh pr create --draft")).as_deref(),
+            Some("not a post-as-user command")
+        );
         assert_eq!(decide("judge-draft-as-user", &[], &bash("gh pr view 5 --json comments")), Err(Stop::Fallback));
         for command in [
             "gh pr comment 1 --body 'hi'",
             "gh issue comment 2 -b 'hi'",
             "gh pr review 3 --approve",
             "slack send --text 'hi'",
+            "chat draft --text hello",
         ] {
             assert_eq!(decide("judge-draft-as-user", &[], &bash(command)), Err(Stop::Fallback), "{command}");
         }

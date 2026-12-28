@@ -21,11 +21,12 @@
 # listed in ~/.config/agent-gh-allowlist.txt ($AGENT_GH_ALLOWLIST_FILE) pass
 # `gh pr create` and `git push` without approval, as in the wrapper.
 #
-# **Bypass**: `HOOK_BYPASS_NO_CROSS_WORKSPACE_PUBLISH=1`.
+# **Bypass**: `HOOK_BYPASS_NO_CROSS_WORKSPACE_PUBLISH=1` without machine policy.
 
 set -euo pipefail
 
-__HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+__HOOK_DIR="${BASH_SOURCE[0]%/*}"
+[[ "${BASH_SOURCE[0]}" == */* ]] || __HOOK_DIR=.
 # Resolve lib/ — sibling in source layout (agentbrew/hooks/checks/foo.sh → ../lib/),
 # subdir in deploy layout (~/.claude/codeassist/hooks-scripts/foo.sh → ./lib/).
 if [ -d "$__HOOK_DIR/lib" ]; then __HOOK_LIB_DIR="$__HOOK_DIR/lib"; else __HOOK_LIB_DIR="$__HOOK_DIR/../lib"; fi
@@ -36,7 +37,11 @@ source "$__HOOK_LIB_DIR/verdict.sh"
 
 readonly HOOK_ID="no-cross-workspace-publish"
 
-if [ "${HOOK_BYPASS_NO_CROSS_WORKSPACE_PUBLISH:-0}" = "1" ]; then
+POLICY=/etc/agentbrew/publish.conf
+managed=0
+if [[ -s "$POLICY" ]]; then
+  managed=1
+elif [ "${HOOK_BYPASS_NO_CROSS_WORKSPACE_PUBLISH:-0}" = "1" ]; then
   verdict_bypass "$HOOK_ID" "HOOK_BYPASS_NO_CROSS_WORKSPACE_PUBLISH=1"
 fi
 
@@ -56,7 +61,9 @@ if [ -z "$COMMAND" ]; then
 fi
 
 # Let the command walk handle option and wrapper parsing for both CLIs.
-if [[ "$COMMAND" != *push* && ( "$COMMAND" != *gh* ||
+if [[ "$managed" == 1 && "$COMMAND" != *git* && "$COMMAND" != *gh* ]]; then
+  verdict_allow "$HOOK_ID" "no publishing command"
+elif [[ "$managed" == 0 && "$COMMAND" != *push* && ( "$COMMAND" != *gh* ||
   ( "$COMMAND" != *create* && "$COMMAND" != *fork* ) ) ]]; then
   verdict_allow "$HOOK_ID" "no publishing command"
 fi
@@ -65,6 +72,32 @@ START_DIR="$(json_get "$INPUT" '.cwd')"
 [ -n "$START_DIR" ] || START_DIR="$(pwd -P)"
 WORKSPACE_ROOT="${CLAUDE_PROJECT_DIR:-$START_DIR}"
 WORKSPACE_ROOT="$(cd "$WORKSPACE_ROOT" 2>/dev/null && pwd -P || printf '%s' "$WORKSPACE_ROOT")"
+
+# Only the hook payload identifies a session. Never take a grant from the command.
+if [[ "$managed" == 1 ]]; then
+  session="$(json_get "$INPUT" '.session_id')"
+fi
+
+check_policy() {
+  local message tool="$1" remotes="$2"
+  shift 2
+  if ! message="$(hook_python "$__HOOK_LIB_DIR/publish-policy.py" "$POLICY" "$session" "$tool" "$@" <<<"$remotes" 2>/dev/null)"; then
+    message="Publishing is blocked because the machine settings could not be checked, so ask the administrator to inspect $POLICY."
+  fi
+  if [[ -n "$message" ]]; then
+    HOOK_REPORT_ONLY_FILE=/dev/null verdict_block "$HOOK_ID" "$message"
+  fi
+}
+
+# Keep origin first for implicit targets. Git expands URL rewrites here.
+checkout_urls() {
+  local name
+  "$@" remote get-url origin 2>/dev/null || true
+  while IFS= read -r name; do
+    "$@" remote get-url --all "$name" 2>/dev/null || true
+    "$@" remote get-url --push --all "$name" 2>/dev/null || true
+  done < <("$@" remote 2>/dev/null)
+}
 
 # repo_slug URL_OR_SLUG: prints "owner/repo" in lower case.
 repo_slug() {
@@ -144,18 +177,23 @@ Ask the user. After a clear yes, run the command with AGENT_PUBLIC_WRITE_APPROVA
 Bypass: HOOK_BYPASS_NO_CROSS_WORKSPACE_PUBLISH=1."
 }
 
-# check_gh_pr_create DIR ARGS...
-check_gh_pr_create() {
+# Resolve repository flags once for both the machine and workspace checks.
+check_gh_target() {
   local dir="$1"
-  shift
+  local family="$2" action="$3"
+  shift 3
+  local -a args=("$@")
   local target="" here
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --repo | -R) target="${2:-}"; shift ;;
+      --repo | -R) [ "$#" -ge 2 ] || break; target="$2"; shift ;;
       --repo=* | -R=*) target="${1#*=}" ;;
       -R?*) target="${1#-R}" ;;
       -a | --assignee | --attach | -B | --base | -b | --body | -F | --body-file | -H | --head | \
         -l | --label | -m | --milestone | -p | --project | --recover | -r | --reviewer | -T | --template | -t | --title)
+        case "$managed:$family:$action:$1" in
+          1:pr:merge:-r | 1:pr:merge:-m | 1:pr:review:-a | 1:pr:review:-r) shift; continue ;;
+        esac
         # A flag-like argument can be a title, body, or other option value.
         [ "$#" -ge 2 ] || break
         shift
@@ -164,6 +202,11 @@ check_gh_pr_create() {
     esac
     shift
   done
+  if [[ "$managed" == 1 ]]; then
+    check_policy gh "$(checkout_urls git -C "$dir")" \
+      "${target:-$SEG_REPO}" "$SEG_HOST" "$family" "$action" ${args[@]+"${args[@]}"}
+  fi
+  [[ "$family $action" == "pr create" ]] || return 0
   here="$(origin_slug "$dir")"
   if [ -z "$target" ]; then
     inside_workspace "$dir" && return 0
@@ -199,6 +242,7 @@ check_gh_repo_fork() {
 check_gh_command() {
   local dir="$1"
   shift
+  local family=""
   local -a repo_options=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -208,22 +252,25 @@ check_gh_command() {
         shift
         ;;
       --repo=* | -R?*) repo_options+=("$1") ;;
+      pr | issue | release | repo)
+        [[ "$managed" == 1 && -z "$family" ]] || break
+        family="$1"
+        ;;
       --) return 0 ;;
       -*) ;;
       *) break ;;
     esac
     shift
   done
-  case "${1:-} ${2:-}" in
-    "pr create")
-      # Keep option order so the last repository flag takes precedence.
-      check_gh_pr_create "$dir" ${repo_options[@]+"${repo_options[@]}"} "${@:3}"
-      ;;
-    "repo fork")
-      # The fork source is a positional argument, not a repo selector flag.
-      check_gh_repo_fork "$dir" "${@:3}"
-      ;;
-  esac
+  if [[ -n "$family" ]]; then
+    set -- "$family" "$@"
+  fi
+  if [[ "$managed" == 1 || "${1:-} ${2:-}" == "pr create" ]]; then
+    check_gh_target "$dir" "${1:-}" "${2:-}" ${repo_options[@]+"${repo_options[@]}"} "${@:3}"
+  fi
+  if [[ "${1:-} ${2:-}" == "repo fork" ]]; then
+    check_gh_repo_fork "$dir" "${@:3}"
+  fi
 }
 
 # check_git_command DIR ARGS...
@@ -260,17 +307,23 @@ check_git_command() {
     esac
     shift
   done
-  [ "${1:-}" = "push" ] || return 0
+  local action="${1:-}"
+  [[ "$action" == push || ( "$managed" == 1 && "$action" == commit ) ]] || return 0
   shift
 
   local -a location=()
   [ -z "$git_dir" ] || location+=("--git-dir=$git_dir")
   [ -z "$work_tree" ] || location+=("--work-tree=$work_tree")
+  if [[ "$managed" == 1 ]]; then
+    check_policy git "$(checkout_urls "${settings[@]}" -C "$dir" ${location[@]+"${location[@]}"})" "$action"
+    [[ "$action" == push ]] || return 0
+  fi
   local remote="" url target here branch
   while [ "$#" -gt 0 ]; do
     case "$1" in
       -o | --push-option | --receive-pack | --exec) shift ;;
       --repo=*) remote="${1#--repo=}" ;;
+      --repo) if [[ "$managed" == 1 ]]; then remote="${2:-}"; break; fi ;;
       -*) ;;
       *) remote="$1"; break ;;
     esac
@@ -292,6 +345,15 @@ check_git_command() {
       "${settings[@]}" config remote.pushDefault 2>/dev/null ||
       "${settings[@]}" config "branch.$branch.remote" 2>/dev/null || echo origin)"
   fi
+  if [[ "$managed" == 1 ]]; then
+    # Git can push to several URLs, even when the command names one remote.
+    local destination
+    while IFS= read -r destination; do
+      check_policy git "$destination" push
+    done < <("${settings[@]}" remote get-url --push --all "$remote" 2>/dev/null ||
+      "${settings[@]}" -c "remote.agentbrew-target.url=$remote" remote get-url --push --all agentbrew-target 2>/dev/null ||
+      printf '%s\n' "$remote")
+  fi
   case "$remote" in
     *://* | *@*:* | */*) url="$remote" ;;
     *) url="$("${settings[@]}" remote get-url --push "$remote" 2>/dev/null || true)" ;;
@@ -305,20 +367,31 @@ check_git_command() {
 # Walk the command one simple command at a time. `cd DIR` and `git -C DIR`
 # change the directory that later commands run in.
 CUR_DIR="$START_DIR"
-# Keep literal argument values for target and approval checks. Keep the
-# original split for shell forms that this scan cannot safely classify.
-SEGMENTS="$(perl -0777 -pe '
+current_repo="${GH_REPO:-}"
+current_host="${GH_HOST:-}"
+# The shared lexer keeps substitutions in their argument slots and returns
+# their commands separately. Never evaluate a word to get its value.
+structured=0
+if [[ "$managed" == 1 && ( "$COMMAND" == *'$('* || "$COMMAND" == *'<<'* || "$COMMAND" == *'`'* ) ]]; then
+  structured=1
+  if ! SEGMENTS="$(hook_python "$__HOOK_LIB_DIR/publish-policy.py" --words <<<"$COMMAND" 2>/dev/null)"; then
+    HOOK_REPORT_ONLY_FILE=/dev/null verdict_block "$HOOK_ID" "The publish check could not read this command, so separate it into simple commands."
+  fi
+else
+  SEGMENTS="$(MANAGED="$managed" perl -0777 -pe '
   my $raw = $_;
   my $fallback;
   s{
     (\x24\x27(?:\\.|[^\x27\\])*\x27|\x27[^\x27]*\x27|"(?:\\.|[^"\\])*"|\\.)
     | ((?:^|(?<=[\s;&|()]))\#[^\n]*|(?<!<)<<(?!<)|\x60)
-    | (&&|\|\||;|\||\$\(|[()])
+    | (&&|\|\||;|\||\$\(|[()]|(?<![<>])&(?![>&]))
   }{
-    my ($literal, $complex) = ($1, $2);
+    my ($literal, $complex, $separator) = ($1, $2, $3);
     $fallback = 1 if defined($complex) ||
       (defined($literal) && $literal =~ /^"(?:\\.|[^"\\\$\x60]|\$(?!\())*(?:\$\(|\x60)/s);
-    if (defined($literal)) {
+    if (defined($separator) && $separator eq "&" && !$ENV{MANAGED}) {
+      "&";
+    } elsif (defined($literal)) {
       $literal =~ tr/\n/\t/;
       $literal;
     } else {
@@ -328,26 +401,46 @@ SEGMENTS="$(perl -0777 -pe '
   if ($fallback) {
     $_ = $raw;
     s/&&|\|\||;|\||\$\(|[()]/\n/g;
+    s/(?<![<>])&(?![>&])/\n/g if $ENV{MANAGED};
   }
 ' <<<"$COMMAND")"
+fi
 # Read literal quoted options as single words, without evaluating shell input.
 WORD_RE="^[[:space:]]*(([^[:space:]\"']|\"[^\"]*\"|'[^']*')+)"
 QUOTED_WORD_RE="^([^\"']*=)?(\"(.*)\"|'(.*)')$"
 while IFS= read -r segment; do
   words=()
-  remaining="$segment"
-  while [[ "$remaining" =~ $WORD_RE ]]; do
-    word="${BASH_REMATCH[1]}"
-    remaining="${remaining#"${BASH_REMATCH[0]}"}"
-    words+=("$word")
-  done
+  if [[ "$structured" == 1 ]]; then
+    IFS=$'\037' read -r -a words <<<"$segment"
+  else
+    remaining="$segment"
+    while [[ "$remaining" =~ $WORD_RE ]]; do
+      word="${BASH_REMATCH[1]}"
+      remaining="${remaining#"${BASH_REMATCH[0]}"}"
+      words+=("$word")
+    done
+  fi
   [ "${#words[@]}" -gt 0 ] || continue
+  # Reserved words introduce commands only when unquoted.
+  if [[ "$managed" == 1 ]]; then
+    while [ "${#words[@]}" -gt 0 ]; do
+      case "${words[0]}" in
+        if | then | elif | else | while | until | do | "{" | "!")
+          words=("${words[@]:1}")
+          ;;
+        *) break ;;
+      esac
+    done
+    [ "${#words[@]}" -gt 0 ] || continue
+  fi
   for i in "${!words[@]}"; do
-    if [[ "${words[$i]}" =~ $QUOTED_WORD_RE ]]; then
+    if [[ "$structured" == 0 && "${words[$i]}" =~ $QUOTED_WORD_RE ]]; then
       words[i]="${BASH_REMATCH[1]:-}${BASH_REMATCH[3]:-}${BASH_REMATCH[4]:-}"
     fi
   done
   SEG_APPROVAL="${AGENT_PUBLIC_WRITE_APPROVAL:-}"
+  SEG_REPO="$current_repo"
+  SEG_HOST="$current_host"
   # Strip simple wrappers and assignments. Keep approval for this command.
   while [ "${#words[@]}" -gt 0 ]; do
     case "${words[0]}" in
@@ -360,10 +453,18 @@ while IFS= read -r segment; do
     [[ "${words[0]}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || break
     if [[ "${words[0]}" == AGENT_PUBLIC_WRITE_APPROVAL=* ]]; then
       SEG_APPROVAL="${words[0]#*=}"
+    elif [[ "${words[0]}" == GH_REPO=* ]]; then
+      SEG_REPO="${words[0]#*=}"
+    elif [[ "${words[0]}" == GH_HOST=* ]]; then
+      SEG_HOST="${words[0]#*=}"
     fi
     words=("${words[@]:1}")
   done
-  [ "${#words[@]}" -gt 0 ] || continue
+  if [ "${#words[@]}" -eq 0 ]; then
+    current_repo="$SEG_REPO"
+    current_host="$SEG_HOST"
+    continue
+  fi
   case "${words[0]}" in
     cd)
       target_dir="${words[1]:-$HOME}"
@@ -371,7 +472,16 @@ while IFS= read -r segment; do
       if [ "${target_dir#/}" = "$target_dir" ]; then target_dir="$CUR_DIR/$target_dir"; fi
       CUR_DIR="$target_dir"
       ;;
-    gh)
+    export)
+      for assignment in "${words[@]:1}"; do
+        case "$assignment" in
+          GH_REPO=*) current_repo="${assignment#*=}" ;;
+          GH_HOST=*) current_host="${assignment#*=}" ;;
+        esac
+      done
+      ;;
+    gh | */gh)
+      [[ "${words[0]}" == gh || "$managed" == 1 ]] || continue
       check_gh_command "$CUR_DIR" "${words[@]:1}"
       ;;
     git | */git)

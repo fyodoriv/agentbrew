@@ -48,8 +48,10 @@ import { ConfigError, errorMessage } from "./core/errors.js";
 import { recordEvent, storyForCommand, takeFinding } from "./core/events.js";
 import { syncGain, targetedAgentCount } from "./core/gains.js";
 import { installOutputRedaction } from "./core/redact-output.js";
+import { MEMORY_PINNED_SPEC, MEMORY_UVX_ARGS } from "./memory/constants.js";
 import { printMotd } from "./motd.js";
 import { registerPluginCommands } from "./plugins/cli-plugin.js";
+import { warnInterruptedRefresh } from "./skills/refresh-admission.js";
 import { autoSync, buildSyncModules, runSyncParallel, runSyncWithErrorCollection } from "./sync-runner.js";
 import { registerTeamCommands } from "./team/commands/cli-team.js";
 import { update } from "./update.js";
@@ -119,6 +121,16 @@ export const HELP_COMMAND_GROUPS: ReadonlyArray<{ title: string; names: readonly
   },
 ];
 
+// Remove these migration hints after the first release containing #1567.
+const retiredCommands = new Map([
+  ["completions generate", "agentbrew completions install [shell] to write the script to a file"],
+  [
+    "memory stop-dashboard",
+    `uvx ${MEMORY_UVX_ARGS.map((arg) => (arg === MEMORY_PINNED_SPEC ? `'${arg}'` : arg)).join(" ")} stop-dashboard`,
+  ],
+  ["memory pack update", "agentbrew memory pack install <id> for one pack or agentbrew sync for installed packs"],
+]);
+
 function configureProgramRoot(program: Command): void {
   program
     .name("agentbrew")
@@ -142,6 +154,11 @@ function configureProgramRoot(program: Command): void {
       const isJson = process.argv.includes("--json");
       const subcommandName = subcommand.name();
       const childToken = _thisCommand.args[1];
+      const path = _thisCommand.args.slice(0, childToken === "pack" ? 3 : 2).join(" ");
+      const replacement = retiredCommands.get(path);
+      if (replacement) {
+        program.error(`error: unknown command '${path}'. Use ${replacement}`, { code: "commander.unknownCommand" });
+      }
       const nestedCommand = subcommand.commands.find(
         (command) => command.name() === childToken || command.aliases().includes(childToken),
       );
@@ -689,14 +706,17 @@ function refuseInvalidSyncSelection(program: Command, action: Command): void {
   }
 }
 
-/**
- * One content-free `command` event per command run: the top-level command
- * name (never an argument), ok, and wall time. Every command passes through here.
- */
+function localDelivery(action: Command): boolean {
+  return action.parent?.name() === "measure" && ["change", "pr-sync", "week"].includes(action.name());
+}
+
+/** Local delivery commands skip both the event log and daily send. */
 function recordCommandEvents(program: Command): void {
   program.hook("preAction", (_root, action) => {
+    if (localDelivery(action)) return;
     let top = action;
     while (top.parent && top.parent !== program) top = top.parent;
+    warnInterruptedRefresh(top.name(), top.opts());
     if (top.name() === "sync") {
       refuseInvalidSyncSelection(program, action);
       for (const item of checkCliBuildDrift()) console.warn(`⚠ ${item.detail}`);
@@ -710,6 +730,7 @@ function recordCommandEvents(program: Command): void {
     openCommand = { command: top.name(), leaf: action.name(), started: Date.now() };
   });
   program.hook("postAction", async (_root, action) => {
+    if (localDelivery(action)) return;
     let top = action;
     while (top.parent && top.parent !== program) top = top.parent;
     const command = top.name();

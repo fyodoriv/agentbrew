@@ -8,6 +8,7 @@ import {
   cleanupStaleAgentfileArtifacts,
   hashAgentfileRuleBody,
   pruneStaleAgentfileArtifacts,
+  reapplyRuleOwners,
   recordMemoryPackOwners,
 } from "./stale-agentfile-artifacts.js";
 
@@ -15,6 +16,62 @@ const block = (id: string, body: string) =>
   `<!-- agentfile-rules: ${id} -->\n${body}\n<!-- /agentfile-rules: ${id} -->\n`;
 
 describe("stale Agentfile ownership", () => {
+  // Handwritten paragraphs must reach the deduplication threshold.
+  const rule =
+    "Run the tests before publishing a release and record the results in the release notes for the next maintainer.";
+
+  function ownedRule(id: string) {
+    const root = join(homedir(), id);
+    const file = join(root, "Agentfile.yaml");
+    mkdirSync(root);
+    writeFileSync(file, `rules: ${rule}\n`);
+    const hash = hashAgentfileRuleBody(rule);
+    return {
+      ...defaultState(),
+      agentfileRuleOwners: { [id]: root },
+      agentfileRuleHashes: { [id]: hash },
+      agentfileRuleSources: { [id]: { file, hash } },
+    };
+  }
+
+  function replayFixture(id: string) {
+    const state = ownedRule(id);
+    return (content: string) => reapplyRuleOwners(state, content, content);
+  }
+
+  it("restores a block suppressed by replay when the handwritten copy disappears", () => {
+    const replay = replayFixture("suppressed");
+    const managed = block("suppressed", rule);
+    const suppressed = replay(`${rule}\n\n${managed}`);
+    expect(suppressed.trim()).toBe(rule);
+    const restored = replay(suppressed.replace(rule, ""));
+    expect(restored).toContain(managed);
+    expect(replay(restored)).toBe(restored);
+  });
+
+  it("keeps a manually deleted block absent across replays", () => {
+    const replay = replayFixture("deleted");
+    const existing = block("deleted", rule);
+    expect(replay(existing)).toContain(existing);
+    const afterDeletion = replay("");
+    expect(afterDeletion).toBe("");
+    expect(replay(afterDeletion)).toBe(afterDeletion);
+  });
+
+  it("recovers a rule suppressed with an old hash when its owner is applied directly", () => {
+    const state = ownedRule("legacy");
+    expect(reapplyRuleOwners(state, "", "")).toBe("");
+    saveState(state);
+    const path = join(homedir(), ".config/agentbrew/shared-rules.md");
+    writeFileSync(path, "");
+    const owner = relative(process.cwd(), state.agentfileRuleOwners.legacy);
+    const apply = () => applyAgentfile(owner, { quiet: true, includeSkillInstallReport: false });
+    expect(apply()?.rulesUpdated).toBe(true);
+    expect(readFileSync(path, "utf-8")).toContain(block("legacy", rule));
+    expect(apply()?.rulesUpdated).toBe(false);
+    rmSync(path);
+  });
+
   it("prunes artifacts whose recorded checkout is gone, retaining unknown and live owners", () => {
     const live = join(homedir(), "live");
     const gone = join(homedir(), "gone");

@@ -361,10 +361,10 @@ with actuals and update the estimation method as described in
    they installed this skill. "Touch only what the request requires" does
    not exclude them. In Claude Code with agentbrew, the `/goal` hook names
    run-goal's local source path.
-   A skill in another repo is a cross-repo change. Check the user's rules
-   for a standing approval for retro skill updates. With one, make the
-   change in a worktree of that repo and ship it by its rules. Without one,
-   park it and ask at the end with the exact diff.
+   A skill in another repo is a cross-repo change. With the owner's standing
+   approval for retro updates, ship it from that repo's worktree, unless the
+   goal repo [forbids leaving its folder](references/retro.md#a-repo-rule-limits-retro-writes).
+   Without approval, park it and ask with the exact diff.
    Try permitted writes. For a refusal, [cite the issue and rule or error](references/external-waits.md#forbidden-writes). Never retry a forbidden write. A host-served skill (no local `SKILL.md`): `<skill>: host-served, no source`.
 5. **Save the retro**: in Claude Code with agentbrew, write the Skills
    updated list to the retro file the `/goal` hook names (pre-approved).

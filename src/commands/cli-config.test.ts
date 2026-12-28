@@ -1,9 +1,14 @@
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getStatePath, invalidateState } from "../state.js";
 import { registerConfigCommand } from "./cli-config.js";
 import { buildTestProgram } from "./test-program.js";
+
+vi.mock("../paths.js", async (original) => ({
+  ...(await original<typeof import("../paths.js")>()),
+  PUBLISH_CONFIG_PATH: `${process.env.HOME}/publish.conf`,
+}));
 
 // Real settings and state modules on the scratch HOME from vitest.isolated-home.ts.
 async function run(...args: string[]): Promise<{ out: string; err: string; exitCode: number }> {
@@ -31,6 +36,20 @@ describe("agentbrew config", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("reports an unreadable machine policy in one line", async () => {
+    const file = `${process.env.HOME}/publish.conf`;
+    mkdirSync(file);
+    try {
+      const { out, err, exitCode } = await run("config");
+      expect(exitCode).toBe(1);
+      expect(out).toBe("");
+      expect(err.trim().split("\n")).toHaveLength(1);
+      expect(err).toContain(file);
+    } finally {
+      rmSync(file, { recursive: true });
+    }
   });
 
   it("shows every setting with its value, source, and allowed values", async () => {

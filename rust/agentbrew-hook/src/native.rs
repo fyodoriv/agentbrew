@@ -1,9 +1,8 @@
 //! Native fronts: the binary gives a hook's cheap allow and bypass verdicts
 //! itself, so the common tool call starts no `bash`.
 //!
-//! A front never warns or changes a command, and one front blocks:
-//! retry-failed-before-stop ([`Block`]). It answers only when the hook script
-//! would print the same, log the same row and exit 0. For every other event it
+//! A front never changes a command. Native review and probe reminders use
+//! a turn marker. Other verdicts mirror the script. On uncertain events it
 //! steps aside and the script runs on the same stdin. A front is also
 //! bound to the exact script and library files it was checked against
 //! (`pins.rs`): when a deployed file differs, the script runs.
@@ -69,9 +68,10 @@ pub struct Decision {
     pub block: Option<Box<Block>>,
 }
 
-/// A Stop block, and the state file that keeps it from blocking twice.
+/// A block and its retry history or single-use turn marker.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Block {
+    pub once: bool,
     pub file: PathBuf,
     /// The new content of `file`.
     pub state: String,
@@ -79,19 +79,48 @@ pub struct Block {
     pub reason: String,
 }
 
+fn prune_asked(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    let cutoff = SystemTime::now() - Duration::from_secs(7 * 86_400);
+    for entry in entries.flatten() {
+        if entry.path().extension().is_some_and(|ext| ext == "asked")
+            && entry.metadata().is_ok_and(|m| m.is_file() && m.len() == 0 && m.modified().is_ok_and(|t| t < cutoff))
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 impl Block {
     /// The state first, then the message, as the script does. A state write
     /// failure only means one more reminder later.
-    fn act(&self) {
-        if let (Some(dir), Some(name)) = (self.file.parent(), self.file.file_name()) {
-            let mut part = name.to_os_string();
-            part.push(format!(".{}", std::process::id()));
-            let part = dir.join(part);
-            let _ = fs::create_dir_all(dir)
-                .and_then(|()| fs::write(&part, &self.state))
-                .and_then(|()| fs::rename(&part, &self.file));
+    fn act(&self, event: &str) -> bool {
+        if self.once {
+            let Some(dir) = self.file.parent() else { return false };
+            if fs::create_dir_all(dir).and_then(|()| fs::File::create_new(&self.file)).is_err() {
+                return false;
+            }
+            prune_asked(dir);
+            if event == "PreToolUse" {
+                let _ = writeln!(
+                    io::stdout(),
+                    r#"{{"hookSpecificOutput":{{"hookEventName":"PreToolUse","additionalContext":{}}}}}"#,
+                    jq_str(&self.reason)
+                );
+                return true;
+            }
+        } else {
+            if let (Some(dir), Some(name)) = (self.file.parent(), self.file.file_name()) {
+                let mut part = name.to_os_string();
+                part.push(format!(".{}", std::process::id()));
+                let part = dir.join(part);
+                let _ = fs::create_dir_all(dir)
+                    .and_then(|()| fs::write(&part, &self.state))
+                    .and_then(|()| fs::rename(&part, &self.file));
+            }
         }
         let _ = writeln!(io::stdout(), "{{\"decision\":\"block\",\"reason\":{}}}", jq_str(&self.reason));
+        true
     }
 }
 
@@ -365,7 +394,9 @@ pub fn answer(front: &Front, raw: &[u8], env: EnvFn, log: &Path, may_print: bool
                 if !may_print {
                     return false;
                 }
-                block.act();
+                if !block.act(&decision.event) {
+                    return true;
+                }
             }
             if decision.log {
                 // The `hookId` a script logs is its own name.
@@ -589,6 +620,21 @@ mod tests {
             assert_eq!(fs::read_to_string(&log).unwrap(), format!("{row}{row}"));
         }
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn live_ask_prunes_only_expired_markers() {
+        let dir = std::env::temp_dir().join(format!("agentbrew-asked-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for name in ["old.asked", "old.blocks"] {
+            fs::File::create(dir.join(name)).unwrap().set_modified(UNIX_EPOCH).unwrap();
+        }
+        fs::write(dir.join("fresh.asked"), "").unwrap();
+        prune_asked(&dir);
+        assert!(!dir.join("old.asked").exists());
+        assert!(dir.join("old.blocks").exists());
+        assert!(dir.join("fresh.asked").exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -37,7 +37,7 @@ describe("LLM verifier tier is retired", () => {
     );
   });
 
-  it("restricts local-judge hooks to opt-in, warn-only, non-edit rare events", () => {
+  it("keeps model results warn-only and limits blocking to local chat checks", () => {
     const { resolved } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", {
       overlayPath: join(repoRoot, ".missing-hook-overlay.test.yaml"),
     });
@@ -49,7 +49,8 @@ describe("LLM verifier tier is retired", () => {
       "judge-plain-language-stop",
     ]);
     for (const hook of judges) {
-      expect(hook.verdict, hook.id).toBe("warn");
+      const checksChat = hook.script === "checks/judge-draft-as-user.sh";
+      expect(hook.verdict, hook.id).toBe(checksChat ? "block" : "warn");
       expect(hook.defaultEnabled, hook.id).toBe(false);
       expect(hook.event, hook.id).not.toBe("PostToolUse");
       if (hook.event === "PreToolUse") {
@@ -57,7 +58,9 @@ describe("LLM verifier tier is retired", () => {
       }
       const source = readFileSync(join(repoRoot, "hooks", hook.script), "utf8");
       expect(source, hook.id).toContain("local-judge.sh");
-      expect(source, hook.id).not.toMatch(/verdict_block/);
+      const modelPath = checksChat ? source.slice(source.indexOf("local_judge_run ")) : source;
+      expect(modelPath, hook.id).toContain("local_judge_run ");
+      expect(modelPath, hook.id).not.toMatch(/verdict_block|draft_result/);
     }
   });
 });

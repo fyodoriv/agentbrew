@@ -38,6 +38,7 @@ export interface DriftItem {
     | "statusline-user-added"
     | "skill-validity"
     | "commands"
+    | "commands-merge"
     | "commands-user-added"
     | "hooks"
     | "instructions"

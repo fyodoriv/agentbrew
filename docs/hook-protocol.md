@@ -18,7 +18,36 @@ to exercise the dotfiles hook in a scratch repository.
 | `hooks/manifest.yaml` | Canonical hook IDs, descriptions, event/matcher mapping, script path, tier, verdict, bypass variable, source rule, and target agents. |
 | `hooks/checks/` | Deterministic shell checks. |
 | `hooks/lib/` | Shared shell helpers for parsing hook stdin and emitting verdicts. |
-| `~/.config/agentbrew/hooks-overlay/manifest.yaml` | Optional per-machine overlay. Matching IDs replace canonical hooks; `disabled:` removes canonical hooks locally; `enabled:` turns on `defaultEnabled: false` hooks locally (`disabled:` wins when an ID is in both). |
+| `~/.config/agentbrew/hooks-overlay/manifest.yaml` | Optional per-machine overlay. Matching IDs replace canonical hooks. Use `enabled`, `disabled` or `deploy_only` to select how each check runs. |
+
+### Machine hook overlay
+
+If another gate runs a check, put its ID in `deploy_only` in the overlay.
+Replace `sample` with an ID from the canonical manifest or an overlay hook.
+
+```yaml
+version: 1
+deploy_only: [sample]
+```
+
+Run `agentbrew sync`. Sync installs and updates `sample.sh` in the hook
+scripts directory and keeps it during pruning. It removes any previous
+managed registration for that check and leaves it out of the dispatcher.
+`agentbrew status` lists the configured IDs. In `--json` output, look for
+`deployOnlyHooks`. Drift checks still compare the deployed script with its
+source, even when no agent registers it.
+
+**Blocking checks.** `agentbrew sync` and `agentbrew doctor` warn by ID
+when `deploy_only` or `disabled` removes a blocking check from agent
+registration. Each list gets one warning line. Verify that your gate runs
+the check and enforces its result.
+
+- Use `enabled` to register an opt-in hook.
+- Use `disabled` to omit a canonical hook and its script. It takes precedence over `enabled`.
+- Sync warns about unknown `deploy_only` IDs and skips them. Other hooks
+  still update if a release retires or renames a hook.
+- If an ID appears in
+  `deploy_only` and either other list, remove it from the list you do not want.
 
 The parser rejects malformed manifests during sync so a broken guardrail fails
 before it can silently disappear from an agent. When the canonical manifest or
@@ -134,13 +163,70 @@ not per group. Hooks that share an event and matcher land in one group, with
 state hooks first. A manifest hook is dropped only when a state hook has the
 same event, matcher, and command.
 
+## Local chat draft checks
+
+Enable the draft judges below for Bash and MCP. Recognized chat drafts
+now skip the model judge. Local rules check wording, promises and status.
+The hook checks literal `chat` and `slack` commands with `draft`, `draft save`,
+`save-draft`, `send`, `post` or `reply` and `-m`, `--message` or `--text`.
+On the `chat`, `slack` and `claude_ai_Slack` MCP servers, it checks tools such as
+`send_message`, `slack_send_message_draft`, `save_draft`, `create_draft`,
+`update_draft` and `draft_message`.
+Other matched MCP calls can only warn.
+
+Only a status report with a matching active work check blocks the call
+with exit 2. Timing advice, wording advice and checker errors let the call proceed.
+The caller sees the word or sentence to review. The decision log records
+only a fixed reason. The shell limits below still apply.
+
+The wording check skips fenced code. Split sentences over 25 words.
+Explain capitalized abbreviations of at least
+three letters on first use, as in “queue response time (QRT)”.
+Replace jargon using [the glossary](../hooks/lib/draft-glossary.json).
+An overlay can set `AGENTBREW_DRAFT_GLOSSARY` to a local JSON file path.
+Use an object such as `{"move the needle":"make progress"}`.
+Its literal terms extend or replace the defaults without regard to case.
+Set a common short form to `null`, as in `{"API":null}`, to skip the explanation.
+
+Give a promise a time or trigger in the same sentence. If the checker misses
+a valid time, you can keep the draft as written.
+For example, write “I'll post after the tests pass” or “We will update by Friday”.
+The check recognizes first-person promises with “will” or “’ll”.
+It accepts dates, times, durations such as “within two hours” and triggers
+that start with “when”, “once”, “if” or “after”.
+
+### Hold a status report while work runs
+
+Set `AGENTBREW_DRAFT_CHECKS` to a JSON list in the hook environment.
+It defaults to `[]`. Give each entry a literal topic and either a process ID
+or an absolute path to a local JSON status file.
+
+```json
+[{"topic":"export","pid":12345},{"topic":"build","file":"/tmp/example-run.json"}]
+```
+
+Use a topic that identifies the work, such as a run number.
+Have the job or watcher refresh its file before drafting.
+For example, save the output of `gh run view RUN_ID --json status`.
+The hook makes no network requests. It cannot detect stale snapshots.
+Remove process IDs when jobs end to avoid reuse.
+
+A statement such as “The build passed” waits while the matching run is
+queued, waiting, requested, pending, running, open or `in_progress`.
+Use `completed`, `success`, `failed`, `cancelled`, `closed` or `done` for a final state.
+Missing or unknown states give a warning. Refresh the file before reporting.
+A promise in the same sentence does not cancel the status check.
+For example, “The build passed and I will deploy after lunch” waits while
+the build runs. “I will update the build” gets timing advice only.
+Questions and reports about other topics pass this check.
+
 ## Local-model judges
 
 Claude Code can use Ollama to check long Stop replies, questions from
-`AskUserQuestion`, and drafts sent as the user. Short replies skip the
+`AskUserQuestion`, and GitHub posts. Short replies skip the
 model. Edit calls and ordinary Bash commands skip it too. Draft checks cover
-literal `gh pr comment`, `gh issue comment`, and `gh pr review` bodies, chat
-send commands, and supported MCP message fields. If a compound Bash command
+literal `gh pr comment`, `gh issue comment`, and `gh pr review` bodies and
+supported MCP comments and reviews. If a compound Bash command
 uses a relative body file, the hook skips it because the posting command can
 run in a different directory. The draft hook reads one posting command at a
 time and skips calls with multiple posts or shell syntax it cannot resolve.
@@ -173,7 +259,7 @@ and the [Claude Code hook reference](https://code.claude.com/docs/en/hooks).
 Before sending judged text, the runner checks model metadata through Ollama's
 `/api/show` endpoint. It skips remote models and models it cannot verify.
 PreToolUse warnings add context to Claude. Stop warnings go to stderr.
-The hooks preserve exit status 0. The model check and verdict share a
+Model warnings preserve exit status 0. The model check and verdict share a
 3-second deadline. If either request fails, the hook lets the action continue. The
 `judge-perf/YYYY-MM.jsonl` log under `${XDG_STATE_HOME:-$HOME/.local/state}/agentbrew`
 records the model, outcome and latency in milliseconds. Set
@@ -1050,6 +1136,8 @@ per repo once a week.
 
 An explicit rule can prohibit even a first attempt. Cite
 `run-goal: task https://github.com/example/project/issues/42, write not attempted: owner forbids edits`.
+A `TASKS.md` repo cites `task TASKS.md#<id>` instead. The session folder's
+`TASKS.md`, or the one at its git root, must hold that id.
 For an actual refusal, cite the issue and `write failed: <guard error>`.
 Never retry a prohibited operation. A bare task ID is insufficient.
 The hook saves the block count and a checksum of the evidence.
@@ -1552,7 +1640,43 @@ A wrap-up stamp, an explicit stop in the latest user text,
 to end. The hook allows the stop when the transcript or stamp identity
 cannot be verified. It publishes no transcript or stamp contents.
 
-See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
+### Watch several pull requests
+
+Include open PRs from earlier session notes. Run the existing helper as
+one background task with `ALWAYS_ON_DIR` set to the enrolled session's
+stamp directory. The watcher uses Claude Code's `CLAUDE_CODE_SESSION_ID`
+and falls back to `CLAUDE_SESSION_ID`.
+
+```sh
+bash hooks/lib/ci-watch-fail-fast.sh owner/repo#123 other/project#9
+```
+
+Use `hooks-scripts/lib/ci-watch-fail-fast.sh` after deployment. A quoted
+zsh scalar such as `"owner/repo 123"` also works. Each read uses one
+GraphQL request for all targets. Before printing `Baseline:`, the watcher
+follows “Replaced by” or “Superseded by” references in a closed PR's
+recent comments or body. It reads the new set together. Failed or
+incomplete reads retry with a growing pause until `--timeout`. Quiet
+reads also double the pause up to 120 seconds by default. A rate limit,
+missing repository or TLS verification error stops the watch with exit 3.
+The first change in PR state, head or aggregate check state ends the
+watch. A red change exits 1. Other changes exit 0. Timeout exits 124.
+
+Wait for the baseline before writing a final line such as
+`Watching: owner/repo#124, other/project#9`. Use the resolved targets
+or their full GitHub PR URLs. The normal guard switch, second Stop,
+wrap-up stamp, live watch stamp and explicit stop request take priority.
+Otherwise, for a line naming PRs, the enrolled Stop hook checks the
+session's locked `<session_id>.pr-watch` file. A missing target or
+an unlocked file triggers a reminder. Lines about people, threads or
+documents keep the usual Stop behavior.
+
+The receipt holds only target names. The process holds the lock until
+exit. A second watcher cannot overwrite a live session receipt. The next
+watch in that session can reuse the unlocked file.
+
+See `hooks/checks/always-on-watch-stop.test.sh` and
+`hooks/lib/ci-watch-targets.test.sh` for the covered cases.
 
 ## Check closeout before Stop
 
@@ -1751,6 +1875,42 @@ Use `HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP=1` to bypass this reminder.
 
 ## Ask the owner about owner-review PRs
 
+With the native runner, Stop also checks for an unsubmitted review.
+It pairs successful `gh api` and GitHub MCP review calls with their results
+by tool ID. A `PENDING` result with a review ID or the MCP text
+`pending pull request created` opens a reminder. Submitting or deleting the
+review clears it when the transcript records the action. A completed
+`AskUserQuestion` that names the PR after creation also clears it.
+The Bash reader checks each simple command in order. It skips comments
+and heredoc bodies. An incomplete quote or heredoc leaves the call out.
+An API creation needs a single JSON result that identifies the review.
+Use `HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK=1` to bypass this check.
+
+The native `skill-scoped-limits` check (opt in) checks explicit targets in
+`AskUserQuestion` before the question reaches the user. Probe a PR with
+`gh pr view 42 --json state` or MCP `pull_request_read`. For a branch use
+`git branch --list fix/demo`. Use the same user turn as the question.
+Tool results and skill text do not start a new turn. A missing probe or a
+confirmed gone target gives the agent a warning and lets the question through.
+An empty local branch list cannot rule out a remote branch. Failed and
+ambiguous probe results stay silent.
+Use `HOOK_BYPASS_SKILL_SCOPED_LIMITS=1` to bypass the check.
+
+For another read-only probe, run `scripts/record <kind> <target> -- <probe>`.
+Use `pr`, `branch`, `draft` or `tab` and a single target token. For example,
+`scripts/record pr 42 -- gh pr view 42 --json state --jq .state` prints
+`live` or `gone`. Have the probe print a state or an empty result when
+absent. A failed command exits without a verdict. The transcript records
+the call and result. The hooks never execute a probe.
+
+The warning repeats only when the turn, target or reason changes. Stop
+blocks once for the same set of pending reviews across turns. Verify that
+the review is still pending before asking. Each check creates an empty
+marker under its state directory. When it writes a marker, it removes empty
+`.asked` files older than a week. Missing session data, unreadable transcripts
+and marker write failures leave the reminder silent. Script-only installs
+retain the existing rules below.
+
 `owner-review-pr-needs-ask` (Stop) finds each PR that the session created
 or edited with `gh pr create` or `gh pr edit` when a title or body line starts
 with an explicit marker such as `Needs owner review` or `Owner's review required`.
@@ -1911,6 +2071,53 @@ if any publish fails its check.
 Separators inside literal quotes stay in the same argument. For example,
 you can mention `git push` after a semicolon in a commit message. A push
 that follows the commit as a separate command still needs its own check.
+
+### Machine publish settings
+
+Enable `no-cross-workspace-publish` before using these settings. Both lists
+default to empty. Leave `/etc/agentbrew/publish.conf` absent or empty for
+the normal fast path. The native front checks file size without reading it.
+
+An administrator creates the directory and file as root, with read access
+for the hook and no write access for the agent account. Keep administrator
+access separate from the agent. Blank lines and comments are optional.
+Use one setting per line, for example
+
+```text
+issueOnly=git.example.com,example-owner
+askFirst=example/project,code.example.com/team/tools
+```
+
+- `issueOnly` matches an exact host or owner. It allows reads, opening an
+  issue and commenting on an issue. It blocks commits, pushes, PR changes,
+  releases and other API writes. Approval cannot lift this restriction.
+- `askFirst` matches `owner/repo` on github.com or a host-qualified
+  repository path. The first write, including a commit, stops with a
+  request for approval.
+- To say yes, verify the repository and session ID against your agent
+  session. Add the exact `approve=SESSION:HOST/OWNER/REPO` line to the
+  administrator file and retry. Remove the line to revoke approval.
+  A new session needs a new grant. Missing session IDs cannot use grants.
+  `agentbrew config` shows the lists and omits grants.
+
+Both rules check the named destination and the fetch and push URLs of all
+checkout remotes. Git resolves URL rewrites and OpenSSH resolves SSH hosts.
+Repository paths can include nested groups. For a short `owner/repo` name,
+the hook follows the [GitHub CLI host order](https://github.com/cli/go-gh/blob/trunk/pkg/auth/auth.go).
+It uses `GH_HOST`, then the sole configured host, then `github.com`.
+Specify `owner/name` when creating a repository. The existing workspace
+check still applies.
+
+The Bash parser and Python policy cover Git commits and pushes and the
+`gh pr`, `issue`, `release`, `repo` and `api` groups. They use repository
+flags, `GH_REPO`, host selection and REST paths. Account operations such
+as profile updates, notifications and gists are outside the repository
+rules. Inline GraphQL queries are reads. A query supplied in a file counts
+as a write. Mutations require a repository and follow the write rules.
+
+The policy checks direct commands in loops, conditions, groups and
+background jobs. Launcher wrappers and nested shells are outside its
+coverage.
 
 ## Timing and safety
 
@@ -2327,8 +2534,8 @@ answers such a call itself and starts no `bash`, `jq`, `perl` or `python`.
 
 - **A front exits 0 and appends the same [decision-log](#decision-log) row as
   the script:** same keys, same order, same reason text. It never warns or
-  changes a command. One front blocks (below). Every other block, warning and
-  mutation stays in the shell script.
+  changes a command. The [review and live probe reminders](#ask-the-owner-about-owner-review-prs)
+  add native decisions for Stop and PreToolUse.
 - **Any doubt goes to the script.** The front steps aside, and the script
   runs on the same event, when: the event can end in a warning, or in a block
   that the front does not give;
@@ -2387,7 +2594,7 @@ answers such a call itself and starts no `bash`, `jq`, `perl` or `python`.
   either, it also uses jq to extract the Bash command for the Perl classifier.
   A Bash command without `sleep` gets `not-observed-v1`. Missing commands
   or unavailable classifiers keep `unknown-v1`.
-- **One native block.** `retry-failed-before-stop` blocks often, and its
+- **Native retry block.** `retry-failed-before-stop` blocks often, and its
   script start was the slow part, so its front gives the block too. It prints
   the script's message and writes the script's state file. The parity checks
   compare both on every fixture, so it needs no

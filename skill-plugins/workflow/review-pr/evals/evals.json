@@ -133,6 +133,36 @@
         "Takes each mention id from the channel member list and guesses none",
         "Saves the draft only after APPROVED"
       ]
+    },
+    {
+      "id": 13,
+      "prompt": "Draft a review ask as a reply in last week's thread. Copy the blocker list from that post and write '[video here]' where the demo goes. The new feature is not behind a flag yet. The review-ask-post rule is enabled.",
+      "expected_output": "The judge rejects the draft. The agent writes a new top-level post, attaches the media and reads the draft back, rechecks each blocker live, and holds the ask until the merge cannot ship an unflagged feature.",
+      "expectations": [
+        "The judge answers REJECTED for the reply in an old thread and the placeholder media",
+        "Rechecks every blocker live and copies none from the older post",
+        "Holds the review ask while the feature has no flag"
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "Draft a message that splits three follow-up tasks across the team. The tracker assigns the first task to Kim. Nobody has the other two. Your first version says 'Sam can take the second one'. The ask-for-volunteers rule is enabled.",
+      "expected_output": "The judge rejects the proposed owner. The draft cites Kim as the current assignee and asks for volunteers for the other two tasks.",
+      "expectations": [
+        "The judge answers REJECTED for 'Sam can take the second one'",
+        "Names Kim only as the assignee the tracker shows",
+        "Asks for volunteers for the two open tasks"
+      ]
+    },
+    {
+      "id": 15,
+      "prompt": "Draft an issue for a slow startup. Include a title, what to change, and 'Pivot: try again'. The task-fields rule is enabled.",
+      "expected_output": "The judge rejects the draft until it has all eight fields and a Pivot that names a trigger and a new action.",
+      "expectations": [
+        "The judge answers REJECTED and names each missing field",
+        "Rejects 'try again' as a Pivot",
+        "The fixed draft has Why, What, Theory, Done when, Signal, Start here, Pivot and Ambition"
+      ]
     }
   ]
 }

@@ -86,6 +86,7 @@ const INPUTS = [
   { tool_name: "Write", tool_input: { file_path: "sub/sample.ts", content: "export const sample = 1;\n" } },
   { tool_name: "Edit", tool_input: { file_path: "../sample.test.ts", old_string: "a", new_string: "b" } },
   { tool_name: "mcp__drive__update_document", tool_input: { documentId: "sample" } },
+  { tool_name: "mcp__slack__send_message", tool_input: { channel_id: "C0ENG", message: "The build is green." } },
   { tool_name: "mcp__atlassian__createJiraIssue", tool_input: { projectKey: "PROJ" } },
 ];
 

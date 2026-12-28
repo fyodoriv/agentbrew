@@ -291,5 +291,8 @@ retro and final report so the evaluator can see what closes the item.
 - Guard refusal — `run-goal: task https://github.com/example/project/issues/42, write failed: push denied by guard`
 - Explicit rule — `run-goal: task https://github.com/example/project/issues/42, write not attempted: owner forbids source edits`
 
+In a `TASKS.md` repo, cite `task TASKS.md#<id>`: see
+[a repo rule limits retro writes](retro.md#a-repo-rule-limits-retro-writes).
+
 A bare task ID does not suffice. If filing is also forbidden, report that
 constraint and the action needed from the owner. Never invent an issue.

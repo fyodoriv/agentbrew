@@ -206,6 +206,25 @@ describe("fix", () => {
     expect(maybeWorkMachinePickup).toHaveBeenCalledWith(state);
   });
 
+  it("leaves a kept command out of the repair log and reports the merge", async () => {
+    const kept = {
+      agent: "agentbrew",
+      type: "commands-merge",
+      detail: "kept commands/example.md needs a merge",
+    } as const;
+    mockLoadState.mockReturnValue(makeState());
+    mockCollectDrift.mockReturnValueOnce([kept]);
+    mockCheckCommandsDrift.mockReturnValueOnce([kept]);
+
+    await fix();
+
+    expect(mockSaveRepairLog).toHaveBeenCalledWith([]);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(kept.detail));
+    const output = vi.mocked(console.log).mock.calls.flat().join(" ");
+    expect(output).not.toMatch(/Fixed |All drift resolved|sync --only commands/);
+    expect(process.exitCode).toBe(1);
+  });
+
   it("fails the scheduler exit when a repairable native command remains", async () => {
     const previousExit = process.exitCode;
     try {

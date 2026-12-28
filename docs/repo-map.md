@@ -37,6 +37,13 @@ agentbrew/
 
 ## Data Flow
 
+When [local delivery history](observability.md#local-delivery-history) is enabled,
+`src/sync-runner.ts` and `src/update.ts` share the rule, hook and skill
+engines in `src/sync/delivery-engines.ts`. The recorder in
+`src/measure/delivery-sync.ts` compares content hashes and appends changes
+to the private history. `src/measure/delivery-pr.ts` imports merged PR facts.
+`src/measure/delivery.ts` joins both by UTC week without using the event log.
+
 `agentbrew sync --dry-run` previews each module without creating files or
 folders. Command discovery skips a missing canonical folder and reads the
 other sources. Only a real sync refreshes the canonical command mirrors.
@@ -96,14 +103,26 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       managedMcpServers and honor `--no-prune`.
 Agentfile rules                  →  agentfile-apply.ts           →  Merge and cleanup use the same whole-rule check in
                                                                       rules-hygiene.ts. Only the first copy ships.
-                                                                      After a change, replay unchanged Agentfiles in block
-                                                                      order. Skip missing sources and hand-edited blocks.
+                                                                      Replay unchanged Agentfiles in block order only when
+                                                                      a merge or cleanup changes the shared rules. A sync
+                                                                      with no such change skips replay. Skip missing sources
+                                                                      and hand-edited blocks.
+                                                                      If a handwritten copy hides a managed rule, deleting
+                                                                      that copy restores the rule on the next replay while
+                                                                      its unchanged source still declares it. Older versions
+                                                                      kept the old hash when they hid a rule. Replay treats
+                                                                      that like a block you deleted yourself. To restore it,
+                                                                      remove the handwritten copy and run `agentbrew sync`
+                                                                      in the repo that declares the rule. To drop a rule
+                                                                      for good, remove it from each source Agentfile or
+                                                                      referenced rules file and sync those sources.
 shared-rules.md                  →  rules-sync.ts                →  Managed section written by agentbrew. Agents in
                                                                       `HEADED_RULE_AGENTS` (native-rules.ts) get a heading.
                                                                       Status checks the same writer.
 ~/.config/agentbrew/commands/    →  command-sync.ts              →  Source text written by agentbrew, through each
                                                                       agent's transform
 installed skills + opt-in dirs  →  skills-sync.ts               →  ~/.*/skills/* (symlinks — agents with readsFrom are skipped)
+install <name> --refresh        →  skills/targeted-refresh.ts  →  verified staged directory exchange (no sync)
                                  →  repair.ts                    →  Failed skill destinations in the repair summary
 ~/.config/agentbrew/agents/      →  agents-sync.ts               →  ~/.claude/agents/*.md, ~/.codex/agents/*.md, etc.
 templates/AGENTS.md              →  instructions-sync.ts         →  ~/.claude/CLAUDE.md, ~/.augment/guidelines.md, etc.
@@ -157,6 +176,10 @@ See [the native starter](hook-protocol.md#native-entry-point) for cache and
 startup behavior. To disable this for an entry, remove `lazyBin` and sync.
 
 ### Deterministic hooks
+
+`hooks/manifest.ts` keeps [deploy-only hooks](hook-protocol.md#machine-hook-overlay)
+in the script list for deployment and pruning. It excludes them from the
+managed hooks that `hooks-sync.ts` writes to agents.
 
 Before deployment, `hooks-sync.ts` calls `hooks/stale-runtime.ts` to compare
 a standalone runtime's hook IDs and script contents with a local checkout.
@@ -279,6 +302,10 @@ this server so the native limits apply. If `mcpm_memory` is disabled or has
 tool restrictions, sync keeps the wrapper. Sync removes a duplicate native
 `memory` entry when its settings match agentbrew's. Sync keeps customized
 native entries and warns.
+
+Command sync and drift checks share the list of sources allowed to write
+command copies. A changed or untracked copy that differs from its winning
+source appears as `commands-merge`. Repair leaves it for the owner.
 
 The `orca-bundled` catalog source delegates to the local Orca CLI through
 `src/catalog/orca-skills.ts`. Orca owns those skill folders and links.

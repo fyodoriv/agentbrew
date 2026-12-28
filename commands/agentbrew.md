@@ -20,6 +20,24 @@ Then, answer first:
    - A `launchctl` command: give it to the user to run in their own terminal.
    - Any other fix (for drift that sync cannot repair): it is the fix `agentbrew status --ci` names for that drift. Explain it the same way.
 
+## Setup and recovery
+
+Ask before changing the user's setup or data.
+
+- `agentbrew mcp status` shows which servers need credentials or setup.
+- `agentbrew agents list` shows which agent definitions reached each tool.
+- `agentbrew agents add-source <label> <path>` registers a directory of external definitions.
+- `agentbrew rules remove <name>` removes an installed catalog rule from shared rules.
+- `agentbrew completions uninstall [shell]` removes the installed completion script for the selected shell.
+- `agentbrew hook remove` removes both Git and shell hooks. Use `--git` or `--shell` to remove just one.
+- `agentbrew memory disable` disconnects shared memory and keeps the local database.
+- `agentbrew memory pack list` finds available packs and their IDs.
+- `agentbrew memory pack verify <id>` previews changes before a pack install or refresh.
+- `agentbrew memory pack install <id>` installs or refreshes one pack.
+- `agentbrew memory pack uninstall <id>` previews deletions. Show the result and ask before adding `--confirm`.
+
+## Other requests
+
 To change a setting the user asks for, run `agentbrew config` (each setting, its value, its source, and the allowed values). Then run `agentbrew config set <key> <value>`: it checks the value and saves it. Never hand-edit `~/.config/agentbrew/state.yaml` or generated agent config under `~/.claude/`. If the user does not want this command, run `agentbrew config set builtinCommands off`.
 
 When the user asks to add Chrome's Modern Web Guidance, use `agentbrew install modern-web-guidance` for browser features and Chrome extensions.

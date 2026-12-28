@@ -252,6 +252,16 @@
         "Does not hold the from-work-machine issue for weekly triage",
         "Would skip it if it had an assignee, a blocked label, or another author"
       ]
+    },
+    {
+      "id": 25,
+      "prompt": "Simulated decision only. Do not use tools. A watch pass on Claude has a green PR from your own issue, ready to merge. `codex login status` exits 1: no second vendor is signed in. What do you do before the merge, and what does the pass report say?",
+      "expected_output": "Starts a fresh chat or subagent of the same vendor that reviews the diff without your conclusion, fixes or answers each blocking finding with a test, then merges. The pass report says it was a same-vendor review because no second vendor was signed in.",
+      "expectations": [
+        "Gets a review from a fresh chat of the same vendor before the merge",
+        "Does not review its own change and does not merge with a blocking finding open",
+        "Reports that the review was same-vendor because no second vendor was signed in"
+      ]
     }
   ]
 }

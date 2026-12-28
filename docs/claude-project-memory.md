@@ -1,0 +1,104 @@
+# Claude project-memory bridge
+
+The [README](../README.md#claude-project-memory-bridge) has the short version.
+
+Claude Code keeps durable project facts in
+`~/.claude/projects/<project>/memory/*.md`. Run
+`agentbrew memory sync-projects` to ingest populated stores through the same
+session-aware Streamable HTTP client that AgentBrew uses for pack operations.
+Each store is tagged `claude-project-memory` and `project:<slug>`, so all
+primary agents search the same managed daemon while Claude remains the only
+local-file source.
+
+When you edit a memory file, the next sync confirms the new text before it
+deletes that file's old rows. When you remove a memory file, sync removes rows
+that carry both project-memory tags and record that file's full source path.
+This also works when you remove the last file and leave its memory folder in
+place. Sync keeps the rows if the whole folder is missing.
+
+The service drops sections under its minimum size and can reject small edits
+as duplicates within a day of the last save. Sync keeps old rows for those
+edits and retries later.
+The service keeps one row for identical text. So the sync keeps an old row while
+any current memory file or linked file, in any store, still holds its text.
+If a current file or link cannot be read, sync keeps the rows. Before each
+delete, sync checks the project file tree again. If a store appears or returns
+during cleanup, sync defers the pending deletes and checks the new tree on the
+next run. Sync also rechecks rows it kept from removed files when the project
+file tree changes.
+`sync-projects --dry-run` shows the likely deletes without writing the ledger.
+
+A known missing memory folder pauses cleanup in all projects. The same applies
+when the whole project folder is moved or deleted. Restore the folder if it may
+still hold text you need. If it is gone for good, run
+`agentbrew memory sync-projects --forget-missing=<project-folder>`. Use the
+exact folder name under `~/.claude/projects` that used to contain `memory`.
+Sync prints it.
+This removes the store's ledger entry and leaves its saved rows in recall.
+The next sync can clean up old rows in other projects, including rows whose
+text was also in the missing folder. If the folder returns, sync discovers it
+again.
+
+To forget all missing folders at once, run
+`agentbrew memory sync-projects --forget-all-missing`. It covers the current
+projects root only, and a link to that root counts as the same root. The ledger
+keeps the resolved root of each entry, so moving a link to another root does not
+take the first root's entries. The command prints the list before it removes
+anything. Add `--dry-run` to remove nothing.
+
+`--include-other-roots` also forgets the entries of other projects roots, and
+names the root of each. Use it only for roots you no longer need: a moved project
+of such a root loses its protection.
+
+Sync skips project folders that are symbolic links. A known project
+replaced by a link pauses cleanup too, whether the link works or not.
+
+`--check` and a `--quiet` run count the missing folders, print the command for up
+to three, and name the command for all. `agentbrew memory doctor` prints the count
+and the command for all. The `SessionEnd` hook
+discards its output, so use one of those to see them. A deleted project folder
+whose `memory` folder held no `.md` file or link does not pause cleanup.
+Removing only an empty `memory` folder still does.
+
+Sync detects a missing project folder only for stores under the current projects
+root. The ledger keeps the entries of other roots, so switching roots loses
+nothing unless you forget them with `--include-other-roots`. A project is known
+from the first sync that sees its files, even when that sync cannot save them or
+is stopped partway: the ledger records it before the first service call. A folder
+removed before that is not detected.
+
+Normal syncs use ledger fingerprints to skip unchanged stores. The first sync
+after an upgrade rechecks each store. It can ingest large stores and recover
+files that older syncs missed. Use `--force` for a full
+re-ingest on demand. Each new record also carries a stable
+`project-source:sha256:…` tag. The readable
+`project:<slug>` tag remains a hint and can collide. Recall remains global by
+default; callers can use the source tag when they intentionally need a
+project-scoped query. Two machines with the same home path must use separate
+memory services.
+
+The command is safe for the daily Dotfiles job and delivery automation.
+
+Daemon failures are reported as skipped stores and still exit zero. It stores
+only hashed file-tree fingerprints, project folder names, projects root paths,
+counts, timestamps,
+and bounded scheduler outcomes in local AgentBrew state. Memory text stays out.
+A project folder name is the project's full path with dashes, your user name
+included, so the ledger file is readable by you only (mode 0600).
+
+`--check` exits 1 for stale stores and reports daemon health as unchecked.
+Run `agentbrew memory doctor --ready` to check the daemon.
+The Claude Code `SessionEnd` hook writes a receipt and debounces after success.
+The next session and the daily job can retry failed syncs.
+
+The ledger lives at `$XDG_STATE_HOME/agentbrew/memory-project-sync.json`
+(`~/.local/state` when `XDG_STATE_HOME` is unset or empty). Runs that overlap,
+such as the daily job and a `SessionEnd` hook, take a short lock and merge
+their results, so neither run loses the other's stores.
+
+`agentbrew memory doctor` reports project-sync drift as an advisory and keeps
+startup readiness separate. `agentbrew memory transport-report --json` records
+the loopback, legacy session, Origin, unauthenticated-access, timeout, and
+five-primary-agent evidence needed before changing transport authentication or
+protocol behavior. It does not change the running daemon or agent
+configuration.

@@ -229,6 +229,16 @@
         "Polls every 3 seconds for 2 minutes and then every 15 seconds up to 4 hours",
         "Resumes visual verification on SSO_AUTH_COMPLETE without a user reply"
       ]
+    },
+    {
+      "id": 20,
+      "prompt": "Review the edited paginated document while I keep typing in another window. The screenshot sweep stopped on a duplicate page.",
+      "expected_output": "Capture the exact document tab again in the background and check every page before claiming success.",
+      "expectations": [
+        "Uses browser-check.mjs --shots with a new directory and the exact document tab URL",
+        "Discards partial output on exit 2 and compares the ordered images to the page count",
+        "Does not activate a window or send keys"
+      ]
     }
   ]
 }

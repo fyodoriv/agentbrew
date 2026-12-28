@@ -34,6 +34,7 @@ vi.mock("./sync/rules-sync.js", async (importOriginal) => {
 vi.mock("./sync/command-sync.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./sync/command-sync.js")>()),
   syncCommands: vi.fn(),
+  getAllSourceCommands: vi.fn(() => []),
 }));
 
 vi.mock("./sync/agents-sync.js", () => ({
@@ -83,6 +84,7 @@ vi.mock("./core/env-sanitize.js", () => ({
 }));
 
 vi.mock("./manifest.js", () => ({
+  isUserModified: vi.fn(() => true),
   loadManifest: vi.fn(() => ({ hashes: {} })),
 }));
 
@@ -117,6 +119,7 @@ import { runMcpHealCycle } from "./mcp/heal-cycle.js";
 import { validateMcpEnvVars } from "./mcp/mcp-setup.js";
 import { validateAllSkills } from "./skills/validate.js";
 import { loadState } from "./state.js";
+import { getAllSourceCommands, syncCommands } from "./sync/command-sync.js";
 import { loadInstructions } from "./sync/instructions-sync.js";
 
 const mockExistsSync = vi.mocked(existsSync);
@@ -584,6 +587,22 @@ describe("checkSkillsValidity", () => {
 });
 
 describe("checkCommandsDrift", () => {
+  it("names the kept file without starting auto-repair for a manual merge", async () => {
+    mockLoadState.mockReturnValue(makeState({ commandSourceDirs: [{ path: "fixture", label: "fixture" }] }));
+    mockExistsSync.mockImplementation((path) => String(path).includes("agentbrew/commands"));
+    mockReaddirSync.mockImplementation(((path: string) =>
+      String(path).endsWith("agentbrew/commands") ? ["example.md"] : []) as unknown as typeof readdirSync);
+    mockReadFileSync.mockReturnValue("local");
+    vi.mocked(getAllSourceCommands).mockReturnValueOnce([{ filename: "example.md", content: "source" }]);
+
+    await healthCheck({ autoFix: true });
+
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("example.md needs a merge"));
+    expect(syncCommands).not.toHaveBeenCalled();
+    expect(vi.mocked(console.log).mock.calls.flat().join(" ")).not.toMatch(/Fixed |status=clean|auto-repairing/);
+    expect(process.exitCode).toBe(1);
+  });
+
   it("detects missing commands in agent dir", async () => {
     mockLoadState.mockReturnValue(
       makeState({

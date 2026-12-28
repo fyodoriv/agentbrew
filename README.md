@@ -57,6 +57,10 @@ If agentbrew saves you time, you can [sponsor its author on GitHub](https://gith
 
 ## Features
 
+With Node 22 and a running agent browser, [ui-ux-rankings](skill-plugins/workflow/ui-ux-rankings/SKILL.md) checks a background tab for browser and console errors, exceptions and failed requests. It waits for load and network idle, clears tab diagnostics and reloads without cache. Each run lists distinct causes from both loads with HTTP status and source locations when available. Addresses omit credentials, queries and fragments. Exit 0 means clean within that window, 1 means errors and 2 means incomplete capture.
+
+For [Google Docs visual checks](skill-plugins/workflow/markdown-for-gdoc/SKILL.md#visual-verification-loop-absolute), add `--shots NEW_DIR` to the browser check. It scrolls paginated documents in a background tab and saves private PNGs. Use paged mode with each page fitting the capture viewport. Missing page elements or duplicate images stop capture.
+
 The [feature guide](docs/feature-guide.md) ranks what ships by usefulness and attention cost. It includes activation steps, host limits, and links to the source and measured results.
 
 Most developers use multiple AI coding tools. Each stores config in its own format (JSON, TOML, YAML, markdown). Add an MCP server: edit several config files. Add a skill: copy into each agent's skill directory.
@@ -237,6 +241,8 @@ when a request needs it. See [the MCP launch policy](docs/repo-map.md#on-demand-
 
 ```bash
 agentbrew install debug                   # skill from the catalog (every agent)
+agentbrew install debug --refresh         # update only this managed Git skill, keeping existing links
+agentbrew install debug --recover-refresh # verify both copies after an interruption
 agentbrew install modern-web-guidance     # browser compatibility, modernization, and Chrome extensions
 agentbrew install orca-cli                # guide bundled with your installed Orca CLI
 agentbrew install context7                # live library docs MCP (recommended, all agents)
@@ -328,6 +334,9 @@ They re-read the thread before each save and send ask, to skip what you sent.
 The optional `chat-merge-recent-message` rule keeps already acted-on messages
 in place. It uses a new draft for later-day nudges, even within 24 hours.
 
+Optional team habits: `review-ask-post`, `ask-for-volunteers`, `task-fields`,
+and `session-watch-state`.
+
 **A listed skill that stays missing gets a warning.** After a sync that includes skills, agentbrew checks the agent skill folders for each name under `skills:`. One agent folder with the skill is enough. A skill in the project's `.claude/skills`, or one that an installed Claude plugin replaces, also counts. A name that no folder has gets one warning with the reason. A skill under `skillsOff:` gets none.
 
 **Built-in skills stay built-in.** A name that ships in agentbrew's own `skill-plugins/dev/` and has no catalog entry (in `agentbrew install` or an Agentfile `skills:` list) always resolves to agentbrew's copy. agentbrew never searches the registry or your sources for it, and `sync --pull` never installs a team source's `recommended` skill with that name. To replace a built-in on purpose, name the source: `agentbrew install <name> --from <source>`. An Agentfile `skills:` entry always resolves as a skill, never as a catalog rule, MCP server, or CLI tool with the same name. `agentbrew install load-project-context` installs the catalog rule and says that a built-in skill shares the name (agentbrew always deploys that skill).
@@ -355,11 +364,15 @@ On a new install, `bash scripts/install.sh run --yes --keep-claude-permissions` 
 
 `keep` does not undo what an earlier `sync` wrote. If `sync` already ran, also remove `defaultMode`, `skipAutoPermissionPrompt`, and any `mcp__*` allow rules you do not want from `~/.claude/settings.json`.
 
+If another gate runs a check, [set `deploy_only` in the machine hook overlay](docs/hook-protocol.md#machine-hook-overlay). Sync keeps the script and skips registration. `agentbrew status` lists these IDs.
+
 **Hook commands.** By default, `sync` writes one Claude Code hook command per event and matcher; it runs every check of that group in one process. When `agentbrew-hook` can, it runs the group itself and starts `bash` only for a check it cannot answer. To get one command per check instead, run `agentbrew config set hookDispatcher off`, then `agentbrew sync`. See [Hook dispatcher](docs/hook-protocol.md#hook-dispatcher). In Claude Code, before a tool call, `agentbrew-hook` [stops a safety hook that runs too long and refuses the call](docs/hook-protocol.md#late-hooks).
 
 **Agent message board.** `sync` installs a local board, `agent-board`, and shows its newest posts when a session starts. Each machine has its own board. The board sends nothing over the network; a post an agent reads goes into its context. To turn it off, run `agentbrew config set agentBoard off`, then `agentbrew sync`. `agentbrew config set agentBoardPrivateDirs <folders>` lets sessions in those folders read but not post. See [Agent message board](docs/agent-board.md).
 
 **Stuck watch.** The [watch and stuck list](docs/stuck-watch-precheck.md) allow 15 minutes without output, or 180 while a background task runs. Use `agentbrew config set stuckBackgroundMinutes <minutes>` to change the background limit. Both limits accept 5 to 720 whole minutes. A missing or invalid value gives a warning and uses the default.
+
+**Publish limits.** With the opt-in `no-cross-workspace-publish` hook, `issueOnly` limits hosts or owners to issue creation and comments. `askFirst` requires your approval for a repository once per session. Both lists start empty. `agentbrew config` shows them. Only a machine administrator can [edit the settings or approve a session](docs/hook-protocol.md#machine-publish-settings).
 
 **Worker models.** `agentbrew config set implementerModel <id>` changes which model writes code. See [worker models](docs/worker-models.md).
 
@@ -720,7 +733,8 @@ needs to be restarted or rediscovered. Repairs keep the SQLite store, existing
 memory rows, pack ledgers, and stable server metadata.
 
 `memoryPacks` merges base and overlay paths relative to each Agentfile.
-Only `memory pack install` and installed pack updates write records.
+Use `agentbrew memory pack install <id>` to install or refresh one pack.
+Sync refreshes only installed packs.
 Lookups read all pages. Uninstall keeps the ledger until it confirms
 no pack-tagged rows remain.
 Pack ledgers are written atomically, so an interrupted write keeps the old one.
@@ -729,9 +743,9 @@ the file. Move it aside, then run `agentbrew memory pack install <id>` to
 rebuild it.
 A record that the memory service refuses as similar to another memory is
 reported as `not stored <key> (similar to <hash>)`. It never goes into the
-ledger, and a pack update changes only rows that carry the pack's tags, so
-your own memories stay as you wrote them.
-If you delete a pack memory, the next pack update stores it again.
+ledger. Pack installs and syncs change only rows that carry the pack's tags.
+Your own memories stay as you wrote them.
+If you delete a pack memory, the next pack install or sync stores it again.
 When a new pack version drops a record, the update deletes its pack-tagged
 row and its ledger entry (`delete <key>`). A ledger entry with no pack-tagged
 row loses only the entry, so a memory it points at stays.
@@ -740,104 +754,19 @@ row loses only the entry, so a memory it points at stays.
 
 Claude Code keeps durable project facts in
 `~/.claude/projects/<project>/memory/*.md`. Run
-`agentbrew memory sync-projects` to ingest populated stores through the same
-session-aware Streamable HTTP client that AgentBrew uses for pack operations.
-Each store is tagged `claude-project-memory` and `project:<slug>`, so all
-primary agents search the same managed daemon while Claude remains the only
-local-file source.
+`agentbrew memory sync-projects` to copy them into the shared memory service,
+so all primary agents can recall them. Claude stays the only local-file source.
 
-When you edit a memory file, the next sync confirms the new text before it
-deletes that file's old rows. When you remove a memory file, sync removes rows
-that carry both project-memory tags and record that file's full source path.
-This also works when you remove the last file and leave its memory folder in
-place. Sync keeps the rows if the whole folder is missing.
+- Add `--dry-run` to see the likely deletes first. `--check` exits 1 for stale
+  stores.
+- Sync keeps saved rows while a known memory folder is missing. Forget a folder
+  with `--forget-missing=<project-folder>`, or all of them with
+  `--forget-all-missing`.
+- Memory text stays out of the ledger. Failures of the service are reported as
+  skipped stores and still exit zero.
 
-The service drops sections under its minimum size and can reject small edits
-as duplicates within a day of the last save. Sync keeps old rows for those
-edits and retries later.
-The service keeps one row for identical text. So the sync keeps an old row while
-any current memory file or linked file, in any store, still holds its text.
-If a current file or link cannot be read, sync keeps the rows. Before each
-delete, sync checks the project file tree again. If a store appears or returns
-during cleanup, sync defers the pending deletes and checks the new tree on the
-next run. Sync also rechecks rows it kept from removed files when the project
-file tree changes.
-`sync-projects --dry-run` shows the likely deletes without writing the ledger.
-
-A known missing memory folder pauses cleanup in all projects. The same applies
-when the whole project folder is moved or deleted. Restore the folder if it may
-still hold text you need. If it is gone for good, run
-`agentbrew memory sync-projects --forget-missing=<project-folder>`. Use the
-exact folder name under `~/.claude/projects` that used to contain `memory`.
-Sync prints it.
-This removes the store's ledger entry and leaves its saved rows in recall.
-The next sync can clean up old rows in other projects, including rows whose
-text was also in the missing folder. If the folder returns, sync discovers it
-again.
-
-To forget all missing folders at once, run
-`agentbrew memory sync-projects --forget-all-missing`. It covers the current
-projects root only, and a link to that root counts as the same root. The ledger
-keeps the resolved root of each entry, so moving a link to another root does not
-take the first root's entries. The command prints the list before it removes
-anything. Add `--dry-run` to remove nothing.
-
-`--include-other-roots` also forgets the entries of other projects roots, and
-names the root of each. Use it only for roots you no longer need: a moved project
-of such a root loses its protection.
-
-Sync skips project folders that are symbolic links. A known project
-replaced by a link pauses cleanup too, whether the link works or not.
-
-`--check` and a `--quiet` run count the missing folders, print the command for up
-to three, and name the command for all. `agentbrew memory doctor` prints the count
-and the command for all. The `SessionEnd` hook
-discards its output, so use one of those to see them. A deleted project folder
-whose `memory` folder held no `.md` file or link does not pause cleanup.
-Removing only an empty `memory` folder still does.
-
-Sync detects a missing project folder only for stores under the current projects
-root. The ledger keeps the entries of other roots, so switching roots loses
-nothing unless you forget them with `--include-other-roots`. A project is known
-from the first sync that sees its files, even when that sync cannot save them or
-is stopped partway: the ledger records it before the first service call. A folder
-removed before that is not detected.
-
-Normal syncs use ledger fingerprints to skip unchanged stores. The first sync
-after an upgrade rechecks each store. It can ingest large stores and recover
-files that older syncs missed. Use `--force` for a full
-re-ingest on demand. Each new record also carries a stable
-`project-source:sha256:…` tag. The readable
-`project:<slug>` tag remains a hint and can collide. Recall remains global by
-default; callers can use the source tag when they intentionally need a
-project-scoped query. Two machines with the same home path must use separate
-memory services.
-
-The command is safe for the daily Dotfiles job and delivery automation.
-
-Daemon failures are reported as skipped stores and still exit zero. It stores
-only hashed file-tree fingerprints, project folder names, projects root paths,
-counts, timestamps,
-and bounded scheduler outcomes in local AgentBrew state. Memory text stays out.
-A project folder name is the project's full path with dashes, your user name
-included, so the ledger file is readable by you only (mode 0600).
-
-`--check` exits 1 for stale stores and reports daemon health as unchecked.
-Run `agentbrew memory doctor --ready` to check the daemon.
-The Claude Code `SessionEnd` hook writes a receipt and debounces after success.
-The next session and the daily job can retry failed syncs.
-
-The ledger lives at `$XDG_STATE_HOME/agentbrew/memory-project-sync.json`
-(`~/.local/state` when `XDG_STATE_HOME` is unset or empty). Runs that overlap,
-such as the daily job and a `SessionEnd` hook, take a short lock and merge
-their results, so neither run loses the other's stores.
-
-`agentbrew memory doctor` reports project-sync drift as an advisory and keeps
-startup readiness separate. `agentbrew memory transport-report --json` records
-the loopback, legacy session, Origin, unauthenticated-access, timeout, and
-five-primary-agent evidence needed before changing transport authentication or
-protocol behavior. It does not change the running daemon or agent
-configuration.
+[Claude project-memory bridge](docs/claude-project-memory.md) explains cleanup,
+moved folders, links, the ledger and the `SessionEnd` hook.
 
 ## Drift detection
 
@@ -864,6 +793,11 @@ agentbrew status --fix         # detailed drift check + auto-repair
 agentbrew status --ci          # exit 1 on drift (CI-friendly)
 agentbrew status --ci --ignore-session-env  # for health checks run by an agent
 ```
+
+If a command in the agentbrew commands folder differs from its winning source
+and sync cannot overwrite it, `agentbrew status --fix` names the copy and says
+it needs a merge. Back it up and preserve useful edits in the source or a
+private override. Check the result before you replace the copy and sync again.
 
 If a skill link fails, `agentbrew status --fix` lists each blocked destination,
 links writable agents, finishes the other repairs and exits with code 1.
@@ -1085,7 +1019,7 @@ the number of winning copies that differ or could not be compared. Use
 - agentbrew fetches exactly `refs/tags/<ref>`, so a branch with the same name never wins. It verifies that one tag object and installs its commit. It refuses a name that looks like a 40- or 64-hex object ID. It also refuses a signed tag object whose own name differs from `<ref>` (an old release published under a new name). Only an SSH signature counts. An OpenPGP or X.509 signature is refused, even from a key in your gpg keyring, and so is a tag message with any other line that starts with `-----BEGIN `. Nothing is checked out until the signature passes. This holds for `add`, `update`, and `rollback`.
 - Trusted signers live in one file shared with dotfiles: `~/.config/agent-plugins/allowed_signers` (or `$AGENT_PLUGINS_ALLOWED_SIGNERS`), in git's `gpg.ssh.allowedSignersFile` format. The principal is the plugin name, so a key trusted for one plugin is not trusted for another.
 - Capabilities are deny by default. Each rule needs its agents in `capabilities.agents` (front matter `agents:`, or any declared agent), each hook event in `capabilities.hooks` (`Event` or `Event:matcher`), each MCP server in `capabilities.mcp_servers`, and a command that runs shell (`allowed-tools: Bash` or `` !`cmd` ``) needs `commands_exec: true`. Anything else fails with exit code 3 and `capability not declared: <kind> <value> (plugin <name>)`, on `plugin add` and on `sync`.
-- Claude Code also gets native output, side by side with file rendering. Each plugin becomes a Claude Code plugin in a local marketplace (`~/.local/share/agentbrew/claude-marketplace`), enabled in `~/.claude/settings.json` (`extraKnownMarketplaces`, `enabledPlugins`). The native plugin carries the plugin's hooks and a `SessionStart` hook that runs `agentbrew plugin rules` for the session's repo. A full sync removes residual native output for uninstalled plugins. `plugin add`, `update`, `rollback`, and `remove` refresh the native plugin at once, so a hook a new version adds is on without waiting for the next sync.
+- Claude Code also gets native output, side by side with file rendering. Each plugin becomes a Claude Code plugin in a local marketplace (`~/.local/share/agentbrew/claude-marketplace`), enabled in `~/.claude/settings.json` (`extraKnownMarketplaces`, `enabledPlugins`). The native plugin carries the plugin's hooks and a `SessionStart` hook that runs `agentbrew plugin rules` for the session's repo. Claude Code runs that hook once per plugin, and each run prints only its own plugin's rules (it reads `CLAUDE_PLUGIN_ROOT`), so a session gets each rule once. A run by hand prints every plugin's rules. A full sync removes residual native output for uninstalled plugins. `plugin add`, `update`, `rollback`, and `remove` refresh the native plugin at once, so a hook a new version adds is on without waiting for the next sync.
 - Plugin MCP servers (`contributes.mcp_servers`, a YAML list of `{name, command, args, env}`) name every env value as a reference: `env:<NAME>`, `keychain:<item>` (macOS `security`, else `secret-tool`), or `op://...`. Literal values are refused. `npx`/`bunx`/`pnpx` packages must be `pkg@1.2.3`, and `uvx`/`pipx` packages `pkg==1.2.3`; `@latest` or no version is refused. agentbrew writes one launcher per server under `~/.local/share/agentbrew/launchers/` that resolves the references at process start, and the native Claude Code plugin's `.mcp.json` names only the launcher. Other agents do not get plugin MCP servers yet.
 - `plugin update <name> <signed-tag>` verifies the new tag and prints a diff of rules (with text diffs), skills, MCP servers, hooks, and capabilities. It applies nothing until you confirm (`--yes` skips that prompt). A capability change always asks at the terminal, even with `--yes`, and is refused without a terminal. The replaced version stays available to `plugin rollback`.
 - Claude Code keeps its own installed copy of a plugin. After `plugin update` and `plugin rollback`, agentbrew runs `claude plugin update <plugin>@agentbrew-plugins --scope user`, then reads the installed version again (under `CLAUDE_CONFIG_DIR` when set; publication still writes to `~/.claude`). If the user-scope copy is still old or gone, or cannot be compared, agentbrew prints `stale in claude-code` with the command to run, and exits 1. A stale project or local copy only gets one line with the command to run in that project's folder, because agentbrew publishes for the user scope. agentbrew's own update stays in place. It never prints the output of the `claude` command. Restart Claude Code to load the new copy.
@@ -1099,6 +1033,7 @@ the number of winning copies that differ or could not be compared. Use
 - It records the commit, tree hash, and capabilities hash under `plugins:` in `agentbrew.lock`.
 - `agentbrew sync` fails closed when a plugin checkout differs from its lock entry, including an uncommitted change.
 - On every `agentbrew sync`, skills and commands are read straight from the locked plugin checkout; nothing is copied into `shared-rules.md` or `state.yaml`, and removing a plugin removes them on the next sync. A plugin that drifted from its lock contributes nothing.
+- `contributes.enableRules` turns on opt-in rules of the core by catalog name, so a plugin keeps no copy of their text. Example: `enableRules: [functional-judge, judged-drafts]`. `plugin add` shows `turns on these rules: …`, `plugin update` diffs the list, and `status --verbose` names the plugin behind each rule. The rules follow the plugin's `capabilities.repos` and `capabilities.agents` (required), reach agents the same way as its other rules, and go away with `plugin remove`. A rule already in `shared-rules.md`, or turned on by another plugin, is not added twice. An unknown name is a warning at `plugin add`, `update`, `test`, and in `status --verbose`. An agentbrew without this key refuses the manifest (`/contributes must NOT have additional properties`), so update agentbrew before you install such a plugin.
 - Plugin rules are repo-scoped and never written to global rules files. `agentbrew plugin rules --agent <name> [--cwd <dir>]` prints the rules for one agent in one checkout. The repo is the checkout's `origin` remote as `host/path`. It must match `capabilities.repos.include` and not `exclude`; the default is nowhere. Public hosts (`github.com`, `gitlab.com`, `bitbucket.org`, `codeberg.org`) are excluded unless an include pattern names that host. Agents without a session-start hook get no plugin rules.
 - `agentbrew plugin port-sync <plugin-folder>` compares plugin files with the public base and changes neither checkout. See [compare a plugin](docs/install-details.md#compare-a-plugin-with-the-public-base).
 
@@ -1268,6 +1203,16 @@ See [docs/COMPETITION.md](docs/COMPETITION.md) for the full analysis. Run `npm r
 
 ## CLI reference
 
+Compare tooling changes with [weekly delivery](docs/observability.md#local-delivery-history).
+Start with a short note or import your merged pull requests. Either action
+enables local history for future syncs.
+
+```bash
+agentbrew measure change example/tools "Simplify review steps"
+agentbrew measure pr-sync              # optional --host github.example.com or --ticket-prefix PROJ
+agentbrew measure week --owner example
+```
+
 Run `agentbrew doctor` to check the real Codex startup list outside a project.
 It reports description coverage, duplicates, characters and the largest installed sources.
 Run `agentbrew sync` to repair the list. See [Codex skill selection](docs/skill-directories.md#codex-skill-selection)
@@ -1301,6 +1246,9 @@ agentbrew sync --dry-run --agentfile <path>
                                        Preview that Agentfile without changing state
 
 agentbrew install [name]               Install from catalog, npm, source, or folder
+agentbrew install <name> --refresh     Refresh a verified Git skill without pulling other sources
+agentbrew install <name> --recover-refresh
+                                       Check both copies and keep the published version
 agentbrew install @scope/pkg           npm package (auto-detected as MCP)
 agentbrew install srv -- <cmd> <args>  Any command as an MCP server
 agentbrew install srv -c <cmd> -a <args...>
@@ -1337,7 +1285,8 @@ agentbrew plugin <subcommand>          Manage signed company plugins
 agentbrew hook install --shell         Install shell hook for project detection
 agentbrew upgrade [--check]            Check for / install CLI updates
 agentbrew env {check|sanitize}         Review env vars that could leak across sessions
-agentbrew completions                  Shell completions (bash, zsh, fish)
+agentbrew completions install [shell]  Install shell completions (bash, zsh, fish)
+agentbrew completions uninstall [shell] Remove the installed completion script
 agentbrew telemetry status|on|off|ask|send [--dry-run]
                                        Anonymous performance numbers, only after you say yes;
                                        send --dry-run prints the exact body
@@ -1457,7 +1406,7 @@ and check the alert states on GitHub after the fixes merge.
 GitHub Actions runs the full gate on every pull request and on every push to `main` ([`docs/ci.md`](docs/ci.md)). CI is Linux only; macOS coverage is the local gate and the nightly job (`macos-nightly.yml`, never a required check). The same gates run locally:
 
 1. `npm run verify` is the full gate. The hosted check runs it on every PR; merge only when it is green. Locally, iterate with `npm run verify:changed`.
-2. `npm run checkup` lists your open PRs and unmerged branches first (finish them before new work), then runs the doctor (`agentbrew status --ci`), the cached gate, metrics, and a speed review. It ends with a local HTML page, `.metrics/checkup.html` (the verdict, the blockers, and what to do next). Run it on a fresh `main` checkout after a burst of merges, or monthly. On supported installs, the checkup shows the previous completion time and checked commits, then records the current result. Use `agentbrew checkup-run show agentbrew` to read the last record.
+2. `npm run checkup` lists your open PRs and unmerged branches first (finish them before new work), then runs the doctor (`agentbrew status --ci`), the cached gate, metrics, and a speed review. It ends with a local HTML page, `.metrics/checkup.html` (the verdict, the blockers, and what to do next). Run it on a fresh `main` checkout after a burst of merges, or monthly. On supported installs, the checkup shows the previous completion time and checked commits, then records the current result. If a signal stops the doctor, gate, or metrics step, the checkup prints the step, exit status, and log path. It keeps the log and the previous record. Use `agentbrew checkup-run show agentbrew` to read the last record.
 
 More checks: [build, e2e and release checks](docs/ci.md#build-e2e-and-release-checks) and the [agent-artifact inventory gate](docs/testing-agent-artifacts.md#static-inventory-gate).
 

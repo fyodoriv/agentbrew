@@ -982,6 +982,9 @@ async function loadAndDeployManifestHooks(
   // Returning [] here would read as "no hooks" and prune every deployed hook
   // and script (#1911), so the error goes to the sync error collector instead.
   const { managed, resolved } = loadManagedHooksFromManifest(repoRoot, deployDir, { requireCanonical: true });
+  resolved.overlayWarnings?.forEach((warning) => {
+    log.warn(warning);
+  });
   if (resolved.hooks.length > 0) {
     const sources = resolved.hooks.map((hook) => `${hook.id}=${resolveHookScriptSource(repoRoot, hook)}`);
     const warning = nativePinWarning(join(repoRoot, "hooks"), dryRun ? "preview" : "sync", sources);

@@ -37,6 +37,7 @@
       "properties": {
         "skills": { "$ref": "#/$defs/relPath" },
         "rules": { "$ref": "#/$defs/relPath" },
+        "enableRules": { "$ref": "#/$defs/names" },
         "agents": { "$ref": "#/$defs/relPath" },
         "commands": { "$ref": "#/$defs/relPath" },
         "hooks": { "$ref": "#/$defs/relPath" },

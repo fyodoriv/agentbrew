@@ -36,14 +36,7 @@ import {
   probeMemoryToolsList,
   waitForMemoryMcpHealthy,
 } from "../memory/mcp-client.js";
-import {
-  discoverPacks,
-  type PackReconcileResult,
-  reconcileAllInstalledPacks,
-  reconcileInstalledPack,
-  resolvePackDir,
-  uninstallPack,
-} from "../memory/pack-reconcile.js";
+import { discoverPacks, reconcileInstalledPack, resolvePackDir, uninstallPack } from "../memory/pack-reconcile.js";
 import { memoryMaintainMarkerPath, resolveMemoryBackupsDir, resolveMemoryDbPath } from "../memory/paths.js";
 import {
   checkProjectMemorySync,
@@ -775,17 +768,6 @@ export function registerMemoryCommands(program: Command): void {
       }
     });
 
-  memory
-    .command("stop-dashboard")
-    .description("Stop the memory dashboard")
-    .action(() => {
-      const result = invokeMemory(["stop-dashboard"]);
-      if (!result.ok) {
-        console.error(result.stderr || "stop-dashboard failed");
-        process.exitCode = 1;
-      }
-    });
-
   const pack = memory.command("pack").description("Memory pack install and reconciliation");
 
   pack
@@ -823,32 +805,6 @@ export function registerMemoryCommands(program: Command): void {
               ? `not stored ${action.key} (similar to ${action.similarTo})`
               : `${action.action} ${action.key}`,
           );
-        }
-      }
-    });
-
-  pack
-    .command("update [id]")
-    .description("Reconcile installed pack(s) against manifest fingerprint")
-    .option("--json", "Output as JSON")
-    .action(async (id: string | undefined, options: { json?: boolean }) => {
-      const client = createFetchMemoryMcpClient();
-      let results: PackReconcileResult[];
-      if (id) {
-        const packDir = resolvePackDir(id, defaultPackSearchPaths());
-        if (!packDir) {
-          console.error(`Pack not found: ${id}`);
-          process.exitCode = 1;
-          return;
-        }
-        results = [await reconcileInstalledPack(client, packDir)];
-      } else {
-        results = await reconcileAllInstalledPacks(client);
-      }
-      if (options.json) printJson({ results });
-      else {
-        for (const result of results) {
-          console.log(`${result.packId}: ${result.actions.map((a) => a.action).join(", ")}`);
         }
       }
     });

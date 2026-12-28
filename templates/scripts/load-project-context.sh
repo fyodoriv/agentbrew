@@ -4,6 +4,9 @@
 # skill (skill-plugins/dev/load-project-context/SKILL.md in agentbrew).
 #
 # Usage: load-project-context.sh [dir]    (default: the current directory)
+#        load-project-context.sh --declared-task-backend <dir>
+# The second form prints the backend that <dir> declares, or "none". Exit 2: the
+# declaration is wrong (stderr says why). Exit 3: no resolver is installed.
 #
 # `agentbrew sync` installs this file to ~/.config/agentbrew/scripts/ from
 # agentbrew's templates/scripts/. It keeps any copy it did not write.
@@ -16,6 +19,15 @@ MAX_ENTRIES=40
 ROOT_FILES="readme.md agents.md claude.md contributing.md vision.md architecture.md roadmap.md milestones.md user_stories.md competitors.md prd.md tasks.md recurring.md backlog.md deprecated.md install.md changelog.md"
 DOC_DIRS="user-stories competitors competition milestones architecture stories experiments plans rfcs adr"
 DOCS_FILE_PATTERNS="*vision* *architecture* *roadmap* *milestone* *strategy* *user-stor* *competitor* *overview* *goals* *objectives* *charter* *north-star* *prd* *design* *spec*"
+
+# Sync fills this with trusted absolute paths from the agentbrew installation.
+task_backend_resolver=()
+
+if [ "${1:-}" = --declared-task-backend ]; then
+  [ -n "${task_backend_resolver[0]:-}" ] || exit 3
+  repo=$(CDPATH='' cd -- "${2:?}" && pwd -P) || exit 3
+  exec /usr/bin/env -i "${task_backend_resolver[@]}" "$repo" --declared
+fi
 
 root=${1:-$PWD}
 if [ ! -d "$root" ]; then
@@ -122,8 +134,6 @@ if [ -n "$docs_dir" ]; then
   add_doc_dirs "$docs_dir/"
 fi
 
-# Sync fills this with trusted absolute paths from the agentbrew installation.
-task_backend_resolver=()
 resolved_backend=""
 if [ -n "${task_backend_resolver[0]:-}" ]; then
   git_root="$root"

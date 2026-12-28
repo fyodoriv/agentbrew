@@ -158,15 +158,10 @@ function readTasksConfig(repoPath: string): AgentfileTaskBackendConfig | undefin
 }
 
 /**
- * Resolve the task backend for a given repo path.
- * Reads from Agentfile.yaml (or .agents/tasks.config.yaml as fallback).
- * Returns the backend descriptor with default fallback to "tasks-md".
- * Throws when both files declare different backends: a repo has one task source.
- *
- * @param repoPath - Path to the repository root.
- * @returns Task backend descriptor.
+ * Read the backend that a repo declares. Returns undefined when it declares none.
+ * Throws on an invalid value, or when the two files declare different backends.
  */
-export function resolveTaskBackend(repoPath: string): TaskBackendDescriptor {
+export function declaredTaskBackend(repoPath: string): TaskBackendDescriptor | undefined {
   const agentfileConfig = readAgentfileConfig(repoPath);
   const fromAgentfile = agentfileConfig ? processConfig(agentfileConfig) : undefined;
   const tasksConfig = readTasksConfig(repoPath);
@@ -178,9 +173,20 @@ export function resolveTaskBackend(repoPath: string): TaskBackendDescriptor {
     );
   }
 
-  const declared = fromAgentfile ?? fromTasksConfig;
-  if (declared) return declared;
-  return { backend: DEFAULT_BACKEND };
+  return fromAgentfile ?? fromTasksConfig;
+}
+
+/**
+ * Resolve the task backend for a given repo path.
+ * Reads from Agentfile.yaml (or .agents/tasks.config.yaml as fallback).
+ * Returns the backend descriptor with default fallback to "tasks-md".
+ * Throws when both files declare different backends: a repo has one task source.
+ *
+ * @param repoPath - Path to the repository root.
+ * @returns Task backend descriptor.
+ */
+export function resolveTaskBackend(repoPath: string): TaskBackendDescriptor {
+  return declaredTaskBackend(repoPath) ?? { backend: DEFAULT_BACKEND };
 }
 
 // ── Error handling ───────────────────────────────────────────────────────────

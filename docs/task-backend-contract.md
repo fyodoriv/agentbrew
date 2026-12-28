@@ -6,6 +6,11 @@ installation. If that installation or its Node executable moves, run
 `agentbrew sync` to refresh the helper. When the backend line is absent,
 check the descriptor before adding or updating a task.
 
+The setup check of the `new-project` skill asks the same helper
+(`load-project-context.sh --declared-task-backend <dir>`). It passes a declared
+backend or a `TASKS.md`. It fails when the two files declare different backends.
+Without the helper, it looks only for `TASKS.md` or `.agents/tasks.config.yaml`.
+
 ## Overview
 
 The task backend contract allows agentbrew-managed repositories to declare where their work items live: either in `TASKS.md` (the default), in GitHub Issues/Projects, or in Jira. This enables skills and agents to branch on the backend without each one reinventing detection logic.

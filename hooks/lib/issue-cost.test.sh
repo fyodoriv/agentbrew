@@ -19,8 +19,8 @@ with TemporaryDirectory() as tmp:
     db.executescript("""
         create table sessions(id, project, agent, started_at, ended_at, relationship_type, parent_session_id);
         insert into sessions values
-          ('a','demo','claude',date('now','-2 days'),datetime('now','-2 days','+1 hour'),null,null),
-          ('b','scratch','codex',date('now','-1 day'),datetime('now','-1 day','+30 minutes'),'subagent','a'),
+          ('a','demo','claude',date('now','-2 days'),datetime('now','start of day','-2 days','+1 hour'),null,null),
+          ('b','scratch','codex',date('now','-1 day'),datetime('now','start of day','-1 day','+30 minutes'),'subagent','a'),
           ('c','demo','codex',date('now','-1 day'),null,null,null),
           ('old','excluded','claude',date('now','-20 days'),null,null,null),
           ('other','excluded','other',date('now'),null,null,null);

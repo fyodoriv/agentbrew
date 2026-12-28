@@ -612,7 +612,9 @@ On macOS and Linux, sync and plugin changes share a publication lock.
 Check the PID with the `ps` command in the error. For a stopped owner,
 run `agentbrew plugin release-stale-publication --confirm-output-unverified`.
 This archives the record and accepts that prior output may be incomplete.
-Then run `agentbrew sync` to republish.
+Then run `agentbrew sync` to republish. The same command archives an empty
+record that is more than one minute old, which a full disk or a stop can
+leave.
 
 When an Agentfile is in effect (`--agentfile`, the global Agentfile, or a project Agentfile), the Agentfile decides the skill set. A plain `sync` installs the catalog recommended set only on a machine with no Agentfile; an Agentfile asks for it with `recommended: true`. A skill you remove from the Agentfile is pruned from its source on the next sync that includes skills.
 

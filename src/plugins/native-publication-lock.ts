@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fillFreshLock } from "../core/fresh-lock.js";
 import { tryLockPluginDescriptor } from "./file-descriptor-lock.js";
 
 interface FileState {
@@ -33,6 +34,8 @@ type BeginNativeMutation = (intent?: readonly NativeWriteIntent[]) => () => void
 
 const NATIVE_PUBLICATION_LOCK_NAME = ".agentbrew-native-publication.lock";
 const MAX_OWNER_RECORD_BYTES = 256 * 1024;
+// An owner writes its record at once. Only an older empty record was abandoned.
+const EMPTY_RECORD_GRACE_MS = 60_000;
 export const NATIVE_PUBLICATION_RELEASE_COMMAND = "release-stale-publication";
 export const NATIVE_PUBLICATION_RELEASE_CONFIRM = "--confirm-output-unverified";
 
@@ -111,6 +114,17 @@ function ownerHasStopped(pid: number): boolean {
   }
 }
 
+function isAbandonedEmpty(record: Stats): boolean {
+  return record.size === 0 && Date.now() - record.mtimeMs >= EMPTY_RECORD_GRACE_MS;
+}
+
+function releaseAdvice(): string {
+  return (
+    `To archive the record, run \`agentbrew plugin ${NATIVE_PUBLICATION_RELEASE_COMMAND} ${NATIVE_PUBLICATION_RELEASE_CONFIRM}\`. ` +
+    "Then run a full `agentbrew sync` to republish native output."
+  );
+}
+
 function requireStoppedOwner(pid: number): void {
   if (!ownerHasStopped(pid)) {
     throw new Error(`Claude native publication could not verify that PID ${pid} stopped. The record was preserved.`);
@@ -119,24 +133,25 @@ function requireStoppedOwner(pid: number): void {
 
 function describeBusyOwner(path: string, owner: number): string {
   let pid: number | undefined;
+  let abandoned = false;
   try {
-    pid = withPrivateOwnerRecord(path, owner, (fd, identity) => ownerPid(readOwnerBytes(fd, identity.size)));
+    pid = withPrivateOwnerRecord(path, owner, (fd, identity) => {
+      abandoned = isAbandonedEmpty(identity);
+      return ownerPid(readOwnerBytes(fd, identity.size));
+    });
   } catch {
     // An unreadable record still blocks publication.
   }
+  if (abandoned) return `The owner record is empty, so its writer never started. ${releaseAdvice()}`;
   if (pid === undefined) return "Owner PID unavailable. Verify with `agentbrew status --verbose`.";
 
   const stopped = ownerHasStopped(pid);
   const observed = stopped ? `Recorded owner PID ${pid} is no longer running` : `Recorded owner PID ${pid}`;
   const verify = `${observed}. Verify with \`ps -p ${pid} -o pid=,etime=,comm=\`.`;
-  if (!stopped) return verify;
-  return (
-    `${verify} To archive the record, run \`agentbrew plugin ${NATIVE_PUBLICATION_RELEASE_COMMAND} ${NATIVE_PUBLICATION_RELEASE_CONFIRM}\`. ` +
-    "Then run a full `agentbrew sync` to republish native output."
-  );
+  return stopped ? `${verify} ${releaseAdvice()}` : verify;
 }
 
-/** Archive one dead writer's record when the caller explicitly requests recovery. */
+/** Archive one dead writer's record, or an abandoned empty one, when the caller explicitly requests recovery. */
 export function releaseStaleNativePublication(): string {
   const home = realpathSync.native(homedir());
   const directory = lstatSync(home);
@@ -153,8 +168,12 @@ export function releaseStaleNativePublication(): string {
 
     const bytes = readOwnerBytes(fd, identity.size);
     const pid = ownerPid(bytes);
-    if (pid === undefined) throw new Error("Owner PID unavailable. The publication record was preserved.");
-    requireStoppedOwner(pid);
+    const abandoned = isAbandonedEmpty(identity);
+    if (pid === undefined && !abandoned) {
+      const wait = identity.size === 0 ? " An empty record can be archived after one minute." : "";
+      throw new Error(`Owner PID unavailable. The publication record was preserved.${wait}`);
+    }
+    if (pid !== undefined) requireStoppedOwner(pid);
 
     const timestamp = new Date().toISOString().replaceAll(":", "-");
     const archive = `${path}.released-${timestamp}-${randomUUID()}`;
@@ -167,15 +186,14 @@ export function releaseStaleNativePublication(): string {
     ) {
       throw new Error("Claude native publication cannot verify a private recovery directory.");
     }
-    requireStoppedOwner(pid);
+    if (pid !== undefined) requireStoppedOwner(pid);
     const checked = readOwnerBytes(fd, identity.size);
     const current = lstatSync(path, { throwIfNoEntry: false });
     if (
       !current ||
       !isPrivateOwnerRecord(current, directory.uid) ||
       !sameFile(current, identity) ||
-      !checked ||
-      !bytes?.equals(checked)
+      (abandoned ? current.size !== 0 : !checked || !bytes?.equals(checked))
     ) {
       throw new Error("Claude native publication ownership changed. The current record was preserved.");
     }
@@ -209,8 +227,15 @@ export function withNativePublicationLock<T>(publish: (beginMutation: BeginNativ
     const identity = fstatSync(fd);
     const owner = { pid: process.pid, token: randomUUID() };
     let record = Buffer.from(JSON.stringify(owner));
-    writeFileSync(fd, record);
-    fsyncSync(fd);
+    fillFreshLock(
+      () => {
+        writeFileSync(fd, record);
+        fsyncSync(fd);
+      },
+      () => {
+        if (sameFile(lstatSync(path), identity)) unlinkSync(path);
+      },
+    );
     const assertOwner = () => {
       const bytes = Buffer.alloc(record.length + 1);
       const count = readSync(fd, bytes, 0, bytes.length, 0);

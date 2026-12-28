@@ -38,6 +38,7 @@ import { defaultState, saveState } from "../state.js";
 import { fixtureGit, fixtureKey, type PluginFixture, pluginFixture } from "../test-utils/plugin-fixture.js";
 import { marketplaceDir } from "./claude-native.js";
 import { registerPluginCommands } from "./cli-plugin.js";
+import { pluginUpdateWarnings, rememberTag } from "./known-tags.js";
 import { revokeSigner, trustSigner } from "./signers.js";
 import { addPlugin, applyAdd, planAdd, pluginDir, pluginsRoot } from "./store.js";
 
@@ -272,6 +273,18 @@ describe("plugin update guidance", () => {
     rmSync(f.dir, { recursive: true, force: true });
     await status();
     expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toMatch(/acme.*v1.0.0.*highest known tag.*v2.0.0/);
+  });
+
+  it("ignores current pins, older tags, unknown refs and hints for another source", () => {
+    const entry = addPlugin(`${f.dir}@v1.0.0`, { yes: true, signer: KEY.pub });
+    rememberTag(entry, "v1.10.0");
+    expect(pluginUpdateWarnings([{ ...entry, ref: "v1.9.0" }])).toHaveLength(1);
+    for (const ref of ["v1.10.0", "v2.0.0", "preview"]) {
+      expect(pluginUpdateWarnings([{ ...entry, ref }])).toEqual([]);
+    }
+    expect(pluginUpdateWarnings([{ ...entry, source: "another-source" }])).toEqual([]);
+    rememberTag(entry, undefined);
+    expect(pluginUpdateWarnings([entry])).toEqual([]);
   });
 
   it("suggests the registered name for an unknown plugin", async () => {

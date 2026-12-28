@@ -5,6 +5,7 @@ import { cacheGitEnv } from "../mcp/git-ref.js";
 import { sameSkillTree } from "../skills/same-skill-tree.js";
 import { findClosestMatches } from "../suggest.js";
 import { collectSkills, type getSkillSources } from "../sync/skills-sync.js";
+import { rememberTag } from "./known-tags.js";
 import { pluginDir, pluginsRoot } from "./store.js";
 
 type SkillSource = ReturnType<typeof getSkillSources>[number];
@@ -30,11 +31,12 @@ export function pluginUpdateChoices(plugins: PluginLockEntry[]): string {
             env: cacheGitEnv({ unattended: true }),
           },
         );
-        latest =
-          refs
-            .split("\n")
-            .map((line) => line.split("\t")[1]?.replace(/^refs\/tags\//, ""))
-            .find(Boolean) ?? "no remote tags";
+        const tag = refs
+          .split("\n")
+          .map((line) => line.split("\t")[1]?.replace(/^refs\/tags\//, ""))
+          .find(Boolean);
+        rememberTag(entry, tag);
+        latest = tag ?? "no remote tags";
       } catch {
         // Optional help must still show installed names when offline.
       }

@@ -29,6 +29,7 @@ import {
 } from "./mcp/health-snapshot.js";
 import { findOrcaMcpDuplicates, orcaMcpWarningLines } from "./mcp/orca-ownership.js";
 import { COMMANDS_DIR } from "./paths.js";
+import { pluginUpdateWarnings } from "./plugins/known-tags.js";
 import { inspectNativePublicationStatus, type NativePublicationStatus } from "./plugins/native-publication-lock.js";
 import { collectShadowingSkills, skillAgents } from "./shadowing-skills.js";
 import { matchOffNames, offSkillKeys } from "./skills-off.js";
@@ -87,6 +88,7 @@ interface StatusData {
   agentNameClashes: NameClash[];
   statePath: string;
   nativePublication?: NativePublicationStatus;
+  pluginUpdateWarnings?: string[];
   missingHooks?: MissingDeclaredHook[];
 }
 
@@ -718,8 +720,10 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
   const sourceWarnings = sourceCheckoutWarnings(state);
   const missingHooks = missingDeclaredHooks();
 
+  const pluginWarnings = pluginUpdateWarnings();
   return {
     agents,
+    ...(pluginWarnings.length ? { pluginUpdateWarnings: pluginWarnings } : {}),
     agentRuntime: collectAgentRuntime(state),
     unmanagedSkills: collectUnmanagedSkills(state),
     mcpServers,
@@ -831,6 +835,7 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
   printMcpReadiness();
   printMcpHealthSummary("  ");
   printCliBuildSummary("  ");
+  for (const warning of pluginUpdateWarnings()) console.log(`  ${ICON_WARNING} ${chalk.yellow(warning)}`);
   for (const item of checkRetiredModsDrift()) {
     console.log(`  Mods:         ${chalk.yellow(item.detail)}`);
   }
@@ -910,6 +915,7 @@ async function statusVerbose(state: NonNullable<ReturnType<typeof requireState>>
   printMcpHealthSummary("  ");
   printMcpHealChurnLines("  ");
   printCliBuildSummary("  ");
+  for (const warning of pluginUpdateWarnings()) console.log(`  ${ICON_WARNING} ${chalk.yellow(warning)}`);
   for (const item of checkRetiredModsDrift()) {
     console.log(`  Mods:         ${chalk.yellow(item.detail)}`);
   }

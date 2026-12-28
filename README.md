@@ -1048,6 +1048,15 @@ checks signatures and capabilities. Offline lookups keep the installed list
 and mark tag information unavailable. An unknown name suggests a close
 registered name, including a matching source repo name.
 
+`agentbrew status` compares installed plugin refs with the last tag seen by
+`agentbrew plugin update` for the same name and source. It makes no remote
+lookup for this check. It warns only when both tags are semantic versions
+and the saved tag is newer. A failed lookup keeps the last known hint.
+
+In a newly scaffolded plugin, run `sh check-release.sh` from the plugin root
+before signing a tag. It runs `agentbrew plugin test .` and fails if a hook
+event or matcher lacks a matching capability.
+
 An update replaces only its locked plugin checkout. It compares each plugin
 skill with the selected source that takes precedence. One warning summarizes
 the number of winning copies that differ or could not be compared. Use

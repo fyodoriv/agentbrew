@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import chalk from "chalk";
@@ -8,6 +8,7 @@ import { loadAgentfile } from "./agentfile.js";
 import { assertAgentfileReadable, readAgentfileMapping } from "./agentfile-readable.js";
 import { loadCatalog } from "./catalog/types.js";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
+import { isOneFolderName } from "./core/folder-name.js";
 import { logSkipped } from "./core/logger.js";
 import { literalSecretFields, literalSensitiveHeaders } from "./core/secret-detector.js";
 import { copySkillDirectory, projectSkillRelativePath } from "./skills/copy-skill-directory.js";
@@ -312,16 +313,19 @@ export function installSkillToProject(
 }
 
 /**
- * Remove an MCP server from the project Agentfile only (not global state).
+ * Remove an MCP server or a skill from the project Agentfile only (not global
+ * state). A skill also loses its copy in `.agentbrew/skills/`.
  */
-export function removeFromProject(directory: string, serverName: string, options?: { dryRun?: boolean }): boolean {
-  const removed = removeFromAgentfile(directory, serverName, "mcp", options?.dryRun);
-  if (removed) {
-    console.log(
-      options?.dryRun
-        ? `  ${chalk.blue("~")} Would remove ${serverName} from Agentfile`
-        : `  ${ICON_SUCCESS} Removed ${serverName} from Agentfile`,
-    );
+export function removeFromProject(directory: string, name: string, options?: { dryRun?: boolean }): boolean {
+  const dryRun = options?.dryRun ?? false;
+  const server = removeFromAgentfile(directory, name, "mcp", dryRun);
+  const skill = removeFromAgentfile(directory, name, "skills", dryRun);
+  const done = dryRun ? `${chalk.blue("~")} Would remove` : `${ICON_SUCCESS} Removed`;
+  if (server || skill) console.log(`  ${done} ${name} from Agentfile`);
+  const copy = projectSkillRelativePath(name);
+  if (skill && isOneFolderName(name) && existsSync(join(directory, copy))) {
+    if (!dryRun) rmSync(join(directory, copy), { recursive: true });
+    console.log(`  ${done} ${copy}`);
   }
-  return removed;
+  return server || skill;
 }

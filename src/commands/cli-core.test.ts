@@ -9,7 +9,6 @@ vi.mock("../agentfile.js", () => ({
   writeAgentfile: vi.fn(() => "/fake/Agentfile.yaml"),
   writeMergedAgentfile: vi.fn(() => "/fake/merged/Agentfile.yaml"),
   removeFromAgentfile: vi.fn(),
-  removeFromProject: vi.fn(),
   globalAgentfileDir: vi.fn(() => "/fake/global"),
 }));
 
@@ -50,6 +49,7 @@ vi.mock("../portable.js", () => ({
 
 vi.mock("../remove.js", () => ({
   remove: vi.fn(),
+  removeProjectItem: vi.fn(),
 }));
 
 vi.mock("../status.js", () => ({
@@ -70,7 +70,6 @@ import {
   generateAgentfile,
   globalAgentfileDir,
   removeFromAgentfile,
-  removeFromProject,
   writeAgentfile,
   writeMergedAgentfile,
 } from "../agentfile.js";
@@ -81,7 +80,7 @@ import { importAll, importFromAgent } from "../import.js";
 import { init, initForce } from "../init.js";
 import { runMcpSetup } from "../mcp/mcp-setup.js";
 import { exportConfig, importConfig } from "../portable.js";
-import { remove } from "../remove.js";
+import { remove, removeProjectItem } from "../remove.js";
 import { status } from "../status.js";
 import { autoSync } from "../sync-runner.js";
 import { upgrade } from "../upgrade.js";
@@ -100,7 +99,7 @@ const mockHealthCheck = vi.mocked(healthCheck);
 const mockAutoSync = vi.mocked(autoSync);
 const mockRemove = vi.mocked(remove);
 const mockRemoveFromAgentfile = vi.mocked(removeFromAgentfile);
-const mockRemoveFromProject = vi.mocked(removeFromProject);
+const mockRemoveProjectItem = vi.mocked(removeProjectItem);
 const mockGlobalAgentfileDir = vi.mocked(globalAgentfileDir);
 const mockImportAll = vi.mocked(importAll);
 const mockImportFromAgent = vi.mocked(importFromAgent);
@@ -337,11 +336,10 @@ describe("registerCoreCommands", () => {
       expect(mockRemoveFromAgentfile).not.toHaveBeenCalled();
     });
 
-    it("calls removeFromProject when --project is passed", async () => {
+    it("removes from the project only when --project is passed", async () => {
       const program = buildProgram();
-      mockRemoveFromProject.mockReturnValueOnce(true);
       await program.parseAsync(["node", "test", "remove", "my-item", "--project"]);
-      expect(mockRemoveFromProject).toHaveBeenCalledOnce();
+      expect(mockRemoveProjectItem).toHaveBeenCalledWith("my-item", { project: true });
       expect(mockRemove).not.toHaveBeenCalled();
     });
 

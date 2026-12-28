@@ -129,6 +129,13 @@ export function registerCoreCommands(program: Command): void {
     );
   };
 
+  const dropFromGlobalAgentfile = async (removed: string, name: string): Promise<void> => {
+    const { globalAgentfileDir, removeFromAgentfile } = await import("../agentfile.js");
+    if (removed === "skill") removeFromAgentfile(globalAgentfileDir(), name, "skills");
+    else if (removed === "source") removeFromAgentfile(globalAgentfileDir(), name, "sources");
+    else if (removed !== "command-source") removeFromAgentfile(globalAgentfileDir(), name);
+  };
+
   program
     .command("remove [name]")
     .alias("uninstall")
@@ -146,18 +153,15 @@ export function registerCoreCommands(program: Command): void {
         );
         return;
       }
-      const { globalAgentfileDir, removeFromAgentfile, removeFromProject } = await import("../agentfile.js");
+      const { remove, removeProjectItem } = await import("../remove.js");
       if (options.project) {
-        if (!removeFromProject(process.cwd(), name, { dryRun: options.dryRun })) {
-          console.error(chalk.red(`'${name}' not found in the project Agentfile.`));
-          process.exitCode = 1;
-        }
+        await removeProjectItem(name, options);
         return;
       }
       // Before `remove` changes state: this command writes the Agentfile last.
       const { assertAgentfileReadable } = await import("../agentfile-readable.js");
+      const { globalAgentfileDir } = await import("../agentfile.js");
       if (!options.dryRun) assertAgentfileReadable(globalAgentfileDir());
-      const { remove } = await import("../remove.js");
       const { autoSync } = await import("../sync-runner.js");
       const removed = await remove(name, { dryRun: options.dryRun, yes: options.yes });
       // Skip autoSync + Agentfile mutation if remove() signalled "not found"
@@ -165,9 +169,7 @@ export function registerCoreCommands(program: Command): void {
       // everything from the Agentfile — the exact opposite of what the user
       // asked for. See fix/install-remove-unknown-no-sync.
       if (removed && !options.dryRun && !process.exitCode) {
-        if (removed === "skill") removeFromAgentfile(globalAgentfileDir(), name, "skills");
-        else if (removed === "source") removeFromAgentfile(globalAgentfileDir(), name, "sources");
-        else if (removed !== "command-source") removeFromAgentfile(globalAgentfileDir(), name);
+        await dropFromGlobalAgentfile(removed, name);
         await autoSync();
         await warnIfSkillIsBack(removed, name);
       }

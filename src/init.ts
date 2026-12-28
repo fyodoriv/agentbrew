@@ -8,7 +8,15 @@ import { fetchSources } from "./fetch-sources.js";
 import { discoverMcpServers } from "./mcp/mcp.js";
 import { autoRepairOptedOut } from "./settings.js";
 import { installShellHook, isShellHookInstalled } from "./shell-hook.js";
-import { defaultState, getStatePath, invalidateState, loadState, moveDamagedStateAside, saveState } from "./state.js";
+import {
+  defaultState,
+  getStatePath,
+  invalidateState,
+  isStateDamaged,
+  loadState,
+  moveDamagedStateAside,
+  saveState,
+} from "./state.js";
 import { applySchemaMigrations, printMigrationHints } from "./state-migrations.js";
 import { installAutoSync, isAutoSyncInstalled } from "./sync/auto-sync.js";
 import { autoSync } from "./sync-runner.js";
@@ -224,16 +232,32 @@ async function postInit(result: InitResult, options?: { skipInstall?: boolean; s
   printInitSummary(result, options);
 }
 
+/**
+ * Move a damaged state.yaml aside, but only when this run can write a new one.
+ * Returns false when it cannot; the file then stays where it is.
+ */
+function repairDamagedState(): boolean {
+  if (!isStateDamaged()) return true;
+  if (!detectAgents().some((agent) => agent.detected)) {
+    console.error(
+      "Cannot repair state.yaml: install an AI coding agent (Claude Code, Codex, Gemini CLI), then run this again.",
+    );
+  } else if (checkGitAvailable()) {
+    moveDamagedStateAside();
+    invalidateState();
+    return true;
+  }
+  process.exitCode = 1;
+  return false;
+}
+
 export async function init(options?: {
   skipInstall?: boolean;
   skipSync?: boolean;
   /** Set by the `init` command. A first-run `sync` must not reset a damaged file on its own. */
   moveDamagedState?: boolean;
 }): Promise<void> {
-  if (options?.moveDamagedState) {
-    moveDamagedStateAside();
-    invalidateState();
-  }
+  if (options?.moveDamagedState && !repairDamagedState()) return;
   const existingState = loadState();
   if (existingState) {
     console.log(chalk.dim(`Refreshing agentbrew (state file: ${getStatePath()})...\n`));
@@ -271,7 +295,7 @@ export async function init(options?: {
 
 export async function initForce(options?: { skipInstall?: boolean; skipSync?: boolean }): Promise<void> {
   console.log(chalk.dim("Re-initializing agentbrew...\n"));
-  moveDamagedStateAside();
+  if (!repairDamagedState()) return;
   invalidateState();
 
   const previousState = loadState();

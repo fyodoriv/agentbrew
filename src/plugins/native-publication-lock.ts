@@ -134,8 +134,10 @@ function requireStoppedOwner(pid: number): void {
 function describeBusyOwner(path: string, owner: number): string {
   let pid: number | undefined;
   let abandoned = false;
+  let empty = false;
   try {
     pid = withPrivateOwnerRecord(path, owner, (fd, identity) => {
+      empty = identity.size === 0;
       abandoned = isAbandonedEmpty(identity);
       return ownerPid(readOwnerBytes(fd, identity.size));
     });
@@ -143,6 +145,7 @@ function describeBusyOwner(path: string, owner: number): string {
     // An unreadable record still blocks publication.
   }
   if (abandoned) return `The owner record is empty, so its writer never started. ${releaseAdvice()}`;
+  if (empty) return `The owner record is empty. Wait one minute. ${releaseAdvice()}`;
   if (pid === undefined) return "Owner PID unavailable. Verify with `agentbrew status --verbose`.";
 
   const stopped = ownerHasStopped(pid);

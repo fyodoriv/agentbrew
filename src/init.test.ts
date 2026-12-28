@@ -31,6 +31,7 @@ vi.mock("./state.js", () => ({
   getStatePath: vi.fn(() => "/mock/state.yaml"),
   invalidateState: vi.fn(),
   moveDamagedStateAside: vi.fn(),
+  isStateDamaged: vi.fn(() => false),
 }));
 
 vi.mock("./sync/auto-sync.js", () => ({

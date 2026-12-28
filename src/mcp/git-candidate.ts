@@ -8,17 +8,15 @@ import {
   realpathSync,
   renameSync,
   rmdirSync,
-  rmSync,
   statSync,
   unlinkSync,
-  writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { sync as writeAtomic } from "write-file-atomic";
 import { withConfigLock } from "../core/codex-config-lock.js";
-import { fillFreshLock } from "../core/fresh-lock.js";
+import { writeFreshOwner } from "../core/fresh-lock.js";
 import { stripUrlCredentials } from "../core/redact-url.js";
 import type { McpServer } from "../types.js";
 import {
@@ -464,6 +462,15 @@ function setAsideStoppedLease(path: string): void {
   }
 }
 
+/** True when no lease is there. Refuses one that this user does not own. */
+function leaseIsGone(path: string): boolean {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return true;
+  if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.())
+    fail("publication lease ownership is unknown");
+  return false;
+}
+
 /** Short cooperative publication lease. It never covers clone/build or owns a workload slot. */
 export async function publicationLease(): Promise<() => void> {
   ensureBuildRoot(true);
@@ -477,26 +484,19 @@ export async function publicationLease(): Promise<() => void> {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") fail("publication lease cannot be created");
       setAsideStoppedLease(path);
+      // The folder is gone when this run or another one moved it, so try again at once.
+      if (leaseIsGone(path)) continue;
       if (Date.now() >= end)
         fail(
           `publication lease is unavailable; no unlocked fallback. When no other agentbrew install or update runs, move it aside: mv '${path}' '${path}.moved'`,
         );
-      const stat = lstatSync(path);
-      if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.())
-        fail("publication lease ownership is unknown");
       await new Promise((done) => setTimeout(done, 20));
     }
   }
   const inode = lstatSync(path).ino;
   const owner = join(path, "owner");
   const record = `${process.pid} ${token}`;
-  fillFreshLock(
-    () => writeFileSync(owner, record, { flag: "wx", mode: 0o600 }),
-    () => {
-      rmSync(owner, { force: true });
-      rmdirSync(path);
-    },
-  );
+  writeFreshOwner(path, record);
   return () => {
     if (
       lstatSync(path).ino !== inode ||

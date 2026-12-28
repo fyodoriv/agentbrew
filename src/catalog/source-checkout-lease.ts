@@ -9,14 +9,12 @@ import {
   realpathSync,
   renameSync,
   rmdirSync,
-  rmSync,
   type Stats,
   unlinkSync,
-  writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { fillFreshLock } from "../core/fresh-lock.js";
+import { writeFreshOwner } from "../core/fresh-lock.js";
 import { redactUrlCredentials } from "../core/redact-url.js";
 
 export class SourceCheckoutLeaseRefusal extends Error {}
@@ -136,14 +134,7 @@ function tryAcquire(target: PreparedTarget): HeldCheckout | undefined {
   }
   const inode = assertPrivateDirectory(target.lockPath).ino;
   const token = randomUUID();
-  const owner = join(target.lockPath, "owner");
-  fillFreshLock(
-    () => writeFileSync(owner, JSON.stringify({ token, pid: process.pid }), { flag: "wx", mode: 0o600 }),
-    () => {
-      rmSync(owner, { force: true });
-      rmdirSync(target.lockPath);
-    },
-  );
+  writeFreshOwner(target.lockPath, JSON.stringify({ token, pid: process.pid }));
   return { ...target, inode, token, active: true, poisoned: false };
 }
 

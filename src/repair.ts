@@ -211,11 +211,17 @@ async function runFix(started: number): Promise<void> {
   console.log(chalk.bold("\nFixing sync drift...\n"));
 
   // One pass only: `status --fix` never loops sync. Each step prints its time
-  // so a slow step is visible (#279).
+  // so a slow step is visible (#279). A step that fails is recorded and the
+  // next steps still run: one bad file must not stop the other repairs (#3112).
+  const repairErrors = new SyncErrorCollector();
+  const steps: string[] = [];
   const step = async (name: string, run: () => unknown): Promise<void> => {
     const stepStarted = Date.now();
+    steps.push(name);
     try {
       await run();
+    } catch (e) {
+      repairErrors.add(new SyncError(name, errorMessage(e)));
     } finally {
       console.log(chalk.dim(`  ${name.padEnd(12)} ${Date.now() - stepStarted} ms`));
     }
@@ -223,28 +229,13 @@ async function runFix(started: number): Promise<void> {
 
   await step("mcp", () => syncMcpServers());
   // syncRules dedupes shared-rules.md before it deploys the rules.
-  // A rules file it cannot read must not stop the other repairs (#1910).
-  const repairErrors = new SyncErrorCollector();
-  await step("rules", async () => {
-    try {
-      await syncRules();
-    } catch (e) {
-      repairErrors.add(new SyncError("rules", errorMessage(e)));
-    }
-  });
+  await step("rules", () => syncRules());
   // Rules before instructions, as in `agentbrew sync` (runSequentialFileShareModules):
   // instructions sync drops template sections whose headings the fresh rules
   // block repeats. In the other order the drift check sees a stale block (#1426).
   await step("instructions", () => syncInstructions({ quiet: true }));
   await step("commands", () => syncCommands());
   await step("skills", () => repairSkills(repairErrors));
-  const modules = ["rules", "skills"];
-  if (
-    repairErrors.hasErrors ||
-    loadSyncErrors()?.errors?.some((error) => error.module && modules.includes(error.module))
-  ) {
-    saveSyncErrors(repairErrors, modules);
-  }
   await step("agents", () => syncAgentDefs({ quiet: true }));
   // syncHooks is the only path that materializes hooks drift fixes — without
   // this call, hooks items in `driftBefore` would be falsely classified as
@@ -274,6 +265,10 @@ async function runFix(started: number): Promise<void> {
       logSkipped("repair/runMcpHealCycle", e);
     }
   });
+  // Replace the saved errors only for the modules this run repaired.
+  if (repairErrors.hasErrors || loadSyncErrors()?.errors?.some((e) => e.module && steps.includes(e.module))) {
+    saveSyncErrors(repairErrors, steps);
+  }
 
   // Re-check only auto-fixable drift types (skill-validity requires manual fixes).
   // Every check that contributes to `driftBefore` (via `collectDrift`) and is in

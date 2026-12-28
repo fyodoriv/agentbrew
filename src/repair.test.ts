@@ -282,12 +282,31 @@ describe("fix", () => {
       expect(collector?.errors.map((error) => error.message)).toEqual([
         "[rules] cannot read the rules file /x (EACCES)",
       ]);
-      expect(selected).toEqual(["rules", "skills"]);
+      expect(selected).toEqual(expect.arrayContaining(["rules", "skills"]));
       expect(vi.mocked(recordEvent)).toHaveBeenCalledWith(expect.objectContaining({ event: "repair", ok: false }));
       expect(process.exitCode).toBe(1);
     } finally {
       process.exitCode = previousExit;
     }
+  });
+
+  it("runs every other step when one step cannot read its file (#3112)", async () => {
+    mockLoadState.mockReturnValue(makeState() as never);
+    mockSyncMcpServers.mockRejectedValueOnce(new Error("cannot parse /fixture/mcp.json"));
+    mockSyncModels.mockRejectedValueOnce(new Error("cannot parse /fixture/settings.json"));
+
+    await fix();
+
+    for (const later of [mockSyncRules, syncSkills, mockSyncAgentDefs, mockSyncHooks, runMcpHealCycle]) {
+      expect(later).toHaveBeenCalledOnce();
+    }
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("/fixture/mcp.json"));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("/fixture/settings.json"));
+    const [collector, selected] = vi.mocked(saveSyncErrors).mock.calls[0] ?? [];
+    expect(collector?.errors.map((error) => error.module)).toEqual(["mcp", "models"]);
+    expect(selected).toEqual(expect.arrayContaining(["mcp", "rules", "skills", "models"]));
+    expect(recordEvent).toHaveBeenCalledWith(expect.objectContaining({ event: "repair", ok: false }));
+    expect(process.exitCode).toBe(1);
   });
 
   it("records one content-free repair event with the drift counts", async () => {

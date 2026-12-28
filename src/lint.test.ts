@@ -98,20 +98,25 @@ describe("lint", () => {
     writeFileSync(owner, "Another rule.");
     expect(lintRuleOwnership(testDir).errors).toBe(1);
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining(sentence));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Restore the sentence"));
     rmSync(join(testDir, "SKILL.md"));
     expect(lintRuleOwnership(testDir).errors).toBe(2);
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("SKILL.md"));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Check the path"));
   });
 
   it("reports retired calls with line numbers and a repeatable search", () => {
     const config = { retiredCommands: ["example old"] };
     writeFileSync(join(testDir, ".agentbrew-lint.json"), JSON.stringify(config));
+    writeFileSync(join(testDir, "CHANGELOG.md"), "Removed example old.\n");
+    expect(lintRuleOwnership(testDir).errors).toBe(0);
     writeFileSync(join(testDir, "run.sh"), "#!/bin/sh\nexample old --flag\nexample old-extra\nexample old\n");
     expect(lintRuleOwnership(testDir).errors).toBe(2);
     const messages = vi.mocked(console.error).mock.calls.flat().join("\n");
     expect(messages).toContain("run.sh:2");
     expect(messages).toContain("run.sh:4");
     expect(messages).toContain("rg --no-config");
+    expect(messages).toContain("Replace or remove");
     expect(messages).not.toContain("--flag");
   });
 

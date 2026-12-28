@@ -50,7 +50,7 @@ describe("hooks at the first sync of Claude Code", () => {
   function prepare(command: string): void {
     saveState(
       baseState({
-        hooks: [{ event: "PreToolUse", matcher: "Bash", type: "command", command: desired }],
+        hooks: [{ event: "PreToolUse", matcher: "Bash", type: "command", command: desired, source: "agentfile" }],
       }),
     );
     mkdirSync(dirname(settings), { recursive: true });

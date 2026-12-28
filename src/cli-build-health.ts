@@ -172,6 +172,34 @@ function pathTarget(entry: string): string | undefined {
   return realpathSync(match[1] ?? match[2] ?? match[3]);
 }
 
+function repairSource(root: string, sources: string[]): string | undefined {
+  const pkg = join(root, "package.json");
+  if (!statSync(pkg).isFile() || JSON.parse(readFileSync(pkg, "utf8")).name !== "agentbrew") return;
+  const built = readBuiltCommit(root);
+  if (built && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(built)) {
+    return sources.find((candidate) => changedSnapshotHead(built, [candidate]));
+  }
+  if (!staleRuntimeWarning(root, sources)) return;
+  return sources.find((candidate) => staleRuntimeWarning(root, [candidate]));
+}
+
+function pathRepairCommand(entry: string, root: string, source: string): string {
+  const prefix = dirname(dirname(dirname(root)));
+  const backup = realpathSync(entry) === entry ? `ln ${quotePath(entry)} ${quotePath(`${entry}.bak`)} && ` : "";
+  const repair =
+    root === join(prefix, "lib/node_modules/agentbrew")
+      ? `npm install --global --prefix ${quotePath(prefix)} ${quotePath(source)}`
+      : `chmod +x dist/cli.js && ${backup}ln -sfn ${quotePath(join(source, "dist/cli.js"))} ${quotePath(entry)}`;
+  return `(cd ${quotePath(source)} && npm run build && ${repair})`;
+}
+
+function pathBuildRoot(entry: string): string | undefined {
+  if (!existsSync(entry)) return;
+  const cli = pathTarget(entry);
+  if (!cli || !cli.endsWith("/dist/cli.js") || !statSync(cli).isFile()) return;
+  return dirname(dirname(cli));
+}
+
 /** Inspect package links without executing any CLI discovered on PATH. */
 export function checkPathBuildDrift(
   path = process.env.PATH ?? "",
@@ -181,34 +209,13 @@ export function checkPathBuildDrift(
   const results: DriftItem[] = [];
   const repairSources = new Map<string, string | undefined>();
   for (const entry of new Set(path.split(delimiter).map((dir) => resolve(dir, "agentbrew")))) {
-    if (!existsSync(entry)) continue;
     try {
-      const cli = pathTarget(entry);
-      if (!cli) continue;
-      const root = dirname(dirname(cli));
-      if (root === running) continue;
-      if (cli !== join(root, "dist/cli.js") || !statSync(cli).isFile()) continue;
-      if (!repairSources.has(root)) {
-        const pkg = join(root, "package.json");
-        if (!statSync(pkg).isFile() || JSON.parse(readFileSync(pkg, "utf8")).name !== "agentbrew") continue;
-        const built = readBuiltCommit(root);
-        let source: string | undefined;
-        if (built && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(built)) {
-          source = sources.find((candidate) => changedSnapshotHead(built, [candidate]));
-        } else if (staleRuntimeWarning(root, sources)) {
-          source = sources.find((candidate) => staleRuntimeWarning(root, [candidate]));
-        }
-        repairSources.set(root, source);
-      }
+      const root = pathBuildRoot(entry);
+      if (!root || root === running) continue;
+      if (!repairSources.has(root)) repairSources.set(root, repairSource(root, sources));
       const source = repairSources.get(root);
       if (!source) continue;
-      const prefix = dirname(dirname(dirname(root)));
-      const backup = realpathSync(entry) === entry ? `ln ${quotePath(entry)} ${quotePath(`${entry}.bak`)} && ` : "";
-      const repair =
-        root === join(prefix, "lib/node_modules/agentbrew")
-          ? `npm install --global --prefix ${quotePath(prefix)} ${quotePath(source)}`
-          : `chmod +x dist/cli.js && ${backup}ln -sfn ${quotePath(join(source, "dist/cli.js"))} ${quotePath(entry)}`;
-      const detail = `PATH entry ${entry} — run \`(cd ${quotePath(source)} && npm run build && ${repair})\``;
+      const detail = `PATH entry ${entry} — run \`${pathRepairCommand(entry, root, source)}\``;
       results.push({ agent: "agentbrew", type: "cli-build", detail });
     } catch (error) {
       logSkipped("status/inspect-path-cli", error);

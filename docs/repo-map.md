@@ -226,6 +226,9 @@ file. MCP owns server entries and launchers. The index and plugin
 metadata identify the shared source. A selected repair must leave
 activation settings and unrelated files alone.
 
+`src/plugins/agent-copies.ts` refreshes the copy that Claude Code installed
+after `plugin update` and `plugin rollback`, or reports it as stale.
+
 ## Codex native output
 
 MCP, rules, and skills sync also use existing Orca directories on macOS.

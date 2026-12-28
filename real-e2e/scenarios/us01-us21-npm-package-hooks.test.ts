@@ -73,6 +73,8 @@ function syncWith(name: string, cli: string[]): SyncResult {
     TMPDIR: join(root, "tmp"),
     AGENTBREW_NO_AUTO_SYNC: "1",
     AGENTBREW_NO_SHELL_HOOK: "1",
+    // The board program comes from the network, so one failed download would make the two installs differ.
+    AGENTBREW_NO_AGENT_BOARD: "1",
   };
   const profile = join(root, "profile.sb");
   const useSandbox = process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec");

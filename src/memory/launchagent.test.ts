@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -149,7 +149,11 @@ describe("memory maintenance plist Node (#456)", () => {
 });
 
 it("moves maintenance off a copied CLI and follows subsequent hook changes", () => {
-  const sandbox = mkdtempSync(join(tmpdir(), "maintenance-"));
+  const scratch = mkdtempSync(join(tmpdir(), "maintenance-"));
+  const sandbox = join(scratch, "linked");
+  const target = join(scratch, "target");
+  mkdirSync(target);
+  symlinkSync(target, sandbox, "dir");
   const original = process.argv[1];
   vi.stubEnv("HOME", sandbox);
   const copy = join(sandbox, ".local/share/agentbrew-runtimes/memory-test");
@@ -178,6 +182,6 @@ it("moves maintenance off a copied CLI and follows subsequent hook changes", () 
   } finally {
     process.argv[1] = original;
     vi.unstubAllEnvs();
-    rmSync(sandbox, { recursive: true, force: true });
+    rmSync(scratch, { recursive: true, force: true });
   }
 });

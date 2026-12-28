@@ -56,6 +56,20 @@ it("tracks a catalog checkout, drops only the unmatched entry and saves once acr
   expect(confirm).not.toHaveBeenCalled();
 });
 
+it("drops a saved test fixture folder without approval", async () => {
+  const root = join(sourceCacheRoot(), "sample_tools_fixtures");
+  const fixture = { label: "fixture", path: join(root, "real-e2e", "fixtures", "case") };
+  mkdirSync(fixture.path, { recursive: true });
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "agentbrew" }));
+  state.skillSourceDirs = [fixture, local];
+  vi.spyOn(console, "error").mockImplementation(() => {});
+
+  await repairCacheDirs(state, { interactive: false });
+
+  expect(state.skillSourceDirs).toEqual([local]);
+  expect(storage.saveState).toHaveBeenCalledTimes(1);
+});
+
 it("skips unattended repairs without explicit approval", async () => {
   const hint = vi.spyOn(console, "error").mockImplementation(() => {});
   await repairCacheDirs(state, { interactive: false });

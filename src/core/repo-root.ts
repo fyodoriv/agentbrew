@@ -19,6 +19,15 @@ function isAgentbrewRoot(dir: string, marker: string): boolean {
 }
 
 /**
+ * True when `path` is in the `real-e2e/fixtures` folder of an agentbrew
+ * checkout. Those skills are test data, not a skill source (#3042).
+ */
+export function isOwnTestFixture(path: string): boolean {
+  const at = `${path}/`.indexOf("/real-e2e/fixtures/");
+  return at > 0 && isAgentbrewRoot(path.slice(0, at), "real-e2e/fixtures");
+}
+
+/**
  * Locate the agentbrew repo root by walking up from this module's path.
  * `marker` is a repo-relative path the caller needs, for example
  * `hooks/manifest.yaml` or `skill-plugins/dev`.

@@ -17,7 +17,7 @@ The agent explains what will change, asks your preferences, backs up your curren
 Or set it up in one line (clone, back up, install, heal, verify; it ends with the doctor, `agentbrew status --ci`):
 
 ```bash
-git clone https://github.com/fyodoriv/agentbrew.git ~/agentbrew || git -C ~/agentbrew pull --ff-only && bash ~/agentbrew/scripts/install.sh run --yes  # ends with the doctor
+git clone https://github.com/fyodoriv/agentbrew.git ~/agentbrew || git -C ~/agentbrew pull --ff-only && bash ~/agentbrew/scripts/install.sh run --yes
 ```
 
 Pasting it again updates the clone. With Homebrew instead: `brew install fyodoriv/tap/agentbrew`. `--yes` accepts the plan that `install.sh plan` prints.
@@ -177,11 +177,11 @@ The maintainer reads the totals and averages (the dashboard is private) and uses
 
 **The privacy promise.** Never a path, file name, host name, user name, argument, message, or content. No IP-based location. No person profile. PostHog sees the IP address of each request, like any web server. The location lookup (GeoIP) is off, and no location is stored. Every name that is sent (command, error code, sync module, drift type) comes from a fixed list in the code. The code that enforces this is `src/core/events.ts` and `src/core/telemetry.ts`.
 
-**Say no, or change your answer.** Any one of these:
+**Say no, or change your answer.** Any one of these (`--no-telemetry` records no at install, with no question):
 
 ```bash
 agentbrew telemetry off                        # records no; `agentbrew telemetry on` records yes
-bash scripts/install.sh run --yes --no-telemetry   # records no at install, with no question
+bash scripts/install.sh run --yes --no-telemetry
 export AGENTBREW_TELEMETRY=0                   # at install: records no. Later: blocks every send
 export DO_NOT_TRACK=1                          # the same; any value except empty or 0
 ```

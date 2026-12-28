@@ -239,7 +239,7 @@ describe("Orca workers by default (#1590)", () => {
   // #1652: the Orca-owned orca-cli stub has no source we own.
   it("records the fan-out lessons: sandbox, path match, DONE files", () => {
     expect(reference).toMatch(/## Fan-out lessons/);
-    expect(reference).toMatch(/Run Orca calls outside the agent sandbox/);
+    expect(reference).toMatch(/Try Orca calls in the sandbox first/);
     expect(reference).toContain('`"$orca" worktree create`, and `"$orca" agent list`');
     expect(reference).toMatch(/Match workers by worktree path, not name/);
     expect(reference).toMatch(/can return `null` names/);

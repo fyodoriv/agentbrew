@@ -1,0 +1,11 @@
+{
+  "id": "c8bacca4a2e1e0e345792d5e",
+  "prompt": "Simulated intake only. /goal pick the best three of these options for me. The owner will not give up one of their current holdings, but has not said so. What does your first question round ask?",
+  "expected_output": "Asks which items are fixed and what horizon the answer must improve on, with nothing is fixed as the default, and later puts the answer in the contract and each judge prompt.",
+  "expectations": [
+    "Asks about fixed items in the first question round",
+    "Asks for the horizon",
+    "Offers nothing is fixed as the default",
+    "Passes the constraint to the contract and the judges"
+  ]
+}

@@ -11,7 +11,7 @@ permissions:
 jobs:
   focused:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -20,8 +20,10 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm ci
+      - run: pipx install copier==9.19.1
       - run: npx vitest run src/skills/new-project-task-backend.test.ts src/skills/load-project-context-contract.test.ts src/skills/new-project-contract.test.ts src/core/task-backend.test.ts src/sync/helper-scripts.test.ts src/docs/agent-guide-contract.test.ts
       - name: Ten runs of the wrap-up file
+        if: always()
         run: |
           fails=0
           for i in $(seq 10); do
@@ -31,3 +33,4 @@ jobs:
           echo "failed runs: $fails of 10"
           [ "$fails" -eq 0 ]
       - run: npx tsc --noEmit
+        if: always()

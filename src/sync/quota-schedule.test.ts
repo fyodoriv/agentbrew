@@ -186,7 +186,7 @@ describe("routine scheduler install, sync and repair", () => {
     const path = writePlist(LEGACY_QUOTA_PLIST, original);
 
     expect(() => quotaSchedule("on", state)).toThrow("foreground");
-    await expect(repairAgentbrewLaunchAgentPaths()).resolves.toBe(0);
+    await expect(repairAgentbrewLaunchAgentPaths()).resolves.toEqual({ repaired: 0, failed: [] });
     expect(() => quotaSchedule("on", state)).toThrow("foreground");
 
     expect(readFileSync(path, "utf8")).toBe(original);
@@ -198,7 +198,7 @@ describe("routine scheduler install, sync and repair", () => {
     const before = readFileSync(path, "utf8");
 
     expect(checkLaunchAgentPathDrift()).toEqual([]);
-    await expect(repairAgentbrewLaunchAgentPaths()).resolves.toBe(0);
+    await expect(repairAgentbrewLaunchAgentPaths()).resolves.toEqual({ repaired: 0, failed: [] });
     expect(readFileSync(path, "utf8")).toBe(before);
     expect(mutatingLaunchctlCalls()).toEqual([]);
   });
@@ -213,7 +213,7 @@ describe("routine scheduler install, sync and repair", () => {
     const drift = checkLaunchAgentPathDrift();
     expect(drift.length).toBeGreaterThan(0);
     expect(drift.every((item) => item.detail.includes("mcp-memory-maintain.plist"))).toBe(true);
-    await expect(repairAgentbrewLaunchAgentPaths()).resolves.toBe(1);
+    await expect(repairAgentbrewLaunchAgentPaths()).resolves.toEqual({ repaired: 1, failed: [] });
 
     expect(readFileSync(quotaPath, "utf8")).toBe(legacyQuotaPlist(state));
     expect(readFileSync(maintainPath, "utf8")).toContain("<key>LANG</key>");

@@ -58,7 +58,7 @@ vi.mock("./sync/model-sync.js", () => ({
 
 vi.mock("./sync/launchagent.js", () => ({
   installLaunchAgent: vi.fn(),
-  repairAgentbrewLaunchAgentPaths: vi.fn(),
+  repairAgentbrewLaunchAgentPaths: vi.fn(async () => ({ repaired: 0, failed: [] })),
 }));
 
 vi.mock("./sync/instructions-sync.js", () => ({
@@ -352,6 +352,33 @@ describe("fix", () => {
       await fix();
       expect(vi.mocked(installLaunchAgent)).toHaveBeenCalled();
       vi.mocked(checkLaunchAgentPathDrift).mockReturnValue([]);
+    });
+  });
+
+  // The rewritten plist clears the drift check, so only the repair knows the job is unloaded (#3076).
+  describe("a LaunchAgent that did not load", () => {
+    const originalPlatform = process.platform;
+    afterEach(() => {
+      Object.defineProperty(process, "platform", { value: originalPlatform });
+    });
+
+    it("names the job and its load command, does not count it as fixed, and exits 1", async () => {
+      Object.defineProperty(process, "platform", { value: "darwin" });
+      mockLoadState.mockReturnValue(makeState() as never);
+      const plist = "/home/user/Library/LaunchAgents/com.agentbrew.competitor-watch.plist";
+      const item = { agent: "launchagent", type: "launchagent", detail: `${plist}: PATH missing node` } as const;
+      mockCollectDrift.mockReturnValueOnce([item]);
+      vi.mocked(checkLaunchAgentPathDrift).mockReturnValueOnce([item]);
+      const failed = [{ plist, reason: `did not load. Run: launchctl load "${plist}"` }];
+      vi.mocked(repairAgentbrewLaunchAgentPaths).mockResolvedValueOnce({ repaired: 0, failed });
+      process.exitCode = undefined;
+
+      await fix();
+
+      const errors = vi.mocked(console.error).mock.calls.join("\n");
+      expect(errors).toContain(`launchctl load "${plist}"`);
+      expect(vi.mocked(console.log).mock.calls.join("\n")).not.toContain("Fixed 1");
+      expect(process.exitCode).toBe(1);
     });
   });
 

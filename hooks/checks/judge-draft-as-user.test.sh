@@ -154,6 +154,15 @@ in_progress|chat draft|The build passed.|Wait
 queued|mcp__chat__save_draft|Build is green.|Wait
 running|chat send|Status update: build finished.|Wait
 running|chat draft|I will update the build.|warn:when
+running|chat draft|The build passed and I will deploy after lunch.|Wait
+running|chat draft|I'll deploy after lunch, the build passed.|Wait
+running|chat draft|We will post after lunch; the build failed.|Wait
+running|chat draft|I'll post at noon and the build finished.|Wait
+running|chat draft|We'll reply tomorrow but the build passed.|Wait
+running|chat draft|The import passed and I will update the build tomorrow.|
+completed|chat draft|The build passed and I will deploy after lunch.|
+running|mcp__claude_ai_Slack__slack_send_message_draft|The build passed.|Wait
+completed|mcp__claude_ai_Slack__slack_send_message_draft|The build passed.|
 running|chat draft|I will post the notes. The build passed.|Wait
 running|mcp__claude_ai_Slack__slack_send_message|The build passed.|Wait
 running|chat draft|Can you check the build?|

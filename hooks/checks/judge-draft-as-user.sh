@@ -35,7 +35,7 @@ set +e
 
 readonly HOOK_ID="judge-draft-as-user"
 readonly MCP_POST='^mcp__[a-zA-Z0-9_-]+__((slack_|chat_|github_)?(send|post|reply)(_[a-zA-Z0-9_-]+)?|(slack_|chat_)?((save|create|update)_draft|draft_message|save_message_draft)|(slack_|chat_|github_)?(add|create)_(issue_|pull_request_)?(message|comment|reply|review))$'
-readonly MCP_CHAT='^mcp__(chat|slack|claude_ai_Slack)__((chat_|slack_)?(send|post|reply|send_message|post_message|post_reply|send_reply|reply_in_thread|add_message|create_message|save_draft|create_draft|update_draft|draft_message|save_message_draft))$'
+readonly MCP_CHAT='^mcp__(chat|slack|claude_ai_Slack)__((chat_|slack_)?(send|post|reply|send_message|send_message_draft|post_message|post_reply|send_reply|reply_in_thread|add_message|create_message|save_draft|create_draft|update_draft|draft_message|save_message_draft))$'
 readonly RUBRIC='Judge a draft that an agent will post as the user (a PR review, an issue or PR comment, a chat message, a DM, or a thread reply). BLOCK when any of these checks fail:
 1. It says who the message is for and what each person must do, or explicitly says no action is needed.
 2. Every PR or issue reference uses "#<number>" (such as #1389) or a Markdown link, and every ticket key uses a Markdown link. A bare ticket key like "Fix ABC-123" without a link fails.

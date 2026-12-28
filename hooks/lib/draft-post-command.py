@@ -182,6 +182,7 @@ def plain_language(sentence, terms, explained):
 PROMISE = re.compile(
     r"\b(?:i|we)(?:['’]ll|\s+will)\s+(?!(?:not|never)\b)[a-z]+", re.I
 )
+PROMISE_CLAUSE = re.compile(PROMISE.pattern + r"[^,;]*?(?=[,;]|\b(?:and|but)\b|$)", re.I)
 MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 DAY = r"\d{1,2}(?:st|nd|rd|th)?"
 TIMING = re.compile(
@@ -236,8 +237,12 @@ def running(check):
 
 
 def status_hold(sentences):
-    reports = [s for s in sentences if STATUS.search(s) and not PROMISE.search(s) and not s.endswith("?")]
-    if not reports or not os.getenv("AGENTBREW_DRAFT_CHECKS"):
+    if not os.getenv("AGENTBREW_DRAFT_CHECKS"):
+        return
+    # Match both the topic and the status outside promises in the same sentence.
+    statements = (PROMISE_CLAUSE.sub(" ", s) for s in sentences if not s.endswith("?"))
+    reports = [s for s in statements if STATUS.search(s)]
+    if not reports:
         return
     checks = json.loads(os.environ["AGENTBREW_DRAFT_CHECKS"])
     if not isinstance(checks, list):

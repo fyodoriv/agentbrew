@@ -141,7 +141,8 @@ now skip the model judge. Local rules check wording, promises and status.
 The hook checks literal `chat` and `slack` commands with `draft`, `draft save`,
 `save-draft`, `send`, `post` or `reply` and `-m`, `--message` or `--text`.
 On the `chat`, `slack` and `claude_ai_Slack` MCP servers, it checks tools such as
-`send_message`, `save_draft`, `create_draft`, `update_draft` and `draft_message`.
+`send_message`, `slack_send_message_draft`, `save_draft`, `create_draft`,
+`update_draft` and `draft_message`.
 Other matched MCP calls can only warn.
 
 Only a status report with a matching active work check blocks the call
@@ -185,6 +186,9 @@ A statement such as “The build passed” waits while the matching run is
 queued, waiting, requested, pending, running, open or `in_progress`.
 Use `completed`, `success`, `failed`, `cancelled`, `closed` or `done` for a final state.
 Missing or unknown states give a warning. Refresh the file before reporting.
+A promise in the same sentence does not cancel the status check.
+For example, “The build passed and I will deploy after lunch” waits while
+the build runs. “I will update the build” gets timing advice only.
 Questions and reports about other topics pass this check.
 
 ## Local-model judges

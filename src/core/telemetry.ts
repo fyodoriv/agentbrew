@@ -777,6 +777,15 @@ function claimGuard(file: string, token: string, seam?: LockSeam): string[] | un
   return guards;
 }
 
+/** A failed cleanup must not hide a successfully acquired lock from its owner. */
+function removeTakeoverFile(path: string): void {
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    // A later takeover can step past a stale guard.
+  }
+}
+
 /** How long an owner reads a lock that is gone again before the lock counts as lost, and the step. */
 const LOCK_GONE_WAIT_MS = 2000;
 const LOCK_GONE_STEP_MS = 2;
@@ -818,12 +827,12 @@ function takeOverStale(file: string, token: string, staleMs: number, seam?: Lock
     }
     linkSync(mine, file);
     // The lock is live again, so no takeover needs what the dead ones left.
-    for (const guard of left) rmSync(guard, { force: true });
+    for (const guard of left) removeTakeoverFile(guard);
     return true;
   } finally {
-    rmSync(mine, { force: true });
-    rmSync(moved, { force: true });
-    if (readOrUndefined(own) === token) rmSync(own, { force: true });
+    removeTakeoverFile(mine);
+    removeTakeoverFile(moved);
+    if (readOrUndefined(own) === token) removeTakeoverFile(own);
   }
 }
 

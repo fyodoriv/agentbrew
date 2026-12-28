@@ -1074,6 +1074,27 @@ the number of winning copies that differ or could not be compared. Use
 - On every `agentbrew sync`, skills and commands are read straight from the locked plugin checkout; nothing is copied into `shared-rules.md` or `state.yaml`, and removing a plugin removes them on the next sync. A plugin that drifted from its lock contributes nothing.
 - Plugin rules are repo-scoped and never written to global rules files. `agentbrew plugin rules --agent <name> [--cwd <dir>]` prints the rules for one agent in one checkout. The repo is the checkout's `origin` remote as `host/path`. It must match `capabilities.repos.include` and not `exclude`; the default is nowhere. Public hosts (`github.com`, `gitlab.com`, `bitbucket.org`, `codeberg.org`) are excluded unless an include pattern names that host. Agents without a session-start hook get no plugin rules.
 
+### Compare a plugin with the public base
+
+Run `agentbrew plugin port-sync <plugin-folder>` from the root of the public
+base checkout. List pairs in the plugin's `agentbrew-plugin.yaml` at the top
+level. Each path is relative to its own checkout.
+
+```yaml
+port_sync:
+  - plugin: rules/local.md
+    base: rules/shared.md
+```
+
+The command compares bytes and prints only differing pairs as
+`rules/local.md <> rules/shared.md`. It changes neither checkout.
+Use regular files and forward slashes. Symlinks and parent paths are rejected.
+
+- Exit 0 means every pair matches or no pairs are listed.
+- Exit 1 means files differ.
+- Exit 2 means the manifest is invalid or a pair could not be read.
+  Other readable pairs are still compared.
+
 ## Migrating from team overlays (1.0)
 
 agentbrew 1.0 removed `agentbrew team`. [Move an overlay to a plugin](docs/user-stories/27-team-overlay.md#migrating-from-team-overlays-10).

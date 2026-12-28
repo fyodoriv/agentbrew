@@ -26,4 +26,4 @@ jobs:
       - name: Install
         run: npm ci
 
-      - run: npx vitest run src/plugins/port-sync.test.ts
+      - run: npx vitest run src/plugins/port-sync.test.ts src/plugins/migration-output.test.ts src/plugins/authoring.test.ts

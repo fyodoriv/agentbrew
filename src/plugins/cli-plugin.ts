@@ -2,6 +2,7 @@ import { confirm } from "@inquirer/prompts";
 import chalk from "chalk";
 import type { Command } from "commander";
 import yaml from "js-yaml";
+import { reportFinding } from "../core/events.js";
 import { redactUrlCredentials } from "../core/redact-url.js";
 import { ICON_SUCCESS } from "../ui/output.js";
 import { refreshClaudeCopy } from "./agent-copies.js";
@@ -15,6 +16,7 @@ import {
   NATIVE_PUBLICATION_RELEASE_CONFIRM,
   releaseStaleNativePublication,
 } from "./native-publication-lock.js";
+import { comparePorts } from "./port-sync.js";
 import { repoIdOf } from "./scope.js";
 import { SignerCommitBusyError } from "./signer-commit-fence.js";
 import { revokeSigner, trustSigner } from "./signers.js";
@@ -201,6 +203,20 @@ export function registerPluginCommands(program: Command): void {
       for (const p of problems) console.error(`✗ ${p}`);
       if (problems.length > 0) process.exitCode = 1;
       else console.log(`${ICON_SUCCESS} plugin test passed`);
+    });
+
+  plugin
+    .command("port-sync <dir>")
+    .description("Compare manifest file pairs with the current base checkout without changing either copy")
+    .action((dir: string) => {
+      const { differences, errors } = comparePorts(dir, process.cwd());
+      for (const pair of differences) console.log(pair);
+      for (const error of errors) console.error(error);
+      if (errors.length) process.exitCode = 2;
+      else if (differences.length) {
+        reportFinding();
+        process.exitCode = 1;
+      }
     });
 
   plugin

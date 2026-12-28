@@ -49,6 +49,20 @@ function fixtureCli() {
 }
 
 describe("plugin command output from the real CLI", () => {
+  it("keeps port-sync stdout empty for matching files", { timeout: CLI_FIXTURE_TIMEOUT_MS }, async () => {
+    const cli = fixtureCli();
+    const plugin = join(cli.home, "plugin");
+    mkdirSync(plugin);
+    writeFileSync(join(plugin, "copy"), "same");
+    writeFileSync(join(cli.home, "original"), "same");
+    writeFileSync(
+      join(plugin, "agentbrew-plugin.yaml"),
+      "schema: 1\nname: example\nversion: 1.0.0\nport_sync:\n  - plugin: copy\n    base: original\n",
+    );
+    const result = await cli.run(["port-sync", plugin]);
+    expect(result.stdout).toBe("");
+  });
+
   it("writes only the manifest to migration stdout", { timeout: CLI_FIXTURE_TIMEOUT_MS }, async () => {
     const cli = fixtureCli();
     writeFileSync(join(cli.home, "Agentfile.yaml"), "name: fixture\ncatalogOverlay: ./catalog-overlay.yaml\n");

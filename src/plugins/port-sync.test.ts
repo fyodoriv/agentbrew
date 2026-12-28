@@ -54,7 +54,14 @@ it.each([{ pairs: undefined }, { pairs: [{ plugin: "copy", base: "original" }] }
   expect(run(plugin, base, pairs)).toEqual({ code: 0, output: "" });
 });
 
-it.each(["missing", "../outside", "/absolute", "link"])("rejects unavailable or unsafe paths (%s)", (path) => {
+it.each([
+  "missing",
+  "../outside",
+  "/absolute",
+  "link",
+  "..\\outside",
+  "C:/outside",
+])("rejects unavailable or unsafe paths (%s)", (path) => {
   const plugin = fixtureDir("plugin-");
   const base = fixtureDir("base-");
   writeFileSync(join(base, "original"), "same");

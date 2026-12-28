@@ -11,6 +11,19 @@
     "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
     "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+([-+][0-9A-Za-z.-]+)?$" },
     "requires_core": { "type": "string", "minLength": 1 },
+    "port_sync": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["plugin", "base"],
+        "properties": {
+          "plugin": { "$ref": "#/$defs/portPath" },
+          "base": { "$ref": "#/$defs/portPath" }
+        }
+      }
+    },
     "capabilities": {
       "type": "object",
       "additionalProperties": false,
@@ -50,6 +63,7 @@
   },
   "$defs": {
     "names": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+    "portPath": {"$ref": "#/$defs/relPath", "pattern": "^(?![A-Za-z]:)[^\\\\\\x00-\\x1f\\x7f]+$"},
     "relPath": { "type": "string", "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$)).+$" }
   }
 }

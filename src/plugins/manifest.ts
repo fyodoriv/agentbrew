@@ -23,6 +23,7 @@ export interface PluginManifest {
   name: string;
   version: string;
   requires_core?: string;
+  port_sync?: { plugin: string; base: string }[];
   capabilities?: PluginCapabilities;
   contributes?: Record<string, unknown>;
 }

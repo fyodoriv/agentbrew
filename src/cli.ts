@@ -146,7 +146,9 @@ function configureProgramRoot(program: Command): void {
         (command) => command.name() === childToken || command.aliases().includes(childToken),
       );
       const route = `${subcommandName} ${nestedCommand?.name() ?? ""}`;
-      const dataOnStdout = ["env sanitize", "plugin migrate", "agentfile merge-keys"].includes(route);
+      const dataOnStdout = ["env sanitize", "plugin migrate", "plugin port-sync", "agentfile merge-keys"].includes(
+        route,
+      );
       if (!isJson && subcommandName !== "sync") {
         printMotd(subcommandName, dataOnStdout ? console.error : console.log);
       }

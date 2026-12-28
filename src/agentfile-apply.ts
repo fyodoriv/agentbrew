@@ -372,31 +372,31 @@ export function mergeRulesIntoSharedContent(
   return { content: insertAgentfileRulesBlock(existing, open, body, close), changed: true };
 }
 
+/** The rule text of a `rules:` value. `missing` names a rules file that is not there. */
+export function resolveAgentfileRules(rules: string | undefined, baseDir: string): { text: string; missing?: string } {
+  const text = (rules ?? "").trim();
+  const looksLikePath =
+    text.startsWith("./") ||
+    text.startsWith("../") ||
+    text.startsWith("~/") ||
+    (isAbsolute(text) && !text.includes("\n"));
+  if (!looksLikePath) return { text };
+  const expanded = expandHome(text);
+  const path = isAbsolute(expanded) ? expanded : join(baseDir, text);
+  return existsSync(path) ? { text: readFileSync(path, "utf-8").trim() } : { text, missing: path };
+}
+
 /** Merge rules from Agentfile into shared-rules.md. Returns true if updated. */
 function mergeAgentfileRules(
   agentfile: { rules?: string },
   baseDir: string,
   dryRun: boolean,
   state: AgentBrewState,
+  directoryOrPath: string,
 ): boolean {
   // No `rules:` key still runs the merge, so a block this Agentfile wrote before is removed.
-  let rulesContent = (agentfile.rules ?? "").trim();
-
-  const looksLikePath =
-    rulesContent.startsWith("./") ||
-    rulesContent.startsWith("../") ||
-    rulesContent.startsWith("~/") ||
-    (isAbsolute(rulesContent) && !rulesContent.includes("\n"));
-
-  if (looksLikePath) {
-    const expanded = expandHome(rulesContent);
-    const rulesFilePath = isAbsolute(expanded) ? expanded : join(baseDir, rulesContent);
-    if (existsSync(rulesFilePath)) {
-      rulesContent = readFileSync(rulesFilePath, "utf-8").trim();
-    } else {
-      console.warn(chalk.yellow(`  ⚠ Rules file not found: ${rulesFilePath}`));
-    }
-  }
+  const { text: rulesContent, missing } = resolveAgentfileRules(agentfile.rules, baseDir);
+  if (missing) console.warn(chalk.yellow(`  ⚠ Rules file not found: ${missing}`));
 
   const rulesPath = expandHome(SHARED_RULES_PATH);
   const existing = existsSync(rulesPath) ? readFileSync(rulesPath, "utf-8") : "";
@@ -410,6 +410,12 @@ function mergeAgentfileRules(
       ...state.agentfileRuleHashes,
       [id]: hashAgentfileRuleBody(content.slice(bodyStart, bodyEnd)),
     };
+    const isFile = directoryOrPath.endsWith(".yaml") || directoryOrPath.endsWith(".yml");
+    const file = resolve(isFile ? directoryOrPath : standardAgentfilePath(directoryOrPath));
+    const source = { file, hash: hashAgentfileRuleBody(rulesContent) };
+    if (!missing) state.agentfileRuleSources = { ...state.agentfileRuleSources, [id]: source };
+  } else {
+    delete state.agentfileRuleSources?.[id];
   }
   if (!changed) return false;
   if (dryRun) return true;
@@ -867,10 +873,15 @@ export function applyAgentfile(
     : [];
   const { skillDirsChanged, commandDirs, agentDirs, skillsToInstall, requestedSkills } =
     prepareSelectedAgentfileDirectories(agentfile, state, baseDir, pruneOwnedDirs, options);
-  const previousRuleOwners = JSON.stringify([state.agentfileRuleOwners, state.agentfileRuleHashes]);
-  const rulesUpdated = rulesSelected && mergeAgentfileRules(agentfile, baseDir, dryRun, state);
+  const previousRuleOwners = JSON.stringify([
+    state.agentfileRuleOwners,
+    state.agentfileRuleHashes,
+    state.agentfileRuleSources,
+  ]);
+  const rulesUpdated = rulesSelected && mergeAgentfileRules(agentfile, baseDir, dryRun, state, directoryOrPath);
   const ruleOwnersChanged =
-    previousRuleOwners !== JSON.stringify([state.agentfileRuleOwners, state.agentfileRuleHashes]);
+    previousRuleOwners !==
+    JSON.stringify([state.agentfileRuleOwners, state.agentfileRuleHashes, state.agentfileRuleSources]);
   const excludedAgents = mergeAgentfileExcludeAgents(agentfile, state);
   const workStepsChanged = !options?.scopeAgentfileContent && dropLegacyWorkSteps(state);
   const aiderReadSkillsUpdated =

@@ -17,6 +17,7 @@ import { linkedWorktreeToSkip, linkedWorktreeWarning } from "./sync/linked-workt
 import { syncMcpServers } from "./sync/mcp-sync.js";
 import { warnMissingSkills } from "./sync/missing-skills.js";
 import { syncModels } from "./sync/model-sync.js";
+import { warnChangedAgentfileRules } from "./sync/owned-agentfile-rules.js";
 import { syncRules } from "./sync/rules-sync.js";
 import { syncSkillsOrThrow } from "./sync/skills-sync.js";
 import {
@@ -45,6 +46,8 @@ interface SyncRunnerOptions {
   syncModules?: readonly string[];
   /** Skills listed by an Agentfile the caller applied, to check after sync. */
   requestedSkills?: readonly string[];
+  /** True for the sync that other commands run after their own change. */
+  skipAgentfileRulesCheck?: boolean;
 }
 
 interface PreparedSync {
@@ -174,6 +177,11 @@ function applyProjectAgentfile(
   }
 }
 
+function warnOtherAgentfileRules(options: SyncRunnerOptions | undefined, state: AgentBrewState | undefined): void {
+  if (options?.skipAgentfileRulesCheck || options?.syncModules?.includes("rules") === false) return;
+  warnChangedAgentfileRules(state ?? loadState());
+}
+
 /** Apply global and project Agentfiles, install requested skills, and snapshot configs. */
 async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
   const installAgentfileItems = options?.installAgentfileItems ?? true;
@@ -218,6 +226,8 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
   }
 
   const projectResult = applyProjectAgentfile(options, installAgentfileItems, dryRun, virtualState);
+
+  warnOtherAgentfileRules(options, virtualState);
 
   // Install skills/recommended requested by Agentfiles
   try {
@@ -490,6 +500,7 @@ export async function autoSync(options?: { installAgentfileItems?: boolean }): P
   console.log(chalk.dim("\n  Syncing to all agents..."));
   await runSyncWithErrorCollection(buildSyncModules({ quiet: true }, { warnOnSkillNameClashes: true }), {
     installAgentfileItems: options?.installAgentfileItems ?? true,
+    skipAgentfileRulesCheck: true,
   });
   console.log(chalk.dim("  ✓ Synced."));
 }

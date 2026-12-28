@@ -25,6 +25,10 @@ vi.mock("./catalog/types.js", () => ({
   })),
 }));
 
+vi.mock("./core/codex-config-lock.js", () => ({
+  withConfigLock: vi.fn((_path: string, update: () => unknown) => update()),
+}));
+
 vi.mock("./core/logger.js", () => ({
   logSkipped: vi.fn(),
 }));

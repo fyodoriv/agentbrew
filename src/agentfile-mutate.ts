@@ -5,7 +5,8 @@ import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { loadAgentfile } from "./agentfile.js";
-import { assertAgentfileReadable, readAgentfileMapping } from "./agentfile-readable.js";
+import { editAgentfile } from "./agentfile-edit.js";
+import { assertAgentfileReadable } from "./agentfile-readable.js";
 import { loadCatalog } from "./catalog/types.js";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 import { literalSecretFields, literalSensitiveHeaders } from "./core/secret-detector.js";
@@ -148,89 +149,61 @@ export function addToAgentfile(
   server: McpServer,
   options?: { create?: boolean; replace?: boolean },
 ): boolean {
-  let filePath = findAgentfilePath(directory);
-  if (!filePath) {
-    if (options?.create) {
-      filePath = ensureAgentfile(directory, server.name);
-    } else {
-      return false;
-    }
-  }
-
-  // First: it stops on a damaged file or section, which the load below does not.
-  const raw = readAgentfileMapping(filePath);
-  const agentfile = loadAgentfile(directory);
-  if (!agentfile) return false;
-
+  const locate = () =>
+    findAgentfilePath(directory) ?? (options?.create ? ensureAgentfile(directory, server.name) : undefined);
   const nameOf = (entry: unknown) => (typeof entry === "string" ? entry : (entry as { name?: string } | null)?.name);
-  const present = (agentfile.mcp ?? []).some((entry) => nameOf(entry) === server.name);
-  if (present && !options?.replace) return false;
+  const written = editAgentfile(locate, (raw) => {
+    const agentfile = loadAgentfile(directory);
+    if (!agentfile) return undefined;
+    const present = (agentfile.mcp ?? []).some((entry) => nameOf(entry) === server.name);
+    if (present && !options?.replace) return undefined;
 
-  // Parse, modify, serialize
-  const list: unknown[] = Array.isArray(raw.mcp) ? [...raw.mcp] : [];
-  const at = list.findIndex((entry) => nameOf(entry) === server.name);
-  const newEntry = buildEntry(server);
-  if (at === -1) list.push(newEntry);
-  else if (isDeepStrictEqual(list[at], newEntry)) return false;
-  else list[at] = newEntry;
-  raw.mcp = list;
-  writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
-  if (directory === globalAgentfileDir()) noteLiteralHeaders(server);
-  return true;
+    const list: unknown[] = Array.isArray(raw.mcp) ? [...raw.mcp] : [];
+    const at = list.findIndex((entry) => nameOf(entry) === server.name);
+    const newEntry = buildEntry(server);
+    if (at === -1) list.push(newEntry);
+    else if (isDeepStrictEqual(list[at], newEntry)) return undefined;
+    else list[at] = newEntry;
+    return { key: "mcp", next: list };
+  });
+  if (written && directory === globalAgentfileDir()) noteLiteralHeaders(server);
+  return written;
 }
 
 /** Remove an MCP server from the Agentfile by name. */
 export function removeFromAgentfile(directory: string, serverName: string): boolean {
-  const filePath = findAgentfilePath(directory);
-  if (!filePath) return false;
+  return editAgentfile(
+    () => findAgentfilePath(directory),
+    (raw) => {
+      if (!Array.isArray(raw.mcp)) return undefined;
+      const filtered = (raw.mcp as (string | Record<string, unknown>)[]).filter((entry) => {
+        if (typeof entry === "string") return entry !== serverName;
+        if (typeof entry === "object" && entry !== null && "name" in entry)
+          return (entry as { name: string }).name !== serverName;
+        return true;
+      });
+      if (filtered.length === raw.mcp.length) return undefined;
+      return { key: "mcp", next: filtered.length === 0 ? undefined : filtered };
+    },
+  );
+}
 
-  const raw = readAgentfileMapping(filePath);
-  if (!Array.isArray(raw.mcp)) return false;
-
-  const before = raw.mcp.length;
-  const filtered = (raw.mcp as (string | Record<string, unknown>)[]).filter((entry) => {
-    if (typeof entry === "string") return entry !== serverName;
-    if (typeof entry === "object" && entry !== null && "name" in entry)
-      return (entry as { name: string }).name !== serverName;
-    return true;
+/** Add one string to a list section of the Agentfile, unless it is there. */
+function addToList(locate: () => string | undefined, key: "skills" | "sources", value: string): boolean {
+  return editAgentfile(locate, (raw) => {
+    const list = Array.isArray(raw[key]) ? (raw[key] as string[]) : [];
+    return list.includes(value) ? undefined : { key, next: [...list, value] };
   });
-
-  if (filtered.length === before) return false;
-  if (filtered.length === 0) delete raw.mcp;
-  else raw.mcp = filtered;
-
-  writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
-  return true;
 }
 
 /** Add a skill name to the Agentfile's `skills:` section. */
 export function addSkillToAgentfile(directory: string, skillName: string): boolean {
-  let filePath = findAgentfilePath(directory);
-  if (!filePath) {
-    filePath = ensureAgentfile(directory);
-  }
-
-  const raw = readAgentfileMapping(filePath);
-  const skills = Array.isArray(raw.skills) ? (raw.skills as string[]) : [];
-  if (skills.includes(skillName)) return false;
-
-  raw.skills = [...skills, skillName];
-  writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
-  return true;
+  return addToList(() => findAgentfilePath(directory) ?? ensureAgentfile(directory), "skills", skillName);
 }
 
 /** Add a source URL to the Agentfile. */
 export function addSourceToAgentfile(directory: string, sourceUrl: string): boolean {
-  const filePath = findAgentfilePath(directory);
-  if (!filePath) return false;
-
-  const raw = readAgentfileMapping(filePath);
-  const sources = Array.isArray(raw.sources) ? (raw.sources as string[]) : [];
-  if (sources.includes(sourceUrl)) return false;
-
-  raw.sources = [...sources, sourceUrl];
-  writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
-  return true;
+  return addToList(() => findAgentfilePath(directory), "sources", sourceUrl);
 }
 
 /**

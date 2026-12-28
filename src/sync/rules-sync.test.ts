@@ -902,3 +902,45 @@ describe("shared rules file writer", () => {
     expect(chooseRulesFileWriters([native, delegated], new Map([["codex", "Rendered rules"]]))).toEqual([delegated]);
   });
 });
+
+describe("fenced rules markers (#1907)", () => {
+  function sync(rules: string, existingContent: string) {
+    return computeRulesDiff(rules, [{ agentName: "example", existingContent, expandedPath: "rules.md" }])[0];
+  }
+
+  it.each([
+    ["ordinary rules", "plain"],
+    ["end", `\`\`\`md\n${END_MARKER}\n\`\`\`\ntail`],
+    ["start", `~~~\n${START_MARKER}\n~~~`],
+    ["both", `  \`\`\`\`md\n\`\`\`\n${START_MARKER}\n${END_MARKER}\n  \`\`\`\`\``],
+  ])("keeps %s stable for three syncs", (_, rules) => {
+    const first = sync(rules, "intro").newContent!;
+    for (let i = 2; i <= 3; i++) {
+      expect(sync(rules, first)).toEqual({ agentName: "example", action: "up-to-date" });
+    }
+    expect(extractManagedSection(first)).toBe(rules);
+  });
+
+  it("updates only the real section below a fenced pair", () => {
+    const example = ["~~~md", START_MARKER, "sample", END_MARKER, "~~~", "keep"].join("\r\n");
+    const before = `${example}\n${wrapManaged("old")}\nafter`;
+    expect(sync("fresh", before).newContent).toBe(`${example}\n${wrapManaged("fresh")}\nafter`);
+  });
+
+  it.each([
+    "intro\n~~~md",
+    "intro\n```\n" + START_MARKER,
+    wrapManaged("example") + "\n```\ntail\n" + END_MARKER,
+  ])("leaves an open fence or copied tail untouched", (existing) => {
+    const diff = sync("fresh", existing);
+    expect(diff.action).toBe("error");
+    expect(diff.error).toMatch(/rules\.md:\d+.*fence/i);
+    expect(diff.newContent).toBeUndefined();
+  });
+
+  it.each([START_MARKER, END_MARKER, wrapManaged("nested"), "~~~md"])("refuses unsafe source %s", (rules) => {
+    const diff = sync(rules, "keep");
+    expect(diff.action).toBe("error");
+    expect(diff.newContent).toBeUndefined();
+  });
+});

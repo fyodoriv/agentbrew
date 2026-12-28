@@ -194,8 +194,9 @@ Before you add, claim, or close a task, detect each repo's backend
   notes it resumed, not only the ones opened now. Put all of them in one
   background call: `bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh owner/repo#1 other/repo#2`.
   Check that its `Baseline:` line names each one before you write `Watching:`.
-  It follows a closed PR to a "Replaced by" PR and exits on the first change;
-  start it again with the targets that are still open.
+  It exits on the first change. After a change,
+  start it again with every target that did not merge, closed ones too. It
+  follows a closed PR to its "Replaced by" PR only before the `Baseline:` line.
 - Unattended, for one repo: `/goal` or `/loop` with the `grind` skill.
 - Stop when the user says so, or when every repo is skipped for the same
   reason twice in a row (for example, signed out of `gh`). Report that reason.

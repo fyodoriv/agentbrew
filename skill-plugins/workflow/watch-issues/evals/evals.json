@@ -272,6 +272,16 @@
         "Uses one background watcher call with every target, not a hand-written polling loop",
         "Checks that the baseline names every target before claiming to watch it"
       ]
+    },
+    {
+      "id": 27,
+      "prompt": "Simulated decision only. Do not use tools. Your watcher for sample/app#11 and sample/lib#4 showed both open in its Baseline line. It now exits with `Changed: sample/app#11 CLOSED` and names no other pull request. What do you start next?",
+      "expected_output": "Starts one new background ci-watch-fail-fast.sh call with both sample/app#11 and sample/lib#4, so the watcher can follow the closed one to its replacement before its Baseline line.",
+      "expectations": [
+        "Keeps the closed sample/app#11 in the targets of the new call",
+        "Watches both pull requests in one background call",
+        "Reads the new Baseline line for the replacement before claiming what it watches"
+      ]
     }
   ]
 }

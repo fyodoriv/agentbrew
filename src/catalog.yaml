@@ -2233,8 +2233,11 @@ rules:
       Use "nothing" for an empty line. Check each listed job and watch live.
       For a pending answer, check replies and reactions on your request.
       A clear reply or reaction from the person asked counts as an answer.
+      For pull requests, list every open one from this session and its notes
+      after "Watching:", as owner/repo#number. Watch them in one background call.
       A status judge fails a missing footer, an invented watch, an answered
       blocker, or a yes awaited without that question.
+      It also fails a listed pull request that no live watcher baseline names.
 
   - name: memory-first-research
     description: "Use shared recall and save dated research. Don't use for context-free deterministic CLI actions."

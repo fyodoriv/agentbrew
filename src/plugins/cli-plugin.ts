@@ -23,6 +23,21 @@ import { applyAdd, listPlugins, planAdd, removePlugin, rollbackPlugin } from "./
 import { applyUpdate, planUpdate } from "./update.js";
 import { pluginSkillShadows, pluginUpdateChoices } from "./update-guidance.js";
 
+function runLeakAudit({ cwd = process.cwd(), history, fresh }: { cwd?: string; history?: boolean; fresh?: boolean }) {
+  try {
+    const messages =
+      history || fresh
+        ? auditHistory(cwd, fresh)
+        : auditRepo(cwd).map((f) => `✗ ${f.file}:${f.line} matches a leak pattern of plugin ${f.plugin}`);
+    for (const message of messages) console.error(message);
+    if (messages.length) process.exitCode = 1;
+    else console.log(history || fresh ? "History audit passed" : "✓ leak audit: no plugin leak pattern matches");
+  } catch (e) {
+    console.error(chalk.red(`✗ leak audit failed closed: ${e instanceof Error ? e.message : String(e)}`));
+    process.exitCode = e instanceof LeakPatternError ? e.exitCode : 2;
+  }
+}
+
 function fail(error: unknown): void {
   console.error(chalk.red(`✗ ${redactUrlCredentials(error instanceof Error ? error.message : String(error))}`));
   process.exitCode = error instanceof CapabilityError || error instanceof SignerCommitBusyError ? error.exitCode : 1;
@@ -228,24 +243,7 @@ export function registerPluginCommands(program: Command): void {
     .option("--cwd <dir>", "Repo checkout to audit (default: current directory)")
     .option("--history", "Check all local refs with OSS readiness patterns and Gitleaks")
     .option("--fresh", "Check history and require one commit on main with no other refs")
-    .action((options: { cwd?: string; history?: boolean; fresh?: boolean }) => {
-      try {
-        if (options.history || options.fresh) {
-          const results = auditHistory(options.cwd ?? process.cwd(), options.fresh);
-          for (const result of results) console.error(result);
-          if (results.length) process.exitCode = 1;
-          else console.log("History audit passed");
-          return;
-        }
-        const findings = auditRepo(options.cwd ?? process.cwd());
-        for (const f of findings) console.error(`✗ ${f.file}:${f.line} matches a leak pattern of plugin ${f.plugin}`);
-        if (findings.length > 0) process.exitCode = 1;
-        else console.log("✓ leak audit: no plugin leak pattern matches");
-      } catch (e) {
-        console.error(chalk.red(`✗ leak audit failed closed: ${e instanceof Error ? e.message : String(e)}`));
-        process.exitCode = e instanceof LeakPatternError ? e.exitCode : 2;
-      }
-    });
+    .action(runLeakAudit);
 
   plugin
     .command("policy <name>")

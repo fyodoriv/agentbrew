@@ -75,7 +75,6 @@ describe("hosted workflows", () => {
     const allowed: Record<string, string[]> = {
       "ci-flake-report.yml": ["workflow_dispatch"],
       "ci.yml": ["pull_request", "push", "schedule", "workflow_dispatch"],
-      "history-audit.yml": ["pull_request"],
       "macos-nightly.yml": ["schedule", "workflow_dispatch"],
       "macos-rerun.yml": ["workflow_run"],
       "memory-pin-upgrade.yml": ["pull_request"],

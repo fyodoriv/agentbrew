@@ -865,7 +865,9 @@ async function logSyncSummary(
  * detected intersection client. State is authoritative; mcpm's community
  * registry must never replace a user-selected command, URL, or environment.
  */
-function bridgeOneServer(server: McpServer, detectedAgents: string[]): "bridged" | "failed" {
+/** The mcpm clients that did not get the server. Empty means all of them did. */
+function bridgeOneServer(server: McpServer, detectedAgents: string[]): string[] {
+  const everyClient = () => buildMcpmClientList(detectedAgents).clients;
   const registerResult = delegateMcpNew({
     serverName: server.name,
     command: server.command,
@@ -874,11 +876,12 @@ function bridgeOneServer(server: McpServer, detectedAgents: string[]): "bridged"
     url: server.url,
     headers: server.headers,
   });
-  if (!registerResult.ok) return "failed";
-  if (!mcpServerConfigEquals(server, readMcpmServer(server.name))) return "failed";
+  if (!registerResult.ok) return everyClient();
+  if (!mcpServerConfigEquals(server, readMcpmServer(server.name))) return everyClient();
 
   const editResult = delegateMcpClientEdit({ serverName: server.name, agents: detectedAgents });
-  return editResult.ok && editResult.perClient.length > 0 ? "bridged" : "failed";
+  if (editResult.perClient.length === 0) return everyClient();
+  return editResult.perClient.filter((result) => !result.ok).map((result) => result.client);
 }
 
 /** Bridge each changed server. A failure stays on record until mcpm accepts that server again. */
@@ -897,11 +900,12 @@ function bridgeChangedServers(
       ? detectedAgents.filter((name) => name !== "codex" && MCP_INTERSECTION_AGENTS.has(name))
       : detectedAgents;
     if (clientsForServer.length === 0) continue;
-    if (bridgeOneServer(server, clientsForServer) === "bridged") {
+    const clients = bridgeOneServer(server, clientsForServer);
+    if (clients.length === 0) {
       bridged.push(server.name);
       continue;
     }
-    const failure = { server: server.name, clients: buildMcpmClientList(clientsForServer).clients };
+    const failure = { server: server.name, clients };
     failed.push(failure);
     log.warn(`  mcpm could not set up '${failure.server}' for: ${failure.clients.join(", ")}.`);
   }

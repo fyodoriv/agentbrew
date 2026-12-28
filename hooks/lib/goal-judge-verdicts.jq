@@ -149,6 +149,11 @@ def goal_scope($all):
   else [] end) as $selected
 | (if $mode == "g" then [$selected[].row] else [inputs | fromjson?] end) as $all
 | (if $mode == "t" then {} else goal_scope($all) end) as $scope
+# Only a guard error for this tool id proves a launch never started.
+| ([$all[] | select(.type == "user") | .message.content | arrays | .[]
+    | select(.type? == "tool_result" and .is_error == true)
+    | select((.content | texts) | test("^(PreToolUse:(Agent|Task) hook error: *)?\\[?agent-usage-guard(\\]|:)"))
+    | {key: .tool_use_id, value: true}] | from_entries) as $denied
 | $scope.starts as $goal_starts
 | ($goal_starts | last // 0) as $start
 | (if $scope.condition == "" then 0 else 1 end) as $active
@@ -163,7 +168,7 @@ elif $mode == "g" then
   $scope.end as $end
   | (if $end == null then "" else
       [ $all[$start:$end][] | select(.type == "assistant") | .message.content[]? | select(.type? == "tool_use")
-        | if .name == "Agent" or .name == "Task" then (.input.prompt | strings) else codex_body end
+        | if .name == "Agent" or .name == "Task" then (select($denied[.id] != true) | .input.prompt | strings) else codex_body end
         | select(judge_prompt and judge_id != "") | header("State") | select(test("^[A-Za-z0-9_.-]+$")) ]
       | last // "" end) as $frozen
   | (if ($goal_starts | length) == 0 then 1 else $selected[$start].line end) as $start_line
@@ -176,7 +181,7 @@ else
 | ([ $rows[] | select(.type == "assistant") | (.message.model // "inherit") as $turn
      | .message.content[]? | select(.type == "tool_use")
      | ([codex_body] | first) as $cx
-     | select(.name == "Agent" or .name == "Task" or $cx != null)
+     | select($cx != null or ((.name == "Agent" or .name == "Task") and $denied[.id] != true))
      | (if $cx != null then $cx else ((.input.prompt // "") | tostring) end) as $p
      | ((.input.model // "") | tostring) as $m
      | {key: .id, value: {
@@ -262,7 +267,7 @@ else
     | range(0; ($bounds | length) - 1) as $i
     | [ $all[$bounds[$i]:$bounds[$i+1]][]
         | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
-        | if .name == "Agent" or .name == "Task" then (.input.prompt | strings) else codex_body end
+        | if .name == "Agent" or .name == "Task" then (select($denied[.id] != true) | .input.prompt | strings) else codex_body end
         | select(judge_prompt and header("Contract-SHA") == $current_sha)
         | {judge: judge_id, state: header("State")}
         | select($canon[.judge] != null and .state != "") ]

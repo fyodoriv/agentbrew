@@ -302,14 +302,15 @@ def mention_hold(tool, prose):
 def check_chat(text, tool):
     # Return advice on stdout. Reserve exit 2 for an actual hold.
     prose = re.sub(r"(?ms)^ *(`{3,}|~{3,})[^\n]*\n.*?^ *\1 *$", "", text)
+    mention_advice = None
     try:
         missing = mention_hold(tool, prose)
     except (ValueError, KeyError, AttributeError):
-        print("chat:Fix AGENTBREW_DRAFT_MENTIONS for this chat tool.")
-        sys.exit(0)
-    if missing:
-        print(missing)
-        sys.exit(2)
+        mention_advice = "chat:Fix AGENTBREW_DRAFT_MENTIONS for this chat tool."
+    else:
+        if missing:
+            print(missing)
+            sys.exit(2)
     sentences = re.split(r"(?<=[.!?])\s+|\n+", prose.strip())
     try:
         hold = status_hold(sentences)
@@ -319,6 +320,9 @@ def check_chat(text, tool):
     if hold:
         print(hold)
         sys.exit(2)
+    if mention_advice:
+        print(mention_advice)
+        sys.exit(0)
     for sentence in sentences:
         reason = promise_timing(sentence)
         if reason:

@@ -210,7 +210,8 @@ and IDs. The CLI and MCP use the same tool keys.
 The judge holds “Sam, please review” until the draft includes `<@u1>`.
 It matches whole names without regard to case. It ignores quoted lines,
 code, links, addresses, package paths and tags when looking for names.
-An invalid setting gives advice and lets the call proceed.
+An invalid mention setting gives advice only after the status check.
+A matching active work check still blocks the call.
 Set a separate `chat` entry for another format such as `@[{id}]`. A tool without a format skips this check.
 
 ### Hold a status report while work runs

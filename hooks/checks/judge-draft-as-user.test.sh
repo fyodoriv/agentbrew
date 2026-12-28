@@ -172,6 +172,9 @@ chat_case "chat draft" "The build passed." ""
 export AGENTBREW_DRAFT_CHECKS
 AGENTBREW_DRAFT_CHECKS="$(hook_jq -nc --arg path "$TMP/run.json" --argjson pid "$$" \
   '[{topic:"build",file:$path},{topic:"export",pid:$pid}]')"
+export AGENTBREW_DRAFT_MENTIONS='{'
+chat_case "chat draft" "The export finished." "Wait for export"
+unset AGENTBREW_DRAFT_MENTIONS
 while IFS='|' read -r state tool text repair; do
   printf '{"status":"%s"}\n' "$state" >"$TMP/run.json"
   chat_case "$tool" "$text" "$repair"

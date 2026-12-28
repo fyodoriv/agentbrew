@@ -80,7 +80,7 @@ it (such as `~/.claude/CLAUDE.md`), and on `AGENTS.md` in the current folder.
 | `rule-topic-owner` | A one-owner topic (memory protocol, task budget, plan preamble, attribution footer, iteration cache, standing PR approval) appears in two sections. | Keep one section; link from the other. |
 | `rule-missing-path` | A repo path (`docs/…`, `scripts/…`) or an agentbrew GitHub link names a file that does not exist. The deployed file checks `~/` paths outside the shared bootstrap block. That block can name optional agents and settings absent on a fresh install. | Fix the path or delete the stale rule. |
 | `rule-missing-anchor` | A link anchor, or a pointer such as shared-rules **## Task queues**, names a heading that does not exist. | Point at a real heading. |
-| `rule-retired-name` | A retired tool (Windsurf, Devin, minsky) is named in a sentence that does not say it was removed or archived. | Delete the rule or say it is history. |
+| `rule-retired-name` | A retired tool (Windsurf, Devin, minsky) is named in a sentence that does not say it was removed or archived. | Delete the rule or use `removed`, `retired`, `archived`, `frozen`, `deprecated` or `history` in the same sentence. |
 | `rule-byte-budget` | A global instructions file is over 21,370 bytes, or agentbrew's own text in it is over 12 KiB (12,288 bytes), or a repo `AGENTS.md` is over 16,000 bytes. A global file over 8,192 bytes is a warning. | Move detail into a skill or an on-demand file. |
 | `rule-personal-drift` | The hand-kept text outside the agentbrew markers differs between the canonical file and a separate agent copy. | Copy the canonical text into the copy. |
 

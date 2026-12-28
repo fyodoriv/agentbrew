@@ -51,6 +51,7 @@ import { installOutputRedaction } from "./core/redact-output.js";
 import { MEMORY_PINNED_SPEC, MEMORY_UVX_ARGS } from "./memory/constants.js";
 import { printMotd } from "./motd.js";
 import { registerPluginCommands } from "./plugins/cli-plugin.js";
+import { warnInterruptedRefresh } from "./skills/refresh-admission.js";
 import { autoSync, buildSyncModules, runSyncParallel, runSyncWithErrorCollection } from "./sync-runner.js";
 import { registerTeamCommands } from "./team/commands/cli-team.js";
 import { update } from "./update.js";
@@ -715,6 +716,7 @@ function recordCommandEvents(program: Command): void {
     if (localDelivery(action)) return;
     let top = action;
     while (top.parent && top.parent !== program) top = top.parent;
+    warnInterruptedRefresh(top.name(), top.opts());
     if (top.name() === "sync") {
       refuseInvalidSyncSelection(program, action);
       for (const item of checkCliBuildDrift()) console.warn(`⚠ ${item.detail}`);

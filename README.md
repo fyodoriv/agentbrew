@@ -237,6 +237,8 @@ when a request needs it. See [the MCP launch policy](docs/repo-map.md#on-demand-
 
 ```bash
 agentbrew install debug                   # skill from the catalog (every agent)
+agentbrew install debug --refresh         # update only this managed Git skill, keeping existing links
+agentbrew install debug --recover-refresh # verify both copies after an interruption
 agentbrew install modern-web-guidance     # browser compatibility, modernization, and Chrome extensions
 agentbrew install orca-cli                # guide bundled with your installed Orca CLI
 agentbrew install context7                # live library docs MCP (recommended, all agents)
@@ -1237,6 +1239,9 @@ agentbrew sync --dry-run --agentfile <path>
                                        Preview that Agentfile without changing state
 
 agentbrew install [name]               Install from catalog, npm, source, or folder
+agentbrew install <name> --refresh     Refresh a verified Git skill without pulling other sources
+agentbrew install <name> --recover-refresh
+                                       Check both copies and keep the published version
 agentbrew install @scope/pkg           npm package (auto-detected as MCP)
 agentbrew install srv -- <cmd> <args>  Any command as an MCP server
 agentbrew install srv -c <cmd> -a <args...>

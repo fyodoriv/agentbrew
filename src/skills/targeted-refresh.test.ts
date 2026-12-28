@@ -1,6 +1,19 @@
 import { fork, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +25,260 @@ const worker = fileURLToPath(new URL("./targeted-refresh-state-fixture.ts", impo
 const workerArgs = ["--import", import.meta.resolve("tsx")];
 const workerLimit = 8_000;
 const STATE_CASE_TIMEOUT_MS = 45_000;
+
+function refreshHome() {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "ab-skill-refresh-")));
+  const config = join(home, ".config", "agentbrew");
+  const installed = join(config, "installed-skills");
+  const source = join(home, "origin");
+  const target = join(installed, "sample");
+  const link = join(home, "agent-link");
+  const state = join(config, "state.yaml");
+  const env = {
+    HOME: home,
+    TMPDIR: home,
+    PATH: "/usr/bin:/bin",
+    AGENTBREW_EVENTS: "0",
+    DO_NOT_TRACK: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+  };
+  const git = (...args: string[]) => {
+    const result = spawnSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", ...args], {
+      cwd: source,
+      env,
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout.trim();
+  };
+  const write = (root: string, name: string, value: string) => {
+    mkdirSync(join(root, name), { recursive: true });
+    writeFileSync(join(root, name, "SKILL.md"), value);
+  };
+  for (const root of [source, installed]) {
+    write(root, "sample", "old");
+    write(root, "other", "kept");
+  }
+  symlinkSync(target, link);
+  git("init", "-q");
+  git("add", ".");
+  git("commit", "-qm", "before");
+  const owner = {
+    type: "local",
+    url: source,
+    commitSha: git("rev-parse", "HEAD"),
+    skillsInstalled: ["sample", "other"],
+    availableItems: [],
+    addedAt: "2026-01-01",
+  };
+  const seed = (sources = [owner]) =>
+    writeFileSync(state, JSON.stringify({ schemaVersion: 1, agents: [], catalogVersion: "0.1.0", sources }));
+  seed();
+  write(source, "sample", "new");
+  write(source, "other", "unrequested");
+  git("commit", "-qam", "after");
+  const digest = () => {
+    const hash = createHash("sha256").update(readFileSync(state));
+    for (const entry of readdirSync(home).filter((name) => name === "origin")) {
+      const root = join(home, entry);
+      for (const file of readdirSync(root, { recursive: true, encoding: "utf8" }).sort()) {
+        const path = join(root, file);
+        if (statSync(path).isFile()) hash.update(file).update(readFileSync(path));
+      }
+    }
+    for (const entry of readdirSync(installed, { recursive: true, encoding: "utf8" }).sort()) {
+      if (entry.split("/")[0] === "sample") continue;
+      const path = join(installed, entry);
+      hash.update(entry).update(String(statSync(path).ino));
+      if (statSync(path).isFile()) hash.update(readFileSync(path));
+    }
+    return hash.digest("hex");
+  };
+  const command = (...args: string[]) => {
+    const cli = fileURLToPath(new URL("../cli.ts", import.meta.url));
+    return spawnSync(process.execPath, [...workerArgs, cli, ...args], {
+      cwd: home,
+      env,
+      encoding: "utf8",
+      timeout: 15000,
+    });
+  };
+  const run = (...args: string[]) => {
+    const before = digest();
+    const flags = args.length ? args : ["--refresh"];
+    const result = command("install", "sample", ...flags);
+    expect(result.error).toBeUndefined();
+    expect(digest()).toBe(before);
+    expect(realpathSync(link)).toBe(realpathSync(target));
+    return { ...result, content: readFileSync(join(link, "SKILL.md"), "utf8") };
+  };
+  return { home, config, source, target, state, run, seed, owner, write, git, command };
+}
+
+describe("install sample --refresh", () => {
+  it.each(["advanced source", "Finder metadata", "linked config"])(
+    "refreshes with %s",
+    (scenario) => {
+      const f = refreshHome();
+      try {
+        if (scenario === "advanced source") f.seed([{ ...f.owner, commitSha: f.git("rev-parse", "HEAD") }]);
+        if (scenario === "Finder metadata") writeFileSync(join(f.target, ".DS_Store"), "metadata");
+        if (scenario === "linked config") {
+          const dir = join(f.home, "managed");
+          renameSync(f.config, dir);
+          symlinkSync(dir, f.config);
+        }
+        const result = f.run();
+        expect(result.content, result.stderr).toBe("new");
+        expect(result.status).toBe(0);
+      } finally {
+        rmSync(f.home, { recursive: true, force: true });
+      }
+    },
+    STATE_CASE_TIMEOUT_MS,
+  );
+  it(
+    "reports a linked skill directory explicitly",
+    () => {
+      const f = refreshHome();
+      try {
+        const dir = join(f.home, "original");
+        renameSync(f.target, dir);
+        symlinkSync(dir, f.target);
+        const result = f.run();
+        expect(result.stderr).toMatch(/symbolic link/);
+        expect(result.content).toBe("old");
+      } finally {
+        rmSync(f.home, { recursive: true, force: true });
+      }
+    },
+    STATE_CASE_TIMEOUT_MS,
+  );
+  it.each(["skill-writer.lock", "refresh-pending", "mode 0775"])(
+    "ordinary sync deploys with %s",
+    (condition) => {
+      const f = refreshHome();
+      try {
+        const skillsDir = join(f.home, ".kiro", "skills");
+        mkdirSync(skillsDir, { recursive: true });
+        const fixture = join(f.home, "fixtures");
+        f.write(fixture, "example-skill", "---\nname: example-skill\ndescription: Example skill\n---\ncontent");
+        writeFileSync(
+          f.state,
+          JSON.stringify({
+            schemaVersion: 1,
+            catalogVersion: "0.1.0",
+            agents: [{ name: "kiro", detected: true, skillsDir }],
+            skillSourceDirs: [{ label: "fixture", path: fixture }],
+          }),
+        );
+        if (condition === "mode 0775") chmodSync(f.config, 0o775);
+        else mkdirSync(join(f.config, condition), { mode: 0o700 });
+        const result = f.command("sync", "--only", "skills", "--sequential", "--no-recommended");
+        expect(result.status, result.stderr).toBe(0);
+        expect(realpathSync(join(skillsDir, "example-skill"))).toBe(join(fixture, "example-skill"));
+        const warnings = result.stderr.split("\n").filter((line) => line.includes("--recover-refresh"));
+        expect(warnings).toHaveLength(condition === "refresh-pending" ? 1 : 0);
+        if (condition !== "mode 0775") expect(readdirSync(f.config)).toContain(condition);
+      } finally {
+        rmSync(f.home, { recursive: true, force: true });
+      }
+    },
+    STATE_CASE_TIMEOUT_MS,
+  );
+  it.each(["before", "after", "edited"])("checks both trees on recovery %s exchange", (phase) => {
+    const f = refreshHome();
+    try {
+      expect(f.run().status).toBe(0);
+      const backup = readdirSync(f.config).find((name) => name.startsWith("refresh-backup-"));
+      if (!backup) throw new Error("Missing saved copy");
+      const pending = join(f.config, "refresh-pending");
+      renameSync(join(f.config, backup), pending);
+      if (phase === "before") {
+        renameSync(f.target, join(f.home, "new"));
+        renameSync(join(pending, "copy"), f.target);
+        renameSync(join(f.home, "new"), join(pending, "copy"));
+      }
+      if (phase === "edited") writeFileSync(join(f.target, "SKILL.md"), "mine");
+      expect(f.run().stderr).toContain("--recover-refresh");
+      const result = f.run("--recover-refresh");
+      expect(result.status).toBe(phase === "edited" ? 1 : 0);
+      expect(result.content).toBe(phase === "before" ? "old" : phase === "edited" ? "mine" : "new");
+      if (phase !== "edited") expect(f.run().content).toBe("new");
+      else expect(readdirSync(f.config)).toContain("refresh-pending");
+    } finally {
+      rmSync(f.home, { recursive: true, force: true });
+    }
+  }, 60000);
+  it(
+    "reports the full path of a busy refresh lock",
+    () => {
+      const f = refreshHome();
+      try {
+        mkdirSync(join(f.config, "skill-writer.lock"), { mode: 0o700 });
+        const result = f.run();
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain("retry");
+        expect(result.stderr).toContain(join(f.config, "skill-writer.lock"));
+        expect(result.content).toBe("old");
+        expect(readdirSync(f.config)).not.toContain("refresh-pending");
+      } finally {
+        expect(readdirSync(f.config)).toContain("skill-writer.lock");
+        rmSync(f.home, { recursive: true, force: true });
+      }
+    },
+    STATE_CASE_TIMEOUT_MS,
+  );
+  it.each(["ambiguous", "alias", "missing", "edited", "dirty", "offline", "interrupted", "duplicate path"])(
+    "refuses %s and retains the installed bytes",
+    (fault) => {
+      const f = refreshHome();
+      try {
+        if (fault === "ambiguous") f.seed([f.owner, { ...f.owner, url: join(f.home, "other") }]);
+        if (fault === "alias") f.seed([f.owner, { ...f.owner, skillsInstalled: ["Sample"] }]);
+        if (fault === "missing") f.seed([]);
+        if (fault === "edited") writeFileSync(join(f.target, "SKILL.md"), "mine");
+        if (fault === "dirty") f.write(f.source, "sample", "pending");
+        if (fault === "offline") rmSync(f.source, { recursive: true });
+        if (fault === "interrupted") mkdirSync(join(f.config, "refresh-pending"), { mode: 0o700 });
+        if (fault === "duplicate path") {
+          f.write(join(f.source, "nested"), "sample", "duplicate");
+          f.git("add", ".");
+          f.git("commit", "-qm", "duplicate");
+        }
+        const result = f.run();
+        expect(result.status).toBe(1);
+        expect(result.content).toBe(fault === "edited" ? "mine" : "old");
+        expect(result.stderr.trim().split("\n")).toHaveLength(1);
+        expect(result.stderr).toMatch(/check|recover|restore|resolve|retry/i);
+        expect(result.stderr).not.toContain(f.home);
+      } finally {
+        rmSync(f.home, { recursive: true, force: true });
+      }
+    },
+    STATE_CASE_TIMEOUT_MS,
+  );
+  it(
+    "updates only the named skill through an existing agent link",
+    () => {
+      const f = refreshHome();
+      try {
+        const result = f.run();
+        expect(result.content, result.stderr).toBe("new");
+        expect(result.status).toBe(0);
+        expect(result.stdout).toContain("1 updated");
+        expect(f.run().stdout).toContain("unchanged");
+        f.write(f.source, "sample", "third");
+        f.git("commit", "-qam", "third");
+        expect(f.run().content).toBe("third");
+      } finally {
+        rmSync(f.home, { recursive: true, force: true });
+      }
+    },
+    STATE_CASE_TIMEOUT_MS,
+  );
+});
 
 async function observeDiskWrites(overlap: boolean) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ab-state-writers-")));

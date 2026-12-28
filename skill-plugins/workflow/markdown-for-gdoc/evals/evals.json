@@ -218,6 +218,16 @@
         "Uses edited-range reads after each batch and avoids rereading unchanged docs",
         "Checks every page in the final browser sweep"
       ]
+    },
+    {
+      "id": 19,
+      "prompt": "Review the edited paginated document while I keep typing in another window. The screenshot sweep stopped on a duplicate page.",
+      "expected_output": "Capture the exact document tab again in the background and check every page before claiming success.",
+      "expectations": [
+        "Uses browser-check.mjs --shots with a new directory and the exact document tab URL",
+        "Discards partial output on exit 2 and compares the ordered images to the page count",
+        "Does not activate a window or send keys"
+      ]
     }
   ]
 }

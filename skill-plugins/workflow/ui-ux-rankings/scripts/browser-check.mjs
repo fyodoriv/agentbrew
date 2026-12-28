@@ -69,16 +69,71 @@ function blocked(method, p, values) {
   return method === "Inspector.targetCrashed" || method === "Inspector.detached";
 }
 
-function record(findings, values, method, p) {
-  const count = (key) => (findings[key] = (findings[key] ?? 0) + 1);
-  if (method === "Runtime.consoleAPICalled" && ["error", "assert"].includes(p.type)) count("console");
-  if (method === "Runtime.exceptionThrown") count("exception");
-  if (method === "Network.loadingFailed") count("failed");
+function address(raw) {
+  if (!raw) return;
+  const url = URL.parse(raw);
+  if (url && ["http:", "https:"].includes(url.protocol)) return `${url.origin}${url.pathname}`;
+}
+
+function locationOf(details) {
+  const frame = details.stackTrace?.callFrames?.[0] ?? details;
+  const url = address(frame.url);
+  if (url) return { url, line: frame.lineNumber + 1 || undefined, column: frame.columnNumber + 1 || undefined };
+}
+
+// Keep request IDs local to one attached session. The report spans both loads.
+function network(requests, values, method, p) {
+  const request = requests.get(p.requestId);
+  if (method === "Network.requestWillBeSent") {
+    const initiator = p.initiator ?? {};
+    requests.set(p.requestId, {
+      url: address(p.request.url),
+      source: locationOf(initiator.stack?.callFrames?.[0] ?? initiator),
+    });
+  }
+  if (method === "Network.loadingFinished" || method === "Network.loadingFailed") requests.delete(p.requestId);
+  if (method === "Network.loadingFailed" && !p.canceled) return { cause: "failed", ...request };
   if (method === "Network.responseReceived") {
-    const { status, url } = p.response;
-    if (status >= 400 && !values.allow.includes(`${status}:${url}`)) count(status);
+    const { status } = p.response;
+    const url = address(p.response.url);
+    if (status >= 400 && !(url && values.allow.includes(`${status}:${url}`)))
+      return { cause: "http", status, url, source: request?.source };
   }
 }
+
+function finding(requests, values, method, p) {
+  if (method.startsWith("Network.")) return network(requests, values, method, p);
+  if (method === "Runtime.consoleAPICalled" && ["error", "assert"].includes(p.type))
+    return { cause: "console", source: locationOf(p) };
+  if (method === "Runtime.exceptionThrown") return { cause: "exception", source: locationOf(p.exceptionDetails) };
+  // Network events already carry request status and cancellation.
+  if (method === "Log.entryAdded" && p.entry.level === "error" && p.entry.source !== "network")
+    return { cause: p.entry.source, source: locationOf(p.entry) };
+}
+
+function lifecycle(events, p) {
+  if (p.name === "load") events.loads.add(p.loaderId);
+  if (p.name === "networkIdle") events.idle.add(p.loaderId);
+  if (p.name === "init") events.initial.set(p.frameId, p.loaderId);
+}
+
+async function loadPage(page, url, events, signal) {
+  const { loaderId, frameId, errorText } = await page("Page.navigate", { url });
+  if (!loaderId || errorText) throw Error();
+  async function waitForLoad(id) {
+    while (!events.loads.has(id) || !events.idle.has(id)) await delay(50, undefined, { signal });
+    signal.throwIfAborted();
+  }
+  await waitForLoad(loaderId);
+  await page("Log.clear");
+  await page("Runtime.discardConsoleEntries");
+  events.initial.clear();
+  await page("Page.reload", { ignoreCache: true, loaderId });
+  while (!events.initial.has(frameId) || events.initial.get(frameId) === loaderId)
+    await delay(50, undefined, { signal });
+  await waitForLoad(events.initial.get(frameId));
+}
+
 async function cleanup(call, targetId) {
   if (!(await call("Target.closeTarget", { targetId })).success) throw Error();
   for (let attempt = 0; attempt < 10; attempt++) {
@@ -141,15 +196,15 @@ function options() {
 
 async function check() {
   const { port, url, values } = options();
-  const findings = {};
-  const sessions = new Set();
-  const loads = new Set(),
-    idle = new Set();
+  const findings = new Map();
+  const sessions = new Map();
+  const events = { initial: new Map(), loads: new Set(), idle: new Set() };
   let main, targetId;
   const { call, close, controller } = await connect(port, receive);
   function receive({ sessionId, method, params: p }) {
     if (!sessions.has(sessionId)) return;
-    record(findings, values, method, p);
+    const item = finding(sessions.get(sessionId), values, method, p);
+    if (item) findings.set(JSON.stringify(item), item);
     if (blocked(method, p, values)) controller.abort();
     if (method === "Target.attachedToTarget") {
       enable(p.sessionId)
@@ -157,15 +212,15 @@ async function check() {
         .catch(() => controller.abort());
     }
     if (sessionId === main && method === "Page.lifecycleEvent") {
-      if (p.name === "load") loads.add(p.loaderId);
-      if (p.name === "networkIdle") idle.add(p.loaderId);
+      lifecycle(events, p);
     }
   }
   const page = (method, params) => call(method, params, main);
   async function enable(session) {
-    sessions.add(session);
+    sessions.set(session, new Map());
     await call("Runtime.enable", {}, session);
     await call("Network.enable", {}, session);
+    await call("Log.enable", {}, session);
     await call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session);
   }
   const cancel = () => controller.abort();
@@ -187,12 +242,7 @@ async function check() {
         deviceScaleFactor: 1,
         mobile: false,
       });
-    const { loaderId, errorText } = await page("Page.navigate", { url });
-    if (!loaderId || errorText) throw Error();
-    while (!loads.has(loaderId) || !idle.has(loaderId)) {
-      controller.signal.throwIfAborted();
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+    await loadPage(page, url, events, controller.signal);
     if (values.shots) await capture(page, values.shots, controller.signal);
     controller.signal.throwIfAborted();
   } finally {
@@ -207,8 +257,8 @@ async function check() {
     }
   }
   if (values.shots) console.log(shotList(values.shots));
-  console.log(JSON.stringify(findings));
-  process.exitCode = Object.keys(findings).length ? 1 : 0;
+  console.log(JSON.stringify([...findings.values()]));
+  process.exitCode = findings.size ? 1 : 0;
 }
 
 check().catch(() => {

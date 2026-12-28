@@ -74,7 +74,7 @@ export NODE_PATH="$T/node_modules"   # rankings.cjs requires playwright and axe-
 ## 2. Measure everything first (the baseline)
 
 Before and after edits, run `node scripts/browser-check.mjs PORT URL` from this skill with the agent browser's local debug port.
-Fix new failures and track inherited ones. Exit 2 means incomplete capture. Repeat `--allow 404:URL` for known responses or `--sign-in HOST` to flag redirects.
+Fix new failures and track inherited ones. Exit 2 means incomplete capture. Repeat `--allow 404:URL` with the reported query-free address for known responses or `--sign-in HOST` to flag redirects.
 
 ```bash
 node $S/rankings.cjs all http://127.0.0.1:8000/page.html "http://127.0.0.1:8000/page.html#other-view" --min 95

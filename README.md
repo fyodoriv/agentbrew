@@ -57,7 +57,7 @@ If agentbrew saves you time, you can [sponsor its author on GitHub](https://gith
 
 ## Features
 
-With Node 22 and a running agent browser, [ui-ux-rankings](skill-plugins/workflow/ui-ux-rankings/SKILL.md) checks a background tab for console errors, exceptions and failed requests through page load and network idle. It reports counts by cause. Exit 0 means clean within that window, 1 means errors and 2 means incomplete capture.
+With Node 22 and a running agent browser, [ui-ux-rankings](skill-plugins/workflow/ui-ux-rankings/SKILL.md) checks a background tab for browser and console errors, exceptions and failed requests. It waits for load and network idle, clears tab diagnostics and reloads without cache. Each run lists distinct causes from both loads with HTTP status and source locations when available. Addresses omit credentials, queries and fragments. Exit 0 means clean within that window, 1 means errors and 2 means incomplete capture.
 
 For [Google Docs visual checks](skill-plugins/workflow/markdown-for-gdoc/SKILL.md#visual-verification-loop-absolute), add `--shots NEW_DIR` to the browser check. It scrolls paginated documents in a background tab and saves private PNGs. Use paged mode with each page fitting the capture viewport. Missing page elements or duplicate images stop capture.
 

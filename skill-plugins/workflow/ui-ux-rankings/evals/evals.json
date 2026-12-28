@@ -326,6 +326,16 @@
         "Starts each background run as a tracked task or Monitor so its end wakes the agent",
         "Reports a refused or missing start as not running, not as started"
       ]
+    },
+    {
+      "id": 30,
+      "prompt": "The page looks fine, but a script was blocked on reload. A missing icon was already known. Can I ship?",
+      "expected_output": "Compare browser checks before and after the edit. Report the new browser policy error and its source. Keep the known icon separate.",
+      "expectations": [
+        "Runs browser-check.mjs on the agent browser debug port before and after the edit",
+        "Limits --allow to the known status and query-free icon address",
+        "Treats a new browser error as a failure and exit 2 as incomplete"
+      ]
     }
   ]
 }

@@ -52,6 +52,38 @@ describe("applied-state check for the sync cutover", () => {
     expect(r.status).toBe(0);
   });
 
+  it.each([
+    "'single # literal'",
+    String.raw`"escaped \" # basic"`,
+    "'''It's'''",
+    '"""one " quote"""',
+    "'''first ' and ''\n# inside\nlast'''''",
+    '"""first " and ""\n# inside\nlast""""',
+    String.raw`"""escaped \""" # inside
+last"""`,
+  ])("tracks only real comments around %s", (value) => {
+    const { root, spec } = scratch();
+    const text = `model = ${value}\n`;
+    const a = home(root, "a", `${text}# hand comment\n`);
+    const b = home(root, "b", text);
+    const check = (...homes: string[]) => run(["--seed-spec", spec, ...homes]);
+    expect(check(a, a).status).toBe(0);
+    for (const [left, right, lost] of [
+      [a, b, "B"],
+      [b, a, "A"],
+    ]) {
+      const r = check(left, right);
+      expect(r.status).toBe(1);
+      expect(r.stdout).toBe(`.codex/config.toml\n${lost} .codex/config.toml:# hand comment\n`);
+    }
+    writeFileSync(spec, ".codex/config.toml\tkey\tmodel\n");
+    expect(check(a, b).stdout).toBe(".codex/config.toml\n");
+    if (value.includes("# inside")) {
+      writeFileSync(spec, ".codex/config.toml\tcomment\t# inside\n");
+      expect(check(a, a).stdout).toBe("A .codex/config.toml:# inside\nB .codex/config.toml:# inside\n");
+    }
+  });
+
   it("fails when both writers drop the same hand-written comment", () => {
     const { root, spec } = scratch();
     const a = home(root, "a", 'model = "m"\n');
@@ -122,20 +154,32 @@ describe("applied-state check for the sync cutover", () => {
   ])("exits 2 with a one-line reason for %s", (_name, row) => {
     const { root } = scratch();
     const spec = join(root, "bad.tsv");
-    writeFileSync(spec, row);
+    writeFileSync(spec, `# header\n\n${row}`);
     const a = home(root, "a", 'model = "m"\n');
     const b = home(root, "b", 'model = "m"\n');
     const r = run(["--seed-spec", spec, a, b]);
     expect(r.stdout).toBe("");
     expect(r.stderr.trim().split("\n")).toHaveLength(1);
-    expect(r.stderr).toContain("seed spec line 1");
+    expect(r.stderr).toContain("seed spec line 3");
+    expect(r.stderr).not.toContain(row.trim());
     expect(r.status).toBe(2);
+  });
+
+  it.each(["", " \n\t"])("rejects a blank seed spec %j with one usage error", (contents) => {
+    const { root, spec } = scratch();
+    writeFileSync(spec, contents);
+    const a = home(root, "a", 'model = "m"\n');
+    const r = run(["--seed-spec", spec, a, a]);
+    expect(r.status).toBe(2);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/^applied_state_check: seed spec is empty\.\n$/);
   });
 
   it("exits 2 when the seed spec file does not exist", () => {
     const { root } = scratch();
     const a = home(root, "a", 'model = "m"\n');
     const r = run(["--seed-spec", join(root, "nope.tsv"), a, a]);
+    expect(r.stderr).toContain("cannot read seed spec");
     expect(r.stderr.trim().split("\n")).toHaveLength(1);
     expect(r.status).toBe(2);
   });

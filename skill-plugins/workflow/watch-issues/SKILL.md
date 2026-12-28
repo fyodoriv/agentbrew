@@ -141,9 +141,10 @@ Before you add, claim, or close a task, detect each repo's backend
    that needs a person, or an unclear issue you turned into a task, file (or
    keep) a task whose `Blocked` line names the issue or PR, then mark the issue
    or PR key done (step 6), so it stops taking a slot.
-6. **Mark each handled item** as soon as its PR is open (merged or not), or
-   (for an issue or PR) it is parked in a task. A PR that breaks later comes
-   back on its own as a `pr` item:
+6. **Mark each handled item** once its PR is open or it is parked in a task,
+   but not a `cross-review-pending` PR:
+   [retry it each pass](references/second-review.md#act-on-the-result). A PR
+   that breaks later returns as a `pr` item:
    `bash <skill-dir>/scripts/watch-pass.sh --done "<kind> <key>"` with the
    line's middle column, for example `--done "issue fyodoriv/dotfiles#244"`.
    It exits 1 with `cannot write` when the seen list is read-only (the Bash

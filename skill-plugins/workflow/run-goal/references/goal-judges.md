@@ -590,6 +590,20 @@ private data out.
 - **No way to run an independent judge**: write `Goal result: partly met (no
   independent judges available)`. Never judge your own work.
 
+## Opt-in rule checks
+
+Apply a check only when the user turned on its rule. Add the check to the prompt
+of each judge of a final report.
+
+- `review-ask-post`: FAIL a "done" report when someone helped with a result that
+  is confirmed live, and the original request thread has no thanks or
+  confirmation, sent or saved as a draft for the user.
+- `session-watch-state`: FAIL a turn whose color, in its status line or title,
+  does not match its live state, or that waits on others with an item not
+  watched. Pass only when a check in this turn, a live monitor or a schedule
+  covers every item that it waits on. They may be mixed. Do not fail a host for
+  a title, monitor or schedule that it does not have.
+
 ## Where it fails open
 
 The hook allows without a consensus when: the bypass

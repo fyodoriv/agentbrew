@@ -55,6 +55,40 @@ const safeguards = {
     "explicit request for that exact edit",
     "takes precedence over chat-merge-recent-message",
   ],
+  // #964 and #939: review asks, then thanks in the thread that asked.
+  "review-ask-post": [
+    "new top-level post",
+    "read-back shows the files",
+    "rechecks every blocker live",
+    "cannot ship a broken or unflagged",
+    "@-mention the reviewer who commented first",
+    "original request thread",
+    "emoji reaction",
+  ],
+  // #969
+  "ask-for-volunteers": ["ask for volunteers", "assignee", "Never propose an owner"],
+  // #940
+  "task-fields": [
+    "- Why:",
+    "- What:",
+    "- Theory:",
+    "- Done when:",
+    "- Signal:",
+    "- Start here:",
+    "- Pivot:",
+    "- Ambition:",
+  ],
+  // #963
+  "session-watch-state": [
+    "red = needs the user",
+    "yellow = working",
+    "green = done or waiting",
+    "white = background",
+    "24 hours",
+    "handoff file",
+    "background monitor",
+    "session cron",
+  ],
 };
 
 afterEach(() => vi.restoreAllMocks());
@@ -154,6 +188,48 @@ describe("optional judged delivery safeguards", () => {
     expect(readiness).toContain("every value");
     expect(readiness).toContain("Human check");
     expect(readiness).toContain("confirms in chat");
+  });
+
+  it("keeps each team rule short and its judge checks with the judges (#964, #969, #939, #940, #963)", () => {
+    const rules = loadCatalog().rules;
+    const read = (path: string) => readFileSync(join(process.cwd(), path), "utf-8").replace(/\s+/g, " ");
+    const drafts = read("skill-plugins/workflow/review-pr/references/draft-judge.md");
+    const goals = read("skill-plugins/workflow/run-goal/references/goal-judges.md");
+
+    for (const name of ["review-ask-post", "ask-for-volunteers", "task-fields", "session-watch-state"]) {
+      const content = rules.find((entry) => entry.name === name)?.content ?? "";
+      expect(content.length).toBeGreaterThan(0);
+      expect(content.length).toBeLessThanOrEqual(900);
+      expect(content).not.toMatch(/judge (fails|rejects)/i);
+    }
+    for (const name of ["review-ask-post", "ask-for-volunteers", "task-fields"]) {
+      expect(drafts).toContain(`\`${name}\``);
+    }
+    for (const name of ["review-ask-post", "session-watch-state"]) {
+      expect(goals).toContain(`\`${name}\``);
+    }
+  });
+
+  it("keeps the team rules usable beside other rules and on hosts with no monitor", () => {
+    const flat = (text: string) => text.replace(/\s+/g, " ");
+    const rule = (name: string) => flat(loadCatalog().rules.find((entry) => entry.name === name)?.content ?? "");
+    const goals = flat(
+      readFileSync(join(process.cwd(), "skill-plugins/workflow/run-goal/references/goal-judges.md"), "utf-8"),
+    );
+
+    const ask = rule("review-ask-post");
+    expect(ask).toContain("Request the other approvals from named people");
+    expect(ask).toContain("never add a team as a reviewer");
+    expect(ask).toContain("even when chat-merge-recent-message applies");
+    expect(ask).toContain("approval rules still apply");
+
+    const watch = rule("session-watch-state");
+    expect(watch.indexOf("status line")).toBeGreaterThanOrEqual(0);
+    expect(watch.indexOf("status line")).toBeLessThan(watch.indexOf("session title"));
+    expect(watch.indexOf("at each turn")).toBeGreaterThanOrEqual(0);
+    expect(watch.indexOf("at each turn")).toBeLessThan(watch.indexOf("background monitor"));
+    expect(watch).toContain("When the host has one");
+    expect(goals).toContain("a check in this turn, a live monitor or a schedule covers every item that it waits on");
   });
 
   it("requires judges to reject additions when an existing one can do the job", () => {

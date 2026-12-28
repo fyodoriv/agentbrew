@@ -37,6 +37,10 @@ agentbrew/
 
 ## Data Flow
 
+`agentbrew sync --dry-run` previews each module without creating files or
+folders. Command discovery skips a missing canonical folder and reads the
+other sources. Only a real sync refreshes the canonical command mirrors.
+
 A module's fetched-source memo is not a new explicit pull result. Test both
   deployed cache bytes and recorded checkout SHA after an earlier same-process
   read. Never use remote HEAD as proof of the bytes deployed. MCP update callers

@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { detectAgents } from "./agents.js";
 import { saveState } from "./state.js";
+import { getAllSourceCommands, getCommandsDir } from "./sync/command-sync.js";
 import { buildSyncModules } from "./sync-runner.js";
-import { getCommandsDir } from "./sync/command-sync.js";
 
 beforeAll(() => {
   const root = join(homedir(), "fixture");
@@ -31,7 +31,10 @@ for (const module of buildSyncModules({ dryRun: true, quiet: true, prune: true }
   it(`previews ${module.name} without changing files or folders`, async () => {
     const before = paths();
     await module.fn();
+    if (module.name === "commands") {
+      expect(existsSync(getCommandsDir())).toBe(false);
+      expect(getAllSourceCommands()).toContainEqual(expect.objectContaining({ filename: "preview.md" }));
+    }
     expect(paths()).toEqual(before);
-    if (module.name === "commands") expect(existsSync(getCommandsDir())).toBe(false);
   });
 }

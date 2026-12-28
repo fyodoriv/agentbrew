@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { installFakeLaunchctl } from "../test-utils/fake-launchctl.js";
 import { MEMORY_DAEMON_ENVIRONMENT, MEMORY_PYTHON_VERSION } from "./constants.js";
@@ -143,4 +146,38 @@ describe("memory maintenance plist Node (#456)", () => {
       vi.unstubAllEnvs();
     }
   });
+});
+
+it("moves maintenance off a copied CLI and follows subsequent hook changes", () => {
+  const sandbox = mkdtempSync(join(tmpdir(), "maintenance-"));
+  const original = process.argv[1];
+  vi.stubEnv("HOME", sandbox);
+  const copy = join(sandbox, ".local/share/agentbrew-runtimes/memory-test");
+  const repo = join(sandbox, "apps/tooling/agentbrew");
+  function build(root: string) {
+    mkdirSync(join(root, "dist"), { recursive: true });
+    mkdirSync(join(root, "hooks"));
+    writeFileSync(join(root, "dist/cli.js"), "");
+    writeFileSync(join(root, "hooks/manifest.yaml"), "hooks: [{id: old}]");
+  }
+  function scheduledCli() {
+    const plist = buildMaintainPlist(sandbox, "/bin", sandbox);
+    return /<key>ProgramArguments<\/key>\s*<array>\s*<string>[^<]+<\/string>\s*<string>([^<]+)/u.exec(plist)?.[1];
+  }
+  try {
+    build(copy);
+    process.argv[1] = join(copy, "dist/cli.js");
+    expect(scheduledCli()).toBe(process.argv[1]);
+    build(repo);
+    const cli = scheduledCli();
+    expect(cli).toBe(join(repo, "dist/cli.js"));
+    writeFileSync(join(repo, "hooks/manifest.yaml"), "hooks: [{id: old}, {id: added}]");
+    const manifest = join(dirname(dirname(cli ?? "")), "hooks/manifest.yaml");
+    expect(readFileSync(manifest, "utf8")).toContain("id: added");
+    expect(readFileSync(join(copy, "hooks/manifest.yaml"), "utf8")).not.toContain("id: added");
+  } finally {
+    process.argv[1] = original;
+    vi.unstubAllEnvs();
+    rmSync(sandbox, { recursive: true, force: true });
+  }
 });

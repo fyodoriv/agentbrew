@@ -56,7 +56,9 @@ Status also checks executable PATH entries that resolve to an agentbrew
 For copies without a build commit it compares hook IDs and scripts.
 Review the checkout before running the printed command. It builds the
 checkout and links the entry to it, using the install prefix for global
-npm packages. Status does not change PATH or execute the linked commands.
+npm packages. For a simple shell wrapper with a literal absolute target,
+the relink command saves the wrapper as `agentbrew.bak` first. Status skips
+dynamic scripts and the running build. It never executes PATH candidates.
 
 For a standalone CLI copy, `status` warns when the build commit is missing. It can also compare a recorded commit with the saved `origin/main` in a known local Agentbrew checkout. The comparison uses local Git data and includes the hooks shipped with the CLI. Reinstall the copy through its original installation source. For a standard installation, see [Install Agentbrew](../INSTALL.md).
 

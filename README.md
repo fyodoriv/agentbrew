@@ -871,7 +871,7 @@ prints an error and exits with code 2.
 
 `agentbrew status` lists stale PATH links to agentbrew builds and prints a
 repair command for each. It reads the linked package without running it.
-Shell wrappers are skipped. See [build checks](docs/drift-detection.md#status-output).
+It also reads simple wrappers that use `exec` with an absolute CLI path. See [build checks](docs/drift-detection.md#status-output).
 
 Agent-session env, drift fix lines, stale builds, the `Auto-repair` states, the job's Node path, and maintenance logs: [drift detection details](docs/drift-detection.md#status-output).
 

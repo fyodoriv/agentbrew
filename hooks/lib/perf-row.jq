@@ -163,7 +163,8 @@ def background_launch:
 # Fixed enums only. Missing execution-mode evidence is never inferred as foreground.
 def sleep_loop_metadata:
   if .tool_name == "Bash" then
-    {sleepLoop: (if (["until-while-sleep-v1", "for-sleep-v1", "not-observed-v1"] | index($ARGS.named.sleep_loop)) != null
+    {sleepLoop: (if (.tool_input.command | type) == "string"
+      and (["until-while-sleep-v1", "for-sleep-v1", "not-observed-v1"] | index($ARGS.named.sleep_loop)) != null
       then $ARGS.named.sleep_loop else "unknown-v1" end),
      shellMode: (if .tool_input.run_in_background == true then "background"
        elif .tool_input.run_in_background == false then "foreground" else "unknown" end)}

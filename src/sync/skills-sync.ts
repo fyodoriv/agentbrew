@@ -492,6 +492,7 @@ export interface SkillsSyncResult {
   agentCount: number;
   skillCount: number;
   failed: number;
+  failedDestinations: string[];
   bySource: Record<string, number>;
   vendorNeutral: boolean;
   /** Per-target skip lists — mirrors SkillTargetDiff.skipped. Empty when no
@@ -732,6 +733,7 @@ function deployDiffTarget(
     protectedPaths: ReadonlySet<string>;
     preserveExisting: boolean;
     linkReceipts?: Record<string, string>;
+    failedDestinations: string[];
     onDeployed: (dest: string, source: string) => void;
   },
 ): { label: string; deployed: number; failed: number; skipped: number } {
@@ -741,6 +743,7 @@ function deployDiffTarget(
       mkdirSync(diff.skillsDir, { recursive: true });
       prepareSkillLinks(diff.skillsDir, knownSourcePaths, options);
     } catch (error) {
+      options.failedDestinations.push(diff.skillsDir);
       log.error(`  ✗ ${diff.label}: cannot prepare skills dir ${diff.skillsDir}: ${errorMessage(error)}`);
       return { label: diff.label, deployed: 0, failed: 1, skipped: 0 };
     }
@@ -760,8 +763,10 @@ function deployDiffTarget(
     if (result === "deployed") {
       deployed++;
       if (!dryRun) options.onDeployed(dest, symlink.sourcePath);
-    } else if (result === "failed") failed++;
-    else skipped++;
+    } else if (result === "failed") {
+      options.failedDestinations.push(dest);
+      failed++;
+    } else skipped++;
   }
   return { label: diff.label, deployed, failed, skipped };
 }
@@ -1200,6 +1205,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
       agentCount: 0,
       skillCount: 0,
       failed: 0,
+      failedDestinations: [],
       bySource: {},
       vendorNeutral: false,
       skipped: {},
@@ -1249,12 +1255,14 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
 
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const backups: CopyBackups = { root: join(expandHome(BACKUPS_DIR), "skill-copies", stamp), replaced: [] };
+  const failedDestinations: string[] = [];
   const targetResults = diffs.map((diff) => {
     const base = deployDiffTarget(diff, knownSourcePaths, backups, {
       verbose,
       dryRun,
       log,
       protectedPaths,
+      failedDestinations,
       preserveExisting: ownerPreservingDirs.has(diff.skillsDir),
       linkReceipts: manifest.localSkillLinks,
       onDeployed: (dest, source) => {
@@ -1298,7 +1306,8 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
   return {
     agentCount: detectedAgents.length,
     skillCount: allSkills.size,
-    failed: targetResults.reduce((count, target) => count + target.failed, 0),
+    failed: failedDestinations.length,
+    failedDestinations,
     bySource,
     vendorNeutral: vendorNeutralEnabled,
     skipped: skippedByTarget,

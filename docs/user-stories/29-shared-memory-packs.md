@@ -18,7 +18,7 @@ agentbrew memory transport-report --json # read-only evidence before a transport
 agentbrew memory fix                 # kickstart daemon + schema check + verified backup rotation
 agentbrew memory backup              # safe SQLite backup; exit 1 when verify fails
 agentbrew memory verify-backup       # integrity_check + active row count
-agentbrew memory maintain [--deep]   # schema check + deep maintenance; exit 1 on failure
+agentbrew memory maintain            # schema check + backup rotation; exit 1 on failure
 agentbrew memory pack list           # discovered packs (global + team overlay paths)
 agentbrew memory pack install <id>   # explicit install into local semantic store
 agentbrew memory pack update <id>    # reconcile installed pack to manifest fingerprint

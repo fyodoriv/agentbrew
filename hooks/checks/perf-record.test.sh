@@ -179,6 +179,41 @@ lint_key "heavy-run --status" "heavy-run --status"
 lint_key "npm run lint:changed && sleep 1" "compound npm run lint:changed"
 lint_key "for f in src; do npx biome check src; done" "for npx biome"
 
+# Count only the hook's helpers. Forward to real tools so row checks still run.
+mkdir "$TMP/bin"
+REAL_JQ="$(command -v jq)"
+REAL_PERL="$(command -v perl)"
+export REAL_JQ REAL_PERL STARTS="$TMP/starts"
+cat >"$TMP/bin/jq" <<'STUB'
+#!/bin/bash
+echo jq >>"$STARTS"
+exec "$REAL_JQ" "$@"
+STUB
+cat >"$TMP/bin/perl" <<'STUB'
+#!/bin/bash
+echo perl >>"$STARTS"
+exec "$REAL_PERL" "$@"
+STUB
+chmod +x "$TMP/bin/jq" "$TMP/bin/perl"
+check_starts() {
+  : >"$STARTS"
+  printf '%s' "$2" | env -u BASH_ENV -u ENV -u DOTFILES_JQ PATH="$TMP/bin:$PATH" /bin/bash "$SCRIPT"
+  local actual
+  actual="$(paste -sd ' ' "$STARTS")"
+  check "$1 expected $3, got $actual" "$([ "$actual" = "$3" ] && echo 0 || echo 1)"
+}
+check_starts "Read" '{"hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{"file_path":"sleep.md"}}' jq
+check_starts "attempt" "$PRE_TOOL_USE" jq
+check_starts "failure" "$POST_TOOL_FAILURE" jq
+check_starts "denied" "$PERMISSION_DENIED" jq
+check_starts "turn" "$USER_PROMPT" jq
+check_starts "plain Bash" "$(bash_payload 'git status')" jq
+check_starts "loop" "$(bash_payload 'while true; do sleep 1; done')" "jq perl jq"
+check_starts "escaped loop" '{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"for i in a; do sl\u0065ep 1; done"}}' "jq perl jq"
+check "escaped sleep classified" "$(last_row | jq -e '.sleepLoop=="for-sleep-v1"' >/dev/null && echo 0 || echo 1)"
+check_starts "missing command" '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{}}' jq
+check "missing command stays unknown" "$(last_row | jq -e '.sleepLoop=="unknown-v1"' >/dev/null && echo 0 || echo 1)"
+
 echo ""
 echo "perf-record.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

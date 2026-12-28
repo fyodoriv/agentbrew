@@ -53,7 +53,11 @@ vi.mock("./sync/skills-sync.js", () => ({
 
 vi.mock("./sync/hooks-sync.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("./sync/hooks-sync.js")>();
-  return { syncHooks: vi.fn(), filterHooksForTarget: real.filterHooksForTarget };
+  return {
+    syncHooks: vi.fn(),
+    filterHooksForTarget: real.filterHooksForTarget,
+    legacyClaudeHookKeys: real.legacyClaudeHookKeys,
+  };
 });
 
 vi.mock("./sync/instructions-sync.js", async (importOriginal) => {

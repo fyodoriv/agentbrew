@@ -57,8 +57,13 @@ SYSTEM_DIRS = ("/bin/", "/usr/bin/", "/usr/local/bin/", "/opt/homebrew/bin/")
 SAFE_GIT = {
     "commit", "add", "status", "log", "show", "diff", "push", "fetch", "pull", "switch", "checkout",
     "branch", "grep", "tag", "notes", "rev-parse", "rev-list", "ls-files", "merge-base", "blame",
-    "for-each-ref", "worktree", "merge", "restore", "init", "remote", "stash",
+    "for-each-ref", "worktree", "merge", "restore", "init", "remote", "stash", "mv", "rm",
 }
+# `git config` keys whose value git never runs, and the options that may precede them.
+TEXT_KEYS = {"user.name", "user.email"}
+CONFIG_FLAGS = {"--global", "--local", "--worktree", "--add", "--replace-all"}
+# A URL with no space or shell syntax. Git downloads it and never runs it.
+PLAIN_URL = re.compile(r"https?://[^\s;|`$()<>'\"\\]*")
 SAFE_GH = {"pr", "issue", "run", "repo", "api", "release", "search", "label", "workflow"}
 PROGRAM_VARS = re.compile(
     r"(?:.*_(?:COMMAND|CMD|EDITOR|PAGER|ASKPASS|SHELL|RSH)|EDITOR|VISUAL|PAGER|SHELL|BROWSER|LESSOPEN|BASH_ENV|ENV)\Z"
@@ -721,7 +726,18 @@ def git_text_only(words, texts):
             i += 1
         else:
             break
-    if i >= len(words) or texts[i] not in SAFE_GIT:
+    if i >= len(words):
+        return False
+    if texts[i] == "config":
+        rest = [t for t in texts[i + 1 :] if t not in CONFIG_FLAGS]
+        return len(rest) == 2 and rest[0].lower() in TEXT_KEYS
+    if texts[i] == "clone":
+        # An option can hand git a program, so only a URL may hold the hit.
+        rest = texts[i + 1 :]
+        if any(re.match(r"-[A-Za-z]*u|--u", t) for t in rest):
+            return False
+        return all(PLAIN_URL.fullmatch(t) for t in rest if SUSPECT.search(t))
+    if texts[i] not in SAFE_GIT:
         return False
     for word in words[i + 1 :]:
         if word.text == "--":

@@ -292,6 +292,8 @@ export interface MemoryConfig {
   packPaths?: string[];
   /** Per-user state.yaml provenance: pack path to declaring checkout roots. Unknown legacy paths stay unowned. */
   packOwners?: Record<string, string[]>;
+  /** A person's own `memory` server that the managed entry replaced. `memory disable` puts it back. */
+  replacedServer?: McpServer;
 }
 
 export interface AgentBrewState {

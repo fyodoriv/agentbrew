@@ -40,7 +40,7 @@ describe("repairAgentbrewLaunchAgentPaths node dir", () => {
 
   it.runIf(process.platform === "darwin")("starts the repaired PATH with the plist's own node dir", async () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
-    expect(await repairAgentbrewLaunchAgentPaths()).toBe(1);
+    expect(await repairAgentbrewLaunchAgentPaths()).toEqual({ repaired: 1, failed: [] });
 
     const repaired = extractPlistPath(readFileSync(plistPath, "utf-8")) ?? "";
     expect(repaired.split(":")[0]).toBe(PLIST_NODE_DIR);

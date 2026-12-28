@@ -447,7 +447,7 @@ agentbrew init --from-state              # generate an Agentfile from the curren
 agentbrew agentfile merge base.yaml overlay.yaml --output ~/.config/agentbrew/Agentfile.yaml
 ```
 
-**Global vs. project.** The global Agentfile (`~/.config/agentbrew/Agentfile.yaml`) is authoritative — items you remove from it are removed from state on next sync. MCP servers that `agentbrew init` found already set up in your agents stay, unless the Agentfile listed them and later dropped them. The project Agentfile (`./Agentfile.yaml`) is additive — it can add items for that repo but never removes the global config. `install` and `remove` always update the global file (like `npm install` updating `package.json`); pass `--project` for project scope.
+**Global vs. project.** The global Agentfile (`~/.config/agentbrew/Agentfile.yaml`) is authoritative — items you remove from it are removed from state on next sync. MCP servers that `agentbrew init` found already set up in your agents stay, unless the Agentfile listed them and later dropped them. When `install` creates the global Agentfile, the new file also lists the servers you added earlier, with their `env` and `headers` values, and only you can read that new file (mode 600). The project Agentfile (`./Agentfile.yaml`) is additive — it can add items for that repo but never removes the global config. `install` and `remove` always update the global file (like `npm install` updating `package.json`); pass `--project` for project scope.
 
 A server you add stays through the next sync. `install` and `mcp add` write its command, args, env, url, and headers to the global Agentfile, and a second add of the same name replaces that entry. `mcp add` writes to a global Agentfile only when there is one, and `mcp update` creates none. With `--local`, a header such as `Authorization` must be a `${NAME}` reference, not a literal value. After a server is removed and no agent file still has it, sync stops managing the name, so an entry you add by hand under that name stays.
 
@@ -783,6 +783,8 @@ When memory is enabled, `agentbrew sync` adds it to the global MCP configuration
 for detected OpenHands and Kimi Code (`kimi-cli`) installations.
 [S22](revamp/STORIES.md#required-agents) checks `openhands mcp list` and
 Kimi Code’s local API for an enabled `memory` entry.
+
+On macOS, `agentbrew fix` also rewrites a stale agentbrew LaunchAgent and reloads it. If the job does not load, the command names it, prints `launchctl load "<plist>"` to run, and exits 1. Run that command: a later `agentbrew fix` does not report the unloaded job again.
 
 A background scheduler (LaunchAgent / systemd / cron) runs `agentbrew fix` every 30 minutes. If an agent update or manual edit breaks your config, it auto-repairs. The same tick does these MCP checks:
 

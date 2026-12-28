@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { userInfo } from "node:os";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import chalk from "chalk";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
+import { errorMessage } from "../core/errors.js";
 import { launchdTargetsThisHome, runLaunchctl } from "../core/launchctl.js";
 import { logSkipped } from "../core/logger.js";
 import {
@@ -151,18 +152,29 @@ export function missingLaunchAgentProgram(): string | undefined {
   return extractPlistProgramArguments(content).find((arg) => arg.startsWith("/") && !existsSync(arg));
 }
 
-/** Reload a LaunchAgent after plist mutation (best-effort). */
-function reloadLaunchAgentPlist(plistPath: string): void {
+/** Reload a LaunchAgent after plist mutation. False means the job is not loaded. */
+function reloadLaunchAgentPlist(plistPath: string): boolean {
   try {
     runLaunchctl(["unload", plistPath], { stdio: "pipe", timeout: LAUNCHCTL_TIMEOUT_MS });
   } catch (e) {
     logSkipped("sync/launchagent/reload-unload", e);
   }
+  if (!launchctlSucceeds(["load", plistPath])) return false;
+  // `launchctl load` exits 0 even when launchd refuses the job, so confirm it is loaded.
+  // Under a scratch HOME nothing was loaded, so there is nothing to confirm.
+  const label = basename(plistPath, ".plist");
+  return !launchdTargetsThisHome() || launchctlSucceeds(["print", `gui/${userInfo().uid}/${label}`]);
+}
+
+/** Write a plist and reload its job. Returns why it failed, so one bad plist never stops the others. */
+function rewritePlist(plistPath: string, content: string): string | undefined {
   try {
-    runLaunchctl(["load", plistPath], { stdio: "pipe", timeout: LAUNCHCTL_TIMEOUT_MS });
+    writeFileAtomicSync(plistPath, content, "utf-8");
   } catch (e) {
-    logSkipped("sync/launchagent/reload-load", e);
+    return `not rewritten: ${errorMessage(e)}`;
   }
+  if (reloadLaunchAgentPlist(plistPath)) return undefined;
+  return `rewritten, but the job did not load. Run: launchctl load "${plistPath}"`;
 }
 
 /**
@@ -170,8 +182,12 @@ function reloadLaunchAgentPlist(plistPath: string): void {
  * node + dotfiles/bin prefixes or that sets no locale. Skips
  * com.agentbrew.check — installLaunchAgent rewrites that plist wholesale.
  */
-export async function repairAgentbrewLaunchAgentPaths(): Promise<number> {
-  if (process.platform !== "darwin") return 0;
+export async function repairAgentbrewLaunchAgentPaths(): Promise<{
+  repaired: number;
+  failed: { plist: string; reason: string }[];
+}> {
+  const failed: { plist: string; reason: string }[] = [];
+  if (process.platform !== "darwin") return { repaired: 0, failed };
 
   const home = expandHome("~");
   const checkPlist = getLaunchAgentPath();
@@ -197,13 +213,16 @@ export async function repairAgentbrewLaunchAgentPaths(): Promise<number> {
     const updated = ensurePlistLocale(withPath);
     if (updated === content) continue;
 
-    writeFileAtomicSync(plistPath, updated, "utf-8");
-    reloadLaunchAgentPlist(plistPath);
+    const reason = rewritePlist(plistPath, updated);
+    if (reason) {
+      failed.push({ plist: plistPath, reason });
+      continue;
+    }
     repaired++;
     console.log(`${ICON_SUCCESS} Repaired environment in ${plistPath}`);
   }
 
-  return repaired;
+  return { repaired, failed };
 }
 
 /** Install the macOS LaunchAgent that runs drift repair every 30 minutes. */

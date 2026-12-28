@@ -519,11 +519,20 @@ function resolveHooksFilePath(target: Pick<HooksTarget, "scope" | "hooksFile">):
   return expandHome(target.hooksFile);
 }
 
-function previousManagedKeysForTarget(manifest: Manifest, target: HooksTarget): Set<string> {
+/**
+ * The keys of a manifest from before records per agent, which were Claude
+ * Code's. Once any agent has its own record, that general list also holds
+ * keys agentbrew never wrote for Claude Code, so it proves nothing (#3075).
+ */
+export function legacyClaudeHookKeys(manifest: Manifest): string[] {
+  if (manifest.managedHookKeysByAgent || manifest.managedHookIdsByAgent) return [];
+  return manifest.managedHookKeys ?? [];
+}
+
+function previousManagedKeysForTarget(manifest: Manifest, target: HooksTarget, legacyKeys: string[]): Set<string> {
   const perAgent = manifest.managedHookKeysByAgent?.[target.agentName];
   if (perAgent !== undefined) return new Set(perAgent);
-  if (target.agentName === "claude-code") return new Set(manifest.managedHookKeys ?? []);
-  return new Set();
+  return new Set(target.agentName === "claude-code" ? legacyKeys : []);
 }
 
 function previousManagedIdsForTarget(manifest: Manifest, target: HooksTarget): Set<string> | undefined {
@@ -546,17 +555,22 @@ function setManagedIdsForTarget(manifest: Manifest, target: HooksTarget, managed
 }
 
 function setManagedKeysForTarget(manifest: Manifest, target: HooksTarget, managedKeys: string[]): void {
-  const next = { ...(manifest.managedHookKeysByAgent ?? {}) };
-  if (managedKeys.length > 0) {
-    next[target.agentName] = managedKeys;
-  } else {
-    delete next[target.agentName];
+  // An empty record stays. Without it, the next sync would read the general
+  // list as a manifest from before the records per agent (#3075).
+  manifest.managedHookKeysByAgent = { ...manifest.managedHookKeysByAgent, [target.agentName]: managedKeys };
+}
+
+/**
+ * Read the old Claude Code keys and keep them in its own record. The record
+ * stays until a sync reads the settings and writes its own. Call it before the
+ * loop over the targets, which adds the records of the other agents.
+ */
+function carryClaudeRecord(manifest: Manifest, dryRun: boolean): string[] {
+  const legacyKeys = legacyClaudeHookKeys(manifest);
+  if (!dryRun && !manifest.managedHookKeysByAgent?.["claude-code"]) {
+    manifest.managedHookKeysByAgent = { ...manifest.managedHookKeysByAgent, "claude-code": legacyKeys };
   }
-  if (Object.keys(next).length > 0) {
-    manifest.managedHookKeysByAgent = next;
-  } else {
-    delete manifest.managedHookKeysByAgent;
-  }
+  return legacyKeys;
 }
 
 function resolveHooksSyncOptions(options?: SyncOptions): {
@@ -602,7 +616,7 @@ function syncSingleTarget(
   hooks: ManagedHook[],
   manifest: Manifest,
   dryRun: boolean,
-  orcaNotes?: OrcaNotes,
+  run: { legacyKeys: string[]; orcaNotes?: OrcaNotes },
 ): { actions: HooksDiffAction[]; managedKeys: string[]; managedIds: string[] } {
   const targetHooks = withNativeEntryPoint(
     target.agentName,
@@ -611,12 +625,12 @@ function syncSingleTarget(
     }),
   );
   const desiredConfig = toClaudeHooksConfig(targetHooks);
-  const previousManagedKeys = previousManagedKeysForTarget(manifest, target);
+  const previousManagedKeys = previousManagedKeysForTarget(manifest, target, run.legacyKeys);
   const managedKeys = managedKeysForConfig(desiredConfig);
   const managedIds = managedHookIdsForConfig(desiredConfig);
   const filePath = resolveHooksFilePath(target);
   const { raw: settings, hooks: currentConfig } = readHooksFile(filePath, target);
-  if (orcaNotes) noteOrcaIssues(orcaNotes, filePath, currentConfig);
+  if (run.orcaNotes) noteOrcaIssues(run.orcaNotes, filePath, currentConfig);
   const previousManagedIds = previousManagedIdsForTarget(manifest, target);
   const diff = computeHooksDiff(currentConfig, desiredConfig, previousManagedKeys, { previousManagedIds });
   const settingsChanged =
@@ -706,10 +720,11 @@ function logTargetResult(diff: HooksDiffAction[], agentName: string, ctx: SyncHo
 function processHooksTargets(targets: HooksTarget[], hooks: ManagedHook[], sctx: SyncHooksContext): number {
   let total = 0;
   const orcaNotes: OrcaNotes = { missingScripts: new Set(), uncheckedScripts: new Set(), duplicates: new Set() };
+  const legacyKeys = carryClaudeRecord(sctx.manifest, sctx.dryRun);
   for (const target of targets) {
     let result: ReturnType<typeof syncSingleTarget>;
     try {
-      result = syncSingleTarget(target, hooks, sctx.manifest, sctx.dryRun, orcaNotes);
+      result = syncSingleTarget(target, hooks, sctx.manifest, sctx.dryRun, { legacyKeys, orcaNotes });
     } catch (error) {
       if (!(error instanceof ConfigError)) throw error;
       sctx.configErrors.push(error);

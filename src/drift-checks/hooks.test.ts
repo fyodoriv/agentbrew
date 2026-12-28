@@ -281,6 +281,8 @@ describe("checkHooksDrift", () => {
     mockLoadManifest.mockReturnValue({
       hashes: {},
       managedHookKeys: ["Stop:*"],
+      // A manifest with ids per agent also holds the keys per agent.
+      managedHookKeysByAgent: registered === undefined ? undefined : { "claude-code": ["Stop:*"] },
       managedHookIdsByAgent:
         registered === undefined
           ? undefined
@@ -763,6 +765,7 @@ describe("checkHooksDrift with the agentbrew-hook binary", () => {
     mockLoadManifest.mockReturnValue({
       hashes: {},
       managedHookKeys: ["Stop:*"],
+      managedHookKeysByAgent: { "claude-code": ["Stop:*"] },
       managedHookIdsByAgent: { "claude-code": [`Stop:* ${nativeCommand}`] },
     });
     mockLoadManagedHooks.mockReturnValueOnce({

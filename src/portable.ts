@@ -184,7 +184,10 @@ function applyMcpServers(state: AgentBrewState, bundle: ExportBundle, merge: boo
   const servers = getStateServers(state);
   if (!state.mcpServers) state.mcpServers = [];
   const existingServerNames = new Set(servers.map((s) => s.name));
-  for (const server of bundle.mcpServers) {
+  for (const imported of bundle.mcpServers) {
+    // A server the person imports is theirs. `agentfile` names a file of the
+    // other machine, and the first install lists only the person's servers.
+    const server = imported.source === "agentfile" ? { ...imported, source: "user" } : imported;
     if (existingServerNames.has(server.name)) {
       if (merge) {
         result.mcpServersSkipped.push(server.name);

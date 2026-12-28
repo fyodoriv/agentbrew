@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { checkCommandsDrift } from "../drift-checks/commands.js";
 import { defaultState, invalidateState, saveState } from "../state.js";
 import { syncCommands } from "./command-sync.js";
 
@@ -75,5 +76,14 @@ describe("stale copy in the agentbrew commands folder (#571)", () => {
     await syncCommands({ quiet: false, compact: true });
     vi.restoreAllMocks();
     expect(lines.join("\n")).toContain(`rm ${mirror}`);
+    for (const attempt of [1, 2]) {
+      const kept = checkCommandsDrift().filter((item) => item.detail.includes(mirror));
+      expect(kept, `check ${attempt}`).toEqual([
+        expect.objectContaining({ type: "commands-merge", detail: expect.stringContaining("needs a merge") }),
+      ]);
+      expect(readFileSync(mirror, "utf-8")).toBe("# bar v1\n");
+    }
+    writeFileSync(mirror, "# bar v2\n");
+    expect(checkCommandsDrift().some((item) => item.detail.includes(mirror))).toBe(false);
   });
 });

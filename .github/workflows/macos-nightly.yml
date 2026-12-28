@@ -16,10 +16,6 @@ on:
     - cron: "27 5 * * *"
   workflow_dispatch:
     inputs:
-      focused:
-        description: Diagnose issue 2992 on the branch
-        type: boolean
-        default: false
       gate_timeout_probe:
         description: Run a macOS timeout probe that is expected to fail
         type: boolean
@@ -39,43 +35,9 @@ env:
   AGENTBREW_EVENTS: "0"
 
 jobs:
-  focused:
-    if: inputs.focused
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The gate compares the branch with origin/main.
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-
-      - name: Check lockfile integrity before install
-        if: ${{ !inputs.gate_timeout_probe }}
-        run: node scripts/check-lockfile-integrity.mjs --github-actions
-
-      - name: Install
-        if: ${{ !inputs.gate_timeout_probe }}
-        run: npm ci
-
-      - run: HOMEBREW_NO_AUTO_UPDATE=1 brew install bats-core ripgrep
-      - name: Identify Python side effects in an empty synthetic home
-        run: |
-          cd "$(mktemp -d)"
-          env -i HOME="$PWD" PATH=/usr/bin:/bin:/usr/local/bin python3 -c 'import pathlib; pathlib.Path("sample.txt").write_text("clean")'
-          find . -type f | cut -d/ -f1-4 | sort | uniq -c
-      - run: npx vitest run src/revamp/daily-dashboards.test.ts src/file-tools-trial.test.ts src/scripts/pr-review.test.ts src/skills/worker-profile.test.ts
-      - if: ${{ !cancelled() }}
-        run: |
-          bats --print-output-on-failure -f 'metrics: dry run writes|metrics: every gauge|S29 has a status-only' revamp/tests/acceptance-integrity.bats
-
   verify:
     name: verify (macos-latest)
-    if: ${{ !inputs.gate_timeout_probe && !inputs.focused }}
+    if: ${{ !inputs.gate_timeout_probe }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps: &verify-steps
@@ -90,22 +52,22 @@ jobs:
           node-version-file: .node-version
 
       - name: Check lockfile integrity before install
-        if: ${{ !inputs.gate_timeout_probe && !inputs.focused }}
+        if: ${{ !inputs.gate_timeout_probe }}
         run: node scripts/check-lockfile-integrity.mjs --github-actions
 
       - name: Install
-        if: ${{ !inputs.gate_timeout_probe && !inputs.focused }}
+        if: ${{ !inputs.gate_timeout_probe }}
         run: npm ci
 
       - name: Install test tools
-        if: ${{ !inputs.gate_timeout_probe && !inputs.focused }}
+        if: ${{ !inputs.gate_timeout_probe }}
         # git-filter-repo: the test of scripts/sanitize-history.sh needs it.
         # coreutils: quota-sprint exercises its real GNU timeout deadlines.
         # copier: the new-project scaffold renders only through it.
         run: HOMEBREW_NO_AUTO_UPDATE=1 brew install git-filter-repo coreutils copier
 
       - name: Provision the Rust toolchain
-        if: ${{ !inputs.gate_timeout_probe && !inputs.focused }}
+        if: ${{ !inputs.gate_timeout_probe }}
         # The native Cargo cache tests run Cargo under a scratch HOME and pin
         # Rustup to this toolchain, so the gate never reaches a Rust
         # distribution host (#1398). Install it here, while the network is up.
@@ -114,7 +76,7 @@ jobs:
           rustup default stable
 
       - name: Identify the gate cache runner image
-        if: ${{ !inputs.gate_timeout_probe && !inputs.focused }}
+        if: ${{ !inputs.gate_timeout_probe }}
         id: gate-image
         run: |
           if [ -z "${ImageOS:-}" ] || [ -z "${ImageVersion:-}" ] || [ -z "${RUNNER_ARCH:-}" ]; then
@@ -182,7 +144,7 @@ jobs:
     # After verify, pass or fail, so the nightly holds one of the account's
     # 5 macOS slots at a time (#2233).
     needs: verify
-    if: ${{ !cancelled() && !inputs.focused && !inputs.gate_timeout_probe }}
+    if: ${{ !cancelled() && !inputs.gate_timeout_probe }}
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
@@ -199,7 +161,7 @@ jobs:
     # The release builds the Apple silicon agentbrew-hook file on Linux. This
     # builds main's file the same way, for the real Mac run below.
     name: Build the Mac agentbrew-hook file on Linux
-    if: ${{ !inputs.gate_timeout_probe && !inputs.focused }}
+    if: ${{ !inputs.gate_timeout_probe }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

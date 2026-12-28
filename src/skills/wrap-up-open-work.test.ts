@@ -612,7 +612,11 @@ case "$2" in
   *) reject ;;
 esac
 case "$3" in
-  config) [ "\${*:4}" = '--get core.sshCommand' ] || reject; exit 1 ;;
+  config)
+    case "\${*:4}" in
+      '--get core.sshCommand'|'--get-all remote.origin.fetch') ;;
+      *) reject ;;
+    esac ;;
   fetch)
     [ "\${*:3}" = '${fetchArgs.join(" ")}' ] || reject
     event fetch
@@ -623,7 +627,7 @@ case "$3" in
     reject ;;
   rev-parse)
     case "\${*:4}" in
-      --show-toplevel) ;;
+      --show-toplevel|--git-common-dir) ;;
       '-q --verify refs/remotes/origin/main') event origin-main ;;
       *) reject ;;
     esac ;;

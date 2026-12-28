@@ -98,7 +98,7 @@ class Fetch(unittest.TestCase):
         for args in [[], ["--jobs", "0", "a"], ["--timeout", "x", "a"], ["--unknown"]]:
             self.assertEqual(self.invoke(HELPER, *args).returncode, 2)
 
-    def test_shared_single_branch(self):
+    def local_git(self):
         self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
         def git(*args):
@@ -110,6 +110,10 @@ class Fetch(unittest.TestCase):
         git("config", "user.name", "Fixture")
         git("config", "user.email", "test@example.com")
         git("commit", "-qm", "seed", "--allow-empty")
+        return git
+
+    def test_shared_single_branch(self):
+        git = self.local_git()
         git("clone", "-q", "--single-branch", ".", "clone")
         for name in ("first", "second"):
             git("-C", "clone", "worktree", "add", "-q", "--detach", f"../{name}")
@@ -118,30 +122,25 @@ class Fetch(unittest.TestCase):
         trace = self.cwd / "trace.json"
         self.env["GIT_TRACE2_EVENT"] = str(trace)
         result = self.invoke(HELPER, "second", "clone", "first")
+        self.assertEqual(result.returncode, 0, result)
         self.assertEqual(result.stdout.splitlines(), ["ok second", "ok clone", "ok first"])
         events = [json.loads(line) for line in trace.read_text().splitlines()]
         fetches = [e for e in events if e["event"] == "start" and "fetch" in e["argv"]]
         self.assertEqual(len(fetches), 1)
         self.assertEqual(git("-C", "first", "rev-parse", "origin/main"), git("rev-parse", "HEAD"))
         self.assertNotIn("origin/excluded", git("-C", "clone", "branch", "-r"))
+        git("-C", "clone", "remote", "set-url", "origin", str(self.cwd / "missing"))
+        result = self.invoke(HELPER, "first", "clone", "second")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.splitlines(), ["fail first", "fail clone", "fail second"])
 
     def test_refs(self):
-        self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-
-        def git(*args):
-            result = self.invoke("git", *args)
-            result.check_returncode()
-            return result.stdout
-
-        git("init", "-q", "-b", "main")
-        git("-c", "user.name=Fixture", "-c", "user.email=test@example.com",
-            "commit", "-qm", "seed", "--allow-empty")
+        git = self.local_git()
         git("branch", "topic")
         git("tag", "incoming")
         git("clone", "-q", "--no-tags", ".", "work")
         before = git("-C", "work", "rev-parse", "refs/heads/main")
-        git("-c", "user.name=Fixture", "-c", "user.email=test@example.com",
-            "commit", "-qm", "advance remote", "--allow-empty")
+        git("commit", "-qm", "advance remote", "--allow-empty")
         git("branch", "-D", "topic")
         git("-C", "work", "config", "--unset", "remote.origin.tagOpt")
         git("-C", "work", "config", "--add", "remote.origin.fetch", "+refs/heads/*:refs/heads/copied/*")

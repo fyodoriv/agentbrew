@@ -44,6 +44,8 @@ Before you add, claim, or close a task, detect each repo's backend
    and `OPEN_WORK_IGNORE_BODIES` (extended regexes) skip bots and noise.
    Wrap-up uses Python 3 to fetch up to 8 checkouts at once. Each fetch has
    60 seconds. A failure or timeout marks that checkout as possibly stale.
+   Linked worktrees share one fetch and its result. A single-branch clone
+   keeps its configured branch selection.
    Set `OPEN_WORK_NO_FETCH=1` to use local refs only.
    From the installed wrap-up skill folder, run
    `scripts/fetch-repos.sh [--timeout SECONDS] [--jobs N] PATH...` to refresh

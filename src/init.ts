@@ -1,5 +1,6 @@
 import chalk from "chalk";
 import { generateAgentfile, globalAgentfileDir, writeAgentfile } from "./agentfile.js";
+import { withAgentfileLock } from "./agentfile-edit.js";
 import { findAgentfilePath } from "./agentfile-mutate.js";
 import { detectAgents, discoverAllSkills } from "./agents.js";
 import { install } from "./catalog/install.js";
@@ -168,14 +169,14 @@ function printInitSummary(result: InitResult, options?: { skipInstall?: boolean;
   console.log(`  ${ICON_SUCCESS} State saved to ${getStatePath()}`);
 
   const globalDir = globalAgentfileDir();
-  // A file that does not parse is still the person's file: never write over it.
-  if (!findAgentfilePath(globalDir)) {
+  // Check and write under one lock, so an install at the same moment is not written over.
+  const written = withAgentfileLock(() => {
+    // A file that does not parse is still the person's file: never write over it.
+    if (findAgentfilePath(globalDir)) return undefined;
     const content = generateAgentfile();
-    if (content) {
-      const agentfilePath = writeAgentfile(globalDir, content);
-      console.log(`  ${ICON_SUCCESS} Global Agentfile written to ${agentfilePath}`);
-    }
-  }
+    return content ? writeAgentfile(globalDir, content) : undefined;
+  });
+  if (written) console.log(`  ${ICON_SUCCESS} Global Agentfile written to ${written}`);
 
   if (skipInstall || skipSync) {
     console.log(chalk.bold("\n── Next steps ──────────────────────────────\n"));

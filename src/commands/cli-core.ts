@@ -52,13 +52,17 @@ export function registerCoreCommands(program: Command): void {
     .action(async (options: { force?: boolean; skipInstall?: boolean; skipSync?: boolean; fromState?: boolean }) => {
       if (options.fromState) {
         const { generateAgentfile, writeAgentfile } = await import("../agentfile.js");
-        const content = generateAgentfile();
-        if (!content) {
+        const { withAgentfileLock } = await import("../agentfile-edit.js");
+        // Read the state under the lock, so an install at the same moment is not written over.
+        const path = withAgentfileLock(() => {
+          const content = generateAgentfile();
+          return content ? writeAgentfile(process.cwd(), content) : undefined;
+        });
+        if (!path) {
           console.log(chalk.yellow("No state to export. Run `agentbrew init` first."));
           process.exitCode = 1;
           return;
         }
-        const path = writeAgentfile(process.cwd(), content);
         console.log(`  ${ICON_SUCCESS} Agentfile written to ${path}`);
         console.log(chalk.dim("  Check it for secrets, then commit it to share your agent setup with your team.\n"));
         return;

@@ -212,7 +212,8 @@ an authoritative manifest restores it. Filtering before resolution keeps any
 custom definition alongside that shorthand. Explicit installation clears the removal.
 
 `agentfile-edit.ts` is the one writer for commands. It locks the Agentfile,
-changes only the lines of one key, and keeps the other bytes. The catalog pin
+changes only the lines of one key, and keeps the other bytes. `init` and
+`init --from-state` write a whole new file under the same lock. The catalog pin
 sweep and the playwright `--isolated` sweep use the MCP ownership record, so
 they leave a person's own entries.
 

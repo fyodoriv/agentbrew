@@ -1318,6 +1318,11 @@ descriptions, comments and heredoc bodies. A commit message that mentions
 `pytest` does not start a suite. A test name such as `"renders -x flag"`
 does not set a limit. Write the limit outside the test name.
 
+Use `pytest -x` to stop at the first failure. In Bats, `-x` turns on tracing.
+Use `bats --abort` instead. You can put `--abort` on a continued line or
+after a quoted filter such as `bats --filter 'a|b' --abort x.bats` or
+`bats --filter "a;b" --abort x.bats`.
+
 `background-suite-fail-fast` allows a background `cargo nextest run` because
 [nextest stops on the first failure by default](https://nexte.st/docs/configuration/reference/).
 The hook reads the command only. If you select a profile with `--profile`,

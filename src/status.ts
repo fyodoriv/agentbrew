@@ -19,8 +19,8 @@ import { readDesktopMcpFailures } from "./drift-checks/claude-desktop-mcp.js";
 import { type MissingDeclaredHook, missingDeclaredHooks } from "./drift-checks/declared-hooks.js";
 import { checkMcpmLiteralPlaceholders } from "./drift-checks/mcp.js";
 import { loadManifestFile, overlayManifestPath } from "./hooks/manifest.js";
-import { loadManifest } from "./manifest.js";
 import { silentLintCounts } from "./lint.js";
+import { loadManifest } from "./manifest.js";
 import { formatUnmanagedPinLines, outdatedPinsInUnmanagedAgents } from "./mcp/catalog-pin-sweep.js";
 import { knownGitCheckoutLag } from "./mcp/git-checkout-lag.js";
 import {

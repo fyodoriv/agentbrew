@@ -881,6 +881,33 @@ function bridgeOneServer(server: McpServer, detectedAgents: string[]): "bridged"
   return editResult.ok && editResult.perClient.length > 0 ? "bridged" : "failed";
 }
 
+/** Bridge each changed server. A failure stays on record until mcpm accepts that server again. */
+function bridgeChangedServers(
+  changed: McpServer[],
+  detectedAgents: string[],
+  log: Logger,
+  previous: NonNullable<Manifest["mcpmBridgeFailed"]>,
+) {
+  const bridged: string[] = [];
+  const retried = new Set(changed.map((server) => server.name));
+  const failed = previous.filter((failure) => !retried.has(failure.server));
+  for (const server of changed) {
+    // Codex connects to the shared daemon directly so its native timeouts apply.
+    const clientsForServer = isManagedMemoryServer(server)
+      ? detectedAgents.filter((name) => name !== "codex" && MCP_INTERSECTION_AGENTS.has(name))
+      : detectedAgents;
+    if (clientsForServer.length === 0) continue;
+    if (bridgeOneServer(server, clientsForServer) === "bridged") {
+      bridged.push(server.name);
+      continue;
+    }
+    const failure = { server: server.name, clients: buildMcpmClientList(clientsForServer).clients };
+    failed.push(failure);
+    log.warn(`  mcpm could not set up '${failure.server}' for: ${failure.clients.join(", ")}.`);
+  }
+  return { bridged, failed };
+}
+
 /** Carve-out: bridge (mcpm intersection — sync-time bridge for {@link MCP_INTERSECTION_AGENTS}). */
 function bridgeStateMcpToMcpm(
   servers: McpServer[],
@@ -919,24 +946,7 @@ function bridgeStateMcpToMcpm(
   );
   if (changed.length === 0) return;
 
-  const bridged: string[] = [];
-  // A failure stays on record until mcpm accepts that server again.
-  const retried = new Set(changed.map((server) => server.name));
-  const failed = (manifest.mcpmBridgeFailed ?? []).filter((failure) => !retried.has(failure.server));
-  for (const server of changed) {
-    // Codex connects to the shared daemon directly so its native timeouts apply.
-    const clientsForServer = isManagedMemoryServer(server)
-      ? detectedAgents.filter((name) => name !== "codex" && MCP_INTERSECTION_AGENTS.has(name))
-      : detectedAgents;
-    if (clientsForServer.length === 0) continue;
-    if (bridgeOneServer(server, clientsForServer) === "bridged") {
-      bridged.push(server.name);
-      continue;
-    }
-    const failure = { server: server.name, clients: buildMcpmClientList(clientsForServer).clients };
-    failed.push(failure);
-    log.warn(`  mcpm could not set up '${failure.server}' for: ${failure.clients.join(", ")}.`);
-  }
+  const { bridged, failed } = bridgeChangedServers(changed, detectedAgents, log, manifest.mcpmBridgeFailed ?? []);
   delete manifest.mcpmBridgeAttemptedMissing;
   if (failed.length > 0) manifest.mcpmBridgeFailed = failed;
   else delete manifest.mcpmBridgeFailed;

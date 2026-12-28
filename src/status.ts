@@ -14,7 +14,8 @@ import { ConfigError, loadSyncErrors } from "./core/errors.js";
 import { detectOrcaHost, orcaHostLines } from "./core/hosts.js";
 import { logSkipped } from "./core/logger.js";
 import { redactUrlCredentials } from "./core/redact-url.js";
-import { checkMcpEnvVarsDrift } from "./drift.js";
+import { UnreadableFileError } from "./core/unreadable-file.js";
+import { checkBrokenSymlinks, checkMcpEnvVarsDrift } from "./drift.js";
 import { readDesktopMcpFailures } from "./drift-checks/claude-desktop-mcp.js";
 import { type MissingDeclaredHook, missingDeclaredHooks } from "./drift-checks/declared-hooks.js";
 import { checkMcpmLiteralPlaceholders } from "./drift-checks/mcp.js";
@@ -466,8 +467,17 @@ function printMcpFailingLine(prefix: string, unhealthy: ReturnType<typeof unheal
   );
 }
 
-function printPluginUpdateWarnings(): void {
-  for (const warning of pluginUpdateWarnings()) console.log(`  ${ICON_WARNING} ${chalk.yellow(warning)}`);
+function printPluginAndLinkWarnings(state: AgentbrewState): void {
+  const links = checkBrokenSymlinks();
+  for (const { agent, detail } of links) console.log(`  ${ICON_WARNING} ${agent}: ${chalk.yellow(detail)}`);
+  try {
+    for (const clash of commandNameClashes(state))
+      console.log(`  Name clash:   ${chalk.yellow(formatNameClash("command", clash))}`);
+    for (const warning of pluginUpdateWarnings()) console.log(`  ${ICON_WARNING} ${chalk.yellow(warning)}`);
+  } catch (error) {
+    if (!(error instanceof UnreadableFileError)) throw error;
+    if (!links.some(({ detail }) => detail === error.message)) console.log(`  ${ICON_WARNING} ${error.message}`);
+  }
 }
 
 function printCliBuildSummary(prefix: string): void {
@@ -804,8 +814,6 @@ function printSkillNameClashes(state: AgentbrewState, indent: string): void {
       `${indent}Name clash:   ${chalk.yellow(clash.skill)} ${chalk.dim(`installed from ${clash.owner}; skipped from ${clash.skipped.join(", ")} (the source listed later wins)`)}`,
     );
   }
-  for (const clash of commandNameClashes(state))
-    console.log(`${indent}Name clash:   ${chalk.yellow(formatNameClash("command", clash))}`);
   for (const clash of agentNameClashes(state))
     console.log(`${indent}Name clash:   ${chalk.yellow(formatNameClash("agent", clash))}`);
 }
@@ -895,7 +903,7 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
   printMcpReadiness();
   printMcpHealthSummary("  ");
   printCliBuildSummary("  ");
-  printPluginUpdateWarnings();
+  printPluginAndLinkWarnings(state);
   for (const item of checkRetiredModsDrift()) {
     console.log(`  Mods:         ${chalk.yellow(item.detail)}`);
   }
@@ -976,7 +984,7 @@ async function statusVerbose(state: NonNullable<ReturnType<typeof requireState>>
   printMcpHealthSummary("  ");
   printMcpHealChurnLines("  ");
   printCliBuildSummary("  ");
-  printPluginUpdateWarnings();
+  printPluginAndLinkWarnings(state);
   for (const item of checkRetiredModsDrift()) {
     console.log(`  Mods:         ${chalk.yellow(item.detail)}`);
   }

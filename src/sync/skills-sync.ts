@@ -29,6 +29,7 @@ import type { Logger } from "../core/logger.js";
 import { createLogger, logSkipped } from "../core/logger.js";
 import { redactUrlCredentials } from "../core/redact-url.js";
 import { findAgentbrewRepoRoot, isOwnTestFixture } from "../core/repo-root.js";
+import { UnreadableFileError } from "../core/unreadable-file.js";
 import { loadManifest, type Manifest, saveManifest } from "../manifest.js";
 import { BACKUPS_DIR, INSTALLED_SKILLS_DIR } from "../paths.js";
 import { pluginSkillDirs } from "../plugins/contributions.js";
@@ -255,7 +256,7 @@ function legacyInstalledSkillNames(
 
 /** Carve-out: shared (returns the same source list for every carve-out's
  *  deploy phase; per-agent filtering happens later in {@link buildDeployTargets}). */
-export function getSkillSources(): SkillSource[] {
+export function getSkillSources(plugins = pluginSkillDirs()): SkillSource[] {
   const agentBrewDir =
     process.env.AGENTBREW_DIR ??
     findAgentbrewRepoRoot("skill-plugins/dev") ??
@@ -287,7 +288,7 @@ export function getSkillSources(): SkillSource[] {
     scanner: scanSkillDirs,
   };
   // v2 plugin skill dirs come from the lock on every sync, never from state (#208).
-  const pluginSources: SkillSource[] = pluginSkillDirs().map((d) => ({ ...d, scanner: scanSkillDirs }));
+  const pluginSources: SkillSource[] = plugins.map((d) => ({ ...d, scanner: scanSkillDirs }));
   // A source entry for the built-in folder (this repo's Agentfile adds one) must
   // not filter it: a project Agentfile may add skills, never remove them (#2770).
   const builtInPath = resolve(builtIn.path);
@@ -353,12 +354,12 @@ function retireDanglingDeclaredSkillLink(
  * folder agentbrew deploys skills from. Any other broken link is the person's,
  * for example a folder on a drive that is not connected (#3075).
  */
-function skillSourceTargets(): (target: string) => boolean {
+function skillSourceTargets(sources = getSkillSources): (target: string) => boolean {
   // Read on the first broken link only: most folders hold none.
   let roots: string[] | undefined;
   return (target) => {
     roots ??= [
-      ...getSkillSources().map((source) => source.path),
+      ...sources().map((source) => source.path),
       ...(loadState()?.sources ?? []).map(sourceRootPath),
       expandHome(INSTALLED_SKILLS_DIR),
       // Another installer links through the shared folder. Such a link breaks
@@ -372,8 +373,16 @@ function skillSourceTargets(): (target: string) => boolean {
 }
 
 /** Share sync's ownership rule with status. Cache source roots for one scan. */
-export function managedSkillLinks(): (entryPath: string) => boolean {
-  const isSourceTarget = skillSourceTargets();
+export function managedSkillLinks(onLockError: (message: string) => void): (entryPath: string) => boolean {
+  const isSourceTarget = skillSourceTargets(() => {
+    try {
+      return getSkillSources();
+    } catch (error) {
+      if (!(error instanceof UnreadableFileError)) throw error;
+      onLockError(error.message);
+      return getSkillSources([]);
+    }
+  });
   return (entryPath) => isSourceTarget(symlinkTargetPath(entryPath, dirname(entryPath)));
 }
 

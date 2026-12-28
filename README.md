@@ -789,7 +789,9 @@ moved folders, links, the ledger and the `SessionEnd` hook.
 
 `agentbrew status` reports a broken skill link only when it points into a
 known skill source. Sync keeps personal links outside those sources, even
-when their targets are offline.
+when their targets are offline. If the plugin lock is unreadable, status names
+the file and still checks links to known non-plugin sources. Fix the lock
+and run status again to include plugin sources.
 
 When memory is enabled, `agentbrew sync` adds it to the global MCP configuration
 for detected OpenHands and Kimi Code (`kimi-cli`) installations.

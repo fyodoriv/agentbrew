@@ -120,8 +120,10 @@ export function checkBrokenSymlinks(): DriftItem[] {
     targets.push({ agent: ".agents", skillsDir: vendorNeutral });
   }
 
-  const isManaged = managedSkillLinks();
-  return targets.flatMap((target) => scanDirForBrokenSymlinks(target, isManaged));
+  const items: DriftItem[] = [];
+  const isManaged = managedSkillLinks((detail) => items.push({ agent: "agentbrew", type: "skills", detail }));
+  for (const target of targets) items.push(...scanDirForBrokenSymlinks(target, isManaged));
+  return items;
 }
 
 export function checkSkillsValidity(): DriftItem[] {

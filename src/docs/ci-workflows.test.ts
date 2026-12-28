@@ -543,7 +543,11 @@ describe("hosted workflows", () => {
       "${{ github.event.pull_request.draft && 'Draft, fixtures not run' || 'Linux hook fixtures' }}",
     );
     for (const part of parts) {
-      expect(ci.jobs[part].if).toBe("${{ !github.event.pull_request.draft }}");
+      expect(ci.jobs[part].if).toBe(
+        part === "left"
+          ? "${{ !github.event.pull_request.draft && inputs.proof != 'skip' }}"
+          : "${{ !github.event.pull_request.draft }}",
+      );
       expect(verify.steps[0].run).toContain(`test "\${{ needs.${part}.result }}" = success`);
     }
     expect(ci.jobs.left.steps).toEqual(ci.jobs.checks.steps);

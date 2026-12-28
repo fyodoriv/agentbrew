@@ -34,9 +34,14 @@ on:
   schedule:
     - cron: "27 5 * * *"
   workflow_dispatch:
+    inputs:
+      proof:
+        type: choice
+        options: [green, fail, skip]
+        default: green
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event_name == 'schedule' && 'nightly' || github.event_name == 'workflow_dispatch' && 'manual' || 'branch' }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event_name == 'schedule' && 'nightly' || github.event_name == 'workflow_dispatch' && 'manual' || 'branch' }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}-${{ inputs.proof }}
   cancel-in-progress: true
 
 permissions:
@@ -44,6 +49,7 @@ permissions:
 
 env:
   # Never send usage data or event logs from a runner.
+  PARTITION_PROOF: ${{ inputs.proof }}
   DO_NOT_TRACK: "1"
   AGENTBREW_EVENTS: "0"
 
@@ -146,7 +152,7 @@ jobs:
 
   left:
     name: Linux tests A
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft && inputs.proof != 'skip' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps: *gate

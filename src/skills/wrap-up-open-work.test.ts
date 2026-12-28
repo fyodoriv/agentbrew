@@ -731,7 +731,7 @@ describe("registered fetch caller observations", () => {
         receipt = await observeFetchCaller(id, signal, (next) => {
           phase = next;
         });
-      } catch (error) {
+      } catch {
         const reason = signal.aborted ? "timeout" : "failed";
         console.info(`FETCH_CALLER_OBSERVATION ${JSON.stringify({ id, status: "inconclusive", phase, reason })}`);
         throw new Error(`${id} fixture did not complete (${phase}: ${reason})`);

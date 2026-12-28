@@ -31,13 +31,11 @@ BIN_DIR="${AGENTBREW_INSTALL_BIN_DIR:-$HOME/.local/bin}"
 # The CLI that setup/heal/verify call. Tests point this at a stub.
 AGENTBREW_CMD="${AGENTBREW_INSTALL_CLI:-$REPO_DIR/dist/cli.js}"
 
-# Everything agentbrew setup may write. Paths are relative to $HOME.
-BACKUP_PATHS=(
-  .claude/settings.json .claude/CLAUDE.md .claude/skills .claude/commands
-  .config/opencode/commands .gemini/commands .config/amp/commands .firebender/commands
-  .claude/agents .claude/codeassist .claude.json
-  .codex/AGENTS.md .codex/config.toml .codex/skills
-  .config/agentbrew .gemini/settings.json .gemini/GEMINI.md
+# What agentbrew writes that no agent definition names. Relative to $HOME.
+# The files of each agent come from src/core/agents.yaml (see agent_paths).
+EXTRA_PATHS=(
+  .claude/codeassist .claude/plugins/installed_plugins.json .claude/plugins/known_marketplaces.json
+  .config/agentbrew .config/mcpm .config/opencode/plugin .aider.conf.yml
   .zshrc .bashrc .bash_profile .config/fish/config.fish
   .local/bin/agentbrew
 )
@@ -156,7 +154,7 @@ cmd_plan() {
   say "  - A network connection (npm and GitHub)."
   step "What will happen"
   say "  1. Back up your current agent settings to $BACKUP_ROOT/<time>/"
-  say "     (Claude Code, Codex, Gemini settings, skills, rules; shell rc files)."
+  say "     (the settings, skills and rules of every supported agent; shell rc files)."
   say "  2. Build agentbrew in $REPO_DIR (npm ci, npm run build)."
   say "  3. Link the 'agentbrew' command into $BIN_DIR."
   say "  4. Run 'agentbrew init': detect your agents, install the recommended skills,"
@@ -198,13 +196,65 @@ latest_backup() {
   printf '%s' "$last"
 }
 
+# Each file and folder that the agent definitions name, relative to $HOME. Plain
+# awk: the backup runs before the build, so node modules may not exist yet.
+agent_paths() {
+  local code=".config/Code/User"
+  [ "$(uname -s)" = Darwin ] && code="Library/Application Support/Code/User"
+  awk -v code="$code" '
+    /^ *(skillsDir|rulesFile|commandsDir|agentsDir|hooksFile|mcpConfig|file): +~\// {
+      sub(/^ *[A-Za-z]+: +~\//, ""); sub(/ +#.*$/, ""); print
+    }
+    /^ *extensionId:/ { ext = $2 }
+    /^ *filename:/ { print code "/globalStorage/" ext "/settings/" $2 }
+    /^ *mcpConfigVscodeMcp: *true/ { print code "/mcp.json" }
+  ' "$REPO_DIR/src/core/agents.yaml"
+}
+
+# Where an env override of src/core/agents.ts moves a definition path to.
+# Fails when no override applies.
+override_path() {
+  local base="" rest=""
+  case "$1" in
+    .claude/*) base="${CLAUDE_CONFIG_DIR:-}"; rest="${1#.claude}" ;;
+    .copilot/*) base="${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/copilot}"; rest="${1#.copilot}" ;;
+  esac
+  case "$base" in /*) printf '%s%s\n' "$base" "$rest" ;; *) return 1 ;; esac
+}
+
+# All paths to back up, relative to $HOME. A path that an override moves out of
+# $HOME is printed as an absolute path: the backup cannot hold it.
+backup_paths() {
+  local rel moved home orca="Library/Application Support/orca"
+  {
+    agent_paths
+    printf '%s\n' "${EXTRA_PATHS[@]}"
+  } | while IFS= read -r rel; do
+    printf '%s\n' "$rel"
+    if moved="$(override_path "$rel")"; then printf '%s\n' "${moved#"$HOME"/}"; fi
+    # Orca keeps more Codex homes; sync writes the Codex files into each one.
+    case "$rel" in
+      .codex/*)
+        for home in "$HOME/$orca/codex-runtime-home/home" "$HOME/$orca/codex-accounts"/*/home; do
+          [ -d "$home" ] && printf '%s/%s\n' "${home#"$HOME"/}" "${rel#.codex/}"
+        done
+        ;;
+    esac
+  done | awk '!seen[$0]++'
+}
+
 do_backup() {
-  local id dir rel plist existing=()
+  local id dir rel plist existing=() all=()
   id="$(date +%Y%m%d-%H%M%S)"
   dir="$BACKUP_ROOT/$id"
   mkdir -p "$dir" || return 1
   : > "$dir/absent.txt"
-  for rel in "${BACKUP_PATHS[@]}"; do
+  : > "$dir/uncovered.txt"
+  while IFS= read -r rel; do all+=("$rel"); done < <(backup_paths)
+  # A list without the agent files would call a partial backup a full one.
+  [ -n "$(agent_paths)" ] || return 1
+  for rel in "${all[@]}"; do
+    case "$rel" in /*) printf '%s\n' "$rel" >> "$dir/uncovered.txt"; continue ;; esac
     if [ -e "$HOME/$rel" ] || [ -L "$HOME/$rel" ]; then existing+=("$rel"); else printf '%s\n' "$rel" >> "$dir/absent.txt"; fi
   done
   if [ -d "$LAUNCH_AGENTS_DIR" ]; then
@@ -223,6 +273,21 @@ do_backup() {
   printf 'created=%s\nrepo=%s\n' "$id" "$REPO_DIR" > "$dir/manifest.txt"
   BACKUP_ID="$id"
   say "  ✓ Backed up ${#existing[@]} item(s) to $dir"
+  name_uncovered "$dir"
+}
+
+# Name each path the backup does not hold. Fails when there is one.
+name_uncovered() {
+  local path
+  [ -s "$1/uncovered.txt" ] || return 0
+  while IFS= read -r path; do say "  ! Not covered by the backup, check it by hand: $path"; done < "$1/uncovered.txt"
+  return 1
+}
+
+# Move $HOME/$1 into folder $2: a restore must not destroy what was made after the backup.
+set_aside() {
+  [ -e "$HOME/$1" ] || [ -L "$HOME/$1" ] || return 0
+  mkdir -p "$2/$(dirname "$1")" && mv "$HOME/$1" "$2/$1"
 }
 
 # The account's home folder from the user directory. On macOS this lookup goes
@@ -265,9 +330,11 @@ do_restore() {
       fi
     done
   fi
-  # Remove what did not exist before, then put back what did.
+  # Move away what did not exist before, then put back what did.
+  local aside
+  aside="$dir/set-aside/$(date +%s)-$$"
   while IFS= read -r rel; do
-    [ -n "$rel" ] && rm -rf "${HOME:?}/$rel"
+    [ -z "$rel" ] || set_aside "$rel" "$aside" || return 1
   done < "$dir/absent.txt"
   if [ "$preserve_launcher" = 1 ]; then
     exclude=(--exclude .local/bin/agentbrew)
@@ -278,6 +345,9 @@ do_restore() {
   done < "$dir/present.txt"
   (cd "$HOME" && tar ${exclude[@]+"${exclude[@]}"} -xzf "$dir/files.tar.gz") || return 1
   say "  ✓ Restored your settings from backup $id"
+  [ ! -d "$aside" ] || say "  - Files made after the backup were moved to $aside"
+  RESTORE_COMPLETE=1
+  name_uncovered "$dir" || RESTORE_COMPLETE=0
 }
 
 # ── Install receipt (state-dir scope; kept until the user deletes it) ─────
@@ -388,7 +458,11 @@ critical() {
   say ""
   say "✗ Critical error during $1. Restoring your previous settings..."
   if do_restore "$BACKUP_ID" "${2:-0}"; then
-    say "Your machine is back to how it was before the install."
+    if [ "$RESTORE_COMPLETE" -eq 1 ]; then
+      say "Your machine is back to how it was before the install."
+    else
+      say "The backed-up files are restored. The paths named above are not in the backup."
+    fi
   else
     say "Automatic restore failed. Restore by hand: bash $REPO_DIR/scripts/install.sh restore $BACKUP_ID"
   fi

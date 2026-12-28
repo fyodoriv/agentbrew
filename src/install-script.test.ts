@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import yaml from "js-yaml";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -9,7 +9,7 @@ const SCRIPT = join(import.meta.dirname, "..", "scripts", "install.sh");
 const roots: string[] = [];
 
 /** Temp HOME with existing agent settings, plus stub CLI and launchctl. */
-function sandbox(failOn?: "init" | "lint" | "status --ci" | "config set claudePermissions keep") {
+function sandbox(failOn?: "init" | "lint" | "status --ci" | "config set claudePermissions keep", onInit = "") {
   const root = mkdtempSync(join(tmpdir(), "agentbrew-install-"));
   roots.push(root);
   const home = join(root, "home");
@@ -36,6 +36,7 @@ if [ "$1" = init ]; then
   echo state > "$HOME/.config/agentbrew/state.yaml"
   echo plist > "$HOME/Library/LaunchAgents/com.agentbrew.check.plist"
   echo 'source hook' >> "$HOME/.zshrc"
+  ${onInit || ":"}
 fi
 [ "$1" = "${failOn ?? "none"}" ] && exit 1
 [ "$*" = "${failOn ?? "none"}" ] && exit 1
@@ -61,10 +62,12 @@ exit 0
   // A host BASH_ENV can put real tools before the launchctl stub on PATH.
   delete env.BASH_ENV;
   delete env.ENV;
+  delete env.CLAUDE_CONFIG_DIR;
+  delete env.XDG_CONFIG_HOME;
   const runEnv = (runEnvVars: NodeJS.ProcessEnv, ...args: string[]) =>
     spawnSync("bash", [SCRIPT, ...args], { env: runEnvVars, encoding: "utf-8" });
   const run = (...args: string[]) => runEnv(env, ...args);
-  return { home, log, run, env, runEnv };
+  return { root, home, log, run, env, runEnv };
 }
 
 afterEach(() => {
@@ -383,5 +386,69 @@ esac
     expect(out).toMatch(/Claude skills +1 +1/);
     expect(out).toMatch(/LaunchAgents +0 +1/);
     expect(out).toMatch(/Time to configured: \d+ s/);
+  });
+
+  it("a restore brings back the files of every supported agent, byte for byte", () => {
+    type Agent = Record<string, unknown> & {
+      mcpConfigVscodeExt?: { extensionId: string; filename: string };
+      modelConfig?: { file: string };
+      mcpPermissionsConfig?: { file: string };
+    };
+    const definitions = readFileSync(join(import.meta.dirname, "core", "agents.yaml"), "utf-8");
+    const code = process.platform === "darwin" ? "~/Library/Application Support/Code/User" : "~/.config/Code/User";
+    const orca = "~/Library/Application Support/orca";
+    const paths = new Set<string>([
+      "~/.aider.conf.yml",
+      "~/.config/opencode/plugin/claude-hooks.js",
+      "~/.config/mcpm/servers.json",
+      `${orca}/codex-runtime-home/home/config.toml`,
+      `${orca}/codex-accounts/one/home/AGENTS.md`,
+    ]);
+    for (const agent of yaml.load(definitions) as Agent[]) {
+      for (const key of ["rulesFile", "mcpConfig", "hooksFile"]) {
+        if (typeof agent[key] === "string") paths.add(agent[key]);
+      }
+      for (const key of ["skillsDir", "commandsDir", "agentsDir"]) {
+        if (typeof agent[key] === "string") paths.add(`${agent[key]}/mine.md`);
+      }
+      for (const file of [agent.modelConfig?.file, agent.mcpPermissionsConfig?.file]) if (file) paths.add(file);
+      const ext = agent.mcpConfigVscodeExt;
+      if (ext) paths.add(`${code}/globalStorage/${ext.extensionId}/settings/${ext.filename}`);
+      if (agent.mcpConfigVscodeMcp) paths.add(`${code}/mcp.json`);
+    }
+    // Not there before the install: init makes it, the restore moves it away.
+    const made = "~/.kimi-code/mcp.json";
+    expect(paths.delete(made)).toBe(true);
+    const { root, home, run } = sandbox(
+      undefined,
+      `while IFS= read -r p; do mkdir -p "$(dirname "$HOME/$p")"; echo changed > "$HOME/$p"; done < "$HOME/../touch.txt"`,
+    );
+    const rels = [...paths].map((path) => path.slice(2));
+    for (const rel of rels) {
+      mkdirSync(dirname(join(home, rel)), { recursive: true });
+      writeFileSync(join(home, rel), `original ${rel}\n`);
+    }
+    writeFileSync(join(root, "touch.txt"), [...rels, made.slice(2)].map((rel) => `${rel}\n`).join(""));
+
+    expect(run("run", "--yes").status).toBe(0);
+    expect(readFileSync(join(home, ".config", "goose", "config.yaml"), "utf-8")).toBe("changed\n");
+    const restored = run("restore");
+    expect(restored.status, restored.stdout + restored.stderr).toBe(0);
+
+    const changed = rels.filter((rel) => {
+      const file = join(home, rel);
+      return !existsSync(file) || readFileSync(file, "utf-8") !== `original ${rel}\n`;
+    });
+    expect(changed).toEqual([]);
+    expect(existsSync(join(home, made.slice(2)))).toBe(false);
+    expect(restored.stdout).toContain("moved to");
+  });
+
+  it("does not say 'back to how it was' when an override puts agent files outside HOME", () => {
+    const { root, env, runEnv } = sandbox("lint");
+    const result = runEnv({ ...env, CLAUDE_CONFIG_DIR: join(root, "elsewhere") }, "run", "--yes");
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain(`check it by hand: ${join(root, "elsewhere", "settings.json")}`);
+    expect(result.stdout).not.toContain("back to how it was");
   });
 });

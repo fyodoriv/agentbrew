@@ -322,10 +322,7 @@ function refreshCanonicalCommandSources(
   const canonicalDir = getCommandsDir();
   mkdirSync(canonicalDir, { recursive: true });
   if (opts.prune) pruneCanonicalCommandMirrors(canonicalDir, sourceFiles, opts.manifest);
-  // Never copy plugin commands into the canonical dir: the copy would outlive the plugin.
-  const fromPlugins = new Set(pluginCommandDirs().flatMap((d) => readdirSync(d)));
-  for (const { filename, content, builtinName } of sourceFiles) {
-    if (builtinName || fromPlugins.has(filename)) continue;
+  for (const { filename, content } of canonicalCommandSources(sourceFiles)) {
     const path = join(canonicalDir, filename);
     if (isUserModified(path, opts.manifest)) {
       // The later source wins the deploy, so this copy only misleads lint and status (#571).
@@ -336,6 +333,12 @@ function refreshCanonicalCommandSources(
     }
     writeIfChanged(path, content, opts.manifest);
   }
+}
+
+/** Only these sources can replace a mirror. A plugin copy would outlive the plugin. */
+export function canonicalCommandSources(sourceFiles: readonly SourceFile[]): SourceFile[] {
+  const fromPlugins = new Set(pluginCommandDirs().flatMap((d) => readdirSync(d)));
+  return sourceFiles.filter(({ filename, builtinName }) => !builtinName && !fromPlugins.has(filename));
 }
 
 /** A kept command file goes stale when its source changes, so say so even in a

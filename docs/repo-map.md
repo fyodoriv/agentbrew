@@ -295,6 +295,10 @@ tool restrictions, sync keeps the wrapper. Sync removes a duplicate native
 `memory` entry when its settings match agentbrew's. Sync keeps customized
 native entries and warns.
 
+Command sync and drift checks share the list of sources allowed to write
+command copies. A changed or untracked copy that differs from its winning
+source appears as `commands-merge`. Repair leaves it for the owner.
+
 The `orca-bundled` catalog source delegates to the local Orca CLI through
 `src/catalog/orca-skills.ts`. Orca owns those skill folders and links.
 Skills sync asks Orca to update existing copies. Git source pulls and

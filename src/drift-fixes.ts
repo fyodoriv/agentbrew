@@ -29,6 +29,7 @@ export const DRIFT_FIXES: Readonly<Record<DriftItem["type"], string>> = {
   "statusline-user-added": "optional: agentbrew import",
   "skill-validity": "fix the SKILL.md frontmatter, then agentbrew skills validate",
   commands: "agentbrew sync --only commands",
+  "commands-merge": "back up the copy and merge local edits with its source",
   "commands-user-added": "optional: agentbrew import",
   hooks: "agentbrew sync --only hooks",
   instructions: "agentbrew sync --only instructions",

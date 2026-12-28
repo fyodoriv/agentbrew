@@ -296,6 +296,13 @@ async function displayInteractiveDrift(sections: DriftSections, autoFix: boolean
     false,
   );
 
+  if (!autoFix || syncDrift.length === 0) {
+    printWarningSection(
+      "Kept commands",
+      allDrift.filter((item) => item.type === "commands-merge"),
+      false,
+    );
+  }
   printSkillValiditySection(skillValidity);
   printCliBuildDriftSection(cliBuildDrift);
   printWarningSection("Retired Claude Code mods", retiredModsDrift, false);
@@ -385,7 +392,7 @@ export async function healthCheck(options?: {
     ...rulesDrift,
     ...skillsDrift,
     ...brokenSymlinks,
-    ...commandsDrift,
+    ...commandsDrift.filter((item) => item.type !== "commands-merge"),
     ...hooksDrift,
     ...launchagentDrift,
     ...instructionsDrift,
@@ -398,6 +405,7 @@ export async function healthCheck(options?: {
   const userAddedDrift = [...userAddedMcp, ...userCreatedSkills, ...userCreatedCommands, ...checkUserStatusLine()];
   const allDrift = [
     ...syncDrift,
+    ...commandsDrift.filter((item) => item.type === "commands-merge"),
     ...skillValidity,
     ...mcpEnvDrift,
     ...envHygieneDrift,

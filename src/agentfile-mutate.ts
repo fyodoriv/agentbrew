@@ -119,7 +119,7 @@ function settingsOf(server: Partial<McpServer>): Partial<McpServer> {
 }
 
 /** A catalog name stays shorthand only while its settings are the catalog's. */
-function buildEntry(server: McpServer): string | Record<string, unknown> {
+export function buildEntry(server: McpServer): string | Record<string, unknown> {
   const shipped = loadCatalog().mcp_servers.find((s) => s.name === server.name);
   if (!shipped) return buildFullSpec(server);
   return isDeepStrictEqual(settingsOf(shipped), settingsOf(server)) ? server.name : buildFullSpec(server);

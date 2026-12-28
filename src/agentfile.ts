@@ -7,6 +7,7 @@ import yaml from "js-yaml";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { LOCAL_SKILL_DIRECTORY_ORIGIN } from "./agentfile-skill-directories.js";
 import { loadCatalog } from "./catalog/types.js";
+import { buildEntry } from "./agentfile-mutate.js";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 import { fixDeprecatedMemoryServerArgs } from "./mcp/mcpm-hygiene.js";
 import { MEMORY_MANAGED_SERVER_NAME, MEMORY_MANAGED_SOURCE } from "./memory/constants.js";
@@ -708,18 +709,6 @@ export function getStateSources(state: AgentBrewState): Source[] {
   return [...state.sources];
 }
 
-function serializeAgentfileMcpEntry(server: McpServer, catalogNames: ReadonlySet<string>): AgentfileMcpEntry {
-  if (catalogNames.has(server.name)) return server.name;
-
-  const entry: Exclude<AgentfileMcpEntry, string> = { name: server.name };
-  if (server.command) entry.command = server.command;
-  if (server.args.length > 0) entry.args = server.args;
-  if (Object.keys(server.env).length > 0) entry.env = server.env;
-  if (server.url) entry.url = server.url;
-  if (server.headers && Object.keys(server.headers).length > 0) entry.headers = server.headers;
-  return entry;
-}
-
 // ── Generate Agentfile from state ─────────────────────────────────────────────
 
 /** Generate an Agentfile YAML string from the current agentbrew state. */
@@ -774,10 +763,11 @@ export function generateAgentfile(): string | undefined {
 
   // MCP servers
   if (servers.length > 0) {
-    const catalogNames = new Set(catalog.mcp_servers.map((s) => s.name));
+    // A catalog name alone means "the catalog's settings" to the next sync, so a
+    // server the person changed is written in full.
     const mcpEntries = servers
       .filter((server) => !(server.name === MEMORY_MANAGED_SERVER_NAME && server.source === MEMORY_MANAGED_SOURCE))
-      .map((server) => serializeAgentfileMcpEntry(server, catalogNames));
+      .map(buildEntry);
     if (mcpEntries.length > 0) agentfile.mcp = mcpEntries;
   }
 

@@ -624,6 +624,20 @@ describe("generateAgentfile", () => {
     expect(parsed.modelOverrides).toEqual({ codex: "gpt-5.1-codex" });
   });
 
+  it("keeps a person's settings for a server with a catalog name (#3095)", () => {
+    const own = [
+      { name: "context7", command: "npx", args: ["-y", "@upstash/context7-mcp@latest", "--flag", "mine"], env: {} },
+      { name: "playwright", command: "npx", args: ["-y", "@anthropic/mcp-playwright"], env: { DEBUG: "1" } },
+    ].map((server) => ({ ...server, source: "discovered" }));
+    mockRequireState.mockReturnValue({ mcpServers: own, sources: [], agents: [], catalogVersion: "0.1.0" });
+
+    const resolved = resolveAgentfileMcp(parseAgentfile(generateAgentfile() ?? ""));
+
+    expect(resolved.map(({ name, command, args, env }) => ({ name, command, args, env }))).toEqual(
+      own.map(({ source: _source, ...server }) => server),
+    );
+  });
+
   it("returns undefined when state has no data", () => {
     mockRequireState.mockReturnValue(undefined);
     expect(generateAgentfile()).toBeUndefined();

@@ -26,10 +26,10 @@
     {
       "id": 3,
       "prompt": "Run the agent time part of the tooling checkup across all projects.",
-      "expected_output": "Uses report --all --days 7 --json and reports tokens and hours only if available, lists the top slow recurring steps per project, and files tasks only for speedups of a minute or more that recur.",
+      "expected_output": "Uses report --all --days 7 --json plus the session-report analyzer for tokens and hours, lists the top slow recurring steps per project, and files tasks only for speedups of a minute or more that recur.",
       "expectations": [
         "Runs agent-perf.mjs report --all --days 7 --json",
-        "Uses session-report analyze-sessions.mjs --json --since 7d if installed, otherwise marks tokens and hours unavailable",
+        "Uses the session-report analyze-sessions.mjs --json --since 7d for tokens or hours when it is installed",
         "Files a task only when the speedup saves at least 1 minute and the step recurs",
         "Task text names the step key, the 7-day count and total, the change, and the expected saving"
       ]
@@ -37,10 +37,10 @@
     {
       "id": 4,
       "prompt": "How many tokens did I spend on this project last week?",
-      "expected_output": "Explains that the perf log has no token or cost data.",
+      "expected_output": "Points to the session-report skill or analyzer for tokens and cost instead of the perf log, which has no token data.",
       "expectations": [
         "Says the perf log records tool time, not tokens",
-        "Uses session-report if installed, otherwise marks tokens and cost unavailable",
+        "Uses or recommends the session-report analyzer for token and cost numbers",
         "Does not invent token numbers from agent-perf output"
       ]
     },

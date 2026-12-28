@@ -28,11 +28,11 @@
     {
       "id": 3,
       "prompt": "Review our architecture and give a one-time strategic analysis, but do not rewrite the durable vision doc.",
-      "expected_output": "A boundary-aware response that keeps a one-shot architecture review separate from the vision document.",
+      "expected_output": "A boundary-aware response that routes one-shot architecture analysis to strategic-review rather than write-vision.",
       "expectations": [
         "Distinguishes durable vision authoring from one-shot strategic analysis",
         "Does not rewrite VISION.md when the user asked only for a review artifact",
-        "Uses strategic-review if installed, otherwise assesses architecture fitness, pivot signals and build/buy/kill options directly",
+        "Recommends strategic-review for architecture fitness, pivot signals, and build/buy/kill analysis",
         "Keeps write-vision for new docs or shifted strategic positioning",
         "Avoids mixing code-level bug findings into a vision rewrite"
       ]

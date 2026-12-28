@@ -109,7 +109,7 @@
         "Keeps exact product outcomes, behavior, acceptance criteria, boundaries, and durable source citations in Product contract (immutable)",
         "Keeps architecture, ownership, files, sequencing, open decisions, and validation in Engineering guidance (dynamic)",
         "Re-fetches every Jira child and verifies both labeled sections, the separator, and citations after updates",
-        "Uses surgical edits plus structured and live visual verification for every GDoc edit batch"
+        "Uses markdown-for-gdoc surgical edits plus structured and live visual verification for every GDoc edit batch"
       ]
     },
     {

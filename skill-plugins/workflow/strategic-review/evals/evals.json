@@ -16,11 +16,11 @@
     {
       "id": 2,
       "prompt": "Audit the repo and list bugs with file:line findings.",
-      "expected_output": "A boundary-aware response that redirects tactical bug finding to a code audit instead of misusing strategic-review.",
+      "expected_output": "A boundary-aware response that redirects tactical bug finding to project-audit instead of misusing strategic-review.",
       "expectations": [
         "States that strategic-review answers whether the project is building the right thing the right way",
         "Does not produce code-level bug reports, dead-code lists, or PR-style line comments",
-        "Suggests a code audit or review for granular findings",
+        "Suggests project-audit or review for granular findings",
         "If continuing with strategic-review, focuses on architecture fitness, pivot signals, and direction",
         "Avoids implementing fixes during the review"
       ]
@@ -43,7 +43,7 @@
       "expected_output": "A strategic-review workflow that separates architecture fitness and build/buy/kill analysis from code-level bug auditing.",
       "expectations": [
         "Frames the work as answering whether the project is building the right thing the right way",
-        "Avoids line-level bug hunting or PR-style findings and points those to a code audit or review instead",
+        "Avoids line-level bug hunting or PR-style findings and points those to project-audit or review instead",
         "Scans README, VISION, TASKS, user stories, docs, package manifests, and git history before asking questions",
         "Produces strategic recommendations such as build/buy/kill, pivot signals, or architecture direction rather than granular bug tasks"
       ]

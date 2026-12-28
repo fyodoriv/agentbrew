@@ -1,6 +1,17 @@
 import { fork, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +23,104 @@ const worker = fileURLToPath(new URL("./targeted-refresh-state-fixture.ts", impo
 const workerArgs = ["--import", import.meta.resolve("tsx")];
 const workerLimit = 8_000;
 const STATE_CASE_TIMEOUT_MS = 45_000;
+
+function refreshHome() {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "ab-skill-refresh-")));
+  const config = join(home, ".config", "agentbrew");
+  const installed = join(config, "installed-skills");
+  const source = join(home, "origin");
+  const target = join(installed, "sample");
+  const link = join(home, "agent-link");
+  const state = join(config, "state.yaml");
+  const env = {
+    HOME: home,
+    TMPDIR: home,
+    PATH: "/usr/bin:/bin",
+    AGENTBREW_EVENTS: "0",
+    DO_NOT_TRACK: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+  };
+  const git = (...args: string[]) => {
+    const result = spawnSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", ...args], {
+      cwd: source,
+      env,
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout.trim();
+  };
+  const write = (root: string, name: string, value: string) => {
+    mkdirSync(join(root, name), { recursive: true });
+    writeFileSync(join(root, name, "SKILL.md"), value);
+  };
+  for (const root of [source, installed]) {
+    write(root, "sample", "old");
+    write(root, "other", "kept");
+  }
+  symlinkSync(target, link);
+  git("init", "-q");
+  git("add", ".");
+  git("commit", "-qm", "before");
+  const owner = {
+    type: "local",
+    url: source,
+    commitSha: git("rev-parse", "HEAD"),
+    skillsInstalled: ["sample", "other"],
+    availableItems: [],
+    addedAt: "2026-01-01",
+  };
+  const seed = (sources = [owner]) =>
+    writeFileSync(state, JSON.stringify({ schemaVersion: 1, agents: [], catalogVersion: "0.1.0", sources }));
+  seed();
+  write(source, "sample", "new");
+  write(source, "other", "unrequested");
+  git("commit", "-qam", "after");
+  const digest = () => {
+    const hash = createHash("sha256").update(readFileSync(state));
+    for (const entry of readdirSync(installed, { recursive: true, encoding: "utf8" }).sort()) {
+      if (entry.split("/")[0] === "sample") continue;
+      const path = join(installed, entry);
+      hash.update(entry).update(String(statSync(path).ino));
+      if (statSync(path).isFile()) hash.update(readFileSync(path));
+    }
+    return hash.digest("hex");
+  };
+  const run = (...args: string[]) => {
+    const cli = fileURLToPath(new URL("../cli.ts", import.meta.url));
+    const before = digest();
+    const result = spawnSync(process.execPath, [...workerArgs, cli, "install", "sample", "--refresh", ...args], {
+      cwd: home,
+      env,
+      encoding: "utf8",
+      timeout: 15000,
+    });
+    expect(result.error).toBeUndefined();
+    expect(digest()).toBe(before);
+    expect(realpathSync(link)).toBe(target);
+    return { ...result, content: readFileSync(join(link, "SKILL.md"), "utf8") };
+  };
+  return { home, config, source, target, run, seed, owner, write, git };
+}
+
+describe("install sample --refresh", () => {
+  it(
+    "updates only the named skill through an existing agent link",
+    () => {
+      const f = refreshHome();
+      try {
+        const result = f.run();
+        expect(result.content, result.stderr).toBe("new");
+        expect(result.status).toBe(0);
+        expect(result.stdout).toContain("1 updated");
+        expect(f.run().stdout).toContain("unchanged");
+      } finally {
+        rmSync(f.home, { recursive: true, force: true });
+      }
+    },
+    STATE_CASE_TIMEOUT_MS,
+  );
+});
 
 async function observeDiskWrites(overlap: boolean) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ab-state-writers-")));

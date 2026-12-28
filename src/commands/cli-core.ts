@@ -118,6 +118,10 @@ export function registerCoreCommands(program: Command): void {
   const warnIfSkillIsBack = async (removed: string, name: string): Promise<void> => {
     if (removed !== "skill") return;
     const { detectItemTypes } = await import("../clean.js");
+    const { offSkillKeys } = await import("../skills-off.js");
+    const { loadState } = await import("../state.js");
+    // A built-in skill keeps its folder. Off is what removed means for it.
+    if (offSkillKeys(loadState()).has(name.toLowerCase())) return;
     if (!detectItemTypes(name).includes("skill")) return;
     console.warn(
       `The sync brought the skill ${name} back: a skill folder or \`recommended: true\` still provides it. ` +

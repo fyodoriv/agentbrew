@@ -10,6 +10,7 @@ import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 import { logSkipped } from "./core/logger.js";
 import { literalSensitiveHeaders } from "./core/secret-detector.js";
 import { copySkillDirectory, projectSkillRelativePath } from "./skills/copy-skill-directory.js";
+import { parseSkillsOff } from "./skills-off.js";
 import { loadState } from "./state.js";
 import type { McpServer } from "./types.js";
 import { ICON_SUCCESS } from "./ui/output.js";
@@ -203,6 +204,28 @@ export function addSkillToAgentfile(directory: string, skillName: string): boole
   raw.skills = [...skills, skillName];
   writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
   return true;
+}
+
+/**
+ * Turn a skill off for this machine: add it to `skillsOff:` of the Agentfile,
+ * in the form (map or list) that the file already uses. Returns the file, or
+ * undefined when the file cannot be read, so it is never overwritten blind.
+ */
+export function addSkillOffToAgentfile(directory: string, name: string): string | undefined {
+  try {
+    const filePath = ensureAgentfile(directory);
+    const raw = (yaml.load(readFileSync(filePath, "utf-8")) as Record<string, unknown> | undefined) ?? {};
+    const off = Object.keys(parseSkillsOff(raw) ?? {});
+    if (off.some((entry) => entry.toLowerCase() === name.toLowerCase())) return filePath;
+    raw.skillsOff = Array.isArray(raw.skillsOff)
+      ? [...raw.skillsOff, name]
+      : { ...(raw.skillsOff as Record<string, string> | null), [name]: "removed with agentbrew remove" };
+    writeFileAtomicSync(filePath, yaml.dump(raw, { lineWidth: 120, quotingType: '"', forceQuotes: false }), "utf-8");
+    return filePath;
+  } catch (e) {
+    logSkipped("agentfile-mutate/skillsOff", e);
+    return undefined;
+  }
 }
 
 /** Add a source URL to the Agentfile. */

@@ -49,6 +49,7 @@ import {
   syncRules,
   wrapManaged,
 } from "./rules-sync.js";
+import { hashAgentfileRuleBody } from "./stale-agentfile-artifacts.js";
 
 const mockExistsSync = vi.mocked(existsSync);
 const mockReadFileSync = vi.mocked(readFileSync);
@@ -203,6 +204,34 @@ describe("saveSharedRules", () => {
 });
 
 describe("dedupeSharedRulesFile", () => {
+  it("records only the duplicate it empties and writes nothing on the next pass", () => {
+    const rule = "Run tests before publishing.";
+    const hash = hashAgentfileRuleBody(rule);
+    const state = {
+      agents: [],
+      sources: [],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+      agentfileRuleOwners: { second: "second", deleted: "deleted" },
+      agentfileRuleHashes: { second: hash, deleted: hash },
+    };
+    const save = vi.fn();
+    const block = (id: string) => `<!-- agentfile-rules: ${id} -->\n${rule}\n<!-- /agentfile-rules: ${id} -->\n`;
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockReturnValue(block("first") + block("second"));
+
+    const cleaned = dedupeSharedRulesFile({ state, save });
+    if (!cleaned) throw new Error("Expected shared rules");
+    expect(cleaned.removedCount).toBe(1);
+    expect(state.agentfileRuleHashes).toEqual({ second: hashAgentfileRuleBody(""), deleted: hash });
+    expect(save).toHaveBeenCalledWith(state);
+
+    mockReadFileSync.mockReturnValue(cleaned.content);
+    expect(dedupeSharedRulesFile({ state, save })?.removedCount).toBe(0);
+    expect(mockWriteFileSync).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
   it("returns undefined when shared-rules.md does not exist", () => {
     mockExistsSync.mockReturnValue(false);
     expect(dedupeSharedRulesFile()).toBeUndefined();

@@ -98,6 +98,12 @@ Agentfile rules                  →  agentfile-apply.ts           →  Merge an
                                                                       rules-hygiene.ts. Only the first copy ships.
                                                                       After a change, replay unchanged Agentfiles in block
                                                                       order. Skip missing sources and hand-edited blocks.
+                                                                      If a handwritten copy hides a managed rule, deleting
+                                                                      that copy restores the rule on the next replay while
+                                                                      its unchanged source still declares it. Replay respects
+                                                                      a managed block you delete yourself. To drop a rule
+                                                                      for good, remove it from each source Agentfile or
+                                                                      referenced rules file and sync those sources.
 shared-rules.md                  →  rules-sync.ts                →  Managed section written by agentbrew. Agents in
                                                                       `HEADED_RULE_AGENTS` (native-rules.ts) get a heading.
                                                                       Status checks the same writer.

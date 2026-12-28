@@ -1,5 +1,6 @@
 """Read enrolled watcher stamps and decide whether to remind a Claude session."""
 
+import fcntl
 import json
 import os
 import re
@@ -77,6 +78,38 @@ def watch_active(watch, max_age):
     return True
 
 
+def claimed_targets(event):
+    text = event.get("last_assistant_message")
+    if not isinstance(text, str):
+        return None
+    lines = re.findall(r"^\s*Watching:([^\n]*)", text, re.I | re.M)
+    if not lines:
+        return None
+    return set(re.findall(
+        r"[a-z0-9-]+/[a-z0-9_.-]+#[1-9][0-9]*\b", " ".join(lines).lower()
+    ))
+
+
+def covers_claim(directory, session, targets):
+    if not targets:
+        return False
+    name = session + ".pr-watch"
+    try:
+        stream, info = trusted_file(name, directory)
+        with stream:
+            data = stream.read(16385)
+            if len(data) > 16384 or not targets.issubset(data.decode().lower().split()):
+                return False
+            try:
+                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                verify_current_file(stream, info, name, directory)
+                return True
+    except (OSError, ValueError):
+        return False
+    return False
+
+
 def latest_user_request(path):
     if not isinstance(path, str) or not os.path.isabs(path):
         return None
@@ -144,6 +177,9 @@ def should_remind(event):
         project = stamp(fd, session, "project")
         if project is None or project[0] not in projects or not IDENTIFIER.fullmatch(project[0]):
             return False
+        targets = claimed_targets(event)
+        if targets is not None:
+            return not covers_claim(fd, session, targets)
         if stamp(fd, session, "wrapup") is not None or watch_active(stamp(fd, session, "watch"), max_age):
             return False
         request = latest_user_request(event.get("transcript_path"))

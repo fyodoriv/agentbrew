@@ -1506,7 +1506,35 @@ A wrap-up stamp, an explicit stop in the latest user text,
 to end. The hook allows the stop when the transcript or stamp identity
 cannot be verified. It publishes no transcript or stamp contents.
 
-See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
+### Watch several pull requests
+
+Include open PRs from earlier session notes. Run the existing helper as
+one background task with `CLAUDE_SESSION_ID` and `ALWAYS_ON_DIR` set to the
+enrolled session and its stamp directory.
+
+```sh
+bash hooks/lib/ci-watch-fail-fast.sh owner/repo#123 other/project#9
+```
+
+Use `hooks-scripts/lib/ci-watch-fail-fast.sh` after deployment. A quoted
+zsh scalar such as `"owner/repo 123"` also works. Each read uses one
+GraphQL request for all targets. Before printing `Baseline:`, the watcher
+follows “Replaced by” or “Superseded by” references in a closed PR's
+recent comments or body. It reads the new set together. Failed or
+incomplete reads retry with a growing pause until `--timeout`.
+The first change in PR state, head or aggregate check state ends the
+watch. A red change exits 1. Other changes exit 0. Timeout exits 124.
+
+Wait for the baseline before writing a final line such as
+`Watching: owner/repo#124, other/project#9`. Use the resolved targets.
+For this line the enrolled Stop hook checks the session's locked
+`<session_id>.pr-watch` file directly. The watcher writes only target
+names and holds the lock until exit. A missing target, an unlocked
+file or a PID or cron stamp alone triggers a reminder. The normal
+guard switch and second Stop exemption still apply.
+
+See `hooks/checks/always-on-watch-stop.test.sh` and
+`hooks/lib/ci-watch-targets.test.sh` for the covered cases.
 
 ## Check closeout before Stop
 

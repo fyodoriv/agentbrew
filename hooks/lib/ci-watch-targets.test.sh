@@ -60,7 +60,7 @@ print(json.dumps({"data": {
     if shutil.which("zsh"):
         command = ["zsh", "-fc", 'pair="owner/repo 123"; exec "$@" $pair other/project#9',
                    "watch", *command[:-2]]
-    with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, text=True) as proc:
+    with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
         try:
             assert select.select([proc.stdout], [], [], 10)[0]
             baseline = proc.stdout.readline()
@@ -69,8 +69,13 @@ print(json.dumps({"data": {
             assert all(t in baseline for t in targets.split(", ")), baseline
             stop(targets, 0)
             stop(targets + ", earlier/notes#7", 2)
-            out, _ = proc.communicate(timeout=16)
-            assert "other/project#9" in out and "FAILURE" in out, out
+            out, errors = proc.communicate(timeout=16)
+            assert proc.returncode == 1 and "other/project#9" in out and "FAILURE" in out, out
+            assert errors.splitlines() == [
+                "PR read failed. Retrying in 1s.",
+                "PR read failed. Retrying in 1s.",
+                "PR read failed. Retrying in 2s.",
+            ], errors
             stop(targets, 2)
         finally:
             if proc.poll() is None:

@@ -3627,3 +3627,54 @@ it("old update prunes ordinary commands when the last command source folder disa
   expect(readFileSync(join(target, "edited.md"), "utf-8")).toBe("# Changed");
   expect(readFileSync(join(target, "personal.md"), "utf-8")).toBe("# Mine");
 });
+
+it("old update keeps copies of an unreadable command and updates a healthy one on pull", async () => {
+  const external = join(TEST_HOME, "external-commands");
+  mkdirSync(external, { recursive: true });
+  const blocked = join(external, "blocked.md");
+  const healthy = join(external, "healthy.md");
+  writeFileSync(blocked, "Keep this command.");
+  writeFileSync(healthy, "Before pull.");
+  saveState(
+    makeState({
+      builtinCommands: "off",
+      commandSourceDirs: [
+        { label: "blocked", path: blocked },
+        { label: "healthy", path: healthy },
+      ],
+    }),
+  );
+  await syncCommands({ quiet: true });
+  const mirror = join(TEST_HOME, ".config", "agentbrew", "commands");
+  const commands = join(TEST_HOME, ".config", "opencode", "commands");
+  const skills = join(TEST_HOME, ".codex", "skills");
+  const skill = join(skills, "agentbrew-command-blocked");
+  const copies = [
+    join(mirror, "blocked.md"),
+    join(commands, "blocked.md"),
+    join(TEST_HOME, ".codex", "prompts", "blocked.md"),
+    join(skill, "SKILL.md"),
+    join(skill, "references", "command.md"),
+    join(skill, "agents", "openai.yaml"),
+  ];
+  const before = copies.map((path) => readFileSync(path));
+  expect(readFileSync(join(commands, "healthy.md"), "utf-8")).toBe("Before pull.");
+  writeFileSync(healthy, "After pull.");
+  chmodSync(blocked, 0o200);
+  const log = captureLog();
+  try {
+    await update({ only: "commands" });
+    expect(process.exitCode).toBe(1);
+    expect(log.calls()).toContain(`Cannot read ${blocked}. Restore read access and retry.`);
+    expect(copies.map((path) => readFileSync(path))).toEqual(before);
+    expect(readFileSync(join(commands, "healthy.md"), "utf-8")).toBe("After pull.");
+    expect(readFileSync(join(mirror, "healthy.md"), "utf-8")).toBe("After pull.");
+    expect(readFileSync(join(skills, "agentbrew-command-healthy", "references", "command.md"), "utf-8")).toBe(
+      "After pull.",
+    );
+  } finally {
+    log.reset();
+    chmodSync(blocked, 0o600);
+    process.exitCode = undefined;
+  }
+});

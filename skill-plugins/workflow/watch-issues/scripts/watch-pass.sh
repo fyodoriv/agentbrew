@@ -146,7 +146,8 @@ ready_tasks() {
 me="$(gh api user --jq .login 2>/dev/null || true)"
 # gh --jq takes no --arg; a GitHub login is letters, digits, and dashes only.
 me_jq=""; printf '%s\n' "$me" | grep -qE '^[A-Za-z0-9-]+$' && me_jq="$me"
-priority_query='def priority: ([.labels[]?.name | ascii_upcase | sub("^PRIORITY:[[:space:]]*"; "") | select(test("^P[0-3]$"))] | min) // "unranked";'
+priority_query='def priority: ([.labels[]?.name | ascii_upcase | sub("^PRIORITY[:/][[:space:]]*"; "") | select(test("^P[0-3]$"))] | min) // "unranked";'
+issue_query='def task: any(.labels[]?; .name | ascii_downcase == "tasks.md");'
 scan_limit=1000
 
 # The first line is the list size before the jq filter drops ineligible work.
@@ -156,13 +157,42 @@ scan_is_complete() {
   [ "$count" -lt "$scan_limit" ]
 }
 
-for repo in "${repos[@]}"; do
-  if ! git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then
-    echo "skip  $repo: not a git checkout"; continue
-  fi
-  name="$(basename "$repo")"
-  slug="$(git -C "$repo" config --get remote.origin.url 2>/dev/null |
-    sed -nE 's#/*$##; s#\.git$##; s#.*github\.com[:/]+([^/]+/[^/]+)$#\1#p')"
+# Read declarations only from regular blobs on the fetched default branch.
+task_source() {
+  local entries mode kind object path key value source="" rank best=6
+  entries="$(git -C "$repo" ls-tree --full-tree "refs/remotes/origin/$def" -- \
+    Agentfile.yaml Agentfile.yml Agentfile .agents/tasks.config.yaml .tasksmd.json)" || return 1
+  while read -r mode kind object path; do
+    [ -n "$path" ] || continue
+    [ "$kind" = blob ] && [ "$mode" != 120000 ] || return 1
+    key=task_backend
+    case "$path" in
+      Agentfile.yaml) rank=1 ;;
+      Agentfile.yml) rank=2 ;;
+      Agentfile) rank=3 ;;
+      .agents/tasks.config.yaml) rank=4 ;;
+      .tasksmd.json) rank=5; key=backend ;;
+      *) return 1 ;;
+    esac
+    value="$(git -C "$repo" cat-file blob "$object" | yq -o=json '.' - |
+      jq -ers --arg key "$key" '
+        select(length == 1) | .[0] |
+        if . == null or (has($key) | not) then ""
+        elif .[$key] == "tasks-md" or .[$key] == "jira" then .[$key]
+        elif .[$key] == "github-issues" then
+          if has("repo") then .repo | select(test("^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+\\z")) | "github-issues:" + .
+          else "github-issues" end
+        else empty end')" || return 1
+    [ -n "$value" ] || continue
+    [ -z "$source" ] || [ "${source%%:*}" = "${value%%:*}" ] || return 1
+    if [ "$rank" -lt "$best" ]; then source="$value"; best="$rank"; fi
+  done <<<"$entries"
+  printf '%s\n' "${source:-tasks-md}"
+}
+
+# Set the issue queue for this repository or emit its file tasks.
+scan_tasks() {
+  local def source task_entry mode kind object tasks task_scope priority key title
   def="$(git -C "$repo" ls-remote --symref origin HEAD 2>/dev/null |
     sed -nE 's#^ref: refs/heads/([^[:space:]]+)[[:space:]]+HEAD$#\1#p')" || def=""
   if [ -z "$def" ]; then
@@ -171,6 +201,16 @@ for repo in "${repos[@]}"; do
   elif ! git -C "$repo" fetch --quiet origin "refs/heads/$def:refs/remotes/origin/$def" 2>/dev/null; then
     echo "skip  $name: git fetch failed (tasks not checked)"
     incomplete=1
+  elif ! source="$(task_source 2>/dev/null)"; then
+    echo "skip  $name: check task declarations, yq v4 and jq"
+    incomplete=1
+    return 1
+  elif [ "$source" != tasks-md ]; then
+    case "$source" in
+      github-issues:*) queue="${source#*:}" ;;
+      github-issues) queue="$slug"; [ -n "$queue" ] || incomplete=1 ;;
+      jira) echo "skip  $name: check Jira tasks separately" ;;
+    esac
   elif ! task_entry="$(git -C "$repo" ls-tree --full-tree "refs/remotes/origin/$def" -- TASKS.md 2>/dev/null)"; then
     echo "skip  $name: could not check the fetched task file"
     incomplete=1
@@ -181,26 +221,32 @@ for repo in "${repos[@]}"; do
       echo "skip  $name: could not read the fetched task file"
       incomplete=1
     else
+      task_scope="$slug"
+      if [ -z "$task_scope" ]; then
+        # Linked worktrees share the Git directory. Keep its path out of pass output.
+        task_scope="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir | git hash-object --stdin)" ||
+          { echo "skip  $name: cannot identify the task repository"; incomplete=1; return 1; }
+      fi
       while IFS="$(printf '\t')" read -r priority key title; do
-        [ -n "$key" ] && emit task task "$name/$key" "$title" "$priority"
+        [ -n "$key" ] && emit task task "$task_scope/$key" "$title" "$priority"
       done < <(printf '%s\n' "$tasks" | ready_tasks)
     fi
   fi
+  return 0
+}
 
-  [ -n "$slug" ] || { echo "skip  $name: origin is not a GitHub repo (issues and PRs not checked)"; continue; }
-  if [ -z "$me_jq" ]; then
-    echo "skip  $name: could not read the signed-in GitHub login (assignees not checked)"
-    incomplete=1
-    continue
-  fi
+scan_issues() {
+  local slug="$1" filter="$2" owner issues held priority num who title whose
+  shift 2
   # Only the repo owner's own from-work-machine issues rank there: the text becomes a prompt.
   owner="${slug%%/*}"
   grep -qE '^[A-Za-z0-9-]+$' <<<"$owner" || owner=""
   # Left out: issues assigned to someone else, and issues with a "blocked..." label.
   # An agent-filed issue without a "triaged" label prints as priority "hold" (issue 1626),
   # unless it has a "work-blocker" label, which prints as priority "blocker" (issue 2469).
-  if issues="$(gh issue list -R "$slug" --state open --limit "$scan_limit" --json number,title,author,assignees,labels,body \
-      --jq "$priority_query"'length, (.[]
+  if issues="$(gh issue list -R "$slug" "$@" --state open --limit "$scan_limit" --json number,title,author,assignees,labels,body \
+      --jq "$priority_query$issue_query"'length, (.[] | '"$filter"'
+        | select('"$include_p3"' == 1 or (task | not) or priority != "P3")
         | select(((.assignees // []) | length) == 0 or ((.assignees // []) | any(.login == "'"$me_jq"'")))
         | select(((.labels // []) | any(.name | ascii_downcase | startswith("blocked"))) | not)
         | (((.labels // []) | any(.name | ascii_downcase == "from-work-machine"))
@@ -225,6 +271,30 @@ for repo in "${repos[@]}"; do
     echo "skip  $name: GitHub issues unavailable or reached the $scan_limit-item scan limit"
     incomplete=1
   fi
+}
+
+for repo in "${repos[@]}"; do
+  if ! git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then
+    echo "skip  $repo: not a git checkout"; continue
+  fi
+  queue=""
+  name="$(basename "$repo")"
+  slug="$(git -C "$repo" config --get remote.origin.url 2>/dev/null |
+    sed -nE 's#/*$##; s#\.git$##; s#.*github\.com[:/]+([^/]+/[^/]+)$#\1#p')"
+  scan_tasks || continue
+  [ -n "$slug$queue" ] || { echo "skip  $name: origin is not a GitHub repo (issues and PRs not checked)"; continue; }
+  if [ -z "$me_jq" ]; then
+    echo "skip  $name: could not read the signed-in GitHub login (assignees not checked)"
+    incomplete=1
+    continue
+  fi
+  if [ -n "$queue" ] && [ "$queue" != "$slug" ]; then
+    scan_issues "$queue" "select(task)" --label tasks.md
+    [ -n "$slug" ] && scan_issues "$slug" "select(task | not)"
+  else
+    scan_issues "$slug" "."
+  fi
+  [ -n "$slug" ] || continue
 
   # Your open PRs that need a fix. Drafts, PRs whose branch a worktree here has checked out,
   # and PRs updated in the last 30 minutes (another session may be on them) are left alone.

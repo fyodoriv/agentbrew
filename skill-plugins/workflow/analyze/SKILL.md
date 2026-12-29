@@ -2,15 +2,15 @@
 name: analyze
 disallowed-tools: Write, Edit, MultiEdit, NotebookEdit
 description: >
-  Read-only cross-artifact consistency checker. Compares spec, plan, and tasks
-  against each other and flags drift with severity tiers. Never modifies files —
-  outputs a report and offers remediation suggestions only after user approval.
-  Use when artifacts exist but their consistency is in doubt. Don't use for
-  resolving ambiguities by asking the user (ask them directly), creating any of the
-  artifacts, or reviewing code diffs.
+  Read-only cross-artifact consistency checker. Use when spec, plan and tasks exist but
+  their consistency is in doubt. Report drift by severity. Don't use for clarifying
+  ambiguities, creating artifacts or reviewing code diffs.
 ---
 
 # Analyze
+
+Never modify files. Report drift by severity and offer remediation suggestions only after user
+approval.
 
 A pre-implementation sanity check. Finds spec/plan/task drift before it
 becomes expensive code debt. Read-only: no file modifications.

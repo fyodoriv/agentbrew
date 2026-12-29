@@ -2,14 +2,15 @@
 name: review-pr
 description: >
   Review a GitHub PR for "review PR 123", "review this pull request", "re-review",
-  "/review-pr" or "why is this PR red". Use a fresh folder, apply team checklists, verify
-  serious findings at the head, recheck threads and CI, and get approval before posting.
-  Don't use for your own pre-merge review or feedback on your PR
-  (use receiving-code-review if installed, otherwise address each comment directly).
+  "/review-pr" or "why is this PR red". Verify findings and get approval before posting.
+  Don't use for your own pre-merge review or feedback on your PR (receiving-code-review).
 argument-hint: "<PR URL or number> [owner/repo]"
 ---
 
 # Review a pull request
+
+Use a fresh folder, apply team checklists, verify serious findings at the head and recheck
+threads and CI. Without receiving-code-review, address each comment directly.
 
 A review is only as good as its worst finding. This skill keeps each run
 apart, hunts logic bugs, proves each serious finding at the PR head, and posts

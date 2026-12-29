@@ -1,9 +1,12 @@
 ---
 name: competitor-spot-check
-description: Search the current repo's `competitors/` and `docs/competition/` directories for prior art on a proposed feature, before filling the `Competitor prior art` field in a PR body or before proposing the feature at all. Use when about to propose a feature, when filling a PR's `## Vision trace` block, when reviewing a PR that lacks a citation, or when a user mentions "have competitors shipped this." Don't use for general competitive analysis (that's `strategic-review`, if installed) or for adding a new competitor to the corpus (that's `companion-competitor-watch`).
+description: >
+  Search the current repo's `competitors/` and `docs/competition/` directories for prior art on a proposed feature, before filling the `Competitor prior art` field in a PR body or before proposing the feature at all. "Have competitors shipped this?" Don't use for strategy or adding competitors.
 ---
 
 # competitor-spot-check
+
+Use when about to propose a feature, when filling a PR's `## Vision trace` block, when reviewing a PR that lacks a citation, or when a user mentions "have competitors shipped this." Don't use for general competitive analysis (that's `strategic-review`, if installed) or for adding a new competitor to the corpus (that's `companion-competitor-watch`).
 
 > The companion to the `pr-vision-trace` CI gate. Greps the repo's competitive corpus for a feature name and surfaces prior art so the agent / human filling the PR's `Competitor prior art` field has something concrete to cite.
 
@@ -11,7 +14,7 @@ description: Search the current repo's `competitors/` and `docs/competition/` di
 
 The `pr-vision-trace` gate (CI-enforced in adopting repos) requires every PR body to include a `Competitor prior art` line. Without this skill, the agent fills that line with `N/A — didn't check`, which defeats the point. This skill is the deterministic search step that produces a real citation.
 
-It pairs with `companion-competitor-watch` (which authors new competitor entries) and `load-project-context` (which loads the corpus into session context on entry). Together: load competitors on session start → check prior art before proposing → cite the result in the PR body → CI verifies the citation exists.
+It pairs with `companion-competitor-watch` and `load-project-context`. Together: load competitors on session start → check prior art before proposing → cite the result in the PR body → CI verifies the citation exists.
 
 ## When to invoke
 

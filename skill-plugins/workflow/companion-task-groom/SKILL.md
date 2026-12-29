@@ -1,19 +1,17 @@
 ---
 name: companion-task-groom
 description: >
-  Read-only companion lane — groom `TASKS.md` without competing with the
-  worker's edits. Lints the file, identifies dead tasks (referencing
-  deleted files), stale agent claims, duplicates, and tasks missing
-  required metadata. Files corrections as new task blocks or as P3
-  follow-ups. Use when called by `companion-researcher` or when the user
-  asks "groom tasks", "lint tasks", or "clean up TASKS.md". Don't use to
-  pick a task to work on (use `next-task`) or to implement tasks (use
-  `plan` / `grind`).
+  Read-only companion-researcher lane for "groom tasks", "lint tasks" or "clean up
+  TASKS.md". Check stale claims, dead tasks, duplicates and missing metadata. File
+  corrections. Don't use to pick a task (next-task) or implement tasks (plan / grind).
 argument-hint: "[--repo path] [--worker-active-file /tmp/companion-worker-active-<repo-slug>.txt] [--stale-claim-hours 24]"
 triggers:
   - user
   - model
 ---
+
+Check for tasks that reference deleted files. File corrections as new task blocks or as P3
+follow-ups.
 
 ## Role
 

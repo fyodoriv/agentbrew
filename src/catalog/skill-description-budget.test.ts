@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { findSkillDirInCache, parseFrontmatter } from "./index-source.js";
+import { findSkillDirInCache, parseFrontmatter, scanDirectoryForSkills } from "./index-source.js";
 
 // A fixed cohort lets unrelated skills join the catalog without using its budget.
 const originalCatalogChars = 28_761;
@@ -33,6 +33,17 @@ function description(name: string): string {
 }
 
 describe("S29 skill descriptions", () => {
+  it("keeps every built-in skill description within 300 characters", () => {
+    const root = join(import.meta.dirname, "../../skill-plugins");
+    const skills = readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .flatMap((entry) => scanDirectoryForSkills(join(root, entry.name)));
+    expect(skills.length).toBeGreaterThan(0);
+    for (const skill of skills) {
+      expect(skill.description.length, skill.name).toBeLessThanOrEqual(300);
+    }
+  });
+
   it.each(routes)("keeps the trigger and exclusion for %s", (name, trigger, exclusion) => {
     const [when, avoid] = description(name).split(/don't use/i);
     expect(when).toContain(trigger);

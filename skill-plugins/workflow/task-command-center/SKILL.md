@@ -1,10 +1,10 @@
 ---
 name: task-command-center
 description: >
-  Use for TASKS.md, Jira tickets or epics, Slack threads or multi-repo work spanning docs,
-  tickets and code. Set up or refresh a docs hub, reconcile Google Doc comments, plan and
-  execute with worktrees. Don't use for a single ticket without a hub, pure planning,
-  standalone spikes or session entry (load-project-context).
+  Use for TASKS.md, Jira tickets or epics, Slack threads or multi-repo work. Refresh a
+  docs hub, reconcile Google Doc comments, plan and execute with worktrees. Don't use for
+  a single ticket without a hub, pure planning, standalone spikes or session entry
+  (load-project-context).
 ---
 
 # task-command-center

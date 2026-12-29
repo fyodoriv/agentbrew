@@ -1,9 +1,16 @@
 ---
 name: rule-to-lint
-description: Turn a prose rule from AGENTS.md, shared rules, CLAUDE.md, or a skill into a deterministic check - a hook, lint, or test with a red fixture from a real violation and an allowed near-miss fixture - then shrink the prose to one line that names the check. Use when a rule keeps getting broken, when always-loaded instructions grow, or when you add a new rule. Don't use for judgment calls no script can decide (keep them as prose or a skill), one-off reminders, or style a formatter already enforces.
+description: >
+  Turn a prose rule into a hook, lint or test with failing and allowed fixtures. Use when
+  a rule keeps getting broken, always-loaded instructions grow or you add a new rule.
+  Don't use for judgment calls, one-off reminders or style a formatter already enforces.
 ---
 
 # Rule to lint
+
+Start with a real violation and an allowed near miss. After the deterministic check works,
+shrink the rule in AGENTS.md, shared rules, CLAUDE.md or the skill to one line naming the
+check.
 
 A rule that only lives in prose is a hope. A check enforces it every time
 and costs no always-loaded context. Move each decidable rule into a check,

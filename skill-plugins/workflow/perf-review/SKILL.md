@@ -1,16 +1,15 @@
 ---
 name: perf-review
 description: >
-  Find the slowest recurring agent steps and turn real speedups into tasks.
-  Reads the agentbrew perf log (`agent-perf.mjs report`) and, for tokens and
-  hours, the session-report analyzer (when installed). Use when the perf-task-review Stop hook
-  asks for a "Time review", at the end of a long task, in /tooling-checkup,
-  or when the user asks "what took longest" or "what can we speed up".
-  Don't use for token or cost questions alone or for
-  context size (use context-budget).
+  Find slow recurring agent steps and file speedup tasks. Use for a perf-task-review "Time
+  review", long task closeout, /tooling-checkup, "what took longest" or "what can we speed
+  up". Don't use for token or cost questions alone or context size (context-budget).
 ---
 
 # Perf review
+
+Read the agentbrew perf log (`agent-perf.mjs report`) and, for tokens and hours, the
+session-report analyzer (when installed).
 
 Answer two questions with data: what took the longest, and what can be
 faster. Fix an unblocked in-scope speedup; follow user and repo policy for remaining work.

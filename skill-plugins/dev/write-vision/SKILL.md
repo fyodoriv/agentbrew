@@ -1,13 +1,14 @@
 ---
 name: write-vision
 description: >
-  Write or revise docs/VISION.md for a new project or a shift in users,
-  competitors or market. Define the niche, permanent scope and the
-  delegate→contribute→absorb strategy for each competitor.
-  Don't use for code-level bugs (use project-audit, if installed),
-  one-shot strategic analysis with no durable output (use strategic-review, if installed),
-  or single-feature breakdown. Without these skills, inspect the code or architecture directly.
+  Write or revise docs/VISION.md for a new project or changes in users, competitors or market.
+  Don't use for code-level bugs (use project-audit, if installed) or
+  one-shot strategic analysis with no durable output (use strategic-review, if installed)
+  or single-feature breakdown.
 ---
+
+Define the delegate→contribute→absorb strategy for each competitor.
+Without project-audit or strategic-review, inspect the code or architecture directly.
 
 ## Role
 

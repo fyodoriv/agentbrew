@@ -1,9 +1,16 @@
 ---
 name: failure-modes
-description: Write a tested failure-mode table for a new component, job, service, or feature before it ships - steady state, blast radius, escape hatch, and one row per fault with the expected behavior and the test that proves it. Use when you add something that does I/O, runs unattended (LaunchAgent, cron, daemon, watcher), calls a network service, an LLM, or an external CLI, or holds state, and when a PR adds retries or fallbacks. Don't use for pure functions, docs, one-line fixes, or debugging a live failure (use systematic-debugging).
+description: >
+  Write a tested failure-mode table before shipping I/O, unattended jobs, network, LLM or
+  CLI calls, state, retries or fallbacks. Cover blast radius, escape hatch and proof per
+  fault. Don't use for pure functions, docs, one-line fixes or live failures
+  (systematic-debugging).
 ---
 
 # Failure modes
+
+Include steady state and one row per fault with the expected behavior and the test that proves
+it. Include LaunchAgents, cron jobs, daemons and watchers.
 
 Decide how a component fails before it fails in use. Write the decision down,
 then prove each row with a test. A failure path that has no test is a guess.

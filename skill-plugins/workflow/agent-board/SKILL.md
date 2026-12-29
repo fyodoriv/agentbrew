@@ -1,15 +1,15 @@
 ---
 name: agent-board
 description: >
-  Post or read facts that are true right now on this machine's agent message
-  board (broken main, limits and outages, who is changing what, questions),
-  check its status, turn it off or on, and print its report. Use when an agent
-  sees the "[agent-board]" note, or the user says "message board", "board
-  status", "board report", or "turn off the board". Don't use for tasks (use
-  GitHub Issues) or for lasting lessons (use shared memory).
+  Read or post current machine facts on the agent message board. Use for "[agent-board]",
+  "message board", "board status", "board report" or "turn off the board". Don't use for
+  tasks (use GitHub Issues) or for lasting lessons (use shared memory).
 ---
 
 # Agent board
+
+Check broken main, limits and outages, who is changing what, and questions. Check status, turn
+the board off or on, or print its report.
 
 `agent-board` is the only command for the board. `agentbrew sync` installs it and
 turns it on, on every machine. Each machine has its own board. The board sends nothing

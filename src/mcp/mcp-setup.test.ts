@@ -1226,6 +1226,42 @@ describe("shell config writes via wizard", () => {
 // ── Batch setup: collectMissingVars ─────────────────────────────────────────
 
 describe("collectMissingVars", () => {
+  it("says setup is incomplete when a value is not saved", async () => {
+    mockLoadState.mockReturnValue(
+      makeState({
+        mcpServers: [
+          {
+            name: "github",
+            command: "npx",
+            args: ["-y", "@modelcontextprotocol/server-github"],
+            env: { GITHUB_PERSONAL_ACCESS_TOKEN: "${GITHUB_TOKEN}" },
+            source: "user",
+          },
+        ],
+      }),
+    );
+    mockInput.mockResolvedValueOnce("placeholder-value");
+    mockConfirm.mockResolvedValueOnce(true);
+    mockShellConfigFs({ exists: false });
+    mockWriteFileSync.mockImplementationOnce(() => {
+      throw new Error("EACCES");
+    });
+    const exitCode = process.exitCode;
+
+    try {
+      await runMcpSetup({ all: true });
+
+      const output = (console.log as ReturnType<typeof vi.fn>).mock.calls.flat().join(" ");
+      expect(output).toContain("0 of 1 var(s) saved");
+      expect(output).toContain("Setup incomplete");
+      expect(output).not.toContain("All servers configured");
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = exitCode;
+      delete process.env.GITHUB_TOKEN;
+    }
+  });
+
   it("deduplicates vars shared across multiple servers", async () => {
     const { collectMissingVars } = await import("./mcp-setup.js");
     const servers: McpServerStatus[] = [

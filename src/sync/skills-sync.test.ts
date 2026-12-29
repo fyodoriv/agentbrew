@@ -212,6 +212,33 @@ describe("syncSkills", () => {
     }
   });
 
+  it.each(["one", "all"])("keeps links and names the folder when %s of the sources cannot be read", async (which) => {
+    const locked = join(testDir, "locked");
+    const other = join(testDir, "other");
+    createSkill(locked, "review");
+    createSkill(other, "inspect");
+    mockLoadState.mockReturnValue({
+      agents: [],
+      catalogVersion: "fixture",
+      skillSourceDirs: [
+        { label: "locked", path: locked },
+        { label: "other", path: other },
+      ],
+    });
+    await syncSkills({ quiet: true });
+    const unreadable = which === "all" ? [locked, other] : [locked];
+    for (const path of unreadable) chmodSync(path, 0o000);
+    try {
+      const error = await syncSkills({ quiet: true, prune: true }).catch(String);
+
+      for (const path of unreadable) expect(error).toContain(path);
+      expect(readlinkSync(join(claudeSkillsDir, "review"))).toBe(join(locked, "review"));
+      expect(readlinkSync(join(claudeSkillsDir, "inspect"))).toBe(join(other, "inspect"));
+    } finally {
+      for (const path of unreadable) chmodSync(path, 0o755);
+    }
+  });
+
   it("#3202 names the nested skills folder, keeps its link and lists healthy sources", async () => {
     const root = join(testDir, "broken");
     const nested = join(root, "skills");

@@ -1241,6 +1241,12 @@ describe("refused calls against the session viewer (#3163)", () => {
     ]);
   });
 
+  it.skipIf(!hasSqlite)("counts a refusal that quotes a command over 400 characters", () => {
+    const content = `Permission to use Bash with command ${"echo x && ".repeat(50)}true has been denied.`;
+    const db = viewer({ long: { status: "errored", content } });
+    expect(ranInViewer(["s1\u0000long"], db)).toEqual(new Set());
+  });
+
   it("drops no call when the viewer cannot be read", () => {
     const rows = [attempt("git push", "a1")];
     const summary = summarize(rows, rows, findIn(join(base, "none.db")));

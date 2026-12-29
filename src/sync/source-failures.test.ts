@@ -3,10 +3,11 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { checkAgentDefsDrift } from "../drift-checks/agents.js";
+import { checkCommandsDrift } from "../drift-checks/commands.js";
 import * as manifest from "../manifest.js";
 import { loadState, saveState } from "../state.js";
 import { syncAgentDefs } from "./agents-sync.js";
-import { syncCommands } from "./command-sync.js";
+import { getAllSourceCommands, syncCommands } from "./command-sync.js";
 
 vi.mock("./builtin-commands.js", () => ({ builtinCommandsDir: () => undefined, builtinCommandNames: () => [] }));
 
@@ -90,13 +91,15 @@ it("#3202 deploys healthy commands without falling back or pruning on a failed r
   unlinkSync(join(source, "retired.md"));
   writeFileSync(join(source, "healthy.md"), "New command");
 
+  expect(getAllSourceCommands().some((entry) => entry.filename === "review.md")).toBe(false);
+  expect(checkCommandsDrift().filter((item) => item.detail.includes(file))).toHaveLength(1);
   await expect(syncCommands({ quiet: true, prune: true })).rejects.toThrow(file);
   expect(readFileSync(command, "utf8")).toBe(before);
   expect(readFileSync(join(dirname(command), "healthy.md"), "utf8")).toBe("New command");
   expect(readFileSync(join(dirname(command), "retired.md"), "utf8")).toBe("Keep until a complete scan");
 });
 
-it("#3202 reports a failed agent folder alongside drift from a healthy source", () => {
+it("#3202 reports a failed agent folder alongside drift from a healthy source", async () => {
   const { source } = fixture();
   writeFileSync(join(source, "new-agent.md"), "Check the change.");
   const broken = join(source, "not-a-folder");
@@ -110,4 +113,20 @@ it("#3202 reports a failed agent folder alongside drift from a healthy source", 
   const details = checkAgentDefsDrift().map((item) => item.detail);
   expect(details.filter((detail) => detail.includes(broken))).toEqual([expect.stringMatching(/read access.*retry/i)]);
   expect(details).toContainEqual(expect.stringContaining("missing agent def: new-agent"));
+  await expect(syncAgentDefs({ quiet: true, prune: true })).rejects.toThrow(broken);
+  expect(readFileSync(join(homedir(), ".claude/agents/new-agent.md"), "utf8")).toContain("Check the change.");
+});
+
+it("#3202 skips missing targets but deploys healthy sibling sources", async () => {
+  const { source } = fixture();
+  const gone = join(source, "gone");
+  symlinkSync(join(source, "missing"), gone);
+  const state = loadState();
+  if (!state) throw new Error("Missing fixture state");
+  state.commandSourceDirs?.unshift({ label: "gone", path: gone });
+  state.agentSourceDirs?.unshift({ label: "gone", path: gone });
+  saveState(state);
+  await syncAgentDefs({ quiet: true });
+  await syncCommands({ quiet: true });
+  expect(checkCommandsDrift().some((item) => item.detail.includes(gone))).toBe(false);
 });

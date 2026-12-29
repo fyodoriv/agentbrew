@@ -50,7 +50,8 @@ vi.mock("../manifest.js", async () => {
 // Built-in commands (/agentbrew) have their own test (builtin-commands.test.ts); here only user and Agentfile sources.
 vi.mock("./builtin-commands.js", () => ({
   builtinCommandsDir: () => undefined,
-  builtinCommandNames: () => [],
+  builtinCommandNames: vi.fn(() => []),
+  isAgentbrewCopy: () => true,
   SHIPPED_BUILTIN_COPY_HASHES: new Set(),
 }));
 
@@ -63,6 +64,7 @@ import { sync as writeFileSync } from "write-file-atomic";
 import { resolveTransform } from "../core/transforms.js";
 import { loadManifest, saveManifest, writeIfChanged } from "../manifest.js";
 import { loadState, saveState } from "../state.js";
+import { builtinCommandNames } from "./builtin-commands.js";
 import {
   addCommand,
   computeCommandsDiff,
@@ -96,6 +98,19 @@ beforeEach(() => {
 // `stripFrontmatter` has its tests in `src/core/transforms.test.ts`.
 
 describe("syncCommands", () => {
+  it("#3202 continues after a shipped command copy cannot be removed", async () => {
+    vi.mocked(builtinCommandNames).mockReturnValueOnce(["old"]);
+    mockExistsSync.mockImplementation((path) => !String(path).endsWith("healthy.md"));
+    mockReaddirSync.mockReturnValue(["healthy.md"] as unknown as ReturnType<typeof readdirSync>);
+    mockReadFileSync.mockReturnValue("Healthy");
+    mockUnlinkSync.mockImplementationOnce(() => {
+      throw new Error("EACCES");
+    });
+    await syncCommands();
+    expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/old.md.*write access/));
+    expect(mockWriteIfChanged.mock.calls.some(([path]) => path.endsWith("healthy.md"))).toBe(true);
+  });
+
   it("warns when commands directory does not exist", async () => {
     mockExistsSync.mockReturnValue(false);
     await syncCommands();

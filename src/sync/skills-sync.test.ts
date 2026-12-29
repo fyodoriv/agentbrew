@@ -182,6 +182,9 @@ describe("syncSkills", () => {
     symlinkSync(source, target);
     const healthy = join(testDir, "healthy");
     createSkill(healthy, "inspect");
+    createSkill(healthy, "review");
+    const stale = join(claudeSkillsDir, "stale");
+    symlinkSync(join(healthy, "stale"), stale);
     mockLoadState.mockReturnValue({
       agents: [],
       catalogVersion: "fixture",
@@ -194,6 +197,9 @@ describe("syncSkills", () => {
 
     await expect(syncSkills({ quiet: true, prune: true }, { manifest })).rejects.toThrow(nested);
     expect(readlinkSync(target)).toBe(source);
+    expect(manifest.localSkillLinks[target]).toBe(source);
+    expect(readlinkSync(join(claudeSkillsDir, "inspect"))).toBe(join(healthy, "inspect"));
+    expect(readlinkSync(stale)).toBe(join(healthy, "stale"));
     const paths = getSkillSources().flatMap((entry) => entry.scanner(entry.path));
     expect(paths).toContain(join(healthy, "inspect"));
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining(nested));

@@ -69,10 +69,11 @@ function readJson(path) {
 
 /** Hook groups for one Claude event, from user + project settings (Claude merges them the same way). */
 function hookGroups(event, directory) {
+  const config = process.env.CLAUDE_CONFIG_DIR;
   const files = process.env.CLAUDE_HOOKS_SETTINGS
     ? process.env.CLAUDE_HOOKS_SETTINGS.split(":")
     : [
-        join(homedir(), ".claude", "settings.json"),
+        join(config?.startsWith("/") ? config : join(homedir(), ".claude"), "settings.json"),
         join(directory, ".claude", "settings.json"),
         join(directory, ".claude", "settings.local.json"),
       ];

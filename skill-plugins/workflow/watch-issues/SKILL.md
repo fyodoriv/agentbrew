@@ -46,7 +46,7 @@ Before you add, claim, or close a task, detect each repo's backend
    has an assignee or a `blocked…` label. The same order holds when you pick
    work from a queue by hand (next-task, grind).
    The pass reads priority headings in task files and P0–P3 GitHub labels,
-   including labels such as "priority: P0". It orders unranked items as
+   including `priority/P0` and `priority: P0`. It orders unranked items as
    broken PRs, your issues, task-file entries, then other people's issues.
    When at least two unranked slots remain, one goes to an outside issue.
    Each line is `new<TAB><kind> <key><TAB><text>`. The middle column is

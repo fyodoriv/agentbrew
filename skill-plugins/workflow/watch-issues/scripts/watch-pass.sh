@@ -146,7 +146,7 @@ ready_tasks() {
 me="$(gh api user --jq .login 2>/dev/null || true)"
 # gh --jq takes no --arg; a GitHub login is letters, digits, and dashes only.
 me_jq=""; printf '%s\n' "$me" | grep -qE '^[A-Za-z0-9-]+$' && me_jq="$me"
-priority_query='def priority: ([.labels[]?.name | ascii_upcase | sub("^PRIORITY:[[:space:]]*"; "") | select(test("^P[0-3]$"))] | min) // "unranked";'
+priority_query='def priority: ([.labels[]?.name | ascii_upcase | sub("^PRIORITY[:/][[:space:]]*"; "") | select(test("^P[0-3]$"))] | min) // "unranked";'
 scan_limit=1000
 
 # The first line is the list size before the jq filter drops ineligible work.

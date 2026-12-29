@@ -14,10 +14,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version
-      - run: node scripts/check-lockfile-integrity.mjs --github-actions
+      - run: node scripts/check-lockfile-integrity.mjs --base origin/main
       - run: npm ci
       - run: npx vitest run src/sync/mcp-sync.test.ts src/sync/mcp-sync-commands.test.ts src/remove.test.ts src/docs/cli-removed-commands.test.ts

@@ -1511,8 +1511,11 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // Load manifest before the bridge so the attempted-missing cache filter applies
   // on the first call. The bridge runs before the carve-out native sync below;
   // the two paths are independent.
-  const { manifest, managedNames, before } = loadMcpManifest(allServers, ctx);
-  const orca = planOrcaMcpSync(state.agents, servers, managedNames, new Set(manifest.managedMcpServers), {
+  const { manifest, managedNames, before } = loadMcpManifest(servers, ctx);
+  // Only prior deployments authorize revocation. Quarantine alone is not a deployment.
+  const previouslyManaged = new Set(manifest.managedMcpServers);
+  const wrapperNames = new Set([...managedNames, ...quarantined.map((server) => server.name)]);
+  const orca = planOrcaMcpSync(state.agents, servers, managedNames, previouslyManaged, {
     log,
     quiet,
   });
@@ -1522,7 +1525,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // A server that needs a variable also skips mcpm — see `mcpSetupRoute`.
   const viaMcpm = servers.filter((server) => !requiresNativeHttpTransport(server) && mcpSetupRoute(server) === "mcpm");
   const ownership = createMcpOwnership(manifest, [...appsAsWritten(state.agents), ...orcaTargetAgents(orca.targets)], {
-    managed: managedNames,
+    managed: wrapperNames,
     servers: allServers,
     persist: !dryRun,
   });
@@ -1567,7 +1570,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     const mayChange = sweepGate(ownership, managedNames, state);
     runPostSyncCatalogPinSweep(state.agents, log, quiet, { extraTomlConfigs: orcaConfigs, mayChange });
     runPostSyncPlaywrightIsolatedSweep(state.agents, log, quiet, mayChange);
-    const cleanup = { managedNames, ownership, prune, quiet };
+    const cleanup = { managedNames: wrapperNames, ownership, prune, quiet };
     runPostSyncMcpmHygieneSweep(servers, quarantined, log, cleanup);
     runPostSyncEndpointRepairSweep(servers, quarantined, log, cleanup);
     recordMcpmBridgeFingerprint(manifest, viaMcpm, state.agents, mcpmAvailable);
@@ -1577,7 +1580,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     servers,
     dryRun,
     keepsClaudePermissions(state),
-    managedNames,
+    previouslyManaged,
   );
   if (!dryRun) releaseNamesAfterFanOut(managedNames, state, orca.targets, agentResults, unparsable);
   saveRunRecords(ownership, { manifest, managedNames, before }, dryRun);

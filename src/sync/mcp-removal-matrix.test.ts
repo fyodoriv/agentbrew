@@ -369,22 +369,31 @@ it.each([
   { scenario: "retiring an HTTPS wrapper", ca: false, project: false },
   { scenario: "pruning an HTTPS wrapper before CA repair", ca: true, project: false },
   { scenario: "keeping a project wrapper", ca: false, project: true },
-])("calculates Claude permissions after $scenario", async ({ ca, project }) => {
+  { scenario: "quarantining a never-deployed server", ca: false, project: false, held: true },
+])("calculates Claude permissions after $scenario", async ({ ca, project, held }) => {
   const { agent, path, key, adapter } = fixture("claude-code", "same");
   if (ca) useCaBundle(path);
   const settings = expandHome(agent.mcpPermissionsConfig!.file);
   mkdirSync(dirname(settings), { recursive: true });
-  writeFileSync(settings, JSON.stringify({ permissions: { allow: ["Read", "mcp__mcpm_remote__*"] } }));
-  const entries = { mcpm_remote: { command: "mcpm", args: ["run", "remote"] } };
+  const grant = held ? "mcp__held__*" : "mcp__mcpm_remote__*";
+  writeFileSync(settings, JSON.stringify({ permissions: { allow: ["Read", grant] } }));
+  const entries = held ? {} : { mcpm_remote: { command: "mcpm", args: ["run", "remote"] } };
   const projects = project ? { example: { [key]: entries } } : undefined;
   writeFileSync(path, JSON.stringify({ [key]: entries, projects }));
   const remote = { ...server, name: "remote", command: "", args: [], url: "https://example.com/mcp" };
-  const ctx = createTestContext({ agents: [agent], sources: [], mcpServers: [remote], catalogVersion: "0" });
-  ctx.manifest = { hashes: {} };
+  const quarantined = { ...server, name: "held", quarantine: { reason: "fixture", since: "2026-01-01T00:00:00Z" } };
+  const mcpServers = held ? [remote, quarantined] : [remote];
+  const ctx = createTestContext({ agents: [agent], sources: [], mcpServers, catalogVersion: "0" });
+  ctx.manifest = held ? { hashes: {} } : { hashes: {}, managedMcpServers: ["remote"] };
   await syncMcpServers({ prune: true }, ctx);
   expect(adapter.readEntries(path, key)).not.toHaveProperty("mcpm_remote");
-  const expected = project ? ["Read", "mcp__mcpm_remote__*", "mcp__remote__*"] : ["Read", "mcp__remote__*"];
+  const expected = project || held ? ["Read", grant, "mcp__remote__*"] : ["Read", "mcp__remote__*"];
   expect(JSON.parse(readFileSync(settings, "utf8")).permissions.allow).toEqual(expected);
+  if (held) {
+    expect(ctx.manifest.managedMcpServers).toEqual(["remote"]);
+    await syncMcpServers({ prune: true }, ctx);
+    expect(JSON.parse(readFileSync(settings, "utf8")).permissions.allow).toEqual(expected);
+  }
   if (project) {
     await removeMcpServer("remote", ctx);
     expect(JSON.parse(readFileSync(settings, "utf8")).permissions.allow).toEqual(["Read", "mcp__mcpm_remote__*"]);

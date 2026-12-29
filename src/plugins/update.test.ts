@@ -206,13 +206,57 @@ describe("two updates of one plugin overlap", () => {
 });
 
 describe("a folder that an interrupted swap set aside", () => {
+  it("keeps text and JSON status available when neither folder matches the pin", async () => {
+    const { saveState } = await import("../state.js");
+    const { status } = await import("../status.js");
+    saveState({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    mkdirSync(join(pluginsRoot(), ".replaced-acme-123-456"));
+    rmSync(join(pluginDir("acme"), ".git"), { recursive: true });
+    const log = vi.mocked(console.log);
+    log.mockClear();
+    await status({ json: false });
+    const text = log.mock.calls.flat().join("\n");
+    expect(text).toContain("Agents:");
+    expect(text).toContain("agentbrew plugin list");
+    expect(text).not.toContain("rm -r --");
+    log.mockClear();
+    await status({ json: true });
+    const data = JSON.parse(log.mock.calls.flat().join("\n"));
+    expect(data.agents).toBeDefined();
+    expect(data.pluginUpdateWarnings).toEqual([expect.stringContaining("agentbrew plugin list")]);
+  });
+
+  it("keeps a matching live checkout usable with multiple old backups", () => {
+    for (const id of [123, 456]) mkdirSync(join(pluginsRoot(), `.replaced-acme-${id}-789`));
+    expect(listPlugins().map(pluginDrift)).toEqual([undefined]);
+    expect(readFileSync(join(pluginDir("acme"), "rules", "style.md"), "utf8")).toBe("Use short sentences.\n");
+  });
+
+  it("reports recovery during sync --dry-run without moving any folders", async () => {
+    const { saveState } = await import("../state.js");
+    const { buildProgram } = await import("../cli.js");
+    saveState({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    renameSync(pluginDir("acme"), join(pluginsRoot(), ".replaced-acme-123-456"));
+    const before = readdirSync(pluginsRoot());
+    const previous = process.exitCode;
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await buildProgram().parseAsync(["node", "agentbrew", "sync", "--dry-run", "--only", "mcp"]);
+      expect(error.mock.calls.flat().join("\n")).toContain("agentbrew plugin list");
+      expect(readdirSync(pluginsRoot())).toEqual(before);
+    } finally {
+      process.exitCode = previous;
+      error.mockRestore();
+    }
+  });
+
   it("finishes restoring the locked copy even if recovery itself was interrupted", () => {
     const saved = join(pluginsRoot(), ".replaced-acme-123-456");
     const kept = join(pluginsRoot(), ".recovered-acme-123-456");
     renameSync(pluginDir("acme"), saved);
     mkdirSync(kept);
     writeFileSync(join(kept, "only-copy"), "kept");
-    expect(readLock().plugins?.map(pluginDrift)).toEqual([undefined]);
+    expect(listPlugins().map(pluginDrift)).toEqual([undefined]);
     expect(readFileSync(join(kept, "only-copy"), "utf8")).toBe("kept");
   });
 

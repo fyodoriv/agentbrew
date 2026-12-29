@@ -380,15 +380,30 @@ describe("initialized sync root-hook ordering", () => {
       expect(syncEvent()).toMatchObject({ ok: true, agents: 2, secondsSaved: 6 });
     });
 
-    it("an unknown pull selection stops before startup and event recording", async () => {
+    it.each([false, true])("an unknown --only preserves the rollback point, pull %s", async (pull) => {
+      const flags = pull ? ["--pull"] : [];
       await expect(
-        buildProgram().exitOverride().parseAsync(["node", "test", "sync", "--pull", "--only", "not-a-module"]),
+        buildProgram()
+          .exitOverride()
+          .parseAsync(["node", "test", "sync", ...flags, "--only", "typo"]),
       ).rejects.toMatchObject({ exitCode: 1 });
+      expect(snapshotAgentConfigs).not.toHaveBeenCalled();
       expect(health).not.toHaveBeenCalled();
       expect(touchLastSeen).not.toHaveBeenCalled();
       expect(prepareWorkspaceAgentfile).not.toHaveBeenCalled();
       expect(update).not.toHaveBeenCalled();
       expect(recordEvent).not.toHaveBeenCalled();
+    });
+
+    it("checks the deployment modules before saving a rollback point", async () => {
+      // Allow the selection at preAction but omit it from the actual deployment.
+      vi.mocked(buildSyncModules)
+        .mockReturnValueOnce([{ name: "mcp", fn: vi.fn() }])
+        .mockReturnValueOnce([]);
+      await buildProgram().parseAsync(["node", "test", "sync", "--only", "mcp"]);
+      expect(snapshotAgentConfigs).not.toHaveBeenCalled();
+      expect(prepareWorkspaceAgentfile).not.toHaveBeenCalled();
+      expect(runSyncParallel).not.toHaveBeenCalled();
     });
   });
 

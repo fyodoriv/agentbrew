@@ -240,6 +240,7 @@ describe("a folder that an interrupted swap set aside", () => {
     const before = readdirSync(pluginsRoot());
     const previous = process.exitCode;
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubEnv("AGENTBREW_NO_AUTO_INIT", "1");
     try {
       await buildProgram().parseAsync(["node", "agentbrew", "sync", "--dry-run", "--only", "mcp"]);
       expect(error.mock.calls.flat().join("\n")).toContain("agentbrew plugin list");
@@ -247,6 +248,7 @@ describe("a folder that an interrupted swap set aside", () => {
     } finally {
       process.exitCode = previous;
       error.mockRestore();
+      vi.unstubAllEnvs();
     }
   });
 

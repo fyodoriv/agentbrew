@@ -342,11 +342,44 @@ function matchesPin(dir: string, pin: PluginLockEntry): boolean {
   }
 }
 
+/** Inspect only. Status and drift checks must leave both checkouts in place. */
+function recoveryAdvice(pin: PluginLockEntry, swaps: PendingSwap[]): string {
+  const [swap] = swaps;
+  if (swaps.length === 1 && swap && !swap.installing && matchesPin(join(pluginsRoot(), swap.folder), pin)) {
+    return "Run agentbrew plugin list to restore the locked checkout.";
+  }
+  return "Run agentbrew plugin list for recovery steps. Keep all copies until you identify the locked checkout.";
+}
+
+export function pluginRecoveryWarnings(plugins: PluginLockEntry[]): string[] {
+  const swaps = pendingSwaps();
+  const warnings: string[] = [];
+  for (const name of new Set(swaps.map((swap) => swap.name))) {
+    const pin = plugins.find((entry) => entry.name === name);
+    const pending = swaps.filter((swap) => swap.name === name);
+    if (!pin && !pending.some((swap) => swap.installing)) continue;
+    if (pin && !matchesPin(pluginDir(name), pin)) {
+      warnings.push(`Plugin ${name}: ${recoveryAdvice(pin, pending)}`);
+    } else if (pending.length > 1) {
+      warnings.push(
+        `Plugin ${name}: agentbrew plugin list leaves the old backups in place. Inspect them before cleanup.`,
+      );
+    } else {
+      warnings.push(
+        `Plugin ${name}: run agentbrew plugin list to finish the interrupted swap and preserve displaced files.`,
+      );
+    }
+  }
+  return warnings;
+}
+
+class PluginRecoveryError extends Error {}
+
 function recoverSwap({ name, folder, installing }: PendingSwap, pin: PluginLockEntry | undefined): void {
   const live = pluginDir(name);
   const aside = join(pluginsRoot(), folder);
   const kept = join(pluginsRoot(), folder.replace(/^\.\w+-/, ".recovered-"));
-  const uncertain = new Error(
+  const uncertain = new PluginRecoveryError(
     `Check ${live} and ${aside}. Restore the checkout recorded in agentbrew.lock for "${name}" and move the other folders aside before retrying.`,
   );
   function keep(dir: string) {
@@ -380,15 +413,14 @@ export function withPluginLock<T>(run: (lock: LockFile) => T): T {
     const lock = readLock();
     const swaps = pendingSwaps();
     for (const swap of swaps) {
+      const pin = lock.plugins?.find((entry) => entry.name === swap.name);
       if (swaps.some((other) => other.name === swap.name && other.folder !== swap.folder)) {
-        throw new Error(
+        if (pin && matchesPin(pluginDir(swap.name), pin)) continue;
+        throw new PluginRecoveryError(
           `Multiple backups for "${swap.name}". Restore the locked checkout and move the backups aside in ${pluginsRoot()}.`,
         );
       }
-      recoverSwap(
-        swap,
-        lock.plugins?.find((entry) => entry.name === swap.name),
-      );
+      recoverSwap(swap, pin);
     }
     return run(lock);
   });
@@ -449,6 +481,16 @@ export function listPlugins(): PluginLockEntry[] {
   return withPluginLock((lock) => lock.plugins ?? []);
 }
 
+/** Live sync reports ambiguous swaps alongside the other lock violations. */
+export function recoverPluginsForSync(): void {
+  if (!pendingSwaps().length) return;
+  try {
+    withPluginLock(() => {});
+  } catch (error) {
+    if (!(error instanceof PluginRecoveryError)) throw error;
+  }
+}
+
 /** Delete the checkout and every artifact listed in the lock entry. */
 export function removePlugin(name: string): void {
   withPluginLock((lock) => {
@@ -467,11 +509,12 @@ export function removePlugin(name: string): void {
  * it matches. Checks HEAD commit, HEAD tree, and uncommitted changes.
  */
 export function pluginDrift(entry: PluginLockEntry): string | undefined {
-  if (pendingSwaps().some((swap) => swap.name === entry.name)) withPluginLock(() => {});
   const dir = pluginDir(entry.name);
-  if (!existsSync(dir)) return "missing";
-  if (!signersFor(entry.name).includes(entry.signer)) return "signer revoked";
   try {
+    const swaps = pendingSwaps().filter((swap) => swap.name === entry.name);
+    if (swaps.length && !matchesPin(dir, entry)) return recoveryAdvice(entry, swaps);
+    if (!existsSync(dir)) return "missing";
+    if (!signersFor(entry.name).includes(entry.signer)) return "signer revoked";
     if (git(dir, "rev-parse", "HEAD") !== entry.commit) return git(dir, "rev-parse", "HEAD");
     if (git(dir, "rev-parse", "HEAD^{tree}") !== entry.tree) return "tree changed";
     if (git(dir, "status", "--porcelain", "--untracked-files=all") !== "") return "modified";

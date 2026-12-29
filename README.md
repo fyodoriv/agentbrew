@@ -803,8 +803,9 @@ and run status again to include plugin sources. With an unreadable lock file,
 
 If a plugin change stops during replacement, run `agentbrew plugin list`.
 It restores the checkout recorded in the lock and keeps displaced files
-for inspection. `agentbrew status` prints the exact removal command for
-each kept folder. [Check the recovered files](docs/company-plugins.md#interrupted-plugin-changes)
+for inspection. `agentbrew status` reports pending recovery without moving
+folders. It suggests cleanup only for files outside the pending swap.
+[Check the recovered files](docs/company-plugins.md#interrupted-plugin-changes)
 before you run the command.
 
 When memory is enabled, `agentbrew sync` adds it to the global MCP configuration

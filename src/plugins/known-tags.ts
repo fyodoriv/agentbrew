@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import semver from "semver";
 import { sync as writeFileSync } from "write-file-atomic";
-import type { PluginLockEntry } from "../lock.js";
-import { listPlugins, pluginsRoot } from "./store.js";
+import { type PluginLockEntry, readLock } from "../lock.js";
+import { pluginRecoveryWarnings, pluginsRoot } from "./store.js";
 
 // Keep unverified hints outside the signed checkout and lock. Never store a remote URL.
 function hintPath(entry: PluginLockEntry): string {
@@ -22,8 +22,8 @@ export function rememberTag(entry: PluginLockEntry, tag: string | undefined): vo
   }
 }
 
-export function pluginUpdateWarnings(plugins = listPlugins()): string[] {
-  const warnings: string[] = [];
+export function pluginUpdateWarnings(plugins = readLock().plugins ?? []): string[] {
+  const warnings = pluginRecoveryWarnings(plugins);
   for (const entry of plugins) {
     try {
       const tag = readFileSync(hintPath(entry), "utf8");

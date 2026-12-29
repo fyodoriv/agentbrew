@@ -47,10 +47,14 @@ QUESTION = (
     "`unsure`: the data does not show it. Answer with one line: Verdict: right, Verdict: wrong "
     "or Verdict: unsure."
 )
-# /private/tmp, /private/var and /private/etc are the macOS names of system folders.
 # The bare word counts too: a wrong hit only means that facts are sent.
-PRIVATE_PATH = re.compile(
-    r"(?i)(?<![a-z0-9_])(?!(?<=/)private/(?:tmp|var|etc)\b)(?:private|data)(?![a-z0-9_])")
+PRIVATE_PATH = re.compile(r"(?i)(?<![a-z0-9_])(?:private|data)(?![a-z0-9_])")
+# macOS system folders: absolute, lower case, at the start of a path word (a quote may open it).
+SYSTEM_PATH = re.compile(r"(^|[\s=(\[{<>,;:|&])([\"'`]?)/private/(?:tmp|var|etc)(?![\w.-])")
+
+
+def private_folder(text):
+    return PRIVATE_PATH.search(SYSTEM_PATH.sub(r"\1\2/system", text)) is not None
 
 
 def goal_judge():
@@ -390,27 +394,62 @@ def decide(row):
     shown += [e["input"] for e in (call, following) if e]
     if vendor not in OVERRIDES:  # Kimi: facts only, always
         return "codex", None, known, ""
-    if names_another(vendor, found) or any(PRIVATE_PATH.search(part) for part in shown):
+    if names_another(vendor, found) or any(private_folder(part) for part in shown):
         return vendor, None, known, ""
     return vendor, text, known, raw
 
 
 def clean(payload, pattern):
-    with tempfile.TemporaryDirectory() as scratch:
-        (Path(scratch) / "review").write_bytes(payload)
-        options = dict(cwd=scratch, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-        private = subprocess.run(["grep", "-iE", "-f", "-", "review"], input=pattern, timeout=5, **options)
-        secret = subprocess.run(["gitleaks", "stdin", "--redact", "--no-banner"], input=payload,
-                                timeout=10, **options)
+    """No private word and no secret. Both scanners read pipes: the text is never stored."""
+    read, write = os.pipe()  # the pattern, never on a command line
+    try:
+        os.write(write, pattern)
+        os.close(write)
+        with tempfile.TemporaryDirectory() as scratch:
+            options = dict(cwd=scratch, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+            private = subprocess.run(["grep", "-iE", "-f", f"/dev/fd/{read}"], input=payload, pass_fds=(read,),
+                                     timeout=5, **options)
+            secret = subprocess.run(["gitleaks", "stdin", "--redact", "--no-banner"], input=payload,
+                                    timeout=10, **options)
+    finally:
+        os.close(read)
     if private.returncode not in (0, 1):
         raise ValueError("the private pattern does not work")
     return private.returncode == 1 and secret.returncode == 0
 
 
+def private_text(text, pattern):
+    """The one check for a reason, a command or a result, before it is printed or sent."""
+    return private_folder(text) or not clean(text.encode(), pattern)
+
+
+def hidden_of(texts, pattern):
+    """The texts that must not be shown. One scan for a clean batch; halves find the hits."""
+    if not pattern:
+        return set(texts)
+    try:
+        if not texts or not private_text("\n".join(texts), pattern):
+            return set()
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return set(texts)  # a scanner that cannot run proves nothing
+    if len(texts) == 1:
+        return set(texts)
+    half = len(texts) // 2
+    return hidden_of(texts[:half], pattern) | hidden_of(texts[half:], pattern)
+
+
+def show_reasons(pattern):
+    """Filter for `sample` and `list`: tab rows whose last column is the full logged reason."""
+    rows = [line.rsplit("\t", 1) for line in sys.stdin.read().splitlines()]
+    hidden = hidden_of(sorted({reason for _, reason in rows}), pattern)
+    for columns, reason in rows:
+        print(columns, "[hidden: private text]" if reason in hidden else reason[:200], sep="\t")
+
+
 def payload_for(chosen, pattern):
     """(vendor, form, bytes to send), or None when even the facts hit a scan."""
     vendor, text, known, raw = chosen
-    if text and not clean(raw.encode(), pattern):  # before any cut can split a token
+    if text and private_text(raw, pattern):  # before any cut can split a token
         text = None
     for form, body in (("text", text), ("facts", known)):
         if body:
@@ -468,12 +507,15 @@ def ask(judge, vendor, payload):
 
 
 def main():
+    if sys.argv[1:] == ["--reasons"]:
+        with os.fdopen(3, "rb") as source:
+            show_reasons(source.read())
+        return
     preview = sys.argv[1:] == ["--preview"]
     judge = None
     if not preview:
         judge = goal_judge()
         judge.check_machine()
-    os.umask(0o077)  # the scan file holds chat text: mode 0600 from the start
     with os.fdopen(3, "rb") as source:
         pattern = source.read()
     if not pattern:

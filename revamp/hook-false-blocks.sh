@@ -23,6 +23,7 @@
 #                                                  the vendor that holds it. --preview shows the first decision as
 #                                                  it would be sent (chat text on a terminal only), and sends nothing.
 #   hook-false-blocks.sh list [--hook <hook>]      the would-block rows with no mark: id, time, hook, session, reason
+#                                                  `sample` and `list` hide a reason with private text.
 #   hook-false-blocks.sh mark <id> right|wrong [--by owner|judge:<name>]
 #   hook-false-blocks.sh report                    one line per hook with a week (the default command)
 #   hook-false-blocks.sh ready <hook>              exit 0 and print the count when the hook's week has ended
@@ -290,12 +291,25 @@ sample_of() {
   placed "$w" "$j" | awk -F'\t' -v size="$SAMPLE" '$1 >= 1 && $1 <= size' | cut -f2-
 }
 
+# The owner's private-reference pattern; empty when there is none.
+private_pattern() {
+  local env="$HOME/.config/oss-readiness/oss-readiness.env"
+  # shellcheck disable=SC1090
+  [ ! -r "$env" ] || (source "$env" >/dev/null 2>&1 && printf '%s' "${OSS_READINESS_INTERNAL_PATTERN:-}")
+}
+
+# Print rows whose last column is a full logged reason. A reason with private
+# text, or one that cannot be scanned, is hidden (hook-block-judge.py).
+show_reasons() {
+  python3 -I "$here/hook-block-judge.py" --reasons 3< <(private_pattern)
+}
+
 cmd_sample() {
   local hook="${1:-}" s
   [ -n "$hook" ] || die "sample needs a hook id" 64
   s="$(sample_of "$hook")" || die "cannot read the weeks, the hook log or the marks"
   [ -n "$s" ] || { echo "$hook: no decision in a week to sample" >&2; return 1; }
-  awk -F'\t' -v OFS='\t' '{ print $1, $3, $4, $5, $6, substr($7, 1, 200) }' <<<"$s"
+  awk -F'\t' -v OFS='\t' '{ print $1, $3, $4, $5, $6, $7 }' <<<"$s" | show_reasons || die "cannot show the reasons"
 }
 
 # With a fifth argument, an id that has a mark keeps it: status 1.
@@ -311,7 +325,7 @@ write_mark() { # id hook mark by [only-unmarked]
 }
 
 cmd_judge() {
-  local hook="${1:-}" preview="" limit="$SAMPLE" w till s todo pattern="" env id verdict vendor left status out tried=" " calls=0
+  local hook="${1:-}" preview="" limit="$SAMPLE" w till s todo pattern id verdict vendor left status out tried=" " calls=0
   [ -n "$hook" ] || die "judge needs a hook id" 64
   shift
   while [ $# -gt 0 ]; do
@@ -328,10 +342,8 @@ cmd_judge() {
   [ -n "$till" ] || { echo "$hook: no report-only or audit week yet"; return 1; }
   # A running week still gets rows, so its sample is not final.
   [[ "$till" < "$TODAY" ]] || { echo "$hook: its week has not ended (until $till)"; return 1; }
-  env="$HOME/.config/oss-readiness/oss-readiness.env"
-  # shellcheck disable=SC1090
-  [ -r "$env" ] && pattern="$(source "$env" >/dev/null 2>&1 && printf '%s' "${OSS_READINESS_INTERNAL_PATTERN:-}")"
-  [ -n "$pattern" ] || die "no private-reference pattern in $env; nothing is sent without it"
+  pattern="$(private_pattern)"
+  [ -n "$pattern" ] || die "no private-reference pattern in ~/.config/oss-readiness/oss-readiness.env; nothing is sent without it"
   if [ -z "$preview" ]; then
     # One judge run at a time: two would pay for the same decisions.
     mkdir -p "$(dirname "$LOCK")" || die "cannot open the judge lock"
@@ -389,7 +401,8 @@ cmd_list() {
     shift
   done
   j="$(joined)" || die "cannot read the hook log or the marks"
-  awk -F'\t' -v OFS='\t' -v h="$hook" 'NF && $8 == "would-block" && $6 == "unmarked" && (h == "" || $4 == h) { print $1, $3, $4, $5, substr($7, 1, 200) }' <<<"$j"
+  awk -F'\t' -v OFS='\t' -v h="$hook" 'NF && $8 == "would-block" && $6 == "unmarked" && (h == "" || $4 == h) { print $1, $3, $4, $5, $7 }' <<<"$j" \
+    | show_reasons || die "cannot show the reasons"
 }
 
 cmd_mark() {

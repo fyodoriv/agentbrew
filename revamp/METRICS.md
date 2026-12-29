@@ -275,10 +275,10 @@ Facts only are: hook, tool name, exit status, "same call passed later: yes or no
 - The chat, the environment or the user's settings name another provider, base address or proxy. Settings that cannot be read count too.
 - The chat's folder is unknown, deleted or unreadable.
 - A Codex chat's folder, or a folder above it, has its own `.codex/config.toml` (your user file does not count).
-- The word `private` or `data` is in the text, in any case. A folder with that name counts. The macOS system folders `/private/tmp`, `/private/var` and `/private/etc` do not count.
+- The word `private` or `data` is in the text, in any case. A folder with that name counts. The macOS system folders do not count: `/private/tmp`, `/private/var` and `/private/etc`, absolute and in lower case.
 - The private-reference pattern or `gitleaks` finds anything in the full text, before any cut. If the facts themselves hit, nothing is sent.
 
-The prompt, the assistant's text and the tool input are never sent. The home folder and e-mail addresses are replaced. The scan file has mode 0600. The judge needs a personal machine, `codex`, `yq`, `gitleaks` and the private-reference pattern. `judge <hook> --preview` shows the first decision, the vendor and the data, and sends nothing. Outside a terminal it shows no chat text, only counts. The verdict `unsure` leaves no mark.
+The prompt, the assistant's text and the tool input are never sent. The home folder and e-mail addresses are replaced. Both scanners read a pipe, so no file holds the unscanned text. `sample` and `list` run the same check on each logged reason and print `[hidden: private text]` on a hit, or when they cannot scan. The judge needs a personal machine, `codex`, `yq`, `gitleaks` and the private-reference pattern. `judge <hook> --preview` shows the first decision, the vendor and the data, and sends nothing. Outside a terminal it shows no chat text, only counts. The verdict `unsure` leaves no mark.
 
 **Finding the decision in the chat.** A call counts only when it is the one match: the row's tool, the same turn (between two user messages), and at most 120 seconds before the row. Hook feedback counts only where the program writes it: a tool result or a system record. A user message that quotes a hook never counts. It never guesses:
 

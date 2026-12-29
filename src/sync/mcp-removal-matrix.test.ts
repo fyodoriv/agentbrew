@@ -330,7 +330,11 @@ it.each([false, true])("checks a native receipt in an undetected app unless excl
   agent.detected = false;
   if (excluded) agent.excludedByAgentfiles = ["example"];
   const ctx = createTestContext({ agents: [agent], sources: [], mcpServers: [server], catalogVersion: "0" });
-  ctx.manifest = { hashes: {}, mcpEntryOwners: { "claude-code/testsrv": entryRecord(native) } };
+  ctx.manifest = {
+    hashes: {},
+    managedMcpServers: [server.name],
+    mcpEntryOwners: { "claude-code/testsrv": entryRecord(native) },
+  };
   const log = vi.spyOn(ctx.logger, "log");
   previewMcpRemoval(server.name, ctx);
   expect(log.mock.calls.some(([line]) => String(line).includes("claude-code — would remove"))).toBe(!excluded);

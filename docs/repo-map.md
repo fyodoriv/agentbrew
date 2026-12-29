@@ -108,6 +108,7 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       `mcpPermissionsConfig` also writes permissions.allow
                                                                       for Claude Code. Pruning uses managedMcpServers
                                                                       from the manifest to preserve untracked grants.
+                                                                      An entry hash alone cannot authorize grant removal.
                                                                       Removal checks the server and wrapper grants separately.
                                                                       Sync checks permissions after wrapper cleanup. It treats
                                                                       the wrapper grant as managed with its bare server name.

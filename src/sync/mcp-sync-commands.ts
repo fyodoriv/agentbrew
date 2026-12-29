@@ -195,7 +195,8 @@ export async function removeMcpServer(name: string, ctx?: Context): Promise<void
     log,
     dryRun: false,
   });
-  if (manifest.managedMcpServers?.includes(name) || deleted.some((key) => manifest.mcpEntryOwners?.[key])) {
+  // An entry receipt says nothing about who granted permission.
+  if (manifest.managedMcpServers?.includes(name)) {
     revokeRemovedMcpPermission({ ...state, agents }, name, log);
   }
   if (retireEntryRecords(manifest, deleted) && !ctx?.manifest) saveManifest(manifest);

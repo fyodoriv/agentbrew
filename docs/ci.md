@@ -241,6 +241,13 @@ GitHub Actions is limited to the same runner image name, image version and
 architecture. If the runner does not report all three, the hosted cache
 restore and save are skipped.
 
+The Mac nightly saves the step cache even after a gate failure or step
+timeout. Each job writes a separate snapshot for the run attempt.
+`scripts/verify.sh` removes an old pass before a forced rerun starts.
+Only a successful command can write its pass back. If a later command
+stops, the earlier passes remain available. The timeout probe neither
+restores nor saves a snapshot.
+
 The source-only artifact and task-stability lints can reuse a pass across an
 unrelated docs change. The artifact lint checks for a root artifact before
 using a cached pass. The task lint checks the queue and allowlist and declines

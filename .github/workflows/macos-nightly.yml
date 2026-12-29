@@ -87,7 +87,7 @@ jobs:
       - name: Restore the gate step cache
         # scripts/verify.sh skips a step whose inputs passed before, like nx.
         if: steps.gate-image.outputs.scope != ''
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/gate-cache
           key: ${{ steps.gate-image.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -117,6 +117,13 @@ jobs:
           if [ -n "$step" ]; then
             printf '%s\tend\t%s\tinterrupted\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$step" >> "$AGENTBREW_GATE_TRACE"
           fi
+
+      - name: Save passed gate steps
+        if: always() && steps.gate-image.outputs.scope != '' && env.AGENTBREW_GATE_TRACE != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gate-cache
+          key: ${{ steps.gate-image.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
       - name: Upload the gate trace
         if: always() && env.AGENTBREW_GATE_TRACE != ''

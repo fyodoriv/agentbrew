@@ -49,10 +49,10 @@ extract_frontmatter() {
 
 # Pass each group directly so this also works on macOS Bash 3.2.
 scan_cluster() {
-  local cluster="$1" pattern="$2" label name path front
+  local cluster="$1" pattern="$2" label name skill_file front
   local -a matches=()
-  while IFS=$'\t' read -r label name path; do
-    front=$(extract_frontmatter "$path")
+  while IFS=$'\t' read -r label name skill_file; do
+    front=$(extract_frontmatter "$skill_file")
     if [[ "$front" =~ $pattern ]] || [[ "$name" =~ $pattern ]]; then
       matches+=("$label/$name")
     fi

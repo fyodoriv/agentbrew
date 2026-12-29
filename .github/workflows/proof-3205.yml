@@ -22,12 +22,12 @@ jobs:
       - run: npm ci
       - name: Reproduce review findings on the test-only revision
         run: |
-          git switch --detach e91b829acaf3f4c5fa4183667f0b114738cfcf23
-          if npx vitest run src/settings.test.ts src/hooks/deploy-only.test.ts src/sync/board-sync.test.ts src/plugins/claude-native.test.ts src/update.test.ts src/install-script.test.ts -t 'warns once for unknown autoRepair|self-linked hook|records board shutdown|pull has no state|excluded Claude settings|returns early when not initialized|keeps repair off'; then
+          git switch --detach 18b0fa6afac459062c2aa0ab55011d8bc4d6654d
+          if npx vitest run src/sync-old-copies-cli.test.ts src/cli-sync-build-health.test.ts src/update.test.ts -t 'lists old copies during a pull preview|reports a partial pull|keeps syncing after an engine fails'; then
             echo "Expected the review cases to fail before the fix."
             exit 1
           fi
       - name: Check the repaired revision
         run: |
           git switch --detach "$GITHUB_SHA"
-          npx vitest run src/settings.test.ts src/install-script.test.ts src/hooks/deploy-only.test.ts src/sync/hooks-sync.test.ts src/sync/board-sync.test.ts src/plugins/claude-native.test.ts src/update.test.ts src/cli-sync-pull.test.ts src/cli-sync-build-health.test.ts src/sync/pull-source-caches.test.ts
+          npx vitest run src/sync-old-copies-cli.test.ts src/cli-sync-build-health.test.ts src/update.test.ts src/cli-sync-pull.test.ts src/plugins/claude-native.test.ts

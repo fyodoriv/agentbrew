@@ -208,6 +208,14 @@ describe("sync with old copies that hide a built-in skill", () => {
     expect(existsSync(backups())).toBe(false);
   });
 
+  it("lists old copies during a pull preview without replacing them", { timeout: TEST_TIMEOUT_MS }, async () => {
+    const preview = await cli("sync", "--pull", "--dry-run", "--replace-old-copies");
+    expect(preview.code, preview.stdout).toBe(0);
+    expect(preview.stdout).toContain("would replace grind, review-pr, sweep");
+    for (const name of OLD) expect(read(name)).toContain("old release");
+    expect(existsSync(backups())).toBe(false);
+  });
+
   it("keeps old copies when the clone has no git history", { timeout: TEST_TIMEOUT_MS }, async () => {
     rmSync(join(remote, ".git"), { recursive: true });
 

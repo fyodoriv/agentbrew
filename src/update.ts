@@ -373,7 +373,7 @@ const SYNC_ENGINES: ReadonlyArray<{
 async function syncAllEngines(
   requests: readonly string[],
   engines: typeof SYNC_ENGINES,
-): Promise<"deployed" | "stopped"> {
+): Promise<"deployed" | "partial"> {
   const collector = new SyncErrorCollector();
   const selected = engines.length < SYNC_ENGINES.length ? engines.map((engine) => engine.name) : undefined;
   for (const engine of engines) {
@@ -389,7 +389,7 @@ async function syncAllEngines(
     console.error(chalk.yellow(`\n  ⚠ ${collector.count} sync error(s):`));
     console.log(collector.summary());
     process.exitCode = 1;
-    return "stopped";
+    return "partial";
   }
   if (selected) saveSyncErrors(collector, selected);
   else clearSyncErrors();
@@ -477,7 +477,9 @@ function selectedSyncEngines(options: UpdateOptions | undefined): typeof SYNC_EN
   return options?.only === undefined ? SYNC_ENGINES : filterSyncModules(SYNC_ENGINES, options.only);
 }
 
-export async function update(options?: UpdateOptions): Promise<"deployed" | "stopped" | "preview"> {
+export type UpdateResult = "deployed" | "partial" | "preview" | "stopped";
+
+export async function update(options?: UpdateOptions): Promise<UpdateResult> {
   const engines = selectedSyncEngines(options);
   if (!engines) return "stopped";
   const selectedModules = new Set(engines.map((engine) => engine.name));
@@ -528,7 +530,7 @@ export async function update(options?: UpdateOptions): Promise<"deployed" | "sto
   // 7. Re-sync all engines to all agents (skip in dry-run)
   const result = isDryRun ? "preview" : await syncAllEngines(requestedSkills, engines);
 
-  printUpdateCompletion(prefix, externalUpdaterWithheld, result !== "stopped", refreshResult);
+  printUpdateCompletion(prefix, externalUpdaterWithheld, result !== "partial", refreshResult);
   return result;
 }
 

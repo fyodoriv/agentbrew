@@ -27,6 +27,7 @@ import {
   formatStatusline,
   guardsHash,
   projectForDir,
+  ranInViewer,
   sessionStats,
   summarize,
   // @ts-expect-error — pure-ESM .mjs helper; vitest resolves it via Node ESM.
@@ -1195,5 +1196,106 @@ describe("blocked-pct gaps (issue 1512)", () => {
     expect(bare.stderr).toContain("Usage:");
     expect(cli(["help"]).status).toBe(0);
     expect(cli(["--help"]).status).toBe(0);
+  });
+});
+
+describe("refused calls against the session viewer (#3163)", () => {
+  const hasSqlite = spawnSync("sqlite3", ["-version"]).status === 0;
+
+  /** A viewer database: one call per id, with its result event when there is one. */
+  function viewer(results: Record<string, { status: string; content: string } | null>, home = base): string {
+    const db = join(home, ".agentsview", "sessions.db");
+    mkdirSync(join(home, ".agentsview"), { recursive: true });
+    const quote = (text: string) => `'${text.replaceAll("'", "''")}'`;
+    const inserts = Object.entries(results).map(([id, result], i) => {
+      const call = `insert into messages values (${i}, ${i});
+        insert into tool_calls values ('s1', ${quote(id)}, ${i}, 0, '', ${result ? result.content.length : "null"});`;
+      if (!result) return call;
+      return `${call}
+        insert into tool_result_events values ('s1', ${i}, 0, ${quote(result.status)}, ${quote(result.content)});`;
+    });
+    const made = spawnSync("sqlite3", [db], {
+      input: `create table messages(id, ordinal);
+        create table tool_calls(session_id, tool_use_id, message_id, call_index, result_content, result_content_length);
+        create table tool_result_events(session_id, tool_call_message_ordinal, call_index, status, content);
+        ${inserts.join("\n")}`,
+      encoding: "utf8",
+    });
+    expect(made.status, made.stderr).toBe(0);
+    return db;
+  }
+
+  const hookError = { status: "errored", content: "PreToolUse:Bash hook error: [guard]: no" };
+  const output = { status: "", content: "done" };
+  const exit = { status: "errored", content: "Exit code 1" };
+  const findIn = (db: string) => ({ findRan: (calls: string[]) => ranInViewer(calls, db) });
+
+  it.skipIf(!hasSqlite)("counts a refusal or a missing result, and calls the rest unknown", () => {
+    const db = viewer({ refused: hookError, finished: output, failed: exit, open: null, denied: output });
+    const rows = [
+      attempt("git push", "refused"),
+      attempt("gh pr view", "finished"),
+      attempt("npm test", "failed"),
+      attempt("sleep <n>", "open"),
+      attempt("rm <path>", "denied"),
+      { ...attempt("rm <path>", "denied"), ev: "denied" as const },
+      attempt("cd <path>", "absent"),
+    ];
+
+    const summary = summarize(rows, rows, findIn(db));
+
+    expect(summary).toMatchObject({ attempts: 6, blocked: 4, unknown: 2 });
+    expect(summary.blockedKeys.map((k: { key: string }) => k.key).sort()).toEqual([
+      "cd <path>",
+      "git push",
+      "rm <path>",
+      "sleep <n>",
+    ]);
+  });
+
+  it.skipIf(!hasSqlite)("counts a refusal that quotes a command over 400 characters", () => {
+    const content = `Permission to use Bash with command ${"echo x && ".repeat(50)}true has been denied.`;
+    const db = viewer({ long: { status: "errored", content } });
+    expect(ranInViewer(["s1\u0000long"], db)).toEqual(new Set());
+  });
+
+  it("drops no call when the viewer cannot be read", () => {
+    const rows = [attempt("git push", "a1")];
+    const summary = summarize(rows, rows, findIn(join(base, "none.db")));
+    expect(summary).toMatchObject({ blocked: 1, unknown: null });
+    expect(formatReport({ scope: { project: "all", days: 7 }, ...summary })).toContain("viewer was not read");
+  });
+
+  it("leaves unknown out when nobody asked the viewer", () => {
+    expect(summarize([attempt("git push", "a1")])).not.toHaveProperty("unknown");
+  });
+
+  it("pairs a call whose end row landed in the next month's log", () => {
+    writeRows([attempt("npm test", "a1", { ts: "2026-09-30T23:59:50Z" })], "2026-09");
+    writeRows([tool("npm test", 20_000, { id: "a1", ts: "2026-10-01T00:00:10Z" })], "2026-10");
+    const report = buildReport({ all: true, days: 30 }, ctx());
+    expect(report).toMatchObject({ attempts: 1, blocked: 0 });
+  });
+
+  it.skipIf(!hasSqlite)("the report command skips a call that still runs and prints the unknown share", () => {
+    const home = join(base, "home");
+    viewer({ finished: output, refused: hookError }, home);
+    const now = (ago: number) => new Date(Date.now() - ago).toISOString();
+    const rows = [
+      attempt("gh pr view", "finished", { ts: now(HOUR) }),
+      attempt("git push", "refused", { ts: now(HOUR) }),
+      attempt("npm test", "running", { ts: now(1000) }),
+    ];
+    dir = join(home, "state", "agentbrew", "perf");
+    writeRows(rows, now(HOUR).slice(0, 7));
+    writeRows([], now(1000).slice(0, 7));
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, [HELPER, "report", "--all", ...args], {
+        encoding: "utf8",
+        env: { ...process.env, HOME: home, XDG_STATE_HOME: join(home, "state") },
+      }).stdout;
+
+    expect(JSON.parse(run("--json"))).toMatchObject({ attempts: 3, blocked: 1, unknown: 1 });
+    expect(run()).toContain("Unknown: 1 calls (50% of 2 with no end row)");
   });
 });

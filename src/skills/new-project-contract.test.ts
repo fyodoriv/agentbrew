@@ -776,6 +776,23 @@ describe("new-project skill", () => {
     expectFullCheck();
   });
 
+  it("runs Rust lint and tests even after JavaScript passes with identical inputs", () => {
+    const dir = fresh("tool-none", "mixed");
+    writeFileSync(join(dir, "package.json"), "{}\n");
+    writeFileSync(join(dir, "Cargo.toml"), "");
+    writeFileSync(join(dir, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(join(dir, "cargo"), '#!/bin/sh\necho "cargo $1"\n[ "$1" != test ]\n', { mode: 0o755 });
+    execFileSync("git", ["add", "-A"], { cwd: dir, env: gitEnv });
+    const run = spawnSync("/bin/bash", ["scripts/check.sh", "fast"], {
+      cwd: dir,
+      encoding: "utf-8",
+      env: { ...gitEnv, CHECK_OFFLINE: "1", PATH: `${dir}:${env.PATH}`, BASH_ENV: undefined, ENV: undefined },
+    });
+    expect(run.stdout, run.stderr).toContain("cargo clippy");
+    expect(run.stdout).toContain("cargo test");
+    expect(run.status).toBe(1);
+  });
+
   it("caches gate steps by input hash and re-runs them after any change", () => {
     const dir = fresh("tool-none", "cached");
     const gitEnv = { ...env, CHECK_OFFLINE: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com" };
@@ -847,6 +864,15 @@ describe("new-project skill", () => {
     const result = score(empty, profile);
     expect(result.status).toBe(1);
     expect(result.pass / result.total).toBeLessThanOrEqual(0.2);
+  });
+
+  it("keeps an existing start command and creates the project command from the template", () => {
+    const dir = join(scratch, "keep-start");
+    mkdirSync(join(dir, "commands"), { recursive: true });
+    writeFileSync(join(dir, "commands/start.md"), "mine\n");
+    scaffoldInto(dir, "tool", "none");
+    expect(readFileSync(join(dir, "commands/start.md"), "utf-8")).toBe("mine\n");
+    expect(readFileSync(join(dir, "commands/demo-tool.md"), "utf-8")).toContain("Start demo-tool");
   });
 
   it("never overwrites an existing file", () => {

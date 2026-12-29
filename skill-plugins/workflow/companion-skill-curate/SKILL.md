@@ -108,9 +108,9 @@ if [ -d "$builtin" ] && \
 fi
 
 # Enumerate skill dirs per source.
-while IFS=$'\t' read -r label path; do
-  [ -d "$path" ] || continue
-  for skill_md in "$path"/*/SKILL.md; do
+while IFS=$'\t' read -r label source_dir; do
+  [ -d "$source_dir" ] || continue
+  for skill_md in "$source_dir"/*/SKILL.md; do
     [ -f "$skill_md" ] || continue
     skill_name=$(basename "$(dirname "$skill_md")")
     printf '%s\t%s\t%s\n' "$label" "$skill_name" "$skill_md" \

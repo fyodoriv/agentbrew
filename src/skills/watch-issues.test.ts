@@ -98,11 +98,15 @@ function git(cwd: string, ...args: string[]): void {
 function fixtureRepo(
   root: string,
   url = "git@github.com:acme/demo.git",
-  options: { name?: string; tasks?: string | null } = {},
+  options: { name?: string; tasks?: string | null; agentfile?: string } = {},
 ): string {
   const seed = join(root, "seed");
   mkdirSync(seed, { recursive: true });
   git(seed, "init", "-q", "-b", "main");
+  if (options.agentfile) {
+    writeFileSync(join(seed, "Agentfile.yaml"), options.agentfile);
+    git(seed, "add", "Agentfile.yaml");
+  }
   if (options.tasks !== null) {
     writeFileSync(join(seed, "TASKS.md"), options.tasks ?? TASKS);
     git(seed, "add", "TASKS.md");
@@ -130,7 +134,8 @@ function fakeGh(root: string, issues: object[], prs: object[] = PRS): string {
     `#!/bin/sh
 case "$1 $2" in
   "api user") echo me; exit 0 ;;
-  "issue list") data="${root}/issues.json" ;;
+  "issue list") data="${root}/issues.json"
+    if [ "$3 $4" = "-R acme/team-tasks" ]; then data="${root}/team.json"; fi ;;
   "pr list") data="${root}/prs.json" ;;
   *) exit 1 ;;
 esac
@@ -171,6 +176,49 @@ const line = (key: string, text: string) => `new\t${key}\t${text}`;
 const lastLine = (out: string) => out.trim().split("\n").at(-1);
 
 describe("watch-issues pass", () => {
+  const task = (priority: string) => ({
+    ...ISSUES[0],
+    labels: [{ name: "tasks.md" }, { name: `priority/${priority}` }],
+  });
+
+  it("reads tasks from the declared queue and keeps ordinary issues and PRs on origin", () => {
+    const root = mkdtempSync(join(tmpdir(), "watch-queue-"));
+    const repo = fixtureRepo(root, undefined, { agentfile: "task_backend: github-issues\nrepo: 'acme/team-tasks'\n" });
+    writeFileSync(join(root, "team.json"), JSON.stringify([task("P1")]));
+    const out = pass(root, fakeGh(root, [task("P0"), ISSUES[1]], [PRS[0]]), [repo]);
+    expect(out).toContain("issue acme/team-tasks#12");
+    expect(out).toContain("issue acme/demo#13");
+    expect(out).toContain("pr acme/demo#7");
+    expect(out).not.toContain("issue acme/demo#12");
+    expect(out).not.toContain("fix-sync-crash");
+  });
+
+  it("requires approval for P3 issue tasks", () => {
+    const root = mkdtempSync(join(tmpdir(), "watch-p3-"));
+    const repo = fixtureRepo(root, undefined, { tasks: null, agentfile: "task_backend: github-issues\n" });
+    const bin = fakeGh(root, [task("P3")], []);
+    expect(pass(root, bin, [repo])).toContain("watch: 0 new");
+    expect(pass(root, bin, ["--include-p3", repo])).toContain("issue acme/demo#12");
+  });
+
+  it("puts priority/P0 ahead of the signed-in user's routine issue", () => {
+    const root = mkdtempSync(join(tmpdir(), "watch-p0-"));
+    const repo = fixtureRepo(root, undefined, { tasks: null });
+    const bin = fakeGh(root, [ISSUES[1], task("P0")], []);
+    expect(pass(root, bin, ["--limit", "1", repo])).toContain("issue acme/demo#12");
+  });
+
+  it("keeps handled tasks separate across repositories with the same folder name", () => {
+    const root = mkdtempSync(join(tmpdir(), "watch-seen-"));
+    const first = fixtureRepo(join(root, "client"), "git@github.com:client/api.git", { name: "api" });
+    const second = fixtureRepo(join(root, "server"), "git@github.com:server/api.git", { name: "api" });
+    const bin = fakeGh(root, [], []);
+    const key = pass(root, bin, [first]).split("\t")[1];
+    pass(root, bin, ["--done", key]);
+    expect(pass(root, bin, [first])).not.toContain("Fix the sync crash");
+    expect(pass(root, bin, [second])).toContain("Fix the sync crash");
+  });
+
   it("shows the highest ready priority across both repo orders before applying the limit", () => {
     const root = mkdtempSync(join(tmpdir(), "watch-priority-"));
     const first = fixtureRepo(join(root, "first"), "git@github.com:acme/first.git", {

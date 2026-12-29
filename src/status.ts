@@ -483,7 +483,8 @@ function printKeptPluginFolders(): void {
   if (!existsSync(root)) return;
   try {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
-      if (!entry.isDirectory() || !/^\.replaced-[a-z0-9][a-z0-9-]{0,63}-\d+-\d+$/.test(entry.name)) continue;
+      if (!entry.isDirectory() || !/^\.(?:replaced|recovered)-[a-z0-9][a-z0-9-]{0,63}-\d+-\d+$/.test(entry.name))
+        continue;
       const path = join(root, entry.name).replaceAll("'", "'\\''");
       console.log(
         `  ${ICON_WARNING} Kept plugin folder. After checking the installed copy, delete with: rm -r -- '${path}'`,
@@ -495,13 +496,14 @@ function printKeptPluginFolders(): void {
 }
 
 function printPluginAndLinkWarnings(state: AgentbrewState): void {
-  printKeptPluginFolders();
   const links = checkBrokenSymlinks();
   for (const { agent, detail } of links) console.log(`  ${ICON_WARNING} ${agent}: ${chalk.yellow(detail)}`);
   try {
     for (const clash of commandNameClashes(state))
       console.log(`  Name clash:   ${chalk.yellow(formatNameClash("command", clash))}`);
     for (const warning of pluginUpdateWarnings()) console.log(`  ${ICON_WARNING} ${chalk.yellow(warning)}`);
+    // Listing plugins can restore a backup. Only suggest cleanup after recovery.
+    printKeptPluginFolders();
   } catch (error) {
     if (!(error instanceof UnreadableFileError)) throw error;
     if (!links.some(({ detail }) => detail === error.message)) console.log(`  ${ICON_WARNING} ${error.message}`);

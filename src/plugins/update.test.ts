@@ -206,6 +206,26 @@ describe("two updates of one plugin overlap", () => {
 });
 
 describe("a folder that an interrupted swap set aside", () => {
+  it("finishes restoring the locked copy even if recovery itself was interrupted", () => {
+    const saved = join(pluginsRoot(), ".replaced-acme-123-456");
+    const kept = join(pluginsRoot(), ".recovered-acme-123-456");
+    renameSync(pluginDir("acme"), saved);
+    mkdirSync(kept);
+    writeFileSync(join(kept, "only-copy"), "kept");
+    expect(readLock().plugins?.map(pluginDrift)).toEqual([undefined]);
+    expect(readFileSync(join(kept, "only-copy"), "utf8")).toBe("kept");
+  });
+
+  it("lets an interrupted first install retry without adopting the unrecorded checkout", () => {
+    removePlugin("acme");
+    mkdirSync(join(pluginsRoot(), ".installing-acme-123-456"));
+    mkdirSync(pluginDir("acme"));
+    writeFileSync(join(pluginDir("acme"), "only-copy"), "kept");
+    expect(addPlugin(`${f.dir}@v1`, { yes: true, signer: KEY.pub }).ref).toBe("v1");
+    expect(readFileSync(join(pluginsRoot(), ".recovered-acme-123-456", "only-copy"), "utf8")).toBe("kept");
+    expect(listPlugins().map(pluginDrift)).toEqual([undefined]);
+  });
+
   it("restores a missing checkout before calculating the next diff", () => {
     const saved = join(pluginsRoot(), ".replaced-acme-123-456");
     renameSync(pluginDir("acme"), saved);

@@ -21,6 +21,6 @@ jobs:
           node-version-file: .node-version
       - run: node scripts/check-lockfile-integrity.mjs --base origin/main
       - run: npm ci
-      - run: npx vitest run src/plugins/update.test.ts src/plugins/plugins.test.ts
+      - run: npx vitest run src/plugins/update.test.ts src/plugins/plugins.test.ts src/status-recovery.test.ts
       - if: ${{ !cancelled() }}
         run: docker run --rm -v "$PWD:/repo:ro" -w /repo python:3.9-slim python3 -B skill-plugins/workflow/quota-sprint/tests/automatic.py ResetCases.test_conditional_refresh_and_retry

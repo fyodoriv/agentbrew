@@ -801,10 +801,11 @@ the file and still checks links to known non-plugin sources. Fix the lock
 and run status again to include plugin sources. With an unreadable lock file,
 `status --verbose` still lists the skills and leaves plugin skills out of the count.
 
-If a plugin install stops during replacement, a `.replaced-<name>-…` folder
-may hold your only copy. `agentbrew status` prints the exact removal command
-for each such folder. Check the installed copy before you run the command.
-Status leaves the folder in place.
+If a plugin change stops during replacement, run `agentbrew plugin list`.
+It restores the checkout recorded in the lock and keeps displaced files
+for inspection. `agentbrew status` prints the exact removal command for
+each kept folder. [Check the recovered files](docs/company-plugins.md#interrupted-plugin-changes)
+before you run the command.
 
 When memory is enabled, `agentbrew sync` adds it to the global MCP configuration
 for detected OpenHands and Kimi Code (`kimi-cli`) installations.

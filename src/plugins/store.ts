@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import chalk from "chalk";
 import { redactUrlCredentials } from "../core/redact-url.js";
-import { type PluginLockEntry, readLock, withLockFile, writeLock } from "../lock.js";
+import { type LockFile, type PluginLockEntry, readLock, withLockFile, writeLock } from "../lock.js";
 import { cacheGitEnv } from "../mcp/git-ref.js";
 import { assertCapabilities, checkCapabilities } from "./capabilities.js";
 import { enabledRuleNames, unknownRuleWarnings } from "./enabled-rules.js";
@@ -238,8 +238,8 @@ export function stage(url: string, ref: string, extraSigner?: string): Staged {
   }
 }
 
-function assertNotInstalled(name: string, lock: ReturnType<typeof readLock>): void {
-  if (existsSync(pluginDir(name)) || lock.plugins?.some((p) => p.name === name)) {
+function assertNotInstalled(name: string, plugins: PluginLockEntry[]): void {
+  if (existsSync(pluginDir(name)) || plugins.some((p) => p.name === name)) {
     throw new Error(`Plugin "${name}" is already installed. Remove it first.`);
   }
 }
@@ -266,7 +266,7 @@ export function planAdd(spec: string, options: { signer?: string }): AddPlan {
   const discard = () => rmSync(staged.dir, { recursive: true, force: true });
   try {
     const { manifest, entry } = staged;
-    assertNotInstalled(manifest.name, readLock());
+    assertNotInstalled(manifest.name, listPlugins());
     console.log(
       chalk.bold(`Plugin ${manifest.name} ${manifest.version} (${redactUrlCredentials(url)}@${ref}) asks for:`),
     );
@@ -292,10 +292,9 @@ export function planAdd(spec: string, options: { signer?: string }): AddPlan {
 export function applyAdd(plan: AddPlan, options: { yes: boolean }): PluginLockEntry {
   try {
     if (!options.yes) throw new Error("Plugin capabilities need approval: re-run with --yes to approve them.");
-    return withLockFile(() => {
+    return withPluginLock((lock) => {
       const { manifest, entry } = plan.staged;
-      const lock = readLock();
-      assertNotInstalled(manifest.name, lock);
+      assertNotInstalled(manifest.name, lock.plugins ?? []);
       // Read the signers again: one may have been revoked while the user answered.
       const approvedNew = plan.newSigner !== undefined && entry.signer === plan.newSigner;
       if (!approvedNew && !signersFor(manifest.name).includes(entry.signer)) {
@@ -316,6 +315,85 @@ export function addPlugin(spec: string, options: AddPluginOptions): PluginLockEn
   return applyAdd(planAdd(spec, options), options);
 }
 
+interface PendingSwap {
+  name: string;
+  folder: string;
+  installing: boolean;
+}
+
+function pendingSwaps(): PendingSwap[] {
+  const root = pluginsRoot();
+  if (!existsSync(root)) return [];
+  return readdirSync(root, { withFileTypes: true }).flatMap((dir) => {
+    const match = /^\.(replaced|installing)-([a-z0-9][a-z0-9-]{0,63})-\d+-\d+$/.exec(dir.name);
+    if (!dir.isDirectory() || !match?.[2]) return [];
+    return [{ name: match[2], folder: dir.name, installing: match[1] === "installing" }];
+  });
+}
+
+function matchesPin(dir: string, pin: PluginLockEntry): boolean {
+  // Never follow a link or let git fall back to a parent repository.
+  if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false;
+  if (!lstatSync(join(dir, ".git"), { throwIfNoEntry: false })?.isDirectory()) return false;
+  try {
+    return git(dir, "--no-replace-objects", "rev-parse", "HEAD", "HEAD^{tree}") === `${pin.commit}\n${pin.tree}`;
+  } catch {
+    return false;
+  }
+}
+
+function recoverSwap({ name, folder, installing }: PendingSwap, pin: PluginLockEntry | undefined): void {
+  const live = pluginDir(name);
+  const aside = join(pluginsRoot(), folder);
+  const kept = join(pluginsRoot(), folder.replace(/^\.\w+-/, ".recovered-"));
+  const uncertain = new Error(
+    `Check ${live} and ${aside}. Restore the checkout recorded in agentbrew.lock for "${name}" and move the other folders aside before retrying.`,
+  );
+  function keep(dir: string) {
+    if (lstatSync(kept, { throwIfNoEntry: false })) throw uncertain;
+    renameSync(dir, kept);
+  }
+
+  // The empty marker means there was no checkout to put back.
+  if (installing) {
+    if (readdirSync(aside).length) throw uncertain;
+    if (existsSync(live) && !(pin && matchesPin(live, pin))) keep(live);
+    rmdirSync(aside);
+    return;
+  }
+
+  // An orphaned backup without a pin is for the user to inspect.
+  if (!pin) return;
+  if (matchesPin(live, pin)) {
+    keep(aside);
+    return;
+  }
+  if (!matchesPin(aside, pin)) throw uncertain;
+  // If killed after moving live, the backup still identifies the pending swap.
+  if (existsSync(live)) keep(live);
+  renameSync(aside, live);
+}
+
+/** Recheck the folders and pin under the writer lock, even after a long fetch or approval. */
+export function withPluginLock<T>(run: (lock: LockFile) => T): T {
+  return withLockFile(() => {
+    const lock = readLock();
+    const swaps = pendingSwaps();
+    for (const swap of swaps) {
+      if (swaps.some((other) => other.name === swap.name && other.folder !== swap.folder)) {
+        throw new Error(
+          `Multiple backups for "${swap.name}". Restore the locked checkout and move the backups aside in ${pluginsRoot()}.`,
+        );
+      }
+      recoverSwap(
+        swap,
+        lock.plugins?.find((entry) => entry.name === swap.name),
+      );
+    }
+    return run(lock);
+  });
+}
+
 /**
  * Put a staged checkout where the installed one is, then run `save`. The old
  * folder is only moved aside until both worked, so a failure puts it back.
@@ -323,15 +401,17 @@ export function addPlugin(spec: string, options: AddPluginOptions): PluginLockEn
 export function swapPluginDir(name: string, stagedDir: string, save: () => void): void {
   const live = pluginDir(name);
   // A new name each time: a folder left by a killed run may be the only copy.
-  const aside = join(pluginsRoot(), `.replaced-${name}-${process.pid}-${Date.now()}`);
   const installed = existsSync(live);
+  const aside = join(pluginsRoot(), `.${installed ? "replaced" : "installing"}-${name}-${process.pid}-${Date.now()}`);
   if (installed) renameSync(live, aside);
+  else mkdirSync(aside);
   try {
     renameSync(stagedDir, live);
     save();
   } catch (e) {
     rmSync(live, { recursive: true, force: true });
     if (installed) renameSync(aside, live);
+    else rmdirSync(aside);
     throw e;
   }
   rmSync(aside, { recursive: true, force: true });
@@ -339,8 +419,7 @@ export function swapPluginDir(name: string, stagedDir: string, save: () => void)
 
 /** Re-pin the previous lock entry after verifying it again. The current entry becomes the previous one. */
 export function rollbackPlugin(name: string): PluginLockEntry {
-  const lock = readLock();
-  const current = lock.plugins?.find((p) => p.name === name);
+  const current = listPlugins().find((p) => p.name === name);
   if (!current) throw new Error(`Plugin "${name}" is not installed.`);
   const target = current.previous;
   if (!target) throw new Error(`Plugin "${name}" has no previous lock entry to roll back to.`);
@@ -349,9 +428,8 @@ export function rollbackPlugin(name: string): PluginLockEntry {
     if (staged.entry.commit !== target.commit || staged.entry.tree !== target.tree) {
       throw new Error(`Tag ${target.ref} of "${name}" moved since it was locked. Refusing to roll back.`);
     }
-    return withLockFile(() => {
+    return withPluginLock((lock) => {
       // Read again: another command may have changed the lock during the fetch.
-      const lock = readLock();
       const now = lock.plugins?.find((p) => p.name === name);
       if (!now || now.commit !== current.commit || now.previous?.commit !== target.commit) {
         throw new Error(`Plugin "${name}" changed while it was fetched. Nothing was changed; run it again.`);
@@ -367,13 +445,13 @@ export function rollbackPlugin(name: string): PluginLockEntry {
 }
 
 export function listPlugins(): PluginLockEntry[] {
-  return readLock().plugins ?? [];
+  if (!pendingSwaps().length) return readLock().plugins ?? [];
+  return withPluginLock((lock) => lock.plugins ?? []);
 }
 
 /** Delete the checkout and every artifact listed in the lock entry. */
 export function removePlugin(name: string): void {
-  withLockFile(() => {
-    const lock = readLock();
+  withPluginLock((lock) => {
     const entry = lock.plugins?.find((p) => p.name === name);
     if (!entry) throw new Error(`Plugin "${name}" is not installed.`);
     for (const artifact of entry.artifacts) rmSync(artifact, { recursive: true, force: true });
@@ -389,6 +467,7 @@ export function removePlugin(name: string): void {
  * it matches. Checks HEAD commit, HEAD tree, and uncommitted changes.
  */
 export function pluginDrift(entry: PluginLockEntry): string | undefined {
+  if (pendingSwaps().some((swap) => swap.name === entry.name)) withPluginLock(() => {});
   const dir = pluginDir(entry.name);
   if (!existsSync(dir)) return "missing";
   if (!signersFor(entry.name).includes(entry.signer)) return "signer revoked";

@@ -10,12 +10,12 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { type PluginLockEntry, readLock, withLockFile, writeLock } from "../lock.js";
+import { type PluginLockEntry, writeLock } from "../lock.js";
 import { hookEvents } from "./capabilities.js";
 import { enabledRuleNames, unknownRuleWarnings } from "./enabled-rules.js";
 import { type PluginManifest, readManifest } from "./manifest.js";
 import { readPluginMcpServers } from "./mcp-launcher.js";
-import { pluginDir, type Staged, stage, swapPluginDir } from "./store.js";
+import { listPlugins, pluginDir, type Staged, stage, swapPluginDir, withPluginLock } from "./store.js";
 import { unknownPluginMessage } from "./update-guidance.js";
 
 export interface UpdatePlan {
@@ -85,7 +85,7 @@ function capabilityLines(oldM: PluginManifest, newM: PluginManifest): string[] {
 
 /** Stage `ref` for an installed plugin and describe what would change. */
 export function planUpdate(name: string, ref: string): UpdatePlan {
-  const plugins = readLock().plugins ?? [];
+  const plugins = listPlugins();
   const current = plugins.find((p) => p.name === name);
   if (!current) throw new Error(unknownPluginMessage(name, plugins));
   const staged = stage(current.source, ref);
@@ -161,8 +161,7 @@ export function applyUpdate(plan: UpdatePlan, options: UpdateOptions): PluginLoc
     if (plan.capabilitiesChanged && !options.capabilityApproved) {
       throw new Error("Update not applied: the capabilities changed and need your explicit approval at the terminal.");
     }
-    return withLockFile(() => {
-      const lock = readLock();
+    return withPluginLock((lock) => {
       const current = lock.plugins?.find((p) => p.name === plan.name);
       if (!current) throw new Error(unknownPluginMessage(plan.name, lock.plugins ?? []));
       if (current.commit !== plan.fromCommit) {

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("node:fs", () => ({
   existsSync: vi.fn(),
+  lstatSync: (path: string) => (mockExistsSync(path) ? {} : undefined),
   mkdirSync: vi.fn(),
   readdirSync: vi.fn(),
   readFileSync: vi.fn(),
@@ -301,7 +302,7 @@ You are a senior developer with custom edits.
     vi.spyOn(console, "warn").mockImplementation(() => {});
     mockLoadState.mockReturnValue(undefined);
 
-    await syncAgentDefs();
+    await expect(syncAgentDefs()).rejects.toThrow(/bad.md.*read access/);
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("bad.md"));
     expect(mockWriteIfChanged).toHaveBeenCalled();
   });

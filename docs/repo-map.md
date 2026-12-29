@@ -43,6 +43,9 @@ keeps the previous rollback point. It passes `snapshotHandled` to the runner or 
 same sync cannot replace its rollback point. Direct calls to the runner
 or update take their own snapshot.
 
+Agent sync skips pruning if a source folder or definition cannot be read.
+It reports the path and fails so the runner can show the recovery step.
+
 The global Agentfile still controls `skillsOff` and declared MCP servers
 under `--no-prune`. The runner disables removal of dropped entries separately.
 

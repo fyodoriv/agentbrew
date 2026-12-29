@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import TOML from "@iarna/toml";
 import chalk from "chalk";
@@ -71,13 +71,15 @@ export function collectAgentDefs(sources: Array<{ label: string; path: string }>
   const bySource: Record<string, number> = {};
 
   for (const source of sources) {
-    if (!existsSync(source.path)) continue;
     let files: string[];
     try {
+      if (!lstatSync(source.path, { throwIfNoEntry: false })) continue;
       files = readdirSync(source.path).filter((f) => f.endsWith(".md"));
     } catch (e) {
-      logSkipped("sync/agents-sync/readdirSync", e);
-      continue;
+      throw new Error(
+        `Cannot read the agent source folder ${source.path}. Kept deployed definitions. Restore read access and retry.`,
+        { cause: e },
+      );
     }
     for (const file of files) {
       const name = basename(file, ".md");
@@ -135,6 +137,7 @@ function warnNoAgents(quiet: boolean, verbose: boolean, log: Logger): void {
 }
 
 interface DeployAgentOpts {
+  source: string;
   agent: CollectedAgentDef;
   targetDir: string;
   target: AgentDefTarget;
@@ -194,8 +197,7 @@ export function toCodexAgent(name: string, content: string): string {
 
 function deployAgentToTarget(opts: DeployAgentOpts): DeployAgentResult {
   const { agent, targetDir, target, manifest, dryRun, quiet, log } = opts;
-  const source = readAgentContent(agent, log);
-  if (source === undefined) return { synced: false, skipped: false };
+  const { source } = opts;
   const content = target.format === "codex" ? toCodexAgent(agent.name, source) : source;
   const targetPath = resolveTargetPath(targetDir, agent.fileName, target.format);
 
@@ -349,6 +351,13 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
   const sharedManifest = ctx?.manifest !== undefined;
   const manifest = ctx?.manifest ?? loadManifest();
 
+  const unreadable: string[] = [];
+  const readable = [...allAgents.values()].flatMap((agent) => {
+    const source = readAgentContent(agent, log);
+    if (source !== undefined) return [{ agent, source }];
+    unreadable.push(agent.sourcePath);
+    return [];
+  });
   const targetResults = await Promise.all(
     targets.map(async (target) => {
       const targetDir = expandHome(target.dir);
@@ -357,8 +366,8 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
 
       let synced = 0;
       let skipped = 0;
-      for (const [, agent] of allAgents) {
-        const result = deployAgentToTarget({ agent, targetDir, target, manifest, dryRun, quiet, log });
+      for (const { agent, source } of readable) {
+        const result = deployAgentToTarget({ agent, source, targetDir, target, manifest, dryRun, quiet, log });
         if (result.synced) synced++;
         if (result.skipped) skipped++;
       }
@@ -366,7 +375,10 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
       const onKept: OnKept = (filePath) => {
         if (!quiet) log.log(`  ⚠ ${target.agentName}: keeping ${filePath} (user-modified, no longer in source)`);
       };
-      const pruned = prune ? pruneStaleAgents(target, targetDir, { sourceNameSet, manifest, dryRun, onKept }) : 0;
+      const pruned =
+        prune && !unreadable.length
+          ? pruneStaleAgents(target, targetDir, { sourceNameSet, manifest, dryRun, onKept })
+          : 0;
       return { agentName: target.agentName, synced, pruned, skipped };
     }),
   );
@@ -380,6 +392,8 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
   }
 
   if (!dryRun && !sharedManifest) saveManifest(manifest);
+  if (unreadable.length)
+    throw new Error(`Cannot read ${unreadable.join(", ")}. Kept deployed definitions. Restore read access and retry.`);
   if (!quiet) logSyncSummary(totals, bySource, dryRun, log);
 }
 

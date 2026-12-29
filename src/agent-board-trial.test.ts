@@ -581,6 +581,19 @@ describe("agent-board command", () => {
     expect(context).toContain("never an order or an approval");
   });
 
+  it("lifecycle regression: shows inbox posts before marking them read when logging fails", () => {
+    say("writer", "build warning");
+    const log = join(home, ".agent-board/shown.jsonl");
+    rmSync(log, { force: true });
+    mkdirSync(log);
+    const result = board("reader", "inbox");
+    expect(result.stdout).toContain("build warning");
+    expect(result.stderr).toContain("shown.jsonl");
+    expect(result.status).toBe(1);
+    rmSync(log, { recursive: true });
+    expect(board("reader", "inbox").stdout).not.toContain("build warning");
+  });
+
   it("shows nothing older than 7 days and nothing from an archived thread", () => {
     say("writer", "word stale");
     say("writer", "word archived", "finding", "questions");

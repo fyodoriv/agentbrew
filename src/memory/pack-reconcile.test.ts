@@ -21,6 +21,7 @@ import { readPackLedger } from "./pack-ledger.js";
 import {
   contentFingerprint,
   planPackReconcile,
+  reconcileAllInstalledPacks,
   reconcileInstalledPack,
   recordTags,
   uninstallPack,
@@ -201,6 +202,18 @@ describe("pack update that drops a record", () => {
 });
 
 describe("reconcileInstalledPack", () => {
+  it("lifecycle regression: refuses a different pack at the saved path", async () => {
+    const client = mockClient();
+    const original = { packId: "alpha", packPath: fixtureDir, records: {} };
+    ledgers.set("alpha", original);
+
+    await expect(reconcileAllInstalledPacks(client)).rejects.toThrow(/alpha/);
+
+    expect(client.tagMatch).not.toHaveBeenCalled();
+    expect(client.memoryStore).not.toHaveBeenCalled();
+    expect([...ledgers.values()]).toEqual([original]);
+  });
+
   it("stores all records on first install", async () => {
     const client = mockClient();
     const result = await reconcileInstalledPack(client, fixtureDir);

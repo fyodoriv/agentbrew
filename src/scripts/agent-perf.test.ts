@@ -4,6 +4,7 @@
 import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -764,6 +765,22 @@ describe.skipIf(!hasJq)("perf-record step keys (privacy)", () => {
     tool_name: "Bash",
     tool_input: { command },
     duration_ms: 7,
+  });
+
+  it("lifecycle regression: expires only old session caches on the first monthly write", () => {
+    const cache = join(base, "hook-state", "agentbrew", "perf", ".cache");
+    mkdirSync(cache, { recursive: true });
+    const stale = join(cache, "statusline-stale.json");
+    const other = join(cache, "other.json");
+    const fresh = join(cache, "statusline-fresh.json");
+    for (const file of [stale, other, fresh]) writeFileSync(file, "{}");
+    for (const file of [stale, other]) utimesSync(file, 1, 1);
+
+    record(bash("pwd"));
+
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(other)).toBe(true);
+    expect(existsSync(fresh)).toBe(true);
   });
 
   it.each([

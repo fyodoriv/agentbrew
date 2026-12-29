@@ -19,11 +19,11 @@ installed catalog skill.
 
 ```bash
 # Count skill name occurrences across sources
-cut -f2 /tmp/companion-skill-inventory.tsv \
+cut -f2 /tmp/companion-skill-curate/inventory.tsv \
   | sort | uniq -c | awk '$1 > 1 {print}' \
   > /tmp/companion-skill-name-dupes.txt
 
-cat /tmp/companion-skill-name-dupes.txt | head -20
+head -20 /tmp/companion-skill-name-dupes.txt
 ```
 
 For each duplicated name, read both `SKILL.md` files and confirm

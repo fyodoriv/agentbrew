@@ -63,25 +63,16 @@ interface SourceSkillFilter {
  *  Uses `statSync` (follows symlinks) so source layouts like
  *  trailofbits/skills — where `.codex/skills/<name>` is a relative symlink
  *  into `plugins/<plugin>/skills/<name>` — are recognized as skill entries.
- *  Broken symlinks throw from `statSync` and fall through to the catch. */
+ *  Missing link targets do not count as skills. */
 function isSkillEntry(entryPath: string): boolean {
-  try {
-    return statSync(entryPath).isDirectory() && existsSync(join(entryPath, "SKILL.md"));
-  } catch (e) {
-    logSkipped("sync/skills-sync/isSkillEntry", e);
-    return false;
-  }
+  return (
+    !!statSync(entryPath, { throwIfNoEntry: false })?.isDirectory() &&
+    !!statSync(join(entryPath, "SKILL.md"), { throwIfNoEntry: false })
+  );
 }
 
-/** Read directory entries safely — returns [] on any error (missing dir, permission denied, etc.).
- *  Carve-out: shared (used by the deep-scan fallback in {@link scanSkillDirs}). */
-function readDirEntriesSafe(dir: string): { isDirectory(): boolean; name: string }[] {
-  try {
-    return readdirSync(dir, { withFileTypes: true }) ?? [];
-  } catch (e) {
-    logSkipped("sync/skills-sync/readDirEntriesSafe", e);
-    return [];
-  }
+function skillReadError(path: string, cause: unknown): Error {
+  return new Error(`Cannot read skill source ${path}. Kept deployed skills. Restore read access and retry.`, { cause });
 }
 
 /** Carve-out: shared (per-entry filter for {@link deepScanSkillDirs}; isolating
@@ -106,12 +97,12 @@ function deepScanSkillDirs(rootPath: string, maxDepth = 6): string[] {
 
   for (let current = queue.shift(); current; current = queue.shift()) {
     if (current.depth > maxDepth) continue;
-    for (const entry of readDirEntriesSafe(current.dir)) {
+    for (const entry of readdirSync(current.dir, { withFileTypes: true })) {
       if (!isScanCandidate(entry)) continue;
       const entryPath = join(current.dir, entry.name);
       // Skip before the name is recorded, so a fixture never hides a real skill.
       if (isOwnTestFixture(entryPath)) continue;
-      if (existsSync(join(entryPath, "SKILL.md")) && !seenNames.has(entry.name)) {
+      if (statSync(join(entryPath, "SKILL.md"), { throwIfNoEntry: false }) && !seenNames.has(entry.name)) {
         seenNames.add(entry.name);
         results.push(entryPath);
       }
@@ -129,13 +120,13 @@ function deepScanSkillDirs(rootPath: string, maxDepth = 6): string[] {
  *  fallback exists in `catalog/index-source.ts` `scanDirectoryForSkills`; both code
  *  paths agree on which directories count as a skill. */
 export function scanSkillDirs(sourcePath: string): string[] {
-  if (!existsSync(sourcePath)) return [];
-  const dirs = [sourcePath];
-  const skillsSubdir = join(sourcePath, "skills");
-  if (existsSync(skillsSubdir)) dirs.push(skillsSubdir);
   const seen = new Set<string>();
   const results: string[] = [];
   try {
+    if (!lstatSync(sourcePath, { throwIfNoEntry: false })) return [];
+    const dirs = [sourcePath];
+    const skillsSubdir = join(sourcePath, "skills");
+    if (lstatSync(skillsSubdir, { throwIfNoEntry: false })) dirs.push(skillsSubdir);
     for (const dir of dirs) {
       for (const entry of readdirSync(dir)) {
         if (seen.has(entry)) continue;
@@ -146,41 +137,32 @@ export function scanSkillDirs(sourcePath: string): string[] {
         }
       }
     }
+    // Deep-scan fallback: only when standard locations found nothing. This avoids
+    // double-discovering skills for repos with the standard root/skills layout
+    // while still finding skills in repos like team-skills (nested under teams/).
+    if (results.length === 0) return deepScanSkillDirs(sourcePath);
+    return results.filter((dir) => !isOwnTestFixture(dir));
   } catch (e) {
-    logSkipped("sync/skills-sync/scanSkillDirs/readdir", e);
+    throw skillReadError(sourcePath, e);
   }
-  // Deep-scan fallback: only when standard locations found nothing. This avoids
-  // double-discovering skills for repos with the standard root/skills layout
-  // while still finding skills in repos like team-skills (nested under teams/).
-  if (results.length === 0) return deepScanSkillDirs(sourcePath);
-  return results.filter((dir) => !isOwnTestFixture(dir));
 }
 
 /** Carve-out: shared (legacy `format: tasks-md` source layout — read by every
  *  carve-out's deploy phase regardless of which agent owns the source dir). */
 export function scanTasksMdSkills(commandsDir: string): string[] {
-  if (!existsSync(commandsDir)) return [];
   const skills: string[] = [];
   try {
+    if (!lstatSync(commandsDir, { throwIfNoEntry: false })) return [];
     for (const agentDir of readdirSync(commandsDir)) {
       const skillsPath = join(commandsDir, agentDir, "skills");
       if (!existsSync(skillsPath)) continue;
       for (const skill of readdirSync(skillsPath)) {
         const skillPath = join(skillsPath, skill);
-        try {
-          // statSync follows symlinks — matches the trailofbits fix in isSkillEntry.
-          if (statSync(skillPath).isDirectory()) {
-            skills.push(skillPath);
-          }
-        } catch (e) {
-          logSkipped("sync/skills-sync/push", e);
-          // skip unreadable
-        }
+        if (statSync(skillPath, { throwIfNoEntry: false })?.isDirectory()) skills.push(skillPath);
       }
     }
   } catch (e) {
-    logSkipped("sync/skills-sync/scanTasksMdSkills/readdir", e);
-    // commands dir not readable
+    throw skillReadError(commandsDir, e);
   }
   return skills;
 }

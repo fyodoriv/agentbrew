@@ -171,6 +171,26 @@ describe("syncSkills", () => {
     expect(warnings).toEqual([[expect.stringMatching(/Review.*minsky.*lower/)]]);
   });
 
+  it("#3202 keeps a recorded skill link after a failed source scan", async () => {
+    const root = join(testDir, "source");
+    const source = join(root, "review");
+    const target = join(claudeSkillsDir, "review");
+    mkdirSync(claudeSkillsDir, { recursive: true });
+    symlinkSync(source, target);
+    writeFileSync(root, "Not a directory");
+    mockLoadState.mockReturnValue({
+      agents: [],
+      catalogVersion: "fixture",
+      skillSourceDirs: [{ label: "fixture", path: root }],
+    });
+    const manifest = { hashes: {}, localSkillLinks: { [target]: source } };
+
+    const error = await syncSkills({ quiet: true, prune: true }, { manifest }).catch(String);
+    expect.soft(error).toMatch(/skill source.*read access.*retry/i);
+    expect(readlinkSync(target)).toBe(source);
+    expect(manifest.localSkillLinks[target]).toBe(source);
+  });
+
   it("keeps a missing skipped-source link and installed copy while deploying healthy skills", async () => {
     const checkout = join(testDir, "retained");
     const source = join(checkout, "skills", "debug");

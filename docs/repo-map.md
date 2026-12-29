@@ -303,6 +303,7 @@ Skills are collected from installed source selections plus opt-in `skillSourceDi
 Sync compares skill names without regard to case. The first-ranked source
 keeps its spelling, and sync reports a warning for each case-only clash.
 
+A failed skill source scan stops sync before it can retire recorded links.
 Skill sync counts failed links and target directory setup failures. The sync
 runner records one error for the skills module after it attempts all targets.
 

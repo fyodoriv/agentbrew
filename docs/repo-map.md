@@ -44,6 +44,10 @@ same sync cannot replace its rollback point. Direct calls to the runner
 or update take their own snapshot. If saving it fails, sync stops before deployment.
 A preview or a first install with no existing configs needs no snapshot.
 
+Agent and Codex command skill pruning requires a readable file that matches
+the deployed hash. A read error stops that prune and names the file. Normal
+updates can still refresh an unreadable file that agentbrew owns.
+
 The global Agentfile still controls `skillsOff` and declared MCP servers
 under `--no-prune`. The runner disables removal of dropped entries separately.
 

@@ -69,14 +69,14 @@ function isSymlinkOrWrongType(path: string, directory: boolean): boolean {
   return stat.isSymbolicLink() || (directory ? !stat.isDirectory() : !stat.isFile());
 }
 
-function protectedBridge(root: string, manifest: Manifest): boolean {
+function protectedBridge(root: string, manifest: Manifest, action: "update" | "prune"): boolean {
   if (isSymlinkOrWrongType(root, true)) return true;
   for (const directory of ["references", "agents"]) {
     if (isSymlinkOrWrongType(join(root, directory), true)) return true;
   }
   for (const leaf of LEAVES) {
     const path = join(root, leaf);
-    if (isSymlinkOrWrongType(path, false) || isUserModified(path, manifest)) return true;
+    if (isSymlinkOrWrongType(path, false) || isUserModified(path, manifest, action)) return true;
   }
   return existsSync(root) && !LEAVES.some((leaf) => manifest.hashes[join(root, leaf)] !== undefined);
 }
@@ -115,8 +115,8 @@ function fileMatches(path: string, expected: string): boolean {
   }
 }
 
-function canChangeBridge(root: string, options: CommandSkillSyncOptions): boolean {
-  if (!protectedBridge(root, options.manifest)) return true;
+function canChangeBridge(root: string, options: CommandSkillSyncOptions, action: "update" | "prune"): boolean {
+  if (!protectedBridge(root, options.manifest, action)) return true;
   options.log.warn(`Codex command skill kept: ${root} contains untracked or edited files.`);
   return false;
 }
@@ -127,7 +127,7 @@ function deployBridge(
   options: CommandSkillSyncOptions,
 ): CommandSkillChanges {
   const root = join(skillsDir, codexCommandSkillName(source.filename));
-  if (!canChangeBridge(root, options)) return { ...emptyChanges(), keptSkills: 1 };
+  if (!canChangeBridge(root, options, "update")) return { ...emptyChanges(), keptSkills: 1 };
   const result = emptyChanges();
   for (const [leaf, content] of codexCommandSkillFiles(source)) {
     const path = join(root, leaf);
@@ -138,7 +138,7 @@ function deployBridge(
 }
 
 function pruneBridge(root: string, options: CommandSkillSyncOptions): CommandSkillChanges {
-  if (!canChangeBridge(root, options)) return { ...emptyChanges(), keptSkills: 1 };
+  if (!canChangeBridge(root, options, "prune")) return { ...emptyChanges(), keptSkills: 1 };
   const result = emptyChanges();
   for (const leaf of LEAVES) {
     const path = join(root, leaf);

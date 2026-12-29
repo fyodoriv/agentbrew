@@ -3481,3 +3481,30 @@ it("old update stops before deployment if a previous snapshot cannot be refreshe
     unlinkSync(config);
   }
 });
+
+it("old update keeps an unreadable deployed agent when its source disappears", async () => {
+  const source = join(TEST_HOME, "team-agents");
+  mkdirSync(source, { recursive: true });
+  writeFileSync(join(source, "review.md"), "# Review");
+  mkdirSync(join(TEST_HOME, ".claude", "skills"), { recursive: true });
+  saveState(makeState({ agentSourceDirs: [{ label: "team", path: source }] }));
+  await syncAgentDefs({ quiet: true });
+  const target = join(TEST_HOME, ".claude", "agents", "review.md");
+  expect(existsSync(target)).toBe(true);
+  writeFileSync(target, "# local edit");
+  unlinkSync(join(source, "review.md"));
+  const log = captureLog();
+  chmodSync(target, 0o200);
+  try {
+    const modules = buildSyncModules({ verbose: true, prune: true }).filter(({ name }) => name === "agents");
+    await runSyncParallel(modules, { syncModules: ["agents"], snapshotHandled: true });
+    expect(existsSync(target)).toBe(true);
+    expect(process.exitCode).toBe(1);
+    expect(log.calls()).toMatch(/review\.md.*Cannot verify that it is unchanged/);
+    chmodSync(target, 0o600);
+    expect(readFileSync(target, "utf-8")).toBe("# local edit");
+  } finally {
+    log.reset();
+    process.exitCode = undefined;
+  }
+});

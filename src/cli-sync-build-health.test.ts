@@ -117,8 +117,8 @@ describe("native selection publication gate", () => {
     expect(writeRedactPatterns).toHaveBeenCalledTimes(dryRun ? 0 : 1);
     expect(snapshotAgentConfigs).toHaveBeenCalledTimes(dryRun ? 0 : 1);
     if (!dryRun) {
-      expect(snapshotAgentConfigs).toHaveBeenCalledBefore(prepareWorkspaceAgentfile);
-      expect(snapshotAgentConfigs).toHaveBeenCalledBefore(writeRedactPatterns);
+      expect(snapshotAgentConfigs).toHaveBeenCalledBefore(vi.mocked(prepareWorkspaceAgentfile));
+      expect(snapshotAgentConfigs).toHaveBeenCalledBefore(vi.mocked(writeRedactPatterns));
       expect(vi.mocked(runSyncParallel).mock.calls[0]?.[1]?.snapshotHandled).toBe(true);
     }
     expect(emitClaudeNative).toHaveBeenCalledTimes(publish ? 1 : 0);

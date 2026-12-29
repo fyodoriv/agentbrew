@@ -125,6 +125,28 @@ it("removes a server once when the project drops its last declaration", () => {
   });
 });
 
+it.each(["global", "empty folder"])("forgets a deleted project when syncing a %s", (location) => {
+  withMcpState((project, machine) => {
+    applyMcp(project, "example");
+    rmSync(project, { recursive: true });
+    if (location === "global") expect(applyMcp(machine, undefined, true)?.serversRemoved).toEqual(["example"]);
+    else applyAgentfile(machine, { quiet: true });
+    expect(stateModuleDiskIO.read()?.mcpServers).toEqual([]);
+  });
+});
+
+it("releases a deleted project Agentfile only when syncing its folder", () => {
+  withMcpState((project, machine) => {
+    applyMcp(project, "example");
+    rmSync(join(project, "Agentfile.yaml"));
+    expect(applyMcp(machine, undefined, true)?.serversRemoved).toEqual([]);
+    applyAgentfile(project, { quiet: true, scopeAgentfileContent: true, syncModules: ["hooks"] });
+    expect(stateModuleDiskIO.read()?.mcpServers).toHaveLength(1);
+    applyAgentfile(project, { quiet: true });
+    expect(stateModuleDiskIO.read()?.mcpServers).toEqual([]);
+  });
+});
+
 it("keeps separate directory registrations from different Agentfiles", () => {
   const dir = { label: "tools", path: "/tools", origin: "agentfile" };
   stateModuleDiskIO.write(defaultState());

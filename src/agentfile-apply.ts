@@ -180,23 +180,19 @@ function claimServer(saved: McpServer, incoming: McpServer, file: string): boole
 function releaseMcpOwners(
   servers: McpServer[],
   state: AgentBrewState,
-  {
-    file,
-    authoritative,
-    release,
-    wanted,
-  }: { file: string; authoritative: boolean; release: boolean; wanted: Set<string> },
+  folder: string,
+  declaration?: { file: string; authoritative: boolean; wanted: Set<string> },
 ) {
   const removed: string[] = [];
   let changed = false;
-  if (!release) return { kept: servers, removed, changed };
+  const wanted = declaration?.wanted ?? new Set<string>();
   if (state.memory?.enabled) wanted.add(MEMORY_MANAGED_SERVER_NAME);
   const kept = servers.filter((server) => {
     if (wanted.has(server.name) || server.source === "discovered") return true;
     const owners = agentfileOwners(server);
-    if (!owners && !authoritative) return true;
+    if (!owners && !declaration?.authoritative) return true;
     if (owners) {
-      const remaining = owners.filter((owner) => owner !== file && isLiveOwner(owner, dirname(file)));
+      const remaining = owners.filter((owner) => owner !== declaration?.file && isLiveOwner(owner, folder));
       if (remaining.length === owners.length) return true;
       changed = true;
       if (remaining.length) {
@@ -259,7 +255,9 @@ function mergeAgentfileMcp(
   const unknown = unresolvedNames(manifest, resolvedServers);
   if (authoritative) warnKeptUnknown(stateServers.filter((s) => unknown.has(s.name)));
   const wanted = new Set([...unknown, ...resolvedServers.map((s) => s.name)]);
-  const result = releaseMcpOwners(stateServers, state, { file, authoritative, release, wanted });
+  const result = release
+    ? releaseMcpOwners(stateServers, state, dirname(file), { file, authoritative, wanted })
+    : { kept: stateServers, removed: [], changed: false };
   if (added.length || result.removed.length) state.mcpServers = result.kept;
   return { added, updated, removed: result.removed, ownersChanged: ownersChanged || result.changed, declined };
 }
@@ -718,13 +716,20 @@ function appliedOwnerFile(directoryOrPath: string, options: ApplyAgentfileOption
   return agentfileOwner(base ? join(base, basename(directoryOrPath)) : directoryOrPath);
 }
 
+function releaseDeletedMcpOwners(state: AgentBrewState, directory: string, options?: ApplyAgentfileOptions): boolean {
+  if (!state.mcpServers?.length || !preparesAgentfileContent(options, "mcp")) return false;
+  const result = releaseMcpOwners(state.mcpServers, state, directory);
+  if (result.removed.length) state.mcpServers = result.kept;
+  return result.changed;
+}
+
 /** Exclusions apply to every sync module, even when hooks are outside the selection. */
 function releaseDeletedOwners(directory: string, options: ApplyAgentfileOptions | undefined): void {
   if (options?.pruneOwnedDirs === false || (options?.dryRun && !options.stateOverride)) return;
   const state = options?.stateOverride ?? loadState();
   if (!state) return;
   const deleted = (owner: string) => isDeletedAgentfile(owner, directory);
-  let changed = false;
+  let changed = releaseDeletedMcpOwners(state, directory, options);
   for (const agent of state.agents ?? []) {
     const owners = agent.excludedByAgentfiles ?? [];
     const remaining = owners.filter((owner) => isLiveOwner(owner, directory));

@@ -28,7 +28,7 @@ describe("syncAgentBoard", () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
-    for (const path of [".claude", ".local", ".config/agentbrew", ".agent-board"]) {
+    for (const path of [".claude", ".codex", ".local", ".config/agentbrew", ".agent-board"]) {
       rmSync(file(path), { recursive: true, force: true });
     }
   });

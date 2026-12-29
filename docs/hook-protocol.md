@@ -22,6 +22,11 @@ to exercise the dotfiles hook in a scratch repository.
 
 ### Machine hook overlay
 
+If a script fails to deploy, sync keeps its installed copy and warns.
+If an enabled hook has no installed script, sync skips its registration,
+continues with the other hooks and exits with an error. Restore the source
+script and rerun `agentbrew sync --only hooks`.
+
 If another gate runs a check, put its ID in `deploy_only` in the overlay.
 Replace `sample` with an ID from the canonical manifest or an overlay hook.
 

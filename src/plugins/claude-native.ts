@@ -61,12 +61,15 @@ function emitHooks(plugin: ActivePlugin, root: string): void {
 }
 
 /** Launchers for the plugin's MCP servers, named in `.mcp.json` (no secret values). */
-function emitMcp(plugin: ActivePlugin, root: string): void {
+function emitMcp(plugin: ActivePlugin, root: string, hadMcp: boolean): void {
   const servers = readPluginMcpServers(plugin.dir, plugin.manifest);
   if (servers.length === 0) return;
   const mcpServers: Record<string, { command: string; args: string[] }> = {};
-  for (const server of servers)
+  for (const server of servers) {
+    const missing = hadMcp && !existsSync(launcherPath(plugin.entry.name, server.name));
     mcpServers[server.name] = { command: renderLauncher(plugin.entry.name, server), args: [] };
+    if (missing) console.log(`Restored the ${server.name} launcher.`);
+  }
   writeJson(join(root, ".mcp.json"), { mcpServers });
 }
 
@@ -81,10 +84,11 @@ function emitPlugin(plugin: ActivePlugin): { name: string; source: string; versi
   const entry = nativePluginEntry(plugin);
   const { source, ...envelope } = entry;
   const root = join(marketplaceDir(), source);
+  const hadMcp = existsSync(join(root, ".mcp.json"));
   rmSync(root, { recursive: true, force: true });
   writeJson(join(root, ".claude-plugin", "plugin.json"), envelope);
   emitHooks(plugin, root);
-  emitMcp(plugin, root);
+  emitMcp(plugin, root, hadMcp);
   return entry;
 }
 

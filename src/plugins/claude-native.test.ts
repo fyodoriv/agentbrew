@@ -1153,6 +1153,7 @@ describe("scoped native facet publication", () => {
     expect(update).toHaveBeenCalled();
     expect(existsSync(launcher)).toBe(true);
     expect(readFileSync(launcher)).toEqual(original);
+    expect(console.log).toHaveBeenCalledWith("Restored the fixture-server launcher.");
   });
 
   it("keeps both sync routes out of an interrupted publication", async () => {

@@ -19,4 +19,4 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm ci
-      - run: npx vitest run src/install-script.test.ts src/sync/board-sync.test.ts src/hooks/deploy-only.test.ts src/plugins/claude-native.test.ts -t 'quoted YAML key|skips excluded Codex|missing overlay script|missing launcher after'
+      - run: npx vitest run src/install-script.test.ts src/sync/board-sync.test.ts src/hooks/deploy-only.test.ts src/plugins/claude-native.test.ts src/sync/hooks-sync.test.ts src/cli-sync-pull.test.ts

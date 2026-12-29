@@ -2,6 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "nod
 import { dirname, isAbsolute, join } from "node:path";
 import { sync as writeFileSync } from "write-file-atomic";
 import { liveStateHooks } from "../agentfile-hooks.js";
+import { undetectedAgentNames } from "../agents.js";
 import { keepsClaudePermissions } from "../core/claude-permissions.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
@@ -13,7 +14,7 @@ import { findAgentbrewRepoRoot } from "../core/repo-root.js";
 import { defaultDeployDir, deployHookScripts, resolveHookScriptSource } from "../hooks/deploy.js";
 import { dispatcherEnabled, withDispatcher } from "../hooks/dispatch.js";
 import { loadManagedHooksFromManifest } from "../hooks/manifest.js";
-import { withNativeEntryPoint } from "../hooks/native-entry.js";
+import { deployedScriptCommand, withNativeEntryPoint } from "../hooks/native-entry.js";
 import { nativePinWarning } from "../hooks/native-pins.js";
 import { defaultSourceRepoCandidates, staleRuntimeWarning } from "../hooks/stale-runtime.js";
 import type { Manifest } from "../manifest.js";
@@ -803,7 +804,7 @@ function syncClaudeSandboxSockets(targets: HooksTarget[], sctx: SyncHooksContext
 function syncBoardSandboxFolder(targets: HooksTarget[], sctx: SyncHooksContext): number {
   const claude = targets.find((target) => target.agentName === "claude-code" && target.format === "claude-settings");
   const results = syncBoardSandbox({
-    targets: boardSandboxTargets(claude ? resolveHooksFilePath(claude) : undefined),
+    targets: boardSandboxTargets(claude ? resolveHooksFilePath(claude) : undefined, undetectedAgentNames(sctx.state)),
     manifest: sctx.manifest,
     dryRun: sctx.dryRun,
   });
@@ -860,7 +861,9 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
   }
 
   const targets = getHooksTargets(state.agents);
+  const configErrors: ConfigError[] = [];
   const manifestHooks = await loadAndDeployManifestHooks(repoRoot, deployDir, {
+    configErrors,
     dryRun,
     verbose,
     log,
@@ -880,7 +883,7 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
     log,
     manifest,
     sharedManifest: ctx?.manifest !== undefined,
-    configErrors: [],
+    configErrors,
     claudeSettingsFailed: false,
   };
 
@@ -981,6 +984,7 @@ function logOrphanScripts(orphans: string[], deployDir: string, log: Logger): vo
 }
 
 interface DeployManifestHooksOptions {
+  configErrors: ConfigError[];
   dryRun: boolean;
   verbose: boolean;
   log: Logger;
@@ -1030,13 +1034,35 @@ async function loadAndDeployManifestHooks(
     if (verbose && deployResult.deployed > 0) {
       log.log(`Deployed ${deployResult.deployed} hook script(s) to ${deployDir}`);
     }
-    if (deployResult.errors.length > 0) {
-      for (const err of deployResult.errors) {
-        log.warn(`hook deploy ${err.id}: ${err.error}`);
-      }
-    }
+    if (deployResult.errors.length) return availableHooks(managed, deployDir, deployResult.errors, opts);
   }
   return managed;
+}
+
+function availableHooks(
+  managed: ManagedHook[],
+  deployDir: string,
+  errors: ReturnType<typeof deployHookScripts>["errors"],
+  opts: DeployManifestHooksOptions,
+): ManagedHook[] {
+  const missing = new Set<string>();
+  for (const { id, error } of errors) {
+    const command = deployedScriptCommand(deployDir, id);
+    if (!managed.some((hook) => hook.command === command)) continue;
+    const path = join(deployDir, `${id}.sh`);
+    if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) {
+      opts.log.warn(`Keeping the installed ${id}.sh. Fix the source and rerun agentbrew sync --only hooks.`);
+      continue;
+    }
+    missing.add(command);
+    opts.configErrors.push(
+      new ConfigError(
+        path,
+        `script missing (${error}). No hook registered. Restore the script and rerun agentbrew sync --only hooks.`,
+      ),
+    );
+  }
+  return managed.filter((hook) => !missing.has(hook.command ?? ""));
 }
 
 /** Identity of one hook: its event:matcher group plus its command (or prompt). */

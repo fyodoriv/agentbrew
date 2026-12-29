@@ -626,12 +626,19 @@ cmd_run() {
   # With no flag there is no answer: a saved one stays, and the first install saves on.
   local repair_answer=on saved_repair=""
   [ "$auto_repair" != 0 ] || repair_answer=off
-  [ -n "$auto_repair" ] ||
-    saved_repair="$(sed -n 's/^autoRepair: *//p' "$HOME/.config/agentbrew/state.yaml" 2>/dev/null | tr -d "\"'")"
+  if [ -z "$auto_repair" ]; then
+    saved_repair="$(AGENTBREW_NO_AUTO_INIT=1 "$AGENTBREW_CMD" config --json | node -e '
+      const { settings } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+      const row = settings.find(item => item.key === "autoRepair");
+      if (!row || !["on", "off"].includes(row.value)) process.exit(1);
+      if (row.source === "state.yaml") console.log(row.value);
+    ')" || critical "reading autoRepair (check agentbrew config --json and retry)"
+  fi
   if [ -n "$saved_repair" ]; then
     say "  - Background repair: your saved answer ($saved_repair) stays. Change it: --auto-repair or --no-auto-repair"
   else
-    "$AGENTBREW_CMD" config set autoRepair "$repair_answer" || say "  ! Could not save it; run: agentbrew config set autoRepair $repair_answer"
+    "$AGENTBREW_CMD" config set autoRepair "$repair_answer" ||
+      critical "saving autoRepair (run agentbrew config set autoRepair $repair_answer and retry)"
   fi
   AGENTBREW_NO_AUTO_INIT=1 "$AGENTBREW_CMD" init ${init_args[@]+"${init_args[@]}"} || critical "agent setup (agentbrew init)"
 

@@ -1,6 +1,8 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { catalogToMarkdown } from "./browse.js";
 import { findSkillDirInCache, parseFrontmatter, scanDirectoryForSkills } from "./index-source.js";
 
 // A fixed cohort lets unrelated skills join the catalog without using its budget.
@@ -114,6 +116,28 @@ describe("S29 skill descriptions", () => {
   ])("reads both paragraphs of a %s description without the next field", (style, expected) => {
     const text = `---\ndescription: ${style}\n  first\n  line\n\n  second\nrecommended: true\n---`;
     expect(parseFrontmatter(text)).toEqual({ description: expected, recommended: true });
+  });
+
+  it("renders a two-paragraph skill as one table row from either catalog layout", () => {
+    const root = mkdtempSync(join(tmpdir(), "catalog-row-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const folder = join(root, "demo");
+    mkdirSync(folder);
+    const text = "---\nname: demo\ndescription: |-\n  First   paragraph.\n\n  Second paragraph.\n---\n";
+    writeFileSync(join(folder, "SKILL.md"), text);
+    expect(parseFrontmatter(text).description).toBe("First   paragraph.\n\nSecond paragraph.");
+    for (const path of [root, folder]) {
+      const skills = scanDirectoryForSkills(path).map(({ name, description }) => ({
+        name,
+        description,
+        category: "custom",
+        source: "fixture",
+        recommended: false,
+        installed: false,
+      }));
+      const table = catalogToMarkdown({ skills, mcpServers: [], rules: [], cliTools: [] });
+      expect(table.split("\n")).toContain("| demo | First paragraph. Second paragraph. | custom |  |  |");
+    }
   });
 
   it("names the tools and contribution guide that trigger upstream reports", () => {

@@ -183,7 +183,7 @@ function scanSkillsInDir(dirPath: string): SourceItem[] {
       const { name, description, recommended } = parseFrontmatter(content);
       items.push({
         name: name ?? entry.name,
-        description: description ?? "",
+        description: description?.replace(/\s+/g, " ") ?? "",
         type: "skill",
         ...(recommended ? { recommended } : {}),
       });
@@ -217,7 +217,7 @@ function parseSkillFromFile(filePath: string, fallbackName: string): SourceItem 
     const { name, description, recommended } = parseFrontmatter(content);
     return {
       name: name ?? fallbackName,
-      description: description ?? "",
+      description: description?.replace(/\s+/g, " ") ?? "",
       type: "skill",
       ...(recommended ? { recommended } : {}),
     };

@@ -1,7 +1,7 @@
 ---
 name: review-pr
 description: >
-  "review PR 123", "review this pull request", "re-review", "/review-pr", "why is this PR red". Verify PR findings. Ask before posting. Don't use for feedback on your PR (receiving-code-review if installed).
+  "review PR 123", "review this pull request", "re-review", "/review-pr", "why is this PR red". Verify findings. Get approval to post. Don't use for your own pre-merge review or feedback on your PR (receiving-code-review if installed).
 argument-hint: "<PR URL or number> [owner/repo]"
 ---
 

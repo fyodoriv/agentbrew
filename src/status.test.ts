@@ -871,6 +871,38 @@ describe("status with skillsOff", () => {
     expect(verbose.split("Skills (").at(-1)?.split("Off (")[0]).not.toContain("(none)");
   });
 
+  it("keeps failed source paths and the library count when project skills are unreadable", async () => {
+    arrange();
+    const local = join(process.cwd(), ".agentbrew", "skills");
+    mockGetSkillSources.mockReturnValue([
+      {
+        label: "fixture",
+        path: "/source",
+        scanner: (_, report) => {
+          for (const path of ["/source/first", "/source/second"]) {
+            report?.(new Error("read failed", { cause: { path } }));
+          }
+          return ["/source/visible"];
+        },
+      },
+    ]);
+    mockExistsSync.mockImplementation((path) => path === local);
+    mockReaddirSync.mockImplementation((path) => {
+      if (path === local) throw Object.assign(new Error("private detail"), { code: "EACCES" });
+      return [];
+    });
+    try {
+      const text = await output({ verbose: false });
+      expect(text).toContain("1 in library across 1 sources (partial)");
+      for (const path of [local, "/source/first", "/source/second"]) expect(text).toContain(path);
+      expect(text).not.toContain("private detail");
+    } finally {
+      mockReaddirSync.mockReturnValue([]);
+      mockExistsSync.mockReturnValue(false);
+      mockGetSkillSources.mockReturnValue([]);
+    }
+  });
+
   it("counts both paragraphs when only the second pushes the list over budget", async () => {
     arrange();
     mockReadFileSync.mockImplementation((path) =>

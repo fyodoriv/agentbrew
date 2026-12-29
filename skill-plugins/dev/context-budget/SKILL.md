@@ -1,10 +1,12 @@
 ---
 name: context-budget
 description: >
-  "context budget", "token audit", "measure context", "why is context full". Measure tokens before trims. For speed use perf-review.
+  "context budget", "token audit", "measure context", "why is context full". Measure before claiming a trim or token task.
 ---
 
 # context-budget
+
+For speed questions, use `perf-review` if installed.
 
 Automated measurement for **static config** (agentbrew lint, projected deployed rules) and **optional runtime** (ccusage, openusage, session-report if installed). There is **no API** for an IDE context meter; cite `latest.json` instead of guessing.
 

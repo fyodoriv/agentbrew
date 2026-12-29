@@ -299,8 +299,6 @@ function collectCommandsInfo(): StatusData["commands"] {
  *   - `unique` — distinct skill names available across sources.
  *   - `sources` — number of sources that contributed at least one unique
  *     skill (matches the count of entries in sync's per-source breakdown).
- *   - `localCount` — project-local skills under `.agentbrew/skills/`,
- *     surfaced as a `+ N local` suffix.
  *
  * Two definitions are deliberately NOT exposed here because they cause the
  * 152-vs-125 / 9-vs-8 confusion the user reported:
@@ -318,17 +316,9 @@ function countDeployedSkills() {
     const { skills, bySource } = collectSkills(scannedSources);
     const unique = skills.size;
     const sources = Object.keys(bySource).length;
-    // Count project-local skills from .agentbrew/skills/
-    let localCount = 0;
-    const projectSkillsDir = join(process.cwd(), ".agentbrew", "skills");
-    if (existsSync(projectSkillsDir)) {
-      const entries = readdirSync(projectSkillsDir, { withFileTypes: true });
-      localCount = entries.filter((e) => e.isDirectory()).length;
-    }
     return {
       unique,
       sources,
-      localCount,
       skillDescriptionBudget,
       skillInventoryStatus,
     };
@@ -338,7 +328,6 @@ function countDeployedSkills() {
       skillDescriptionBudget: failedBudget(["skill sources"]),
       unique: 0,
       sources: 0,
-      localCount: 0,
       skillInventoryStatus: "unavailable" as const,
     };
   }
@@ -1019,15 +1008,24 @@ function printMcpReadiness(): void {
   );
 }
 
+function projectSkillSuffix(): string {
+  const dir = join(process.cwd(), ".agentbrew", "skills");
+  try {
+    const count = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).length;
+    return count > 0 ? `, ${count} local` : "";
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    return `, local count unavailable. Cannot read ${dir}. Check read access and rerun agentbrew status.`;
+  }
+}
+
 function printCompactSkills(): void {
   const {
     unique: uniqueSkills,
     sources: sourceCount,
-    localCount,
     skillInventoryStatus,
     skillDescriptionBudget,
   } = countDeployedSkills();
-  const localSuffix = localCount > 0 ? `, ${localCount} local` : "";
   // "in library" (not "deployed from") because this counts unique skill names
   // across sources, not symlinks placed in agent dirs. The per-agent deploy
   // counts are surfaced by `agentbrew sync`'s summary line — this same number
@@ -1038,7 +1036,7 @@ function printCompactSkills(): void {
       ? "unavailable"
       : `${chalk.green(String(uniqueSkills))} in library across ${sourceCount} sources${skillInventoryStatus === "partial" ? " (partial)" : ""}`;
   const pluginSuffix = skillDescriptionBudget.pluginSkillsExcluded ? ", plugin skills not counted" : "";
-  console.log(`  Skills:       ${count}${localSuffix}${pluginSuffix}`);
+  console.log(`  Skills:       ${count}${pluginSuffix}${projectSkillSuffix()}`);
 
   printDescriptionBudget(skillDescriptionBudget);
 }

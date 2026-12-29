@@ -350,9 +350,16 @@ describe("update", () => {
     mockExecFileSync.mockImplementation(() => {
       throw new Error("spawn failed: permission denied");
     });
-    await update();
-    const logCalls = [...vi.mocked(console.log).mock.calls, ...vi.mocked(console.error).mock.calls].flat().join(" ");
-    expect(logCalls).toMatch(/skills check failed/);
+    const previousExitCode = process.exitCode;
+    try {
+      process.exitCode = undefined;
+      await update();
+      expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/skills check failed.*npx skills check/));
+      expect(process.exitCode).toBe(1);
+      expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Update complete"));
+    } finally {
+      process.exitCode = previousExitCode;
+    }
   });
 
   it("prints verbatim output for unrecognized skills check response", async () => {
@@ -361,6 +368,26 @@ describe("update", () => {
     await update();
     const logCalls = [...vi.mocked(console.log).mock.calls, ...vi.mocked(console.error).mock.calls].flat().join(" ");
     expect(logCalls).toMatch(/unrecognized format/);
+  });
+
+  it("reports a failed external update while finishing managed skill sync", async () => {
+    mockLoadState.mockReturnValue(makeState());
+    mockExecFileSync.mockReturnValueOnce("outdated" as never).mockImplementationOnce(() => {
+      throw Object.assign(new Error("update exited"), { status: 1 });
+    });
+    const previousExitCode = process.exitCode;
+    try {
+      process.exitCode = undefined;
+      await update({ only: "skills" });
+      expect(mockSyncSkills).toHaveBeenCalledOnce();
+      expect(process.exitCode).toBe(1);
+      expect(console.error).toHaveBeenCalledWith(
+        expect.stringMatching(/external skill update failed.*npx skills update/i),
+      );
+      expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Update complete"));
+    } finally {
+      process.exitCode = previousExitCode;
+    }
   });
 
   it("updates skills when outdated", async () => {

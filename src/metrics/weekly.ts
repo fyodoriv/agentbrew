@@ -284,9 +284,12 @@ function deliver(sink: Sink, payload: WeeklyMetrics[], env: NodeJS.ProcessEnv, w
         "user.email=agentbrew@users.noreply.github.com",
         "commit",
         "-q",
+        "--only",
         "--allow-empty",
         "-m",
         `metrics: agentbrew weekly share ${week}`,
+        "--",
+        ...written,
       ],
       opts,
     );

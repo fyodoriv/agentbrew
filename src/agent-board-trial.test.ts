@@ -249,7 +249,7 @@ describe("agent board trial", () => {
   it("names a damaged trial record in board status and leaves it intact", () => {
     expect(on().status).toBe(0);
     const path = join(home, ".config/agentbrew/agent-board/state.json");
-    for (const damaged of ["{", "null", "{}"]) {
+    for (const damaged of ["{", "null", "{}", '{"startedAt":"bad"}', '{"startedAt":"2026-01-01","stoppedAt":null}']) {
       writeFileSync(path, damaged);
       const result = board("reader", "status", "--json");
       expect(JSON.parse(result.stdout)).toMatchObject({

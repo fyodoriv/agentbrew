@@ -55,10 +55,11 @@ function resolveItem(name: string): ResolvedItem | "ambiguous-path" | undefined 
   const servers = getConfigServers();
   const mcpMatch = servers.find((s) => s.name === name);
   const sources = getStateSources(state);
-  // `install ./folder` saves the absolute path, so the same text finds it again.
+  // A source read from the Agentfile can retain a trailing separator.
+  const localPath = name.startsWith("./") || isAbsolute(name) ? resolve(name) : undefined;
   const sourceMatch =
     sources.find((s) => s.url === name) ??
-    (name.startsWith("./") ? sources.find((s) => s.url === resolve(name)) : undefined);
+    (localPath ? sources.find((s) => isAbsolute(s.url) && resolve(s.url) === localPath) : undefined);
   const commandSourceMatch = state.commandSourceDirs?.some((source) => source.path === name);
   if (commandSourceMatch && (mcpMatch || sourceMatch)) return "ambiguous-path";
   if (mcpMatch) return { type: "mcp", name: mcpMatch.name };

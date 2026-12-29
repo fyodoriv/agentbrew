@@ -619,13 +619,13 @@ async function finalizeSource(args: {
   }
 
   const items = indexAndLockSource(source, targetSource, isRemote, options.skill);
+  if (saveState(state) === false) return false;
 
   if (wantsNonSkill) {
     await installNonSkillTypes(targetSource, options);
   }
 
   lockLocalSource(source, targetSource, isRemote, options.skill);
-  if (saveState(state) === false) return false;
 
   console.log(`\n${ICON_SUCCESS} Source registered: ${redactUrlCredentials(source)}`);
   if (items.length > 0) {

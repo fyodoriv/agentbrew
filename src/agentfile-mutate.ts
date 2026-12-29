@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import chalk from "chalk";
 import yaml from "js-yaml";
@@ -191,8 +191,13 @@ export function removeFromAgentfile(
       if (!Array.isArray(list)) return undefined;
       const filtered = (list as (string | Record<string, unknown>)[]).filter((entry) => {
         // A relative `sources:` entry names a folder next to the Agentfile, as the sync reads it.
-        if (kind === "sources" && typeof entry === "string" && /^\.\.?\//.test(entry))
-          return entry !== name && join(directory, entry) !== name;
+        if (
+          kind === "sources" &&
+          typeof entry === "string" &&
+          isAbsolute(name) &&
+          (isAbsolute(entry) || /^\.\.?\//.test(entry))
+        )
+          return resolve(directory, entry) !== resolve(name);
         if (typeof entry === "string") return entry !== name;
         if (typeof entry === "object" && entry !== null && "name" in entry)
           return (entry as { name: string }).name !== name;

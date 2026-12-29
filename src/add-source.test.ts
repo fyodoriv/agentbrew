@@ -776,6 +776,22 @@ describe("addSource", () => {
       );
       expect(console.log).toHaveBeenCalledWith(expect.stringContaining("copied to commands/"));
     });
+
+    it("keeps a command file with the same name that a person wrote", async () => {
+      mockExistsSync.mockReturnValue(true);
+      mockReadFileSync.mockImplementation(((path: string) => {
+        if (!path.endsWith("my-command.md")) return "{}";
+        return path.startsWith("/cache/") ? "# from the source" : "# written by hand";
+      }) as never);
+
+      await addSource("user/repo", { command: "my-command" });
+
+      expect(mockCopyFileSync).not.toHaveBeenCalled();
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Kept your command"));
+      expect(process.exitCode).toBe(1);
+      process.exitCode = 0;
+      mockReadFileSync.mockReset();
+    });
   });
 });
 

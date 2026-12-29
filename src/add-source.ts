@@ -4,6 +4,7 @@ import { basename, join, relative, sep } from "node:path";
 import chalk from "chalk";
 import { getStateSources } from "./agentfile.js";
 import { formatItemCounts, getSourceCachePath, indexSource } from "./catalog/index-source.js";
+import { cliError } from "./core/cli-error.js";
 import {
   AGENTBREW_ONLY_AGENTS,
   AGENTBREW_ONLY_AGENTS_RATIONALE,
@@ -14,9 +15,11 @@ import { redactUrlCredentials } from "./core/redact-url.js";
 import { isOwnTestFixture } from "./core/repo-root.js";
 import { detectSourceType } from "./git-source-url.js";
 import { lockSource, readLock } from "./lock.js";
+import { loadManifest } from "./manifest.js";
 import { COMMANDS_DIR } from "./paths.js";
 import { recordSourceSha } from "./skills/skill-versions.js";
 import { requireState, saveState } from "./state.js";
+import { isUnchangedOwnedCommand } from "./sync/command-source-files.js";
 import { addMcpServer } from "./sync/mcp-sync.js";
 import { loadSharedRules, saveSharedRules } from "./sync/rules-sync.js";
 import type { AgentBrewState, SkillSourceDir, Source, SourceItem } from "./types.js";
@@ -696,6 +699,13 @@ function installRuleFromSource(cachePath: string, ruleName: string): void {
   console.log(`  ${ICON_SUCCESS} Rule '${ruleName}' — added to shared-rules.md`);
 }
 
+/** True when the target holds other content that agentbrew has no record of writing. */
+function holdsOtherCommand(targetFile: string, commandFile: string): boolean {
+  if (!existsSync(targetFile)) return false;
+  if (readFileSync(targetFile, "utf-8") === readFileSync(commandFile, "utf-8")) return false;
+  return !isUnchangedOwnedCommand(targetFile, loadManifest());
+}
+
 function installCommandFromSource(cachePath: string, commandName: string): void {
   const commandFile = join(cachePath, "commands", `${commandName}.md`);
   if (!existsSync(commandFile)) {
@@ -706,6 +716,14 @@ function installCommandFromSource(cachePath: string, commandName: string): void 
   const targetDir = expandHome(COMMANDS_DIR);
   mkdirSync(targetDir, { recursive: true });
   const targetFile = join(targetDir, `${commandName}.md`);
+
+  if (holdsOtherCommand(targetFile, commandFile)) {
+    cliError(
+      `${commandName}.md already exists. Kept your command: ${targetFile}. ` +
+        "To replace it, move that file aside and retry.",
+    );
+    return;
+  }
 
   copyFileSync(commandFile, targetFile);
   console.log(`  ${ICON_SUCCESS} Command '${commandName}' — copied to commands/`);

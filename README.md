@@ -540,11 +540,13 @@ continues with the other files. Fix the named file and run `agentbrew sync`
 again. If `agentbrew setup opencode` reports a parse error, fix the named
 file and rerun setup.
 
-When a source refresh finds a recorded skill-to-plugin conversion, it names
-the plugin and links to the upstream setup. Existing copies stay in place.
-For example, Trail of Bits moved `insecure-defaults` to its plugin marketplace.
-Agentbrew withholds the external skills updater when it finds an existing
-copy of a skill with a known conversion. Managed source refreshes still run.
+When a skill moves to a plugin, `sync --pull` links to its setup.
+It keeps installed copies, skips the external updater for those installs
+and refreshes managed sources.
+
+If `npx skills check` times out, a warning and exit 0 mean managed work
+succeeded and `dotfiles update` can continue. Other check failures and
+failed updates exit 1.
 
 - **MCP servers** → JSON (Claude, Kiro), TOML (Codex), YAML (Goose); exact definitions are reconciled into mcpm so backend changes cannot leave stale same-name servers In a JSON config, sync edits only what changed, so your comments stay. A comment inside a removed server cannot stay: sync then saves the old file as `<config>.before-sync` and names it.
 - **MCP permissions** → `permissions.allow` entries for agents that declare `mcpPermissionsConfig`, including Claude Code. Sync removes a wildcard grant only when the manifest lists the server and it is absent from state and the deployed configuration. Sync preserves untracked connector, plugin, and project grants. On installations without ownership records, status lists unknown grants for review.

@@ -218,6 +218,22 @@ beforeEach(() => {
 });
 
 describe("fix", () => {
+  it("#3202 reports a persistent source error once after repair", async () => {
+    const detail = "Cannot read fixture/review.md. Restore read access and retry.";
+    const item = { agent: "agentbrew", type: "commands", detail, sourceRead: true } as const;
+    mockLoadState.mockReturnValue(makeState());
+    mockCollectDrift.mockReturnValueOnce([item]).mockReturnValueOnce([item]);
+    mockSyncCommands.mockRejectedValueOnce(new Error(detail));
+    await fix();
+    expect(
+      vi
+        .mocked(console.error)
+        .mock.calls.flat()
+        .filter((line) => String(line).includes(detail)),
+    ).toHaveLength(1);
+    expect(process.exitCode).toBe(1);
+  });
+
   it("runs the work-machine pickup with the saved settings (issue 2682)", async () => {
     const state = makeState();
     mockLoadState.mockReturnValue(state as never);

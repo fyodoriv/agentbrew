@@ -12,7 +12,6 @@
  * in one pass.
  */
 
-import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import chalk from "chalk";
 import { loadCatalog } from "./catalog/types.js";
@@ -22,6 +21,7 @@ import { loadState } from "./state.js";
 import { commandSourceFiles } from "./sync/command-source-files.js";
 import { getAllCommandSourceDirs } from "./sync/command-sync.js";
 import { getSkillSources } from "./sync/skills-sync.js";
+import { readSource } from "./sync/source-read.js";
 
 export type ItemKind = "skill" | "command";
 export interface LocalItem {
@@ -123,7 +123,8 @@ export function formatAudit(rows: AuditRow[]): string {
 
 function localItems(): LocalItem[] {
   const items: LocalItem[] = [];
-  for (const d of checkUserCreatedSkills({ dedupe: false })) {
+  // The source index below reports scan errors once for this audit.
+  for (const d of checkUserCreatedSkills({ dedupe: false, onError: () => undefined })) {
     const name = d.detail.replace(/^user-created skill: /, "");
     items.push({ kind: "skill", name, agent: d.agent });
   }
@@ -150,15 +151,13 @@ function stateSourceItems(): IndexItem[] {
 }
 
 function commandDirItems(): IndexItem[] {
-  return getAllCommandSourceDirs()
-    .filter((dir) => existsSync(dir))
-    .flatMap((dir) =>
-      commandSourceFiles(dir).map((file) => ({
-        kind: "command" as const,
-        name: basename(file).slice(0, -3),
-        source: dir,
-      })),
-    );
+  return getAllCommandSourceDirs().flatMap((dir) =>
+    readSource(dir, () => commandSourceFiles(dir)).map((file) => ({
+      kind: "command" as const,
+      name: basename(file).slice(0, -3),
+      source: dir,
+    })),
+  );
 }
 
 function sourceIndex(): IndexItem[] {

@@ -382,6 +382,16 @@ describe("syncInstructions", () => {
     expect(result.agentsUpdated).toBe(0);
   });
 
+  it("#3202 rejects quiet repair when generated instructions cannot be written", async () => {
+    writeAgentsMd();
+    writeFileSync(join(agentBrewDir, "context"), "Not a directory");
+
+    await expect(syncInstructions({ quiet: true })).rejects.toThrow(
+      /generated instructions.*context.*sync --only instructions/i,
+    );
+    expect(existsSync(claudeRulesFile)).toBe(true);
+  });
+
   it("generates context files", async () => {
     writeAgentsMd();
 

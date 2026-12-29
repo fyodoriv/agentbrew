@@ -41,7 +41,9 @@ function outputHealthJson(state: AgentBrewState, allDrift: DriftItem[], userAddi
     // drift count. See `user-additions-not-drift` in git log for rationale.
     userAdditions,
     // Informational, not drift: the person's own folders that hide a shipped skill.
-    shadowingSkills: collectShadowingSkills(state),
+    shadowingSkills: collectShadowingSkills(state, (error) => {
+      if (!allDrift.some((item) => item.detail === error.message)) console.error(error.message);
+    }),
     // Informational, not drift: the later source's copy is installed on purpose.
     skillNameClashes: installedSkillClashes(getStateSources(state)),
     // Informational, not drift: agentbrew does not manage these agents' files.
@@ -97,7 +99,7 @@ function outputHealthCi(
       console.error(`  ${item.agent} [${item.type}] ${item.detail} — fix: ${driftFix(item)}`);
     }
     const repairHint =
-      syncDrift.length === allDrift.length
+      syncDrift.length === allDrift.length && !syncDrift.some((item) => item.sourceRead)
         ? "fix: run `agentbrew sync` to repair drift"
         : "fix: inspect drift items above for repair commands";
     console.log(repairHint);
@@ -166,6 +168,7 @@ async function printDriftStatus(
       chalk.bold(`\nDrift: ${chalk.yellow(`${syncDrift.length} issue(s)`)} ${breakdown} — auto-repairing...\n`),
     );
     for (const item of syncDrift) {
+      if (item.sourceRead) continue;
       console.error(`  ${ICON_WARNING} ${item.agent} [${item.type}] — ${item.detail}${fixSuffix(item)}`);
     }
     await fix();
@@ -305,7 +308,8 @@ async function displayInteractiveDrift(sections: DriftSections, autoFix: boolean
     const repairCommand = syncDrift.some((item) => item.type === "rules-source")
       ? "agentbrew rules dedupe && agentbrew sync"
       : "agentbrew sync";
-    console.log(chalk.dim(`\n  Run ${chalk.white(repairCommand)} to repair.\n`));
+    if (!syncDrift.some((item) => item.sourceRead))
+      console.log(chalk.dim(`\n  Run ${chalk.white(repairCommand)} to repair.\n`));
   }
 
   reportFinding();

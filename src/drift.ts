@@ -89,6 +89,8 @@ export function formatDriftSummary(items: DriftItem[]): string {
  * and `status --ci` all read it, so none of them misses what another reports.
  */
 export function collectDrift(options: { envHygiene?: DriftItem[]; unknownJobs?: string[] } = {}): DriftItem[] {
+  const failures = new Set<string>();
+  const onError = (error: Error) => failures.add(error.message);
   return [
     ...checkMcpDrift(),
     ...checkMcpEnvVarsDrift(),
@@ -101,15 +103,16 @@ export function collectDrift(options: { envHygiene?: DriftItem[]; unknownJobs?: 
     ...(options.envHygiene ?? checkEnvHygieneDrift()),
     ...checkMcpPermissionDrift(),
     ...checkRulesDrift(),
-    ...checkSkillsDrift(),
+    ...checkSkillsDrift(onError),
     ...checkBrokenSymlinks(),
-    ...checkSkillsValidity(),
+    ...checkSkillsValidity(onError),
     ...checkCommandsDrift(),
     ...checkHooksDrift(),
     ...checkLaunchAgentPathDrift(options.unknownJobs),
     ...checkInstructionsDrift(),
     ...checkUserAddedMcpServers(),
-    ...checkUserCreatedSkills(),
+    ...checkUserCreatedSkills({ onError }),
+    ...[...failures].map((detail) => ({ agent: "agentbrew", type: "skills" as const, sourceRead: true, detail })),
     ...checkUserCreatedCommands(),
     ...checkAgentDefsDrift(),
     ...checkModelsDrift(),

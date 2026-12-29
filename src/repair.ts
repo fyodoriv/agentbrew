@@ -45,7 +45,7 @@ const USER_ACTION_TYPES: ReadonlySet<DriftItem["type"]> = new Set(["mcp-env-vars
  *  (b) avoid suggesting `agentbrew sync --only X` when sync was the thing
  *  that just ran and couldn't fix the issue. */
 function isUserActionOnly(item: DriftItem): boolean {
-  if (USER_ACTION_TYPES.has(item.type)) return true;
+  if (item.sourceRead || USER_ACTION_TYPES.has(item.type)) return true;
   // A missing commands directory can only be created by the user opening
   // the agent — sync has no way to materialize that directory.
   if (item.type === "commands" && item.detail.includes("commands directory missing")) return true;
@@ -60,7 +60,7 @@ const driftKey = (d: DriftItem): string => `${d.agent}:${d.type}:${d.detail}`;
  */
 function reportUnfixableDrift(remainingItems: DriftItem[], driftBefore: DriftItem[]): void {
   const before = new Set(driftBefore.map(driftKey));
-  const stuck = remainingItems.filter((d) => before.has(driftKey(d)));
+  const stuck = remainingItems.filter((d) => !d.sourceRead && before.has(driftKey(d)));
   if (stuck.length === 0) return;
   console.log(chalk.yellow(`\n${stuck.length} issue(s) did not change after a full sync; cannot fix automatically:\n`));
   for (const item of stuck) {
@@ -315,7 +315,11 @@ async function runFix(started: number): Promise<void> {
   }
 
   const open = unknownJobs.length > 0 || manualItems.length > 0;
-  if (remainingItems.length > 0 || !repairErrors.hasErrors) reportRemainingDrift(remainingItems, driftBefore, open);
+  // The step error already names blocked sources. Keep them in the counts above.
+  const unreported = remainingItems.filter(
+    (item) => !item.sourceRead || !repairErrors.errors.some((error) => error.message.includes(item.detail)),
+  );
+  if (unreported.length > 0 || !repairErrors.hasErrors) reportRemainingDrift(unreported, driftBefore, open);
   reportManualDrift(manualItems);
   reportStepErrors(repairErrors);
   if (remainingItems.length > 0 || repairErrors.hasErrors || unverified > 0) process.exitCode = 1;

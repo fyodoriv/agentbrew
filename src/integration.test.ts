@@ -667,6 +667,30 @@ describe("rules lifecycle", () => {
     expect(wsRules).toContain("<!-- agentbrew:end -->");
   });
 
+  it("old update reports a refused managed rules merge after updating other targets", async () => {
+    saveSharedRules("Keep the other target current.");
+    const file = join(TEST_HOME, ".codex", "AGENTS.md");
+    const original = "# Personal notes\n<!-- agentbrew:start -->\nlocal text\n";
+    writeFileSync(file, original);
+    const other = join(TEST_HOME, ".config", "opencode", "AGENTS.md");
+    writeFileSync(other, "# Local rules\n");
+    const modules = buildSyncModules({ compact: true }).filter(({ name }) => name === "rules");
+    const log = captureLog();
+    try {
+      await runSyncParallel(modules, { compact: true, syncModules: ["rules"] });
+      expect(readFileSync(file, "utf-8")).toBe(original);
+      expect(readFileSync(other, "utf-8")).toContain("Keep the other target current.");
+      expect(process.exitCode).toBe(1);
+      expect(log.calls()).toContain(`${file}:2:`);
+      expect(log.calls()).toMatch(/has no matching.*agentbrew:end.*sync again/);
+      expect(log.calls()).not.toContain("✓ Synced");
+    } finally {
+      log.reset();
+      process.exitCode = undefined;
+      rmSync(other, { force: true });
+    }
+  });
+
   it("custom shared rules deploy correctly", async () => {
     saveSharedRules("# My Custom Rules\n\n- Rule one\n- Rule two\n");
 
@@ -3559,4 +3583,47 @@ it("old update reports a refused canonical instruction merge in compact sync", a
     log.reset();
     process.exitCode = undefined;
   }
+});
+
+it("old update keeps unreadable edits to an active Codex command skill and saves other commands", async () => {
+  const source = join(TEST_HOME, "active-commands");
+  mkdirSync(source, { recursive: true });
+  writeFileSync(join(source, "active.md"), "Original");
+  saveState(makeState({ commandSourceDirs: [{ label: "team", path: source }] }));
+  await syncCommands({ quiet: true });
+  const skill = join(TEST_HOME, ".codex", "skills", "agentbrew-command-active", "SKILL.md");
+  expect(existsSync(skill)).toBe(true);
+  writeFileSync(skill, "# personal edit");
+  writeFileSync(join(source, "active.md"), "Updated");
+  writeFileSync(join(source, "another.md"), "Another command");
+  const other = join(TEST_HOME, ".config", "opencode", "commands", "another.md");
+  chmodSync(skill, 0o200);
+  try {
+    await expect(syncCommands({ quiet: true })).rejects.toThrow(/active.*SKILL.md.*read permissions/);
+    const { loadManifest, contentHash } = await import("./manifest.js");
+    expect(loadManifest().hashes[other]).toBe(contentHash(readFileSync(other, "utf-8")));
+  } finally {
+    chmodSync(skill, 0o600);
+  }
+  expect(readFileSync(skill, "utf-8")).toBe("# personal edit");
+});
+
+it("old update prunes ordinary commands when the last command source folder disappears", async () => {
+  saveState(makeState({ builtinCommands: "off" }));
+  const source = join(TEST_HOME, ".config", "agentbrew", "commands");
+  mkdirSync(source, { recursive: true });
+  for (const name of ["obsolete.md", "edited.md"]) writeFileSync(join(source, name), "# Before");
+  await syncCommands({ quiet: true });
+  const target = join(TEST_HOME, ".config", "opencode", "commands");
+  const stale = join(target, "obsolete.md");
+  expect(existsSync(stale)).toBe(true);
+  writeFileSync(join(target, "edited.md"), "# Changed");
+  writeFileSync(join(target, "personal.md"), "# Mine");
+  rmSync(source, { recursive: true });
+  await syncCommands({ quiet: true, prune: false });
+  expect(existsSync(stale)).toBe(true);
+  await syncCommands({ quiet: true, prune: true });
+  expect(existsSync(stale)).toBe(false);
+  expect(readFileSync(join(target, "edited.md"), "utf-8")).toBe("# Changed");
+  expect(readFileSync(join(target, "personal.md"), "utf-8")).toBe("# Mine");
 });

@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { applyAgentfile } from "./agentfile-apply.js";
+import { mcpDefinitions } from "./agentfile-mcp-owners.js";
 import { buildProgram } from "./cli.js";
 import { registerCoreCommands } from "./commands/cli-core.js";
 import { buildTestProgram } from "./commands/test-program.js";
@@ -171,6 +172,10 @@ it.each(["project", "global"])("restores the remaining MCP settings when the %s 
     applyMcp(project, "local");
     expect(applyMcp(machine, "default", true)?.serversUpdated).toEqual([]);
     expect(stateModuleDiskIO.read()?.mcpServers).toMatchObject([{ command: "local" }]);
+    const damaged = stateModuleDiskIO.read()!.mcpServers![0];
+    const [fallback, owner] = damaged.declaredBy!;
+    damaged.fallbackSettings = { [fallback]: JSON.parse("{}") };
+    expect([...mcpDefinitions(damaged).keys()]).toEqual([owner]);
     const result = drop === "project" ? applyMcp(project) : applyMcp(machine, undefined, true);
     expect(result?.serversRemoved).toEqual([]);
     expect(result?.serversUpdated).toEqual(drop === "project" ? ["example"] : []);
@@ -269,6 +274,21 @@ it.each(["global", "repository", "workspace off"])(
   },
   CLI_TEST_TIMEOUT_MS,
 );
+
+it("releases hooks and exclusions when the generated workspace file is deleted", () => {
+  withMcpState((project, machine) => {
+    const file = join(machine, "generated", "workspace-Agentfile.yaml");
+    mkdirSync(join(machine, "generated"));
+    const agent = { name: "codex", detected: true, skillsDir: "skills" };
+    stateModuleDiskIO.write({ ...defaultState(), agents: [agent] });
+    writeFileSync(file, "excludeAgents: [codex]\nhooks: [{event: PreToolUse, matcher: Bash, command: example}]");
+    applyAgentfile(file, { authoritative: true });
+    expect(stateModuleDiskIO.read()).toMatchObject({ hooks: [{ command: "example" }], agents: [{ detected: false }] });
+    rmSync(file);
+    applyMcp(project);
+    expect(stateModuleDiskIO.read()).toMatchObject({ hooks: [], agents: [agent] });
+  });
+});
 
 it("retains workspace-only MCP state through the project apply without a generated file", () => {
   withMcpState((project, machine) => {

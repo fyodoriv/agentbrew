@@ -1324,17 +1324,27 @@ function planOrcaMcpSync(
     if (!quiet) log.warn("  Skipping Orca MCP sync because its bot-tools server names could not be read.");
     return { targets: [], servers, managedNames, skippedServers: new Map<string, McpServer>() };
   }
-  const { eligible, skippedServers } = selectOrcaMcpServers(servers, tools.urlNames);
+  const writableNames = new Set(managedNames);
+  const compatible = servers.filter((server) => {
+    if (canSetUpDirectly(server, "codex")) return true;
+    writableNames.delete(server.name);
+    if (!quiet) log.warn(`  Skipping MCP "${server.name}" in Codex (Orca): unsupported variable reference.`);
+    return false;
+  });
+  const { eligible, skippedServers } = selectOrcaMcpServers(compatible, tools.urlNames);
   if (!quiet) {
     for (const name of skippedServers.keys()) {
       log.log(`  Skipping ${name} in Orca homes because its stdio entry would hide Orca's URL tool.`);
     }
   }
+  for (const name of skippedServers.keys()) {
+    if (!previouslyManaged.has(name)) writableNames.delete(name);
+  }
   return {
     targets,
     servers: eligible,
     skippedServers,
-    managedNames: new Set([...managedNames].filter((name) => !skippedServers.has(name) || previouslyManaged.has(name))),
+    managedNames: writableNames,
   };
 }
 

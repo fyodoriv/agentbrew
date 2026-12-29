@@ -83,6 +83,8 @@ done
 [ "${#repos[@]}" -gt 0 ] || { echo "error: pass at least one --repo" >&2; usage; exit 2; }
 case "$idle_hours" in ''|*[!0-9]*) echo "error: --idle-hours needs a whole number" >&2; exit 2 ;; esac
 command -v jq >/dev/null 2>&1 || { echo "error: jq is required; removing nothing" >&2; exit 3; }
+# shellcheck source=rebuildable.sh
+. "$(dirname "${BASH_SOURCE[0]}")/rebuildable.sh" || { echo "error: rebuildable.sh is missing; removing nothing" >&2; exit 3; }
 
 orca="${ORCA_CLI_COMMAND:-}"
 
@@ -435,23 +437,6 @@ allowed_name() {
 # Is $1 a whole line of $2? A here-string avoids the grep -q and pipefail race.
 has_line() {
   [ -n "$1" ] && grep -qxF -- "$1" <<<"$2"
-}
-
-# Is an ignored entry rebuildable? node_modules, __pycache__ and a few files count
-# at any depth. Build outputs and caches count at the repo top level only, so an
-# ignored reports/out/ or data/build/ keeps the worktree.
-rebuildable() {
-  local p=${1%/} base
-  base=${p##*/}
-  case "$base" in
-    node_modules|__pycache__|.DS_Store|*.pyc|*.tsbuildinfo) return 0 ;;
-  esac
-  case "$p" in */*) return 1 ;; esac
-  case "$p" in
-    target|dist|build|out|.next|.nuxt|.turbo|.cache|.parcel-cache|.vite|.vitest|coverage|\
-    .venv|venv|.pytest_cache|.mypy_cache|.ruff_cache|.tox|.gradle) return 0 ;;
-  esac
-  return 1
 }
 
 # Print the name of a git operation in progress, or nothing.

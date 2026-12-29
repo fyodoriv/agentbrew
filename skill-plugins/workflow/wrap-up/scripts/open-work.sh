@@ -251,12 +251,13 @@ unanswered() {
        + [.reviews[]? | select((.body // "") != "") | {who: .author.login, at: .submittedAt, what: "review", url: "", body: .body}]) as $all
     | ([$all[] | select(.who == $me) | .at] | max // "") as $last
     | $all[] | select(.who != $me and .at > $last)
-    | [$n, .what, .who, .url, (.body | gsub("[\t\n\r]"; " "))] | @tsv' 2>/dev/null)" \
+    | [($n | tostring), .what, .who, .url, (.body | gsub("[\t\n\r]"; " "))] | join("\u001f")' 2>/dev/null)" \
     || { say unknown "could not read pull request comments"; return 0; }
   local ignore_authors="${OPEN_WORK_IGNORE_AUTHORS:-^(github-actions|dependabot)(\[bot\])?$}"
   local ignore_bodies="${OPEN_WORK_IGNORE_BODIES:-}"
   local number what who url body
-  while IFS=$'\t' read -r number what who url body; do
+  # Not a tab: read joins two tabs, so an empty link would take the body.
+  while IFS=$'\037' read -r number what who url body; do
     [ -n "$number" ] || continue
     printf '%s' "$who" | grep -Eq -- "$ignore_authors" && continue
     [ -n "$ignore_bodies" ] && printf '%s' "$body" | grep -Eq -- "$ignore_bodies" && continue

@@ -21,4 +21,7 @@ jobs:
           node-version-file: .node-version
       - run: node scripts/check-lockfile-integrity.mjs --github-actions
       - run: npm ci
-      - run: npx vitest run src/remove-promises.test.ts src/install-script.test.ts src/plugins/plugins.test.ts src/commands/failed-install.test.ts src/add-source.test.ts
+      - run: >-
+          npx vitest run src/remove-promises.test.ts src/install-script.test.ts src/plugins/plugins.test.ts
+          src/commands/failed-install.test.ts src/add-source.test.ts src/mcp/mcp-git-install.test.ts
+          src/mcp/mcp-git.test.ts src/commands/cli-install.test.ts src/commands/cli-mcp.test.ts src/sync/pull-source-caches.test.ts

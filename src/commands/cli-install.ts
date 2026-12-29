@@ -286,7 +286,6 @@ async function handleLegacyFlagInstall(
     return true;
   }
   if (options.git) {
-    assertAgentfileReadable(globalAgentfileDir());
     const { installMcpFromGit } = await import("../mcp/mcp-git.js");
     await installMcpFromGit(options.git, {
       ref: options.ref,

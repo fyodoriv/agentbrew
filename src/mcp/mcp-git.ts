@@ -6,6 +6,7 @@ import { ExitPromptError } from "@inquirer/core";
 import { confirm, password } from "@inquirer/prompts";
 import chalk from "chalk";
 import { addToAgentfile, findAgentfilePath, getStateServers, globalAgentfileDir } from "../agentfile.js";
+import { assertAgentfileReadable } from "../agentfile-readable.js";
 import { sourceCheckoutTerminationUnknown, withSourceCheckoutLeaseSync } from "../catalog/source-checkout-lease.js";
 import { errorMessage } from "../core/errors.js";
 import { logSkipped } from "../core/logger.js";
@@ -663,6 +664,7 @@ function keepInAgentfile(server: McpServer): boolean {
 
 /** Build in a fresh directory, then publish only its validated runtime identity. */
 export async function installMcpFromGit(gitUrl: string, options?: GitInstallOptions): Promise<void> {
+  assertAgentfileReadable(globalAgentfileDir());
   if (!checkGitAvailable()) {
     process.exitCode = 1;
     return;
@@ -720,6 +722,7 @@ export async function updateMcpFromGit(
   name: string,
   options?: Pick<GitInstallOptions, "freshRuntime">,
 ): Promise<GitPublicationOutcome> {
+  assertAgentfileReadable(globalAgentfileDir());
   if (!checkGitAvailable()) {
     process.exitCode = 1;
     return "refused-before-publication";

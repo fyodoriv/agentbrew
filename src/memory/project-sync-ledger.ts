@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
+import { lockHolderAlive } from "./db-guard.js";
 import { memoryProjectSyncLedgerPath } from "./paths.js";
 
 export type ProjectMemorySyncStatus = "none" | "ok" | "degraded";
@@ -167,26 +169,19 @@ function withLedgerLock<T>(path: string, fn: () => T): T {
   }
 }
 
-/** A sync never runs this long, so an older lock has a reused process ID. */
-const SYNC_LOCK_MAX_MS = 60 * 60 * 1000;
-
 function syncLockAbandoned(lockDir: string): boolean {
   const age = lockAgeMs(lockDir);
   if (age === undefined) return false;
-  if (age > SYNC_LOCK_MAX_MS) return true;
+  const pidFile = `${lockDir}/pid`;
   let owner: number;
   try {
-    owner = Number(readFileSync(`${lockDir}/pid`, "utf-8"));
+    owner = Number(readFileSync(pidFile, "utf-8"));
   } catch {
     // The owner has not written its ID yet, or was killed before it could.
     return age > LOCK_STALE_MS;
   }
-  try {
-    process.kill(owner, 0);
-    return false;
-  } catch (error) {
-    return errorCode(error) === "ESRCH";
-  }
+  if (!Number.isSafeInteger(owner) || owner <= 0) return age > LOCK_STALE_MS;
+  return !lockHolderAlive(pidFile, owner);
 }
 
 /**
@@ -200,8 +195,13 @@ export function acquireStoreSyncLock(storeId: string, path = memoryProjectSyncLe
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       mkdirSync(lockDir);
+      // The marker belongs to this acquisition, even if the same process takes the next lock.
+      const marker = `${lockDir}/${randomUUID()}`;
+      writeFileSync(marker, "");
       writeFileSync(`${lockDir}/pid`, String(process.pid), "utf-8");
-      return () => rmSync(lockDir, { recursive: true, force: true });
+      return () => {
+        if (existsSync(marker)) rmSync(lockDir, { recursive: true, force: true });
+      };
     } catch (error) {
       if (errorCode(error) !== "EEXIST") throw error;
     }

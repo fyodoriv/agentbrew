@@ -1,10 +1,14 @@
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
+  closeSync,
   existsSync,
+  fstatSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   renameSync,
   rmSync,
@@ -171,12 +175,21 @@ ROLLBACK;
 
 /** Safe online backup using sqlite3 `.backup` — mirrors dotfiles-memory.sh. */
 export function sqliteBackup(sourceDb: string, destDb: string, options?: SqliteBackupOptions): void {
+  stageBackup(sourceDb, dirname(destDb), options, (snapshot) => renameSync(snapshot, destDb));
+}
+
+function stageBackup<T>(
+  sourceDb: string,
+  directory: string,
+  options: SqliteBackupOptions | undefined,
+  publish: (snapshot: string) => T,
+): T {
   if (!existsSync(sourceDb)) {
     throw new Error(`source database not found: ${sourceDb}`);
   }
   const sqliteBin = options?.sqliteBin ?? defaultSqliteBin();
-  mkdirSync(dirname(destDb), { recursive: true });
-  const work = mkdtempSync(join(dirname(destDb), ".memory-backup-"));
+  mkdirSync(directory, { recursive: true });
+  const work = mkdtempSync(join(directory, ".memory-backup-"));
   const tempBackup = join(work, "snapshot");
   try {
     const backup = `.backup ${JSON.stringify(tempBackup)}`;
@@ -190,7 +203,7 @@ export function sqliteBackup(sourceDb: string, destDb: string, options?: SqliteB
       execFileSync(sqliteBin, [sourceDb, backup], { encoding: "utf-8" });
     }
     chmodSync(tempBackup, 0o600);
-    renameSync(tempBackup, destDb);
+    return publish(tempBackup);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -211,24 +224,66 @@ export function backupIsFresh(path: string, maxAgeSec: number, nowSec?: number):
   return age !== undefined && age <= maxAgeSec;
 }
 
+const MEMORY_BACKUP_NAME = /^agentbrew-memory_\d{8}_\d{6}(?:_[1-9]\d*)?\.db$/u;
+
+/** Empty reservations and symlinks are never snapshots. */
+function backupEntry(directory: string, name: string) {
+  if (!MEMORY_BACKUP_NAME.test(name)) return undefined;
+  const full = join(directory, name);
+  const file = lstatSync(full, { throwIfNoEntry: false });
+  return file?.isFile() && file.size > 0 ? { full, file } : undefined;
+}
+
 export function newestBackupInDir(backupsDir: string): string | undefined {
   if (!existsSync(backupsDir)) return undefined;
   let newest: string | undefined;
   let newestMtime = -1;
   for (const entry of readdirSync(backupsDir)) {
-    if (!entry.endsWith(".db")) continue;
-    const full = join(backupsDir, entry);
     try {
-      const mtime = statSync(full).mtimeMs;
-      if (mtime >= newestMtime) {
-        newestMtime = mtime;
-        newest = full;
+      const backup = backupEntry(backupsDir, entry);
+      if (backup && backup.file.mtimeMs >= newestMtime) {
+        newestMtime = backup.file.mtimeMs;
+        newest = backup.full;
       }
     } catch {
       // skip unreadable entries
     }
   }
   return newest;
+}
+
+/** Return false only when another writer already owns this name. */
+function publishSnapshot(snapshot: string, dest: string): boolean {
+  try {
+    linkSync(snapshot, dest);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") return false;
+    if (!code || !["ENOTSUP", "EPERM", "EOPNOTSUPP", "ENOSYS"].includes(code)) throw error;
+  }
+
+  // On disks without links, reserve the name before moving the completed snapshot.
+  let fd: number;
+  try {
+    fd = openSync(dest, "wx", 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
+  try {
+    const reserved = fstatSync(fd);
+    try {
+      renameSync(snapshot, dest);
+    } catch (error) {
+      const entry = lstatSync(dest, { throwIfNoEntry: false });
+      if (entry?.size === 0 && entry.dev === reserved.dev && entry.ino === reserved.ino) rmSync(dest);
+      throw error;
+    }
+    return true;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Write a timestamped backup of `sourceDb` into `backupsDir` and return its path. */
@@ -239,9 +294,13 @@ export function writeMemoryBackup(
   options?: SqliteBackupOptions,
 ): string {
   const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\..+/, "").replace("T", "_");
-  const dest = join(backupsDir, `agentbrew-memory_${stamp}.db`);
-  sqliteBackup(sourceDb, dest, options);
-  return dest;
+  return stageBackup(sourceDb, backupsDir, options, (snapshot) => {
+    for (let index = 0; ; index++) {
+      const suffix = index === 0 ? "" : `_${index}`;
+      const dest = join(backupsDir, `agentbrew-memory_${stamp}${suffix}.db`);
+      if (publishSnapshot(snapshot, dest)) return dest;
+    }
+  });
 }
 
 /**
@@ -250,13 +309,20 @@ export function writeMemoryBackup(
  * newest one stays: after a night that lost rows, it can be the only full copy.
  * A copy that cannot be read neither counts nor goes.
  */
-export function pruneMemoryBackups(backupsDir: string, keep: number, options?: SqliteBackupOptions): string[] {
+export function pruneMemoryBackups(
+  backupsDir: string,
+  keep: number,
+  options?: SqliteBackupOptions & { sourceDb?: string },
+): string[] {
   if (!existsSync(backupsDir)) return [];
+  const source = options?.sourceDb ? statSync(options.sourceDb) : undefined;
   const readable = readdirSync(backupsDir)
-    .filter((entry) => entry.endsWith(".db"))
-    .map((entry) => {
-      const full = join(backupsDir, entry);
-      return { full, mtime: statSync(full).mtimeMs };
+    .flatMap((entry) => {
+      const backup = backupEntry(backupsDir, entry);
+      if (!backup) return [];
+      const { full, file } = backup;
+      if (source && file.dev === source.dev && file.ino === source.ino) return [];
+      return [{ full, mtime: file.mtimeMs }];
     })
     .sort((a, b) => b.mtime - a.mtime)
     .flatMap(({ full }) => {
@@ -293,7 +359,7 @@ export function rotateMemoryBackup(
       removeBackup(path);
       return { ok: false, path: null, error: `backup failed verification and was removed: ${path}` };
     }
-    pruneMemoryBackups(backupsDir, keep);
+    pruneMemoryBackups(backupsDir, keep, { sourceDb });
     return { ok: true, path };
   } catch (error) {
     return { ok: false, path: null, error: errorMessage(error) };

@@ -129,6 +129,18 @@ wait_for_no_lock() {
 }
 
 reset_runtime
+abandoned="$FAKE_HOME/.cache/agentbrew/memory-sync-projects.lock"
+mkdir -p "$abandoned"
+touch -t 202001010000 "$abandoned"
+run_hook '{"hook_event_name":"SessionEnd"}'
+if wait_for_sync && wait_for_success && wait_for_no_lock; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("#3132: expected sync after an abandoned lock")
+fi
+
+reset_runtime
 run_hook '{"hook_event_name":"SessionEnd"}'
 T1=$?
 assert_exit_code "Test 1 (SessionEnd allows immediately)" 0 "$T1"

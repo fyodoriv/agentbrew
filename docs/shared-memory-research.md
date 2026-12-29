@@ -143,6 +143,12 @@ add the corresponding rules using the table. Restart Codex and run `agentbrew me
   another pin.
 - A database lock does not keep a reused process number: a process that
   started more than 10 seconds after the lock was made is not its holder.
+  A process that recovers a stale lock uses the same PID check for its own
+  recovery lock. An empty recovery directory from an older version expires
+  after 30 seconds.
+- Project sync checks the process against the time it wrote its PID file.
+  A long sync keeps its store lock. Each release checks the marker for that
+  acquisition so a repeated release leaves the next writer alone.
 - The `memory` CLI is the pinned service. A `memory` program on `PATH` is not
   used. Set `AGENTBREW_MEMORY_BIN` to use another one.
 
@@ -290,7 +296,13 @@ for more than 10 s, the command exits 1 with `memory database is busy; nothing
 changed; backup kept at <path>; retry`. Upstream has no tool to edit metadata for many records, so this is a
 direct database update inside the protected-backup path. Daily backup rotation
 keeps the newest few (and older copies with more active rows), so copy the repair
-backup if you want to keep it.
+backup if you want to keep it. Backup discovery and rotation check only nonempty
+regular files named `agentbrew-memory_YYYYMMDD_HHMMSS.db`. Rotation skips the live database and any
+hard links to it, even when the backup directory contains the live store.
+If the name is taken, the writer adds `_1`, `_2`, and so on before `.db`.
+Rotation recognizes these copies too. On disks without hard links, the writer
+reserves a free name and moves the completed snapshot over its empty reservation.
+If the move fails, it removes only its own empty reservation.
 
 The scan covers every memory type. Upstream's profile reads only some types,
 so a record of another type is listed even when it cannot fail the profile.

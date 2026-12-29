@@ -20,7 +20,9 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+import { redactUrlCredentials } from "../src/core/redact-url.js";
 import { runScenarioCli, seedScenarioState } from "../src/real-e2e/scenario-fixture.js";
+import { scrubReport } from "../src/report.js";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const SYNC_RUNS = 3;
@@ -54,6 +56,16 @@ function deployedSkills(home: string): number {
   return existsSync(dir) ? readdirSync(dir).filter((name) => !name.startsWith(".")).length : 0;
 }
 
+function reportFailure(run: number, args: string[], error: unknown): void {
+  const { code, signal, stderr } = (error ?? {}) as { code?: number | string; signal?: string; stderr?: string };
+  // Scrub before taking the tail so a multiline secret stays intact for the detector.
+  const clean = scrubReport(redactUrlCredentials(String(stderr ?? ""))).text;
+  const tail = clean.trimEnd().split(/\r?\n/).slice(-10).join("\n").slice(-4000);
+  console.error(
+    `User-files proof run ${run}: agentbrew ${args.join(" ")} (exit ${code ?? signal ?? "unknown"})\n${tail || "(no stderr)"}`,
+  );
+}
+
 export async function measure(): Promise<{ checked: number; changed: number; failedRuns: number; deployed: number }> {
   const root = mkdtempSync(join(tmpdir(), "agentbrew-user-files-"));
   const home = join(root, "home");
@@ -73,11 +85,13 @@ export async function measure(): Promise<{ checked: number; changed: number; fai
     const mcpBefore = mcpEntry(home);
     const extraEnv = { AGENTBREW_EVENTS: "0", NO_COLOR: "1" };
     let failedRuns = 0;
-    for (const args of [...Array.from({ length: SYNC_RUNS }, () => ["sync"]), ["fix"]]) {
+    const commands = [...Array.from({ length: SYNC_RUNS }, () => ["sync"]), ["fix"]];
+    for (const [index, args] of commands.entries()) {
       try {
         await runScenarioCli({ repoRoot, homeDir: home, args, extraEnv });
-      } catch {
+      } catch (error) {
         failedRuns++;
+        reportFailure(index + 1, args, error);
       }
     }
     let changed = Object.keys(USER_FILES).filter((rel) => sha(join(home, rel)) !== before[rel]).length;

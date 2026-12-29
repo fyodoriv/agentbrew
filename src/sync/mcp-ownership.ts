@@ -11,11 +11,12 @@
 import { existsSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { logSkipped } from "../core/logger.js";
-import { contentHash, type Manifest } from "../manifest.js";
+import { contentHash, loadManifest, type Manifest } from "../manifest.js";
 import { getAdapter } from "../mcp/adapters.js";
+import type { SweepGate } from "../mcp/catalog-pin-sweep.js";
 import { toCanonical } from "../mcp/env-vars.js";
 import { MCPM_PREFIX } from "../mcp/mcpm-hygiene.js";
-import type { AgentConfig } from "../types.js";
+import type { AgentBrewState, AgentConfig } from "../types.js";
 import { expandHome } from "../utils.js";
 
 type Target = Pick<AgentConfig, "name" | "mcpConfig" | "mcpKey" | "mcpFormat">;
@@ -197,4 +198,29 @@ export function createMcpOwnership(
             `  MCP "${name}": kept your own entry in ${[...apps.keys()].join(", ")}. To give the name to agentbrew, rename or delete "${name}" there, then run agentbrew sync.`,
         ),
   };
+}
+
+/**
+ * A sweep changes an entry that agentbrew wrote, or one that runs what state
+ * asks for: then the pin or the flag changes only agentbrew's own launch.
+ * agentbrew writes no project entry, so no record covers one.
+ */
+export function sweepGate(ownership: McpOwnership, managed: ReadonlySet<string>, state: AgentBrewState): SweepGate {
+  const servers = Array.isArray(state.mcpServers) ? state.mcpServers : [];
+  return (agent, name, entry, nested) => {
+    const server = servers.find((candidate) => candidate?.name === name);
+    const wanted = server && { command: server.command, args: server.args, url: server.url || undefined };
+    if (wanted && launchOf(entry as Record<string, unknown>) === launchOf(wanted)) return true;
+    if (!nested) return ownership.mayRemove(agent, name, entry);
+    if (managed.has(name)) ownership.keep(agent, name);
+    return false;
+  };
+}
+
+/** Reports check the entry supplied by each sweep, without rereading clients or saving records. */
+export function reportSweepOptions(state: AgentBrewState) {
+  const manifest = loadManifest();
+  const managed = new Set(manifest.managedMcpServers);
+  const ownership = createMcpOwnership(manifest, [], { managed, persist: false });
+  return { dryRun: true, detected: state.agents, mayChange: sweepGate(ownership, managed, state) };
 }

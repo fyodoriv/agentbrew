@@ -215,7 +215,9 @@ custom definition alongside that shorthand. Explicit installation clears the rem
 changes only the lines of one key, and keeps the other bytes. `init` and
 `init --from-state` write a whole new file under the same lock. The catalog pin
 sweep and the playwright `--isolated` sweep use the MCP ownership record, so
-they leave a person's own entries.
+they leave a person's own entries. Lint and drift use the same check before
+reporting either repair. They report an entry when its saved record matches
+or its launch matches the one in state. Only the launch can match for a project entry.
 
 Run `npm run dev -- lint` after editing it to validate syntax and catalog shorthands. Use `agentbrew sync --dry-run --agentfile ./Agentfile.yaml` to preview state/skill changes without mutating `state.yaml`, then run `agentbrew sync --agentfile ./Agentfile.yaml` when you intentionally want those repo-local tools deployed. Use [`docs/agent-guide-baseline.md`](agent-guide-baseline.md) when refreshing agent-tool repo guides so Agentfile lifecycle, source ownership, task policy, and verification stay structurally aligned without copy/paste drift.
 

@@ -11,9 +11,9 @@ vendor gets the hook, its reason, the tool name and one or two tool results. The
 prompt, the assistant's text and the tool input are not sent.
 
 Only facts are sent (hook, tool name, exit status, whether the same call passed
-later, seconds until then) for Kimi and every other or unknown agent, when the
-chat or the user's settings name another provider, base address or proxy, when a
-file under a folder named private/ or data/ is involved, or when a scan hits.
+later, seconds until then) for Kimi, when the chat or
+the user's settings name another provider, base address or proxy, when a Codex
+chat's folder is unknown or has its own .codex/config.toml, when a file under a folder named private/ or data/ is involved, or when a scan hits.
 """
 import calendar
 import glob
@@ -211,7 +211,11 @@ def chats(session):
 # -- finding the place --------------------------------------------------------
 
 def result_of(events, call):
-    for event in events:
+    """The call's result, from inside the call's own turn."""
+    start = next(i for i, event in enumerate(events) if event is call)
+    for event in events[start + 1:]:
+        if event["kind"] == "user":
+            break
         if event["kind"] == "result" and event["id"] == call["id"]:
             return event
     return None
@@ -257,9 +261,10 @@ def refusal_places(found, hook, epoch, tool):
                     refused.append((vendor, events, index, call, event["text"]))
             elif event["kind"] == "stop" and tool == "-":
                 place = (vendor, events, index, None, event["text"])
-                if hook in event["whole"]:
+                marked = "[hook " in event["whole"]  # a marker decides; text only without one
+                if (marker if marked else hook) in event["whole"]:
                     named.append(place)
-                elif "[hook " not in event["whole"]:
+                elif not marked:
                     unnamed.append(place)
     # A JSON stop refusal can carry no hook id. One that names another hook never counts.
     return refused + named or unnamed
@@ -286,6 +291,12 @@ def names_another(vendor, found):
     home = Path.home()
     try:
         if vendor == "codex":
+            # A project's own config can name another base address. It is not parsed.
+            cwds = [Path(e["text"]) for _, events in found for e in events if e["kind"] == "cwd"]
+            folders = {folder for cwd in cwds for folder in (cwd, *cwd.parents)} - {home}
+            if not cwds or not all(cwd.is_absolute() for cwd in cwds) \
+                    or any((folder / ".codex/config.toml").exists() for folder in folders):
+                return True
             return any(path.exists() and CODEX_CONFIG_OVERRIDE.search(path.read_text()) is not None
                        for path in (home / ".codex/config.toml", Path("/etc/codex/config.toml")))
         folders = [home / ".claude"] + [Path(e["text"]) / ".claude"
@@ -348,9 +359,7 @@ def decide(row):
     if decision != "block" and crowded == "1":
         return "not-judged:two-hooks-in-one-second"
     if len(agents) != 1:
-        if decision != "block":
-            return "not-judged:no-single-place"
-        return "codex", None, facts(hook, decision, epoch, tool)
+        return "not-judged:no-single-place"
     places = (refusal_places(found, hook, epoch, tool) if decision == "block"
               else would_block_places(found, epoch, tool))
     if len(places) != 1:

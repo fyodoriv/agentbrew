@@ -268,11 +268,12 @@ All commands are `bash revamp/hook-false-blocks.sh …`. A week is 7 days (UTC);
 |---|---|---|
 | Claude | Claude (personal Pro or Max) | the hook, its reason, the tool name, one or two tool results |
 | Codex | ChatGPT through `codex` (personal plan) | the same |
-| Kimi, another agent, or no chat found | ChatGPT through `codex` | facts only |
+| Kimi | ChatGPT through `codex` | facts only |
 
 Facts only are: hook, tool name, exit status, "same call passed later: yes or no" and the seconds until then. A Claude or Codex chat also gets only facts when:
 
 - The chat, the environment or the user's settings name another provider, base address or proxy. Settings that cannot be read count too.
+- A Codex chat's folder is unknown, or it or a folder above it has its own `.codex/config.toml` (your user file does not count).
 - A file under a folder named `private/` or `data/` is involved. The macOS system folders `/private/tmp`, `/private/var` and `/private/etc` do not count.
 - The private-reference pattern or `gitleaks` finds anything. If the facts themselves hit, nothing is sent.
 
@@ -280,7 +281,7 @@ The prompt, the assistant's text and the tool input are never sent. The home fol
 
 **Finding the decision in the chat.** A call counts only when it is the one match: the row's tool, the same turn (between two user messages), and at most 120 seconds before the row. Hook feedback counts only where the program writes it: a tool result or a system record. A user message that quotes a hook never counts. It never guesses:
 
-- Two hooks acted within the same second, or none or several places fit: the decision is marked `not-judged:<reason>`. Expect this often for a would-block of a Stop hook: its row names no tool.
+- No chat is found, two agents hold the session, two hooks acted within the same second, or none or several places fit: the decision is marked `not-judged:<reason>`. Expect this often for a would-block of a Stop hook: its row names no tool.
 - Nothing after the next user message is used.
 - The next rows of the same seeded order replace a left-out one in the sample. The `replaced` column of `report` counts them.
 - The share still needs a `right` or `wrong` mark for the whole sample. When every decision is left out, `judge` and `ready` say so and exit 1.

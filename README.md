@@ -755,7 +755,8 @@ memory rows, pack ledgers, and stable server metadata.
 
 `memoryPacks` merges base and overlay paths relative to each Agentfile.
 Use `agentbrew memory pack install <id>` to install or refresh one pack.
-Sync refreshes only installed packs.
+Sync refreshes only installed packs. If a folder now contains a different
+pack ID, sync reports the mismatch and leaves both packs untouched.
 Lookups read all pages. Uninstall keeps the ledger until it confirms
 no pack-tagged rows remain.
 Pack ledgers are written atomically, so an interrupted write keeps the old one.

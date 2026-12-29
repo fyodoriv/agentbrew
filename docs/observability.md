@@ -545,8 +545,11 @@ machine.
   third run takes 30% more) moves neither the minimum nor the median. The gate
   does not catch it. A test pins this.
 - **Base checkouts**: detached worktrees under
-  `~/.cache/agentbrew/perf-gate.noindex/<commit>`, built under a lock. The
-  current one, the newest other one, and any used in the last hour are kept.
+  `~/.cache/agentbrew/perf-gate.noindex/<commit>`, built under a lock. If the
+  process with the recorded PID started more than 10 seconds after the PID
+  file was written, the gate reclaims the lock. If it cannot confirm the
+  age of a live process, it waits. The current checkout, the newest other one,
+  and any used in the last hour are kept.
   The gate removes only its own worktrees. It unlinks a symlink in the cache
   and never follows it. It removes a folder only when its own marker
   (`<commit>.ready`, or `<commit>.building` of a build that did not end) is

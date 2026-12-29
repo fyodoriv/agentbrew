@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, unlinkSy
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import * as manifest from "../manifest.js";
 import { saveState } from "../state.js";
 import { syncAgentDefs } from "./agents-sync.js";
 import { syncCommands } from "./command-sync.js";
@@ -47,4 +48,27 @@ it("#3202 keeps deployed commands when a source file cannot be read", async () =
   const error = await syncCommands({ quiet: true, prune: true }).catch(String);
   expect.soft(error).toMatch(/review.md.*read access.*retry/i);
   expect(readFileSync(command, "utf8")).toBe(before);
+});
+
+it("#3202 excludes a failed command write from the success count", async () => {
+  const { file, command } = fixture();
+  await syncCommands({ quiet: true });
+  const before = readFileSync(command, "utf8");
+  writeFileSync(file, "Review the change.\n");
+  const write = manifest.writeIfChanged;
+  const spy = vi.spyOn(manifest, "writeIfChanged").mockImplementation((path, ...args) => {
+    if (path === command) throw new Error("EACCES");
+    return write(path, ...args);
+  });
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    const error = await syncCommands({ verbose: true }).catch(String);
+    expect(spy.mock.calls.some(([path]) => path === command)).toBe(true);
+    expect.soft(log.mock.calls.flat().join("\n")).not.toMatch(/claude-code.*1 updated/);
+    expect(error).toMatch(/review.md.*write access.*retry/i);
+    expect(readFileSync(command, "utf8")).toBe(before);
+  } finally {
+    spy.mockRestore();
+    log.mockRestore();
+  }
 });

@@ -49,7 +49,7 @@ interface CommandTargetDiff {
   actions: CommandFileAction[];
   synced: number;
   pruned: number;
-  /** Commands this agent's transform could not convert (one line each, naming the source file). Set only when non-empty. */
+  /** Conversion and deployment failures for this target. */
   errors?: string[];
 }
 
@@ -390,7 +390,7 @@ function handleWriteAction(opts: WriteActionOpts): boolean {
         }
       }
     } catch (e) {
-      logSkipped("sync/command-sync/inPlacePermissionMigration", e);
+      throw new Error(`Cannot migrate permissions in ${filePath}`, { cause: e });
     }
     if (!quiet) log.warn(keptCommandWarning(agentName, action.filename, filePath));
     return true;
@@ -453,8 +453,12 @@ function applyDiffActions(
       if (result.writeSkipped) skipped++;
       if (result.prunedFile) actualPruned++;
     } catch (e) {
-      logSkipped("sync/command-sync/applySingleAction", e);
-      // skip write/prune errors for individual files
+      if (action.type === "write") diff.synced--;
+      const verb = action.type === "write" ? "update" : "remove";
+      diff.errors ??= [];
+      diff.errors.push(
+        `Could not ${verb} ${action.filename} in ${targetDir}. Check folder write access and retry. ${errorMessage(e).split("\n")[0]}`,
+      );
     }
   }
   return { skipped, actualPruned };
@@ -475,6 +479,7 @@ function logCmdDiffResult(opts: LogCmdDiffOpts): void {
   if (diff.skipped) return;
   const changes: string[] = [];
   if (diff.synced > 0) changes.push(`${diff.synced - agentSkipped} updated`);
+  if (diff.errors?.length) changes.push(log.red(`${diff.errors.length} failed`));
   if (agentSkipped > 0) changes.push(`${agentSkipped} user-modified`);
   // Use the actual number of files removed, not the diff's
   // "would-prune" count which includes user-created files we
@@ -485,7 +490,7 @@ function logCmdDiffResult(opts: LogCmdDiffOpts): void {
   if (reportedPruned > 0) changes.push(log.red(`${reportedPruned} pruned`));
   if (!verbose && changes.length === 0) return;
   const summary = changes.length > 0 ? changes.join(", ") : "up to date";
-  const icon = dryRun ? log.blue("~") : log.green("✓");
+  const icon = diff.errors?.length ? log.red("✗") : dryRun ? log.blue("~") : log.green("✓");
   log.log(`  ${icon} ${diff.agentName} — ${summary}`);
 }
 
@@ -768,7 +773,7 @@ function syncEmptyCommandSkills(options: NativeCommandSkillOptions, sharedManife
 }
 
 /** Fail the commands step, naming each command an agent could not convert. */
-function throwTransformErrors(diffs: CommandTargetDiff[]): void {
+function throwCommandErrors(diffs: CommandTargetDiff[]): void {
   const errors = diffs.flatMap((diff) => diff.errors ?? []);
   if (errors.length > 0) throw new SyncError("commands", errors.join("; "));
 }
@@ -840,9 +845,9 @@ export async function syncCommands(options?: SyncOptions, ctx?: Partial<Context>
   }
 
   if (!dryRun && !sharedManifest) saveManifest(manifest);
-  if (!quiet) logCmdSyncSummary(totals, dryRun, log);
   // Raised last, so the other commands and agents are written and the manifest is saved first.
-  throwTransformErrors(diffs);
+  throwCommandErrors(diffs);
+  if (!quiet) logCmdSyncSummary(totals, dryRun, log);
 }
 
 export async function initCommands(): Promise<void> {

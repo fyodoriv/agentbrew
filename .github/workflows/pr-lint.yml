@@ -83,3 +83,62 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit
+
+  evidence:
+    name: Focused red and green checks for 3182
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - name: Remove one protection at a time, then verify its control
+        shell: bash
+        run: |
+          failures=0
+          pair() {
+            local id=$1 file=$2 mutation=$3
+            shift 3
+            echo "::group::Case $id"
+            cp "$file" "$RUNNER_TEMP/original"
+            sed -i "$mutation" "$file"
+            if cmp -s "$file" "$RUNNER_TEMP/original"; then exit 1; fi
+            if "$@"; then
+              echo "::error::Case $id survived"
+              failures=1
+            else
+              echo "RED $id"
+            fi
+            cp "$RUNNER_TEMP/original" "$file"
+            if "$@"; then
+              echo "GREEN $id"
+            else
+              echo "::error::Case $id control failed"
+              failures=1
+            fi
+            echo "::endgroup::"
+          }
+          q=skill-plugins/workflow/quota-sprint
+          v=node_modules/.bin/vitest
+          pair 1 src/core/secret-detector.ts '/if (urlFinding) findings.push/d' "$v" run src/core/secret-detector.test.ts -t 'scans env'
+          pair 2 hooks/checks/tasks-md-lint-on-edit.sh 's/stderr=subprocess.DEVNULL/stderr=open(os.environ["HOOK_DECISIONS_LOG"], "a")/' bash hooks/checks/tasks-md-lint-on-edit.test.sh
+          pair 3 skill-plugins/workflow/run-goal/scripts/export-goals.py 's/if leaks:/if False:/' "$v" run src/skills/run-goal-export-goals.test.ts -t 'goal ID matches'
+          fixture() {
+            bash -E -c 'trap '\''echo "Failure at line $LINENO: $BASH_COMMAND" >&2'\'' ERR; source "$0"' "$@"
+          }
+          pair 4 "$q/scripts/reap.sh" 's/untracked-files=all/untracked-files=no/' fixture "$q/tests/reap.sh" selection
+          pair 5 "$q/scripts/reap.sh" 's/ and .headRefOid==$head)/)/' fixture "$q/tests/reap.sh" continuation
+          pair 6 src/memory/backup.ts 's/nowSec - mtime/mtime - nowSec/' "$v" run src/memory/backup.test.ts -t 'reports backup age'
+          pair 7 "$q/scripts/sprint.sh" 's/remaining=$cap$/remaining=$((cap+1))/' fixture "$q/tests/sprint.sh"
+          pair 8 "$q/scripts/sprint.sh" 's/>= stop/> stop/' fixture "$q/tests/sprint.sh"
+          cd rust/agentbrew-hook
+          lazy() {
+            cargo build --offline --locked && STARTER=target/debug/agentbrew-hook node --test --test-name-pattern='TERM during' tests/lazy-regressions.mjs
+          }
+          pair 9 src/lazy_mcp/process.rs 's/kill(-group, sig)/kill(group, sig)/' lazy
+          pair 10 src/bench.rs '/timed.sort_by/d' cargo test --offline --locked --test bench text_output_lists_the_slowest_hook_first
+          exit "$failures"

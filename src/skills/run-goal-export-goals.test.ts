@@ -229,7 +229,10 @@ describe("run-goal export-goals.py", () => {
 
   it("refuses to write any files when a goal ID matches the private pattern", () => {
     const g = fixture();
-    writeFileSync(join(g.home, ".config", "oss-readiness", "oss-readiness.env"), "OSS_READINESS_INTERNAL_PATTERN=aaaaaaaa\n");
+    writeFileSync(
+      join(g.home, ".config", "oss-readiness", "oss-readiness.env"),
+      "OSS_READINESS_INTERNAL_PATTERN=aaaaaaaa\n",
+    );
     const result = run(g);
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("still match the private pattern");

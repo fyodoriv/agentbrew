@@ -53,8 +53,12 @@ PRIVATE_PATH = re.compile(r"(?i)(?<![a-z0-9_])(?:private|data)(?![a-z0-9_])")
 SYSTEM_PATH = re.compile(r"(^|[\s=(\[{<>,;:|&])([\"'`]?)/private/(?:tmp|var|etc)(?![\w.-])")
 
 
+# An escape of JSON or a script, such as backslash and n: its letter must not join the next word.
+ESCAPE = re.compile(r"\\+(?:[bfnrt]|u[0-9a-fA-F]{4})")
+
+
 def private_folder(text):
-    return PRIVATE_PATH.search(SYSTEM_PATH.sub(r"\1\2/system", text)) is not None
+    return PRIVATE_PATH.search(SYSTEM_PATH.sub(r"\1\2/system", ESCAPE.sub(" ", text))) is not None
 
 
 def goal_judge():
@@ -420,7 +424,9 @@ def clean(payload, pattern):
 
 def private_text(text, pattern):
     """The one check for a reason, a command or a result, before it is printed or sent."""
-    return private_folder(text) or not clean(text.encode(), pattern)
+    plain = ESCAPE.sub(" ", text)
+    both = text if plain == text else f"{text}\n{plain}"
+    return private_folder(text) or not clean(both.encode(), pattern)
 
 
 def hidden_of(texts, pattern):

@@ -19,7 +19,7 @@ agentbrew install my-server -- npx -y @my/mcp-server
 agentbrew install @my/mcp-server
 
 # With env vars
-agentbrew install my-server -e API_KEY=sk-xxx -- npx @my/mcp-server
+agentbrew install my-server -e 'API_KEY=${API_KEY}' -- npx @my/mcp-server
 
 # From git repo (clones, builds, auto-detects entrypoint)
 agentbrew install my-server --git https://github.com/org/my-mcp-server

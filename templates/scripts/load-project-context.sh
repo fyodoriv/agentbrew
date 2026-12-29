@@ -37,6 +37,23 @@ fi
 root=$(CDPATH='' cd -- "$root" && pwd -P)
 
 entries=()
+listed_files=()
+
+# Keep the first name for each physical file, including hard links.
+add_file() {
+  # Hidden names count toward overflow without any file identity checks.
+  if [ "${#entries[@]}" -ge "$MAX_ENTRIES" ]; then
+    entries+=("$1")
+    return 0
+  fi
+  local j=0
+  while [ "$j" -lt "${#listed_files[@]}" ]; do
+    [[ "$root/$1" -ef "$root/${listed_files[$j]}" ]] && return 0
+    j=$((j + 1))
+  done
+  listed_files+=("$1")
+  entries+=("$1")
+}
 
 # scan_dir DIR: fill NAMES / KINDS / LOWERS with the entries of DIR.
 scan_dir() {
@@ -98,7 +115,7 @@ add_doc_dirs() {
 # 1. Canonical files at the root, in canonical order; 2. root doc directories.
 scan_dir "$root"
 for want in $ROOT_FILES; do
-  find_entry "$want" f && entries+=("$FOUND")
+  find_entry "$want" f && add_file "$FOUND"
 done
 add_doc_dirs ""
 
@@ -120,7 +137,7 @@ if [ -n "$docs_dir" ]; then
           for pattern in $DOCS_FILE_PATTERNS; do
             # shellcheck disable=SC2254 # $pattern is an intentional glob.
             case "$lname" in $pattern)
-              entries+=("$docs_dir/${NAMES[$i]}")
+              add_file "$docs_dir/${NAMES[$i]}"
               break
               ;;
             esac

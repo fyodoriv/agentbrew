@@ -1,9 +1,15 @@
 ---
 name: split-roles
-description: Build one code change with three separate roles so the code, its tests, and its grade come from different agent contexts - a builder writes the code, a fresh tester writes failing tests from the spec only, and a fresh judge grades the result and blocks the merge on any open defect. Use when a feature or bugfix could hide a wrong implementation behind a wrong test, and a subagent tool exists. Don't use for typos, docs-only or config-only changes, or when no subagent tool exists (then use review-pr after the fact).
+description: >
+  Use separate builder, tester and judge agents when a feature or bugfix could hide a
+  wrong implementation behind a wrong test. Don't use for typos, docs-only or config-only
+  changes, or when no subagent tool exists (use review-pr afterwards).
 ---
 
 # Split roles
+
+A builder writes the code, a fresh tester writes failing tests from the spec only, and a fresh
+judge grades the result and blocks the merge on any open defect.
 
 The agent that writes the code must not write its acceptance tests or grade
 its own work. Tests written by the same context copy the code's mistakes.

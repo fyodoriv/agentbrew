@@ -1,18 +1,17 @@
 ---
 name: run-goal
 description: >
-  Turn a goal the user sets into a measurable goal contract, ask at most one
-  short round of questions, then work without interruptions until the goal is
-  met (or hopelessly blocked), and finish with a review-ready report, a retro,
-  and fixes for skills that caused or missed problems. Use this skill every time a goal
-  is set: the user runs `/goal <condition>` (you see `<command-name>/goal` or
-  "Goal set:" or a Stop hook goal condition), or says "work until done",
-  "don't stop until", "keep going until", or "here is your goal". Use it even
-  when the goal looks simple. Don't use it for `/goal clear` or a bare `/goal`
-  status check, or for a one-command question.
+  Use a goal contract for every /goal <condition>, "Goal set:", Stop hook goal, "work
+  until done", "don't stop until", "keep going until" or "here is your goal". Work through
+  proof and retro. Don't use for /goal clear, bare /goal status or a one-command question.
 ---
 
 # Run a goal
+
+Use this skill every time a goal is set, even for a simple goal or a `<command-name>/goal`
+event. Ask at most one short round of questions. Work until the goal is met or hopelessly
+blocked. Finish with a review-ready report, a retro and fixes for skills that caused or missed
+problems.
 
 A goal is an end state, not an activity. This skill turns the user's words
 into an end state that you and the goal checker can both verify. Then it keeps

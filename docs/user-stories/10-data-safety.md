@@ -35,14 +35,17 @@ AgentBrew never destroys data it didn't create. Manual edits are preserved acros
 agentbrew sync --rollback   # restore agent configs from last pre-sync snapshot
 ```
 
-## Export and import your full setup
+## Export and import a portable bundle
 
-Move your entire configuration to a new machine or share it with a colleague:
+Move MCP servers, sources, skill directories, shared rules and commands to another machine.
+Machine settings stay on each machine. To keep Claude Code permission prompts,
+run `agentbrew config set claudePermissions keep` on the target **before import**.
+Import runs sync, which turns off prompts by default.
 
 ```bash
-agentbrew export -o my-setup.yaml    # export everything as a portable bundle
+agentbrew export -o my-setup.yaml    # export portable configuration
 agentbrew import --bundle my-setup.yaml  # import on another machine (merges, doesn't replace)
-agentbrew import --bundle my-setup.yaml --replace  # full replace instead of merge
+agentbrew import --bundle my-setup.yaml --replace  # overwrite matching servers, rules and commands
 ```
 
-The export includes MCP servers, sources, rules, and settings. Secrets (`${VAR}` references) stay as placeholders — actual values come from the target machine's environment.
+Review the [bundle](19-export-import.md) before sharing. Set each `${VAR}` on the target.

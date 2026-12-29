@@ -1,18 +1,18 @@
 ---
 name: sweep
 description: >
-  Parallel-safe codebase sweep that finds no-brainer improvements, stages them in
-  TASKS-AUDIT.md during the sweep, then drains every finding into TASKS.md P3 in
-  one atomic commit at session end. TASKS-AUDIT.md is a per-session staging buffer,
-  not a queue. Run this in one session while another session implements tasks.
-  Use when asked to "sweep", "find work", "audit", "full sweep", or "what needs
-  fixing". Don't use for implementing fixes (just pick tasks from TASKS.md) or
-  reviewing a specific PR.
+  Parallel-safe codebase sweep for easy improvements. Stage findings in TASKS-AUDIT.md and
+  file tasks at session end. Use for "sweep", "find work", "audit", "full sweep" or "what
+  needs fixing". Don't use for implementing fixes or reviewing a specific PR.
 argument-hint: "[focus: stability | testing | docs | deps | dx | perf | vision | all]"
 triggers:
   - user
   - model
 ---
+
+TASKS-AUDIT.md is a per-session staging buffer, not a queue. Drain findings into TASKS.md P3 in
+one atomic commit at session end. Run this in one session while another session implements
+tasks.
 
 ## Role
 

@@ -2,18 +2,17 @@
 name: companion-test-gaps
 limits: ["no-installs"]
 description: >
-  Read-only companion lane — analyze test coverage and identify gaps in a
-  repo. Runs coverage tools, cross-references high-churn files, samples
-  risky modules, and files P2 TASKS.md entries for "add tests for X".
-  Never writes test code (use TDD via `tdd` skill for that). Use when
-  called by `companion-researcher` or when the user asks "find test
-  gaps", "what's untested", or "test coverage holes". Don't use to write
-  tests (use `test-driven-development`) or audit a single PR.
+  Read-only companion-researcher lane for "find test gaps", "what's untested" or "test
+  coverage holes". Analyze coverage and file tasks for risky gaps. Don't use to write
+  tests (use test-driven-development) or audit a single PR.
 argument-hint: "[--repo path] [--worker-active-file /tmp/companion-worker-active-<repo-slug>.txt] [--max-files 20]"
 triggers:
   - user
   - model
 ---
+
+Run coverage tools, cross-reference high-churn files, sample risky modules and file P2 tasks
+for missing tests. Never write test code here.
 
 ## Role
 

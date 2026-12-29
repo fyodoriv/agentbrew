@@ -1,15 +1,16 @@
 ---
 name: wrap-up
 description: >
-  Wrap up the current session: find every unfinished piece of work in this
-  session and every repo it touched, deliver what can ship now, and put the
-  rest in a safe draft pull request whose body lists what is pending, with a
-  task for each pending item (TASKS.md or the repo's declared backend). Use when the user says "wrap up",
-  "wrap it up", "save state", or ends a session (cloud sessions especially).
+  Wrap up the current session across repos. Ship ready work and save the rest in a safe
+  draft pull request with a task per pending item. Use for "wrap up", "wrap it up", "save
+  state" or when ending a session, especially in the cloud.
 argument-hint: "[extra repo paths]"
 ---
 
 # Wrap up
+
+Check every repo touched in the session. List pending work in the draft body and file each item
+in the repo's declared task backend.
 
 Leave nothing only in this session. Every piece of work ends in one of two
 places: merged, or on a pushed branch with a draft PR and a task that say

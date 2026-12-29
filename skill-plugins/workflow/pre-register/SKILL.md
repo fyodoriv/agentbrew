@@ -1,9 +1,16 @@
 ---
 name: pre-register
-description: Pre-register a non-trivial change as an experiment before you write code - Hypothesis, Measurement, Success, Pivot and Anchor, plus a baseline - then grade it afterwards with Predicted, Observed, Match and Lesson, and check both with a script. Use when you start a non-trivial bugfix, feature or refactor, write a task block, write a PR body, or finish a change and grade it. Don't use for typos, formatting or no-op moves that an existing CI gate covers (write an "Exempt" line that names the gate instead), or for pure research with no change.
+description: >
+  Pre-register a hypothesis, baseline, measurement, success, pivot and anchor before a
+  non-trivial bugfix, feature or refactor. Use for task blocks, PR bodies and grading
+  results. Don't use for CI-covered typos, formatting or no-op moves, or pure research
+  with no change.
 ---
 
 # Pre-register
+
+Grade the result with Predicted, Observed, Match and Lesson. Check both the prediction and
+grade with the script. For an exemption, name the CI gate on an "Exempt" line.
 
 Write the prediction before you see the result. A metric picked afterwards
 lets every change "succeed".

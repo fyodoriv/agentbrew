@@ -84,20 +84,40 @@ it("partitions new Vitest files and rejects duplicate or missing selections", ()
   writeFileSync(
     join(vitest, "vitest.mjs"),
     `const files = process.env.VERIFY_TEST_FILES?.split(" ") ??
-      ["src/a.test.ts", "src/fresh.test.ts", "src/z.test.ts"];
+      ["src/a.test.ts", "src/cli-version.test.ts", "src/fresh.test.ts", "src/z.test.ts"];
+    if (process.argv[2] === "run") {
+      console.log(JSON.stringify([files, process.argv.slice(3)]));
+      process.exit(0);
+    }
     if (process.env.DROP && process.env.VERIFY_TEST_FILES) files.pop();
     console.log(JSON.stringify(files.map(file => ({ file }))));`,
   );
-  const select = (part: string, cached: string, drop = "") =>
-    spawnSync(process.execPath, [join(ROOT, "scripts/verify-test-part.mjs"), part, cached], {
-      cwd: repo,
-      encoding: "utf8",
-      env: { ...gitEnv, DROP: drop },
-    });
-  expect(select("hooks", "src/a.test.ts").stdout.trim()).toBe("src/fresh.test.ts");
+  const select = (part: string, cached: string, drop = "", hosted = false) =>
+    spawnSync(
+      process.execPath,
+      [join(ROOT, "scripts/verify-test-part.mjs"), part, cached, ...(hosted ? ["--run-hosted"] : [])],
+      {
+        cwd: repo,
+        encoding: "utf8",
+        env: { ...gitEnv, DROP: drop },
+      },
+    );
+  expect(select("hooks", "src/a.test.ts").stdout.trim()).toBe("src/cli-version.test.ts src/fresh.test.ts");
   expect(select("verify", "src/a.test.ts").stdout.trim()).toBe("src/z.test.ts");
   expect(select("hooks", "src/a.test.ts src/a.test.ts").stderr).toContain("exactly once");
   expect(select("verify", "src/a.test.ts", "1").stderr).toContain("differs from the planned part");
+
+  const hosted = select("hooks", "src/a.test.ts", "", true);
+  expect(hosted.status, hosted.stderr).toBe(0);
+  expect(
+    hosted.stdout
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line)),
+  ).toEqual([
+    [["src/cli-version.test.ts"], ["--no-file-parallelism"]],
+    [["src/fresh.test.ts"], ["--file-parallelism", "--maxWorkers=2", "--pool=forks", "--isolate"]],
+  ]);
 });
 
 describe("verification runtime", () => {

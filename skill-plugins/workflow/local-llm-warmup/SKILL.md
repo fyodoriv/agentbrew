@@ -1,12 +1,12 @@
 ---
 name: local-llm-warmup
 description: >
-  Set up a production-ready local-LLM stack for opencode (or any
-  OpenAI-compatible agent) on Apple Silicon. Use when the user says "set up
-  local models", "make opencode use a local model", "warm up local models at login",
-  "run agents offline", or "configure my Mac for local-only coding". Don't
-  use for picking a cloud provider or for non-Apple-Silicon hardware.
+  Set up local models on Apple Silicon. Use for "make opencode use a local model", "warm
+  up local models at login", "run agents offline" or "configure my Mac for local-only
+  coding". Don't use for picking a cloud provider or for non-Apple-Silicon hardware.
 ---
+
+The stack also works with other OpenAI-compatible agents.
 
 ## What You Do
 
@@ -74,7 +74,7 @@ is ignored, allow just that file in `.gitignore`, or `git add` skips it.
 Use the **canonical model identifier** from `ollama list` (e.g.
 `qwen3-coder:30b`). **Don't
 register two aliases for the same model** — opencode picks the wrong one and
-silently 404s.
+silently 404s. Replace `<working-directory-command>` with `pwd` before use.
 
 ```json
 {
@@ -247,7 +247,7 @@ silently 404s.
       "groups *": "allow",
       "env": "allow",
       "printenv*": "allow",
-      "pwd": "allow",
+      "<working-directory-command>": "allow",
       "which *": "allow",
       "type *": "allow",
       "command *": "allow",
@@ -436,13 +436,13 @@ The receiving user has burned hours on each of these. Don't reintroduce:
 For occasional offload of hard tasks (or when local quality isn't enough),
 add a paid-only Anthropic provider block alongside the local one. Native
 prompt caching makes Anthropic dramatically faster than local for multi-turn
-agentic loops once the system prompt is cached:
+agentic loops once the system prompt is cached. Replace `<key-reference>` with `{env:ANTHROPIC_API_KEY}`.
 
 ```json
 "anthropic": {
   "npm": "@ai-sdk/anthropic",
   "name": "Anthropic — paid stable cloud fallback",
-  "options": { "apiKey": "{env:ANTHROPIC_API_KEY}" },
+  "options": { "apiKey": "<key-reference>" },
   "models": {
     "claude-haiku-4-5-20251001": { "name": "Haiku 4.5 — Sonnet-3.5-class for ~$0.80/$4 per M" },
     "claude-sonnet-4-6":          { "name": "Sonnet 4.6 — frontier coding for ~$3/$15 per M" }

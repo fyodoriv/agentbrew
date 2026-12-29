@@ -41,6 +41,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     for area in $(test_shards); do
       set -- "$@" "$(test_shard_files "$area")"
     done
+    # Only the two hosted Linux remainder jobs opt into concurrent files.
+    if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ "${RUNNER_OS:-}" = Linux ]; then
+      exec node scripts/verify-test-part.mjs "$shard" "$@" --run-hosted
+    fi
     files="$(node scripts/verify-test-part.mjs "$shard" "$@")"
     exec env VERIFY_TEST_FILES="$files" node node_modules/vitest/vitest.mjs run
   fi

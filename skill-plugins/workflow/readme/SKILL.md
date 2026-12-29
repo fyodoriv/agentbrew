@@ -1,18 +1,16 @@
 ---
 name: readme
 description: >
-  Write or fix a repo's README.md so a busy developer gets value from the top
-  down. Lead with what it does and why. Use the default quick start or show
-  features before installation when requested. Keep one agent prompt and a
-  one-line shell fallback. No fact appears twice. Plain Simple
-  Technical English for developers with ADHD. Runs a checker script. Use when
-  the user says "update the README", "fix the readme", "make the README
-  readable", or when a change adds a feature or setup step. Don't use for
-  AGENTS.md or docs/ pages (use companion-docs-sync) or for a new repo from
-  scratch (use new-project, which calls this).
+  Write or fix README.md for developers. Use for "update the README", "fix the readme",
+  "make the README readable" or when adding features or setup steps. Don't use for
+  AGENTS.md or docs/ pages (companion-docs-sync) or a new repo from scratch (new-project).
 ---
 
 # README
+
+Lead with what the repo does and why. Use the default quick start or show features before
+installation when requested. Keep one agent prompt and a one-line shell fallback. State each
+fact once. Write plain technical English for developers with ADHD. Run the checker.
 
 Write for someone deciding whether the app solves a problem. Verify the
 workflow against the current branch, its controls and its install guide.

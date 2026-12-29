@@ -1,14 +1,15 @@
 ---
 name: ubiquitous-language
 description: >
-  Extract a DDD-style ubiquitous language glossary from the conversation and
-  codebase. Resolves synonyms, proposes canonical terms, shows example dialogues.
-  Re-runnable: merges with existing UBIQUITOUS_LANGUAGE.md rather than overwriting.
-  Use when terms drift between code, docs, and conversation, or when the user
-  asks for a glossary or domain language.
+  Build a DDD ubiquitous language glossary from conversation and code. Use when terms
+  drift across code, docs and conversation or when asked for a glossary or domain
+  language. Merge into UBIQUITOUS_LANGUAGE.md.
 ---
 
 # Ubiquitous Language
+
+Resolve synonyms, propose canonical terms and show example dialogues. Merge with the existing
+glossary on reruns.
 
 Domain-Driven Design's core discipline: one term per concept, used by both
 developers and domain experts. Ambiguous language compounds across a codebase

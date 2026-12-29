@@ -1,14 +1,16 @@
 ---
 name: sourced-calculations
 description: >
-  Use before giving computed numbers, including budgets, forecasts, savings, capacity,
-  effort or affordability. Triggers include "how did you get that", "can we afford",
-  "project", "forecast" and "how much do we need". Use user data or named benchmarks. Show
-  steps and list assumptions for approval. Label guesses as a last resort. Don't use when
-  only reading a figure from a source.
+  Use before computing budgets, forecasts, savings, capacity, effort or affordability.
+  Triggers include "how did you get that", "can we afford", "project", "forecast" and "how
+  much do we need". Show sources, steps and assumptions. Don't use when only reading a
+  figure from a source.
 ---
 
 # Sourced calculations
+
+Use user data or named benchmarks. Show steps and list assumptions for approval. Label guesses
+as a last resort.
 
 A number with nothing behind it is a bug. Users act on computed numbers: they
 hire, borrow, price, and show them to buyers or banks. Without this skill,

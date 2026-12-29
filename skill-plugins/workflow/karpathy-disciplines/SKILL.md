@@ -1,9 +1,14 @@
 ---
 name: karpathy-disciplines
-description: Prime a coding session with four engineering disciplines before touching code - think before coding, simplicity first, surgical changes, and goal-driven execution that loops until a runnable check passes. Use at the start of any implementation or bugfix task, or when a diff grows beyond the request. Don't use for pure research, planning-only work, or one-line typo fixes.
+description: >
+  Use at the start of any implementation or bugfix task, or when a diff grows beyond the
+  request. Think before coding, keep it simple, make surgical changes and verify the goal.
+  Don't use for pure research, planning-only work, or one-line typo fixes.
 ---
 
 # Karpathy disciplines
+
+Loop until a runnable check passes.
 
 These rules govern HOW you work. The task governs WHAT you work on.
 Source: Karpathy (2024), LLM coding failure modes.

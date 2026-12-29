@@ -19,7 +19,8 @@ vi.mock("../sync-runner.js", async (importOriginal) => {
   };
 });
 
-import { addSkillToAgentfile, globalAgentfileDir } from "../agentfile.js";
+import { addSource } from "../add-source.js";
+import { addSkillToAgentfile, applyAgentfile, globalAgentfileDir } from "../agentfile.js";
 import { loadCatalog } from "../catalog/types.js";
 import { saveState } from "../state.js";
 import { autoSync, buildSyncModules, runSyncWithErrorCollection } from "../sync-runner.js";
@@ -153,6 +154,95 @@ describe("the first install keeps the servers a person added before", () => {
 
     expect(agentServers()["imported-server"]).toMatchObject({ args: ["imported.js"] });
     expect(stateServer("imported-server")).toBeDefined();
+  });
+
+  it("keeps a bundle server through automatic sync with an existing Agentfile", async () => {
+    writeFileSync(join(configDir(), "Agentfile.yaml"), "mcp: []\n");
+    const bundle = join(homedir(), "bundle.yaml");
+    const server = { name: "demo", command: "node", args: ["demo.js"], env: {}, source: "user" };
+    writeFileSync(bundle, yaml.dump({ version: "1", mcpServers: [server], sources: [] }));
+
+    await agentbrew("import", "--bundle", bundle, "--dry-run");
+    expect(agentfileText()).toBe("mcp: []\n");
+    await agentbrew("import", "--bundle", bundle);
+    expect(stateServer("demo")).toMatchObject({ args: ["demo.js"] });
+    await syncTwice();
+    expect(agentServers().demo).toMatchObject({ args: ["demo.js"] });
+
+    server.args = ["updated.js"];
+    writeFileSync(bundle, yaml.dump({ version: "1", mcpServers: [server], sources: [] }));
+    await agentbrew("import", "--bundle", bundle);
+    expect(stateServer("demo")).toMatchObject({ args: ["demo.js"] });
+    await agentbrew("import", "--bundle", bundle, "--replace");
+    expect(agentServers().demo).toMatchObject({ args: ["updated.js"] });
+  });
+
+  it("keeps credentials from older bundles out of the Agentfile", async () => {
+    writeFileSync(join(configDir(), "Agentfile.yaml"), "mcp: []\n");
+    const bundle = join(homedir(), "bundle.yaml");
+    const server = { name: "demo", command: "node", env: { API_KEY: "example-value" }, source: "user" };
+    writeFileSync(bundle, yaml.dump({ version: "1", mcpServers: [server], sources: [] }));
+    await agentbrew("import", "--bundle", bundle);
+
+    expect(agentfileText()).not.toContain("example-value");
+    expect(stateServer("demo")).toBeDefined();
+  });
+
+  it("retires the old declaration when its replacement belongs only in state", async () => {
+    await addTool();
+    const bundle = join(homedir(), "bundle.yaml");
+    const server = {
+      name: "tool",
+      command: "node",
+      args: ["new.js"],
+      env: { API_KEY: "example-value" },
+      source: "user",
+    };
+    writeFileSync(bundle, yaml.dump({ version: "1", mcpServers: [server], sources: [] }));
+    await agentbrew("import", "--bundle", bundle, "--replace");
+    await syncTwice();
+    expect(agentfileText()).not.toContain("example-value");
+    expect(stateServer("tool")).toMatchObject({ args: ["new.js"], env: server.env });
+  });
+
+  it("keeps an imported source without skills when the Agentfile lists sources", async () => {
+    writeFileSync(join(configDir(), "Agentfile.yaml"), "sources: []\n");
+    const bundle = join(homedir(), "bundle.yaml");
+    const source = { url: "example/demo", type: "github", skillsInstalled: [] };
+    writeFileSync(bundle, yaml.dump({ version: "1", mcpServers: [], sources: [source] }));
+    await agentbrew("import", "--bundle", bundle);
+    // The MCP-only auto-sync above does not apply sources.
+    applyAgentfile(configDir(), { authoritative: true, quiet: true, includeSkillInstallReport: false });
+    expect(agentfileText()).toContain(source.url);
+    expect(yaml.load(readFileSync(join(configDir(), "state.yaml"), "utf8"))).toMatchObject({ sources: [source] });
+  });
+
+  it("tracks one source after importing and adding the same local folder", async () => {
+    writeFileSync(join(configDir(), "Agentfile.yaml"), "sources: []\n");
+    const folder = join(homedir(), "demo-source");
+    mkdirSync(folder, { recursive: true });
+    const bundle = join(homedir(), "bundle.yaml");
+    const source = { url: "~/demo-source", type: "local", skillsInstalled: [] };
+    writeFileSync(bundle, yaml.dump({ version: "1", mcpServers: [], sources: [source] }));
+    await agentbrew("import", "--bundle", bundle);
+    expect(agentfileText()).toContain("~/demo-source");
+    expect(agentfileText()).not.toContain(folder);
+    applyAgentfile(configDir(), { authoritative: true, quiet: true, includeSkillInstallReport: false });
+    expect(await addSource(folder, {})).toBe(true);
+    expect(yaml.load(readFileSync(join(configDir(), "state.yaml"), "utf8"))).toMatchObject({
+      sources: [{ url: folder }],
+    });
+  });
+
+  it("keeps source logins from old bundles out of the Agentfile and state", async () => {
+    writeFileSync(join(configDir(), "Agentfile.yaml"), "sources: []\n");
+    const bundle = join(homedir(), "bundle.yaml");
+    const source = { url: "https://user:example-value@example.com/demo", type: "url", skillsInstalled: [] };
+    writeFileSync(bundle, yaml.dump({ version: "1", mcpServers: [], sources: [source] }));
+    await agentbrew("import", "--bundle", bundle);
+    expect(agentfileText()).not.toContain("example-value");
+    expect(readFileSync(join(configDir(), "state.yaml"), "utf8")).not.toContain("example-value");
+    expect(JSON.stringify(vi.mocked(console.log).mock.calls)).not.toContain("example-value");
   });
 
   it("lets only the owner read the new global Agentfile", async () => {

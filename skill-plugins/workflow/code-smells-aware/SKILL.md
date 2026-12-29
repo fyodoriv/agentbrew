@@ -1,10 +1,10 @@
 ---
 name: code-smells-aware
 description: >
-  Use whenever writing or modifying code in a TS/React (TypeScript or React) repo. Apply
-  code-smells audit thresholds for performance, coupling, type safety, security,
-  accessibility, tests and maintainability and verify before CI. Don't use for non-JS/TS
-  repos, pure styling or reviewing another author's PR.
+  Use when writing or modifying TS/React code. Apply code-smells audit thresholds for
+  performance, coupling, type safety, security, accessibility, tests and maintainability
+  and verify before CI. Don't use for non-JS/TS repos, pure styling or reviewing another
+  author's PR.
 ---
 
 ## Role

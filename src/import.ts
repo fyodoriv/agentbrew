@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import chalk from "chalk";
 import { getStateServers } from "./agentfile.js";
+import { cliError } from "./core/cli-error.js";
 import { logSkipped } from "./core/logger.js";
 import { redactArgs } from "./core/secret-detector.js";
 import { getAdapter } from "./mcp/adapters.js";
@@ -56,8 +57,7 @@ export async function importFromAgent(agentName: string): Promise<void> {
   const agentDef = AGENT_DEFINITIONS.find((a) => a.name === agentName);
   if (!agentDef) {
     const names = AGENT_DEFINITIONS.map((a) => a.name).join(", ");
-    console.error(chalk.red(`Unknown agent: ${agentName}`));
-    console.log(chalk.dim(`  Available: ${names}`));
+    cliError(`Unknown agent: ${agentName}. Choose one of: ${names}`);
     return;
   }
 

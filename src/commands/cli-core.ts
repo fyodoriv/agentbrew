@@ -215,6 +215,7 @@ export function registerCoreCommands(program: Command): void {
       const { importAll, importFromAgent } = await import("../import.js");
       if (options.from) {
         await importFromAgent(options.from);
+        if (process.exitCode) return;
       } else {
         await importAll();
       }

@@ -572,6 +572,25 @@ exit 0
 
   const backupRoot = (home: string) => join(home, ".local", "state", "agentbrew", "install-backups");
 
+  it("keeps edits to a linked file under set-aside when restoring its original contents", () => {
+    const { root, home, run } = sandbox();
+    const target = join(root, "zshrc");
+    writeFileSync(target, "original\n");
+    rmSync(join(home, ".zshrc"));
+    symlinkSync(target, join(home, ".zshrc"));
+    expect(run("run", "--yes").status).toBe(0);
+    writeFileSync(target, "new edit\n");
+
+    expect(run("restore").status).toBe(0);
+    expect(readlinkSync(join(home, ".zshrc"))).toBe(target);
+    expect(readFileSync(target, "utf8")).toBe("original\n");
+    const [backup = ""] = readdirSync(backupRoot(home));
+    const aside = join(backupRoot(home), backup, "set-aside");
+    const [first = ""] = readdirSync(aside);
+    const targets = join(aside, first, "link-targets");
+    expect(readdirSync(targets).map((file) => readFileSync(join(targets, file), "utf8"))).toContain("new edit\n");
+  });
+
   it("a restore keeps a command added after the backup below set-aside", () => {
     const { home, run } = sandbox();
     const commands = join(home, ".claude", "commands");

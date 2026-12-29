@@ -29,7 +29,9 @@ vi.mock("../catalog/index-source.js", async (importOriginal) => {
 });
 
 import { applyAgentfile } from "../agentfile.js";
+import * as state from "../state.js";
 import { saveState } from "../state.js";
+import * as mcp from "../sync/mcp-sync-commands.js";
 import { autoSync } from "../sync-runner.js";
 import { registerCoreCommands } from "./cli-core.js";
 import { registerInstallCommand } from "./cli-install.js";
@@ -89,6 +91,33 @@ describe("an install of a source that fails", () => {
     expect(readFileSync(stateFile(), "utf8")).toBe(before);
     expect(autoSync).not.toHaveBeenCalled();
   });
+});
+
+it("rejects an invalid global skillsOff before registering an MCP server", async () => {
+  writeFileSync(agentfile(), "skillsOff: 3\n");
+  const register = vi.spyOn(mcp, "addMcpServer").mockResolvedValue(undefined);
+
+  await expect(agentbrew("install", "demo", "--command", "node")).rejects.toThrow(/skillsOff/);
+
+  expect(register).not.toHaveBeenCalled();
+  expect(readFileSync(agentfile(), "utf8")).toBe("skillsOff: 3\n");
+  expect(autoSync).not.toHaveBeenCalled();
+});
+
+it("does not list or sync a source when the state lock refuses the save", async () => {
+  const folder = join(process.cwd(), "tools");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "SKILL.md"), "---\nname: demo\ndescription: demo\n---\n");
+  const save = vi.spyOn(state, "saveState").mockReturnValue(false);
+
+  await agentbrew("install", "./tools", "--yes");
+
+  expect(save).toHaveBeenCalled();
+  expect(process.exitCode).toBe(1);
+  expect(output()).not.toContain("Source registered");
+  expect(savedSources()).toEqual([]);
+  expect(readFileSync(agentfile(), "utf8")).toBe(AGENTFILE);
+  expect(autoSync).not.toHaveBeenCalled();
 });
 
 describe("a source folder that is typed as a relative path", () => {

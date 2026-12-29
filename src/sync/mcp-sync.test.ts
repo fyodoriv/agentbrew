@@ -10,6 +10,7 @@ import { entryRecord } from "./mcp-ownership.js";
 // The in-memory filesystem has no descriptors. The Codex budget test exercises the process lock.
 vi.mock("../core/codex-config-lock.js", () => ({
   withCodexConfigLock: (_path: string, update: () => unknown) => update(),
+  withConfigLock: (_path: string, update: () => unknown) => update(),
 }));
 
 vi.mock("node:fs", () => ({
@@ -84,6 +85,7 @@ import { loadState, saveState } from "../state.js";
 import {
   delegateMcpClientEdit,
   delegateMcpNew,
+  delegateMcpUninstall,
   isMcpmAvailable,
   mcpServerConfigEquals,
   readMcpmServer,
@@ -1366,6 +1368,77 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     manifest.mcpEntryOwners!["claude-code/testsrv"] = entryRecord(entry);
     return { json, settings, toml, ctx: { ...createTestContext(state), manifest } };
   }
+
+  it.each(["direct", "https"])("prefers the saved hash over the %s fallback", async (route) => {
+    const { ctx, json } = removalFixture();
+    const server = ctx.stateManager.current!.mcpServers![0];
+    const url = "https://example.com/mcp";
+    if (route === "direct") server.env = { MODE: "${MODE}" };
+    else server.url = url;
+    const original = route === "direct" ? { command: "node", args: ["server.js"], env: server.env } : { url };
+    const change = route === "direct" ? { env: { MODE: "custom" } } : { headers: { "X-Mode": "custom" } };
+    ctx.manifest.mcpEntryOwners!["claude-code/testsrv"] = entryRecord(original);
+    const edited = JSON.stringify({ mcpServers: { testsrv: { ...original, ...change } } });
+    configFiles[json] = edited;
+    mockIsMcpmAvailable.mockReturnValue(true);
+    const warn = vi.spyOn(ctx.logger, "warn");
+    previewMcpRemoval("testsrv", ctx);
+    await removeMcpServer("testsrv", ctx);
+    expect(configFiles[json]).toBe(edited);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("claude-code — would keep"));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("claude-code — kept"));
+  });
+
+  it("protects a customized mcpm wrapper from preview and uninstall", async () => {
+    const { ctx, json, settings } = removalFixture();
+    const wrapper = { command: "mcpm", args: ["run", "testsrv"], env: { MODE: "custom" } };
+    configFiles[json] = JSON.stringify({ mcpServers: { mcpm_testsrv: wrapper } });
+    configFiles[settings] = JSON.stringify({ permissions: { allow: ["mcp__mcpm_testsrv__*"] } });
+    mockIsMcpmAvailable.mockReturnValue(true);
+    const log = vi.spyOn(ctx.logger, "log");
+    const warn = vi.spyOn(ctx.logger, "warn");
+    previewMcpRemoval("testsrv", ctx);
+    await removeMcpServer("testsrv", ctx);
+    expect(delegateMcpUninstall).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining("mcpm would remove"));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("mcpm_testsrv"));
+    expect(JSON.parse(configFiles[json]).mcpServers.mcpm_testsrv).toEqual(wrapper);
+    expect(JSON.parse(configFiles[settings]).permissions.allow).toEqual(["mcp__mcpm_testsrv__*"]);
+  });
+
+  it("revokes the deployed wrapper grant after mcpm removes the wrapper", async () => {
+    const { ctx, json, settings } = removalFixture();
+    const wrapper = { command: "mcpm", args: ["run", "testsrv"] };
+    configFiles[json] = JSON.stringify({ mcpServers: { mcpm_testsrv: wrapper } });
+    const allow = ["mcp__testsrv__*", "mcp__mcpm_testsrv__*", "mcp__mcpm_other__*"];
+    configFiles[settings] = JSON.stringify({ permissions: { allow } });
+    mockIsMcpmAvailable.mockReturnValue(true);
+    vi.mocked(delegateMcpUninstall).mockImplementationOnce(() => {
+      configFiles[json] = "{}";
+      return { ok: true, carveOuts: [], perClient: [], globalUninstall: { ok: true } };
+    });
+    await removeMcpServer("testsrv", ctx);
+    expect(JSON.parse(configFiles[settings]).permissions.allow).toEqual(["mcp__mcpm_other__*"]);
+  });
+
+  it.each(["json", "toml"] as const)("keeps a %s edit made after inspection but before deletion", async (format) => {
+    const fixture = removalFixture();
+    const path = fixture[format];
+    const edited = configFiles[path].replace("server.js", "mine.js");
+    const adapter = adapters.getAdapter({ name: format === "json" ? "claude-code" : "codex", mcpFormat: format });
+    const remove = adapter.removeServer.bind(adapter);
+    const spy = vi.spyOn(adapter, "removeServer").mockImplementationOnce((...args) => {
+      configFiles[path] = edited;
+      return remove(...args);
+    });
+    try {
+      await removeMcpServer("testsrv", fixture.ctx);
+      expect(spy).toHaveBeenCalled();
+      expect(configFiles[path]).toBe(edited);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 
   it("revokes only the removed server's wildcard grant", async () => {
     const { ctx, settings, json } = removalFixture();

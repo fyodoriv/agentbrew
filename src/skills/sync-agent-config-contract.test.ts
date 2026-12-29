@@ -64,8 +64,13 @@ describe("sync-agent-config skill contract", () => {
   });
 
   it("pins sync workflow, verification, and wrong-tool boundaries", () => {
-    requireTerms(skillText, [
+    const [, frontmatter, body] = skillText.split(/^---$/m);
+    requireTerms(frontmatter, [
       "name: sync-agent-config",
+      "Sync skills, MCP, rules and commands after changes or drift",
+      "Don't use for authoring skills or adding servers",
+    ]);
+    requireTerms(body, [
       /Don't use for creating new skills \(use Anthropic skill-creator or Superpowers writing-skills, if installed\)/,
       /adding MCP servers \(use agentbrew-add-mcp\)/,
       "agentbrew status",

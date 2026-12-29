@@ -4,6 +4,8 @@ description: >
   Sync skills, MCP, rules and commands after changes or drift. Don't use for authoring skills or adding servers (agentbrew-add-mcp).
 ---
 
+Don't use for creating new skills (use Anthropic skill-creator or Superpowers writing-skills, if installed)
+or adding MCP servers (use agentbrew-add-mcp).
 Without a skill authoring tool, start with a SKILL.md and a trigger example.
 
 ## What You Do

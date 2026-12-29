@@ -5,6 +5,9 @@ description: >
 ---
 
 Define the delegate→contribute→absorb strategy for each competitor.
+Don't use for code-level bugs (use project-audit, if installed),
+one-shot strategic analysis with no durable output (use strategic-review, if installed)
+or a single-feature breakdown.
 If project-audit or strategic-review is not installed, inspect the code or architecture directly.
 
 ## Role

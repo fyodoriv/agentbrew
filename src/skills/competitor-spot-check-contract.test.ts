@@ -25,8 +25,13 @@ function evalById(id: number) {
 
 describe("competitor-spot-check skill contract", () => {
   it("pins frontmatter, purpose, and wrong-tool routing", () => {
-    requireTerms(skillText, [
+    const [, frontmatter, body] = skillText.split(/^---$/m);
+    requireTerms(frontmatter, [
       "name: competitor-spot-check",
+      "Find competitor prior art for a feature",
+      "review of a pull request with a missing citation",
+    ]);
+    requireTerms(body, [
       /Search the current repo's `competitors\/` and `docs\/competition\/` directories for prior art on a proposed feature/,
       "before filling the `Competitor prior art` field in a PR body or before proposing the feature at all.",
       "Use when about to propose a feature",

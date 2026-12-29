@@ -794,7 +794,8 @@ moved folders, links, the ledger and the `SessionEnd` hook.
 known skill source. Sync keeps personal links outside those sources, even
 when their targets are offline. If the plugin lock is unreadable, status names
 the file and still checks links to known non-plugin sources. Fix the lock
-and run status again to include plugin sources.
+and run status again to include plugin sources. With an unreadable lock file,
+`status --verbose` still lists the skills and leaves plugin skills out of the count.
 
 If a plugin install stops during replacement, a `.replaced-<name>-…` folder
 may hold your only copy. `agentbrew status` prints the exact removal command

@@ -236,7 +236,8 @@ step() {
   fi
   if [ -n "$key" ] && [ "${NO_CACHE:-0}" != 1 ] && [ -f "$cache_dir/$name/$key" ]; then
     cached_steps=$((cached_steps + 1))
-    touch "$cache_dir/$name/$key"
+    # A forced rerun may have removed this pass since the lookup.
+    touch -c "$cache_dir/$name/$key"
     trace_step end "$name" cached
     echo "--- $name: cached (inputs unchanged since it passed)"
     printf '{"ts":"%s","event":"step","step":"%s","ms":0,"ok":true,"cached":true}\n' "$(ts)" "$name" >>"$timings"

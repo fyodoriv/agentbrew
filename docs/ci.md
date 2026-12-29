@@ -279,6 +279,8 @@ suite back to `test-all` if its inputs cannot be bounded.
 PR jobs restore the shared snapshot from `main`. Only successful `main` jobs
 save it. The save key uses the runner image and a digest of the pass marker
 names. A run that restores the same marker set skips the save.
+Cache readers refresh existing markers only. If a forced rerun removes a
+marker during a read, the next run needs a fresh pass.
 
 Hosted CI allows 40 minutes for the verification step and 45 minutes for the
 verification job. The Linux hook job has a 20-minute limit and uploads its test trace as `gate-log-ubuntu-latest-hooks-attempt-N`. Open the run's `gate-log-<runner>-attempt-<number>` artifact to see UTC

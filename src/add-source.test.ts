@@ -159,6 +159,17 @@ describe("addSource", () => {
     expect((saved.sources ?? [])[0].origin).toBe("user");
   });
 
+  it("stops after a cloned source cannot be saved, without falling back to another install", async () => {
+    mockLoadState.mockReturnValue(makeState());
+    mockIndexSource.mockReturnValueOnce([{ name: "demo", description: "demo", type: "rule" }]);
+    mockSaveState.mockReturnValueOnce(false);
+
+    expect(await addSource("user/repo", {})).toBe(false);
+    expect(mockSaveState).toHaveBeenCalledOnce();
+    expect(mockExecFileSync).not.toHaveBeenCalled();
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Source registered"));
+  });
+
   it("stores bootstrap metadata discovered from a source manifest", async () => {
     const state = makeState();
     mockLoadState.mockReturnValue(state);

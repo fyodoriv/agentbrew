@@ -120,6 +120,25 @@ it("does not list or sync a source when the state lock refuses the save", async 
   expect(autoSync).not.toHaveBeenCalled();
 });
 
+it("keeps a source declaration and skips sync when removal cannot be saved", async () => {
+  const folder = join(process.cwd(), "tools");
+  mkdirSync(folder);
+  writeFileSync(agentfile(), "# Agentfile\n");
+  await agentbrew("install", "./tools", "--yes");
+  expect(savedSources()).toEqual([folder]);
+  const before = readFileSync(agentfile(), "utf8");
+  vi.mocked(autoSync).mockClear();
+  vi.spyOn(state, "saveState").mockReturnValue(false);
+
+  await agentbrew("remove", "./tools", "--yes");
+
+  expect(process.exitCode).toBe(1);
+  expect(output()).not.toContain("removed from tracking");
+  expect(savedSources()).toEqual([folder]);
+  expect(readFileSync(agentfile(), "utf8")).toBe(before);
+  expect(autoSync).not.toHaveBeenCalled();
+});
+
 describe("a source folder that is typed as a relative path", () => {
   it("is saved as an absolute path, and `remove` finds it by the typed text", async () => {
     // No other source, so that applying the Agentfile reaches no network.

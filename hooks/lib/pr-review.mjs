@@ -290,7 +290,15 @@ function countedRuns(rollup) {
 }
 
 function checkProblem(pr) {
-  const results = countedRuns(pr.statusCheckRollup ?? []).map(outcome);
+  const runs = countedRuns(pr.statusCheckRollup ?? []);
+  // A draft job can have a different name from every job in the full run on this head.
+  const gates = runs.filter((run) => run.name === "local-gate" && outcome(run) === "SUCCESS");
+  const results = runs
+    .filter((run) => {
+      if (outcome(run) !== "CANCELLED" || !checkKey(run)) return true;
+      return !gates.some((gate) => gate.workflowName === run.workflowName && startTime(run) < startTime(gate));
+    })
+    .map(outcome);
   if (!results.length) return "no check results";
   if (!results.every((r) => ["SUCCESS", "SKIPPED", "NEUTRAL"].includes(r))) return "a check did not pass";
   return results.includes("SUCCESS") ? null : "no check succeeded (all skipped or neutral)";

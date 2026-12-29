@@ -15,6 +15,7 @@ const emptyDayWith = (total: number, totals = {}) => JSON.stringify({ daily: [],
 const searches = () => readFileSync(join(dir, "log"), "utf8").trim().split("\n").length;
 type Commit = [ago: number, message: string];
 interface Github {
+  squash?: boolean;
   /** Merged pull requests of each repository: days before today. */
   merged?: number[];
   commits?: Commit[];
@@ -23,7 +24,7 @@ interface Github {
 }
 
 // Answers the three GitHub reads: a merge search, the commit list and the pull request states.
-function fakeGh(mode: string, { merged = [1, 8, 14], commits = [], states = {} }: Github = {}) {
+function fakeGh(mode: string, { merged = [1, 8, 14], commits = [], states = {}, squash = false }: Github = {}) {
   const rows = commits.map(([ago, message]) => JSON.stringify([date(ago), message])).join("\n");
   writeFileSync(
     join(dir, "gh"),
@@ -41,6 +42,7 @@ if (args.includes("search/issues")) {
   console.log(JSON.stringify({ incomplete_results: mode === "partial", total_count, items }));
 } else if (args.includes("mergeCommit")) {
   const nodes = [{ oid: "b".repeat(40) }, { oid: "c".repeat(40) }];
+  if (${squash}) nodes.pop();
   const p1 = { mergeCommit: { oid: "a".repeat(40), parents: { nodes } } };
   console.log(JSON.stringify({ data: { repository: { p1 } } }));
 } else if (args.includes("graphql")) {
@@ -124,6 +126,17 @@ test("exports the weekly merge with its first parent", () => {
     through: week.through,
     repos: [repo],
     merged: week.merged,
+    complete: true,
+    changes: [{ repo, pr: 1, commit: "a".repeat(40), parent: "b".repeat(40) }],
+  });
+});
+
+test("exports a squash on both inclusive boundaries of a historical day", () => {
+  const output = receipt({ merged: [29, 30, 31], squash: true }, date(30), date(30));
+  expect(output).toMatchObject({
+    from: date(30),
+    through: date(30),
+    merged: 1,
     complete: true,
     changes: [{ repo, pr: 1, commit: "a".repeat(40), parent: "b".repeat(40) }],
   });

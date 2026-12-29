@@ -414,7 +414,9 @@ function applySingleAction(opts: ApplyActionOpts): { writeSkipped: boolean; prun
   // Only prune files that agentbrew deployed (tracked in manifest).
   // applyPruneAction returns false for user-created files — those
   // survive and don't count toward the "N pruned" summary.
-  return { writeSkipped: false, prunedFile: applyPruneAction(filePath, manifest) };
+  const prunedFile = applyPruneAction(filePath, manifest);
+  if (prunedFile && !quiet) log.log(`  ${agentName}: Removed ${action.filename}.`);
+  return { writeSkipped: false, prunedFile };
 }
 
 function applyDiffActions(

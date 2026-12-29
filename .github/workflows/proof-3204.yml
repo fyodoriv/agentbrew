@@ -29,3 +29,5 @@ jobs:
       - name: Install
         run: npm ci
       - run: npx vitest run src/integration.test.ts -t "old update" --reporter=verbose
+      - run: npx vitest run src/{integration,ops,sync-runner,update,cli-sync-agentfile,cli-sync-pull}.test.ts src/sync/{agents-sync,command-sync,codex-command-skills,instructions-content,instructions-sync}.test.ts
+      - run: npx tsc --noEmit

@@ -38,6 +38,7 @@ import { expandHome } from "./utils.js";
 
 interface UpdateOptions {
   snapshotHandled?: boolean;
+  prune?: boolean;
   dryRun?: boolean;
   only?: string;
   skillName?: string;
@@ -351,7 +352,7 @@ function printLockResults(
 const SYNC_ENGINES: ReadonlyArray<{
   name: string;
   label: string;
-  run: (requests: readonly string[]) => Promise<unknown>;
+  run: (requests: readonly string[], prune: boolean) => Promise<unknown>;
 }> = [
   { name: "mcp", label: "\nMCP Servers", run: () => syncMcpServers() },
   { name: "rules", label: "Rules", run: () => syncRules() },
@@ -360,7 +361,7 @@ const SYNC_ENGINES: ReadonlyArray<{
     label: "Skills",
     run: (requests) => (requests.length ? syncSkillsOrThrow({ requestedSkills: requests }) : syncSkillsOrThrow()),
   },
-  { name: "commands", label: "Commands", run: () => syncCommands() },
+  { name: "commands", label: "Commands", run: (_, prune) => syncCommands({ prune }) },
   { name: "agents", label: "Agents", run: () => syncAgentDefs() },
   // Keep in step with buildSyncModules (src/sync-runner.ts): a module left out
   // here is skipped by `sync --pull` (hook scripts once stayed stale this way).
@@ -370,13 +371,17 @@ const SYNC_ENGINES: ReadonlyArray<{
 ];
 
 /** Runs every engine even when one fails, and records the result for `agentbrew status`. */
-async function syncAllEngines(requests: readonly string[], engines: typeof SYNC_ENGINES): Promise<boolean> {
+async function syncAllEngines(
+  requests: readonly string[],
+  engines: typeof SYNC_ENGINES,
+  prune: boolean,
+): Promise<boolean> {
   const collector = new SyncErrorCollector();
   const selected = engines.length < SYNC_ENGINES.length ? engines.map((engine) => engine.name) : undefined;
   for (const engine of engines) {
     console.log(chalk.bold(engine.label));
     try {
-      await engine.run(requests);
+      await engine.run(requests, prune);
     } catch (error) {
       collector.add(new SyncError(engine.name, errorMessage(error), { cause: error }));
     }
@@ -523,7 +528,7 @@ export async function update(options?: UpdateOptions): Promise<void> {
   if (selectedModules.has("rules")) refreshCatalogRulesIfNeeded(isDryRun);
 
   // 7. Re-sync all engines to all agents (skip in dry-run)
-  const synced = isDryRun || (await syncAllEngines(requestedSkills, engines));
+  const synced = isDryRun || (await syncAllEngines(requestedSkills, engines, options?.prune !== false));
 
   printUpdateCompletion(prefix, externalUpdaterWithheld, synced, refreshResult);
 }

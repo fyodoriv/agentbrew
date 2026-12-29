@@ -46,6 +46,19 @@ or update take their own snapshot.
 The global Agentfile still controls `skillsOff` and declared MCP servers
 under `--no-prune`. The runner disables removal of dropped entries separately.
 
+If saving the pre-sync snapshot fails, sync stops before deployment.
+A preview or a first install with no existing configs needs no snapshot.
+
+Agent and Codex command skill pruning requires a readable file that matches
+the deployed hash. A read error stops that prune and names the file. Normal
+updates can still refresh an unreadable file that agentbrew owns.
+
+Pull passes the prune policy to command sync. Both the mirror and the deployed
+copy must match their own recorded hash before removal.
+
+The sync runner reports refused instruction merges with the file and line.
+A failed module sets a nonzero exit status and suppresses the success summary.
+
 When [local delivery history](observability.md#local-delivery-history) is enabled,
 `src/sync-runner.ts` and `src/update.ts` share the rule, hook and skill
 engines in `src/sync/delivery-engines.ts`. The recorder in

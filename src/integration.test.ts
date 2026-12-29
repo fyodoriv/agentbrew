@@ -3523,6 +3523,8 @@ it("old update prunes only unchanged deployed commands on pull", async () => {
   saveState(makeState({ commandSourceDirs: [] }));
   const log = captureLog();
   try {
+    await update({ only: "commands", prune: false });
+    expect(existsSync(join(target, "review.md"))).toBe(true);
     await update({ only: "commands" });
     expect(existsSync(join(target, "review.md"))).toBe(false);
     expect(existsSync(join(TEST_HOME, ".config", "agentbrew", "commands", "review.md"))).toBe(false);

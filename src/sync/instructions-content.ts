@@ -307,7 +307,8 @@ function assertMarkersPaired(fileContent: string, path: string): void {
   const problem =
     describeMarkerPairing(fileContent, MANAGED_START_MARKER, MANAGED_END_MARKER, path) ??
     describeMarkerPairing(fileContent, INSTRUCTIONS_START, INSTRUCTIONS_END, path);
-  if (problem !== undefined) throw new Error(problem);
+  if (problem !== undefined)
+    throw new Error(problem.endsWith("File unchanged.") ? problem : `${problem} File unchanged.`);
 }
 
 /**

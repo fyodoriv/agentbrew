@@ -69,7 +69,7 @@ Something breaks silently: nobody notices until a tool stops working.
 - **Never destroys your data.** Manual edits, user-added servers, custom rules — all survive every sync, update, and auto-repair.
 - **Declarative.** Commit an `Agentfile.yaml` to your dotfiles; a fresh machine bootstraps in one command.
 - **Curated 200+-item catalog.** It holds skills from [Vercel][], [Anthropic][], [obra/superpowers][], [Every Compound Engineering][], [gstack][], [Supabase][], [Trail of Bits][], [slavingia/skills][], and [awesome-design-md][]. The team overlay adds more when enabled.
-- **Restore the last snapshot.** A real sync, `sync --pull` included, saves the previous configuration after workspace preparation succeeds. Run `sync --rollback` to restore it. Rollback ignores `--only`. The CLI rejects `--rollback` and `--dry-run` together.
+- **Restore the last snapshot.** A real sync, `sync --pull` included, saves the previous configuration after workspace preparation succeeds. If the snapshot fails, fix the reported error and retry sync. Rollback would restore an older snapshot. Run `sync --rollback` to undo a completed deployment. Rollback ignores `--only`. The CLI rejects `--rollback` and `--dry-run` together.
 - **Repo verification.** [`/verify`](commands/verify.md) detects the repo type,
   runs its gate, and reports the actual result for each changed repo.
 - **Offline handoff.** [`/offline`](commands/offline.md) preserves active work
@@ -601,6 +601,7 @@ agentbrew sync --rollback       # restore from last pre-sync snapshot
 ```
 
 Sync takes a [rollback snapshot](docs/user-stories/26-rollback.md) before applying any Agentfile. Pruning only touches entries agentbrew deployed — user-added items are always preserved.
+On pull, command sync also removes unchanged deployed copies when you drop a command source. Use `--no-prune` to keep them.
 
 A `--only` run keeps the recorded errors of the modules it did not run. A full
 sync clears them. Sync reports a rules file that it cannot read as an error.

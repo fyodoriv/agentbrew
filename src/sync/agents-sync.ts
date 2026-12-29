@@ -225,7 +225,7 @@ type OnKept = (filePath: string) => void;
 /** Prune may delete a stale file only when agentbrew deployed it and it still matches the deployed hash. */
 function canPrune(filePath: string, manifest: Manifest, onKept: OnKept): boolean {
   if (!manifest.hashes[filePath]) return false;
-  if (isUserModified(filePath, manifest)) {
+  if (isUserModified(filePath, manifest, "prune")) {
     onKept(filePath);
     return false;
   }

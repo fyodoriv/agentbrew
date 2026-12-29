@@ -1187,7 +1187,8 @@ See [docs/COMPETITION.md](docs/COMPETITION.md) for the full analysis. Run `npm r
 ## CLI reference
 
 A failed prerequisite returns a nonzero exit code and a recovery hint.
-Run `agentbrew init` before `hooks verify` or `memory enable`.
+Run `agentbrew init` before `hooks verify`, `memory enable`, or importing
+from agents with `import` or `import --from <agent>`.
 Check the directory passed to `skills validate --builtins --built-in-skill-root`.
 An empty directory is valid. An unknown `import --from` agent or a missing
 `commands add` file stops the command before sync. Check the exit code of

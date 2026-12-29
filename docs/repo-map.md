@@ -101,6 +101,9 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       from the manifest to preserve untracked grants.
                                                                       After native removal, mcp-sync-commands.ts revokes
                                                                       the managed wildcard if the app no longer uses it.
+                                                                      Preview and removal compare native command entries
+                                                                      with mcpEntryOwners per app. Direct launches and
+                                                                      native HTTPS bridges retain their separate checks.
                                                                       Post-sync endpoint and mcpm cleanup also use
                                                                       managedMcpServers and honor `--no-prune`.
 Agentfile rules                  →  agentfile-apply.ts           →  Merge and cleanup use the same whole-rule check in

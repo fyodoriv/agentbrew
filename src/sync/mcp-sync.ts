@@ -1824,4 +1824,4 @@ function uninstallManagedMcpmServers(
 // so the add/list/remove mutations are re-exported here even though they live
 // in the sibling file. Keeps `import ... from "./sync/mcp-sync.js"` as the one
 // public entry point. Drop only if/when the sync surface is reshaped wholesale.
-export { addMcpServer, removeMcpServer } from "./mcp-sync-commands.js";
+export { addMcpServer, previewMcpRemoval, removeMcpServer } from "./mcp-sync-commands.js";

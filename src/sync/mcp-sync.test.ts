@@ -94,6 +94,7 @@ import {
   computeServerList,
   getMcpmIntersectionAgents,
   getMcpTargetAgents,
+  previewMcpRemoval,
   removeMcpServer,
   requiresNativeHttpTransport,
   syncMcpPermissions,
@@ -1386,7 +1387,9 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
   });
 
   it.each(["edited", "unrecorded"])("keeps and names an %s entry while removing the recorded copy", async (kind) => {
-    const { ctx, json, toml } = removalFixture();
+    const { ctx, json, toml, settings } = removalFixture();
+    const grants = JSON.stringify({ permissions: { allow: ["mcp__testsrv__*"] } });
+    configFiles[settings] = grants;
     if (kind === "edited") configFiles[json] = configFiles[json].replace("server.js", "mine.js");
     else delete ctx.manifest.mcpEntryOwners!["claude-code/testsrv"];
     const before = configFiles[json];
@@ -1394,12 +1397,33 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     await removeMcpServer("testsrv", ctx);
     expect(configFiles[toml]).not.toContain("testsrv");
     expect(configFiles[json]).toBe(before);
+    expect(configFiles[settings]).toBe(grants);
+    expect(ctx.manifest.mcpEntryOwners).not.toHaveProperty("codex/testsrv");
     expect(warn.mock.calls.filter(([line]) => /claude-code.*kept.*testsrv/.test(line))).toHaveLength(1);
   });
 
-  it("prunes a removed server from ~/.claude.json", async () => {
+  it("previews the same ownership decisions without changing state, files or records", () => {
+    const { ctx, json } = removalFixture();
+    configFiles[json] = configFiles[json].replace("server.js", "mine.js");
+    const before = structuredClone(ctx.manifest);
+    const warn = vi.spyOn(ctx.logger, "warn");
+    const log = vi.spyOn(ctx.logger, "log");
+    previewMcpRemoval("testsrv", ctx);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("claude-code — would keep 'testsrv'"));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("codex — would remove 'testsrv'"));
+    expect(ctx.manifest).toEqual(before);
+    expect(ctx.stateManager.current?.mcpServers).toHaveLength(1);
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
+  });
+
+  it("prunes a recorded server from Claude Code", async () => {
     mockLoadState.mockReturnValue(claudeOnly([makeServer({ name: "remove-me" })]));
-    mockReadFileSync.mockReturnValue(JSON.stringify({ mcpServers: { "remove-me": { command: "npx" } } }));
+    const entry = { command: "npx" };
+    mockReadFileSync.mockImplementation((path) =>
+      String(path).endsWith("manifest.json")
+        ? JSON.stringify({ hashes: {}, mcpEntryOwners: { "claude-code/remove-me": entryRecord(entry) } })
+        : JSON.stringify({ mcpServers: { "remove-me": entry } }),
+    );
 
     await removeMcpServer("remove-me");
 
@@ -1434,7 +1458,12 @@ describe("removeMcpServer — claude-code intersection skip (slice 4a)", () => {
     });
     // readFileSync returns valid JSON with the server, so removeServer tries to write
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue(JSON.stringify({ mcpServers: { srv: { command: "x" } } }));
+    const entry = { command: "x" };
+    mockReadFileSync.mockImplementation((path) =>
+      String(path).endsWith("manifest.json")
+        ? JSON.stringify({ hashes: {}, mcpEntryOwners: { "kiro/srv": entryRecord(entry) } })
+        : JSON.stringify({ mcpServers: { srv: entry } }),
+    );
     mockWriteFileSync.mockImplementation(() => {
       throw new Error("EACCES: permission denied");
     });

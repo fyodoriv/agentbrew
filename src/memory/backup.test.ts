@@ -1,9 +1,9 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   backupAgeSec,
   backupIsFresh,
@@ -15,6 +15,11 @@ import {
   verifyUpgradeSnapshot,
   writeMemoryBackup,
 } from "./backup.js";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return { ...fs, linkSync: vi.fn(fs.linkSync), renameSync: vi.fn(fs.renameSync) };
+});
 
 describe("memory backup helpers", () => {
   it("reports backup age from mtime", () => {
@@ -87,6 +92,7 @@ describe("pruneMemoryBackups", () => {
     try {
       const source = join(dir, "sqlite_vec.db");
       renameSync(copyWithRows(dir, 1, 1), source);
+      expect(newestBackupInDir(dir)).toBeUndefined();
       renameSync(copyWithRows(dir, 2, 1), join(dir, "agentbrew-memory_notes.db"));
       const old = copyWithRows(dir, 3, 1);
       expect(rotateMemoryBackup(source, dir, 1).ok).toBe(true);
@@ -178,6 +184,31 @@ describe("pruneMemoryBackups", () => {
 });
 
 describe("writeMemoryBackup", () => {
+  it("#3132 publishes complete copies without hard links and cleans up a failed reservation", () => {
+    const dir = mkdtempSync(join(tmpdir(), "no-links-"));
+    try {
+      const source = copyWithRows(dir, 1, 1);
+      const now = new Date("2026-10-08T03:15:00Z");
+      vi.mocked(linkSync).mockImplementation(() => {
+        throw Object.assign(new Error("no hard links"), { code: "ENOTSUP" });
+      });
+      const first = writeMemoryBackup(source, dir, now);
+      execFileSync("sqlite3", [source, "INSERT INTO memories VALUES (NULL)"]);
+      const second = writeMemoryBackup(source, dir, now);
+      vi.mocked(renameSync).mockImplementationOnce(() => {
+        throw new Error("rename failed");
+      });
+      expect(() => writeMemoryBackup(source, dir, now)).toThrow("rename failed");
+      expect(readdirSync(dir).sort()).toEqual([source, first, second].map((path) => basename(path)).sort());
+      expect(verifySqliteBackup(first).activeCount).toBe(1);
+      expect(verifySqliteBackup(second).activeCount).toBe(2);
+    } finally {
+      vi.mocked(linkSync).mockReset();
+      vi.mocked(renameSync).mockReset();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("#3132 keeps both versions from the same second", () => {
     const dir = mkdtempSync(join(tmpdir(), "collision-"));
     try {

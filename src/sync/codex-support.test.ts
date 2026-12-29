@@ -69,6 +69,7 @@ describe("Codex hook policy scope", () => {
     expect(codex.filter((hook) => hook.matcher !== "Bash")).toMatchObject([
       { id: "tasks-md-backend-guard", event: "PreToolUse", matcher: "Bash|Write|Edit" },
       { id: "chat-facts", event: "Stop" },
+      { id: "reset-watch", event: "SessionStart" },
       { id: "session-entry-context", event: "SessionStart" },
       { id: "session-memory-profile", event: "SessionStart" },
     ]);

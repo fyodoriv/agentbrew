@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -17,8 +17,13 @@ function repoWith(files: Record<string, string>): string {
   return root;
 }
 
-function run(root: string) {
-  return spawnSync("bash", [runner, root], { encoding: "utf8" });
+function run(root: string, hosted = false) {
+  return spawnSync("bash", [runner, root], {
+    encoding: "utf8",
+    env: hosted
+      ? { ...process.env, GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted", RUNNER_OS: "Linux" }
+      : process.env,
+  });
 }
 
 afterEach(() => {
@@ -57,7 +62,7 @@ describe("hook fixture coverage gate", () => {
     mkdirSync(join(root, "hooks", "lib"));
     writeFileSync(join(root, "hooks", "lib", "good.test.sh"), "echo lib-good-ran\n");
 
-    const passing = run(root);
+    const passing = run(root, true);
 
     expect(passing.status, passing.stderr).toBe(0);
     expect(passing.stdout).toContain("lib-good-ran");
@@ -65,7 +70,7 @@ describe("hook fixture coverage gate", () => {
 
     writeFileSync(join(root, "hooks", "lib", "bad.test.sh"), "echo lib-bad-ran\nexit 1\n");
 
-    const failing = run(root);
+    const failing = run(root, true);
 
     expect(failing.status).not.toBe(0);
     expect(failing.stdout).toContain("→ hooks/lib/bad.test.sh");
@@ -73,11 +78,32 @@ describe("hook fixture coverage gate", () => {
     expect(failing.stdout).not.toContain("all passed");
   });
 
-  it("passes when every check script has a fixture", () => {
-    const root = repoWith({ "foo.sh": "#!/bin/bash\n", "foo.test.sh": "exit 0\n" });
+  it("passes with isolated hosted fixtures and runs timed checks alone", () => {
+    const peer = (name: string, other: string) => `
+      set -eu
+      cd "$(dirname "$0")"
+      printf '%s\\n' "$HOME" "$TMPDIR" "$HOOK_DECISIONS_LOG" > "${name}.paths"
+      touch "${name}.active"
+      for i in {1..100}; do [ ! -e "${other}.paths" ] || break; sleep 0.05; done
+      test -s "${other}.paths"
+      test ! -e timed.active
+      rm "${name}.active"
+    `;
+    const root = repoWith({
+      "a.test.sh": peer("a", "b"),
+      "session-memory-profile.test.sh":
+        'cd "$(dirname "$0")"; touch timed.active; test ! -e a.active && test ! -e b.active && rm timed.active',
+      "z.test.sh": peer("b", "a"),
+    });
 
-    const result = run(root);
+    const result = run(root, true);
 
-    expect(result.status).toBe(0);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const paths = (name: string) =>
+      readFileSync(join(root, "hooks", "checks", `${name}.paths`), "utf8")
+        .trim()
+        .split("\n");
+    expect(new Set([...paths("a"), ...paths("b")]).size).toBe(6);
+    expect(result.stdout).toContain("✓ hooks/checks/session-memory-profile.test.sh");
   });
 });

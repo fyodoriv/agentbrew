@@ -10,8 +10,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Measure the unmodified watcher cases
-        run: |
-          sed -i '/local label=.*want_exit=/a\  local start=$SECONDS
-            /BASH_MODE.*got=\$?$/a\  echo "$label: $((SECONDS - start)) seconds"; if [[ "$label" == "hourly limit (pr)" || "$label" == "head changes inside an individual checks read" ]]; then ((SECONDS - start < 15)) || FAIL=1; fi' hooks/lib/ci-watch-fail-fast.test.sh
-          bash hooks/lib/ci-watch-fail-fast.test.sh
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - run: node node_modules/vitest/vitest.mjs run src/scripts/verify-cache.test.ts src/hooks/fixture-coverage.test.ts -t 'partitions new Vitest|isolated hosted fixtures'

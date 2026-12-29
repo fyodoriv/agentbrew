@@ -104,7 +104,8 @@ Use the optional [fake marker check](references/requirements-map.md#7-optional-f
    It hands the rendering to `copier copy` and writes `.copier-answers.yml`.
    A versioned template keeps its source for `copier update`. A local copy
    removes its absolute source path. In a non-empty dir, each existing file
-   is kept. Copier is required: install it with
+   is kept. The generated command goes directly to `commands/<name>.md`.
+   An existing `commands/start.md` stays in place. Install Copier with
    `uv tool install copier==9.19.1`, or keep `uv` on PATH so
    `uvx copier@9.19.1` runs. Without either, the script stops and writes nothing.
 

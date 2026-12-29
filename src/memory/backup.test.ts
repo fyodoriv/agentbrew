@@ -15,6 +15,7 @@ import {
   verifyUpgradeSnapshot,
   writeMemoryBackup,
 } from "./backup.js";
+import { MEMORY_BACKUP_MAX_AGE_SEC } from "./constants.js";
 
 vi.mock("node:fs", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs")>();
@@ -26,6 +27,19 @@ describe("memory backup helpers", () => {
     const now = 1_700_000_000;
     expect(backupAgeSec("/missing", now)).toBeUndefined();
     expect(backupIsFresh("/missing", 3600, now)).toBe(false);
+
+    const dir = mkdtempSync(join(tmpdir(), "memory-age-"));
+    try {
+      const backup = copyWithRows(dir, 1, 1);
+      expect(verifySqliteBackup(backup).ok).toBe(true);
+      const limit = MEMORY_BACKUP_MAX_AGE_SEC;
+      const deadline = now + 1 + limit;
+      expect(backupIsFresh(backup, limit, deadline)).toBe(true);
+      expect(backupAgeSec(backup, deadline + 1)).toBe(limit + 1);
+      expect(backupIsFresh(backup, limit, deadline + 1)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("returns undefined when backup directory is missing", () => {

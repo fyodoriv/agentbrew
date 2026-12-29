@@ -17,7 +17,7 @@ CI is Linux only; macOS coverage is the local gate and the nightly job.
 - A macOS job that a run cancelled before any step ran (no runner ever acquired it) is rerun once by `macos-rerun.yml`. It watches the nightly (and the release, which has had no macOS job since the Mac file builds on Linux) and reruns a job that is cancelled with 0 steps, whose check-run annotation says no runner acquired it (the signal `ci-watch-fail-fast.sh` trusts), on a run still at attempt 1 — and never reruns anything else. A deliberate cancel carries no such annotation, so work someone stopped is not restarted; an absent or unreadable annotation means no rerun, with the reason in the plan output. Several qualifying jobs in one run go through one `rerun-failed-jobs` call so the posts cannot stale each other; a run with another failed job gets per-job reruns only. A run already at attempt 2 or later is never retried (#1576). The job names the count of those in its `retry_cancelled` output field for the pivot check. The watcher's own check lands on main's head and never gates a release.
 - On a PR, the optional local gate on the Mac is the macOS coverage.
 - GitHub Free runs at most 5 macOS jobs at once for the whole account ([limits](https://docs.github.com/en/actions/reference/limits#job-concurrency-limits-for-github-hosted-runners)). agentbrew, careerbrew and dotfiles share them, and the owner chose no paid runners. So this repo holds at most 1 macOS slot (#2233):
-  - The nightly runs its macOS jobs one after another: the revamp controls wait for the full gate, pass or fail, and the hook run waits for both.
+  - The nightly runs hook fixtures first. If the fixture job fails or times out, verification runs the remaining checks. Cancelling the whole workflow stops both jobs. The revamp controls follow verification, pass or fail, and the Mac archive check runs last.
   - Scheduled runs, manual runs, and timeout probes queue in one shared group across refs. They use one Mac slot in turn.
   - Scheduled macOS runs start at 05:xx UTC on an odd minute. careerbrew uses 07:xx and dotfiles 09:xx.
   - `src/docs/ci-workflows.test.ts` pins each of these rules.
@@ -29,6 +29,10 @@ For the Linux gate, a new PR update or main push replaces the previous check for
 The full and changed-file lint commands include shipped skill scripts in
 `skill-plugins/*/*/scripts/`. Skill pages and eval data use their own checks.
 
+PR lint runs ShellCheck SC2251 on shell tests in `hooks/`, `scripts/` and
+`skill-plugins/`. A standalone `! grep` can fail without stopping Bash under
+`set -e`. Check the exit status explicitly so a later command cannot hide it.
+
 | Check | Hosted runner | Your machine |
 |---|---|---|
 | Full gate, `npm run verify` | Linux on pull requests, main pushes, nightly and manual runs. Hook fixtures run alongside the remaining steps, in their own job without the gate step cache, so every PR runs every hook `.test.sh` (`src/docs/ci-workflows.test.ts` pins this). Both jobs, `Linux verification` and `Linux hook fixtures`, must pass. macOS runs the full gate only in `macos-nightly.yml`, nightly and by hand | Optional: `bash scripts/local-gate.sh <pr>` posts the `local-gate` status. Iterate with `npm run verify:changed` |
@@ -38,7 +42,7 @@ The full and changed-file lint commands include shipped skill scripts in
 | Rust inventory core | Pull requests changing the shared core or its workflow | Runs focused offline Rust controls |
 | Rust agentbrew-hook (`rust-agentbrew-hook.yml`) | Pull requests changing `rust/agentbrew-hook/`, its build script, `hooks/checks/`, `hooks/lib/`, `hooks/manifest.yaml` (the bench builds it in) or the fixture runner. Runs `cargo fmt --check` in `rust/agentbrew-hook` with the crate's `rustfmt.toml`, runs the unit and parity tests, runs the hook fixtures against the binary's [native fronts](hook-protocol.md#native-fronts), then builds the static Linux release archive and the Apple silicon one | `heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml` ([details](hook-protocol.md#native-entry-point)) |
 | Revamp negative controls (`macos-nightly.yml`, `revamp/tests/acceptance-integrity.bats` on fixtures) | Full suite nightly and by hand on macOS. Never on a PR or push | `bats --jobs 4 --no-parallelize-across-files revamp/tests/acceptance-integrity.bats` (parallel tests, no GNU `parallel` needed); the live story run (`bash revamp/run.sh`) stays local |
-| Revamp backup fixtures (`revamp-backup.yml`) | Linux on pull requests that touch the revamp test inputs | `bats -f 'backup retirement\|S15 replacement behavior' revamp/tests/acceptance-integrity.bats` |
+| Revamp backup fixtures (`revamp-backup.yml`) | Linux on pull requests that touch the revamp test inputs or the hook false-block tool | `bats -f 'backup retirement\|S15 replacement behavior\|hook false blocks' revamp/tests/acceptance-integrity.bats` |
 | PR pre-registration | Pull request source or description changes | The changed-task check also runs in `npm run verify:changed` |
 | `oss-readiness` (no-internal-refs test, private-email check) | Every pull request and push to `main` | Part of `npm run verify` |
 | Private-pattern leak gates (pre-commit, pre-push, `gh` guard) | Never | Always |
@@ -52,7 +56,7 @@ module-factory mocks created with `vi.fn(defaultImplementation)` when a
 case replaces the default. Clearing call history or restoring spies leaves
 that replacement active in Vitest 4.
 
-The nightly macOS full gate installs Homebrew coreutils so quota-sprint exercises its real GNU timeout deadlines during worker launch and cleanup.
+The nightly macOS gate installs Homebrew coreutils for quota-sprint deadlines and ripgrep for the retired-command lint. It resolves `TMPDIR` to its physical path so scratch homes match resolved skill links. Checkup scripts pass an explicit template to `mktemp` so interrupted runs retain their logs in the caller's temporary directory.
 
 Hosted runners can start jobs with SIGPIPE ignored. A pipe that relies on
 it to stop, such as `tr </dev/urandom | head -c 36`, then hangs until the
@@ -241,6 +245,22 @@ GitHub Actions is limited to the same runner image name, image version and
 architecture. If the runner does not report all three, the hosted cache
 restore and save are skipped.
 
+The Mac nightly saves the step cache even after a gate failure or step
+timeout. Each job writes a separate snapshot for the run attempt.
+`scripts/verify.sh` removes an old pass before a forced rerun starts.
+Only a successful command can write its pass back. If a later command
+stops, the earlier passes remain available. The timeout probe neither
+restores nor saves a snapshot.
+
+The fixture job restores the latest matching image snapshot and forces
+a fresh build and hook suite. Check `hook-fixtures-macos-latest-attempt-<number>`
+for the fixture result. Verification prefers this attempt's snapshot, then
+the latest from the same run and image when only failed jobs rerun.
+After a fixture pass it runs the default plan, so a missing
+snapshot or changed fixture inputs make the fixtures run again. Check
+`gate-log-macos-latest-attempt-<number>` for the matching `hook-fixtures`
+row and the final `install-e2e` result.
+
 The source-only artifact and task-stability lints can reuse a pass across an
 unrelated docs change. The artifact lint checks for a root artifact before
 using a cached pass. The task lint checks the queue and allowlist and declines
@@ -261,7 +281,7 @@ save it. The save key uses the runner image and a digest of the pass marker
 names. A run that restores the same marker set skips the save.
 
 Hosted CI allows 40 minutes for the verification step and 45 minutes for the
-verification job. The hook job has a 20-minute limit and uploads its test trace as `gate-log-ubuntu-latest-hooks-attempt-N`. Open the run's `gate-log-<runner>-attempt-<number>` artifact to see UTC
+verification job. The Linux hook job has a 20-minute limit and uploads its test trace as `gate-log-ubuntu-latest-hooks-attempt-N`. Open the run's `gate-log-<runner>-attempt-<number>` artifact to see UTC
 timestamps and outcomes for each gate step. If a step was interrupted, its
 end row gives the time the runner recorded the interruption. A runner that
 stops or uses the full job budget may be unable to upload the trace.
@@ -272,8 +292,8 @@ In `verify timeout probe (macos-latest)`, check that the gate hits its
 one-minute limit and `Upload the gate trace` succeeds. Download the
 `gate-log-macos-latest-attempt-<number>` artifact for that job attempt.
 The TSV must have a UTC `start` row and a later `end` row marked `interrupted`
-for `probe-sleep`. The standard macOS gate has 40 minutes within its
-45-minute job budget.
+for `probe-sleep`. The probe runs alone. Each normal Mac gate step has
+40 minutes within its own 45-minute job budget.
 
 To count macOS verification runs that exceeded 40 minutes without a matching
 attempt trace, run `SINCE=<merge date> bash scripts/count-macos-gate-overruns.sh`.

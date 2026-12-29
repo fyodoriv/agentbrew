@@ -9,8 +9,16 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const lines = (stream) => createInterface({ input: stream })[Symbol.asyncIterator]();
 const send = (stream, data) => stream.write(`${JSON.stringify({ jsonrpc: "2.0", ...data })}\n`);
-if (process.argv[2] === "fake") {
-  writeFileSync("pid", String(process.pid));
+if (process.argv[2] === "descendant") {
+  process.on("SIGTERM", () => {
+    writeFileSync("child-term", "received");
+    process.exit(0);
+  });
+  writeFileSync("pid", String(process.ppid));
+  await delay(5000);
+  process.exit(1);
+} else if (process.argv[2] === "fake") {
+  if (!existsSync("stall")) writeFileSync("pid", String(process.pid));
   if (process.env.STUBBORN) process.on("SIGTERM", () => writeFileSync("term", "received"));
   let ready = false;
   for await (const line of lines(process.stdin)) {
@@ -20,7 +28,13 @@ if (process.argv[2] === "fake") {
     if (method === "initialize") {
       assert(["2025-06-18", "2025-11-25"].includes(params.protocolVersion));
       // The cwd is the scratch home of one test.
-      if (existsSync("stall")) await new Promise(() => {});
+      if (existsSync("stall")) {
+        // Reap the child before exiting. It publishes the server PID once ready.
+        process.on("SIGTERM", () => {});
+        const child = spawn(process.execPath, [process.argv[1], "descendant"], { stdio: "ignore" });
+        child.on("exit", () => process.exit(0));
+        await new Promise(() => {});
+      }
       await delay(25);
     } else assert(ready);
     if (method === "tools/call" && params?.delay) await delay(params.delay);

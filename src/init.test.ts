@@ -109,6 +109,30 @@ beforeEach(() => {
 });
 
 describe("init", () => {
+  it("keeps another project's exclusion over the latest detection result", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "init-exclusion-"));
+    try {
+      const owner = join(dir, "Agentfile.yaml");
+      writeFileSync(owner, "excludeAgents: [codex]\n");
+      const agent = { name: "codex", skillsDir: "x", detected: false };
+      mockLoadState.mockReturnValue({
+        agents: [{ ...agent, excludedByAgentfiles: [owner], detectedBeforeExclusion: false }],
+        catalogVersion: "0.1.0",
+      });
+      mockDetectAgents.mockReturnValue([{ ...agent, detected: true }]);
+      mockDiscoverAllSkills.mockReturnValue(new Map());
+      mockDiscoverMcpServers.mockReturnValue([]);
+
+      await init({ skipInstall: true });
+
+      expect(mockSaveState.mock.calls[0][0].agents).toEqual([
+        { ...agent, excludedByAgentfiles: [owner], detectedBeforeExclusion: true },
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps a rediscovered server's project owners and personal fallback", async () => {
     const found = { name: "example", command: "project", args: [], env: {}, source: "discovered" };
     const personalSettings = { command: "personal", source: "user" as const, args: [], env: {} };

@@ -33,10 +33,14 @@ After install, agentbrew automatically syncs to all agents.
 
 ## From GitHub Source
 
+First, review the `SKILL.md` files in the GitHub repo. A dry run shows
+which source would be added. It does not list skills. If you want only
+one skill, use its catalog entry or run `agentbrew install <name> --from <source>`
+for a registered source.
+
 ```bash
+agentbrew install user/repo --dry-run   # preview the source change
 agentbrew install user/repo             # add all skills in the repo
-agentbrew install user/repo --list      # preview available skills first
-agentbrew install user/repo --skill <name>   # install one specific skill
 ```
 
 The repo must contain directories with `SKILL.md` files. The source is tracked

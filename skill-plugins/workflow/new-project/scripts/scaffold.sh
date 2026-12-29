@@ -149,7 +149,7 @@ COPIER_VERSION="${NEW_PROJECT_COPIER_VERSION:-9.19.1}"
 scaffold_with_copier() {
   # Template source: the git repo root when it carries copier.yml (versioned,
   # so `copier update` works), else this skill dir (copy only, no updates).
-  local mode=local out rel
+  local mode=local out rel rendered
   src="$here"
   root="$(git -C "$here" rev-parse --show-toplevel 2>/dev/null || true)"
   if [ -n "$root" ] && [ -f "$root/copier.yml" ]; then
@@ -165,10 +165,13 @@ scaffold_with_copier() {
   $cmd "$@" "$src" "$out/r" </dev/null >/dev/null || return 1
   mkdir -p "$dir"
   (cd "$out/r" && find . \( -type f -o -type l \) | sed 's|^\./||' | sort) | while IFS= read -r rel; do
+    rendered="$out/r/$rel"
+    # Give the generated command its final name before checking for an existing file.
+    if [ "$rel" = commands/start.md ]; then rel="commands/$name.md"; fi
     if [ -e "$dir/$rel" ] || [ -L "$dir/$rel" ]; then echo "kept    $rel"; continue; fi
     mkdir -p "$(dirname "$dir/$rel")"
-    [ -L "$out/r/$rel" ] || [ "$rel" = .copier-answers.yml ] || collapse "$out/r/$rel"
-    mv "$out/r/$rel" "$dir/$rel"
+    [ -L "$rendered" ] || [ "$rel" = .copier-answers.yml ] || collapse "$rendered"
+    mv "$rendered" "$dir/$rel"
     echo "created $rel"
   done
   [ "$mode" = local ] && echo "note: template is not in git; 'copier update' will not work for this repo"
@@ -195,8 +198,6 @@ if ! cmd="$(copier_cmd)"; then
   exit 1
 fi
 scaffold_with_copier || { echo "scaffold.sh: copier copy failed" >&2; exit 1; }
-# The agent command is /<name>: the template ships commands/start.md.
-if [ -f "$dir/commands/start.md" ] && [ ! -e "$dir/commands/$name.md" ]; then mv "$dir/commands/start.md" "$dir/commands/$name.md"; echo "created commands/$name.md (/$name)"; fi
 [ -d "$dir/.git" ] || git -C "$dir" init -q -b main 2>/dev/null || echo "note: git init failed; run it yourself"
 
 echo

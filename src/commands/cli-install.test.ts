@@ -358,6 +358,13 @@ describe("registerInstallCommand", () => {
   });
 
   describe("legacy flag install (--command, --url, --git)", () => {
+    it("explains how to pass server options after --", async () => {
+      const writeErr = vi.fn();
+      const cmd = buildInstallProgram().commands[0].configureOutput({ writeErr });
+      await expect(cmd.parseAsync("node test srv -c node -a server.js --port 3000".split(" "))).rejects.toThrow();
+      expect(writeErr).toHaveBeenCalledWith(expect.stringContaining("-- node server.js --port 3000"));
+    });
+
     it("installs MCP server with --command", async () => {
       const program = buildInstallProgram();
       await program.parseAsync(["node", "test", "install", "my-server", "--command", "npx"]);
@@ -580,6 +587,24 @@ describe("registerInstallCommand", () => {
   });
 
   describe("source repo install (user/repo)", () => {
+    it.each([
+      ["user/repo", "--list"],
+      ["user/repo", "--skill", "review"],
+      ["--typo", "user/repo"],
+      ["debug", "--dry-rnu"],
+      ["srv", "--unknown", "--", "node"],
+    ])("rejects unknown options before installing %j", async (...args) => {
+      process.argv = ["node", "test", "install", ...args];
+      await expect(buildInstallProgram().parseAsync(process.argv)).rejects.toMatchObject({
+        code: "commander.unknownOption",
+      });
+      expect(mockAddSource).not.toHaveBeenCalled();
+      expect(mockAddSourceToAgentfile).not.toHaveBeenCalled();
+      expect(mockInstall).not.toHaveBeenCalled();
+      expect(mockAddMcpServer).not.toHaveBeenCalled();
+      expect(mockAutoSync).not.toHaveBeenCalled();
+    });
+
     it("calls addSource for GitHub shorthand", async () => {
       const program = buildInstallProgram();
       await program.parseAsync(["node", "test", "install", "user/repo"]);
@@ -651,13 +676,13 @@ describe("registerInstallCommand", () => {
 
   describe("-- (double-dash) install syntax", () => {
     it("installs MCP via -- syntax when process.argv contains --", async () => {
-      process.argv = ["node", "test", "install", "my-server", "--", "npx", "@my/mcp-pkg"];
+      process.argv = ["node", "test", "install", "my-server", "--", "npx", "--quiet", "@my/mcp-pkg"];
       const program = buildInstallProgram();
       await program.parseAsync(process.argv);
       expect(mockAddMcpServer).toHaveBeenCalledWith(
         "my-server",
         "npx",
-        ["@my/mcp-pkg"],
+        ["--quiet", "@my/mcp-pkg"],
         {},
         expect.objectContaining({ url: undefined }),
       );

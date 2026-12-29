@@ -17,7 +17,7 @@ import { readClaudePluginRecords, removeClaudePlugin } from "./catalog/claude-pl
 import { removeRuleFromSharedRules } from "./catalog/install-other.js";
 import { loadCatalog } from "./catalog/types.js";
 import { clean, detectItemTypes } from "./clean.js";
-import { heldOutside, isOneFolderName } from "./core/folder-name.js";
+import { isManagedCopy, isOneFolderName } from "./core/folder-name.js";
 import { setSetting } from "./settings.js";
 import { projectSkillRelativePath } from "./skills/copy-skill-directory.js";
 import { requireState, saveState } from "./state.js";
@@ -55,10 +55,11 @@ function resolveItem(name: string): ResolvedItem | "ambiguous-path" | undefined 
   const servers = getConfigServers();
   const mcpMatch = servers.find((s) => s.name === name);
   const sources = getStateSources(state);
-  // `install ./folder` saves the absolute path, so the same text finds it again.
+  // A source read from the Agentfile can retain a trailing separator.
+  const localPath = name.startsWith("./") || isAbsolute(name) ? resolve(name) : undefined;
   const sourceMatch =
     sources.find((s) => s.url === name) ??
-    (name.startsWith("./") ? sources.find((s) => s.url === resolve(name)) : undefined);
+    (localPath ? sources.find((s) => isAbsolute(s.url) && resolve(s.url) === localPath) : undefined);
   const commandSourceMatch = state.commandSourceDirs?.some((source) => source.path === name);
   if (commandSourceMatch && (mcpMatch || sourceMatch)) return "ambiguous-path";
   if (mcpMatch) return { type: "mcp", name: mcpMatch.name };
@@ -141,7 +142,10 @@ async function executeRemoval(resolved: ResolvedItem, dryRun: boolean): Promise<
       await removeMcpServer(resolved.name);
       break;
     case "source":
-      await removeSource(resolved.name);
+      if (!(await removeSource(resolved.name))) {
+        process.exitCode = 1;
+        return;
+      }
       break;
     case "skill":
       await clean(resolved.name, { type: "skill", yes: true });
@@ -252,11 +256,11 @@ function reportRuleRemoval(name: string): void {
 export async function removeProjectItem(name: string, options?: RemoveOptions): Promise<void> {
   const directory = process.cwd();
   // A project skill loses files too, so ask as the global `remove` does.
-  const copy = join(directory, projectSkillRelativePath(name));
+  const copy = projectSkillRelativePath(name);
   const losesFiles =
     isOneFolderName(name) &&
-    existsSync(copy) &&
-    !heldOutside(directory, copy) &&
+    existsSync(join(directory, copy)) &&
+    isManagedCopy(directory, copy) &&
     !removeFromAgentfile(directory, name, "mcp", true) &&
     removeFromAgentfile(directory, name, "skills", true);
   if (losesFiles && !options?.dryRun && !options?.yes) {

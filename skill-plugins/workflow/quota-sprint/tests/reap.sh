@@ -84,7 +84,7 @@ if [[ $* == *'--state all '* ]]; then
 fi
 if [[ $PR == error ]]; then exit 1; fi
 if [[ $PR == none || ( $* == *'--state open '* && $PR != OPEN ) ]]; then echo '[]'; exit; fi
-jq -n --arg state "$PR" --arg head "$(git -C "$WT" rev-parse HEAD)" '[{state:$state,headRefOid:$head,isCrossRepository:false}]'
+jq -n --arg state "$PR" --arg head "$BASE" '[{state:$state,headRefOid:$head,isCrossRepository:false}]'
 STUB
 chmod +x "$temp"/bin/*
 run() { bash "$here/sprint.sh" reap; }
@@ -114,6 +114,8 @@ PR=error; kept
 echo dirt > "$WT/package-lock.json"
 echo new > "$WT/untracked"
 kept
+[[ $(cat "$WT/package-lock.json") == dirt && -f $WT/untracked ]]
+PR=MERGED; kept
 [[ $(cat "$WT/package-lock.json") == dirt && -f $WT/untracked ]]
 rm "$WT/untracked"
 PR=OPEN; kept
@@ -170,5 +172,7 @@ REQUIRE_MASTER=1 reaped
 echo 'PASS master default and continuation after unknown state or failed removal'
 git -C "$WT" -c user.name=Fixture -c user.email=fixture@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm ahead --allow-empty
 kept
+# The merged PR covers the original commit, not the new one.
+PR=MERGED; kept
 echo 'PASS keeping ahead commits'
 fi

@@ -195,11 +195,19 @@ describe("runShare", () => {
     mkdirSync(repo);
     const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
     execFileSync("git", ["init", "-q", repo], { env: gitEnv });
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", repo, ...args], { env: gitEnv, encoding: "utf-8" }).trim();
+    writeFileSync(join(repo, "notes.md"), "staged fixture");
+    git("add", "notes.md");
+    writeFileSync(join(repo, "notes.md"), "unstaged fixture");
     runShare({ home, env, nowMs: NOW, version: "0.4.0", dryRun: true });
     const result = runShare({ home, env: { ...env, ...gitEnv }, nowMs: NOW, version: "0.4.0", sink: `git:${repo}` });
     expect(result.sent).toBe(1);
     const log = execFileSync("git", ["-C", repo, "log", "--oneline"], { env: gitEnv, encoding: "utf-8" });
     expect(log).toMatch(/metrics: agentbrew weekly share 2026-W43/);
+    expect(git("ls-tree", "-r", "--name-only", "HEAD")).toBe(`agentbrew/${machineId(home)}/weekly-2026-W43.json`);
+    expect(git("show", ":notes.md")).toBe("staged fixture");
+    expect(git("status", "--short")).toBe("AM notes.md");
   });
 
   it("does nothing when AGENTBREW_EVENTS=0", () => {

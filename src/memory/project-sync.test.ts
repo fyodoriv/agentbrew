@@ -8,6 +8,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -91,6 +92,19 @@ afterEach(() => {
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it("#3132 keeps a long-running store owner and protects its successor from a late release", () => {
+  const path = join(fixtureRoot(), "ledger");
+  const release = acquireStoreSyncLock("store", path)!;
+  const old = new Date(Date.now() - 3_700_000);
+  utimesSync(`${path}.store.sync.lock`, old, old);
+  expect(acquireStoreSyncLock("store", path)).toBeUndefined();
+  release();
+  const next = acquireStoreSyncLock("store", path)!;
+  release();
+  expect(acquireStoreSyncLock("store", path)).toBeUndefined();
+  next();
 });
 
 describe("Claude project-memory discovery", () => {

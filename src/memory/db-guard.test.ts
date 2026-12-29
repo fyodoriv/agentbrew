@@ -139,6 +139,18 @@ describe("database guard (#2494)", () => {
     }
   });
 
+  it("#3132 resumes recovery after the previous waiter died", () => {
+    holdLock(2 ** 30);
+    const recovery = `${memoryDbLockPath()}.recovery`;
+    mkdirSync(recovery);
+    const old = new Date(Date.now() - 3_600_000);
+    lutimesSync(recovery, old, old);
+    const release = acquireMemoryDbLock();
+    expect(release).toBeDefined();
+    release?.();
+    expect(lstatSync(recovery, { throwIfNoEntry: false })).toBeUndefined();
+  });
+
   it("takes a lock that vanishes while it is read", () => {
     holdLock(process.ppid);
     vanish.once = true;

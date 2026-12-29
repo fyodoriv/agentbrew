@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -82,6 +82,21 @@ function copyWithRows(dir: string, day: number, rows: number): string {
 }
 
 describe("pruneMemoryBackups", () => {
+  it("#3132 rotates only generated copies beside a live database", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rotation-"));
+    try {
+      const source = join(dir, "sqlite_vec.db");
+      renameSync(copyWithRows(dir, 1, 1), source);
+      renameSync(copyWithRows(dir, 2, 1), join(dir, "agentbrew-memory_notes.db"));
+      const old = copyWithRows(dir, 3, 1);
+      expect(rotateMemoryBackup(source, dir, 1).ok).toBe(true);
+      expect(readdirSync(dir)).toEqual(expect.arrayContaining(["sqlite_vec.db", "agentbrew-memory_notes.db"]));
+      expect(readdirSync(dir)).not.toContain(basename(old));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the newest backups and leaves other files alone", () => {
     const dir = mkdtempSync(join(tmpdir(), "agentbrew-backup-prune-"));
     try {
@@ -152,6 +167,22 @@ describe("pruneMemoryBackups", () => {
 });
 
 describe("writeMemoryBackup", () => {
+  it("#3132 keeps both versions from the same second", () => {
+    const dir = mkdtempSync(join(tmpdir(), "collision-"));
+    try {
+      const source = copyWithRows(dir, 1, 1);
+      const now = new Date("2026-10-08T03:15:00Z");
+      const first = writeMemoryBackup(source, dir, now);
+      execFileSync("sqlite3", [source, "INSERT INTO memories VALUES (NULL)"]);
+      const second = writeMemoryBackup(source, dir, now);
+      expect(second).not.toBe(first);
+      expect(verifySqliteBackup(first).activeCount).toBe(1);
+      expect(verifySqliteBackup(second).activeCount).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("writes a timestamped, verifiable copy of the database", () => {
     const dir = mkdtempSync(join(tmpdir(), "agentbrew-backup-write-"));
     try {

@@ -14,9 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: e7c01bd16dbc79de59e622f19abd0d3b0a7ba4b1
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version
       - run: npm ci
-      - run: npx vitest run src/sync/skills-sync.test.ts -t '#3202' --reporter=verbose
+      - run: npx vitest run src/sync/{source-failures,agents-sync,command-sync,command-file-sources,instructions-sync,rules-sync,skills-sync}.test.ts
+      - if: always()
+        run: npx tsc --noEmit

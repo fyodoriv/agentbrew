@@ -30,13 +30,31 @@ export interface CatalogPinFileResult {
   findings: CatalogPinFinding[];
 }
 
-/** False keeps an entry as it is. `nested` is a project's own entry, not a top-level one. */
-export type SweepGate = (agentName: string, entryName: string, entry: unknown, nested: boolean) => boolean;
+/** False keeps the entry. A callback records the mutated entry only after a successful write. */
+export type SweepGate = (
+  agentName: string,
+  entryName: string,
+  entry: unknown,
+  project?: string,
+) => boolean | (() => void);
 
-type EntryGate = (entryName: string, entry: unknown, nested: boolean) => boolean;
+export interface EntryGate {
+  (entryName: string, entry: unknown, project?: string): boolean;
+  written?(): void;
+}
 
 export function entryGate(mayChange: SweepGate | undefined, agentName: string): EntryGate | undefined {
-  return mayChange && ((name, entry, nested) => mayChange(agentName, name, entry, nested));
+  if (!mayChange) return undefined;
+  const receipts: (() => void)[] = [];
+  const gate: EntryGate = (name, entry, project) => {
+    const decision = mayChange(agentName, name, entry, project);
+    if (typeof decision === "function") receipts.push(decision);
+    return decision !== false;
+  };
+  gate.written = () => {
+    for (const record of receipts) record();
+  };
+  return gate;
 }
 
 export interface CatalogPinSweepOptions {
@@ -305,13 +323,13 @@ function collectCatalogPinSlices(
   gate: EntryGate = () => true,
 ): CatalogPinSlice[] {
   const slices: CatalogPinSlice[] = [];
-  collectServerSlices(config[mcpKey], mcpKey, pins, slices, (name, entry) => gate(name, entry, false));
+  collectServerSlices(config[mcpKey], mcpKey, pins, slices, gate);
   const projects = config.projects;
   if (!isRecord(projects)) return slices;
   for (const [projectPath, projectConfig] of Object.entries(projects)) {
     if (!isRecord(projectConfig)) continue;
     const path = `projects.${projectPath}.${mcpKey}`;
-    collectServerSlices(projectConfig[mcpKey], path, pins, slices, (name, entry) => gate(name, entry, true));
+    collectServerSlices(projectConfig[mcpKey], path, pins, slices, (name, entry) => gate(name, entry, projectPath));
   }
   return slices;
 }
@@ -362,6 +380,7 @@ function sweepOneObjectConfigForCatalogPins<T extends Record<string, unknown>>(
   }
   try {
     handler.write(path, config);
+    gate?.written?.();
     return { fixedCount: findings.length, findings };
   } catch (e) {
     logSkipped(`${handler.logTag}/write`, e);
@@ -390,8 +409,8 @@ export function sweepOneTomlConfigForCatalogPins(
 ): { fixedCount: number; findings: CatalogPinFinding[] } {
   if (!existsSync(path)) return { fixedCount: 0, findings: [] };
   const findings: CatalogPinFinding[] = [];
-  const allowed: EntryGate = (name, entry, nested) =>
-    (serverNames?.has(name) ?? true) && (gate?.(name, entry, nested) ?? true);
+  const allowed: EntryGate = (name, entry) => (serverNames?.has(name) ?? true) && (gate?.(name, entry) ?? true);
+  allowed.written = gate?.written;
   const update = () => updateTomlPins(path, mcpKey, dryRun, allowed, findings);
   try {
     return dryRun ? update() : withCodexConfigLock(path, update);
@@ -412,7 +431,8 @@ function updateTomlPins(path: string, mcpKey: string, dryRun: boolean, gate: Ent
     const shape = getCommandShape(entry);
     if (!shape) continue;
     const pinsForServer = findLaunchPins(shape, pins);
-    if (!pinsForServer.length || !gate(name, entry, false)) continue;
+    if (!pinsForServer.length || !gate(name, entry)) continue;
+    if (gate.written) shape.replaceArgs(pinArgs(shape.args, pinsForServer));
     changes.set(
       name,
       pinsForServer.map(({ index, from, to }) => ({
@@ -426,6 +446,7 @@ function updateTomlPins(path: string, mcpKey: string, dryRun: boolean, gate: Ent
   }
   if (dryRun || !changes.size) return { fixedCount: 0, findings };
   writeFileSync(path, pinTomlServerArgs(before, mcpKey, changes), "utf-8");
+  gate.written?.();
   return { fixedCount: findings.length, findings };
 }
 

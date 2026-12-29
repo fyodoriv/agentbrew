@@ -2,12 +2,11 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   delegateMcpClientEdit,
   delegateMcpInstall,
   delegateMcpNew,
-  delegateMcpUninstall,
   isMcpmAvailable,
   listMcpmServerNames,
   mcpServerConfigEquals,
@@ -253,127 +252,6 @@ describe.skipIf(!hasMcpm)("delegateMcpClientEdit — real mcpm binary smoke", ()
   });
 });
 
-// `bridge-mcp-sync-to-mcpm-for-intersection` slice 1: `delegateMcpUninstall`
-// is the symmetric mirror of `delegateMcpClientEdit` on the remove side.
-// It runs `mcpm client edit <client> --remove-server <name>` per
-// intersection client + `mcpm uninstall <name> --force` for global cleanup.
-
-describe("delegateMcpUninstall — input validation", () => {
-  it("returns ok=false with carve-outs reported when every agent is a carve-out", () => {
-    const result = delegateMcpUninstall({
-      serverName: "time",
-      agents: ["kiro", "copilot"],
-    });
-    expect(result.ok).toBe(false);
-    expect(result.carveOuts).toEqual(expect.arrayContaining(["kiro", "copilot"]));
-    expect(result.perClient).toEqual([]);
-    expect(result.globalUninstall.ok).toBe(false);
-  });
-
-  it("rejects wildcard agent lists at the helper boundary", () => {
-    // Symmetry with `delegateMcpInstall` and `delegateMcpClientEdit`. A
-    // future wildcard caller would have to opt in via a separate code path.
-    const result = delegateMcpUninstall({ serverName: "time", agents: ["*"] });
-    expect(result.ok).toBe(false);
-    expect(result.perClient).toEqual([]);
-  });
-});
-
-describe("delegateMcpUninstall — subprocess behavior", () => {
-  it("runs mcpm client edit --remove-server per intersection client + mcpm uninstall once", () => {
-    // Fake binary that records each invocation to a file so the test can
-    // assert exact argv ordering. The helper makes one subprocess call
-    // per client (slice 3b shape) plus one global uninstall.
-    const callLog = join(testRoot, "calls.log");
-    writeFileSync(callLog, "");
-    const fakeBin = join(testRoot, "fake-mcpm-record.sh");
-    writeFileSync(fakeBin, `#!/bin/bash\necho "$@" >> "${callLog}"\nexit 0\n`, {
-      encoding: "utf-8",
-      mode: 0o755,
-    });
-    process.env.AGENTBREW_MCPM_BIN = fakeBin;
-
-    const result = delegateMcpUninstall({
-      serverName: "time",
-      agents: ["claude-code", "cline"],
-    });
-
-    expect(result.ok).toBe(true);
-    expect(result.perClient).toHaveLength(2);
-    expect(result.perClient[0].client).toBe("claude-code");
-    expect(result.perClient[1].client).toBe("cline");
-    expect(result.globalUninstall.ok).toBe(true);
-
-    const calls = readFileSync(callLog, "utf-8").trim().split("\n");
-    // Two client edits + one global uninstall = three calls.
-    expect(calls).toHaveLength(3);
-    expect(calls[0]).toBe("client edit claude-code --remove-server time --force");
-    expect(calls[1]).toBe("client edit cline --remove-server time --force");
-    expect(calls[2]).toBe("uninstall time --force");
-  });
-
-  it("returns ok=false when the binary is missing (ENOENT graceful fallback)", () => {
-    process.env.AGENTBREW_MCPM_BIN = "/nonexistent/path/to/mcpm-bin-that-does-not-exist";
-    const result = delegateMcpUninstall({
-      serverName: "time",
-      agents: ["claude-code"],
-    });
-    expect(result.ok).toBe(false);
-    // Per-client failures still surface in the array — the loop ran.
-    expect(result.perClient).toHaveLength(1);
-    expect(result.perClient[0].ok).toBe(false);
-    expect(result.globalUninstall.ok).toBe(false);
-  });
-
-  it("isolates per-client failures so other clients still get processed", () => {
-    // Fake binary that exits non-zero only when the second arg is `cline`.
-    // Other clients and the global uninstall succeed.
-    const fakeBin = join(testRoot, "fake-mcpm-cline-fails.sh");
-    writeFileSync(
-      fakeBin,
-      `#!/bin/bash\nif [ "$3" = "cline" ]; then\n  echo "config file missing" >&2\n  exit 1\nfi\nexit 0\n`,
-      { encoding: "utf-8", mode: 0o755 },
-    );
-    process.env.AGENTBREW_MCPM_BIN = fakeBin;
-
-    const result = delegateMcpUninstall({
-      serverName: "time",
-      agents: ["claude-code", "cline", "gemini-cli"],
-    });
-
-    // Overall ok is false because at least one client failed.
-    expect(result.ok).toBe(false);
-    expect(result.perClient).toHaveLength(3);
-    const byClient = Object.fromEntries(result.perClient.map((r) => [r.client, r]));
-    expect(byClient["claude-code"].ok).toBe(true);
-    expect(byClient.cline.ok).toBe(false);
-    expect(byClient.cline.stderr ?? "").toContain("config file missing");
-    expect(byClient["gemini-cli"].ok).toBe(true);
-    // Global uninstall ran (3rd arg was the server name "time", not "cline").
-    expect(result.globalUninstall.ok).toBe(true);
-  });
-
-  it("runs global uninstall even when per-client steps failed", () => {
-    // Fake binary that fails per-client edits but succeeds for `uninstall`.
-    const fakeBin = join(testRoot, "fake-mcpm-edits-fail.sh");
-    writeFileSync(fakeBin, `#!/bin/bash\nif [ "$1" = "uninstall" ]; then\n  exit 0\nfi\nexit 1\n`, {
-      encoding: "utf-8",
-      mode: 0o755,
-    });
-    process.env.AGENTBREW_MCPM_BIN = fakeBin;
-
-    const result = delegateMcpUninstall({
-      serverName: "time",
-      agents: ["claude-code"],
-    });
-
-    expect(result.ok).toBe(false);
-    expect(result.perClient[0].ok).toBe(false);
-    // Global uninstall ran independently and succeeded.
-    expect(result.globalUninstall.ok).toBe(true);
-  });
-});
-
 // `bridge-mcp-sync-to-mcpm-for-intersection` slice 3: `delegateMcpNew` is
 // the missing piece for `agentbrew mcp add <custom>` — runs `mcpm new`
 // non-interactively to register a user-defined server with mcpm.
@@ -516,58 +394,16 @@ describe("delegateMcpNew — failure modes", () => {
 });
 
 describe.skipIf(!hasMcpm)("delegateMcpNew — real mcpm binary smoke", () => {
-  // Each test run uses a pid-unique entry name so concurrent runs don't collide.
-  // The afterAll teardown removes it via `mcpm uninstall --force` so the user's
-  // global mcpm config (~/.config/mcpm/servers.json) doesn't accumulate orphans.
-  // Each failed teardown was leaking ~1 entry per test run, and the user observed
-  // 11+ orphans before this fix (root cause of P0 `cleanup-mcpm-test-smoke-pollution`).
-  const smokeServerName = `agentbrew-test-smoke-${process.pid}`;
-
-  afterAll(() => {
-    // Best-effort teardown — exit silently regardless of whether the install
-    // succeeded. mcpm uninstall non-zero is fine (entry might not exist if
-    // install path threw earlier). Capturing stdio also keeps test output clean.
+  it("creates a disposable definition in a scratch home", () => {
+    vi.stubEnv("HOME", testRoot);
+    vi.stubEnv("XDG_CONFIG_HOME", testRoot);
+    vi.stubEnv("AGENTBREW_MCPM_CONFIG_DIR", testRoot);
     try {
-      execFileSync("mcpm", ["uninstall", smokeServerName, "--force"], {
-        stdio: "ignore",
-        timeout: 10_000,
-      });
-    } catch {
-      // Ignored — orphan-cleanup is best-effort. If mcpm itself crashes (the
-      // "Too many open files" error we observed during the one-shot cleanup),
-      // the next test run will simply leave another orphan; not catastrophic.
+      const result = delegateMcpNew({ serverName: "fixture", command: "echo", args: ["smoke"] });
+      expect(typeof result.ok).toBe("boolean");
+    } finally {
+      vi.unstubAllEnvs();
     }
-  });
-
-  it("does not throw when invoked with a known stdio config", () => {
-    // Real mcpm config dir would pollute on success. Point AGENTBREW_MCPM_BIN
-    // at the real mcpm binary explicitly (since tests reset the env) but leave
-    // mcpm's config dir as-is — mcpm doesn't honor AGENTBREW_MCPM_CONFIG_DIR
-    // (that's an agentbrew-only override for `readMcpmServer`), so the
-    // ~/.config/mcpm/servers.json on the dev machine WOULD pick up the
-    // smoke-test entry. The afterAll above is the cleanup hook that removes
-    // it before the test process exits. Uses a pid-unique name so concurrent
-    // runs from sibling processes don't step on each other.
-    const result = delegateMcpNew({
-      serverName: smokeServerName,
-      command: "echo",
-      args: ["smoke"],
-    });
-    expect(typeof result.ok).toBe("boolean");
-  });
-});
-
-describe.skipIf(!hasMcpm)("delegateMcpUninstall — real mcpm binary smoke", () => {
-  it("does not throw when invoked for a known intersection client", () => {
-    // The real mcpm binary will likely exit non-zero here because the
-    // server `time` may not be in mcpm's global config on the test
-    // machine. The test only asserts the helper completes without
-    // throwing — matching the install/edit smoke test shapes.
-    const result = delegateMcpUninstall({ serverName: "time", agents: ["claude-code"] });
-    expect(typeof result.ok).toBe("boolean");
-    expect(Array.isArray(result.carveOuts)).toBe(true);
-    expect(Array.isArray(result.perClient)).toBe(true);
-    expect(typeof result.globalUninstall.ok).toBe("boolean");
   });
 });
 

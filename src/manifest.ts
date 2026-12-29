@@ -29,8 +29,7 @@ export interface Manifest {
   /** `<agent>/<server>` to a hash of the MCP entry agentbrew wrote or took over.
    *  An entry without a matching hash is not agentbrew's to change or remove (#3084). */
   mcpEntryOwners?: Record<string, string>;
-  /** `<agent>/<server>` to a hash of the launch written for a server that skips
-   *  MCPM. A different launch in that client is the user's own and is kept. */
+  /** Legacy direct launch hashes. Only an update can use one, and only without a full hash. */
   directMcpLaunches?: Record<string, string>;
   /** Legacy receipts, read when the Codex config has no receipts of its own. */
   codexMcpHeaders?: Record<string, CodexHeaderReceipts>;

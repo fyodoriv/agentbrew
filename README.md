@@ -259,7 +259,7 @@ agentbrew install sqlite -- uvx mcp-server-sqlite   # any command as an MCP serv
 agentbrew install api --url https://api.example.com/mcp   # SSE/HTTP transport
 agentbrew install --git https://github.com/org/mcp-server  # clone, build, auto-detect entrypoint
 agentbrew install vercel-labs/skills      # add a GitHub skill repo as a source
-agentbrew remove context7                 # auto-detects type, removes from all agents
+agentbrew remove context7                 # auto-detects type, keeps personal MCP entries
 agentbrew catalog --search security       # browse + search the catalog
 agentbrew catalog --cli                   # list CLI tools
 agentbrew catalog --cli --search review   # search CLI tools
@@ -300,6 +300,12 @@ The first `agentbrew rules init` can seed shared rules from an existing agent’
 **A name is one folder name.** A skill or command name such as `.`, `..` or `a/b` matches nothing, so `remove` asks nothing and deletes nothing. A command source still takes its full path. With `--project`, such an entry still leaves the project Agentfile, so you can remove a bad entry. No folder is deleted.
 
 **A removed MCP server stays removed.** `agentbrew remove <server>` records the name in `declinedMcpServers` in `state.yaml`. The recommended set and project Agentfiles (a repo's `Agentfile.yaml`, applied when you sync from that repo) skip it. Your global Agentfile or an explicit `--agentfile` can normally add it back. Run `agentbrew install <server>` to clear the removal.
+
+Use `agentbrew remove <server> --dry-run` to preview each app. Removal checks the entry against the hash saved for that app. Without a hash, the entire entry must match what agentbrew would write today, including the catalog version. A changed environment variable, header or timeout protects your copy. To remove a kept copy yourself, delete the named entry in the file shown.
+
+Removal, handover and sync prune delete only unchanged wrappers in the apps they check. Other apps and project settings can still use the server. The definition stays in mcpm. Run `mcpm uninstall <name>` when no app uses it.
+
+For Claude Code, removal drops the managed wildcard grants for the server and its wrapper as each entry disappears. It leaves other permissions alone and respects `claudePermissions: keep`.
 A removal also clears the remote HTTPS entries that sync wrote into agent configs. An entry with another URL stays, and the output names it. A removal of a server with variables also keeps your own same-name entry in those apps, as sync does. If `mcpm` cannot set up a server, sync and `agentbrew status` name the server and the clients.
 
 **Browser work without an idle server.** Playwright MCP is off in the recommended set.

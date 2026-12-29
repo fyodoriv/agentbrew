@@ -3,7 +3,8 @@ import { basename, isAbsolute } from "node:path";
 import { logSkipped } from "../core/logger.js";
 import { AGENT_DEFINITIONS, type AgentConfig } from "../types.js";
 import { expandHome } from "../utils.js";
-import { readMcpJsonStrict, reportMcpConfigReadFailure, writeMcpJson } from "./mcp.js";
+import { type EntryGate, entryGate, type SweepGate } from "./catalog-pin-sweep.js";
+import { readMcpJsonStrict, reportMcpConfigReadFailure, withMcpPruneLock, writeMcpJson } from "./mcp.js";
 
 /**
  * Why this exists
@@ -74,6 +75,7 @@ export interface EndpointRepairFileResult {
 }
 
 export interface EndpointRepairSweepOptions {
+  mayRewrite?: SweepGate;
   dryRun?: boolean;
   detected?: AgentConfig[];
   prune?: boolean;
@@ -263,6 +265,7 @@ export function repairOneMcpConfig(
     prune = false,
     managedEntryKeys = new Set<string>(),
     mayRemove = () => true,
+    mayRewrite,
     stateServerNames,
     quarantinedEntryKeys = new Set<string>(),
     caBundlePath,
@@ -273,6 +276,7 @@ export function repairOneMcpConfig(
     managedEntryKeys?: ReadonlySet<string>;
     /** Asked before each removal of a top-level entry. */
     mayRemove?: (name: string, entry: unknown) => boolean;
+    mayRewrite?: EntryGate;
     stateServerNames: ReadonlySet<string>;
     quarantinedEntryKeys?: ReadonlySet<string>;
     caBundlePath?: string;
@@ -292,6 +296,12 @@ export function repairOneMcpConfig(
   const context = { prune, managedEntryKeys, stateServerNames, quarantinedEntryKeys, caBundlePath, exists };
   const planned = collectMcpEntrySlices(config, mcpKey).flatMap((slice) => {
     const finding = findRepair(slice, context);
+    if (
+      finding?.kind === "inject-corporate-ca" &&
+      slice.container === config[mcpKey] &&
+      mayRewrite?.(slice.server, slice.entry) === false
+    )
+      return [];
     return finding ? [{ slice, finding }] : [];
   });
   // A nested entry, such as one of a project, is never agentbrew's to remove.
@@ -316,6 +326,7 @@ export function repairOneMcpConfig(
 
   try {
     writeMcpJson(path, config);
+    mayRewrite?.written?.();
     return { fixedCount: repairs.length, findings };
   } catch (e) {
     logSkipped("mcp/endpoint-repair/write", e);
@@ -351,15 +362,18 @@ export function sweepMcpEndpointRepairs(options: EndpointRepairSweepOptions = {}
     if (agent.mcpFormat && agent.mcpFormat !== "json") continue;
     if (detectedNames && !detectedNames.has(agent.name)) continue;
     const path = expandHome(agent.mcpConfig);
-    const { fixedCount, findings } = repairOneMcpConfig(path, agent.mcpKey ?? "mcpServers", {
-      dryRun,
-      prune,
-      managedEntryKeys,
-      mayRemove: removalGate(agent.name, options.mayRemove),
-      stateServerNames,
-      quarantinedEntryKeys,
-      caBundlePath,
-    });
+    const repair = () =>
+      repairOneMcpConfig(path, agent.mcpKey ?? "mcpServers", {
+        dryRun,
+        prune,
+        managedEntryKeys,
+        mayRemove: removalGate(agent.name, options.mayRemove),
+        mayRewrite: entryGate(options.mayRewrite, agent.name),
+        stateServerNames,
+        quarantinedEntryKeys,
+        caBundlePath,
+      });
+    const { fixedCount, findings } = withMcpPruneLock(path, options, repair);
     if (findings.length === 0) continue;
     results.push({ path, agentName: agent.name, fixedCount, findings });
   }

@@ -285,7 +285,11 @@ def valid_cache(cache):
         or type(answer.get("announced_at")) is not int
     ):
         return False
-    if any(type(answer[k]) is not int for k in ("ready", "expires", "scheduled_for") if k in answer):
+    if any(
+        type(answer[k]) is not int
+        for k in ("ready", "expires", "scheduled_for")
+        if k in answer
+    ):
         return False
     window = cache.get("window")
     if window is not None and any(

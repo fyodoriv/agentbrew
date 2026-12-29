@@ -1,4 +1,5 @@
 #!/bin/bash
+# **Source rule**: quota-sprint "Announced early resets" (#3155)
 # SessionStart. Read the private summary only. All meter and HTTP work is detached.
 set -uo pipefail
 [ "${HOOK_BYPASS_RESET_WATCH:-0}" != 1 ] || exit 0

@@ -1,0 +1,26 @@
+name: Plugin recovery checks
+on:
+  push:
+    branches: [fix/plugin-swap-recovery]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      DO_NOT_TRACK: "1"
+      AGENTBREW_EVENTS: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - run: node scripts/check-lockfile-integrity.mjs --github-actions
+      - run: npm ci
+      - run: npx vitest run src/plugins/update.test.ts src/plugins/plugins.test.ts
+      - if: ${{ !cancelled() }}
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo python:3.9-slim python3 -B skill-plugins/workflow/quota-sprint/tests/automatic.py ResetCases.test_conditional_refresh_and_retry

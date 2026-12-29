@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -73,6 +74,62 @@ beforeEach(() => {
 });
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+describe("Agentfile exclusions", () => {
+  it("releases the old standard name when a renamed Agentfile drops an exclusion", () => {
+    const file = join(folderB, "Agentfile.yaml");
+    writeFileSync(file, "excludeAgents: [claude-code]\n");
+    applyAgentfile(folderB);
+    expect(loadState()?.agents[0].detected).toBe(false);
+    renameSync(file, join(folderB, "Agentfile.yml"));
+    writeFileSync(join(folderB, "Agentfile.yml"), 'rules: ""\n');
+    applyAgentfile(folderB);
+    expect(loadState()?.agents[0].detected).toBe(true);
+    expect(loadState()?.agents[0]).not.toHaveProperty("excludedByAgentfiles");
+  });
+
+  it("releases a deleted project folder during a sync elsewhere", () => {
+    writeFileSync(join(folderB, "Agentfile.yaml"), "excludeAgents: [claude-code]\n");
+    applyAgentfile(folderB);
+    expect(loadState()?.agents[0].detected).toBe(false);
+    rmSync(folderB, { recursive: true });
+    declare(folderA, []);
+    applyAgentfile(folderA);
+    expect(loadState()?.agents[0].detected).toBe(true);
+    expect(loadState()?.agents[0]).not.toHaveProperty("excludedByAgentfiles");
+  });
+
+  it("keeps the remaining owner until its Agentfile is deleted, even during MCP-only sync", () => {
+    for (const folder of [folderA, folderB]) {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "Agentfile.yaml"), "excludeAgents: [claude-code]\n");
+      applyAgentfile(folder);
+    }
+    declare(folderA, []);
+    applyAgentfile(folderA);
+    expect(loadState()?.agents[0]).toMatchObject({
+      detected: false,
+      excludedByAgentfiles: [join(folderB, "Agentfile.yaml")],
+    });
+
+    rmSync(join(folderB, "Agentfile.yaml"));
+    applyAgentfile(folderB, { syncModules: ["mcp"], scopeAgentfileContent: true });
+    expect(loadState()?.agents[0].detected).toBe(true);
+    expect(loadState()?.agents[0]).not.toHaveProperty("excludedByAgentfiles");
+  });
+
+  it("records explicit exclusions even if the default Codex directory was absent", () => {
+    saveState({ agents: [{ name: "codex", detected: false, skillsDir: "missing/skills" }], catalogVersion: "test" });
+    const path = join(folderB, "Agentfile.yaml");
+    writeFileSync(path, "excludeAgents: [codex]\n");
+    applyAgentfile(folderB);
+    expect(loadState()?.agents[0].excludedByAgentfiles).toEqual([path]);
+    declare(folderB, []);
+    applyAgentfile(folderB);
+    expect(loadState()?.agents[0].detected).toBe(false);
+    expect(loadState()?.agents[0]).not.toHaveProperty("excludedByAgentfiles");
+  });
+});
 
 describe("hooks that project Agentfiles declare", () => {
   it("stay after a sync in a folder that declares none", async () => {

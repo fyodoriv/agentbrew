@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "no
 import { basename, dirname, join } from "node:path";
 import chalk from "chalk";
 import { sync as writeFileSync } from "write-file-atomic";
+import { undetectedAgentNames } from "../agents.js";
 import { filterReadsFromAgents } from "../core/agents.js";
 import { cliError } from "../core/cli-error.js";
 import type { Context } from "../core/context.js";
@@ -157,8 +158,8 @@ function computeSingleTargetDiff(
 
 const identity: CommandTransform = (content) => content;
 
-export function getCommandTargets(): CommandTarget[] {
-  const withCommands = AGENT_DEFINITIONS.filter((a) => a.commandsDir !== undefined);
+export function getCommandTargets(skip: ReadonlySet<string> = new Set()): CommandTarget[] {
+  const withCommands = AGENT_DEFINITIONS.filter((a) => a.commandsDir !== undefined && !skip.has(a.name));
   const detectedNames = new Set(withCommands.map((a) => a.name));
   const filtered = filterReadsFromAgents(withCommands, detectedNames);
   return filtered.map((a) => ({
@@ -167,6 +168,10 @@ export function getCommandTargets(): CommandTarget[] {
     transform: a.commandTransform ?? identity,
     fileExt: a.commandFileExt ?? ".md",
   }));
+}
+
+function deploymentTargets(): CommandTarget[] {
+  return getCommandTargets(undetectedAgentNames(loadState()));
 }
 
 /** Returns the canonical path for agentbrew user commands — used by portable.ts to avoid duplicate path strings. */
@@ -777,7 +782,7 @@ export async function syncCommands(options?: SyncOptions, ctx?: Partial<Context>
     return;
   }
 
-  const targetInputs = buildTargetInputs(getCommandTargets(), dryRun);
+  const targetInputs = buildTargetInputs(deploymentTargets(), dryRun);
 
   // ── Pure diff phase ─────────────────────────────────────────────────────
   const diffs = computeCommandsDiff(sourceFiles, targetInputs, { prune, retiredBuiltins });
@@ -891,7 +896,7 @@ export async function listCommands(options?: { json?: boolean }): Promise<void> 
   }
 
   // Show deployment status
-  const targets = getCommandTargets();
+  const targets = deploymentTargets();
   console.log(chalk.bold("\nDeployed to:\n"));
   for (const target of targets) {
     const dir = expandHome(target.dir);

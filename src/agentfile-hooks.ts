@@ -62,7 +62,7 @@ export function agentfileOwner(path: string): string {
 }
 
 /** False when the Agentfile behind `owner` can declare nothing any more. */
-function isLiveOwner(owner: string): boolean {
+export function isLiveOwner(owner: string, syncedFolder?: string): boolean {
   const folder = dirname(owner);
   // A `--only` sync records the merged workspace file without writing it, so
   // that file is gone only when its folder is there and the file is not.
@@ -71,7 +71,8 @@ function isLiveOwner(owner: string): boolean {
   }
   if (!existsSync(folder)) return false;
   // A standard name is released by a sync in its folder; no sync reads another name again.
-  return AGENTFILE_NAMES.includes(basename(owner)) || !isMissing(owner);
+  if (AGENTFILE_NAMES.includes(basename(owner))) return !syncedFolder || !isDeletedAgentfile(owner, syncedFolder);
+  return !isMissing(owner);
 }
 
 /**
@@ -87,7 +88,7 @@ export function liveStateHooks(hooks: ManagedHook[]): ManagedHook[] {
       const { declaredBy: _unusable, ...rest } = hook;
       return [rest];
     }
-    const declaredBy = owners.filter(isLiveOwner);
+    const declaredBy = owners.filter((owner) => isLiveOwner(owner));
     if (declaredBy.length === 0) return [];
     return [{ ...hook, declaredBy }];
   });

@@ -272,8 +272,13 @@ describe("sweepOneYamlConfig (goose-style)", () => {
       SOME_USER_TEMPLATE: "${LEAVE_ME_ALONE}",
       extensions: { srv: { envs: { TOKEN: "${TOKEN}" } } },
     });
+    const original =
+      "# Keep this provider for offline work\n" +
+      readFileSync(path, "utf-8").replace("TOKEN: ${TOKEN}", "TOKEN: ${TOKEN} # Keep ${TOKEN}");
+    writeFileSync(path, original);
     const result = sweepOneYamlConfig(path, "extensions", false);
     expect(result.fixedCount).toBe(1);
+    expect(readFileSync(path, "utf-8")).toBe(original.replace("TOKEN: ${TOKEN}", "TOKEN: ${TOKEN:-}"));
     const after = readYaml(path) as {
       GOOSE_PROVIDER: string;
       SOME_USER_TEMPLATE: string;

@@ -334,6 +334,42 @@ describe("syncSkills", () => {
     expect(existsSync(join(claudeSkillsDir, "new-skill"))).toBe(true);
   });
 
+  it.each([false, true])("deploys to a custom Codex home unless excluded (%s)", async (excluded) => {
+    const active = join(testDir, "active");
+    mkdirSync(active);
+    vi.stubEnv("CODEX_HOME", active);
+    const defs = AGENT_DEFINITIONS as Array<{ name: string; skillsDir: string }>;
+    const codex = { name: "codex", skillsDir: join(testDir, "missing", "skills") };
+    defs.push(codex);
+    try {
+      createSkill(minskySkillsDir, "review");
+      mockLoadState.mockReturnValue({
+        ...loadState(),
+        catalogVersion: "test",
+        agents: [{ ...codex, detected: false, excludedByAgentfiles: excluded ? ["Agentfile.yaml"] : [] }],
+      });
+      await syncSkills({ quiet: true });
+      expect(existsSync(join(active, "skills", "review", "SKILL.md"))).toBe(!excluded);
+      expect(existsSync(codex.skillsDir)).toBe(false);
+    } finally {
+      defs.pop();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps excluded agents out of folder discovery when none are detected", async () => {
+    createSkill(minskySkillsDir, "review");
+    const state = loadState();
+    mockLoadState.mockReturnValue({
+      ...state,
+      catalogVersion: "test",
+      agents: AGENT_DEFINITIONS.map((agent) => ({ ...agent, detected: false })),
+    });
+    const result = await syncSkills({ quiet: true });
+    expect(result.agentCount).toBe(0);
+    expect(existsSync(join(claudeSkillsDir, "review"))).toBe(false);
+  });
+
   it("returns zero counts when no agents detected", async () => {
     // Make agent dirs non-existent
     const defs = AGENT_DEFINITIONS as Array<{ name: string; skillsDir: string }>;

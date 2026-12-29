@@ -13,10 +13,12 @@ import {
   resolveAgentfileMcp,
   validateAgentfileMcp,
 } from "./agentfile.js";
+import { setExclusionOwners } from "./agentfile-exclusions.js";
 import {
   agentfileOwner,
   hookOwners,
   isDeletedAgentfile,
+  isLiveOwner,
   mergeDeclaredHooks,
   releaseDeletedAgentfiles,
   standardAgentfilePath,
@@ -559,20 +561,23 @@ function toManagedHook(entry: AgentfileHookEntry): ManagedHook {
   return hook;
 }
 
-/** Flip `detected: false` on any state.agents entry whose name is in
- *  `agentfile.excludeAgents`. Returns the list of names actually flipped
- *  (i.e., previously detected and now excluded) so the caller can report it. */
-function mergeAgentfileExcludeAgents(agentfile: { excludeAgents?: string[] }, state: AgentBrewState): string[] {
-  if (!agentfile.excludeAgents?.length) return [];
+/** Each Agentfile may release only its own exclusions. */
+function mergeAgentfileExcludeAgents(agentfile: Agentfile, state: AgentBrewState, owner: string) {
   const excluded = new Set(agentfile.excludeAgents);
-  const flipped: string[] = [];
-  for (const agent of state.agents) {
-    if (excluded.has(agent.name) && agent.detected) {
-      agent.detected = false;
-      flipped.push(agent.name);
-    }
+  const excludedAgents: string[] = [];
+  let changed = false;
+  for (const agent of state.agents ?? []) {
+    const previous = agent.excludedByAgentfiles ?? [];
+    const owners = new Set(previous.filter((file) => file === owner || isLiveOwner(file, dirname(owner))));
+    const wanted = excluded.has(agent.name);
+    if (wanted === owners.has(owner) && owners.size === previous.length) continue;
+    if (agent.detected) excludedAgents.push(agent.name);
+    if (wanted) owners.add(owner);
+    else owners.delete(owner);
+    changed = true;
+    setExclusionOwners(agent, [...owners]);
   }
-  return flipped;
+  return { excludedAgents, changed };
 }
 
 /** Merge `defaultModel`/`defaultEffort`/`modelOverrides` into state. Set-when-present only —
@@ -688,13 +693,28 @@ function hookOwnerFile(directoryOrPath: string, options: ApplyAgentfileOptions |
   return agentfileOwner(base ? join(base, basename(directoryOrPath)) : directoryOrPath);
 }
 
-/** A deleted Agentfile declares no hooks any more. */
-function releaseHooksOfDeletedAgentfile(directory: string, options: ApplyAgentfileOptions | undefined): void {
-  if (options?.dryRun || options?.pruneOwnedDirs === false || !preparesAgentfileContent(options ?? {}, "hooks")) return;
+/** Exclusions apply to every sync module, even when hooks are outside the selection. */
+function releaseDeletedOwners(directory: string, options: ApplyAgentfileOptions | undefined): void {
+  if (options?.pruneOwnedDirs === false || (options?.dryRun && !options.stateOverride)) return;
   const state = options?.stateOverride ?? loadState();
-  if (!state?.hooks?.some((hook) => hookOwners(hook)?.some((owner) => isDeletedAgentfile(owner, directory)))) return;
-  state.hooks = releaseDeletedAgentfiles(state.hooks, directory);
-  saveState(state);
+  if (!state) return;
+  const deleted = (owner: string) => isDeletedAgentfile(owner, directory);
+  let changed = false;
+  for (const agent of state.agents ?? []) {
+    const owners = agent.excludedByAgentfiles ?? [];
+    const remaining = owners.filter((owner) => isLiveOwner(owner, directory));
+    if (remaining.length === owners.length) continue;
+    setExclusionOwners(agent, remaining);
+    changed = true;
+  }
+  if (
+    preparesAgentfileContent(options ?? {}, "hooks") &&
+    state.hooks?.some((hook) => hookOwners(hook)?.some(deleted))
+  ) {
+    state.hooks = releaseDeletedAgentfiles(state.hooks, directory);
+    changed = true;
+  }
+  if (changed && !options?.dryRun) saveState(state);
 }
 
 /** Log the summary of Agentfile application to console. */
@@ -887,19 +907,15 @@ export function applyAgentfile(
 
   const loaded = loadAgentfileAndState(directoryOrPath, options);
   if (!loaded) {
-    releaseHooksOfDeletedAgentfile(directoryOrPath, options);
+    releaseDeletedOwners(directoryOrPath, options);
     return undefined;
   }
 
   const { agentfile, baseDir } = loaded;
   const state = options?.stateOverride ?? (dryRun ? cloneStateForDryRun(loaded.state) : loaded.state);
 
-  const { mcp, hooksUpdated, defaultModelUpdated } = prepareSelectedAgentfileState(
-    agentfile,
-    state,
-    options,
-    hookOwnerFile(directoryOrPath, options),
-  );
+  const owner = hookOwnerFile(directoryOrPath, options);
+  const { mcp, hooksUpdated, defaultModelUpdated } = prepareSelectedAgentfileState(agentfile, state, options, owner);
   const sourcesAdded = preparesAgentfileContent(options, "skills")
     ? mergeAgentfileSources(agentfile, state, authoritative, baseDir)
     : [];
@@ -914,7 +930,7 @@ export function applyAgentfile(
   const ruleOwnersChanged =
     previousRuleOwners !==
     JSON.stringify([state.agentfileRuleOwners, state.agentfileRuleHashes, state.agentfileRuleSources]);
-  const excludedAgents = mergeAgentfileExcludeAgents(agentfile, state);
+  const { excludedAgents, changed: exclusionsChanged } = mergeAgentfileExcludeAgents(agentfile, state, owner);
   const workStepsChanged = !options?.scopeAgentfileContent && dropLegacyWorkSteps(state);
   const aiderReadSkillsUpdated =
     preparesAgentfileContent(options, "instructions") && mergeAgentfileAiderReadSkills(agentfile, state);
@@ -951,7 +967,7 @@ export function applyAgentfile(
     rulesUpdated ||
     ruleOwnersChanged ||
     hooksUpdated ||
-    excludedAgents.length > 0 ||
+    exclusionsChanged ||
     defaultModelUpdated ||
     aiderReadSkillsUpdated ||
     memoryUpdated ||

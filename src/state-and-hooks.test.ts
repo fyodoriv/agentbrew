@@ -70,6 +70,22 @@ it("merges named agents without restoring removed entries", () => {
   expect(stateModuleDiskIO.read()?.agents).toEqual([{ ...agent("one"), detected: true }, agent("new")]);
 });
 
+it("keeps both exclusion owners when two syncs save the same agent", () => {
+  const agent = { name: "one", detected: true, skillsDir: "/skills" };
+  stateModuleDiskIO.write({ ...defaultState(), agents: [agent] });
+  const slow = createStateManager(stateModuleDiskIO);
+  const snapshot = slow.load()!;
+  const excluded = { ...agent, detected: false, detectedBeforeExclusion: true };
+  snapshot.agents[0] = { ...excluded, excludedByAgentfiles: ["/a/Agentfile.yaml"] };
+  createStateManager(stateModuleDiskIO).update((state) => {
+    state.agents[0] = { ...excluded, excludedByAgentfiles: ["/b/Agentfile.yaml"] };
+  });
+  slow.save(snapshot);
+  const saved = stateModuleDiskIO.read()?.agents[0];
+  expect(saved?.excludedByAgentfiles?.sort()).toEqual(["/a/Agentfile.yaml", "/b/Agentfile.yaml"]);
+  expect(saved?.detected).toBe(false);
+});
+
 it("keeps separate directory registrations from different Agentfiles", () => {
   const dir = { label: "tools", path: "/tools", origin: "agentfile" };
   stateModuleDiskIO.write(defaultState());

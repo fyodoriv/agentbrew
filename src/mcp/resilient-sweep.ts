@@ -3,7 +3,13 @@ import { logSkipped } from "../core/logger.js";
 import { AGENT_DEFINITIONS, type AgentConfig } from "../types.js";
 import { expandHome } from "../utils.js";
 import { applyResilientToValue, type BarePlaceholderFinding, findBarePlaceholdersIn } from "./env-vars.js";
-import { readGooseYaml, readMcpJsonStrict, reportMcpConfigReadFailure, writeGooseYaml, writeMcpJson } from "./mcp.js";
+import {
+  readGooseYaml,
+  readMcpJsonStrict,
+  reportMcpConfigReadFailure,
+  writeGoosePlaceholders,
+  writeMcpJson,
+} from "./mcp.js";
 
 /**
  * Why this exists
@@ -158,7 +164,7 @@ const JSON_HANDLER: SweepFormatHandler<Record<string, unknown>> = {
 
 const YAML_HANDLER: SweepFormatHandler<Record<string, unknown>> = {
   read: (p) => readGooseYaml(p) as Record<string, unknown>,
-  write: writeGooseYaml,
+  write: writeGoosePlaceholders,
   logTag: "mcp/resilient-sweep/yaml",
 };
 

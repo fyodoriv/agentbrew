@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { parse as parseToml } from "@iarna/toml";
 import yaml from "js-yaml";
 import { sync as writeFileSync } from "write-file-atomic";
@@ -7,8 +8,10 @@ import { ConfigError, errorMessage } from "../core/errors.js";
 import { readJsonFileStrict } from "../core/json-strict-read.js";
 import { commentsIn, existingText, jsonTextFor } from "../core/json-text-edit.js";
 import { logSkipped } from "../core/logger.js";
+import { matchesYaml } from "../core/yaml-text-edit.js";
 import type { McpJsonConfig, McpServer, McpServerEntry } from "../types.js";
 import { parseJsonc } from "../utils.js";
+import { makeResilient } from "./env-vars.js";
 
 /**
  * Goose extension entry in config.yaml.
@@ -146,15 +149,43 @@ export function readGooseYaml(path: string): GooseConfig {
   }
 }
 
-/**
- * Atomically rewrite a goose-style yaml config. The general MCP write path
- * for goose still goes through `mcpm client edit` (goose is in
- * `MCP_INTERSECTION_AGENTS`), so this writer is intentionally narrow — its
- * one live caller is `sweepOneYamlConfig` in `resilient-sweep.ts`, which
- * rewrites bare `${VAR}` placeholders to `${VAR:-}` after mcpm writes them.
- * Without this writer, goose's `extensions.<name>.envs.<KEY>: ${GITHUB_TOKEN}`
- * shape stays bare and crashes Devin's MCP loader on import.
- */
+/** Use scalar source ranges so comments and unrelated placeholders survive the sweep. */
+function repairGooseText(text: string, config: GooseConfig): string {
+  const starts: number[] = [];
+  const sections = new Map<unknown, [number, number]>();
+  const scalars: [number, number, string][] = [];
+  const raw = yaml.load(text, {
+    listener(event, state) {
+      if (event === "open") {
+        starts.push(state.position);
+        return;
+      }
+      const start = starts.pop() ?? 0;
+      if (state.kind === "mapping") sections.set(state.result, [start, state.position]);
+      if (state.kind === "scalar" && typeof state.result === "string" && state.result.includes("${")) {
+        scalars.push([start, state.position, state.result]);
+      }
+    },
+  }) as GooseConfig;
+  const changed = Object.entries(raw).flatMap(([key, value]) => {
+    const span = sections.get(value);
+    return span && !isDeepStrictEqual(value, config[key]) ? [span] : [];
+  });
+  for (const [start, end, value] of scalars.reverse()) {
+    if (!changed.some(([from, to]) => from <= start && end <= to)) continue;
+    const offset = text.lastIndexOf(value, end - value.length);
+    if (offset >= start) text = text.slice(0, offset) + makeResilient(value) + text.slice(offset + value.length);
+  }
+  if (!matchesYaml(text, config)) throw new Error("Cannot safely edit Goose placeholders");
+  return text;
+}
+
+/** The resilient sweep edits existing placeholders without rewriting the rest of the YAML. */
+export function writeGoosePlaceholders(path: string, config: GooseConfig): void {
+  writeFileSync(path, repairGooseText(readFileSync(path, "utf-8"), config), "utf-8");
+}
+
+/** Catalog pinning and mcpm hygiene atomically replace the Goose configuration after structural changes. */
 export function writeGooseYaml(path: string, config: GooseConfig): void {
   try {
     mkdirSync(dirname(path), { recursive: true });

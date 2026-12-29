@@ -49,6 +49,9 @@ export interface McpPermissionsConfig {
 export interface AgentConfig {
   name: string;
   detected: boolean;
+  /** State-file scope. Release both fields when the last Agentfile stops excluding this agent. */
+  excludedByAgentfiles?: string[];
+  detectedBeforeExclusion?: boolean;
   skillsDir: string;
   mcpConfig?: string;
   mcpKey?: string; // JSON key for servers object, defaults to "mcpServers"

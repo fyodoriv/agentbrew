@@ -120,8 +120,8 @@ shared-rules.md                  →  rules-sync.ts                →  Managed 
                                                                       `HEADED_RULE_AGENTS` (native-rules.ts) get a heading.
                                                                       Status checks the same writer.
 ~/.config/agentbrew/commands/    →  command-sync.ts              →  Source text written by agentbrew, through each
-                                                                      agent's transform
-installed skills + opt-in dirs  →  skills-sync.ts               →  ~/.*/skills/* (symlinks — agents with readsFrom are skipped)
+                                                                      detected agent's transform
+installed skills + opt-in dirs  →  skills-sync.ts               →  ~/.*/skills/* (symlinks — skip excluded and readsFrom agents)
 install <name> --refresh        →  skills/targeted-refresh.ts  →  verified staged directory exchange (no sync)
                                  →  repair.ts                    →  Failed skill destinations in the repair summary
 ~/.config/agentbrew/agents/      →  agents-sync.ts               →  ~/.claude/agents/*.md, ~/.codex/agents/*.md, etc.
@@ -161,6 +161,10 @@ It edits only the values that changed, so the person's own text keeps its exact 
 If a hook settings write fails, `agentbrew sync` records an error that names the
 file and exits with code 1. Other hook targets can still sync. The failed target
 keeps its previous managed hook keys and IDs so a retry can remove stale hooks.
+
+Agentfile exclusions and the prior detection result stay in the agent’s state entry until the last owner removes its exclusion or sync detects its deleted Agentfile. Hooks and exclusions share the Agentfile lifetime check. Concurrent saves merge owner additions and removals under the state lock. The command deployment summary skips the same agents as its writer. Skills sync checks explicit exclusions separately from folder discovery for a custom `CODEX_HOME`.
+
+Only the Goose placeholder sweep edits values in the original YAML. It checks the parsed result before writing and leaves the file intact if it cannot preserve the other settings. Catalog pinning and mcpm cleanup use the general YAML writer, which can replace entries and remove wrappers.
 
 ### Deploy records
 

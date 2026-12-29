@@ -176,6 +176,19 @@ frees the lock when a process dies. A save that finds the lock busy waits twice,
 then reports an error and writes nothing. With no lock tool the save still runs.
 A damaged manifest stops the save with a `ConfigError` and stays unchanged.
 
+### MCP format limits
+
+The Goose YAML adapter can only read. Sync recommends mcpm for servers
+that mcpm can install. Servers with variable references need direct setup,
+so sync reports the Goose limitation even when mcpm is installed.
+Native Claude Desktop writes accept stdio only. Codex in
+Orca rejects the same unsupported variable references as terminal Codex.
+Sync groups skipped server names by client and reason. When both Codex
+targets skip the same servers, they share a warning.
+
+Codex imports keep forwarded environment names as variable references.
+OpenCode uses `{env:NAME}` for the executable, arguments and environment.
+
 ### On-demand MCP servers
 
 For a pinned `npx -y` entry, set `lazyBin` to the package executable

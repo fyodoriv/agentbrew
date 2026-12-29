@@ -236,9 +236,15 @@ export function readTomlStrict(path: string): TomlConfig {
   return parseToml(readFileSync(path, "utf-8")) as TomlConfig;
 }
 
+/** Codex accepts a name or a `{ name, source }` table. */
+export type CodexEnvVar = string | { name: string };
+
+export const envVarName = (item: CodexEnvVar): string => (typeof item === "string" ? item : item.name);
+
 /** Codex remote-server fields (`[mcp_servers.<name>]`), mapped back to the
  *  canonical `headers` shape so import round-trips what `TomlAdapter` writes. */
 interface TomlServerEntry extends McpServerEntry {
+  env_vars?: CodexEnvVar[];
   http_headers?: Record<string, string>;
   env_http_headers?: Record<string, string>;
   bearer_token_env_var?: string;
@@ -258,11 +264,13 @@ export function extractServersFromToml(config: TomlConfig, mcpKey = "mcpServers"
   if (!servers || typeof servers !== "object") return [];
 
   return Object.entries(servers).map(([name, server]) => {
+    const forwarded = Array.isArray(server.env_vars) ? server.env_vars.map(envVarName) : [];
+    const env = Object.fromEntries(forwarded.map((key) => [key, `\${${key}}`]));
     const mcpServer: McpServer = {
       name,
       command: server.command ?? "",
       args: server.args ?? [],
-      env: server.env ?? {},
+      env: { ...env, ...server.env },
       source: "discovered" as const,
     };
     if (server.url) mcpServer.url = server.url;

@@ -2981,7 +2981,10 @@ asks the `opencode` command on PATH for its version. It installs the matching
 V1 or V2 bridge at `~/.config/opencode/plugin/claude-hooks.js`. Sync keeps
 existing bytes when the version is unavailable or unsupported. It also keeps
 unowned files and user edits. The plugin runs the Claude Code hooks from
-`settings.json` with the same stdin JSON and verdict rules. The event map and
+`settings.json` with the same stdin JSON and verdict rules. An absolute
+`CLAUDE_CONFIG_DIR` selects the user settings folder. Project settings still
+load from the project. `CLAUDE_HOOKS_SETTINGS` overrides the whole file list.
+The event map and
 limits are in
 [support-matrix.md](support-matrix.md#opencode-boundaries). A hook can check
 `CLAUDE_HOOKS_HOST=opencode` when it needs to act differently there. Tests:

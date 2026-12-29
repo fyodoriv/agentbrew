@@ -13,7 +13,7 @@ import { MCP_INTERSECTION_AGENTS } from "../core/mcp-agent-map.js";
 import { contentHash } from "../manifest.js";
 import { getAdapter } from "../mcp/adapters.js";
 import { matchesCatalogPinnedLaunch } from "../mcp/catalog-pin-sweep.js";
-import { canSetUpDirectly, placeholderNames } from "../mcp/direct-setup.js";
+import { canSetUpDirectly } from "../mcp/direct-setup.js";
 import { applyResilientToValue } from "../mcp/env-vars.js";
 import { MCPM_PREFIX } from "../mcp/mcpm-hygiene.js";
 import { AGENT_DEFINITIONS, type AgentConfig, type McpServer } from "../types.js";
@@ -29,6 +29,7 @@ export interface HandoverWrite {
 }
 
 interface HandoverOptions {
+  orcaBlocked?: McpServer[];
   dryRun: boolean;
   prune: boolean;
   warn: (line: string) => void;
@@ -147,23 +148,36 @@ function retireMcpmDefinition(server: McpServer): void {
   delegateMcpUninstall({ serverName: server.name, agents: [...MCP_INTERSECTION_AGENTS] });
 }
 
-function variableList(server: McpServer): string {
-  return placeholderNames(server)
-    .map((name) => `\${${name}}`)
-    .join(", ");
+export const VARIABLE_SKIP_REASON =
+  "this app cannot fill their variable references. Next step: add them in the app's MCP settings";
+
+export function skippedMcpLine(client: string, servers: McpServer[], reason: string): string {
+  const names = servers.map((server) => server.name).join(", ");
+  const noun = servers.length === 1 ? "server" : "servers";
+  return `  Skipping ${servers.length} MCP ${noun} in ${client} (${names}): ${reason}.`;
 }
 
-type Blocked = Map<McpServer, string[]>;
+type Blocked = Map<string, McpServer[]>;
 
 function noteBlocked(blocked: Blocked, server: McpServer, agent: AgentConfig): void {
-  if (!isSetUpByUser(agent, server.name)) blocked.set(server, [...(blocked.get(server) ?? []), agent.name]);
+  if (isSetUpByUser(agent, server.name)) return;
+  const servers = blocked.get(agent.name) ?? [];
+  servers.push(server);
+  blocked.set(agent.name, servers);
 }
 
-function warnBlocked(blocked: Blocked, warn: HandoverOptions["warn"]): void {
-  for (const [server, names] of blocked) {
-    warn(
-      `  MCP "${server.name}": not set up in ${names.join(", ")}, which cannot fill ${variableList(server)}. Next step: add it in that app's own MCP settings.`,
-    );
+function warnBlocked(blocked: Blocked, warn: HandoverOptions["warn"], orca: McpServer[] = []): void {
+  if (orca.length) {
+    const terminal = blocked.get("codex");
+    if (terminal?.length === orca.length && terminal.every((server, i) => server === orca[i])) {
+      blocked.delete("codex");
+      blocked.set("codex, codex (Orca)", orca);
+    } else {
+      blocked.set("codex (Orca)", orca);
+    }
+  }
+  for (const [client, servers] of blocked) {
+    warn(skippedMcpLine(client, servers, VARIABLE_SKIP_REASON));
   }
 }
 
@@ -175,6 +189,7 @@ export function blockedForNativeSync(
   agents: readonly AgentConfig[],
   servers: readonly McpServer[],
   warn: HandoverOptions["warn"],
+  orcaBlocked: McpServer[],
 ): Map<string, Set<string>> {
   const blocked: Blocked = new Map();
   const perAgent = new Map<string, Set<string>>();
@@ -183,7 +198,7 @@ export function blockedForNativeSync(
     for (const server of refused) noteBlocked(blocked, server, agent);
     perAgent.set(agent.name, new Set(refused.map((server) => server.name)));
   }
-  warnBlocked(blocked, warn);
+  warnBlocked(blocked, warn, orcaBlocked);
   return perAgent;
 }
 
@@ -222,7 +237,7 @@ export function handOverDirectServers(
 ): Array<HandoverWrite & { name: string }> {
   const blocked: Blocked = new Map();
   const results = agents.map((agent) => handOverAgent(agent, servers, blocked, options));
-  warnBlocked(blocked, options.warn);
+  warnBlocked(blocked, options.warn, options.orcaBlocked);
   if (options.prune && !options.dryRun) {
     for (const server of servers) retireMcpmDefinition(server);
   }

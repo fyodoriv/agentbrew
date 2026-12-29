@@ -12,6 +12,8 @@ import { expandHome } from "../utils.js";
 import { isSameNameReference } from "./direct-setup.js";
 import { applyEntryUpdate, containsPlaceholder, convertArgs, convertEnvVars, toCanonical } from "./env-vars.js";
 import {
+  type CodexEnvVar,
+  envVarName,
   extractServersFromGoose,
   extractServersFromJson,
   extractServersFromToml,
@@ -211,7 +213,7 @@ export class OpenCodeAdapter extends JsonAdapter {
     }
 
     // stdio: collapse command + args into a single string array.
-    const command = [server.command, ...convertArgs(server.args, agentName)];
+    const command = convertArgs([server.command, ...server.args], agentName);
     const entry: JsonEntry = { type: "local", command };
     if (Object.keys(server.env).length > 0) {
       const env = convertEnvVars(server.env, agentName);
@@ -528,11 +530,6 @@ function toCodexRemoteEntry(server: McpServer, url: string): Record<string, unkn
   if (Object.keys(envHttpHeaders).length > 0) entry.env_http_headers = envHttpHeaders;
   return entry;
 }
-
-/** Codex accepts a name or a `{ name, source }` table. */
-type CodexEnvVar = string | { name: string };
-
-const envVarName = (item: CodexEnvVar): string => (typeof item === "string" ? item : item.name);
 
 const codexEnvVars = (entry: JsonEntry): CodexEnvVar[] =>
   Array.isArray(entry.env_vars) ? (entry.env_vars as CodexEnvVar[]) : [];

@@ -1294,6 +1294,54 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     expect(mockWriteFileSync.mock.calls.some((call) => String(call[0]).includes(".claude.json"))).toBe(true);
   });
 
+  it.each([
+    ["claude-desktop", "http://127.0.0.1:8098/mcp", false],
+    ["claude-desktop", "https://example.com/mcp", true],
+    ["goose", undefined, false],
+  ] as const)("names docs when %s has no compatible writer for %s", async (agent, url, mcpm) => {
+    mockIsMcpmAvailable.mockReturnValue(mcpm);
+    const state = claudeOnly([makeServer({ name: "docs", command: url ? "" : "docs-mcp", args: [], url })]);
+    state.agents = [makeMcpAgentDef(agent)];
+    const ctx = { ...createTestContext(state), manifest: { hashes: {} } satisfies Manifest };
+    const warn = vi.spyOn(ctx.logger, "warn");
+    const log = vi.spyOn(ctx.logger, "log");
+
+    await syncMcpServers({ verbose: true, prune: false }, ctx);
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`Skipping 1 MCP server in ${agent} (docs)`));
+    expect(mockWriteFileSync.mock.calls.some(([, data]) => String(data).includes('"docs"'))).toBe(false);
+    if (agent === "goose") {
+      expect(log.mock.calls.flat().join(" ")).not.toContain("directly for goose");
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("mcpm"));
+    }
+  });
+
+  it.each([false, true])("explains Goose variable limits once with mcpm available: %s", async (mcpm) => {
+    mockIsMcpmAvailable.mockReturnValue(mcpm);
+    const state = claudeOnly([makeServer({ name: "docs", env: { TOKEN: "${TOKEN}" } })]);
+    state.agents = [makeMcpAgentDef("goose")];
+    const ctx = createTestContext(state);
+    const warn = vi.spyOn(ctx.logger, "warn");
+
+    await syncMcpServers({}, ctx);
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/goose .*docs.*cannot fill .*variable references/));
+    expect(warn.mock.calls[0][0]).not.toMatch(/mcpm|TOKEN/);
+  });
+
+  it("groups skipped Goose servers into one warning", async () => {
+    const state = claudeOnly([makeServer({ name: "docs" }), makeServer({ name: "tasks" })]);
+    state.agents = [makeMcpAgentDef("goose")];
+    const ctx = createTestContext(state);
+    const warn = vi.spyOn(ctx.logger, "warn");
+
+    await syncMcpServers({}, ctx);
+
+    expect(warn.mock.calls).toEqual([["  Skipping 2 MCP servers in goose (docs, tasks): mcpm is required."]]);
+  });
+
   it("still skips read-only yaml intersection clients (goose)", () => {
     const agents = [makeMcpAgentDef("goose"), makeMcpAgentDef("codex")];
     const names = getMcpTargetAgents(agents, { mcpmAvailable: false }).map((a) => a.name);

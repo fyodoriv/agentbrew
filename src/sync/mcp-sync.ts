@@ -63,7 +63,7 @@ import {
   mcpServerConfigEquals,
   readMcpmServer,
 } from "./mcp-delegate.js";
-import { blockedForNativeSync, handOverDirectServers } from "./mcp-handover.js";
+import { blockedForNativeSync, handOverDirectServers, skippedMcpLine, VARIABLE_SKIP_REASON } from "./mcp-handover.js";
 import { createMcpOwnership, holdsOnly, type McpOwnership, sweepGate } from "./mcp-ownership.js";
 import { getOrcaMcpHomes, readOrcaBotTools, selectOrcaMcpServers } from "./orca-codex-homes.js";
 
@@ -77,10 +77,9 @@ import { getOrcaMcpHomes, readOrcaBotTools, selectOrcaMcpServers } from "./orca-
  * the catalog or `mcpm install <name>` for the raw mcpm registry.
  */
 function logMcpDelegatedAgents(stateAgents: AgentConfig[], log: Logger, mcpmAvailable: boolean): void {
-  const detectedNames = new Set(stateAgents.filter((a) => a.detected).map((a) => a.name));
-  const delegated = AGENT_DEFINITIONS.filter(
-    (def) => def.mcpConfig && detectedNames.has(def.name) && MCP_INTERSECTION_AGENTS.has(def.name),
-  ).map((def) => def.name);
+  const delegated = getMcpmIntersectionAgents(stateAgents)
+    .filter((agent) => mcpmAvailable || agent.mcpFormat !== "yaml")
+    .map((agent) => agent.name);
   if (delegated.length === 0) return;
   if (!mcpmAvailable) {
     log.log(log.dim(`  Note: mcpm not found — writing MCP config directly for ${delegated.join(", ")}.\n`));
@@ -1131,6 +1130,15 @@ function releaseNamesWithoutServers(state: AgentBrewState, ctx: Partial<Context>
   persistManagedNames(manifest, managedNames, before);
 }
 
+function nativeSkipReason(agent: AgentConfig, server: McpServer): string | undefined {
+  if (agent.mcpFormat === "yaml") {
+    if (mcpSetupRoute(server) === "direct") return VARIABLE_SKIP_REASON;
+    return requiresNativeHttpTransport(server) ? "no native HTTP writer" : "mcpm is required";
+  }
+  if (server.url && STDIO_ONLY_MCP_AGENTS.has(agent.name)) return "only stdio is supported";
+  return undefined;
+}
+
 /** Carve-out: shared (pre-sync header + warnings — same shape across every carve-out). */
 function logPreSyncHeader(
   state: { agents: AgentConfig[] },
@@ -1141,6 +1149,18 @@ function logPreSyncHeader(
   const label = options.dryRun ? "Dry run — MCP servers" : `Syncing ${servers.length} MCP servers...`;
   log.log(log.bold(`\n${label}\n`));
   logMcpDelegatedAgents(state.agents, log, options.mcpmAvailable);
+  const native = options.mcpmAvailable ? servers.filter(requiresNativeHttpTransport) : servers;
+  for (const agent of getMcpmIntersectionAgents(state.agents)) {
+    const groups = new Map<string, McpServer[]>();
+    for (const server of native) {
+      const reason = nativeSkipReason(agent, server);
+      if (!reason) continue;
+      const group = groups.get(reason) ?? [];
+      group.push(server);
+      groups.set(reason, group);
+    }
+    for (const [reason, group] of groups) log.warn(skippedMcpLine(agent.name, group, reason));
+  }
   // Pre-sync gate: surface hardcoded secrets before the per-agent writes propagate them.
   warnHardcodedSecrets(servers, log);
 }
@@ -1213,22 +1233,22 @@ function fanOutMcpWrites(
   const { dryRun, prune, managedNames, mcpmAvailable, manifest, warn, ownership } = options;
   const nativeOnly = servers.filter(requiresNativeHttpTransport);
   const direct = servers.filter((server) => !requiresNativeHttpTransport(server) && mcpSetupRoute(server) === "direct");
-  const stdioServers = servers.filter((server) => !requiresNativeHttpTransport(server));
   const memory = servers.find(isManagedMemoryServer);
   const pruneCodexMemory =
     prune &&
     managedNames.has(MEMORY_MANAGED_SERVER_NAME) &&
     !servers.some((server) => server.name === MEMORY_MANAGED_SERVER_NAME);
   const nativeHttpTargets = mcpmAvailable ? getNativeHttpTargetAgents(stateAgents) : [];
-  const refused = blockedForNativeSync(mcpmAvailable ? [] : targetAgents, direct, warn);
+  const refused = mcpmAvailable
+    ? new Map<string, Set<string>>()
+    : blockedForNativeSync(targetAgents, direct, warn, orca.blocked);
   return [
     // Stdio-only clients cannot load remote servers (see `STDIO_ONLY_MCP_AGENTS`).
     ...targetAgents.map((agent) => {
       const skip = refused.get(agent.name);
-      const offered = STDIO_ONLY_MCP_AGENTS.has(agent.name) ? stdioServers : servers;
       return syncSingleAgent(
         agent,
-        offered.filter((server) => !skip?.has(server.name)),
+        servers.filter((server) => !skip?.has(server.name) && !nativeSkipReason(agent, server)),
         {
           dryRun,
           prune,
@@ -1265,6 +1285,7 @@ function fanOutMcpWrites(
           dryRun,
           prune,
           warn,
+          orcaBlocked: orca.blocked,
           receipts: directLaunchReceipts(manifest),
           write: (agent, server) =>
             syncSingleAgent(agent, [server], { dryRun, prune: false, managedNames, ownership, manifest, warn }),
@@ -1311,24 +1332,37 @@ function planOrcaMcpSync(
   previouslyManaged: ReadonlySet<string>,
   { log, quiet }: { log: Logger; quiet: boolean },
 ) {
+  const blocked: McpServer[] = [];
   const targets = getOrcaMcpHomes(agents).map(({ path, label }) => ({ configPath: join(path, "config.toml"), label }));
-  if (targets.length === 0) return { targets, servers, managedNames, skippedServers: new Map<string, McpServer>() };
+  if (targets.length === 0)
+    return { targets, servers, managedNames, blocked, skippedServers: new Map<string, McpServer>() };
   const tools = readOrcaBotTools();
   if (!tools) {
     if (!quiet) log.warn("  Skipping Orca MCP sync because its bot-tools server names could not be read.");
-    return { targets: [], servers, managedNames, skippedServers: new Map<string, McpServer>() };
+    return { targets: [], servers, managedNames, blocked, skippedServers: new Map<string, McpServer>() };
   }
-  const { eligible, skippedServers } = selectOrcaMcpServers(servers, tools.urlNames);
+  const writableNames = new Set(managedNames);
+  const compatible = servers.filter((server) => {
+    if (canSetUpDirectly(server, "codex")) return true;
+    writableNames.delete(server.name);
+    if (!quiet) blocked.push(server);
+    return false;
+  });
+  const { eligible, skippedServers } = selectOrcaMcpServers(compatible, tools.urlNames);
   if (!quiet) {
     for (const name of skippedServers.keys()) {
       log.log(`  Skipping ${name} in Orca homes because its stdio entry would hide Orca's URL tool.`);
     }
   }
+  for (const name of skippedServers.keys()) {
+    if (!previouslyManaged.has(name)) writableNames.delete(name);
+  }
   return {
     targets,
     servers: eligible,
+    blocked,
     skippedServers,
-    managedNames: new Set([...managedNames].filter((name) => !skippedServers.has(name) || previouslyManaged.has(name))),
+    managedNames: writableNames,
   };
 }
 

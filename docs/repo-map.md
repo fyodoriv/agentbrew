@@ -177,7 +177,8 @@ A damaged manifest stops the save with a `ConfigError` and stays unchanged.
 Without mcpm, sync names each server it skips for Goose. Its YAML adapter
 can only read. Native Claude Desktop writes accept stdio only. Codex in
 Orca rejects the same unsupported variable references as terminal Codex.
-Sync names the server and client when it skips an incompatible entry.
+Sync groups skipped server names by client and reason. When both Codex
+targets skip the same servers, they share a warning.
 
 Codex imports keep forwarded environment names as variable references.
 OpenCode uses `{env:NAME}` for the executable, arguments and environment.

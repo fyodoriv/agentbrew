@@ -205,13 +205,13 @@ export function readTomlStrict(path: string): TomlConfig {
   return parseToml(readFileSync(path, "utf-8")) as TomlConfig;
 }
 
-/** Codex remote-server fields (`[mcp_servers.<name>]`), mapped back to the
- *  canonical `headers` shape so import round-trips what `TomlAdapter` writes. */
 /** Codex accepts a name or a `{ name, source }` table. */
 export type CodexEnvVar = string | { name: string };
 
 export const envVarName = (item: CodexEnvVar): string => (typeof item === "string" ? item : item.name);
 
+/** Codex remote-server fields (`[mcp_servers.<name>]`), mapped back to the
+ *  canonical `headers` shape so import round-trips what `TomlAdapter` writes. */
 interface TomlServerEntry extends McpServerEntry {
   env_vars?: CodexEnvVar[];
   http_headers?: Record<string, string>;

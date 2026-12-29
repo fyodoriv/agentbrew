@@ -1,7 +1,7 @@
 ---
 name: companion-task-groom
 description: >
-  In companion mode, audit tasks for stale claims, gaps or duplicates. Read only. Don't use to pick (next-task) or implement work (grind).
+  "clean up TASKS.md", "groom tasks", "lint tasks". Audit queue quality. Pick via next-task.
 argument-hint: "[--repo path] [--worker-active-file /tmp/companion-worker-active-<repo-slug>.txt] [--stale-claim-hours 24]"
 triggers:
   - user

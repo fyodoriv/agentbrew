@@ -1,7 +1,7 @@
 ---
 name: agent-board
 description: >
-  Read or post machine facts for [agent-board], board status, reports or opt-out. Don't use for tasks or lasting lessons.
+  "[agent-board]", "message board", "board status", "board report", "turn off the board". Share machine facts only.
 ---
 
 # Agent board

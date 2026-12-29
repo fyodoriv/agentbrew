@@ -161,7 +161,7 @@ function parseFrontmatter(content: string): { name?: string; description?: strin
 }
 
 /** Resolve the skill definition file for a directory — SKILL.md preferred, skill.md and DESIGN.md as fallbacks. */
-function resolveDefinitionFile(dirPath: string, entryName: string): string | undefined {
+export function resolveDefinitionFile(dirPath: string, entryName: string): string | undefined {
   const candidates = [
     join(dirPath, entryName, "SKILL.md"),
     join(dirPath, entryName, "skill.md"),
@@ -218,12 +218,6 @@ function collectSkillIfPresent(parentDir: string, entryName: string, seen: Set<s
   if (seen.has(item.name)) return;
   seen.add(item.name);
   items.push(item);
-}
-
-/** Read the same definition that catalog discovery would select. */
-export function skillDescriptionAt(path: string): string {
-  const file = resolveDefinitionFile(path, ".");
-  return file ? (parseSkillFromFile(file, "").description ?? "") : "";
 }
 
 /** Parse a SKILL.md/DESIGN.md file into a SourceItem. */

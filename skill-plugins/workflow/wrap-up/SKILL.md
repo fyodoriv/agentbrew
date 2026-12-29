@@ -1,7 +1,7 @@
 ---
 name: wrap-up
 description: >
-  At session end, ship ready work across repos and save unfinished work in a safe draft PR with tasks.
+  "save state", "wrap up", "wrap it up". Ship ready work and draft the rest with tasks. For context use handoff.
 argument-hint: "[extra repo paths]"
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: pre-register
 description: >
-  Record predictions and thresholds before a feature, bug fix or refactor. Don't use for research or CI-covered formatting and typos.
+  "hypothesis". Predict results before edits. Skip CI-covered typos.
 ---
 
 # Pre-register

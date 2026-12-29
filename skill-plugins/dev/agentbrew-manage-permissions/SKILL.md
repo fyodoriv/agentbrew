@@ -1,12 +1,13 @@
 ---
 name: agentbrew-manage-permissions
 description: >
-  Manage Claude Code tool permissions. Review allowed/denied tools, add MCP
-  server permissions. Use when the user says "allow tool", "add permission",
-  "block tool", or "what tools are allowed".
+  "allow tool", "add permission", "block tool", "what tools are allowed". Manage Claude Code tool permissions. Add servers via agentbrew-add-mcp.
 ---
 
 ## What You Do
+
+Review allowed/denied tools, add MCP server permissions. Use when the user says "allow tool", "add permission",
+"block tool", or "what tools are allowed".
 
 Review and manage tool permissions for Claude Code via `~/.claude/settings.json`.
 MCP server permissions are auto-managed by agentbrew — manual edits are for

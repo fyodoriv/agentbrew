@@ -1,7 +1,7 @@
 ---
 name: prefer-reuse-over-reinvent
 description: >
-  Before building a tool or feature, find an existing open-source tool to reuse. Don't use for bespoke local fixes.
+  "implement X", "find an existing open-source tool that does X". Apply "GET, don't IMPLEMENT". Don't use for bespoke fixes.
 ---
 
 Ask "how do I GET this outcome?" before "how do I implement this in our tool?" Prefer adopting

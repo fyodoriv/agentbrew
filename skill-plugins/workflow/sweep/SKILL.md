@@ -1,7 +1,7 @@
 ---
 name: sweep
 description: >
-  Scan a codebase to find work and file tasks during parallel sweeps. Don't use to implement fixes or review a PR.
+  "sweep", "find work", "audit", "full sweep", "what needs fixing". File tasks in parallel. To ship use grind.
 argument-hint: "[focus: stability | testing | docs | deps | dx | perf | vision | all]"
 triggers:
   - user

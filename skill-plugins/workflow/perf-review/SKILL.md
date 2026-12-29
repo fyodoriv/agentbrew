@@ -1,7 +1,7 @@
 ---
 name: perf-review
 description: >
-  Find slow agent steps at task closeout, a Time review or /tooling-checkup. Don't use for costs or context size alone (context-budget).
+  "what took longest", "what can we speed up", "Time review". Time steps. For tokens use context-budget.
 ---
 
 # Perf review

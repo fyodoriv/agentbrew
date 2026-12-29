@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import chalk from "chalk";
 import { AGENTFILE_NAMES, getConfigServers, getStateServers, getStateSources } from "./agentfile.js";
 import { checkRetiredModsDrift } from "./catalog/claude-plugin.js";
-import { skillDescriptionAt } from "./catalog/index-source.js";
+import { parseFrontmatter, resolveDefinitionFile } from "./catalog/index-source.js";
 import { catalogRuleDrift } from "./catalog/install-other.js";
 import { type InstalledSkillClash, installedSkillClashes } from "./catalog/skill-owners.js";
 import { SOURCE_LEASE_RECOVERY_URL } from "./catalog/source-checkout-lease.js";
@@ -170,40 +170,69 @@ function statusSkillSources() {
 // https://learn.chatgpt.com/docs/build-skills#context-budget-for-the-initial-skill-list
 const UNKNOWN_WINDOW_CHARACTERS = 8_000;
 
-function descriptionBudget(sources: Array<{ label: string; skillPaths: string[] }>) {
+function failedBudget(paths: string[], partial = false) {
+  return {
+    error: `Cannot read ${paths.join(", ")}. Restore missing files or check read access, then run agentbrew status.`,
+    pluginSkillsExcluded: partial,
+  };
+}
+
+function descriptionBudget(
+  sources: Array<{ label: string; skillPaths: string[] }>,
+  partial: boolean,
+  failures: Set<string>,
+) {
   const override = Number(process.env.SLASH_COMMAND_TOOL_CHAR_BUDGET);
-  const limit = Number.isSafeInteger(override) && override > 0 ? override : UNKNOWN_WINDOW_CHARACTERS;
+  const estimated = !(Number.isSafeInteger(override) && override > 0);
+  const limit = estimated ? UNKNOWN_WINDOW_CHARACTERS : override;
   const totals = new Map<string, number>();
   let characters = 0;
   for (const skill of collectSkills(sources).skills.values()) {
-    const size = skillDescriptionAt(skill.sourcePath).length;
-    if (!size) continue;
-    characters += size;
-    totals.set(skill.sourceLabel, (totals.get(skill.sourceLabel) ?? 0) + size);
+    const file = resolveDefinitionFile(skill.sourcePath, ".") ?? join(skill.sourcePath, "SKILL.md");
+    try {
+      const size = parseFrontmatter(readFileSync(file, "utf8")).description?.length ?? 0;
+      if (!size) continue;
+      characters += size;
+      totals.set(skill.sourceLabel, (totals.get(skill.sourceLabel) ?? 0) + size);
+    } catch {
+      failures.add(file);
+    }
   }
+  if (failures.size) return failedBudget([...failures], partial);
   const topSources = Array.from(totals, ([source, characters]) => ({ source, characters }))
     .sort((a, b) => b.characters - a.characters || a.source.localeCompare(b.source))
     .slice(0, 3);
-  return { characters, limit, topSources };
+  return { characters, limit, estimated, pluginSkillsExcluded: partial, topSources };
 }
 
-function printDescriptionBudget({ characters, limit, topSources }: ReturnType<typeof descriptionBudget>) {
+function printDescriptionBudget(budget: ReturnType<typeof descriptionBudget>) {
+  if ("error" in budget) {
+    console.log(`  ${ICON_WARNING} Skill descriptions: ${budget.error}`);
+    return;
+  }
+  const { characters, limit, estimated, topSources } = budget;
   if (characters <= limit) return;
   const sources = topSources.map(({ source, characters }) => `${source} ${characters}`).join(", ");
   console.log(
-    `  ${ICON_WARNING} Skill descriptions: ${characters}/${limit} characters (estimated limit). Largest sources: ${sources}`,
+    `  ${ICON_WARNING} Skill descriptions: ${characters}/${limit} characters${estimated ? " (estimated limit)" : ""}. Largest sources: ${sources}. Turn off unused built-ins with agentbrew remove <skill> or list unused skills under skillsOff in your Agentfile and run agentbrew sync.`,
   );
 }
 
 function scanStatusSkills() {
   const { skillSources, partial } = statusSkillSources();
   const off = offSkillKeys(loadState());
+  const failures = new Set<string>();
   const scanned = skillSources.map((source) => {
-    const paths = source.scanner(source.path);
+    let paths: string[] = [];
+    try {
+      paths = source.scanner(source.path, (path) => failures.add(path));
+    } catch {
+      failures.add(source.path);
+    }
     const listed = onSkillPaths(paths, off);
     return { label: source.label, paths, listed, skillPaths: selectedSkillPaths(listed, source.installedSkillNames) };
   });
-  return { scanned, partial, skillDescriptionBudget: descriptionBudget(scanned) };
+  return { scanned, partial, skillDescriptionBudget: descriptionBudget(scanned, partial, failures) };
 }
 
 function collectSkillsData() {
@@ -218,7 +247,7 @@ function collectSkillsData() {
     return { skills, skillDescriptionBudget };
   } catch (e) {
     logSkipped("status/push", e);
-    return { skills, skillDescriptionBudget: descriptionBudget([]) };
+    return { skills, skillDescriptionBudget: failedBudget(["skill sources"]) };
   }
 }
 
@@ -279,7 +308,13 @@ function countDeployedSkills() {
     };
   } catch (e) {
     logSkipped("status/filter", e);
-    return { skillDescriptionBudget: descriptionBudget([]), unique: 0, sources: 0, localCount: 0, pluginSuffix: "" };
+    return {
+      skillDescriptionBudget: failedBudget(["skill sources"]),
+      unique: 0,
+      sources: 0,
+      localCount: 0,
+      pluginSuffix: "",
+    };
   }
 }
 
@@ -614,6 +649,7 @@ function printVerboseSkillsSection(): void {
     sources = scanStatusSkills();
   } catch (e) {
     logSkipped("status/getSkillSources", e);
+    printDescriptionBudget(failedBudget(["skill sources"]));
     return;
   }
   const { scanned, partial, skillDescriptionBudget } = sources;

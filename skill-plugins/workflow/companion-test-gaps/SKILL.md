@@ -2,7 +2,7 @@
 name: companion-test-gaps
 limits: ["no-installs"]
 description: >
-  In companion mode, find test gaps and file coverage tasks. Read only. Don't use to write tests or audit a PR.
+  "what's untested", "find test gaps", "test coverage holes". File test gaps only.
 argument-hint: "[--repo path] [--worker-active-file /tmp/companion-worker-active-<repo-slug>.txt] [--max-files 20]"
 triggers:
   - user

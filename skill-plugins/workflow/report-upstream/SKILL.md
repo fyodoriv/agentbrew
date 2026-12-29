@@ -1,7 +1,7 @@
 ---
 name: report-upstream
 description: >
-  Report problems or ideas upstream for agentbrew, dotfiles, careerbrew or CONTRIBUTING.md tools. Scrub, preview and get approval. Fix PRs need separate approval. Don't use for own bugs.
+  "report this", "file an issue upstream", "tell the author", "Report problems and ideas". Use for agentbrew, dotfiles, careerbrew or CONTRIBUTING.md tools. Scrub, preview and get approval. Fix PRs need separate approval.
 ---
 
 # Report upstream

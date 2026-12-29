@@ -118,6 +118,7 @@ import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { catalogRuleDrift } from "./catalog/install-other.js";
 import { loadSyncErrors } from "./core/errors.js";
+import { UnreadableFileError } from "./core/unreadable-file.js";
 import { readDesktopMcpFailures } from "./drift-checks/claude-desktop-mcp.js";
 import { outdatedPinsInUnmanagedAgents } from "./mcp/catalog-pin-sweep.js";
 import { knownGitCheckoutLag } from "./mcp/git-checkout-lag.js";
@@ -520,6 +521,68 @@ function makeSource(overrides: Partial<Source> = {}): Source {
 }
 
 describe("status skills section", () => {
+  it("marks an estimated limit and an incomplete plugin inventory in JSON", () => {
+    mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    vi.stubEnv("SLASH_COMMAND_TOOL_CHAR_BUDGET", undefined);
+    mockGetSkillSources
+      .mockImplementationOnce(() => {
+        throw new UnreadableFileError("plugins.yaml", new Error("invalid file"));
+      })
+      .mockReturnValue([]);
+    try {
+      expect(collectStatusData()?.skillDescriptionBudget).toMatchObject({
+        estimated: true,
+        limit: 8000,
+        pluginSkillsExcluded: true,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each(["file", "folder", "inventory"])("reports a failed %s scan instead of zero characters", async (kind) => {
+    mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    const fail = () => {
+      throw new Error("private error detail");
+    };
+    mockGetSkillSources.mockImplementation(() =>
+      kind === "inventory"
+        ? fail()
+        : [
+            {
+              label: "demo",
+              path: "/skills/demo",
+              scanner: (path, report) => {
+                if (kind === "file") return [path];
+                report?.(path);
+                return [];
+              },
+            },
+          ],
+    );
+    mockExistsSync.mockImplementation((path) => String(path).endsWith("SKILL.md"));
+    mockReadFileSync.mockImplementation((path) => (String(path).endsWith("SKILL.md") ? fail() : ""));
+    try {
+      const path =
+        kind === "inventory" ? "skill sources" : kind === "folder" ? "/skills/demo" : "/skills/demo/SKILL.md";
+      const budget = collectStatusData()?.skillDescriptionBudget;
+      expect(budget).toMatchObject({ error: expect.stringContaining(path) });
+      expect(budget).not.toHaveProperty("characters");
+      for (const verbose of [false, true]) {
+        vi.mocked(console.log).mockClear();
+        await status({ verbose });
+        const output = vi.mocked(console.log).mock.calls.flat().join("\n");
+        expect(output).toContain(path);
+        expect(output).toContain("check read access");
+        expect(output).not.toContain("private error detail");
+      }
+    } finally {
+      mockGetSkillSources.mockReturnValue([]);
+      mockExistsSync.mockReturnValue(false);
+      mockReadFileSync.mockReturnValue("");
+    }
+  });
+
   it("reports only overflowing descriptions, once per winner, with the largest sources", async () => {
     mockLoadState.mockReturnValue({
       agents: [{ name: "claude-code", detected: true, skillsDir: "x" }],
@@ -555,6 +618,8 @@ describe("status skills section", () => {
           .filter((line) => String(line).includes("Skill descriptions"));
         expect(lines).toHaveLength(1);
         expect(lines[0]).toContain("10/9 characters");
+        expect(lines[0]).toContain("agentbrew sync");
+        expect(lines[0]).toContain("agentbrew remove <skill>");
         expect(lines[0]).toContain("d 4, c 3, b 2");
       }
       vi.mocked(console.log).mockClear();
@@ -564,6 +629,8 @@ describe("status skills section", () => {
         skillDescriptionBudget: {
           characters: 10,
           limit: 9,
+          estimated: false,
+          pluginSkillsExcluded: false,
           topSources: [
             { source: "d", characters: 4 },
             { source: "c", characters: 3 },

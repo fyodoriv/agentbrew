@@ -1,7 +1,7 @@
 ---
 name: strategic-review
 description: >
-  Assess direction or architecture for "should we pivot", build, buy or stop decisions. Don't use for bugs, code audits, PRs or implementation.
+  "should we pivot?", "what architecture changes are needed?", "strategic review", "is this the right direction?", "what's the big picture?". Assess direction. Don't use for code audits.
 ---
 
 ## Role

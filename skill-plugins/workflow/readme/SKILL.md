@@ -1,7 +1,7 @@
 ---
 name: readme
 description: >
-  Write or update README.md when features or setup change. Don't use for AGENTS.md, docs pages or a new repo (new-project).
+  "update the README", "fix the readme", "make the README readable". Edit README.md. New repo? Use new-project.
 ---
 
 # README

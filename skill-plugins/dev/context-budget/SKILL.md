@@ -1,7 +1,7 @@
 ---
 name: context-budget
 description: >
-  Measure context and token use before trimming rules or claiming a TASKS.md trim task. Use for token audits and full context.
+  "context budget", "token audit", "measure context", "why is context full". Measure tokens before trims. For speed use perf-review.
 ---
 
 # context-budget

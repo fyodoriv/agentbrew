@@ -49,6 +49,34 @@ describe("S29 skill descriptions", () => {
     }
   });
 
+  it("keeps user phrases in the first 100 characters of the skill that answers them", () => {
+    const phrases = {
+      "run-goal": ["don't stop until", "keep going until", "here is your goal"],
+      "watch-issues": ["keep implementing new tasks", "keep on the lookup"],
+      "wrap-up": ["save state"],
+      "agentbrew-add-skill": ["add a skill"],
+      "agentbrew-status": ["is everything in sync", "what skills do I have", "check agentbrew"],
+      "agentfile-init": ["set up agentbrew", "add agentbrew to this project"],
+      "load-project-context": ["what does this repo do and how do I test it"],
+      "sourced-calculations": ["can we afford", "how much do we need", "how did you get that"],
+      "companion-docs-sync": ["are the docs in sync"],
+      "companion-task-groom": ["clean up TASKS.md"],
+      "companion-test-gaps": ["what's untested"],
+      "companion-competitor-watch": ["what are competitors doing"],
+      "companion-skill-curate": ["any duplicate skills"],
+      "pre-register": ["hypothesis"],
+      "ui-ux-rankings": ["rate my UI"],
+      "perf-review": ["what took longest"],
+      "new-project": ["bootstrap", "side project"],
+      "quota-sprint": ["reset today"],
+      "agentbrew-add-mcp": ["connect to X"],
+    };
+    for (const [name, prompts] of Object.entries(phrases)) {
+      const visible = description(name).slice(0, 100);
+      for (const phrase of prompts) expect(visible, name).toContain(phrase);
+    }
+  });
+
   it("names the tools and contribution guide that trigger upstream reports", () => {
     const report = description("report-upstream");
     for (const trigger of ["agentbrew", "dotfiles", "careerbrew", "CONTRIBUTING.md"]) {

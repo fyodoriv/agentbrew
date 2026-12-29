@@ -1,7 +1,7 @@
 ---
 name: quota-sprint
 description: >
-  Plan and launch Orca backlog work around subscription limits. Check for early resets or answer "when does Codex reset".
+  "is there a reset today", "when does Codex reset". Pace Orca workers.
 argument-hint: "[owner/repo ...] [issue query] [model, effort, cap or reset override]"
 ---
 

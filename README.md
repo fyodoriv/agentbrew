@@ -844,6 +844,15 @@ When installed skill descriptions exceed the estimated list budget,
 `agentbrew status` and `--verbose` show the character total, limit and
 largest sources. `--json` includes `skillDescriptionBudget` with
 `characters`, `limit` and `topSources` even when the descriptions fit.
+`estimated` identifies the fallback limit. `pluginSkillsExcluded` tells you
+when status could not load the plugin list. If a skill file or directory
+cannot be read, `error` names the path and recovery step instead of reporting
+a misleading total. Check read access and rerun `agentbrew status`.
+
+Turn off unused built-ins with `agentbrew remove <skill>`. To keep a skill
+installed but inactive, add it under `skillsOff:` in the global Agentfile,
+then run `agentbrew sync`.
+
 Status counts the selected, enabled skills in the sync inventory once per
 name. It excludes names and paths, so a list can still overflow.
 

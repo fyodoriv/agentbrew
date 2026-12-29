@@ -1,7 +1,7 @@
 ---
 name: agentbrew-add-mcp
 description: >
-  Add an MCP server when connecting agents to a tool. For existing tool access, use agentbrew-manage-permissions.
+  "connect to X", "add MCP server", "I want all agents to use Y tool". Connect tools. For access use agentbrew-manage-permissions.
 ---
 
 For “add MCP server” or “connect this tool to all agents”, register the server

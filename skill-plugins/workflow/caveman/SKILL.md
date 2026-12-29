@@ -1,7 +1,7 @@
 ---
 name: caveman
 description: >
-  Compress replies for long sessions or requested brevity. Preserve accuracy. Stay active until "stop caveman" or "normal mode".
+  "stop caveman" or "normal mode" ends terse replies. Use for brevity without losing accuracy.
 ---
 
 # Caveman Mode

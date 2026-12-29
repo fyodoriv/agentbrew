@@ -46,10 +46,13 @@ import { type NameClash, warnNameClashes } from "./name-clashes.js";
 import { getOrcaCodexHomes } from "./orca-codex-homes.js";
 import { ruleSkillNames } from "./rule-skill-names.js";
 
+// Status needs incomplete scans to be visible. Sync keeps its best-effort behavior.
+type ScanFailure = (path: string) => void;
+
 interface SkillSource {
   label: string;
   path: string;
-  scanner: (sourcePath: string) => string[];
+  scanner: (sourcePath: string, onFailure?: ScanFailure) => string[];
   installedSkillNames?: Set<string>;
 }
 
@@ -58,16 +61,29 @@ interface SourceSkillFilter {
   installedSkillNames: Set<string>;
 }
 
+// existsSync hides permission errors. For status, distinguish an absent
+// optional entry from a folder that the scanner could not inspect.
+function scanExists(path: string, onFailure?: ScanFailure): boolean {
+  if (!onFailure) return existsSync(path);
+  try {
+    return Boolean(statSync(path, { throwIfNoEntry: false }));
+  } catch {
+    onFailure(path);
+    return false;
+  }
+}
+
 /** Carve-out: shared (per-entry skill predicate; isolating this keeps
  *  {@link scanSkillDirs} under biome's cognitive-complexity limit).
  *  Uses `statSync` (follows symlinks) so source layouts like
  *  trailofbits/skills — where `.codex/skills/<name>` is a relative symlink
  *  into `plugins/<plugin>/skills/<name>` — are recognized as skill entries.
  *  Broken symlinks throw from `statSync` and fall through to the catch. */
-function isSkillEntry(entryPath: string): boolean {
+function isSkillEntry(entryPath: string, onFailure?: ScanFailure): boolean {
   try {
-    return statSync(entryPath).isDirectory() && existsSync(join(entryPath, "SKILL.md"));
+    return statSync(entryPath).isDirectory() && scanExists(join(entryPath, "SKILL.md"), onFailure);
   } catch (e) {
+    onFailure?.(entryPath);
     logSkipped("sync/skills-sync/isSkillEntry", e);
     return false;
   }
@@ -75,10 +91,11 @@ function isSkillEntry(entryPath: string): boolean {
 
 /** Read directory entries safely — returns [] on any error (missing dir, permission denied, etc.).
  *  Carve-out: shared (used by the deep-scan fallback in {@link scanSkillDirs}). */
-function readDirEntriesSafe(dir: string): { isDirectory(): boolean; name: string }[] {
+function readDirEntriesSafe(dir: string, onFailure?: ScanFailure): { isDirectory(): boolean; name: string }[] {
   try {
     return readdirSync(dir, { withFileTypes: true }) ?? [];
   } catch (e) {
+    onFailure?.(dir);
     logSkipped("sync/skills-sync/readDirEntriesSafe", e);
     return [];
   }
@@ -99,19 +116,19 @@ function isScanCandidate(entry: { isDirectory(): boolean; name: string }): boole
  *  in {@link "../catalog/index-source.ts" } `deepScanForSkills` — handles repo
  *  layouts where skills live at non-standard paths, e.g. team-skills' nested
  *  `teams/<team>/<skill>/SKILL.md` and `templates/<skill>/SKILL.md`. */
-function deepScanSkillDirs(rootPath: string, maxDepth = 6): string[] {
+function deepScanSkillDirs(rootPath: string, onFailure?: ScanFailure, maxDepth = 6): string[] {
   const results: string[] = [];
   const seenNames = new Set<string>();
   const queue: { dir: string; depth: number }[] = [{ dir: rootPath, depth: 0 }];
 
   for (let current = queue.shift(); current; current = queue.shift()) {
     if (current.depth > maxDepth) continue;
-    for (const entry of readDirEntriesSafe(current.dir)) {
+    for (const entry of readDirEntriesSafe(current.dir, onFailure)) {
       if (!isScanCandidate(entry)) continue;
       const entryPath = join(current.dir, entry.name);
       // Skip before the name is recorded, so a fixture never hides a real skill.
       if (isOwnTestFixture(entryPath)) continue;
-      if (existsSync(join(entryPath, "SKILL.md")) && !seenNames.has(entry.name)) {
+      if (scanExists(join(entryPath, "SKILL.md"), onFailure) && !seenNames.has(entry.name)) {
         seenNames.add(entry.name);
         results.push(entryPath);
       }
@@ -128,11 +145,14 @@ function deepScanSkillDirs(rootPath: string, maxDepth = 6): string[] {
  *  and obs-as-code (`src/scaffold/<agent>/skills/<skill>/`). The same deep-scan
  *  fallback exists in `catalog/index-source.ts` `scanDirectoryForSkills`; both code
  *  paths agree on which directories count as a skill. */
-export function scanSkillDirs(sourcePath: string): string[] {
-  if (!existsSync(sourcePath)) return [];
+export function scanSkillDirs(sourcePath: string, onFailure?: ScanFailure): string[] {
+  if (!existsSync(sourcePath)) {
+    onFailure?.(sourcePath);
+    return [];
+  }
   const dirs = [sourcePath];
   const skillsSubdir = join(sourcePath, "skills");
-  if (existsSync(skillsSubdir)) dirs.push(skillsSubdir);
+  if (scanExists(skillsSubdir, onFailure)) dirs.push(skillsSubdir);
   const seen = new Set<string>();
   const results: string[] = [];
   try {
@@ -140,31 +160,35 @@ export function scanSkillDirs(sourcePath: string): string[] {
       for (const entry of readdirSync(dir)) {
         if (seen.has(entry)) continue;
         const entryPath = join(dir, entry);
-        if (isSkillEntry(entryPath)) {
+        if (isSkillEntry(entryPath, onFailure)) {
           seen.add(entry);
           results.push(entryPath);
         }
       }
     }
   } catch (e) {
+    onFailure?.((e as NodeJS.ErrnoException).path ?? sourcePath);
     logSkipped("sync/skills-sync/scanSkillDirs/readdir", e);
   }
   // Deep-scan fallback: only when standard locations found nothing. This avoids
   // double-discovering skills for repos with the standard root/skills layout
   // while still finding skills in repos like team-skills (nested under teams/).
-  if (results.length === 0) return deepScanSkillDirs(sourcePath);
+  if (results.length === 0) return deepScanSkillDirs(sourcePath, onFailure);
   return results.filter((dir) => !isOwnTestFixture(dir));
 }
 
 /** Carve-out: shared (legacy `format: tasks-md` source layout — read by every
  *  carve-out's deploy phase regardless of which agent owns the source dir). */
-export function scanTasksMdSkills(commandsDir: string): string[] {
-  if (!existsSync(commandsDir)) return [];
+export function scanTasksMdSkills(commandsDir: string, onFailure?: ScanFailure): string[] {
+  if (!existsSync(commandsDir)) {
+    onFailure?.(commandsDir);
+    return [];
+  }
   const skills: string[] = [];
   try {
     for (const agentDir of readdirSync(commandsDir)) {
       const skillsPath = join(commandsDir, agentDir, "skills");
-      if (!existsSync(skillsPath)) continue;
+      if (!scanExists(skillsPath, onFailure)) continue;
       for (const skill of readdirSync(skillsPath)) {
         const skillPath = join(skillsPath, skill);
         try {
@@ -173,12 +197,14 @@ export function scanTasksMdSkills(commandsDir: string): string[] {
             skills.push(skillPath);
           }
         } catch (e) {
+          onFailure?.(skillPath);
           logSkipped("sync/skills-sync/push", e);
           // skip unreadable
         }
       }
     }
   } catch (e) {
+    onFailure?.((e as NodeJS.ErrnoException).path ?? commandsDir);
     logSkipped("sync/skills-sync/scanTasksMdSkills/readdir", e);
     // commands dir not readable
   }

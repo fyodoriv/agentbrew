@@ -1,7 +1,7 @@
 ---
 name: competitor-spot-check
 description: >
-  Find competitor prior art for a feature or review of a pull request with a missing citation. Don't use for strategy or adding competitors.
+  "Have competitors shipped this?" Find competitor prior art for a feature or review of a pull request with a missing citation. Skip strategy.
 ---
 
 # competitor-spot-check

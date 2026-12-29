@@ -62,6 +62,7 @@ if printf '%s' "$SRC_OUT" | jq -e --arg base "$RUN_GOAL_STATE_DIR/s" '
   utf8bytelength < 1000 and contains($base + ".contract.md") and contains($base + ".retro.md")
   and contains("load the run-goal skill") and contains("judges by the run-goal rules") and (contains("8/10") | not) and contains("standing approval")
   and contains("default 8") and contains("slack") and contains("explicit consent")
+  and contains("reuse it on resume") and contains("Try writing first")
 ' >/dev/null; then
   PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); FAIL_DETAILS+=("bounded goal context keeps paths, judges and approval"); fi
 if printf '%s' "$SRC_OUT" | jq -e '.hookSpecificOutput.additionalContext | test("in scope for every goal") and test("/src/agentbrew/skill-plugins/workflow/run-goal")' >/dev/null 2>&1; then

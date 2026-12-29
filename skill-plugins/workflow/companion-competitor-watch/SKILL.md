@@ -1,7 +1,7 @@
 ---
 name: companion-competitor-watch
 description: >
-  In companion mode, scan the market and update competitor research. Don't use for source edits, proposals or vision changes (write-vision).
+  "what are competitors doing", "scan the market", "refresh competitor research". Track rivals. Don't use for source edits or vision (write-vision).
 argument-hint: "[--repo path] [--competitors comma,separated] [--max-age-days 30] [--dir path]"
 triggers:
   - user

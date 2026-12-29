@@ -1,7 +1,7 @@
 ---
 name: sourced-calculations
 description: >
-  Show sources, steps and assumptions when computing a budget, forecast, effort or capacity. Don't use when only reading a figure.
+  "can we afford", "how much do we need", "how did you get that", "forecast", "project". Show sources and math. Don't use when only reading a figure.
 ---
 
 # Sourced calculations

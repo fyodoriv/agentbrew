@@ -1,7 +1,7 @@
 ---
 name: ui-ux-rankings
 description: >
-  Score UI comfort for a UX audit or before building, revising or shipping pages. Don't use for Lighthouse alone (web-quality-audit) or creative direction.
+  "rate my UI", "judge this page", "UX audit", "audit every page of my site for usefulness", "make it look modern", "iterate on the UI until it scores N". Score UI. Don't use for Lighthouse alone (web-quality-audit).
 ---
 
 # UI and UX rankings

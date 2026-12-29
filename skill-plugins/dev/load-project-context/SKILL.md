@@ -1,7 +1,7 @@
 ---
 name: load-project-context
 description: >
-  Load project docs at session start, on repo changes or before planning. Don't use for read-only one-line questions.
+  "what does this repo do and how do I test it". Load docs on session start, repo change or planning. Don't use for read-only one-line questions.
 ---
 
 # load-project-context

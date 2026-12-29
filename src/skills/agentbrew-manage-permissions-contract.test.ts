@@ -23,8 +23,9 @@ describe("agentbrew-manage-permissions skill contract", () => {
   });
 
   it("pins trigger scope and Claude Code settings ownership", () => {
-    requireTerms(skillText, [
-      "Manage Claude Code tool permissions.",
+    const [, frontmatter, body] = skillText.split(/^---$/m);
+    requireTerms(frontmatter, ["Manage Claude Code tool permissions.", "allow tool", "block tool"]);
+    requireTerms(body, [
       "Review allowed/denied tools",
       "add MCP",
       "server permissions",

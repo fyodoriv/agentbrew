@@ -121,7 +121,7 @@ fi
 # Count bytes even for non-ASCII paths. Keep long overrides from crowding out the rules.
 goal_context() {
   local LC_ALL=C paths="" source="" text
-  text="First load the run-goal skill. Post contract. Before execution, create a plan artifact in outputs, update the same artifact at each milestone and resume. Private/no tools? Give private local report path + why. Goal check line with evidence when a criterion changes, and for each criterion at the end. Run judges by the run-goal rules (default 8, slack 1 for one of 3+). Retro skill edits in scope for every goal. Ship only with standing approval or explicit consent. Try edits. If read-only, cite error + task in a repo you can write. Retro/closing message: Accomplished:, Why useful:, Next task:."
+  text="First load the run-goal skill. Post contract. Before execution, create a plan artifact in outputs, update the same artifact at each milestone and reuse it on resume. Private/no tools? Give private local report path + why. Goal check line with evidence when a criterion changes, and for each criterion at the end. Run judges by the run-goal rules (default 8, slack 1 for one of 3+). Retro skill edits in scope for every goal. Ship only with standing approval or explicit consent. Try writing first. If read-only, cite the error and file a task in a repo you can write. Retro/closing message: Accomplished:, Why useful:, Next task:."
   if [ -n "$SOURCE_DIR" ]; then
     source=" run-goal source: $SOURCE_DIR"
   fi

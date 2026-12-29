@@ -1,7 +1,7 @@
 ---
 name: run-goal
 description: >
-  Start a goal contract for /goal with a condition, "Goal set:", goal Stop hooks or "work until done". Don't use for /goal clear, status or one-command questions.
+  "don't stop until", "keep going until", "here is your goal", "Goal set:", "work until done". Run a /goal contract. Skip clear, status and one-command questions.
 ---
 
 # Run a goal

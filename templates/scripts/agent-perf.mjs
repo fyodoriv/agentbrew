@@ -665,14 +665,15 @@ function backgroundForm(has) {
 }
 
 /** The forms of a background suite: the CI watcher when deployed, and fail-fast flags. */
-function suiteForms(has, home) {
+function suiteForms(has, home, hostedTests) {
   if (!has("background-suite-fail-fast")) return [];
   const forms = [];
   if (existsSync(join(home, CI_WATCHER))) {
     const watcher = `bash ~/${CI_WATCHER} PR --repo OWNER/REPO`;
     forms.push([`CI wait: ${watcher} (background, timeout 2700000)`, `CI: ${watcher}`]);
   }
-  forms.push(["background tests add --bail=50/--maxfail=50", "--bail=50/--maxfail=50"]);
+  // Where tests run on hosted CI, a local test flag contradicts "no local tests".
+  if (!hostedTests) forms.push(["background tests add --bail=50/--maxfail=50", "--bail=50/--maxfail=50"]);
   return forms;
 }
 
@@ -681,11 +682,11 @@ function preflightForms(has, cwd, path, home) {
   const hostedTests = has("block-local-tests") && testsRunOnHostedCi(cwd);
   const destructive = has("no-destructive-commands") || has("bash-hooks");
   return [
-    hasHeavyRun(has, path) && ["heavy-run for Cargo tests/builds", "heavy-run <cmd>"],
+    hasHeavyRun(has, path) && ["heavy-run cargo <clean|check|clippy|test|build>", "heavy-run <cmd>, cargo clean too"],
     hostedTests && ["push for CI tests", "no local tests; push"],
     backgroundForm(has),
     has("no-git-add-all") && ["git add <files>", "git add <files>, no -A"],
-    ...suiteForms(has, home),
+    ...suiteForms(has, home, hostedTests),
     destructive && ["check git status and diff; ask before destructive Git", "ask before destructive Git"],
   ].filter(Boolean);
 }

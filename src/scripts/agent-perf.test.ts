@@ -211,7 +211,7 @@ describe("attempts and blocked calls", () => {
     expect(startup).toContain("git add <files>, no -A");
     expect(startup).toContain("git ls-tree");
     // agentbrew#2914: "cargo clean" without the queue was the most refused Cargo form.
-    expect(startup).toContain("heavy-run <cmd>, cargo too");
+    expect(startup).toContain("heavy-run <cmd>, cargo clean too");
     expect(startup).not.toContain("waits >60s");
     expect(startup).not.toMatch(/no local tests|ci-watch-fail-fast/);
     const plain = brief();
@@ -231,6 +231,16 @@ describe("attempts and blocked calls", () => {
     expect(inside).toContain("push for CI tests");
     expect(inside.slice(inside.indexOf("Shell preflight:")).length).toBeLessThan(400);
     expect(inside.split("\n").length).toBeLessThanOrEqual(5);
+
+    // The fullest start text still fits its limit, so the blocked count follows it.
+    const hosted = buildBrief(
+      { project: "alpha", startup: true },
+      { ...ctx(), cwd: join(checkout, "src"), home, path: bin },
+    );
+    expect(hosted).toContain("heavy-run <cmd>, cargo clean too");
+    expect(hosted).toContain("Blocked: 1");
+    expect(hosted).not.toContain("maxfail");
+    expect([...hosted].length).toBeLessThanOrEqual(320);
   });
 
   it("gives shell preflight guidance before a project records its first refusal", () => {

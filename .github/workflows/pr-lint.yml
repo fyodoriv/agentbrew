@@ -57,7 +57,7 @@ jobs:
         if: github.head_ref == 'fix/ownership-and-proof'
         run: |
           command -v rg || sudo apt-get install -y ripgrep
-          npx vitest run src/lint.test.ts
+          npx vitest run src/lint.test.ts src/user-files-proof.test.ts
 
       - name: Check the prediction workflow on changes
         env:

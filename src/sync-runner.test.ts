@@ -188,7 +188,7 @@ describe("runSyncWithErrorCollection", () => {
   });
 
   it("handles an empty module list without throwing", async () => {
-    await expect(runSyncWithErrorCollection([])).resolves.toBeUndefined();
+    await expect(runSyncWithErrorCollection([])).resolves.toHaveProperty("hasErrors", false);
     expect(mockSaveSyncErrors).toHaveBeenCalledOnce();
   });
 
@@ -452,7 +452,7 @@ describe("reportPostSyncDrift", () => {
       throw new Error("drift check failed");
     });
     const modules: SyncModule[] = [{ name: "ok", fn: async () => undefined }];
-    await expect(runSyncWithErrorCollection(modules)).resolves.toBeUndefined();
+    await expect(runSyncWithErrorCollection(modules)).resolves.toHaveProperty("hasErrors", false);
   });
 
   it("does NOT report user-added items (skills-user-added, commands-user-added, mcp-user-added) as drift", async () => {
@@ -978,7 +978,7 @@ describe("prepareSync and Agentfile handling", () => {
       throw new Error("bad agentfile");
     });
     const modules: SyncModule[] = [{ name: "ok", fn: async () => undefined }];
-    await expect(runSyncWithErrorCollection(modules)).resolves.toBeUndefined();
+    await expect(runSyncWithErrorCollection(modules)).resolves.toHaveProperty("hasErrors", false);
   });
 
   it("tolerates install throwing without crashing", async () => {
@@ -986,6 +986,6 @@ describe("prepareSync and Agentfile handling", () => {
     mockApplyAgentfile.mockReturnValueOnce({ skillsToInstall: [], recommendedRequested: false } as never);
     mockInstall.mockRejectedValueOnce(new Error("install failed"));
     const modules: SyncModule[] = [{ name: "ok", fn: async () => undefined }];
-    await expect(runSyncWithErrorCollection(modules)).resolves.toBeUndefined();
+    await expect(runSyncWithErrorCollection(modules)).resolves.toHaveProperty("hasErrors", false);
   });
 });

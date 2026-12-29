@@ -1613,7 +1613,7 @@ describe("setupFromEnv when the shell file cannot be written", () => {
       setupFromEnv(["FIXTURE_TOKEN=fixture"]);
       const printed = log.mock.calls.flat().join("\n");
       expect(printed).toContain("0 of 1 var(s) saved");
-      expect(printed).not.toContain("1 var(s) saved to");
+      expect(printed).not.toContain("✓ 1 var(s)");
       expect(process.exitCode).toBe(1);
     } finally {
       process.exitCode = undefined;

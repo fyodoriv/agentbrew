@@ -45,7 +45,9 @@ function refreshHome() {
     GIT_CONFIG_GLOBAL: "/dev/null",
   };
   const git = (...args: string[]) => {
-    const result = spawnSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", ...args], {
+    // Git's own background clean-up after a commit makes and removes a lock file while `digest` reads the folder (#3219).
+    const config = ["user.name=Fixture", "user.email=fixture@example.com", "maintenance.auto=false"];
+    const result = spawnSync("git", [...config.flatMap((entry) => ["-c", entry]), ...args], {
       cwd: source,
       env,
       encoding: "utf8",

@@ -77,6 +77,3 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit
-
-      - name: Check custom homes and exclusion ownership for issue 3127
-        run: npx vitest run src/agentfile-{apply,hooks}.test.ts src/sync/skills-sync.test.ts

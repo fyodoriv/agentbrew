@@ -16,6 +16,8 @@ const searches = () => readFileSync(join(dir, "log"), "utf8").trim().split("\n")
 type Commit = [ago: number, message: string];
 interface Github {
   squash?: boolean;
+  /** One answer for each asked pull request, all on one merge commit: its first parent. */
+  joint?: Record<number, string | null>;
   /** Merged pull requests of each repository: days before today. */
   merged?: number[];
   commits?: Commit[];
@@ -24,7 +26,7 @@ interface Github {
 }
 
 // Answers the three GitHub reads: a merge search, the commit list and the pull request states.
-function fakeGh(mode: string, { merged = [1, 8, 14], commits = [], states = {}, squash = false }: Github = {}) {
+function fakeGh(mode: string, { merged = [1, 8, 14], commits = [], states = {}, squash = false, joint }: Github = {}) {
   const rows = commits
     .map(([ago, message]) => JSON.stringify([date(ago), message, "d".repeat(40), "e".repeat(40)]))
     .join("\n");
@@ -40,13 +42,16 @@ if (args.includes("search/issues")) {
   const [, from, through] = args.match(/merged:([\\d-]+)\\.\\.([\\d-]+)/);
   const days = ${JSON.stringify(merged.map(date))}.filter((d) => d >= from && d <= through);
   const total_count = mode === "big" ? 1000 : mode === "empty" ? 0 : days.length;
-  const items = days.map((_, i) => ({ number: i + 1 }));
+  const items = days.map((_, i) => ({ number: i + 1 })).slice(mode === "short" ? 1 : 0);
   console.log(JSON.stringify({ incomplete_results: mode === "partial", total_count, items }));
 } else if (args.includes("mergeCommit")) {
   const nodes = [{ oid: "b".repeat(40) }, { oid: "c".repeat(40) }];
   if (${squash}) nodes.pop();
   const p1 = { mergeCommit: { oid: "a".repeat(40), parents: { nodes } } };
-  console.log(JSON.stringify({ data: { repository: { p1 } } }));
+  const joint = ${JSON.stringify(joint ?? null)};
+  const merge = (parent) => parent && { oid: "a".repeat(40), parents: { nodes: [{ oid: parent.repeat(40) }] } };
+  const group = joint && Object.fromEntries(Object.entries(joint).map(([n, p]) => ["p" + n, { mergeCommit: merge(p) }]));
+  console.log(JSON.stringify({ data: { repository: group ?? { p1 } } }));
 } else if (args.includes("graphql")) {
   const states = ${JSON.stringify(states)};
   const found = [...args.matchAll(/p(\\d+):/g)].map(([, n]) => ["p" + n, states[n] === null ? null : { state: states[n] }]);
@@ -114,7 +119,11 @@ esac
 
 // Runs the report again with other GitHub answers, on the archive of the last report().
 function usageWith(github: Github, ...args: string[]) {
-  fakeGh("", github);
+  return usageIn("", github, ...args);
+}
+
+function usageIn(mode: string, github: Github, ...args: string[]) {
+  fakeGh(mode, github);
   return JSON.parse(
     execFileSync(process.execPath, ["revamp/token-usage.mjs", "--json", ...args], {
       encoding: "utf8",
@@ -151,7 +160,35 @@ test("exports a squash on both inclusive boundaries of a historical day", () => 
   });
 });
 
-test("exports only closed train PRs and rejects a shared integration diff", () => {
+test("marks the pull requests of one joint merge commit", () => {
+  const output = receipt({ merged: [1, 2], joint: { 1: "b", 2: "b" } });
+  const shared = { repo, commit: "a".repeat(40), parent: "b".repeat(40), shared_commit: true };
+  expect(output).toEqual({
+    counter: "s29",
+    from: date(7),
+    through: date(1),
+    repos: [repo],
+    merged: 2,
+    complete: true,
+    changes: [
+      { ...shared, pr: 1 },
+      { ...shared, pr: 2 },
+    ],
+  });
+  expect(new Set(output.changes.map((c: { commit: string }) => c.commit)).size).toBe(1);
+});
+
+test.each([
+  ["a missing merge commit", "", { 1: "b", 2: null }],
+  ["a second parent for one commit", "", { 1: "b", 2: "c" }],
+  ["a short search page", "short", { 1: "b", 2: "b" }],
+  ["a partial search answer", "partial", { 1: "b", 2: "b" }],
+])("keeps a joint merge unreadable with %s", (_, mode, joint) => {
+  const output = usageIn(mode, { merged: [1, 2], joint }, "--delivered", `${date(7)}..${date(1)}`);
+  expect(output).toMatchObject({ complete: false, reason: "unreadable", changes: [] });
+});
+
+test("exports only closed train PRs and marks the ones that share a train commit", () => {
   const github: Github = {
     merged: [],
     commits: [[2, "Takes #7 and #8"]],
@@ -165,9 +202,11 @@ test("exports only closed train PRs and rejects a shared integration diff", () =
   });
   expect(receipt({ ...github, states: { 7: "CLOSED", 8: "CLOSED" } })).toMatchObject({
     merged: 2,
-    complete: false,
-    reason: "unreadable",
-    changes: [],
+    complete: true,
+    changes: [
+      { pr: 7, commit: "d".repeat(40), shared_commit: true },
+      { pr: 8, commit: "d".repeat(40), shared_commit: true },
+    ],
   });
   expect(
     receipt({

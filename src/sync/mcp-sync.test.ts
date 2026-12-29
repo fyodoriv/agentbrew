@@ -2951,8 +2951,9 @@ describe("syncMcpServers — Copilot in VS Code", () => {
 
 describe("syncMcpServers — config read failures", () => {
   it("surfaces read failed when adapter readEntries throws (bypassing readMcpJson catch)", async () => {
+    const kiro = makeMcpAgentDef("kiro", { skillsDir: "x" });
     mockLoadState.mockReturnValue({
-      agents: [makeMcpAgentDef("kiro", { skillsDir: "x" })],
+      agents: [kiro],
       sources: [],
       mcpServers: [makeServer()],
       catalogVersion: "0.1.0",
@@ -2968,7 +2969,9 @@ describe("syncMcpServers — config read failures", () => {
 
     const spy = vi.spyOn(adapters, "getAdapter").mockReturnValueOnce(new ThrowingRead() as never);
 
-    await expect(syncMcpServers()).rejects.toThrow(/^kiro: read failed: adapter readEntries failed/u);
+    await expect(syncMcpServers()).rejects.toThrow(
+      `kiro: read failed for ${expandHome(kiro.mcpConfig!)}: adapter readEntries failed`,
+    );
     spy.mockRestore();
 
     const calls = [

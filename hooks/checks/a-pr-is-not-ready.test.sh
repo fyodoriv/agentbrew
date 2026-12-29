@@ -65,7 +65,9 @@ run_mocked() { # $1 = input json, $2 = MOCK_GH_OUTPUT
 }
 
 # Test 1: not a Stop event → bypass
-assert_exit_code "Test 1 (non-Stop → bypass)" 0 "$(run_plain "{\"hook_event_name\":\"PreToolUse\",\"transcript_path\":\"$T_READY\"}")"
+# Bash 3.2 can expand JSON braces inside a quoted command substitution.
+input="{\"hook_event_name\":\"PreToolUse\",\"transcript_path\":\"$T_READY\"}"
+assert_exit_code "Test 1 (non-Stop → bypass)" 0 "$(run_plain "$input")"
 
 # Test 2: no transcript path → bypass
 assert_exit_code "Test 2 (no transcript → bypass)" 0 "$(run_plain '{"hook_event_name":"Stop"}')"
@@ -178,13 +180,13 @@ assert_exit_code "Test 6 (behind main → block)" 2 \
 # Issue #3098 case 4: a commit status and the other red conclusions count too.
 for check in '{"__typename":"StatusContext","state":"FAILURE"}' '{"__typename":"StatusContext","state":"ERROR"}' \
   '{"conclusion":"TIMED_OUT"}' '{"conclusion":"STARTUP_FAILURE"}' '{"conclusion":"ACTION_REQUIRED"}'; do
-  assert_exit_code "red: $check" 2 \
-    "$(run_mocked "$(stop_input "$T_READY")" "{\"statusCheckRollup\":[$check],\"mergeStateStatus\":\"CLEAN\"}")"
+  response="{\"statusCheckRollup\":[$check],\"mergeStateStatus\":\"CLEAN\"}"
+  assert_exit_code "red: $check" 2 "$(run_mocked "$(stop_input "$T_READY")" "$response")"
 done
 for check in '{"__typename":"StatusContext","state":"PENDING"}' '{"__typename":"StatusContext","state":"SUCCESS"}' \
   '{"conclusion":"SKIPPED"}' '{"conclusion":""}'; do
-  assert_exit_code "not red: $check" 0 \
-    "$(run_mocked "$(stop_input "$T_READY")" "{\"statusCheckRollup\":[$check],\"mergeStateStatus\":\"CLEAN\"}")"
+  response="{\"statusCheckRollup\":[$check],\"mergeStateStatus\":\"CLEAN\"}"
+  assert_exit_code "not red: $check" 0 "$(run_mocked "$(stop_input "$T_READY")" "$response")"
 done
 
 # Only a unique, newer success for the same workflow and job clears a timeout.

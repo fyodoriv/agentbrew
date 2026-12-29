@@ -83,6 +83,7 @@ describe("templates/rules — SSO background parallel work", () => {
       const result = spawnSync("bash", ["-c", browser + script, "watch", ...replies], {
         cwd,
         env: {
+          HOME: cwd,
           NODE: process.execPath,
           PORT: "9333",
           SESSION: "test-watch",

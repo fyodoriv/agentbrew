@@ -8,6 +8,8 @@ on:
       - 'revamp/tests/**'
       - 'revamp/replacements.tsv'
       - 'revamp/schedule-policy.bash'
+      - 'revamp/hook-false-blocks.sh'
+      - 'revamp/hook-block-judge.py'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
@@ -27,4 +29,4 @@ jobs:
       - name: Install fixture dependencies
         run: sudo apt-get install -y bats ripgrep jq restic
       - name: Run X09 fixtures
-        run: bats --print-output-on-failure -f 'backup retirement|S15 replacement behavior' revamp/tests/acceptance-integrity.bats
+        run: bats --print-output-on-failure -f 'backup retirement|S15 replacement behavior|hook false blocks' revamp/tests/acceptance-integrity.bats

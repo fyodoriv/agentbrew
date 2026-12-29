@@ -1,4 +1,6 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
@@ -444,11 +446,11 @@ describe("hosted workflows", () => {
         expect(Number(minute) % 2, `${name} ${cron}`).toBe(1);
       }
     }
-    // The nightly holds one slot: verify and the timeout probe exclude each
-    // other, and every other macOS job waits for verify.
+    // The probe runs alone. Otherwise fixtures run first, then verification.
     const nightly = macos.find(({ name }) => name === "macos-nightly.yml")?.workflow.jobs ?? {};
+    expect(nightly.verify.needs).toBe("hook-fixtures");
     for (const [id, job] of Object.entries(nightly)) {
-      if (id === "verify" || id === "timeout-probe" || !/macos/.test(job["runs-on"] ?? "")) continue;
+      if (["hook-fixtures", "verify", "timeout-probe"].includes(id) || !/macos/.test(job["runs-on"] ?? "")) continue;
       expect([job.needs].flat(), id).toContain("verify");
     }
   });
@@ -477,6 +479,110 @@ describe("hosted workflows", () => {
     expect(workflow.concurrency.group).toContain(
       "github.event_name == 'workflow_dispatch' && 'manual' || 'branch' }}-${{ github.head_ref",
     );
+  });
+
+  it("runs fresh Mac fixtures before the full plan and keeps the timeout probe separate", () => {
+    const text = workflows.find((w) => w.name === "macos-nightly.yml")?.text ?? "";
+    type Job = { if: string; "runs-on": string; steps: { run?: string; if?: string; with?: { name?: string } }[] };
+    const { jobs } = load(text) as { jobs: Record<string, Job> };
+    const hooks = jobs["hook-fixtures"];
+    expect(hooks?.["runs-on"]).toBe("macos-latest");
+    expect(hooks.if).toBe("${{ !inputs.gate_timeout_probe }}");
+    expect(jobs.verify.if).toBe("${{ !cancelled() && !inputs.gate_timeout_probe }}");
+    expect(hooks.steps).toEqual(jobs.verify.steps);
+    const plan = hooks.steps.find((step) => step.if === "github.job == 'hook-fixtures'");
+    const gate = readFileSync(join(workflowsDir, "..", "..", "scripts", "verify.sh"), "utf8");
+    for (const step of ["build-pipeline", "hook-fixtures"]) {
+      const line = gate.split("\n").find((line) => line.startsWith(`${step} `));
+      expect(line).toBeDefined();
+      expect(plan?.run).toContain(`'${line}'`);
+    }
+    expect(plan?.run).toContain("NO_CACHE=1");
+    expect(jobs.verify.steps.filter((s) => s.run?.includes("VERIFY_PLAN=")).map((s) => s.if)).toEqual([
+      "github.job == 'hook-fixtures'",
+      "inputs.gate_timeout_probe",
+    ]);
+    const verify = jobs.verify.steps.find((s) => s.run === "npm run verify");
+    expect(verify).toBeDefined();
+    expect(verify?.if).toBe("needs.hook-fixtures.result != 'failure' && needs.hook-fixtures.result != 'cancelled'");
+    const rest = jobs.verify.steps.find((s) => s.run === "npm run verify -- --without-hook-fixtures");
+    expect(rest?.if).toBe("needs.hook-fixtures.result == 'failure' || needs.hook-fixtures.result == 'cancelled'");
+    const uploads = hooks.steps.filter((s) => s.with?.name?.includes("macos-latest-attempt-"));
+    expect(uploads.map((s) => s.with?.name)).toEqual([
+      "hook-fixtures-macos-latest-attempt-${{ github.run_attempt }}",
+      "gate-log-macos-latest-attempt-${{ github.run_attempt }}",
+    ]);
+    expect(uploads[0].if).toContain("github.job == 'hook-fixtures'");
+    expect(uploads[1].if).toContain("github.job != 'hook-fixtures'");
+    expect(jobs["timeout-probe"].steps).toEqual(jobs.verify.steps);
+  });
+
+  it("saves image-scoped Mac passes even when the gate times out", () => {
+    const text = workflows.find((w) => w.name === "macos-nightly.yml")?.text ?? "";
+    type Step = { run?: string; uses?: string; if?: string; with: Record<string, string> };
+    const { jobs } = load(text) as { jobs: { verify: { steps: Step[] } } };
+    const steps = jobs.verify.steps;
+    const restoreIndex = steps.findIndex((s) => s.uses?.startsWith("actions/cache/restore@"));
+    const restore = steps[restoreIndex];
+    const saveIndex = steps.findIndex((s) => s.uses?.startsWith("actions/cache/save@"));
+    const save = steps[saveIndex];
+    const gate = steps.findIndex((s) => s.run === "npm run verify");
+    expect(restore?.with.key).toBe(
+      "${{ steps.gate-image.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}-hook-fixtures",
+    );
+    expect(restore?.with["restore-keys"]).toBe(
+      "${{ steps.gate-image.outputs.scope }}-${{ github.job == 'verify' && format('{0}-', github.run_id) || '' }}",
+    );
+    expect(restoreIndex).toBeLessThan(gate);
+    expect(saveIndex).toBeGreaterThan(gate);
+    expect(save?.if).toContain("always() && steps.gate-image.outputs.scope != ''");
+    expect(save?.with.path).toBe(restore?.with.path);
+    expect(save?.with.key).toBe(
+      "${{ steps.gate-image.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}",
+    );
+  });
+
+  it.each(["fail", "interrupt"])("drops an earlier pass when a forced step ends with %s", (mode) => {
+    const repo = mkdtempSync(join(tmpdir(), "gate-marker-"));
+    try {
+      const root = join(workflowsDir, "..", "..");
+      mkdirSync(join(repo, "scripts"));
+      for (const file of [".node-version", "scripts/verify.sh", "scripts/verify-test-shards.sh"]) {
+        cpSync(join(root, file), join(repo, file));
+      }
+      const env = {
+        ...process.env,
+        VERIFY_PLAN: join(repo, "plan"),
+        AGENTBREW_GATE_CACHE_DIR: join(repo, ".metrics", "cache"),
+        AGENTBREW_METRICS_DIR: join(repo, ".metrics"),
+        AGENTBREW_GATE_TRACE: "",
+        BASH_ENV: "",
+        ENV: "",
+        NODE_OPTIONS: "",
+        NODE_PATH: "",
+        VERIFY_STARTUP_ENV: "",
+      };
+      execFileSync("git", ["init", "-q"], { cwd: repo, env });
+      writeFileSync(join(repo, ".gitignore"), ".metrics/\n");
+      writeFileSync(join(repo, "plan"), "first true\nsecond bash check.sh\n");
+      writeFileSync(join(repo, "check.sh"), 'case "$MODE" in fail) exit 7 ;; interrupt) kill -KILL "$PPID" ;; esac\n');
+      const run = (action = "") =>
+        spawnSync("bash", ["scripts/verify.sh"], {
+          cwd: repo,
+          encoding: "utf8",
+          env: { ...env, MODE: action, NO_CACHE: action ? "1" : "0" },
+        });
+      expect(run().status).toBe(0);
+      expect(run().stdout).toContain("second: cached");
+      const stopped = run(mode);
+      if (mode === "fail") expect(stopped.status).toBe(7);
+      else expect(stopped.signal).toBe("SIGKILL");
+      const retry = run();
+      expect(retry.stdout).toContain("first: cached");
+      expect(retry.stdout).toContain("second: ok");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 
   it("queues manual Mac runs behind the nightly without replacing pending runs", () => {

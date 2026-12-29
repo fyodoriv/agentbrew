@@ -15,6 +15,7 @@ const emptyDayWith = (total: number, totals = {}) => JSON.stringify({ daily: [],
 const searches = () => readFileSync(join(dir, "log"), "utf8").trim().split("\n").length;
 type Commit = [ago: number, message: string];
 interface Github {
+  squash?: boolean;
   /** Merged pull requests of each repository: days before today. */
   merged?: number[];
   commits?: Commit[];
@@ -23,8 +24,10 @@ interface Github {
 }
 
 // Answers the three GitHub reads: a merge search, the commit list and the pull request states.
-function fakeGh(mode: string, { merged = [1, 8, 14], commits = [], states = {} }: Github = {}) {
-  const rows = commits.map(([ago, message]) => JSON.stringify([date(ago), message])).join("\n");
+function fakeGh(mode: string, { merged = [1, 8, 14], commits = [], states = {}, squash = false }: Github = {}) {
+  const rows = commits
+    .map(([ago, message]) => JSON.stringify([date(ago), message, "d".repeat(40), "e".repeat(40)]))
+    .join("\n");
   writeFileSync(
     join(dir, "gh"),
     `#!${process.execPath}
@@ -37,14 +40,27 @@ if (args.includes("search/issues")) {
   const [, from, through] = args.match(/merged:([\\d-]+)\\.\\.([\\d-]+)/);
   const days = ${JSON.stringify(merged.map(date))}.filter((d) => d >= from && d <= through);
   const total_count = mode === "big" ? 1000 : mode === "empty" ? 0 : days.length;
-  console.log(JSON.stringify({ incomplete_results: mode === "partial", total_count, items: [] }));
+  const items = days.map((_, i) => ({ number: i + 1 }));
+  console.log(JSON.stringify({ incomplete_results: mode === "partial", total_count, items }));
+} else if (args.includes("mergeCommit")) {
+  const nodes = [{ oid: "b".repeat(40) }, { oid: "c".repeat(40) }];
+  if (${squash}) nodes.pop();
+  const p1 = { mergeCommit: { oid: "a".repeat(40), parents: { nodes } } };
+  console.log(JSON.stringify({ data: { repository: { p1 } } }));
 } else if (args.includes("graphql")) {
   const states = ${JSON.stringify(states)};
   const found = [...args.matchAll(/p(\\d+):/g)].map(([, n]) => ["p" + n, states[n] === null ? null : { state: states[n] }]);
   console.log(JSON.stringify({ data: { repository: Object.fromEntries(found) } }));
   if (found.some(([, entry]) => entry === null)) process.exitCode = 1;
 } else if (mode === "commits") process.exit(1);
-else process.stdout.write(${JSON.stringify(rows)});
+else {
+  const from = args.match(/since=([\\d-]+)/)[1];
+  const through = args.match(/until=([\\d-]+)/)[1];
+  for (const row of ${JSON.stringify(rows)}.split("\\n").filter(Boolean)) {
+    const [day] = JSON.parse(row);
+    if (day >= from && day <= through) console.log(row);
+  }
+}
 `,
     { mode: 0o755 },
   );
@@ -97,15 +113,85 @@ esac
 }
 
 // Runs the report again with other GitHub answers, on the archive of the last report().
-function usageWith(github: Github) {
+function usageWith(github: Github, ...args: string[]) {
   fakeGh("", github);
   return JSON.parse(
-    execFileSync(process.execPath, ["revamp/token-usage.mjs", "--json"], {
+    execFileSync(process.execPath, ["revamp/token-usage.mjs", "--json", ...args], {
       encoding: "utf8",
       env: { HOME: dir, PATH: `${dir}:/usr/bin:/bin`, MODE: "", REVAMP_TOKEN_REPOS: "fyodoriv/agentbrew" },
     }),
   );
 }
+
+const repo = "fyodoriv/agentbrew";
+const receipt = (github: Github, from = date(7), through = date(1)) =>
+  usageWith(github, "--delivered", `${from}..${through}`);
+
+test("exports the weekly merge with its first parent", () => {
+  const [week] = usageWith({});
+  expect(receipt({})).toEqual({
+    counter: "s29",
+    from: week.from,
+    through: week.through,
+    repos: [repo],
+    merged: week.merged,
+    complete: true,
+    changes: [{ repo, pr: 1, commit: "a".repeat(40), parent: "b".repeat(40) }],
+  });
+});
+
+test("exports a squash on both inclusive boundaries of a historical day", () => {
+  const output = receipt({ merged: [29, 30, 31], squash: true }, date(30), date(30));
+  expect(output).toMatchObject({
+    from: date(30),
+    through: date(30),
+    merged: 1,
+    complete: true,
+    changes: [{ repo, pr: 1, commit: "a".repeat(40), parent: "b".repeat(40) }],
+  });
+});
+
+test("exports only closed train PRs and rejects a shared integration diff", () => {
+  const github: Github = {
+    merged: [],
+    commits: [[2, "Takes #7 and #8"]],
+    states: { 7: "CLOSED", 8: "OPEN" },
+  };
+  const [week] = usageWith(github);
+  expect(receipt(github)).toMatchObject({
+    merged: week.merged,
+    complete: true,
+    changes: [{ repo, pr: 7, commit: "d".repeat(40), parent: "e".repeat(40) }],
+  });
+  expect(receipt({ ...github, states: { 7: "CLOSED", 8: "CLOSED" } })).toMatchObject({
+    merged: 2,
+    complete: false,
+    reason: "unreadable",
+    changes: [],
+  });
+  expect(
+    receipt({
+      ...github,
+      commits: [
+        [2, "Takes #7"],
+        [9, "Takes #7"],
+      ],
+    }),
+  ).toMatchObject({
+    merged: 0,
+    complete: true,
+    changes: [],
+  });
+});
+
+test("marks missing integration evidence unreadable even with an exact search count", () => {
+  expect(receipt({ merged: [1, 2] })).toMatchObject({
+    merged: 2,
+    complete: false,
+    reason: "unreadable",
+    changes: [],
+  });
+});
 
 test("asks for UTC weeks, excludes today and caches complete searches", () => {
   const result = report();

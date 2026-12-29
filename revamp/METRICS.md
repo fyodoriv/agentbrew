@@ -366,6 +366,24 @@ A pull request counts as delivered in two cases:
   without a merge. A merge train writes this when it takes a pull request as
   one commit. The commit's day sets the week, and each number counts once.
 
+To identify the changes behind a total, choose an inclusive UTC range.
+Use the same repository selection for historical and recent ranges.
+
+```sh
+node revamp/token-usage.mjs --delivered 2026-11-30..2026-12-27 --json
+```
+
+This mode reads public GitHub evidence only. It skips the count cache and
+the session archive. The JSON object identifies the counter (`s29`), dates
+(`from`, `through`), selected `repos` and S29 total (`merged`). When
+`complete` is true, each entry in `changes` gives the public `repo`, PR
+number (`pr`), integration `commit` and its first `parent`. Diff the parent
+against the commit for a merge, squash or closed train PR.
+
+If GitHub omits evidence or delivered PRs share a commit, the receipt has
+`complete: false`, `reason: "unreadable"` and an empty `changes` array.
+Treat this as no data even when the total is known.
+
 AgentsView supplies daily new input, cache writes, cache reads and output.
 Add each once. The agent and model totals are separate views of that sum.
 Mean context estimates input per tool call by dividing the first three kinds

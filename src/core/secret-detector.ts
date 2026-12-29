@@ -141,7 +141,7 @@ const COMMON_NAME =
   /token|secret|passw(?:or)?d|pwd$|api[-_]?key|credential|cookie|private[-_]?key|access[-_]?key|(?:^|[-_])(?:key|pat|sig)$/i;
 const SECRET_NAME = new RegExp(`${COMMON_NAME.source}|auth`, "i");
 // Headers also accept "key" anywhere in the name, as in X-Key-Id.
-const HEADER_AUTH = /(?:^|[^a-z0-9])auth(?:$|[^a-z0-9])|authorization|authentication|authenticate|oauth/i;
+const HEADER_AUTH = /(?:^|[-_])auth(?:$|[-_])|authorization|authentication|authenticate|oauth/i;
 const HEADER_NAME = new RegExp(`${COMMON_NAME.source}|${HEADER_AUTH.source}|key`, "i");
 const HIDDEN = "***";
 

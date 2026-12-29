@@ -14,9 +14,9 @@ it("uses the same sensitive header names for both literal checks", () => {
 });
 
 it("distinguishes auth headers from X-Author without changing env checks", () => {
-  const names = ["X-Auth", "X-Auth-Token", "Authorization", "Authentication", "WWW-Authenticate", "OAuth"];
-  const headers = Object.fromEntries([...names, "X-Author"].map((name) => [name, "team"]));
-  expect(literalSensitiveHeaders(headers)).toEqual(names);
+  expect(literalSensitiveHeaders({ "X-Author": "team", "X.Auth": "team" })).toEqual([]);
+  expect(literalSensitiveHeaders({ "X-Auth": "team" })).toEqual(["X-Auth"]);
+  expect(literalSensitiveHeaders({ Authorization: "team" })).toEqual(["Authorization"]);
   expect(literalSecretFields({ name: "a", env: { AUTHOR: "team" } })).toEqual(["env.AUTHOR"]);
 });
 

@@ -124,22 +124,45 @@ describe("settings table", () => {
   });
 
   it.each([
-    false,
-    "fAlSe",
-    "OFF",
-    "No",
-    "no",
-    "unexpected",
-    null,
-  ])("keeps saved %j off for both setup and config", (value) => {
+    ["On", "on"],
+    ["TRUE", "on"],
+    ["YeS", "on"],
+    [true, "on"],
+    ["OFF", "off"],
+    ["fAlSe", "off"],
+    ["No", "off"],
+    [false, "off"],
+    [null, undefined],
+    ["", undefined],
+    ["  ", undefined],
+  ] as const)("reads saved autoRepair %j for both setup and config", (value, expected) => {
     mkdirSync(dirname(getStatePath()), { recursive: true });
     writeFileSync(getStatePath(), yaml.dump({ ...defaultState(), autoRepair: value }));
+    expect(autoRepairOptedOut()).toBe(expected === "off");
+    expect(listSettings().find((row) => row.key === "autoRepair")).toMatchObject({
+      value: expected ?? "on",
+      source: expected ? "state.yaml" : "default",
+    });
+    expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining("Unknown autoRepair"));
+    expect(readStateFile().autoRepair).toBe(value);
+  });
+
+  it("warns once for unknown autoRepair across repeated setup and config reads", () => {
+    mkdirSync(dirname(getStatePath()), { recursive: true });
+    writeFileSync(getStatePath(), yaml.dump({ ...defaultState(), autoRepair: "unexpected" }));
     expect(autoRepairOptedOut()).toBe(true);
+    invalidateState();
     expect(listSettings().find((row) => row.key === "autoRepair")).toMatchObject({
       value: "off",
       source: "state.yaml",
     });
-    expect(readStateFile().autoRepair).toBe(value);
+    expect(autoRepairOptedOut()).toBe(true);
+    const warnings = vi
+      .mocked(console.error)
+      .mock.calls.filter(([line]) => String(line).includes("Unknown autoRepair"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0][0]).toMatch(/unexpected.*agentbrew config set autoRepair off/);
+    expect(readStateFile().autoRepair).toBe("unexpected");
   });
 
   it("persists a no to the repair job, so every later run honors it", () => {

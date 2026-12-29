@@ -14,6 +14,7 @@ import tempfile
 import time
 from xml.sax.saxutils import escape
 
+import next_reset
 from capacity import (
     NEAR_LIMIT,
     NEAR_SHARE,
@@ -356,6 +357,21 @@ def pace_runs(dry, scheduled, failed, stop_requested=None):
             ):
                 unsafe_runs.append(run)
         contain(unsafe_runs, "pause", failed)
+    if "codex" in readings:
+        rows = readings["codex"]
+        weekly = next((r for r in rows if r["window"] == "weekly"), None)
+        if weekly:
+            weekly.pop("pace_reset", None)
+        # Optional estimates must never interrupt the remaining safety checks.
+        try:
+            notice = next_reset.check(rows, now, dry=dry)
+            message = next_reset.line(notice)
+            if message:
+                print(message)
+            if weekly and weekly["reset"] and notice.get("target"):
+                weekly["pace_reset"] = min(weekly["reset"], notice["target"])
+        except Exception:
+            print("Codex reset estimate unavailable. Use the weekly date.")
     ci_capacity = 0
     try:
         backlog = work(config["repos"], config["draft_workflows"])

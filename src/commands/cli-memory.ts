@@ -670,7 +670,7 @@ export function registerMemoryCommands(program: Command): void {
     .argument("[path]", "Backup file path (defaults to newest)")
     .option("--json", "Output as JSON")
     .action((path: string | undefined, options: { json?: boolean }) => {
-      const backupPath = path ?? newestBackupInDir(resolveMemoryBackupsDir());
+      const backupPath = path ?? newestBackupInDir(resolveMemoryBackupsDir(), resolveMemoryDbPath());
       if (!backupPath) {
         console.error("No backup found");
         process.exitCode = 1;

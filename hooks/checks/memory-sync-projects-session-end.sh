@@ -101,15 +101,22 @@ receipt_outcome() {
   ' "$receipt_path"
 }
 
+# Each lock holds one marker, named for that run. Remove the folder only while
+# the marker is ours: a later run can have taken the lock over.
+release_lock() {
+  if rm "$1" 2>/dev/null; then rmdir "${1%/*}" 2>/dev/null || true; fi
+}
+
 run_background_sync() {
-  LOCK_DIR_FOR_BACKGROUND="$1"
+  LOCK_MARKER_FOR_BACKGROUND="$1"
   RECEIPT_FOR_BACKGROUND="$2"
   LAST_SUCCESS_FOR_BACKGROUND="$3"
   SCHEDULED_AT_FOR_BACKGROUND="$4"
   STARTED_AT_FOR_BACKGROUND="$(utc_timestamp)"
   STARTED_EPOCH_FOR_BACKGROUND="$(date +%s)"
   SYNC_STATUS=1
-  trap 'rmdir "$LOCK_DIR_FOR_BACKGROUND" 2>/dev/null || true' EXIT
+  [ ! -f "$LOCK_MARKER_FOR_BACKGROUND" ] || printf '%s\n' "$$" >"$LOCK_MARKER_FOR_BACKGROUND"
+  trap 'release_lock "$LOCK_MARKER_FOR_BACKGROUND"' EXIT
 
   if command -v "$AGENTBREW_BIN" >/dev/null 2>&1; then
     set +e
@@ -176,7 +183,7 @@ run_background_sync() {
 
 if [ "${1:-}" = "--run-background" ]; then
   run_background_sync \
-    "${2:?missing lock directory}" \
+    "${2:?missing lock marker}" \
     "${3:?missing receipt path}" \
     "${4:?missing last-success path}" \
     "${5:?missing scheduled timestamp}"
@@ -245,35 +252,50 @@ lock_mtime() {
   fi
 }
 
+# Remove the markers of ended runs. Fail when a marker's run is still alive; the
+# command line tells it from a later process that reuses its number.
+clear_dead_markers() {
+  local marker pid
+  for marker in "$LOCK_DIR"/owner.*; do
+    pid="$(cat "$marker" 2>/dev/null || true)"
+    if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && [[ "$(ps -ww -o command= -p "$pid" 2>/dev/null)" == *"--run-background $marker "* ]]; then
+      return 1
+    fi
+    rm -f "$marker"
+  done
+}
+
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
   LOCK_MTIME="$(lock_mtime)"
   if [[ "$LOCK_MTIME" =~ ^[0-9]+$ ]] && [ "$LOCK_MTIME" -le "$NOW" ] && [ $((NOW - LOCK_MTIME)) -ge "$LOCK_STALE_SECONDS" ]; then
-    rmdir "$LOCK_DIR" 2>/dev/null || true
+    if clear_dead_markers; then rmdir "$LOCK_DIR" 2>/dev/null || true; fi
   fi
   if ! mkdir "$LOCK_DIR" 2>/dev/null; then
     verdict_bypass "$HOOK_ID" "sync already running"
   fi
 fi
 
+LOCK_MARKER="$LOCK_DIR/owner.$$.$RANDOM"
+: >"$LOCK_MARKER" || true
 SCHEDULED_AT="$(utc_timestamp)"
 if ! write_receipt "$RECEIPT_FILE" "$SCHEDULED_AT" "" "" 0 "scheduled" 0 0 0 0; then
-  rmdir "$LOCK_DIR" 2>/dev/null || true
+  release_lock "$LOCK_MARKER"
   verdict_bypass "$HOOK_ID" "cannot record sync schedule receipt"
 fi
 
 if ! command -v nohup >/dev/null 2>&1; then
   write_receipt "$RECEIPT_FILE" "$SCHEDULED_AT" "" "$(utc_timestamp)" 0 "error" 0 0 0 0 || true
-  rmdir "$LOCK_DIR" 2>/dev/null || true
+  release_lock "$LOCK_MARKER"
   verdict_bypass "$HOOK_ID" "nohup is not available"
 fi
 
 set +e
-nohup bash "$0" --run-background "$LOCK_DIR" "$RECEIPT_FILE" "$LAST_SUCCESS_FILE" "$SCHEDULED_AT" >/dev/null 2>&1 &
+nohup bash "$0" --run-background "$LOCK_MARKER" "$RECEIPT_FILE" "$LAST_SUCCESS_FILE" "$SCHEDULED_AT" >/dev/null 2>&1 &
 SCHEDULE_STATUS=$?
 set -e
 if [ "$SCHEDULE_STATUS" -ne 0 ]; then
   write_receipt "$RECEIPT_FILE" "$SCHEDULED_AT" "" "$(utc_timestamp)" 0 "error" 0 0 0 0 || true
-  rmdir "$LOCK_DIR" 2>/dev/null || true
+  release_lock "$LOCK_MARKER"
   verdict_bypass "$HOOK_ID" "could not schedule background sync"
 fi
 

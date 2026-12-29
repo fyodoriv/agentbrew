@@ -408,6 +408,30 @@ if selected registering; then
   run_case "run still active" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
 fi
 
+# agentbrew#3164: the chat may end its turn only after the pending marker exists.
+# The echo wrapper looks for the marker at the moment the line is printed.
+head40=0123456789abcdef0123456789abcdef01234567
+for kind in pending unwritable red finished; do
+  selected "registered-$kind" || continue
+  git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin https://github.com/o/r.git
+  cat >"$FIX/env" <<'ENV'
+echo() {
+  case "$*" in "Watch registered"*) compgen -G "$FIX/repo/.git/agentbrew-ci-*" >/dev/null && builtin echo "marker exists" ;; esac
+  builtin echo "$@"
+}
+ENV
+  status=in_progress job_json="$(job A completed success 11)" want_exit=124
+  lines=("!Watch registered")
+  case "$kind" in
+    pending) lines=("marker exists" "Watch registered for 0123456789ab.") ;;
+    unwritable) printf '%s\n' 'mktemp() { case "$*" in *agentbrew-ci-*) return 1 ;; esac; command mktemp "$@"; }' >>"$FIX/env" ;;
+    red) job_json="$(job A completed failure 11)" want_exit=1 ;;
+    finished) status=completed want_exit=0 ;;
+  esac
+  echo "{\"status\":\"$status\",\"headSha\":\"$head40\",\"jobs\":[$job_json]}" >"$FIX/jobs-1.json"
+  CLOCK_ENV="$FIX/env" CWD="$FIX/repo" run_case "registered $kind" "$want_exit" "${lines[@]}" -- --timeout 0 1234567
+done
+
 # 7. No --repo: the watcher reads the repo from the git origin, with no
 #    network call (the fake gh fails `gh repo view`, as the sandbox does).
 for origin in https://github.com/o/r.git git@github.com:o/r.git; do

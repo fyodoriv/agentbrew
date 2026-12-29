@@ -80,7 +80,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/banned-items.py", 0x8625c46079c7b92e),
     ("lib/banned-items.tsv", 0x5c68ccce9e05e6d8),
     ("lib/bootstrap-endpoint-path.sh", 0x70faf171a192b47e),
-    ("lib/ci-watch-fail-fast.sh", 0x2630e8af5901a3f0),
+    ("lib/ci-watch-fail-fast.sh", 0xea35936452a3cc76),
     ("lib/ci-watch-pr-rows.jq", 0xd6e83393aea3ce41),
     ("lib/ci-watch-targets.py", 0xf5082a60d4493401),
     ("lib/closeout-before-stop.py", 0xa1a29e4f612f573e),

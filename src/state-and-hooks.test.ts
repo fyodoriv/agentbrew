@@ -173,9 +173,8 @@ it.each(["project", "global"])("restores the remaining MCP settings when the %s 
     expect(applyMcp(machine, "default", true)?.serversUpdated).toEqual([]);
     expect(stateModuleDiskIO.read()?.mcpServers).toMatchObject([{ command: "local" }]);
     const damaged = stateModuleDiskIO.read()!.mcpServers![0];
-    const [fallback, owner] = damaged.declaredBy!;
-    damaged.fallbackSettings = { [fallback]: JSON.parse("{}") };
-    expect([...mcpDefinitions(damaged).keys()]).toEqual([owner]);
+    damaged.fallbackSettings = { [damaged.declaredBy![0]]: JSON.parse("{}") };
+    expect([...mcpDefinitions(damaged).keys()]).toEqual(damaged.declaredBy!.slice(1));
     const result = drop === "project" ? applyMcp(project) : applyMcp(machine, undefined, true);
     expect(result?.serversRemoved).toEqual([]);
     expect(result?.serversUpdated).toEqual(drop === "project" ? ["example"] : []);

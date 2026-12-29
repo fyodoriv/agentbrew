@@ -36,11 +36,12 @@ export function agentfileOwner(path: string): string {
 }
 
 /** False when the Agentfile behind `owner` can declare nothing any more. */
-export function isLiveOwner(owner: string, syncedFolder?: string, workspaceActive = true): boolean {
+export function isLiveOwner(owner: string, syncedFolder?: string, workspaceActive?: boolean): boolean {
   const folder = dirname(owner);
   // A selected workspace sync creates the folder but reads a temporary copy.
   // A normal global sync after workspace mode ends releases that logical owner.
   if (basename(owner) === "workspace-Agentfile.yaml" && basename(folder) === "generated") {
+    if (workspaceActive === undefined) return !(existsSync(folder) && isMissing(owner));
     return workspaceActive || !syncedFolder || realFolder(syncedFolder) !== dirname(folder);
   }
   if (!existsSync(folder)) return false;

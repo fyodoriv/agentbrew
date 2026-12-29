@@ -12,7 +12,8 @@ export function mcpDefinitions(server?: McpServer): Map<string, McpServerSetting
   if (!server) return definitions;
   const owners = agentfileOwners(server) ?? [];
   for (const owner of owners) {
-    const settings = owner === owners.at(-1) ? server : (server.fallbackSettings?.[owner] ?? server);
+    const settings = owner === owners.at(-1) ? server : server.fallbackSettings?.[owner];
+    if (typeof settings?.command !== "string" || !Array.isArray(settings.args)) continue;
     definitions.set(owner, serverSettings(settings));
   }
   return definitions;

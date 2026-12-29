@@ -206,7 +206,7 @@ def observe(cache, rows, now):
         cache.setdefault("events", []).append(
             {
                 "at": at,
-                "weekly": at >= old["reset"],
+                "weekly": at >= old["reset"] - 300,
                 "used": old["used"],
                 "read_at": old["stamp"],
                 "age": at - old["stamp"],

@@ -97,7 +97,7 @@ class ResetCases(unittest.TestCase):
         reset.observe(cache, [dict(self.row(60), reset=end)], self.now)
         reset.observe(
             cache,
-            [dict(self.row(1), stamp=end + 60, reset=end + 7 * reset.DAY)],
+            [dict(self.row(1), stamp=end + 60, reset=end + 7 * reset.DAY - 1)],
             end + 60,
         )
         return cache

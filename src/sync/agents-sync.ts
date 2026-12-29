@@ -19,6 +19,7 @@ import { ICON_ERROR, ICON_SUCCESS } from "../ui/output.js";
 import { expandHome } from "../utils.js";
 import { agentNameClashes, warnNameClashes } from "./name-clashes.js";
 import { migrateLegacyShellPermissionMarkdown } from "./permission-patterns.js";
+import { readSource, reportSourceError, stopOnSourceError } from "./source-read.js";
 
 interface AgentDefTarget {
   agentName: string;
@@ -63,7 +64,10 @@ export function getAgentSources(state?: AgentBrewState): Array<{ label: string; 
 }
 
 /** Collect and deduplicate agent definitions from all sources (the source listed later wins). */
-export function collectAgentDefs(sources: Array<{ label: string; path: string }>): {
+export function collectAgentDefs(
+  sources: Array<{ label: string; path: string }>,
+  onError: (error: Error) => void = reportSourceError,
+): {
   agents: Map<string, CollectedAgentDef>;
   bySource: Record<string, number>;
 } {
@@ -71,16 +75,14 @@ export function collectAgentDefs(sources: Array<{ label: string; path: string }>
   const bySource: Record<string, number> = {};
 
   for (const source of sources) {
-    let files: string[];
-    try {
-      if (!lstatSync(source.path, { throwIfNoEntry: false })) continue;
-      files = readdirSync(source.path).filter((f) => f.endsWith(".md"));
-    } catch (e) {
-      throw new Error(
-        `Cannot read the agent source folder ${source.path}. Kept deployed definitions. Restore read access and retry.`,
-        { cause: e },
-      );
-    }
+    const files = readSource(
+      `the agent source folder ${source.path}`,
+      () => {
+        if (!lstatSync(source.path, { throwIfNoEntry: false })) return [];
+        return readdirSync(source.path).filter((f) => f.endsWith(".md"));
+      },
+      onError,
+    );
     for (const file of files) {
       const name = basename(file, ".md");
       agents.set(name, {
@@ -332,7 +334,7 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
   const log = ctx?.logger ?? createContext({ quiet, compact: options?.compact }).logger;
 
   const sources = getAgentSources();
-  const { agents: allAgents, bySource } = collectAgentDefs(sources);
+  const { agents: allAgents, bySource } = collectAgentDefs(sources, stopOnSourceError);
   warnNameClashes("agent", agentNameClashes(loadState()), quiet, log);
 
   if (allAgents.size === 0 && !prune) {

@@ -45,11 +45,12 @@ import { protectedLocalSkillPaths, reconcileLocalSkillLinks } from "./local-skil
 import { type NameClash, warnNameClashes } from "./name-clashes.js";
 import { getOrcaCodexHomes } from "./orca-codex-homes.js";
 import { ruleSkillNames } from "./rule-skill-names.js";
+import { readSource, stopOnSourceError } from "./source-read.js";
 
 interface SkillSource {
   label: string;
   path: string;
-  scanner: (sourcePath: string) => string[];
+  scanner: typeof scanSkillDirs;
   installedSkillNames?: Set<string>;
 }
 
@@ -69,10 +70,6 @@ function isSkillEntry(entryPath: string): boolean {
     !!statSync(entryPath, { throwIfNoEntry: false })?.isDirectory() &&
     !!statSync(join(entryPath, "SKILL.md"), { throwIfNoEntry: false })
   );
-}
-
-function skillReadError(path: string, cause: unknown): Error {
-  return new Error(`Cannot read skill source ${path}. Kept deployed skills. Restore read access and retry.`, { cause });
 }
 
 /** Carve-out: shared (per-entry filter for {@link deepScanSkillDirs}; isolating
@@ -119,50 +116,50 @@ function deepScanSkillDirs(rootPath: string, maxDepth = 6): string[] {
  *  and obs-as-code (`src/scaffold/<agent>/skills/<skill>/`). The same deep-scan
  *  fallback exists in `catalog/index-source.ts` `scanDirectoryForSkills`; both code
  *  paths agree on which directories count as a skill. */
-export function scanSkillDirs(sourcePath: string): string[] {
+export function scanSkillDirs(sourcePath: string, onError?: (error: Error) => void): string[] {
+  return readSource(`skill source ${sourcePath}`, () => readSkillDirs(sourcePath), onError);
+}
+
+function readSkillDirs(sourcePath: string): string[] {
   const seen = new Set<string>();
   const results: string[] = [];
-  try {
-    if (!lstatSync(sourcePath, { throwIfNoEntry: false })) return [];
-    const dirs = [sourcePath];
-    const skillsSubdir = join(sourcePath, "skills");
-    if (lstatSync(skillsSubdir, { throwIfNoEntry: false })) dirs.push(skillsSubdir);
-    for (const dir of dirs) {
-      for (const entry of readdirSync(dir)) {
-        if (seen.has(entry)) continue;
-        const entryPath = join(dir, entry);
-        if (isSkillEntry(entryPath)) {
-          seen.add(entry);
-          results.push(entryPath);
-        }
+  if (!lstatSync(sourcePath, { throwIfNoEntry: false })) return [];
+  const dirs = [sourcePath];
+  const skillsSubdir = join(sourcePath, "skills");
+  if (lstatSync(skillsSubdir, { throwIfNoEntry: false })) dirs.push(skillsSubdir);
+  for (const dir of dirs) {
+    for (const entry of readdirSync(dir)) {
+      if (seen.has(entry)) continue;
+      const entryPath = join(dir, entry);
+      if (isSkillEntry(entryPath)) {
+        seen.add(entry);
+        results.push(entryPath);
       }
     }
-    // Deep-scan fallback: only when standard locations found nothing. This avoids
-    // double-discovering skills for repos with the standard root/skills layout
-    // while still finding skills in repos like team-skills (nested under teams/).
-    if (results.length === 0) return deepScanSkillDirs(sourcePath);
-    return results.filter((dir) => !isOwnTestFixture(dir));
-  } catch (e) {
-    throw skillReadError(sourcePath, e);
   }
+  // Deep-scan fallback: only when standard locations found nothing. This avoids
+  // double-discovering skills for repos with the standard root/skills layout
+  // while still finding skills in repos like team-skills (nested under teams/).
+  if (results.length === 0) return deepScanSkillDirs(sourcePath);
+  return results.filter((dir) => !isOwnTestFixture(dir));
 }
 
 /** Carve-out: shared (legacy `format: tasks-md` source layout — read by every
  *  carve-out's deploy phase regardless of which agent owns the source dir). */
-export function scanTasksMdSkills(commandsDir: string): string[] {
+export function scanTasksMdSkills(commandsDir: string, onError?: (error: Error) => void): string[] {
+  return readSource(`skill source ${commandsDir}`, () => readTasksMdSkills(commandsDir), onError);
+}
+
+function readTasksMdSkills(commandsDir: string): string[] {
   const skills: string[] = [];
-  try {
-    if (!lstatSync(commandsDir, { throwIfNoEntry: false })) return [];
-    for (const agentDir of readdirSync(commandsDir)) {
-      const skillsPath = join(commandsDir, agentDir, "skills");
-      if (!existsSync(skillsPath)) continue;
-      for (const skill of readdirSync(skillsPath)) {
-        const skillPath = join(skillsPath, skill);
-        if (statSync(skillPath, { throwIfNoEntry: false })?.isDirectory()) skills.push(skillPath);
-      }
+  if (!lstatSync(commandsDir, { throwIfNoEntry: false })) return [];
+  for (const agentDir of readdirSync(commandsDir)) {
+    const skillsPath = join(commandsDir, agentDir, "skills");
+    if (!existsSync(skillsPath)) continue;
+    for (const skill of readdirSync(skillsPath)) {
+      const skillPath = join(skillsPath, skill);
+      if (statSync(skillPath, { throwIfNoEntry: false })?.isDirectory()) skills.push(skillPath);
     }
-  } catch (e) {
-    throw skillReadError(commandsDir, e);
   }
   return skills;
 }
@@ -990,14 +987,14 @@ interface SkillsPlan {
 /** Carve-out: shared (read and pure diff phases of {@link syncSkills};
  *  {@link findSkillCopies} reuses them, so `status` checks the same targets
  *  sync writes). Returns null when no agent is detected. */
-function planSkillsSync(state: AgentBrewState | undefined): SkillsPlan | null {
+function planSkillsSync(state: AgentBrewState | undefined, onError?: (error: Error) => void): SkillsPlan | null {
   const sources = getSkillSources();
   const detectedAgents = resolveDetectedAgents(state?.agents ?? []);
   if (detectedAgents.length === 0) return null;
 
   const rawScannedSources = sources.map((source) => ({
     label: source.label,
-    skillPaths: source.scanner(source.path),
+    skillPaths: source.scanner(source.path, onError),
     installedSkillNames: source.installedSkillNames,
   }));
 
@@ -1041,14 +1038,18 @@ function planSkillsSync(state: AgentBrewState | undefined): SkillsPlan | null {
  * Skills that the rules name, that agentbrew knows, and that sync would not
  * deploy. Skills the person turned off do not count.
  */
-export function findRuleSkillsNotDeployed(state: AgentBrewState | undefined, knownNames: Iterable<string>): string[] {
-  const plan = planSkillsSync(state);
+export function findRuleSkillsNotDeployed(
+  state: AgentBrewState | undefined,
+  knownNames: Iterable<string>,
+  onError?: (error: Error) => void,
+): string[] {
+  const plan = planSkillsSync(state, onError);
   if (!plan) return [];
   const root = process.env.AGENTBREW_DIR ?? findAgentbrewRepoRoot("skill-plugins/dev");
   if (!root) return [];
   const known = new Set([
     ...knownNames,
-    ...getSkillSources().flatMap((source) => source.scanner(source.path).map((path) => basename(path))),
+    ...getSkillSources().flatMap((source) => source.scanner(source.path, onError).map((path) => basename(path))),
   ]);
   const off = offSkillKeys(state);
   return [...ruleSkillNames(root)]
@@ -1158,8 +1159,8 @@ function copiesInPlan(plan: SkillsPlan): SkillCopy[] {
 /** Carve-out: shared (every skill copy that stands where sync puts a managed
  *  symlink, in every deploy target). `status` reports them as skills drift;
  *  `sync` moves them to the backups folder and links the source (#366). */
-export function findSkillCopies(): SkillCopy[] {
-  const plan = planSkillsSync(loadState());
+export function findSkillCopies(onError?: (error: Error) => void): SkillCopy[] {
+  const plan = planSkillsSync(loadState(), onError);
   return plan ? copiesInPlan(plan) : [];
 }
 
@@ -1243,7 +1244,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
 
   // ── Read and pure diff phases ───────────────────────────────────────────
   const _state = ctx?.state ? ctx.state.load() : loadState();
-  const plan = planSkillsSync(_state);
+  const plan = planSkillsSync(_state, stopOnSourceError);
 
   if (!plan) {
     if (!quiet) log.warn("No agents detected — skipping skills sync.");

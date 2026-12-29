@@ -33,7 +33,7 @@ function isSource(path: string, sources: ReadonlySet<string>): boolean {
 }
 
 /** Skill folders that hide a skill agentbrew ships. Reads only. */
-export function collectShadowingSkills(state: AgentBrewState): ShadowingSkill[] {
+export function collectShadowingSkills(state: AgentBrewState, onError?: (error: Error) => void): ShadowingSkill[] {
   const agents = skillAgents(state);
   const directories = new Set(agents.map((agent) => agent.skillsDir));
   if (agents.some((agent) => agent.name === "codex")) {
@@ -64,7 +64,7 @@ export function collectShadowingSkills(state: AgentBrewState): ShadowingSkill[] 
   if (candidates.length === 0) return [];
   const sources = new Set(
     getSkillSources()
-      .flatMap((source) => source.scanner(source.path))
+      .flatMap((source) => source.scanner(source.path, onError))
       .map((path) => resolve(path)),
   );
   return (

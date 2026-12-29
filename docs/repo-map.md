@@ -66,8 +66,14 @@ to the private history. `src/measure/delivery-pr.ts` imports merged PR facts.
 
 `agentbrew sync --dry-run` previews each module without creating files or
 folders. Command discovery skips a missing canonical folder and reads the
-other sources. If a command source cannot be read, sync stops before pruning
-command copies, mirrors or native skills. Only a real sync refreshes the canonical command mirrors.
+other sources. If a command file cannot be read, sync deploys readable commands
+and keeps every copy of the failed name, even when another source supplies it.
+It skips pruning copies, mirrors and native skills, saves successful writes
+and reports the failed paths. An unreadable folder stops command deployment
+because its names are unknown. Only a real sync refreshes canonical mirrors.
+
+Diagnostic scans report unreadable sources and continue with other folders.
+Cache repair skips a source when it cannot determine its full skill selection.
 
 A module's fetched-source memo is not a new explicit pull result. Test both
   deployed cache bytes and recorded checkout SHA after an earlier same-process

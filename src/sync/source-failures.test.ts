@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { checkAgentDefsDrift } from "../drift-checks/agents.js";
 import * as manifest from "../manifest.js";
@@ -92,12 +92,13 @@ it("#3202 deploys healthy commands without falling back or pruning on a failed r
 
   await expect(syncCommands({ quiet: true, prune: true })).rejects.toThrow(file);
   expect(readFileSync(command, "utf8")).toBe(before);
-  expect(readFileSync(join(command, "../healthy.md"), "utf8")).toBe("New command");
-  expect(readFileSync(join(command, "../retired.md"), "utf8")).toBe("Keep until a complete scan");
+  expect(readFileSync(join(dirname(command), "healthy.md"), "utf8")).toBe("New command");
+  expect(readFileSync(join(dirname(command), "retired.md"), "utf8")).toBe("Keep until a complete scan");
 });
 
 it("#3202 reports a failed agent folder alongside drift from a healthy source", () => {
   const { source } = fixture();
+  writeFileSync(join(source, "new-agent.md"), "Check the change.");
   const broken = join(source, "not-a-folder");
   writeFileSync(broken, "Not a directory");
   const state = loadState();
@@ -108,5 +109,5 @@ it("#3202 reports a failed agent folder alongside drift from a healthy source", 
 
   const details = checkAgentDefsDrift().map((item) => item.detail);
   expect(details.filter((detail) => detail.includes(broken))).toEqual([expect.stringMatching(/read access.*retry/i)]);
-  expect(details).toContainEqual(expect.stringContaining("missing agent def: review"));
+  expect(details).toContainEqual(expect.stringContaining("missing agent def: new-agent"));
 });

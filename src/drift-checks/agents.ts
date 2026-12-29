@@ -57,11 +57,13 @@ function checkAgentDefForTarget(
 export function checkAgentDefsDrift(): DriftItem[] {
   const manifest = loadManifest();
   const sources = getAgentSources();
-  const { agents: allAgents } = collectAgentDefs(sources);
-  if (allAgents.size === 0) return [];
+  const drift: DriftItem[] = [];
+  const { agents: allAgents } = collectAgentDefs(sources, (error) => {
+    drift.push({ agent: "agentbrew", type: "agents", detail: error.message });
+  });
+  if (allAgents.size === 0) return drift;
 
   const targets = getAgentDefTargets().filter((t) => existsSync(expandHome(t.dir)));
-  const drift: DriftItem[] = [];
 
   for (const target of targets) {
     for (const [, agent] of allAgents) {

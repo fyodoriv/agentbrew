@@ -41,7 +41,9 @@ function outputHealthJson(state: AgentBrewState, allDrift: DriftItem[], userAddi
     // drift count. See `user-additions-not-drift` in git log for rationale.
     userAdditions,
     // Informational, not drift: the person's own folders that hide a shipped skill.
-    shadowingSkills: collectShadowingSkills(state),
+    shadowingSkills: collectShadowingSkills(state, (error) => {
+      if (!allDrift.some((item) => item.detail === error.message)) console.error(error.message);
+    }),
     // Informational, not drift: the later source's copy is installed on purpose.
     skillNameClashes: installedSkillClashes(getStateSources(state)),
     // Informational, not drift: agentbrew does not manage these agents' files.

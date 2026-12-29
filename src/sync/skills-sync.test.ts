@@ -49,6 +49,7 @@ vi.mock("../state.js", () => ({
 import * as sourceIndex from "../catalog/index-source.js";
 import { loadState } from "../state.js";
 import { AGENT_DEFINITIONS } from "../types.js";
+import * as inventory from "./codex-skill-inventory.js";
 import {
   collectSkills,
   computeSkillsDiff,
@@ -187,6 +188,28 @@ describe("syncSkills", () => {
     expect(readlinkSync(join(claudeSkillsDir, "Review"))).toBe(join(minskySkillsDir, "Review"));
     const warnings = vi.mocked(console.error).mock.calls.filter(([message]) => /Name clash/.test(String(message)));
     expect(warnings).toEqual([[expect.stringMatching(/Review.*minsky.*lower/)]]);
+  });
+
+  it("checks the Codex budget without writing settings during a partial scan", async () => {
+    const broken = join(testDir, "broken");
+    writeFileSync(broken, "Not a directory");
+    const home = join(testDir, "codex");
+    mkdirSync(home);
+    const defs = AGENT_DEFINITIONS as Array<{ name: string; skillsDir: string }>;
+    defs.push({ name: "codex", skillsDir: join(home, "skills") });
+    const budget = vi.spyOn(inventory, "syncCodexBudget").mockResolvedValue(undefined);
+    try {
+      mockLoadState.mockReturnValue({
+        agents: [],
+        catalogVersion: "fixture",
+        skillSourceDirs: [{ label: "broken", path: broken }],
+      });
+      await expect(syncSkills({ quiet: true })).rejects.toThrow(broken);
+      expect(budget).toHaveBeenCalledWith(home, [], true, expect.any(Function));
+    } finally {
+      defs.pop();
+      budget.mockRestore();
+    }
   });
 
   it("#3202 names the nested skills folder, keeps its link and lists healthy sources", async () => {

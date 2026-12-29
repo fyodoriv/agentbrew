@@ -15,6 +15,7 @@ import { MEMORY_MANAGED_SERVER_NAME } from "../memory/constants.js";
 import { isManagedMemoryServer } from "../memory/enable.js";
 import { loadState } from "../state.js";
 import { readMcpmServers } from "../sync/mcp-delegate.js";
+import { reportSweepOptions } from "../sync/mcp-ownership.js";
 import type { AgentConfig, McpServer } from "../types.js";
 import { AGENT_DEFINITIONS } from "../types.js";
 import { expandHome } from "../utils.js";
@@ -113,9 +114,7 @@ export function checkBarePlaceholdersDrift(): DriftItem[] {
 export function checkPlaywrightIsolatedDrift(): DriftItem[] {
   const state = loadState();
   if (!state || !Array.isArray(state.agents)) return [];
-  const detected = state.agents.filter((a) => a.detected);
-  // dryRun so we don't write — drift checks are read-only by contract.
-  const sweep = sweepPlaywrightIsolated({ dryRun: true, detected });
+  const sweep = sweepPlaywrightIsolated(reportSweepOptions(state));
   return sweep.map((result) => ({
     agent: result.agentName,
     type: "mcp-playwright-isolated" as const,
@@ -126,8 +125,7 @@ export function checkPlaywrightIsolatedDrift(): DriftItem[] {
 export function checkCatalogPinDrift(): DriftItem[] {
   const state = loadState();
   if (!state || !Array.isArray(state.agents)) return [];
-  const detected = state.agents.filter((agent) => agent.detected);
-  const sweep = sweepCatalogPins({ dryRun: true, detected });
+  const sweep = sweepCatalogPins(reportSweepOptions(state));
   return sweep.map(
     (result): DriftItem => ({
       agent: result.agentName,

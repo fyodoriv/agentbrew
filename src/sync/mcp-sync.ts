@@ -64,7 +64,7 @@ import {
   readMcpmServer,
 } from "./mcp-delegate.js";
 import { blockedForNativeSync, handOverDirectServers } from "./mcp-handover.js";
-import { createMcpOwnership, holdsOnly, launchOf, type McpOwnership } from "./mcp-ownership.js";
+import { createMcpOwnership, holdsOnly, type McpOwnership, sweepGate } from "./mcp-ownership.js";
 import { getOrcaMcpHomes, readOrcaBotTools, selectOrcaMcpServers } from "./orca-codex-homes.js";
 
 /**
@@ -1517,22 +1517,6 @@ function runStdioOnlyRemotePrune(
       logSkipped("mcp-sync/stdio-only-prune", e);
     }
   }
-}
-
-/**
- * A sweep changes an entry that agentbrew wrote, or one that runs what state
- * asks for: then the pin or the flag changes only agentbrew's own launch.
- * agentbrew writes no project entry, so no record covers one.
- */
-function sweepGate(ownership: McpOwnership, managed: ReadonlySet<string>, state: AgentBrewState): SweepGate {
-  return (agent, name, entry, nested) => {
-    const server = state.mcpServers?.find((candidate) => candidate.name === name);
-    const wanted = server && { command: server.command, args: server.args, url: server.url || undefined };
-    if (wanted && launchOf(entry as Record<string, unknown>) === launchOf(wanted)) return true;
-    if (!nested) return ownership.mayRemove(agent, name, entry);
-    if (managed.has(name)) ownership.keep(agent, name);
-    return false;
-  };
 }
 
 function runPostSyncCatalogPinSweep(

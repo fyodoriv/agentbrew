@@ -1142,7 +1142,7 @@ describe("validateConfig", () => {
       expect.soft(checkPlaywrightIsolatedDrift()).toEqual([]);
       lint();
       expect
-        .soft(vi.mocked(console.log).mock.calls.flat().join(" "))
+        .soft(vi.mocked(console.error).mock.calls.flat().join(" "))
         .not.toMatch(/missing --isolated|outdated catalog MCP/);
 
       record.mockReturnValue({ hashes: {}, mcpEntryOwners: { "claude-code/playwright": entryRecord(playwright) } });
@@ -1165,7 +1165,9 @@ describe("validateConfig", () => {
     vi.mocked(loadState).mockReturnValue({
       agents: [{ name: "claude-code", skillsDir: "", detected: true }],
       sources: [],
-      mcpServers: [],
+      mcpServers: [
+        { name: "tasks-mcp", command: "npx", args: ["-y", "tasks-mcp@latest"], env: {}, source: "agentfile" },
+      ],
       catalogVersion: "0.1.0",
     });
 

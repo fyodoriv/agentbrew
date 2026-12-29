@@ -7789,6 +7789,41 @@ hfb_facts_only() { # the judge preview holds no chat text
   hfb_transcript '{"out":"a\nzz-internal-term"}'; hfb_facts_only
 }
 
+@test "hook false blocks: a refused retry is not a passed retry" {
+  hfb_judge_fixture; hfb_block codex-1; hfb_codex_chat codex-1
+  printf 'model_provider = "local"\n' >"$T/home/.codex/config.toml" # facts only
+  local file
+  file="$(echo "$T"/home/.codex/sessions/2026/12/01/*-codex-1.jsonl)"
+  retry() { # second, output: the refused call once more
+    jq -nc --arg s "2026-12-01T10:00:$1" --arg out "$2" '
+      {timestamp: ($s + ".000Z"), type: "response_item", payload: {type: "custom_tool_call", call_id: ("r" + $s), name: "exec", input: "INPUT-SENTINEL"}},
+      {timestamp: ($s + ".500Z"), type: "response_item", payload: {type: "custom_tool_call_output", call_id: ("r" + $s), output: $out}}' >>"$file"
+  }
+  facts() { hfb judge detached-start-needs-watch --preview; [ "$status" -eq 0 ]; [[ "$output" == *"Exit status: blocked"* && "$output" == *"Same call passed later: $1"* ]]; }
+  facts no
+  retry 10 '[hook detached-start-needs-watch] Nothing in this call ran'; facts no
+  retry 20 'output with no exit code'; facts unknown
+  retry 30 'Exit code: 0'; facts yes
+}
+
+@test "hook false blocks: two equal log rows are two decisions" {
+  export REVAMP_NOW_EPOCH=1796650000 # 2026-12-07
+  hfb_scanners; hfb_weeks "hook-a 2026-11-28 2026-12-04"
+  hfb_row 2026-12-01T10:00:00.000Z hook-a; hfb_row 2026-12-01T10:00:00.000Z hook-a
+  hfb list; [ "$status" -eq 0 ]; [ "$(cut -f1 <<<"$output" | sort -u | wc -l | tr -d ' ')" -eq 2 ]
+  hfb sample hook-a; [ "$(wc -l <<<"$output" | tr -d ' ')" -eq 2 ]
+  hfb mark "$(hfb_id 1)" wrong; hfb ready hook-a; [ "$status" -eq 1 ]; [[ "$output" == *"1 of 2 would-blocks have no mark"* ]]
+}
+
+@test "hook false blocks: a private reference in the tool input or folder means facts only" {
+  hfb_judge_fixture; hfb_block s1
+  local file="$T/home/.claude/projects/p/s1.jsonl"
+  hfb_transcript NEXT-RESULT
+  jq -c 'walk(if . == "INPUT-SENTINEL" then "cat zz-internal-term" else . end)' "$file" >"$file.new"
+  mv "$file.new" "$file"; hfb_facts_only
+  mkdir -p "$T/zz-internal-term/app"; hfb_transcript NEXT-RESULT s1 "$T/zz-internal-term/app"; hfb_facts_only
+}
+
 @test "hook false blocks: sample and list show no private reason" {
   export REVAMP_NOW_EPOCH=1796650000 # 2026-12-07
   hfb_scanners

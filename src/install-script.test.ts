@@ -343,7 +343,8 @@ esac
     const warnings = result.stderr.split("\n").filter((line) => line.includes("agentbrew config set autoRepair"));
     if (value === "unexpected") {
       expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toMatch(/unexpected.*agentbrew config set autoRepair off/);
+      expect(warnings[0]).toContain("agentbrew config set autoRepair off");
+      expect(warnings[0]).not.toContain(value);
     } else expect(warnings).toEqual([]);
   });
 

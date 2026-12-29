@@ -872,7 +872,7 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
   });
   const hooks = mergeHooks(state, manifestHooks);
 
-  if (targets.length === 0) return;
+  if (targets.length === 0) return finishWithoutHookTargets(state, dryRun, log, configErrors);
 
   const { manifest, previousManagedKeys } = prepareSyncContext(ctx);
   const sctx: SyncHooksContext = {
@@ -899,6 +899,12 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
   if (!quiet && totalChanges > 0) {
     log.log(log.bold(`\n${dryRun ? "Would apply:" : "Done."} ${totalChanges} hook change(s).\n`));
   }
+}
+
+/** Exclusions can leave no settings to edit while a previous board session is still active. */
+function finishWithoutHookTargets(state: AgentBrewState, dryRun: boolean, log: Logger, errors: ConfigError[]): void {
+  if (state.agentBoard === "off") syncAgentBoard({ state, dryRun, log });
+  throwConfigErrors(errors);
 }
 
 /** Missing optional settings are normal. A dangling link or failed read blocks pruning. */
@@ -1059,7 +1065,9 @@ function availableHooks(
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException).code !== "ELOOP") throw cause;
       missing.add(command);
-      opts.log.warn(`Skipped ${id}.sh because of a link loop. Fix the link and rerun agentbrew sync --only hooks.`);
+      opts.configErrors.push(
+        new ConfigError(path, "link loop. Fix the link and rerun agentbrew sync --only hooks.", { cause }),
+      );
       continue;
     }
     missing.add(command);

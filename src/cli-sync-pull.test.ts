@@ -86,6 +86,7 @@ function runSync(...flags: string[]): Promise<unknown> {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockUpdate.mockResolvedValue("deployed");
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
   rmSync(join(home, ".config"), { recursive: true, force: true });
@@ -133,6 +134,7 @@ describe("sync --pull applies the global Agentfile before pulling", () => {
     mockUpdate.mockImplementation(async () => {
       invalidateState();
       urlsSeenByPull = seenFixtureUrls();
+      return "deployed" as const;
     });
 
     await runSync("--pull");
@@ -148,6 +150,7 @@ describe("sync --pull applies the global Agentfile before pulling", () => {
     mockUpdate.mockImplementation(async () => {
       invalidateState();
       urlsSeenByPull = seenFixtureUrls();
+      return "deployed" as const;
     });
 
     await runSync("--pull", "--no-prune");
@@ -161,6 +164,7 @@ describe("sync --pull applies the global Agentfile before pulling", () => {
     mockUpdate.mockImplementation(async () => {
       invalidateState();
       urlsSeenByPull = seenFixtureUrls();
+      return "preview" as const;
     });
 
     await runSync("--pull", "--dry-run");
@@ -281,6 +285,7 @@ describe("sync --pull installs Agentfile-requested skills in the same run", () =
     const order: string[] = [];
     mockUpdate.mockImplementation(async () => {
       order.push("pull");
+      return "deployed" as const;
     });
     mockCatalogInstall.mockImplementation(async () => {
       order.push("install");
@@ -318,6 +323,7 @@ describe("sync --pull installs Agentfile-requested skills in the same run", () =
     mockUpdate.mockImplementation(async () => {
       invalidateState();
       sourcesAtPull = (loadState()?.sources ?? []).map((s) => s.url);
+      return "deployed" as const;
     });
 
     await runSync("--pull");
@@ -503,6 +509,7 @@ describe("selected pull keeps established mixed preparation", () => {
     mockUpdate.mockImplementationOnce(async () => {
       invalidateState();
       prepared = loadState();
+      return "deployed" as const;
     });
 
     await runSync("--pull", "--only", "mcp");

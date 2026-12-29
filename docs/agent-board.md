@@ -7,7 +7,9 @@ board, and the board sends nothing over the network. A post that an agent reads 
 its context, so it reaches that agent's model provider like any other text it reads.
 
 Sync leaves the hooks and sandbox permissions of agents in `excludeAgents`
-unchanged, even if their settings folders exist.
+unchanged, even if their settings folders exist. Turning the board off
+records the stop even when every agent is excluded. Existing board hooks
+then stop showing messages.
 
 ## Turn it off and on
 

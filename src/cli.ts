@@ -347,15 +347,15 @@ async function runPreparedSync(
   agentfileBaseDir?: string,
 ): Promise<boolean> {
   const early = await handleSyncEarlyExits(options);
-  if (early === "stopped") return false;
-  if (early === "deployed" && process.exitCode) {
+  if (options.pull && process.exitCode) {
     if (!options.dryRun)
       console.warn("Pull failed. Plugin launchers were not refreshed. Fix the errors and rerun agentbrew sync --pull.");
-    return true;
+    return early === "deployed";
   }
+  if (early === "stopped") return false;
 
   const syncModules = options.only === undefined ? undefined : modules.map(({ name }) => name);
-  if (!options.dryRun && !(await emitNativePluginOutput(syncModules))) return false;
+  if (!options.dryRun && !(await emitNativePluginOutput(syncModules, early === "deployed"))) return false;
   if (early === "deployed") return true;
   await handleSyncFirstRun(options);
 
@@ -399,7 +399,7 @@ async function handleSyncWorkspaces(
   return outputPath ? dirname(workspace.workspaceAgentfilePath()) : undefined;
 }
 
-/** "deployed": a pull ran its deploy step. "stopped": the run ended with no deploy (a rollback). */
+/** Only a completed pull deploy may publish plugins. Rollback, preview and early exits stop here. */
 async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deployed" | "stopped" | undefined> {
   if (options.rollback) {
     const { rollbackAgentConfigs } = await import("./ops.js");
@@ -413,7 +413,7 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deplo
     // Install before the pull, so the pull's deploy includes skills the
     // Agentfile newly requests.
     await installAgentfileItemsBeforePull(applied, options);
-    await update({
+    const result = await update({
       snapshotHandled: true,
       // The apply step owns pruning for this pull, including workspace and explicit policies.
       pruneGlobalAgentfileSkills: false,
@@ -421,9 +421,13 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deplo
       ...(options.only ? { only: options.only } : {}),
       ...(applied?.skillsToInstall.length ? { requestedSkills: applied.skillsToInstall } : {}),
     });
+    if (result === "stopped") {
+      process.exitCode = 1;
+      return "stopped";
+    }
     await warnMissingSkillsAfterPull(applied, options);
     await warnChangedRulesAfterPull(options);
-    return "deployed";
+    return result === "deployed" ? "deployed" : "stopped";
   }
   return undefined;
 }
@@ -503,7 +507,7 @@ async function refuseSyncOnLockDrift(options: SyncCommandOptions): Promise<boole
 }
 
 /** Publish the native marketplace when needed. Keep redaction current for every live sync. */
-async function emitNativePluginOutput(syncModules?: readonly string[]): Promise<boolean> {
+async function emitNativePluginOutput(syncModules: readonly string[] | undefined, pulled: boolean): Promise<boolean> {
   try {
     const { writeRedactPatterns } = await import("./plugins/leak-audit.js");
     const modules = syncModules?.filter((name) => name === "hooks" || name === "mcp" || name === "rules");
@@ -511,9 +515,15 @@ async function emitNativePluginOutput(syncModules?: readonly string[]): Promise<
       writeRedactPatterns();
     } else {
       const { emitClaudeNative } = await import("./plugins/claude-native.js");
-      emitClaudeNative(
-        modules ? { modules, prepare: writeRedactPatterns } : { certifyFullOutput: true, prepare: writeRedactPatterns },
-      );
+      if (modules) emitClaudeNative({ modules, prepare: writeRedactPatterns });
+      else {
+        const skipSettings = pulled && (await claudeExcludedFromPull());
+        emitClaudeNative({
+          certifyFullOutput: true,
+          prepare: writeRedactPatterns,
+          ...(skipSettings && { skipSettings }),
+        });
+      }
     }
     return true;
   } catch (e) {
@@ -523,6 +533,12 @@ async function emitNativePluginOutput(syncModules?: readonly string[]): Promise<
     process.exitCode = 1;
     return false;
   }
+}
+
+async function claudeExcludedFromPull(): Promise<boolean> {
+  const { loadState } = await import("./state.js");
+  const { undetectedAgentNames } = await import("./agents.js");
+  return undetectedAgentNames(loadState()).has("claude-code");
 }
 
 async function handleSyncFirstRun(options: SyncCommandOptions): Promise<void> {

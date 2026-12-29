@@ -7461,7 +7461,7 @@ hfb_audit() { # "hook since until"...
   export REVAMP_NOW_EPOCH=1796650000 # 2026-12-07
   hfb_audit "hook-a 2026-11-28 2026-12-04"
   local i marks="$T/home/.local/state/revamp/hook-block-marks.tsv" first
-  for ((i = 10; i < 90; i++)); do hfb_row "2026-12-01T10:00:$((i % 60)).${i}0Z" hook-a s1 block; done
+  for ((i = 10; i < 90; i++)); do hfb_row "2026-12-01T10:00:00.0${i}Z" hook-a s1 block; done
   hfb_row 2026-12-01T11:00:00.000Z hook-a s1 would-block # not a refusal: outside an audit week
   hfb_row 2026-12-06T11:00:00.000Z hook-a s1 block       # after the week
   hfb sample hook-a; [ "$status" -eq 0 ]; [ "$(wc -l <<<"$output" | tr -d ' ')" -eq 60 ]

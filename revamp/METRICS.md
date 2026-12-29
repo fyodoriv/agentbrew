@@ -247,35 +247,45 @@ evidence as failures.
 
 ### Hook false blocks
 
-A false block is a call that a hook stopped and should not have. Each hook gets a report-only week before its M6 port:
+A false block is a call that a hook stopped and should not have. Two kinds of week measure it:
 
-1. Start the week: `bash revamp/hook-false-blocks.sh start <hook>`. For 7 days (UTC) the hook does not block. It logs each call it would have blocked as a `would-block` row in the hook decision log. The day after, it blocks again by itself.
-2. Mark each row. `bash revamp/hook-false-blocks.sh list` prints the rows with no mark: id, time, hook, session and the hook's message. The owner or a judge runs `bash revamp/hook-false-blocks.sh mark <id> right` (the block was correct) or `mark <id> wrong` (a false block). A judge adds `--by judge:<name>`.
-3. Read the result. `bash revamp/hook-false-blocks.sh report` prints one line per hook: its week, would-blocks, right, wrong, no mark, and its false-block count.
-4. Before a hook's M6 port starts, `bash revamp/hook-false-blocks.sh ready <hook>` must exit 0. It does when the week has ended and every row of it has a mark. It exits 2 for a week that starts over 30 days ago: log rotation may have deleted its rows, so start a new week.
+| Week | Start | The hook | The decisions |
+|---|---|---|---|
+| report-only (before an M6 port) | `start <hook>` | does not block | its `would-block` rows |
+| audit (#2696) | `audit <hook>` | stays on; no setting and no hook changes | its real refusals (`block` rows) |
 
-**The three busiest Stop and Bash hooks (#2696, done by 2027-01-22).** Run one week each, in this order: `verify-before-completion`, then `retry-failed-before-stop`, then `detached-start-needs-watch`. Each needs 50 marks or more.
+All commands are `bash revamp/hook-false-blocks.sh …`. A week is 7 days (UTC); `--days N` changes it. A hook has one week at a time.
 
-1. Start the week after `agentbrew sync` has deployed the current hooks: `bash revamp/hook-false-blocks.sh start <hook>`. Under 50 rows at its end? Start a new week with `--days 14`: only the newest week of a hook counts.
-2. After the week, take a random sample of 50 rows of that week only. `list` also prints unmarked rows of older weeks, and `report` does not count those. So filter by the week's start date:
+1. Start the week. A report-only week ends by itself: the day after it, the hook blocks again.
+2. Each week has a random sample of 60 decisions, drawn with a fixed seed. `sample <hook>` prints it. A week with fewer decisions has all of them in its sample.
+3. After the week, `judge <hook>` gives one decision at a time to a second model. `mark <id> right|wrong` sets a mark by hand. The last mark of a decision decides.
+4. `report` prints one line per hook: its week and kind, the decisions the sample stands for, the sample's right, wrong and unmarked, the share of wrong blocks `wrong / (right + wrong)` and its 95% range (Wilson score interval). The share shows when the week has ended and the whole sample has a mark.
+5. `ready <hook>` exits 0 at that same point. It exits 2 for a week that starts over 30 days ago: log rotation may have deleted its rows. Before a hook's M6 port starts, `ready <hook>` must exit 0 for a report-only week.
 
-   ```bash
-   hook=verify-before-completion
-   since="$(bash revamp/hook-false-blocks.sh report | awk -F'\t' -v h="$hook" '$1 == h { print $2 }')"
-   bash revamp/hook-false-blocks.sh list --hook "$hook" | awk -F'\t' -v since="${since:?no week for this hook}" '$2 >= since' |
-     python3 -I -c 'import random,sys; r=sys.stdin.readlines(); sys.stdout.writelines(random.sample(r, min(50, len(r))))'
-   ```
+**What the judge sends.** For each decision: the hook, its reason, the tool name, and the result of the next call. The prompt, the assistant's text and the tool input stay on this Mac. The home folder and e-mail addresses are replaced. It uses the owner's own ChatGPT account, with the goal judge's checks: a personal machine, a personal plan, `codex`, `yq`, `gitleaks`, and the private-reference pattern. A decision with a private word or a secret is not sent; mark it by hand. `judge <hook> --preview` prints the first decision as it would be sent, and sends nothing. The verdict `unsure` leaves no mark.
 
-3. A second model, not the one that ran the session, reads each row's session transcript at that time. It marks the row with `mark <id> right|wrong --by judge:<model id>`.
-4. The owner checks 10 of the 50 and runs `mark` again for each. The last mark of a row decides.
-5. The share of wrong blocks is `wrong / (right + wrong)` in `report`. Write the three shares here, with the sample size. The `false_blocks` column and `ready` need every row marked, so they stay open after a sample. So does the gauge, for 7 days.
-6. Act on each share: under 5% wrong, leave the hook as it is. Over 30%, make it a warning until it is fixed.
+**The three busiest Stop and Bash hooks (#2696, done by 2027-01-22).** The owner starts the audit weeks:
 
-- The gauge `hook_false_blocks_7d` is the number of rows marked `wrong` in the last 7 days, over all hooks. Only this number is sent.
+```bash
+bash revamp/hook-false-blocks.sh audit retry-failed-before-stop
+bash revamp/hook-false-blocks.sh audit detached-start-needs-watch
+```
+
+`verify-before-completion` has a report-only week until 2026-12-30. After a week ends, look at one decision, then judge the sample:
+
+```bash
+bash revamp/hook-false-blocks.sh judge verify-before-completion --preview
+RUN_GOAL_JUDGE_PERSONAL=1 RUN_GOAL_JUDGE_VENDORS=2 bash revamp/hook-false-blocks.sh judge verify-before-completion
+bash revamp/hook-false-blocks.sh report
+```
+
+The owner then checks 10 of the sample with `sample <hook>` and `mark`. Act on each share: under 5% wrong, leave the hook as it is. Over 30%, make it a warning until it is fixed. Write the three shares here, with the sample size.
+
+- The gauge `hook_false_blocks_7d` is the number of `would-block` rows marked `wrong` in the last 7 days, over all hooks. Only this number is sent.
 - It is not readable before the first week starts, while a row of the last 7 days has no mark, or when a file is malformed. It is never sent as 0 then.
 - Only rows from a real agent session count. The rows hold hook messages, which can quote commands and paths, so they stay on this Mac.
 - A hook in its week lets every call run. Start a week for a hook that guards data or secrets only when the owner says yes.
-- Files: the weeks are in `~/.config/agentbrew/hook-report-only.tsv` (`hook`, `since`, `until`), the marks in `~/.local/state/revamp/hook-block-marks.tsv` (`id`, `hook`, `mark`, `by`, `date`; the last line per id decides).
+- Files: the report-only weeks are in `~/.config/agentbrew/hook-report-only.tsv` and the audit weeks in `~/.local/state/revamp/hook-audit-weeks.tsv` (`hook`, `since`, `until`), the marks in `~/.local/state/revamp/hook-block-marks.tsv` (`id`, `hook`, `mark`, `by`, `date`; the last line per id decides).
 
 ## Daily report checks
 

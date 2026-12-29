@@ -7400,7 +7400,7 @@ hfb_id() { bash "$REAL_DIR/hook-false-blocks.sh" list | awk -F'\t' -v n="$1" 'NR
 
 @test "hook false blocks: marks decide the count per hook, and ready gates the port" {
   export REVAMP_NOW_EPOCH=1796650000 # 2026-12-07
-  hfb report; [ "$status" -eq 1 ]; [[ "$output" == *"no report-only week yet"* ]]
+  hfb report; [ "$status" -eq 1 ]; [[ "$output" == *"no report-only or audit week yet"* ]]
   hfb ready hook-a; [ "$status" -eq 1 ]
   hfb_weeks "hook-a 2026-11-28 2026-12-04" "hook-b 2026-12-05 2026-12-11"
   hfb_row 2026-12-01T10:00:00.000Z hook-a

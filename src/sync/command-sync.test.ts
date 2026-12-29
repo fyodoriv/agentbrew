@@ -704,6 +704,18 @@ describe("listCommands", () => {
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("hello"));
   });
 
+  it("omits excluded agents from deployment status even with existing directories", async () => {
+    mockLoadState.mockReturnValue({
+      agents: [{ name: "gemini-cli", detected: false, skillsDir: "gemini/skills" }],
+      catalogVersion: "test",
+    });
+    mockExistsSync.mockReturnValue(true);
+    mockReaddirSync.mockReturnValue([] as unknown as ReturnType<typeof readdirSync>);
+    await listCommands();
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("claude-code"));
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("gemini-cli"));
+  });
+
   it("shows deployment status for targets", async () => {
     mockExistsSync.mockImplementation((p) => {
       const path = String(p);

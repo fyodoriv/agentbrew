@@ -75,6 +75,29 @@ beforeEach(() => {
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("Agentfile exclusions", () => {
+  it("releases the old standard name when a renamed Agentfile drops an exclusion", () => {
+    const file = join(folderB, "Agentfile.yaml");
+    writeFileSync(file, "excludeAgents: [claude-code]\n");
+    applyAgentfile(folderB);
+    expect(loadState()?.agents[0].detected).toBe(false);
+    rmSync(file);
+    writeFileSync(join(folderB, "Agentfile.yml"), 'rules: ""\n');
+    applyAgentfile(folderB);
+    expect(loadState()?.agents[0].detected).toBe(true);
+    expect(loadState()?.agents[0]).not.toHaveProperty("excludedByAgentfiles");
+  });
+
+  it("releases a deleted project folder during a sync elsewhere", () => {
+    writeFileSync(join(folderB, "Agentfile.yaml"), "excludeAgents: [claude-code]\n");
+    applyAgentfile(folderB);
+    expect(loadState()?.agents[0].detected).toBe(false);
+    rmSync(folderB, { recursive: true });
+    declare(folderA, []);
+    applyAgentfile(folderA);
+    expect(loadState()?.agents[0].detected).toBe(true);
+    expect(loadState()?.agents[0]).not.toHaveProperty("excludedByAgentfiles");
+  });
+
   it("keeps the remaining owner until its Agentfile is deleted, even during MCP-only sync", () => {
     for (const folder of [folderA, folderB]) {
       mkdirSync(folder, { recursive: true });

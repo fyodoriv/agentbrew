@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("node:fs", () => ({
   existsSync: vi.fn(),
@@ -33,6 +33,10 @@ function makeState(overrides?: Partial<AgentBrewState>): AgentBrewState {
   };
 }
 
+afterEach(() => {
+  process.exitCode = undefined;
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -50,6 +54,7 @@ describe("importFromAgent", () => {
     mockLoadState.mockReturnValue(makeState());
     await importFromAgent("nonexistent");
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Unknown agent"));
+    expect(process.exitCode).toBe(1);
   });
 
   it("warns when agent has no MCP config path", async () => {

@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Command, Option } from "commander";
+import { INIT_REQUIRED, reportCliError } from "../core/cli-error.js";
 import { reportFinding } from "../core/events.js";
 import { newestBackupInDir, rotateMemoryBackup, verifySqliteBackup, writeMemoryBackup } from "../memory/backup.js";
 import { type ConfidenceRepairResult, repairTextConfidence } from "../memory/confidence-repair.js";
@@ -542,8 +543,11 @@ export function registerMemoryCommands(program: Command): void {
     .option("--adopt-existing", "Legacy option. Use memory upgrade for an existing store")
     .option("--json", "Output result as JSON")
     .action((options: { adoptExisting?: boolean; json?: boolean }) => {
-      const state = requireState();
-      if (!state) return;
+      const state = requireState({ quiet: true });
+      if (!state) {
+        process.exitCode = reportCliError(INIT_REQUIRED, options.json);
+        return;
+      }
       const result = enableMemory(state, { adoptExisting: options.adoptExisting === true });
       if (result.launchAgent.upgradeBlocked) {
         process.exitCode = 1;

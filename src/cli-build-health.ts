@@ -144,7 +144,7 @@ export function checkCliBuildDrift(
 /** Rebuild the CLI in place. Returns true when `npm run build` succeeds. */
 export function rebuildCli(root: string): boolean {
   if (!existsSync(join(root, ".git"))) return false;
-  const result = spawnSync("npm", ["run", "build"], { cwd: root, stdio: "inherit" });
+  const result = spawnSync("npm", ["run", "build"], { cwd: root, stdio: ["inherit", 2, "inherit"] });
   return result.status === 0;
 }
 

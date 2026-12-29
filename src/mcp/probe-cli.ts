@@ -23,6 +23,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import chalk from "chalk";
 import { loadAgentDefinitions } from "../core/agents.js";
+import { reportCliError } from "../core/cli-error.js";
 import { logSkipped } from "../core/logger.js";
 import { buildDeepSmokeMap, buildSchedulerProbeSuppressionMap } from "./catalog-smoke.js";
 import { resolveProbeSuppressions, saveMcpHealthSnapshot } from "./health-snapshot.js";
@@ -178,7 +179,16 @@ function renderFooter(tally: ReturnType<typeof tallyResults>, total: number): vo
 export async function runProbe(options: ProbeCliOptions): Promise<number> {
   const surfaces = buildSurfaces(options);
   if (surfaces.length === 0) {
-    console.log(chalk.gray("No MCP servers configured in any detected agent."));
+    const empty = { results: [], generatedAt: new Date().toISOString() };
+    if (options.serverFilter) {
+      return reportCliError(
+        `No matching MCP server: ${options.serverFilter}. Run \`agentbrew mcp probe\` to list configured servers.`,
+        options.json,
+        empty,
+      );
+    }
+    if (options.json) console.log(JSON.stringify(empty));
+    else console.log(chalk.gray("No MCP servers configured in any detected agent."));
     return 0;
   }
 

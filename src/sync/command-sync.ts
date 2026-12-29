@@ -3,6 +3,7 @@ import { basename, dirname, join } from "node:path";
 import chalk from "chalk";
 import { sync as writeFileSync } from "write-file-atomic";
 import { filterReadsFromAgents } from "../core/agents.js";
+import { cliError } from "../core/cli-error.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
 import { errorMessage, SyncError } from "../core/errors.js";
@@ -906,7 +907,7 @@ export async function listCommands(options?: { json?: boolean }): Promise<void> 
 export async function addCommand(sourcePath: string): Promise<void> {
   const expanded = expandHome(sourcePath);
   if (!existsSync(expanded)) {
-    console.error(chalk.red(`File not found: ${expanded}`));
+    cliError(`File not found: ${expanded}. Check the command file path and retry.`);
     return;
   }
 

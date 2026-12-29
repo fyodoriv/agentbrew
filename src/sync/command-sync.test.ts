@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("node:fs", () => ({
   existsSync: vi.fn(),
@@ -81,6 +81,10 @@ const mockWriteFileSync = vi.mocked(writeFileSync);
 const mockUnlinkSync = vi.mocked(unlinkSync);
 const mockWriteIfChanged = vi.mocked(writeIfChanged);
 const mockLoadState = vi.mocked(loadState);
+
+afterEach(() => {
+  process.exitCode = undefined;
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -706,6 +710,7 @@ describe("addCommand", () => {
     mockExistsSync.mockReturnValue(false);
     await addCommand("/path/to/missing.md");
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("File not found"));
+    expect(process.exitCode).toBe(1);
   });
 
   it("copies file to commands directory", async () => {

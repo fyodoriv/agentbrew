@@ -3,9 +3,39 @@ import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { createStateManager } from "./core/state-manager.js";
+import { registerCoreCommands } from "./commands/cli-core.js";
+import { buildTestProgram } from "./commands/test-program.js";
+import { INIT_REQUIRED } from "./core/cli-error.js";
+import { createStateManager, replaceStateManager } from "./core/state-manager.js";
 import { defaultState, getStatePath, stateModuleDiskIO } from "./state.js";
+import { autoSync } from "./sync-runner.js";
 import type { Source } from "./types.js";
+
+vi.mock("./sync-runner.js", () => ({ autoSync: vi.fn() }));
+
+it.each([
+  ["import"],
+  ["import", "--from", "codex"],
+])("stops %s %s %s before sync without saved state", async (...args) => {
+  const previous = replaceStateManager(createStateManager({ read: () => undefined, write: vi.fn() }));
+  const exitCode = process.exitCode;
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.mocked(autoSync).mockClear();
+  try {
+    process.exitCode = undefined;
+    await buildTestProgram(registerCoreCommands).parseAsync(["node", "test", ...args]);
+    expect(process.exitCode).toBe(1);
+    expect(autoSync).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(INIT_REQUIRED));
+    expect(log).not.toHaveBeenCalled();
+  } finally {
+    error.mockRestore();
+    log.mockRestore();
+    process.exitCode = exitCode;
+    replaceStateManager(previous);
+  }
+});
 
 const CLI_SPAWN_TIMEOUT_MS = 15_000;
 const CLI_TEST_TIMEOUT_MS = CLI_SPAWN_TIMEOUT_MS + 5_000;

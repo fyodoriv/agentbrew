@@ -218,7 +218,7 @@ export function registerCoreCommands(program: Command): void {
       } else {
         await importAll();
       }
-      await autoSync();
+      if (!process.exitCode) await autoSync();
     })
     .addHelpText(
       "after",

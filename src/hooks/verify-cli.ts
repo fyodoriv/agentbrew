@@ -4,6 +4,7 @@
  */
 
 import chalk from "chalk";
+import { INIT_REQUIRED, reportCliError } from "../core/cli-error.js";
 import { checkHooksDrift } from "../drift-checks/hooks.js";
 import { loadState } from "../state.js";
 import { AGENT_DEFINITIONS } from "../types.js";
@@ -16,20 +17,23 @@ export interface HooksVerifyOptions {
   json?: boolean;
 }
 
-function supportedAgents(): string[] {
+function supportedAgents(): string[] | undefined {
   const state = loadState();
-  const detected = new Set(state?.agents.filter((a) => a.detected).map((a) => a.name) ?? []);
+  if (!state) return undefined;
+  const detected = new Set(state.agents.filter((a) => a.detected).map((a) => a.name));
   return AGENT_DEFINITIONS.filter((a) => a.hooksFile && detected.has(a.name)).map((a) => a.name);
 }
 
 export function runHooksVerify(options?: HooksVerifyOptions): number {
   const agents = supportedAgents();
+  if (!agents) return reportCliError(INIT_REQUIRED, options?.json);
   const target = options?.agent;
   if (target && !agents.includes(target)) {
     const known = PRIMARY_HOOK_AGENTS.filter((name) => agents.includes(name));
-    console.error(chalk.red(`Unknown or undetected hooks agent: ${target}`));
-    console.error(chalk.dim(`Detected hook agents: ${known.join(", ") || "(none)"}`));
-    return 1;
+    return reportCliError(
+      `Unknown or undetected hooks agent: ${target}. Check detected agents: ${known.join(", ") || "(none)"}`,
+      options?.json,
+    );
   }
 
   let oldBinary: string | undefined;

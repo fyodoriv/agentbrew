@@ -152,11 +152,17 @@ def pr_count(retro: str) -> int:
     return len(refs)
 
 
-def read(path: Path) -> str:
+class GoalReadError(Exception):
+    pass
+
+
+def read(path: Path, kind: str) -> str:
     try:
         return path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    except FileNotFoundError:
         return ""
+    except OSError as exc:
+        raise GoalReadError(f"Cannot read the {kind}. Previous dashboard kept. Restore read access and retry.") from exc
 
 
 def section(text: str, name: str) -> str:
@@ -205,7 +211,7 @@ def export(state: Path, out: Path, home: Path) -> dict:
 
     for gid in ids:
         contract_p, retro_p = state / f"{gid}.contract.md", state / f"{gid}.retro.md"
-        contract, retro = read(contract_p), read(retro_p)
+        contract, retro = read(contract_p, "contract"), read(retro_p, "retrospective")
         result = RESULT.search(retro)
         if result:
             status = result.group(1).lower()
@@ -281,6 +287,9 @@ def main() -> int:
         return 1
     try:
         counts = export(state, Path(args.out), home)
+    except GoalReadError as e:
+        print(f"export-goals: {e}", file=sys.stderr)
+        return 1
     except PrivatePatternMissing as e:
         print(f"export-goals: refusing to export: {e}", file=sys.stderr)
         return 2

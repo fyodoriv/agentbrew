@@ -214,6 +214,7 @@ function isCliNotInstalled(error: unknown): boolean {
 }
 
 function updateBuiltinSkills(): void {
+  let updating = false;
   try {
     const output = execFileSync("npx", ["skills", "check"], {
       stdio: "pipe",
@@ -226,6 +227,7 @@ function updateBuiltinSkills(): void {
     } else if (trimmed.includes("outdated") || trimmed.includes("update available")) {
       console.log(output);
       console.log(chalk.dim("  Updating..."));
+      updating = true;
       execFileSync("npx", ["skills", "update"], { stdio: "inherit", timeout: 120_000 });
       console.log(`  ${ICON_SUCCESS} Skills updated`);
     } else {
@@ -234,13 +236,16 @@ function updateBuiltinSkills(): void {
       console.log(chalk.dim(trimmed));
     }
   } catch (error) {
-    // Distinguish "not installed" (ENOENT / exit code 1) from genuine failures
-    if (isCliNotInstalled(error)) {
+    if (!updating && isCliNotInstalled(error)) {
       console.log(chalk.dim("  skills CLI not found — skipping skill updates"));
       console.log(chalk.dim("  Install: npm i -g skills"));
-    } else {
-      console.error(chalk.yellow(`  skills check failed: ${errorMessage(error)}`));
+      return;
     }
+    process.exitCode = 1;
+    const message = updating
+      ? "External skill update failed. Run npx skills update to inspect the error."
+      : `skills check failed: ${errorMessage(error)}. Run npx skills check to inspect the error.`;
+    console.error(chalk.yellow(`  ${message}`));
   }
 }
 

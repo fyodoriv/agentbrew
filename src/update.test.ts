@@ -350,9 +350,16 @@ describe("update", () => {
     mockExecFileSync.mockImplementation(() => {
       throw new Error("spawn failed: permission denied");
     });
-    await update();
-    const logCalls = [...vi.mocked(console.log).mock.calls, ...vi.mocked(console.error).mock.calls].flat().join(" ");
-    expect(logCalls).toMatch(/skills check failed/);
+    const previousExitCode = process.exitCode;
+    try {
+      process.exitCode = undefined;
+      await update();
+      expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/skills check failed.*npx skills check/));
+      expect(process.exitCode).toBe(1);
+      expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Update complete"));
+    } finally {
+      process.exitCode = previousExitCode;
+    }
   });
 
   it("prints verbatim output for unrecognized skills check response", async () => {

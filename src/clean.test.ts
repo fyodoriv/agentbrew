@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -31,11 +32,14 @@ vi.mock("./utils.js", () => ({
   expandHome: (path: string) => path.replace(/^~/, process.env.HOME ?? ""),
 }));
 
+/** Hashes of the command files that agentbrew wrote in a test. */
+const written = vi.hoisted(() => ({}) as Record<string, string>);
+
 vi.mock("./manifest.js", async () => {
   const actual = await vi.importActual("./manifest.js");
   return {
     ...actual,
-    loadManifest: vi.fn(() => ({ hashes: {} })),
+    loadManifest: vi.fn(() => ({ hashes: { ...written } })),
     saveManifest: vi.fn(),
   };
 });
@@ -126,8 +130,11 @@ function createSkillSymlink(agentSkillsDir: string, name: string): void {
   symlinkSync(sourceDir, join(agentSkillsDir, name));
 }
 
+/** A command file that agentbrew wrote and still has a record of. */
 function createCommand(agentCommandsDir: string, name: string): void {
-  writeFileSync(join(agentCommandsDir, `${name}.md`), `# ${name}\n`);
+  const path = join(agentCommandsDir, `${name}.md`);
+  writeFileSync(path, `# ${name}\n`);
+  written[path] = createHash("sha256").update(`# ${name}\n`).digest("hex");
 }
 
 describe("clean — skills", () => {
@@ -206,6 +213,18 @@ describe("clean — commands", () => {
     expect(result.commandsRemoved).toBe(2);
     expect(existsSync(join(commandsDirClaude, "hello.md"))).toBe(false);
     expect(existsSync(join(commandsDirAmp, "hello.md"))).toBe(false);
+  });
+
+  it("keeps a command file that agentbrew has no record of writing", async () => {
+    createCommand(commandsDirClaude, "hello");
+    const mine = join(commandsDirAmp, "hello.md");
+    writeFileSync(mine, "# written by hand\n");
+
+    const result = await clean("hello", { type: "command" });
+
+    expect(result.commandsRemoved).toBe(1);
+    expect(readFileSync(mine, "utf-8")).toBe("# written by hand\n");
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining(`Kept your file ${mine}`));
   });
 
   it("removes command source file", async () => {

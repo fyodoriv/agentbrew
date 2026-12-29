@@ -6,7 +6,7 @@ import yaml from "js-yaml";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { loadAgentfile } from "./agentfile.js";
 import { editAgentfile } from "./agentfile-edit.js";
-import { assertAgentfileReadable } from "./agentfile-readable.js";
+import { assertAgentfileReadable, readAgentfileMapping } from "./agentfile-readable.js";
 import { loadCatalog } from "./catalog/types.js";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 import { isManagedCopy, isOneFolderName } from "./core/folder-name.js";
@@ -257,8 +257,9 @@ export function addSourceToAgentfile(directory: string, sourceUrl: string): bool
  */
 export function installToProject(directory: string, server: McpServer, options?: { replace?: boolean }): void {
   // First: a damaged file stops with its line number. The load finds the other faults.
-  assertAgentfileReadable(directory);
-  if (findAgentfilePath(directory) && !loadAgentfile(directory)) {
+  const path = findAgentfilePath(directory);
+  if (path) readAgentfileMapping(path);
+  if (path && !loadAgentfile(directory)) {
     console.error(chalk.red(`  ${server.name} was not added: the Agentfile does not load.`));
     process.exitCode = 1;
     return;

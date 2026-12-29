@@ -716,9 +716,13 @@ export function recordCommandEventAtExit(code: number): void {
 /** Refuse invalid sync input before startup or command event handling. */
 function refuseInvalidSyncSelection(program: Command, action: Command): void {
   const { only, rollback } = action.opts<SyncCommandOptions>();
-  if (rollback || only === undefined) return;
+  if (only === undefined) return;
   const result = matchSyncModules(buildSyncModules({}), only);
   if ("error" in result) {
+    if (rollback) {
+      console.warn(`${result.error} ${result.hint}. Rollback ignores --only and restores the whole snapshot.`);
+      return;
+    }
     program.error(`${result.error}\n${result.hint}`, {
       code: "commander.invalidArgument",
       exitCode: 1,

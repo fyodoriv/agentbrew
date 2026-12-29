@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { arch, cpus, platform, totalmem } from "node:os";
 import { join } from "node:path";
 import chalk from "chalk";
+import { cliError } from "../core/cli-error.js";
 import { probeLaunchctl, runLaunchctl } from "../core/launchctl.js";
 import { logSkipped } from "../core/logger.js";
 import { readOpencodeMajor } from "../core/opencode-version.js";
@@ -490,7 +491,7 @@ function isModelPulled(model: string): boolean {
 /** Install Ollama via Homebrew. */
 function installOllama(): boolean {
   if (!isInstalled("brew")) {
-    console.log(chalk.red("  ✗ Homebrew not found — install Ollama manually: https://ollama.ai"));
+    cliError("  ✗ Homebrew not found — install Ollama manually: https://ollama.ai");
     return false;
   }
   try {
@@ -499,7 +500,7 @@ function installOllama(): boolean {
     return true;
   } catch (e) {
     logSkipped("opencode-bootstrap/installOllama", e);
-    console.log(chalk.red("  ✗ Failed to install Ollama — install manually: https://ollama.ai"));
+    cliError("  ✗ Failed to install Ollama — install manually: https://ollama.ai");
     return false;
   }
 }
@@ -528,7 +529,7 @@ function pullModel(model: string): boolean {
     return true;
   } catch (e) {
     logSkipped("opencode-bootstrap/pullModel", e);
-    console.log(chalk.red(`  ✗ Failed to pull ${model}`));
+    cliError(`  ✗ Failed to pull ${model}. Check the model name and retry setup.`);
     return false;
   }
 }

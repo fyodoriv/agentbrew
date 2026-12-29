@@ -27,6 +27,8 @@ interface CleanResult {
   skillsRemoved: number;
   commandsRemoved: number;
   sourceRemoved: boolean;
+  /** Folders with the skill's name that agentbrew did not make. */
+  keptFolders?: string[];
   /** A built-in skill that `skillsOff:` now keeps off. */
   turnedOff?: boolean;
 }
@@ -40,9 +42,14 @@ function getSkillPluginsDir(): string {
   return join(agentBrewDir, "skill-plugins", "dev");
 }
 
-/** Remove a skill symlink from all agent skill directories. */
-function cleanSkillFromAgents(name: string, dryRun: boolean, _manifest: ReturnType<typeof loadManifest>): number {
+/**
+ * Remove a skill from all agent skill directories. agentbrew deploys links, and
+ * older versions made folders marked `.agentbrew-filtered`. Every other folder
+ * belongs to the owner, so it stays and is returned in `kept`.
+ */
+function cleanSkillFromAgents(name: string, dryRun: boolean): { removed: number; kept: string[] } {
   let removed = 0;
+  const kept = new Set<string>();
 
   for (const agent of AGENT_DEFINITIONS) {
     const skillsDir = expandHome(agent.skillsDir);
@@ -52,7 +59,9 @@ function cleanSkillFromAgents(name: string, dryRun: boolean, _manifest: ReturnTy
 
     try {
       const stat = lstatSync(skillPath);
-      if (stat.isSymbolicLink() || stat.isDirectory()) {
+      if (stat.isDirectory() && !existsSync(join(skillPath, ".agentbrew-filtered"))) {
+        kept.add(skillPath);
+      } else if (stat.isSymbolicLink() || stat.isDirectory()) {
         if (!dryRun) {
           if (stat.isSymbolicLink()) {
             unlinkSync(skillPath);
@@ -68,7 +77,19 @@ function cleanSkillFromAgents(name: string, dryRun: boolean, _manifest: ReturnTy
     }
   }
 
-  return removed;
+  return { removed, kept: [...kept] };
+}
+
+function reportKeptFolder(path: string): void {
+  let holds = "";
+  try {
+    const entries = readdirSync(path).sort();
+    const more = entries.length > 3 ? ", …" : "";
+    if (entries.length > 0) holds = ` (${entries.slice(0, 3).join(", ")}${more})`;
+  } catch (e) {
+    logSkipped("clean/readdirSync", e);
+  }
+  console.log(`  ! Kept your folder ${path}${holds}. agentbrew did not make it. Delete it yourself if you want it gone.`);
 }
 
 /** Remove a command .md file from all agent command directories. */
@@ -226,13 +247,8 @@ function suggestCleanAlternatives(name: string): void {
 }
 
 /** Remove a skill from all agents and print result. */
-function cleanSkill(
-  name: string,
-  dryRun: boolean,
-  manifest: ReturnType<typeof loadManifest>,
-  result: CleanResult,
-): void {
-  const agentCount = cleanSkillFromAgents(name, dryRun, manifest);
+function cleanSkill(name: string, dryRun: boolean, result: CleanResult): void {
+  const { removed: agentCount, kept } = cleanSkillFromAgents(name, dryRun);
   const turnedOff = turnOffBuiltInSkill(name, dryRun);
   const stagingRemoved = cleanInstalledSkill(name, dryRun);
   const stateSourcesUpdated = removeFromSourceState(name, dryRun);
@@ -246,6 +262,10 @@ function cleanSkill(
     const verb = dryRun ? "would remove" : "removed";
     console.log(`  ${icon} Skill '${name}' — ${verb} from ${parts.join(" + ")}`);
   }
+
+  // A skills folder can link to the staging dir, which is gone by now.
+  result.keptFolders = kept.filter((path) => existsSync(path));
+  for (const path of result.keptFolders) reportKeptFolder(path);
 
   result.skillsRemoved = agentCount;
   result.sourceRemoved = result.sourceRemoved || stagingRemoved;
@@ -306,7 +326,8 @@ function printCleanSummary(result: CleanResult, dryRun: boolean): void {
     const verb = dryRun ? "Would remove" : "Done.";
     console.log(chalk.bold(`\n${verb}`), `${total} item(s) cleaned.\n`);
   } else {
-    console.log(chalk.dim("\n  Nothing found to clean.\n"));
+    const nothing = result.keptFolders?.length ? "Nothing was removed." : "Nothing found to clean.";
+    console.log(chalk.dim(`\n  ${nothing}\n`));
   }
 }
 
@@ -328,7 +349,7 @@ export async function clean(name: string, options?: CleanOptions): Promise<Clean
     if (!(await confirmClean(types, name))) return result;
   }
 
-  if (types.includes("skill")) cleanSkill(name, dryRun, manifest, result);
+  if (types.includes("skill")) cleanSkill(name, dryRun, result);
   if (types.includes("command")) cleanCommand(name, dryRun, manifest, result);
 
   if (!dryRun) saveManifest(manifest);

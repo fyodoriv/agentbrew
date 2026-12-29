@@ -144,6 +144,31 @@ describe("clean — skills", () => {
     expect(existsSync(join(skillsDirAugment, "debug"))).toBe(false);
   });
 
+  it("keeps a folder with the same name that agentbrew did not make (#3212)", async () => {
+    createSkillSymlink(skillsDirClaude, "debug");
+    mkdirSync(join(skillsDirAmp, "debug"));
+    writeFileSync(join(skillsDirAmp, "debug", "notes.txt"), "mine\n");
+
+    const result = await clean("debug", { type: "skill" });
+
+    expect(existsSync(join(skillsDirAmp, "debug", "notes.txt"))).toBe(true);
+    expect(existsSync(join(skillsDirClaude, "debug"))).toBe(false);
+    expect(result.skillsRemoved).toBe(1);
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain(
+      `Kept your folder ${join(skillsDirAmp, "debug")} (notes.txt)`,
+    );
+  });
+
+  it("removes a filtered folder that agentbrew made", async () => {
+    mkdirSync(join(skillsDirAmp, "debug"));
+    writeFileSync(join(skillsDirAmp, "debug", ".agentbrew-filtered"), "");
+
+    const result = await clean("debug", { type: "skill" });
+
+    expect(result.skillsRemoved).toBe(1);
+    expect(existsSync(join(skillsDirAmp, "debug"))).toBe(false);
+  });
+
   it("keeps the built-in skill folder", async () => {
     createSkillSymlink(skillsDirClaude, "my-skill");
 

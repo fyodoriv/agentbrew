@@ -566,13 +566,12 @@ function mergeAgentfileExcludeAgents(agentfile: Agentfile, state: AgentBrewState
   let changed = false;
   for (const agent of state.agents ?? []) {
     const owners = new Set(agent.excludedByAgentfiles);
-    if (excluded.has(agent.name)) {
-      if (owners.has(owner) || (!agent.detected && !owners.size)) continue;
-      if (agent.detected) excludedAgents.push(agent.name);
-      owners.add(owner);
-    } else if (!owners.delete(owner)) {
-      continue;
-    }
+    if (!agent.detected && !owners.size) continue;
+    const wanted = excluded.has(agent.name);
+    if (wanted === owners.has(owner)) continue;
+    if (agent.detected) excludedAgents.push(agent.name);
+    if (wanted) owners.add(owner);
+    else owners.delete(owner);
     changed = true;
     agent.detected = owners.size === 0;
     if (owners.size) agent.excludedByAgentfiles = [...owners];

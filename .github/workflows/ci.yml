@@ -13,5 +13,5 @@ jobs:
       - name: Measure the unmodified watcher cases
         run: |
           sed -i '/local label=.*want_exit=/a\  local start=$SECONDS
-            /got=\$?$/a\  echo "$label: $((SECONDS - start)) seconds"; if [[ "$label" == "hourly limit (pr)" || "$label" == "head changes inside an individual checks read" ]]; then ((SECONDS - start < 15)) || FAIL=1; fi' hooks/lib/ci-watch-fail-fast.test.sh
+            /BASH_MODE.*got=\$?$/a\  echo "$label: $((SECONDS - start)) seconds"; if [[ "$label" == "hourly limit (pr)" || "$label" == "head changes inside an individual checks read" ]]; then ((SECONDS - start < 15)) || FAIL=1; fi' hooks/lib/ci-watch-fail-fast.test.sh
           bash hooks/lib/ci-watch-fail-fast.test.sh

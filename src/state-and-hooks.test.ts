@@ -87,24 +87,42 @@ it("keeps both exclusion owners when two syncs save the same agent", () => {
   expect(saved?.detected).toBe(false);
 });
 
-it("keeps a saved project MCP server when the global Agentfile is applied elsewhere", () => {
+function withMcpState(check: (project: string, machine: string) => void): void {
   const project = mkdtempSync(join(homedir(), "project-"));
   const machine = mkdtempSync(join(homedir(), "machine-"));
   const previous = replaceStateManager(createStateManager(stateModuleDiskIO));
   try {
     stateModuleDiskIO.write(defaultState());
-    writeFileSync(join(project, "Agentfile.yaml"), "mcp: [{name: example, command: example}]\n");
-    writeFileSync(join(machine, "Agentfile.yaml"), "mcp: []\n");
-    expect(applyAgentfile(project, { quiet: true })?.serversAdded).toEqual(["example"]);
-    expect(stateModuleDiskIO.read()?.mcpServers?.map((server) => server.name)).toEqual(["example"]);
-    const result = applyAgentfile(machine, { quiet: true, authoritative: true });
-    expect(result?.serversRemoved).toEqual([]);
-    expect(stateModuleDiskIO.read()?.mcpServers?.map((server) => server.name)).toEqual(["example"]);
+    check(project, machine);
   } finally {
     replaceStateManager(previous);
     rmSync(project, { recursive: true, force: true });
     rmSync(machine, { recursive: true, force: true });
   }
+}
+
+function applyMcp(folder: string, command?: string, authoritative = false) {
+  const mcp = command ? [{ name: "example", command }] : [];
+  writeFileSync(join(folder, "Agentfile.yaml"), JSON.stringify({ mcp }));
+  return applyAgentfile(folder, { quiet: true, authoritative });
+}
+
+it("keeps a saved project MCP server when the global Agentfile is applied elsewhere", () => {
+  withMcpState((project, machine) => {
+    expect(applyMcp(project, "example")?.serversAdded).toEqual(["example"]);
+    expect(stateModuleDiskIO.read()?.mcpServers?.map((server) => server.name)).toEqual(["example"]);
+    expect(applyMcp(machine, undefined, true)?.serversRemoved).toEqual([]);
+    expect(stateModuleDiskIO.read()?.mcpServers?.map((server) => server.name)).toEqual(["example"]);
+  });
+});
+
+it("removes a server once when the project drops its last declaration", () => {
+  withMcpState((project) => {
+    applyMcp(project, "example");
+    expect(applyMcp(project)?.serversRemoved).toEqual(["example"]);
+    expect(stateModuleDiskIO.read()?.mcpServers).toEqual([]);
+    expect(applyMcp(project)?.serversRemoved).toEqual([]);
+  });
 });
 
 it("keeps separate directory registrations from different Agentfiles", () => {

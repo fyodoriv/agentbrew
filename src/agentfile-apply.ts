@@ -176,12 +176,47 @@ function claimServer(saved: McpServer, incoming: McpServer, file: string): boole
   return true;
 }
 
+/** A project can release its own names. Only a global apply can prune unowned legacy entries. */
+function releaseMcpOwners(
+  servers: McpServer[],
+  state: AgentBrewState,
+  {
+    file,
+    authoritative,
+    release,
+    wanted,
+  }: { file: string; authoritative: boolean; release: boolean; wanted: Set<string> },
+) {
+  const removed: string[] = [];
+  let changed = false;
+  if (!release) return { kept: servers, removed, changed };
+  if (state.memory?.enabled) wanted.add(MEMORY_MANAGED_SERVER_NAME);
+  const kept = servers.filter((server) => {
+    if (wanted.has(server.name) || server.source === "discovered") return true;
+    const owners = agentfileOwners(server);
+    if (!owners && !authoritative) return true;
+    if (owners) {
+      const remaining = owners.filter((owner) => owner !== file && isLiveOwner(owner, dirname(file)));
+      if (remaining.length === owners.length) return true;
+      changed = true;
+      if (remaining.length) {
+        server.declaredBy = remaining;
+        return true;
+      }
+    }
+    removed.push(server.name);
+    return false;
+  });
+  return { kept, removed, changed };
+}
+
 /** Merge MCP servers from Agentfile into state. Returns names added/updated/removed. */
 function mergeAgentfileMcp(
   agentfile: Agentfile,
   state: AgentBrewState,
   authoritative: boolean,
   file: string,
+  release: boolean,
 ): { added: string[]; updated: string[]; removed: string[]; ownersChanged: boolean; declined: string[] } {
   const declinedNames = new Set(state.declinedMcpServers);
   const declined: string[] = [];
@@ -221,28 +256,12 @@ function mergeAgentfileMcp(
     }
   }
 
-  let removed: string[] = [];
-  let finalServers = stateServers;
-  if (authoritative) {
-    const agentfileServerNames = new Set(resolvedServers.map((s) => s.name));
-    const preservedNames = state.memory?.enabled === true ? new Set([MEMORY_MANAGED_SERVER_NAME]) : new Set<string>();
-    // Servers `init` found already configured in an agent (source "discovered")
-    // belong to the person, not to any Agentfile. Dropping them here made the
-    // next MCP sync prune them from ~/.claude.json, ~/.kiro/settings/mcp.json, etc.
-    const unknownNames = unresolvedNames(manifest, resolvedServers);
-    warnKeptUnknown(stateServers.filter((s) => unknownNames.has(s.name)));
-    const isKept = (s: McpServer): boolean =>
-      agentfileServerNames.has(s.name) ||
-      agentfileOwners(s)?.some((owner) => owner !== file && isLiveOwner(owner)) ||
-      unknownNames.has(s.name) ||
-      preservedNames.has(s.name) ||
-      s.source === "discovered";
-    finalServers = stateServers.filter(isKept);
-    removed = stateServers.filter((s) => !isKept(s)).map((s) => s.name);
-  }
-  if (added.length > 0 || removed.length > 0) state.mcpServers = finalServers;
-
-  return { added, updated, removed, ownersChanged, declined };
+  const unknown = unresolvedNames(manifest, resolvedServers);
+  if (authoritative) warnKeptUnknown(stateServers.filter((s) => unknown.has(s.name)));
+  const wanted = new Set([...unknown, ...resolvedServers.map((s) => s.name)]);
+  const result = releaseMcpOwners(stateServers, state, { file, authoritative, release, wanted });
+  if (added.length || result.removed.length) state.mcpServers = result.kept;
+  return { added, updated, removed: result.removed, ownersChanged: ownersChanged || result.changed, declined };
 }
 
 /** Merge sources from Agentfile into state. Returns URLs added. */
@@ -848,7 +867,7 @@ function prepareSelectedAgentfileState(
     }
   }
   const mcp = mcpSelected
-    ? mergeAgentfileMcp(agentfile, state, options?.authoritative ?? false, ownerFile)
+    ? mergeAgentfileMcp(agentfile, state, options?.authoritative ?? false, ownerFile, release)
     : { added: [], updated: [], removed: [], ownersChanged: false, declined: [] };
   if (!quiet) printDeclinedMcp(mcp.declined);
   return {

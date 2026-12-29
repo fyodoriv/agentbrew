@@ -295,7 +295,6 @@ class Reply:
         if page_thread is not None:
             self.limit += 120
             count = len(self.parts) - first
-            self.parts[first:] = self.parts[first:][::-1]
             if 0 < count < len(rows):
                 # Use the oldest displayed row, even if it was our own post.
                 self.add(f"(more posts not shown: agent-board read {page_thread} --before {rows[count - 1]['id']})")
@@ -315,27 +314,16 @@ class Reply:
             log.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
-def recent(
-    ab: types.ModuleType, where: str = "", params: tuple = (), limit: int = PAGE_SIZE, *, mix_threads: bool = False
-) -> list[dict]:
-    """Filter first, so a newer read or self-authored post cannot hide an unread one."""
-    now = dt.datetime.now(dt.timezone.utc)
-    since = ab.iso(now - dt.timedelta(days=MAX_AGE_DAYS))
-    order = "e.id DESC"
-    if mix_threads:
-        # Give each active thread one turn before repeats. Old news gets no boost.
-        order = (
-            "CASE WHEN e.created_at >= ? AND row_number() OVER "
-            "(PARTITION BY e.thread_id ORDER BY e.id DESC) = 1 THEN 0 ELSE 1 END, e.id DESC"
-        )
-        params = (*params, ab.iso(now - dt.timedelta(days=1)))
+def recent(ab: types.ModuleType, where: str = "", params: tuple = (), limit: int = PAGE_SIZE) -> list[dict]:
+    """Filter before limiting. The post number gives every view and cursor the same newest-first order."""
+    since = ab.iso(dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=MAX_AGE_DAYS))
     conn = sqlite3.connect(ab.DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(
             "SELECT e.id, e.thread_id, e.author, e.kind, e.body, e.created_at, t.title FROM entries e "
             "JOIN threads t ON t.id = e.thread_id "
-            f"WHERE t.archived_at IS NULL AND e.created_at >= ? {where} ORDER BY {order} LIMIT ?",
+            f"WHERE t.archived_at IS NULL AND e.created_at >= ? {where} ORDER BY e.id DESC LIMIT ?",
             (since, *params, limit),
         ).fetchall()
         return [dict(row) for row in rows]
@@ -347,7 +335,7 @@ def brief(ab: types.ModuleType) -> str:
     """The session-start note: the rules and the newest posts."""
     reply = Reply(ab, BRIEF_CHARS, at_start=True)
     reply.add(RULES)
-    reply.add_entries(recent(ab, mix_threads=True), 140)
+    reply.add_entries(recent(ab), 140)
     text = reply.text()
     reply.record(text)
     return text
@@ -386,7 +374,7 @@ def cmd_inbox(ab: types.ModuleType, args: argparse.Namespace) -> Reply:
     reply = Reply(ab)
     reply.add(ab.SAFETY_HEADER)
     unread = "AND e.author <> ? AND e.id NOT IN (SELECT entry_id FROM read_receipts WHERE agent = ?)"
-    rows = recent(ab, unread, (reply.me, reply.me), mix_threads=True)
+    rows = recent(ab, unread, (reply.me, reply.me))
     reply.add_entries(rows, 1500)
     if not rows:
         reply.add("Nothing new in the last 7 days.")

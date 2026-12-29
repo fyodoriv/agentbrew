@@ -101,7 +101,7 @@ function isMetadata(key: string, value: string): boolean {
 
 function serverHasSecret(server: McpServer): boolean {
   const { env = {}, ...transport } = server;
-  if (literalSecretFields(transport).length || proseHasSecret(server.command ?? "")) return true;
+  if (literalSecretFields(transport).length || proseHasSecret(server.command ?? "", true)) return true;
   return Object.entries(env).some(
     ([key, value]) =>
       literalSecretFields({ name: server.name, env: { [isMetadata(key, value) ? "value" : key]: value } }).length > 0,
@@ -109,7 +109,7 @@ function serverHasSecret(server: McpServer): boolean {
 }
 
 /** In prose, inspect token shapes, URLs and assignments, not headings or labels. */
-function proseHasSecret(line: string): boolean {
+function proseHasSecret(line: string, settingsOrShell: boolean): boolean {
   const words: string[] = line.match(/[\w-]+/g) ?? [];
   for (const header of line.match(/\b(?:Basic|Bearer)\s+[\w+./-]+=*/g) ?? []) {
     // A lowercase word after "Basic" can be a heading, even when it is long.
@@ -117,6 +117,12 @@ function proseHasSecret(line: string): boolean {
   }
   if (detectSecretsInServers([{ name: "", args: words }]).length) return true;
   if (redactUrlCredentials(line) !== line) return true;
+  if (settingsOrShell) {
+    const dotted = /(?:^|\s)(?:--)?["']?([\w-]+)["']?\s*[:=]\s*([\w-]+\.[\w-]+)(?=$|[\s,;])/g;
+    for (const [, key, value] of line.matchAll(dotted)) {
+      if (literalAssignment(key, value)) return true;
+    }
+  }
   return hasLiteralAssignment(line);
 }
 
@@ -152,7 +158,19 @@ function hasLiteralAssignment(line: string): boolean {
 }
 
 function checkMarkdown(file: string, content: string): void {
-  const index = content.split(/\r?\n/).findIndex(proseHasSecret);
+  let fence: string | undefined;
+  let settingsOrShell = false;
+  const index = content.split(/\r?\n/).findIndex((line) => {
+    const marker = /^\s*(`{3,}|~{3,})\s*(\S*)/.exec(line);
+    if (marker && !fence) {
+      fence = marker[1];
+      settingsOrShell = /^(?:sh|bash|zsh|shell|console|\.?env|dotenv|ini|toml|ya?ml|conf)$/i.test(marker[2]);
+    } else if (fence && marker?.[1].startsWith(fence) && !marker[2]) {
+      fence = undefined;
+      settingsOrShell = false;
+    }
+    return proseHasSecret(line, settingsOrShell || (!fence && /^\s*(?:\$|export|env)\s+/.test(line)));
+  });
   if (index >= 0) throw new Error(`Cannot export a literal secret in ${file}:${index + 1}.`);
 }
 

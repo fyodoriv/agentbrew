@@ -692,6 +692,34 @@ describe("exportConfig", () => {
     }
   });
 
+  it("rejects one-dot credentials in settings and shell lines but keeps code properties", () => {
+    const state = makeState();
+    mockRequireState.mockReturnValue(state);
+    mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));
+    for (const content of [
+      "export api_key=abc.def123",
+      "~~~sh\napi_key=abc.def123\n~~~",
+      "```toml\napi_key = abc.def123\n```",
+      "~~~yaml\napi_key: abc.def123\n~~~",
+    ]) {
+      mockReadFileSync.mockReturnValue(content);
+      expect(buildExportBundle).toThrow("literal secret in shared-rules.md");
+    }
+    const code = [
+      "~~~python",
+      "api_key=abc.def123",
+      "client_secret=settings.OAUTH2_CLIENT_SECRET",
+      "token=self.oauth2_token",
+      "~~~",
+      "api_key=import.meta.env.VITE_S3_KEY",
+      "COOKIE_DOMAIN=app2.example.com",
+    ].join("\n");
+    mockReadFileSync.mockReturnValue(code);
+    expect(buildExportBundle().sharedRules).toBe(code);
+    state.mcpServers![0].command = "env api_key=abc.def123 run";
+    expect(buildExportBundle).toThrow("Cannot export a literal secret");
+  });
+
   it("exports every tracked Markdown document, skill, command and rule", async () => {
     const root = join(import.meta.dirname, "..");
     const files = execFileSync(

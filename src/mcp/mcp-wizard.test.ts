@@ -237,6 +237,13 @@ describe("appendToShellConfig", () => {
     expect(updateLine('export REGION="west LANG=C\n')).toEqual({ saved: false, written: undefined });
   });
 
+  it.each([
+    'export REGION="$(op read "op://P/My Item/token")"\n',
+    "export REGION=${REGION:-us west}\n",
+  ])("leaves %j alone: its value goes on past the match (#3212)", (before) => {
+    expect(updateLine(before)).toEqual({ saved: false, written: undefined });
+  });
+
   it("appends to shell config on success", () => {
     vi.mocked(existsSync).mockReturnValue(false);
     vi.mocked(mkdirSync).mockReturnValue(undefined);

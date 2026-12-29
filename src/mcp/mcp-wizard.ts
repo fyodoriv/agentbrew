@@ -53,6 +53,18 @@ const SH_VALUE = `${SHELL_PIECE}*`;
 const FISH_PIECE = `(?:${SHELL_PIECE}|\\([^()]*\\))`;
 const FISH_VALUE = `[ \t]*${FISH_PIECE}*(?:[ \t]+(?!#)${FISH_PIECE}+)*`;
 
+/** True when the value opens a "$(" or "${" and does not close it: it goes on past the match. */
+function hasOpenSubstitution(value: string): boolean {
+  const open: string[] = [];
+  // Escaped text and single-quoted text without "$" open nothing.
+  for (const [token] of value.matchAll(/\\[\s\S]|'[^'$]*'|\$[({]|[)}]/g)) {
+    if (token === "$(") open.push(")");
+    else if (token === "${") open.push("}");
+    else if (token === open.at(-1)) open.pop();
+  }
+  return open.length > 0;
+}
+
 /**
  * Replace the assignment of one variable and keep the rest of its line.
  * Returns undefined when no line sets it, and null when the end of the old
@@ -67,10 +79,12 @@ function replaceAssignment(
   const match = new RegExp(`^(?:export ${escapedName}=|set -gx ${escapedName} )`, "m").exec(content);
   if (!match) return undefined;
   const value = new RegExp(match[0].startsWith("set") ? FISH_VALUE : SH_VALUE, "y");
-  value.lastIndex = match.index + match[0].length;
+  const start = match.index + match[0].length;
+  value.lastIndex = start;
   value.exec(content);
   const rest = content.slice(value.lastIndex);
   if (rest !== "" && !/^[\s;&|]/.test(rest)) return null;
+  if (hasOpenSubstitution(content.slice(start, value.lastIndex))) return null;
   return {
     updated: content.slice(0, match.index) + exportLine + rest,
     keptRest: /^[ \t]*[^ \t\r\n]/.test(rest),

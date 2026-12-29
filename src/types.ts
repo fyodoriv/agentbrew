@@ -96,15 +96,24 @@ export interface SkillInfo {
   path: string;
 }
 
-export interface McpServer {
-  name: string;
+export interface McpServerSettings {
   command: string;
   args: string[];
   env: Record<string, string>;
-  /** Source of this MCP server. Can be a specific source type or "team:<label>" for team overlay sources. */
-  source: string;
   url?: string;
   headers?: Record<string, string>;
+}
+
+export interface McpServer extends McpServerSettings {
+  name: string;
+  /** Source of this MCP server. Can be a specific source type or "team:<label>" for team overlay sources. */
+  source: string;
+  /** Local Agentfile paths, lowest priority first. Older state has no owners. */
+  declaredBy?: string[];
+  /** Settings of inactive declarations, removed as their owners leave local state. */
+  fallbackSettings?: Record<string, McpServerSettings>;
+  /** Original local definition while a project overrides a personal server. */
+  personalSettings?: McpServerSettings & { source: "discovered" | "user" };
   /** Git URL this server was installed from (for git-installed servers). */
   gitUrl?: string;
   /** Git ref (branch, tag, or commit) pinned at install time. */

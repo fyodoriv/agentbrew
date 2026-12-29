@@ -14,15 +14,15 @@ import {
   validateAgentfileMcp,
 } from "./agentfile.js";
 import { setExclusionOwners } from "./agentfile-exclusions.js";
+import { mergeDeclaredHooks, releaseDeletedAgentfiles } from "./agentfile-hooks.js";
+import { mcpDefinitions, serverSettings, withMcpDefinitions } from "./agentfile-mcp-owners.js";
 import {
   agentfileOwner,
-  hookOwners,
+  agentfileOwners,
   isDeletedAgentfile,
   isLiveOwner,
-  mergeDeclaredHooks,
-  releaseDeletedAgentfiles,
   standardAgentfilePath,
-} from "./agentfile-hooks.js";
+} from "./agentfile-owners.js";
 import { mergeStateSkillDirectories } from "./agentfile-skill-directories.js";
 import { loadCatalog } from "./catalog/types.js";
 import { MEMORY_MANAGED_SERVER_NAME } from "./memory/constants.js";
@@ -37,6 +37,7 @@ import {
   removeInstalledSkillStaging,
 } from "./source-skill-prune.js";
 import { loadState, saveState } from "./state.js";
+import { linkedWorktreeToSkip, linkedWorktreeWarning } from "./sync/linked-worktree.js";
 import { indexOfMarkerAtLineStart } from "./sync/marker-utils.js";
 import {
   hashAgentfileRuleBody,
@@ -44,7 +45,7 @@ import {
   recordMemoryPackOwners,
   ruleHashes,
 } from "./sync/stale-agentfile-artifacts.js";
-import type { AgentBrewState, ManagedHook, McpServer } from "./types.js";
+import type { AgentBrewState, ManagedHook, McpServer, McpServerSettings } from "./types.js";
 import { ICON_SUCCESS } from "./ui/output.js";
 import { expandHome } from "./utils.js";
 
@@ -86,6 +87,8 @@ interface ApplyAgentfileOptions {
   scopeAgentfileContent?: boolean;
   /** Stable logical owner for a generated Agentfile read from a temporary file. */
   agentfileBaseDir?: string;
+  /** Files read to build this sync's merged workspace declaration. */
+  workspaceInputs?: readonly string[];
   dryRun?: boolean;
   stateOverride?: AgentBrewState;
   /** The caller checks `requestedSkills` after sync, so give no unknown-skill warning now. */
@@ -131,7 +134,7 @@ function reportAgentfileInstallRequests(
 }
 
 /** Check if two MCP server definitions differ in command, args, or env. */
-function serverConfigChanged(existing: McpServer, incoming: McpServer): boolean {
+function serverConfigChanged(existing: McpServerSettings, incoming: McpServerSettings): boolean {
   if (existing.command !== incoming.command) return true;
   if (existing.url !== incoming.url) return true;
   if (JSON.stringify(existing.args) !== JSON.stringify(incoming.args)) return true;
@@ -167,12 +170,86 @@ function warnKeptUnknown(servers: McpServer[]): void {
   }
 }
 
+interface McpDeclaration {
+  file: string;
+  covered: Set<string>;
+  workspaceActive: boolean;
+  authoritative: boolean;
+  release: boolean;
+  servers: Map<string, McpServer>;
+  unknown: Set<string>;
+}
+
+/** A global declaration adopts discovered servers. A project borrows personal settings until release. */
+function claimMcpServer(saved: McpServer, authoritative: boolean): McpServer {
+  if (saved.source !== "discovered" && saved.source !== "user") return saved;
+  if (authoritative) return saved.source === "discovered" ? { ...saved, source: "agentfile" } : saved;
+  if (agentfileOwners(saved)) return saved;
+  return { ...saved, source: "agentfile", personalSettings: { ...serverSettings(saved), source: saved.source } };
+}
+
+function remainingMcpOwners(owners: Map<string, McpServerSettings>, folder: string, declaration?: McpDeclaration) {
+  const remaining = new Map(owners);
+  if (declaration?.release !== false) {
+    for (const owner of owners.keys()) {
+      if (declaration?.covered.has(owner) || !isLiveOwner(owner, folder, declaration?.workspaceActive ?? false)) {
+        remaining.delete(owner);
+      }
+    }
+  }
+  return remaining;
+}
+
+/** The last project wins. A global apply refreshes the fallback without overriding a project. */
+function nextServer(saved: McpServer, folder: string, declaration?: McpDeclaration): McpServer | undefined {
+  const incoming = declaration?.servers.get(saved.name);
+  const owners = mcpDefinitions(saved);
+  const remaining = remainingMcpOwners(owners, folder, declaration);
+  if (incoming && declaration) {
+    remaining.delete(declaration.file);
+    const entry = [declaration.file, serverSettings(incoming)] as const;
+    const ordered = declaration.authoritative ? new Map([entry, ...remaining]) : remaining.set(...entry);
+    const claimed = claimMcpServer(saved, declaration.authoritative);
+    if (claimed === saved && JSON.stringify([...owners]) === JSON.stringify([...ordered])) return saved;
+    return withMcpDefinitions(claimed, ordered);
+  }
+  if (saved.source === "discovered" || declaration?.unknown.has(saved.name)) return saved;
+  if (!owners.size) return declaration?.authoritative && declaration.release ? undefined : saved;
+  return remaining.size === owners.size ? saved : withMcpDefinitions(saved, remaining);
+}
+
+function reconcileMcpServers(state: AgentBrewState, folder: string, declaration?: McpDeclaration) {
+  const servers = getStateServers(state);
+  const managedName = state.memory?.enabled ? MEMORY_MANAGED_SERVER_NAME : undefined;
+  const updated: string[] = [];
+  const removed: string[] = [];
+  const kept: McpServer[] = [];
+  const existing = new Set(servers.map((server) => server.name));
+  for (const server of servers) {
+    const next = server.name === managedName ? server : nextServer(server, folder, declaration);
+    if (!next) {
+      removed.push(server.name);
+      continue;
+    }
+    if (next !== server && serverConfigChanged(server, next)) updated.push(server.name);
+    kept.push(next);
+  }
+  const additions = declaration ? [...declaration.servers.values()].filter((s) => !existing.has(s.name)) : [];
+  if (declaration) kept.push(...additions.map((s) => ({ ...s, declaredBy: [declaration.file] })));
+  const changed = kept.length !== servers.length || kept.some((server, index) => server !== servers[index]);
+  if (changed) state.mcpServers = kept;
+  return { added: additions.map((s) => s.name), updated, removed, changed };
+}
+
 /** Merge MCP servers from Agentfile into state. Returns names added/updated/removed. */
 function mergeAgentfileMcp(
   agentfile: Agentfile,
   state: AgentBrewState,
-  authoritative: boolean,
-): { added: string[]; updated: string[]; removed: string[]; adopted: string[]; declined: string[] } {
+  file: string,
+  options: ApplyAgentfileOptions = {},
+) {
+  const authoritative = options.authoritative ?? false;
+  const release = options.pruneOwnedDirs !== false && !(options.workspaceInputs && !authoritative);
   const declinedNames = new Set(state.declinedMcpServers);
   const declined: string[] = [];
   // After resolution the shorthand and a custom definition share a name.
@@ -187,56 +264,13 @@ function mergeAgentfileMcp(
     declined.push(server.name);
     return false;
   });
-  // getStateServers returns a copy. Mutate this one working list and assign it
-  // back once, so additions and prunes in the same apply both survive.
-  const stateServers = getStateServers(state);
-  const existingByName = new Map(stateServers.map((s) => [s.name, s]));
-  const added: string[] = [];
-  const updated: string[] = [];
-  const adopted: string[] = [];
-
-  for (const server of resolvedServers) {
-    const existing = existingByName.get(server.name);
-    // An Agentfile that lists a discovered server takes it over, so removing
-    // it from the Agentfile later prunes it like any other Agentfile server.
-    if (existing?.source === "discovered" && server.source !== "discovered") {
-      existing.source = server.source;
-      adopted.push(server.name);
-    }
-    if (!existing) {
-      stateServers.push(server);
-      added.push(server.name);
-    } else if (serverConfigChanged(existing, server)) {
-      existing.command = server.command;
-      existing.args = server.args;
-      existing.env = server.env;
-      existing.url = server.url;
-      existing.headers = server.headers;
-      updated.push(server.name);
-    }
-  }
-
-  let removed: string[] = [];
-  let finalServers = stateServers;
-  if (authoritative) {
-    const agentfileServerNames = new Set(resolvedServers.map((s) => s.name));
-    const preservedNames = state.memory?.enabled === true ? new Set([MEMORY_MANAGED_SERVER_NAME]) : new Set<string>();
-    // Servers `init` found already configured in an agent (source "discovered")
-    // belong to the person, not to any Agentfile. Dropping them here made the
-    // next MCP sync prune them from ~/.claude.json, ~/.kiro/settings/mcp.json, etc.
-    const unknownNames = unresolvedNames(manifest, resolvedServers);
-    warnKeptUnknown(stateServers.filter((s) => unknownNames.has(s.name)));
-    const isKept = (s: McpServer): boolean =>
-      agentfileServerNames.has(s.name) ||
-      unknownNames.has(s.name) ||
-      preservedNames.has(s.name) ||
-      s.source === "discovered";
-    finalServers = stateServers.filter(isKept);
-    removed = stateServers.filter((s) => !isKept(s)).map((s) => s.name);
-  }
-  if (added.length > 0 || removed.length > 0) state.mcpServers = finalServers;
-
-  return { added, updated, removed, adopted, declined };
+  const unknown = unresolvedNames(manifest, resolvedServers);
+  if (authoritative) warnKeptUnknown(getStateServers(state).filter((s) => unknown.has(s.name)));
+  const servers = new Map(resolvedServers.map((server) => [server.name, server]));
+  const covered = new Set([file, ...(options.workspaceInputs ?? []).map(agentfileOwner)]);
+  const workspaceActive = !authoritative || !!options.workspaceInputs || !!agentfile.workspaceRoots?.length;
+  const declaration = { file, covered, workspaceActive, authoritative, release, servers, unknown };
+  return { ...reconcileMcpServers(state, dirname(file), declaration), declined };
 }
 
 /** Merge sources from Agentfile into state. Returns URLs added. */
@@ -684,13 +718,18 @@ function mergeAgentfileHooks(
   return true;
 }
 
-/** The file that owns the applied hooks. */
-function hookOwnerFile(directoryOrPath: string, options: ApplyAgentfileOptions | undefined): string {
+/** The file that owns the applied declarations. */
+function appliedOwnerFile(directoryOrPath: string, options: ApplyAgentfileOptions | undefined): string {
   const isFile = directoryOrPath.endsWith(".yaml") || directoryOrPath.endsWith(".yml");
   if (!isFile) return standardAgentfilePath(directoryOrPath);
   // A workspace `--only` run reads a temporary copy: name it as the full sync names the merged file.
   const base = options?.agentfileBaseDir;
   return agentfileOwner(base ? join(base, basename(directoryOrPath)) : directoryOrPath);
+}
+
+function releaseDeletedMcpOwners(state: AgentBrewState, directory: string, options?: ApplyAgentfileOptions): boolean {
+  if (!state.mcpServers?.length || !preparesAgentfileContent(options, "mcp")) return false;
+  return reconcileMcpServers(state, directory).changed;
 }
 
 /** Exclusions apply to every sync module, even when hooks are outside the selection. */
@@ -699,7 +738,7 @@ function releaseDeletedOwners(directory: string, options: ApplyAgentfileOptions 
   const state = options?.stateOverride ?? loadState();
   if (!state) return;
   const deleted = (owner: string) => isDeletedAgentfile(owner, directory);
-  let changed = false;
+  let changed = releaseDeletedMcpOwners(state, directory, options);
   for (const agent of state.agents ?? []) {
     const owners = agent.excludedByAgentfiles ?? [];
     const remaining = owners.filter((owner) => isLiveOwner(owner, directory));
@@ -709,7 +748,7 @@ function releaseDeletedOwners(directory: string, options: ApplyAgentfileOptions 
   }
   if (
     preparesAgentfileContent(options ?? {}, "hooks") &&
-    state.hooks?.some((hook) => hookOwners(hook)?.some(deleted))
+    state.hooks?.some((hook) => agentfileOwners(hook)?.some(deleted))
   ) {
     state.hooks = releaseDeletedAgentfiles(state.hooks, directory);
     changed = true;
@@ -831,24 +870,26 @@ function prepareSelectedAgentfileState(
   agentfile: Agentfile,
   state: AgentBrewState,
   options: ApplyAgentfileOptions | undefined,
-  hookFile: string,
+  ownerFile: string,
 ) {
   const quiet = options?.quiet ?? false;
   const release = options?.pruneOwnedDirs !== false;
-  const mcpSelected = preparesAgentfileContent(options, "mcp");
+  const main = options?.authoritative ? undefined : linkedWorktreeToSkip(dirname(ownerFile), () => state);
+  const mcpSelected = preparesAgentfileContent(options, "mcp") && !main;
+  if (main && !quiet) console.log(chalk.yellow(`  ${linkedWorktreeWarning(main)}`));
   if (mcpSelected && !quiet) {
     for (const warning of validateAgentfileMcp(agentfile)) {
       console.warn(chalk.yellow(`  ⚠ ${warning.message}`));
     }
   }
   const mcp = mcpSelected
-    ? mergeAgentfileMcp(agentfile, state, options?.authoritative ?? false)
-    : { added: [], updated: [], removed: [], adopted: [], declined: [] };
+    ? mergeAgentfileMcp(agentfile, state, ownerFile, options)
+    : { added: [], updated: [], removed: [], changed: false, declined: [] };
   if (!quiet) printDeclinedMcp(mcp.declined);
   return {
     mcp,
     hooksUpdated:
-      preparesAgentfileContent(options, "hooks") && mergeAgentfileHooks(agentfile, state, hookFile, release),
+      preparesAgentfileContent(options, "hooks") && mergeAgentfileHooks(agentfile, state, ownerFile, release),
     defaultModelUpdated: preparesAgentfileContent(options, "models") && mergeAgentfileDefaultModel(agentfile, state),
   };
 }
@@ -914,7 +955,7 @@ export function applyAgentfile(
   const { agentfile, baseDir } = loaded;
   const state = options?.stateOverride ?? (dryRun ? cloneStateForDryRun(loaded.state) : loaded.state);
 
-  const owner = hookOwnerFile(directoryOrPath, options);
+  const owner = appliedOwnerFile(directoryOrPath, options);
   const { mcp, hooksUpdated, defaultModelUpdated } = prepareSelectedAgentfileState(agentfile, state, options, owner);
   const sourcesAdded = preparesAgentfileContent(options, "skills")
     ? mergeAgentfileSources(agentfile, state, authoritative, baseDir)
@@ -955,11 +996,8 @@ export function applyAgentfile(
   };
 
   const stateChanged =
-    mcp.added.length > 0 ||
+    mcp.changed ||
     workStepsChanged ||
-    mcp.updated.length > 0 ||
-    mcp.removed.length > 0 ||
-    mcp.adopted.length > 0 ||
     sourcesAdded.length > 0 ||
     commandDirs.changed ||
     skillDirsChanged ||

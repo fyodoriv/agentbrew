@@ -59,17 +59,27 @@ interface ImportResult {
   commandsSkipped: string[];
 }
 
+/**
+ * Read one file of the bundle. A file that is gone is left out. Any other failure
+ * stops the export, so an incomplete bundle never replaces a good one.
+ */
+function readForExport(path: string): string | undefined {
+  try {
+    return readFileSync(path, "utf-8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw new Error(
+      `Cannot read ${path}: ${errorMessage(error)}. Nothing was exported; a previous export is unchanged.`,
+    );
+  }
+}
+
 /** Read shared rules content, or undefined if not present. */
 function readSharedRulesForExport(): string | undefined {
   const sharedRulesPath = getSharedRulesPath();
   if (!existsSync(sharedRulesPath)) return undefined;
-  try {
-    const content = readFileSync(sharedRulesPath, "utf-8");
-    return content.trim() ? content : undefined;
-  } catch (e) {
-    logSkipped("portable/readSharedRulesForExport", e);
-    return undefined;
-  }
+  const content = readForExport(sharedRulesPath);
+  return content?.trim() ? content : undefined;
 }
 
 /** Read command files from the commands directory, or undefined if none. */
@@ -80,12 +90,8 @@ function readCommandsForExport(): Record<string, string> | undefined {
   if (files.length === 0) return undefined;
   const commands: Record<string, string> = {};
   for (const file of files) {
-    try {
-      commands[basename(file, ".md")] = readFileSync(join(commandsDir, file), "utf-8");
-    } catch (e) {
-      logSkipped("portable/basename", e);
-      // Skip files that can't be read (deleted mid-export, permission issues).
-    }
+    const content = readForExport(join(commandsDir, file));
+    if (content !== undefined) commands[basename(file, ".md")] = content;
   }
   return commands;
 }

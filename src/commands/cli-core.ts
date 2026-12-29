@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import chalk from "chalk";
 import type { Command } from "commander";
@@ -52,13 +53,28 @@ export function registerCoreCommands(program: Command): void {
     .option("--from-state", "Generate an Agentfile from current state (like brew bundle dump)")
     .action(async (options: { force?: boolean; skipInstall?: boolean; skipSync?: boolean; fromState?: boolean }) => {
       if (options.fromState) {
-        const { generateAgentfile, writeAgentfile } = await import("../agentfile.js");
+        const { findAgentfilePath, generateAgentfile, writeAgentfile } = await import("../agentfile.js");
         const { withAgentfileLock } = await import("../agentfile-edit.js");
         // Read the state under the lock, so an install at the same moment is not written over.
-        const path = withAgentfileLock(() => {
+        const { path, kept } = withAgentfileLock((): { path?: string; kept?: string } => {
+          // A project's Agentfile is hand-written work. Only an equal one passes.
+          // Compare before the real generation, which can save the state.
+          const existing = findAgentfilePath(process.cwd());
+          if (existing) {
+            const preview = generateAgentfile({ readOnly: true });
+            if (preview && preview !== readFileSync(existing, "utf-8")) return { kept: existing };
+          }
           const content = generateAgentfile();
-          return content ? writeAgentfile(process.cwd(), content) : undefined;
+          if (!content) return {};
+          return { path: existing ?? writeAgentfile(process.cwd(), content) };
         });
+        if (kept) {
+          console.error(
+            `${kept} already exists. Nothing was changed. Move it aside, then run \`agentbrew init --from-state\` again.`,
+          );
+          process.exitCode = 1;
+          return;
+        }
         if (!path) {
           console.log(chalk.yellow("No state to export. Run `agentbrew init` first."));
           process.exitCode = 1;

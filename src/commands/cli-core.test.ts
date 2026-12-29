@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../agentfile.js", () => ({
   agentfileMergeKeys: vi.fn(() => ["mcp", "skills"]),
+  findAgentfilePath: vi.fn(),
   generateAgentfile: vi.fn(),
   writeAgentfile: vi.fn(() => "/fake/Agentfile.yaml"),
   writeMergedAgentfile: vi.fn(() => "/fake/merged/Agentfile.yaml"),

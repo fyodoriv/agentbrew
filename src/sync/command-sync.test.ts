@@ -757,6 +757,21 @@ describe("addCommand", () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it("keeps an existing command with other content (#3212)", async () => {
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockImplementation((path) => (String(path).startsWith("/path/to/") ? "new\n" : "handwritten\n"));
+    mockWriteFileSync.mockClear();
+    vi.mocked(console.log).mockClear();
+
+    await addCommand("/path/to/review.md");
+
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Command added"));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("review.md already exists. Kept your command"));
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+  });
+
   it("copies file to commands directory", async () => {
     mockExistsSync.mockReturnValue(true);
     mockReadFileSync.mockReturnValue("---\ndescription: My command\n---\n# Test\n");

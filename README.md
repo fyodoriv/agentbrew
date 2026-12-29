@@ -295,7 +295,7 @@ If a catalog install reports that setup is missing, it exits with status 1. Run 
 
 - `import --from <agent>` cannot find or read that agent's config. It does not sync.
 - The sync after `init` or `install` fails. The run says `Sync incomplete` and names the error.
-- `mcp setup` cannot save a variable. The value lasts for that session only. Check write permissions and retry.
+- `mcp setup` cannot save a variable. The value lasts for that session only. Fix the reason it prints, then retry.
 - `sync` or `sync --dry-run` cannot parse an agent's model settings file. The error names the file and line.
 
 A first `sync` on a new machine installs the recommended set. `--no-recommended` skips it.
@@ -303,6 +303,8 @@ A first `sync` on a new machine installs the recommended set. `--no-recommended`
 The first `agentbrew rules init` can seed shared rules from an existing agent’s rules file. Review `~/.config/agentbrew/shared-rules.md` before you deploy it to other agents.
 
 **A removed skill leaves your global Agentfile.** `agentbrew remove <skill>` also takes the name off the `skills:` list. A skill that ships with agentbrew keeps its folder: the command adds it to `skillsOff:` there, and deleting that line turns it on again. For other skills, a skill folder or `recommended: true` can still provide the skill. The command then says so. To keep the skill off, add it under `skillsOff:`.
+
+**Your own files stay.** `remove` keeps a same-named skill folder that agentbrew did not make, and names it. `commands add` keeps an existing command with other content. `mcp setup` replaces only the one variable on a shell line. It changes nothing if it cannot tell where the old value ends.
 
 **A removed source stays removed.** `agentbrew remove <source>` also takes the address out of `sources:` in your global Agentfile, so the sync that follows does not add it again.
 
@@ -466,7 +468,7 @@ aiderReadSkills: [handoff]       # skills aider reads from ~/.aider.conf.yml (se
 When the `rules:` of an Agentfile in another folder changed since its last apply, `sync` prints one warning that tells you where to apply it, and writes nothing for it.
 
 ```bash
-agentbrew init --from-state              # generate an Agentfile from the current setup
+agentbrew init --from-state              # generate an Agentfile from the current setup; keeps an existing one
 agentbrew agentfile merge base.yaml overlay.yaml --output ~/.config/agentbrew/Agentfile.yaml
 ```
 
@@ -995,7 +997,7 @@ agentbrew sync
 
 Linked setup: `(cd ~/.config/agentbrew/team && git pull) && agentbrew sync`. Check with `agentbrew status --ci` (exit 1 on drift).
 
-To share without git, run `agentbrew export -o my-setup.yaml`. Export refuses detected literal secrets. Use `${VAR}` references and review the [bundle](docs/user-stories/19-export-import.md) before sharing it. Your teammate runs `agentbrew import --bundle my-setup.yaml`.
+To share without git, run `agentbrew export -o my-setup.yaml`. Export refuses detected literal secrets. It also stops, and keeps the previous file, when it cannot read your shared rules or a command. Use `${VAR}` references and review the [bundle](docs/user-stories/19-export-import.md) before sharing it. Your teammate runs `agentbrew import --bundle my-setup.yaml`.
 
 ## Company plugins
 

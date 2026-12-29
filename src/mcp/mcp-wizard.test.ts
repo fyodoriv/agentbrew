@@ -143,7 +143,7 @@ describe("setupServerEnvVars when the shell file cannot be written", () => {
       await expect(setupServerEnvVars(makeServer())).resolves.toBe(true);
       const printed = vi.mocked(console.log).mock.calls.flat().join("\n");
       expect(printed).toContain("0 of 1 var(s) saved");
-      expect(printed).toContain("Check write permissions and retry.");
+      expect(printed).toContain("Fix the reason above, then retry.");
       expect(printed).not.toContain("✓ 1 var(s) saved");
       expect(printed).not.toContain("test-server configured.");
       expect(process.exitCode).toBe(1);
@@ -229,6 +229,48 @@ describe("appendToShellConfig", () => {
 
     const writtenContent = vi.mocked(writeFileAtomicSync).mock.calls[0]?.[1] as string;
     expect(writtenContent).toBe('export K="ab\\$&cd"\n');
+  });
+
+  function updateLine(content: string, value = "east"): { saved: boolean; written?: string } {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.mocked(existsSync).mockReturnValue(true);
+    vi.mocked(readFileSync).mockReturnValue(content);
+    vi.mocked(writeFileAtomicSync).mockReset();
+    const saved = appendToShellConfig("REGION", value);
+    return { saved, written: vi.mocked(writeFileAtomicSync).mock.calls[0]?.[1] as string | undefined };
+  }
+
+  it.each([
+    ["export REGION=west LANG=C\n", 'export REGION="east" LANG=C\n'],
+    ['export REGION="us west" # home\n', 'export REGION="east" # home\n'],
+    ["export REGION='west'; export LANG=C\n", 'export REGION="east"; export LANG=C\n'],
+    ["export REGION=$(pass show region) LANG=C\n", 'export REGION="east" LANG=C\n'],
+    ["export REGION=\nexport LANG=C\n", 'export REGION="east"\nexport LANG=C\n'],
+    ['export REGION="a"$(cmd)\n', 'export REGION="east"\n'],
+    ["set -gx REGION us west; set -gx LANG C\n", 'export REGION="east"; set -gx LANG C\n'],
+  ])("replaces one assignment and keeps the rest of %j (#3212)", (before, after) => {
+    vi.stubEnv("SHELL", "/bin/zsh");
+
+    expect(updateLine(before)).toEqual({ saved: true, written: after });
+    vi.unstubAllEnvs();
+  });
+
+  it("leaves a line alone when it cannot tell where the value ends (#3212)", () => {
+    expect(updateLine('export REGION="west LANG=C\n')).toEqual({ saved: false, written: undefined });
+  });
+
+  it.each([
+    'export REGION="$(op read "op://P/My Item/token")"\n',
+    "export REGION=${REGION:-us west}\n",
+    'export REGION=$(printf "1) west")\n',
+    'set -gx REGION (printf "1); west")\n',
+    "export REGION=$(case $HOST in prod) echo west;; *) echo east;; esac)\n",
+    "export REGION=$(a $(b))\n",
+    "export REGION=$'O\\'Brien West'\n",
+    "set -gx REGION 'a\\' ; b'\n",
+  ])("leaves %j alone: the end of its value is not clear (#3212)", (before) => {
+    expect(updateLine(before)).toEqual({ saved: false, written: undefined });
   });
 
   it("appends to shell config on success", () => {

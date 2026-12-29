@@ -14,30 +14,23 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: f6c5211edc266b1b660d11e98c2b75ac78cbfd08
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version
       - run: npm ci
-      - name: Confirm the baseline failures
+      - name: Confirm both regressions on main after PR 3172
         run: |
-          git restore --source=59ccd9f31ad6dfd28e7b9d9e2328a2f72611d481 -- src/portable.ts src/cli.ts
+          git restore --source=90b5a4075e779ee84df68c774bad208172b6d46b -- src/mcp/adapters.ts src/mcp/mcp.ts src/sync/mcp-sync.ts src/types.ts
           result="$RUNNER_TEMP/red.json"
-          if npx vitest run src/portable.test.ts src/cli-sync-build-health.test.ts -t 'one-dot credentials|lists known modules' --reporter=json --outputFile="$result"; then
+          if npx vitest run src/sync/mcp-removal-matrix.test.ts -t 'keeps a Codex timeout|keeps Goose comments' --reporter=json --outputFile="$result"; then
             exit 1
           fi
-          jq -e '[.testResults[].assertionResults[] | select(.status=="failed") | .title] | sort | length==2 and any(startswith("rejects one-dot")) and any(startswith("lists known modules"))' "$result"
-      - name: Confirm the pull diagnostic and workspace failures before PR 3194
-        run: |
-          git restore --source=4861c07af999e5ec56e15c8ccdf36deb6263ae5a -- src/sync/pull-source-caches.ts src/cli.ts
-          result="$RUNNER_TEMP/earlier.json"
-          if npx vitest run src/sync/pull-source-caches.test.ts src/cli-sync-build-health.test.ts -t 'refusal despite an earlier error|a failed workspace' --reporter=json --outputFile="$result"; then
-            exit 1
-          fi
-          jq -e '[.testResults[].assertionResults[] | select(.status=="failed") | .title] | length==2 and any(contains("Agentfile")) and any(startswith("a failed workspace"))' "$result"
-      - name: Check the repairs and pull diagnostic
+          jq -e '[.testResults[].assertionResults[] | select(.status=="failed") | .title] | length==2 and any(startswith("keeps a Codex timeout")) and any(startswith("keeps Goose comments"))' "$result"
+      - name: Check all five review points on the draft head
         if: success() || failure()
         run: |
-          git restore --source=HEAD -- src/portable.ts src/cli.ts src/sync/pull-source-caches.ts
-          npx vitest run src/portable.test.ts src/cli-sync-build-health.test.ts src/sync/pull-source-caches.test.ts --reporter=verbose
+          git restore --source=HEAD -- src/mcp/adapters.ts src/mcp/mcp.ts src/sync/mcp-sync.ts src/types.ts
+          npx vitest run src/sync/mcp-removal-matrix.test.ts src/mcp/adapters.test.ts src/portable.test.ts src/cli-sync-build-health.test.ts src/sync/pull-source-caches.test.ts --reporter=verbose

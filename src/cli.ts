@@ -229,6 +229,7 @@ function configureProgramRoot(program: Command): void {
 }
 
 interface SyncCommandOptions {
+  workspaceInputs?: readonly string[];
   dryRun?: boolean;
   prune?: boolean;
   sequential?: boolean;
@@ -359,6 +360,7 @@ async function runPreparedSync(options: SyncCommandOptions, agentfileBaseDir?: s
     dryRun: options.dryRun,
     agentfilePath: options.agentfile,
     ...(agentfileBaseDir && { agentfileBaseDir }),
+    workspaceInputs: options.workspaceInputs,
     authoritative: options.prune !== false,
     ...(syncModules && { syncModules }),
     ...(requestedSkills?.length && { requestedSkills }),
@@ -378,9 +380,11 @@ async function handleSyncWorkspaces(
   outputPath?: () => string,
 ): Promise<string | undefined> {
   const workspace = await import("./core/workspaces.js");
-  const merged = workspace.prepareWorkspaceAgentfile(options, outputPath);
+  const inputs: string[] = [];
+  const merged = workspace.prepareWorkspaceAgentfile(options, outputPath, inputs);
   if (!merged) return undefined;
   options.agentfile = merged;
+  options.workspaceInputs = inputs;
   return outputPath ? dirname(workspace.workspaceAgentfilePath()) : undefined;
 }
 
@@ -429,6 +433,7 @@ async function applyAgentfileBeforePull(options: SyncCommandOptions): Promise<Ap
       quiet: true,
       authoritative: options.prune !== false,
       includeSkillInstallReport: false,
+      ...(options.workspaceInputs && { workspaceInputs: options.workspaceInputs }),
       dryRun: options.dryRun,
       ...(options.only ? { syncModules: options.only.split(",").map((name) => name.trim().toLowerCase()) } : {}),
     });
@@ -527,6 +532,7 @@ async function handleSyncAgentfile(
     authoritative: options.prune !== false,
     ...(syncModules && { syncModules }),
     ...(agentfileBaseDir && { agentfileBaseDir }),
+    ...(options.workspaceInputs && { workspaceInputs: options.workspaceInputs }),
   });
 }
 

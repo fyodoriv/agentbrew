@@ -41,6 +41,7 @@ interface SyncRunnerOptions {
   dryRun?: boolean;
   agentfilePath?: string;
   agentfileBaseDir?: string;
+  workspaceInputs?: readonly string[];
   /** False when `--no-prune` is set, including previews. */
   authoritative?: boolean;
   syncModules?: readonly string[];
@@ -194,6 +195,7 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
         dryRun,
         stateOverride: virtualState,
         agentfileBaseDir: options.agentfileBaseDir,
+        workspaceInputs: options.workspaceInputs,
         ...selection,
       });
     } catch (e) {

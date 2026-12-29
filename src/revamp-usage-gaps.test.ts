@@ -188,7 +188,7 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     put(join(home, ".local/state/dotfiles/heavy-run-waits.log"), `${now} waited=10\n`.repeat(2000));
     put(
       join(home, ".config/agentbrew/scripts/agent-perf.mjs"),
-      "console.log(JSON.stringify({sleepLoops:{groups:[]},toolMs:400*3600000,blocked:100,attempts:30000}))\n",
+      "console.log(JSON.stringify({sleepLoops:{groups:[]},toolMs:400*3600000,blocked:100,attempts:30000,unknown:0}))\n",
     );
     put(hookLog, allow(15) + allow(0));
     const rollout = join(root, "rollout-all.jsonl");
@@ -883,6 +883,17 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     }
   });
 
+  it("keeps G15 open when the refusals were not checked against the viewer (#3163)", () => {
+    const script = join(home, ".config/agentbrew/scripts/agent-perf.mjs");
+    const before = readFileSync(script, "utf-8");
+    try {
+      writeFileSync(script, before.replace("unknown:0", "unknown:null"));
+      expect(run(root, home, bin).rows.get("G15")?.[5]).toBe("not readable");
+    } finally {
+      writeFileSync(script, before);
+    }
+  });
+
   it("keeps G07 open for a record with no score", () => {
     const record = join(home, ".cache/agentbrew/skill-eval/a.json");
     writeFileSync(record, skillRecord(null));
@@ -987,5 +998,42 @@ fi\n`,
     expect(result.status).toBe(0);
     expect(result.rows.size).toBe(26);
     expect(result.total).toBe(26);
+  });
+});
+
+describe("G01 reads the queue log in local time (#3163)", () => {
+  const command = table.find((line) => line.startsWith("G01\t"))?.split("\t")[5] ?? "";
+  const MINUTE = 60_000;
+  const DAY = 86_400_000;
+  const dayOfYear = (ms: number) => Math.floor((ms - Date.UTC(new Date(ms).getUTCFullYear(), 0, 0)) / DAY);
+  // heavy-run stamps each line with local time and no offset.
+  const stamp = (ms: number, offsetHours: number) => new Date(ms + offsetHours * 3_600_000).toISOString().slice(0, 19);
+
+  function read(tz: string, lines: string[]) {
+    const home = mkdtempSync(join(scratch, "g01-"));
+    put(join(home, ".local/state/dotfiles/heavy-run-waits.log"), lines.join("\n") + "\n");
+    const bin = toolBin(home, {});
+    return spawnSync("bash", ["-c", `set -o pipefail; ${command}`], {
+      encoding: "utf-8",
+      env: { HOME: home, PATH: [bin, "/usr/bin", "/bin"].join(delimiter), TZ: tz },
+    }).stdout.trim();
+  }
+
+  it.each([
+    ["west of UTC", "STD10", -10],
+    ["east of UTC", "STD-10", 10],
+  ])("holds each start of the last 14 days, %s", (_name, tz, offset) => {
+    const cut = Date.now() - 14 * DAY;
+    const lines = [`${stamp(cut - 30 * MINUTE, offset)} waited=900`, `${stamp(cut + 30 * MINUTE, offset)} waited=7`];
+    expect(read(tz, lines)).toBe("7 1");
+  });
+
+  it("uses the offset at the cut when daylight saving began inside the window", () => {
+    const now = Date.now();
+    const cut = now - 14 * DAY;
+    // Summer time, one hour ahead, from 7 days ago to 100 days from now.
+    const tz = `STD0DST,${dayOfYear(now - 7 * DAY) % 365},${dayOfYear(now + 100 * DAY) % 365}`;
+    const lines = [`${stamp(cut - 30 * MINUTE, 0)} waited=900`, `${stamp(cut + 30 * MINUTE, 0)} waited=7`];
+    expect(read(tz, lines)).toBe("7 1");
   });
 });

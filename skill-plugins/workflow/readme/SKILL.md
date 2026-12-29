@@ -1,9 +1,7 @@
 ---
 name: readme
 description: >
-  Write or fix README.md for developers. Use for "update the README", "fix the readme",
-  "make the README readable" or when adding features or setup steps. Don't use for
-  AGENTS.md or docs/ pages (companion-docs-sync) or a new repo from scratch (new-project).
+  Write or update README.md when features or setup change. Don't use for AGENTS.md, docs pages or a new repo (new-project).
 ---
 
 # README

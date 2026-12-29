@@ -1,10 +1,7 @@
 ---
 name: failure-modes
 description: >
-  Write a tested failure-mode table before shipping I/O, unattended jobs, network, LLM or
-  CLI calls, state, retries or fallbacks. Cover blast radius, escape hatch and proof per
-  fault. Don't use for pure functions, docs, one-line fixes or live failures
-  (systematic-debugging).
+  Test failure modes before shipping I/O, state, jobs, retries or fallbacks. Don't use for pure functions, docs or live debugging.
 ---
 
 # Failure modes

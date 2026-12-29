@@ -1,9 +1,7 @@
 ---
 name: sweep
 description: >
-  Parallel-safe codebase sweep for easy improvements. Stage findings in TASKS-AUDIT.md and
-  file tasks at session end. Use for "sweep", "find work", "audit", "full sweep" or "what
-  needs fixing". Don't use for implementing fixes or reviewing a specific PR.
+  Scan a codebase to find work and file tasks during parallel sweeps. Don't use to implement fixes or review a PR.
 argument-hint: "[focus: stability | testing | docs | deps | dx | perf | vision | all]"
 triggers:
   - user

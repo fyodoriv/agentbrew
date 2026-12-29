@@ -832,6 +832,24 @@ agentbrew status --ci          # exit 1 on drift (CI-friendly)
 agentbrew status --ci --ignore-session-env  # for health checks run by an agent
 ```
 
+When installed skill descriptions exceed the estimated list budget,
+`agentbrew status` and `--verbose` show the character total, limit and
+largest sources. `--json` includes `skillDescriptionBudget` with
+`characters`, `limit` and `topSources` even when the descriptions fit.
+Status counts the selected, enabled skills in the sync inventory once per
+name. It excludes names and paths, so a list can still overflow.
+
+Limits checked on 2026-12-29:
+
+- [Claude Code](https://code.claude.com/docs/en/skills#skill-descriptions-are-cut-short)
+  uses 1% of model context by default. Status honors a positive
+  `SLASH_COMMAND_TOOL_CHAR_BUDGET` character override.
+- [Codex](https://learn.chatgpt.com/docs/build-skills#context-budget-for-the-initial-skill-list)
+  uses 2% of known context or 8,000 characters when unknown. Status uses
+  that fallback without an override because it has no live model context.
+  Codex can omit descriptions entirely. The separate 12,000-character
+  [agentbrew sync policy](src/sync/codex-skill-budget.ts) reserves room for paths and headings.
+
 If a command in the agentbrew commands folder differs from its winning source
 and sync cannot overwrite it, `agentbrew status --fix` names the copy and says
 it needs a merge. Back it up and preserve useful edits in the source or a

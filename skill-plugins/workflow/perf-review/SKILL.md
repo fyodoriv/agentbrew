@@ -1,9 +1,7 @@
 ---
 name: perf-review
 description: >
-  Find slow recurring agent steps and file speedup tasks. Use for a perf-task-review "Time
-  review", long task closeout, /tooling-checkup, "what took longest" or "what can we speed
-  up". Don't use for token or cost questions alone or context size (context-budget).
+  Find slow agent steps at task closeout, a Time review or /tooling-checkup. Don't use for costs or context size alone (context-budget).
 ---
 
 # Perf review

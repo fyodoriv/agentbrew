@@ -841,7 +841,9 @@ installing the skill (`agentbrew install run-goal`) is the only opt-in step.
 New to goals? The skill opens with a "Quick start" (see
 `skill-plugins/workflow/run-goal/SKILL.md`).
 The reminder stays below 1,000 bytes and refers to the configured run-goal
-judge rules. It names the contract and retro files and includes the skill
+judge rules. It gives the default minimum of 8 and the default slack of one
+point for one judge when at least three vote. Overrides still apply.
+It names the contract and retro files and includes the skill
 source for normal UUID sessions. IDs over 100 characters appear as
 `<session_id>` and do not create session files.
 Try the retro update first. If the write fails,

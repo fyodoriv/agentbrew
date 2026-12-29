@@ -63,7 +63,7 @@ describe("S29 skill descriptions", () => {
 
   it.each(routes)("keeps the trigger and exclusion for %s", (name, trigger, exclusion) => {
     const [when, avoid] = description(name).split(/don't use/i);
-    expect(when).toContain(trigger);
+    expect(when.slice(0, 100)).toContain(trigger);
     expect(avoid).toContain(exclusion);
   });
 

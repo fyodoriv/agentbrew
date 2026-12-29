@@ -6,7 +6,8 @@ copy the rule. Copies drift, and drifted copies become conflicts.
 Sync strips the framing bars from labels such as `── Goals ──` in deployed
 rules. The source keeps its formatting.
 
-Keep built-in skill descriptions within 300 characters. Put triggers and
+Keep built-in skill descriptions within 250 characters. State the action
+and when to use it in the first 100 characters. Put triggers and
 exclusions in the description and the procedure in the skill body.
 
 ## Where each kind of rule lives

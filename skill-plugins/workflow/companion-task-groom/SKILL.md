@@ -1,9 +1,7 @@
 ---
 name: companion-task-groom
 description: >
-  Read-only companion-researcher lane for "groom tasks", "lint tasks" or "clean up
-  TASKS.md". Check stale claims, dead tasks, duplicates and missing metadata. File
-  corrections. Don't use to pick a task (next-task) or implement tasks (plan / grind).
+  In companion mode, audit tasks for stale claims, gaps or duplicates. Read only. Don't use to pick (next-task) or implement work (grind).
 argument-hint: "[--repo path] [--worker-active-file /tmp/companion-worker-active-<repo-slug>.txt] [--stale-claim-hours 24]"
 triggers:
   - user

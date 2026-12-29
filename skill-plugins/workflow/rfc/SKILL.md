@@ -1,10 +1,7 @@
 ---
 name: rfc
 description: >
-  Writes RFC documents following the 9-section structure with POC branch workflow.
-  Covers authoring, code listings, Google Docs compatibility, and final
-  verification. Don't use for iterating on existing RFCs or processing
-  reviewer feedback.
+  Draft a new RFC with a proof of concept and Google Docs support. Don't use for revisions or reviewer feedback.
 ---
 
 ## When to invoke

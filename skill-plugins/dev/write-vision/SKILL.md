@@ -1,10 +1,7 @@
 ---
 name: write-vision
 description: >
-  Write or revise docs/VISION.md for a new project or changes in users, competitors or market.
-  Don't use for code-level bugs (use project-audit, if installed) or
-  one-shot strategic analysis with no durable output (use strategic-review, if installed)
-  or single-feature breakdown.
+  Write or revise VISION.md when users, competitors or markets change. Don't use for one-off analysis (strategic-review, if installed).
 ---
 
 Define the delegate→contribute→absorb strategy for each competitor.

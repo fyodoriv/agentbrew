@@ -1,8 +1,7 @@
 ---
 name: competitor-spot-check
 description: >
-  Search the current repo's `competitors/` and `docs/competition/` directories for prior art on a proposed feature.
-  Use for review of a pull request with a missing citation or "Have competitors shipped this?" Don't use for strategy or adding competitors.
+  Find competitor prior art for a feature or review of a pull request with a missing citation. Don't use for strategy or adding competitors.
 ---
 
 # competitor-spot-check

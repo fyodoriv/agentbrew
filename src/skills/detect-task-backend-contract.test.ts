@@ -37,8 +37,12 @@ function evalById(id: number) {
 
 describe("detect-task-backend skill contract", () => {
   it("pins frontmatter, purpose, use case, implementation pattern, and config shape", () => {
-    requireTerms(skillText, [
+    const [, frontmatter, body] = skillText.split(/^---$/m);
+    requireTerms(frontmatter, [
       "name: detect-task-backend",
+      "Find where a repo tracks tasks before reading, adding or closing them",
+    ]);
+    requireTerms(body, [
       "Detect which task backend a repo uses (TASKS.md, GitHub Issues, or Jira) using the agentbrew task backend contract.",
       "# Detect Task Backend",
       "Detects which task backend a repository uses by calling `resolveTaskBackend(repoPath)`.",

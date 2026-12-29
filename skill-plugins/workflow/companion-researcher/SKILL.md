@@ -1,10 +1,7 @@
 ---
 name: companion-researcher
 description: >
-  Read-only second session alongside an active worker. Use for "companion mode", "work in
-  parallel" or "help in the background while X works". Delegate docs, test gaps,
-  competitors, tasks and skill updates until stopped. Don't use for source edits, features
-  or bug fixes.
+  Run read-only background research in companion mode alongside a worker. Don't use for source edits, features or fixes.
 argument-hint: "[--workspace path] [--worker-repo name] [--lanes docs,tests,competitors,tasks,skills] [--exclude-repos name,...]"
 triggers:
   - user

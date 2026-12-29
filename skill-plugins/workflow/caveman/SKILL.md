@@ -1,9 +1,7 @@
 ---
 name: caveman
 description: >
-  Ultra-compressed communication mode. Cuts filler, articles, pleasantries.
-  Preserves full technical accuracy. ~75% token reduction. Stays active until
-  "stop caveman" or "normal mode". Use for long sessions or when brevity matters.
+  Compress replies for long sessions or requested brevity. Preserve accuracy. Stay active until "stop caveman" or "normal mode".
 ---
 
 # Caveman Mode

@@ -1,10 +1,7 @@
 ---
 name: new-project
 description: >
-  Set up an agent-ready tool, assistant or side project. Use for "new project", "start a
-  repo", "bootstrap", "scaffold", "set up a new assistant" or "create a side project".
-  Don't use for existing repo docs, a single Agentfile (agentfile-init) or a throwaway
-  spike.
+  Scaffold an agent-ready app or assistant when asked to start a repo. Don't use for existing docs, spikes or just an Agentfile (agentfile-init).
 ---
 
 # New project

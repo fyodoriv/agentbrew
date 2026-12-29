@@ -1,10 +1,7 @@
 ---
 name: report-upstream
 description: >
-  Report problems or ideas for agentbrew, dotfiles, careerbrew or tools with "Report
-  problems and ideas" in CONTRIBUTING.md. Use for "report this", "file an issue upstream"
-  or "tell the author". Scrub, preview and get approval. Fix PRs need a separate yes.
-  Don't use for the user's own project bugs.
+  Report problems or ideas upstream for agentbrew, dotfiles, careerbrew or CONTRIBUTING.md tools. Scrub, preview and get approval. Fix PRs need separate approval. Don't use for own bugs.
 ---
 
 # Report upstream

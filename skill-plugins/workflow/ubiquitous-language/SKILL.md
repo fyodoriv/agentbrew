@@ -1,9 +1,7 @@
 ---
 name: ubiquitous-language
 description: >
-  Build a DDD ubiquitous language glossary from conversation and code. Use when terms
-  drift across code, docs and conversation or when asked for a glossary or domain
-  language. Merge into UBIQUITOUS_LANGUAGE.md.
+  Build a domain glossary from code and discussion when terms drift or a shared vocabulary is requested.
 ---
 
 # Ubiquitous Language

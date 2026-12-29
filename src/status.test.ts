@@ -532,12 +532,14 @@ describe("status skills section", () => {
       ["a", "b", "c", "d"].map((label) => ({
         label,
         path: "/skills",
-        scanner: () => [`/skills/${label}`, "/skills/a", "/skills/hidden"],
+        installedSkillNames: new Set([label, "a", "hidden"]),
+        scanner: () => [`/skills/${label}`, "/skills/a", "/skills/hidden", "/skills/unused"],
       })),
     );
+    mockExistsSync.mockImplementation((path) => String(path).endsWith("/SKILL.md"));
     mockReadFileSync.mockImplementation((path) => {
       const name = String(path).split("/").at(-2) ?? "";
-      return `---\ndescription: >\n  ${name.repeat("abcd".indexOf(name) + 1)}\n---\n`;
+      return `---\ndescription: >-\n  ${name.repeat(name.length > 1 ? 8 : "abcd".indexOf(name) + 1)}\n---\n`;
     });
     try {
       vi.stubEnv("SLASH_COMMAND_TOOL_CHAR_BUDGET", "10");
@@ -555,7 +557,10 @@ describe("status skills section", () => {
         expect(lines[0]).toContain("10/9 characters");
         expect(lines[0]).toContain("d 4, c 3, b 2");
       }
-      expect(collectStatusData()).toMatchObject({
+      vi.mocked(console.log).mockClear();
+      await status({ json: true });
+      const data = JSON.parse(vi.mocked(console.log).mock.calls[0]?.[0] as string);
+      expect(data).toMatchObject({
         skillDescriptionBudget: {
           characters: 10,
           limit: 9,
@@ -568,6 +573,7 @@ describe("status skills section", () => {
       });
     } finally {
       vi.unstubAllEnvs();
+      mockExistsSync.mockReturnValue(false);
       mockReadFileSync.mockReturnValue("");
       mockGetSkillSources.mockReturnValue([]);
     }

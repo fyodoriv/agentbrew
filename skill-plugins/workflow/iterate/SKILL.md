@@ -2,10 +2,7 @@
 name: iterate
 limits: ["no-questions-when-unattended"]
 description: >
-  Autonomous iterative improvement loop. Modify, verify, keep or roll back and repeat
-  toward a measurable target. Use to reduce lint warnings, increase test coverage,
-  eliminate type errors or improve performance. Don't use for one-shot fixes or structural
-  refactoring.
+  Repeat measured edits to improve coverage, lint, types or speed. Don't use for one-shot fixes or structural refactoring.
 ---
 
 Use atomic changes with automatic rollback, cross-run lessons and optional parallel

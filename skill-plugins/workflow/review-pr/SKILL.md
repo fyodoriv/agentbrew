@@ -1,9 +1,7 @@
 ---
 name: review-pr
 description: >
-  Review a GitHub PR for "review PR 123", "review this pull request", "re-review",
-  "/review-pr" or "why is this PR red". Verify findings and get approval before posting.
-  Don't use for your own pre-merge review or feedback on your PR (receiving-code-review if installed).
+  Review or re-review a GitHub PR, including red checks. Verify findings and get approval to post. Don't use for self-review or feedback on your PR (receiving-code-review if installed).
 argument-hint: "<PR URL or number> [owner/repo]"
 ---
 

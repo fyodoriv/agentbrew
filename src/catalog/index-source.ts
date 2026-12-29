@@ -147,7 +147,7 @@ function parseFrontmatter(content: string): { name?: string; description?: strin
     const descMatch = line.match(/^description:\s*(.*)$/);
     if (descMatch) {
       const value = descMatch[1].trim();
-      if (value === ">" || value === "|") {
+      if (/^[>|][+-]?$/.test(value)) {
         const multiline = collectMultilineValue(lines, i);
         result.description = multiline.value;
         i = multiline.endIndex;
@@ -218,6 +218,12 @@ function collectSkillIfPresent(parentDir: string, entryName: string, seen: Set<s
   if (seen.has(item.name)) return;
   seen.add(item.name);
   items.push(item);
+}
+
+/** Read the same definition that catalog discovery would select. */
+export function skillDescriptionAt(path: string): string {
+  const file = resolveDefinitionFile(path, ".");
+  return file ? (parseSkillFromFile(file, "").description ?? "") : "";
 }
 
 /** Parse a SKILL.md/DESIGN.md file into a SourceItem. */

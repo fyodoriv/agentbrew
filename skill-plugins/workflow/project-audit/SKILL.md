@@ -1,9 +1,7 @@
 ---
 name: project-audit
 description: >
-  Audit a repo for fixes, stability, dependencies, stale docs and quality gaps. File tasks
-  for "find work", "audit the project", "what should we improve", "look for tasks" or an
-  empty queue. Don't use to implement fixes, review a PR or assess direction.
+  Audit a repo to find work when the queue is empty or quality is unclear. Don't use to implement, review PRs or assess direction.
 ---
 
 Look for missing tests, silent failures or unmeasured tasks.

@@ -1,10 +1,10 @@
 ---
 name: agentbrew-add-command
 description: >
-  Add a slash command or workflow to agentbrew so it deploys to all agents.
-  Write once in Markdown, auto-transforms per agent. Use when the user says
-  "add a command", "create a workflow", or "I want a /slash-command".
+  Create a slash command or workflow in Markdown for deployment to all agents.
 ---
+
+Use for “add a command”, “create a workflow” or “I want a /slash-command”.
 
 ## Preflight: duplicates, conflicts, pins
 

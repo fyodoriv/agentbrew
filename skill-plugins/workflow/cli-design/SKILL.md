@@ -1,6 +1,7 @@
 ---
 name: cli-design
-description: Review CLI commands for npm/brew convention compliance and default-behavior opportunities. Use when adding or changing a CLI command, flag, or help text, or when the user asks for a CLI design review.
+description: >
+  Review CLI commands, flags and help for npm and brew conventions when adding or changing them.
 argument-hint: "[path-to-cli-entry]"
 triggers:
   - user

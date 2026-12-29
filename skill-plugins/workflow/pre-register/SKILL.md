@@ -1,10 +1,7 @@
 ---
 name: pre-register
 description: >
-  Pre-register a hypothesis, baseline, measurement, success, pivot and anchor before a
-  non-trivial bugfix, feature or refactor. Use for task blocks, PR bodies and grading
-  results. Don't use for CI-covered typos, formatting or no-op moves, or pure research
-  with no change.
+  Record predictions and thresholds before a feature, bug fix or refactor. Don't use for research or CI-covered formatting and typos.
 ---
 
 # Pre-register

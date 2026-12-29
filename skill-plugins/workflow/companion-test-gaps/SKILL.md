@@ -2,9 +2,7 @@
 name: companion-test-gaps
 limits: ["no-installs"]
 description: >
-  Read-only companion-researcher lane for "find test gaps", "what's untested" or "test
-  coverage holes". Analyze coverage and file tasks for risky gaps. Don't use to write
-  tests (use test-driven-development) or audit a single PR.
+  In companion mode, find test gaps and file coverage tasks. Read only. Don't use to write tests or audit a PR.
 argument-hint: "[--repo path] [--worker-active-file /tmp/companion-worker-active-<repo-slug>.txt] [--max-files 20]"
 triggers:
   - user

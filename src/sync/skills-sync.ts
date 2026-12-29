@@ -237,7 +237,7 @@ function filterForPath(path: string, filters: SourceSkillFilter[]): Set<string> 
   return matched?.installedSkillNames;
 }
 
-function selectedSkillPaths(skillPaths: string[], installedSkillNames: Set<string> | undefined): string[] {
+export function selectedSkillPaths(skillPaths: string[], installedSkillNames: Set<string> | undefined): string[] {
   if (!installedSkillNames) return skillPaths;
   return skillPaths.filter((skillPath) => installedSkillNames.has(basename(skillPath)));
 }

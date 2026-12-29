@@ -1,10 +1,11 @@
 ---
 name: agentbrew-add-mcp
 description: >
-  Add an MCP server to agentbrew so all agents can use it. One command registers it —
-  Claude, Codex, Kiro configs auto-generate on sync. Use when the user says "add MCP
-  server", "connect to X", or "I want all agents to use Y tool".
+  Add an MCP server when connecting agents to a tool. For existing tool access, use agentbrew-manage-permissions.
 ---
+
+For “add MCP server” or “connect this tool to all agents”, register the server
+once. Sync generates the agent configurations.
 
 ## Preflight: duplicates, conflicts, pins
 

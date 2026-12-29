@@ -1,9 +1,7 @@
 ---
 name: split-roles
 description: >
-  Use separate builder, tester and judge agents when a feature or bugfix could hide a
-  wrong implementation behind a wrong test. Don't use for typos, docs-only or config-only
-  changes, or when no subagent tool exists (use review-pr afterwards).
+  Separate builder, tester and judge agents when a test could hide a bug. Don't use for typos, docs, config or without subagents.
 ---
 
 # Split roles

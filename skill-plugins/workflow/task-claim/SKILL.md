@@ -1,10 +1,7 @@
 ---
 name: task-claim
 description: >
-  Claim a GitHub issue or queued task before parallel work. Use with next-task, grind,
-  watch-issues or parallel workers, when finishing or giving up a task, checking who holds
-  it or releasing a claim. Don't use to add, list, or close tasks (use task-ops or gh
-  issue).
+  Claim a task before parallel work, check its holder or release it when done or blocked. Don't use to add, list or close tasks.
 ---
 
 # Task claim

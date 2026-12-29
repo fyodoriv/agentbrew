@@ -1,9 +1,7 @@
 ---
 name: agentfile-init
 description: >
-  Create an Agentfile.yaml when a repo lacks one. Use for "set up agentbrew", "create
-  agentfile" or "add agentbrew to this project". Detect the stack and suggest MCP servers.
-  Don't use for adding a single MCP server (use agentbrew-add-mcp).
+  Create an Agentfile.yaml when a repo lacks one. Don't use for a single server (agentbrew-add-mcp).
 ---
 
 Create an Agentfile.yaml for any project — detects the tech stack, suggests MCP servers

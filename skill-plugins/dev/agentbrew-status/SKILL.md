@@ -1,11 +1,17 @@
 ---
 name: agentbrew-status
 description: >
-  Check agentbrew health: agents, MCP servers, drift. Use when the user says
-  "what's deployed", "check agentbrew", "is everything in sync", "what skills
-  do I have", or "show status". Also maps the setup and the commands the user
-  can type ("show my setup", "what commands can I type").
+  Check agentbrew health, deployed skills and MCP drift. Show my setup and available commands.
 ---
+
+Check agentbrew health: agents, MCP servers, drift. Use when the user says
+"what's deployed", "check agentbrew", "is everything in sync", "what skills
+do I have", or "show status".
+
+When status warns about skill descriptions, show the total, estimated limit
+and largest sources from `skillDescriptionBudget`. Suggest trimming those
+sources or disabling unused skills. A missing warning does not prove that
+names, paths and descriptions all fit the current model.
 
 ## What You Do
 

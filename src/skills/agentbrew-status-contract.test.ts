@@ -17,9 +17,12 @@ describe("agentbrew-status skill contract", () => {
   });
 
   it("pins the trigger scope and interpreted health-reporting contract", () => {
-    requireTerms(skillText, [
+    const [, frontmatter, body] = skillText.split(/^---$/m);
+    requireTerms(frontmatter, ["Check agentbrew health, deployed skills and MCP drift", "Show my setup"]);
+    requireTerms(body, [
+      "skillDescriptionBudget",
       "Check agentbrew health: agents, MCP servers, drift.",
-      'Use when the user says\n  "what\'s deployed", "check agentbrew", "is everything in sync", "what skills',
+      'Use when the user says\n"what\'s deployed", "check agentbrew", "is everything in sync", "what skills',
       'do I have", or "show status".',
       "Run health checks and report what's deployed.",
       "Interpret output",

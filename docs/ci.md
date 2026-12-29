@@ -232,6 +232,22 @@ exclusions. It compares the combined groups with the full list, rejects
 duplicates and checks each runner's selection. A new path joins one
 group automatically.
 
+On GitHub-hosted Linux, each remainder job first runs files that build
+the checkout, use the npm cache, listen on a port or measure elapsed
+time in a serial batch.
+Add such files to the serial set in `scripts/verify-test-part.mjs`.
+The rest run in isolated forked processes with at most two workers.
+Vitest checks each batch against its file list. The runtime and skill
+suites still run separately. Local and macOS runs stay serial.
+
+The hosted Linux hook job gives each fixture its own home, temporary
+directory and decision log. All fixture modes read from `/dev/null` so a
+fixture cannot consume the runner’s file list. Add fixtures with real deadlines to
+`runs_alone` in `scripts/run-hook-fixtures.sh`. They run alone, as do
+the goal judge and watcher. Two workers share the remaining files.
+A missing success record fails the job. Native parity, dispatcher
+and host-environment runs keep the serial runner.
+
 Use `gh run view <id> --json jobs` for 20 green PR runs after merge.
 Measure from the first job start to the last job end. Sum job durations
 separately. Rebalance if median elapsed time exceeds 620 seconds or

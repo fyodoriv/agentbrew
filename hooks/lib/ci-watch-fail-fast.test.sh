@@ -685,7 +685,11 @@ for mode in run pr; do
     echo "[$(chk lint pass 21)]" >"$FIX/checks-1.json"
   fi
   for n in 2 3 4 5; do echo "$message" >"$FIX/error-$n"; done
-  run_case "hourly limit ($mode)" 0 "$done_text" "until the reset" "!gh failed" -- --timeout 6000 "$target"
+  run_case "hourly limit ($mode)" 0 "$done_text" "until the reset" "!gh failed" -- --interval 20 --timeout 6000 "$target"
+  if [ "$mode" = pr ]; then
+    [ "$(tail -n +5 "$FIX/sleeps" | paste -sd, -)" = 20,40 ] ||
+      { echo "FAIL hourly PR: expected 60s after reset, got $(slept)"; FAIL=1; }
+  fi
   awk -v want="$want" 'NR <= 4 && ($1 < want - 5 || $1 > want + 1) { bad = 1 } END { exit bad || NR < 4 }' "$FIX/sleeps" ||
     { echo "FAIL hourly ($mode): waits $(slept), want about ${want}s"; FAIL=1; }
 done
@@ -1119,7 +1123,8 @@ if selected prfallbackhead; then
   share="$FIX/cache/ci-watch-shared/github.com/o/r"
   echo newhead >"$FIX/advance-head"
   echo "[$(chk verify pass 22)]" >"$FIX/checks-1.json"
-  run_case "head changes inside an individual checks read" 3 "PR 1373 changed from abc123 to newhead" "!checks on PR" -- 1373
+  CLOCK_ENV="$ROOT/clock.sh" run_case "head changes inside an individual checks read" 3 "PR 1373 changed from abc123 to newhead" "!checks on PR" -- --interval 20 1373
+  [ "$(slept)" = 20,40 ] || { echo "FAIL individual PR head: expected 60s, got $(slept)"; FAIL=1; }
   [ ! -e "$share/pr-1373-abc123.snap" ] || { echo "FAIL individual PR head: saved under old head"; FAIL=1; }
 fi
 

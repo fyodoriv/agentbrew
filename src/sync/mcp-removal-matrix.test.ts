@@ -154,6 +154,31 @@ it.each([
   expect(adapter.readEntries(path, key)[wrapper]).toEqual(form === "edited envs" ? entry : undefined);
 });
 
+it("keeps Goose comments on removal and warns once when a flow mapping needs a rewrite", () => {
+  const { path, key, adapter } = fixture("goose", "same");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const heading = "# local settings\nextensions: # installed\n";
+  const other = "  # personal\n  other: {cmd: node} # keep\nmode: 'manual'\n";
+  const entry = "  mcpm_testsrv:\n    cmd: mcpm\n    args: [run, testsrv]\n";
+  const remove = () => expect(adapter.removeServer(path, wrapper, key, () => true)).toBe(true);
+  try {
+    writeFileSync(path, heading + entry + other);
+    remove();
+    expect(readFileSync(path, "utf8")).toBe(heading + other);
+    writeFileSync(path, heading + entry);
+    remove();
+    expect(readFileSync(path, "utf8")).toBe("# local settings\nextensions: {} # installed\n");
+    expect(warn).not.toHaveBeenCalled();
+    writeFileSync(path, "extensions: {mcpm_testsrv: {cmd: mcpm}} # local note\n");
+    remove();
+    expect(adapter.readEntries(path, key)).toEqual({});
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("comments"));
+  } finally {
+    warn.mockRestore();
+  }
+});
+
 it("keeps Kiro's unpinned catalog launch even when state has the same arguments", async () => {
   const { agent, path, key, adapter } = fixture("kiro", "same");
   const entry = { command: "npx", args: ["-y", "@upstash/context7-mcp"] };
@@ -422,6 +447,26 @@ it("keeps a command changed during a refused update through the next removal", a
   ctx.manifest = manifest;
   await removeMcpServer(server.name, ctx);
   expect(adapter.readEntries(path, key).testsrv).toEqual(mine);
+});
+
+it("keeps a Codex timeout edited between planning and the locked write", () => {
+  const { agent, path, key, adapter } = fixture("codex", "same");
+  const prior = { command: "node", args: ["old.js"] };
+  const edited = { ...prior, startup_timeout_sec: 42 };
+  const save = (entry: typeof prior) => writeFileSync(path, stringify({ [key]: { testsrv: entry } }));
+  save(prior);
+  const manifest = { hashes: {}, mcpEntryOwners: { "codex/testsrv": entryRecord(prior) } };
+  const ownership = createMcpOwnership(manifest, [agent], { managed: new Set([server.name]), persist: true });
+  const racing: typeof adapter = Object.create(adapter);
+  racing.writeChanges = (...args) => {
+    save(edited);
+    adapter.writeChanges!(...args);
+  };
+  const result = syncWithAdapter(racing, path, [server], agent.name, { mcpKey: key, manifest, ownership });
+  expect(result.error).toContain("changed during sync");
+  ownership.commit();
+  expect(adapter.readEntries(path, key).testsrv).toEqual(edited);
+  expect(manifest.mcpEntryOwners["codex/testsrv"]).toBe(entryRecord(prior));
 });
 
 it("rejects an edit after the ownership snapshot and does not adopt it on commit", () => {

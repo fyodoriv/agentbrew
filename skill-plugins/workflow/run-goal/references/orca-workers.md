@@ -349,6 +349,13 @@ Copy the command from `## Coordinator handoff` into the brief. When a worker
 reports HANDOFF, start a fresh worker for what is left. The 12-hour age limit
 there is for coordinators only.
 
+A worker that waits for a review or a hosted run cannot report HANDOFF. So
+count its compactions before you send its next message. At 4 or more, do not
+send it to that chat. Start a fresh chat in the same folder with
+`orca agent launch --agent <agent> --worktree path:<folder> --prompt "<text>"`.
+The text holds the first brief, the last words of the old chat and the new
+message, and says that the branch and the pull request exist already.
+
 Evidence: in the 14 days to 2026-12-27, sprint worker chats were most of the
 chats with 5 or more compactions. Their median was 10 compactions, although
 each launch named one issue.

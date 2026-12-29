@@ -112,8 +112,11 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       in mcp-ownership.ts under the JSON, TOML or Goose YAML
                                                                       writer lock. The current entry must match its saved hash
                                                                       or, without a hash, the complete expected entry.
-                                                                      Each app keeps its own edits. A kept wrapper or an
-                                                                      unreadable file blocks mcpm registry cleanup.
+                                                                      Removal uses lazyCatalogLaunches just like sync.
+                                                                      Old launch receipts can authorize updates only.
+                                                                      JSON writes merge changed entries under the lock.
+                                                                      Removal and handover leave other clients alone.
+                                                                      The definition stays in mcpm. Run `mcpm uninstall <name>` when no app uses it.
                                                                       Post-sync endpoint and mcpm cleanup also use
                                                                       managedMcpServers and honor `--no-prune`.
 Agentfile rules                  →  agentfile-apply.ts           →  Merge and cleanup use the same whole-rule check in

@@ -545,8 +545,8 @@ function keepPersonalEntries(
     const existing = entries[name];
     const server = servers.find((candidate) => candidate.name === name);
     if (action.type !== "update" || !existing || !server) return true;
-    if (ownership.owns(target, name)) return true;
     const wanted = freshEntry(server, agentName, adapter);
+    if (ownership.mayUpdate(target, name, existing, wanted)) return true;
     // A header receipt covers headers. With a saved hash that differs, it covers no URL change.
     if (wroteHeaders?.(name) && (!ownership.recorded(target, name) || existing.url === wanted.url)) return true;
     if (holdsOnly(existing, wanted)) return true;
@@ -614,6 +614,9 @@ function writeSyncDiff(
   },
 ) {
   const writes = diff.actions.filter((action) => action.type !== "prune");
+  const before = adapter.writeChanges
+    ? undefined
+    : new Map(writes.map(({ serverName }) => [serverName, structuredClone(entries[serverName])]));
   for (const action of diff.actions) {
     if (action.type !== "prune") continue;
     const name = action.serverName;
@@ -625,7 +628,8 @@ function writeSyncDiff(
     const changes = new Map(writes.map(({ serverName }) => [serverName, entries[serverName]]));
     adapter.writeChanges(expanded, mcpKey, changes, headerReceipts);
   } else if (writes.length) {
-    adapter.writeEntries(expanded, entries, mcpKey);
+    const changes = Object.fromEntries(writes.map(({ serverName }) => [serverName, entries[serverName]]));
+    adapter.writeEntries(expanded, changes, mcpKey, before);
   }
   return entries;
 }
@@ -1358,7 +1362,6 @@ function fanOutMcpWrites(
           prune,
           warn,
           orcaBlocked: orca.blocked,
-          receipts: directLaunchReceipts(manifest),
           write: (agent, server) =>
             syncSingleAgent(agent, [server], { dryRun, prune: false, managedNames, ownership, manifest, warn }),
         })
@@ -1383,12 +1386,6 @@ function fanOutMcpWrites(
         : [];
     }),
   ];
-}
-
-function directLaunchReceipts(manifest: Manifest | undefined): Record<string, string> {
-  if (!manifest) return {};
-  manifest.directMcpLaunches ??= {};
-  return manifest.directMcpLaunches;
 }
 
 function planOrcaMcpSync(
@@ -1482,6 +1479,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   const viaMcpm = servers.filter((server) => !requiresNativeHttpTransport(server) && mcpSetupRoute(server) === "mcpm");
   const ownership = createMcpOwnership(manifest, [...appsAsWritten(state.agents), ...orcaTargetAgents(orca.targets)], {
     managed: managedNames,
+    servers,
     persist: !dryRun,
   });
   if (mcpmAvailable) {

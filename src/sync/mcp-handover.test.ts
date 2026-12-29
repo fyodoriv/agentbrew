@@ -29,7 +29,6 @@ const claudePath = () => expandHome(claude.mcpConfig ?? "");
 
 let root: string;
 let warnings: string[];
-let receipts: Record<string, string>;
 let manifest: Manifest;
 
 const definitionPath = () => join(root, "servers.json");
@@ -53,7 +52,6 @@ interface RunOptions {
 function run(options: RunOptions = {}) {
   return handOverDirectServers([options.agent ?? claude], [options.input ?? server], {
     manifest,
-    receipts,
     dryRun: options.dryRun ?? false,
     prune: options.prune ?? true,
     warn: (line) => warnings.push(line),
@@ -74,7 +72,6 @@ function run(options: RunOptions = {}) {
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "agentbrew-handover-"));
   warnings = [];
-  receipts = {};
   manifest = { hashes: {} };
   const fakeMcpm = join(root, "mcpm.sh");
   writeFileSync(fakeMcpm, `#!/bin/sh\necho "$@" >> "${uninstallLog()}"\n`);
@@ -96,12 +93,12 @@ afterEach(() => {
 });
 
 describe("handOverDirectServers", () => {
-  it("writes the direct entry, then removes the entry and definition agentbrew wrote", () => {
+  it("writes the direct entry, retires the wrapper and leaves the definition for other clients", () => {
     const [result] = run();
     expect(result).toMatchObject({ added: 1, pruned: 1 });
     expect(Object.keys(claudeEntries())).toEqual(["fixture"]);
-    expect(readFileSync(uninstallLog(), "utf-8")).toContain("fixture");
-    expect(warnings).toEqual([]);
+    expect(existsSync(uninstallLog())).toBe(false);
+    expect(warnings).toEqual([expect.stringContaining("mcpm uninstall fixture")]);
   });
 
   it("keeps the old entry when the direct write fails", () => {
@@ -148,6 +145,7 @@ describe("handOverDirectServers", () => {
 
   it("updates an entry agentbrew wrote when the server's arguments change", () => {
     run();
+    warnings = [];
     run({ input: { ...server, args: ["-y", "fixture-mcp@2"] } });
     expect(claudeEntries().fixture.args).toEqual(["-y", "fixture-mcp@2"]);
     expect(warnings).toEqual([]);

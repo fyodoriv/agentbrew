@@ -1440,18 +1440,15 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     expect(JSON.parse(configFiles[settings]).permissions.allow).toEqual(["mcp__mcpm_testsrv__*"]);
   });
 
-  it("revokes the deployed wrapper grant after mcpm removes the wrapper", async () => {
+  it("revokes the deployed wrapper grant without uninstalling the definition", async () => {
     const { ctx, json, settings } = removalFixture();
     const wrapper = { command: "mcpm", args: ["run", "testsrv"] };
     configFiles[json] = JSON.stringify({ mcpServers: { mcpm_testsrv: wrapper } });
     const allow = ["mcp__testsrv__*", "mcp__mcpm_testsrv__*", "mcp__mcpm_other__*"];
     configFiles[settings] = JSON.stringify({ permissions: { allow } });
     mockIsMcpmAvailable.mockReturnValue(true);
-    vi.mocked(delegateMcpUninstall).mockImplementationOnce(() => {
-      configFiles[json] = "{}";
-      return { ok: true, carveOuts: [], perClient: [], globalUninstall: { ok: true } };
-    });
     await removeMcpServer("testsrv", ctx);
+    expect(delegateMcpUninstall).not.toHaveBeenCalled();
     expect(JSON.parse(configFiles[settings]).permissions.allow).toEqual(["mcp__mcpm_other__*"]);
   });
 
@@ -1523,7 +1520,7 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     expect(log).toHaveBeenCalledWith(expect.stringContaining("codex — would remove 'testsrv'"));
     mockIsMcpmAvailable.mockReturnValue(true);
     previewMcpRemoval("testsrv", ctx);
-    expect(log).toHaveBeenCalledWith(expect.stringMatching(/mcpm.*claude-code.*codex-cli/));
+    expect(log).not.toHaveBeenCalledWith(expect.stringMatching(/mcpm would remove|mcpm uninstall/));
     expect(ctx.manifest).toEqual(before);
     expect(ctx.stateManager.current?.mcpServers).toHaveLength(1);
     expect(mockWriteFileSync).not.toHaveBeenCalled();

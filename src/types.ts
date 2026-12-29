@@ -162,8 +162,13 @@ export interface McpFormatAdapter {
   /** Read deployed server entries keyed by name. */
   readEntries(configPath: string, mcpKey: string, strict?: boolean): Record<string, Record<string, unknown>>;
 
-  /** Write the full entries record back to the config file. */
-  writeEntries(configPath: string, entries: Record<string, Record<string, unknown>>, mcpKey: string): void;
+  /** JSON writes merge just the requested entries and check their earlier values under the lock. */
+  writeEntries(
+    configPath: string,
+    entries: Record<string, Record<string, unknown>>,
+    mcpKey: string,
+    before?: ReadonlyMap<string, Record<string, unknown> | undefined>,
+  ): void;
   writeChanges?(
     configPath: string,
     mcpKey: string,

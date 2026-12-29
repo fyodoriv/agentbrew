@@ -96,16 +96,15 @@ describe("agentbrew-add-mcp skill contract", () => {
     ]);
   });
 
-  it("keeps removal on the top-level agentbrew command with mcpm cleanup", () => {
+  it("keeps removal on the top-level command and leaves mcpm cleanup to the user", () => {
     requireTerms(skillText, [
       "Remove",
       "agentbrew remove <server>",
       "top-level",
       "auto-detects type",
       "keep a personal entry",
-      "mcpm uninstall",
       "checks each wrapper under the file lock",
-      "A changed wrapper or an unreadable file blocks",
+      "The definition stays in mcpm. Run `mcpm uninstall <name>` when no app uses it.",
     ]);
   });
 

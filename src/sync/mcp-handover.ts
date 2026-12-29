@@ -10,17 +10,16 @@ import { existsSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { errorMessage } from "../core/errors.js";
 import { logSkipped } from "../core/logger.js";
-import { MCP_INTERSECTION_AGENTS } from "../core/mcp-agent-map.js";
-import { contentHash, type Manifest } from "../manifest.js";
+import type { Manifest } from "../manifest.js";
 import { getAdapter } from "../mcp/adapters.js";
 import { matchesCatalogPinnedLaunch } from "../mcp/catalog-pin-sweep.js";
 import { canSetUpDirectly } from "../mcp/direct-setup.js";
 import { applyResilientToValue } from "../mcp/env-vars.js";
 import { MCPM_PREFIX } from "../mcp/mcpm-hygiene.js";
-import { AGENT_DEFINITIONS, type AgentConfig, type McpServer } from "../types.js";
+import type { AgentConfig, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
-import { delegateMcpUninstall, mcpServerConfigEquals, readMcpmServer } from "./mcp-delegate.js";
-import { entryRecord, launchOf, type McpOwnership, mayRemoveMcpEntry } from "./mcp-ownership.js";
+import { mcpServerConfigEquals, readMcpmServer } from "./mcp-delegate.js";
+import { entryRecord, type McpOwnership, mayRemoveMcpEntry, mayUpdateMcpEntry } from "./mcp-ownership.js";
 
 export interface HandoverWrite {
   added: number;
@@ -38,8 +37,6 @@ interface HandoverOptions {
   warn: (line: string) => void;
   /** Adds or updates one server in one client and verifies the file. */
   write: (agent: AgentConfig, server: McpServer) => HandoverWrite;
-  /** `<agent>/<server>` to a hash of the launch agentbrew wrote there last. */
-  receipts: Record<string, string>;
 }
 
 /** False when the user edited the MCPM definition. A missing one counts as ours. */
@@ -71,7 +68,7 @@ function handOverOne(agent: AgentConfig, server: McpServer, options: HandoverOpt
     return { ...UNCHANGED, kept: "wrapper" };
   }
   const bare = entries[server.name];
-  if (bare && !mayRemoveMcpEntry(options.manifest, agent.name, server.name, bare, desired)) {
+  if (bare && !mayUpdateMcpEntry(options.manifest, receiptKey, bare, desired)) {
     return { ...UNCHANGED, kept: "entry" };
   }
 
@@ -82,7 +79,6 @@ function handOverOne(agent: AgentConfig, server: McpServer, options: HandoverOpt
   const after = adapter.readEntries(path, mcpKey, true);
   const direct = after[server.name];
   if (!direct || !adapter.entriesMatch(direct, desired)) return written;
-  options.receipts[receiptKey] = contentHash(launchOf(direct));
   if (isDeepStrictEqual(direct, desired)) {
     options.manifest.mcpEntryOwners ??= {};
     options.manifest.mcpEntryOwners[receiptKey] = entryRecord(direct);
@@ -117,25 +113,8 @@ function isSetUpByUser(agent: AgentConfig, name: string, warn: HandoverOptions["
   }
 }
 
-function isWrapperReferenced(name: string, warn: HandoverOptions["warn"]): boolean {
-  return AGENT_DEFINITIONS.filter((def) => def.mcpConfig && MCP_INTERSECTION_AGENTS.has(def.name)).some((def) => {
-    const path = expandHome(def.mcpConfig ?? "");
-    if (!existsSync(path)) return false;
-    try {
-      return Object.hasOwn(
-        getAdapter(def).readEntries(path, def.mcpKey ?? "mcpServers", true),
-        `${MCPM_PREFIX}${name}`,
-      );
-    } catch (error) {
-      warn(`Kept mcpm definition for ${name}. Could not check ${path}: ${errorMessage(error)}`);
-      return true;
-    }
-  });
-}
-
-function retireMcpmDefinition(server: McpServer, warn: HandoverOptions["warn"]): void {
-  if (!readMcpmServer(server.name) || !isOwnDefinition(server) || isWrapperReferenced(server.name, warn)) return;
-  delegateMcpUninstall({ serverName: server.name, agents: [...MCP_INTERSECTION_AGENTS], registryOnly: true });
+export function mcpmDefinitionHint(name: string): string {
+  return `  The definition stays in mcpm. Run \`mcpm uninstall ${name}\` when no app uses it.`;
 }
 
 export const VARIABLE_SKIP_REASON =
@@ -197,6 +176,7 @@ function handOverAgent(
   servers: readonly McpServer[],
   blocked: Blocked,
   options: HandoverOptions,
+  retired: Set<string>,
 ): HandoverWrite & { name: string } {
   const total: HandoverWrite & { name: string } = { name: agent.name, added: 0, updated: 0, pruned: 0 };
   for (const server of servers) {
@@ -213,6 +193,7 @@ function handOverAgent(
     total.added += outcome.added;
     total.updated += outcome.updated;
     total.pruned += outcome.pruned;
+    if (outcome.pruned) retired.add(server.name);
     total.error ??= outcome.error;
     if (outcome.kept) options.warn(keptLine(outcome.kept, agent.name, server.name));
   }
@@ -226,10 +207,9 @@ export function handOverDirectServers(
   options: HandoverOptions,
 ): Array<HandoverWrite & { name: string }> {
   const blocked: Blocked = new Map();
-  const results = agents.map((agent) => handOverAgent(agent, servers, blocked, options));
+  const retired = new Set<string>();
+  const results = agents.map((agent) => handOverAgent(agent, servers, blocked, options, retired));
   warnBlocked(blocked, options.warn, options.orcaBlocked);
-  if (options.prune && !options.dryRun) {
-    for (const server of servers) retireMcpmDefinition(server, options.warn);
-  }
+  for (const name of retired) options.warn(mcpmDefinitionHint(name));
   return results;
 }

@@ -5,14 +5,14 @@ import yaml from "js-yaml";
 import { afterEach, expect, it, vi } from "vitest";
 import { withConfigLock } from "../core/codex-config-lock.js";
 import { createTestContext } from "../core/context.js";
-import type { Manifest } from "../manifest.js";
+import { contentHash, type Manifest } from "../manifest.js";
 import { getAdapter } from "../mcp/adapters.js";
 import { AGENT_DEFINITIONS, type McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 import { delegateMcpUninstall } from "./mcp-delegate.js";
 import { handOverDirectServers } from "./mcp-handover.js";
-import { createMcpOwnership, entryRecord } from "./mcp-ownership.js";
-import { removeMcpServer, syncWithAdapter } from "./mcp-sync.js";
+import { createMcpOwnership, entryRecord, launchOf } from "./mcp-ownership.js";
+import { previewMcpRemoval, removeMcpServer, syncWithAdapter } from "./mcp-sync.js";
 
 vi.mock("./mcp-delegate.js", async (original) => ({
   ...(await original<typeof import("./mcp-delegate.js")>()),
@@ -35,8 +35,10 @@ function fixture(app: string, form: string) {
   const key = agent.mcpKey ?? "mcpServers";
   const adapter = getAdapter(agent);
   const args = ["run", server.name];
-  const original: Record<string, string | string[]> =
-    app === "goose" ? { type: "stdio", cmd: "mcpm", args } : { command: "mcpm", args };
+  const original: Record<string, string | string[] | boolean> =
+    app === "goose"
+      ? { type: "stdio", cmd: "mcpm", args, name: wrapper, enabled: true, description: wrapper }
+      : { command: "mcpm", args };
   const entry =
     form === "edited"
       ? { ...original, args: ["run", "mine"] }
@@ -53,7 +55,8 @@ function fixture(app: string, form: string) {
 afterEach(() => {
   vi.clearAllMocks();
   for (const agent of AGENT_DEFINITIONS) {
-    if (apps.includes(agent.name) && agent.mcpConfig) rmSync(expandHome(agent.mcpConfig), { force: true });
+    if ((apps.includes(agent.name) || agent.name === "kiro") && agent.mcpConfig)
+      rmSync(expandHome(agent.mcpConfig), { force: true });
   }
 });
 
@@ -71,7 +74,7 @@ it.each(cases)("$caller in $app with $form wrapper", async ({ caller, app, form 
     const removal = removeMcpServer(server.name, ctx);
     if (form === "unreadable" && app !== "goose") await expect(removal).rejects.toThrow(path);
     else await removal;
-    if (form !== "same") expect(delegateMcpUninstall).not.toHaveBeenCalled();
+    expect(delegateMcpUninstall).not.toHaveBeenCalled();
     if (form === "unreadable" && app === "goose") expect(warn).toHaveBeenCalledWith(expect.stringContaining(path));
   } else if (caller === "sync prune") {
     const result = syncWithAdapter(adapter, path, [], app, { mcpKey: key, prune: true, ownership, manifest });
@@ -81,12 +84,14 @@ it.each(cases)("$caller in $app with $form wrapper", async ({ caller, app, form 
     const [result] = handOverDirectServers([agent], [server], {
       dryRun: false,
       prune: true,
-      receipts: {},
       warn,
       manifest,
       write: () => syncWithAdapter(adapter, path, [server], app, { mcpKey: key, ownership, manifest }),
     });
     if (form === "unreadable" && app !== "goose") expect(result.error).toContain(path);
+    if (form === "same" && app !== "goose")
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("mcpm uninstall testsrv"));
+    expect(delegateMcpUninstall).not.toHaveBeenCalled();
     if (form === "unreadable" && app === "goose") expect(warn).toHaveBeenCalledWith(expect.stringContaining(path));
   }
   // Goose cannot take a direct launch, so handover must keep its only working copy.
@@ -96,6 +101,113 @@ it.each(cases)("$caller in $app with $form wrapper", async ({ caller, app, form 
   } else {
     expect(readFileSync(path, "utf8")).toBe(before);
   }
+});
+
+it("keeps the definition for project wrappers and gives one manual cleanup command after removal", async () => {
+  const { agent, path, key, original } = fixture("claude-code", "same");
+  const projects = { example: { [key]: { [wrapper]: original } } };
+  writeFileSync(path, JSON.stringify({ [key]: { [wrapper]: original }, projects }));
+  const ctx = createTestContext({ agents: [agent], sources: [], mcpServers: [server], catalogVersion: "0" });
+  ctx.manifest = { hashes: {} };
+  const log = vi.spyOn(ctx.logger, "log");
+  previewMcpRemoval(server.name, ctx);
+  expect(log).not.toHaveBeenCalledWith(expect.stringMatching(/mcpm would remove|mcpm uninstall/));
+  await removeMcpServer(server.name, ctx);
+  expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ [key]: {}, projects });
+  expect(delegateMcpUninstall).not.toHaveBeenCalled();
+  expect(log.mock.calls.filter(([line]) => String(line).includes("mcpm uninstall testsrv"))).toHaveLength(1);
+});
+
+it.each(["short", "matching envs", "edited envs"])("checks Goose %s against the registered server", async (form) => {
+  const { agent, path, key, adapter, original } = fixture("goose", "same");
+  const env = { MODE: "example" };
+  const entry =
+    form === "short"
+      ? { type: "stdio", cmd: "mcpm", args: original.args }
+      : { ...original, envs: form === "matching envs" ? env : { MODE: "mine" } };
+  writeFileSync(path, yaml.dump({ [key]: { [wrapper]: entry } }));
+  const ctx = createTestContext({
+    agents: [agent],
+    sources: [],
+    mcpServers: [{ ...server, env }],
+    catalogVersion: "0",
+  });
+  ctx.manifest = { hashes: {} };
+  await removeMcpServer(server.name, ctx);
+  expect(adapter.readEntries(path, key)[wrapper]).toEqual(form === "edited envs" ? entry : undefined);
+});
+
+it("keeps Kiro's unpinned catalog launch even when state has the same arguments", async () => {
+  const { agent, path, key, adapter } = fixture("kiro", "same");
+  const entry = { command: "npx", args: ["-y", "@upstash/context7-mcp"] };
+  writeFileSync(path, JSON.stringify({ [key]: { context7: entry } }));
+  const ctx = createTestContext({
+    agents: [agent],
+    sources: [],
+    mcpServers: [{ ...server, name: "context7", ...entry }],
+    catalogVersion: "0",
+  });
+  ctx.manifest = { hashes: {} };
+  await removeMcpServer("context7", ctx);
+  expect(adapter.readEntries(path, key).context7).toEqual(entry);
+});
+
+it("preserves a concurrent wrapper timeout while adding the direct JSON entry", () => {
+  const { agent, path, key, adapter, original } = fixture("claude-code", "same");
+  const edited = { ...original, timeout: 9 };
+  const write = adapter.writeEntries.bind(adapter);
+  const spy = vi.spyOn(adapter, "writeEntries").mockImplementationOnce((...args) => {
+    writeFileSync(path, JSON.stringify({ [key]: { [wrapper]: edited } }));
+    write(...args);
+  });
+  const [result] = handOverDirectServers([agent], [server], {
+    dryRun: false,
+    prune: true,
+    manifest: { hashes: {} },
+    warn: vi.fn(),
+    write: () => syncWithAdapter(adapter, path, [server], agent.name, { mcpKey: key }),
+  });
+  spy.mockRestore();
+  expect(result).toMatchObject({ added: 1, pruned: 0 });
+  expect(adapter.readEntries(path, key)).toEqual({
+    [wrapper]: edited,
+    testsrv: { command: "node", args: server.args },
+  });
+});
+
+it.each([
+  "handover",
+  "sync",
+  "remove",
+  "edited env",
+  "different hash",
+])("limits a legacy receipt during %s", async (caller) => {
+  const { agent, path, key, adapter } = fixture("claude-code", "same");
+  const old = { command: "node", args: ["old.js"] };
+  const entry = caller === "edited env" ? { ...old, env: { MODE: "mine" } } : old;
+  writeFileSync(path, JSON.stringify({ [key]: { testsrv: entry } }));
+  const manifest: Manifest = { hashes: {}, directMcpLaunches: { "claude-code/testsrv": contentHash(launchOf(old)) } };
+  if (caller === "different hash")
+    manifest.mcpEntryOwners = { "claude-code/testsrv": entryRecord({ ...old, timeout: 9 }) };
+  const ownership = createMcpOwnership(manifest, [agent], { managed: new Set([server.name]), persist: true });
+  const write = () => syncWithAdapter(adapter, path, [server], agent.name, { mcpKey: key, ownership, manifest });
+  if (caller === "sync") write();
+  else if (caller !== "remove")
+    handOverDirectServers([agent], [server], { manifest, ownership, write, warn: vi.fn(), dryRun: false, prune: true });
+  else {
+    const ctx = createTestContext({
+      agents: [agent],
+      sources: [],
+      mcpServers: [{ ...server, env: { MODE: "${MODE}" } }],
+      catalogVersion: "0",
+    });
+    ctx.manifest = manifest;
+    await removeMcpServer(server.name, ctx);
+  }
+  const updated = caller === "handover" || caller === "sync";
+  expect(adapter.readEntries(path, key).testsrv).toEqual(
+    updated ? { command: server.command, args: server.args } : entry,
+  );
 });
 
 it("removes the untouched copy but keeps a changed Goose wrapper and its registry definition", async () => {
@@ -170,7 +282,6 @@ it("keeps a wrapper edited between handover readback and deletion", () => {
   const [result] = handOverDirectServers([agent], [server], {
     dryRun: false,
     prune: true,
-    receipts: {},
     warn: vi.fn(),
     manifest,
     write: () => syncWithAdapter(adapter, path, [server], agent.name, { mcpKey: key, manifest }),

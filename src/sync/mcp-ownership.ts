@@ -16,7 +16,7 @@ import { getAdapter } from "../mcp/adapters.js";
 import type { SweepGate } from "../mcp/catalog-pin-sweep.js";
 import { toCanonical } from "../mcp/env-vars.js";
 import { MCPM_PREFIX } from "../mcp/mcpm-hygiene.js";
-import type { AgentBrewState, AgentConfig } from "../types.js";
+import type { AgentBrewState, AgentConfig, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 
 type Target = Pick<AgentConfig, "name" | "mcpConfig" | "mcpKey" | "mcpFormat">;
@@ -24,7 +24,7 @@ type Entry = Record<string, unknown>;
 
 /** Sync-run scope: one instance per `syncMcpServers` call. */
 export interface McpOwnership {
-  owns(target: string, name: string): boolean;
+  mayUpdate(target: string, name: string, entry: Entry, desired: Entry): boolean;
   /** A hash of an earlier write is saved. Older receipts then prove nothing. */
   recorded(target: string, name: string): boolean;
   /** agentbrew added this entry, or it holds nothing of a person's. */
@@ -41,9 +41,19 @@ export interface McpOwnership {
 }
 
 /** The exact shape `mcpm client edit --add-server` writes. */
-function wrapperEntry(agent: string, name: string): Entry {
+export function wrapperEntry(agent: string, name: string, env: McpServer["env"] = {}): Entry {
   const args = ["run", name];
-  return agent === "goose" ? { type: "stdio", cmd: "mcpm", args } : { command: "mcpm", args };
+  if (agent !== "goose") return { command: "mcpm", args };
+  const label = `${MCPM_PREFIX}${name}`;
+  return {
+    type: "stdio",
+    cmd: "mcpm",
+    args,
+    name: label,
+    enabled: true,
+    description: label,
+    ...(Object.keys(env).length ? { envs: env } : {}),
+  };
 }
 
 /** What an entry runs, whatever the placeholder spelling. */
@@ -100,8 +110,22 @@ export function mayRemoveMcpEntry(
   if (!isRecord(entry)) return false;
   const record = manifest.mcpEntryOwners?.[`${target}/${name}`];
   if (record !== undefined) return record === entryRecord(entry);
-  if (expected !== undefined) return isDeepStrictEqual(entry, typeof expected === "function" ? expected() : expected);
-  return name.startsWith(MCPM_PREFIX) && isDeepStrictEqual(entry, wrapperEntry(target, name.slice(MCPM_PREFIX.length)));
+  const wrapped = name.startsWith(MCPM_PREFIX) ? name.slice(MCPM_PREFIX.length) : undefined;
+  const desired = typeof expected === "function" ? expected() : expected;
+  if (target === "goose" && wrapped && isDeepStrictEqual(entry, { type: "stdio", cmd: "mcpm", args: ["run", wrapped] }))
+    return true;
+  return isDeepStrictEqual(entry, desired ?? (wrapped && wrapperEntry(target, wrapped)));
+}
+
+/** A legacy receipt covers the old launch only. Check the other fields against the desired entry. */
+export function mayUpdateMcpEntry(manifest: Manifest, key: string, entry: Entry, desired: Entry): boolean {
+  const record = manifest.mcpEntryOwners?.[key];
+  if (record !== undefined) return record === entryRecord(entry);
+  if (isDeepStrictEqual(entry, desired)) return true;
+  const receipt = manifest.directMcpLaunches?.[key];
+  if (!receipt || receipt !== contentHash(launchOf(entry))) return false;
+  const { command, args, url } = entry;
+  return spelled(entry) === spelled({ ...desired, command, args, url });
 }
 
 /** An app with no record is not read: nothing in it can be proven. */
@@ -138,14 +162,17 @@ function saveApp(records: Record<string, string>, target: Target, ours: Readonly
 export function createMcpOwnership(
   manifest: Manifest,
   targets: readonly Target[],
-  { managed, persist }: { managed: ReadonlySet<string>; persist: boolean },
+  {
+    managed,
+    persist,
+    servers = [],
+  }: { managed: ReadonlySet<string>; persist: boolean; servers?: readonly McpServer[] },
 ): McpOwnership {
   const ours = new Map(targets.map((target) => [target.name, provenNames(target, manifest)]));
   // Later sweeps in this sync must not adopt a version the writer refused to delete.
   const refused = new Set<string>();
   /** Server name to app to the entry agentbrew wanted there. */
   const kept = new Map<string, Map<string, Entry | undefined>>();
-  const owns = (target: string, name: string): boolean => ours.get(target)?.has(name) ?? false;
   const claim = (target: string, name: string): void => {
     if (refused.has(`${target}/${name}`)) return;
     ours.set(target, (ours.get(target) ?? new Set()).add(name));
@@ -170,7 +197,12 @@ export function createMcpOwnership(
 
   const mayRemove = (target: string, name: string, entry: unknown, expected?: Entry): boolean => {
     const wrapped = name.startsWith(MCPM_PREFIX) ? name.slice(MCPM_PREFIX.length) : undefined;
-    const allowed = mayRemoveMcpEntry(manifest, target, name, entry, expected);
+    const wanted =
+      expected ??
+      (wrapped
+        ? () => wrapperEntry(target, wrapped, servers.find((server) => server.name === wrapped)?.env)
+        : undefined);
+    const allowed = mayRemoveMcpEntry(manifest, target, name, entry, wanted);
     if (!allowed) {
       refused.add(`${target}/${name}`);
       ours.get(target)?.delete(name);
@@ -180,7 +212,7 @@ export function createMcpOwnership(
   };
 
   return {
-    owns,
+    mayUpdate: (target, name, entry, desired) => mayUpdateMcpEntry(manifest, `${target}/${name}`, entry, desired),
     recorded: (target, name) => manifest.mcpEntryOwners?.[`${target}/${name}`] !== undefined,
     claim,
     keep,

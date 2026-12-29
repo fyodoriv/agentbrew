@@ -88,10 +88,28 @@ export class JsonAdapter implements McpFormatAdapter {
     return getServers(config, mcpKey) as Record<string, Record<string, unknown>>;
   }
 
-  writeEntries(configPath: string, entries: Record<string, Record<string, unknown>>, mcpKey: string): void {
-    const config = readMcpJsonStrict(configPath);
-    setServers(config, entries as Record<string, McpServerEntry>, mcpKey);
-    writeMcpJson(configPath, config);
+  writeEntries(
+    configPath: string,
+    entries: Record<string, JsonEntry>,
+    mcpKey: string,
+    before?: ReadonlyMap<string, JsonEntry | undefined>,
+  ): void {
+    withConfigLock(
+      configPath,
+      () => {
+        const config = readMcpJsonStrict(configPath);
+        const current = getServers(config, mcpKey);
+        for (const name of Object.keys(entries)) {
+          if (before && !isDeepStrictEqual(current[name], before.get(name))) {
+            throw new Error(`Kept "${name}" in ${configPath} because it changed during sync.`);
+          }
+        }
+        setServers(config, { ...current, ...entries } as Record<string, McpServerEntry>, mcpKey);
+        writeMcpJson(configPath, config);
+      },
+      "MCP settings",
+      3000,
+    );
   }
 
   toEntry(server: McpServer, agentName: string): Record<string, unknown> {

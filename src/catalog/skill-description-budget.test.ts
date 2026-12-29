@@ -44,6 +44,13 @@ describe("S29 skill descriptions", () => {
     }
   });
 
+  it("names the tools and contribution guide that trigger upstream reports", () => {
+    const report = description("report-upstream");
+    for (const trigger of ["agentbrew", "dotfiles", "careerbrew", "CONTRIBUTING.md"]) {
+      expect(report).toContain(trigger);
+    }
+  });
+
   it.each(routes)("keeps the trigger and exclusion for %s", (name, trigger, exclusion) => {
     const [when, avoid] = description(name).split(/don't use/i);
     expect(when).toContain(trigger);

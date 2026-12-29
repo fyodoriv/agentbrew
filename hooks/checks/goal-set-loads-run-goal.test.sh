@@ -69,6 +69,34 @@ if printf '%s' "$SRC_OUT" | jq -e '.hookSpecificOutput.additionalContext | test(
 if printf '%s' "$SRC_OUT" | jq -e '.hookSpecificOutput.additionalContext | test("read-only") and test("task in a repo you can write")' >/dev/null 2>&1; then
   PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); FAIL_DETAILS+=("context routes read-only skill sources to a task"); fi
 
+# The old reminder drops the source when a UUID fills out both state paths.
+goal_home="$(mktemp -d /tmp/goal-XXXXXXXXXX)" || exit 1
+trap 'rm -rf "$FIXTURE_ROOT" "$goal_home"' EXIT
+goal_source="$goal_home/apps/tooling/agentbrew/skill-plugins/workflow/run-goal"
+mkdir -p "$goal_source"
+cp "$INSTALLED/SKILL.md" "$goal_source/SKILL.md"
+uuid=ec8b9260-4631-4fbe-b34d-2a61353a1c46
+uuid_context() {
+  jq -cn --arg id "$uuid" '{session_id:$id,prompt:"/goal ship"}' |
+    HOME="$goal_home" RUN_GOAL_SKILL_DIR="$INSTALLED" RUN_GOAL_SOURCE_DIR="" RUN_GOAL_STATE_DIR="$1" bash "$SCRIPT" |
+    jq -er '.hookSpecificOutput.additionalContext | select(utf8bytelength <= 1000)'
+}
+base="$goal_home/.cache/agentbrew/run-goal/$uuid"
+if context="$(uuid_context "")" && [[ "$context" == *"$base.contract.md"* &&
+  "$context" == *"$base.retro.md"* && "$context" == *"$goal_source"* ]]; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("UUID reminder must keep contract, retro and source within 1000 bytes")
+fi
+long_dir="$(printf '%0180d' 0)"
+if context="$(uuid_context "$goal_home/$long_dir/$long_dir/$long_dir")" && [[ "$context" == *"$uuid"* ]]; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("long state path fallback must name the session within 1000 bytes")
+fi
+
 # Marker lifecycle shared with goal-contract-before-edit.
 marker_check() {
   local label="$1" expected="$2"

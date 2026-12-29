@@ -829,8 +829,8 @@ installing the skill (`agentbrew install run-goal`) is the only opt-in step.
 New to goals? The skill opens with a "Quick start" (see
 `skill-plugins/workflow/run-goal/SKILL.md`).
 The reminder fits in 1,000 bytes. It names the contract and retro files,
-uses session-relative names for very long paths and includes the skill
-source path when it fits. Try the retro update first. If the write fails,
+includes the skill source for normal UUID sessions and keeps the session
+ID even when a long state path needs a shorter prefix. Try the retro update first. If the write fails,
 record the error and a task in a writable repo.
 In real `claude -p` sessions, `/goal <condition>` made the agent call the
 `run-goal` skill as its first tool in 3 of 3 runs. With

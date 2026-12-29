@@ -163,6 +163,20 @@ async function integrations(repo, numbers, changes) {
   }
 }
 
+// A joint branch gives several pull requests one commit. Mark them, so that a reader measures its
+// diff once. Two first parents for one commit are damaged evidence.
+function markShared(changes) {
+  const first = new Map();
+  for (const change of changes) {
+    const key = `${change.repo}:${change.commit}`;
+    const other = first.get(key);
+    if (!other) first.set(key, change);
+    else if (other.parent !== change.parent) return false;
+    else other.shared_commit = change.shared_commit = true;
+  }
+  return true;
+}
+
 async function delivered(repo, ranges) {
   const dir = join(homedir(), ".cache", "agentbrew", "merge-counts-v1");
   const key = createHash("sha256")
@@ -301,7 +315,7 @@ async function receipt(range) {
     merged === changes.length &&
     changes.every(({ pr, commit, parent }) => count(pr) && pr > 0 && sha(commit) && sha(parent) && commit !== parent) &&
     new Set(changes.map(({ repo, pr }) => `${repo}:${pr}`)).size === merged &&
-    new Set(changes.map(({ repo, commit }) => `${repo}:${commit}`)).size === merged;
+    markShared(changes);
   const result = { counter: "s29", ...range, repos: selected, merged, complete };
   return complete ? { ...result, changes } : { ...result, reason: "unreadable", changes: [] };
 }

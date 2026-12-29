@@ -116,6 +116,20 @@ describe("buildExportBundle", () => {
     expect(bundle.sharedRules).toBe("# My Rules\nBe nice.");
   });
 
+  it.each(["shared-rules.md", "deploy.md"])("keeps the previous export when %s is unreadable (#3212)", async (name) => {
+    mockRequireState.mockReturnValue(makeState());
+    mockExistsSync.mockReturnValue(true);
+    mockReaddirSync.mockReturnValue(["deploy.md"] as unknown as ReturnType<typeof readdirSync>);
+    mockReadFileSync.mockImplementation((path) => {
+      if (String(path).endsWith(name)) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      return "content";
+    });
+
+    await expect(exportConfig({ output: "my-setup.yaml" })).rejects.toThrow("Nothing was exported");
+    expect(writeFileSync).not.toHaveBeenCalled();
+    mockReadFileSync.mockReturnValue("");
+  });
+
   it("includes commands when directory exists", () => {
     mockRequireState.mockReturnValue(makeState());
     mockExistsSync.mockImplementation((path) => String(path).includes("commands"));

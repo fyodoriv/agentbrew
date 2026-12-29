@@ -121,7 +121,16 @@ block_open_pr() { # $1 = problem, $2 = message
 
 # A check run reports a `conclusion`. A commit status (most outside CI
 # services) reports a `state`.
-FAILED=$(echo "$PR_INFO" | hook_jq -r '[.statusCheckRollup[]? | (.conclusion // .state) |
+# Only a uniquely latest success supersedes a failure.
+# GitHub gives unstarted checks a year-one timestamp.
+FAILED=$(printf '%s' "$PR_INFO" | hook_jq -r '
+  def start: try (.startedAt | if startswith("0001-") then null else fromdateiso8601 end) catch null;
+  def counted:
+    if (length > 1 and (.[0].workflowName // "") != "" and (.[0].name // "") != "" and all(.[]; start != null))
+    then sort_by(start) |
+      if .[-1].conclusion == "SUCCESS" and (.[-1] | start) > (.[-2] | start) then empty else .[] end
+    else .[] end;
+  [(.statusCheckRollup // []) | group_by(.workflowName, .name)[] | counted | (.conclusion // .state) |
   select(. == "FAILURE" or . == "ERROR" or . == "TIMED_OUT" or . == "STARTUP_FAILURE" or . == "ACTION_REQUIRED")] | length' 2>/dev/null || echo "0")
 
 if [ "$FAILED" -gt 0 ]; then

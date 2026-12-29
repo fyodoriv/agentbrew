@@ -66,9 +66,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "no
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { sync as writeFileSync } from "write-file-atomic";
+import { withConfigLock } from "../core/codex-config-lock.js";
 import { resolveTransform } from "../core/transforms.js";
 import { loadManifest, saveManifest, writeIfChanged } from "../manifest.js";
-import { withConfigLock } from "../core/codex-config-lock.js";
 import { loadState, saveState } from "../state.js";
 import { builtinCommandNames } from "./builtin-commands.js";
 import {

@@ -4,12 +4,12 @@ import { basename, join, relative, sep } from "node:path";
 import chalk from "chalk";
 import { getStateSources } from "./agentfile.js";
 import { formatItemCounts, getSourceCachePath, indexSource } from "./catalog/index-source.js";
-import { cliError } from "./core/cli-error.js";
 import {
   AGENTBREW_ONLY_AGENTS,
   AGENTBREW_ONLY_AGENTS_RATIONALE,
   buildSkillsCliAgentArgs,
 } from "./core/agent-name-map.js";
+import { cliError } from "./core/cli-error.js";
 import { logSkipped } from "./core/logger.js";
 import { redactUrlCredentials } from "./core/redact-url.js";
 import { isOwnTestFixture } from "./core/repo-root.js";

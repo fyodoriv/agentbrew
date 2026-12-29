@@ -106,6 +106,13 @@ def write_atomic(path: Path, text: str, mode: int = 0o600) -> None:
 def hook_files() -> dict[str, Path]:
     """The hook file of each agent that is set up on this machine."""
     files = {"claude": home() / ".claude" / "settings.json", "codex": home() / ".codex" / "hooks.json"}
+    excluded = os.environ.get("AGENTBREW_BOARD_EXCLUDED", "").split(",")
+    for name, agent in (("claude-code", "claude"), ("codex", "codex")):
+        if name not in excluded:
+            continue
+        path = files.pop(agent)
+        if path.parent.is_dir():
+            print(f"Skipped {name} (excluded).")
     return {agent: path for agent, path in files.items() if path.parent.is_dir()}
 
 

@@ -2,6 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "nod
 import { dirname, isAbsolute, join } from "node:path";
 import { sync as writeFileSync } from "write-file-atomic";
 import { liveStateHooks } from "../agentfile-hooks.js";
+import { undetectedAgentNames } from "../agents.js";
 import { keepsClaudePermissions } from "../core/claude-permissions.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
@@ -803,7 +804,7 @@ function syncClaudeSandboxSockets(targets: HooksTarget[], sctx: SyncHooksContext
 function syncBoardSandboxFolder(targets: HooksTarget[], sctx: SyncHooksContext): number {
   const claude = targets.find((target) => target.agentName === "claude-code" && target.format === "claude-settings");
   const results = syncBoardSandbox({
-    targets: boardSandboxTargets(claude ? resolveHooksFilePath(claude) : undefined),
+    targets: boardSandboxTargets(claude ? resolveHooksFilePath(claude) : undefined, undetectedAgentNames(sctx.state)),
     manifest: sctx.manifest,
     dryRun: sctx.dryRun,
   });

@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
+import { undetectedAgentNames } from "../agents.js";
 import { findAgentbrewRepoRoot } from "../core/repo-root.js";
 import type { AgentBrewState } from "../types.js";
 import { expandHome } from "../utils.js";
@@ -61,7 +62,11 @@ export function syncAgentBoard(options: {
     const run = spawnSync("python3", [join(root, BOARD_SCRIPT), action, "--no-sync"], {
       encoding: "utf-8",
       timeout: 90_000,
-      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
+      env: {
+        ...process.env,
+        PYTHONDONTWRITEBYTECODE: "1",
+        AGENTBREW_BOARD_EXCLUDED: [...undetectedAgentNames(state)].join(","),
+      },
     });
     for (const line of (run.stdout ?? "").split("\n").filter(Boolean)) log.log(`  ${line}`);
     if (run.status !== 0) {

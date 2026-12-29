@@ -771,16 +771,13 @@ describe("addSource", () => {
     });
 
     it("copies command file to target directory", async () => {
-      mockExistsSync.mockReturnValue(true);
+      // Everything is there but the target command.
+      mockExistsSync.mockImplementation((path) => !String(path).startsWith("/tmp/test-home"));
       mockMkdirSync.mockReturnValue(undefined as never);
       mockReadFileSync.mockReturnValue("# from the source");
       await addSource("user/repo", { command: "my-command" });
       expect(mockMkdirSync).toHaveBeenCalledWith(expect.stringContaining("commands"), { recursive: true });
-      expect(writeIfChanged).toHaveBeenCalledWith(
-        expect.stringContaining("my-command.md"),
-        "# from the source",
-        expect.anything(),
-      );
+      expect(writeIfChanged).toHaveBeenCalledWith(expect.stringContaining("my-command.md"), "# from the source");
       expect(saveManifest).toHaveBeenCalled();
       expect(console.log).toHaveBeenCalledWith(expect.stringContaining("copied to commands/"));
     });

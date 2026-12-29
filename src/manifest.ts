@@ -23,6 +23,9 @@ export interface Manifest {
   localSkillConflicts?: string[];
   /** Map of absolute file path → content SHA-256 hash */
   hashes: Record<string, string>;
+  /** Commands that `install` or `add-source` wrote into agentbrew's own commands folder, to their
+   *  content hashes. Apart from `hashes`: sync reads a file there as a source, never as a mirror. */
+  installedCommands?: Record<string, string>;
   /** Set of MCP server names that agentbrew has deployed. Used by prune to
    *  distinguish agentbrew-managed servers from user-added ones. */
   managedMcpServers?: string[];
@@ -135,9 +138,14 @@ function isHashMap(value: unknown): value is Record<string, string> {
 }
 
 /** These fields allow a sync to change or remove an entry, so a damaged one stops it. */
-function hasValidOwnership({ managedMcpServers, mcpEntryOwners, directMcpLaunches }: Record<string, unknown>): boolean {
+function hasValidOwnership({
+  managedMcpServers,
+  mcpEntryOwners,
+  directMcpLaunches,
+  installedCommands,
+}: Record<string, unknown>): boolean {
   if (managedMcpServers !== undefined && !isNameList(managedMcpServers)) return false;
-  return [mcpEntryOwners, directMcpLaunches].every((map) => map === undefined || isHashMap(map));
+  return [mcpEntryOwners, directMcpLaunches, installedCommands].every((map) => map === undefined || isHashMap(map));
 }
 
 function damagedManifest(cause?: unknown): ConfigError {

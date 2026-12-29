@@ -1,7 +1,8 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { addSource } from "../add-source.js";
 import { contentHash, loadManifest, saveManifest } from "../manifest.js";
 import { COMMANDS_DIR } from "../paths.js";
 import { defaultState, invalidateState, saveState } from "../state.js";
@@ -27,7 +28,7 @@ function place(content: string, recorded?: string): void {
   writeFileSync(target(), content);
   if (recorded === undefined) return;
   const manifest = loadManifest();
-  manifest.hashes[target()] = contentHash(recorded);
+  manifest.installedCommands = { [target()]: contentHash(recorded) };
   saveManifest(manifest);
 }
 
@@ -38,6 +39,7 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(target(), { force: true });
+  rmSync(join(homedir(), ".config", "agentbrew", "manifest.json"), { force: true });
   process.exitCode = undefined;
   vi.restoreAllMocks();
 });
@@ -59,7 +61,8 @@ describe("installCliTool and a command with the same name", () => {
     await install();
 
     expect(readFileSync(target(), "utf-8")).toBe(shipped);
-    expect(loadManifest().hashes[target()]).toBe(contentHash(shipped));
+    expect(loadManifest().installedCommands?.[target()]).toBe(contentHash(shipped));
+    expect(loadManifest().hashes[target()]).toBeUndefined();
     expect(process.exitCode).toBeUndefined();
   });
 
@@ -70,6 +73,26 @@ describe("installCliTool and a command with the same name", () => {
 
     expect(readFileSync(target(), "utf-8")).toBe("# an older version, edited\n");
     expect(process.exitCode).toBe(1);
+  });
+
+  it("gives a person's equal file no record", async () => {
+    place(shipped);
+    const before = loadManifest().installedCommands?.[target()];
+
+    await install();
+
+    expect(loadManifest().installedCommands?.[target()]).toBe(before);
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("keeps its record when a sync that started earlier saves later", async () => {
+    const earlier = loadManifest();
+
+    await install();
+    earlier.hashes[join(homedir(), "other.md")] = contentHash("other");
+    saveManifest(earlier);
+
+    expect(loadManifest().installedCommands?.[target()]).toBe(contentHash(shipped));
   });
 
   it("stays after a sync with prune, and reaches an agent", async () => {
@@ -83,5 +106,30 @@ describe("installCliTool and a command with the same name", () => {
     expect(readFileSync(target(), "utf-8")).toBe(shipped);
     const deployed = join(homedir(), ".config", "opencode", "commands", "jenkins-log.md");
     expect(readFileSync(deployed, "utf-8")).toBe(shipped);
+  });
+});
+
+describe("addSource with a command", () => {
+  it("installs it, keeps it through a sync with prune, and updates it", async () => {
+    mkdirSync(join(homedir(), ".config", "opencode"), { recursive: true });
+    saveState(defaultState());
+    invalidateState();
+    const source = mkdtempSync(join(homedir(), "source-"));
+    const offered = join(source, "commands", "mine.md");
+    mkdirSync(dirname(offered));
+    writeFileSync(offered, "# mine v1\n");
+    const installed = join(expandHome(COMMANDS_DIR), "mine.md");
+
+    await addSource(source, { command: "mine" });
+    await syncCommands({ quiet: true, prune: true });
+
+    expect(readFileSync(installed, "utf-8")).toBe("# mine v1\n");
+    const deployed = join(homedir(), ".config", "opencode", "commands", "mine.md");
+    expect(readFileSync(deployed, "utf-8")).toBe("# mine v1\n");
+
+    writeFileSync(offered, "# mine v2\n");
+    await addSource(source, { command: "mine" });
+
+    expect(readFileSync(installed, "utf-8")).toBe("# mine v2\n");
   });
 });

@@ -20,12 +20,36 @@ export function isUnchangedOwnedCommand(filePath: string, manifest: Manifest): b
   }
 }
 
-/** Writes a command and records it. False: the file has other content and no matching record, so it stays. */
+/** True for a regular file with a content that `install` or `add-source` recorded. */
+function isUnchangedInstall(filePath: string, manifest: Manifest): boolean {
+  const recorded = manifest.installedCommands?.[filePath]?.split(" ");
+  return !!recorded && lstatSync(filePath).isFile() && recorded.includes(contentHash(readFileSync(filePath, "utf-8")));
+}
+
+/**
+ * Writes a command into agentbrew's own commands folder, which sync reads as a source.
+ * False: the file has other content and no matching record, so it stays.
+ */
 export function writeOwnedCommand(target: string, content: string): boolean {
   const manifest = loadManifest();
-  const other = existsSync(target) && readFileSync(target, "utf-8") !== content;
-  if (other && !isUnchangedOwnedCommand(target, manifest)) return false;
-  writeIfChanged(target, content, manifest);
-  saveManifest(manifest);
+  const current = existsSync(target) ? readFileSync(target, "utf-8") : undefined;
+  const mirror = isUnchangedOwnedCommand(target, manifest);
+  // The person's own equal file gets no record.
+  if (current === content && !mirror) return true;
+  if (current !== undefined && !mirror && !isUnchangedInstall(target, manifest)) return false;
+
+  // A record in `hashes` would make sync skip this file as a source, and prune it.
+  delete manifest.hashes[target];
+  const record = (...contents: string[]) => {
+    manifest.installedCommands = {
+      ...manifest.installedCommands,
+      [target]: contents.map((text) => contentHash(text)).join(" "),
+    };
+    saveManifest(manifest);
+  };
+  // Both contents until the file is written: a stop in between leaves either one ours.
+  record(...(current === undefined ? [] : [current]), content);
+  writeIfChanged(target, content);
+  record(content);
   return true;
 }

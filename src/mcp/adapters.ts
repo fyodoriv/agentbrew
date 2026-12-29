@@ -44,6 +44,19 @@ import { editTomlServers, readTomlHeaderReceipts, writeTomlHeaderReceipts } from
 // McpFormatAdapter is defined in types.ts — import it from there directly.
 type JsonEntry = Record<string, unknown>;
 
+function assertEntriesUnchanged(
+  configPath: string,
+  current: Record<string, unknown>,
+  names: Iterable<string>,
+  before: ReadonlyMap<string, JsonEntry | undefined>,
+): void {
+  for (const name of names) {
+    if (!isDeepStrictEqual(current[name], before.get(name))) {
+      throw new Error(`Kept "${name}" in ${configPath} because it changed during sync.`);
+    }
+  }
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
@@ -99,11 +112,7 @@ export class JsonAdapter implements McpFormatAdapter {
       () => {
         const config = readMcpJsonStrict(configPath);
         const current = getServers(config, mcpKey);
-        for (const name of Object.keys(entries)) {
-          if (before && !isDeepStrictEqual(current[name], before.get(name))) {
-            throw new Error(`Kept "${name}" in ${configPath} because it changed during sync.`);
-          }
-        }
+        if (before) assertEntriesUnchanged(configPath, current, Object.keys(entries), before);
         setServers(config, { ...current, ...entries } as Record<string, McpServerEntry>, mcpKey);
         writeMcpJson(configPath, config);
       },
@@ -628,7 +637,7 @@ class TomlAdapter extends JsonAdapter {
     for (const name of new Set([...Object.keys(before), ...Object.keys(entries)])) {
       if (!isDeepStrictEqual(before[name], entries[name])) changes.set(name, entries[name]);
     }
-    if (changes.size > 0) this.writeChanges(configPath, mcpKey, changes);
+    if (changes.size > 0) this.writeChanges(configPath, mcpKey, changes, undefined, new Map(Object.entries(before)));
   }
 
   protected readText(configPath: string): string {
@@ -644,9 +653,14 @@ class TomlAdapter extends JsonAdapter {
     mcpKey: string,
     changes: Map<string, JsonEntry | undefined>,
     headerReceipts?: CodexHeaderReceipts,
+    before?: ReadonlyMap<string, JsonEntry | undefined>,
   ): void {
     withCodexConfigLock(configPath, () => {
-      this.writeLocked(configPath, this.readText(configPath), mcpKey, changes, headerReceipts);
+      const text = this.readText(configPath);
+      if (before && changes.size) {
+        assertEntriesUnchanged(configPath, getServers(parseToml(text), mcpKey), changes.keys(), before);
+      }
+      this.writeLocked(configPath, text, mcpKey, changes, headerReceipts);
     });
   }
 

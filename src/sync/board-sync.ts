@@ -77,7 +77,13 @@ export function syncAgentBoard(options: {
         AGENTBREW_BOARD_UNDETECTED: [...undetectedAgentNames(state)].join(","),
       },
     });
-    for (const line of (run.stdout ?? "").split("\n").filter(Boolean)) log.log(`  ${line}`);
+    (run.stdout ?? "")
+      .split("\n")
+      .filter(Boolean)
+      .forEach((line) => {
+        if (line.startsWith("Warning: ")) log.warn(`  ${line}`);
+        else log.log(`  ${line}`);
+      });
     if (run.status !== 0) {
       const reason = run.stderr?.trim().split("\n").at(-1) || run.error?.message || `exit ${run.status}`;
       log.warn(`  agent board was not turned ${action}: ${reason}`);

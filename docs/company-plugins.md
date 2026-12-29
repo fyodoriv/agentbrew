@@ -32,6 +32,16 @@ registered name, including a matching source repo name.
 lookup for this check. It warns only when both tags are semantic versions
 and the saved tag is newer. A failed lookup keeps the last known hint.
 
+### Restoring launchers
+
+After a successful deployment, `agentbrew sync --pull` publishes output from
+the installed plugins and restores missing MCP launchers. It leaves Claude
+settings untouched when Claude is excluded. With `--only`, it publishes only
+the selected parts. Include `mcp` to restore launchers.
+
+A preview, a failed pull or a pull that stops before deployment skips
+publication. Fix any reported errors and rerun `agentbrew sync --pull`.
+
 ### Interrupted plugin changes
 
 Run `agentbrew plugin list` or retry the command. A live sync can also recover

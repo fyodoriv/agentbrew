@@ -15,7 +15,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { UnreadableFileError } from "../core/unreadable-file.js";
+import { assertAgentfileReadable } from "../agentfile-readable.js";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
@@ -552,19 +552,17 @@ describe("explicit pull source bytes (#780)", () => {
 
   it.each([
     { refusal: "updater", message: "retained runtime" },
-    { refusal: "Agentfile", message: "fixture/Agentfile.yaml, line 2" },
+    { refusal: "Agentfile", message: "Agentfile.yaml, line 2" },
   ])("reports $refusal refusal despite an earlier error", async ({ refusal, message }) => {
     const { repo } = fixture();
     runtime.root = repo;
     runtime.update.mockResolvedValue("refused-before-publication");
     if (refusal === "Agentfile") {
-      runtime.update.mockRejectedValueOnce(
-        new UnreadableFileError("fixture/Agentfile.yaml", {
-          reason: "invalid YAML",
-          mark: { line: 1 },
-          snippet: "hidden",
-        }),
-      );
+      writeFileSync(join(repo, "Agentfile.yaml"), "skills: []\nskills: [hidden]\n");
+      runtime.update.mockImplementationOnce(async () => {
+        assertAgentfileReadable(repo);
+        return "verified";
+      });
     }
     process.exitCode = 1;
     const state = {

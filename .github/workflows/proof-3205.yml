@@ -20,14 +20,10 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm ci
-      - name: Reproduce review findings on the test-only revision
+      - name: Check README size and launcher link
         run: |
-          git switch --detach 18b0fa6afac459062c2aa0ab55011d8bc4d6654d
-          if npx vitest run src/sync-old-copies-cli.test.ts src/cli-sync-build-health.test.ts src/update.test.ts -t 'lists old copies during a pull preview|reports a partial pull|keeps syncing after an engine fails'; then
-            echo "Expected the review cases to fail before the fix."
-            exit 1
-          fi
-      - name: Check the repaired revision
-        run: |
-          git switch --detach "$GITHUB_SHA"
-          npx vitest run src/sync-old-copies-cli.test.ts src/cli-sync-build-health.test.ts src/update.test.ts src/cli-sync-pull.test.ts src/plugins/claude-native.test.ts
+          wc -c README.md
+          test "$(wc -c < README.md)" -le 130965
+          grep -q '^### Restoring launchers$' docs/company-plugins.md
+      - name: Check merged pull and board paths
+        run: npx vitest run src/sync-old-copies-cli.test.ts src/cli-sync-build-health.test.ts src/update.test.ts src/cli-sync-pull.test.ts src/sync/board-sync.test.ts

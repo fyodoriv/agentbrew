@@ -23,7 +23,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createLogger } from "./core/logger.js";
+import { syncAgentBoard } from "./sync/board-sync.js";
+import type { AgentBrewState } from "./types.js";
 
 const SKILL = join(import.meta.dirname, "..", "skill-plugins/workflow/agent-board/scripts");
 const WRAPPER = readFileSync(join(SKILL, "board.py"), "utf-8");
@@ -116,6 +119,30 @@ function on() {
 const DOWNLOAD_AND_INSTALL_LIMIT_MS = 60_000;
 
 describe("agent board trial", () => {
+  it("preserves a damaged trial record on repeat sync", () => {
+    expect(on().status).toBe(0);
+    const state = join(home, ".config/agentbrew/agent-board/state.json");
+    const damaged = '{"startedAt":"2026-01-01","baseline":';
+    writeFileSync(state, damaged);
+    const result = trial("on", "--no-sync", "--source", pinned);
+    expect(readFileSync(state, "utf-8")).toBe(damaged);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/trial record.*restore.*backup/i);
+    expect(result.stderr).toMatch(/no backup.*move.*state.json/i);
+  });
+
+  it("removes board hooks even when the trial record is damaged", () => {
+    const before = settings();
+    expect(on().status).toBe(0);
+    const path = join(home, ".config/agentbrew/agent-board/state.json");
+    writeFileSync(path, "{");
+    const result = trial("off", "--no-sync");
+    expect(settings()).toEqual(before);
+    expect(readFileSync(path, "utf-8")).toBe("{");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toMatch(/Warning: .*trial record.*restore/i);
+  });
+
   it("refuses a file that does not match the pinned hash and changes nothing", () => {
     const changed = join(home, "changed");
     writeFileSync(changed, `${readFileSync(pinned, "utf-8")}# changed\n`);
@@ -146,12 +173,44 @@ describe("agent board trial", () => {
       expect(result.status).toBe(0);
       // `agentbrew sync` shows stdout of a successful run, and drops its stderr.
       expect(result.stdout).toContain("app.js does not match its pinned hash");
+      expect(result.stdout).not.toContain("connectivity");
+      expect(result.stdout).toContain("Verify the viewer source");
       expect(existsSync(join(home, ".config/agentbrew/agent-board/web/index.html"))).toBe(true);
       expect(existsSync(join(home, ".config/agentbrew/agent-board/web/app.js"))).toBe(false);
       expect(JSON.parse(board("reader", "status", "--json").stdout)).toMatchObject({ status: "on" });
+
+      const viewer = join(home, ".config/agentbrew/agent-board/web");
+      renameSync(viewer, `${viewer}.saved`);
+      writeFileSync(viewer, "occupied");
+      const blocked = trial("on", "--no-sync", "--source", join(source, "agent-board"));
+      expect(blocked.status).toBe(0);
+      expect(blocked.stdout).toContain("Check local file permissions");
+      expect(blocked.stdout).not.toContain("connectivity");
     },
     DOWNLOAD_AND_INSTALL_LIMIT_MS,
   );
+
+  it("warns in compact sync when the viewer download times out and keeps the board on", () => {
+    expect(on().status).toBe(0);
+    writeFileSync(
+      join(home, "sitecustomize.py"),
+      "import urllib.request\ndef timeout(*args, **kwargs):\n    raise TimeoutError()\nurllib.request.urlopen = timeout\n",
+    );
+    const log = createLogger(false, true);
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    try {
+      vi.stubEnv("HOME", home);
+      vi.stubEnv("PYTHONPATH", home);
+      vi.stubEnv("AGENTBREW_NO_AGENT_BOARD", "");
+      vi.stubEnv("AGENT_BOARD_PINNED_FILE", "");
+      syncAgentBoard({ state: {} as AgentBrewState, dryRun: false, log });
+      expect(warn).toHaveBeenCalledOnce();
+      expect(warn.mock.calls[0][0]).toMatch(/viewer download failed.*connectivity.*agentbrew sync --only hooks/i);
+      expect(JSON.parse(board("reader", "status", "--json").stdout)).toMatchObject({ status: "on" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it("sets the hooks before a short viewer download, and survives a cut reply", () => {
     expect(on().status).toBe(0);

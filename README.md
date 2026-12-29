@@ -69,7 +69,7 @@ Something breaks silently: nobody notices until a tool stops working.
 - **Never destroys your data.** Manual edits, user-added servers, custom rules — all survive every sync, update, and auto-repair.
 - **Declarative.** Commit an `Agentfile.yaml` to your dotfiles; a fresh machine bootstraps in one command.
 - **Curated 200+-item catalog.** It holds skills from [Vercel][], [Anthropic][], [obra/superpowers][], [Every Compound Engineering][], [gstack][], [Supabase][], [Trail of Bits][], [slavingia/skills][], and [awesome-design-md][]. The team overlay adds more when enabled.
-- **Restore the last snapshot.** A real sync, `sync --pull` included, saves the previous configuration after workspace preparation succeeds. Run `sync --rollback` to restore it. Rollback ignores `--only`. The CLI rejects `--rollback` and `--dry-run` together.
+- **Restore the last snapshot.** A real sync, `sync --pull` included, saves the previous configuration after workspace preparation succeeds. Run `sync --rollback` to restore it. Rollback ignores `--only`. If a module name is unknown, it lists the valid names and still restores the snapshot. The CLI rejects `--rollback` and `--dry-run` together.
 - **Repo verification.** [`/verify`](commands/verify.md) detects the repo type,
   runs its gate, and reports the actual result for each changed repo.
 - **Offline handoff.** [`/offline`](commands/offline.md) preserves active work
@@ -540,11 +540,13 @@ continues with the other files. Fix the named file and run `agentbrew sync`
 again. If `agentbrew setup opencode` reports a parse error, fix the named
 file and rerun setup.
 
-When a source refresh finds a recorded skill-to-plugin conversion, it names
-the plugin and links to the upstream setup. Existing copies stay in place.
-For example, Trail of Bits moved `insecure-defaults` to its plugin marketplace.
-Agentbrew withholds the external skills updater when it finds an existing
-copy of a skill with a known conversion. Managed source refreshes still run.
+When a skill moves to a plugin, `sync --pull` links to its setup.
+It keeps installed copies, skips the external updater for those installs
+and refreshes managed sources.
+
+If `npx skills check` times out, a warning and exit 0 mean managed work
+succeeded and `dotfiles update` can continue. Other check failures and
+failed updates exit 1.
 
 - **MCP servers** → JSON (Claude, Kiro), TOML (Codex), YAML (Goose); exact definitions are reconciled into mcpm so backend changes cannot leave stale same-name servers In a JSON config, sync edits only what changed, so your comments stay. A comment inside a removed server cannot stay: sync then saves the old file as `<config>.before-sync` and names it.
 - **MCP permissions** → `permissions.allow` entries for agents that declare `mcpPermissionsConfig`, including Claude Code. Sync removes a wildcard grant only when the manifest lists the server and it is absent from state and the deployed configuration. Sync preserves untracked connector, plugin, and project grants. On installations without ownership records, status lists unknown grants for review.
@@ -1042,9 +1044,9 @@ agentbrew 1.0 removed `agentbrew team`. [Move an overlay to a plugin](docs/user-
 
 Offline or auth failures on plain `sync` print a one-line warning and fall back to the cached copy. `agentbrew status --verbose` labels managed sources as **always-fresh on sync**.
 
-Explicit `sync --pull` checks remote source caches again, even after an earlier read in the same process. It reports each refresh, skip or failure and records the accepted checkout's revision, never a newer remote revision over old files. Dirty or detached caches are retained with a reason. A pull copies no skill from a remote checkout with local edits, and says so. It exits nonzero when a source no longer ships an installed skill. A failed refresh exits nonzero. `sync --pull --dry-run` fetches and writes nothing.
+`sync --pull` rechecks remote caches on every call. It reports refreshes, skips and failures and records the checked-out revision. It explains why it keeps dirty or detached caches and skips skills from edited checkouts. A failed refresh or a source dropping an installed skill causes a nonzero exit. `sync --pull --dry-run` fetches and writes nothing.
 
-After a successful pull deployment, sync publishes output from the installed plugins and restores missing MCP launchers. It leaves Claude settings untouched when Claude is excluded. With `--only`, it publishes only the selected parts. If the pull fails or stops before deployment, sync skips publication. Fix the reported errors and rerun `agentbrew sync --pull`.
+A successful pull [restores missing MCP launchers](docs/company-plugins.md#restoring-launchers).
 
 When a pull cannot re-lock a source, it names the source and the reason, such as a checkout lease, and still deploys. If that source no longer matches `agentbrew.lock`, plain `sync` stays stopped. Release the lease ([recovery steps](docs/source-lease-recovery.md)), then run `sync --pull` again.
 

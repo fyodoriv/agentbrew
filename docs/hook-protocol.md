@@ -83,6 +83,7 @@ It runs as a separate command so it has its own startup budget.
 The hook runs the installed
 `~/.config/agentbrew/scripts/load-project-context.sh` at the repository root.
 It adds a document list and a reminder to use the configured memory tools.
+When guide names link to the same file, only the first name in reading order appears.
 The agent performs recall through those tools. The interpreter
 starts with an isolated environment before any modules load. This hook uses
 Perl and skips the shared endpoint PATH bootstrap. The helper

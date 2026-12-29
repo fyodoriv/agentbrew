@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -24,6 +26,22 @@ function evalById(id: number) {
 }
 
 describe("load-project-context skill contract", () => {
+  it.each([true, false])("lists guides in canonical order (linked: %s)", (linked) => {
+    const repo = mkdtempSync(join(tmpdir(), "guides-"));
+    try {
+      writeFileSync(join(repo, "AGENTS.md"), "guide");
+      const other = join(repo, "CLAUDE.md");
+      if (linked) symlinkSync("AGENTS.md", other);
+      else writeFileSync(other, "guide");
+      const listing = execFileSync("bash", ["templates/scripts/load-project-context.sh", repo], { encoding: "utf8" });
+      expect(listing.match(/^ {2}(?:AGENTS|CLAUDE)\.md$/gm)).toEqual(
+        linked ? ["  AGENTS.md"] : ["  AGENTS.md", "  CLAUDE.md"],
+      );
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   it("pins frontmatter trigger scope and wrong-tool boundaries", () => {
     requireTerms(skillText, [
       "name: load-project-context",

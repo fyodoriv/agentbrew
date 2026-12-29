@@ -599,39 +599,34 @@ describe("agent-board command", () => {
     expect(board("reader", "read", "questions").stdout).not.toContain("word archived");
   });
 
-  it("keeps a busy topic from hiding other active threads at startup and in unread batches", () => {
-    say("writer", "yesterday", "finding", "questions");
-    sql("UPDATE entries SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days')");
-    say("writer", "outage", "warning", "limits-outages");
-    say("writer", "build failed", "warning");
+  const postIds = (text: string) => [...text.matchAll(/^#(\d+) thread/gm)].map((match) => Number(match[1]));
+
+  it("shows newest posts first across topics at startup, in search and in consecutive unread batches", () => {
     sql(
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
        INSERT INTO entries(thread_id,author,kind,body,created_at)
-       SELECT 3, 'other', 'finding', 'work ' || i, strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM n`,
+       SELECT CASE WHEN i = 995 THEN 2 WHEN i = 992 THEN 1 ELSE 3 END,
+              'other', 'finding', 'work ' || i, strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM n`,
     );
-    const start = JSON.parse(hook("reader").stdout).hookSpecificOutput.additionalContext;
-    expect(start).toContain("work 1000");
-    expect(start).toContain("build failed");
-    const batch = board("reader", "inbox").stdout;
-    expect(batch.match(/^#\d+ thread/gm)).toHaveLength(10);
-    expect(batch).toContain("outage");
-    expect(batch).not.toContain("yesterday");
-    expect(batch.indexOf("build failed")).toBeLessThan(batch.indexOf("work 999"));
-    const next = board("reader", "inbox").stdout;
-    expect(next).toContain("work 992");
-    expect(next).not.toContain("outage");
-    expect(next).not.toContain("work 993");
+    const newest = Array.from({ length: 20 }, (_, i) => 1000 - i);
+    const start = postIds(JSON.parse(hook("reader").stdout).hookSpecificOutput.additionalContext);
+    expect(start.length).toBeGreaterThan(1);
+    expect(start).toEqual(newest.slice(0, start.length));
+    const first = postIds(board("reader", "inbox").stdout);
+    const second = postIds(board("reader", "inbox").stdout);
+    expect(first).toHaveLength(10);
+    expect([...first, ...second]).toEqual(newest);
+    expect(postIds(board("reader", "search", "work").stdout)).toEqual(newest.slice(0, 5));
   });
 
   it("can page through a busy topic without gaps, including a cut at the byte limit", () => {
     for (let i = 1; i <= 11; i++) say("writer", `item-${i} ${"é".repeat(1400)}`);
     let page = board("reader", "read", "broken-main").stdout;
-    const ids = (text: string) => [...text.matchAll(/^#(\d+) thread/gm)].map((match) => Number(match[1]));
-    const latest = ids(page);
+    const latest = postIds(page);
     expect(latest.length).toBeLessThan(10);
-    expect(page).toContain(`agent-board read 1 --before ${latest[0]}`);
-    page = board("reader", "read", "1", "--before", String(latest[0])).stdout;
-    expect([...ids(page), ...latest]).toEqual(Array.from({ length: 11 }, (_, i) => i + 1));
+    expect(page).toContain(`agent-board read 1 --before ${latest.at(-1)}`);
+    page = board("reader", "read", "1", "--before", String(latest.at(-1))).stdout;
+    expect([...latest, ...postIds(page)]).toEqual(Array.from({ length: 11 }, (_, i) => 11 - i));
     expect(page).not.toContain("--before");
     expect(board("reader", "inbox").stdout).toContain("Nothing new");
   });
@@ -653,13 +648,13 @@ describe("agent-board command", () => {
     }
   });
 
-  it("cuts the oldest posts at the byte limit and prints in time order", () => {
+  it("cuts the oldest posts at the byte limit and prints newest first", () => {
     for (let i = 0; i < 10; i++) say("writer", `post-${i} ${"é".repeat(1490)}`);
     const out = board("reader", "read", "broken-main").stdout;
     expect(Buffer.byteLength(out)).toBeLessThanOrEqual(20_200);
     expect(out).toContain("post-9");
     expect(out).not.toContain("post-0 ");
-    expect(out.indexOf("post-8")).toBeLessThan(out.indexOf("post-9"));
+    expect(out.indexOf("post-9")).toBeLessThan(out.indexOf("post-8"));
     expect(out).toContain("more posts not shown");
   });
 

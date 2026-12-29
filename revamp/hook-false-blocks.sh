@@ -101,7 +101,8 @@ marks() {
   awk -F'\t' -v header="$MARKS_HEADER" '
     NR == 1 { if ($0 != header) { bad = 1; exit }; next }
     NF != 5 || ($3 != "right" && $3 != "wrong" && $3 !~ /^not-judged:[a-z0-9-]+$/) { bad = 1; exit }
-    { mark[$1] = $3 }
+    $4 == "owner" { own[$1] = 1 }  # a mark by the owner always wins
+    $4 == "owner" || !($1 in own) { mark[$1] = $3 }
     END { if (bad || NR == 0) exit 1; for (id in mark) print id "\t" mark[id] }' "$MARKS"
 }
 
@@ -149,7 +150,7 @@ for raw in sys.stdin.buffer:
         sys.exit(3)
     ident = hashlib.sha256(raw).hexdigest()[:12]
     rows.append(((session, epoch), [ident, str(epoch), ts[:19] + "Z", hook, session,
-                 clean(row.get("reason", ""))[:200], row["decision"],
+                 clean(row.get("reason", "")), row["decision"],
                  hashlib.sha256(("1675:" + ident).encode()).hexdigest()[:16]],
                  clean(row.get("toolName", ""))[:80] or "-"))
 for key, fields, tool in rows:
@@ -239,7 +240,9 @@ cmd_report() {
     false_blocks="not readable yet" pct=- range=-
     if [[ "$since" < "$oldest" ]]; then
       false_blocks="not readable: log deleted"
-    elif [ "$state" = ended ] && [ "$total" != 0 ] && [ "$sample" = 0 ]; then
+    elif [ "$state" = ended ] && [ "$total" = 0 ]; then
+      false_blocks="no data"
+    elif [ "$state" = ended ] && [ "$sample" = 0 ]; then
       false_blocks="not judged"
     elif [ "$state" = ended ] && [ "$unmarked" = 0 ]; then
       false_blocks="$wrong"
@@ -262,7 +265,8 @@ cmd_ready() {
   [[ ! "$since" < "$oldest" ]] || die "$hook: its $kind week starts $since, before $oldest, so rotation may have deleted its rows; start a new week"
   [ "$state" = ended ] || { echo "$hook: its $kind week ($since to $till) has not ended"; return 1; }
   noun=would-blocks; [ "$kind" = report-only ] || noun=blocks
-  [ "$total" = 0 ] || [ "$sample" != 0 ] || { echo "$hook: none of $total $noun could be judged"; return 1; }
+  [ "$total" != 0 ] || { echo "$hook: no data: no $noun in its week ($since to $till)"; return 1; }
+  [ "$sample" != 0 ] || { echo "$hook: none of $total $noun could be judged"; return 1; }
   of="$total $noun"; [ "$sample" = "$total" ] || of="$sample sampled $noun (of $total)"
   [ "$unmarked" = 0 ] || { echo "$hook: $unmarked of $of have no mark; see: bash revamp/hook-false-blocks.sh sample $hook"; return 1; }
   of="$total $noun"; [ "$sample" = "$total" ] || of="$sample sampled of $total $noun"
@@ -291,11 +295,15 @@ cmd_sample() {
   [ -n "$hook" ] || die "sample needs a hook id" 64
   s="$(sample_of "$hook")" || die "cannot read the weeks, the hook log or the marks"
   [ -n "$s" ] || { echo "$hook: no decision in a week to sample" >&2; return 1; }
-  awk -F'\t' -v OFS='\t' '{ print $1, $3, $4, $5, $6, $7 }' <<<"$s"
+  awk -F'\t' -v OFS='\t' '{ print $1, $3, $4, $5, $6, substr($7, 1, 200) }' <<<"$s"
 }
 
-write_mark() { # id hook mark by
+# With a fifth argument, an id that has a mark keeps it: status 1.
+write_mark() { # id hook mark by [only-unmarked]
+  local m
   lock
+  m="$(marks)" || die "cannot read $MARKS"
+  if [ -n "${5:-}" ] && awk -F'\t' -v id="$1" '$1 == id { f = 1 } END { exit !f }' <<<"$m"; then unlock; return 1; fi
   mkdir -p "$(dirname "$MARKS")" || die "cannot make the folder of $MARKS"
   [ -s "$MARKS" ] || printf '%s\n' "$MARKS_HEADER" >"$MARKS" || die "cannot write $MARKS"
   printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$TODAY" >>"$MARKS" || die "cannot write $MARKS"
@@ -303,7 +311,7 @@ write_mark() { # id hook mark by
 }
 
 cmd_judge() {
-  local hook="${1:-}" preview="" limit="$SAMPLE" w till s todo pattern="" env id verdict vendor left status out tried=" "
+  local hook="${1:-}" preview="" limit="$SAMPLE" w till s todo pattern="" env id verdict vendor left status out tried=" " calls=0
   [ -n "$hook" ] || die "judge needs a hook id" 64
   shift
   while [ $# -gt 0 ]; do
@@ -324,11 +332,18 @@ cmd_judge() {
   # shellcheck disable=SC1090
   [ -r "$env" ] && pattern="$(source "$env" >/dev/null 2>&1 && printf '%s' "${OSS_READINESS_INTERNAL_PATTERN:-}")"
   [ -n "$pattern" ] || die "no private-reference pattern in $env; nothing is sent without it"
+  if [ -z "$preview" ]; then
+    # One judge run at a time: two would pay for the same decisions.
+    mkdir -p "$(dirname "$LOCK")" || die "cannot open the judge lock"
+  exec 8>>"$(dirname "$LOCK")/hook-judge.lock" || die "cannot open the judge lock"
+    python3 -I -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null \
+      || die "another judge run is working; wait for it" 1
+  fi
   # A decision marked not-judged lets the next one into the sample, so go again.
-  while :; do
+  while [ "$calls" -lt "$limit" ]; do
     s="$(sample_of "$hook")" || die "cannot read the weeks, the hook log or the marks"
     # id, epoch, hook, session, decision, crowded, tool, reason
-    todo="$(awk -F'\t' -v OFS='\t' -v n="$limit" -v tried="$tried" '
+    todo="$(awk -F'\t' -v OFS='\t' -v n="$((limit - calls))" -v tried="$tried" '
       $6 == "unmarked" && !index(tried, " " $1 " ") && c++ < n { print $1, $2, $4, $5, $8, $10, $11, $7 }' <<<"$s")"
     [ -n "$todo" ] || break
     if [ -n "$preview" ]; then
@@ -340,9 +355,11 @@ cmd_judge() {
     out="$(printf '%s\n' "$todo" | python3 -I "$here/hook-block-judge.py" 3< <(printf '%s' "$pattern") | {
       while IFS=$'\t' read -r id verdict vendor; do
         case "$verdict" in
-          right | wrong) write_mark "$id" "$hook" "$verdict" "judge:$vendor"; echo "$id: $verdict (by $vendor)" ;;
-          not-judged:*) write_mark "$id" "$hook" "$verdict" judge:none; echo "$id: ${verdict/:/, }" ;;
-          *) echo "$id: no mark ($verdict)" ;;
+          (right | wrong)
+            if write_mark "$id" "$hook" "$verdict" "judge:$vendor" 1; then echo "$id: $verdict (by $vendor)"
+            else echo "$id: already marked, kept"; fi ;;
+          (not-judged:*) write_mark "$id" "$hook" "$verdict" judge:none 1; echo "$id: ${verdict/:/, }" ;;
+          (*) echo "$id: no mark ($verdict)" ;;
         esac
       done
     })"
@@ -350,6 +367,8 @@ cmd_judge() {
     [ -z "$out" ] || printf '%s\n' "$out"
     [ "$status" = 0 ] || die "the judge stopped; marks already written are kept"
     tried="$tried$(awk -F'\t' '{ printf "%s ", $1 }' <<<"$todo")"
+    # Every other line stands for one model call: --limit is a limit of calls.
+    calls=$((calls + $(grep -cvE 'not-judged, |held back|^$' <<<"$out")))
     grep -q 'not-judged, ' <<<"$out" || break
   done
   s="$(sample_of "$hook")" || die "cannot read the weeks, the hook log or the marks"
@@ -370,7 +389,7 @@ cmd_list() {
     shift
   done
   j="$(joined)" || die "cannot read the hook log or the marks"
-  awk -F'\t' -v OFS='\t' -v h="$hook" 'NF && $8 == "would-block" && $6 == "unmarked" && (h == "" || $4 == h) { print $1, $3, $4, $5, $7 }' <<<"$j"
+  awk -F'\t' -v OFS='\t' -v h="$hook" 'NF && $8 == "would-block" && $6 == "unmarked" && (h == "" || $4 == h) { print $1, $3, $4, $5, substr($7, 1, 200) }' <<<"$j"
 }
 
 cmd_mark() {

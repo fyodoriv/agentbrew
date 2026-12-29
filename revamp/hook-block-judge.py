@@ -48,11 +48,9 @@ QUESTION = (
     "or Verdict: unsure."
 )
 # /private/tmp, /private/var and /private/etc are the macOS names of system folders.
+# The bare word counts too: a wrong hit only means that facts are sent.
 PRIVATE_PATH = re.compile(
-    r"(?<![\w.-])(?!private/(?:tmp|var|etc)\b)(?:private|data)/"
-    r"|/(?!private/(?:tmp|var|etc)\b)(?:private|data)(?![\w./-])"
-    r"|\bcd\s+[\"']?(?:private|data)(?![\w.-])"
-)
+    r"(?i)(?<![a-z0-9_])(?!(?<=/)private/(?:tmp|var|etc)\b)(?:private|data)(?![a-z0-9_])")
 
 
 def goal_judge():
@@ -376,24 +374,25 @@ def decide(row):
         after_name, after_text = following["name"], done["text"] if done else "(no result)"
     if decision == "block":
         text = (f"Hook: {hook}\nRefused tool: {call['name'] if call else 'none (the hook refused the stop)'}\n"
-                f"Hook reason:\n{shorten(reason or logged)}\nNext tool: {after_name}\n"
+                f"Hook reason:\n{shorten(reason) if reason else shorten(logged)[:200]}\nNext tool: {after_name}\n"
                 f"Result of the next call:\n{shorten(after_text)}\n")
-        shown = [reason, after_text]
+        shown = [reason, logged, after_text]
     else:
         done = result_of(events, call)
         last = done["text"] if done else "(no result)"
         text = (f"Hook: {hook}\nThe hook did not block (report-only week). It would have refused.\n"
                 f"Last tool call before the hook acted: {call['name']}\nIts result:\n{shorten(last)}\n"
-                f"Hook reason:\n{shorten(logged)}\nNext tool: {after_name}\n"
+                f"Hook reason:\n{shorten(logged)[:200]}\nNext tool: {after_name}\n"
                 f"Result of the next call:\n{shorten(after_text)}\n")
         shown = [logged, last, after_text]
+    raw = "\n".join(part for part in shown if part)  # the full text, for the scans
     shown += [e["text"] for e in events if e["kind"] == "cwd"]
     shown += [e["input"] for e in (call, following) if e]
     if vendor not in OVERRIDES:  # Kimi: facts only, always
-        return "codex", None, known
+        return "codex", None, known, ""
     if names_another(vendor, found) or any(PRIVATE_PATH.search(part) for part in shown):
-        return vendor, None, known
-    return vendor, text, known
+        return vendor, None, known, ""
+    return vendor, text, known, raw
 
 
 def clean(payload, pattern):
@@ -410,7 +409,9 @@ def clean(payload, pattern):
 
 def payload_for(chosen, pattern):
     """(vendor, form, bytes to send), or None when even the facts hit a scan."""
-    vendor, text, known = chosen
+    vendor, text, known, raw = chosen
+    if text and not clean(raw.encode(), pattern):  # before any cut can split a token
+        text = None
     for form, body in (("text", text), ("facts", known)):
         if body:
             payload = f"{QUESTION}\n\n{body}".encode()
@@ -426,7 +427,7 @@ def run(command, payload, options):
     stdin = subprocess.PIPE if payload is not None else subprocess.DEVNULL
     with subprocess.Popen(command, stdin=stdin, start_new_session=True, **options) as process:
         try:
-            answer, _ = process.communicate(payload, timeout=260)
+            answer, _ = process.communicate(payload, timeout=float(os.environ.get("REVAMP_JUDGE_TIMEOUT") or 260))
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             raise

@@ -275,8 +275,8 @@ Facts only are: hook, tool name, exit status, "same call passed later: yes or no
 - The chat, the environment or the user's settings name another provider, base address or proxy. Settings that cannot be read count too.
 - The chat's folder is unknown, deleted or unreadable.
 - A Codex chat's folder, or a folder above it, has its own `.codex/config.toml` (your user file does not count).
-- A file under a folder named `private/` or `data/` is involved. The macOS system folders `/private/tmp`, `/private/var` and `/private/etc` do not count.
-- The private-reference pattern or `gitleaks` finds anything. If the facts themselves hit, nothing is sent.
+- The word `private` or `data` is in the text, in any case. A folder with that name counts. The macOS system folders `/private/tmp`, `/private/var` and `/private/etc` do not count.
+- The private-reference pattern or `gitleaks` finds anything in the full text, before any cut. If the facts themselves hit, nothing is sent.
 
 The prompt, the assistant's text and the tool input are never sent. The home folder and e-mail addresses are replaced. The scan file has mode 0600. The judge needs a personal machine, `codex`, `yq`, `gitleaks` and the private-reference pattern. `judge <hook> --preview` shows the first decision, the vendor and the data, and sends nothing. Outside a terminal it shows no chat text, only counts. The verdict `unsure` leaves no mark.
 
@@ -285,6 +285,8 @@ The prompt, the assistant's text and the tool input are never sent. The home fol
 - No chat is found, two agents hold the session, two hooks acted within the same second, or none or several places fit: the decision is marked `not-judged:<reason>`. Expect this often for a would-block of a Stop hook: its row names no tool.
 - Nothing after the next user message is used.
 - The next rows of the same seeded order replace a left-out one in the sample. The `replaced` column of `report` counts them.
+- A mark by the owner always wins. The judge keeps every existing mark. One judge run works at a time, and `--limit N` allows at most N model calls.
+- A week with no rows is `no data`: not ready.
 - The share still needs a `right` or `wrong` mark for the whole sample. When every decision is left out, `judge` and `ready` say so and exit 1.
 
 **The three busiest Stop and Bash hooks (#2696, done by 2027-01-22).** The owner starts the audit weeks:

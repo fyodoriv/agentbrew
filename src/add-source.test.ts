@@ -742,6 +742,16 @@ describe("addSource", () => {
   });
 
   describe("installCommandFromSource", () => {
+    it("does not pin or copy a command when the source save is refused", async () => {
+      const { lockSource } = await import("./lock.js");
+      mockExistsSync.mockReturnValue(true);
+      mockSaveState.mockReturnValueOnce(false);
+
+      expect(await addSource("/local/tools", { command: "demo" })).toBe(false);
+      expect.soft(lockSource).not.toHaveBeenCalled();
+      expect(mockCopyFileSync).not.toHaveBeenCalled();
+    });
+
     beforeEach(() => {
       mockLoadState.mockReturnValue(makeState());
       mockExecFileSync.mockReturnValue("" as never);

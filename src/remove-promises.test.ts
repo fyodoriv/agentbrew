@@ -103,6 +103,24 @@ describe("remove --project", () => {
 });
 
 describe("remove <source>", () => {
+  it.each(["", "/"])("removes ./tools/ from the Agentfile folder with saved suffix '%s'", async (suffix) => {
+    const directory = globalAgentfileDir();
+    vi.mocked(process.cwd).mockReturnValue(directory);
+    const folder = join(directory, "tools");
+    mkdirSync(folder);
+    const file = write(join(directory, "Agentfile.yaml"), "sources:\n  - ./tools/\n");
+    saveState({
+      ...defaultState(),
+      sources: [{ url: folder + suffix, type: "local", skillsInstalled: [], availableItems: [], addedAt: "" }],
+    });
+
+    await run("./tools/", "--yes");
+
+    expect(readFileSync(file, "utf8")).not.toContain("./tools/");
+    expect(loadState()?.sources ?? []).toEqual([]);
+    expect(process.exitCode).toBeUndefined();
+  });
+
   it("resolves the typed folder and the declared folder from their own directories", async () => {
     const kept = join(globalAgentfileDir(), "tools");
     const removed = join(project, "tools");

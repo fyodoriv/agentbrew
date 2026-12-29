@@ -29,6 +29,7 @@ vi.mock("../catalog/index-source.js", async (importOriginal) => {
 });
 
 import { applyAgentfile } from "../agentfile.js";
+import * as gitInstall from "../mcp/mcp-git.js";
 import * as state from "../state.js";
 import { saveState } from "../state.js";
 import * as mcp from "../sync/mcp-sync-commands.js";
@@ -102,6 +103,15 @@ it("rejects an invalid global skillsOff before registering an MCP server", async
   expect(register).not.toHaveBeenCalled();
   expect(readFileSync(agentfile(), "utf8")).toBe("skillsOff: 3\n");
   expect(autoSync).not.toHaveBeenCalled();
+});
+
+it("rejects invalid skillsOff before starting a Git MCP install", async () => {
+  writeFileSync(agentfile(), "skillsOff: 3\n");
+  const install = vi.spyOn(gitInstall, "installMcpFromGit").mockResolvedValue(undefined);
+
+  await expect(agentbrew("install", "demo", "--git", "https://git.example.com/demo.git")).rejects.toThrow(/skillsOff/);
+  expect(install).not.toHaveBeenCalled();
+  expect(readFileSync(agentfile(), "utf8")).toBe("skillsOff: 3\n");
 });
 
 it("does not list or sync a source when the state lock refuses the save", async () => {

@@ -98,6 +98,26 @@ it("keeps a protective hook linked to a working script when the copy fails", asy
   }
 });
 
+it("warns about a self-linked hook and still registers the next hook", async () => {
+  writeChecks("sample", "second");
+  writeFileSync(overlay, "version: 1\n");
+  const target = join(defaultDeployDir(), "sample.sh");
+  mkdirSync(dirname(target), { recursive: true });
+  rmSync(target, { force: true });
+  symlinkSync("sample.sh", target);
+  const logger = { ...createLogger(true), warn: vi.fn() };
+  try {
+    await syncHooks({}, { logger });
+    expect(logger.warn.mock.calls.flat().join("\n")).toMatch(/sample\.sh.*link loop.*agentbrew sync --only hooks/);
+    const settings = readFileSync(join(homedir(), ".claude", "settings.json"), "utf8");
+    expect(settings).not.toContain("sample");
+    expect(settings).toContain("second");
+    expect(readlinkSync(target)).toBe("sample.sh");
+  } finally {
+    rmSync(target, { force: true });
+  }
+});
+
 it("removes the registration and keeps the script through repeated pruning", async () => {
   const settings = [join(homedir(), ".claude", "settings.json"), join(homedir(), ".codex", "hooks.json")];
   for (const path of settings) {

@@ -29,13 +29,14 @@ vi.mock("../catalog/index-source.js", async (importOriginal) => {
 });
 
 import { applyAgentfile } from "../agentfile.js";
-import * as gitInstall from "../mcp/mcp-git.js";
 import * as state from "../state.js";
 import { saveState } from "../state.js";
 import * as mcp from "../sync/mcp-sync-commands.js";
 import { autoSync } from "../sync-runner.js";
+import * as utils from "../utils.js";
 import { registerCoreCommands } from "./cli-core.js";
 import { registerInstallCommand } from "./cli-install.js";
+import { registerMcpCommands } from "./cli-mcp.js";
 import { buildTestProgram } from "./test-program.js";
 
 const configDir = () => join(homedir(), ".config", "agentbrew");
@@ -48,6 +49,7 @@ async function agentbrew(...args: string[]): Promise<void> {
   process.argv = ["node", "agentbrew", ...args];
   const program = buildTestProgram((p) => {
     registerInstallCommand(p);
+    registerMcpCommands(p, autoSync);
     registerCoreCommands(p);
   });
   await program.parseAsync(process.argv);
@@ -105,12 +107,16 @@ it("rejects an invalid global skillsOff before registering an MCP server", async
   expect(autoSync).not.toHaveBeenCalled();
 });
 
-it("rejects invalid skillsOff before starting a Git MCP install", async () => {
+it.each([
+  ["install", "demo", "--git", "https://git.example.com/demo.git"],
+  ["mcp", "add", "demo", "--git", "https://git.example.com/demo.git"],
+  ["mcp", "update", "demo"],
+])("rejects invalid skillsOff before starting Git for %s %s", async (...args) => {
   writeFileSync(agentfile(), "skillsOff: 3\n");
-  const install = vi.spyOn(gitInstall, "installMcpFromGit").mockResolvedValue(undefined);
+  const checkGit = vi.spyOn(utils, "checkGitAvailable").mockReturnValue(false);
 
-  await expect(agentbrew("install", "demo", "--git", "https://git.example.com/demo.git")).rejects.toThrow(/skillsOff/);
-  expect(install).not.toHaveBeenCalled();
+  await expect(agentbrew(...args)).rejects.toThrow(/skillsOff/);
+  expect(checkGit).not.toHaveBeenCalled();
   expect(readFileSync(agentfile(), "utf8")).toBe("skillsOff: 3\n");
 });
 

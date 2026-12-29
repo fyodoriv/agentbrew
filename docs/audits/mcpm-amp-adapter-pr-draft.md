@@ -52,7 +52,7 @@ class AmpManager(JSONClientManager):
     """Manages Sourcegraph Amp MCP server configurations"""
 
     # Client information
-    client_key = "amp"
+    client_key: str = "amp"
     display_name = "Sourcegraph Amp"
     download_url = "https://ampcode.com"
     # Amp groups its settings under flat dotted keys (amp.theme,

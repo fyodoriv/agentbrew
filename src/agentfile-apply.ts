@@ -284,13 +284,14 @@ function mergeAgentfileSources(
 
   // getStateSources returns a copy: mutate it, then assign it back once.
   const sources = getStateSources(state);
-  const existingUrls = new Set(sources.map((s) => s.url));
+  // A portable Agentfile can spell a local source with ~ while state holds the expanded path.
+  const existingUrls = new Set(sources.map((s) => expandHome(s.url)));
   const added: string[] = [];
   let finalSources = sources;
 
   for (const sourceUrl of agentfile.sources) {
     const normalizedSourceUrl = normalizeAgentfileSourceUrl(sourceUrl, baseDir);
-    if (!existingUrls.has(normalizedSourceUrl)) {
+    if (!existingUrls.has(expandHome(normalizedSourceUrl))) {
       sources.push({
         url: normalizedSourceUrl,
         type: detectSourceType(normalizedSourceUrl),
@@ -305,7 +306,7 @@ function mergeAgentfileSources(
 
   if (authoritative) {
     const agentfileSourceUrls = new Set(
-      agentfile.sources.map((sourceUrl) => normalizeAgentfileSourceUrl(sourceUrl, baseDir)),
+      agentfile.sources.map((sourceUrl) => expandHome(normalizeAgentfileSourceUrl(sourceUrl, baseDir))),
     );
     // Preserve sources whose origin is "team:<label>" — they are owned by the
     // active team overlay (managed via `agentbrew team set|unset`), not by the
@@ -322,7 +323,10 @@ function mergeAgentfileSources(
       (s.skillsInstalled ?? []).some((skill) => agentfileSkills.has(skill));
     finalSources = sources.filter(
       (s) =>
-        agentfileSourceUrls.has(s.url) || isTeamOwned(s) || backsAgentfileSkill(s) || backsHandInstalledSkill(s, state),
+        agentfileSourceUrls.has(expandHome(s.url)) ||
+        isTeamOwned(s) ||
+        backsAgentfileSkill(s) ||
+        backsHandInstalledSkill(s, state),
     );
   }
   if (added.length > 0 || finalSources.length !== sources.length) state.sources = finalSources;

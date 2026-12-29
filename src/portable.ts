@@ -90,16 +90,19 @@ function readCommandsForExport(): Record<string, string> | undefined {
   return commands;
 }
 
-/** Check values even when the variable names describe limits or author metadata. */
-function assignmentHasSecret(key: string, value: string): boolean {
-  const metadata = /^(?:GIT_)?AUTHOR_(?:NAME|EMAIL|DATE)$/i.test(key) || (/_TOKENS$/i.test(key) && /^\d+$/.test(value));
-  return literalSecretFields({ name: "", env: { [metadata ? "value" : key]: value } }).length > 0;
+function isMetadata(key: string, value: string): boolean {
+  return (
+    /^(?:author|(?:GIT_)?AUTHOR_(?:NAME|EMAIL|DATE))$/i.test(key) || (/_TOKENS$/i.test(key) && /^\d+$/.test(value))
+  );
 }
 
 function serverHasSecret(server: McpServer): boolean {
   const { env = {}, ...transport } = server;
   if (literalSecretFields(transport).length || proseHasSecret(server.command ?? "")) return true;
-  return Object.entries(env).some(([key, value]) => assignmentHasSecret(key, value));
+  return Object.entries(env).some(
+    ([key, value]) =>
+      literalSecretFields({ name: server.name, env: { [isMetadata(key, value) ? "value" : key]: value } }).length > 0,
+  );
 }
 
 /** In prose, inspect token shapes, URLs and assignments, not headings or labels. */
@@ -115,17 +118,21 @@ function proseHasSecret(line: string): boolean {
 }
 
 function literalAssignment(key: string, value: string): boolean {
-  if (/^(?:<[^>]+>|(?:(?:Basic|Bearer|Token)\s+)?\$\{[^}]+\}|\*{3}|changeme|your-.*)?$/i.test(value)) return false;
+  if (isMetadata(key, value) || /^(?:<[^>]+>|\*{3}|changeme|your-.*)?$/i.test(value)) return false;
+  // An empty fallback is a reference. A nonempty fallback supplies a literal.
+  if (/^(?:(?:Basic|Bearer|Token)\s+)?\$(?:\w+|\{\w+(?::-)?\}|\([^)]+\))$/i.test(value)) return false;
   // Only ask about the name. The token scan above already checked the text.
   return literalSecretFields({ name: "", env: { [key]: "x" } }).length > 0;
 }
 
 function hasLiteralAssignment(line: string): boolean {
   // Quoted keys and environment assignments have explicit delimiters.
-  const assignments =
-    /(?:["']([\w.-]+)["']\s*[:=]\s*|(?<![\w-])([A-Za-z_]\w*)=(?!=))(?:"([^"]*)"|'([^']*)'|(<[^>]+>|(?:(?:Basic|Bearer|Token)\s+)?\$\{[^}]+\}|[^\s"'`,;{}[\]]+))/g;
-  for (const [, quoted, name, double, single, bare] of line.matchAll(assignments)) {
-    if (literalAssignment(quoted ?? name, double ?? single ?? bare)) return true;
+  const assignments = /(?:["']([\w.-]+)["']\s*[:=]|\b([A-Za-z_][\w-]*)\s*=(?!=))\s*/g;
+  const scalar =
+    /^(?:"([^"]*)"|'([^']*)'|(<[^>]+>|(?:(?:Basic|Bearer|Token)\s+)?\$(?:\{[^}]+\}|\([^)]+\))|[^\s"'`,;{}[\]]+))/;
+  for (const match of line.matchAll(assignments)) {
+    const value = scalar.exec(line.slice(match.index + match[0].length));
+    if (value && literalAssignment(match[1] ?? match[2], value[1] ?? value[2] ?? value[3])) return true;
   }
   const label = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?([\w.-]+):\s+(\S{12,})\s*$/.exec(line);
   return !!label && /\d/.test(label[2]) && literalAssignment(label[1], label[2]);
@@ -431,7 +438,7 @@ function updateAgentfile(directory: string, state: AgentBrewState, result: Impor
   }
   // Creating the first sources list would make sync prune unrelated local sources.
   if (result.sourcesAdded.length && loadAgentfile(directory)?.sources) {
-    for (const url of result.sourcesAdded) addSourceToAgentfile(directory, url);
+    for (const url of result.sourcesAdded) addSourceToAgentfile(directory, portablePath(url));
   }
 }
 

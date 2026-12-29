@@ -218,12 +218,16 @@ describe("the first install keeps the servers a person added before", () => {
   });
 
   it("tracks one source after importing and adding the same local folder", async () => {
+    writeFileSync(join(configDir(), "Agentfile.yaml"), "sources: []\n");
     const folder = join(homedir(), "demo-source");
     mkdirSync(folder, { recursive: true });
     const bundle = join(homedir(), "bundle.yaml");
     const source = { url: "~/demo-source", type: "local", skillsInstalled: [] };
     writeFileSync(bundle, yaml.dump({ version: "1", mcpServers: [], sources: [source] }));
     await agentbrew("import", "--bundle", bundle);
+    expect(agentfileText()).toContain("~/demo-source");
+    expect(agentfileText()).not.toContain(folder);
+    applyAgentfile(configDir(), { authoritative: true, quiet: true, includeSkillInstallReport: false });
     expect(await addSource(folder, {})).toBe(true);
     expect(yaml.load(readFileSync(join(configDir(), "state.yaml"), "utf8"))).toMatchObject({
       sources: [{ url: folder }],

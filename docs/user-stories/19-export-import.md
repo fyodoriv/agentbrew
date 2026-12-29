@@ -32,6 +32,7 @@ before sharing it. The detector can miss secrets, especially in rules and comman
 For a match in shared rules or a command, the error gives the file and line.
 Local sources and skill directories under your home directory use `~` in the bundle.
 Import expands `~` on the target and saves the full path so adding the folder again updates the same source.
+The Agentfile keeps the portable `~` spelling for local sources under your home directory.
 It skips missing folders and source URLs with detected credentials, including in older bundles.
 
 ## Merge vs. replace

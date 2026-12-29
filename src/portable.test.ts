@@ -643,7 +643,6 @@ describe("exportConfig", () => {
     "author: some-name",
     "Secrets: never-share",
     "API_KEY=<value>",
-    "API_KEY=${API_KEY}",
     "API_KEY=***",
     "API_KEY=changeme",
     "API_KEY=your-key",
@@ -656,6 +655,30 @@ describe("exportConfig", () => {
     mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));
     mockReadFileSync.mockReturnValue(line);
     expect(buildExportBundle().sharedRules).toBe(line);
+  });
+
+  it.each([
+    ["--token=abc123", "refuse"],
+    ["--password=hunter2", "refuse"],
+    ["client-secret=abc", "refuse"],
+    ["https://example.com/x?api-key=abc", "refuse"],
+    ["MAX_TOKENS=4096", "pass"],
+    ['"max_tokens": 1024', "pass"],
+    ["TOKEN=$TOKEN", "pass"],
+    ["TOKEN=$(gh auth token)", "pass"],
+    ['"author": "Jane"', "pass"],
+    ["API_KEY=${API_KEY:-real-value}", "refuse"],
+    ['api_key = "abc123"', "refuse"],
+    ["API_KEY=${API_KEY}", "pass"],
+    ["API_KEY=${API_KEY:-}", "pass"],
+  ])("checks assignments in Markdown and fenced code (case %#)", (text, expected) => {
+    mockRequireState.mockReturnValue(makeState());
+    mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));
+    for (const content of [text, `~~~sh\n${text}\n~~~`]) {
+      mockReadFileSync.mockReturnValue(content);
+      if (expected === "refuse") expect(buildExportBundle).toThrow("literal secret in shared-rules.md");
+      else expect(buildExportBundle().sharedRules).toBe(content);
+    }
   });
 
   it("exports every tracked Markdown document, skill, command and rule", async () => {

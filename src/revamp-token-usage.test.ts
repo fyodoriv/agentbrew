@@ -53,7 +53,14 @@ if (args.includes("search/issues")) {
   console.log(JSON.stringify({ data: { repository: Object.fromEntries(found) } }));
   if (found.some(([, entry]) => entry === null)) process.exitCode = 1;
 } else if (mode === "commits") process.exit(1);
-else process.stdout.write(${JSON.stringify(rows)});
+else {
+  const from = args.match(/since=([\\d-]+)/)[1];
+  const through = args.match(/until=([\\d-]+)/)[1];
+  for (const row of ${JSON.stringify(rows)}.split("\\n").filter(Boolean)) {
+    const [day] = JSON.parse(row);
+    if (day >= from && day <= through) console.log(row);
+  }
+}
 `,
     { mode: 0o755 },
   );
@@ -160,6 +167,19 @@ test("exports only closed train PRs and rejects a shared integration diff", () =
     merged: 2,
     complete: false,
     reason: "unreadable",
+    changes: [],
+  });
+  expect(
+    receipt({
+      ...github,
+      commits: [
+        [2, "Takes #7"],
+        [9, "Takes #7"],
+      ],
+    }),
+  ).toMatchObject({
+    merged: 0,
+    complete: true,
     changes: [],
   });
 });

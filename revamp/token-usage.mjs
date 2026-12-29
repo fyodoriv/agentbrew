@@ -39,12 +39,45 @@ function archive(report, days, end, ...extra) {
 const publicHost = "github.com";
 const github = (...args) => ["api", ...args, "--hostname", publicHost];
 
-// GitHub lists at most 1,000 search rows, but total_count stays exact past that. So ask for the count only.
-async function mergedCount(repo, { from, through }) {
+// Weekly reports need only total_count. Receipts also need every search row.
+async function mergedCount(repo, { from, through }, numbers) {
   const query = `q=repo:${repo} is:pr is:merged merged:${from}..${through}`;
-  const args = [...github("search/issues"), "--method", "GET", "-f", "per_page=1", "-f", query];
+  const args = [
+    ...github("search/issues"),
+    "--method",
+    "GET",
+    "-f",
+    numbers ? "per_page=100" : "per_page=1",
+    "-f",
+    query,
+  ];
   const found = await read("gh", args);
-  return found?.incomplete_results === false && count(found.total_count) ? found.total_count : null;
+  if (found?.incomplete_results !== false || !count(found.total_count)) return null;
+  const total = found.total_count;
+  if (!numbers) return total;
+  // GitHub caps search at 1,000 results. Split large windows on UTC days.
+  if (total > 1000) {
+    if (from === through) return total;
+    const middle = Math.floor((Date.parse(from) + Date.parse(through)) / (2 * day)) * day;
+    const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
+    await mergedCount(repo, { from, through: iso(middle) }, numbers);
+    await mergedCount(repo, { from: iso(middle + day), through }, numbers);
+    return total;
+  }
+  await collectNumbers(args, found, numbers);
+  return total;
+}
+
+async function collectNumbers(args, found, numbers) {
+  const total = found.total_count;
+  for (let page = 1; page <= Math.ceil(total / 100); page++) {
+    const result = page === 1 ? found : await read("gh", [...args, "-f", `page=${page}`]);
+    if (result?.incomplete_results !== false || result.total_count !== total || !Array.isArray(result.items)) break;
+    if (result.items.length !== Math.min(100, total - (page - 1) * 100)) break;
+    for (const item of result.items) {
+      if (count(item?.number) && item.number > 0) numbers.push(item.number);
+    }
+  }
 }
 
 // A merge train takes a pull request as one commit and closes it. Its message says "Takes #N".
@@ -55,14 +88,16 @@ async function namedByTrains(repo, { from, through }) {
   args.push("-f", `since=${from}T00:00:00Z`, "-f", `until=${through}T23:59:59Z`);
   args.push(
     "--jq",
-    '.[] | select(.commit.message | test("Takes")) | [.commit.committer.date[:10], .commit.message] | @json',
+    '.[] | select(.commit.message | test("Takes")) | [.commit.committer.date[:10], .commit.message, .sha, .parents[0].sha] | @json',
   );
   const commits = await read("gh", args, (text) => text.split("\n").filter(Boolean).map(JSON.parse));
   if (!Array.isArray(commits)) return null;
   const first = new Map();
-  for (const [day, message] of commits) {
+  for (const [day, message, commit, parent] of commits) {
     for (const [, n] of (message.match(takes)?.join(" ") ?? "").matchAll(/#(\d+)/g)) {
-      if (!first.has(n) || day < first.get(n)) first.set(n, day);
+      const previous = first.get(n);
+      if (!previous || day < previous.day) first.set(n, { day, pr: Number(n), commit, parent });
+      else if (day === previous.day && previous.commit !== commit) previous.commit = null;
     }
   }
   return first;
@@ -73,7 +108,7 @@ async function namedByTrains(repo, { from, through }) {
 async function closedOnly(repo, named) {
   const [owner, name] = repo.split("/");
   const numbers = [...named.keys()];
-  const days = [];
+  const closed = [];
   for (let at = 0; at < numbers.length; at += 100) {
     const batch = numbers.slice(at, at + 100);
     const asks = batch.map((n) => `p${n}: issueOrPullRequest(number: ${n}) { ... on PullRequest { state } }`);
@@ -83,22 +118,49 @@ async function closedOnly(repo, named) {
     if (!found) return "GitHub did not return the pull requests that train commits take.";
     const bad = batch.filter((n) => !found[`p${n}`]?.state).map((n) => `#${n}`);
     if (bad.length) return `A train commit takes ${bad.join(", ")}: GitHub returned no pull request for it.`;
-    days.push(...batch.filter((n) => found[`p${n}`]?.state === "CLOSED").map((n) => named.get(n)));
+    closed.push(...batch.filter((n) => found[`p${n}`]?.state === "CLOSED").map((n) => named.get(n)));
   }
-  return days;
+  return closed;
 }
 
 /** Delivered pull requests of one repository in each range. Null or a reason when unknown. */
-async function fetchDelivered(repo, ranges) {
-  const froms = ranges.map((r) => r.from).sort();
-  const throughs = ranges.map((r) => r.through).sort();
+async function fetchDelivered(repo, ranges, changes, trainRanges = ranges) {
+  const numbers = changes && [];
+  const froms = trainRanges.map((r) => r.from).sort();
+  const throughs = trainRanges.map((r) => r.through).sort();
   const [merged, named] = await Promise.all([
-    Promise.all(ranges.map((range) => mergedCount(repo, range))),
+    Promise.all(ranges.map((range) => mergedCount(repo, range, numbers))),
     namedByTrains(repo, { from: froms[0], through: throughs.at(-1) }),
   ]);
   const taken = named && merged.every(count) ? await closedOnly(repo, named) : null;
   if (!Array.isArray(taken)) return taken;
-  return ranges.map(({ from, through }, i) => merged[i] + taken.filter((d) => d >= from && d <= through).length);
+  const counts = ranges.map(({ from, through }, i) => {
+    const inside = taken.filter(({ day }) => day >= from && day <= through);
+    if (changes) {
+      for (const { pr, commit, parent } of inside) changes.push({ repo, pr, commit, parent });
+    }
+    return merged[i] + inside.length;
+  });
+  if (changes && numbers.length === merged[0] && new Set(numbers).size === numbers.length)
+    await integrations(repo, numbers, changes);
+  return counts;
+}
+
+async function integrations(repo, numbers, changes) {
+  const [owner, name] = repo.split("/");
+  for (let at = 0; at < numbers.length; at += 100) {
+    const batch = numbers.slice(at, at + 100);
+    const asks = batch.map(
+      (n) => `p${n}: pullRequest(number: ${n}) { mergeCommit { oid parents(first: 1) { nodes { oid } } } }`,
+    );
+    const query = `query=query { repository(owner: "${owner}", name: "${name}") { ${asks.join(" ")} } }`;
+    const answer = await read("gh", [...github("graphql"), "-f", query]);
+    if (answer?.errors?.length) return;
+    for (const pr of batch) {
+      const merge = answer?.data?.repository?.[`p${pr}`]?.mergeCommit;
+      changes.push({ repo, pr, commit: merge?.oid, parent: merge?.parents?.nodes?.[0]?.oid });
+    }
+  }
 }
 
 async function delivered(repo, ranges) {
@@ -220,20 +282,43 @@ const publicRepos = ["fyodoriv/agentbrew", "fyodoriv/dotfiles", "fyodoriv/career
 const chosen = [...new Set(process.env.REVAMP_TOKEN_REPOS?.trim().split(/\s+/).filter(Boolean))];
 const repos = chosen.length ? chosen : publicRepos;
 const turnReader = fileURLToPath(new URL("./turn-input.py", import.meta.url));
+const allowed = repos.every((repo) => publicRepos.includes(repo));
 function mergeCounts(ranges) {
-  const allowed = repos.every((repo) => publicRepos.includes(repo));
   return allowed ? Promise.all(repos.map((repo) => delivered(repo, ranges))) : [];
+}
+
+async function receipt(range) {
+  const selected = allowed ? repos : [];
+  const rows = selected.map(() => []);
+  // Weekly S29 assigns repeat train mentions to the earliest day across both weeks.
+  const weeks = weeklyRanges();
+  const trainRanges = weeks.some((w) => w.from === range.from && w.through === range.through) ? weeks : [range];
+  const counts = await Promise.all(selected.map((repo, i) => fetchDelivered(repo, [range], rows[i], trainRanges)));
+  const merged = countMerges(counts, 0);
+  const changes = rows.flat();
+  const sha = (value) => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+  const complete =
+    merged === changes.length &&
+    changes.every(({ pr, commit, parent }) => count(pr) && pr > 0 && sha(commit) && sha(parent) && commit !== parent) &&
+    new Set(changes.map(({ repo, pr }) => `${repo}:${pr}`)).size === merged &&
+    new Set(changes.map(({ repo, commit }) => `${repo}:${commit}`)).size === merged;
+  const result = { counter: "s29", ...range, repos: selected, merged, complete };
+  return complete ? { ...result, changes } : { ...result, reason: "unreadable", changes: [] };
 }
 
 function readTurns(ranges, folders) {
   return read("python3", ["-I", turnReader, JSON.stringify({ ranges, folders }), ...publicNames.agent]);
 }
 
-async function weekly() {
-  const ranges = [
+function weeklyRanges() {
+  return [
     { from: date(7), through: date(1) },
     { from: date(14), through: date(8) },
   ];
+}
+
+async function weekly() {
+  const ranges = weeklyRanges();
   const [daily, recent, prior, counts, means] = await Promise.all([
     archive(["usage", "daily"], "14d", 0, "--breakdown", "--offline", "--no-sync"),
     archive(["stats"], "7d", 0),
@@ -266,11 +351,16 @@ function options() {
     const { values: v } = parseArgs({
       options: {
         json: { type: "boolean" },
+        delivered: { type: "string" },
         baseline: { type: "string" },
         trial: { type: "string" },
         worker: { type: "string", multiple: true },
       },
     });
+    if (v.delivered !== undefined) {
+      if (v.worker || v.baseline !== undefined || v.trial !== undefined) throw new Error();
+      return { delivered: interval(v.delivered) };
+    }
     if (!v.worker && v.baseline === undefined && v.trial === undefined) return { json: v.json };
     const ranges = [interval(v.baseline), interval(v.trial)];
     const folders = v.worker.map((p) => normalize(p).replace(/\/$/, ""));
@@ -278,7 +368,7 @@ function options() {
     return { json: v.json, ranges, folders };
   } catch {
     console.error(
-      "Use --baseline and --trial with ordered YYYY-MM-DD..YYYY-MM-DD ranges and --worker /absolute/folder for each worker.",
+      "Use --delivered YYYY-MM-DD..YYYY-MM-DD or --baseline and --trial with ordered YYYY-MM-DD..YYYY-MM-DD ranges and --worker /absolute/folder for each worker.",
     );
     process.exit(64);
   }
@@ -309,8 +399,8 @@ async function trial({ ranges, folders }) {
 }
 
 const args = options();
-const weeks = args.ranges ? await trial(args) : await weekly();
-if (args.json) console.log(JSON.stringify(weeks));
+const weeks = args.delivered ? await receipt(args.delivered) : args.ranges ? await trial(args) : await weekly();
+if (args.json || args.delivered) console.log(JSON.stringify(weeks));
 else {
   for (const w of weeks) {
     console.log(w.from, "through", w.through, "UTC");

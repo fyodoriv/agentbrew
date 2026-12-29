@@ -99,7 +99,8 @@ Map the answers to flags: No to 1 → `--no-recommended`, No to 2 →
 `--no-auto-repair`, No to 3 → `--no-shell-hook`, Yes to 4 →
 `--keep-claude-permissions` (it runs `agentbrew config set
 claudePermissions keep` before setup). Yes to 2 → `--auto-repair`: without
-either flag, a saved answer stays.
+either flag, the installer reads the saved answer with `agentbrew config --json`
+before setup. If it cannot read or save the choice, it stops and restores the backup.
 
 For question 5: No → `--no-telemetry`. Yes → after the install, run
 `agentbrew telemetry on` (it records the yes and prints the example and the

@@ -213,7 +213,7 @@ export class OpenCodeAdapter extends JsonAdapter {
     }
 
     // stdio: collapse command + args into a single string array.
-    const command = [server.command, ...convertArgs(server.args, agentName)];
+    const command = convertArgs([server.command, ...server.args], agentName);
     const entry: JsonEntry = { type: "local", command };
     if (Object.keys(server.env).length > 0) {
       const env = convertEnvVars(server.env, agentName);

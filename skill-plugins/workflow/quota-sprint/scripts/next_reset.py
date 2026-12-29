@@ -44,6 +44,10 @@ def local(stamp):
     return dt.datetime.fromtimestamp(stamp).astimezone()
 
 
+def pacific_day(stamp):
+    return dt.datetime.fromtimestamp(stamp, PACIFIC).date()
+
+
 def clean(text, limit):
     if not isinstance(text, str):
         raise TypeError("expected text")
@@ -423,7 +427,7 @@ def report(cache, now):
             (
                 k
                 for k, v in notices.items()
-                if v["seen"] <= at and abs(v["ready"] - at) <= DAY
+                if v["seen"] <= at and pacific_day(v["ready"]) == pacific_day(at)
             ),
             None,
         )

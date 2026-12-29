@@ -344,9 +344,13 @@ class ResetCases(unittest.TestCase):
             self.assertEqual(reset.local(self.now).strftime("%H %Z"), "23 JST")
 
     def test_any_fraction_length_is_read(self):
-        for fraction in ("1", "1234", "123456789"):
-            stamp = f"2027-01-13T14:00:00.{fraction}Z"
-            self.assertEqual(reset.epoch(stamp), self.now)
+        with patch.object(reset.dt, "datetime", wraps=reset.dt.datetime) as stamps:
+            for given, read in (("1", "100000"), ("123456789", "123456")):
+                stamp = f"2027-01-13T14:00:00.{given}Z"
+                self.assertEqual(reset.epoch(stamp), self.now)
+                stamps.fromisoformat.assert_called_with(
+                    f"2027-01-13T14:00:00.{read}+00:00"
+                )
 
     def test_json_marks_feed_words(self):
         answer = reset.parse(self.status, self.history, self.now)
@@ -363,3 +367,15 @@ class ResetCases(unittest.TestCase):
         result = json.loads(out.getvalue())
         self.assertNotIn("text", result)
         self.assertEqual(result["feed_data"]["text"], answer["text"])
+
+    def test_report_matches_only_its_own_day(self):
+        notices = {}
+        for day, key in (("13", "1"), ("14", "2")):
+            ready = reset.epoch(f"2027-01-{day}T22:21:00Z")
+            notices[key] = {"ready": ready, "seen": ready - 3600}
+        at = ready - 1200
+        cache = {"looks": [], "notices": notices, "events": [{"at": at, "used": 40}]}
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            reset.report(cache, at + reset.DAY)
+        self.assertIn("seen 0.7h ahead", out.getvalue())
+        self.assertIn("-13T", out.getvalue().split("\n")[-2])

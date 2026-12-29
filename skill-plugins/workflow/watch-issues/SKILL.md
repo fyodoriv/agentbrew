@@ -52,9 +52,12 @@ Before you add, claim, or close a task, detect each repo's backend
    Each line is `new<TAB><kind> <key><TAB><text>`. The middle column is
    the exact `--done` argument. The last line is
    `watch: N new (showing S), M handled`. A `skip` line names a failed read.
-   The pass checks the remote default branch on each run. If a source read
-   fails or a GitHub list reaches 1,000 items, the pass reports the incomplete
-   read and recommends no new work until you can check the missing source.
+   The pass reads task declarations from the remote default branch with
+   `yq` v4 and `jq`. A GitHub `repo:` override moves only the `tasks.md`
+   queue. Ordinary issues and PRs stay on the checkout's origin.
+   If a source read fails or a GitHub list reaches 1,000 items, the pass
+   reports the incomplete read and recommends no new work until you can
+   check the missing source.
    The list leaves out issues assigned to someone else or labelled `blocked…`,
    P3 tasks in files or issues labelled `tasks.md` (use `--include-p3` only
    with the user's approval), tasks claimed by another agent, blocked tasks, draft PRs, and

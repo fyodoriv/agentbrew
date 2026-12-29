@@ -184,13 +184,24 @@ describe("watch-issues pass", () => {
   it("reads tasks from the declared queue and keeps ordinary issues and PRs on origin", () => {
     const root = mkdtempSync(join(tmpdir(), "watch-queue-"));
     const repo = fixtureRepo(root, undefined, { agentfile: "task_backend: github-issues\nrepo: 'acme/team-tasks'\n" });
-    writeFileSync(join(root, "team.json"), JSON.stringify([task("P1")]));
+    writeFileSync(join(repo, "Agentfile.yaml"), "task_backend: tasks-md\n");
+    writeFileSync(join(root, "team.json"), JSON.stringify([task("P1"), { ...ISSUES[1], number: 14 }]));
     const out = pass(root, fakeGh(root, [task("P0"), ISSUES[1]], [PRS[0]]), [repo]);
     expect(out).toContain("issue acme/team-tasks#12");
+    expect(out).not.toContain("#14");
     expect(out).toContain("issue acme/demo#13");
     expect(out).toContain("pr acme/demo#7");
     expect(out).not.toContain("issue acme/demo#12");
     expect(out).not.toContain("fix-sync-crash");
+  });
+
+  it("withholds work instead of using the origin when the queue is invalid", () => {
+    const root = mkdtempSync(join(tmpdir(), "watch-invalid-"));
+    const repo = fixtureRepo(root, undefined, { agentfile: "task_backend: github-issues\nrepo: invalid\n" });
+    const result = run(root, fakeGh(root, ISSUES), [repo]);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("priority read incomplete");
+    expect(result.stdout).not.toContain("new\t");
   });
 
   it("requires approval for P3 issue tasks", () => {

@@ -113,55 +113,45 @@ export function resetSessionCache(): void {
   sessionFailed.clear();
 }
 
-function collectMultilineValue(lines: string[], startIndex: number): { value: string; endIndex: number } {
-  const parts: string[] = [];
-  let index = startIndex;
-  while (index + 1 < lines.length && /^\s+/.test(lines[index + 1])) {
-    index++;
-    parts.push(lines[index].trim());
+function readDescription(header: string): string | undefined {
+  try {
+    const fields = yaml.load(header, { schema: yaml.FAILSAFE_SCHEMA }) as { description?: unknown } | undefined;
+    if (typeof fields?.description === "string") return fields.description.trim();
+  } catch {
+    // Older skill headers can have invalid YAML in an unrelated field.
   }
-  return { value: parts.join(" "), endIndex: index };
+  const match = header.match(/^description:[ \t]*(.*)$/m);
+  if (!match) return undefined;
+  const value = match[1].trim();
+  if (!/^[>|][+-]?$/.test(value)) return value.replace(/^["']|["']$/g, "");
+  const rest = header.slice((match.index ?? 0) + match[0].length);
+  const lines = rest.split("\n");
+  const end = lines.findIndex((line) => /^\S/.test(line));
+  return lines
+    .slice(0, end < 0 ? undefined : end)
+    .map((line) => line.trim())
+    .join(" ")
+    .trim();
 }
 
 function parseFrontmatter(content: string): { name?: string; description?: string; recommended?: true } {
   const match = content.match(/^---\s*\n([\s\S]*?)\n---/);
   if (!match) return {};
-
-  const lines = match[1].split("\n");
-  const result: { name?: string; description?: string; recommended?: true } = {};
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-
-    if (/^recommended:\s*true\s*$/.test(line)) {
-      result.recommended = true;
-      continue;
-    }
-
-    const nameMatch = line.match(/^name:\s*(.+)$/);
-    if (nameMatch) {
-      result.name = nameMatch[1].trim().replace(/^["']|["']$/g, "");
-      continue;
-    }
-
-    const descMatch = line.match(/^description:\s*(.*)$/);
-    if (descMatch) {
-      const value = descMatch[1].trim();
-      if (value === ">" || value === "|") {
-        const multiline = collectMultilineValue(lines, i);
-        result.description = multiline.value;
-        i = multiline.endIndex;
-      } else {
-        result.description = value.replace(/^["']|["']$/g, "");
-      }
-    }
-  }
-
-  return result;
+  const header = match[1];
+  const name = header
+    .match(/^name:[ \t]*(.+)$/m)?.[1]
+    .trim()
+    .replace(/^["']|["']$/g, "");
+  const description = readDescription(header);
+  return {
+    ...(name !== undefined ? { name } : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(/^recommended:\s*true\s*$/m.test(header) ? { recommended: true } : {}),
+  };
 }
 
 /** Resolve the skill definition file for a directory — SKILL.md preferred, skill.md and DESIGN.md as fallbacks. */
-function resolveDefinitionFile(dirPath: string, entryName: string): string | undefined {
+export function resolveDefinitionFile(dirPath: string, entryName: string): string | undefined {
   const candidates = [
     join(dirPath, entryName, "SKILL.md"),
     join(dirPath, entryName, "skill.md"),
@@ -193,7 +183,7 @@ function scanSkillsInDir(dirPath: string): SourceItem[] {
       const { name, description, recommended } = parseFrontmatter(content);
       items.push({
         name: name ?? entry.name,
-        description: description ?? "",
+        description: description?.replace(/\s+/g, " ") ?? "",
         type: "skill",
         ...(recommended ? { recommended } : {}),
       });
@@ -227,7 +217,7 @@ function parseSkillFromFile(filePath: string, fallbackName: string): SourceItem 
     const { name, description, recommended } = parseFrontmatter(content);
     return {
       name: name ?? fallbackName,
-      description: description ?? "",
+      description: description?.replace(/\s+/g, " ") ?? "",
       type: "skill",
       ...(recommended ? { recommended } : {}),
     };

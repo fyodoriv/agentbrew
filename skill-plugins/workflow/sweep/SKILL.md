@@ -1,14 +1,14 @@
 ---
 name: sweep
 description: >
-  Parallel-safe codebase sweep for easy improvements. Stage findings in TASKS-AUDIT.md and
-  file tasks at session end. Use for "sweep", "find work", "audit", "full sweep" or "what
-  needs fixing". Don't use for implementing fixes or reviewing a specific PR.
+  "sweep", "audit", "full sweep", "what needs fixing". File tasks in parallel. Skip implementation.
 argument-hint: "[focus: stability | testing | docs | deps | dx | perf | vision | all]"
 triggers:
   - user
   - model
 ---
+
+For “find work”, use `project-audit`. To implement the findings, use `grind`.
 
 TASKS-AUDIT.md is a per-session staging buffer, not a queue. Drain findings into TASKS.md P3 in
 one atomic commit at session end. Run this in one session while another session implements

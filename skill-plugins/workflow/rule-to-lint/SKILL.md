@@ -1,9 +1,7 @@
 ---
 name: rule-to-lint
 description: >
-  Turn a prose rule into a hook, lint or test with failing and allowed fixtures. Use when
-  a rule keeps getting broken, always-loaded instructions grow or you add a new rule.
-  Don't use for judgment calls, one-off reminders or style a formatter already enforces.
+  Turn repeated or new rules into tested hooks or lints when prose fails. Don't use for judgment calls, reminders or formatter rules.
 ---
 
 # Rule to lint

@@ -1,9 +1,11 @@
 ---
 name: detect-task-backend
-description: Detect which task backend a repo uses (TASKS.md, GitHub Issues, or Jira) using the agentbrew task backend contract. Use when a skill or agent must read, add, or close tasks and does not yet know where the repo keeps them.
+description: Find where a repo tracks tasks before reading, adding or closing them (TASKS.md, GitHub Issues or Jira).
 ---
 
 # Detect Task Backend
+
+Detect which task backend a repo uses (TASKS.md, GitHub Issues, or Jira) using the agentbrew task backend contract.
 
 Detects which task backend a repository uses by calling `resolveTaskBackend(repoPath)`. This is a reference consumer demonstrating the task backend contract pattern.
 

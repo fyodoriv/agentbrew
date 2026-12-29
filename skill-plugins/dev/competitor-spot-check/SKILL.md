@@ -1,13 +1,13 @@
 ---
 name: competitor-spot-check
 description: >
-  Search the current repo's `competitors/` and `docs/competition/` directories for prior art on a proposed feature.
-  Use for review of a pull request with a missing citation or "Have competitors shipped this?" Don't use for strategy or adding competitors.
+  "Have competitors shipped this?" Find competitor prior art for a feature or review of a pull request with a missing citation. Skip strategy.
 ---
 
 # competitor-spot-check
 
-Search before filling the `Competitor prior art` field in a PR body or before proposing the feature at all.
+Search the current repo's `competitors/` and `docs/competition/` directories for prior art on a proposed feature
+before filling the `Competitor prior art` field in a PR body or before proposing the feature at all.
 
 Use when about to propose a feature, when filling a PR's `## Vision trace` block, when reviewing a PR that lacks a citation, or when a user mentions "have competitors shipped this." Don't use for general competitive analysis (that's `strategic-review`, if installed) or for adding a new competitor to the corpus (that's `companion-competitor-watch`).
 

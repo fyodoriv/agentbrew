@@ -1,9 +1,7 @@
 ---
 name: git-diagnose-codebase
 description: >
-  Read git history to rank high-risk files by churn, bus factor, bug clusters, velocity
-  and firefighting. Use at the start of any audit, sweep, strategic review, or onboarding
-  session. Don't use for code review, implementing fixes, or a visual UX audit.
+  Rank risky files from Git history at audit, sweep, strategy or onboarding time. Don't use for PR review, fixes or UX audits.
 ---
 
 Cross-reference the top-churn list with the bug-keyword list before opening source files.

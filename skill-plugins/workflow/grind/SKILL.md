@@ -2,10 +2,7 @@
 name: grind
 limits: ["no-questions-when-unattended"]
 description: >
-  Repeat a full-sweep audit and ship tasks one by one from the repo queue across /loop or
-  /goal sessions. Sweep again after each batch. Use for "grind", "marathon", "sweep and
-  implement", "keep working" or "run autonomously". Don't use for a single task ("next
-  task").
+  "grind", "marathon", "sweep and implement", "keep working", "run autonomously". Ship batches. Don't use for a single task ("next task").
 argument-hint: "[batch-size: number of tasks between sweeps, default 10]"
 triggers:
   - user

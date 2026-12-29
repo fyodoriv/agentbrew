@@ -1,9 +1,7 @@
 ---
 name: modern-web-guidance
-description: >-
-  Implement browser behavior with HTML, CSS, and JavaScript. Use for dialogs,
-  popovers, native form controls, DOM APIs, and browser support or fallbacks.
-  Scan a codebase for legacy web patterns. Build Chrome extensions with Manifest V3.
+description: >
+  Choose HTML, CSS and JavaScript APIs for browser features, legacy migrations or Chrome extensions. Check support and fallbacks.
 ---
 
 # Modern Web Guidance

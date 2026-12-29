@@ -186,6 +186,14 @@ describe("parseBundle", () => {
     expect(bundle.sources).toEqual([]);
   });
 
+  it("names the line of a JSON error and does not quote the file", () => {
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockReturnValue('{\n  "version": "1",\n  "token": secret-value\n}');
+
+    expect(() => parseBundle("export.json")).toThrow(/not valid JSON at line 3, column \d+/);
+    expect(() => parseBundle("export.json")).not.toThrow(/secret-value/);
+  });
+
   it("parses valid JSON bundle", () => {
     mockExistsSync.mockReturnValue(true);
     const jsonContent = JSON.stringify({ version: "1", exportedAt: "2025-01-01", mcpServers: [], sources: [] });

@@ -17,6 +17,7 @@ import { discoverUnmanagedServers, importAll, importFromAgent } from "./import.j
 import { loadState, saveState } from "./state.js";
 
 import type { AgentBrewState } from "./types.js";
+import { expandHome } from "./utils.js";
 
 const mockExistsSync = vi.mocked(existsSync);
 const mockReadFileSync = vi.mocked(readFileSync);
@@ -221,6 +222,20 @@ describe("importAll", () => {
     expect(mockSaveState).toHaveBeenCalled();
     const saved = mockSaveState.mock.calls[0][0] as AgentBrewState;
     expect((saved.mcpServers ?? []).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("shows no tick and no home folder for a config that it cannot read", async () => {
+    mockLoadState.mockReturnValue(makeState());
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockReturnValue("{");
+
+    await importAll();
+
+    const printed = [...vi.mocked(console.log).mock.calls, ...vi.mocked(console.error).mock.calls].flat().join("\n");
+    expect(printed).not.toContain("0 servers");
+    expect(printed).toContain("not read");
+    expect(printed).not.toContain(expandHome("~/"));
+    expect(process.exitCode).toBe(1);
   });
 
   it("deduplicates across agents", async () => {

@@ -128,12 +128,12 @@ function detectAndSave(previousState?: AgentBrewState): InitResult | undefined {
 
   const state = defaultState();
   // Strip non-serializable fields (commandTransform is a function) before persisting
-  state.agents = agents.map(({ commandTransform, ...rest }) => rest);
-  for (const agent of state.agents) {
+  state.agents = agents.map(({ commandTransform, ...agent }) => {
     const previous = previousState?.agents.find((entry) => entry.name === agent.name);
     const owners = previous?.excludedByAgentfiles?.filter((file) => isLiveOwner(file));
     if (owners?.length) setExclusionOwners(agent, owners);
-  }
+    return agent;
+  });
 
   // Merge discovered MCP servers with any existing user-added servers
   const existingServers = previousState?.mcpServers ?? [];

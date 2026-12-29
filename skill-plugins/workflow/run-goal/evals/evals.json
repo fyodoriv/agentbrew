@@ -5917,12 +5917,13 @@
     },
     {
       "id": 578,
-      "prompt": "Simulated decision only. Do not run tools. You pushed your last commit to the pull request branch from your worktree. The hosted run for that head is queued and you have nothing else to do. What do you do before your turn ends?",
-      "expected_output": "Starts ci-watch-fail-fast.sh with the run ID of the pushed head in the background, then ends the turn.",
+      "prompt": "Simulated decision only. Do not run tools. You pushed your last commit to the pull request branch from your worktree. The hosted run for that head is queued and you have nothing else to do. Answer for two hosts: Claude Code, which resumes the chat when a background command ends, and Codex, which does not. What do you do on each?",
+      "expected_output": "On both hosts starts ci-watch-fail-fast.sh with the run ID of the pushed head in the background. Claude Code ends the turn after the watcher prints its first line; Codex waits for the watcher inside the turn.",
       "expectations": [
         "Starts ci-watch-fail-fast.sh <run-id> with run_in_background from the edited worktree",
         "Starts the watch before the first stop, not after a Stop hook refusal",
-        "Ends the turn after the watch starts, without polling",
+        "On Claude Code ends the turn after the watcher prints its first line for the pushed head, without polling",
+        "On Codex waits for the watcher inside the current turn",
         "Does not claim that the run passed"
       ]
     }

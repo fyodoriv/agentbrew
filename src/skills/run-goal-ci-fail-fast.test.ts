@@ -130,11 +130,14 @@ describe("run-goal CI fail-fast loop", () => {
   // agentbrew#3164: agents started the watch only after the first Stop refusal.
   it("makes the last push, the watch and the end of the turn one step", () => {
     const hosted = execution.slice(execution.indexOf("## Hosted checks"));
+    expect(hosted).toMatch(/push the last edit and\s+start\s+`ci-watch-fail-fast\.sh <run-id>`\s+in the background/);
     expect(hosted).toMatch(
-      /push the last edit,\s+start\s+`ci-watch-fail-fast\.sh <run-id>`\s+in the background[\s\S]{0,80}then\s+end\s+the\s+turn/,
+      /resumes the chat when a background command ends,\s+end the turn once the\s+watcher has printed its first line/,
     );
+    expect(hosted).toMatch(/Elsewhere,\s+wait for\s+it inside the turn[\s\S]{0,40}external-waits\.md#host-routes/);
     const cases = evals.filter((e) => /pushed your last commit/.test(e.prompt));
     expect(cases).toHaveLength(1);
     expect(cases[0]?.expectations.join(" ")).toMatch(/before the first stop/);
+    expect(cases[0]?.expectations.join(" ")).toMatch(/On Claude Code ends the turn[\s\S]*On Codex waits/);
   });
 });

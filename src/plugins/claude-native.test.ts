@@ -40,6 +40,7 @@ const { home, previousHome } = vi.hoisted(() => {
 });
 
 vi.mock("../motd.js", () => ({ printMotd: vi.fn() }));
+vi.mock("../update.js", () => ({ update: vi.fn() }));
 vi.mock("../init.js", () => ({ init: vi.fn() }));
 vi.mock("../sync-runner.js", async (original) => ({
   ...(await original<typeof import("../sync-runner.js")>()),
@@ -1136,6 +1137,24 @@ describe("scoped native facet publication", () => {
   }
 
   const facets = ["hooks", "mcp", "rules"] as const;
+
+  it("restores the missing launcher after a pull refreshes the plugin", async () => {
+    const { buildProgram } = await import("../cli.js");
+    const { update } = await import("../update.js");
+    installFacetFixture();
+    await sync();
+    const { launcher } = nativeFacetPaths();
+    const original = readFileSync(launcher);
+    rmSync(launcher);
+    vi.mocked(update).mockImplementationOnce(async () => {
+      expect(existsSync(launcher)).toBe(false);
+    });
+    await buildProgram().exitOverride().parseAsync(["node", "test", "sync", "--pull", "--no-recommended"]);
+    expect(update).toHaveBeenCalled();
+    expect(existsSync(launcher)).toBe(true);
+    expect(readFileSync(launcher)).toEqual(original);
+    expect(console.log).toHaveBeenCalledWith("Restored the fixture-server launcher.");
+  });
 
   it("keeps both sync routes out of an interrupted publication", async () => {
     installFacetFixture();

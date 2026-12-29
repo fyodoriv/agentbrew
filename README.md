@@ -1044,6 +1044,8 @@ Offline or auth failures on plain `sync` print a one-line warning and fall back 
 
 Explicit `sync --pull` checks remote source caches again, even after an earlier read in the same process. It reports each refresh, skip or failure and records the accepted checkout's revision, never a newer remote revision over old files. Dirty or detached caches are retained with a reason. A pull copies no skill from a remote checkout with local edits, and says so. It exits nonzero when a source no longer ships an installed skill. A failed refresh exits nonzero. `sync --pull --dry-run` fetches and writes nothing.
 
+After a successful pull, sync publishes the refreshed plugins and restores missing MCP launchers. With `--only`, it publishes only the selected parts.
+
 When a pull cannot re-lock a source, it names the source and the reason, such as a checkout lease, and still deploys. If that source no longer matches `agentbrew.lock`, plain `sync` stays stopped. Release the lease ([recovery steps](docs/source-lease-recovery.md)), then run `sync --pull` again.
 
 An `Agentfile.yaml` or `agentbrew.lock` that is there but does not parse stops the command that needs it. The same is true when `mcp`, `skills` or `sources` in an Agentfile is not a list. The message names the file, and the line for a YAML error. agentbrew does not save over that file: fix it (a leftover merge marker is a usual cause), then run the command again. A missing file is fine.

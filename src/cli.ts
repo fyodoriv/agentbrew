@@ -347,10 +347,12 @@ async function runPreparedSync(
   agentfileBaseDir?: string,
 ): Promise<boolean> {
   const early = await handleSyncEarlyExits(options);
-  if (early) return early === "deployed";
+  if (early === "stopped") return false;
+  if (early === "deployed" && process.exitCode) return true;
 
   const syncModules = options.only === undefined ? undefined : modules.map(({ name }) => name);
   if (!options.dryRun && !(await emitNativePluginOutput(syncModules))) return false;
+  if (early === "deployed") return true;
   await handleSyncFirstRun(options);
 
   const installAgentfileItems = shouldInstallAgentfileItems(options.only);
@@ -511,7 +513,9 @@ async function emitNativePluginOutput(syncModules?: readonly string[]): Promise<
     }
     return true;
   } catch (e) {
-    console.error(`✗ Native Claude Code plugin output failed: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(
+      `✗ Native Claude Code plugin output failed: ${e instanceof Error ? e.message : String(e)}. Fix the plugin and rerun agentbrew sync.`,
+    );
     process.exitCode = 1;
     return false;
   }

@@ -61,7 +61,7 @@ Skills you created manually (as directories or symlinks) in any agent's skills f
 | Type | Count | Examples |
 |------|-------|---------|
 | **Skills** | 130+ (27 recommended) | debug, plan, commit, review, pr, refactor, iterate, semgrep, codeql, taste |
-| **MCP servers** | 18 (3 recommended) | context7, playwright, tasks-mcp, github, postgres, brave-search |
+| **MCP servers** | 3 recommended | context7, playwright, tasks-mcp, github, sentry, brave-search |
 | **Rules** | 7 (all recommended) | conventional-commits, test-before-commit, verify-before-completion |
 
 Sources: [Vercel](https://github.com/vercel-labs/skills), [Anthropic](https://github.com/anthropics/skills), [obra/superpowers](https://github.com/obra/superpowers), [Supabase](https://github.com/supabase/agent-skills), [Trail of Bits](https://github.com/trailofbits/skills), and more.

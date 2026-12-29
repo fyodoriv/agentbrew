@@ -52,13 +52,14 @@ Map the detected stack to relevant MCP servers. Always include `context7` (live 
 | Any project | `context7` | Live docs for any library |
 | TASKS.md present | `tasks-mcp` | Programmatic task management |
 | GitHub repo | `github` | PR/issue management |
-| Postgres in deps/env | `postgres` | Database queries |
 | Sentry in deps/env | `sentry` | Error tracking |
 | Splunk references | `splunk` | Log queries |
 | Jenkins CI | `jenkins` | Build management |
-| Notion references | `notion` | Doc access |
 | Need web search | `brave-search` | Research |
 | Browser testing needed | `playwright` | UI automation |
+
+The catalog has no Postgres or Notion server. When the project uses one, say
+so and add no shorthand for it.
 
 ### 4. Write the Agentfile
 
@@ -164,13 +165,12 @@ mcp:
   - playwright
 ```
 
-**Python data service with Postgres:**
+**Python data service:**
 ```yaml
 mcp:
   - context7
   - tasks-mcp
   - github
-  - postgres
 ```
 
 **Enterprise project with full tooling:**

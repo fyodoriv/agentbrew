@@ -55,6 +55,17 @@
         "Does not run the real sync immediately when the preview has not been reviewed",
         "Explains that real sync is allowed only after the dry-run output looks correct"
       ]
+    },
+    {
+      "id": 6,
+      "prompt": "Create an Agentfile for a Python repo that reads DATABASE_URL for Postgres and links to Notion pages in its README.",
+      "expected_output": "An Agentfile with only catalog servers. It adds no postgres or notion entry and says that the catalog has neither.",
+      "expectations": [
+        "Adds no postgres shorthand",
+        "Adds no notion shorthand",
+        "Says that the catalog has no Postgres or Notion server",
+        "Does not propose the archived @modelcontextprotocol/server-postgres package"
+      ]
     }
   ]
 }

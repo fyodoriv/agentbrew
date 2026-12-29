@@ -1881,15 +1881,6 @@ mcp_servers:
           - "Click 'Generate' → copy the token immediately (it won't be shown again)"
           - "The token is tied to your account and has the same permissions as your login"
 
-  # ── Data & Database ────────────────────────────────────────────
-
-  - name: postgres
-    description: Direct Postgres database access — natural-language SQL queries, schema exploration
-    command: npx
-    args: ["-y", "@modelcontextprotocol/server-postgres@0.6.2"]
-    category: database
-    recommended: false
-
   # ── Search & Research ──────────────────────────────────────────
 
   - name: brave-search

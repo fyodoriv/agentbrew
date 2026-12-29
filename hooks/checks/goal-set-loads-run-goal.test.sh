@@ -55,11 +55,13 @@ check "bypass env stays silent" "/goal fix it" 0 "$INSTALLED" "HOOK_BYPASS_GOAL_
 
 # The context names run-goal's source when RUN_GOAL_SOURCE_DIR is set.
 SRC_OUT="$(jq -cn '{hook_event_name:"UserPromptSubmit",session_id:"s",prompt:"/goal ship"}' | RUN_GOAL_SKILL_DIR="$INSTALLED" RUN_GOAL_SOURCE_DIR=/src/agentbrew/skill-plugins/workflow/run-goal bash "$SCRIPT" 2>/dev/null)"
+printf '%s' "$SRC_OUT" | jq -r '"Goal reminder bytes: " + (.hookSpecificOutput.additionalContext | utf8bytelength | tostring)'
 # The old fixed score disagreed with configurable judge rules.
 if printf '%s' "$SRC_OUT" | jq -e --arg base "$RUN_GOAL_STATE_DIR/s" '
   .hookSpecificOutput.additionalContext |
   utf8bytelength < 1000 and contains($base + ".contract.md") and contains($base + ".retro.md")
   and contains("load the run-goal skill") and contains("judges by the run-goal rules") and (contains("8/10") | not) and contains("standing approval")
+  and contains("default 8") and contains("slack") and contains("explicit consent")
 ' >/dev/null; then
   PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); FAIL_DETAILS+=("bounded goal context keeps paths, judges and approval"); fi
 if printf '%s' "$SRC_OUT" | jq -e '.hookSpecificOutput.additionalContext | test("in scope for every goal") and test("/src/agentbrew/skill-plugins/workflow/run-goal")' >/dev/null 2>&1; then

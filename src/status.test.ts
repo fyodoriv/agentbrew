@@ -520,6 +520,59 @@ function makeSource(overrides: Partial<Source> = {}): Source {
 }
 
 describe("status skills section", () => {
+  it("reports only overflowing descriptions, once per winner, with the largest sources", async () => {
+    mockLoadState.mockReturnValue({
+      agents: [{ name: "claude-code", detected: true, skillsDir: "x" }],
+      sources: [],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+      skillsOff: { hidden: "unused" },
+    });
+    mockGetSkillSources.mockReturnValue(
+      ["a", "b", "c", "d"].map((label) => ({
+        label,
+        path: "/skills",
+        scanner: () => [`/skills/${label}`, "/skills/a", "/skills/hidden"],
+      })),
+    );
+    mockReadFileSync.mockImplementation((path) => {
+      const name = String(path).split("/").at(-2) ?? "";
+      return `---\ndescription: >\n  ${name.repeat("abcd".indexOf(name) + 1)}\n---\n`;
+    });
+    try {
+      vi.stubEnv("SLASH_COMMAND_TOOL_CHAR_BUDGET", "10");
+      await status();
+      expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Skill descriptions"));
+      vi.stubEnv("SLASH_COMMAND_TOOL_CHAR_BUDGET", "9");
+      for (const verbose of [false, true]) {
+        vi.mocked(console.log).mockClear();
+        await status({ verbose });
+        const lines = vi
+          .mocked(console.log)
+          .mock.calls.flat()
+          .filter((line) => String(line).includes("Skill descriptions"));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain("10/9 characters");
+        expect(lines[0]).toContain("d 4, c 3, b 2");
+      }
+      expect(collectStatusData()).toMatchObject({
+        skillDescriptionBudget: {
+          characters: 10,
+          limit: 9,
+          topSources: [
+            { source: "d", characters: 4 },
+            { source: "c", characters: 3 },
+            { source: "b", characters: 2 },
+          ],
+        },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      mockReadFileSync.mockReturnValue("");
+      mockGetSkillSources.mockReturnValue([]);
+    }
+  });
+
   it("shows skills count from sources", async () => {
     mockLoadState.mockReturnValue({
       agents: [{ name: "claude-code", detected: true, skillsDir: "x" }],

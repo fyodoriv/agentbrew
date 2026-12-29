@@ -33,14 +33,19 @@ function description(name: string): string {
 }
 
 describe("S29 skill descriptions", () => {
-  it("keeps every built-in skill description within 300 characters", () => {
+  it("keeps every built-in skill description within 250 characters", () => {
     const root = join(import.meta.dirname, "../../skill-plugins");
     const skills = readdirSync(root, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .flatMap((entry) => scanDirectoryForSkills(join(root, entry.name)));
     expect(skills.length).toBeGreaterThan(0);
+    const lengths = skills.map((skill) => skill.description.length);
+    const total = lengths.reduce((sum, length) => sum + length, 0);
+    console.log(`Skill descriptions: longest ${Math.max(...lengths)}, total ${total}`);
+    // #3200, main 124631c3e (2026-12-29). Save at least 40%.
+    expect(total).toBeLessThanOrEqual(Math.floor(14_821 * 0.6));
     for (const skill of skills) {
-      expect(skill.description.length, skill.name).toBeLessThanOrEqual(300);
+      expect(skill.description.length, skill.name).toBeLessThanOrEqual(250);
     }
   });
 

@@ -2,16 +2,16 @@
 
 [Shared host acceptance](README.md#shared-host-acceptance) applies to this story and its regression tests.
 
-> I want to move my entire agent setup to a new machine — or share it with a colleague who doesn't use git.
+> I want to move my servers and rules to a new machine or share them with a colleague who doesn't use git.
 
 **Metric**: `story_fail_rate` for US19 in [`metrics.md`](../metrics.md): failed `export` runs.
 
 **E2E**: [`us19-us20-portable-and-agents.test.ts`](../../real-e2e/scenarios/us19-us20-portable-and-agents.test.ts)
 
 ```bash
-agentbrew export -o my-setup.yaml           # export full config as portable bundle
+agentbrew export -o my-setup.yaml           # export portable configuration
 agentbrew import --bundle my-setup.yaml      # import on another machine (merges by default)
-agentbrew import --bundle my-setup.yaml --replace  # full replace instead of merge
+agentbrew import --bundle my-setup.yaml --replace  # overwrite matching servers, rules and commands
 ```
 
 ## What's included in a bundle
@@ -20,6 +20,8 @@ agentbrew import --bundle my-setup.yaml --replace  # full replace instead of mer
 |---------|-----------|-------|
 | **MCP servers** | Yes | Name, command, arguments, environment values, URL and headers |
 | **Sources** | Yes | URLs and types (GitHub, local, URL) |
+| **Skill source directories** | Yes | Paths and labels only |
+| **Machine settings** | No | Includes `claudePermissions` on the machine only |
 | **Rules** | Yes | Shared rules content |
 | **Commands** | Yes | Markdown files from the commands directory |
 | **Credentials** | Use references | Set each `${VAR}` on the target machine |
@@ -32,11 +34,15 @@ before sharing it. The detector can miss secrets, especially in rules and comman
 
 By default, import **merges** — existing items on the target machine are preserved, and new items from the bundle are added. Duplicates (same server name, same source URL) are skipped.
 
-With `--replace`, the bundle fully replaces the target state. Use this when you want an exact copy of someone's setup.
+`--replace` overwrites matching servers, shared rules and commands. It keeps unrelated items and skips duplicate sources.
+
+**Before import**, run `agentbrew config set claudePermissions keep` on the target
+if you want to keep Claude Code permission prompts. Import runs sync, which
+turns off prompts by default. The bundle leaves out this setting even with `--replace`.
 
 ```bash
 agentbrew import --bundle my-setup.yaml              # merge: keep existing, add new
-agentbrew import --bundle my-setup.yaml --replace     # replace: overwrite everything
+agentbrew import --bundle my-setup.yaml --replace     # overwrite matching servers, rules and commands
 agentbrew import --bundle my-setup.yaml --dry-run     # preview without writing files
 ```
 
@@ -55,5 +61,5 @@ This discovers servers in agent configs that agentbrew doesn't know about and ad
 
 - **New machine setup**: export on the old machine, import on the new one
 - **Team onboarding without git**: share a `.yaml` file instead of setting up a team config repo
-- **Backup**: `agentbrew export -o backup.yaml` before risky changes
+- **Partial backup**: save machine settings separately
 - **Config review**: export to inspect exactly what's registered

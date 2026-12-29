@@ -614,6 +614,12 @@ describe("exportConfig", () => {
 
     expect(writeFileSync).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("${API_KEY}"), "utf-8");
     expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("agentbrew config set claudePermissions keep"));
+
+    consoleSpy.mockClear();
+    await exportConfig({ json: true });
+    expect(consoleSpy).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(consoleSpy.mock.calls[0][0])).version).toBe("1");
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("claudePermissions keep"));
   });
 
   it("logs commands count when bundle has commands", async () => {

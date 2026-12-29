@@ -136,9 +136,13 @@ export function buildExportBundle(): ExportBundle {
 
 export async function exportConfig(options?: ExportOptions): Promise<void> {
   const bundle = buildExportBundle();
+  const settingsNote = chalk.dim(
+    "Machine settings are omitted. To keep Claude Code prompts, run `agentbrew config set claudePermissions keep` on the target before import.",
+  );
 
   if (options?.json) {
     console.log(JSON.stringify(bundle, undefined, 2));
+    console.error(settingsNote);
     return;
   }
 
@@ -154,6 +158,7 @@ export async function exportConfig(options?: ExportOptions): Promise<void> {
   }
 
   console.log(chalk.dim(`  ${bundle.mcpServers.length} MCP servers, ${bundle.sources.length} sources`));
+  console.log(settingsNote);
   if (bundle.skillSourceDirs?.length)
     console.log(chalk.dim(`  ${bundle.skillSourceDirs.length} skill source dir(s) included`));
   if (bundle.sharedRules) console.log(chalk.dim("  Shared rules included"));

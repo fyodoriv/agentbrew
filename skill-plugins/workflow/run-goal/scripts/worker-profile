@@ -12,6 +12,17 @@ import tempfile
 WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 CONNECTORS = "disableClaudeAiConnectors"
 LIMIT = "200000"
+# Top-level values that `on` manages. The environment value is WINDOW.
+VALUES = {CONNECTORS: True, "skillListingBudgetFraction": 0.003}
+# Tools that no worker used. They leave the start context.
+# Deny mcp__claude-artifacts alone and the built-in Artifact tools come back.
+DENY = """
+Artifact ArtifactCheck ArtifactComments ArtifactData AskUserQuestion CronCreate
+CronDelete CronList EnterPlanMode EnterWorktree ExitPlanMode ExitWorktree
+NotebookEdit PushNotification RemoteTrigger ReportFindings SavePlugin
+ScheduleWakeup SendToProject SendToProjectContext Workflow
+mcp__claude-artifacts mcp__playwright
+""".split()
 
 
 def git(root, *args):
@@ -29,7 +40,9 @@ def read(path):
     if not path.exists():
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or not isinstance(data.get("env", {}), dict):
+    if (not isinstance(data, dict) or not isinstance(data.get("env", {}), dict)
+            or not isinstance(data.get("permissions", {}), dict)
+            or not isinstance(data.get("permissions", {}).get("deny", []), list)):
         raise ValueError
     return data
 
@@ -45,26 +58,49 @@ def save(path, data, private):
         name.unlink(missing_ok=True)
 
 
+def differs(data, key):
+    return json.dumps(data.get(key)) != json.dumps(VALUES[key])
+
+
 def change(action, settings, state):
     data = read(settings)
     env = data.get("env", {})
+    rules = data.get("permissions", {})
+    deny = rules.get("deny", [])
     active = state.exists()
     if action == "status":
-        if active and (env.get(WINDOW) != LIMIT or data.get(CONNECTORS) is not True):
+        if active and (env.get(WINDOW) != LIMIT or any(differs(data, key) for key in VALUES)
+                       or any(tool not in deny for tool in DENY)):
             print("drift")
             return 1
         print("on" if active else "off")
         return 0
     if action == "on":
         settings.parent.mkdir(exist_ok=True)
-        if not active:
-            # Worktree-local undo record. Retain until off successfully restores.
-            before = {k: v for k, v in data.items() if k == CONNECTORS}
+        # Worktree-local undo record. Retain until off successfully restores.
+        if active:
+            record = read(state)
+        else:
+            record = {"existed": settings.exists(), "before": {}}
             if "env" in data:
-                before["env"] = {k: v for k, v in env.items() if k == WINDOW}
-            save(state, {"existed": settings.exists(), "before": before}, state.parent)
+                record["before"]["env"] = {k: v for k, v in env.items() if k == WINDOW}
+        # A record from an older helper names no keys and manages fewer values.
+        # Save the earlier state of each value before the first change to it.
+        keys = record.get("keys", [CONNECTORS] if active else [])
+        for key in VALUES:
+            if key not in keys and key in data:
+                record["before"][key] = data[key]
+        record["keys"] = keys + [key for key in VALUES if key not in keys]
+        seen = record.get("seen", [])
+        fresh = [tool for tool in DENY if tool not in seen]
+        record["added"] = record.get("added", []) + [tool for tool in fresh if tool not in deny]
+        record["seen"] = seen + fresh
+        record.setdefault("had", ["permissions" in data, "deny" in rules])
+        save(state, record, state.parent)
         data.setdefault("env", {})[WINDOW] = LIMIT
-        data[CONNECTORS] = True
+        data.update(VALUES)
+        data["permissions"] = rules
+        rules["deny"] = deny + [tool for tool in DENY if tool not in deny]
         save(settings, data, state.parent)
     elif active:
         saved = read(state)
@@ -74,9 +110,18 @@ def change(action, settings, state):
             data.setdefault("env", {}).update(before["env"])
         elif not env:
             data.pop("env", None)
-        data.pop(CONNECTORS, None)
-        if CONNECTORS in before:
-            data[CONNECTORS] = before[CONNECTORS]
+        for key in saved.get("keys", [CONNECTORS]):
+            data.pop(key, None)
+            if key in before:
+                data[key] = before[key]
+        if "had" in saved:
+            had_permissions, had_deny = saved["had"]
+            if "deny" in rules:
+                rules["deny"] = [tool for tool in deny if tool not in saved["added"]]
+                if not rules["deny"] and not had_deny:
+                    del rules["deny"]
+            if not rules and not had_permissions:
+                data.pop("permissions", None)
         if data or saved["existed"]:
             save(settings, data, state.parent)
         else:

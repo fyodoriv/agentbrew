@@ -147,6 +147,40 @@ it("releases a deleted project Agentfile only when syncing its folder", () => {
   });
 });
 
+it.each(["project", "global"])("restores the remaining MCP settings when the %s declaration goes", (drop) => {
+  withMcpState((project, machine) => {
+    applyMcp(machine, "initial", true);
+    applyMcp(project, "local");
+    expect(applyMcp(machine, "default", true)?.serversUpdated).toEqual([]);
+    expect(stateModuleDiskIO.read()?.mcpServers).toMatchObject([{ command: "local" }]);
+    const result = drop === "project" ? applyMcp(project) : applyMcp(machine, undefined, true);
+    expect(result?.serversRemoved).toEqual([]);
+    expect(result?.serversUpdated).toEqual(drop === "project" ? ["example"] : []);
+    const saved = stateModuleDiskIO.read()?.mcpServers;
+    expect(saved).toMatchObject([{ command: drop === "project" ? "default" : "local" }]);
+    expect(saved?.[0].declaredBy).toHaveLength(1);
+    expect(saved?.[0].fallbackSettings).toBeUndefined();
+  });
+});
+
+it("keeps the latest project settings across unrelated syncs until that project disappears", () => {
+  withMcpState((first, second) => {
+    const other = mkdtempSync(join(first, "other-"));
+    applyMcp(first, "first");
+    applyMcp(second, "second");
+    applyMcp(other);
+    expect(stateModuleDiskIO.read()?.mcpServers).toMatchObject([{ command: "second" }]);
+    applyMcp(first, "first");
+    applyMcp(other, "default", true);
+    expect(stateModuleDiskIO.read()?.mcpServers).toMatchObject([{ command: "first" }]);
+    applyMcp(first);
+    expect(stateModuleDiskIO.read()?.mcpServers).toMatchObject([{ command: "second" }]);
+    rmSync(second, { recursive: true });
+    expect(applyMcp(other, "default", true)?.serversUpdated).toEqual(["example"]);
+    expect(stateModuleDiskIO.read()?.mcpServers).toMatchObject([{ command: "default" }]);
+  });
+});
+
 it("keeps separate directory registrations from different Agentfiles", () => {
   const dir = { label: "tools", path: "/tools", origin: "agentfile" };
   stateModuleDiskIO.write(defaultState());

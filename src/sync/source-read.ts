@@ -1,3 +1,14 @@
+import { lstatSync } from "node:fs";
+
+/** An incomplete folder scan cannot establish which source owns an existing target. */
+export function isMissingTarget(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) === undefined;
+  } catch {
+    return false;
+  }
+}
+
 /** Diagnostic scans keep other sources. Writers must reject an incomplete inventory. */
 export function reportSourceError(error: Error): void {
   console.error(error.message);

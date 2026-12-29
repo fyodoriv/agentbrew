@@ -19,7 +19,7 @@ import { ICON_ERROR, ICON_SUCCESS } from "../ui/output.js";
 import { expandHome } from "../utils.js";
 import { agentNameClashes, warnNameClashes } from "./name-clashes.js";
 import { migrateLegacyShellPermissionMarkdown } from "./permission-patterns.js";
-import { readSource, reportSourceError } from "./source-read.js";
+import { isMissingTarget, readSource, reportSourceError } from "./source-read.js";
 
 interface AgentDefTarget {
   agentName: string;
@@ -143,6 +143,7 @@ function warnNoAgents(quiet: boolean, verbose: boolean, log: Logger): void {
 }
 
 interface DeployAgentOpts {
+  missingOnly: boolean;
   source: string;
   agent: CollectedAgentDef;
   targetDir: string;
@@ -208,8 +209,9 @@ export function toCodexAgent(name: string, content: string): string {
 function deployAgentToTarget(opts: DeployAgentOpts): DeployAgentResult {
   const { agent, targetDir, target, manifest, dryRun, quiet, log } = opts;
   const { source } = opts;
-  const content = target.format === "codex" ? toCodexAgent(agent.name, source) : source;
   const targetPath = resolveTargetPath(targetDir, agent.fileName, target.format);
+  if (opts.missingOnly && !isMissingTarget(targetPath)) return { synced: false, skipped: false };
+  const content = target.format === "codex" ? toCodexAgent(agent.name, source) : source;
 
   if (dryRun) {
     const existing = existsSync(targetPath) ? readFileSync(targetPath, "utf-8") : undefined;
@@ -366,6 +368,7 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
   const sharedManifest = ctx?.manifest !== undefined;
   const manifest = ctx?.manifest ?? loadManifest();
 
+  const missingOnly = unreadable.length > 0;
   const readable = [...allAgents.values()].flatMap((agent) => {
     const source = readAgentContent(agent, log);
     if (source === null) {
@@ -385,7 +388,17 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
       let synced = 0;
       let skipped = 0;
       for (const { agent, source } of readable) {
-        const result = deployAgentToTarget({ agent, source, targetDir, target, manifest, dryRun, quiet, log });
+        const result = deployAgentToTarget({
+          agent,
+          source,
+          targetDir,
+          target,
+          manifest,
+          dryRun,
+          quiet,
+          log,
+          missingOnly,
+        });
         if (result.synced) synced++;
         if (result.skipped) skipped++;
       }

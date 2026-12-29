@@ -45,7 +45,8 @@ or update take their own snapshot.
 
 Agent, command and skill sync deploy readable entries after a source error.
 Each affected module skips pruning, keeps deployed copies from failed sources
-and reports the failed paths after saving its work. A missing source or a link
+and reports the failed paths after saving its work. If a command or agent folder
+cannot be listed, that module adds only missing targets. A missing source or a link
 whose target is gone counts as absent. A link loop counts as a read error.
 
 Instruction sync reports failed agent, context and helper writes after trying

@@ -21,11 +21,11 @@ import { AGENT_DEFINITIONS } from "../types.js";
 import { ICON_SUCCESS } from "../ui/output.js";
 import { expandHome } from "../utils.js";
 import { builtinCommandNames, builtinCommandsDir, isAgentbrewCopy } from "./builtin-commands.js";
-import { syncCodexCommandSkills } from "./codex-command-skills.js";
+import { codexCommandSkillName, syncCodexCommandSkills } from "./codex-command-skills.js";
 import { commandSourceFiles, isUnchangedOwnedCommand } from "./command-source-files.js";
 import { commandNameClashes, warnNameClashes } from "./name-clashes.js";
 import { migrateLegacyShellPermissionMarkdown } from "./permission-patterns.js";
-import { readSource, readSourceValue, reportSourceError } from "./source-read.js";
+import { isMissingTarget, readSource, readSourceValue, reportSourceError } from "./source-read.js";
 
 interface CommandTarget {
   agentName: string;
@@ -218,11 +218,14 @@ function commandSourceExists(path: string, failures: CommandReadErrors): boolean
   );
 }
 
-function readSourceCommands(commandsDir: string, failures: CommandReadErrors) {
+function readSourceCommands(commandsDir: string, failures: CommandReadErrors, onFolderError?: () => void) {
   const files = readSource(
     commandsDir,
     () => commandSourceFiles(commandsDir),
-    (error) => failures.set(commandsDir, error),
+    (error) => {
+      failures.set(commandsDir, error);
+      onFolderError?.();
+    },
   );
   return files.flatMap((path) =>
     readSource(
@@ -329,7 +332,7 @@ function pruneCanonicalCommandMirrors(
  */
 function refreshCanonicalCommandSources(
   sourceFiles: ReadonlyArray<{ filename: string; content: string; builtinName?: boolean }>,
-  opts: { dryRun: boolean; prune: boolean; manifest: Manifest; quiet: boolean; log: Logger },
+  opts: { dryRun: boolean; prune: boolean; manifest: Manifest; quiet: boolean; log: Logger; missingOnly: boolean },
 ): void {
   if (opts.dryRun) return;
   const canonicalDir = getCommandsDir();
@@ -337,6 +340,7 @@ function refreshCanonicalCommandSources(
   if (opts.prune) pruneCanonicalCommandMirrors(canonicalDir, sourceFiles, opts.manifest);
   for (const { filename, content } of canonicalCommandSources(sourceFiles)) {
     const path = join(canonicalDir, filename);
+    if (opts.missingOnly && !isMissingTarget(path)) continue;
     if (isUserModified(path, opts.manifest)) {
       // The later source wins the deploy, so this copy only misleads lint and status (#571).
       if (!opts.quiet && readFileSync(path, "utf-8") !== content) {
@@ -658,14 +662,19 @@ function collectAllSourceCommands(
   quiet: boolean,
   verbose: boolean,
   log: Logger,
-  { manifest, failures, copies }: { manifest: Manifest; failures: CommandReadErrors; copies?: Set<string> },
+  {
+    manifest,
+    failures,
+    copies,
+    onFolderError,
+  }: { manifest: Manifest; failures: CommandReadErrors; copies?: Set<string>; onFolderError?: () => void },
 ): Array<{ filename: string; content: string; builtinName: boolean; sourcePath: string }> {
   const sourceFiles = new Map<string, { content: string; filename: string; sourceDir: string; sourcePath: string }>();
   const builtinNames = new Set(builtinCommandNames().map((name) => `${name}.md`));
 
   const overrides: typeof sourceFiles = new Map();
   for (const sourceDir of sourceDirs) {
-    const extra = readSourceCommands(sourceDir, failures).filter(
+    const extra = readSourceCommands(sourceDir, failures, onFolderError).filter(
       (file) => !copies?.has(file.sourcePath) && !isCanonicalCommandMirror(sourceDir, file.filename, manifest),
     );
     for (const file of extra) {
@@ -762,6 +771,7 @@ function dropStaleCommandSources(log: Logger, failures: CommandReadErrors): stri
 }
 
 interface NativeCommandSkillOptions {
+  missingOnly?: boolean;
   manifest: Manifest;
   dryRun: boolean;
   prune: boolean;
@@ -775,7 +785,11 @@ function syncNativeCommandSkills(
   if (!loadState()?.agents?.some((agent) => agent.name === "codex" && agent.detected)) return;
   const codex = AGENT_DEFINITIONS.find((agent) => agent.name === "codex");
   if (!codex) return;
-  const changes = syncCodexCommandSkills(sources, expandHome(codex.skillsDir), options);
+  const skillsDir = expandHome(codex.skillsDir);
+  const eligible = options.missingOnly
+    ? sources.filter(({ filename }) => isMissingTarget(join(skillsDir, codexCommandSkillName(filename))))
+    : sources;
+  const changes = syncCodexCommandSkills(eligible, skillsDir, options);
   if (changes.updatedFiles > 0 || changes.prunedFiles > 0) {
     options.log.warn(
       `Codex native command skills: ${options.dryRun ? "would update" : "updated"} ${changes.updatedFiles} files, ${options.dryRun ? "would prune" : "pruned"} ${changes.prunedFiles} files.`,
@@ -804,10 +818,19 @@ function prepareCommands(
 ) {
   const { dryRun, quiet, verbose, prune } = resolveCmdSyncOptions(options);
   const copies = dryRun ? new Set<string>() : shippedBuiltinCopies();
-  const sourceFiles = collectAllSourceCommands(sourceDirs, quiet, verbose, log, { manifest, failures, copies });
-  if (failures.size) return { sourceFiles, prune: false, retiredBuiltins: [] };
+  // Failures so far are source lookups. A later file read failure reserves only that name.
+  let missingOnly = failures.size > 0;
+  const sourceFiles = collectAllSourceCommands(sourceDirs, quiet, verbose, log, {
+    manifest,
+    failures,
+    copies,
+    onFolderError: () => {
+      missingOnly = true;
+    },
+  });
+  if (failures.size) return { sourceFiles, missingOnly, prune: false, retiredBuiltins: [] };
   removeShippedBuiltinCopies(copies, manifest, quiet, log);
-  return { sourceFiles, prune, retiredBuiltins: retiredBuiltinFiles(options) };
+  return { sourceFiles, missingOnly, prune, retiredBuiltins: retiredBuiltinFiles(options) };
 }
 
 export async function syncCommands(options?: SyncOptions, ctx?: Partial<Context>): Promise<void> {
@@ -828,8 +851,14 @@ export async function syncCommands(options?: SyncOptions, ctx?: Partial<Context>
     return;
   }
 
-  const { sourceFiles, prune, retiredBuiltins } = prepareCommands(sourceDirs, failures, manifest, log, options);
-  syncNativeCommandSkills(sourceFiles, { manifest, dryRun, prune, log });
+  const { sourceFiles, missingOnly, prune, retiredBuiltins } = prepareCommands(
+    sourceDirs,
+    failures,
+    manifest,
+    log,
+    options,
+  );
+  syncNativeCommandSkills(sourceFiles, { manifest, dryRun, prune, log, missingOnly });
   warnNameClashes("command", commandNameClashes(loadState(), manifest), quiet, log);
 
   if (!failures.size && sourceFiles.length === 0 && !prune && retiredBuiltins.length === 0) {
@@ -839,14 +868,20 @@ export async function syncCommands(options?: SyncOptions, ctx?: Partial<Context>
 
   const targetInputs = buildTargetInputs(deploymentTargets(), dryRun);
 
-  // ── Pure diff phase ─────────────────────────────────────────────────────
-  const diffs = computeCommandsDiff(sourceFiles, targetInputs, { prune, retiredBuiltins });
+  const diffs = targetInputs.map((target) => {
+    const eligible = missingOnly
+      ? sourceFiles.filter(({ filename }) =>
+          isMissingTarget(join(target.targetDir, remapFilename(filename, target.fileExt))),
+        )
+      : sourceFiles;
+    return computeSingleTargetDiff(target, eligible, { prune, retired: retiredBuiltins });
+  });
 
   // ── Apply phase ─────────────────────────────────────────────────────────
   const label = getSyncLabel(dryRun, sourceFiles.length);
   if (!quiet) log.log(log.bold(`\n${label}\n`));
 
-  refreshCanonicalCommandSources(sourceFiles, { dryRun, prune, manifest, quiet, log });
+  refreshCanonicalCommandSources(sourceFiles, { dryRun, prune, manifest, quiet, log, missingOnly });
   const totals = { synced: 0, pruned: 0, skipped: 0, missingDirs: [] as string[] };
 
   for (let i = 0; i < diffs.length; i++) {

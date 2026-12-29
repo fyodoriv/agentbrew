@@ -7,6 +7,7 @@ import { checkCommandsDrift } from "../drift-checks/commands.js";
 import * as manifest from "../manifest.js";
 import { loadState, saveState } from "../state.js";
 import { syncAgentDefs } from "./agents-sync.js";
+import { codexCommandSkillName } from "./codex-command-skills.js";
 import { getAllSourceCommands, syncCommands } from "./command-sync.js";
 
 vi.mock("./builtin-commands.js", () => ({ builtinCommandsDir: () => undefined, builtinCommandNames: () => [] }));
@@ -129,4 +130,38 @@ it("#3202 skips missing targets but deploys healthy sibling sources", async () =
   await syncAgentDefs({ quiet: true });
   await syncCommands({ quiet: true });
   expect(checkCommandsDrift().some((item) => item.detail.includes(gone))).toBe(false);
+});
+
+it("#3202 only adds missing commands and agents when the winning folder cannot be listed", async () => {
+  const { source, command } = fixture();
+  const lower = mkdtempSync(join(homedir(), "lower-"));
+  writeFileSync(join(lower, "review.md"), "Lower priority");
+  const state = loadState();
+  if (!state) throw new Error("Missing fixture state");
+  const dirs = [
+    { label: "lower", path: lower },
+    { label: "higher", path: source },
+  ];
+  state.agents.push({ name: "codex", detected: true, skillsDir: "~/.codex/skills" });
+  saveState({ ...state, commandSourceDirs: dirs, agentSourceDirs: dirs });
+  await syncCommands({ quiet: true });
+  await syncAgentDefs({ quiet: true });
+
+  const targets = (name: string) => [
+    join(dirname(command), name),
+    join(homedir(), ".config/agentbrew/commands", name),
+    join(homedir(), ".codex/skills", codexCommandSkillName(name), "references/command.md"),
+    join(homedir(), ".claude/agents", name),
+  ];
+  const deployed = (name: string) => targets(name).map((path) => readFileSync(path, "utf8"));
+  const before = deployed("review.md");
+  for (const text of before) expect(text).toContain("Review the patch.");
+  renameSync(source, `${source}-saved`);
+  writeFileSync(source, "Not a directory");
+  writeFileSync(join(lower, "fresh.md"), "New from lower");
+
+  await expect(syncCommands({ quiet: true, prune: true })).rejects.toThrow(source);
+  await expect(syncAgentDefs({ quiet: true, prune: true })).rejects.toThrow(source);
+  expect.soft(deployed("review.md")).toEqual(before);
+  for (const text of deployed("fresh.md")) expect(text).toContain("New from lower");
 });

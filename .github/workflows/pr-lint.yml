@@ -53,6 +53,9 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Check portable bundles for 3183
+        run: npx vitest run src/portable.test.ts src/commands/first-install-keeps-added.test.ts
+
       - name: Check the prediction workflow on changes
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

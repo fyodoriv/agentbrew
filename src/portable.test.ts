@@ -21,7 +21,7 @@ vi.mock("./state.js", () => ({
   saveState: vi.fn(),
 }));
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { sync as writeFileSync } from "write-file-atomic";
 import type { ExportBundle } from "./portable.js";
 import { applyBundle, buildExportBundle, exportConfig, importConfig, parseBundle } from "./portable.js";
@@ -428,6 +428,20 @@ describe("importConfig", () => {
     expect(pgServer?.command).toBe("replaced-cmd");
   });
 
+  it.each([true, false])("previews rules and commands without writes (merge=%s)", async (merge) => {
+    mockLoadState.mockReturnValue(makeState());
+    mockExistsSync.mockImplementation((path) => !merge || path === "bundle.yaml");
+    mockReadFileSync.mockReturnValueOnce(`${validBundleYaml}\nsharedRules: Replacement\ncommands: { demo: New }`);
+    mockReadFileSync.mockReturnValue("Original");
+
+    await importConfig({ file: "bundle.yaml", dryRun: true, merge });
+
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("demo"));
+    expect(writeFileSync).not.toHaveBeenCalled();
+    expect(mkdirSync).not.toHaveBeenCalled();
+    expect(mockSaveState).not.toHaveBeenCalled();
+  });
+
   it("does not save state in dry-run mode", async () => {
     mockLoadState.mockReturnValue(makeState());
 
@@ -553,6 +567,36 @@ describe("exportConfig", () => {
 
   afterEach(() => {
     consoleSpy.mockRestore();
+  });
+
+  it.each([
+    { env: { API_KEY: "example-value" } },
+    { headers: { Authorization: "example-value" } },
+    { args: ["--token", "example-value"] },
+    { url: "https://example.com/?token=example-value" },
+  ])("refuses literal credentials before YAML or JSON output", async (fields) => {
+    const state = makeState();
+    Object.assign(state.mcpServers![0], fields);
+    mockRequireState.mockReturnValue(state);
+    mockExistsSync.mockReturnValue(false);
+
+    for (const json of [false, true]) {
+      await expect(exportConfig({ json })).rejects.toThrow(/^Cannot export.*literal secret(?!.*example-value)/);
+    }
+    expect(writeFileSync).not.toHaveBeenCalled();
+    expect(consoleSpy).not.toHaveBeenCalled();
+  });
+
+  it("keeps references and explains how to preserve permission prompts", async () => {
+    const state = makeState();
+    state.mcpServers![0].env = { API_KEY: "${API_KEY}" };
+    mockRequireState.mockReturnValue(state);
+    mockExistsSync.mockReturnValue(false);
+
+    await exportConfig();
+
+    expect(writeFileSync).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("${API_KEY}"), "utf-8");
+    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("agentbrew config set claudePermissions keep"));
   });
 
   it("logs commands count when bundle has commands", async () => {

@@ -155,6 +155,20 @@ describe("the first install keeps the servers a person added before", () => {
     expect(stateServer("imported-server")).toBeDefined();
   });
 
+  it("keeps a bundle server through automatic sync with an existing Agentfile", async () => {
+    writeFileSync(join(configDir(), "Agentfile.yaml"), "mcp: []\n");
+    const bundle = join(homedir(), "bundle.yaml");
+    const server = { name: "demo", command: "node", args: ["demo.js"], env: {}, source: "user" };
+    writeFileSync(bundle, yaml.dump({ version: "1", mcpServers: [server], sources: [] }));
+
+    await agentbrew("import", "--bundle", bundle, "--dry-run");
+    expect(agentfileText()).toBe("mcp: []\n");
+    await agentbrew("import", "--bundle", bundle);
+    expect(stateServer("demo")).toMatchObject({ args: ["demo.js"] });
+    await syncTwice();
+    expect(agentServers().demo).toMatchObject({ args: ["demo.js"] });
+  });
+
   it("lets only the owner read the new global Agentfile", async () => {
     await agentbrew("mcp", "add", "added-server", "--command", "node", "--env", "MODE=own");
 

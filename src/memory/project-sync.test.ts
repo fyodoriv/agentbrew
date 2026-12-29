@@ -707,6 +707,23 @@ describe("stale file versions", () => {
       expect(second.result.results[0]).toMatchObject({ status: "synced", deleted: 1 });
     });
 
+    it("lifecycle regression: drops an edited file's shared row after the last copy disappears", async () => {
+      const projects = join(fixtureRoot(), "projects");
+      const store = writeStore(projects, "-proj-alpha", { "a.md": shared, "b.md": shared });
+      const service = sectionService();
+      const first = await sync(projects, service.memoryClient);
+      const replacement = part("A", "replacement");
+      writeFileSync(join(store, "a.md"), replacement);
+      const second = await sync(projects, service.memoryClient, first.ledger);
+      expect(service.rows.has(shared)).toBe(true);
+      expect(checkProjectMemorySync({ projectsDir: projects, ledger: second.ledger }).stale).toBe(0);
+
+      rmSync(join(store, "b.md"));
+      const third = await sync(projects, service.memoryClient, second.ledger);
+      expect(contents(service.rows)).toEqual([replacement]);
+      expect(third.result.results[0]).toMatchObject({ status: "synced", deleted: 1 });
+    });
+
     async function twoStores() {
       const projects = join(fixtureRoot(), "projects");
       const alpha = writeStore(projects, "-proj-alpha", { "a.md": `${part("A", "alpha v1")}\n\n${shared}` });

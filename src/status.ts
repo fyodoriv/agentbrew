@@ -14,7 +14,8 @@ import { ConfigError, loadSyncErrors } from "./core/errors.js";
 import { detectOrcaHost, orcaHostLines } from "./core/hosts.js";
 import { logSkipped } from "./core/logger.js";
 import { redactUrlCredentials } from "./core/redact-url.js";
-import { checkMcpEnvVarsDrift } from "./drift.js";
+import { UnreadableFileError } from "./core/unreadable-file.js";
+import { checkBrokenSymlinks, checkMcpEnvVarsDrift } from "./drift.js";
 import { readDesktopMcpFailures } from "./drift-checks/claude-desktop-mcp.js";
 import { type MissingDeclaredHook, missingDeclaredHooks } from "./drift-checks/declared-hooks.js";
 import { checkMcpmLiteralPlaceholders } from "./drift-checks/mcp.js";
@@ -35,6 +36,7 @@ import { COMMANDS_DIR } from "./paths.js";
 import { enabledRuleReport } from "./plugins/contributions.js";
 import { pluginUpdateWarnings } from "./plugins/known-tags.js";
 import { inspectNativePublicationStatus, type NativePublicationStatus } from "./plugins/native-publication-lock.js";
+import { pluginsRoot } from "./plugins/store.js";
 import { collectShadowingSkills, skillAgents } from "./shadowing-skills.js";
 import { matchOffNames, offSkillKeys } from "./skills-off.js";
 import { getStatePath, loadState, requireState } from "./state.js";
@@ -150,10 +152,19 @@ function onSkillPaths(paths: string[], off: ReadonlySet<string>): string[] {
   return paths.filter((path) => !off.has(basename(path).toLowerCase()));
 }
 
+function statusSkillSources() {
+  try {
+    return { skillSources: getSkillSources(), partial: false };
+  } catch (error) {
+    if (!(error instanceof UnreadableFileError)) throw error;
+    return { skillSources: getSkillSources([]), partial: true };
+  }
+}
+
 function collectSkillsData(): StatusData["skills"] {
   const skills: StatusData["skills"] = [];
   try {
-    const skillSources = getSkillSources();
+    const { skillSources } = statusSkillSources();
     const off = offSkillKeys(loadState());
     for (const source of skillSources) {
       const found = onSkillPaths(source.scanner(source.path), off);
@@ -202,9 +213,9 @@ function collectCommandsInfo(): StatusData["commands"] {
  * for tracked-source count, and the verbose `agentbrew status --verbose`
  * output for per-source breakdown.
  */
-function countDeployedSkills(): { unique: number; sources: number; localCount: number } {
+function countDeployedSkills() {
   try {
-    const skillSources = getSkillSources();
+    const { skillSources, partial } = statusSkillSources();
     const off = offSkillKeys(loadState());
     const scannedSources = skillSources.map((s) => ({
       label: s.label,
@@ -220,10 +231,10 @@ function countDeployedSkills(): { unique: number; sources: number; localCount: n
       const entries = readdirSync(projectSkillsDir, { withFileTypes: true });
       localCount = entries.filter((e) => e.isDirectory()).length;
     }
-    return { unique, sources, localCount };
+    return { unique, sources, localCount, pluginSuffix: partial ? ", plugin skills not counted" : "" };
   } catch (e) {
     logSkipped("status/filter", e);
-    return { unique: 0, sources: 0, localCount: 0 };
+    return { unique: 0, sources: 0, localCount: 0, pluginSuffix: "" };
   }
 }
 
@@ -466,8 +477,35 @@ function printMcpFailingLine(prefix: string, unhealthy: ReturnType<typeof unheal
   );
 }
 
-function printPluginUpdateWarnings(): void {
-  for (const warning of pluginUpdateWarnings()) console.log(`  ${ICON_WARNING} ${chalk.yellow(warning)}`);
+// A checkout left by swapPluginDir may be the only copy. Never remove it here.
+function printKeptPluginFolders(): void {
+  const root = pluginsRoot();
+  if (!existsSync(root)) return;
+  try {
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !/^\.replaced-[a-z0-9][a-z0-9-]{0,63}-\d+-\d+$/.test(entry.name)) continue;
+      const path = join(root, entry.name).replaceAll("'", "'\\''");
+      console.log(
+        `  ${ICON_WARNING} Kept plugin folder. After checking the installed copy, delete with: rm -r -- '${path}'`,
+      );
+    }
+  } catch (error) {
+    logSkipped("status/keptPluginFolders", error);
+  }
+}
+
+function printPluginAndLinkWarnings(state: AgentbrewState): void {
+  printKeptPluginFolders();
+  const links = checkBrokenSymlinks();
+  for (const { agent, detail } of links) console.log(`  ${ICON_WARNING} ${agent}: ${chalk.yellow(detail)}`);
+  try {
+    for (const clash of commandNameClashes(state))
+      console.log(`  Name clash:   ${chalk.yellow(formatNameClash("command", clash))}`);
+    for (const warning of pluginUpdateWarnings()) console.log(`  ${ICON_WARNING} ${chalk.yellow(warning)}`);
+  } catch (error) {
+    if (!(error instanceof UnreadableFileError)) throw error;
+    if (!links.some(({ detail }) => detail === error.message)) console.log(`  ${ICON_WARNING} ${error.message}`);
+  }
 }
 
 function printCliBuildSummary(prefix: string): void {
@@ -744,7 +782,15 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
   const missingHooks = missingDeclaredHooks();
   const deployOnlyHooks = deployOnlyHookIds();
 
-  const pluginWarnings = pluginUpdateWarnings();
+  let pluginWarnings: string[];
+  let commandClashes: NameClash[] = [];
+  try {
+    pluginWarnings = pluginUpdateWarnings();
+    commandClashes = commandNameClashes(state);
+  } catch (error) {
+    if (!(error instanceof UnreadableFileError)) throw error;
+    pluginWarnings = [error.message];
+  }
   return {
     agents,
     ...(pluginWarnings.length ? { pluginUpdateWarnings: pluginWarnings } : {}),
@@ -761,7 +807,7 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
     ...(deployOnlyHooks.length ? { deployOnlyHooks } : {}),
     mcpHealth: snapshot ? { failing: unhealthy.length, generatedAt: snapshot.generatedAt } : undefined,
     skillNameClashes: installedSkillClashes(getStateSources(state)),
-    commandNameClashes: commandNameClashes(state),
+    commandNameClashes: commandClashes,
     agentNameClashes: agentNameClashes(state),
     statePath: getStatePath(),
     nativePublication: inspectNativePublicationStatus(),
@@ -804,8 +850,6 @@ function printSkillNameClashes(state: AgentbrewState, indent: string): void {
       `${indent}Name clash:   ${chalk.yellow(clash.skill)} ${chalk.dim(`installed from ${clash.owner}; skipped from ${clash.skipped.join(", ")} (the source listed later wins)`)}`,
     );
   }
-  for (const clash of commandNameClashes(state))
-    console.log(`${indent}Name clash:   ${chalk.yellow(formatNameClash("command", clash))}`);
   for (const clash of agentNameClashes(state))
     console.log(`${indent}Name clash:   ${chalk.yellow(formatNameClash("agent", clash))}`);
 }
@@ -895,12 +939,12 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
   printMcpReadiness();
   printMcpHealthSummary("  ");
   printCliBuildSummary("  ");
-  printPluginUpdateWarnings();
+  printPluginAndLinkWarnings(state);
   for (const item of checkRetiredModsDrift()) {
     console.log(`  Mods:         ${chalk.yellow(item.detail)}`);
   }
 
-  const { unique: uniqueSkills, sources: sourceCount, localCount } = countDeployedSkills();
+  const { unique: uniqueSkills, sources: sourceCount, localCount, pluginSuffix } = countDeployedSkills();
   const localSuffix = localCount > 0 ? `, ${localCount} local` : "";
   // "in library" (not "deployed from") because this counts unique skill names
   // across sources, not symlinks placed in agent dirs. The per-agent deploy
@@ -908,7 +952,7 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
   // is what sync prints, so the two displays now agree on a single quantity.
   // See `countDeployedSkills`'s JSDoc for the canonical definitions.
   console.log(
-    `  Skills:       ${chalk.green(String(uniqueSkills))} in library across ${sourceCount} sources${localSuffix}`,
+    `  Skills:       ${chalk.green(String(uniqueSkills))} in library across ${sourceCount} sources${localSuffix}${pluginSuffix}`,
   );
 
   const commandCount = getCommandFileCount();
@@ -976,7 +1020,7 @@ async function statusVerbose(state: NonNullable<ReturnType<typeof requireState>>
   printMcpHealthSummary("  ");
   printMcpHealChurnLines("  ");
   printCliBuildSummary("  ");
-  printPluginUpdateWarnings();
+  printPluginAndLinkWarnings(state);
   for (const item of checkRetiredModsDrift()) {
     console.log(`  Mods:         ${chalk.yellow(item.detail)}`);
   }

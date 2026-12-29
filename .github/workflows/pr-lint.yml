@@ -47,6 +47,12 @@ jobs:
             bash hooks/checks/always-on-watch-stop.test.sh
           fi
 
+      - name: Reject ignored negations in shell tests
+        run: |
+          git ls-files -z hooks scripts skill-plugins |
+            grep -zE '([.]test[.]sh$|/tests/.*[.]sh$|/test-.*[.]sh$)' |
+            xargs -0 shellcheck --include=SC2251
+
       - name: Check lockfile integrity before install
         run: node scripts/check-lockfile-integrity.mjs --github-actions
 

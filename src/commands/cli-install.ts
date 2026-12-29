@@ -409,6 +409,7 @@ async function executeInstall(
 export function registerInstallCommand(program: Command): void {
   program
     .command("install [name]")
+    .showHelpAfterError("Put -- before server options. Try agentbrew install srv -- node server.js --port 3000")
     .description("Install a skill, MCP server, rule, source repo, or local folder")
     .option("--refresh", "Refresh one verified managed skill without running sync")
     .option("--recover-refresh", "Verify an interrupted refresh and retain the published copy")
@@ -435,7 +436,6 @@ export function registerInstallCommand(program: Command): void {
     .option("-L, --local", "Install a skill or MCP server to the current project; other kinds exit 1")
     .option("-G, --global", "Install globally (default)")
     .option("-P, --project", "Install to project (alias for --local)", undefined)
-    .allowUnknownOption()
     .allowExcessArguments(true)
     .action(async (name: string | undefined, options: InstallOptions, cmd: Command) => {
       if (options.refresh || options.recoverRefresh) {

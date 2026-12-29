@@ -67,7 +67,7 @@ fi
 
 ```bash
 npx -y @tasks-md/lint TASKS.md > /tmp/companion-tasks-lint.log 2>&1
-status=$?
+lint_status=$?
 ```
 
 If lint passes, continue. If lint fails, **read the errors** — don't

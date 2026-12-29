@@ -99,9 +99,9 @@ Rule in prose: "Never put a home path in docs."
    ```sh
    files=$(git diff --cached --name-only --diff-filter=d -- '*.md')
    [ -z "$files" ] && exit 0
-   status=0
-   grep -nE '/(Users|home)/[a-z][a-z0-9_-]+/' $files || status=$?
-   [ "$status" -eq 1 ]
+   grep_status=0
+   grep -nE '/(Users|home)/[a-z][a-z0-9_-]+/' $files || grep_status=$?
+   [ "$grep_status" -eq 1 ]
    ```
 
    `grep` exits 0 on a match, 1 when clean, and 2 on an error, so only 1 passes.

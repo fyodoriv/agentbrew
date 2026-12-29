@@ -112,7 +112,12 @@ run_case "Timed-out linter" Edit "$project/TASKS.md" "$fixture_path" 0 "reached 
 /bin/sleep 1
 [[ ! -e "$trusted_bin/late-write" ]]
 cmp "$fixture/expected.md" "$project/TASKS.md"
-! grep -qF synthetic-private-marker "$fixture/decisions.jsonl"
+if grep -qF synthetic-private-marker "$fixture/decisions.jsonl"; then
+  echo "Private task text reached the decision log" >&2
+  exit 1
+else
+  [[ $? == 1 ]]
+fi
 
 # jq only in the Homebrew folder: hide the system jq in a copy of the hooks.
 brew="$fixture/brew-jq"

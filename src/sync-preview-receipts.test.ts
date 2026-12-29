@@ -123,7 +123,8 @@ describe.each(["sequential", "parallel"])("%s sync receipts", (mode) => {
         ran: true,
         synced: success,
         previewComplete: false,
-        showsError: !success && mode === "parallel",
+        // Both runners print the underlying error so a failed sync tells the user what to fix.
+        showsError: !success,
         manifest: mode === "sequential" ? "original" : "expected update",
         errors: "expected update",
         events: success ? "original" : "expected update",

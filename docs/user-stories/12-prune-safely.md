@@ -40,4 +40,10 @@ With `--no-prune`, sync only adds and updates — it never removes.
 
 This also covers the MCP fan-out's two removal paths outside the per-client diff. Without prune, sync keeps managed remote entries in stdio-only clients. It also keeps a stale bare entry in a bridge client, and that entry still reaches its server. With prune, both are removed and the bridge re-wires the server.
 
-Command cleanup treats unchanged, hash-owned copies as outputs. Removing a declared source removes those copies from both primary hosts and the canonical mirror. Edited, untracked, unreadable, or symlinked leaves remain owner content. An empty command set still runs ownership-safe cleanup without invoking the external renderer.
+When you drop a command source, `agentbrew sync --pull` also removes unchanged
+copies from the agents, the canonical mirror and Codex command skills.
+Use `--no-prune` to keep them. If a command file is unreadable, pull keeps its
+copies and updates other readable commands. Pull reports the source path and
+exits with a failure. Restore read access and retry the pull.
+
+Edited, untracked, unreadable, or symlinked leaves remain owner content. An empty command set still runs ownership-safe cleanup without invoking the external renderer.

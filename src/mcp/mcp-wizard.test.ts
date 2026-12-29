@@ -131,6 +131,28 @@ describe("setupServerEnvVars", () => {
   });
 });
 
+describe("setupServerEnvVars when the shell file cannot be written", () => {
+  it("does not say that the variable was saved", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(mkdirSync).mockImplementationOnce(() => {
+      throw new Error("EACCES: permission denied");
+    });
+    mockInput.mockResolvedValueOnce("my-token");
+    mockConfirm.mockResolvedValueOnce(true);
+    try {
+      await expect(setupServerEnvVars(makeServer())).resolves.toBe(true);
+      const printed = vi.mocked(console.log).mock.calls.flat().join("\n");
+      expect(printed).toContain("0 of 1 var(s) saved");
+      expect(printed).toContain("Check write permissions and retry.");
+      expect(printed).not.toContain("✓ 1 var(s) saved");
+      expect(printed).not.toContain("test-server configured.");
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = undefined;
+    }
+  });
+});
+
 describe("setupSingleServer", () => {
   it("returns early with cancellation message when ExitPromptError propagates from setupServerEnvVars (lines 180-182)", async () => {
     // Server is installed with missing vars — calls setupServerEnvVars which calls input()
@@ -242,6 +264,9 @@ describe("appendToShellConfig", () => {
     'export REGION="$(op read "op://P/My Item/token")"\n',
     "export REGION=${REGION:-us west}\n",
     'export REGION=$(printf "1) west")\n',
+    'set -gx REGION (printf "1); west")\n',
+    "export REGION=$(case $HOST in prod) echo west;; *) echo east;; esac)\n",
+    "export REGION=$(a $(b))\n",
   ])("leaves %j alone: the end of its value is not clear (#3212)", (before) => {
     expect(updateLine(before)).toEqual({ saved: false, written: undefined });
   });

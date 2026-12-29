@@ -7,6 +7,7 @@ import { undetectedAgentNames } from "../agents.js";
 import { filterReadsFromAgents } from "../core/agents.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
+import { errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import { logSkipped } from "../core/logger.js";
 import type { Manifest } from "../manifest.js";
@@ -250,17 +251,19 @@ function deployAgentToTarget(opts: DeployAgentOpts): DeployAgentResult {
   return { synced: writeIfChanged(targetPath, content, manifest), skipped: false };
 }
 
-/** Called with the path of a stale file that prune keeps because the user edited it. */
-type OnKept = (filePath: string) => void;
+/** Called with the path of a stale file that prune keeps after an edit or read failure. */
+type OnKept = (filePath: string, failure?: string) => void;
 
 /** Prune may delete a stale file only when agentbrew deployed it and it still matches the deployed hash. */
 function canPrune(filePath: string, manifest: Manifest, onKept: OnKept): boolean {
   if (!manifest.hashes[filePath]) return false;
-  if (isUserModified(filePath, manifest)) {
+  try {
+    if (!isUserModified(filePath, manifest, "prune")) return true;
     onKept(filePath);
-    return false;
+  } catch (error) {
+    onKept(filePath, errorMessage(error));
   }
-  return true;
+  return false;
 }
 
 interface PruneOpts {
@@ -386,6 +389,7 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
   const sharedManifest = ctx?.manifest !== undefined;
   const manifest = ctx?.manifest ?? loadManifest();
 
+  const pruneErrors: string[] = [];
   const missingOnly = unreadable.length > 0;
   const readable = [...allAgents.values()].flatMap((agent) => {
     const source = readAgentContent(agent, log);
@@ -418,7 +422,11 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
         if (result.skipped) skipped++;
       }
 
-      const onKept: OnKept = (filePath) => {
+      const onKept: OnKept = (filePath, failure) => {
+        if (failure) {
+          pruneErrors.push(failure);
+          return;
+        }
         if (!quiet) log.log(`  ⚠ ${target.agentName}: keeping ${filePath} (user-modified, no longer in source)`);
       };
       const pruned =
@@ -438,6 +446,7 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
   }
 
   if (!dryRun && !sharedManifest) saveManifest(manifest);
+  if (pruneErrors.length) throw new Error(pruneErrors.join("\n"));
   if (unreadable.length) throw new Error(`${unreadable.join(" ")} Kept deployed definitions.`);
   if (!quiet) logSyncSummary(totals, bySource, dryRun, log);
 }

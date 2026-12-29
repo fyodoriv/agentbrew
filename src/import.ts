@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import chalk from "chalk";
 import { getStateServers } from "./agentfile.js";
 import { cliError, INIT_REQUIRED } from "./core/cli-error.js";
+import { ConfigError } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
 import { redactArgs } from "./core/secret-detector.js";
 import { getAdapter } from "./mcp/adapters.js";
@@ -29,6 +30,23 @@ function readDiscoveredServers(
   return getAdapter(agentDef).discoverServers(configPath, agentDef.mcpKey ?? "mcpServers");
 }
 
+/** Discovery reads an unreadable file as empty, so read it strictly first and name the failure. */
+function canReadConfig(
+  agentDef: Pick<AgentConfig, "name" | "mcpFormat" | "mcpKey" | "mcpConfig">,
+  configPath: string,
+): boolean {
+  try {
+    getAdapter(agentDef).readEntries(configPath, agentDef.mcpKey ?? "mcpServers", true);
+    return true;
+  } catch (error) {
+    console.error(chalk.yellow(`${agentDef.name} config cannot be read: ${agentDef.mcpConfig}`));
+    // Only ConfigError is safe to print: another parser message can quote the file.
+    const reason = error instanceof ConfigError ? error.message : "Fix the file, then retry.";
+    console.log(chalk.dim(`  ${reason}`));
+    return false;
+  }
+}
+
 /** Print import results: imported and skipped servers. */
 function printImportResults(agentName: string, imported: McpServer[], skipped: string[]): void {
   console.log(chalk.bold(`\nImport from ${agentName}\n`));
@@ -47,6 +65,12 @@ function printImportResults(agentName: string, imported: McpServer[], skipped: s
   } else {
     console.log(chalk.bold(`\n${imported.length} imported, ${skipped.length} skipped.\n`));
   }
+}
+
+/** Exit 1, so the caller does not sync changes that are still pending. */
+function refuseImport(): void {
+  console.log(chalk.yellow("  Nothing imported or synced."));
+  process.exitCode = 1;
 }
 
 function requireImportState(): AgentBrewState | undefined {
@@ -70,6 +94,7 @@ export async function importFromAgent(agentName: string): Promise<void> {
   if (!agentDef.mcpConfig) {
     console.error(chalk.yellow(`${agentName} has no MCP config path defined.`));
     console.log(chalk.dim("  This agent doesn't support MCP server configuration. Try a different agent."));
+    refuseImport();
     return;
   }
 
@@ -81,6 +106,12 @@ export async function importFromAgent(agentName: string): Promise<void> {
         `  The agent may not be installed, or hasn't been configured yet.\n  Run the agent once to create its config file, then retry.`,
       ),
     );
+    refuseImport();
+    return;
+  }
+
+  if (!canReadConfig(agentDef, configPath)) {
+    refuseImport();
     return;
   }
 

@@ -69,7 +69,7 @@ Something breaks silently: nobody notices until a tool stops working.
 - **Never destroys your data.** Manual edits, user-added servers, custom rules — all survive every sync, update, and auto-repair.
 - **Declarative.** Commit an `Agentfile.yaml` to your dotfiles; a fresh machine bootstraps in one command.
 - **Curated 200+-item catalog.** It holds skills from [Vercel][], [Anthropic][], [obra/superpowers][], [Every Compound Engineering][], [gstack][], [Supabase][], [Trail of Bits][], [slavingia/skills][], and [awesome-design-md][]. The team overlay adds more when enabled.
-- **Restore the last snapshot.** A real sync, `sync --pull` included, saves the previous configuration after workspace preparation succeeds. Run `sync --rollback` to restore it. Rollback ignores `--only`. If a module name is unknown, it lists the valid names and still restores the snapshot. The CLI rejects `--rollback` and `--dry-run` together.
+- **Restore the last snapshot.** Use [`agentbrew sync --rollback`](docs/user-stories/26-rollback.md) to undo a completed deployment.
 - **Repo verification.** [`/verify`](commands/verify.md) detects the repo type,
   runs its gate, and reports the actual result for each changed repo.
 - **Offline handoff.** [`/offline`](commands/offline.md) preserves active work
@@ -290,6 +290,15 @@ The [S22 handoff row](revamp/STORIES.md#required-agents) reports whether
 the installed OpenHands CLI's SDK discovers the skill.
 
 If a catalog install reports that setup is missing, it exits with status 1. Run `agentbrew init` before you retry. If any item of `install --recommended` fails, the run names the failed items instead of printing `✓ Recommended setup complete.`, and it exits with status 1. A catalog CLI tool whose command folder is missing also exits with status 1. If a rule install reports that shared rules are missing, run `agentbrew rules init` first.
+
+**A failed step is reported as failed.** The command exits with status 1 in these cases:
+
+- `import --from <agent>` cannot find or read that agent's config. It does not sync.
+- The sync after `init` or `install` fails. The run says `Sync incomplete` and names the error.
+- `mcp setup` cannot save a variable. The value lasts for that session only. Check write permissions and retry.
+- `sync` or `sync --dry-run` cannot parse an agent's model settings file. The error names the file and line.
+
+A first `sync` on a new machine installs the recommended set. `--no-recommended` skips it.
 
 The first `agentbrew rules init` can seed shared rules from an existing agent’s rules file. Review `~/.config/agentbrew/shared-rules.md` before you deploy it to other agents.
 

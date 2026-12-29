@@ -99,6 +99,28 @@ describe("getValueAtPath / setValueAtPath", () => {
   });
 });
 
+describe("syncModels with settings it cannot parse", () => {
+  it.each([true, false])("fails and names the file and line (dryRun %s)", async (dryRun) => {
+    mkdirSync(join(mockHome, ".claude"), { recursive: true });
+    const path = join(mockHome, ".claude", "settings.json");
+    writeFileSync(path, "{");
+    vi.mocked(loadState).mockReturnValue(stateWith({ agents: [agent("claude-code")] }));
+
+    await expect(syncModels({ quiet: true, dryRun })).rejects.toThrow(
+      "Invalid JSON in ~/.claude/settings.json, line 1.",
+    );
+    expect(readFileSync(path, "utf-8")).toBe("{");
+  });
+
+  it("only warns for an empty file", async () => {
+    mkdirSync(join(mockHome, ".claude"), { recursive: true });
+    writeFileSync(join(mockHome, ".claude", "settings.json"), "");
+    vi.mocked(loadState).mockReturnValue(stateWith({ agents: [agent("claude-code")] }));
+
+    await expect(syncModels({ quiet: true })).resolves.toBeUndefined();
+  });
+});
+
 describe("syncModels", () => {
   it("writes the default model to claude-code settings.json preserving other keys", async () => {
     const path = writeClaudeSettings({ model: "claude-opus-4-8", permissions: { defaultMode: "bypassPermissions" } });

@@ -8,7 +8,7 @@ import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { loadCatalog } from "../catalog/types.js";
 import { errorMessage } from "../core/errors.js";
 import { addMcpServer } from "../sync/mcp-sync.js";
-import { ICON_SUCCESS } from "../ui/output.js";
+import { ICON_SUCCESS, ICON_WARNING } from "../ui/output.js";
 import type { McpServerStatus } from "./mcp-status.js";
 import { getSetupInstructions } from "./mcp-status.js";
 import type { EnvVarSetupInfo } from "./mcp-validation.js";
@@ -53,20 +53,25 @@ const SH_VALUE = `${SHELL_PIECE}*`;
 const FISH_PIECE = `(?:${SHELL_PIECE}|\\([^()]*\\))`;
 const FISH_VALUE = `[ \t]*${FISH_PIECE}*(?:[ \t]+(?!#)${FISH_PIECE}+)*`;
 
-/**
- * True when the end of a "$(", "${" or backquote part is not certain: it goes on
- * past the match, or it holds a quote or a backslash, which can hide the closer.
- */
-function hasUnclearSubstitution(value: string): boolean {
-  const open: string[] = [];
-  for (const [token] of value.matchAll(/\\[\s\S]|\$[({]|[)}\x60"']/g)) {
-    if (open.length > 0 && /^["'\\]/.test(token)) return true;
-    if (token === "$(") open.push(")");
-    else if (token === "${") open.push("}");
-    else if (token === open.at(-1)) open.pop();
-    else if (token === "\x60") open.push(token);
-  }
-  return open.length > 0;
+/** The only text allowed inside a substitution: nothing in it can hide or fake the closer. */
+const PLAIN = String.raw`[\w \t./:@%+,=-]*`;
+/** A plain "(…)". A "case" statement closes a pattern with ")", so it is not plain. */
+const PLAIN_PARENS = String.raw`\((?![^)]*\bcase\b)${PLAIN}\)`;
+/** An escape, a whole plain substitution, or (captured) the opener of any other one. */
+const SUBSTITUTION = new RegExp(
+  String.raw`\\[\s\S]|\$${PLAIN_PARENS}|\$\{${PLAIN}\}|\x60${PLAIN}\x60|(\$[({]|\x60)`,
+  "g",
+);
+/** The same for the bare "(…)" of fish, which is literal text inside quotes. */
+const FISH_SUBSTITUTION = new RegExp(
+  String.raw`\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|${PLAIN_PARENS}|(\()`,
+  "g",
+);
+
+/** True when the value holds a substitution whose end is not certain. */
+function hasUnclearSubstitution(value: string, fish: boolean): boolean {
+  const patterns = fish ? [SUBSTITUTION, FISH_SUBSTITUTION] : [SUBSTITUTION];
+  return patterns.some((pattern) => [...value.matchAll(pattern)].some((found) => found[1] !== undefined));
 }
 
 /**
@@ -82,13 +87,16 @@ function replaceAssignment(
   const escapedName = escapeRegExp(varName);
   const match = new RegExp(`^(?:export ${escapedName}=|set -gx ${escapedName} )`, "m").exec(content);
   if (!match) return undefined;
-  const value = new RegExp(match[0].startsWith("set") ? FISH_VALUE : SH_VALUE, "y");
+  const fish = match[0].startsWith("set");
+  const value = new RegExp(fish ? FISH_VALUE : SH_VALUE, "y");
   const start = match.index + match[0].length;
   value.lastIndex = start;
   value.exec(content);
   const rest = content.slice(value.lastIndex);
   if (rest !== "" && !/^[\s;&|]/.test(rest)) return null;
-  if (hasUnclearSubstitution(content.slice(start, value.lastIndex))) return null;
+  // A fish group that the value pattern could not read is still part of the value.
+  if (fish && /^[ \t]+\$?\(/.test(rest)) return null;
+  if (hasUnclearSubstitution(content.slice(start, value.lastIndex), fish)) return null;
   return {
     updated: content.slice(0, match.index) + exportLine + rest,
     keptRest: /^[ \t]*[^ \t\r\n]/.test(rest),
@@ -138,6 +146,13 @@ export function appendToShellConfig(varName: string, value: string): boolean {
     console.warn(chalk.dim(`    export ${varName}="…"`));
     return false;
   }
+}
+
+/** The line for a save that did not finish. It also makes the command exit 1. */
+export function reportUnsavedVars(saved: number, total: number): void {
+  process.exitCode = 1;
+  const where = getShellConfigPath();
+  console.log(chalk.yellow(`    ⚠ ${saved} of ${total} var(s) saved to ${where}. Check write permissions and retry.`));
 }
 
 // ── Wizard helpers ───────────────────────────────────────────────────────────
@@ -193,13 +208,6 @@ async function collectEnvVarValues(
   return collected;
 }
 
-function saveVars(collected: Map<string, string>): void {
-  let saved = 0;
-  for (const [varName, value] of collected) if (appendToShellConfig(varName, value)) saved++;
-  if (saved > 0) console.log(chalk.dim(`    ✓ ${saved} var(s) saved to ${getShellConfigPath()}`));
-  if (saved < collected.size) process.exitCode = 1;
-}
-
 async function confirmAndApplyVars(serverName: string, collected: Map<string, string>): Promise<boolean> {
   // Phase 2: Confirm and apply all at once
   // Key names only: not even a masked preview of a value.
@@ -226,7 +234,13 @@ async function confirmAndApplyVars(serverName: string, collected: Map<string, st
   }
 
   if (shouldSave) {
-    saveVars(collected);
+    const saved = [...collected].filter(([varName, value]) => appendToShellConfig(varName, value)).length;
+    if (saved < collected.size) {
+      reportUnsavedVars(saved, collected.size);
+      console.log(`  ${ICON_WARNING} ${serverName} is not fully saved: the values last for this session only.\n`);
+      return true;
+    }
+    console.log(chalk.dim(`    ✓ ${collected.size} var(s) saved to ${getShellConfigPath()}`));
   } else {
     console.log(
       chalk.dim(`    ℹ Set for this session only. To keep them, add these lines to ${getShellConfigPath()}:`),

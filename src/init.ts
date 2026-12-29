@@ -165,16 +165,34 @@ function detectAndSave(previousState?: AgentBrewState): InitResult | undefined {
   return { agents, detectedAgents, skills, mcpServers: state.mcpServers };
 }
 
+/** Install the recommended set. A failure sets the exit code, so clear it first to see only this step's. */
+async function recommendedInstallFailed(): Promise<boolean> {
+  console.log(chalk.bold("\nInstalling recommended skills + MCP servers...\n"));
+  const priorExitCode = process.exitCode;
+  process.exitCode = undefined;
+  await install(undefined, { recommended: true });
+  const failed = Number(process.exitCode ?? 0) !== 0;
+  process.exitCode = failed ? 1 : priorExitCode;
+  return failed;
+}
+
 /** Print post-init summary with discovered/installed counts. */
-function printInitSummary(result: InitResult, options?: { skipInstall?: boolean; skipSync?: boolean }): void {
+function printInitSummary(
+  result: InitResult,
+  options?: { skipInstall?: boolean; skipSync?: boolean; installFailed?: boolean; syncFailed?: boolean },
+): void {
   const skipInstall = options?.skipInstall ?? false;
   const skipSync = options?.skipSync ?? false;
   console.log(chalk.bold("\n── Summary ─────────────────────────────────\n"));
   console.log(`  ${ICON_SUCCESS} ${result.detectedAgents.length} agents detected`);
   console.log(`  ${ICON_SUCCESS} ${result.skills.size} skills discovered`);
   console.log(`  ${ICON_SUCCESS} ${result.mcpServers.length} MCP servers discovered`);
-  if (!skipInstall) console.log(`  ${ICON_SUCCESS} Recommended skills + MCP servers installed`);
-  if (!skipSync) console.log(`  ${ICON_SUCCESS} Synced to all agents`);
+  if (options?.installFailed) {
+    console.log(`  ${ICON_WARNING} Recommended setup incomplete. Run \`agentbrew install --recommended\` again.`);
+  } else if (!skipInstall) console.log(`  ${ICON_SUCCESS} Recommended skills + MCP servers installed`);
+  if (options?.syncFailed) {
+    console.log(`  ${ICON_WARNING} Sync incomplete. Fix the error above, then run \`agentbrew sync\`.`);
+  } else if (!skipSync) console.log(`  ${ICON_SUCCESS} Synced to all agents`);
   console.log(`  ${ICON_SUCCESS} State saved to ${getStatePath()}`);
 
   const globalDir = globalAgentfileDir();
@@ -231,16 +249,11 @@ async function postInit(result: InitResult, options?: { skipInstall?: boolean; s
   // === 0`; autoSync repairs drift or exits quietly). Dropping the previous
   // `isFirstRun` gate means `init` now fulfils its "set up everything" promise
   // for users with pre-existing config too, not just brand-new machines.
-  if (!options?.skipInstall) {
-    console.log(chalk.bold("\nInstalling recommended skills + MCP servers...\n"));
-    await install(undefined, { recommended: true });
-  }
+  const installFailed = !options?.skipInstall && (await recommendedInstallFailed());
 
-  if (!options?.skipSync) {
-    await autoSync({ installAgentfileItems: !options?.skipInstall });
-  }
+  const syncFailed = !options?.skipSync && (await autoSync({ installAgentfileItems: !options?.skipInstall })) === false;
 
-  printInitSummary(result, options);
+  printInitSummary(result, { ...options, installFailed, syncFailed });
 }
 
 /**

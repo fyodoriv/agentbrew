@@ -19,7 +19,7 @@ import { ICON_SUCCESS } from "../ui/output.js";
  * `agentbrew hook install/remove` and `agentbrew auto-sync
  * install/uninstall/watch/status/cleanup` as user-facing commands.
  */
-export function registerInfraCommands(program: Command, _autoSync: () => Promise<void>): void {
+export function registerInfraCommands(program: Command, _autoSync: () => Promise<unknown>): void {
   const hook = program.command("hook").description("Manage git hooks and shell hooks");
 
   hook

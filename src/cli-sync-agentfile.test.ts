@@ -44,6 +44,7 @@ vi.mock("./agentfile.js", async (original) => ({
   applyAgentfile: vi.fn(),
 }));
 vi.mock("./catalog/install.js", () => ({ install: vi.fn() }));
+vi.mock("./init.js", () => ({ init: vi.fn() }));
 
 import { applyAgentfile } from "./agentfile.js";
 import { install } from "./catalog/install.js";
@@ -51,6 +52,7 @@ import { buildProgram } from "./cli.js";
 import { shouldInstallAgentfileItems } from "./cli-helpers.js";
 import { applyAgentfileAndInstall } from "./commands/cli-install.js";
 import { workspaceAgentfilePath } from "./core/workspaces.js";
+import { init } from "./init.js";
 import { runSyncParallel } from "./sync-runner.js";
 import { update } from "./update.js";
 
@@ -74,6 +76,25 @@ beforeEach(() => {
 afterEach(() => {
   process.exitCode = undefined;
   vi.restoreAllMocks();
+});
+
+describe("a first sync", () => {
+  // `init` writes the global Agentfile, so the recommended install must be its job.
+  it.each([
+    ["installs the recommended set", [], false],
+    ["honours --no-recommended", ["--no-recommended"], true],
+  ])("%s during initialization", async (_name, flags, skipInstall) => {
+    const scratch = mkdtempSync(join(tmpdir(), "first-sync-"));
+    vi.stubEnv("HOME", scratch);
+    vi.spyOn(process, "cwd").mockReturnValue(scratch);
+    try {
+      await buildSilentProgram().parseAsync(["node", "test", "sync", ...flags]);
+      expect(init).toHaveBeenCalledWith({ skipInstall, skipSync: true });
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("selected workspace isolation", () => {
@@ -293,6 +314,7 @@ describe("sync --pull requested owner policy", () => {
     expect(update).toHaveBeenCalledWith({
       snapshotHandled: true,
       pruneGlobalAgentfileSkills: false,
+      prune: false,
       dryRun: false,
       requestedSkills: ["skill-creator"],
     });

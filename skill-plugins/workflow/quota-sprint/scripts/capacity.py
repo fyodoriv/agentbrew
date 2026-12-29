@@ -442,7 +442,7 @@ def plan(host, rows, previous, active, now, machine_data, ci, review, backlog, c
         measured = 0
         budget = 0
         if reset and used is not None:
-            target = line(name, reset, now)
+            target = line(name, row.get("pace_reset", reset), now)
             room = min(room, target - used)
             # Orca reconstructs Claude reset epochs with sub-second jitter.
             tolerance = 2 if host == "claude" and row["source"] == "Orca account" else 0

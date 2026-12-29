@@ -304,6 +304,26 @@ const ran = (conclusion: string, minute: number | null, workflowName = "CI", nam
   startedAt: minute === null ? "0001-01-01T00:00:00Z" : `2026-12-22T19:0${minute}:00Z`,
 });
 
+const greenGate = ran("SUCCESS", 2, "CI", "local-gate");
+const cancelledDraft = ran("CANCELLED", 1, "CI", "draft quick");
+
+it("#3143 accepts a cancelled draft check before a green gate in the same workflow", () => {
+  answer({ statusCheckRollup: [greenGate, cancelledDraft] });
+  expect(ready().status).toBe(0);
+});
+
+it.each([
+  [
+    "no green gate in its workflow",
+    [cancelledDraft, ran("SUCCESS", 2, "CI", "lint"), ran("SUCCESS", 2, "Release", "local-gate")],
+  ],
+  ["a cancellation after the gate started", [greenGate, ran("CANCELLED", 3, "CI", "draft quick")]],
+  ["a failure before the gate started", [ran("FAILURE", 1, "CI", "draft quick"), greenGate]],
+])("#3143 still blocks with %s", (_name, statusCheckRollup) => {
+  answer({ statusCheckRollup });
+  expect(ready().stderr).toContain("a check did not pass");
+});
+
 it.each([
   ["an old cancelled run", [ran("CANCELLED", 1), ran("SUCCESS", 2)]],
   ["an old failed run listed last", [ran("SUCCESS", 2), ran("FAILURE", 1)]],

@@ -81,12 +81,12 @@ function unverifiableFile(path: string, cause: unknown): Error {
  * True when a file exists at `filePath` and agentbrew did not write its
  * current content: it is untracked (user-created) or its hash changed since
  * the last deploy. A normal update can refresh an unreadable owned file.
- * Prune and command skill updates need proof that the deployed content is unchanged.
+ * Prune and bridge updates need proof that the deployed content is unchanged.
  */
 export function isUserModified(
   filePath: string,
   manifest: Manifest,
-  action: "update" | "prune" | "command-skill" = "update",
+  action: "update" | "prune" | "bridge" = "update",
 ): boolean {
   if (!existsSync(filePath)) return false;
   const lastDeployedHash = manifest.hashes[filePath];

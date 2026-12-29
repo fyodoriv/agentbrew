@@ -77,7 +77,7 @@ function protectedBridge(root: string, manifest: Manifest): boolean {
   }
   for (const leaf of LEAVES) {
     const path = join(root, leaf);
-    if (isSymlinkOrWrongType(path, false) || isUserModified(path, manifest, "command-skill")) return true;
+    if (isSymlinkOrWrongType(path, false) || isUserModified(path, manifest, "bridge")) return true;
   }
   return existsSync(root) && !LEAVES.some((leaf) => manifest.hashes[join(root, leaf)] !== undefined);
 }

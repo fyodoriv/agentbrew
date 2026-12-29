@@ -108,7 +108,7 @@ describe("agentbrew-add-skill skill contract", () => {
 
   it("keeps eval metadata spec-valid and scenario-rich", () => {
     expect(evals.skill_name).toBe("agentbrew-add-skill");
-    expect(evals.evals).toHaveLength(5);
+    expect(evals.evals).toHaveLength(7);
     expect(new Set(evals.evals.map((skillEval) => skillEval.id)).size).toBe(evals.evals.length);
 
     for (const skillEval of evals.evals) {
@@ -135,13 +135,12 @@ describe("agentbrew-add-skill skill contract", () => {
       ],
     );
 
-    requireTerms(
-      [
-        evalMatching(/vercel-labs\/skills|preview what's inside/i).prompt,
-        expectationText(evalMatching(/vercel-labs\/skills|preview what's inside/i)),
-      ].join("\n"),
-      [/--dry-run/i, /SKILL\.md/i, /instead of copying into agent directories/i, /status or sync verification/i],
-    );
+    requireTerms(expectationText(evalMatching(/Corrects eval 2\b/)), [
+      /--dry-run/i,
+      /SKILL\.md/i,
+      /instead of copying into agent directories/i,
+      /status or sync verification/i,
+    ]);
 
     requireTerms(
       [
@@ -151,12 +150,11 @@ describe("agentbrew-add-skill skill contract", () => {
       [/\/path\/to\/skills-folder/i, /symlinks from the source/i, /team\/shared configs/i, /duplicate sources/i],
     );
 
-    requireTerms(
-      [
-        evalMatching(/unreviewed|do not review|without reviewing/i).prompt,
-        expectationText(evalMatching(/unreviewed|do not review|without reviewing/i)),
-      ].join("\n"),
-      [/refuses|does not add/i, /agentbrew catalog --sources/i, /review/i, /full agent permissions/i],
-    );
+    requireTerms(expectationText(evalMatching(/Corrects eval 4\b/)), [
+      /refuses|does not add/i,
+      /agentbrew catalog --sources/i,
+      /review/i,
+      /full agent permissions/i,
+    ]);
   });
 });

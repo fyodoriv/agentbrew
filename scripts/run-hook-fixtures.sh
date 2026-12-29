@@ -190,16 +190,86 @@ if [[ "${HOOK_FIXTURES_DISPATCH:-0}" == 1 ]]; then
   fi
 fi
 
+# Give CPU-heavy checks and real deadlines the runner to themselves.
+runs_alone() {
+  case "${1##*/}" in
+    goal-judges-before-stop.test.sh|ci-watch-fail-fast.test.sh|ci-watch-targets.test.sh|local-judge.test.sh|judge-*.test.sh|\
+    a-pr-is-not-ready.test.sh|always-on-watch-stop.test.sh|chat-facts.test.sh|issue-assignee-claim.test.sh|\
+    memory-sync-projects-session-end.test.sh|pr-merge-*.test.sh|reset-watch.test.sh|review-ask-event-runner.test.sh|\
+    session-entry-context.test.sh|session-memory-profile.test.sh|tasks-md-lint-on-edit.test.sh|\
+    updates-landed.test.sh|verify-before-completion.test.sh) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# These paths belong to one fixture, even when the worker runs another file.
+run_isolated() {
+  local dir="$fixture_log_dir/$1"
+  local fixture_home="$dir/home" TMPDIR="$dir/tmp" HOOK_DECISIONS_LOG="$dir/decisions.jsonl"
+  mkdir -p "$fixture_home" "$TMPDIR" || return 1
+  run_fixture "$2"
+}
+
+fixture_worker() {
+  local i
+  for ((i = $1; i < ${#parallel[@]}; i += 2)); do
+    if run_isolated "$i" "${parallel[i]}" >"$fixture_log_dir/$i.log" 2>&1; then
+      touch "$fixture_log_dir/$i.ok"
+    fi
+  done
+}
+
+run_hosted() {
+  local fixture rel i first second failed=0 alone=0
+  local -a parallel=()
+  while IFS= read -r fixture; do
+    [[ -n "$fixture" ]] || continue
+    if runs_alone "$fixture"; then
+      rel="${fixture#"$repo_root"/}"
+      echo "  → $rel"
+      run_isolated "alone-$((++alone))" "$fixture"
+      echo "  ✓ $rel"
+    else
+      parallel+=("$fixture")
+    fi
+  done <<<"$fixtures"
+
+  # Reap both workers before cleanup. Replay output in discovery order and
+  # require positive evidence for every file even if a worker exits early.
+  fixture_worker 0 & first=$!
+  fixture_worker 1 & second=$!
+  wait "$first" || failed=1
+  wait "$second" || failed=1
+  for i in "${!parallel[@]}"; do
+    rel="${parallel[i]#"$repo_root"/}"
+    echo "  → $rel"
+    cat "$fixture_log_dir/$i.log" || failed=1
+    if [[ -f "$fixture_log_dir/$i.ok" ]]; then
+      echo "  ✓ $rel"
+    else
+      echo "  ✗ $rel failed or did not finish" >&2
+      failed=1
+    fi
+  done
+  return "$failed"
+}
+
+# shellcheck disable=SC2016 # Ask the selected Bash for its version.
 echo "Hook fixture tests ($("$fixture_bash" -c 'echo "bash $BASH_VERSION"')):"
-while IFS= read -r fixture; do
-  [[ -n "$fixture" ]] || continue
-  rel="${fixture#"$repo_root"/}"
-  [[ -z "$native_state" ]] || rel="${fixture#"$native_root"/} (native parity)"
-  [[ -z "$dispatch_root" ]] || rel="${fixture#"$dispatch_root"/} (dispatcher)"
-  echo "  → $rel"
-  run_fixture "$fixture"
-  echo "  ✓ $rel"
-done <<<"$fixtures"
+if [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${RUNNER_OS:-} == Linux &&
+      -z "$native_state$dispatch_root" && ${HOOK_FIXTURES_HOST_ENV:-0} != 1 ]]; then
+  run_hosted
+else
+  while IFS= read -r fixture; do
+    [[ -n "$fixture" ]] || continue
+    rel="${fixture#"$repo_root"/}"
+    [[ -z "$native_state" ]] || rel="${fixture#"$native_root"/} (native parity)"
+    [[ -z "$dispatch_root" ]] || rel="${fixture#"$dispatch_root"/} (dispatcher)"
+    echo "  → $rel"
+    run_fixture "$fixture"
+    echo "  ✓ $rel"
+  done <<<"$fixtures"
+fi
 
 if [[ -n "$native_state" ]]; then
   events="$(wc -l <"$native_state/events" 2>/dev/null || echo 0)"

@@ -235,6 +235,13 @@ The rest run in isolated forked processes with at most two workers.
 Vitest checks each batch against its file list. The runtime and skill
 suites still run separately. Local and macOS runs stay serial.
 
+The hosted Linux hook job gives each fixture its own home, temporary
+directory and decision log. Add fixtures with real deadlines to
+`runs_alone` in `scripts/run-hook-fixtures.sh`. They run alone, as do
+the goal judge and watcher. Two workers share the remaining files.
+A missing success record fails the job. Native parity, dispatcher
+and host-environment runs keep the serial runner.
+
 Use `gh run view <id> --json jobs` for 20 green PR runs after merge.
 Measure from the first job start to the last job end. Sum job durations
 separately. Rebalance if median elapsed time exceeds 620 seconds or

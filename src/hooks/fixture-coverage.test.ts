@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -17,8 +17,13 @@ function repoWith(files: Record<string, string>): string {
   return root;
 }
 
-function run(root: string) {
-  return spawnSync("bash", [runner, root], { encoding: "utf8" });
+function run(root: string, hosted = false) {
+  return spawnSync("bash", [runner, root], {
+    encoding: "utf8",
+    env: hosted
+      ? { ...process.env, GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted", RUNNER_OS: "Linux" }
+      : process.env,
+  });
 }
 
 afterEach(() => {
@@ -74,10 +79,40 @@ describe("hook fixture coverage gate", () => {
   });
 
   it("passes when every check script has a fixture", () => {
-    const root = repoWith({ "foo.sh": "#!/bin/bash\n", "foo.test.sh": "exit 0\n" });
+    const covered = repoWith({ "foo.sh": "#!/bin/bash\n", "foo.test.sh": "exit 0\n" });
+    expect(run(covered).status).toBe(0);
 
-    const result = run(root);
+    // The peers must overlap. A timed fixture between them must run alone.
+    const peer = (name: string, other: string) => `
+      set -eu
+      cd "$(dirname "$0")"
+      printf '%s\\n' "$HOME" "$TMPDIR" "$HOOK_DECISIONS_LOG" > "${name}.paths"
+      touch "${name}.active"
+      for i in {1..100}; do [ ! -e "${other}.paths" ] || break; sleep 0.05; done
+      test -s "${other}.paths"
+      test ! -e timed.active
+      rm "${name}.active"
+    `;
+    const root = repoWith({
+      "a.test.sh": peer("a", "b"),
+      "session-memory-profile.test.sh":
+        'cd "$(dirname "$0")"; touch timed.active; test ! -e a.active && test ! -e b.active && rm timed.active',
+      "z.test.sh": peer("b", "a"),
+    });
 
-    expect(result.status).toBe(0);
+    const result = run(root, true);
+
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const paths = (name: string) =>
+      readFileSync(join(root, "hooks", "checks", `${name}.paths`), "utf8")
+        .trim()
+        .split("\n");
+    expect(new Set([...paths("a"), ...paths("b")]).size).toBe(6);
+    expect(result.stdout).toContain("✓ hooks/checks/session-memory-profile.test.sh");
+
+    const failed = run(repoWith({ "bad.test.sh": "exit 1\n" }), true);
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toContain("bad.test.sh failed or did not finish");
+    expect(failed.stdout).not.toContain("all passed");
   });
 });

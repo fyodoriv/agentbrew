@@ -1009,7 +1009,9 @@ describe("G01 reads the queue log in local time (#3163)", () => {
   // heavy-run stamps each line with local time and no offset.
   const stamp = (ms: number, offsetHours: number) => new Date(ms + offsetHours * 3_600_000).toISOString().slice(0, 19);
 
-  function read(tz: string, lines: string[]) {
+  // The percentile needs several rows: 20 inside the window, one before it.
+  function read(tz: string, [before, inside]: string[]) {
+    const lines = [before, ...Array<string>(20).fill(inside)];
     const home = mkdtempSync(join(scratch, "g01-"));
     put(join(home, ".local/state/dotfiles/heavy-run-waits.log"), lines.join("\n") + "\n");
     const bin = toolBin(home, {});
@@ -1025,7 +1027,7 @@ describe("G01 reads the queue log in local time (#3163)", () => {
   ])("holds each start of the last 14 days, %s", (_name, tz, offset) => {
     const cut = Date.now() - 14 * DAY;
     const lines = [`${stamp(cut - 30 * MINUTE, offset)} waited=900`, `${stamp(cut + 30 * MINUTE, offset)} waited=7`];
-    expect(read(tz, lines)).toBe("7 1");
+    expect(read(tz, lines)).toBe("7 20");
   });
 
   it("uses the offset at the cut when daylight saving began inside the window", () => {
@@ -1034,6 +1036,6 @@ describe("G01 reads the queue log in local time (#3163)", () => {
     // Summer time, one hour ahead, from 7 days ago to 100 days from now.
     const tz = `STD0DST,${dayOfYear(now - 7 * DAY) % 365},${dayOfYear(now + 100 * DAY) % 365}`;
     const lines = [`${stamp(cut - 30 * MINUTE, 0)} waited=900`, `${stamp(cut + 30 * MINUTE, 0)} waited=7`];
-    expect(read(tz, lines)).toBe("7 1");
+    expect(read(tz, lines)).toBe("7 20");
   });
 });

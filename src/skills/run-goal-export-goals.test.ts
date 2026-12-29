@@ -105,6 +105,19 @@ describe("run-goal export-goals.py", () => {
     expect(args).not.toContain("acme");
   });
 
+  it("keeps the previous dashboard when a completed retrospective cannot be read", () => {
+    const g = fixture();
+    expect(run(g).status).toBe(0);
+    const files = ["goals.json", "retro_items.json", "manifest.json"];
+    const snapshot = () => files.map((name) => readFileSync(join(g.out, name), "utf-8"));
+    const previous = snapshot();
+    chmodSync(join(g.state, "aaaaaaaa-1111.retro.md"), 0);
+    const result = run(g);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/retrospective.*previous dashboard kept.*restore read access.*retry/i);
+    expect(snapshot()).toEqual(previous);
+  });
+
   const f = fixture();
   const r = run(f);
   const goals = JSON.parse(readFileSync(join(f.out, "goals.json"), "utf-8"));

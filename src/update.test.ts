@@ -363,6 +363,26 @@ describe("update", () => {
     expect(logCalls).toMatch(/unrecognized format/);
   });
 
+  it("reports a failed external update while finishing managed skill sync", async () => {
+    mockLoadState.mockReturnValue(makeState());
+    mockExecFileSync.mockReturnValueOnce("outdated" as never).mockImplementationOnce(() => {
+      throw Object.assign(new Error("update exited"), { status: 1 });
+    });
+    const previousExitCode = process.exitCode;
+    try {
+      process.exitCode = undefined;
+      await update({ only: "skills" });
+      expect(mockSyncSkills).toHaveBeenCalledOnce();
+      expect(process.exitCode).toBe(1);
+      expect(console.error).toHaveBeenCalledWith(
+        expect.stringMatching(/external skill update failed.*npx skills update/i),
+      );
+      expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Update complete"));
+    } finally {
+      process.exitCode = previousExitCode;
+    }
+  });
+
   it("updates skills when outdated", async () => {
     mockLoadState.mockReturnValue(makeState());
     let callCount = 0;

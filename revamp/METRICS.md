@@ -254,15 +254,35 @@ A false block is a call that a hook stopped and should not have. Two kinds of we
 | report-only (before an M6 port) | `start <hook>` | does not block | its `would-block` rows |
 | audit (#2696) | `audit <hook>` | stays on; no setting and no hook changes | its real refusals (`block` rows) |
 
-All commands are `bash revamp/hook-false-blocks.sh …`. A week is 7 days (UTC); `--days N` changes it. A hook has one week at a time.
+All commands are `bash revamp/hook-false-blocks.sh …`. A week is 7 days (UTC); `--days N` changes it. A hook has one week at a time; one lock covers both week files.
 
 1. Start the week. A report-only week ends by itself: the day after it, the hook blocks again.
 2. Each week has a random sample of 60 decisions, drawn with a fixed seed. `sample <hook>` prints it. A week with fewer decisions has all of them in its sample.
 3. After the week, `judge <hook>` gives one decision at a time to a second model. `mark <id> right|wrong` sets a mark by hand. The last mark of a decision decides.
-4. `report` prints one line per hook: its week and kind, the decisions the sample stands for, the sample's right, wrong and unmarked, the share of wrong blocks `wrong / (right + wrong)` and its 95% range (Wilson score interval). The share shows when the week has ended and the whole sample has a mark.
+4. `report` prints one line per hook: its week and kind, the decisions the sample stands for, the sample's right, wrong and unmarked, the share of wrong blocks `wrong / (right + wrong)`, its 95% range (Wilson score interval) and the replaced rows. The share shows when the week has ended and the whole sample has a mark.
 5. `ready <hook>` exits 0 at that same point. It exits 2 for a week that starts over 30 days ago: log rotation may have deleted its rows. Before a hook's M6 port starts, `ready <hook>` must exit 0 for a report-only week.
 
-**What the judge sends.** For each decision: the hook, its reason, the tool name, and the result of the next call. The prompt, the assistant's text and the tool input stay on this Mac. The home folder and e-mail addresses are replaced. It uses the owner's own ChatGPT account, with the goal judge's checks: a personal machine, a personal plan, `codex`, `yq`, `gitleaks`, and the private-reference pattern. A decision with a private word or a secret is not sent; mark it by hand. `judge <hook> --preview` prints the first decision as it would be sent, and sends nothing. The verdict `unsure` leaves no mark.
+**Who judges, and what it gets.** A chat is judged only by the vendor that already holds it, on the owner's own account. So no new reader sees any text.
+
+| The chat | Judged by | Gets |
+|---|---|---|
+| Claude | Claude (personal Pro or Max) | the hook, its reason, the tool name, one or two tool results |
+| Codex | ChatGPT through `codex` (personal plan) | the same |
+| Kimi | Kimi | the same; the data is on the `kimi` command line of this Mac |
+| another agent, or no chat found | ChatGPT through `codex` | facts only |
+
+Facts only are: hook, tool name, exit status, "same call passed later: yes or no" and the seconds until then. The judge also sends only facts in two more cases:
+
+- A file under a folder named `private/` or `data/` is involved. The macOS system folders `/private/tmp`, `/private/var` and `/private/etc` do not count.
+- The private-reference pattern or `gitleaks` finds anything. If the facts themselves hit, nothing is sent.
+
+The prompt, the assistant's text and the tool input are never sent. The home folder and e-mail addresses are replaced. The judge needs a personal machine, `codex`, `yq`, `gitleaks` and the private-reference pattern. `judge <hook> --preview` prints the first decision, the vendor and the data, and sends nothing. The verdict `unsure` leaves no mark.
+
+**Finding the decision in the chat.** A refusal is found by the hook's name in the chat. A would-block leaves no refusal, so the judge uses the last call before the time stamp and the next one after it. It never guesses:
+
+- Two hooks acted within the same second, or no single place is found: the decision is marked `not-judged:<reason>`.
+- The next rows of the same seeded order replace it in the sample. The `replaced` column of `report` counts them.
+- The share still needs a `right` or `wrong` mark for the whole sample.
 
 **The three busiest Stop and Bash hooks (#2696, done by 2027-01-22).** The owner starts the audit weeks:
 

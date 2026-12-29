@@ -9,7 +9,9 @@
 #                the decisions. An audit week changes no setting and no hook.
 #
 # The owner or a judge marks a fixed random sample of 60 decisions of each week:
-# `right` (the block was correct) or `wrong` (a false block).
+# `right` (the block was correct) or `wrong` (a false block). The judge marks a
+# decision `not-judged:<reason>` when no single place in the chat matches it;
+# the next decision of the same order takes its place in the sample.
 #
 #   hook-false-blocks.sh start <hook> [--days N]   start the hook's report-only week today (UTC; default 7 days).
 #                                                  The hook blocks again by itself the day after it ends.
@@ -17,8 +19,9 @@
 #   hook-false-blocks.sh sample <hook>             the sample of the hook's newest week: id, time, hook, session, mark, reason
 #   hook-false-blocks.sh judge <hook> [--preview] [--limit N]
 #                                                  after the week: a second model marks the sample, one decision at a
-#                                                  time (revamp/hook-block-judge.py). --preview prints the first
-#                                                  decision as it would be sent, and sends nothing.
+#                                                  time (revamp/hook-block-judge.py). A chat goes only to the
+#                                                  vendor that holds it. --preview prints the first decision as
+#                                                  it would be sent, and sends nothing.
 #   hook-false-blocks.sh list [--hook <hook>]      the would-block rows with no mark: id, time, hook, session, reason
 #   hook-false-blocks.sh mark <id> right|wrong [--by owner|judge:<name>]
 #   hook-false-blocks.sh report                    one line per hook with a week (the default command)
@@ -49,12 +52,22 @@ HOOK_MANIFEST="${REVAMP_HOOK_MANIFEST:-$here/../hooks/manifest.yaml}"
 NOW="${REVAMP_NOW_EPOCH:-$(date +%s)}"
 WEEKS_HEADER=$'hook\tsince\tuntil'
 MARKS_HEADER=$'id\thook\tmark\tby\tdate'
+LOCK="$(dirname "$AUDITS")/hook-weeks.lock"
 SAMPLE=60
 
 die() { echo "hook-false-blocks.sh: $1" >&2; exit "${2:-2}"; }
 # UTC day of an epoch: BSD date takes -r, GNU date takes -d @.
 day_of() { date -u -r "$1" +%Y-%m-%d 2>/dev/null || date -u -d "@$1" +%Y-%m-%d; }
 TODAY="$(day_of "$NOW")" || die "cannot read the date"
+
+# One lock for both week files and the marks, held around check, creation and
+# append. The kernel frees it when fd 9 closes, also after a kill.
+lock() {
+  mkdir -p "$(dirname "$LOCK")" || die "cannot open $LOCK"
+  exec 9>>"$LOCK" || die "cannot open $LOCK"
+  python3 -I -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)' || die "cannot lock $LOCK"
+}
+unlock() { exec 9>&-; }
 
 # The newest row per hook of one weeks file: hook, since, until. Fails on a missing or malformed file.
 weeks_of() {
@@ -87,44 +100,60 @@ marks() {
   [ -f "$MARKS" ] && [ -r "$MARKS" ] || return 1
   awk -F'\t' -v header="$MARKS_HEADER" '
     NR == 1 { if ($0 != header) { bad = 1; exit }; next }
-    NF != 5 || ($3 != "right" && $3 != "wrong") { bad = 1; exit }
+    NF != 5 || ($3 != "right" && $3 != "wrong" && $3 !~ /^not-judged:[a-z0-9-]+$/) { bad = 1; exit }
     { mark[$1] = $3 }
     END { if (bad || NR == 0) exit 1; for (id in mark) print id "\t" mark[id] }' "$MARKS"
 }
 
 # Every would-block row of a real session: id, epoch, timestamp, hook, session,
-# reason, decision, rank. Block rows too once an audit week exists. The id is the
-# first 12 hex digits of the row's sha256; the rank orders the random sample
-# (fixed seed). A row that cannot be parsed fails the read: it could be a decision.
+# reason, decision, rank, crowded, tool. Block rows too once an audit week exists.
+# The id is the first 12 hex digits of the row's sha256; the rank orders the
+# random sample (fixed seed). crowded is 1 when another hook blocked or would
+# have blocked in the same session and second. A wanted row that cannot be parsed
+# fails the read: it could be a decision.
 rows() {
   local wanted=would-block
   [ ! -e "$AUDITS" ] || wanted=would-block,block
   node "$here/../hooks/lib/hook-decision-log.mjs" "$LOG" | python3 -I -c '
 import calendar, hashlib, json, re, sys, time
 wanted = sys.argv[1].split(",")
-needles = [("\"%s\"" % d).encode() for d in wanted]
+needles = [b"\"would-block\"", b"\"block\""]
+rows, acted = [], {}
 for raw in sys.stdin.buffer:
     if not any(n in raw for n in needles):
         continue
     raw = raw.rstrip(b"\n")
+    mine = any(("\"%s\"" % d).encode() in raw for d in wanted)
     try:
         row = json.loads(raw.decode("utf-8"))
     except ValueError:
-        sys.exit(3)
-    if not isinstance(row, dict) or row.get("decision") not in wanted or not row.get("sessionId"):
+        if mine:
+            sys.exit(3)
+        continue
+    if not isinstance(row, dict) or row.get("decision") not in ("block", "would-block") or not row.get("sessionId"):
         continue
     ts, hook = str(row.get("timestamp", "")), str(row.get("hookId", ""))
+    keep = row["decision"] in wanted
     try:
         epoch = calendar.timegm(time.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S"))
     except ValueError:
-        sys.exit(3)
+        if keep:
+            sys.exit(3)
+        continue
+    clean = lambda s: " ".join(str(s).split())
+    session = clean(row["sessionId"])[:64]
+    acted.setdefault((session, epoch), set()).add(hook)
+    if not keep:
+        continue
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", hook):
         sys.exit(3)
-    clean = lambda s: " ".join(str(s).split())
     ident = hashlib.sha256(raw).hexdigest()[:12]
-    print("\t".join([ident, str(epoch), ts[:19] + "Z", hook, clean(row["sessionId"])[:64],
-                     clean(row.get("reason", ""))[:200], row["decision"],
-                     hashlib.sha256(("1675:" + ident).encode()).hexdigest()[:16]]))
+    rows.append(((session, epoch), [ident, str(epoch), ts[:19] + "Z", hook, session,
+                 clean(row.get("reason", ""))[:200], row["decision"],
+                 hashlib.sha256(("1675:" + ident).encode()).hexdigest()[:16]],
+                 clean(row.get("toolName", ""))[:80] or "-"))
+for key, fields, tool in rows:
+    print("\t".join(fields + ["1" if len(acted[key]) > 1 else "0", tool]))
 ' "$wanted"
 }
 
@@ -134,38 +163,46 @@ for raw in sys.stdin.buffer:
 oldest_kept() { day_of "$((NOW - 30 * 86400 + 86399))"; }
 
 # rows() with the mark of each row: id, epoch, timestamp, hook, session, mark,
-# reason, decision, rank. mark is right, wrong or unmarked.
+# reason, decision, rank, crowded, tool. mark is right, wrong, unmarked or
+# not-judged:<reason>.
 joined() {
   local r m
   r="$(rows)" || return 1
   m="$(marks)" || return 1
   awk -F'\t' -v OFS='\t' '
     NR == FNR { if (NF) mark[$1] = $2; next }
-    NF { print $1, $2, $3, $4, $5, (($1 in mark) ? mark[$1] : "unmarked"), $6, $7, $8 }' <(printf '%s\n' "$m") <(printf '%s\n' "$r")
+    NF { print $1, $2, $3, $4, $5, (($1 in mark) ? mark[$1] : "unmarked"), $6, $7, $8, $9, $10 }' <(printf '%s\n' "$m") <(printf '%s\n' "$r")
 }
 
 # The decisions of each week in sample order, each with its place in that week:
-# place, then the joined() columns. The first $SAMPLE places are the sample.
+# place, then the joined() columns. The first $SAMPLE places are the sample. A
+# not-judged decision gets place 0 when it stood in the sample (it was replaced).
 placed() { # weeks, joined
-  awk -F'\t' -v OFS='\t' '
+  local sorted
+  # Its own step: a failed sort must never look like a week with no decision.
+  sorted="$(printf '%s\n' "$2" | LC_ALL=C sort -t $'\t' -k9,9)" || return 1
+  awk -F'\t' -v OFS='\t' -v size="$SAMPLE" '
     NR == FNR { if (NF) { since[$1] = $2; till[$1] = $3; want[$1] = ($4 == "audit") ? "block" : "would-block" }; next }
-    NF && ($4 in since) && $8 == want[$4] && !seen[$1]++ { d = substr($3, 1, 10); if (d >= since[$4] && d <= till[$4]) print ++n[$4], $0 }
-  ' <(printf '%s\n' "$1") <(printf '%s\n' "$2" | LC_ALL=C sort -t $'\t' -k9,9)
+    NF && ($4 in since) && $8 == want[$4] && !seen[$1]++ {
+      d = substr($3, 1, 10); if (d < since[$4] || d > till[$4]) next
+      if ($6 !~ /^not-judged:/) print ++n[$4], $0
+      else print ((n[$4] < size) ? 0 : size + 1), $0
+    }' <(printf '%s\n' "$1") <(printf '%s\n' "$sorted")
 }
 
 # One line per hook with a week: hook, since, until, state, decisions, right,
-# wrong, unmarked, kind, sample. right, wrong and unmarked count the sample only.
-# state: planned, running or ended.
+# wrong, unmarked, kind, sample, replaced. right, wrong and unmarked count the
+# sample only. state: planned, running or ended.
 summary() {
   local w j p
   w="$(weeks)" || return 1
   j="$(joined)" || return 1
   p="$(placed "$w" "$j")" || return 1
   awk -F'\t' -v OFS='\t' -v today="$TODAY" -v size="$SAMPLE" '
-    NR == FNR { if (NF) { total[$5]++; if ($1 <= size) { s[$5]++; n[$5, $7]++ } }; next }
+    NR == FNR { if (NF) { total[$5]++; if ($1 == 0) gone[$5]++; else if ($1 <= size) { s[$5]++; n[$5, $7]++ } }; next }
     NF {
       state = (today < $2) ? "planned" : (today > $3) ? "ended" : "running"
-      print $1, $2, $3, state, total[$1] + 0, n[$1, "right"] + 0, n[$1, "wrong"] + 0, n[$1, "unmarked"] + 0, $4, s[$1] + 0
+      print $1, $2, $3, state, total[$1] + 0, n[$1, "right"] + 0, n[$1, "wrong"] + 0, n[$1, "unmarked"] + 0, $4, s[$1] + 0, gone[$1] + 0
     }' <(printf '%s\n' "$p") <(printf '%s\n' "$w")
 }
 
@@ -187,42 +224,45 @@ cmd_count() {
   awk -F'\t' -v today="$TODAY" '$2 <= today { ok = 1 } END { exit !ok }' <<<"$w" || return 2
   j="$(joined)" || return 2
   awk -F'\t' -v cut="$((NOW - 7 * 86400))" -v now="$NOW" '
-    NF && $8 == "would-block" && $2 >= cut && $2 <= now { if ($6 == "unmarked") bad = 1; if ($6 == "wrong") n++ }
+    NF && $8 == "would-block" && $2 >= cut && $2 <= now { if ($6 != "right" && $6 != "wrong") bad = 1; if ($6 == "wrong") n++ }
     END { if (bad) exit 2; print n + 0 }' <<<"$j"
 }
 
 cmd_report() {
-  local s oldest hook since till state total right wrong unmarked kind sample false_blocks pct range
+  local s oldest hook since till state total right wrong unmarked kind sample replaced false_blocks pct range
   [ -e "$WEEKS" ] || [ -e "$AUDITS" ] || { echo "no report-only or audit week yet; start one: bash revamp/hook-false-blocks.sh audit <hook>"; return 1; }
   s="$(summary)" || die "cannot read the weeks, the hook log or the marks"
   oldest="$(oldest_kept)" || die "cannot read the date"
-  printf 'hook\tsince\tuntil\tstate\tdecisions\tright\twrong\tunmarked\tfalse_blocks\tkind\tsample\twrong_share\trange95\n'
-  while IFS=$'\t' read -r hook since till state total right wrong unmarked kind sample; do
+  printf 'hook\tsince\tuntil\tstate\tdecisions\tright\twrong\tunmarked\tfalse_blocks\tkind\tsample\twrong_share\trange95\treplaced\n'
+  while IFS=$'\t' read -r hook since till state total right wrong unmarked kind sample replaced; do
     [ -n "$hook" ] || continue
     false_blocks="not readable yet" pct=- range=-
     if [[ "$since" < "$oldest" ]]; then
       false_blocks="not readable: log deleted"
+    elif [ "$state" = ended ] && [ "$total" != 0 ] && [ "$sample" = 0 ]; then
+      false_blocks="not judged"
     elif [ "$state" = ended ] && [ "$unmarked" = 0 ]; then
       false_blocks="$wrong"
       IFS=$'\t' read -r pct range <<<"$(share "$wrong" "$right" "$total")"
     fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-      "$hook" "$since" "$till" "$state" "$total" "$right" "$wrong" "$unmarked" "$false_blocks" "$kind" "$sample" "$pct" "$range"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      "$hook" "$since" "$till" "$state" "$total" "$right" "$wrong" "$unmarked" "$false_blocks" "$kind" "$sample" "$pct" "$range" "$replaced"
   done <<<"$s"
 }
 
 cmd_ready() {
-  local hook="${1:-}" s line state total right wrong unmarked since till kind sample oldest noun of pct range
+  local hook="${1:-}" s line state total right wrong unmarked since till kind sample replaced oldest noun of pct range
   [ -n "$hook" ] || die "ready needs a hook id" 64
   [ -e "$WEEKS" ] || [ -e "$AUDITS" ] || { echo "$hook: no report-only or audit week yet"; return 1; }
   s="$(summary)" || die "cannot read the weeks, the hook log or the marks"
   line="$(awk -F'\t' -v h="$hook" '$1 == h' <<<"$s")"
   [ -n "$line" ] || { echo "$hook: no report-only or audit week yet"; return 1; }
-  IFS=$'\t' read -r _ since till state total right wrong unmarked kind sample <<<"$line"
+  IFS=$'\t' read -r _ since till state total right wrong unmarked kind sample replaced <<<"$line"
   oldest="$(oldest_kept)" || die "cannot read the date"
   [[ ! "$since" < "$oldest" ]] || die "$hook: its $kind week starts $since, before $oldest, so rotation may have deleted its rows; start a new week"
   [ "$state" = ended ] || { echo "$hook: its $kind week ($since to $till) has not ended"; return 1; }
   noun=would-blocks; [ "$kind" = report-only ] || noun=blocks
+  [ "$total" = 0 ] || [ "$sample" != 0 ] || { echo "$hook: none of $total $noun could be judged"; return 1; }
   of="$total $noun"; [ "$sample" = "$total" ] || of="$sample sampled $noun (of $total)"
   [ "$unmarked" = 0 ] || { echo "$hook: $unmarked of $of have no mark; see: bash revamp/hook-false-blocks.sh sample $hook"; return 1; }
   of="$total $noun"; [ "$sample" = "$total" ] || of="$sample sampled of $total $noun"
@@ -232,6 +272,7 @@ cmd_ready() {
     exact) range="wrong $pct, exact: every decision marked" ;;
     *) range="wrong $pct, 95% range $range" ;;
   esac
+  [ "$replaced" = 0 ] || range="$range; $replaced not judged, replaced"
   echo "$hook: $wrong false blocks in $of ($since to $till); $kind week, $range"
 }
 
@@ -242,7 +283,7 @@ sample_of() {
   w="$(awk -F'\t' -v h="$1" '$1 == h' <<<"$w")"
   [ -n "$w" ] || return 0
   j="$(joined)" || return 1
-  placed "$w" "$j" | awk -F'\t' -v size="$SAMPLE" '$1 <= size' | cut -f2-
+  placed "$w" "$j" | awk -F'\t' -v size="$SAMPLE" '$1 >= 1 && $1 <= size' | cut -f2-
 }
 
 cmd_sample() {
@@ -254,13 +295,15 @@ cmd_sample() {
 }
 
 write_mark() { # id hook mark by
+  lock
   mkdir -p "$(dirname "$MARKS")" || die "cannot make the folder of $MARKS"
   [ -s "$MARKS" ] || printf '%s\n' "$MARKS_HEADER" >"$MARKS" || die "cannot write $MARKS"
   printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$TODAY" >>"$MARKS" || die "cannot write $MARKS"
+  unlock
 }
 
 cmd_judge() {
-  local hook="${1:-}" preview="" limit="$SAMPLE" w till s todo pattern="" env id verdict left status
+  local hook="${1:-}" preview="" limit="$SAMPLE" w till s todo pattern="" env id verdict vendor left status out tried=" "
   [ -n "$hook" ] || die "judge needs a hook id" 64
   shift
   while [ $# -gt 0 ]; do
@@ -277,28 +320,38 @@ cmd_judge() {
   [ -n "$till" ] || { echo "$hook: no report-only or audit week yet"; return 1; }
   # A running week still gets rows, so its sample is not final.
   [[ "$till" < "$TODAY" ]] || { echo "$hook: its week has not ended (until $till)"; return 1; }
-  s="$(sample_of "$hook")" || die "cannot read the weeks, the hook log or the marks"
-  todo="$(awk -F'\t' -v OFS='\t' -v n="$limit" '$6 == "unmarked" && c++ < n { print $1, $2, $4, $5, $7 }' <<<"$s")"
-  [ -n "$todo" ] || { echo "$hook: nothing to judge"; return 0; }
-  if [ -n "$preview" ]; then
-    printf '%s\n' "$todo" | python3 -I "$here/hook-block-judge.py" --preview || die "cannot preview"
-    return 0
-  fi
   env="$HOME/.config/oss-readiness/oss-readiness.env"
   # shellcheck disable=SC1090
   [ -r "$env" ] && pattern="$(source "$env" >/dev/null 2>&1 && printf '%s' "${OSS_READINESS_INTERNAL_PATTERN:-}")"
   [ -n "$pattern" ] || die "no private-reference pattern in $env; nothing is sent without it"
-  # The judge reads the pattern from fd 3, never from its command line.
-  printf '%s\n' "$todo" | python3 -I "$here/hook-block-judge.py" 3< <(printf '%s' "$pattern") | {
-    while IFS=$'\t' read -r id verdict; do
-      case "$verdict" in
-        right | wrong) write_mark "$id" "$hook" "$verdict" judge:chatgpt; echo "$id: $verdict" ;;
-        *) echo "$id: no mark ($verdict)" ;;
-      esac
-    done
-  }
-  status="${PIPESTATUS[1]}${PIPESTATUS[2]}"
-  [ "$status" = 00 ] || die "the judge stopped; marks already written are kept"
+  # A decision marked not-judged lets the next one into the sample, so go again.
+  while :; do
+    s="$(sample_of "$hook")" || die "cannot read the weeks, the hook log or the marks"
+    # id, epoch, hook, session, decision, crowded, tool, reason
+    todo="$(awk -F'\t' -v OFS='\t' -v n="$limit" -v tried="$tried" '
+      $6 == "unmarked" && !index(tried, " " $1 " ") && c++ < n { print $1, $2, $4, $5, $8, $10, $11, $7 }' <<<"$s")"
+    [ -n "$todo" ] || break
+    if [ -n "$preview" ]; then
+      # The judge reads the pattern from fd 3, never from its command line.
+      printf '%s\n' "$todo" | python3 -I "$here/hook-block-judge.py" --preview 3< <(printf '%s' "$pattern") \
+        || die "cannot preview"
+      return 0
+    fi
+    out="$(printf '%s\n' "$todo" | python3 -I "$here/hook-block-judge.py" 3< <(printf '%s' "$pattern") | {
+      while IFS=$'\t' read -r id verdict vendor; do
+        case "$verdict" in
+          right | wrong) write_mark "$id" "$hook" "$verdict" "judge:$vendor"; echo "$id: $verdict (by $vendor)" ;;
+          not-judged:*) write_mark "$id" "$hook" "$verdict" judge:none; echo "$id: ${verdict/:/, }" ;;
+          *) echo "$id: no mark ($verdict)" ;;
+        esac
+      done
+    })"
+    status=$?
+    [ -z "$out" ] || printf '%s\n' "$out"
+    [ "$status" = 0 ] || die "the judge stopped; marks already written are kept"
+    tried="$tried$(awk -F'\t' '{ printf "%s ", $1 }' <<<"$todo")"
+    grep -q 'not-judged, ' <<<"$out" || break
+  done
   s="$(sample_of "$hook")" || die "cannot read the weeks, the hook log or the marks"
   left="$(awk -F'\t' '$6 == "unmarked" { n++ } END { print n + 0 }' <<<"$s")"
   [ "$left" = 0 ] || { echo "$hook: $left of the sample have no mark; run judge again or: mark <id> right|wrong"; return 1; }
@@ -353,7 +406,8 @@ cmd_start() { # report-only|audit hook [--days N]
   [[ "$days" =~ ^[1-9][0-9]?$ ]] && [ "$days" -le 31 ] || die "--days is 1 to 31" 64
   grep -Eq "^[[:space:]]+- id:[[:space:]]*[\"']?${hook}[\"']?[[:space:]]*\$" "$HOOK_MANIFEST" 2>/dev/null \
     || die "'$hook' is not in hooks/manifest.yaml" 64
-  # One week at a time per hook, of either kind.
+  # One week at a time per hook, of either kind. The lock makes check and append one step.
+  lock
   for f in "$WEEKS" "$AUDITS"; do
     [ -e "$f" ] || continue
     w="$(weeks_of "$f")" || die "$f is malformed; fix it first"

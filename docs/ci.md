@@ -52,7 +52,7 @@ module-factory mocks created with `vi.fn(defaultImplementation)` when a
 case replaces the default. Clearing call history or restoring spies leaves
 that replacement active in Vitest 4.
 
-The nightly macOS full gate installs Homebrew coreutils so quota-sprint exercises its real GNU timeout deadlines during worker launch and cleanup.
+The nightly macOS gate installs Homebrew coreutils for quota-sprint deadlines and ripgrep for the retired-command lint. It resolves `TMPDIR` to its physical path so scratch homes match resolved skill links. Checkup scripts pass an explicit template to `mktemp` so interrupted runs retain their logs in the caller's temporary directory.
 
 Hosted runners can start jobs with SIGPIPE ignored. A pipe that relies on
 it to stop, such as `tr </dev/urandom | head -c 36`, then hangs until the

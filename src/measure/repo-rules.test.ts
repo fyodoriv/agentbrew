@@ -46,7 +46,7 @@ describe.skipIf(!hasSqlite)("repo rules reader", { timeout: 60_000 }, () => {
     spawnSync(process.execPath, ["--import", "tsx", READER, ...args], {
       cwd: PROJECT,
       encoding: "utf8",
-      env: { HOME: home, PATH: process.env.PATH ?? "" },
+      env: { HOME: home, TMPDIR: scratch, PATH: process.env.PATH ?? "" },
     });
 
   beforeAll(() => {

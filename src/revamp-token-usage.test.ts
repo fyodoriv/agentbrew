@@ -37,7 +37,12 @@ if (args.includes("search/issues")) {
   const [, from, through] = args.match(/merged:([\\d-]+)\\.\\.([\\d-]+)/);
   const days = ${JSON.stringify(merged.map(date))}.filter((d) => d >= from && d <= through);
   const total_count = mode === "big" ? 1000 : mode === "empty" ? 0 : days.length;
-  console.log(JSON.stringify({ incomplete_results: mode === "partial", total_count, items: [] }));
+  const items = days.map((_, i) => ({ number: i + 1 }));
+  console.log(JSON.stringify({ incomplete_results: mode === "partial", total_count, items }));
+} else if (args.includes("mergeCommit")) {
+  const nodes = [{ oid: "b".repeat(40) }, { oid: "c".repeat(40) }];
+  const p1 = { mergeCommit: { oid: "a".repeat(40), parents: { nodes } } };
+  console.log(JSON.stringify({ data: { repository: { p1 } } }));
 } else if (args.includes("graphql")) {
   const states = ${JSON.stringify(states)};
   const found = [...args.matchAll(/p(\\d+):/g)].map(([, n]) => ["p" + n, states[n] === null ? null : { state: states[n] }]);
@@ -97,15 +102,32 @@ esac
 }
 
 // Runs the report again with other GitHub answers, on the archive of the last report().
-function usageWith(github: Github) {
+function usageWith(github: Github, ...args: string[]) {
   fakeGh("", github);
   return JSON.parse(
-    execFileSync(process.execPath, ["revamp/token-usage.mjs", "--json"], {
+    execFileSync(process.execPath, ["revamp/token-usage.mjs", "--json", ...args], {
       encoding: "utf8",
       env: { HOME: dir, PATH: `${dir}:/usr/bin:/bin`, MODE: "", REVAMP_TOKEN_REPOS: "fyodoriv/agentbrew" },
     }),
   );
 }
+
+const repo = "fyodoriv/agentbrew";
+const receipt = (github: Github, from = date(7), through = date(1)) =>
+  usageWith(github, "--delivered", `${from}..${through}`);
+
+test("exports the weekly merge with its first parent", () => {
+  const [week] = usageWith({});
+  expect(receipt({})).toEqual({
+    counter: "s29",
+    from: week.from,
+    through: week.through,
+    repos: [repo],
+    merged: week.merged,
+    complete: true,
+    changes: [{ repo, pr: 1, commit: "a".repeat(40), parent: "b".repeat(40) }],
+  });
+});
 
 test("asks for UTC weeks, excludes today and caches complete searches", () => {
   const result = report();

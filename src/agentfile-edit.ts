@@ -9,6 +9,7 @@ import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { readAgentfileMapping } from "./agentfile-readable.js";
 import { withConfigLock } from "./core/codex-config-lock.js";
 import { logSkipped } from "./core/logger.js";
+import { matchesYaml } from "./core/yaml-text-edit.js";
 import { expandHome } from "./utils.js";
 
 /** One lock for all Agentfiles, so no lock file appears in a person's project. */
@@ -71,7 +72,7 @@ function changedText(path: string, raw: Record<string, unknown>, { key, next }: 
   if (next === undefined) delete expected[key];
   try {
     const text = editSection(String(readFileSync(path, "utf-8") ?? ""), key, raw[key], next);
-    if (text !== undefined && isDeepStrictEqual(yaml.load(text) ?? {}, expected)) return text;
+    if (text !== undefined && matchesYaml(text, expected)) return text;
   } catch (e) {
     // The message of a parse error quotes lines of the file, which can hold env values.
     logSkipped("agentfile-edit/lines", (e as Error).name);

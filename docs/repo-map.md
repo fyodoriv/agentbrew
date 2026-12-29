@@ -162,6 +162,8 @@ If a hook settings write fails, `agentbrew sync` records an error that names the
 file and exits with code 1. Other hook targets can still sync. The failed target
 keeps its previous managed hook keys and IDs so a retry can remove stale hooks.
 
+The Goose MCP sweep edits placeholder values in the original YAML. It checks the parsed result before writing and leaves the file intact if it cannot preserve the other settings.
+
 ### Deploy records
 
 `src/manifest.ts` owns `~/.config/agentbrew/manifest.json`. Two syncs can overlap.

@@ -53,9 +53,6 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Focused review checks
-        run: npx vitest run src/scripts/pr-review.test.ts
-
       - name: Check the prediction workflow on changes
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

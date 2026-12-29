@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
@@ -46,6 +46,74 @@ beforeEach(() => {
 afterAll(() => {
   vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
+});
+
+it("refuses a missing overlay script and keeps a working installed hook", async () => {
+  const settings = join(homedir(), ".claude", "settings.json");
+  mkdirSync(dirname(settings), { recursive: true });
+  writeFileSync(settings, "{}");
+  writeFileSync(
+    overlay,
+    `version: 1
+enabled: [team-note]
+hooks:
+  - id: team-note
+    description: Show a note
+    event: SessionStart
+    script: checks/team-note.sh
+    tier: deterministic
+    verdict: warn
+`,
+  );
+  const source = join(dirname(overlay), "checks", "team-note.sh");
+  mkdirSync(dirname(source), { recursive: true });
+  const run = () => syncHooks({ quiet: true });
+  await expect.soft(run()).rejects.toThrow(/team-note\.sh.*missing/i);
+  expect.soft(readFileSync(settings, "utf8")).not.toContain("team-note");
+  writeFileSync(source, script);
+  await run();
+  rmSync(source);
+  await run();
+  expect(readFileSync(settings, "utf8")).toContain("team-note");
+  expect(readFileSync(join(defaultDeployDir(), "team-note.sh"), "utf8")).toBe(script);
+});
+
+it("keeps a protective hook linked to a working script when the copy fails", async () => {
+  writeFileSync(overlay, "version: 1\n");
+  const target = join(defaultDeployDir(), "sample.sh");
+  const working = join(root, "working.sh");
+  await syncHooks({ quiet: true });
+  writeFileSync(working, script);
+  rmSync(target);
+  symlinkSync(working, target);
+  const logger = { ...createLogger(true), warn: vi.fn() };
+  try {
+    await syncHooks({}, { logger });
+    expect(logger.warn.mock.calls.flat().join("\n")).toContain("Keeping the installed sample.sh");
+    expect(readFileSync(join(homedir(), ".claude", "settings.json"), "utf8")).toContain("sample");
+    expect(readlinkSync(target)).toBe(working);
+    expect(readFileSync(working, "utf8")).toBe(script);
+  } finally {
+    rmSync(target, { force: true });
+  }
+});
+
+it("reports a self-linked hook in quiet repair and still registers the next hook", async () => {
+  writeChecks("sample", "second");
+  writeFileSync(overlay, "version: 1\n");
+  const target = join(defaultDeployDir(), "sample.sh");
+  mkdirSync(dirname(target), { recursive: true });
+  rmSync(target, { force: true });
+  symlinkSync("sample.sh", target);
+  try {
+    await expect(syncHooks({ quiet: true })).rejects.toThrow(/sample\.sh.*link loop.*agentbrew sync --only hooks/);
+    const settings = readFileSync(join(homedir(), ".claude", "settings.json"), "utf8");
+    expect(settings).not.toContain("sample");
+    expect(settings).toContain("second");
+    expect(readlinkSync(target)).toBe("sample.sh");
+  } finally {
+    rmSync(target, { force: true });
+  }
 });
 
 it("removes the registration and keeps the script through repeated pruning", async () => {

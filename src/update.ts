@@ -385,7 +385,10 @@ const SYNC_ENGINES: ReadonlyArray<{
 ];
 
 /** Runs every engine even when one fails, and records the result for `agentbrew status`. */
-async function syncAllEngines(requests: readonly string[], engines: typeof SYNC_ENGINES): Promise<boolean> {
+async function syncAllEngines(
+  requests: readonly string[],
+  engines: typeof SYNC_ENGINES,
+): Promise<"deployed" | "partial"> {
   const collector = new SyncErrorCollector();
   const selected = engines.length < SYNC_ENGINES.length ? engines.map((engine) => engine.name) : undefined;
   for (const engine of engines) {
@@ -401,11 +404,11 @@ async function syncAllEngines(requests: readonly string[], engines: typeof SYNC_
     console.error(chalk.yellow(`\n  ⚠ ${collector.count} sync error(s):`));
     console.log(collector.summary());
     process.exitCode = 1;
-    return false;
+    return "partial";
   }
   if (selected) saveSyncErrors(collector, selected);
   else clearSyncErrors();
-  return true;
+  return "deployed";
 }
 
 function updateBuiltinSkillsIfNeeded(
@@ -489,14 +492,16 @@ function selectedSyncEngines(options: UpdateOptions | undefined): typeof SYNC_EN
   return options?.only === undefined ? SYNC_ENGINES : filterSyncModules(SYNC_ENGINES, options.only);
 }
 
-export async function update(options?: UpdateOptions): Promise<void> {
+export type UpdateResult = "deployed" | "partial" | "preview" | "stopped";
+
+export async function update(options?: UpdateOptions): Promise<UpdateResult> {
   const engines = selectedSyncEngines(options);
-  if (!engines) return;
+  if (!engines) return "stopped";
   const selectedModules = new Set(engines.map((engine) => engine.name));
   const state = requireState();
-  if (!state) return;
+  if (!state) return "stopped";
   const liveRequests = options?.skillName ? [] : readUpdateSkillRequests();
-  if (!liveRequests) return;
+  if (!liveRequests) return "stopped";
   snapshotBeforeSync(options);
   const requestedSkills = [...new Set([...liveRequests, ...(options?.requestedSkills ?? [])])];
 
@@ -538,9 +543,10 @@ export async function update(options?: UpdateOptions): Promise<void> {
   if (selectedModules.has("rules")) refreshCatalogRulesIfNeeded(isDryRun);
 
   // 7. Re-sync all engines to all agents (skip in dry-run)
-  const synced = isDryRun || (await syncAllEngines(requestedSkills, engines));
+  const result = isDryRun ? "preview" : await syncAllEngines(requestedSkills, engines);
 
-  printUpdateCompletion(prefix, external, synced, refreshResult);
+  printUpdateCompletion(prefix, external, result !== "partial", refreshResult);
+  return result;
 }
 
 async function refreshSourceBytesAndReceipts(

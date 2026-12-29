@@ -1186,6 +1186,20 @@ See [docs/COMPETITION.md](docs/COMPETITION.md) for the full analysis. Run `npm r
 
 ## CLI reference
 
+A failed prerequisite returns a nonzero exit code and a recovery hint.
+Run `agentbrew init` before `hooks verify` or `memory enable`.
+Check the directory passed to `skills validate --builtins --built-in-skill-root`.
+An empty directory is valid. An unknown `import --from` agent or a missing
+`commands add` file stops the command before sync. Check the exit code of
+`setup opencode` after an Ollama install or model download. Run
+`hook install --git` inside the target repository.
+
+With `--json`, parse stdout and read build diagnostics on stderr.
+`catalog --bundles --json` lists names and members under `bundles`.
+`mcp probe --json` succeeds with empty `results` when no servers are configured.
+If you name a server and it cannot be found, the command exits 1 and includes
+an `error` in the JSON.
+
 Compare tooling changes with [weekly delivery](docs/observability.md#local-delivery-history).
 Start with a short note or import your merged pull requests. Either action
 enables local history for future syncs.

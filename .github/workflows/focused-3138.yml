@@ -1,0 +1,23 @@
+name: MCP removal checks
+on:
+  push:
+    branches: [fix/3138-remove-ownership]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      DO_NOT_TRACK: "1"
+      AGENTBREW_EVENTS: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - run: node scripts/check-lockfile-integrity.mjs --github-actions
+      - run: npm ci
+      - run: npx vitest run src/sync/mcp-sync.test.ts src/sync/mcp-sync-commands.test.ts src/remove.test.ts src/docs/cli-removed-commands.test.ts

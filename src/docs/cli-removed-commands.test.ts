@@ -271,6 +271,13 @@ function getRepoRoot(): string {
 }
 
 describe("CLI command rename drift — locked-down references", () => {
+  it("shows only the top-level remove command in the MCP removal example", () => {
+    const skill = readFileSync(resolve(getRepoRoot(), "skill-plugins/dev/agentbrew-add-mcp/SKILL.md"), "utf8");
+    const example = skill.split("## Remove")[1].split("## ")[0];
+    expect(example).toContain("agentbrew remove <server>");
+    expect(example).not.toMatch(/agentbrew\s+mcp\s+remove\b/);
+  });
+
   it("README and user-facing top-level docs use only canonical CLI commands", () => {
     const repoRoot = getRepoRoot();
     const violations: string[] = [];

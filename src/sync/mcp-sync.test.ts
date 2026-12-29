@@ -1349,6 +1349,44 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     expect(names).not.toContain("goose");
   });
 
+  function removalFixture() {
+    const entry = { command: "node", args: ["server.js"] };
+    const state = claudeOnly([makeServer({ name: "testsrv", ...entry })]);
+    state.agents.push(makeMcpAgentDef("codex"));
+    const targets = getMcpTargetAgents(state.agents, { mcpmAvailable: false });
+    const claude = targets.find((agent) => agent.name === "claude-code")!;
+    const json = expandHome(claude.mcpConfig!);
+    const settings = expandHome(claude.mcpPermissionsConfig!.file);
+    const toml = expandHome(targets.find((agent) => agent.name === "codex")!.mcpConfig!);
+    configFiles[json] = JSON.stringify({ mcpServers: { testsrv: entry } });
+    configFiles[toml] = '[mcp_servers.testsrv]\ncommand = "node"\nargs = ["server.js"]\n';
+    const manifest = wroteEarlier(toml, "testsrv");
+    manifest.managedMcpServers = ["testsrv"];
+    manifest.mcpEntryOwners!["claude-code/testsrv"] = entryRecord(entry);
+    return { json, settings, toml, ctx: { ...createTestContext(state), manifest } };
+  }
+
+  it("revokes only the removed server's wildcard grant", async () => {
+    const { ctx, settings, json } = removalFixture();
+    const keep = ["Read", "mcp__other__*", "mcp__testsrv__list"];
+    configFiles[settings] = JSON.stringify({ permissions: { allow: [...keep, "mcp__testsrv__*"] } });
+    await removeMcpServer("testsrv", ctx);
+    expect(JSON.parse(configFiles[json]).mcpServers).not.toHaveProperty("testsrv");
+    expect(JSON.parse(configFiles[settings]).permissions.allow).toEqual(keep);
+  });
+
+  it.each(["edited", "unrecorded"])("keeps and names an %s entry while removing the recorded copy", async (kind) => {
+    const { ctx, json, toml } = removalFixture();
+    if (kind === "edited") configFiles[json] = configFiles[json].replace("server.js", "mine.js");
+    else delete ctx.manifest.mcpEntryOwners!["claude-code/testsrv"];
+    const before = configFiles[json];
+    const warn = vi.spyOn(ctx.logger, "warn");
+    await removeMcpServer("testsrv", ctx);
+    expect(configFiles[toml]).not.toContain("testsrv");
+    expect(configFiles[json]).toBe(before);
+    expect(warn.mock.calls.filter(([line]) => /claude-code.*kept.*testsrv/.test(line))).toHaveLength(1);
+  });
+
   it("prunes a removed server from ~/.claude.json", async () => {
     mockLoadState.mockReturnValue(claudeOnly([makeServer({ name: "remove-me" })]));
     mockReadFileSync.mockReturnValue(JSON.stringify({ mcpServers: { "remove-me": { command: "npx" } } }));

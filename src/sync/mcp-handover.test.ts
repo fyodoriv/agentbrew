@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { checkMcpmLiteralPlaceholders } from "../drift-checks/mcp.js";
+import type { Manifest } from "../manifest.js";
 import { getAdapter } from "../mcp/adapters.js";
 import { AGENT_DEFINITIONS, type AgentConfig, type McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
@@ -29,6 +30,7 @@ const claudePath = () => expandHome(claude.mcpConfig ?? "");
 let root: string;
 let warnings: string[];
 let receipts: Record<string, string>;
+let manifest: Manifest;
 
 const definitionPath = () => join(root, "servers.json");
 const uninstallLog = () => join(root, "calls.log");
@@ -50,6 +52,7 @@ interface RunOptions {
 
 function run(options: RunOptions = {}) {
   return handOverDirectServers([options.agent ?? claude], [options.input ?? server], {
+    manifest,
     receipts,
     dryRun: options.dryRun ?? false,
     prune: options.prune ?? true,
@@ -72,6 +75,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "agentbrew-handover-"));
   warnings = [];
   receipts = {};
+  manifest = { hashes: {} };
   const fakeMcpm = join(root, "mcpm.sh");
   writeFileSync(fakeMcpm, `#!/bin/sh\necho "$@" >> "${uninstallLog()}"\n`);
   chmodSync(fakeMcpm, 0o755);

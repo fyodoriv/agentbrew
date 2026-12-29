@@ -427,6 +427,8 @@ export function delegateMcpClientEdit(opts: DelegateMcpClientEditOptions): Deleg
 }
 
 interface DelegateMcpUninstallOptions {
+  /** Client files were already checked and edited under their own writer locks. */
+  registryOnly?: boolean;
   /**
    * Server name to remove. Maps to `mcpm client edit <client>
    * --remove-server <serverName>` per intersection client + a final
@@ -549,7 +551,7 @@ export function delegateMcpUninstall(opts: DelegateMcpUninstallOptions): Delegat
   }
 
   const bin = mcpmBin();
-  const perClient = clients.map((client) => runClientRemove(bin, client, serverName));
+  const perClient = opts.registryOnly ? [] : clients.map((client) => runClientRemove(bin, client, serverName));
 
   // Global cleanup runs even if some per-client steps failed; mcpm's
   // global registry is authoritative and orphan entries cause

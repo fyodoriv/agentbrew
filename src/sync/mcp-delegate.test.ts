@@ -280,6 +280,16 @@ describe("delegateMcpUninstall — input validation", () => {
 });
 
 describe("delegateMcpUninstall — subprocess behavior", () => {
+  it("never edits client files again after the locked per-app removal", () => {
+    const callLog = join(testRoot, "registry.log");
+    const bin = join(testRoot, "registry.sh");
+    writeFileSync(bin, `#!/bin/bash\necho "$@" >> "${callLog}"\n`, { mode: 0o755 });
+    process.env.AGENTBREW_MCPM_BIN = bin;
+    const result = delegateMcpUninstall({ serverName: "time", agents: ["claude-code", "goose"], registryOnly: true });
+    expect(result.ok).toBe(true);
+    expect(readFileSync(callLog, "utf-8")).toBe("uninstall time --force\n");
+  });
+
   it("runs mcpm client edit --remove-server per intersection client + mcpm uninstall once", () => {
     // Fake binary that records each invocation to a file so the test can
     // assert exact argv ordering. The helper makes one subprocess call

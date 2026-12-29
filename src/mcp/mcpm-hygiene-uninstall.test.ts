@@ -52,7 +52,11 @@ describe("mcpm uninstall skips servers mcpm does not register", () => {
     registerInMcpm("blocked", "context7");
     expect(uninstallQuarantinedMcpmServers(["claude-code"], ["blocked"], false)).toEqual(["blocked"]);
     expect(delegateMcpUninstall).toHaveBeenCalledTimes(1);
-    expect(delegateMcpUninstall).toHaveBeenCalledWith({ serverName: "blocked", agents: ["claude-code"] });
+    expect(delegateMcpUninstall).toHaveBeenCalledWith({
+      serverName: "blocked",
+      agents: ["claude-code"],
+      registryOnly: true,
+    });
   });
 
   it("only uninstalls the blocklisted servers mcpm still registers", () => {

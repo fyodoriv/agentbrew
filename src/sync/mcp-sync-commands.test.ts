@@ -6,6 +6,7 @@ import type { AgentBrewState } from "../types.js";
 import { addMcpServer, removeMcpServer } from "./mcp-sync-commands.js";
 
 vi.mock("./mcp-sync.js", () => ({
+  getMcpmIntersectionAgents: vi.fn().mockReturnValue([]),
   getMcpTargetAgents: vi.fn().mockReturnValue([]),
   getNativeHttpTargetAgents: vi.fn().mockReturnValue([]),
   requiresNativeHttpTransport: vi.fn((server: { url?: string }) => server.url?.startsWith("https:") === true),
@@ -302,6 +303,7 @@ describe("removeMcpServer — bridge to mcpm", () => {
 
     expect(mockDelegate).toHaveBeenCalledWith({
       serverName: "to-remove",
+      registryOnly: true,
       agents: ["goose", "claude-code"],
     });
   });
@@ -330,11 +332,12 @@ describe("removeMcpServer — bridge to mcpm", () => {
 
     expect(mockDelegate).toHaveBeenCalledWith({
       serverName: "to-remove",
+      registryOnly: true,
       agents: ["goose", "codex"],
     });
   });
 
-  it("logs which clients had mcpm configs removed", async () => {
+  it("reports registry cleanup separately from client removal", async () => {
     const { delegateMcpUninstall } = await import("./mcp-delegate.js");
     const mockDelegate = vi.mocked(delegateMcpUninstall);
     mockDelegate.mockClear();
@@ -357,12 +360,10 @@ describe("removeMcpServer — bridge to mcpm", () => {
     await removeMcpServer("to-remove", ctx);
 
     const allLogs = logSpy.mock.calls.flat().join(" ");
-    expect(allLogs).toContain("Removed mcpm client configs from");
-    expect(allLogs).toContain("goose");
-    expect(allLogs).toContain("claude-code");
+    expect(allLogs).toContain("Removed 'to-remove' from the mcpm registry");
   });
 
-  it("stays silent when delegateMcpUninstall fails (failure is non-fatal)", async () => {
+  it("keeps the state change when registry cleanup fails", async () => {
     const { delegateMcpUninstall } = await import("./mcp-delegate.js");
     const mockDelegate = vi.mocked(delegateMcpUninstall);
     mockDelegate.mockClear();
@@ -399,9 +400,12 @@ describe("removeMcpServer — remote server in intersection clients", () => {
       "/tmp/claude.json": { remote: { url } },
       "/tmp/gemini.json": { remote: { url: "https://other.example.com/mcp" } },
     };
-    const removeServer = vi.fn((_path: string) => true);
+    const removeServer = vi.fn((path: string, name: string, _key: string, approve: (entry: unknown) => boolean) =>
+      approve(entries[path][name]),
+    );
     vi.mocked(getAdapter).mockReturnValue({
       readEntries: (path: string) => entries[path],
+      toEntry: () => ({ url }),
       removeServer,
     } as never);
     vi.mocked(getNativeHttpTargetAgents).mockReturnValueOnce([
@@ -415,7 +419,7 @@ describe("removeMcpServer — remote server in intersection clients", () => {
 
     await removeMcpServer("remote", ctx);
 
-    expect(removeServer.mock.calls.map(([path]) => path)).toEqual(["/tmp/claude.json"]);
+    expect(removeServer.mock.results.map(({ value }) => value)).toEqual([true, false]);
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("gemini-cli — kept 'remote'"));
   });
 
@@ -427,7 +431,9 @@ describe("removeMcpServer — remote server in intersection clients", () => {
       "/tmp/claude.json": { tool: desired },
       "/tmp/gemini.json": { tool: { command: "my-own-tool" } },
     };
-    const removeServer = vi.fn((_path: string) => true);
+    const removeServer = vi.fn((path: string, name: string, _key: string, approve: (entry: unknown) => boolean) =>
+      approve(entries[path][name]),
+    );
     vi.mocked(getAdapter).mockReturnValue({
       readEntries: (path: string) => entries[path],
       toEntry: () => desired,
@@ -444,7 +450,7 @@ describe("removeMcpServer — remote server in intersection clients", () => {
     await removeMcpServer("tool", ctx);
 
     vi.mocked(getNativeHttpTargetAgents).mockReturnValue([]);
-    expect(removeServer.mock.calls.map(([path]) => path)).toEqual(["/tmp/claude.json"]);
+    expect(removeServer.mock.results.map(({ value }) => value)).toEqual([true, false]);
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("gemini-cli — kept 'tool'"));
   });
 });

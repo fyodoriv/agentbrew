@@ -25,6 +25,7 @@ import {
   readToml,
   readTomlStrict,
   setServers,
+  writeGooseYaml,
   writeMcpJson,
 } from "./mcp.js";
 import { editTomlServers, readTomlHeaderReceipts, writeTomlHeaderReceipts } from "./toml-server-edits.js";
@@ -38,7 +39,7 @@ import { editTomlServers, readTomlHeaderReceipts, writeTomlHeaderReceipts } from
 // goose (yaml) and codex (toml) are in `MCP_INTERSECTION_AGENTS`, so their
 // stdio servers go through mcpm. The remote-HTTPS carve-out in
 // `syncMcpServers` still writes natively to every intersection client:
-// `TomlAdapter` supports that for codex; `YamlAdapter` stays read-only.
+// Goose supports guarded removal, but no native installation.
 
 // McpFormatAdapter is defined in types.ts — import it from there directly.
 type JsonEntry = Record<string, unknown>;
@@ -309,22 +310,35 @@ export class OpenCodeAdapter extends JsonAdapter {
 
 // ── Yaml / Toml adapters (read-only) ────────────────────────────────────────
 
-/**
- * Goose-style yaml MCP config (`extensions:` record). Today goose is in
- * `MCP_INTERSECTION_AGENTS`, so the native write path is unreachable —
- * `getMcpTargetAgents` filters it out and writes go through `mcpm client edit`.
- * Only `discoverServers` runs against it (during `agentbrew init` and
- * `agentbrew import`), so write/match/update inherit from JsonAdapter where
- * they'd never be called; if they ever are, the surfaced error makes the
- * regression obvious instead of silently corrupting the yaml file with JSON.
- */
+/** Goose installs through mcpm. Removal checks the complete YAML extension under the file lock. */
 class YamlAdapter extends JsonAdapter {
   override discoverServers(configPath: string): McpServer[] {
     return extractServersFromGoose(readGooseYaml(configPath));
   }
 
-  override readEntries(): never {
-    throw new Error("YamlAdapter is read-only — write paths go through mcpm for goose-class agents");
+  override readEntries(configPath: string, mcpKey: string): Record<string, JsonEntry> {
+    return getServers(readGooseYaml(configPath, true), mcpKey) as Record<string, JsonEntry>;
+  }
+
+  override removeServer(
+    configPath: string,
+    name: string,
+    key: string,
+    mayRemove: (entry: JsonEntry) => boolean,
+  ): boolean {
+    return withConfigLock(
+      configPath,
+      () => {
+        const config = readGooseYaml(configPath, true);
+        const entries = getServers(config, key);
+        if (!Object.hasOwn(entries, name) || !mayRemove(entries[name] as JsonEntry)) return false;
+        delete entries[name];
+        writeGooseYaml(configPath, config);
+        return true;
+      },
+      "Goose settings",
+      3000,
+    );
   }
 
   override writeEntries(): never {

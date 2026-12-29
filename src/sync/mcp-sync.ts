@@ -42,7 +42,7 @@ import { sweepPlaywrightIsolated } from "../mcp/playwright-isolated-sweep.js";
 import { formatQuarantineNotice, partitionQuarantined, quarantinedEntryKeys } from "../mcp/quarantine.js";
 import { sweepMcpConfigs } from "../mcp/resilient-sweep.js";
 import { validateMcpEntriesAgainstSchema } from "../mcp/schema-contract.js";
-import { MEMORY_MANAGED_SERVER_NAME, MEMORY_MCP_URL } from "../memory/constants.js";
+import { MEMORY_MANAGED_SERVER_NAME } from "../memory/constants.js";
 import { ensureMemoryMcpServer, isManagedMemoryServer, isMemoryEnabled } from "../memory/enable.js";
 import { prepareMemoryForMcpSync, syncInstalledMemoryPacks } from "../memory/sync-hooks.js";
 import { requireState, saveState } from "../state.js";
@@ -64,7 +64,7 @@ import {
   readMcpmServer,
 } from "./mcp-delegate.js";
 import { blockedForNativeSync, handOverDirectServers, skippedMcpLine, VARIABLE_SKIP_REASON } from "./mcp-handover.js";
-import { createMcpOwnership, holdsOnly, type McpOwnership, sweepGate } from "./mcp-ownership.js";
+import { createMcpOwnership, holdsOnly, type McpOwnership, mayRemoveMcpEntry, sweepGate } from "./mcp-ownership.js";
 import { getOrcaMcpHomes, readOrcaBotTools, selectOrcaMcpServers } from "./orca-codex-homes.js";
 
 /**
@@ -212,22 +212,20 @@ export function pruneManagedRemoteEntries(
   agent: AgentConfig,
   managedNames: ReadonlySet<string>,
   dryRun: boolean,
-  mayRemove: (name: string) => boolean = () => true,
+  mayRemove: McpFormatAdapter["isPrunable"],
 ): string[] {
   if (!agent.mcpConfig) return [];
   const configPath = expandHome(agent.mcpConfig);
   if (!existsSync(configPath)) return [];
   const adapter = getAdapter(agent);
   const mcpKey = agent.mcpKey ?? "mcpServers";
-  const entries = adapter.readEntries(configPath, mcpKey);
-  const removed = Object.keys(entries).filter(
-    (name) =>
-      managedNames.has(name) && typeof entries[name]?.url === "string" && entries[name].url !== "" && mayRemove(name),
-  );
-  if (removed.length === 0 || dryRun) return removed;
-  for (const name of removed) delete entries[name];
-  adapter.writeEntries(configPath, entries, mcpKey);
-  return removed;
+  const entries = adapter.readEntries(configPath, mcpKey, true);
+  return Object.keys(entries).filter((name) => {
+    if (!managedNames.has(name)) return false;
+    const approve = (entry: Record<string, unknown>) =>
+      typeof entry.url === "string" && entry.url !== "" && mayRemove(name, entry);
+    return dryRun ? approve(entries[name]) : adapter.removeServer(configPath, name, mcpKey, approve);
+  });
 }
 
 /**
@@ -366,14 +364,14 @@ function restrictsCodexMemory(wrapper: Record<string, unknown> | undefined): boo
 function planRestrictedCodexMemory(
   existing: Record<string, unknown> | undefined,
   managed: Record<string, unknown>,
+  canPrune?: McpFormatAdapter["isPrunable"],
   warn?: Logger["warn"],
 ): McpDiffAction | undefined {
   if (!existing) return undefined;
-  // Older syncs wrote the URL without today's timeout and startup defaults.
-  const matchesManaged = Object.entries(existing).every(
-    ([key, value]) => Object.hasOwn(managed, key) && isDeepStrictEqual(value, managed[key]),
-  );
-  if (matchesManaged && existing.url === managed.url) {
+  if (
+    canPrune?.(MEMORY_MANAGED_SERVER_NAME, existing) ??
+    mayRemoveMcpEntry({ hashes: {} }, "codex", MEMORY_MANAGED_SERVER_NAME, existing, managed)
+  ) {
     return { type: "prune", serverName: MEMORY_MANAGED_SERVER_NAME };
   }
   warn?.('Codex MCP "memory" kept the customized native entry alongside the restricted "mcpm_memory" wrapper.');
@@ -409,7 +407,7 @@ export function computeDiffWithAdapter(
     // A disabled or tool-restricted wrapper is an owner opt-out from native migration.
     if (agentName === "codex" && restrictsCodexMemory(wrapper) && isManagedMemoryServer(server)) {
       forcePruneNames.delete(server.name);
-      const action = planRestrictedCodexMemory(existing, entry, options?.warn);
+      const action = planRestrictedCodexMemory(existing, entry, options?.canPrune, options?.warn);
       if (action) actions.push(action);
       continue;
     }
@@ -442,9 +440,8 @@ function applyDiffToEntries(
   adapter: Pick<McpFormatAdapter, "applyUpdate">,
 ): void {
   for (const action of actions) {
-    if (action.type === "prune") {
-      delete entries[action.serverName];
-    } else if (action.replace && action.entry) {
+    if (action.type === "prune") throw new Error("Prune requires a locked entry check");
+    if (action.replace && action.entry) {
       entries[action.serverName] = action.entry;
     } else {
       adapter.applyUpdate(entries, action.serverName, action.entry ?? {});
@@ -583,6 +580,56 @@ function recordOwned(
   }
 }
 
+function removalCheck(
+  adapter: McpFormatAdapter,
+  servers: McpServer[],
+  agentName: string,
+  options: NonNullable<Parameters<typeof syncWithAdapter>[4]> = {},
+): McpFormatAdapter["isPrunable"] {
+  const { ownership, target = agentName } = options;
+  return (name, entry) => {
+    if (options.canPrune && !options.canPrune(name, entry)) return false;
+    const server = servers.find((candidate) => candidate.name === name);
+    const expected = server && freshEntry(server, agentName, adapter);
+    return ownership
+      ? ownership.mayRemove(target, name, entry, expected)
+      : mayRemoveMcpEntry(options.manifest ?? { hashes: {} }, target, name, entry, expected);
+  };
+}
+
+function writeSyncDiff(
+  adapter: McpFormatAdapter,
+  entries: Record<string, Record<string, unknown>>,
+  diff: McpAgentDiff,
+  {
+    expanded,
+    mcpKey,
+    headerReceipts,
+    canPrune,
+  }: {
+    expanded: string;
+    mcpKey: string;
+    headerReceipts: CodexHeaderReceipts | undefined;
+    canPrune: McpFormatAdapter["isPrunable"];
+  },
+) {
+  const writes = diff.actions.filter((action) => action.type !== "prune");
+  for (const action of diff.actions) {
+    if (action.type !== "prune") continue;
+    const name = action.serverName;
+    if (!adapter.removeServer(expanded, name, mcpKey, (current) => canPrune(name, current))) diff.pruned--;
+  }
+  if (writes.length !== diff.actions.length) entries = adapter.readEntries(expanded, mcpKey, true);
+  applyDiffToEntries(entries, writes, adapter);
+  if (adapter.writeChanges && (writes.length || headerReceipts)) {
+    const changes = new Map(writes.map(({ serverName }) => [serverName, entries[serverName]]));
+    adapter.writeChanges(expanded, mcpKey, changes, headerReceipts);
+  } else if (writes.length) {
+    adapter.writeEntries(expanded, entries, mcpKey);
+  }
+  return entries;
+}
+
 /** Carve-out: shared (every carve-out's per-agent native write goes through this). */
 export function syncWithAdapter(
   adapter: McpFormatAdapter,
@@ -603,18 +650,23 @@ export function syncWithAdapter(
     target?: string;
   },
 ): { added: number; updated: number; pruned: number; changes?: string[]; error?: string; unparsable?: ConfigError } {
-  const dryRun = options?.dryRun ?? false;
-  const mcpKey = options?.mcpKey ?? "mcpServers";
+  const { dryRun = false, mcpKey = "mcpServers", ownership, target = agentName } = options ?? {};
   const expanded = expandHome(configPath);
 
   let entries: Record<string, Record<string, unknown>>;
   try {
-    entries = adapter.readEntries(expanded, mcpKey);
+    entries = adapter.readEntries(expanded, mcpKey, true);
   } catch (err) {
-    return { added: 0, updated: 0, pruned: 0, error: `read failed: ${errorMessage(err)}` };
+    return {
+      added: 0,
+      updated: 0,
+      pruned: 0,
+      error: `read failed for ${expanded}: ${errorMessage(err)}`,
+      unparsable: err instanceof ConfigError ? err : undefined,
+    };
   }
 
-  const { ownership, target = agentName } = options ?? {};
+  const canPrune = removalCheck(adapter, servers, agentName, options);
   let kept: Set<string>;
   let diff: McpAgentDiff;
   let headerReceipts: CodexHeaderReceipts | undefined;
@@ -624,8 +676,7 @@ export function syncWithAdapter(
       prune: options?.prune,
       forcePruneNames: options?.forcePruneNames,
       managedNames: options?.managedNames,
-      canPrune: (name, entry) =>
-        (options?.canPrune?.(name, entry) ?? true) && (ownership?.mayRemove(target, name, entry) ?? true),
+      canPrune,
       planCodexRemote: codexHeaders?.plan,
       warn: options?.warn,
     });
@@ -641,14 +692,8 @@ export function syncWithAdapter(
   }
 
   if (!dryRun && (diff.actions.length > 0 || headerReceipts)) {
-    applyDiffToEntries(entries, diff.actions, adapter);
     try {
-      if (adapter.writeChanges) {
-        const changes = new Map(diff.actions.map(({ serverName }) => [serverName, entries[serverName]]));
-        adapter.writeChanges(expanded, mcpKey, changes, headerReceipts);
-      } else {
-        adapter.writeEntries(expanded, entries, mcpKey);
-      }
+      entries = writeSyncDiff(adapter, entries, diff, { expanded, mcpKey, headerReceipts, canPrune });
     } catch (err) {
       const unparsable = err instanceof ConfigError ? { unparsable: err } : {};
       return { added: 0, updated: 0, pruned: 0, error: `write failed: ${errorMessage(err)}`, ...unparsable };
@@ -1059,7 +1104,7 @@ function bridgeStateMcpToMcpm(
   // The reconcile drops a stale bare entry before the client edit. That is a removal, so it needs prune.
   const unreachable = reconcileIntersectionClientEntries(AGENT_DEFINITIONS, detectedAgents, servers, {
     prune: options.prune,
-    mayPrune: (agent, name) => options.ownership.mayRemove(agent, name),
+    mayPrune: (agent, name, entry) => options.ownership.mayRemove(agent, name, entry),
   });
   const changed = servers.filter(
     (server) => unreachable.has(server.name) || !mcpServerConfigEquals(server, readMcpmServer(server.name)),
@@ -1307,6 +1352,8 @@ function fanOutMcpWrites(
     })),
     ...(mcpmAvailable && direct.length > 0
       ? handOverDirectServers(getMcpmIntersectionAgents(stateAgents), direct, {
+          manifest,
+          ownership,
           dryRun,
           prune,
           warn,
@@ -1328,12 +1375,6 @@ function fanOutMcpWrites(
             ownership,
             manifest,
             warn,
-            canPrune: (name, entry) =>
-              name === MEMORY_MANAGED_SERVER_NAME
-                ? entry.url === MEMORY_MCP_URL
-                : entry.command === "mcpm" &&
-                  JSON.stringify(entry.args) === JSON.stringify(["run", MEMORY_MANAGED_SERVER_NAME]) &&
-                  Object.keys(entry).length === 2,
           }),
         ];
       }
@@ -1566,8 +1607,8 @@ function runStdioOnlyRemotePrune(
   if (!options.prune) return;
   for (const agent of getMcpmIntersectionAgents(agents).filter((a) => STDIO_ONLY_MCP_AGENTS.has(a.name))) {
     try {
-      const removed = pruneManagedRemoteEntries(agent, managedNames, options.dryRun, (name) =>
-        ownership.mayRemove(agent.name, name),
+      const removed = pruneManagedRemoteEntries(agent, managedNames, options.dryRun, (name, entry) =>
+        ownership.mayRemove(agent.name, name, entry),
       );
       if (removed.length === 0 || options.quiet) continue;
       const verb = options.dryRun ? "Would remove" : "Removed";
@@ -1795,11 +1836,11 @@ function uninstallManagedMcpmServers(
       detectedAgents,
       false,
       stateServerNames,
-      managedBrokenRegistryServers.filter(ownership.mayUninstall),
+      managedBrokenRegistryServers.filter((name) => !stateServerNames.has(name) && ownership.pruneWrappers(name)),
     ),
     ...uninstallQuarantinedMcpmServers(
       detectedAgents,
-      quarantined.map((server) => server.name).filter(ownership.mayUninstall),
+      quarantined.map((server) => server.name).filter(ownership.pruneWrappers),
       false,
     ),
     ...uninstallNativeOnlyMcpmServers(
@@ -1807,7 +1848,7 @@ function uninstallManagedMcpmServers(
       servers
         .filter(requiresNativeHttpTransport)
         .map((server) => server.name)
-        .filter(ownership.mayUninstall),
+        .filter(ownership.pruneWrappers),
       false,
     ),
   ];

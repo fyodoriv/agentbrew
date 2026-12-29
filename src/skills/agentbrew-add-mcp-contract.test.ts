@@ -104,8 +104,8 @@ describe("agentbrew-add-mcp skill contract", () => {
       "auto-detects type",
       "keep a personal entry",
       "mcpm uninstall",
-      "mcpm client edit",
-      "--remove-server",
+      "checks each wrapper under the file lock",
+      "A changed wrapper or an unreadable file blocks",
     ]);
   });
 

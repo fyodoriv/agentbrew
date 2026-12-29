@@ -432,6 +432,30 @@ describe("syncMcpServers", () => {
     expect(mockWriteFileSync).not.toHaveBeenCalled();
   });
 
+  it("keeps recorded Codex memory after a person removes its timeouts under a disabled wrapper", async () => {
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [],
+      catalogVersion: "0",
+    };
+    const memory = enableMemoryInState(state);
+    const path = expandHome("~/.codex/config.toml");
+    const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
+    const record = entryRecord(adapter.toEntry(memory, "codex"));
+    const manifest = { hashes: {}, mcpEntryOwners: { "codex/memory": record } };
+    const ctx = { ...createTestContext(state), manifest };
+    configFiles[path] =
+      '[mcp_servers.mcpm_memory]\ncommand = "mcpm"\nargs = ["run", "memory"]\nenabled = false\n' +
+      `[mcp_servers.memory]\nurl = "${memory.url}"\n`;
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+    await syncMcpServers({ quiet: true, prune: true }, ctx);
+    await syncMcpServers({ quiet: true, prune: true }, ctx);
+    expect(adapter.readEntries(path, "mcp_servers").memory).toEqual({ url: memory.url });
+    expect(manifest.mcpEntryOwners["codex/memory"]).toBe(record);
+  });
+
   it("honors a Codex memory wrapper's enabled_tools restriction", async () => {
     const state: AgentBrewState = {
       agents: [makeMcpAgentDef("codex")],
@@ -460,6 +484,7 @@ describe("syncMcpServers", () => {
     const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
     expect(adapter.readEntries(path, "mcp_servers")).toEqual({
       mcpm_memory: { command: "mcpm", args: ["run", "memory"], enabled_tools: [] },
+      memory: { url: memory.url },
     });
     expect(configFiles[path]).toContain(before);
   });
@@ -1369,15 +1394,17 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     return { json, settings, toml, ctx: { ...createTestContext(state), manifest } };
   }
 
-  it.each(["direct", "https"])("prefers the saved hash over the %s fallback", async (route) => {
+  it.each(["direct", "https", "legacy direct", "legacy https"])("keeps edits to a %s entry", async (kind) => {
+    const route = kind.endsWith("direct") ? "direct" : "https";
     const { ctx, json } = removalFixture();
     const server = ctx.stateManager.current!.mcpServers![0];
     const url = "https://example.com/mcp";
     if (route === "direct") server.env = { MODE: "${MODE}" };
     else server.url = url;
-    const original = route === "direct" ? { command: "node", args: ["server.js"], env: server.env } : { url };
+    const original = adapters.getAdapter({ name: "claude-code", mcpFormat: "json" }).toEntry(server, "claude-code");
     const change = route === "direct" ? { env: { MODE: "custom" } } : { headers: { "X-Mode": "custom" } };
-    ctx.manifest.mcpEntryOwners!["claude-code/testsrv"] = entryRecord(original);
+    if (kind.startsWith("legacy")) delete ctx.manifest.mcpEntryOwners!["claude-code/testsrv"];
+    else ctx.manifest.mcpEntryOwners!["claude-code/testsrv"] = entryRecord(original);
     const edited = JSON.stringify({ mcpServers: { testsrv: { ...original, ...change } } });
     configFiles[json] = edited;
     mockIsMcpmAvailable.mockReturnValue(true);
@@ -1387,6 +1414,13 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     expect(configFiles[json]).toBe(edited);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("claude-code — would keep"));
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("claude-code — kept"));
+  });
+
+  it("removes an exact legacy launch without a saved hash", async () => {
+    const { ctx, json } = removalFixture();
+    ctx.manifest.mcpEntryOwners = {};
+    await removeMcpServer("testsrv", ctx);
+    expect(JSON.parse(configFiles[json]).mcpServers).not.toHaveProperty("testsrv");
   });
 
   it("protects a customized mcpm wrapper from preview and uninstall", async () => {
@@ -1464,7 +1498,10 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     const grants = JSON.stringify({ permissions: { allow: ["mcp__testsrv__*"] } });
     configFiles[settings] = grants;
     if (kind === "edited") configFiles[json] = configFiles[json].replace("server.js", "mine.js");
-    else delete ctx.manifest.mcpEntryOwners!["claude-code/testsrv"];
+    else {
+      delete ctx.manifest.mcpEntryOwners!["claude-code/testsrv"];
+      configFiles[json] = configFiles[json].replace('"command"', '"timeout":9,"command"');
+    }
     const before = configFiles[json];
     const warn = vi.spyOn(ctx.logger, "warn");
     await removeMcpServer("testsrv", ctx);
@@ -2398,8 +2435,8 @@ describe("syncWithAdapter — partial failures", () => {
   });
 });
 
-describe("syncWithAdapter — prune deletes entries before write", () => {
-  it("removes pruned server keys from entries map when not dry run", () => {
+describe("syncWithAdapter — prune checks ownership", () => {
+  it("keeps a stale name without an entry hash or a current definition", () => {
     class CapturePrune extends JsonAdapter {
       lastWritten: Record<string, Record<string, unknown>> | undefined;
       override readEntries(): Record<string, Record<string, unknown>> {
@@ -2416,9 +2453,8 @@ describe("syncWithAdapter — prune deletes entries before write", () => {
       prune: true,
       managedNames: new Set(["stale"]),
     });
-    expect(result.pruned).toBe(1);
-    expect(adapter.lastWritten).toBeDefined();
-    expect(adapter.lastWritten).not.toHaveProperty("stale");
+    expect(result.pruned).toBe(0);
+    expect(adapter.lastWritten).toBeUndefined();
   });
 });
 

@@ -3,18 +3,19 @@ import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
 import { AgentBrewError, errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
-import { buildMcpmClientList, MCP_INTERSECTION_AGENTS } from "../core/mcp-agent-map.js";
+import { buildMcpmClientList } from "../core/mcp-agent-map.js";
 import { loadManifest, type Manifest, saveManifest } from "../manifest.js";
 import { getAdapter } from "../mcp/adapters.js";
 import { mcpSetupRoute } from "../mcp/direct-setup.js";
+import { MCPM_PREFIX } from "../mcp/mcpm-hygiene.js";
 import { isManagedMemoryServer } from "../memory/enable.js";
 import { requireState, saveState } from "../state.js";
 import type { AgentConfig, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 import { delegateMcpUninstall, isMcpmAvailable } from "./mcp-delegate.js";
-import { isOwnDirectEntry } from "./mcp-handover.js";
-import { createMcpOwnership, entryRecord, mayRemoveMcpEntry } from "./mcp-ownership.js";
+import { mayRemoveMcpEntry } from "./mcp-ownership.js";
 import {
+  getMcpmIntersectionAgents,
   getMcpTargetAgents,
   getNativeHttpTargetAgents,
   requiresNativeHttpTransport,
@@ -128,54 +129,24 @@ export async function addMcpServer(
   if (options?.reportSuccess !== false) log.success("✓", `MCP server '${name}' registered.`);
 }
 
-/**
- * Bridge `agentbrew remove <name>` to mcpm for {@link MCP_INTERSECTION_AGENTS}.
- *
- * Slice 1 of `bridge-mcp-sync-to-mcpm-for-intersection`. After slice 4a
- * of `delegate-mcp-to-mcpm`, `getMcpTargetAgents` filters out
- * {@link MCP_INTERSECTION_AGENTS} clients from native
- * sync — `pruneRemovedServer` handles native entries. This
- * helper closes that gap by running `mcpm client edit <client>
- * --remove-server <name>` per intersection client and `mcpm uninstall
- * <name> --force` for global cleanup. Symmetric mirror of the install
- * bridge in `installMcpServer` (PR #857).
- *
- * Failures are non-fatal — agentbrew state mutation already succeeded;
- * mcpm-side errors (missing binary, server-not-found, partial client
- * failures) fall through to a soft skip. The caller's
- * `pruneRemovedServer` still handles carve-out clients (
- * overlay-desktop, copilot, opencode, kiro, amp).
- */
-function bridgeRemoveToMcpm(
-  agents: AgentConfig[],
-  serverName: string,
-  { manifest, log, dryRun }: RemovalOptions,
-): void {
-  const detectedAgents = agents.filter((a) => a.detected).map((a) => a.name);
-  if (detectedAgents.length === 0) return;
-
-  const { clients } = buildMcpmClientList(detectedAgents);
-  if (clients.length === 0) return;
-  // Uninstall affects every client. Inspect their native files before even the first client edit.
-  const targets = getMcpTargetAgents(agents, { mcpmAvailable: false });
-  const ownership = createMcpOwnership(manifest, targets, { managed: new Set([serverName]), persist: false });
-  if (!ownership.mayUninstall(serverName)) {
-    for (const line of ownership.keptLines()) log.warn(line);
-    return;
-  }
+/** Retire each wrapper independently. A kept or unreadable client still needs the definition. */
+function bridgeRemoveToMcpm(agents: AgentConfig[], name: string, options: RemovalOptions): string[] {
+  const { log, dryRun, mcpmAvailable } = options;
+  const detected = agents.filter((a) => a.detected).map((a) => a.name);
+  const { clients } = buildMcpmClientList(detected);
+  if (!clients.length) return [];
+  const targets = getMcpmIntersectionAgents(agents);
+  const wrapper = `${MCPM_PREFIX}${name}`;
+  const result = pruneOwnEntries(wrapper, targets, options);
+  if (result.kept || !mcpmAvailable) return result.deleted;
   if (dryRun) {
-    log.log(`  mcpm would remove '${serverName}' from: ${clients.join(", ")}.`);
-    return;
+    log.log(`  mcpm would remove '${name}' from: ${clients.join(", ")}.`);
+  } else {
+    const retired = delegateMcpUninstall({ serverName: name, agents: detected, registryOnly: true });
+    if (retired.ok) log.log(log.dim(`  Removed '${name}' from the mcpm registry.`));
+    else log.warn(`  Could not remove '${name}' from the mcpm registry.`);
   }
-
-  const result = delegateMcpUninstall({ serverName, agents: detectedAgents });
-  if (result.ok && result.perClient.length > 0) {
-    const clientNames = result.perClient
-      .filter((r) => r.ok)
-      .map((r) => r.client)
-      .join(", ");
-    if (clientNames) log.log(log.dim(`  Removed mcpm client configs from: ${clientNames}.`));
-  }
+  return result.deleted;
 }
 
 function validateRemovalConfigs(agents: AgentConfig[], log: Logger): AgentConfig[] {
@@ -254,67 +225,59 @@ interface RemovalOptions {
 
 /** Return the ownership keys of entries actually deleted. */
 function pruneRemovedServer(server: McpServer, agents: AgentConfig[], options: RemovalOptions): string[] {
-  const { mcpmAvailable, manifest } = options;
-  if (mcpmAvailable) bridgeRemoveToMcpm(agents, server.name, options);
-  const mcpAgents = getMcpTargetAgents(agents, { mcpmAvailable });
-  if (mcpmAvailable && isManagedMemoryServer(server)) {
-    mcpAgents.push(...getNativeHttpTargetAgents(agents).filter((agent) => agent.name === "codex"));
-  }
-  const direct = mcpSetupRoute(server) === "direct";
-  const nativeHttp = mcpmAvailable && requiresNativeHttpTransport(server);
-  const shared = direct || nativeHttp ? getNativeHttpTargetAgents(agents) : [];
-  const inShared = (agent: AgentConfig) => shared.some((other) => other.name === agent.name);
-  const inFirstPass = (agent: AgentConfig) => mcpAgents.some((other) => other.name === agent.name);
-  // Without mcpm, the first pass also holds intersection clients that load no remote entry.
-  const guarded = direct
-    ? [...shared, ...mcpAgents.filter((a) => MCP_INTERSECTION_AGENTS.has(a.name) && !inShared(a))]
-    : shared.filter((a) => !inFirstPass(a));
-  const native = mcpAgents.filter((a) => !guarded.some((b) => b.name === a.name));
-  return pruneOwnEntries(server, [...native, ...guarded], options, (agent, entry) => {
-    if (!guarded.includes(agent)) return false;
-    return direct ? isOwnDirectEntry(agent, server, entry, manifest.directMcpLaunches ?? {}) : entry.url === server.url;
-  });
-}
-
-/** The preview and the locked write use the same decision for the same app. */
-function pruneOwnEntries(
-  server: McpServer,
-  agents: AgentConfig[],
-  { log, dryRun, manifest }: RemovalOptions,
-  legacy: (agent: AgentConfig, entry: Record<string, unknown>) => boolean,
-): string[] {
-  const deleted: string[] = [];
-  const kept = dryRun ? "would keep" : "kept";
-  for (const agent of agents) {
-    if (!agent.mcpConfig) continue;
-    try {
-      const adapter = getAdapter(agent);
-      const path = expandHome(agent.mcpConfig);
-      const key = agent.mcpKey ?? "mcpServers";
-      const entry = adapter.readEntries(path, key, true)[server.name];
-      const record = `${agent.name}/${server.name}`;
-      const mayRemove = (current: Record<string, unknown>) =>
-        mayRemoveMcpEntry(
-          manifest,
-          record,
-          current,
-          () => entryRecord(current) === entryRecord(entry) && legacy(agent, current),
-        );
-      if (!entry) {
-        log.log(log.dim(`  - ${agent.name} — not present`));
-      } else if (dryRun && mayRemove(entry)) {
-        log.log(`  ${agent.name} — would remove '${server.name}'`);
-      } else if (!dryRun && mayRemove(entry) && adapter.removeServer(path, server.name, key, mayRemove)) {
-        log.success("✓", `  ${agent.name} — removed`);
-        deleted.push(record);
-      } else {
-        log.warn(`  ${agent.name} — ${kept} '${server.name}': it is your own entry.`);
-      }
-    } catch (err) {
-      log.log(`  ${log.red("✗")} ${agent.name} — ${log.red(errorMessage(err))}`);
+  const { mcpmAvailable } = options;
+  const wrappers = bridgeRemoveToMcpm(agents, server.name, options);
+  const targets = getMcpTargetAgents(agents, { mcpmAvailable });
+  if (mcpmAvailable) {
+    const direct = mcpSetupRoute(server) === "direct";
+    const http = requiresNativeHttpTransport(server);
+    for (const agent of getNativeHttpTargetAgents(agents)) {
+      if (direct || http || (isManagedMemoryServer(server) && agent.name === "codex")) targets.push(agent);
     }
   }
-  return deleted;
+  const native = pruneOwnEntries(server.name, targets, options, (agent) =>
+    getAdapter(agent).toEntry(server, agent.name),
+  );
+  return [...wrappers, ...native.deleted];
+}
+
+function pruneOwnEntries(
+  name: string,
+  agents: AgentConfig[],
+  { log, dryRun, manifest }: RemovalOptions,
+  expected?: (agent: AgentConfig) => Record<string, unknown>,
+): { deleted: string[]; kept: boolean } {
+  const deleted: string[] = [];
+  let kept = false;
+  const message = dryRun ? "would keep" : "kept";
+  for (const agent of agents) {
+    if (!agent.mcpConfig) continue;
+    const path = expandHome(agent.mcpConfig);
+    try {
+      const adapter = getAdapter(agent);
+      const key = agent.mcpKey ?? "mcpServers";
+      const entries = adapter.readEntries(path, key, true);
+      if (!Object.hasOwn(entries, name)) continue;
+      const record = `${agent.name}/${name}`;
+      const approve = (current: Record<string, unknown>) =>
+        mayRemoveMcpEntry(manifest, agent.name, name, current, expected?.bind(null, agent));
+      const removed = dryRun ? approve(entries[name]) : adapter.removeServer(path, name, key, approve);
+      if (!removed) {
+        kept = true;
+        log.warn(
+          `  ${agent.name} — ${message} '${name}'. To remove it yourself, delete '${name}' from ${key} in ${path}.`,
+        );
+        continue;
+      }
+      deleted.push(record);
+      if (dryRun) log.log(`  ${agent.name} — would remove '${name}'`);
+      else log.success("✓", `  ${agent.name} — removed '${name}'`);
+    } catch (err) {
+      kept = true;
+      log.warn(`  ${agent.name} — kept '${name}' in ${path}: ${errorMessage(err)}`);
+    }
+  }
+  return { deleted, kept };
 }
 
 function retireEntryRecords(manifest: Manifest, keys: string[]): boolean {

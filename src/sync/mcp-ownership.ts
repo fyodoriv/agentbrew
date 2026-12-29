@@ -32,22 +32,18 @@ export interface McpOwnership {
   /** Notes an update left out, with the entry agentbrew would have written. */
   keep(target: string, name: string, wanted?: Entry): void;
   /** True when agentbrew may remove the entry. A refusal of a managed name is reported. */
-  mayRemove(target: string, name: string, entry?: unknown): boolean;
-  /** False when some app holds a changed `mcpm_<name>` wrapper, which an uninstall would remove. */
-  mayUninstall(name: string): boolean;
+  mayRemove(target: string, name: string, entry: unknown, expected?: Entry): boolean;
+  /** Remove each owned wrapper and allow registry cleanup only when none was kept. */
+  pruneWrappers(name: string): boolean;
   /** Saves the hashes of the files as this run leaves them. */
   commit(): void;
   keptLines(): string[];
 }
 
 /** The exact shape `mcpm client edit --add-server` writes. */
-export function isOwnWrapper(entry: Entry, name: string): boolean {
-  return Object.entries(entry).every(([key, value]) => {
-    if (key === "command") return value === "mcpm";
-    if (key === "args") return JSON.stringify(value) === JSON.stringify(["run", name]);
-    if (key === "type") return value === "stdio";
-    return key === "env" && Object.keys(value ?? {}).length === 0;
-  });
+function wrapperEntry(agent: string, name: string): Entry {
+  const args = ["run", name];
+  return agent === "goose" ? { type: "stdio", cmd: "mcpm", args } : { command: "mcpm", args };
 }
 
 /** What an entry runs, whatever the placeholder spelling. */
@@ -81,7 +77,7 @@ function readEntriesOf(target: Target): Record<string, Entry> | undefined {
   const path = expandHome(target.mcpConfig);
   if (!existsSync(path)) return {};
   try {
-    return getAdapter(target).readEntries(path, target.mcpKey ?? "mcpServers");
+    return getAdapter(target).readEntries(path, target.mcpKey ?? "mcpServers", true);
   } catch (error) {
     logSkipped(`sync/mcp-ownership/read(${target.name})`, error);
     return undefined;
@@ -93,19 +89,19 @@ export function entryRecord(entry: Entry): string {
   return contentHash(spelled(entry));
 }
 
-/** Check the supplied version, never a cached claim. Legacy evidence applies only without a full record. */
-export function mayRemoveMcpEntry(manifest: Manifest, key: string, entry: Entry, fallback: () => boolean): boolean {
-  const record = manifest.mcpEntryOwners?.[key];
-  return record === undefined ? fallback() : record === entryRecord(entry);
-}
-
-function proves(manifest: Manifest, key: string, entry: Entry): boolean {
-  return mayRemoveMcpEntry(
-    manifest,
-    key,
-    entry,
-    () => manifest.directMcpLaunches?.[key] === contentHash(launchOf(entry)),
-  );
+/** Use only the version supplied by the writer. Without a hash, require the complete current shape. */
+export function mayRemoveMcpEntry(
+  manifest: Manifest,
+  target: string,
+  name: string,
+  entry: unknown,
+  expected?: Entry | (() => Entry),
+): boolean {
+  if (!isRecord(entry)) return false;
+  const record = manifest.mcpEntryOwners?.[`${target}/${name}`];
+  if (record !== undefined) return record === entryRecord(entry);
+  if (expected !== undefined) return isDeepStrictEqual(entry, typeof expected === "function" ? expected() : expected);
+  return name.startsWith(MCPM_PREFIX) && isDeepStrictEqual(entry, wrapperEntry(target, name.slice(MCPM_PREFIX.length)));
 }
 
 /** An app with no record is not read: nothing in it can be proven. */
@@ -114,9 +110,12 @@ function hasRecords(records: Record<string, string> | undefined, target: Target)
 }
 
 function provenNames(target: Target, manifest: Manifest): Set<string> {
-  if (!hasRecords(manifest.mcpEntryOwners, target) && !hasRecords(manifest.directMcpLaunches, target)) return new Set();
+  if (!hasRecords(manifest.mcpEntryOwners, target)) return new Set();
   const entries = Object.entries(readEntriesOf(target) ?? {});
-  const proven = entries.filter(([name, entry]) => proves(manifest, `${target.name}/${name}`, entry));
+  const proven = entries.filter(([name, entry]) => {
+    const key = `${target.name}/${name}`;
+    return manifest.mcpEntryOwners?.[key] !== undefined && mayRemoveMcpEntry(manifest, target.name, name, entry);
+  });
   return new Set(proven.map(([name]) => name));
 }
 
@@ -142,10 +141,13 @@ export function createMcpOwnership(
   { managed, persist }: { managed: ReadonlySet<string>; persist: boolean },
 ): McpOwnership {
   const ours = new Map(targets.map((target) => [target.name, provenNames(target, manifest)]));
+  // Later sweeps in this sync must not adopt a version the writer refused to delete.
+  const refused = new Set<string>();
   /** Server name to app to the entry agentbrew wanted there. */
   const kept = new Map<string, Map<string, Entry | undefined>>();
   const owns = (target: string, name: string): boolean => ours.get(target)?.has(name) ?? false;
   const claim = (target: string, name: string): void => {
+    if (refused.has(`${target}/${name}`)) return;
     ours.set(target, (ours.get(target) ?? new Set()).add(name));
   };
   const keep = (target: string, name: string, wanted?: Entry): void => {
@@ -159,21 +161,21 @@ export function createMcpOwnership(
     const entries = readEntriesOf(target) ?? {};
     for (const [name, apps] of kept) {
       const wanted = apps.get(target.name);
+      if (refused.has(`${target.name}/${name}`)) continue;
       if (!wanted || !entries[name] || !holdsOnly(entries[name], wanted)) continue;
       claim(target.name, name);
       apps.delete(target.name);
     }
   };
 
-  const mayRemove = (target: string, name: string, entry?: unknown): boolean => {
+  const mayRemove = (target: string, name: string, entry: unknown, expected?: Entry): boolean => {
     const wrapped = name.startsWith(MCPM_PREFIX) ? name.slice(MCPM_PREFIX.length) : undefined;
-    // A cleanup sweep also visits apps outside `targets`, so it passes the entry to check.
-    const proven = () => owns(target, name) || (isRecord(entry) && proves(manifest, `${target}/${name}`, entry));
-    const allowed =
-      wrapped && isRecord(entry)
-        ? mayRemoveMcpEntry(manifest, `${target}/${name}`, entry, () => isOwnWrapper(entry, wrapped))
-        : proven();
-    if (!allowed && managed.has(wrapped ?? name)) keep(target, name);
+    const allowed = mayRemoveMcpEntry(manifest, target, name, entry, expected);
+    if (!allowed) {
+      refused.add(`${target}/${name}`);
+      ours.get(target)?.delete(name);
+      if (managed.has(wrapped ?? name)) keep(target, name);
+    }
     return allowed;
   };
 
@@ -183,14 +185,25 @@ export function createMcpOwnership(
     claim,
     keep,
     mayRemove,
-    mayUninstall(name) {
+    pruneWrappers(name) {
       const wrapper = `${MCPM_PREFIX}${name}`;
-      return targets
-        .map((target) => {
-          const entry = readEntriesOf(target)?.[wrapper];
-          return !entry || mayRemove(target.name, wrapper, entry);
-        })
-        .every(Boolean);
+      const prune = (target: Target): boolean => {
+        if (!target.mcpConfig) return true;
+        const path = expandHome(target.mcpConfig);
+        const key = target.mcpKey ?? "mcpServers";
+        const approve = (current: Entry) => mayRemove(target.name, wrapper, current);
+        try {
+          const adapter = getAdapter(target);
+          const entries = adapter.readEntries(path, key, true);
+          if (!Object.hasOwn(entries, wrapper)) return true;
+          return persist ? adapter.removeServer(path, wrapper, key, approve) : approve(entries[wrapper]);
+        } catch (error) {
+          logSkipped(`sync/mcp-ownership/prune(${target.name})`, error);
+          keep(`${target.name} (${path})`, wrapper);
+          return false;
+        }
+      };
+      return targets.map(prune).every(Boolean);
     },
     commit() {
       const records = { ...manifest.mcpEntryOwners };
@@ -204,10 +217,12 @@ export function createMcpOwnership(
     keptLines: () =>
       [...kept]
         .filter(([, apps]) => apps.size > 0)
-        .map(
-          ([name, apps]) =>
-            `  MCP "${name}": kept your own entry in ${[...apps.keys()].join(", ")}. To give the name to agentbrew, rename or delete "${name}" there, then run agentbrew sync.`,
-        ),
+        .map(([name, apps]) => {
+          const next = [...apps.values()].some(Boolean)
+            ? `To give the name to agentbrew, rename or delete "${name}" there, then run agentbrew sync.`
+            : `To remove it yourself, delete "${name}" in that app's MCP settings.`;
+          return `  MCP "${name}": kept your own entry in ${[...apps.keys()].join(", ")}. ${next}`;
+        }),
   };
 }
 

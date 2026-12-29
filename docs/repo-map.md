@@ -100,10 +100,12 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       for Claude Code. Pruning uses managedMcpServers
                                                                       from the manifest to preserve untracked grants.
                                                                       Removal checks the server and wrapper grants separately.
-                                                                      mcp-sync-commands.ts uses mayUninstall before mcpm.
-                                                                      Preview and locked JSON and TOML writes share the
-                                                                      mcp-ownership.ts decision. A saved app entry hash
-                                                                      takes precedence over launch and URL checks.
+                                                                      Remove, sync prune and handover use mayRemoveMcpEntry
+                                                                      in mcp-ownership.ts under the JSON, TOML or Goose YAML
+                                                                      writer lock. The current entry must match its saved hash
+                                                                      or, without a hash, the complete expected entry.
+                                                                      Each app keeps its own edits. A kept wrapper or an
+                                                                      unreadable file blocks mcpm registry cleanup.
                                                                       Post-sync endpoint and mcpm cleanup also use
                                                                       managedMcpServers and honor `--no-prune`.
 Agentfile rules                  →  agentfile-apply.ts           →  Merge and cleanup use the same whole-rule check in

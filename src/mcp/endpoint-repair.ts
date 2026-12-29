@@ -3,7 +3,7 @@ import { basename, isAbsolute } from "node:path";
 import { logSkipped } from "../core/logger.js";
 import { AGENT_DEFINITIONS, type AgentConfig } from "../types.js";
 import { expandHome } from "../utils.js";
-import { readMcpJsonStrict, reportMcpConfigReadFailure, writeMcpJson } from "./mcp.js";
+import { readMcpJsonStrict, reportMcpConfigReadFailure, withMcpPruneLock, writeMcpJson } from "./mcp.js";
 
 /**
  * Why this exists
@@ -351,15 +351,17 @@ export function sweepMcpEndpointRepairs(options: EndpointRepairSweepOptions = {}
     if (agent.mcpFormat && agent.mcpFormat !== "json") continue;
     if (detectedNames && !detectedNames.has(agent.name)) continue;
     const path = expandHome(agent.mcpConfig);
-    const { fixedCount, findings } = repairOneMcpConfig(path, agent.mcpKey ?? "mcpServers", {
-      dryRun,
-      prune,
-      managedEntryKeys,
-      mayRemove: removalGate(agent.name, options.mayRemove),
-      stateServerNames,
-      quarantinedEntryKeys,
-      caBundlePath,
-    });
+    const repair = () =>
+      repairOneMcpConfig(path, agent.mcpKey ?? "mcpServers", {
+        dryRun,
+        prune,
+        managedEntryKeys,
+        mayRemove: removalGate(agent.name, options.mayRemove),
+        stateServerNames,
+        quarantinedEntryKeys,
+        caBundlePath,
+      });
+    const { fixedCount, findings } = withMcpPruneLock(path, options, repair);
     if (findings.length === 0) continue;
     results.push({ path, agentName: agent.name, fixedCount, findings });
   }

@@ -151,8 +151,9 @@ agentbrew remove <server>
 
 The top-level command auto-detects type. Preview the native entries first.
 Report which apps keep a personal entry and which lose the managed copy.
-For mcpm clients, agentbrew runs `mcpm client edit` with `--remove-server`
-for each client, then `mcpm uninstall` to clear the registration.
+Agentbrew checks each wrapper under the file lock. It removes an unchanged
+copy in each app. A changed wrapper or an unreadable file blocks
+`mcpm uninstall` so the other app can still use its registration.
 
 ## Rules
 

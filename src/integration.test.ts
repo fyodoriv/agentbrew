@@ -3535,3 +3535,23 @@ it("old update prunes only unchanged deployed commands on pull", async () => {
     log.reset();
   }
 });
+
+it("old update reports a refused canonical instruction merge in compact sync", async () => {
+  process.env.AGENTBREW_DIR = scratchRepoRoot();
+  saveState(makeState());
+  const file = join(TEST_HOME, ".config", "agentbrew", "AGENTS.md");
+  const original = "<!-- agentbrew:instructions:start -->\n# local edit\n";
+  writeFileSync(file, original);
+  const modules = buildSyncModules({ compact: true }).filter(({ name }) => name === "instructions");
+  const log = captureLog();
+  try {
+    await runSyncParallel(modules, { compact: true, syncModules: ["instructions"] });
+    expect(readFileSync(file, "utf-8")).toBe(original);
+    expect(process.exitCode).toBe(1);
+    expect(log.calls()).toMatch(/AGENTS\.md:1:.*instructions:end.*File unchanged/);
+    expect(log.calls()).not.toContain("✓ Synced");
+  } finally {
+    log.reset();
+    process.exitCode = undefined;
+  }
+});

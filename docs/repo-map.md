@@ -41,15 +41,23 @@ agentbrew/
 It calls `src/sync-snapshot.ts` before applying the Agentfile so a failed merge
 keeps the previous rollback point. It passes `snapshotHandled` to the runner or pull so the
 same sync cannot replace its rollback point. Direct calls to the runner
-or update take their own snapshot. If saving it fails, sync stops before deployment.
+or update take their own snapshot.
+
+The global Agentfile still controls `skillsOff` and declared MCP servers
+under `--no-prune`. The runner disables removal of dropped entries separately.
+
+If saving the pre-sync snapshot fails, sync stops before deployment.
 A preview or a first install with no existing configs needs no snapshot.
 
 Agent and Codex command skill pruning requires a readable file that matches
 the deployed hash. A read error stops that prune and names the file. Normal
 updates can still refresh an unreadable file that agentbrew owns.
 
-The global Agentfile still controls `skillsOff` and declared MCP servers
-under `--no-prune`. The runner disables removal of dropped entries separately.
+Pull passes the prune policy to command sync. Both the mirror and the deployed
+copy must match their own recorded hash before removal.
+
+The sync runner reports refused instruction merges with the file and line.
+A failed module sets a nonzero exit status and suppresses the success summary.
 
 When [local delivery history](observability.md#local-delivery-history) is enabled,
 `src/sync-runner.ts` and `src/update.ts` share the rule, hook and skill
@@ -61,8 +69,6 @@ to the private history. `src/measure/delivery-pr.ts` imports merged PR facts.
 `agentbrew sync --dry-run` previews each module without creating files or
 folders. Command discovery skips a missing canonical folder and reads the
 other sources. Only a real sync refreshes the canonical command mirrors.
-Pull passes the prune policy to command sync. Both the mirror and the deployed
-copy must match their own recorded hash before removal.
 
 A module's fetched-source memo is not a new explicit pull result. Test both
   deployed cache bytes and recorded checkout SHA after an earlier same-process

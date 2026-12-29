@@ -113,6 +113,7 @@ interface InstructionsSyncResult {
 interface SyncResultItem {
   name: string;
   changed: boolean;
+  kept?: string;
   error?: string;
 }
 
@@ -223,7 +224,7 @@ function ensureInstructionsSymlink(
       return {
         name: agent.name,
         changed: false,
-        error: "Existing instructions kept. Link adoption requires an unused file path.",
+        kept: "Existing instructions kept. Link adoption requires an unused file path.",
       };
     }
 
@@ -287,6 +288,10 @@ function logSyncResult(
   log: Logger,
   options: ReportOptions,
 ): { countDelta: number; errorDelta: number } {
+  if (result.kept) {
+    if (!options.quiet) log.log(`  - ${result.name} — ${result.kept}`);
+    return { countDelta: 0, errorDelta: 0 };
+  }
   if (result.error) {
     if (!options.quiet) log.log(`  ${log.red("✗")} ${result.name} — ${log.red(result.error)}`);
     return { countDelta: 0, errorDelta: 1 };
@@ -351,7 +356,7 @@ function syncAndReportHelperScripts(
   manifest: Manifest,
   log: Logger,
   options: HelperScriptReportOptions,
-): { summaryParts: string[]; errors: number } {
+): { summaryParts: string[]; errors: string[] } {
   const projectRoot = resolveProjectRoot();
   const results = syncHelperScripts({ projectRoot, manifest, dryRun: options.dryRun });
   results.push(...syncOpenCodePlugin(projectRoot, manifest, options.dryRun));
@@ -362,7 +367,7 @@ function syncAndReportHelperScripts(
   const written = results.filter((r) => !r.error && (r.action === "installed" || r.action === "updated")).length;
   return {
     summaryParts: results.length > 0 ? [`${written} helper script(s)`] : [],
-    errors: results.filter((r) => r.error).length,
+    errors: results.flatMap((r) => (r.error ? [`scripts/${r.name}: ${r.error}`] : [])),
   };
 }
 
@@ -481,11 +486,22 @@ export async function syncInstructions(options?: SyncOptions, ctx?: Partial<Cont
 
   if (!sharedManifest && !dryRun) saveManifest(manifest);
 
+  const failures = [...scriptReport.errors];
+  if (contextReport.errors) {
+    const names = contextResults.filter((r) => r.error).map((r) => r.name);
+    failures.push(`Could not update generated instructions for ${names.join(", ")}. Restore write access to context`);
+  }
+  failures.push(
+    ...agentResults.flatMap((item) =>
+      item.error ? [`Could not update instructions for ${item.name}: ${item.error}`] : [],
+    ),
+  );
+  if (failures.length)
+    throw new Error(`${failures.join(". ")}. Check file access and rerun agentbrew sync --only instructions.`);
+
   if (!quiet) {
-    const totalErrors = agentReport.errors + contextReport.errors + scriptReport.errors;
     const parts = [`${agentReport.count} agent(s)`, `${contextReport.count} context file(s)`];
     parts.push(...scriptReport.summaryParts);
-    if (totalErrors > 0) parts.push(log.red(`${totalErrors} failed`));
     const verb = dryRun ? "Would update" : "Updated";
     log.log(`\n${log.green("✓")} ${verb} ${parts.join(", ")}\n`);
 

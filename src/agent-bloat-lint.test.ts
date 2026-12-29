@@ -209,7 +209,8 @@ describe("collectAgentBloatFindings", () => {
       (f) => f.ruleId === BLOAT_RULE.SKILL_BASELINE_GROWTH && f.severity === "error",
     );
     expect(growthErrors).toEqual([]);
-    expect(summarizeAgentBloat(findings).errors).toBe(0);
+    const errors = findings.filter((finding) => finding.severity === "error");
+    expect(summarizeAgentBloat(findings).errors, errors.map((f) => `${f.path}: ${f.message}`).join("\n")).toBe(0);
   });
 
   it("relaxes baseline growth only for the skill an open trim task names", () => {

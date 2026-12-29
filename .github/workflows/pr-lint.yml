@@ -59,6 +59,9 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Check document and skill budgets and volatile counts
+        run: npx vitest run src/agent-bloat-lint.test.ts src/docs/volatile-count-claims.test.ts
+
       - name: Reproduce review findings
         run: npx vitest run src/docs/ci-workflows.test.ts src/report.test.ts src/agent-board-trial.test.ts -t "runs text guards|install a missing gh|damaged trial record in board status"
 

@@ -45,6 +45,38 @@ function getExportStatement(varName: string, value: string): string {
   return `export ${varName}="${safe}"`;
 }
 
+/** One piece of a shell word: a quoted string, a substitution, an escape or plain text. */
+const SHELL_PIECE = String.raw`(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\$\([^()]*\)|\x60[^\x60]*\x60|\\[\s\S]|[^\s"'\x60\\;&|<>()])`;
+/** An sh assignment takes one word. */
+const SH_VALUE = `${SHELL_PIECE}*`;
+/** A fish \`set\` takes every word up to a separator or a comment, also \`(command)\`. */
+const FISH_PIECE = `(?:${SHELL_PIECE}|\\([^()]*\\))`;
+const FISH_VALUE = `[ \t]*${FISH_PIECE}*(?:[ \t]+(?!#)${FISH_PIECE}+)*`;
+
+/**
+ * Replace the assignment of one variable and keep the rest of its line.
+ * Returns undefined when no line sets it, and null when the end of the old
+ * value is not clear: a guess there would delete the owner's text.
+ */
+function replaceAssignment(
+  content: string,
+  varName: string,
+  exportLine: string,
+): { updated: string; keptRest: boolean } | null | undefined {
+  const escapedName = escapeRegExp(varName);
+  const match = new RegExp(`^(?:export ${escapedName}=|set -gx ${escapedName} )`, "m").exec(content);
+  if (!match) return undefined;
+  const value = new RegExp(match[0].startsWith("set") ? FISH_VALUE : SH_VALUE, "y");
+  value.lastIndex = match.index + match[0].length;
+  value.exec(content);
+  const rest = content.slice(value.lastIndex);
+  if (rest !== "" && !/^[\s;&|]/.test(rest)) return null;
+  return {
+    updated: content.slice(0, match.index) + exportLine + rest,
+    keptRest: /^[ \t]*[^ \t\r\n]/.test(rest),
+  };
+}
+
 /**
  * Append or update a variable export in the user's shell config file. Returns
  * false when the write fails; the manual hint then names the key, never the value.
@@ -57,15 +89,15 @@ export function appendToShellConfig(varName: string, value: string): boolean {
     if (existsSync(configPath)) {
       const content = readFileSync(configPath, "utf-8");
       // Check if already exported — update in place
-      const escapedName = escapeRegExp(varName);
-      const exportPattern = new RegExp(`^(export ${escapedName}=|set -gx ${escapedName} )`, "m");
-      if (exportPattern.test(content)) {
-        // A function, so `$&` or `$1` in the value is not read as a replacement pattern.
-        const updated = content.replace(
-          new RegExp(`^(export ${escapedName}=.*|set -gx ${escapedName} .*)$`, "m"),
-          () => exportLine,
-        );
-        writeFileAtomicSync(configPath, updated);
+      const replaced = replaceAssignment(content, varName, exportLine);
+      if (replaced === null) {
+        console.warn(chalk.yellow(`\n  ⚠ ${varName} was not saved. ${configPath} is unchanged.`));
+        console.warn(chalk.dim(`    Cannot tell where its old value ends. Edit that line yourself.`));
+        return false;
+      }
+      if (replaced) {
+        writeFileAtomicSync(configPath, replaced.updated);
+        if (replaced.keptRest) console.log(chalk.dim(`  Updated ${varName}. Kept the rest of its line.`));
         return true;
       }
     }
@@ -143,6 +175,13 @@ async function collectEnvVarValues(
   return collected;
 }
 
+function saveVars(collected: Map<string, string>): void {
+  let saved = 0;
+  for (const [varName, value] of collected) if (appendToShellConfig(varName, value)) saved++;
+  if (saved > 0) console.log(chalk.dim(`    ✓ ${saved} var(s) saved to ${getShellConfigPath()}`));
+  if (saved < collected.size) process.exitCode = 1;
+}
+
 async function confirmAndApplyVars(serverName: string, collected: Map<string, string>): Promise<boolean> {
   // Phase 2: Confirm and apply all at once
   // Key names only: not even a masked preview of a value.
@@ -169,8 +208,7 @@ async function confirmAndApplyVars(serverName: string, collected: Map<string, st
   }
 
   if (shouldSave) {
-    for (const [varName, value] of collected) appendToShellConfig(varName, value);
-    console.log(chalk.dim(`    ✓ ${collected.size} var(s) saved to ${getShellConfigPath()}`));
+    saveVars(collected);
   } else {
     console.log(
       chalk.dim(`    ℹ Set for this session only. To keep them, add these lines to ${getShellConfigPath()}:`),

@@ -209,6 +209,34 @@ describe("appendToShellConfig", () => {
     expect(writtenContent).toBe('export K="ab\\$&cd"\n');
   });
 
+  function updateLine(content: string, value = "east"): { saved: boolean; written?: string } {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.mocked(existsSync).mockReturnValue(true);
+    vi.mocked(readFileSync).mockReturnValue(content);
+    vi.mocked(writeFileAtomicSync).mockReset();
+    const saved = appendToShellConfig("REGION", value);
+    return { saved, written: vi.mocked(writeFileAtomicSync).mock.calls[0]?.[1] as string | undefined };
+  }
+
+  it.each([
+    ["export REGION=west LANG=C\n", 'export REGION="east" LANG=C\n'],
+    ['export REGION="us west" # home\n', 'export REGION="east" # home\n'],
+    ["export REGION='west'; export LANG=C\n", 'export REGION="east"; export LANG=C\n'],
+    ["export REGION=$(pass show region) LANG=C\n", 'export REGION="east" LANG=C\n'],
+    ["export REGION=\nexport LANG=C\n", 'export REGION="east"\nexport LANG=C\n'],
+    ["set -gx REGION us west; set -gx LANG C\n", 'export REGION="east"; set -gx LANG C\n'],
+  ])("replaces one assignment and keeps the rest of %j (#3212)", (before, after) => {
+    vi.stubEnv("SHELL", "/bin/zsh");
+
+    expect(updateLine(before)).toEqual({ saved: true, written: after });
+    vi.unstubAllEnvs();
+  });
+
+  it("leaves a line alone when it cannot tell where the value ends (#3212)", () => {
+    expect(updateLine('export REGION="west LANG=C\n')).toEqual({ saved: false, written: undefined });
+  });
+
   it("appends to shell config on success", () => {
     vi.mocked(existsSync).mockReturnValue(false);
     vi.mocked(mkdirSync).mockReturnValue(undefined);

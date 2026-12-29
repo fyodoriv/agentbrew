@@ -217,6 +217,7 @@ export function collectMissingVars(servers: McpServerStatus[]): Map<string, stri
 /** Apply env vars from KEY=VAL pairs without prompting. Writes to shell config and process.env. */
 export function setupFromEnv(pairs: string[]): void {
   let applied = 0;
+  let failed = 0;
   // A bad entry is named by position: it may be a secret pasted without its key.
   for (const [index, pair] of pairs.entries()) {
     const eqIndex = pair.indexOf("=");
@@ -231,9 +232,11 @@ export function setupFromEnv(pairs: string[]): void {
       continue;
     }
     process.env[varName] = value;
-    appendToShellConfig(varName, value);
-    applied++;
+    if (appendToShellConfig(varName, value)) applied++;
+    else failed++;
   }
+  if (failed > 0) process.exitCode = 1;
+  if (applied === 0 && failed > 0) return;
   console.log(
     applied > 0
       ? `${ICON_SUCCESS} ${applied} var(s) saved to ${getShellConfigPath()}`

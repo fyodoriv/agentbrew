@@ -1289,6 +1289,19 @@ describe("setupFromEnv", () => {
     delete process.env.API_KEY;
   });
 
+  it("does not report a variable it could not save (#3212)", async () => {
+    const { setupFromEnv } = await import("./mcp-setup.js");
+    mockShellConfigFs({ exists: true, content: 'export API_KEY="open\n' });
+    vi.mocked(console.log).mockClear();
+
+    setupFromEnv(["API_KEY=sk_456"]);
+
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("saved"));
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+    delete process.env.API_KEY;
+  });
+
   it("skips invalid pairs without =", async () => {
     const { setupFromEnv } = await import("./mcp-setup.js");
     setupFromEnv(["INVALID_NO_EQUALS"]);

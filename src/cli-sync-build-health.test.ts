@@ -46,14 +46,14 @@ vi.mock("./update-skill-policy.js", () => ({
   resolveUpdatePolicyPath: vi.fn(() => undefined),
 }));
 vi.mock("./update.js", () => ({ update: vi.fn() }));
-vi.mock("./ops.js", () => ({ rollbackAgentConfigs: vi.fn(async () => true) }));
+vi.mock("./ops.js", () => ({ rollbackAgentConfigs: vi.fn(async () => true), snapshotAgentConfigs: vi.fn() }));
 
 import { checkForAutoUpgrade } from "./auto-upgrade.js";
 import { buildProgram } from "./cli.js";
 import { checkCliBuildDrift } from "./cli-build-health.js";
 import { recordEvent } from "./core/events.js";
 import { prepareWorkspaceAgentfile } from "./core/workspaces.js";
-import { rollbackAgentConfigs } from "./ops.js";
+import { rollbackAgentConfigs, snapshotAgentConfigs } from "./ops.js";
 import { emitClaudeNative } from "./plugins/claude-native.js";
 import { writeRedactPatterns } from "./plugins/leak-audit.js";
 import { clearRepairLog, touchLastSeen } from "./repair-log.js";
@@ -115,6 +115,8 @@ describe("native selection publication gate", () => {
 
     expect(vi.mocked(runSyncParallel).mock.calls[0]?.[0].map(({ name }) => name)).toEqual(modules);
     expect(writeRedactPatterns).toHaveBeenCalledTimes(dryRun ? 0 : 1);
+    expect(snapshotAgentConfigs).toHaveBeenCalledTimes(dryRun ? 0 : 1);
+    if (!dryRun) expect(snapshotAgentConfigs).toHaveBeenCalledBefore(writeRedactPatterns);
     expect(emitClaudeNative).toHaveBeenCalledTimes(publish ? 1 : 0);
     if (publish) {
       if (only) {

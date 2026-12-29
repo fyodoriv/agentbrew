@@ -99,6 +99,21 @@ afterAll(() => {
 });
 
 describe("sync --pull applies the global Agentfile before pulling", () => {
+  it("rolls back to the rules from before the global Agentfile changed them", async () => {
+    const config = join(home, ".config", "agentbrew");
+    const shared = join(config, "shared-rules.md");
+    const policy = join(config, "Agentfile.yaml");
+    writeFileSync(policy, yaml.dump({ rules: "First rule." }));
+    await runSync("--pull", "--only", "rules");
+    const original = readFileSync(shared, "utf8");
+    expect(original).toContain("First rule.");
+    writeFileSync(policy, yaml.dump({ rules: "Second rule." }));
+    await runSync("--pull", "--only", "rules");
+    expect(readFileSync(shared, "utf8")).toContain("Second rule.");
+    await runSync("--rollback");
+    expect(readFileSync(shared, "utf8")).toBe(original);
+  });
+
   it("rejects an empty pull selection before rewriting state or installing", async () => {
     const path = join(home, ".config", "agentbrew", "state.yaml");
     const before = readFileSync(path);

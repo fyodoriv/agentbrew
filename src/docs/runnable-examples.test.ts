@@ -350,6 +350,25 @@ describe("validateAgentbrewCommand", () => {
 });
 
 describe("README.md runnable examples", () => {
+  const readme = readFileSync(resolve(REPO_ROOT, "README.md"), "utf8");
+
+  it("uses a non-replacing team link and explains how to merge personal entries", () => {
+    const team = readme.split("## Share config across a team")[1]?.split("\n## ")[0];
+    expect(team).toMatch(/^ln -s .*team\/Agentfile\.yaml .*\/Agentfile\.yaml/m);
+    expect(team).toMatch(/merge .*personal/i);
+  });
+
+  it("explains how to stop an installed repair job", () => {
+    const firstRun = readme.split("**First run:**")[1]?.split("\n\n")[0];
+    expect(firstRun).toContain("agentbrew config set autoRepair off");
+    expect(firstRun).toContain("agentbrew auto-sync uninstall");
+  });
+
+  it.each(["agentbrew catalog --json", "agentbrew hook remove --shell"])("documents a valid %s", async (command) => {
+    expect(readme).toContain(command);
+    expect((await validateAgentbrewCommand(command.split(" "))).ok).toBe(true);
+  });
+
   // Walk the canonical user-facing entry point. Every `agentbrew ...` line
   // in a ```bash / ```sh / ```shell block must either parse cleanly through
   // commander or sit under a `<!-- runnable: false reason="..." -->`

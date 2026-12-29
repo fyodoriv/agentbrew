@@ -137,10 +137,12 @@ export function detectSecretsInServers(servers: McpServerLike[]): SecretFinding[
 }
 
 /** A name that marks the value beside it as a secret. */
-const SECRET_NAME =
-  /token|secret|passw(?:or)?d|pwd$|api[-_]?key|auth|credential|cookie|private[-_]?key|access[-_]?key|(?:^|[-_])(?:key|pat|sig)$/i;
+const COMMON_NAME =
+  /token|secret|passw(?:or)?d|pwd$|api[-_]?key|credential|cookie|private[-_]?key|access[-_]?key|(?:^|[-_])(?:key|pat|sig)$/i;
+const SECRET_NAME = new RegExp(`${COMMON_NAME.source}|auth`, "i");
 // Headers also accept "key" anywhere in the name, as in X-Key-Id.
-const HEADER_NAME = new RegExp(`${SECRET_NAME.source}|key`, "i");
+const HEADER_AUTH = /(?:^|[^a-z0-9])auth(?:$|[^a-z0-9])|authorization|authentication|authenticate|oauth/i;
+const HEADER_NAME = new RegExp(`${COMMON_NAME.source}|${HEADER_AUTH.source}|key`, "i");
 const HIDDEN = "***";
 
 /** A value that is only a `${NAME}` reference, with or without a scheme word. */

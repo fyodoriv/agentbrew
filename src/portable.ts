@@ -4,17 +4,19 @@ import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileSync } from "write-file-atomic";
 import {
+  addSourceToAgentfile,
   addToAgentfile,
   findAgentfilePath,
   getStateServers,
   getStateSources,
   globalAgentfileDir,
+  loadAgentfile,
+  removeFromAgentfile,
 } from "./agentfile.js";
-import { leaveOutSecretServers } from "./agentfile-mutate.js";
 import { assertAgentfileReadable } from "./agentfile-readable.js";
 import { errorMessage } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
-import { literalSecretFields, redactArgs } from "./core/secret-detector.js";
+import { detectSecretsInServers, literalSecretFields } from "./core/secret-detector.js";
 import { loadState, requireState, saveState } from "./state.js";
 import { getCommandsDir } from "./sync/command-sync.js";
 import { getSharedRulesPath } from "./sync/rules-sync.js";
@@ -61,8 +63,8 @@ function readSharedRulesForExport(): string | undefined {
   const sharedRulesPath = getSharedRulesPath();
   if (!existsSync(sharedRulesPath)) return undefined;
   try {
-    const content = readFileSync(sharedRulesPath, "utf-8").trim();
-    return content || undefined;
+    const content = readFileSync(sharedRulesPath, "utf-8");
+    return content.trim() ? content : undefined;
   } catch (e) {
     logSkipped("portable/readSharedRulesForExport", e);
     return undefined;
@@ -87,21 +89,54 @@ function readCommandsForExport(): Record<string, string> | undefined {
   return commands;
 }
 
+/** Check values even when the variable names describe limits or author metadata. */
+function serverHasSecret(server: McpServer): boolean {
+  const { env = {}, ...transport } = server;
+  if (literalSecretFields(transport).length || proseHasSecret(server.command ?? "")) return true;
+  return Object.entries(env).some(([key, value]) => {
+    const metadata =
+      /^(?:GIT_)?AUTHOR_(?:NAME|EMAIL|DATE)$/i.test(key) || (/_TOKENS$/i.test(key) && /^\d+$/.test(value));
+    return literalSecretFields({ name: server.name, env: { [metadata ? "value" : key]: value } }).length > 0;
+  });
+}
+
+/** In prose, inspect token shapes, URLs and assignments, not headings or labels. */
+function proseHasSecret(line: string): boolean {
+  const words = line.match(/(?:(?:Basic|Bearer)\s+)?[\w+/-]+=*/gi) ?? [];
+  if (detectSecretsInServers([{ name: "", args: words }]).length) return true;
+  const urls = line.match(/[a-z][\w+.-]*:\/\/[^\s"'`]+/gi) ?? [];
+  if (urls.some((url) => literalSecretFields({ name: "", url }).length)) return true;
+  for (const [, key, separator, value] of line.matchAll(
+    /\b([\w-]+)\s*([:=])\s*["']?((?:(?:Basic|Bearer|Token)\s+)?[^\s"'`]+)/gi,
+  )) {
+    if (separator === ":" && /^[a-z]{1,19}$/i.test(value)) continue;
+    if (
+      /^(?:[\w-]+[-_])?(?:api[-_]?key|token|password|secret|authorization)$/i.test(key) &&
+      literalSecretFields({ name: "", env: { [key]: value } }).length
+    )
+      return true;
+  }
+  return false;
+}
+
+function checkMarkdown(file: string, content: string): void {
+  const index = content.split(/\r?\n/).findIndex(proseHasSecret);
+  if (index >= 0) throw new Error(`Cannot export a literal secret in ${file}:${index + 1}.`);
+}
+
+function portablePath(path: string): string {
+  const home = expandHome("~");
+  return path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}
+
 /** Check before either serializer runs. Never quote suspect text in the error. */
 function checkExport(bundle: ExportBundle): void {
-  const text = [
-    ...bundle.sources.map((source) => source.url),
-    ...bundle.mcpServers.map((server) => server.command),
-    bundle.sharedRules,
-    ...Object.values(bundle.commands ?? {}),
-  ];
-  const hasSecret = text.some((value) =>
-    value?.split(/\r?\n/).some((line) => {
-      const trimmed = line.trim();
-      return redactArgs([trimmed])[0] !== trimmed;
-    }),
-  );
-  if (hasSecret || bundle.mcpServers.some((server) => literalSecretFields(server).length > 0)) {
+  if (bundle.sharedRules) checkMarkdown("shared-rules.md", bundle.sharedRules);
+  for (const [name, content] of Object.entries(bundle.commands ?? {})) checkMarkdown(`commands/${name}.md`, content);
+  if (
+    bundle.sources.some(({ url }) => literalSecretFields({ name: "", url }).length) ||
+    bundle.mcpServers.some(serverHasSecret)
+  ) {
     throw new Error(`Cannot export a literal secret. Replace credentials with \${NAME} references and retry.`);
   }
 }
@@ -125,14 +160,14 @@ export function buildExportBundle(): ExportBundle {
       headers: server.headers,
     })),
     sources: getStateSources(state).map((source) => ({
-      url: source.url,
+      url: source.type === "local" ? portablePath(source.url) : source.url,
       type: source.type,
       skillsInstalled: source.skillsInstalled,
     })),
   };
 
   if (state.skillSourceDirs?.length) {
-    bundle.skillSourceDirs = state.skillSourceDirs;
+    bundle.skillSourceDirs = state.skillSourceDirs.map((dir) => ({ ...dir, path: portablePath(dir.path) }));
   }
 
   bundle.sharedRules = readSharedRulesForExport();
@@ -361,6 +396,23 @@ export function applyBundle(state: AgentBrewState, bundle: ExportBundle, merge: 
   return result;
 }
 
+function updateAgentfile(directory: string, state: AgentBrewState, result: ImportResult, replace: boolean): void {
+  const added = new Set(result.mcpServersAdded);
+  for (const server of getStateServers(state)) {
+    if (!added.has(server.name)) continue;
+    if (serverHasSecret(server)) {
+      server.source = "discovered";
+      console.warn("A server with a literal secret stays in local state only.");
+    }
+    if (server.source !== "discovered") addToAgentfile(directory, server, { replace });
+    else if (replace) removeFromAgentfile(directory, server.name);
+  }
+  // Creating the first sources list would make sync prune unrelated local sources.
+  if (result.sourcesAdded.length && loadAgentfile(directory)?.sources) {
+    for (const url of result.sourcesAdded) addSourceToAgentfile(directory, url);
+  }
+}
+
 export async function importConfig(options: ImportOptions): Promise<void> {
   const bundle = parseBundle(options.file);
 
@@ -377,16 +429,10 @@ export async function importConfig(options: ImportOptions): Promise<void> {
   }
 
   const directory = globalAgentfileDir();
-  const updateManifest = bundle.mcpServers.length > 0 && findAgentfilePath(directory);
+  const updateManifest = (bundle.mcpServers.length || bundle.sources.length) && findAgentfilePath(directory);
   if (updateManifest) assertAgentfileReadable(directory);
   const result = applyBundle(state, bundle, options.merge ?? true);
-  if (updateManifest) {
-    // Auto-sync prunes unlisted servers. Keep credentials from older bundles out of the Agentfile.
-    const added = new Set(result.mcpServersAdded);
-    const servers = getStateServers(state).filter((server) => added.has(server.name) && server.source !== "discovered");
-    const { listed } = leaveOutSecretServers(state, servers);
-    for (const server of listed) addToAgentfile(directory, server, { replace: options.merge === false });
-  }
+  if (updateManifest) updateAgentfile(directory, state, result, options.merge === false);
   saveState(state);
 
   console.log(`${ICON_SUCCESS} Imported from: ${options.file}\n`);

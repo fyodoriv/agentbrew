@@ -22,6 +22,7 @@ vi.mock("./state.js", () => ({
 }));
 
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { sync as writeFileSync } from "write-file-atomic";
 import type { ExportBundle } from "./portable.js";
 import { applyBundle, buildExportBundle, exportConfig, importConfig, parseBundle } from "./portable.js";
@@ -590,6 +591,44 @@ describe("exportConfig", () => {
     expect(consoleSpy).not.toHaveBeenCalled();
   });
 
+  it("keeps ordinary Markdown headings and labels", () => {
+    const prose = "## Basic usage\nauthor: Jane\nKey: be concise\nSecrets: never commit them";
+    mockRequireState.mockReturnValue(makeState());
+    mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));
+    mockReadFileSync.mockReturnValue(prose);
+    expect(buildExportBundle().sharedRules).toBe(prose);
+  });
+
+  it("reports the original rule line for an embedded token without printing it", () => {
+    mockRequireState.mockReturnValue(makeState());
+    mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));
+    const token = `ghp_${"a".repeat(36)}`;
+    mockReadFileSync.mockReturnValue(`\n# Rule\nKeep ${token} out of logs.`);
+    expect(buildExportBundle).toThrow(/^Cannot export a literal secret in shared-rules\.md:3\.$/);
+  });
+
+  it("keeps token limits and author names but checks their values", () => {
+    const state = makeState();
+    const env = { MAX_TOKENS: "4096", GIT_AUTHOR_NAME: "Jane" };
+    state.mcpServers![0].env = env;
+    mockRequireState.mockReturnValue(state);
+    mockExistsSync.mockReturnValue(false);
+    expect(buildExportBundle().mcpServers[0].env).toEqual(env);
+    env.GIT_AUTHOR_NAME = `ghp_${"a".repeat(36)}`;
+    expect(buildExportBundle).toThrow("literal secret");
+  });
+
+  it("shortens local sources and directories under the current home", () => {
+    const state = makeState();
+    Object.assign(state.sources![0], { type: "local", url: `${homedir()}/demo` });
+    state.skillSourceDirs = [{ label: "demo", path: `${homedir()}/demo/skills` }];
+    mockRequireState.mockReturnValue(state);
+    mockExistsSync.mockReturnValue(false);
+    const bundle = buildExportBundle();
+    expect(bundle.sources[0].url).toBe("~/demo");
+    expect(bundle.skillSourceDirs?.[0].path).toBe("~/demo/skills");
+  });
+
   it("checks source URLs and command text before returning a bundle", () => {
     const state = makeState();
     mockRequireState.mockReturnValue(state);
@@ -601,7 +640,9 @@ describe("exportConfig", () => {
     mockExistsSync.mockImplementation((path) => String(path).includes("commands"));
     mockReaddirSync.mockReturnValue(["deploy.md"] as unknown as ReturnType<typeof readdirSync>);
     mockReadFileSync.mockReturnValue("# Deploy\nAPI_KEY=example-value");
-    expect(buildExportBundle).toThrow("literal secret");
+    expect(buildExportBundle).toThrow("commands/deploy.md:2");
+    mockReadFileSync.mockReturnValue("See https://user:example-value@example.com/docs for details.");
+    expect(buildExportBundle).toThrow("commands/deploy.md:1");
   });
 
   it("keeps references and explains how to preserve permission prompts", async () => {

@@ -29,6 +29,8 @@ agentbrew import --bundle my-setup.yaml --replace  # overwrite matching servers,
 Export stops before writing YAML or printing JSON if it detects a literal secret.
 Replace the value with a `${VAR}` reference and try again. Review the whole bundle
 before sharing it. The detector can miss secrets, especially in rules and commands.
+For a match in shared rules or a command, the error gives the file and line.
+Local sources and skill directories under your home directory use `~` in the bundle.
 
 ## Merge vs. replace
 
@@ -37,6 +39,9 @@ By default, import **merges** — existing items on the target machine are prese
 If a global Agentfile exists, import lists new managed servers there so sync keeps them.
 Servers discovered in agents and servers with detected secrets from old bundles stay in local state.
 Import does not create an Agentfile.
+If the Agentfile lists sources, import adds new sources to that list.
+When a replacement contains a detected secret, import removes the old server
+entry from the Agentfile so sync keeps the replacement in local state.
 
 `--replace` overwrites matching servers, shared rules and commands. It keeps unrelated items and skips duplicate sources.
 

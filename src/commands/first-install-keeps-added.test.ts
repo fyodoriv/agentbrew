@@ -19,7 +19,7 @@ vi.mock("../sync-runner.js", async (importOriginal) => {
   };
 });
 
-import { addSkillToAgentfile, globalAgentfileDir } from "../agentfile.js";
+import { addSkillToAgentfile, applyAgentfile, globalAgentfileDir } from "../agentfile.js";
 import { loadCatalog } from "../catalog/types.js";
 import { saveState } from "../state.js";
 import { autoSync, buildSyncModules, runSyncWithErrorCollection } from "../sync-runner.js";
@@ -185,6 +185,35 @@ describe("the first install keeps the servers a person added before", () => {
 
     expect(agentfileText()).not.toContain("example-value");
     expect(stateServer("demo")).toBeDefined();
+  });
+
+  it("retires the old declaration when its replacement belongs only in state", async () => {
+    await addTool();
+    const bundle = join(homedir(), "bundle.yaml");
+    const server = {
+      name: "tool",
+      command: "node",
+      args: ["new.js"],
+      env: { API_KEY: "example-value" },
+      source: "user",
+    };
+    writeFileSync(bundle, yaml.dump({ version: "1", mcpServers: [server], sources: [] }));
+    await agentbrew("import", "--bundle", bundle, "--replace");
+    await syncTwice();
+    expect(agentfileText()).not.toContain("example-value");
+    expect(stateServer("tool")).toMatchObject({ args: ["new.js"], env: server.env });
+  });
+
+  it("keeps an imported source without skills when the Agentfile lists sources", async () => {
+    writeFileSync(join(configDir(), "Agentfile.yaml"), "sources: []\n");
+    const bundle = join(homedir(), "bundle.yaml");
+    const source = { url: "example/demo", type: "github", skillsInstalled: [] };
+    writeFileSync(bundle, yaml.dump({ version: "1", mcpServers: [], sources: [source] }));
+    await agentbrew("import", "--bundle", bundle);
+    // The MCP-only auto-sync above does not apply sources.
+    applyAgentfile(configDir(), { authoritative: true, quiet: true, includeSkillInstallReport: false });
+    expect(agentfileText()).toContain(source.url);
+    expect(yaml.load(readFileSync(join(configDir(), "state.yaml"), "utf8"))).toMatchObject({ sources: [source] });
   });
 
   it("lets only the owner read the new global Agentfile", async () => {

@@ -14,15 +14,14 @@ import {
   validateAgentfileMcp,
 } from "./agentfile.js";
 import { setExclusionOwners } from "./agentfile-exclusions.js";
+import { mergeDeclaredHooks, releaseDeletedAgentfiles } from "./agentfile-hooks.js";
 import {
   agentfileOwner,
-  hookOwners,
+  agentfileOwners,
   isDeletedAgentfile,
   isLiveOwner,
-  mergeDeclaredHooks,
-  releaseDeletedAgentfiles,
   standardAgentfilePath,
-} from "./agentfile-hooks.js";
+} from "./agentfile-owners.js";
 import { mergeStateSkillDirectories } from "./agentfile-skill-directories.js";
 import { loadCatalog } from "./catalog/types.js";
 import { MEMORY_MANAGED_SERVER_NAME } from "./memory/constants.js";
@@ -167,12 +166,23 @@ function warnKeptUnknown(servers: McpServer[]): void {
   }
 }
 
+/** Listing a discovered server transfers it to Agentfile management. */
+function claimServer(saved: McpServer, incoming: McpServer, file: string): boolean {
+  const adopted = saved.source === "discovered" && incoming.source !== "discovered";
+  if (adopted) saved.source = incoming.source;
+  const owners = agentfileOwners(saved) ?? [];
+  if (owners.includes(file)) return adopted;
+  saved.declaredBy = [...owners, file];
+  return true;
+}
+
 /** Merge MCP servers from Agentfile into state. Returns names added/updated/removed. */
 function mergeAgentfileMcp(
   agentfile: Agentfile,
   state: AgentBrewState,
   authoritative: boolean,
-): { added: string[]; updated: string[]; removed: string[]; adopted: string[]; declined: string[] } {
+  file: string,
+): { added: string[]; updated: string[]; removed: string[]; ownersChanged: boolean; declined: string[] } {
   const declinedNames = new Set(state.declinedMcpServers);
   const declined: string[] = [];
   // After resolution the shorthand and a custom definition share a name.
@@ -193,16 +203,11 @@ function mergeAgentfileMcp(
   const existingByName = new Map(stateServers.map((s) => [s.name, s]));
   const added: string[] = [];
   const updated: string[] = [];
-  const adopted: string[] = [];
+  let ownersChanged = false;
 
   for (const server of resolvedServers) {
     const existing = existingByName.get(server.name);
-    // An Agentfile that lists a discovered server takes it over, so removing
-    // it from the Agentfile later prunes it like any other Agentfile server.
-    if (existing?.source === "discovered" && server.source !== "discovered") {
-      existing.source = server.source;
-      adopted.push(server.name);
-    }
+    if (claimServer(existing ?? server, server, file)) ownersChanged = true;
     if (!existing) {
       stateServers.push(server);
       added.push(server.name);
@@ -228,6 +233,7 @@ function mergeAgentfileMcp(
     warnKeptUnknown(stateServers.filter((s) => unknownNames.has(s.name)));
     const isKept = (s: McpServer): boolean =>
       agentfileServerNames.has(s.name) ||
+      agentfileOwners(s)?.some((owner) => owner !== file && isLiveOwner(owner)) ||
       unknownNames.has(s.name) ||
       preservedNames.has(s.name) ||
       s.source === "discovered";
@@ -236,7 +242,7 @@ function mergeAgentfileMcp(
   }
   if (added.length > 0 || removed.length > 0) state.mcpServers = finalServers;
 
-  return { added, updated, removed, adopted, declined };
+  return { added, updated, removed, ownersChanged, declined };
 }
 
 /** Merge sources from Agentfile into state. Returns URLs added. */
@@ -684,8 +690,8 @@ function mergeAgentfileHooks(
   return true;
 }
 
-/** The file that owns the applied hooks. */
-function hookOwnerFile(directoryOrPath: string, options: ApplyAgentfileOptions | undefined): string {
+/** The file that owns the applied declarations. */
+function appliedOwnerFile(directoryOrPath: string, options: ApplyAgentfileOptions | undefined): string {
   const isFile = directoryOrPath.endsWith(".yaml") || directoryOrPath.endsWith(".yml");
   if (!isFile) return standardAgentfilePath(directoryOrPath);
   // A workspace `--only` run reads a temporary copy: name it as the full sync names the merged file.
@@ -709,7 +715,7 @@ function releaseDeletedOwners(directory: string, options: ApplyAgentfileOptions 
   }
   if (
     preparesAgentfileContent(options ?? {}, "hooks") &&
-    state.hooks?.some((hook) => hookOwners(hook)?.some(deleted))
+    state.hooks?.some((hook) => agentfileOwners(hook)?.some(deleted))
   ) {
     state.hooks = releaseDeletedAgentfiles(state.hooks, directory);
     changed = true;
@@ -831,7 +837,7 @@ function prepareSelectedAgentfileState(
   agentfile: Agentfile,
   state: AgentBrewState,
   options: ApplyAgentfileOptions | undefined,
-  hookFile: string,
+  ownerFile: string,
 ) {
   const quiet = options?.quiet ?? false;
   const release = options?.pruneOwnedDirs !== false;
@@ -842,13 +848,13 @@ function prepareSelectedAgentfileState(
     }
   }
   const mcp = mcpSelected
-    ? mergeAgentfileMcp(agentfile, state, options?.authoritative ?? false)
-    : { added: [], updated: [], removed: [], adopted: [], declined: [] };
+    ? mergeAgentfileMcp(agentfile, state, options?.authoritative ?? false, ownerFile)
+    : { added: [], updated: [], removed: [], ownersChanged: false, declined: [] };
   if (!quiet) printDeclinedMcp(mcp.declined);
   return {
     mcp,
     hooksUpdated:
-      preparesAgentfileContent(options, "hooks") && mergeAgentfileHooks(agentfile, state, hookFile, release),
+      preparesAgentfileContent(options, "hooks") && mergeAgentfileHooks(agentfile, state, ownerFile, release),
     defaultModelUpdated: preparesAgentfileContent(options, "models") && mergeAgentfileDefaultModel(agentfile, state),
   };
 }
@@ -914,7 +920,7 @@ export function applyAgentfile(
   const { agentfile, baseDir } = loaded;
   const state = options?.stateOverride ?? (dryRun ? cloneStateForDryRun(loaded.state) : loaded.state);
 
-  const owner = hookOwnerFile(directoryOrPath, options);
+  const owner = appliedOwnerFile(directoryOrPath, options);
   const { mcp, hooksUpdated, defaultModelUpdated } = prepareSelectedAgentfileState(agentfile, state, options, owner);
   const sourcesAdded = preparesAgentfileContent(options, "skills")
     ? mergeAgentfileSources(agentfile, state, authoritative, baseDir)
@@ -959,7 +965,7 @@ export function applyAgentfile(
     workStepsChanged ||
     mcp.updated.length > 0 ||
     mcp.removed.length > 0 ||
-    mcp.adopted.length > 0 ||
+    mcp.ownersChanged ||
     sourcesAdded.length > 0 ||
     commandDirs.changed ||
     skillDirsChanged ||

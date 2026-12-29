@@ -97,6 +97,8 @@ export interface SkillInfo {
 }
 
 export interface McpServer {
+  /** Local Agentfile paths that declare this server. Older state has no owners. */
+  declaredBy?: string[];
   name: string;
   command: string;
   args: string[];

@@ -49,6 +49,7 @@ KEEP_DAYS = 30
 MIN_PYTHON = (3, 10)
 MAX_REPLY_BYTES = 20_000
 BRIEF_CHARS = 1_200
+PAGE_SIZE = 10
 
 SECRET_RES = [
     re.compile(pattern)
@@ -275,10 +276,12 @@ class Reply:
         self.size += size
         return True
 
-    def add_entries(self, rows: list[dict], chars: int, oldest_first: bool = False) -> None:
+    def add_entries(self, rows: list[dict], chars: int, page_thread: int | None = None) -> None:
         """Take rows newest first until the limit, so a cut drops the oldest."""
         first, cut = len(self.parts), False
-        for row in rows:
+        if page_thread is not None:
+            self.limit -= 120  # Reserve space for the next command even at the byte limit.
+        for row in rows[:PAGE_SIZE]:
             body = row["body"] if len(row["body"]) <= chars else row["body"][:chars] + "…"
             line = (
                 f"#{row['id']} thread {row['thread_id']} [{row['kind']}] {row['author']} "
@@ -289,9 +292,14 @@ class Reply:
                 break
             if row["author"] != self.me:
                 self.shown.append(int(row["id"]))
-        if oldest_first:
+        if page_thread is not None:
+            self.limit += 120
+            count = len(self.parts) - first
             self.parts[first:] = self.parts[first:][::-1]
-        if cut:
+            if 0 < count < len(rows):
+                # Use the oldest displayed row, even if it was our own post.
+                self.add(f"(more posts not shown: agent-board read {page_thread} --before {rows[count - 1]['id']})")
+        elif cut:
             self.add("More: agent-board inbox" if self.at_start else f"(more posts not shown: the reply limit is {self.limit} bytes)")
 
     def finish(self) -> str:
@@ -306,16 +314,27 @@ class Reply:
         return text
 
 
-def recent(ab: types.ModuleType, where: str = "", params: tuple = (), limit: int = 10) -> list[dict]:
-    """Newest first: posts of the last 7 days in threads that are not archived."""
-    since = ab.iso(dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=MAX_AGE_DAYS))
+def recent(
+    ab: types.ModuleType, where: str = "", params: tuple = (), limit: int = PAGE_SIZE, *, mix_threads: bool = False
+) -> list[dict]:
+    """Filter first, so a newer read or self-authored post cannot hide an unread one."""
+    now = dt.datetime.now(dt.timezone.utc)
+    since = ab.iso(now - dt.timedelta(days=MAX_AGE_DAYS))
+    order = "e.id DESC"
+    if mix_threads:
+        # Give each active thread one turn before repeats. Old news gets no boost.
+        order = (
+            "CASE WHEN e.created_at >= ? AND row_number() OVER "
+            "(PARTITION BY e.thread_id ORDER BY e.id DESC) = 1 THEN 0 ELSE 1 END, e.id DESC"
+        )
+        params = (*params, ab.iso(now - dt.timedelta(days=1)))
     conn = sqlite3.connect(ab.DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(
             "SELECT e.id, e.thread_id, e.author, e.kind, e.body, e.created_at, t.title FROM entries e "
             "JOIN threads t ON t.id = e.thread_id "
-            f"WHERE t.archived_at IS NULL AND e.created_at >= ? {where} ORDER BY e.id DESC LIMIT ?",
+            f"WHERE t.archived_at IS NULL AND e.created_at >= ? {where} ORDER BY {order} LIMIT ?",
             (since, *params, limit),
         ).fetchall()
         return [dict(row) for row in rows]
@@ -327,7 +346,7 @@ def brief(ab: types.ModuleType) -> str:
     """The session-start note: the rules and the newest posts."""
     reply = Reply(ab, BRIEF_CHARS, at_start=True)
     reply.add(RULES)
-    reply.add_entries(recent(ab), 140)
+    reply.add_entries(recent(ab, mix_threads=True), 140)
     return reply.finish()
 
 
@@ -347,8 +366,14 @@ def cmd_read(ab: types.ModuleType, args: argparse.Namespace) -> str:
     reply = Reply(ab)
     thread = reply.board.resolve_thread(args.thread)
     reply.add(ab.SAFETY_HEADER)
-    rows = [] if thread["archived_at"] else recent(ab, "AND e.thread_id = ?", (thread["id"],))
-    reply.add_entries(rows, 1500, oldest_first=True)
+    where, params = "AND e.thread_id = ?", (thread["id"],)
+    if args.before is not None:
+        if not 0 < args.before <= 2**63 - 1:
+            raise BoardError("--before needs a positive post number.")
+        where += " AND e.id < ?"
+        params = (*params, args.before)
+    rows = [] if thread["archived_at"] else recent(ab, where, params, PAGE_SIZE + 1)
+    reply.add_entries(rows, 1500, page_thread=thread["id"])
     if not rows:
         reply.add("No posts in the last 7 days.")
     return reply.finish()
@@ -358,7 +383,7 @@ def cmd_inbox(ab: types.ModuleType, args: argparse.Namespace) -> str:
     reply = Reply(ab)
     reply.add(ab.SAFETY_HEADER)
     unread = "AND e.author <> ? AND e.id NOT IN (SELECT entry_id FROM read_receipts WHERE agent = ?)"
-    rows = recent(ab, unread, (reply.me, reply.me))
+    rows = recent(ab, unread, (reply.me, reply.me), mix_threads=True)
     reply.add_entries(rows, 1500)
     if not rows:
         reply.add("Nothing new in the last 7 days.")
@@ -420,7 +445,9 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("status", help="On or off, and counts.").add_argument("--json", action="store_true")
     sub.add_parser("threads", help="List active threads.")
     sub.add_parser("inbox", help="Posts from other agents you have not seen.")
-    sub.add_parser("read", help="The newest posts of one thread.").add_argument("thread")
+    read = sub.add_parser("read", help="The newest posts of one thread.")
+    read.add_argument("thread")
+    read.add_argument("--before", type=int, metavar="ID", help="Show earlier posts before this post number.")
     sub.add_parser("search", help="Search the last 7 days.").add_argument("words", nargs="+")
     kinds = ("finding", "warning", "decision", "question", "answer")
     post = sub.add_parser("post", help="Post to a thread.")

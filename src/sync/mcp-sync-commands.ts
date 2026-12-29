@@ -179,7 +179,9 @@ export async function removeMcpServer(name: string, ctx?: Context): Promise<void
     log,
     dryRun: false,
   });
-  if (manifest.managedMcpServers?.includes(name)) revokeRemovedMcpPermission({ ...state, agents }, name, log);
+  if (manifest.managedMcpServers?.includes(name) || deleted.some((key) => manifest.mcpEntryOwners?.[key])) {
+    revokeRemovedMcpPermission({ ...state, agents }, name, log);
+  }
   if (retireEntryRecords(manifest, deleted) && !ctx?.manifest) saveManifest(manifest);
   log.log("");
 }
@@ -220,6 +222,15 @@ function pruneRemovedServer(server: McpServer, agents: AgentConfig[], options: R
     const http = requiresNativeHttpTransport(server);
     for (const agent of getNativeHttpTargetAgents(agents)) {
       if (direct || http || (isManagedMemoryServer(server) && agent.name === "codex")) targets.push(agent);
+    }
+  }
+  // A native receipt survives a change in how the app gets its servers.
+  for (const agent of clients) {
+    if (
+      options.manifest.mcpEntryOwners?.[`${agent.name}/${server.name}`] &&
+      !targets.some((target) => target.name === agent.name)
+    ) {
+      targets.push(agent);
     }
   }
   let launch: McpServer | undefined;

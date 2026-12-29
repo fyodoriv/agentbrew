@@ -12,6 +12,7 @@ import { logSkipped } from "../core/logger.js";
 import { matchesYaml } from "../core/yaml-text-edit.js";
 import type { McpJsonConfig, McpServer, McpServerEntry } from "../types.js";
 import { parseJsonc } from "../utils.js";
+import type { SweepGate } from "./catalog-pin-sweep.js";
 import { makeResilient } from "./env-vars.js";
 
 /**
@@ -44,8 +45,12 @@ export interface GooseConfig {
 }
 
 /** A sweep must read the same document it edits. Preview never creates a lock file. */
-export function withMcpPruneLock<T>(path: string, options: { prune?: boolean; dryRun?: boolean }, sweep: () => T): T {
-  if (!options.prune || options.dryRun || !existsSync(path)) return sweep();
+export function withMcpPruneLock<T>(
+  path: string,
+  options: { prune?: boolean; dryRun?: boolean; mayRewrite?: SweepGate },
+  sweep: () => T,
+): T {
+  if ((!options.prune && !options.mayRewrite) || options.dryRun || !existsSync(path)) return sweep();
   return withConfigLock(path, sweep, "MCP settings", 3000);
 }
 

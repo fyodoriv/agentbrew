@@ -15,7 +15,7 @@ function loadAgentDefinitionsForHygiene(): Omit<AgentConfig, "detected">[] {
   return loadAgentDefinitions();
 }
 
-import { matchesCatalogPinnedLaunch } from "./catalog-pin-sweep.js";
+import { type EntryGate, entryGate, matchesCatalogPinnedLaunch, type SweepGate } from "./catalog-pin-sweep.js";
 import {
   readGooseYaml,
   readMcpJsonStrict,
@@ -56,6 +56,7 @@ export interface McpmHygieneFileResult {
 }
 
 export interface McpmHygieneSweepOptions {
+  mayRewrite?: SweepGate;
   dryRun?: boolean;
   prune?: boolean;
   managedNames?: ReadonlySet<string>;
@@ -283,17 +284,21 @@ function pickHandler(mcpFormat: string | undefined): FormatHandler | undefined {
   }
 }
 
-function fixServersInConfig(servers: Record<string, unknown>): { fixedGithub: boolean; fixedMemory: boolean } {
+function fixServersInConfig(
+  servers: Record<string, unknown>,
+  gate?: EntryGate,
+): { fixedGithub: boolean; fixedMemory: boolean } {
   let fixedGithub = false;
   let fixedMemory = false;
   const launcherPath = githubLauncherPath();
-  const githubEntry = servers.github;
-  if (isRecord(githubEntry)) {
-    if (fixDeprecatedGithubEntry(githubEntry, launcherPath)) fixedGithub = true;
-    else if (fixBrokenGithubLauncherEntry(githubEntry, launcherPath)) fixedGithub = true;
-  }
-  for (const entry of Object.values(servers)) {
-    if (isRecord(entry) && fixMemoryEntry(entry)) fixedMemory = true;
+  for (const [name, entry] of Object.entries(servers)) {
+    if (!isRecord(entry)) continue;
+    if (name !== "github" && !(Array.isArray(entry.args) && entry.args.includes("memory-server"))) continue;
+    if (gate?.(name, entry) === false) continue;
+    if (name === "github") {
+      fixedGithub = fixDeprecatedGithubEntry(entry, launcherPath) || fixBrokenGithubLauncherEntry(entry, launcherPath);
+    }
+    if (fixMemoryEntry(entry)) fixedMemory = true;
   }
   return { fixedGithub, fixedMemory };
 }
@@ -301,9 +306,9 @@ function fixServersInConfig(servers: Record<string, unknown>): { fixedGithub: bo
 function sweepOneConfig(
   path: string,
   mcpKey: string,
-  collectRemovals: (servers: Record<string, unknown>) => string[],
   dryRun: boolean,
   handler: FormatHandler,
+  { collectRemovals, gate }: { collectRemovals: (servers: Record<string, unknown>) => string[]; gate?: EntryGate },
 ): { removedKeys: string[]; fixedGithub: boolean; fixedMemory: boolean } {
   if (!existsSync(path)) return { removedKeys: [], fixedGithub: false, fixedMemory: false };
   let config: Record<string, unknown>;
@@ -318,20 +323,18 @@ function sweepOneConfig(
   if (!isRecord(servers)) return { removedKeys: [], fixedGithub: false, fixedMemory: false };
 
   const removable = collectRemovals(servers);
-  const { fixedGithub, fixedMemory } = fixServersInConfig(servers);
+  for (const key of removable) delete servers[key];
+  const { fixedGithub, fixedMemory } = fixServersInConfig(servers, gate);
 
   if (removable.length === 0 && !fixedGithub && !fixedMemory) {
     return { removedKeys: [], fixedGithub: false, fixedMemory: false };
-  }
-
-  for (const key of removable) {
-    delete servers[key];
   }
 
   if (dryRun) return { removedKeys: removable, fixedGithub, fixedMemory };
 
   try {
     handler.write(path, config);
+    gate?.written?.();
     return { removedKeys: removable, fixedGithub, fixedMemory };
   } catch (error) {
     logSkipped(`${handler.logTag}/write`, error);
@@ -367,7 +370,11 @@ export function sweepMcpmHygiene(options: McpmHygieneSweepOptions = {}): McpmHyg
     if (!handler) continue;
     const path = expandHome(agent.mcpConfig);
     const mcpKey = agent.mcpKey ?? "mcpServers";
-    const sweep = () => sweepOneConfig(path, mcpKey, collectRemovals(agent.name), dryRun, handler);
+    const sweep = () =>
+      sweepOneConfig(path, mcpKey, dryRun, handler, {
+        collectRemovals: collectRemovals(agent.name),
+        gate: entryGate(options.mayRewrite, agent.name),
+      });
     const { removedKeys, fixedGithub, fixedMemory } = withMcpPruneLock(path, options, sweep);
     if (removedKeys.length === 0 && !fixedGithub && !fixedMemory) continue;
     results.push({ path, agentName: agent.name, removedKeys, fixedGithub, fixedMemory });

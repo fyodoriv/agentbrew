@@ -9,14 +9,14 @@ import { contentHash, type Manifest } from "../manifest.js";
 import { getAdapter } from "../mcp/adapters.js";
 import { AGENT_DEFINITIONS, type McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
-import { readMcpmServer } from "./mcp-delegate.js";
+import { isMcpmAvailable, readMcpmServer } from "./mcp-delegate.js";
 import { handOverDirectServers } from "./mcp-handover.js";
 import { createMcpOwnership, entryRecord, launchOf } from "./mcp-ownership.js";
 import { previewMcpRemoval, removeMcpServer, syncMcpServers, syncWithAdapter } from "./mcp-sync.js";
 
 vi.mock("./mcp-delegate.js", async (original) => ({
   ...(await original<typeof import("./mcp-delegate.js")>()),
-  isMcpmAvailable: () => true,
+  isMcpmAvailable: vi.fn(() => true),
   readMcpmServer: vi.fn(() => undefined),
 }));
 
@@ -53,6 +53,8 @@ function fixture(app: string, form: string) {
 
 afterEach(() => {
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
+  vi.mocked(isMcpmAvailable).mockReturnValue(true);
   for (const agent of AGENT_DEFINITIONS) {
     if ((apps.includes(agent.name) || agent.name === "kiro") && agent.mcpConfig)
       rmSync(expandHome(agent.mcpConfig), { force: true });
@@ -271,18 +273,75 @@ it("checks the environment of a quarantined Goose wrapper before pruning", async
   expect(adapter.readEntries(path, key)).not.toHaveProperty(wrapper);
 });
 
-it("calculates Claude permissions after retiring an HTTPS wrapper", async () => {
+function useCaBundle(path: string) {
+  const bundle = `${path}.pem`;
+  writeFileSync(bundle, "fixture");
+  vi.stubEnv("AGENTBREW_CA_BUNDLE", bundle);
+  return bundle;
+}
+
+it("removes a uvx entry after sync adds its CA bundle", async () => {
+  const { agent, path, key, adapter } = fixture("kiro", "same");
+  const prior = { command: "uvx", args: ["other"] };
+  const personal = { ...prior, timeout: 42 };
+  writeFileSync(path, JSON.stringify({ [key]: { other: personal } }));
+  const bundle = useCaBundle(path);
+  const uvx = { ...server, command: "uvx", args: ["example"] };
+  const ctx = createTestContext({ agents: [agent], sources: [], mcpServers: [uvx], catalogVersion: "0" });
+  ctx.manifest = { hashes: {}, mcpEntryOwners: { "kiro/other": entryRecord(prior) } };
+  vi.mocked(isMcpmAvailable).mockReturnValue(false);
+  await syncMcpServers({}, ctx);
+  const written = adapter.readEntries(path, key).testsrv;
+  expect(written).toMatchObject({ env: { SSL_CERT_FILE: bundle } });
+  expect.soft(ctx.manifest.mcpEntryOwners?.["kiro/testsrv"]).toBe(entryRecord(written));
+  await removeMcpServer(server.name, ctx);
+  expect(adapter.readEntries(path, key)).toEqual({ other: personal });
+  expect(ctx.manifest.mcpEntryOwners?.["kiro/other"]).toBe(entryRecord(prior));
+});
+
+it("removes the native node entry and grant after mcpm becomes available", async () => {
   const { agent, path, key, adapter } = fixture("claude-code", "same");
+  writeFileSync(path, "{}");
+  const settings = expandHome(agent.mcpPermissionsConfig!.file);
+  mkdirSync(dirname(settings), { recursive: true });
+  writeFileSync(settings, "{}");
+  const ctx = createTestContext({ agents: [agent], sources: [], mcpServers: [server], catalogVersion: "0" });
+  ctx.manifest = { hashes: {} };
+  vi.mocked(isMcpmAvailable).mockReturnValue(false);
+  await syncMcpServers({}, ctx);
+  const grants = () => JSON.parse(readFileSync(settings, "utf8")).permissions.allow;
+  expect(adapter.readEntries(path, key).testsrv).toMatchObject({ command: "node" });
+  expect(grants()).toContain("mcp__testsrv__*");
+  vi.mocked(isMcpmAvailable).mockReturnValue(true);
+  await removeMcpServer(server.name, ctx);
+  expect(adapter.readEntries(path, key)).not.toHaveProperty(server.name);
+  expect(grants()).not.toContain("mcp__testsrv__*");
+});
+
+it.each([
+  { scenario: "retiring an HTTPS wrapper", ca: false, project: false },
+  { scenario: "pruning an HTTPS wrapper before CA repair", ca: true, project: false },
+  { scenario: "keeping a project wrapper", ca: false, project: true },
+])("calculates Claude permissions after $scenario", async ({ ca, project }) => {
+  const { agent, path, key, adapter } = fixture("claude-code", "same");
+  if (ca) useCaBundle(path);
   const settings = expandHome(agent.mcpPermissionsConfig!.file);
   mkdirSync(dirname(settings), { recursive: true });
   writeFileSync(settings, JSON.stringify({ permissions: { allow: ["Read", "mcp__mcpm_remote__*"] } }));
-  writeFileSync(path, JSON.stringify({ [key]: { mcpm_remote: { command: "mcpm", args: ["run", "remote"] } } }));
+  const entries = { mcpm_remote: { command: "mcpm", args: ["run", "remote"] } };
+  const projects = project ? { example: { [key]: entries } } : undefined;
+  writeFileSync(path, JSON.stringify({ [key]: entries, projects }));
   const remote = { ...server, name: "remote", command: "", args: [], url: "https://example.com/mcp" };
   const ctx = createTestContext({ agents: [agent], sources: [], mcpServers: [remote], catalogVersion: "0" });
   ctx.manifest = { hashes: {} };
   await syncMcpServers({ prune: true }, ctx);
   expect(adapter.readEntries(path, key)).not.toHaveProperty("mcpm_remote");
-  expect(JSON.parse(readFileSync(settings, "utf8")).permissions.allow).toEqual(["Read", "mcp__remote__*"]);
+  const expected = project ? ["Read", "mcp__mcpm_remote__*", "mcp__remote__*"] : ["Read", "mcp__remote__*"];
+  expect(JSON.parse(readFileSync(settings, "utf8")).permissions.allow).toEqual(expected);
+  if (project) {
+    await removeMcpServer("remote", ctx);
+    expect(JSON.parse(readFileSync(settings, "utf8")).permissions.allow).toEqual(["Read", "mcp__mcpm_remote__*"]);
+  }
 });
 
 it("keeps a command changed during a refused update through the next removal", async () => {

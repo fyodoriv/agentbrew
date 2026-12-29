@@ -68,7 +68,14 @@ import {
   skippedMcpLine,
   VARIABLE_SKIP_REASON,
 } from "./mcp-handover.js";
-import { createMcpOwnership, holdsOnly, type McpOwnership, mayRemoveMcpEntry, sweepGate } from "./mcp-ownership.js";
+import {
+  createMcpOwnership,
+  holdsOnly,
+  type McpOwnership,
+  mayRemoveMcpEntry,
+  rewriteGate,
+  sweepGate,
+} from "./mcp-ownership.js";
 import { getOrcaMcpHomes, readOrcaBotTools, selectOrcaMcpServers } from "./orca-codex-homes.js";
 
 /**
@@ -763,9 +770,17 @@ function getConfiguredServerNames(config: Record<string, unknown>, mcpKey = "mcp
   return isRecord(servers) ? Object.keys(servers) : [];
 }
 
+function projectServerNames(config: Record<string, unknown>, key?: string): string[] {
+  if (!isRecord(config.projects)) return [];
+  return Object.values(config.projects).flatMap((project) =>
+    isRecord(project) ? getConfiguredServerNames(project, key) : [],
+  );
+}
+
 interface SyncMcpPermissionsOptions {
   dryRun?: boolean;
   deployedServerNames?: Iterable<string>;
+  deploymentPath?: string;
   managedNames?: ReadonlySet<string>;
   mcpKey?: string;
 }
@@ -783,18 +798,24 @@ export function syncMcpPermissions(
 function updateMcpPermissions(expanded: string, servers: McpServer[], options: SyncMcpPermissionsOptions): number {
   const config = readMcpJsonStrict(expanded);
   const existing = getPermissionAllowList(config);
-  const deployedServerNames = options.deployedServerNames ?? [];
+  const deployed = options.deploymentPath ? readMcpJsonStrict(expandHome(options.deploymentPath)) : {};
+  // Project use can retain an existing grant, but never creates a new one.
+  const projects = new Set([
+    ...projectServerNames(config, options.mcpKey),
+    ...projectServerNames(deployed, options.mcpKey),
+  ]);
   const desiredNames = new Set([
     ...servers.map((server) => server.name),
     ...getConfiguredServerNames(config, options.mcpKey),
-    ...deployedServerNames,
+    ...getConfiguredServerNames(deployed, options.mcpKey),
+    ...(options.deployedServerNames ?? []),
   ]);
   const desiredPermissions = new Set([...desiredNames].map((name) => `mcp__${name}__*`));
   const existingPermissions = new Set(existing);
   const toAdd = [...desiredPermissions].filter((permission) => !existingPermissions.has(permission));
   const pruned = existing.filter((entry) => {
     const match = MCP_PERMISSION_PATTERN.exec(entry);
-    if (!match || desiredNames.has(match[1])) return true;
+    if (!match || desiredNames.has(match[1]) || projects.has(match[1])) return true;
     const name = match[1];
     return !options.managedNames?.has(name) && !options.managedNames?.has(mcpmBareName(name) ?? name);
   });
@@ -878,8 +899,13 @@ export function revokeRemovedMcpPermission(state: AgentBrewState, name: string, 
           const permissions = config.permissions;
           if (!Array.isArray(permissions?.allow)) return;
           const key = agent.mcpKey ?? "mcpServers";
-          const deployed = getAdapter(agent).readEntries(configPath, key, true);
-          const active = new Set([...Object.keys(deployed), ...getConfiguredServerNames(config, key)]);
+          const deployed = readMcpJsonStrict(configPath);
+          const active = new Set(
+            [config, deployed].flatMap((doc) => [
+              ...getConfiguredServerNames(doc, key),
+              ...projectServerNames(doc, key),
+            ]),
+          );
           const retired = names
             .filter((candidate) => !active.has(candidate))
             .map((candidate) => `mcp__${candidate}__*`);
@@ -894,18 +920,6 @@ export function revokeRemovedMcpPermission(state: AgentBrewState, name: string, 
     } catch (error) {
       log.warn(`  ${agent.name} — could not revoke permissions for ${name}: ${errorMessage(error)}`);
     }
-  }
-}
-
-function readDeployedServerNames(agent: AgentConfig): string[] {
-  if (!agent.mcpConfig) return [];
-  try {
-    const adapter = getAdapter(agent);
-    const entries = adapter.readEntries(expandHome(agent.mcpConfig), agent.mcpKey ?? "mcpServers");
-    return Object.keys(entries);
-  } catch (error) {
-    logSkipped("sync/mcp-sync/readPermissionServerNames", error);
-    return [];
   }
 }
 
@@ -925,9 +939,7 @@ function syncDetectedMcpPermissions(
       syncMcpPermissions(agent.mcpPermissionsConfig.file, servers, {
         dryRun,
         managedNames,
-        get deployedServerNames() {
-          return readDeployedServerNames(agent);
-        },
+        deploymentPath: agent.mcpConfig,
         mcpKey: agent.mcpKey,
       });
     } catch (error) {
@@ -1556,8 +1568,8 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     runPostSyncCatalogPinSweep(state.agents, log, quiet, { extraTomlConfigs: orcaConfigs, mayChange });
     runPostSyncPlaywrightIsolatedSweep(state.agents, log, quiet, mayChange);
     const cleanup = { managedNames, ownership, prune, quiet };
-    runPostSyncEndpointRepairSweep(servers, quarantined, log, cleanup);
     runPostSyncMcpmHygieneSweep(servers, quarantined, log, cleanup);
+    runPostSyncEndpointRepairSweep(servers, quarantined, log, cleanup);
     recordMcpmBridgeFingerprint(manifest, viaMcpm, state.agents, mcpmAvailable);
   }
   const unparsable = syncDetectedMcpPermissions(
@@ -1735,6 +1747,7 @@ function runPostSyncEndpointRepairSweep(
       stateServerNames,
       managedEntryKeys,
       mayRemove: ownership.mayRemove,
+      mayRewrite: rewriteGate(ownership),
       prune,
       quarantinedEntryKeys: quarantinedEntryKeys(quarantined),
     });
@@ -1819,6 +1832,7 @@ function runPostSyncMcpmHygieneSweep(
       managedNames: new Set([...managedNames].filter((name) => !handedOver.has(mcpmBareName(name) ?? name))),
       prune,
       mayRemove: ownership.mayRemove,
+      mayRewrite: rewriteGate(ownership),
       agentDefinitions: AGENT_DEFINITIONS,
       brokenRegistryServers,
     });

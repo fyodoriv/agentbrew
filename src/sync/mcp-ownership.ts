@@ -236,12 +236,22 @@ export function createMcpOwnership(
   };
 }
 
+/** A repair may advance an existing receipt only after writing its matching entry. */
+export function rewriteGate(ownership: McpOwnership): SweepGate {
+  return (agent, name, entry) => {
+    if (!ownership.recorded(agent, name)) return true;
+    if (!isRecord(entry) || !ownership.mayRemove(agent, name, entry)) return false;
+    return () => ownership.claim(agent, name, entry);
+  };
+}
+
 /**
  * A sweep changes an entry that agentbrew wrote, or one that runs what state
  * asks for: then the pin or the flag changes only agentbrew's own launch.
- * agentbrew writes no project entry, so no record covers one.
+ * Project entries belong to the person and get neither version pins nor --isolated.
  */
 export function sweepGate(ownership: McpOwnership, managed: ReadonlySet<string>, state: AgentBrewState): SweepGate {
+  const rewrite = rewriteGate(ownership);
   const servers = Array.isArray(state.mcpServers) ? state.mcpServers : [];
   const launches = new Map(
     servers
@@ -254,10 +264,7 @@ export function sweepGate(ownership: McpOwnership, managed: ReadonlySet<string>,
       return false;
     }
     if (!isRecord(entry)) return false;
-    if (ownership.recorded(agent, name)) {
-      if (!ownership.mayRemove(agent, name, entry)) return false;
-      return () => ownership.claim(agent, name, entry);
-    }
+    if (ownership.recorded(agent, name)) return rewrite(agent, name, entry);
     if (launches.get(name) === launchOf(entry)) return true;
     return ownership.mayRemove(agent, name, entry);
   };

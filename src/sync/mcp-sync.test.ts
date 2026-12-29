@@ -1419,6 +1419,24 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     expect(mockWriteFileSync).not.toHaveBeenCalled();
   });
 
+  it("warns and skips an unknown format while removing the other app's copy", async () => {
+    const { ctx, json, toml } = removalFixture();
+    const before = configFiles[json];
+    const warn = vi.spyOn(ctx.logger, "warn");
+    const lookup = adapters.getAdapter;
+    const spy = vi
+      .spyOn(adapters, "getAdapter")
+      .mockImplementation((agent) => lookup(agent.name === "claude-code" ? { ...agent, mcpFormat: "unknown" } : agent));
+    try {
+      await removeMcpServer("testsrv", ctx);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/No MCP adapter.*claude-code/));
+      expect(configFiles[json]).toBe(before);
+      expect(configFiles[toml]).not.toContain("testsrv");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("reports broken JSON on preview and removal, then allows a retry", async () => {
     const { ctx, json } = removalFixture();
     configFiles[json] = configFiles[json].slice(0, -1);

@@ -168,10 +168,21 @@ function bridgeRemoveToMcpm(agents: AgentConfig[], serverName: string, log: Logg
   }
 }
 
-function validateRemovalConfigs(agents: AgentConfig[]): void {
+function validateRemovalConfigs(agents: AgentConfig[], log: Logger): AgentConfig[] {
+  const skipped = new Set<string>();
   for (const agent of getMcpTargetAgents(agents, { mcpmAvailable: false })) {
-    if (agent.mcpConfig) getAdapter(agent).readEntries(expandHome(agent.mcpConfig), agent.mcpKey ?? "mcpServers", true);
+    if (!agent.mcpConfig) continue;
+    let adapter: ReturnType<typeof getAdapter>;
+    try {
+      adapter = getAdapter(agent);
+    } catch (error) {
+      skipped.add(agent.name);
+      log.warn(`  Skipping ${agent.name}: ${errorMessage(error)}`);
+      continue;
+    }
+    adapter.readEntries(expandHome(agent.mcpConfig), agent.mcpKey ?? "mcpServers", true);
   }
+  return agents.filter((agent) => !skipped.has(agent.name));
 }
 
 /**
@@ -192,7 +203,7 @@ export async function removeMcpServer(name: string, ctx?: Context): Promise<void
   }
 
   const manifest = ctx?.manifest ?? loadManifest();
-  validateRemovalConfigs(state.agents);
+  const agents = validateRemovalConfigs(state.agents, log);
   const [removed] = state.mcpServers.splice(index, 1);
   state.declinedMcpServers = [...new Set([...(state.declinedMcpServers ?? []), name])];
   if (ctx) ctx.state.save(state);
@@ -202,10 +213,10 @@ export async function removeMcpServer(name: string, ctx?: Context): Promise<void
 
   // Bridge to mcpm for the MCP_INTERSECTION_AGENTS mcpm intersection (best-effort).
   const mcpmAvailable = isMcpmAvailable();
-  if (mcpmAvailable) bridgeRemoveToMcpm(state.agents, name, log);
+  if (mcpmAvailable) bridgeRemoveToMcpm(agents, name, log);
 
-  const deleted = pruneRemovedServer(removed, state.agents, { mcpmAvailable, manifest, log, dryRun: false });
-  if (manifest.managedMcpServers?.includes(name)) revokeRemovedMcpPermission(state, name, log);
+  const deleted = pruneRemovedServer(removed, agents, { mcpmAvailable, manifest, log, dryRun: false });
+  if (manifest.managedMcpServers?.includes(name)) revokeRemovedMcpPermission({ ...state, agents }, name, log);
   if (retireEntryRecords(manifest, deleted) && !ctx?.manifest) saveManifest(manifest);
   log.log("");
 }
@@ -214,10 +225,10 @@ export function previewMcpRemoval(name: string, ctx = createContext()): void {
   const state = ctx.state.require();
   const server = state?.mcpServers?.find((item) => item.name === name);
   if (!state || !server) return;
-  validateRemovalConfigs(state.agents);
+  const agents = validateRemovalConfigs(state.agents, ctx.logger);
   const mcpmAvailable = isMcpmAvailable();
-  if (mcpmAvailable) bridgeRemoveToMcpm(state.agents, name, ctx.logger, true);
-  pruneRemovedServer(server, state.agents, {
+  if (mcpmAvailable) bridgeRemoveToMcpm(agents, name, ctx.logger, true);
+  pruneRemovedServer(server, agents, {
     mcpmAvailable,
     manifest: ctx.manifest ?? loadManifest(),
     log: ctx.logger,

@@ -147,6 +147,7 @@ me="$(gh api user --jq .login 2>/dev/null || true)"
 # gh --jq takes no --arg; a GitHub login is letters, digits, and dashes only.
 me_jq=""; printf '%s\n' "$me" | grep -qE '^[A-Za-z0-9-]+$' && me_jq="$me"
 priority_query='def priority: ([.labels[]?.name | ascii_upcase | sub("^PRIORITY[:/][[:space:]]*"; "") | select(test("^P[0-3]$"))] | min) // "unranked";'
+issue_query='def task: any(.labels[]?; .name | ascii_downcase == "tasks.md");'
 scan_limit=1000
 
 # The first line is the list size before the jq filter drops ineligible work.
@@ -200,7 +201,8 @@ for repo in "${repos[@]}"; do
   # An agent-filed issue without a "triaged" label prints as priority "hold" (issue 1626),
   # unless it has a "work-blocker" label, which prints as priority "blocker" (issue 2469).
   if issues="$(gh issue list -R "$slug" --state open --limit "$scan_limit" --json number,title,author,assignees,labels,body \
-      --jq "$priority_query"'length, (.[]
+      --jq "$priority_query$issue_query"'length, (.[]
+        | select('"$include_p3"' == 1 or (task | not) or priority != "P3")
         | select(((.assignees // []) | length) == 0 or ((.assignees // []) | any(.login == "'"$me_jq"'")))
         | select(((.labels // []) | any(.name | ascii_downcase | startswith("blocked"))) | not)
         | (((.labels // []) | any(.name | ascii_downcase == "from-work-machine"))

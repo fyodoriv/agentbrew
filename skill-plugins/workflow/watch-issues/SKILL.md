@@ -56,8 +56,8 @@ Before you add, claim, or close a task, detect each repo's backend
    fails or a GitHub list reaches 1,000 items, the pass reports the incomplete
    read and recommends no new work until you can check the missing source.
    The list leaves out issues assigned to someone else or labelled `blocked…`,
-   P3 tasks (they need the user's yes; `--include-p3`
-   adds them), tasks claimed by another agent, blocked tasks, draft PRs, and
+   P3 tasks in files or issues labelled `tasks.md` (use `--include-p3` only
+   with the user's approval), tasks claimed by another agent, blocked tasks, draft PRs, and
    PRs whose branch a worktree has checked out (another session is on it).
    It also holds agent-filed issues (the body holds the "Written by an
    agent" footer) until the owner's weekly triage adds the `triaged` label:

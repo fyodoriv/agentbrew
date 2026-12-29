@@ -154,7 +154,9 @@ Optional fields:
   checks. `memory-sync-projects-session-end` does this. The ID `dispatch` is
   reserved for the dispatcher's own script.
   Its lock folder holds one marker for each run. After 900 seconds the next
-  session end reclaims the folder only when no live sync owns a marker.
+  session end reclaims the folder only when no live sync owns a marker. A
+  second guard folder lets one hook at a time take the lock; a guard left by a
+  crash expires after 60 seconds.
 - `defaultEnabled`: set `false` to make the hook opt-in. Its script still
   deploys, but sync wires it into agent hooks files only on machines whose
   overlay lists the ID under `enabled:`. The PreToolUse:Bash hooks and

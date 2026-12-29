@@ -115,7 +115,9 @@ run_background_sync() {
   STARTED_AT_FOR_BACKGROUND="$(utc_timestamp)"
   STARTED_EPOCH_FOR_BACKGROUND="$(date +%s)"
   SYNC_STATUS=1
-  [ ! -f "$LOCK_MARKER_FOR_BACKGROUND" ] || printf '%s\n' "$$" >"$LOCK_MARKER_FOR_BACKGROUND"
+  # A takeover removes the marker. Without its own marker, this run must not sync.
+  [ -f "$LOCK_MARKER_FOR_BACKGROUND" ] || return 0
+  printf '%s\n' "$$" >"$LOCK_MARKER_FOR_BACKGROUND"
   trap 'release_lock "$LOCK_MARKER_FOR_BACKGROUND"' EXIT
 
   if command -v "$AGENTBREW_BIN" >/dev/null 2>&1; then
@@ -202,6 +204,7 @@ source "$__HOOK_LIB_DIR/verdict.sh"
 readonly HOOK_ID="memory-sync-projects-session-end"
 readonly DEBOUNCE_SECONDS=180
 readonly LOCK_STALE_SECONDS=900
+readonly GUARD_STALE_SECONDS=60
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/agentbrew"
 LOCK_DIR="$CACHE_DIR/memory-sync-projects.lock"
 LAST_SUCCESS_FILE="$CACHE_DIR/memory-sync-projects.last-success"
@@ -242,41 +245,43 @@ error | degraded | scheduled)
   ;;
 esac
 
-lock_mtime() {
+older_than() {
   local mtime
   # GNU stat -f can print filesystem details even when it fails.
-  if mtime="$(stat -c %Y "$LOCK_DIR" 2>/dev/null)"; then
-    printf '%s\n' "$mtime"
-  else
-    stat -f %m "$LOCK_DIR" 2>/dev/null || true
-  fi
+  mtime="$(stat -c %Y "$1" 2>/dev/null)" || mtime="$(stat -f %m "$1" 2>/dev/null || true)"
+  [[ "$mtime" =~ ^[0-9]+$ ]] && [ "$mtime" -le "$NOW" ] && [ $((NOW - mtime)) -ge "$2" ]
 }
 
-# Remove the markers of ended runs. Fail when a marker's run is still alive; the
-# command line tells it from a later process that reuses its number.
+# Fail on a live run's marker; its command line rules out a reused process number.
 clear_dead_markers() {
-  local marker pid
+  local marker pid command_line
   for marker in "$LOCK_DIR"/owner.*; do
     pid="$(cat "$marker" 2>/dev/null || true)"
-    if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && [[ "$(ps -ww -o command= -p "$pid" 2>/dev/null)" == *"--run-background $marker "* ]]; then
-      return 1
+    if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
+      # A command line that cannot be read keeps the lock.
+      command_line="$(ps -ww -o command= -p "$pid" 2>/dev/null || true)"
+      [[ -n "$command_line" && "$command_line" != *"--run-background $marker "* ]] || return 1
     fi
     rm -f "$marker"
   done
 }
 
-if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-  LOCK_MTIME="$(lock_mtime)"
-  if [[ "$LOCK_MTIME" =~ ^[0-9]+$ ]] && [ "$LOCK_MTIME" -le "$NOW" ] && [ $((NOW - LOCK_MTIME)) -ge "$LOCK_STALE_SECONDS" ]; then
-    if clear_dead_markers; then rmdir "$LOCK_DIR" 2>/dev/null || true; fi
-  fi
-  if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-    verdict_bypass "$HOOK_ID" "sync already running"
-  fi
+# Under this guard one hook checks the age, takes over and writes its marker.
+GUARD_DIR="$LOCK_DIR.guard"
+if ! mkdir "$GUARD_DIR" 2>/dev/null; then
+  # A crash can leave the guard. It expires here, and the next session end syncs.
+  if older_than "$GUARD_DIR" "$GUARD_STALE_SECONDS"; then rmdir "$GUARD_DIR" 2>/dev/null || true; fi
+  verdict_bypass "$HOOK_ID" "sync already running"
 fi
-
+if older_than "$LOCK_DIR" "$LOCK_STALE_SECONDS" && clear_dead_markers; then
+  rmdir "$LOCK_DIR" 2>/dev/null || true
+fi
 LOCK_MARKER="$LOCK_DIR/owner.$$.$RANDOM"
-: >"$LOCK_MARKER" || true
+LOCKED=0
+if mkdir "$LOCK_DIR" 2>/dev/null && : >"$LOCK_MARKER"; then LOCKED=1; fi
+rmdir "$GUARD_DIR" 2>/dev/null || true
+[ "$LOCKED" = 1 ] || verdict_bypass "$HOOK_ID" "sync already running"
+
 SCHEDULED_AT="$(utc_timestamp)"
 if ! write_receipt "$RECEIPT_FILE" "$SCHEDULED_AT" "" "" 0 "scheduled" 0 0 0 0; then
   release_lock "$LOCK_MARKER"

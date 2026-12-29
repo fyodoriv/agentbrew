@@ -19,6 +19,7 @@ import capacity
 import macos_ci
 import pace
 import usage
+from reset_cases import ResetCases
 
 NOW = 1800000000
 
@@ -498,6 +499,7 @@ class Admission(unittest.TestCase):
             return json.dumps(models if "models" in args else agents)
         with (
             patch.object(pace, "STATE", self.root),
+            patch.object(pace.Path, "home", return_value=self.root),
             patch.object(pace.time, "time", return_value=NOW),
             patch.object(pace, "mac_queue", return_value=(self.waiting, 5)),
             patch.object(pace, "jobs_per_push", return_value=0),
@@ -523,6 +525,26 @@ class Admission(unittest.TestCase):
                 launch.assert_not_called()
         self.actions = [c.args[1] for c in launch.call_args_list]
         return output.getvalue()
+
+    def test_early_target_preserves_real_reset_and_bank_credits(self):
+        file = self.root / ".local/state/agentbrew/quota-sprint/next-reset.json"
+        file.parent.mkdir(parents=True)
+        for kind, ready, target in (
+            ("regular", NOW + 60480, 85.5),
+            ("regular", NOW + 500000, 47.5),
+            ("regular", NOW - 21600, 47.5),
+            ("banked", None, 47.5),
+        ):
+            answer = dict(state="announced", reset_type=kind, ready=ready,
+                          announced_at=NOW - 43200)
+            if ready is None:
+                del answer["ready"]
+            saved = json.dumps(dict(looks=[], checked=NOW, answer=answer))
+            file.write_text(saved)
+            output = self.check()
+            self.assertIn(f"target={target}% reset={NOW + 302400}", output)
+            self.assertEqual("unconfirmed" in output, ready == NOW - 21600)
+            self.assertEqual(file.read_text(), saved)
 
     def test_reaped_task_leaves_slot_for_next_task(self):
         (self.root / "enabled").touch()
@@ -665,6 +687,27 @@ class Admission(unittest.TestCase):
         self.prior = {"5-hour": 99.49}
         self.check(False)
         self.assertIn("pause", self.actions)
+
+    def test_damaged_reset_state_cannot_prevent_pause(self):
+        (self.root / "enabled").touch()
+        run = self.root / "runs" / "sample@repo-999"
+        (run / "workers" / run.name).mkdir(parents=True)
+        (run / "queue").write_text("sample/repo\trepo\t999\n")
+        (run / "host").write_text("codex")
+        (run / "reset").write_text(str(NOW + 3600))
+        self.tasks = []
+        self.rows[1]["used"] = 99.5
+        file = self.root / ".local/state/agentbrew/quota-sprint/next-reset.json"
+        file.parent.mkdir(parents=True)
+        for data in ({"looks": [], "answer": None}, {"looks": None}, []):
+            with self.subTest(data=data):
+                file.write_text(json.dumps(data))
+                self.check(True)
+                self.check(False)
+                self.assertIn("pause", self.actions)
+        with patch.object(pace.next_reset, "check", side_effect=RuntimeError("reader")):
+            self.check(False)
+            self.assertIn("pause", self.actions)
 
     def test_backlog_failure_still_pauses_and_saves_check(self):
         (self.root / "enabled").touch()

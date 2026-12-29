@@ -88,6 +88,7 @@ const OWNER_WORKFLOW_HOOK_IDS = [
   "owner-text-warnings-stop",
   "git-script-guard",
   "review-ask-reminder",
+  "reset-watch",
   "judge-plain-language-stop",
   "judge-ask-full-context",
   "judge-draft-as-user-mcp",

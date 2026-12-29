@@ -8,6 +8,7 @@ import {
   appendToShellConfig,
   getShellConfigPath,
   installSelectedServers,
+  reportUnsavedVars,
   setupServerEnvVars,
   setupSingleServer,
 } from "./mcp-wizard.js";
@@ -132,7 +133,8 @@ export async function runMcpSetup(options?: {
 
   try {
     await runSetupWizard(options);
-    console.log(chalk.bold("\n✓ Setup complete.\n"));
+    // A failed save has set the exit code and printed its own reason.
+    console.log(chalk.bold(process.exitCode ? "\n⚠ Setup incomplete.\n" : "\n✓ Setup complete.\n"));
   } catch (error) {
     const { ExitPromptError } = await import("@inquirer/core");
     if (error instanceof ExitPromptError) {
@@ -187,9 +189,16 @@ async function setupAllServers(): Promise<void> {
     default: true,
   });
 
+  let saved = 0;
   for (const [varName, value] of collected) {
     process.env[varName] = value;
-    if (shouldSave) appendToShellConfig(varName, value);
+    if (shouldSave && appendToShellConfig(varName, value)) saved++;
+  }
+
+  if (shouldSave && saved < collected.size) {
+    reportUnsavedVars(saved, collected.size);
+    console.log(chalk.yellow("\n⚠ Setup incomplete.\n"));
+    return;
   }
 
   if (shouldSave) {
@@ -217,6 +226,7 @@ export function collectMissingVars(servers: McpServerStatus[]): Map<string, stri
 /** Apply env vars from KEY=VAL pairs without prompting. Writes to shell config and process.env. */
 export function setupFromEnv(pairs: string[]): void {
   let applied = 0;
+  let unsaved = 0;
   // A bad entry is named by position: it may be a secret pasted without its key.
   for (const [index, pair] of pairs.entries()) {
     const eqIndex = pair.indexOf("=");
@@ -231,8 +241,12 @@ export function setupFromEnv(pairs: string[]): void {
       continue;
     }
     process.env[varName] = value;
-    appendToShellConfig(varName, value);
-    applied++;
+    if (appendToShellConfig(varName, value)) applied++;
+    else unsaved++;
+  }
+  if (unsaved > 0) {
+    reportUnsavedVars(applied, applied + unsaved);
+    return;
   }
   console.log(
     applied > 0

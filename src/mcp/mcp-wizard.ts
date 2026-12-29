@@ -8,7 +8,7 @@ import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { loadCatalog } from "../catalog/types.js";
 import { errorMessage } from "../core/errors.js";
 import { addMcpServer } from "../sync/mcp-sync.js";
-import { ICON_SUCCESS } from "../ui/output.js";
+import { ICON_SUCCESS, ICON_WARNING } from "../ui/output.js";
 import type { McpServerStatus } from "./mcp-status.js";
 import { getSetupInstructions } from "./mcp-status.js";
 import type { EnvVarSetupInfo } from "./mcp-validation.js";
@@ -90,6 +90,13 @@ export function appendToShellConfig(varName: string, value: string): boolean {
   }
 }
 
+/** The line for a save that did not finish. It also makes the command exit 1. */
+export function reportUnsavedVars(saved: number, total: number): void {
+  process.exitCode = 1;
+  const where = getShellConfigPath();
+  console.log(chalk.yellow(`    ⚠ ${saved} of ${total} var(s) saved to ${where}. Check write permissions and retry.`));
+}
+
 // ── Wizard helpers ───────────────────────────────────────────────────────────
 
 function printVarInstructions(varName: string, info: EnvVarSetupInfo): void {
@@ -169,7 +176,12 @@ async function confirmAndApplyVars(serverName: string, collected: Map<string, st
   }
 
   if (shouldSave) {
-    for (const [varName, value] of collected) appendToShellConfig(varName, value);
+    const saved = [...collected].filter(([varName, value]) => appendToShellConfig(varName, value)).length;
+    if (saved < collected.size) {
+      reportUnsavedVars(saved, collected.size);
+      console.log(`  ${ICON_WARNING} ${serverName} is not fully saved: the values last for this session only.\n`);
+      return true;
+    }
     console.log(chalk.dim(`    ✓ ${collected.size} var(s) saved to ${getShellConfigPath()}`));
   } else {
     console.log(

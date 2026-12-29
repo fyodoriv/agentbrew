@@ -18,12 +18,15 @@ agentbrew import --bundle my-setup.yaml --replace  # full replace instead of mer
 
 | Content | Exported? | Notes |
 |---------|-----------|-------|
-| **MCP servers** | Yes | Name, command, args, env var keys |
+| **MCP servers** | Yes | Name, command, arguments, environment values, URL and headers |
 | **Sources** | Yes | URLs and types (GitHub, local, URL) |
 | **Rules** | Yes | Shared rules content |
-| **Secrets** | No | `${VAR}` placeholders stay as-is — values come from the target machine's environment |
+| **Commands** | Yes | Markdown files from the commands directory |
+| **Credentials** | Use references | Set each `${VAR}` on the target machine |
 
-The bundle is a human-readable YAML file. You can inspect it, edit it, or commit it to a repo.
+Export stops before writing YAML or printing JSON if it detects a literal secret.
+Replace the value with a `${VAR}` reference and try again. Review the whole bundle
+before sharing it. The detector can miss secrets, especially in rules and commands.
 
 ## Merge vs. replace
 

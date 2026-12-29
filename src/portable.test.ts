@@ -581,10 +581,26 @@ describe("exportConfig", () => {
     mockExistsSync.mockReturnValue(false);
 
     for (const json of [false, true]) {
-      await expect(exportConfig({ json })).rejects.toThrow(/^Cannot export.*literal secret(?!.*example-value)/);
+      await expect(exportConfig({ json })).rejects.toThrow(
+        /^Cannot export a literal secret\. Replace credentials with \$\{NAME\} references and retry\.$/,
+      );
     }
     expect(writeFileSync).not.toHaveBeenCalled();
     expect(consoleSpy).not.toHaveBeenCalled();
+  });
+
+  it("checks source URLs and command text before returning a bundle", () => {
+    const state = makeState();
+    mockRequireState.mockReturnValue(state);
+    mockExistsSync.mockReturnValue(false);
+    state.sources![0].url = "https://example.com/?token=example-value";
+    expect(buildExportBundle).toThrow("literal secret");
+
+    mockRequireState.mockReturnValue(makeState());
+    mockExistsSync.mockImplementation((path) => String(path).includes("commands"));
+    mockReaddirSync.mockReturnValue(["deploy.md"] as unknown as ReturnType<typeof readdirSync>);
+    mockReadFileSync.mockReturnValue("# Deploy\nAPI_KEY=example-value");
+    expect(buildExportBundle).toThrow("literal secret");
   });
 
   it("keeps references and explains how to preserve permission prompts", async () => {

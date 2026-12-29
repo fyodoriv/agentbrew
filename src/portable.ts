@@ -6,6 +6,7 @@ import { sync as writeFileSync } from "write-file-atomic";
 import { getStateServers, getStateSources } from "./agentfile.js";
 import { errorMessage } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
+import { literalSecretFields, redactArgs } from "./core/secret-detector.js";
 import { loadState, requireState, saveState } from "./state.js";
 import { getCommandsDir } from "./sync/command-sync.js";
 import { getSharedRulesPath } from "./sync/rules-sync.js";
@@ -78,6 +79,25 @@ function readCommandsForExport(): Record<string, string> | undefined {
   return commands;
 }
 
+/** Check before either serializer runs. Never quote suspect text in the error. */
+function checkExport(bundle: ExportBundle): void {
+  const text = [
+    ...bundle.sources.map((source) => source.url),
+    ...bundle.mcpServers.map((server) => server.command),
+    bundle.sharedRules,
+    ...Object.values(bundle.commands ?? {}),
+  ];
+  const hasSecret = text.some((value) =>
+    value?.split(/\r?\n/).some((line) => {
+      const trimmed = line.trim();
+      return redactArgs([trimmed])[0] !== trimmed;
+    }),
+  );
+  if (hasSecret || bundle.mcpServers.some((server) => literalSecretFields(server).length > 0)) {
+    throw new Error(`Cannot export a literal secret. Replace credentials with \${NAME} references and retry.`);
+  }
+}
+
 export function buildExportBundle(): ExportBundle {
   const state = requireState();
   if (!state) {
@@ -110,6 +130,7 @@ export function buildExportBundle(): ExportBundle {
   bundle.sharedRules = readSharedRulesForExport();
   bundle.commands = readCommandsForExport();
 
+  checkExport(bundle);
   return bundle;
 }
 

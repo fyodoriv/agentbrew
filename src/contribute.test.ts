@@ -40,6 +40,14 @@ function fakeRunner(repo: FakeRepo): { run: Runner; calls: string[] } {
 const quiet = () => {};
 
 describe("agentbrew contribute", () => {
+  it("says to install GitHub CLI when gh is missing", () => {
+    const { run } = fakeRunner({ login: "alex", remotes: {} });
+    const noGh: Runner = (cmd, args, cwd) =>
+      cmd === "gh" ? { status: 1, stdout: "", stderr: "spawnSync gh ENOENT" } : run(cmd, args, cwd);
+    const result = contribute({ run: noGh, log: quiet });
+    expect(result.error).toMatch(/is missing.*cli\.github\.com/);
+  });
+
   it("parses ssh and https GitHub remotes", () => {
     expect(githubSlug("git@github.com:fyodoriv/dotfiles.git")).toBe("fyodoriv/dotfiles");
     expect(githubSlug("https://github.com/fyodoriv/agentbrew")).toBe("fyodoriv/agentbrew");

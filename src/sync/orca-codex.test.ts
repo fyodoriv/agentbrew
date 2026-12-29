@@ -110,7 +110,8 @@ describe("sync for Codex in Orca", () => {
     const warn = vi.spyOn(ctx.logger, "warn");
     await syncMcpServers({}, ctx);
     expect(TOML.parse(readFileSync(join(runtime, "config.toml"), "utf-8")).mcp_servers).not.toHaveProperty("docs");
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/docs.*orca/i));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("codex, codex (Orca) (docs)"));
   });
 
   it("leaves the Orca directory absent when Orca has no home", async () => {

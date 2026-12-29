@@ -1295,9 +1295,11 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
   });
 
   it.each([
-    ["claude-desktop", "http://127.0.0.1:8098/mcp"],
-    ["goose", undefined],
-  ] as const)("names docs when %s has no compatible writer", async (agent, url) => {
+    ["claude-desktop", "http://127.0.0.1:8098/mcp", false],
+    ["claude-desktop", "https://example.com/mcp", true],
+    ["goose", undefined, false],
+  ] as const)("names docs when %s has no compatible writer for %s", async (agent, url, mcpm) => {
+    mockIsMcpmAvailable.mockReturnValue(mcpm);
     const state = claudeOnly([makeServer({ name: "docs", command: url ? "" : "docs-mcp", args: [], url })]);
     state.agents = [makeMcpAgentDef(agent)];
     const ctx = { ...createTestContext(state), manifest: { hashes: {} } satisfies Manifest };
@@ -1306,12 +1308,24 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
 
     await syncMcpServers({ verbose: true, prune: false }, ctx);
 
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`docs.*${agent}`)));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`Skipping 1 MCP server in ${agent} (docs)`));
     expect(mockWriteFileSync.mock.calls.some(([, data]) => String(data).includes('"docs"'))).toBe(false);
     if (agent === "goose") {
       expect(log.mock.calls.flat().join(" ")).not.toContain("directly for goose");
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("mcpm"));
     }
+  });
+
+  it("groups skipped Goose servers into one warning", async () => {
+    const state = claudeOnly([makeServer({ name: "docs" }), makeServer({ name: "tasks" })]);
+    state.agents = [makeMcpAgentDef("goose")];
+    const ctx = createTestContext(state);
+    const warn = vi.spyOn(ctx.logger, "warn");
+
+    await syncMcpServers({}, ctx);
+
+    expect(warn.mock.calls).toEqual([["  Skipping 2 MCP servers in goose (docs, tasks): mcpm is required."]]);
   });
 
   it("still skips read-only yaml intersection clients (goose)", () => {

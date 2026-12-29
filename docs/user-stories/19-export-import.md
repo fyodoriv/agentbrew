@@ -37,7 +37,7 @@ With `--replace`, the bundle fully replaces the target state. Use this when you 
 ```bash
 agentbrew import --bundle my-setup.yaml              # merge: keep existing, add new
 agentbrew import --bundle my-setup.yaml --replace     # replace: overwrite everything
-agentbrew import --bundle my-setup.yaml --dry-run     # preview what would change
+agentbrew import --bundle my-setup.yaml --dry-run     # preview without writing files
 ```
 
 ## Import from agent configs

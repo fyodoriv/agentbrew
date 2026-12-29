@@ -437,6 +437,7 @@ describe("importConfig", () => {
     await importConfig({ file: "bundle.yaml", dryRun: true, merge });
 
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("demo"));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Shared rules would be written"));
     expect(writeFileSync).not.toHaveBeenCalled();
     expect(mkdirSync).not.toHaveBeenCalled();
     expect(mockSaveState).not.toHaveBeenCalled();

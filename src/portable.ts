@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileSync } from "write-file-atomic";
@@ -265,26 +265,27 @@ function applySkillSourceDirs(state: AgentBrewState, bundle: ExportBundle, resul
   }
 }
 
-function applySharedRules(bundle: ExportBundle, merge: boolean, result: ImportResult): void {
+type WriteImportFile = (path: string, content: string) => void;
+
+function writeImportFile(path: string, content: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content, "utf-8");
+}
+
+function applySharedRules(bundle: ExportBundle, merge: boolean, result: ImportResult, write: WriteImportFile): void {
   if (bundle.sharedRules) {
     const sharedRulesPath = getSharedRulesPath();
     try {
-      mkdirSync(expandHome("~/.config/agentbrew"), { recursive: true });
-      // Preserve existing user rules: only write if file doesn't exist or merge=false (force)
       if (existsSync(sharedRulesPath)) {
         const existing = readFileSync(sharedRulesPath, "utf-8");
-        if (existing.trim() !== bundle.sharedRules.trim()) {
-          if (merge) {
-            result.rulesSkipped = true;
-          } else {
-            writeFileSync(sharedRulesPath, bundle.sharedRules, "utf-8");
-            result.rulesWritten = true;
-          }
+        if (existing.trim() === bundle.sharedRules.trim()) return;
+        if (merge) {
+          result.rulesSkipped = true;
+          return;
         }
-      } else {
-        writeFileSync(sharedRulesPath, bundle.sharedRules, "utf-8");
-        result.rulesWritten = true;
       }
+      write(sharedRulesPath, bundle.sharedRules);
+      result.rulesWritten = true;
     } catch (e) {
       logSkipped("portable/applySharedRules", e);
     }
@@ -303,23 +304,22 @@ function shouldWriteCommand(filePath: string, content: string, merge: boolean): 
   return merge ? "skip" : "write";
 }
 
-function applyCommands(bundle: ExportBundle, merge: boolean, result: ImportResult): void {
+function applyCommands(bundle: ExportBundle, merge: boolean, result: ImportResult, write: WriteImportFile): void {
   if (!bundle.commands) return;
   const commandsDir = getCommandsDir();
-  mkdirSync(commandsDir, { recursive: true });
   for (const [name, content] of Object.entries(bundle.commands)) {
     const filePath = join(commandsDir, `${name}.md`);
     const action = shouldWriteCommand(filePath, content, merge);
     if (action === "skip") {
       result.commandsSkipped.push(name);
     } else if (action === "write") {
-      writeFileSync(filePath, content, "utf-8");
+      write(filePath, content);
       result.commandsWritten.push(name);
     }
   }
 }
 
-export function applyBundle(state: AgentBrewState, bundle: ExportBundle, merge: boolean): ImportResult {
+export function applyBundle(state: AgentBrewState, bundle: ExportBundle, merge: boolean, dryRun = false): ImportResult {
   const result: ImportResult = {
     mcpServersAdded: [],
     mcpServersSkipped: [],
@@ -336,8 +336,9 @@ export function applyBundle(state: AgentBrewState, bundle: ExportBundle, merge: 
   applyMcpServers(state, bundle, merge, result);
   applySources(state, bundle, result);
   applySkillSourceDirs(state, bundle, result);
-  applySharedRules(bundle, merge, result);
-  applyCommands(bundle, merge, result);
+  const write = dryRun ? () => {} : writeImportFile;
+  applySharedRules(bundle, merge, result, write);
+  applyCommands(bundle, merge, result, write);
 
   return result;
 }
@@ -352,8 +353,8 @@ export async function importConfig(options: ImportOptions): Promise<void> {
 
   if (options.dryRun) {
     console.log(chalk.bold("\nDry run — no changes will be applied\n"));
-    const preview = applyBundle(structuredClone(state), bundle, options.merge ?? true);
-    printResult(preview);
+    const preview = applyBundle(structuredClone(state), bundle, options.merge ?? true, true);
+    printResult(preview, "would be written");
     return;
   }
 
@@ -365,7 +366,7 @@ export async function importConfig(options: ImportOptions): Promise<void> {
   console.log(chalk.dim("Run `agentbrew sync` to deploy changes to all agents.\n"));
 }
 
-function printResult(result: ImportResult): void {
+function printResult(result: ImportResult, rulesAction = "written"): void {
   if (result.mcpServersAdded.length > 0) {
     console.log(`  ${chalk.green("+")} MCP servers: ${result.mcpServersAdded.join(", ")}`);
   }
@@ -385,10 +386,10 @@ function printResult(result: ImportResult): void {
     console.log(`  ${chalk.dim("=")} Skill source dirs (skipped): ${result.skillSourceDirsSkipped.join(", ")}`);
   }
   if (result.rulesWritten) {
-    console.log(`  ${chalk.green("+")} Shared rules written`);
+    console.log(`  ${chalk.green("+")} Shared rules ${rulesAction}`);
   }
   if (result.rulesSkipped) {
-    console.error(`  ${ICON_WARNING} Shared rules skipped (existing file differs — use --no-merge to overwrite)`);
+    console.error(`  ${ICON_WARNING} Shared rules skipped (existing file differs — use --replace to overwrite)`);
   }
   if (result.commandsWritten.length > 0) {
     console.log(`  ${chalk.green("+")} Commands: ${result.commandsWritten.join(", ")}`);

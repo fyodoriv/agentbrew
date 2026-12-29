@@ -19,6 +19,7 @@ vi.mock("../sync-runner.js", async (importOriginal) => {
   };
 });
 
+import { addSource } from "../add-source.js";
 import { addSkillToAgentfile, applyAgentfile, globalAgentfileDir } from "../agentfile.js";
 import { loadCatalog } from "../catalog/types.js";
 import { saveState } from "../state.js";
@@ -214,6 +215,19 @@ describe("the first install keeps the servers a person added before", () => {
     applyAgentfile(configDir(), { authoritative: true, quiet: true, includeSkillInstallReport: false });
     expect(agentfileText()).toContain(source.url);
     expect(yaml.load(readFileSync(join(configDir(), "state.yaml"), "utf8"))).toMatchObject({ sources: [source] });
+  });
+
+  it("tracks one source after importing and adding the same local folder", async () => {
+    const folder = join(homedir(), "demo-source");
+    mkdirSync(folder, { recursive: true });
+    const bundle = join(homedir(), "bundle.yaml");
+    const source = { url: "~/demo-source", type: "local", skillsInstalled: [] };
+    writeFileSync(bundle, yaml.dump({ version: "1", mcpServers: [], sources: [source] }));
+    await agentbrew("import", "--bundle", bundle);
+    expect(await addSource(folder, {})).toBe(true);
+    expect(yaml.load(readFileSync(join(configDir(), "state.yaml"), "utf8"))).toMatchObject({
+      sources: [{ url: folder }],
+    });
   });
 
   it("keeps source logins from old bundles out of the Agentfile and state", async () => {

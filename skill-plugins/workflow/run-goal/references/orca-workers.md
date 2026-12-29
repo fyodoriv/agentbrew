@@ -195,7 +195,7 @@ machine and leaves the parent config unchanged. Git never pushes the rule.
   in the 14 days before the December 2026 trial. Use a normal session for a
   task that needs one. Restart existing chats to pick up the settings.
 - `"$worker_profile" codex "$worker_folder"` launches Codex with
-  `-c model_auto_compact_token_limit=200000` while the profile is on.
+  `-c` to set `model_auto_compact_token_limit` to `200000` while the profile is on.
   [CLI overrides](https://developers.openai.com/codex/config-basic/) work
   in trusted and untrusted folders. Untrusted folders skip project config.
   The [threshold](https://developers.openai.com/codex/config-reference/)

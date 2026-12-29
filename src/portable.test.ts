@@ -21,8 +21,10 @@ vi.mock("./state.js", () => ({
   saveState: vi.fn(),
 }));
 
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { join } from "node:path";
 import { sync as writeFileSync } from "write-file-atomic";
 import type { ExportBundle } from "./portable.js";
 import { applyBundle, buildExportBundle, exportConfig, importConfig, parseBundle } from "./portable.js";
@@ -270,7 +272,7 @@ describe("applyBundle", () => {
     const result = applyBundle(state, bundle, true);
     expect(result.skillSourceDirsAdded).toEqual(["imported"]);
     expect(state.skillSourceDirs).toHaveLength(1);
-    expect(state.skillSourceDirs![0].path).toBe("~/imported-skills");
+    expect(state.skillSourceDirs![0].path).toBe(join(homedir(), "imported-skills"));
   });
 
   it("skips skillSourceDirs that already exist by path", () => {
@@ -623,7 +625,7 @@ describe("exportConfig", () => {
     "PRIVATE_KEY=example-value",
     "DB_PASSWD=example-value",
     '"apiKey": "example-value"',
-    "accessToken: example-value",
+    "- accessToken: example-1234",
   ])("detects a credential assignment in prose (case %#)", (assignment) => {
     mockRequireState.mockReturnValue(makeState());
     mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));
@@ -635,11 +637,47 @@ describe("exportConfig", () => {
     "Basic internationalization",
     "token: <your-token>",
     "password: never-share",
+    "Credentials: never commit them",
+    "Token: see the vault",
+    "Auth: use OAuth",
+    "author: some-name",
+    "Secrets: never-share",
+    "API_KEY=<value>",
+    "API_KEY=${API_KEY}",
+    "API_KEY=***",
+    "API_KEY=changeme",
+    "API_KEY=your-key",
+    '"apiKey": ""',
+    "accessToken: example-value",
+    "Token: example-123",
+    "Use token: example-1234",
   ])("keeps instructions and placeholders in prose (case %#)", (line) => {
     mockRequireState.mockReturnValue(makeState());
     mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));
     mockReadFileSync.mockReturnValue(line);
     expect(buildExportBundle().sharedRules).toBe(line);
+  });
+
+  it("exports every tracked Markdown document, skill, command and rule", async () => {
+    const root = join(import.meta.dirname, "..");
+    const files = execFileSync(
+      "git",
+      ["ls-files", "-z", "--", "docs", "skill-plugins", "commands", "templates", "rules"],
+      {
+        cwd: root,
+        encoding: "utf8",
+      },
+    )
+      .split("\0")
+      .filter((file) => /\.mdc?$/i.test(file));
+    expect(files).toContain("docs/shared-rules.md");
+    const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    mockRequireState.mockReturnValue(makeState());
+    mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));
+    for (const file of files) {
+      mockReadFileSync.mockReturnValue(fs.readFileSync(join(root, file), "utf8"));
+      expect(buildExportBundle, file).not.toThrow();
+    }
   });
 
   it("keeps ordinary Markdown headings and labels", () => {

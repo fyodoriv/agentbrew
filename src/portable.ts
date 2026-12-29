@@ -16,6 +16,7 @@ import {
 import { assertAgentfileReadable } from "./agentfile-readable.js";
 import { errorMessage } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
+import { redactUrlCredentials } from "./core/redact-url.js";
 import { detectSecretsInServers, literalSecretFields } from "./core/secret-detector.js";
 import { loadState, requireState, saveState } from "./state.js";
 import { getCommandsDir } from "./sync/command-sync.js";
@@ -103,27 +104,31 @@ function serverHasSecret(server: McpServer): boolean {
 
 /** In prose, inspect token shapes, URLs and assignments, not headings or labels. */
 function proseHasSecret(line: string): boolean {
-  const words: string[] = line.match(/[\w+/-]+=*/g) ?? [];
+  const words: string[] = line.match(/[\w-]+/g) ?? [];
   for (const header of line.match(/\b(?:Basic|Bearer)\s+[\w+./-]+=*/g) ?? []) {
     // A lowercase word after "Basic" can be a heading, even when it is long.
     if (!/^Basic\s+[a-z]+$/.test(header)) words.push(header);
   }
   if (detectSecretsInServers([{ name: "", args: words }]).length) return true;
-  const urls = line.match(/[a-z][\w+.-]*:\/\/[^\s"'`]+/gi) ?? [];
-  if (urls.some((url) => literalSecretFields({ name: "", url }).length)) return true;
+  if (redactUrlCredentials(line) !== line) return true;
   return hasLiteralAssignment(line);
 }
 
+function literalAssignment(key: string, value: string): boolean {
+  if (/^(?:<[^>]+>|(?:(?:Basic|Bearer|Token)\s+)?\$\{[^}]+\}|\*{3}|changeme|your-.*)?$/i.test(value)) return false;
+  // Only ask about the name. The token scan above already checked the text.
+  return literalSecretFields({ name: "", env: { [key]: "x" } }).length > 0;
+}
+
 function hasLiteralAssignment(line: string): boolean {
-  for (const [, key, separator, value] of line.matchAll(
-    /\b([\w.-]+)["']?\s*([:=])\s*["']?(?=((?:(?:Basic|Bearer|Token)\s+)?[^\s"'`]+))/gi,
-  )) {
-    if (/^<[\w-]+>$/.test(value)) continue;
-    if (separator === ":" && /^never-(?:share|commit|publish|log)$/i.test(value)) continue;
-    if (separator === ":" && /^(?:author|key|secrets)$/i.test(key) && /^[a-z]+$/i.test(value)) continue;
-    if (assignmentHasSecret(key, value)) return true;
+  // Quoted keys and environment assignments have explicit delimiters.
+  const assignments =
+    /(?:["']([\w.-]+)["']\s*[:=]\s*|(?<![\w-])([A-Za-z_]\w*)=(?!=))(?:"([^"]*)"|'([^']*)'|(<[^>]+>|(?:(?:Basic|Bearer|Token)\s+)?\$\{[^}]+\}|[^\s"'`,;{}[\]]+))/g;
+  for (const [, quoted, name, double, single, bare] of line.matchAll(assignments)) {
+    if (literalAssignment(quoted ?? name, double ?? single ?? bare)) return true;
   }
-  return false;
+  const label = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?([\w.-]+):\s+(\S{12,})\s*$/.exec(line);
+  return !!label && /\d/.test(label[2]) && literalAssignment(label[1], label[2]);
 }
 
 function checkMarkdown(file: string, content: string): void {
@@ -306,14 +311,14 @@ function applySources(state: AgentBrewState, bundle: ExportBundle, result: Impor
     } else {
       existingSourceUrls.add(location);
       state.sources.push({
-        url: source.url,
+        url: location,
         type: source.type,
         skillsInstalled: source.skillsInstalled,
         availableItems: [],
         addedAt: new Date().toISOString(),
         origin: "user",
       });
-      result.sourcesAdded.push(source.url);
+      result.sourcesAdded.push(location);
     }
   }
 }
@@ -329,7 +334,7 @@ function applySkillSourceDirs(state: AgentBrewState, bundle: ExportBundle, resul
     } else {
       existingPaths.add(expanded);
       state.skillSourceDirs ??= [];
-      state.skillSourceDirs.push(dir);
+      state.skillSourceDirs.push({ ...dir, path: expanded });
       result.skillSourceDirsAdded.push(dir.label);
     }
   }

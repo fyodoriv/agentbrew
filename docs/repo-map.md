@@ -50,6 +50,10 @@ Instruction sync reports failed agent, context and helper writes after trying
 all targets. Quiet repair records these errors even when drift looks clear.
 Separate owner instructions stay in place.
 
+Command and rules sync finish the remaining targets before reporting failed
+writes. The runner prints the failed paths and exits with status 1, including
+in compact mode. Failed command writes do not count as updates.
+
 The global Agentfile still controls `skillsOff` and declared MCP servers
 under `--no-prune`. The runner disables removal of dropped entries separately.
 

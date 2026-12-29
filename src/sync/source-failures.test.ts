@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, unlinkSy
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { checkAgentDefsDrift } from "../drift-checks/agents.js";
 import * as manifest from "../manifest.js";
-import { saveState } from "../state.js";
+import { loadState, saveState } from "../state.js";
 import { syncAgentDefs } from "./agents-sync.js";
 import { syncCommands } from "./command-sync.js";
 
@@ -71,4 +72,41 @@ it("#3202 excludes a failed command write from the success count", async () => {
     spy.mockRestore();
     log.mockRestore();
   }
+});
+
+it("#3202 deploys healthy commands without falling back or pruning on a failed read", async () => {
+  const { source, file, command } = fixture();
+  const lower = mkdtempSync(join(homedir(), "lower-"));
+  writeFileSync(join(lower, "review.md"), "Lower priority");
+  const state = loadState();
+  if (!state) throw new Error("Missing fixture state");
+  state.commandSourceDirs?.unshift({ label: "lower", path: lower });
+  saveState(state);
+  writeFileSync(join(source, "retired.md"), "Keep until a complete scan");
+  await syncCommands({ quiet: true });
+  const before = readFileSync(command, "utf8");
+  unlinkSync(file);
+  symlinkSync(file, file);
+  unlinkSync(join(source, "retired.md"));
+  writeFileSync(join(source, "healthy.md"), "New command");
+
+  await expect(syncCommands({ quiet: true, prune: true })).rejects.toThrow(file);
+  expect(readFileSync(command, "utf8")).toBe(before);
+  expect(readFileSync(join(command, "../healthy.md"), "utf8")).toBe("New command");
+  expect(readFileSync(join(command, "../retired.md"), "utf8")).toBe("Keep until a complete scan");
+});
+
+it("#3202 reports a failed agent folder alongside drift from a healthy source", () => {
+  const { source } = fixture();
+  const broken = join(source, "not-a-folder");
+  writeFileSync(broken, "Not a directory");
+  const state = loadState();
+  if (!state) throw new Error("Missing fixture state");
+  state.agentSourceDirs?.unshift({ label: "broken", path: broken });
+  saveState(state);
+  mkdirSync(join(homedir(), ".claude/agents"), { recursive: true });
+
+  const details = checkAgentDefsDrift().map((item) => item.detail);
+  expect(details.filter((detail) => detail.includes(broken))).toEqual([expect.stringMatching(/read access.*retry/i)]);
+  expect(details).toContainEqual(expect.stringContaining("missing agent def: review"));
 });

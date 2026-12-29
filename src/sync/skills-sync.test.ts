@@ -171,6 +171,34 @@ describe("syncSkills", () => {
     expect(warnings).toEqual([[expect.stringMatching(/Review.*minsky.*lower/)]]);
   });
 
+  it("#3202 names the nested skills folder, keeps its link and lists healthy sources", async () => {
+    const root = join(testDir, "broken");
+    const nested = join(root, "skills");
+    const source = join(nested, "review");
+    const target = join(claudeSkillsDir, "review");
+    mkdirSync(root);
+    writeFileSync(nested, "Not a directory");
+    mkdirSync(claudeSkillsDir, { recursive: true });
+    symlinkSync(source, target);
+    const healthy = join(testDir, "healthy");
+    createSkill(healthy, "inspect");
+    mockLoadState.mockReturnValue({
+      agents: [],
+      catalogVersion: "fixture",
+      skillSourceDirs: [
+        { label: "broken", path: root },
+        { label: "healthy", path: healthy },
+      ],
+    });
+    const manifest = { hashes: {}, localSkillLinks: { [target]: source } };
+
+    await expect(syncSkills({ quiet: true, prune: true }, { manifest })).rejects.toThrow(nested);
+    expect(readlinkSync(target)).toBe(source);
+    const paths = getSkillSources().flatMap((entry) => entry.scanner(entry.path));
+    expect(paths).toContain(join(healthy, "inspect"));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(nested));
+  });
+
   it("#3202 keeps a recorded skill link after a failed source scan", async () => {
     const root = join(testDir, "source");
     const source = join(root, "review");

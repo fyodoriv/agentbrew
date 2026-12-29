@@ -276,7 +276,7 @@ describe("removeMcpServer — remote server in intersection clients", () => {
       toEntry: () => desired,
       removeServer,
     } as never);
-    vi.mocked(getNativeHttpTargetAgents).mockReturnValue([
+    vi.mocked(getNativeHttpTargetAgents).mockReturnValueOnce([
       { name: "claude-code", detected: true, mcpConfig: "/tmp/claude.json" },
       { name: "gemini-cli", detected: true, mcpConfig: "/tmp/gemini.json" },
     ] as never);
@@ -286,7 +286,8 @@ describe("removeMcpServer — remote server in intersection clients", () => {
 
     await removeMcpServer("tool", ctx);
 
-    vi.mocked(getNativeHttpTargetAgents).mockReturnValue([]);
+    // Both clients support the direct launch. Only Claude Code has the matching entry.
+    expect(removeServer.mock.calls.map(([path]) => path)).toEqual(Object.keys(entries));
     expect(removeServer.mock.results.map(({ value }) => value)).toEqual([true, false]);
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("gemini-cli — kept 'tool'"));
   });

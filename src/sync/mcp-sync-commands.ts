@@ -234,25 +234,20 @@ function pruneRemovedServer(server: McpServer, agents: AgentConfig[], options: R
   if (!options.dryRun && (wrappers.found || readMcpmServer(server.name))) {
     options.log.log(mcpmDefinitionHint(server.name));
   }
-  const targets = getMcpTargetAgents(agents, { mcpmAvailable });
+  const targets = new Map(getMcpTargetAgents(agents, { mcpmAvailable }).map((agent) => [agent.name, agent]));
   if (mcpmAvailable) {
     const direct = mcpSetupRoute(server) === "direct";
     const http = requiresNativeHttpTransport(server);
     for (const agent of getNativeHttpTargetAgents(agents)) {
-      if (direct || http || (isManagedMemoryServer(server) && agent.name === "codex")) targets.push(agent);
+      if (direct || http || (isManagedMemoryServer(server) && agent.name === "codex")) targets.set(agent.name, agent);
     }
   }
   // A native receipt survives a change in how the app gets its servers.
   for (const agent of clients) {
-    if (
-      options.manifest.mcpEntryOwners?.[`${agent.name}/${server.name}`] &&
-      !targets.some((target) => target.name === agent.name)
-    ) {
-      targets.push(agent);
-    }
+    if (options.manifest.mcpEntryOwners?.[`${agent.name}/${server.name}`]) targets.set(agent.name, agent);
   }
   let launch: McpServer | undefined;
-  const native = pruneOwnEntries(server.name, targets, options, (agent) => {
+  const native = pruneOwnEntries(server.name, [...targets.values()], options, (agent) => {
     launch ??= lazyCatalogLaunches([server])[0];
     return getAdapter(agent).toEntry(launch, agent.name);
   });

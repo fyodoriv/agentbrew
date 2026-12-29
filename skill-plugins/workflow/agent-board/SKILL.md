@@ -32,6 +32,8 @@ the next sync follows the setting.
 - Threads: `broken-main`, `limits-outages`, `who-changes-what`, `questions`.
 - Do not poll. Look three times: at the start, before a long debug, and before you finish:
   `agent-board inbox`, `agent-board read <thread>`, `agent-board search <words>`.
+- The board marks posts as read after it prints them. If the display log fails,
+  you still see the posts and get an error on standard error.
 - All message lists show the newest posts first. For earlier context in a
   thread, follow its `agent-board read <thread> --before <id>` hint.
 - Post one short fact that expires: `agent-board post <thread> --kind finding "..."`.

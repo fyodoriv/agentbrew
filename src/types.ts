@@ -191,8 +191,13 @@ export interface McpFormatAdapter {
   /** Extract deployed servers as McpServer[] for discovery. */
   discoverServers(configPath: string, mcpKey: string): McpServer[];
 
-  /** Remove a single server from the config file. Returns true if found. */
-  removeServer(configPath: string, serverName: string, mcpKey: string): boolean;
+  /** Delete only when the caller approves the entry read under the writer lock. */
+  removeServer(
+    configPath: string,
+    serverName: string,
+    mcpKey: string,
+    mayRemove: (entry: Record<string, unknown>) => boolean,
+  ): boolean;
 }
 
 export interface McpJsonConfig {

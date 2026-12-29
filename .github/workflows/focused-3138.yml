@@ -21,4 +21,4 @@ jobs:
           node-version-file: .node-version
       - run: node scripts/check-lockfile-integrity.mjs --base origin/main
       - run: npm ci
-      - run: npx vitest run src/sync/mcp-sync.test.ts src/sync/mcp-sync-commands.test.ts src/mcp/adapters.test.ts src/sync/mcp-sync-personal.test.ts src/skills/agentbrew-add-mcp-contract.test.ts src/remove.test.ts src/docs/cli-removed-commands.test.ts
+      - run: npx vitest run src/sync/mcp-sync.test.ts src/sync/mcp-sync-commands.test.ts src/mcp/adapters.test.ts src/mcp/agent-matrix-crud.test.ts src/sync/mcp-sync-personal.test.ts src/skills/agentbrew-add-mcp-contract.test.ts src/remove.test.ts src/docs/cli-removed-commands.test.ts

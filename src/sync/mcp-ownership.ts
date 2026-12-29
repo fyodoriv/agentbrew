@@ -93,11 +93,19 @@ export function entryRecord(entry: Entry): string {
   return contentHash(spelled(entry));
 }
 
-/** The saved hash decides. The launch receipt is for an entry with no saved hash. */
-function proves(manifest: Manifest, key: string, entry: Entry): boolean {
+/** Check the supplied version, never a cached claim. Legacy evidence applies only without a full record. */
+export function mayRemoveMcpEntry(manifest: Manifest, key: string, entry: Entry, fallback: () => boolean): boolean {
   const record = manifest.mcpEntryOwners?.[key];
-  if (record !== undefined) return record === entryRecord(entry);
-  return manifest.directMcpLaunches?.[key] === contentHash(launchOf(entry));
+  return record === undefined ? fallback() : record === entryRecord(entry);
+}
+
+function proves(manifest: Manifest, key: string, entry: Entry): boolean {
+  return mayRemoveMcpEntry(
+    manifest,
+    key,
+    entry,
+    () => manifest.directMcpLaunches?.[key] === contentHash(launchOf(entry)),
+  );
 }
 
 /** An app with no record is not read: nothing in it can be proven. */
@@ -161,7 +169,10 @@ export function createMcpOwnership(
     const wrapped = name.startsWith(MCPM_PREFIX) ? name.slice(MCPM_PREFIX.length) : undefined;
     // A cleanup sweep also visits apps outside `targets`, so it passes the entry to check.
     const proven = () => owns(target, name) || (isRecord(entry) && proves(manifest, `${target}/${name}`, entry));
-    const allowed = wrapped && isRecord(entry) ? isOwnWrapper(entry, wrapped) : proven();
+    const allowed =
+      wrapped && isRecord(entry)
+        ? mayRemoveMcpEntry(manifest, `${target}/${name}`, entry, () => isOwnWrapper(entry, wrapped))
+        : proven();
     if (!allowed && managed.has(wrapped ?? name)) keep(target, name);
     return allowed;
   };

@@ -154,7 +154,9 @@ describe("Per-agent adapter CRUD round-trip matrix", () => {
     adapter.writeEntries(path, entries, fixture.mcpKey);
 
     // Remove just github.
-    const removed = adapter.removeServer(path, "github", fixture.mcpKey);
+    const removed = adapter.removeServer(path, "github", fixture.mcpKey, (entry) =>
+      adapter.entriesMatch(entry, entries.github),
+    );
     expect(removed).toBe(true);
 
     const back = adapter.readEntries(path, fixture.mcpKey);
@@ -167,7 +169,7 @@ describe("Per-agent adapter CRUD round-trip matrix", () => {
     const adapter = getAdapter({ name: fixture.name, mcpFormat: fixture.mcpFormat });
     writeFileSync(path, fixture.mcpFormat === "yaml" ? "" : "{}");
     // No entries written. Removing should return false (or not throw).
-    const removed = adapter.removeServer(path, "github", fixture.mcpKey);
+    const removed = adapter.removeServer(path, "github", fixture.mcpKey, () => true);
     expect(removed).toBe(false);
   });
 

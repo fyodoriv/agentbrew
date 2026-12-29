@@ -114,7 +114,7 @@ describe("JsonAdapter", () => {
       expect(() => adapter.writeEntries(configPath, { srv: { command: "node" } }, "mcpServers")).toThrow(
         `${configPath}: not valid JSON`,
       );
-      expect(() => adapter.removeServer(configPath, "srv", "mcpServers")).toThrow("not valid JSON");
+      expect(() => adapter.removeServer(configPath, "srv", "mcpServers", () => true)).toThrow("not valid JSON");
       expect(readFileSync(configPath, "utf-8")).toBe(before);
     });
   });
@@ -413,7 +413,7 @@ describe("JsonAdapter", () => {
       const configPath = join(tmp, "mcp.json");
       writeFileSync(configPath, JSON.stringify(config));
 
-      const result = adapter.removeServer(configPath, "remove", "mcpServers");
+      const result = adapter.removeServer(configPath, "remove", "mcpServers", (entry) => entry.command === "b");
       expect(result).toBe(true);
 
       const updated = JSON.parse(readFileSync(configPath, "utf-8"));
@@ -424,11 +424,11 @@ describe("JsonAdapter", () => {
       const configPath = join(tmp, "mcp.json");
       writeFileSync(configPath, JSON.stringify({ mcpServers: {} }));
 
-      expect(adapter.removeServer(configPath, "nonexistent", "mcpServers")).toBe(false);
+      expect(adapter.removeServer(configPath, "nonexistent", "mcpServers", () => true)).toBe(false);
     });
 
     it("returns false for non-existent file", () => {
-      expect(adapter.removeServer(join(tmp, "nope.json"), "srv", "mcpServers")).toBe(false);
+      expect(adapter.removeServer(join(tmp, "nope.json"), "srv", "mcpServers", () => true)).toBe(false);
     });
   });
 });
@@ -890,8 +890,10 @@ describe("TomlAdapter (codex)", () => {
       { a: { url: "https://a.example/mcp" }, b: { url: "https://b.example/mcp" } },
       "mcp_servers",
     );
-    expect(codex.removeServer(configPath, "a", "mcp_servers")).toBe(true);
-    expect(codex.removeServer(configPath, "missing", "mcp_servers")).toBe(false);
+    expect(codex.removeServer(configPath, "a", "mcp_servers", (entry) => entry.url === "https://a.example/mcp")).toBe(
+      true,
+    );
+    expect(codex.removeServer(configPath, "missing", "mcp_servers", () => true)).toBe(false);
     expect(Object.keys(codex.readEntries(configPath, "mcp_servers"))).toEqual(["b"]);
   });
 });

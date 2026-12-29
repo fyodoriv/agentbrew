@@ -3,6 +3,9 @@
 Each agent rule has one owner file. Other places link to the owner; they never
 copy the rule. Copies drift, and drifted copies become conflicts.
 
+Sync strips the framing bars from labels such as `── Goals ──` in deployed
+rules. The source keeps its formatting.
+
 ## Where each kind of rule lives
 
 | Kind of rule | Owner | Loaded |

@@ -72,5 +72,5 @@ export function renderDeployRules(sharedRules: string): string {
   } catch (e) {
     logSkipped("catalog/covered-rules", e);
   }
-  return compressSkillsListing(content);
+  return compressSkillsListing(content).replace(/^─{2,} (.+) ─{2,}$/gm, "$1");
 }

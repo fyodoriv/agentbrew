@@ -1,0 +1,37 @@
+name: CLI result regressions
+on:
+  push:
+    branches: [fix/3135-cli-results]
+    paths: [.github/workflows/cli-results-3135.yml, src/git-hooks.ts]
+permissions:
+  contents: read
+jobs:
+  cli-results:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DO_NOT_TRACK: "1"
+      AGENTBREW_EVENTS: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - run: node scripts/check-lockfile-integrity.mjs --github-actions
+      - run: npm ci
+      - run: >-
+          npx vitest run
+          src/hooks/verify-cli.test.ts
+          src/commands/cli-skills.test.ts
+          src/commands/cli-memory.test.ts
+          src/import.test.ts
+          src/sync/command-sync.test.ts
+          src/git-hooks.test.ts
+          src/commands/cli-core.test.ts
+          src/commands/cli-sync-subcommands.test.ts
+          src/mcp/opencode-bootstrap.failure.test.ts
+          src/mcp/probe-cli.test.ts
+          src/cli-build-health.output.test.ts
+          src/commands/cli-catalog.test.ts

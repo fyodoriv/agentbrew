@@ -85,6 +85,14 @@ describe("registerCatalogCommands", () => {
   });
 
   describe("catalog command — output format flags", () => {
+    it("prints bundle names and members as a single JSON document", async () => {
+      await buildProgram().parseAsync(["node", "test", "catalog", "--bundles", "--json"]);
+      const report = JSON.parse(vi.mocked(console.log).mock.calls.flat().join("\n"));
+      expect(report.bundles).toContainEqual(
+        expect.objectContaining({ name: expect.any(String), members: expect.arrayContaining([expect.any(String)]) }),
+      );
+    });
+
     it("sets format to json when --json is passed", async () => {
       const program = buildProgram();
       await program.parseAsync(["node", "test", "catalog", "--json"]);

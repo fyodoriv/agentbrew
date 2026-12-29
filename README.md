@@ -27,7 +27,7 @@ Requires Node.js 20.11+ and git. Shell hooks also require `jq`. Run
 `agentbrew init` and `agentbrew status` report a missing `jq`.
 `agentbrew status --ci` exits with status 1 until it is on PATH.
 
-**First run:** In an interactive terminal, `agentbrew` auto-runs `init` — detects agents, installs recommended items, schedules background drift repair. In CI, pipes, and agents, it changes nothing and prints the command to run (`agentbrew init`). Opt out with `AGENTBREW_NO_AUTO_INIT=1`. `agentbrew config set autoRepair off` turns the background repair job off for good (`AGENTBREW_NO_AUTO_SYNC=1` does it for one run), and `AGENTBREW_NO_SHELL_HOOK=1` leaves your shell rc file alone (the one-step installer applies your answers).
+**First run:** In a terminal, `agentbrew` runs `init` to detect agents, install recommendations and schedule drift repair. CI, pipes and agents only print `agentbrew init`. Skip setup with `AGENTBREW_NO_AUTO_INIT=1`. Run `agentbrew config set autoRepair off` to prevent installation, then `agentbrew auto-sync uninstall` to stop an existing job. `AGENTBREW_NO_AUTO_SYNC=1` skips installation once. `AGENTBREW_NO_SHELL_HOOK=1` leaves shell startup files alone. The installer applies your answers.
 
 **One command after that:** `agentbrew` (no arguments) in the shell, or `/agentbrew` in an agent ([`commands/agentbrew.md`](commands/agentbrew.md)). It ships in the package, and every `agentbrew sync` deploys it, to Claude Code too.
 

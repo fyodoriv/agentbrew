@@ -55,7 +55,7 @@ describe("S29 skill descriptions", () => {
     }
   });
 
-  it("keeps user phrases in the first 100 characters of the skill that answers them", () => {
+  it("keeps each user phrase visible at the start of its matching description", () => {
     const phrases = {
       grind: ["grind"],
       "project-audit": ["find work"],

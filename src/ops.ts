@@ -197,9 +197,8 @@ export function snapshotAgentConfigs(): string | undefined {
     snapshotDir = join(backupDir, `${SNAPSHOT_PREFIX}${timestamp}-${id}${hasExternal ? SPLIT_SUFFIX : TREE_SUFFIX}`);
     renameSync(stagingDir, snapshotDir);
   } catch (error) {
-    logSkipped("ops/snapshotAgentConfigs", error);
     rmSync(stagingDir, { recursive: true, force: true });
-    return undefined;
+    throw error;
   }
 
   pruneOldSnapshots(backupDir);

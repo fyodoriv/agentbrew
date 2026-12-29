@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -3456,4 +3457,27 @@ describe("instructions drift after sync and fix (#1426)", () => {
     },
     SYNC_AND_REPAIR_TIMEOUT_MS,
   );
+});
+
+it("old update stops before deployment if a previous snapshot cannot be refreshed", async () => {
+  saveState(makeState());
+  const backups = join(TEST_HOME, ".config", "agentbrew", "backups");
+  const old = join(backups, "config-snapshot-2026-12-17");
+  mkdirSync(old, { recursive: true });
+  writeFileSync(join(old, "config.toml"), "old");
+  const config = join(TEST_HOME, ".codex", "config.toml");
+  writeFileSync(config, "# local edit");
+  const deploy = vi.fn(async () => writeFileSync(config, "# replaced"));
+  chmodSync(backups, 0o555);
+  try {
+    await expect(runSyncParallel([{ name: "models", fn: deploy }], { syncModules: ["models"] })).rejects.toThrow(
+      /Cannot save the pre-sync snapshot.*EACCES/,
+    );
+    expect(deploy).not.toHaveBeenCalled();
+    expect(readFileSync(config, "utf-8")).toBe("# local edit");
+  } finally {
+    chmodSync(backups, 0o755);
+    rmSync(old, { recursive: true });
+    unlinkSync(config);
+  }
 });

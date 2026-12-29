@@ -41,7 +41,8 @@ agentbrew/
 It calls `src/sync-snapshot.ts` before applying the Agentfile so a failed merge
 keeps the previous rollback point. It passes `snapshotHandled` to the runner or pull so the
 same sync cannot replace its rollback point. Direct calls to the runner
-or update take their own snapshot.
+or update take their own snapshot. If saving it fails, sync stops before deployment.
+A preview or a first install with no existing configs needs no snapshot.
 
 The global Agentfile still controls `skillsOff` and declared MCP servers
 under `--no-prune`. The runner disables removal of dropped entries separately.

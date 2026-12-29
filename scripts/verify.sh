@@ -242,6 +242,11 @@ step() {
     printf '{"ts":"%s","event":"step","step":"%s","ms":0,"ok":true,"cached":true}\n' "$(ts)" "$name" >>"$timings"
     return 0
   fi
+  # A forced rerun can die before the failure handler runs. Invalidate the
+  # old pass before starting so a timeout snapshot cannot publish it.
+  if [ -n "$key" ] && [ "${NO_CACHE:-0}" = 1 ]; then
+    rm -f "$cache_dir/$name/$key" || exit 1
+  fi
   echo ""
   echo "==> $name: $*"
   local start rc

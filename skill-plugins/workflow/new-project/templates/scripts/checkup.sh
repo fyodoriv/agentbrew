@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.." || exit 1
 rc=0
 section() { printf '\n== %s\n' "$1"; }
 # Keep a copy of everything printed: the end of the run turns it into an HTML page.
-log="$(mktemp)"
+log="$(mktemp "${TMPDIR:-/tmp}/agentbrew-checkup.XXXXXX")" || exit 1
 exec > >(tee "$log") 2>&1
 
 # A child can receive a signal without the parent shell receiving it.

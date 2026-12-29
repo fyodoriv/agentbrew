@@ -43,8 +43,10 @@ keeps the previous rollback point. It passes `snapshotHandled` to the runner or 
 same sync cannot replace its rollback point. Direct calls to the runner
 or update take their own snapshot.
 
-Agent sync skips pruning if a source folder or definition cannot be read.
-It reports the path and fails so the runner can show the recovery step.
+Agent, command and skill sync deploy readable entries after a source error.
+Each affected module skips pruning, keeps deployed copies from failed sources
+and reports the failed paths after saving its work. A missing source or a link
+whose target is gone counts as absent. A link loop counts as a read error.
 
 Instruction sync reports failed agent, context and helper writes after trying
 all targets. Quiet repair records these errors even when drift looks clear.
@@ -69,8 +71,8 @@ folders. Command discovery skips a missing canonical folder and reads the
 other sources. If a command file cannot be read, sync deploys readable commands
 and keeps every copy of the failed name, even when another source supplies it.
 It skips pruning copies, mirrors and native skills, saves successful writes
-and reports the failed paths. An unreadable folder stops command deployment
-because its names are unknown. Only a real sync refreshes canonical mirrors.
+and reports the failed paths. Drift checks reserve the same failed names.
+Only a real sync refreshes canonical mirrors.
 
 Diagnostic scans report unreadable sources and continue with other folders.
 Cache repair skips a source when it cannot determine its full skill selection.
@@ -309,7 +311,8 @@ Skills are collected from installed source selections plus opt-in `skillSourceDi
 Sync compares skill names without regard to case. The first-ranked source
 keeps its spelling, and sync reports a warning for each case-only clash.
 
-A failed skill source scan stops sync before it can retire recorded links.
+An incomplete skill scan protects recorded links and skips directory cleanup
+and the final sweep of broken links.
 Skill sync counts failed links and target directory setup failures. The sync
 runner records one error for the skills module after it attempts all targets.
 

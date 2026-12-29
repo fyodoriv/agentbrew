@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { filterReadsFromAgents } from "../core/agents.js";
 import { logSkipped } from "../core/logger.js";
 import { isUserModified, loadManifest } from "../manifest.js";
@@ -82,30 +82,39 @@ export function checkCommandsDrift(): DriftItem[] {
   const commandsDir = expandHome(COMMANDS_DIR);
   // Only a configured source can override a copy here. Plugins and built-ins never write mirrors.
   const checkMirrors = state.commandSourceDirs?.length && existsSync(commandsDir);
-  const sources = codex || checkMirrors ? getAllSourceCommands() : [];
+  const failedNames = new Set<string>();
+  const drift: DriftItem[] = [];
+  const sources = getAllSourceCommands((error, path) => {
+    failedNames.add(basename(path));
+    drift.push({ agent: "agentbrew", type: "commands", sourceRead: true, detail: error.message });
+  });
   const leaves = codex ? codexCommandSkillDrift(sources, expandHome(codex.skillsDir)) : [];
-  const nativeDrift: DriftItem[] = leaves.map((path) => ({
-    agent: "codex",
-    type: "commands",
-    detail: `native command skill missing or out of date: ${path} — Run: agentbrew sync`,
-  }));
-  if (!existsSync(commandsDir)) return nativeDrift;
+  drift.push(
+    ...leaves.map(
+      (path): DriftItem => ({
+        agent: "codex",
+        type: "commands",
+        detail: `native command skill missing or out of date: ${path} — Run: agentbrew sync`,
+      }),
+    ),
+  );
+  if (!existsSync(commandsDir)) return drift;
 
   let sourceFiles: string[];
   try {
-    sourceFiles = readdirSync(commandsDir).filter((f) => f.endsWith(".md"));
+    sourceFiles = readdirSync(commandsDir).filter((f) => f.endsWith(".md") && !failedNames.has(f));
   } catch (e) {
     logSkipped("drift/readdirSync", e);
-    return nativeDrift;
+    return drift;
   }
-  if (sourceFiles.length === 0) return nativeDrift;
+  if (sourceFiles.length === 0) return drift;
 
   const kept = checkMirrors ? keptCommandDrift(commandsDir, sources) : [];
   const detectedNames = new Set(state.agents.filter((a) => a.detected).map((a) => a.name));
   const allTargets = AGENT_DEFINITIONS.filter((a) => a.commandsDir !== undefined && detectedNames.has(a.name));
   const targets = filterReadsFromAgents(allTargets, detectedNames);
 
-  return [...nativeDrift, ...kept, ...targets.flatMap((agent) => checkCommandsDriftForAgent(agent, sourceFiles))];
+  return [...drift, ...kept, ...targets.flatMap((agent) => checkCommandsDriftForAgent(agent, sourceFiles))];
 }
 
 /** Scan a single agent's command dir for untracked (user-created) commands. */

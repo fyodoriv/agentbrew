@@ -59,7 +59,7 @@ export function checkAgentDefsDrift(): DriftItem[] {
   const sources = getAgentSources();
   const drift: DriftItem[] = [];
   const { agents: allAgents } = collectAgentDefs(sources, (error) => {
-    drift.push({ agent: "agentbrew", type: "agents", detail: error.message });
+    drift.push({ agent: "agentbrew", type: "agents", sourceRead: true, detail: error.message });
   });
   if (allAgents.size === 0) return drift;
 

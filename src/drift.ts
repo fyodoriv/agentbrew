@@ -112,7 +112,7 @@ export function collectDrift(options: { envHygiene?: DriftItem[]; unknownJobs?: 
     ...checkInstructionsDrift(),
     ...checkUserAddedMcpServers(),
     ...checkUserCreatedSkills({ onError }),
-    ...[...failures].map((detail) => ({ agent: "agentbrew", type: "skills" as const, detail })),
+    ...[...failures].map((detail) => ({ agent: "agentbrew", type: "skills" as const, sourceRead: true, detail })),
     ...checkUserCreatedCommands(),
     ...checkAgentDefsDrift(),
     ...checkModelsDrift(),

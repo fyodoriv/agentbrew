@@ -3,21 +3,25 @@ export function reportSourceError(error: Error): void {
   console.error(error.message);
 }
 
-export function stopOnSourceError(error: Error): never {
-  throw new Error(`${error.message} Kept deployed copies.`, { cause: error });
-}
-
-export function readSource<T>(
+export function readSourceValue<T>(
   label: string,
-  read: () => T[],
+  read: () => T,
   onError: (error: Error) => void = reportSourceError,
-): T[] {
+): T | undefined {
   try {
     return read();
   } catch (cause) {
     const path = (cause as NodeJS.ErrnoException)?.path;
+    if ((cause as NodeJS.ErrnoException)?.code === "ENOENT") {
+      console.error(`Source ${path ?? label} is gone. Skipping it.`);
+      return undefined;
+    }
     const location = path && !label.endsWith(path) ? `${label} at ${path}` : label;
     onError(new Error(`Cannot read ${location}. Restore read access and retry.`, { cause }));
-    return [];
+    return undefined;
   }
+}
+
+export function readSource<T>(label: string, read: () => T[], onError?: (error: Error) => void): T[] {
+  return readSourceValue(label, read, onError) ?? [];
 }

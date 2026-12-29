@@ -26,6 +26,12 @@ test -z "$(ORCA_WORKER_ID=synthetic run_hook)"
 test -z "$(HOOK_PYTHON="$root/missing" run_hook)"
 printf '{"checked":%s,"line":"expired","answer":{"state":"announced","ready":1}}\n' "$(date +%s)" > "$file"
 test -z "$(run_hook)"
+printf '{"checked":%s,"line":"passed","answer":{"state":"announced","scheduled_for":1}}\n' "$(date +%s)" > "$file"
+test -z "$(run_hook)"
+# A 25-hour day ends more than 24 hours after its first hour.
+printf '{"checked":%s,"line":"long day","answer":{"state":"announced","ready":%s,"scheduled_for":%s}}\n' \
+  "$(date +%s)" "$(($(date +%s)-86500))" "$(($(date +%s)+100))" > "$file"
+run_hook | jq -e '.hookSpecificOutput.additionalContext | test("unconfirmed")' >/dev/null
 printf '{"checked":%s,"retry":%s,"error":"HTTP 429","line":"cached","answer":{"state":"announced"}}\n' \
   "$(($(date +%s)-25000))" "$(($(date +%s)+300))" > "$file"
 run_hook | jq -e '.hookSpecificOutput.additionalContext == "cached"' >/dev/null

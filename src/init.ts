@@ -2,8 +2,8 @@ import chalk from "chalk";
 import { generateAgentfile, globalAgentfileDir, writeAgentfile } from "./agentfile.js";
 import { withAgentfileLock } from "./agentfile-edit.js";
 import { setExclusionOwners } from "./agentfile-exclusions.js";
-import { isLiveOwner } from "./agentfile-hooks.js";
 import { findAgentfilePath } from "./agentfile-mutate.js";
+import { isLiveOwner } from "./agentfile-owners.js";
 import { detectAgents, discoverAllSkills } from "./agents.js";
 import { install } from "./catalog/install.js";
 import { checkHookPrerequisites } from "./core/agent-runtime.js";
@@ -139,7 +139,9 @@ function detectAndSave(previousState?: AgentBrewState): InitResult | undefined {
   const existingServers = previousState?.mcpServers ?? [];
   const discoveredNames = new Set(discoveredServers.map((s) => s.name));
   const preservedServers = existingServers.filter((s) => !discoveredNames.has(s.name));
-  state.mcpServers = [...discoveredServers, ...preservedServers];
+  // A deployed project override is a copy. Its owners and personal fallback live in state.
+  const owned = new Map(existingServers.filter((s) => s.declaredBy?.length).map((s) => [s.name, s]));
+  state.mcpServers = [...discoveredServers.map((s) => owned.get(s.name) ?? s), ...preservedServers];
 
   // Preserve user configuration that detection doesn't touch
   if (previousState) {

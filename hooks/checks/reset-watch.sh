@@ -19,6 +19,7 @@ if [ -s "$state" ] && hook_jq -c '
   now as $now | ($now - (.checked // 0)) as $age |
   (if $age >= 0 and $age < 86400 and .answer.state == "announced"
       and (.answer.ready == null or $now < .answer.ready + 86400)
+      and (.answer.scheduled_for == null or $now < .answer.scheduled_for)
       and (.line | type) == "string" and .line != ""
    then {hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:
      (if .answer.ready and $now >= .answer.ready + 21600

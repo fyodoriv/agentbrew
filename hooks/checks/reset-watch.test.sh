@@ -26,6 +26,8 @@ test -z "$(ORCA_WORKER_ID=synthetic run_hook)"
 test -z "$(HOOK_PYTHON="$root/missing" run_hook)"
 printf '{"checked":%s,"line":"expired","answer":{"state":"announced","ready":1}}\n' "$(date +%s)" > "$file"
 test -z "$(run_hook)"
+printf '{"checked":%s,"line":"passed","answer":{"state":"announced","scheduled_for":1}}\n' "$(date +%s)" > "$file"
+test -z "$(run_hook)"
 printf '{"checked":%s,"retry":%s,"error":"HTTP 429","line":"cached","answer":{"state":"announced"}}\n' \
   "$(($(date +%s)-25000))" "$(($(date +%s)+300))" > "$file"
 run_hook | jq -e '.hookSpecificOutput.additionalContext == "cached"' >/dev/null

@@ -40,7 +40,9 @@ export function registerCatalogCommands(program: Command): void {
         includeDeprecated?: boolean;
       }) => {
         if (options.bundles) {
-          printBundles(loadCatalog());
+          const catalog = loadCatalog();
+          if (options.json) console.log(JSON.stringify({ bundles: catalog.bundles ?? [] }, null, 2));
+          else printBundles(catalog);
           return;
         }
         const format = options.json ? ("json" as const) : options.markdown ? ("markdown" as const) : undefined;

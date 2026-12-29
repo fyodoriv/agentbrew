@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("node:fs", () => ({
   existsSync: vi.fn(),
@@ -27,6 +27,10 @@ const mockUnlinkSync = vi.mocked(unlinkSync);
 const mockChmodSync = vi.mocked(chmodSync);
 const mockExecFileSync = vi.mocked(execFileSync);
 
+afterEach(() => {
+  process.exitCode = undefined;
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, "log").mockImplementation(() => {});
@@ -41,6 +45,7 @@ describe("installHook", () => {
     });
     installHook();
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Not inside"));
+    expect(process.exitCode).toBe(1);
   });
 
   it("creates new hook file when none exists", () => {

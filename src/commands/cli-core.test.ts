@@ -380,6 +380,15 @@ describe("registerCoreCommands", () => {
       expect(mockAutoSync).toHaveBeenCalledOnce();
     });
 
+    it("skips auto-sync when ImportFromAgent fails", async () => {
+      mockImportFromAgent.mockImplementationOnce(async () => {
+        process.exitCode = 1;
+      });
+      await buildProgram().parseAsync(["node", "test", "import", "--from", "codxe"]);
+      expect(mockAutoSync).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+    });
+
     it("calls importFromAgent when --from is passed", async () => {
       const program = buildProgram();
       await program.parseAsync(["node", "test", "import", "--from", "codex"]);

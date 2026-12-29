@@ -1,6 +1,16 @@
 import chalk from "chalk";
 import { redactUrlCredentials } from "./redact-url.js";
 
+export const INIT_REQUIRED = "Agentbrew is not initialized. Run `agentbrew init` first.";
+
+/** Return the failure code so the caller can set the CLI exit status. */
+export function reportCliError(message: string, json = false, fields?: Record<string, unknown>): 1 {
+  const error = redactUrlCredentials(message);
+  if (json) console.log(JSON.stringify({ ...fields, error }));
+  else console.error(chalk.red(error));
+  return 1;
+}
+
 /**
  * Print a standardised CLI error and set a non-zero exit code.
  *

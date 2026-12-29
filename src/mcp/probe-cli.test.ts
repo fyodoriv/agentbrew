@@ -29,6 +29,19 @@ vi.mock("./probe.js", async (importOriginal) => ({
 afterEach(() => vi.restoreAllMocks());
 
 it.each([
+  { serverFilter: "context77", exit: 1 },
+  { serverFilter: undefined, exit: 0 },
+])("reports an empty probe as JSON (server=$serverFilter)", async ({ serverFilter, exit }) => {
+  vi.mocked(loadAgentDefinitions).mockReturnValue([]);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  expect(await runProbe({ serverFilter, json: true })).toBe(exit);
+  const report = JSON.parse(log.mock.calls.flat().join(""));
+  expect(report.results).toEqual([]);
+  if (serverFilter) expect(report.error).toContain(serverFilter);
+  else expect(report.error).toBeUndefined();
+});
+
+it.each([
   { status: "needs_auth", exit: 0, message: "needs sign-in", summary: "sign-in needed for 1" },
   { status: "init_error", exit: 1, message: "init_error", summary: "1 MCP probe(s) failed" },
 ] as const)("renders $status and returns $exit", async ({ status, exit, message, summary }) => {

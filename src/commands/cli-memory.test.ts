@@ -134,7 +134,7 @@ import {
   forgetMissingProjectMemoryStore,
   syncClaudeProjectMemories,
 } from "../memory/project-sync.js";
-import { saveState } from "../state.js";
+import { requireState, saveState } from "../state.js";
 import { registerMemoryCommands } from "./cli-memory.js";
 import { buildTestProgram } from "./test-program.js";
 
@@ -378,6 +378,18 @@ describe("registerMemoryCommands", () => {
     );
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("State is saved as enabled"));
     expect(process.exitCode).toBe(1);
+  });
+
+  it("returns an initialization error as JSON before enabling memory", async () => {
+    vi.mocked(requireState).mockReturnValueOnce(undefined);
+    await buildProgram().parseAsync(["node", "test", "memory", "enable", "--json"]);
+    expect(process.exitCode).toBe(1);
+    expect(requireState).toHaveBeenCalledWith({ quiet: true });
+    expect(JSON.parse(vi.mocked(console.log).mock.calls.flat().join(""))).toMatchObject({
+      error: expect.stringContaining("agentbrew init"),
+    });
+    expect(enableMemory).not.toHaveBeenCalled();
+    expect(saveState).not.toHaveBeenCalled();
   });
 
   it("exits 1 with the load error in JSON when the daemon did not load", async () => {

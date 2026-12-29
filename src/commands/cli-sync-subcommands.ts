@@ -96,6 +96,7 @@ export function registerSyncSubcommands(program: Command, autoSync: () => Promis
     .description("Add a command file to the managed set")
     .action(async (file: string) => {
       await addCommand(file);
+      if (process.exitCode) return;
       await autoSync();
     });
 

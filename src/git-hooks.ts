@@ -3,6 +3,7 @@ import { chmodSync, existsSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
 import { sync as writeFileSync } from "write-file-atomic";
+import { cliError } from "./core/cli-error.js";
 import { errorMessage } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
 import { ICON_SUCCESS } from "./ui/output.js";
@@ -36,14 +37,11 @@ function getHookPath(cwd?: string): string | undefined {
 }
 
 export function installHook(cwd?: string): void {
-  const root = getGitRoot(cwd);
-  if (!root) {
-    console.error(chalk.red("Not inside a git repository."));
+  const hookPath = getHookPath(cwd);
+  if (!hookPath) {
+    cliError("Not inside a git repository. Run `agentbrew hook install --git` from the intended repository.");
     return;
   }
-
-  const hookPath = getHookPath(cwd);
-  if (!hookPath) return;
 
   try {
     if (existsSync(hookPath)) {
@@ -64,7 +62,7 @@ export function installHook(cwd?: string): void {
     chmodSync(hookPath, 0o755);
     console.log(`${ICON_SUCCESS} Installed post-commit hook at ${hookPath}`);
   } catch (error) {
-    console.error(chalk.red(`Failed to install hook: ${errorMessage(error)}`));
+    cliError(`Failed to install hook: ${errorMessage(error)}. Check access to the hooks directory and retry.`);
   }
 }
 

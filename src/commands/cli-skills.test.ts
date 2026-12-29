@@ -48,6 +48,16 @@ describe("agentbrew skills validate", () => {
     expect(names).toContain("validate");
   });
 
+  it("rejects a missing root but accepts an empty directory", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const args = ["validate", "--builtins", "--built-in-skill-root"];
+    await runSkills([...args, testRoot]);
+    expect(process.exitCode).toBeUndefined();
+    await runSkills([...args, join(testRoot, "missing-skills")]);
+    expect(process.exitCode).toBe(1);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("missing-skills"));
+  });
+
   it("exits 0 and reports every skill valid for a clean built-in root", async () => {
     writeSkill(
       "good-skill",

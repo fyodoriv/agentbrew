@@ -47,6 +47,7 @@ const buildProgram = (): Command => buildTestProgram((p) => registerSyncSubcomma
 
 beforeEach(() => {
   vi.clearAllMocks();
+  process.exitCode = undefined;
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
   mockRemoveRuleFromSharedRules.mockReturnValue("removed");
@@ -148,6 +149,15 @@ describe("registerSyncSubcommands", () => {
       const program = buildProgram();
       await program.parseAsync(["node", "test", "commands", "list"]);
       expect(mockListCommands).toHaveBeenCalledOnce();
+    });
+
+    it("skips auto-sync when AddCommand fails", async () => {
+      mockAddCommand.mockImplementationOnce(async () => {
+        process.exitCode = 1;
+      });
+      await buildProgram().parseAsync(["node", "test", "commands", "add", "missing.md"]);
+      expect(autoSync).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
     });
 
     it("calls addCommand and autoSync on commands add", async () => {

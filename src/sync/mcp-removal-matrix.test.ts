@@ -154,6 +154,31 @@ it.each([
   expect(adapter.readEntries(path, key)[wrapper]).toEqual(form === "edited envs" ? entry : undefined);
 });
 
+it("keeps Goose comments on removal and warns once when a flow mapping needs a rewrite", () => {
+  const { path, key, adapter } = fixture("goose", "same");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const heading = "# local settings\nextensions: # installed\n";
+  const other = "  # personal\n  other: {cmd: node} # keep\nmode: 'manual'\n";
+  const entry = "  mcpm_testsrv:\n    cmd: mcpm\n    args: [run, testsrv]\n";
+  const remove = () => expect(adapter.removeServer(path, wrapper, key, () => true)).toBe(true);
+  try {
+    writeFileSync(path, heading + entry + other);
+    remove();
+    expect(readFileSync(path, "utf8")).toBe(heading + other);
+    writeFileSync(path, heading + entry);
+    remove();
+    expect(readFileSync(path, "utf8")).toBe("# local settings\nextensions: {} # installed\n");
+    expect(warn).not.toHaveBeenCalled();
+    writeFileSync(path, "extensions: {mcpm_testsrv: {cmd: mcpm}} # local note\n");
+    remove();
+    expect(adapter.readEntries(path, key)).toEqual({});
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("comments"));
+  } finally {
+    warn.mockRestore();
+  }
+});
+
 it("keeps Kiro's unpinned catalog launch even when state has the same arguments", async () => {
   const { agent, path, key, adapter } = fixture("kiro", "same");
   const entry = { command: "npx", args: ["-y", "@upstash/context7-mcp"] };

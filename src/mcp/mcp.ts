@@ -215,11 +215,53 @@ export function writeGoosePlaceholders(path: string, config: GooseConfig): void 
   writeFileSync(path, repairGooseText(readFileSync(path, "utf-8"), config), "utf-8");
 }
 
-/** Catalog pinning and mcpm hygiene atomically replace the Goose configuration after structural changes. */
+/** Keep blank lines and standalone comments around block-style extension entries. */
+function removeGooseBlocks(text: string, kept: Record<string, GooseExtension>): string | undefined {
+  const lines = text.split(/(?<=\n)/);
+  const header = lines.findIndex((line) => /^extensions:\s*(?:#.*)?$/.test(line.trimEnd()));
+  if (header < 0) return;
+  let indent: number | undefined;
+  let removing = false;
+  for (let i = header + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s*(?:#|$)/.test(line)) continue;
+    const spaces = line.length - line.trimStart().length;
+    if (!spaces) break;
+    indent ??= spaces;
+    if (spaces === indent) {
+      const key = /^\s*(['"]?)([\w.-]+)\1\s*:/.exec(line);
+      if (!key) return;
+      removing = !Object.hasOwn(kept, key[2]);
+    }
+    if (removing) lines[i] = "";
+  }
+  if (!Object.keys(kept).length) lines[header] = lines[header].replace("extensions:", "extensions: {}");
+  return lines.join("");
+}
+
+function checkedGooseEdit(text: string, config: GooseConfig): string | undefined {
+  if (!config.extensions) return;
+  const next = removeGooseBlocks(text, config.extensions);
+  if (!next) return;
+  try {
+    if (matchesYaml(next, config)) return next;
+  } catch {
+    // A removed anchor can leave an alias without a target. Use the parsed settings instead.
+  }
+}
+
+/** Keep comments on simple removals. Warn once if rewriting loses comments. */
 export function writeGooseYaml(path: string, config: GooseConfig): void {
   try {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, yaml.dump(config), "utf-8");
+    const original = existingText(path);
+    const comments = original?.match(/(?:^|\s)#/g)?.length ?? 0;
+    const edited = original && comments ? checkedGooseEdit(original, config) : undefined;
+    const next = edited ?? yaml.dump(config);
+    writeFileSync(path, next, "utf-8");
+    if (comments && (!edited || comments > (edited.match(/(?:^|\s)#/g)?.length ?? 0))) {
+      console.warn(`Rewriting Goose settings in ${path} removed comments.`);
+    }
   } catch (error) {
     throw new Error(`Failed to write goose yaml to ${path}: ${errorMessage(error)}`);
   }

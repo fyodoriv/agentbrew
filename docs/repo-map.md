@@ -204,7 +204,7 @@ keeps its previous managed hook keys and IDs so a retry can remove stale hooks.
 
 Agentfile exclusions and the prior detection result stay in the agent’s state entry until the last owner removes its exclusion or sync detects its deleted Agentfile. Hooks and exclusions share the Agentfile lifetime check. Concurrent saves merge owner additions and removals under the state lock. The command deployment summary skips the same agents as its writer. Skills sync checks explicit exclusions separately from folder discovery for a custom `CODEX_HOME`.
 
-Only the Goose placeholder sweep edits values in the original YAML. It checks the parsed result before writing and leaves the file intact if it cannot preserve the other settings. Catalog pinning and mcpm cleanup use the general YAML writer, which can replace entries and remove wrappers.
+The Goose placeholder sweep and simple extension removals edit the original YAML and check the parsed result before writing. The sweep leaves the file intact if it cannot preserve the other settings. For structural changes that need a rewrite, the Goose writer warns when comments are lost.
 
 ### Deploy records
 
@@ -218,7 +218,7 @@ A damaged manifest stops the save with a `ConfigError` and stays unchanged.
 
 ### MCP format limits
 
-The Goose YAML adapter can only read. Sync recommends mcpm for servers
+The Goose YAML adapter reads and removes entries. Sync recommends mcpm for servers
 that mcpm can install. Servers with variable references need direct setup,
 so sync reports the Goose limitation even when mcpm is installed.
 Native Claude Desktop writes accept stdio only. Codex in

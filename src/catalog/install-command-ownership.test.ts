@@ -1,8 +1,11 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { contentHash, loadManifest, saveManifest } from "../manifest.js";
 import { COMMANDS_DIR } from "../paths.js";
+import { defaultState, invalidateState, saveState } from "../state.js";
+import { syncCommands } from "../sync/command-sync.js";
 import { expandHome } from "../utils.js";
 import { installCliTool } from "./install-other.js";
 import { loadCatalog } from "./types.js";
@@ -67,5 +70,18 @@ describe("installCliTool and a command with the same name", () => {
 
     expect(readFileSync(target(), "utf-8")).toBe("# an older version, edited\n");
     expect(process.exitCode).toBe(1);
+  });
+
+  it("stays after a sync with prune, and reaches an agent", async () => {
+    mkdirSync(join(homedir(), ".config", "opencode"), { recursive: true });
+    saveState(defaultState());
+    invalidateState();
+
+    await install();
+    await syncCommands({ quiet: true, prune: true });
+
+    expect(readFileSync(target(), "utf-8")).toBe(shipped);
+    const deployed = join(homedir(), ".config", "opencode", "commands", "jenkins-log.md");
+    expect(readFileSync(deployed, "utf-8")).toBe(shipped);
   });
 });

@@ -271,13 +271,14 @@ export function parseBundle(filePath: string): ExportBundle {
   }
 
   let bundle: ExportBundle;
-  let content = "";
+  let content: string | undefined;
   try {
     content = readFileSync(filePath, "utf-8");
     bundle = (filePath.endsWith(".json") ? JSON.parse(content) : yaml.load(content)) as ExportBundle;
   } catch (error) {
     // Node's JSON message often gives no line, and it quotes the file.
-    const where = filePath.endsWith(".json") ? jsonErrorPosition(content) : undefined;
+    // No content means that the read failed: show the read error.
+    const where = content !== undefined && filePath.endsWith(".json") ? jsonErrorPosition(content) : undefined;
     if (where) throw new Error(`Failed to parse bundle file: not valid JSON at ${where}. Fix that line, then retry.`);
     throw new Error(`Failed to parse bundle file: ${errorMessage(error)}. Ensure the file is valid YAML or JSON.`);
   }

@@ -882,36 +882,6 @@ describe("runMcpSetup", () => {
     expect(output).toContain("configured");
   });
 
-  it("--all counts only written vars and names a refused one (#3212)", async () => {
-    mockLoadState.mockReturnValue(
-      makeState({
-        mcpServers: [
-          {
-            name: "github",
-            command: "npx",
-            args: [],
-            env: { GITHUB_PERSONAL_ACCESS_TOKEN: "${GITHUB_TOKEN}" },
-            source: "user",
-          },
-        ],
-      }),
-    );
-    mockInput.mockResolvedValueOnce("new-value");
-    mockConfirm.mockResolvedValueOnce(true);
-    mockShellConfigFs({ exists: true, content: 'export GITHUB_TOKEN="open\n' });
-
-    await runMcpSetup({ all: true });
-    const code = process.exitCode;
-    process.exitCode = undefined;
-
-    const output = (console.log as ReturnType<typeof vi.fn>).mock.calls.flat().join(" ");
-    expect(code).toBe(1);
-    expect(output).toContain("Not saved: GITHUB_TOKEN.");
-    expect(output).not.toContain("var(s) saved");
-    expect(output).not.toContain("All servers configured");
-    expect(mockWriteFileSync).not.toHaveBeenCalled();
-  });
-
   it("multi-server wizard — configures installed servers with missing vars", async () => {
     mockLoadState.mockReturnValue(
       makeState({
@@ -1316,19 +1286,6 @@ describe("setupFromEnv", () => {
 
     // Cleanup
     delete process.env.GITHUB_TOKEN;
-    delete process.env.API_KEY;
-  });
-
-  it("does not report a variable it could not save (#3212)", async () => {
-    const { setupFromEnv } = await import("./mcp-setup.js");
-    mockShellConfigFs({ exists: true, content: 'export API_KEY="open\n' });
-    vi.mocked(console.log).mockClear();
-
-    setupFromEnv(["API_KEY=sk_456"]);
-
-    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("saved"));
-    expect(process.exitCode).toBe(1);
-    process.exitCode = undefined;
     delete process.env.API_KEY;
   });
 

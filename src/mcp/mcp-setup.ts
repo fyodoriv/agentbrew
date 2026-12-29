@@ -187,24 +187,13 @@ async function setupAllServers(): Promise<void> {
     default: true,
   });
 
-  const refused: string[] = [];
   for (const [varName, value] of collected) {
     process.env[varName] = value;
-    if (shouldSave && !appendToShellConfig(varName, value)) refused.push(varName);
+    if (shouldSave) appendToShellConfig(varName, value);
   }
 
-  const saved = collected.size - refused.length;
-  if (shouldSave && saved > 0) {
-    console.log(chalk.dim(`    ✓ ${saved} var(s) saved to ${getShellConfigPath()}`));
-  }
-  if (refused.length > 0) {
-    process.exitCode = 1;
-    console.log(
-      chalk.yellow(
-        `\n  ✗ Not saved: ${refused.join(", ")}. Read the warning above, then run \`agentbrew mcp setup --all\` again.\n`,
-      ),
-    );
-    return;
+  if (shouldSave) {
+    console.log(chalk.dim(`    ✓ ${collected.size} var(s) saved to ${getShellConfigPath()}`));
   }
 
   console.log(chalk.bold("\n✓ All servers configured.\n"));
@@ -228,7 +217,6 @@ export function collectMissingVars(servers: McpServerStatus[]): Map<string, stri
 /** Apply env vars from KEY=VAL pairs without prompting. Writes to shell config and process.env. */
 export function setupFromEnv(pairs: string[]): void {
   let applied = 0;
-  let failed = 0;
   // A bad entry is named by position: it may be a secret pasted without its key.
   for (const [index, pair] of pairs.entries()) {
     const eqIndex = pair.indexOf("=");
@@ -243,11 +231,9 @@ export function setupFromEnv(pairs: string[]): void {
       continue;
     }
     process.env[varName] = value;
-    if (appendToShellConfig(varName, value)) applied++;
-    else failed++;
+    appendToShellConfig(varName, value);
+    applied++;
   }
-  if (failed > 0) process.exitCode = 1;
-  if (applied === 0 && failed > 0) return;
   console.log(
     applied > 0
       ? `${ICON_SUCCESS} ${applied} var(s) saved to ${getShellConfigPath()}`

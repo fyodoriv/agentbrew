@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import chalk from "chalk";
 import { sync as writeFileSync } from "write-file-atomic";
@@ -207,18 +207,39 @@ function resolveCmdSyncOptions(options?: SyncOptions): {
   };
 }
 
+function sourceReadError(path: string, cause: unknown): SyncError {
+  return new SyncError("commands", `Cannot read ${path}. Kept existing copies. Restore read access and retry.`, {
+    cause,
+  });
+}
+
+function commandSourceExists(path: string): boolean {
+  try {
+    return !!lstatSync(path, { throwIfNoEntry: false });
+  } catch (cause) {
+    throw sourceReadError(path, cause);
+  }
+}
+
 function readSourceCommands(
   commandsDir: string,
   quiet: boolean,
   log: Logger,
+  strict: boolean,
 ): Array<{ filename: string; content: string; sourcePath: string }> {
-  const files = commandSourceFiles(commandsDir);
+  let files: string[];
+  try {
+    files = commandSourceFiles(commandsDir);
+  } catch (cause) {
+    throw sourceReadError(commandsDir, cause);
+  }
   const sourceFiles: Array<{ filename: string; content: string; sourcePath: string }> = [];
   for (const path of files) {
     const filename = basename(path);
     try {
       sourceFiles.push({ filename, content: readFileSync(path, "utf-8"), sourcePath: path });
     } catch (e) {
+      if (strict) throw sourceReadError(path, e);
       logSkipped("sync/command-sync/push", e);
       if (!quiet) log.error(`  ✗ command-sync: ${filename} — unreadable, skipping`);
     }
@@ -530,7 +551,7 @@ export function getAllCommandSourceDirs(): string[] {
   const seen = new Set<string>();
 
   const addDir = (dir: string): void => {
-    if (seen.has(dir) || !existsSync(dir)) return;
+    if (seen.has(dir) || !commandSourceExists(dir)) return;
     seen.add(dir);
     sourceDirs.push(dir);
   };
@@ -634,13 +655,13 @@ function collectAllSourceCommands(
   quiet: boolean,
   verbose: boolean,
   log: Logger,
-  manifest?: Manifest,
+  { manifest, strict = false }: { manifest: Manifest; strict?: boolean },
 ): Array<{ filename: string; content: string; builtinName: boolean; sourcePath: string }> {
   const sourceFiles = new Map<string, { content: string; filename: string; sourceDir: string; sourcePath: string }>();
   const builtinNames = new Set(builtinCommandNames().map((name) => `${name}.md`));
 
   for (const sourceDir of sourceDirs) {
-    const extra = readSourceCommands(sourceDir, quiet, log).filter(
+    const extra = readSourceCommands(sourceDir, quiet, log, strict).filter(
       (file) => !isCanonicalCommandMirror(sourceDir, file.filename, manifest),
     );
     for (const file of extra) {
@@ -659,7 +680,7 @@ function collectAllSourceCommands(
   // The user's own version of a built-in command (created or edited in their
   // folder) beats every source, including a checkout's Agentfile copy of it.
   if (manifest && sourceDirs.includes(getCommandsDir())) {
-    for (const file of readSourceCommands(getCommandsDir(), true, log)) {
+    for (const file of readSourceCommands(getCommandsDir(), true, log, strict)) {
       if (builtinNames.has(file.filename) && isUserModified(join(getCommandsDir(), file.filename), manifest)) {
         sourceFiles.set(file.filename, { ...file, sourceDir: getCommandsDir() });
       }
@@ -681,13 +702,9 @@ export function getCommandSourceInventory(): Array<{
   sourcePath: string;
   builtinName: boolean;
 }> {
-  return collectAllSourceCommands(
-    getAllCommandSourceDirs(),
-    true,
-    false,
-    createContext({ quiet: true }).logger,
-    loadManifest(),
-  );
+  return collectAllSourceCommands(getAllCommandSourceDirs(), true, false, createContext({ quiet: true }).logger, {
+    manifest: loadManifest(),
+  });
 }
 
 /** Read the same winning command payloads that sync deploys, without changing source files. */
@@ -710,7 +727,9 @@ function dropStaleCommandSources(log: Logger): string[] {
   const state = loadState();
   const dirs = state?.commandSourceDirs;
   if (!state || !dirs?.length) return [];
-  const kept = dirs.filter((d) => (d.origin === "agentfile" && !!d.agentfile) || existsSync(expandHome(d.path)));
+  const kept = dirs.filter(
+    (d) => (d.origin === "agentfile" && !!d.agentfile) || commandSourceExists(expandHome(d.path)),
+  );
   if (kept.length === dirs.length) return [];
   const dropped = dirs.filter((d) => !kept.includes(d)).map((d) => d.path);
   state.commandSourceDirs = kept;
@@ -772,7 +791,7 @@ export async function syncCommands(options?: SyncOptions, ctx?: Partial<Context>
   }
 
   for (const path of removedCopies) removeFromManifest(path, manifest);
-  const sourceFiles = collectAllSourceCommands(sourceDirs, quiet, verbose, log, manifest);
+  const sourceFiles = collectAllSourceCommands(sourceDirs, quiet, verbose, log, { manifest, strict: true });
   syncNativeCommandSkills(sourceFiles, { manifest, dryRun, prune, log });
   warnNameClashes("command", commandNameClashes(loadState(), manifest), quiet, log);
   const retiredBuiltins = retiredBuiltinFiles(options);
@@ -874,7 +893,7 @@ export async function listCommands(options?: { json?: boolean }): Promise<void> 
   }
 
   const log = createContext({ quiet: false }).logger;
-  const files = collectAllSourceCommands(sourceDirs, false, true, log, loadManifest());
+  const files = collectAllSourceCommands(sourceDirs, false, true, log, { manifest: loadManifest() });
 
   console.log(chalk.bold(`\nCommands (${files.length})\n`));
 

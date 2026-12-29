@@ -1,9 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { saveState } from "../state.js";
 import { syncAgentDefs } from "./agents-sync.js";
+import { syncCommands } from "./command-sync.js";
+
+vi.mock("./builtin-commands.js", () => ({ builtinCommandsDir: () => undefined, builtinCommandNames: () => [] }));
 
 function fixture() {
   const source = mkdtempSync(join(homedir(), "source-"));
@@ -32,4 +35,16 @@ it("#3202 keeps deployed agents when a source folder cannot be listed", async ()
   const error = await syncAgentDefs({ quiet: true, prune: true }).catch(String);
   expect.soft(error).toMatch(/agent source folder.*read access.*retry/i);
   expect(readFileSync(target, "utf8")).toBe(before);
+});
+
+it("#3202 keeps deployed commands when a source file cannot be read", async () => {
+  const { file, command } = fixture();
+  await syncCommands({ quiet: true });
+  const before = readFileSync(command, "utf8");
+  unlinkSync(file);
+  symlinkSync(file, file);
+
+  const error = await syncCommands({ quiet: true, prune: true }).catch(String);
+  expect.soft(error).toMatch(/review.md.*read access.*retry/i);
+  expect(readFileSync(command, "utf8")).toBe(before);
 });

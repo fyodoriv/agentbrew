@@ -43,7 +43,7 @@ interface SyncRunnerOptions {
   agentfileBaseDir?: string;
   workspaceInputs?: readonly string[];
   /** False when `--no-prune` is set, including previews. */
-  authoritative?: boolean;
+  prune?: boolean;
   syncModules?: readonly string[];
   /** Skills listed by an Agentfile the caller applied, to check after sync. */
   requestedSkills?: readonly string[];
@@ -154,7 +154,7 @@ function applyProjectAgentfile(
   try {
     return applyAgentfile(process.cwd(), {
       quiet: false,
-      pruneOwnedDirs: options?.authoritative ?? true,
+      pruneOwnedDirs: options?.prune ?? true,
       includeSkillInstallReport: installAgentfileItems,
       dryRun,
       stateOverride: virtualState,
@@ -181,7 +181,7 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
   const checksSkills = checksSkillsAfterSync(options);
   const virtualState = dryRun ? cloneStateForDryRun(loadState()) : undefined;
   const selection = options?.syncModules && { syncModules: options.syncModules, scopeAgentfileContent: true };
-  const authoritative = options?.authoritative !== false;
+  const prune = options?.prune !== false;
   // Apply global Agentfile (~/.config/agentbrew/Agentfile) — authoritative
   // Skipped when --agentfile was used (the explicit path already applied as the source of truth)
   const globalDir = expandHome("~/.config/agentbrew");
@@ -190,7 +190,7 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
     try {
       globalResult = applyAgentfile(options.agentfilePath, {
         quiet: true,
-        authoritative,
+        authoritative: prune,
         includeSkillInstallReport: installAgentfileItems,
         dryRun,
         stateOverride: virtualState,
@@ -207,8 +207,8 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
       globalResult = applyAgentfile(globalDir, {
         // A preview prints what the global Agentfile would change.
         quiet: !dryRun,
-        authoritative,
-        pruneOwnedDirs: authoritative,
+        authoritative: true,
+        pruneOwnedDirs: prune,
         includeSkillInstallReport: installAgentfileItems,
         dryRun,
         stateOverride: virtualState,

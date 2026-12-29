@@ -366,7 +366,7 @@ async function runPreparedSync(
     agentfilePath: options.agentfile,
     ...(agentfileBaseDir && { agentfileBaseDir }),
     workspaceInputs: options.workspaceInputs,
-    authoritative: options.prune !== false,
+    prune: options.prune !== false,
     ...(syncModules && { syncModules }),
     ...(requestedSkills?.length && { requestedSkills }),
   };
@@ -435,7 +435,8 @@ async function applyAgentfileBeforePull(options: SyncCommandOptions): Promise<Ap
     if (!path) return undefined;
     const applied = applyAgentfile(path, {
       quiet: true,
-      authoritative: options.prune !== false,
+      authoritative: options.agentfile === undefined || options.prune !== false,
+      pruneOwnedDirs: options.prune !== false,
       includeSkillInstallReport: false,
       ...(options.workspaceInputs && { workspaceInputs: options.workspaceInputs }),
       dryRun: options.dryRun,

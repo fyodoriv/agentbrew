@@ -142,6 +142,8 @@ describe("sync --pull applies the global Agentfile before pulling", () => {
   });
 
   it("keeps the stale entry but still adds the corrected one with --no-prune", async () => {
+    const skillsOff = { lint: "disabled for this machine" };
+    writeFileSync(join(home, ".config", "agentbrew", "Agentfile.yaml"), yaml.dump({ sources: [FIXED_URL], skillsOff }));
     let urlsSeenByPull: string[] = [];
     mockUpdate.mockImplementation(async () => {
       invalidateState();
@@ -151,6 +153,7 @@ describe("sync --pull applies the global Agentfile before pulling", () => {
     await runSync("--pull", "--no-prune");
 
     expect(urlsSeenByPull).toEqual([STALE_URL, FIXED_URL]);
+    expect(loadState()?.skillsOff).toEqual(skillsOff);
   });
 
   it("does not write state when --dry-run is set", async () => {

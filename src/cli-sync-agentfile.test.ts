@@ -206,7 +206,7 @@ describe("sync --no-prune --agentfile", () => {
     );
     expect(mockRunSyncParallel).toHaveBeenCalledWith(
       expect.any(Array),
-      expect.objectContaining({ agentfilePath: "./Agentfile.yaml", authoritative: false }),
+      expect.objectContaining({ agentfilePath: "./Agentfile.yaml", prune: false }),
     );
   });
 });

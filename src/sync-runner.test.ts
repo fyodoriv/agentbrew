@@ -940,9 +940,9 @@ describe("prepareSync and Agentfile handling", () => {
 
   it.each([true, false])("keeps global skills and project dirs under --no-prune, dryRun %s", async (dryRun) => {
     const modules: SyncModule[] = [{ name: "ok", fn: async () => undefined }];
-    await runSyncWithErrorCollection(modules, { authoritative: false, dryRun });
+    await runSyncWithErrorCollection(modules, { prune: false, dryRun });
     const globalCall = mockApplyAgentfile.mock.calls.find(([dir]) => dir !== process.cwd());
-    expect(globalCall?.[1]).toMatchObject({ authoritative: false, pruneOwnedDirs: false });
+    expect(globalCall?.[1]).toMatchObject({ authoritative: true, pruneOwnedDirs: false });
     const projectCall = mockApplyAgentfile.mock.calls.find(([dir]) => dir === process.cwd());
     expect(projectCall?.[1]).toMatchObject({ pruneOwnedDirs: false });
   });

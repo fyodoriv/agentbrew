@@ -77,10 +77,9 @@ import { getOrcaMcpHomes, readOrcaBotTools, selectOrcaMcpServers } from "./orca-
  * the catalog or `mcpm install <name>` for the raw mcpm registry.
  */
 function logMcpDelegatedAgents(stateAgents: AgentConfig[], log: Logger, mcpmAvailable: boolean): void {
-  const detectedNames = new Set(stateAgents.filter((a) => a.detected).map((a) => a.name));
-  const delegated = AGENT_DEFINITIONS.filter(
-    (def) => def.mcpConfig && detectedNames.has(def.name) && MCP_INTERSECTION_AGENTS.has(def.name),
-  ).map((def) => def.name);
+  const delegated = getMcpmIntersectionAgents(stateAgents)
+    .filter((agent) => mcpmAvailable || agent.mcpFormat !== "yaml")
+    .map((agent) => agent.name);
   if (delegated.length === 0) return;
   if (!mcpmAvailable) {
     log.log(log.dim(`  Note: mcpm not found — writing MCP config directly for ${delegated.join(", ")}.\n`));
@@ -1131,6 +1130,14 @@ function releaseNamesWithoutServers(state: AgentBrewState, ctx: Partial<Context>
   persistManagedNames(manifest, managedNames, before);
 }
 
+function nativeSkipReason(agent: AgentConfig, server: McpServer): string | undefined {
+  if (agent.mcpFormat === "yaml") {
+    return requiresNativeHttpTransport(server) ? "no native HTTP writer" : "mcpm is required";
+  }
+  if (server.url && STDIO_ONLY_MCP_AGENTS.has(agent.name)) return "only stdio is supported";
+  return undefined;
+}
+
 /** Carve-out: shared (pre-sync header + warnings — same shape across every carve-out). */
 function logPreSyncHeader(
   state: { agents: AgentConfig[] },
@@ -1141,10 +1148,11 @@ function logPreSyncHeader(
   const label = options.dryRun ? "Dry run — MCP servers" : `Syncing ${servers.length} MCP servers...`;
   log.log(log.bold(`\n${label}\n`));
   logMcpDelegatedAgents(state.agents, log, options.mcpmAvailable);
+  const native = options.mcpmAvailable ? servers.filter(requiresNativeHttpTransport) : servers;
   for (const agent of getMcpmIntersectionAgents(state.agents)) {
-    if (!STDIO_ONLY_MCP_AGENTS.has(agent.name)) continue;
-    for (const server of options.mcpmAvailable ? servers.filter(requiresNativeHttpTransport) : servers) {
-      if (server.url) log.warn(`  Skipping MCP "${server.name}" in ${agent.name}: only stdio is supported.`);
+    for (const server of native) {
+      const reason = nativeSkipReason(agent, server);
+      if (reason) log.warn(`  Skipping MCP "${server.name}" in ${agent.name}: ${reason}.`);
     }
   }
   // Pre-sync gate: surface hardcoded secrets before the per-agent writes propagate them.
@@ -1219,7 +1227,6 @@ function fanOutMcpWrites(
   const { dryRun, prune, managedNames, mcpmAvailable, manifest, warn, ownership } = options;
   const nativeOnly = servers.filter(requiresNativeHttpTransport);
   const direct = servers.filter((server) => !requiresNativeHttpTransport(server) && mcpSetupRoute(server) === "direct");
-  const stdioServers = servers.filter((server) => !server.url);
   const memory = servers.find(isManagedMemoryServer);
   const pruneCodexMemory =
     prune &&
@@ -1231,10 +1238,9 @@ function fanOutMcpWrites(
     // Stdio-only clients cannot load remote servers (see `STDIO_ONLY_MCP_AGENTS`).
     ...targetAgents.map((agent) => {
       const skip = refused.get(agent.name);
-      const offered = STDIO_ONLY_MCP_AGENTS.has(agent.name) ? stdioServers : servers;
       return syncSingleAgent(
         agent,
-        offered.filter((server) => !skip?.has(server.name)),
+        servers.filter((server) => !skip?.has(server.name) && !nativeSkipReason(agent, server)),
         {
           dryRun,
           prune,

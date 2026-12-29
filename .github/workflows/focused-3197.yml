@@ -32,4 +32,4 @@ jobs:
         if: success() || failure()
         run: |
           git restore --source=HEAD -- src/portable.ts src/cli.ts
-          npx vitest run src/portable.test.ts src/cli-sync-build-health.test.ts src/sync/pull-source-caches.test.ts -t 'one-dot credentials|lists known modules|reports Agentfile refusal|checks assignments in Markdown|exports every tracked Markdown|a failed workspace'
+          npx vitest run src/portable.test.ts src/cli-sync-build-health.test.ts src/sync/pull-source-caches.test.ts --reporter=verbose

@@ -225,6 +225,7 @@ describe("appendToShellConfig", () => {
     ["export REGION='west'; export LANG=C\n", 'export REGION="east"; export LANG=C\n'],
     ["export REGION=$(pass show region) LANG=C\n", 'export REGION="east" LANG=C\n'],
     ["export REGION=\nexport LANG=C\n", 'export REGION="east"\nexport LANG=C\n'],
+    ['export REGION="a"$(cmd)\n', 'export REGION="east"\n'],
     ["set -gx REGION us west; set -gx LANG C\n", 'export REGION="east"; set -gx LANG C\n'],
   ])("replaces one assignment and keeps the rest of %j (#3212)", (before, after) => {
     vi.stubEnv("SHELL", "/bin/zsh");
@@ -240,7 +241,8 @@ describe("appendToShellConfig", () => {
   it.each([
     'export REGION="$(op read "op://P/My Item/token")"\n',
     "export REGION=${REGION:-us west}\n",
-  ])("leaves %j alone: its value goes on past the match (#3212)", (before) => {
+    'export REGION=$(printf "1) west")\n',
+  ])("leaves %j alone: the end of its value is not clear (#3212)", (before) => {
     expect(updateLine(before)).toEqual({ saved: false, written: undefined });
   });
 

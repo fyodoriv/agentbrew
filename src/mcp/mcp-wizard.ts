@@ -53,14 +53,18 @@ const SH_VALUE = `${SHELL_PIECE}*`;
 const FISH_PIECE = `(?:${SHELL_PIECE}|\\([^()]*\\))`;
 const FISH_VALUE = `[ \t]*${FISH_PIECE}*(?:[ \t]+(?!#)${FISH_PIECE}+)*`;
 
-/** True when the value opens a "$(" or "${" and does not close it: it goes on past the match. */
-function hasOpenSubstitution(value: string): boolean {
+/**
+ * True when the end of a "$(", "${" or backquote part is not certain: it goes on
+ * past the match, or it holds a quote or a backslash, which can hide the closer.
+ */
+function hasUnclearSubstitution(value: string): boolean {
   const open: string[] = [];
-  // Escaped text and single-quoted text without "$" open nothing.
-  for (const [token] of value.matchAll(/\\[\s\S]|'[^'$]*'|\$[({]|[)}]/g)) {
+  for (const [token] of value.matchAll(/\\[\s\S]|\$[({]|[)}\x60"']/g)) {
+    if (open.length > 0 && /^["'\\]/.test(token)) return true;
     if (token === "$(") open.push(")");
     else if (token === "${") open.push("}");
     else if (token === open.at(-1)) open.pop();
+    else if (token === "\x60") open.push(token);
   }
   return open.length > 0;
 }
@@ -84,7 +88,7 @@ function replaceAssignment(
   value.exec(content);
   const rest = content.slice(value.lastIndex);
   if (rest !== "" && !/^[\s;&|]/.test(rest)) return null;
-  if (hasOpenSubstitution(content.slice(start, value.lastIndex))) return null;
+  if (hasUnclearSubstitution(content.slice(start, value.lastIndex))) return null;
   return {
     updated: content.slice(0, match.index) + exportLine + rest,
     keptRest: /^[ \t]*[^ \t\r\n]/.test(rest),

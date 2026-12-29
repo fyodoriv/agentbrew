@@ -261,8 +261,8 @@ class ResetCases(unittest.TestCase):
             side_effect=[
                 self.response(self.status),
                 self.response(self.history),
-                error(reset.BASE + "status", 304, "", {}, None),
-                error("", 429, "", {"Retry-After": "120"}, None),
+                error(reset.BASE + "status", 304, "", {}, io.BytesIO()),
+                error("", 429, "", {"Retry-After": "120"}, io.BytesIO()),
             ],
         ) as request:
             reset.refresh(cache, self.now)

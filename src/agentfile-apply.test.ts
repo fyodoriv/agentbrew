@@ -1257,6 +1257,7 @@ describe("applyAgentfile", () => {
       applyAgentfile("/project");
       expect(state.agents[0].detected).toBe(false);
       const saved = structuredClone(state);
+      mockExistsSync.mockImplementation((path) => path === "/project");
       mockLoadState.mockReturnValue(saved);
       mockLoadAgentfile.mockReturnValue({});
       applyAgentfile("/other");

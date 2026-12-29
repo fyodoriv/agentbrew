@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileSync } from "write-file-atomic";
+import { mergeExclusionOwners } from "./agentfile-exclusions.js";
 import { withConfigLock } from "./core/codex-config-lock.js";
 import { errorMessage } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
@@ -83,8 +84,14 @@ function mergeEntries<T extends object>(
   before: T[] = [],
   local: T[] = [],
   latest: T[] = [],
-  identity: (entry: T) => string,
+  strategy:
+    | ((entry: T) => string)
+    | {
+        identity: (entry: T) => string;
+        afterRefresh: (item: T, base: T, local: T, latest: T) => void;
+      },
 ): T[] | undefined {
+  const identity = typeof strategy === "function" ? strategy : strategy.identity;
   if ((live && isDeepStrictEqual(before, local)) || isDeepStrictEqual(before, latest)) return;
   const original = new Map(before.map((item) => [identity(item), item]));
   const remote = new Map(latest.map((item) => [identity(item), item]));
@@ -96,6 +103,7 @@ function mergeEntries<T extends object>(
     if (!base) return true;
     if (!next) return false;
     refreshFields(item, base, local[index], next);
+    if (typeof strategy !== "function") strategy.afterRefresh(item, base, local[index], next);
     return true;
   });
   // An original entry absent locally was deleted here. Append only new remote entries.
@@ -121,7 +129,10 @@ function mergeConcurrentEdits(state: AgentBrewState, baseline: string | null): v
   const local: AgentBrewState = JSON.parse(JSON.stringify(state));
   const sources = mergeEntries(state.sources, before.sources, local.sources, latest.sources, (entry) => entry.url);
   if (sources) state.sources = sources;
-  mergeEntries(state.agents, before.agents, local.agents, latest.agents, (entry) => entry.name);
+  mergeEntries(state.agents, before.agents, local.agents, latest.agents, {
+    identity: (entry) => entry.name,
+    afterRefresh: mergeExclusionOwners,
+  });
   const servers = mergeEntries(
     state.mcpServers,
     before.mcpServers,

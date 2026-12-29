@@ -13,10 +13,12 @@ import {
   resolveAgentfileMcp,
   validateAgentfileMcp,
 } from "./agentfile.js";
+import { setExclusionOwners } from "./agentfile-exclusions.js";
 import {
   agentfileOwner,
   hookOwners,
   isDeletedAgentfile,
+  isLiveOwner,
   mergeDeclaredHooks,
   releaseDeletedAgentfiles,
   standardAgentfilePath,
@@ -42,7 +44,7 @@ import {
   recordMemoryPackOwners,
   ruleHashes,
 } from "./sync/stale-agentfile-artifacts.js";
-import type { AgentBrewState, AgentConfig, ManagedHook, McpServer } from "./types.js";
+import type { AgentBrewState, ManagedHook, McpServer } from "./types.js";
 import { ICON_SUCCESS } from "./ui/output.js";
 import { expandHome } from "./utils.js";
 
@@ -559,28 +561,16 @@ function toManagedHook(entry: AgentfileHookEntry): ManagedHook {
   return hook;
 }
 
-/** Keep the original detection result across overlapping exclusions. */
-function setExclusionOwners(agent: AgentConfig, owners: string[]): void {
-  if (owners.length) {
-    if (!agent.excludedByAgentfiles?.length) agent.detectedBeforeExclusion = agent.detected;
-    agent.excludedByAgentfiles = owners;
-    agent.detected = false;
-  } else {
-    agent.detected = agent.detectedBeforeExclusion ?? true;
-    delete agent.detectedBeforeExclusion;
-    delete agent.excludedByAgentfiles;
-  }
-}
-
 /** Each Agentfile may release only its own exclusions. */
 function mergeAgentfileExcludeAgents(agentfile: Agentfile, state: AgentBrewState, owner: string) {
   const excluded = new Set(agentfile.excludeAgents);
   const excludedAgents: string[] = [];
   let changed = false;
   for (const agent of state.agents ?? []) {
-    const owners = new Set(agent.excludedByAgentfiles);
+    const previous = agent.excludedByAgentfiles ?? [];
+    const owners = new Set(previous.filter((file) => file === owner || isLiveOwner(file, dirname(owner))));
     const wanted = excluded.has(agent.name);
-    if (wanted === owners.has(owner)) continue;
+    if (wanted === owners.has(owner) && owners.size === previous.length) continue;
     if (agent.detected) excludedAgents.push(agent.name);
     if (wanted) owners.add(owner);
     else owners.delete(owner);
@@ -712,7 +702,7 @@ function releaseDeletedOwners(directory: string, options: ApplyAgentfileOptions 
   let changed = false;
   for (const agent of state.agents ?? []) {
     const owners = agent.excludedByAgentfiles ?? [];
-    const remaining = owners.filter((owner) => !deleted(owner));
+    const remaining = owners.filter((owner) => isLiveOwner(owner, directory));
     if (remaining.length === owners.length) continue;
     setExclusionOwners(agent, remaining);
     changed = true;

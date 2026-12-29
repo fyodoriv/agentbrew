@@ -169,6 +169,10 @@ export function getCommandTargets(skip: ReadonlySet<string> = new Set()): Comman
   }));
 }
 
+function deploymentTargets(): CommandTarget[] {
+  return getCommandTargets(undetectedAgentNames(loadState()));
+}
+
 /** Returns the canonical path for agentbrew user commands — used by portable.ts to avoid duplicate path strings. */
 export function getCommandsDir(): string {
   return expandHome(COMMANDS_DIR);
@@ -777,7 +781,7 @@ export async function syncCommands(options?: SyncOptions, ctx?: Partial<Context>
     return;
   }
 
-  const targetInputs = buildTargetInputs(getCommandTargets(undetectedAgentNames(loadState())), dryRun);
+  const targetInputs = buildTargetInputs(deploymentTargets(), dryRun);
 
   // ── Pure diff phase ─────────────────────────────────────────────────────
   const diffs = computeCommandsDiff(sourceFiles, targetInputs, { prune, retiredBuiltins });
@@ -891,7 +895,7 @@ export async function listCommands(options?: { json?: boolean }): Promise<void> 
   }
 
   // Show deployment status
-  const targets = getCommandTargets();
+  const targets = deploymentTargets();
   console.log(chalk.bold("\nDeployed to:\n"));
   for (const target of targets) {
     const dir = expandHome(target.dir);

@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -80,7 +81,7 @@ describe("Agentfile exclusions", () => {
     writeFileSync(file, "excludeAgents: [claude-code]\n");
     applyAgentfile(folderB);
     expect(loadState()?.agents[0].detected).toBe(false);
-    rmSync(file);
+    renameSync(file, join(folderB, "Agentfile.yml"));
     writeFileSync(join(folderB, "Agentfile.yml"), 'rules: ""\n');
     applyAgentfile(folderB);
     expect(loadState()?.agents[0].detected).toBe(true);

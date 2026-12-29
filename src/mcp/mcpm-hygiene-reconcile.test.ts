@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import yaml from "js-yaml";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AgentConfig, McpServer } from "../types.js";
 import { findStaleBareKeys, reconcileIntersectionClientEntries, sweepMcpmHygiene } from "./mcpm-hygiene.js";
@@ -92,6 +93,21 @@ describe("reconcileIntersectionClientEntries", () => {
 
     expect(unreachable.size).toBe(0);
     expect(readFileSync(claudeJson, "utf-8")).toBe(original);
+  });
+
+  it("removes redundant Goose wrappers and keeps the bare entry", () => {
+    const path = join(home, "goose.yaml");
+    const docs = { type: "stdio", cmd: "docs-mcp" };
+    writeFileSync(path, yaml.dump({ extensions: { docs, mcpm_docs: { type: "stdio", cmd: "mcpm" } } }));
+    const results = sweepMcpmHygiene({
+      agentDefinitions: [
+        { name: "goose", skillsDir: join(home, "skills"), mcpConfig: path, mcpFormat: "yaml", mcpKey: "extensions" },
+      ],
+      prune: true,
+      managedNames: new Set(["docs"]),
+    });
+    expect(results.map((result) => result.removedKeys)).toEqual([["mcpm_docs"]]);
+    expect(yaml.load(readFileSync(path, "utf-8"))).toEqual({ extensions: { docs } });
   });
 
   it("sweeps redundant mcpm wrappers with caller-supplied agent definitions", () => {

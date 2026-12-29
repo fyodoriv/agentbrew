@@ -98,11 +98,15 @@ function git(cwd: string, ...args: string[]): void {
 function fixtureRepo(
   root: string,
   url = "git@github.com:acme/demo.git",
-  options: { name?: string; tasks?: string | null } = {},
+  options: { name?: string; tasks?: string | null; agentfile?: string } = {},
 ): string {
   const seed = join(root, "seed");
   mkdirSync(seed, { recursive: true });
   git(seed, "init", "-q", "-b", "main");
+  if (options.agentfile) {
+    writeFileSync(join(seed, "Agentfile.yaml"), options.agentfile);
+    git(seed, "add", "Agentfile.yaml");
+  }
   if (options.tasks !== null) {
     writeFileSync(join(seed, "TASKS.md"), options.tasks ?? TASKS);
     git(seed, "add", "TASKS.md");
@@ -130,7 +134,8 @@ function fakeGh(root: string, issues: object[], prs: object[] = PRS): string {
     `#!/bin/sh
 case "$1 $2" in
   "api user") echo me; exit 0 ;;
-  "issue list") data="${root}/issues.json" ;;
+  "issue list") data="${root}/issues.json"
+    if [ "$3 $4" = "-R acme/team-tasks" ]; then data="${root}/team.json"; fi ;;
   "pr list") data="${root}/prs.json" ;;
   *) exit 1 ;;
 esac
@@ -171,6 +176,60 @@ const line = (key: string, text: string) => `new\t${key}\t${text}`;
 const lastLine = (out: string) => out.trim().split("\n").at(-1);
 
 describe("watch-issues pass", () => {
+  const task = (priority: string) => ({
+    ...ISSUES[0],
+    labels: [{ name: "tasks.md" }, { name: `priority/${priority}` }],
+  });
+
+  it("reads tasks from the declared queue and keeps ordinary issues and PRs on origin", () => {
+    const root = mkdtempSync(join(tmpdir(), "watch-queue-"));
+    const repo = fixtureRepo(root, undefined, { agentfile: "task_backend: github-issues\nrepo: 'acme/team-tasks'\n" });
+    writeFileSync(join(repo, "Agentfile.yaml"), "task_backend: tasks-md\n");
+    writeFileSync(join(root, "team.json"), JSON.stringify([task("P1"), { ...ISSUES[1], number: 14 }]));
+    const out = pass(root, fakeGh(root, [task("P0"), ISSUES[1]], [PRS[0]]), [repo]);
+    expect(out).toContain("issue acme/team-tasks#12");
+    expect(out).not.toContain("#14");
+    expect(out).toContain("issue acme/demo#13");
+    expect(out).toContain("pr acme/demo#7");
+    expect(out).not.toContain("issue acme/demo#12");
+    expect(out).not.toContain("fix-sync-crash");
+  });
+
+  it("withholds work instead of using the origin when the queue is invalid", () => {
+    const root = mkdtempSync(join(tmpdir(), "watch-invalid-"));
+    const repo = fixtureRepo(root, undefined, { agentfile: "task_backend: github-issues\nrepo: invalid\n" });
+    const result = run(root, fakeGh(root, ISSUES), [repo]);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("priority read incomplete");
+    expect(result.stdout).not.toContain("new\t");
+  });
+
+  it("requires approval for P3 issue tasks", () => {
+    const root = mkdtempSync(join(tmpdir(), "watch-p3-"));
+    const repo = fixtureRepo(root, undefined, { tasks: null, agentfile: "task_backend: github-issues\n" });
+    const bin = fakeGh(root, [task("P3")], []);
+    expect(pass(root, bin, [repo])).toContain("watch: 0 new");
+    expect(pass(root, bin, ["--include-p3", repo])).toContain("issue acme/demo#12");
+  });
+
+  it("puts priority/P0 ahead of the signed-in user's routine issue", () => {
+    const root = mkdtempSync(join(tmpdir(), "watch-p0-"));
+    const repo = fixtureRepo(root, undefined, { tasks: null });
+    const bin = fakeGh(root, [ISSUES[1], task("P0")], []);
+    expect(pass(root, bin, ["--limit", "1", repo])).toContain("issue acme/demo#12");
+  });
+
+  it("keeps handled tasks separate across repositories with the same folder name", () => {
+    const root = mkdtempSync(join(tmpdir(), "watch-seen-"));
+    const first = fixtureRepo(join(root, "client"), "git@github.com:client/api.git", { name: "api" });
+    const second = fixtureRepo(join(root, "server"), "git@github.com:server/api.git", { name: "api" });
+    const bin = fakeGh(root, [], []);
+    const key = pass(root, bin, [first]).split("\t")[1];
+    pass(root, bin, ["--done", key]);
+    expect(pass(root, bin, [first])).not.toContain("Fix the sync crash");
+    expect(pass(root, bin, [second])).toContain("Fix the sync crash");
+  });
+
   it("shows the highest ready priority across both repo orders before applying the limit", () => {
     const root = mkdtempSync(join(tmpdir(), "watch-priority-"));
     const first = fixtureRepo(join(root, "first"), "git@github.com:acme/first.git", {
@@ -206,7 +265,7 @@ describe("watch-issues pass", () => {
         .split("\n")
         .filter((row) => row.startsWith("new\t"))
         .map((row) => row.split("\t")[1]);
-      expect(keys).toEqual(["task second/ready-first", "task first/ready-second"]);
+      expect(keys).toEqual(["task acme/second/ready-first", "task acme/first/ready-second"]);
       expect(lastLine(out)).toBe("watch: 3 new (showing 2), 0 handled");
     }
   });
@@ -239,8 +298,8 @@ describe("watch-issues pass", () => {
     git(origin, "symbolic-ref", "HEAD", "refs/heads/current");
     git(repo, "branch", "origin/current", "main");
     const out = pass(root, fakeGh(root, [], []), ["--limit", "1", repo]);
-    expect(out).toContain(line("task demo/current", "Current task"));
-    expect(out).not.toContain("task demo/fix-sync-crash");
+    expect(out).toContain(line("task acme/demo/current", "Current task"));
+    expect(out).not.toContain("task acme/demo/fix-sync-crash");
   });
 
   it("allows GitHub work when the remote tree has no optional task file", () => {
@@ -255,7 +314,7 @@ describe("watch-issues pass", () => {
     const nested = join(fixtureRepo(root), "nested");
     mkdirSync(nested);
     const out = pass(root, fakeGh(root, [], []), ["--limit", "1", nested]);
-    expect(out).toContain(line("task nested/fix-sync-crash", "Fix the sync crash"));
+    expect(out).toContain(line("task acme/demo/fix-sync-crash", "Fix the sync crash"));
   });
 
   it("withholds work when the default tree points to a task file outside that tree", () => {
@@ -299,9 +358,9 @@ describe("watch-issues pass", () => {
   it("lists ready tasks, tagged issues, and broken PRs nobody is on, each with its exact --done key", () => {
     const root = mkdtempSync(join(tmpdir(), "watch-pass-"));
     const out = pass(root, fakeGh(root, ISSUES), ["--limit", "50", fixtureRepo(root)]);
-    expect(out).toContain(line("task demo/fix-sync-crash", "Fix the sync crash"));
-    expect(out).toContain(line("task demo/add-flag", "Add a flag"));
-    expect(out).toContain(line("task demo/title:Task without an id", "Task without an id"));
+    expect(out).toContain(line("task acme/demo/fix-sync-crash", "Fix the sync crash"));
+    expect(out).toContain(line("task acme/demo/add-flag", "Add a flag"));
+    expect(out).toContain(line("task acme/demo/title:Task without an id", "Task without an id"));
     for (const hidden of ["wait-a-week", "claimed-one", "after-crash", "nice-to-have"])
       expect(out).not.toContain(hidden);
     expect(out).toContain(line("issue acme/demo#12", "by someone (outside): sync crashes"));
@@ -410,9 +469,9 @@ describe("watch-issues pass", () => {
       .filter((l) => l.startsWith("new\t"))
       .map((l) => l.split("\t")[1]);
     expect(keys).toEqual([
-      "task demo/fix-sync-crash",
-      "task demo/add-flag",
-      "task demo/title:Task without an id",
+      "task acme/demo/fix-sync-crash",
+      "task acme/demo/add-flag",
+      "task acme/demo/title:Task without an id",
       "pr acme/demo#7 red abcdef1",
     ]);
     expect(lastLine(out)).toBe("watch: 6 new (showing 4), 0 handled");
@@ -470,9 +529,9 @@ describe("watch-issues pass", () => {
       .filter((l) => l.startsWith("new\t"))
       .map((l) => l.split("\t")[1]);
     expect(keys).toEqual([
-      "task demo/fix-sync-crash",
-      "task demo/add-flag",
-      "task demo/title:Task without an id",
+      "task acme/demo/fix-sync-crash",
+      "task acme/demo/add-flag",
+      "task acme/demo/title:Task without an id",
       "pr acme/demo#7 red abcdef1",
       "issue acme/demo#12",
     ]);
@@ -481,7 +540,7 @@ describe("watch-issues pass", () => {
   it("--include-p3 adds P3 tasks", () => {
     const root = mkdtempSync(join(tmpdir(), "watch-pass-"));
     const out = pass(root, fakeGh(root, [], []), ["--include-p3", "--limit", "50", fixtureRepo(root)]);
-    expect(out).toContain(line("task demo/nice-to-have", "Nice to have"));
+    expect(out).toContain(line("task acme/demo/nice-to-have", "Nice to have"));
   });
 
   it("reads a dotted repo name from an https origin, without the network", () => {
@@ -501,7 +560,7 @@ describe("watch-issues pass", () => {
     mkdirSync(join(root, ".config", "watch-issues"), { recursive: true });
     writeFileSync(join(root, ".config", "watch-issues", "repos"), "# nothing watched yet\n   # still nothing\n");
     const out = pass(root, fakeGh(root, [], []), ["--limit", "50"], { shell: "/bin/bash", cwd: repo });
-    expect(out).toContain(line("task demo/fix-sync-crash", "Fix the sync crash"));
+    expect(out).toContain(line("task acme/demo/fix-sync-crash", "Fix the sync crash"));
   });
 
   it("reads the repo list from the config file, trims spaces, expands ~, and skips a non-git folder", () => {
@@ -511,7 +570,7 @@ describe("watch-issues pass", () => {
     mkdirSync(join(root, ".config", "watch-issues"), { recursive: true });
     writeFileSync(join(root, ".config", "watch-issues", "repos"), "# watched\n  ~/demo  \n~/plain  # not a repo\n");
     const out = pass(root, fakeGh(root, [], []), ["--limit", "50"]);
-    expect(out).toContain(line("task demo/fix-sync-crash", "Fix the sync crash"));
+    expect(out).toContain(line("task acme/demo/fix-sync-crash", "Fix the sync crash"));
     expect(out).toContain(`skip  ${join(root, "plain")}: not a git checkout`);
   });
 
@@ -535,7 +594,7 @@ describe("watch-issues pass", () => {
     const repo = fixtureRepo(root);
     const bin = fakeGh(root, [], []);
     for (const k of ["fix-sync-crash", "add-flag", "title:Task without an id"])
-      pass(root, bin, ["--done", `task demo/${k}`]);
+      pass(root, bin, ["--done", `task acme/demo/${k}`]);
     // An issue arrives 6 s after the wait starts.
     writeFileSync(
       join(root, "arrive.sh"),
@@ -555,7 +614,7 @@ describe("watch-issues pass", () => {
     const repo = fixtureRepo(root);
     const bin = fakeGh(root, [], []);
     for (const k of ["fix-sync-crash", "add-flag", "title:Task without an id"])
-      pass(root, bin, ["--done", `task demo/${k}`]);
+      pass(root, bin, ["--done", `task acme/demo/${k}`]);
     const started = Date.now();
     const out = pass(root, bin, ["--wait", "3", "--interval", "1", repo]);
     expect(Date.now() - started).toBeLessThan(15000);

@@ -46,18 +46,21 @@ Before you add, claim, or close a task, detect each repo's backend
    has an assignee or a `blocked…` label. The same order holds when you pick
    work from a queue by hand (next-task, grind).
    The pass reads priority headings in task files and P0–P3 GitHub labels,
-   including labels such as "priority: P0". It orders unranked items as
+   including `priority/P0` and `priority: P0`. It orders unranked items as
    broken PRs, your issues, task-file entries, then other people's issues.
    When at least two unranked slots remain, one goes to an outside issue.
    Each line is `new<TAB><kind> <key><TAB><text>`. The middle column is
    the exact `--done` argument. The last line is
    `watch: N new (showing S), M handled`. A `skip` line names a failed read.
-   The pass checks the remote default branch on each run. If a source read
-   fails or a GitHub list reaches 1,000 items, the pass reports the incomplete
-   read and recommends no new work until you can check the missing source.
+   The pass reads task declarations from the remote default branch with
+   `yq` v4 and `jq`. A GitHub `repo:` override moves only the `tasks.md`
+   queue. Ordinary issues and PRs stay on the checkout's origin.
+   If a source read fails or a GitHub list reaches 1,000 items, the pass
+   reports the incomplete read and recommends no new work until you can
+   check the missing source.
    The list leaves out issues assigned to someone else or labelled `blocked…`,
-   P3 tasks (they need the user's yes; `--include-p3`
-   adds them), tasks claimed by another agent, blocked tasks, draft PRs, and
+   P3 tasks in files or issues labelled `tasks.md` (use `--include-p3` only
+   with the user's approval), tasks claimed by another agent, blocked tasks, draft PRs, and
    PRs whose branch a worktree has checked out (another session is on it).
    It also holds agent-filed issues (the body holds the "Written by an
    agent" footer) until the owner's weekly triage adds the `triaged` label:
@@ -147,6 +150,9 @@ Before you add, claim, or close a task, detect each repo's backend
    that breaks later returns as a `pr` item:
    `bash <skill-dir>/scripts/watch-pass.sh --done "<kind> <key>"` with the
    line's middle column, for example `--done "issue fyodoriv/dotfiles#244"`.
+   File task keys use the GitHub owner and repository, or a local Git
+   directory identifier for other origins. Old folder-only entries in the
+   persistent seen list cannot identify a repository. Recheck those tasks once.
    It exits 1 with `cannot write` when the seen list is read-only (the Bash
    sandbox blocks `~/.local/state`); rerun it outside the sandbox.
    Do not mark a parked task: its `Blocked` line already hides it, and it comes

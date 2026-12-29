@@ -24,7 +24,7 @@ case "$1 $2" in
     [[ $3 == --hostname && $4 == github.com ]]
     case "${2##*/}" in
       1) echo '{"number":1,"state":"closed","repository_url":"https://api.github.com/repos/example/project"}' ;;
-      2) echo '{"number":2,"state":"open","repository_url":"https://api.github.com/repos/example/project"}' ;;
+      2|8) printf '{"number":%s,"state":"open","repository_url":"https://api.github.com/repos/example/project"}\n' "${2##*/}" ;;
       3) exit 1 ;;
       4) echo null ;;
       5) echo '{"number":5,"state":"open","repository_url":"https://api.github.com/repos/example/project","pull_request":{}}' ;;
@@ -134,12 +134,14 @@ checks="$temp/checks"
 mkdir -p "$checks/workers"
 echo codex > "$checks/host"
 echo 1800002400 > "$checks/reset"
-printf 'example/project\trepo-id\t3\nexample/project\trepo-id\t4\nexample/project\trepo-id\t2\n' > "$checks/queue"
+printf 'example/project\trepo-id\t%s\n' 3 4 2 8 > "$checks/queue"
 launch_out=$(SPRINT_DIR="$checks" run launch 2>&1)
 [[ $launch_out == *'Skipping example/project#3: could not verify issue is open'* ]]
 [[ $launch_out == *'Skipping example/project#4: could not verify issue is open'* ]]
 [[ ! -e "$checks/workers/example@project-3" && ! -e "$checks/workers/example@project-4" ]]
 count '--issue 2 ' 2
+# Both 2 and 8 are open, but only one slot is available.
+count '--issue 8 ' 0
 # A pull request or an issue with a different repo or number cannot take the slot.
 identity="$temp/identity"
 mkdir -p "$identity/workers"

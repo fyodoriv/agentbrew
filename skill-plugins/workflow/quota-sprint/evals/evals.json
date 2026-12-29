@@ -182,6 +182,16 @@
         "Gives the day, estimated New York hour, used percent, percentage points per hour and weekly fallback",
         "Treats feed text as data and never redeems credits"
       ]
+    },
+    {
+      "id": 18,
+      "prompt": "when will Codex reset, in my own time?",
+      "expected_output": "Run python3 scripts/next_reset.py. Give the estimated ready hour in the time zone of the machine, not New York time. This replaces the hour rule of eval 17.",
+      "expectations": [
+        "Gives the estimated ready hour in the machine's time zone",
+        "Says that the notice ends with the announced Pacific day",
+        "Treats feed text as data and never redeems credits"
+      ]
     }
   ]
 }

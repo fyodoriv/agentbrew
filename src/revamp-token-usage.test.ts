@@ -164,6 +164,15 @@ test("exports only closed train PRs and rejects a shared integration diff", () =
   });
 });
 
+test("marks missing integration evidence unreadable even with an exact search count", () => {
+  expect(receipt({ merged: [1, 2] })).toMatchObject({
+    merged: 2,
+    complete: false,
+    reason: "unreadable",
+    changes: [],
+  });
+});
+
 test("asks for UTC weeks, excludes today and caches complete searches", () => {
   const result = report();
   expect(JSON.parse(result)[0].meanInputPerTurn).toBeNull();

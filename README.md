@@ -349,7 +349,7 @@ Catalog entries marked built-in must ship a `SKILL.md` under `skill-plugins/`. T
 
 **Upstream skill creator.** `agentbrew install skill-creator` selects the optional Anthropic `anthropics/skills` workflow. It preserves existing owner destinations and the native Codex creator. These are different skill bodies; see [creator selection and owner conflicts](docs/skill-directories.md#catalog-owner-conflicts) before replacing one.
 
-**Claude Code plugins from the catalog.** A `claude_plugins:` catalog entry names a repo, a full 40-character commit, and its `plugin@marketplace`. `agentbrew install <name>` clones the repo at that commit into `~/.local/share/agentbrew/claude-plugins/<name>`, registers the checkout as a directory marketplace, and enables the plugin, all through the `claude` CLI. (Claude Code itself can pin a marketplace only to a branch or tag, and both can move.) `agentbrew remove <name>` uninstalls the plugin, removes the marketplace and the checkout. `agentbrew status` reports drift: a checkout that moved, a plugin that is off, a marketplace that points elsewhere, or a catalog pin that changed. agentbrew records what it installed in `~/.config/agentbrew/claude-plugins.json` and touches only those plugins. `agentbrew catalog` (and `--search`, `--format json`) lists them with their repo and pinned commit, and `agentbrew install <name> --dry-run` previews one. A catalog Claude Code plugin is never recommended, so `install --recommended` never installs one.
+**Claude Code plugins from the catalog.** Each `claude_plugins:` entry gives a repo, a full 40-character commit and a `plugin@marketplace`. `agentbrew install <name>` clones that commit into `~/.local/share/agentbrew/claude-plugins/<name>`, registers a directory marketplace and enables the plugin via the `claude` CLI. Claude Code itself pins only to movable branches or tags. `agentbrew remove <name>` removes the plugin, marketplace and checkout. `agentbrew status` flags checkout drift, disabled plugins, redirected marketplaces and changed pins. Agentbrew manages only plugins it recorded in `~/.config/agentbrew/claude-plugins.json`. Use `agentbrew catalog`, `--search` or `agentbrew catalog --json` to see repos and commits. Preview with `agentbrew install <name> --dry-run`. `install --recommended` never installs these plugins.
 
 **Native Claude publication status.** Run `agentbrew status --verbose`
 to check owner record metadata. With `--json`, `nativePublication` is
@@ -1284,7 +1284,7 @@ agentbrew setup --all [--yes] [--dry-run] [--force] [--dir <dir>]
 
 agentbrew plugin <subcommand>          Manage signed company plugins
 agentbrew hook install --shell         Install shell hook for project detection
-agentbrew hook uninstall --shell       Remove the shell hook lines agentbrew wrote
+agentbrew hook remove --shell          Remove the shell hook lines agentbrew wrote
 agentbrew upgrade [--check]            Name the command that gets the newest release
 agentbrew env {check|sanitize}         Review env vars that could leak across sessions
 agentbrew completions install [shell]  Install shell completions (bash, zsh, fish)

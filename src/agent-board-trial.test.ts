@@ -588,6 +588,8 @@ describe("agent-board command", () => {
     mkdirSync(log);
     const result = board("reader", "inbox");
     expect(result.stdout).toContain("build warning");
+    expect(result.stderr).toContain("shown.jsonl");
+    expect(result.status).toBe(1);
     rmSync(log, { recursive: true });
     expect(board("reader", "inbox").stdout).not.toContain("build warning");
   });

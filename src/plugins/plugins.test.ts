@@ -20,6 +20,7 @@ const { home, previousHome } = vi.hoisted(() => {
   return { home: dir, previousHome: previous };
 });
 
+import * as locks from "../lock.js";
 import { findLockViolations, readLock, writeLock } from "../lock.js";
 import { fixtureDir } from "../test-utils/plugin-fixture.js";
 import { validateManifest } from "./manifest.js";
@@ -166,6 +167,23 @@ describe("plugin add / list / remove", () => {
     expect(locked?.tree).toBe(git(src, "rev-parse", "v1.0.0^{tree}"));
     expect(locked?.capabilitiesHash).toMatch(/^[0-9a-f]{64}$/);
     expect(listPlugins().map((p) => p.name)).toEqual(["acme"]);
+  });
+
+  it("allows a retry when writing the lock fails after the checkout moves", () => {
+    const src = makePluginRepo();
+    const add = () => addPlugin(`${src}@v1.0.0`, { yes: true, signer: SIGNER.pub });
+    const save = vi.spyOn(locks, "writeLock").mockImplementationOnce(() => {
+      expect(existsSync(pluginDir("acme"))).toBe(true);
+      throw new Error("disk full");
+    });
+    try {
+      expect(add).toThrow("disk full");
+    } finally {
+      save.mockRestore();
+    }
+    expect(existsSync(pluginDir("acme"))).toBe(false);
+    expect(listPlugins()).toEqual([]);
+    expect(add().name).toBe("acme");
   });
 
   it("add refuses an invalid manifest and leaves nothing behind", () => {

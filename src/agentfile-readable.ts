@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 import { readYamlFile, UnreadableFileError } from "./core/unreadable-file.js";
+import { parseSkillsOff } from "./skills-off.js";
 
 /** The sections that commands add to. Another shape there would be replaced. */
 const LIST_SECTIONS = ["mcp", "skills", "sources"];
@@ -24,5 +25,12 @@ export function readAgentfileMapping(filePath: string): Record<string, unknown> 
  */
 export function assertAgentfileReadable(directory: string): void {
   const path = AGENTFILE_NAMES.map((name) => join(directory, name)).find((candidate) => existsSync(candidate));
-  if (path) readAgentfileMapping(path);
+  if (!path) return;
+  const mapping = readAgentfileMapping(path);
+  // A malformed skillsOff also stops loadAgentfile when the command records its change.
+  try {
+    parseSkillsOff(mapping);
+  } catch (error) {
+    throw new UnreadableFileError(path, error);
+  }
 }

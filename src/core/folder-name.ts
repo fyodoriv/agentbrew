@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { dirname, isAbsolute, relative, sep } from "node:path";
+import { join } from "node:path";
 
 /**
  * True when `name` is one folder name. Code that joins a name onto a skills or
@@ -10,8 +10,7 @@ export function isOneFolderName(name: string): boolean {
   return name !== "" && name !== "." && name !== ".." && !/[/\\]/.test(name);
 }
 
-/** True when the folder that holds `path` is really outside `directory`, through a link. */
-export function heldOutside(directory: string, path: string): boolean {
-  const way = relative(realpathSync(directory), realpathSync(dirname(path)));
-  return way === ".." || way.startsWith(`..${sep}`) || isAbsolute(way);
+/** Only the exact managed path is ours. A link can point back into project code. */
+export function isManagedCopy(directory: string, relativePath: string): boolean {
+  return realpathSync(join(directory, relativePath)) === join(realpathSync(directory), relativePath);
 }

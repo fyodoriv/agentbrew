@@ -37,7 +37,9 @@ With the setting on, sync does this:
    the same commit, each with its own SHA-256 pin in `board.py`) in
    `~/.config/agentbrew/agent-board/web/`. agentbrew starts no viewer. A viewer must set
    `AGENT_BOARD_WEB_ROOT` to that folder. A failed download is one warning, and the board
-   still works.
+   still works. Compact sync also shows the warning. Check connectivity for
+   a download failure, the source for a hash mismatch, or file permissions
+   and free space for a write failure. Retry with `agentbrew sync --only hooks`.
 
 With the setting off, sync removes the hooks and the sandbox setting. The command and
 the posts stay, so `status` and the report still work. Posts older than 30 days are
@@ -46,7 +48,11 @@ the next sync tries again.
 
 Turning the board on after a stop starts a fresh 14-day trial. Earlier
 uses and days off do not count. Syncing while the board is already on
-keeps the current trial start.
+keeps the current trial start. If sync cannot read the trial record, it
+warns and leaves the record alone. Restore `state.json` in the board
+configuration folder from backup before restarting the trial. With no backup,
+move the damaged file aside and sync to start a new trial. Turning the board
+off still removes its hooks and warns about the damaged record.
 
 ## The command
 

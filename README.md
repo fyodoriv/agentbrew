@@ -291,6 +291,15 @@ the installed OpenHands CLI's SDK discovers the skill.
 
 If a catalog install reports that setup is missing, it exits with status 1. Run `agentbrew init` before you retry. If any item of `install --recommended` fails, the run names the failed items instead of printing `✓ Recommended setup complete.`, and it exits with status 1. A catalog CLI tool whose command folder is missing also exits with status 1. If a rule install reports that shared rules are missing, run `agentbrew rules init` first.
 
+**A failed step is reported as failed.** The command exits with status 1 in these cases:
+
+- `import --from <agent>` cannot find or read that agent's config. It does not sync.
+- The sync after `init` or `install` fails. The run says `Sync incomplete` and names the error.
+- `mcp setup` cannot save a variable. The value lasts for that session only. Check write permissions and retry.
+- `sync` or `sync --dry-run` cannot parse an agent's model settings file. The error names the file and line.
+
+A first `sync` on a new machine installs the recommended set. `--no-recommended` skips it.
+
 The first `agentbrew rules init` can seed shared rules from an existing agent’s rules file. Review `~/.config/agentbrew/shared-rules.md` before you deploy it to other agents.
 
 **A removed skill leaves your global Agentfile.** `agentbrew remove <skill>` also takes the name off the `skills:` list. A skill that ships with agentbrew keeps its folder: the command adds it to `skillsOff:` there, and deleting that line turns it on again. For other skills, a skill folder or `recommended: true` can still provide the skill. The command then says so. To keep the skill off, add it under `skillsOff:`.

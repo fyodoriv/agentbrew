@@ -82,7 +82,7 @@ async function addMcpServerFromFlags(
   name: string,
   options: McpAddOptions,
   cmdArgs: string[],
-  autoSync: () => Promise<void>,
+  autoSync: () => Promise<unknown>,
 ): Promise<void> {
   if (!options.command && !options.url) {
     cliError(
@@ -133,7 +133,7 @@ async function addMcpServerFromFlags(
  * still tells users the top-level path is preferred; visibility just stops
  * lying about the docs.
  */
-export function registerMcpCommands(program: Command, autoSync: () => Promise<void>): void {
+export function registerMcpCommands(program: Command, autoSync: () => Promise<unknown>): void {
   const mcp = program
     .command("mcp")
     .description("Manage MCP servers (use top-level `install` / `setup` / `status` instead when possible)");

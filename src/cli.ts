@@ -553,7 +553,10 @@ async function handleSyncFirstRun(options: SyncCommandOptions): Promise<void> {
   const existingState = loadState();
   if (!existingState || (existingState.agents?.length ?? 0) === 0) {
     const { init } = await import("./init.js");
-    await init({ skipInstall: true, skipSync: true });
+    // `init` writes the global Agentfile, which ends the first-run install in
+    // handleSyncRecommended. So `init` must do that install itself.
+    const { shouldInstallRecommendedOnSync } = await import("./sync-recommended.js");
+    await init({ skipInstall: !shouldInstallRecommendedOnSync(options), skipSync: true });
   }
 }
 

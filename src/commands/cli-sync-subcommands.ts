@@ -25,7 +25,7 @@ import { ICON_INFO, ICON_SUCCESS } from "../ui/output.js";
  * upstream (`npx skills init` covers `skills init`). The empty namespaces
  * went with them.
  */
-export function registerSyncSubcommands(program: Command, autoSync: () => Promise<void>): void {
+export function registerSyncSubcommands(program: Command, autoSync: () => Promise<unknown>): void {
   const rules = program.command("rules").description("Manage shared rules across agents");
 
   rules

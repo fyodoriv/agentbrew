@@ -772,3 +772,40 @@ describe("init with a global Agentfile it cannot read", () => {
     expect(readFileSync(path, "utf-8")).toBe(broken);
   });
 });
+
+describe("init when the sync fails", () => {
+  it("does not report a sync to all agents", async () => {
+    mockDetectAgents.mockReturnValue([{ name: "claude-code", skillsDir: "x", detected: true }]);
+    mockDiscoverAllSkills.mockReturnValue(new Map());
+    mockDiscoverMcpServers.mockReturnValue([]);
+    mockAutoSync.mockResolvedValueOnce(false);
+
+    await init({ skipInstall: true });
+
+    const printed = vi.mocked(console.log).mock.calls.flat().join("\n");
+    expect(printed).toContain("Sync incomplete");
+    expect(printed).not.toContain("Synced to all agents");
+  });
+});
+
+describe("init when a recommended item fails", () => {
+  it("prints no tick for the recommended set and exits 1", async () => {
+    mockDetectAgents.mockReturnValue([{ name: "claude-code", skillsDir: "x", detected: true }]);
+    mockDiscoverAllSkills.mockReturnValue(new Map());
+    mockDiscoverMcpServers.mockReturnValue([]);
+    mockInstall.mockImplementationOnce(async () => {
+      process.exitCode = 1;
+    });
+
+    try {
+      await init({ skipSync: true });
+
+      const printed = vi.mocked(console.log).mock.calls.flat().join("\n");
+      expect(printed).toContain("Recommended setup incomplete");
+      expect(printed).not.toContain("Recommended skills + MCP servers installed");
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = undefined;
+    }
+  });
+});

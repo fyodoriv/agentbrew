@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { applyAgentfile } from "./agentfile-apply.js";
 import { registerCoreCommands } from "./commands/cli-core.js";
 import { buildTestProgram } from "./commands/test-program.js";
 import { INIT_REQUIRED } from "./core/cli-error.js";
@@ -84,6 +85,26 @@ it("keeps both exclusion owners when two syncs save the same agent", () => {
   const saved = stateModuleDiskIO.read()?.agents[0];
   expect(saved?.excludedByAgentfiles?.sort()).toEqual(["/a/Agentfile.yaml", "/b/Agentfile.yaml"]);
   expect(saved?.detected).toBe(false);
+});
+
+it("keeps a saved project MCP server when the global Agentfile is applied elsewhere", () => {
+  const project = mkdtempSync(join(homedir(), "project-"));
+  const machine = mkdtempSync(join(homedir(), "machine-"));
+  const previous = replaceStateManager(createStateManager(stateModuleDiskIO));
+  try {
+    stateModuleDiskIO.write(defaultState());
+    writeFileSync(join(project, "Agentfile.yaml"), "mcp: [{name: example, command: example}]\n");
+    writeFileSync(join(machine, "Agentfile.yaml"), "mcp: []\n");
+    expect(applyAgentfile(project, { quiet: true })?.serversAdded).toEqual(["example"]);
+    expect(stateModuleDiskIO.read()?.mcpServers?.map((server) => server.name)).toEqual(["example"]);
+    const result = applyAgentfile(machine, { quiet: true, authoritative: true });
+    expect(result?.serversRemoved).toEqual([]);
+    expect(stateModuleDiskIO.read()?.mcpServers?.map((server) => server.name)).toEqual(["example"]);
+  } finally {
+    replaceStateManager(previous);
+    rmSync(project, { recursive: true, force: true });
+    rmSync(machine, { recursive: true, force: true });
+  }
 });
 
 it("keeps separate directory registrations from different Agentfiles", () => {

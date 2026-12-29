@@ -52,7 +52,7 @@ class KiroManager(JSONClientManager):
     """Manages Kiro IDE MCP server configurations"""
 
     # Client information
-    client_key: str = "kiro"
+    client_key = "kiro"
     display_name = "Kiro"
     download_url = "https://kiro.dev"
 

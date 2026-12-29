@@ -671,6 +671,17 @@ describe("exportConfig", () => {
     ['api_key = "abc123"', "refuse"],
     ["API_KEY=${API_KEY}", "pass"],
     ["API_KEY=${API_KEY:-}", "pass"],
+    ["--password-store=basic", "pass"],
+    ["api_key_file=/x", "pass"],
+    ["TOKEN_ENV=GITHUB_TOKEN", "pass"],
+    ["client_id=abc", "pass"],
+    ['client_key = "amp"', "pass"],
+    ['client_key = "kiro"', "pass"],
+    ["const token = getToken()", "pass"],
+    ["const apiKey = process.env.API_KEY", "pass"],
+    ["token = await login()", "pass"],
+    ["TOKEN=getToken()", "pass"],
+    ["token=process.env.TOKEN", "pass"],
   ])("checks assignments in Markdown and fenced code (case %#)", (text, expected) => {
     mockRequireState.mockReturnValue(makeState());
     mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));

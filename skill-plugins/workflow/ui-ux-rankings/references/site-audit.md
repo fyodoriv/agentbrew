@@ -18,7 +18,7 @@ blind panels, a report, and fix waves with a stop rule.
 - Per page, take 4 full-page shots: phone (390 wide) and desktop (1280) × light and dark.
 - Per page, save the visible text (`document.body.innerText`) as `<page>.txt`. It is the judges'
   main evidence.
-- Launch every browser with `--use-mock-keychain` and set `--password-store` to `basic`.
+- Launch every browser with `--use-mock-keychain --password-store=basic`.
 - Keep all of it in one private, git-ignored folder (for example `private/audit-<date>/`). Check
   with `git check-ignore <folder>` before the first shot.
 - Never publish, commit, upload, or paste the shots or text into a PR, issue, or artifact. Only

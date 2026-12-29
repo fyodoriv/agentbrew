@@ -212,8 +212,8 @@ Before you add, claim, or close a task, detect each repo's backend
 - Never start Minsky or other orchestrators, and never touch another
   session's worktrees, branches, or stashes.
 - Never post an issue, comment, or PR outside the watched repos.
-- For a browser that a test starts with a scratch HOME, pass
-  `--use-mock-keychain` and set `--password-store` to `basic` so no keychain dialog appears
+- A browser that a test starts with a scratch HOME gets
+  `--use-mock-keychain --password-store=basic`, so no keychain dialog appears
   on the owner's screen.
 
 ## Related

@@ -91,8 +91,11 @@ function readCommandsForExport(): Record<string, string> | undefined {
 }
 
 function isMetadata(key: string, value: string): boolean {
+  const parts = key.replace(/([a-z0-9])([A-Z])/g, "$1_$2");
   return (
-    /^(?:author|(?:GIT_)?AUTHOR_(?:NAME|EMAIL|DATE))$/i.test(key) || (/_TOKENS$/i.test(key) && /^\d+$/.test(value))
+    /(?:^|[_.-])(?:store|file|path|dir|name|env|url|id|type)$/i.test(parts) ||
+    /^(?:author|(?:GIT_)?AUTHOR_(?:EMAIL|DATE))$/i.test(key) ||
+    (/_TOKENS$/i.test(key) && /^\d+$/.test(value))
   );
 }
 
@@ -125,14 +128,24 @@ function literalAssignment(key: string, value: string): boolean {
   return literalSecretFields({ name: "", env: { [key]: "x" } }).length > 0;
 }
 
-function hasLiteralAssignment(line: string): boolean {
-  // Quoted keys and environment assignments have explicit delimiters.
-  const assignments = /(?:["']([\w.-]+)["']\s*[:=]|\b([A-Za-z_][\w-]*)\s*=(?!=))\s*/g;
+function assignmentValue(operator: string, text: string): string | undefined {
   const scalar =
     /^(?:"([^"]*)"|'([^']*)'|(<[^>]+>|(?:(?:Basic|Bearer|Token)\s+)?\$(?:\{[^}]+\}|\([^)]+\))|[^\s"'`,;{}[\]]+))/;
+  const value = scalar.exec(text);
+  if (!value) return undefined;
+  const quoted = value[1] ?? value[2];
+  if (/\s=\s/.test(operator)) return quoted && /\d/.test(quoted) ? quoted : undefined;
+  if (quoted !== undefined) return quoted;
+  // A bare call or property reads its value at runtime.
+  if (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:\([^)]*\)|\.[A-Za-z_$][\w$]*)$/.test(value[3])) return undefined;
+  return value[3];
+}
+
+function hasLiteralAssignment(line: string): boolean {
+  const assignments = /(?:["']([\w.-]+)["']\s*[:=]|\b([A-Za-z_][\w-]*)\s*=(?!=))\s*/g;
   for (const match of line.matchAll(assignments)) {
-    const value = scalar.exec(line.slice(match.index + match[0].length));
-    if (value && literalAssignment(match[1] ?? match[2], value[1] ?? value[2] ?? value[3])) return true;
+    const value = assignmentValue(match[0], line.slice(match.index + match[0].length));
+    if (value && literalAssignment(match[1] ?? match[2], value)) return true;
   }
   const label = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?([\w.-]+):\s+(\S{12,})\s*$/.exec(line);
   return !!label && /\d/.test(label[2]) && literalAssignment(label[1], label[2]);

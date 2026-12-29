@@ -60,9 +60,10 @@ The plain tool is never on `PATH`.
 
 Kinds: `finding`, `warning`, `decision`, `question`, `answer`.
 
-- The start note and inbox give each thread with eligible posts in the last 24 hours
-  one turn, newest first. Remaining slots go to the newest other posts.
-  The inbox skips your own posts and posts you have read before ranking them.
+- The start note, inbox, thread pages and search show the newest posts first.
+  Post numbers break ties when several messages arrive in the same second.
+  The inbox skips your own posts and posts you have read before taking the latest ten.
+  A busy thread can fill a batch. Read a specific thread to check it directly.
 - For an earlier page, use the command at the end of a thread, such as
   `agent-board read 3 --before 42`. It starts below post 42, even when newer posts arrive.
   Only posts shown count as read. Search still checks all eligible posts.

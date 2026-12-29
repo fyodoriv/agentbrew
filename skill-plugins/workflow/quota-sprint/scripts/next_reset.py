@@ -383,7 +383,8 @@ def update(file, rows, now, age, force):
                 if not cache.get("error"):
                     cache["looks"].append(now)
         answer = describe(cache, now)
-        if answer.get("reset_type") == "regular" and answer.get("day"):
+        announced = answer["state"] == "announced"
+        if announced and answer["reset_type"] == "regular" and answer.get("day"):
             # A late announcement has no ready hour. Use the end of its day.
             ready = answer.get("ready") or answer["scheduled_for"] - 1
             cache.setdefault("notices", {}).setdefault(

@@ -378,4 +378,21 @@ class ResetCases(unittest.TestCase):
         with patch("sys.stdout", new_callable=io.StringIO) as out:
             reset.report(cache, at + reset.DAY)
         self.assertIn("seen 0.7h ahead", out.getvalue())
-        self.assertIn("-13T", out.getvalue().split("\n")[-2])
+        first = reset.local(notices["1"]["ready"]).isoformat()
+        self.assertIn(f"{first} unconfirmed", out.getvalue())
+
+    def test_first_check_after_reset_saves_no_notice(self):
+        answer = reset.parse(self.status, self.history, self.now)
+        at = answer["ready"]
+        cache = {"looks": [], "answer": answer, "checked": at}
+        cache["events"] = [{"at": at, "used": 40}]
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(reset, "path", return_value=Path(root) / "state"),
+        ):
+            reset.save(reset.path(), cache)
+            reset.check([], at + 60)
+            cache = reset.load(reset.path())
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            reset.report(cache, at + reset.DAY)
+        self.assertNotIn("unconfirmed", out.getvalue())

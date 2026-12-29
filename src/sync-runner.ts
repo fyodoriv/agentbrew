@@ -40,6 +40,7 @@ interface SyncRunnerOptions {
   dryRun?: boolean;
   agentfilePath?: string;
   agentfileBaseDir?: string;
+  workspaceInputs?: readonly string[];
   /** False when `--no-prune` is set: the explicit Agentfile preview must not prune state. */
   authoritative?: boolean;
   syncModules?: readonly string[];
@@ -201,6 +202,7 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
         dryRun,
         stateOverride: virtualState,
         agentfileBaseDir: options.agentfileBaseDir,
+        workspaceInputs: options.workspaceInputs,
         ...selection,
       });
     } catch (e) {

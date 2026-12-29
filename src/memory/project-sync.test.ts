@@ -716,6 +716,7 @@ describe("stale file versions", () => {
       writeFileSync(join(store, "a.md"), replacement);
       const second = await sync(projects, service.memoryClient, first.ledger);
       expect(service.rows.has(shared)).toBe(true);
+      expect(checkProjectMemorySync({ projectsDir: projects, ledger: second.ledger }).stale).toBe(0);
 
       rmSync(join(store, "b.md"));
       const third = await sync(projects, service.memoryClient, second.ledger);

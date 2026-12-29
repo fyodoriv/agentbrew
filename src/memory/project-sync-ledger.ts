@@ -16,7 +16,7 @@ export interface ProjectMemorySyncStoreLedger {
   files?: Record<string, string>;
   /** Absent in entries written before removal and large-store reconciliation. */
   reconciled?: true;
-  /** File-tree hash from the last check of removed files whose rows another file still uses. */
+  /** File-tree hash from the last check of edited or removed files with shared rows. */
   retainedRemovalFingerprint?: string;
   /**
    * Claude project folder name, so a moved project stays known. With the projects

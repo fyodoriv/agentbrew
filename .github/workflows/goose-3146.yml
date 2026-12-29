@@ -1,0 +1,37 @@
+name: Goose and sync regression suites
+on:
+  push:
+    branches: [test/3146-goose-suites]
+permissions:
+  contents: read
+env:
+  DO_NOT_TRACK: "1"
+  AGENTBREW_EVENTS: "0"
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.0.1
+        with:
+          node-version-file: .node-version
+      - run: node scripts/check-lockfile-integrity.mjs --github-actions
+      - run: npm ci
+      - name: Reproduce the pin and cleanup failures with the earlier writer
+        run: |
+          git restore --source=HEAD~2 --worktree -- src/mcp/mcp.ts src/mcp/resilient-sweep.ts
+          if npx vitest run src/mcp/{catalog-pin-sweep,mcpm-hygiene-reconcile}.test.ts -t 'pins goose yaml tasks-mcp entries|removes redundant Goose wrappers' --reporter=json --outputFile="$RUNNER_TEMP/before.json"; then
+            echo "The earlier writer passed unexpectedly"
+          else
+            jq '.testResults[].assertionResults[] | select(.status=="failed") | {title,status,failureMessages}' "$RUNNER_TEMP/before.json"
+          fi
+      - name: Check MCP and all changed test suites with the repair
+        if: always()
+        run: |
+          git restore --source=HEAD --worktree -- src/mcp/mcp.ts src/mcp/resilient-sweep.ts
+          git diff --exit-code HEAD -- src
+          npx vitest run src/mcp/ src/{agentfile-apply,agentfile-hooks,state-and-hooks}.test.ts src/sync/{command,skills}-sync.test.ts

@@ -7780,6 +7780,10 @@ hfb_facts_only() { # the judge preview holds no chat text
       mv "$file.new" "$file"; hfb_facts_only
     done
   done
+  # json.dumps writes é as an escape: only the raw text shows that this is no system folder
+  hfb_transcript NEXT-RESULT
+  jq -c --arg c "cat café/private/tmp/report" 'walk(if . == "INPUT-SENTINEL" then $c else . end)' "$file" >"$file.new"
+  mv "$file.new" "$file"; hfb_facts_only
   # a result can hold escaped text too: the private pattern reads it unescaped
   printf "OSS_READINESS_INTERNAL_PATTERN='(^|[^a-z])zz-internal-term'\n" >"$T/home/.config/oss-readiness/oss-readiness.env"
   hfb_transcript '{"out":"a\nzz-internal-term"}'; hfb_facts_only

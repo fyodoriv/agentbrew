@@ -8,6 +8,14 @@ export function withSourceWarnings<T>(run: () => T): T {
   return missingSources.run(new Set<string>(), run);
 }
 
+/** Print the warning for a missing source once in each invocation. */
+export function warnSourceGone(path: string, print: () => void): void {
+  const seen = missingSources.getStore();
+  if (seen?.has(path)) return;
+  seen?.add(path);
+  print();
+}
+
 /** An incomplete folder scan cannot establish which source owns an existing target. */
 export function isMissingTarget(path: string): boolean {
   try {
@@ -33,11 +41,7 @@ export function readSourceValue<T>(
     const path = (cause as NodeJS.ErrnoException)?.path;
     if ((cause as NodeJS.ErrnoException)?.code === "ENOENT") {
       const source = path ?? label;
-      const seen = missingSources.getStore();
-      if (!seen?.has(source)) {
-        seen?.add(source);
-        console.error(`Source ${source} is gone. Skipping it.`);
-      }
+      warnSourceGone(source, () => console.error(`Source ${source} is gone. Skipping it.`));
       return undefined;
     }
     const location = path && !label.endsWith(path) ? `${label} at ${path}` : label;

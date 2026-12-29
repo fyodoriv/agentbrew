@@ -45,7 +45,7 @@ import { protectedLocalSkillPaths, reconcileLocalSkillLinks } from "./local-skil
 import { type NameClash, warnNameClashes } from "./name-clashes.js";
 import { getOrcaCodexHomes } from "./orca-codex-homes.js";
 import { ruleSkillNames } from "./rule-skill-names.js";
-import { isMissingTarget, readSource, readSourceValue, reportSourceError } from "./source-read.js";
+import { isMissingTarget, readSource, readSourceValue, reportSourceError, warnSourceGone } from "./source-read.js";
 
 interface SkillSource {
   label: string;
@@ -1302,7 +1302,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
       failedRoots.add(root);
       failures.add(error.message);
     },
-    (path) => log.warn(`Skill source ${path} is gone. Skipping it.`),
+    (path) => warnSourceGone(path, () => log.warn(`Skill source ${path} is gone. Skipping it.`)),
   );
   const partial = failures.size > 0;
 

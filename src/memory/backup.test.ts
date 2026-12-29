@@ -97,6 +97,17 @@ describe("pruneMemoryBackups", () => {
     }
   });
 
+  it("#3132 excludes the live file even when it has a backup name", () => {
+    const dir = mkdtempSync(join(tmpdir(), "live-copy-"));
+    try {
+      const source = copyWithRows(dir, 1, 1);
+      expect(rotateMemoryBackup(source, dir, 1).ok).toBe(true);
+      expect(verifySqliteBackup(source).activeCount).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the newest backups and leaves other files alone", () => {
     const dir = mkdtempSync(join(tmpdir(), "agentbrew-backup-prune-"));
     try {

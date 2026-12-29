@@ -250,13 +250,20 @@ export function writeMemoryBackup(
  * newest one stays: after a night that lost rows, it can be the only full copy.
  * A copy that cannot be read neither counts nor goes.
  */
-export function pruneMemoryBackups(backupsDir: string, keep: number, options?: SqliteBackupOptions): string[] {
+export function pruneMemoryBackups(
+  backupsDir: string,
+  keep: number,
+  options?: SqliteBackupOptions & { sourceDb?: string },
+): string[] {
   if (!existsSync(backupsDir)) return [];
+  const source = options?.sourceDb ? statSync(options.sourceDb) : undefined;
   const readable = readdirSync(backupsDir)
-    .filter((entry) => entry.endsWith(".db"))
-    .map((entry) => {
+    .filter((entry) => /^agentbrew-memory_\d{8}_\d{6}\.db$/u.test(entry))
+    .flatMap((entry) => {
       const full = join(backupsDir, entry);
-      return { full, mtime: statSync(full).mtimeMs };
+      const file = lstatSync(full, { throwIfNoEntry: false });
+      if (!file?.isFile() || (file.dev === source?.dev && file.ino === source.ino)) return [];
+      return [{ full, mtime: file.mtimeMs }];
     })
     .sort((a, b) => b.mtime - a.mtime)
     .flatMap(({ full }) => {
@@ -293,7 +300,7 @@ export function rotateMemoryBackup(
       removeBackup(path);
       return { ok: false, path: null, error: `backup failed verification and was removed: ${path}` };
     }
-    pruneMemoryBackups(backupsDir, keep);
+    pruneMemoryBackups(backupsDir, keep, { sourceDb });
     return { ok: true, path };
   } catch (error) {
     return { ok: false, path: null, error: errorMessage(error) };

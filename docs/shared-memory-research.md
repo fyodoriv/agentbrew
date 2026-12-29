@@ -290,7 +290,9 @@ for more than 10 s, the command exits 1 with `memory database is busy; nothing
 changed; backup kept at <path>; retry`. Upstream has no tool to edit metadata for many records, so this is a
 direct database update inside the protected-backup path. Daily backup rotation
 keeps the newest few (and older copies with more active rows), so copy the repair
-backup if you want to keep it.
+backup if you want to keep it. Rotation checks only regular files named
+`agentbrew-memory_YYYYMMDD_HHMMSS.db`. It skips the live database and any
+hard links to it, even when the backup directory contains the live store.
 
 The scan covers every memory type. Upstream's profile reads only some types,
 so a record of another type is listed even when it cannot fail the profile.

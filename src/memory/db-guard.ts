@@ -154,10 +154,10 @@ function processStartMs(pid: number): number | undefined {
 }
 
 /**
- * The link's own time says when the holder took the lock. A process that started
+ * The PID file or link records when the holder took the lock. A process that started
  * later only reuses its number, for example after a power loss (#3062).
  */
-function lockHolderAlive(path: string, holder: number): boolean {
+export function lockHolderAlive(path: string, holder: number): boolean {
   if (!processExists(holder)) return false;
   const taken = lstatSync(path, { throwIfNoEntry: false })?.mtimeMs;
   const started = processStartMs(holder);

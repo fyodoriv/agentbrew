@@ -146,6 +146,9 @@ add the corresponding rules using the table. Restart Codex and run `agentbrew me
   A process that recovers a stale lock uses the same PID check for its own
   recovery lock. An empty recovery directory from an older version expires
   after 30 seconds.
+- Project sync checks the process against the time it wrote its PID file.
+  A long sync keeps its store lock. Each release checks the marker for that
+  acquisition so a repeated release leaves the next writer alone.
 - The `memory` CLI is the pinned service. A `memory` program on `PATH` is not
   used. Set `AGENTBREW_MEMORY_BIN` to use another one.
 

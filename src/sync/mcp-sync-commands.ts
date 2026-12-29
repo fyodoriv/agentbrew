@@ -143,7 +143,7 @@ export async function addMcpServer(
  * `pruneRemovedServer` still handles carve-out clients (
  * overlay-desktop, copilot, opencode, kiro, amp).
  */
-function bridgeRemoveToMcpm(agents: AgentConfig[], serverName: string, log: Logger): void {
+function bridgeRemoveToMcpm(agents: AgentConfig[], serverName: string, log: Logger, dryRun = false): void {
   const detectedAgents = agents.filter((a) => a.detected).map((a) => a.name);
   if (detectedAgents.length === 0) return;
 
@@ -153,6 +153,10 @@ function bridgeRemoveToMcpm(agents: AgentConfig[], serverName: string, log: Logg
   // native `pruneServerFromAgents` path.
   const { clients } = buildMcpmClientList(detectedAgents);
   if (clients.length === 0) return;
+  if (dryRun) {
+    log.log(`  mcpm would remove '${serverName}' from: ${clients.join(", ")}.`);
+    return;
+  }
 
   const result = delegateMcpUninstall({ serverName, agents: detectedAgents });
   if (result.ok && result.perClient.length > 0) {
@@ -161,6 +165,12 @@ function bridgeRemoveToMcpm(agents: AgentConfig[], serverName: string, log: Logg
       .map((r) => r.client)
       .join(", ");
     if (clientNames) log.log(log.dim(`  Removed mcpm client configs from: ${clientNames}.`));
+  }
+}
+
+function validateRemovalConfigs(agents: AgentConfig[]): void {
+  for (const agent of getMcpTargetAgents(agents, { mcpmAvailable: false })) {
+    if (agent.mcpConfig) getAdapter(agent).readEntries(expandHome(agent.mcpConfig), agent.mcpKey ?? "mcpServers", true);
   }
 }
 
@@ -182,6 +192,7 @@ export async function removeMcpServer(name: string, ctx?: Context): Promise<void
   }
 
   const manifest = ctx?.manifest ?? loadManifest();
+  validateRemovalConfigs(state.agents);
   const [removed] = state.mcpServers.splice(index, 1);
   state.declinedMcpServers = [...new Set([...(state.declinedMcpServers ?? []), name])];
   if (ctx) ctx.state.save(state);
@@ -203,8 +214,11 @@ export function previewMcpRemoval(name: string, ctx = createContext()): void {
   const state = ctx.state.require();
   const server = state?.mcpServers?.find((item) => item.name === name);
   if (!state || !server) return;
+  validateRemovalConfigs(state.agents);
+  const mcpmAvailable = isMcpmAvailable();
+  if (mcpmAvailable) bridgeRemoveToMcpm(state.agents, name, ctx.logger, true);
   pruneRemovedServer(server, state.agents, {
-    mcpmAvailable: isMcpmAvailable(),
+    mcpmAvailable,
     manifest: ctx.manifest ?? loadManifest(),
     log: ctx.logger,
     dryRun: true,
@@ -267,7 +281,7 @@ function pruneOwnEntries(
       const adapter = getAdapter(agent);
       const path = expandHome(agent.mcpConfig);
       const key = agent.mcpKey ?? "mcpServers";
-      const entry = adapter.readEntries(path, key)[server.name];
+      const entry = adapter.readEntries(path, key, true)[server.name];
       if (!entry) {
         log.log(log.dim(`  - ${agent.name} — not present`));
       } else if (!isOwn(agent, entry)) {

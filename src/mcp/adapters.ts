@@ -81,8 +81,8 @@ function toJsonRemoteEntry(server: McpServer, url: string, agentName: string): J
  * `mcpKey` (e.g. `mcpServers`).
  */
 export class JsonAdapter implements McpFormatAdapter {
-  readEntries(configPath: string, mcpKey: string): Record<string, Record<string, unknown>> {
-    const config = readMcpJson(configPath);
+  readEntries(configPath: string, mcpKey: string, strict = false): Record<string, Record<string, unknown>> {
+    const config = strict ? readMcpJsonStrict(configPath) : readMcpJson(configPath);
     return getServers(config, mcpKey) as Record<string, Record<string, unknown>>;
   }
 

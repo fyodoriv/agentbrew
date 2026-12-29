@@ -1411,6 +1411,9 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     previewMcpRemoval("testsrv", ctx);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("claude-code — would keep 'testsrv'"));
     expect(log).toHaveBeenCalledWith(expect.stringContaining("codex — would remove 'testsrv'"));
+    mockIsMcpmAvailable.mockReturnValue(true);
+    previewMcpRemoval("testsrv", ctx);
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/mcpm.*claude-code.*codex-cli/));
     expect(ctx.manifest).toEqual(before);
     expect(ctx.stateManager.current?.mcpServers).toHaveLength(1);
     expect(mockWriteFileSync).not.toHaveBeenCalled();
@@ -1418,22 +1421,13 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
 
   it("reports broken JSON on preview and removal, then allows a retry", async () => {
     const { ctx, json } = removalFixture();
-    const valid = configFiles[json];
-    configFiles[json] = "{";
+    configFiles[json] = configFiles[json].slice(0, -1);
     expect.soft(() => previewMcpRemoval("testsrv", ctx)).toThrow(/not valid JSON.*line 1/);
     await expect(removeMcpServer("testsrv", ctx)).rejects.toThrow(/not valid JSON.*line 1/);
     expect(mockWriteFileSync).not.toHaveBeenCalled();
-    configFiles[json] = valid;
+    configFiles[json] += "}";
     await removeMcpServer("testsrv", ctx);
     expect(JSON.parse(configFiles[json]).mcpServers).not.toHaveProperty("testsrv");
-  });
-
-  it("names mcpm clients in the preview", () => {
-    const { ctx } = removalFixture();
-    mockIsMcpmAvailable.mockReturnValue(true);
-    const log = vi.spyOn(ctx.logger, "log");
-    previewMcpRemoval("testsrv", ctx);
-    expect(log).toHaveBeenCalledWith(expect.stringMatching(/mcpm.*claude-code.*codex-cli/));
   });
 
   it("prunes a recorded server from Claude Code", async () => {

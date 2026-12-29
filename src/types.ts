@@ -151,7 +151,7 @@ export type CodexHeaderReceipts = Record<string, Record<string, string>>;
  *  Each format (JSON map, YAML extensions, TOML, desktop array) gets its own adapter. */
 export interface McpFormatAdapter {
   /** Read deployed server entries keyed by name. */
-  readEntries(configPath: string, mcpKey: string): Record<string, Record<string, unknown>>;
+  readEntries(configPath: string, mcpKey: string, strict?: boolean): Record<string, Record<string, unknown>>;
 
   /** Write the full entries record back to the config file. */
   writeEntries(configPath: string, entries: Record<string, Record<string, unknown>>, mcpKey: string): void;

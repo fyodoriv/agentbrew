@@ -103,6 +103,7 @@ GH_OFFLINE=1 run tick | grep -F "GitHub API budget unknown"
 count 'agent send owned' 2
 CLOCK=1800000900
 run tick
+count 'agent send owned Checkpoint now.' 1
 run pause
 count 'agent send owned' 3
 count 'agent send other' 0

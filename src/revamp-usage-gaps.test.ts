@@ -54,7 +54,7 @@ const table = readFileSync(join(REVAMP, "data", "usage-gaps.tsv"), "utf-8")
   .split("\n");
 
 describe("the gap table", () => {
-  it("holds the 26 limits and minimum volumes: set before the first fix, or changed by the owner", () => {
+  it("holds the 26 limits and minimum volumes: set before the first fix, or changed with a decision row", () => {
     const limits = table.slice(1).map((line) => line.split("\t").slice(0, 4).join(" "));
     expect(table[0]).toBe(HEADER);
     expect(limits).toEqual([
@@ -62,7 +62,7 @@ describe("the gap table", () => {
       "G02 <= 10 300",
       "G03 <= 15 200",
       "G04 <= 0 1",
-      "G05 <= 3 200",
+      "G05 <= 3 30",
       "G06 <= 15 15000",
       "G07 >= 3 20",
       "G08 >= 5 1",
@@ -247,6 +247,8 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
         update sessions set cwd='${home}/apps/one' where id='c1';
         update sessions set cwd='${home}/apps/two' where id='c2';
         update sessions set cwd='${home}/apps/three' where id='c3';
+        update sessions set start_cwd='${home}/orca/workspaces/one/sprint-one-'||id
+          where agent='claude' and cast(substr(id,2) as integer) > 900;
         update tool_calls set message_id=cast(substr(tool_use_id,6) as integer) where session_id='x';
         ${series(5000)} insert into messages(session_id,role,ordinal,id) select 'x','assistant',i,i from n;
         ${series(5000)} insert into tool_result_events
@@ -919,10 +921,37 @@ describe.skipIf(!hasSqlite)("usage-gaps.sh with the real table", { timeout: 60_0
     }
   });
 
-  it("counts only resident stale workers in G14 and completed compactions in G05", () => {
+  it("counts long chats that start in a worker folder in G05 and no other chats", () => {
+    const db = join(home, ".agentsview/sessions.db");
+    const sql = (text: string) => execFileSync("sqlite3", [db, text]);
+    const folder = (id: string, path: string) =>
+      sql(`update sessions set compaction_count=5, start_cwd='${home}/${path}' where id='${id}'`);
+    try {
+      folder("c1", "apps/one");
+      folder("c2", "orca/workspaces/one/my-sprint-notes");
+      folder("c901", "orca/workspaces/one/sprint-one-c901");
+      sql("update sessions set compaction_count=4 where id='c902'");
+      expect(run(root, home, bin).rows.get("G05")?.[2]).toBe("1");
+      ["finish-a", "fin2-b", "audit-c", "review-d"].forEach((name, i) => {
+        folder(`c${903 + i}`, `orca/workspaces/one/${name}`);
+      });
+      expect(run(root, home, bin).rows.get("G05")?.slice(1, 3)).toEqual(["open", "5"]);
+      // A chat keeps the folder that it started in. An old row without that folder uses its last one.
+      sql("update sessions set cwd='/elsewhere' where id='c901'");
+      sql(`update sessions set start_cwd='', cwd='${home}/orca/workspaces/one/sprint-old' where id='c1'`);
+      expect(run(root, home, bin).rows.get("G05")?.[2]).toBe("6");
+      sql("update sessions set start_cwd='/none' where agent='claude'");
+      expect(run(root, home, bin).rows.get("G05")?.[5]).toBe("too little data");
+    } finally {
+      sql(`update sessions set cwd='${home}/apps/one' where id='c1'; update sessions set cwd=null where id='c901';
+        update sessions set compaction_count=0, start_cwd=iif(cast(substr(id,2) as integer) > 900,
+          '${home}/orca/workspaces/one/sprint-one-'||id, '') where agent='claude'`);
+    }
+  });
+
+  it("counts only resident stale workers in G14", () => {
     const stub = join(bin, "orca");
     const before = readFileSync(stub, "utf-8");
-    const db = join(home, ".agentsview/sessions.db");
     const done = { state: "done", stateStartedAt: Date.now() - 25 * 3600_000 };
     const agents = [
       { ...done, orcaSessionId: "live", structuredHostOwned: true },
@@ -956,10 +985,8 @@ else
 fi\n`,
       );
     try {
-      execFileSync("sqlite3", [db, "update sessions set compaction_count=5 where id='c1'"]);
       install();
       const { rows } = run(root, home, bin);
-      expect(rows.get("G05")?.[2]).toBe("1");
       expect(rows.get("G14")?.[2]).toBe("1");
       snapshot.worktrees[0].chats[0].memory = 0;
       install();
@@ -973,7 +1000,6 @@ fi\n`,
       expect(run(root, home, bin).rows.get("G14")?.[5]).toBe("not readable");
     } finally {
       writeFileSync(stub, before);
-      execFileSync("sqlite3", [db, "update sessions set compaction_count=0 where id='c1'"]);
     }
   });
 

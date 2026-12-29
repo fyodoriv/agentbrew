@@ -12,7 +12,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 40626c6ba0769c96c929a10bd0440e571273b73f
           fetch-depth: 0
           persist-credentials: false
 
@@ -22,7 +21,10 @@ jobs:
           # No npm cache: measured slower than a cold `npm ci` (docs/ci.md).
 
       - name: Check lockfile integrity before install
-        run: node scripts/check-lockfile-integrity.mjs --github-actions
+        run: |
+          node scripts/check-lockfile-integrity.mjs --github-actions
+          git diff --exit-code 40626c6ba0769c96c929a10bd0440e571273b73f HEAD -- . ':(exclude).github/workflows/ci.yml'
+          git switch --detach 40626c6ba0769c96c929a10bd0440e571273b73f
 
       - name: Install
         run: npm ci

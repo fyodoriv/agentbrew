@@ -14,14 +14,14 @@ import type { DriftItem } from "./types.js";
 
 /** Skills drift: installed skills missing from an agent, and skill copies
  *  that stand where sync puts the managed symlink (#366). */
-export function checkSkillsDrift(): DriftItem[] {
-  return [...checkMissingSkills(), ...checkSkillCopies()];
+export function checkSkillsDrift(onError?: (error: Error) => void): DriftItem[] {
+  return [...checkMissingSkills(), ...checkSkillCopies(onError)];
 }
 
 /** Skill copies, or none when the scan fails: a drift check never stops `status`. */
-function skillCopies(): SkillCopy[] {
+function skillCopies(onError?: (error: Error) => void): SkillCopy[] {
   try {
-    return findSkillCopies();
+    return findSkillCopies(onError);
   } catch (e) {
     logSkipped("drift/skillCopies", e);
     return [];
@@ -31,8 +31,8 @@ function skillCopies(): SkillCopy[] {
 /** A real directory with a SKILL.md where sync puts a managed symlink hides
  *  the source: agents keep loading the copy. `agentbrew sync` backs it up and
  *  links the source. */
-function checkSkillCopies(): DriftItem[] {
-  return skillCopies().map((copy) => ({
+function checkSkillCopies(onError?: (error: Error) => void): DriftItem[] {
+  return skillCopies(onError).map((copy) => ({
     agent: copy.label,
     type: "skills" as const,
     detail: `skill ${copy.name} is a copy, not the managed link: ${copy.path}`,
@@ -126,11 +126,11 @@ export function checkBrokenSymlinks(): DriftItem[] {
   return items;
 }
 
-export function checkSkillsValidity(): DriftItem[] {
+export function checkSkillsValidity(onError?: (error: Error) => void): DriftItem[] {
   const drift: DriftItem[] = [];
 
   try {
-    const summary = validateAllSkills();
+    const summary = validateAllSkills(onError);
     for (const result of summary.results) {
       const errors = result.issues.filter((i) => i.severity === "error");
       if (errors.length > 0) {
@@ -179,12 +179,14 @@ function skillDirEntries(skillsDir: string): string[] {
 /** Detect non-symlink skill directories in agent skill dirs.
  *  These are skills users created directly instead of through agentbrew.
  *  `dedupe: false` reports a name once per agent (for `audit-skills`). */
-export function checkUserCreatedSkills(options: { dedupe?: boolean } = {}): DriftItem[] {
+export function checkUserCreatedSkills(
+  options: { dedupe?: boolean; onError?: (error: Error) => void } = {},
+): DriftItem[] {
   const dedupe = options.dedupe ?? true;
   const drift: DriftItem[] = [];
   const seen = new Set<string>();
   // A copy of a managed skill is skills drift (checkSkillCopies), not a user addition.
-  const copies = new Set(skillCopies().map((copy) => resolve(copy.path)));
+  const copies = new Set(skillCopies(options.onError).map((copy) => resolve(copy.path)));
   const manifest = loadManifest();
 
   for (const agent of AGENT_DEFINITIONS) {

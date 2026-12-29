@@ -382,6 +382,16 @@ describe("syncInstructions", () => {
     expect(result.agentsUpdated).toBe(0);
   });
 
+  it("#3202 rejects quiet repair when generated instructions cannot be written", async () => {
+    writeAgentsMd();
+    writeFileSync(join(agentBrewDir, "context"), "Not a directory");
+
+    await expect(syncInstructions({ quiet: true })).rejects.toThrow(
+      /generated instructions.*context.*sync --only instructions/i,
+    );
+    expect(existsSync(claudeRulesFile)).toBe(true);
+  });
+
   it("generates context files", async () => {
     writeAgentsMd();
 
@@ -484,7 +494,7 @@ describe("syncInstructions error resilience", () => {
     defs[0].rulesFile = "/dev/null/impossible/path/CLAUDE.md";
 
     try {
-      const _result = await syncInstructions();
+      await expect(syncInstructions()).rejects.toThrow(/claude-code.*sync --only instructions/);
       // augment should still succeed
       expect(existsSync(augmentRulesFile)).toBe(true);
       const calls = [
@@ -494,7 +504,6 @@ describe("syncInstructions error resilience", () => {
         .flat()
         .join(" ");
       expect(calls).toContain("claude-code");
-      // Should report the failure but not crash
       expect(calls).toMatch(/failed|✗/);
     } finally {
       defs[0].rulesFile = originalClaude;

@@ -554,7 +554,7 @@ describe("status skills section", () => {
               path: "/skills/demo",
               scanner: (path, report) => {
                 if (kind === "file") return [path];
-                report?.(path);
+                report?.(new Error("private error detail"));
                 return [];
               },
             },
@@ -851,7 +851,7 @@ describe("status with skillsOff", () => {
         label: "broken",
         path: "/broken",
         scanner: (path, report) => {
-          report?.(path);
+          report?.(new Error("private error detail", { cause: { code: "EACCES", path: join(path, "locked") } }));
           return [];
         },
       },
@@ -862,6 +862,7 @@ describe("status with skillsOff", () => {
     const compact = await output({ verbose: false });
     expect(compact).toContain(peer ? "1 in library across 1 sources (partial)" : "Skills:       unavailable");
     expect(compact).not.toContain("0 in library");
+    expect(compact).toContain("/broken/locked");
     const verbose = await output({ verbose: true });
     expect(verbose).toContain(peer ? "Skills (1) — 1 from visible (partial)" : "Skills (unavailable)");
     expect(verbose).not.toContain("Skills (0)");

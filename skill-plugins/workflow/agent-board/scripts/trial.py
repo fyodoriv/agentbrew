@@ -87,9 +87,22 @@ def parse_time(value: str) -> dt.datetime:
 
 def load_state() -> dict:
     try:
-        return json.loads((trial_dir() / "state.json").read_text())
-    except (OSError, ValueError):
+        state = json.loads((trial_dir() / "state.json").read_text())
+        if not isinstance(state, dict) or not isinstance(state.get("startedAt"), str):
+            raise ValueError("missing trial start")
+        parse_time(state["startedAt"])
+        if "stoppedAt" in state:
+            if not isinstance(state["stoppedAt"], str):
+                raise ValueError("invalid trial stop")
+            parse_time(state["stoppedAt"])
+        return state
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as exc:
+        raise BoardError(
+            "Cannot read the board trial record. Restore it from backup before restarting the trial. "
+            "If you have no backup, move state.json aside and sync to start a new trial."
+        ) from exc
 
 
 def write_atomic(path: Path, text: str, mode: int = 0o600) -> None:
@@ -180,25 +193,34 @@ def install_web(source: str) -> None:
     """Put the pinned viewer files beside the tool. The board works without them."""
     remote = source.startswith("https://")
     target = trial_dir() / "web"
+    local = "Viewer installation failed. Check local file permissions and free space"
     try:
         for name, pin in WEB_PINS.items():
+            advice = local
             path = target / name
             if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == pin:
                 continue
             if remote:
+                advice = "Viewer download failed. Check connectivity"
                 with urllib.request.urlopen(f"{WEB_URL}/{name}", timeout=WEB_TIMEOUT_SECONDS) as response:
                     payload = response.read(2_000_000)
             else:
-                payload = (Path(source).parent / "web" / name).read_bytes()
+                try:
+                    payload = (Path(source).parent / "web" / name).read_bytes()
+                except FileNotFoundError:
+                    return  # Local tool copies can omit the viewer.
             if hashlib.sha256(payload).hexdigest() != pin:
+                advice = "Viewer verification failed. Verify the viewer source"
                 raise BoardError(f"{name} does not match its pinned hash")
+            advice = local
             target.mkdir(mode=0o700, parents=True, exist_ok=True)
             replace_file(path, payload, 0o600)
     except (BoardError, OSError, http.client.HTTPException) as exc:
-        # A local --source without a web folder is normal; say nothing then.
-        if remote or isinstance(exc, BoardError):
-            # stdout: `agentbrew sync` drops the stderr of a run that succeeds.
-            print(f"agent-board trial: viewer files not installed: {exc}", flush=True)
+        print(
+            f"Warning: Board installed. {advice} and rerun "
+            f"agentbrew sync --only hooks (viewer files not installed: {exc}).",
+            flush=True,
+        )
 
 
 def wrapper_is_ours() -> bool:
@@ -260,6 +282,7 @@ def turn_on(source: str, sync: bool) -> list[str]:
     files = hook_files()
     if not files:
         return []
+    state = load_state()
     for path in files.values():
         read_json(path)
     install_command()
@@ -272,8 +295,7 @@ def turn_on(source: str, sync: bool) -> list[str]:
     seed_threads()
     purge()
 
-    state = load_state()
-    if "startedAt" not in state or "stoppedAt" in state:
+    if not state or "stoppedAt" in state:
         current = now()
         start = current.replace(microsecond=0)  # Board posts have whole-second timestamps.
         stopped_at = state.pop("stoppedAt", None)
@@ -304,10 +326,15 @@ def turn_on(source: str, sync: bool) -> list[str]:
 def turn_off(sync: bool) -> list[str]:
     """Remove the hooks. The command stays, so `agent-board status` can say it is off."""
     files = hook_files()
-    state = load_state()
+    lines = []
+    try:
+        state = load_state()
+    except BoardError as exc:
+        state = {}
+        lines.append(f"Warning: {exc}")
     # Never installed: `off` installs nothing.
-    if not files or not (state or wrapper_is_ours()):
-        return []
+    if not files or not (state or lines or wrapper_is_ours()):
+        return lines
     changed = [agent for agent, path in files.items() if set_hook(agent, path, False)]
     if not tool_path().exists() or wrapper_is_ours():
         install_command()
@@ -317,7 +344,9 @@ def turn_off(sync: bool) -> list[str]:
     if sync:
         sync_sandbox()
     purge()  # posts still expire while the board is off
-    return [f"The agent board is off for: {', '.join(changed)}. Posts stay in {db_path()}."] if changed else []
+    if changed:
+        lines.append(f"The agent board is off for: {', '.join(changed)}. Posts stay in {db_path()}.")
+    return lines
 
 
 def hook_context(agent: str, payload: dict) -> str:

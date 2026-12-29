@@ -149,6 +149,17 @@ it("stops selected deployment if privacy preparation fails", async () => {
 });
 
 describe("sync preview and rollback options", () => {
+  it("lists known modules only for an invalid rollback selection and restores the snapshot either way", async () => {
+    health.mockReturnValue([]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await buildProgram().parseAsync(["node", "test", "sync", "--rollback", "--only", "mcp"]);
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("Valid modules:"));
+    await buildProgram().parseAsync(["node", "test", "sync", "--rollback", "--only", "typo"]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Valid modules: mcp"));
+    expect(rollbackAgentConfigs).toHaveBeenCalledTimes(2);
+    expect(snapshotAgentConfigs).not.toHaveBeenCalled();
+  });
+
   const conflicts = [
     { label: "preview first", flags: ["--dry-run", "--rollback"] },
     { label: "rollback first", flags: ["--rollback", "--dry-run"] },

@@ -24,6 +24,9 @@ publish Artifacts.
 - `prs`: distinct PR references in the retro: PR URLs, `owner/repo#N`, and
   `PR #N`.
 
+If an existing contract or retrospective is unreadable, the exporter exits 1
+and keeps the previous dashboard. Restore read access and retry the export.
+
 Privacy: the exporter only reads its inputs, and it fails closed. It loads
 `OSS_READINESS_INTERNAL_PATTERN` by sourcing
 `~/.config/oss-readiness/oss-readiness.env`, as the leak gates do, and

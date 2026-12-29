@@ -235,7 +235,11 @@ function scanStatusSkills() {
   const scanned = skillSources.map((source) => {
     let paths: string[] = [];
     try {
-      paths = source.scanner(source.path, (path) => failures.add(path));
+      paths = source.scanner(
+        source.path,
+        (error) => failures.add((error.cause as NodeJS.ErrnoException | undefined)?.path ?? source.path),
+        source.label === "agentbrew" ? undefined : (path) => failures.add(path),
+      );
     } catch {
       failures.add(source.path);
     }

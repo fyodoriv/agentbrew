@@ -478,7 +478,7 @@ export function validateSkill(
 // ── Orchestration ────────────────────────────────────────────────────────────
 
 /** Validate all skills from all sources. */
-export function validateAllSkills(): ValidationSummary {
+export function validateAllSkills(onError?: (error: Error) => void): ValidationSummary {
   const sources = getSkillSources();
 
   // Collect all skill names first for cross-reference checking
@@ -486,7 +486,7 @@ export function validateAllSkills(): ValidationSummary {
   const skillEntries: Array<{ directory: string; sourceLabel: string }> = [];
 
   for (const source of sources) {
-    for (const skillPath of source.scanner(source.path)) {
+    for (const skillPath of source.scanner(source.path, onError)) {
       const name = basename(skillPath);
       if (!allSkillNames.has(name)) {
         allSkillNames.add(name);

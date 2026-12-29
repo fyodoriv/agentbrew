@@ -422,6 +422,7 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<Update
       snapshotHandled: true,
       // The apply step owns pruning for this pull, including workspace and explicit policies.
       pruneGlobalAgentfileSkills: false,
+      ...(options.prune === false ? { prune: false } : {}),
       dryRun: options.dryRun ?? false,
       ...(options.only ? { only: options.only } : {}),
       ...(applied?.skillsToInstall.length ? { requestedSkills: applied.skillsToInstall } : {}),

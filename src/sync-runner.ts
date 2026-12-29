@@ -380,6 +380,7 @@ export async function runSyncWithErrorCollection(modules: SyncModule[], options?
     saveSyncErrors(collector, options?.syncModules);
     if (collector.hasErrors) {
       console.error(chalk.yellow(`  ⚠ ${collector.count} sync error(s) — run \`agentbrew status\` for details`));
+      console.error(collector.summary());
       process.exitCode = 1;
     }
 
@@ -494,5 +495,5 @@ export async function autoSync(options?: { installAgentfileItems?: boolean }): P
     installAgentfileItems: options?.installAgentfileItems ?? true,
     skipAgentfileRulesCheck: true,
   });
-  console.log(chalk.dim("  ✓ Synced."));
+  if (!process.exitCode) console.log(chalk.dim("  ✓ Synced."));
 }

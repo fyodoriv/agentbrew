@@ -1,4 +1,4 @@
-import { logSkipped } from "./core/logger.js";
+import { errorMessage } from "./core/errors.js";
 import { snapshotAgentConfigs } from "./ops.js";
 
 /** The caller that makes the first write owns this sync's rollback point.
@@ -8,6 +8,9 @@ export function snapshotBeforeSync(options?: { dryRun?: boolean; snapshotHandled
   try {
     snapshotAgentConfigs();
   } catch (e) {
-    logSkipped("sync/snapshotAgentConfigs", e);
+    throw new Error(
+      `Sync stopped. Cannot save the pre-sync snapshot. ${errorMessage(e)}. Check permissions and free space, then retry.`,
+      { cause: e },
+    );
   }
 }

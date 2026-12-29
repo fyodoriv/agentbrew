@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -180,6 +181,26 @@ describe("external config snapshots", () => {
 describe("snapshotAgentConfigs", () => {
   it("returns undefined when no config paths exist", () => {
     expect(snapshotAgentConfigs()).toBeUndefined();
+  });
+
+  it("warns once per unreadable personal definition and saves required configs", () => {
+    const personal = [".claude/commands/mine.md", ".codex/agents/local.toml"];
+    writeConfig(".codex/config.toml", "before");
+    for (const path of personal) {
+      writeConfig(path, "personal");
+      chmodSync(join(homedir(), path), 0o200);
+    }
+    try {
+      const snapshot = snapshotAgentConfigs()!;
+      expect(readFileSync(join(snapshot, ".codex/config.toml"), "utf-8")).toBe("before");
+      expect(console.warn).toHaveBeenCalledTimes(personal.length);
+      for (const path of personal) {
+        expect(console.warn).toHaveBeenCalledWith(expect.stringContaining(path));
+        expect(existsSync(join(snapshot, path))).toBe(false);
+      }
+    } finally {
+      for (const path of personal) rmSync(join(homedir(), path), { force: true });
+    }
   });
 
   it("snapshots and restores config targets byte-for-byte, including names containing __", async () => {

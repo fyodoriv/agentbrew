@@ -114,6 +114,20 @@ describe("pruneMemoryBackups", () => {
     }
   });
 
+  it("#3144 never names the live database as the newest backup", () => {
+    const dir = mkdtempSync(join(tmpdir(), "live-newest-"));
+    try {
+      const backup = copyWithRows(dir, 1, 1);
+      const source = join(dir, "live.db");
+      linkSync(copyWithRows(dir, 2, 1), source);
+
+      expect(newestBackupInDir(dir, source)).toBe(backup);
+      expect(newestBackupInDir(dir, join(dir, "missing.db"))).not.toBe(backup);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the newest backups and leaves other files alone", () => {
     const dir = mkdtempSync(join(tmpdir(), "agentbrew-backup-prune-"));
     try {

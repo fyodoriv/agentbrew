@@ -262,27 +262,28 @@ All commands are `bash revamp/hook-false-blocks.sh …`. A week is 7 days (UTC);
 4. `report` prints one line per hook: its week and kind, the decisions the sample stands for, the sample's right, wrong and unmarked, the share of wrong blocks `wrong / (right + wrong)`, its 95% range (Wilson score interval) and the replaced rows. The share shows when the week has ended and the whole sample has a mark.
 5. `ready <hook>` exits 0 at that same point. It exits 2 for a week that starts over 30 days ago: log rotation may have deleted its rows. Before a hook's M6 port starts, `ready <hook>` must exit 0 for a report-only week.
 
-**Who judges, and what it gets.** A chat is judged only by the vendor that already holds it, on the owner's own account. So no new reader sees any text.
+**Who judges, and what it gets.** Chat text goes only to the vendor that already holds the chat, on the owner's own account, over stdin. No program argument holds chat text.
 
 | The chat | Judged by | Gets |
 |---|---|---|
 | Claude | Claude (personal Pro or Max) | the hook, its reason, the tool name, one or two tool results |
 | Codex | ChatGPT through `codex` (personal plan) | the same |
-| Kimi | Kimi | the same; the data is on the `kimi` command line of this Mac |
-| another agent, or no chat found | ChatGPT through `codex` | facts only |
+| Kimi, another agent, or no chat found | ChatGPT through `codex` | facts only |
 
-Facts only are: hook, tool name, exit status, "same call passed later: yes or no" and the seconds until then. The judge also sends only facts in two more cases:
+Facts only are: hook, tool name, exit status, "same call passed later: yes or no" and the seconds until then. A Claude or Codex chat also gets only facts when:
 
+- The chat, the environment or the user's settings name another provider, base address or proxy. Settings that cannot be read count too.
 - A file under a folder named `private/` or `data/` is involved. The macOS system folders `/private/tmp`, `/private/var` and `/private/etc` do not count.
 - The private-reference pattern or `gitleaks` finds anything. If the facts themselves hit, nothing is sent.
 
-The prompt, the assistant's text and the tool input are never sent. The home folder and e-mail addresses are replaced. The judge needs a personal machine, `codex`, `yq`, `gitleaks` and the private-reference pattern. `judge <hook> --preview` prints the first decision, the vendor and the data, and sends nothing. The verdict `unsure` leaves no mark.
+The prompt, the assistant's text and the tool input are never sent. The home folder and e-mail addresses are replaced. The scan file has mode 0600. The judge needs a personal machine, `codex`, `yq`, `gitleaks` and the private-reference pattern. `judge <hook> --preview` shows the first decision, the vendor and the data, and sends nothing. Outside a terminal it shows no chat text, only counts. The verdict `unsure` leaves no mark.
 
-**Finding the decision in the chat.** A refusal is found by the hook's name in the chat. A would-block leaves no refusal, so the judge uses the last call before the time stamp and the next one after it. It never guesses:
+**Finding the decision in the chat.** A call counts only when it is the one match: the row's tool, the same turn (between two user messages), and at most 120 seconds before the row. Hook feedback counts only where the program writes it: a tool result or a system record. A user message that quotes a hook never counts. It never guesses:
 
-- Two hooks acted within the same second, or no single place is found: the decision is marked `not-judged:<reason>`.
-- The next rows of the same seeded order replace it in the sample. The `replaced` column of `report` counts them.
-- The share still needs a `right` or `wrong` mark for the whole sample.
+- Two hooks acted within the same second, or none or several places fit: the decision is marked `not-judged:<reason>`. Expect this often for a would-block of a Stop hook: its row names no tool.
+- Nothing after the next user message is used.
+- The next rows of the same seeded order replace a left-out one in the sample. The `replaced` column of `report` counts them.
+- The share still needs a `right` or `wrong` mark for the whole sample. When every decision is left out, `judge` and `ready` say so and exit 1.
 
 **The three busiest Stop and Bash hooks (#2696, done by 2027-01-22).** The owner starts the audit weeks:
 

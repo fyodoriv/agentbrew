@@ -19,9 +19,9 @@
 #   hook-false-blocks.sh sample <hook>             the sample of the hook's newest week: id, time, hook, session, mark, reason
 #   hook-false-blocks.sh judge <hook> [--preview] [--limit N]
 #                                                  after the week: a second model marks the sample, one decision at a
-#                                                  time (revamp/hook-block-judge.py). A chat goes only to the
-#                                                  vendor that holds it. --preview prints the first decision as
-#                                                  it would be sent, and sends nothing.
+#                                                  time (revamp/hook-block-judge.py). Chat text goes only to
+#                                                  the vendor that holds it. --preview shows the first decision as
+#                                                  it would be sent (chat text on a terminal only), and sends nothing.
 #   hook-false-blocks.sh list [--hook <hook>]      the would-block rows with no mark: id, time, hook, session, reason
 #   hook-false-blocks.sh mark <id> right|wrong [--by owner|judge:<name>]
 #   hook-false-blocks.sh report                    one line per hook with a week (the default command)
@@ -353,6 +353,8 @@ cmd_judge() {
     grep -q 'not-judged, ' <<<"$out" || break
   done
   s="$(sample_of "$hook")" || die "cannot read the weeks, the hook log or the marks"
+  # Every decision left out is an incomplete result, in the words of `ready`.
+  [ -n "$s" ] || { cmd_ready "$hook"; return; }
   left="$(awk -F'\t' '$6 == "unmarked" { n++ } END { print n + 0 }' <<<"$s")"
   [ "$left" = 0 ] || { echo "$hook: $left of the sample have no mark; run judge again or: mark <id> right|wrong"; return 1; }
   echo "$hook: the whole sample has a mark"

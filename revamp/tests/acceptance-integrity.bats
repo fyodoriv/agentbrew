@@ -7488,31 +7488,32 @@ hfb_audit() { # "hook since until"...
 # Synthetic personal account, tools and transcript for the judge.
 hfb_judge_fixture() {
   export REVAMP_NOW_EPOCH=1796650000 RUN_GOAL_JUDGE_PERSONAL=1 RUN_GOAL_JUDGE_VENDORS=2 HOME="$T/home" REVAMP_HOME="$T/home"
-  unset AGENTBREW_TELEMETRY_SINK_FILE
+  unset AGENTBREW_TELEMETRY_SINK_FILE HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy \
+    ANTHROPIC_BASE_URL OPENAI_BASE_URL OPENAI_API_BASE CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX
   mkdir -p "$T/home/.config/agentbrew" "$T/home/.config/oss-readiness" "$T/home/.codex" "$T/home/.claude/projects/p"
   printf 'team: null\n' >"$T/home/.config/agentbrew/state.yaml"
   printf 'OSS_READINESS_INTERNAL_PATTERN=fixture-private-word\n' >"$T/home/.config/oss-readiness/oss-readiness.env"
   python3 -I -c 'import base64,json,sys; c=base64.urlsafe_b64encode(json.dumps({"https://api.openai.com/auth":{"chatgpt_plan_type":"plus"}}).encode()).decode().rstrip("="); json.dump({"auth_mode":"chatgpt","tokens":{"id_token":"x."+c+".x"}}, open(sys.argv[1],"w"))' "$T/home/.codex/auth.json"
   printf '#!/bin/sh\nexit 0\n' >"$T/bin/yq"
-  printf '#!/bin/sh\ncat >/dev/null\n' >"$T/bin/gitleaks"
+  # records the mode of the scan file
+  printf '#!/bin/sh\nls -l review | cut -c1-10 >>"%s"\ncat >/dev/null\n' "$T/scan-mode" >"$T/bin/gitleaks"
   local v
   for v in codex claude; do
     cat >"$T/bin/$v" <<STUB
 #!/bin/sh
+# chat text in an argument can be read by any process
+case "\$*" in *NEXT*|*SENTINEL*|*"Nothing in this call"*|*"Hook:"*) : >'$T/text-in-argv'; exit 9 ;; esac
 if [ "\$1" = auth ]; then echo '{"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}'; exit 0; fi
 cat >>'$T/sent-$v'
 echo "Verdict: wrong"
 STUB
   done
-  cat >"$T/bin/kimi" <<STUB
-#!/bin/sh
-for last; do :; done
-printf '%s' "\$last" >>'$T/sent-kimi'
-echo "• Verdict: wrong"
-STUB
-  mkdir -p "$T/home/.kimi-code"
-  printf 'default_model = "kimi-code/fixture"\n[providers."managed:kimi-code"]\ntype = "kimi"\n' >"$T/home/.kimi-code/config.toml"
+  printf '#!/bin/sh\n: >"%s"\n' "$T/kimi-called" >"$T/bin/kimi"
   chmod +x "$T/bin/yq" "$T/bin/gitleaks" "$T/bin/codex" "$T/bin/claude" "$T/bin/kimi"
+}
+hfb_tty() { # hfb with a terminal as its output
+  run python3 -c 'import os,pty,sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))' \
+    bash "$REAL_DIR/hook-false-blocks.sh" "$@" </dev/null
 }
 hfb_block() { # session: one block row in an ended audit week
   hfb_audit "detached-start-needs-watch 2026-11-28 2026-12-04"
@@ -7559,7 +7560,7 @@ hfb_marked() { # mark by
 @test "hook false blocks: the judge sends one decision and records the verdict" {
   hfb_judge_fixture; hfb_block s1
   hfb_transcript "NEXT-RESULT in $T/home/x by a@example.com"
-  hfb judge detached-start-needs-watch --preview; [ "$status" -eq 0 ]; [ ! -e "$T/sent-claude" ]
+  hfb_tty judge detached-start-needs-watch --preview; [ "$status" -eq 0 ]; [ ! -e "$T/sent-claude" ]
   [[ "$output" == "Would go to: claude (text)"* ]]
   [[ "$output" == *"Refused tool: Bash"* && "$output" == *"Next tool: Monitor"* && "$output" == *"NEXT-RESULT in ~/x by <email>"* ]]
   RUN_GOAL_JUDGE_PERSONAL=0 hfb judge detached-start-needs-watch; [ "$status" -eq 2 ]; [ ! -e "$T/sent-claude" ]
@@ -7567,6 +7568,7 @@ hfb_marked() { # mark by
   grep -q 'Nothing in this call ran' "$T/sent-claude"
   run grep -E "SENTINEL|example.com|$T/home" "$T/sent-claude"; [ "$status" -eq 1 ]
   [ "$(hfb_marked wrong judge:claude)" -eq 1 ]
+  [ ! -e "$T/text-in-argv" ]
 }
 
 @test "hook false blocks: a chat is judged only by the vendor that holds it" {
@@ -7574,11 +7576,11 @@ hfb_marked() { # mark by
   hfb_row 2026-12-01T10:00:00.000Z detached-start-needs-watch session_k1 block
   hfb_kimi_chat session_k1
   hfb judge detached-start-needs-watch; [ "$status" -eq 0 ]
-  grep -q CODEX-NEXT "$T/sent-codex"; grep -q KIMI-NEXT "$T/sent-kimi"
-  [ ! -e "$T/sent-claude" ]
+  grep -q CODEX-NEXT "$T/sent-codex"
+  grep -q 'Only facts are given' "$T/sent-codex"   # the Kimi chat
+  [ ! -e "$T/sent-claude" ]; [ ! -e "$T/kimi-called" ]; [ ! -e "$T/text-in-argv" ]
   run grep -E 'KIMI-NEXT|SENTINEL' "$T/sent-codex"; [ "$status" -eq 1 ]
-  run grep -E 'CODEX-NEXT|SENTINEL' "$T/sent-kimi"; [ "$status" -eq 1 ]
-  [ "$(hfb_marked wrong judge:codex)" -eq 1 ]; [ "$(hfb_marked wrong judge:kimi)" -eq 1 ]
+  [ "$(hfb_marked wrong judge:codex)" -eq 2 ]
 }
 
 @test "hook false blocks: an unknown agent or a private folder gets facts only" {
@@ -7644,6 +7646,65 @@ hfb_quiet_chat() { # session, seconds of each call...
     message: {content: "Stop hook feedback: [hook other-hook] no"}}' >"$T/home/.claude/projects/p/s1.jsonl"
   hfb judge detached-start-needs-watch; [[ "$output" == *"not-judged, no-single-place"* ]]
   [ ! -e "$T/sent-claude" ]; [ ! -e "$T/sent-codex" ]
+  # every decision left out: incomplete, as `ready` says
+  [ "$status" -eq 1 ]; [[ "$output" == *"none of 1 blocks could be judged"* && "$output" != *"has a mark"* ]]
+}
+
+@test "hook false blocks: a stale call is never taken" {
+  hfb_judge_fixture
+  hfb_weeks "detached-start-needs-watch 2026-11-28 2026-12-04"
+  hfb_row 2026-12-01T10:05:00.000Z detached-start-needs-watch old would-block "would block: x"
+  hfb_quiet_chat old 01
+  hfb judge detached-start-needs-watch; [ "$status" -eq 1 ]; [[ "$output" == *"not-judged, no-single-place"* ]]
+  [ ! -e "$T/sent-claude" ]; [ ! -e "$T/sent-codex" ]
+}
+
+@test "hook false blocks: nothing is taken from another turn" {
+  hfb_judge_fixture
+  local hook=detached-start-needs-watch chat="$T/home/.claude/projects/p"
+  hfb_weeks "$hook 2026-11-28 2026-12-04"
+  hfb_row 2026-12-01T10:00:03.000Z "$hook" turn would-block "would block: x"
+  hfb_quiet_chat turn 01
+  jq -nc '{type: "user", timestamp: "2026-12-01T10:00:02.000Z", message: {content: "new turn"}}' >>"$chat/turn.jsonl"
+  hfb judge "$hook"; [ "$status" -eq 1 ]; [ ! -e "$T/sent-claude" ]
+  # the call after a refusal is never looked for past the next user message
+  rm "$T/home/.local/state/revamp/hook-block-marks.tsv" "$T/home/.config/agentbrew/hook-report-only.tsv"
+  : >"$T/home/.cache/agentbrew/hook-decisions.jsonl"; hfb_block s1; hfb_transcript LATER-TURN
+  awk 'NR == 4 { print "{\"type\":\"user\",\"timestamp\":\"2026-12-01T10:00:02Z\",\"message\":{\"content\":\"new turn\"}}" } { print }' \
+    "$chat/s1.jsonl" >"$T/s1.jsonl"; mv "$T/s1.jsonl" "$chat/s1.jsonl"
+  hfb_tty judge "$hook" --preview; [ "$status" -eq 0 ]
+  [[ "$output" == *"Next tool: none"* && "$output" != *LATER-TURN* ]]
+}
+
+@test "hook false blocks: a user message that quotes a hook is no refusal" {
+  hfb_judge_fixture; hfb_block s1; hfb_block codex-1
+  jq -nc '{type: "user", timestamp: "2026-12-01T10:00:00.000Z",
+    message: {content: "Stop hook feedback: [hook detached-start-needs-watch] SENTINEL"}}' >"$T/home/.claude/projects/p/s1.jsonl"
+  mkdir -p "$T/home/.codex/sessions/2026/12/01"
+  jq -nc '{timestamp: "2026-12-01T10:00:00Z", type: "response_item", payload: {type: "message", role: "user",
+    content: [{type: "input_text", text: "[hook detached-start-needs-watch] SENTINEL"}]}}' \
+    >"$T/home/.codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-codex-1.jsonl"
+  hfb judge detached-start-needs-watch; [ "$status" -eq 1 ]
+  [ ! -e "$T/sent-claude" ]; [ ! -e "$T/sent-codex" ]
+}
+
+@test "hook false blocks: another provider in the settings means facts only" {
+  hfb_judge_fixture; hfb_block s1; hfb_transcript NEXT-RESULT
+  printf '{"env":{"ANTHROPIC_BASE_URL":"https://llm.example.com"}}' >"$T/home/.claude/settings.json"
+  hfb judge detached-start-needs-watch --preview; [ "$status" -eq 0 ]
+  [[ "$output" == "Would go to: claude (facts)"* && "$output" != *NEXT-RESULT* ]]
+  : >"$T/home/.cache/agentbrew/hook-decisions.jsonl"; hfb_block codex-1; hfb_codex_chat codex-1
+  printf 'model_provider = "local"\n' >"$T/home/.codex/config.toml"
+  hfb judge detached-start-needs-watch --preview; [ "$status" -eq 0 ]
+  [[ "$output" == "Would go to: codex (facts)"* && "$output" != *CODEX-NEXT* ]]
+}
+
+@test "hook false blocks: a preview that is not on a terminal prints counts only" {
+  hfb_judge_fixture; hfb_block s1; hfb_transcript NEXT-RESULT
+  hfb judge detached-start-needs-watch --preview; [ "$status" -eq 0 ]
+  [[ "$output" == "Would go to: claude (text)"* && "$output" == *"not a terminal"* && "$output" == *" bytes, "* ]]
+  [[ "$output" != *NEXT-RESULT* && "$output" != *"Nothing in this call"* ]]
+  [ "$(sort -u "$T/scan-mode")" = "-rw-------" ]
 }
 
 @test "hook false blocks: start and audit for one hook cannot both succeed" {

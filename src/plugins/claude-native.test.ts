@@ -1192,6 +1192,7 @@ describe("scoped native facet publication", () => {
     rmSync(launcher);
     vi.mocked(update).mockImplementationOnce(async () => {
       expect(existsSync(launcher)).toBe(false);
+      return "deployed" as const;
     });
     await buildProgram().exitOverride().parseAsync(["node", "test", "sync", "--pull", "--no-recommended"]);
     expect(update).toHaveBeenCalled();
@@ -1209,6 +1210,7 @@ describe("scoped native facet publication", () => {
       installFacetFixture();
       vi.mocked(update).mockImplementationOnce(async () => {
         process.exitCode = 1;
+        return "stopped" as const;
       });
       await buildProgram().exitOverride().parseAsync(["node", "test", "sync", "--pull", "--no-recommended"]);
       expect(process.exitCode).toBe(1);

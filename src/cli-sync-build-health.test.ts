@@ -381,6 +381,7 @@ describe("initialized sync root-hook ordering", () => {
     });
 
     it("a pull that deploys records the detected agents", async () => {
+      vi.mocked(update).mockResolvedValueOnce("deployed");
       await buildProgram().parseAsync(["node", "test", "sync", "--pull"]);
       expect(update).toHaveBeenCalledTimes(1);
       expect(syncEvent()).toMatchObject({ ok: true, agents: 2, secondsSaved: 6 });

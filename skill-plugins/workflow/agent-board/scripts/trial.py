@@ -309,15 +309,15 @@ def turn_off(sync: bool) -> list[str]:
     """Remove the hooks. The command stays, so `agent-board status` can say it is off."""
     files = hook_files()
     state = load_state()
+    if state and "stoppedAt" not in state:
+        state["stoppedAt"] = now().isoformat()
+        write_atomic(trial_dir() / "state.json", json.dumps(state) + "\n")
     # Never installed: `off` installs nothing.
     if not files or not (state or wrapper_is_ours()):
         return []
     changed = [agent for agent, path in files.items() if set_hook(agent, path, False)]
     if not tool_path().exists() or wrapper_is_ours():
         install_command()
-    if state and "stoppedAt" not in state:
-        state["stoppedAt"] = now().isoformat()
-        write_atomic(trial_dir() / "state.json", json.dumps(state) + "\n")
     if sync:
         sync_sandbox()
     purge()  # posts still expire while the board is off

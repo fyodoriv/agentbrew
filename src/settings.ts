@@ -201,8 +201,7 @@ function savedAutoRepair(value: unknown): "on" | "off" | undefined {
   }
   if (!warnedUnknownRepair) {
     warnedUnknownRepair = true;
-    const label = typeof value === "object" ? "non-scalar value" : JSON.stringify(value);
-    console.error(`Unknown autoRepair value ${label}. Using off. To save it, run agentbrew config set autoRepair off.`);
+    console.error("Unknown autoRepair value. Using off. To save it, run agentbrew config set autoRepair off.");
   }
   return "off";
 }

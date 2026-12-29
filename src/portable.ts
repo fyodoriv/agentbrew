@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileSync } from "write-file-atomic";
@@ -90,31 +90,38 @@ function readCommandsForExport(): Record<string, string> | undefined {
 }
 
 /** Check values even when the variable names describe limits or author metadata. */
+function assignmentHasSecret(key: string, value: string): boolean {
+  const metadata = /^(?:GIT_)?AUTHOR_(?:NAME|EMAIL|DATE)$/i.test(key) || (/_TOKENS$/i.test(key) && /^\d+$/.test(value));
+  return literalSecretFields({ name: "", env: { [metadata ? "value" : key]: value } }).length > 0;
+}
+
 function serverHasSecret(server: McpServer): boolean {
   const { env = {}, ...transport } = server;
   if (literalSecretFields(transport).length || proseHasSecret(server.command ?? "")) return true;
-  return Object.entries(env).some(([key, value]) => {
-    const metadata =
-      /^(?:GIT_)?AUTHOR_(?:NAME|EMAIL|DATE)$/i.test(key) || (/_TOKENS$/i.test(key) && /^\d+$/.test(value));
-    return literalSecretFields({ name: server.name, env: { [metadata ? "value" : key]: value } }).length > 0;
-  });
+  return Object.entries(env).some(([key, value]) => assignmentHasSecret(key, value));
 }
 
 /** In prose, inspect token shapes, URLs and assignments, not headings or labels. */
 function proseHasSecret(line: string): boolean {
-  const words = line.match(/(?:(?:Basic|Bearer)\s+)?[\w+/-]+=*/gi) ?? [];
+  const words: string[] = line.match(/[\w+/-]+=*/g) ?? [];
+  for (const header of line.match(/\b(?:Basic|Bearer)\s+[\w+./-]+=*/g) ?? []) {
+    // A lowercase word after "Basic" can be a heading, even when it is long.
+    if (!/^Basic\s+[a-z]+$/.test(header)) words.push(header);
+  }
   if (detectSecretsInServers([{ name: "", args: words }]).length) return true;
   const urls = line.match(/[a-z][\w+.-]*:\/\/[^\s"'`]+/gi) ?? [];
   if (urls.some((url) => literalSecretFields({ name: "", url }).length)) return true;
+  return hasLiteralAssignment(line);
+}
+
+function hasLiteralAssignment(line: string): boolean {
   for (const [, key, separator, value] of line.matchAll(
-    /\b([\w-]+)\s*([:=])\s*["']?((?:(?:Basic|Bearer|Token)\s+)?[^\s"'`]+)/gi,
+    /\b([\w.-]+)["']?\s*([:=])\s*["']?(?=((?:(?:Basic|Bearer|Token)\s+)?[^\s"'`]+))/gi,
   )) {
-    if (separator === ":" && /^[a-z]{1,19}$/i.test(value)) continue;
-    if (
-      /^(?:[\w-]+[-_])?(?:api[-_]?key|token|password|secret|authorization)$/i.test(key) &&
-      literalSecretFields({ name: "", env: { [key]: value } }).length
-    )
-      return true;
+    if (/^<[\w-]+>$/.test(value)) continue;
+    if (separator === ":" && /^never-(?:share|commit|publish|log)$/i.test(value)) continue;
+    if (separator === ":" && /^(?:author|key|secrets)$/i.test(key) && /^[a-z]+$/i.test(value)) continue;
+    if (assignmentHasSecret(key, value)) return true;
   }
   return false;
 }
@@ -277,13 +284,27 @@ function applyMcpServers(state: AgentBrewState, bundle: ExportBundle, merge: boo
   }
 }
 
+function sourceLocation(source: Pick<Source, "type" | "url">): string {
+  return source.type === "local" ? expandHome(source.url) : source.url;
+}
+
+function missingFolder(path: string): boolean {
+  return isAbsolute(path) && !existsSync(path);
+}
+
 function applySources(state: AgentBrewState, bundle: ExportBundle, result: ImportResult): void {
-  const existingSourceUrls = new Set(getStateSources(state).map((s) => s.url));
+  const existingSourceUrls = new Set(getStateSources(state).map(sourceLocation));
   if (!state.sources) state.sources = [];
   for (const source of bundle.sources) {
-    if (existingSourceUrls.has(source.url)) {
+    const location = sourceLocation(source);
+    if (literalSecretFields({ name: "", url: source.url }).length) {
+      result.sourcesSkipped.push("source with a literal credential");
+    } else if (existingSourceUrls.has(location)) {
       result.sourcesSkipped.push(source.url);
+    } else if (source.type === "local" && missingFolder(location)) {
+      result.sourcesSkipped.push(`path not found: ${source.url}`);
     } else {
+      existingSourceUrls.add(location);
       state.sources.push({
         url: source.url,
         type: source.type,
@@ -298,22 +319,18 @@ function applySources(state: AgentBrewState, bundle: ExportBundle, result: Impor
 }
 
 function applySkillSourceDirs(state: AgentBrewState, bundle: ExportBundle, result: ImportResult): void {
-  if (bundle.skillSourceDirs?.length) {
-    const existingPaths = new Set((state.skillSourceDirs ?? []).map((d) => d.path));
-    for (const dir of bundle.skillSourceDirs) {
-      if (existingPaths.has(dir.path)) {
-        result.skillSourceDirsSkipped.push(dir.label);
-      } else {
-        // Skip absolute local paths that don't exist on this machine
-        const expanded = expandHome(dir.path);
-        if (dir.path.startsWith("/") && !existsSync(expanded)) {
-          result.skillSourceDirsSkipped.push(`${dir.label} (path not found: ${dir.path})`);
-        } else {
-          state.skillSourceDirs = state.skillSourceDirs ?? [];
-          state.skillSourceDirs.push(dir);
-          result.skillSourceDirsAdded.push(dir.label);
-        }
-      }
+  const existingPaths = new Set((state.skillSourceDirs ?? []).map((dir) => expandHome(dir.path)));
+  for (const dir of bundle.skillSourceDirs ?? []) {
+    const expanded = expandHome(dir.path);
+    if (existingPaths.has(expanded)) {
+      result.skillSourceDirsSkipped.push(dir.label);
+    } else if (missingFolder(expanded)) {
+      result.skillSourceDirsSkipped.push(`${dir.label} (path not found: ${dir.path})`);
+    } else {
+      existingPaths.add(expanded);
+      state.skillSourceDirs ??= [];
+      state.skillSourceDirs.push(dir);
+      result.skillSourceDirsAdded.push(dir.label);
     }
   }
 }

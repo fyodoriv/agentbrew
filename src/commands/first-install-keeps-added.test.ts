@@ -216,6 +216,17 @@ describe("the first install keeps the servers a person added before", () => {
     expect(yaml.load(readFileSync(join(configDir(), "state.yaml"), "utf8"))).toMatchObject({ sources: [source] });
   });
 
+  it("keeps source logins from old bundles out of the Agentfile and state", async () => {
+    writeFileSync(join(configDir(), "Agentfile.yaml"), "sources: []\n");
+    const bundle = join(homedir(), "bundle.yaml");
+    const source = { url: "https://user:example-value@example.com/demo", type: "url", skillsInstalled: [] };
+    writeFileSync(bundle, yaml.dump({ version: "1", mcpServers: [], sources: [source] }));
+    await agentbrew("import", "--bundle", bundle);
+    expect(agentfileText()).not.toContain("example-value");
+    expect(readFileSync(join(configDir(), "state.yaml"), "utf8")).not.toContain("example-value");
+    expect(JSON.stringify(vi.mocked(console.log).mock.calls)).not.toContain("example-value");
+  });
+
   it("lets only the owner read the new global Agentfile", async () => {
     await agentbrew("mcp", "add", "added-server", "--command", "node", "--env", "MODE=own");
 

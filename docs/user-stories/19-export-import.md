@@ -31,6 +31,8 @@ Replace the value with a `${VAR}` reference and try again. Review the whole bund
 before sharing it. The detector can miss secrets, especially in rules and commands.
 For a match in shared rules or a command, the error gives the file and line.
 Local sources and skill directories under your home directory use `~` in the bundle.
+Import expands `~` on the target to check for duplicates and missing folders.
+It skips missing folders and source URLs with detected credentials, including in older bundles.
 
 ## Merge vs. replace
 

@@ -299,14 +299,40 @@ describe("applyBundle", () => {
     expect(state.skillSourceDirs ?? []).toHaveLength(0);
   });
 
-  it("allows tilde paths without checking existence (portable)", () => {
+  it("skips missing local sources and skill directories after expanding tilde", () => {
     const state = makeState();
+    mockExistsSync.mockReturnValue(false);
     const bundle = makeBundle({
+      sources: [{ type: "local", url: "~/portable-source", skillsInstalled: [] }],
       skillSourceDirs: [{ label: "tilde", path: "~/portable-skills" }],
     });
 
     const result = applyBundle(state, bundle, true);
-    expect(result.skillSourceDirsAdded).toEqual(["tilde"]);
+    expect(mockExistsSync).toHaveBeenCalledWith(`${homedir()}/portable-source`);
+    expect(mockExistsSync).toHaveBeenCalledWith(`${homedir()}/portable-skills`);
+    expect(result.sourcesAdded).toEqual([]);
+    expect(result.skillSourceDirsAdded).toEqual([]);
+  });
+
+  it.each([true, false])("compares local paths in both spellings (absolute in state=%s)", (absolute) => {
+    mockExistsSync.mockReturnValue(true);
+    const state = makeState();
+    const saved = absolute ? homedir() : "~";
+    const incoming = absolute ? "~" : homedir();
+    Object.assign(state.sources![0], { type: "local", url: `${saved}/demo` });
+    state.skillSourceDirs = [{ label: "demo", path: `${saved}/demo/skills` }];
+    const result = applyBundle(
+      state,
+      makeBundle({
+        sources: [{ type: "local", url: `${incoming}/demo`, skillsInstalled: [] }],
+        skillSourceDirs: [{ label: "demo", path: `${incoming}/demo/skills` }],
+      }),
+      true,
+    );
+    expect(result.sourcesAdded).toEqual([]);
+    expect(result.skillSourceDirsAdded).toEqual([]);
+    expect(state.sources).toHaveLength(1);
+    expect(state.skillSourceDirs).toHaveLength(1);
   });
 
   it("handles v1 bundles without skillSourceDirs gracefully", () => {
@@ -589,6 +615,31 @@ describe("exportConfig", () => {
     }
     expect(writeFileSync).not.toHaveBeenCalled();
     expect(consoleSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "AWS_SECRET_ACCESS_KEY=example-value",
+    "SECRET_KEY=example-value",
+    "PRIVATE_KEY=example-value",
+    "DB_PASSWD=example-value",
+    '"apiKey": "example-value"',
+    "accessToken: example-value",
+  ])("detects a credential assignment in prose (case %#)", (assignment) => {
+    mockRequireState.mockReturnValue(makeState());
+    mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));
+    mockReadFileSync.mockReturnValue(`# Rules\n${assignment}`);
+    expect(buildExportBundle).toThrow("shared-rules.md:2");
+  });
+
+  it.each([
+    "Basic internationalization",
+    "token: <your-token>",
+    "password: never-share",
+  ])("keeps instructions and placeholders in prose (case %#)", (line) => {
+    mockRequireState.mockReturnValue(makeState());
+    mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));
+    mockReadFileSync.mockReturnValue(line);
+    expect(buildExportBundle().sharedRules).toBe(line);
   });
 
   it("keeps ordinary Markdown headings and labels", () => {

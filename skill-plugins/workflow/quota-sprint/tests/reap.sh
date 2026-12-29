@@ -115,6 +115,8 @@ echo dirt > "$WT/package-lock.json"
 echo new > "$WT/untracked"
 kept
 [[ $(cat "$WT/package-lock.json") == dirt && -f $WT/untracked ]]
+PR=MERGED; kept
+[[ $(cat "$WT/package-lock.json") == dirt && -f $WT/untracked ]]
 rm "$WT/untracked"
 PR=OPEN; kept
 PR=none; kept

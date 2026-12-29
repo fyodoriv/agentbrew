@@ -13,6 +13,13 @@ it("uses the same sensitive header names for both literal checks", () => {
   expect(literalSecretFields({ name: "example", headers })).toEqual(["headers.Cookie", "headers.X-Key-Id"]);
 });
 
+it("distinguishes auth headers from X-Author without changing env checks", () => {
+  const names = ["X-Auth", "X-Auth-Token", "Authorization", "Authentication", "WWW-Authenticate", "OAuth"];
+  const headers = Object.fromEntries([...names, "X-Author"].map((name) => [name, "team"]));
+  expect(literalSensitiveHeaders(headers)).toEqual(names);
+  expect(literalSecretFields({ name: "a", env: { AUTHOR: "team" } })).toEqual(["env.AUTHOR"]);
+});
+
 // All record/args edge cases ride through `detectSecretsInServers` so the
 // tests pin the public API surface that callers (src/lint.ts) actually use.
 // Same shape as PR #919 (`stripJsonComments` migrated from a standalone

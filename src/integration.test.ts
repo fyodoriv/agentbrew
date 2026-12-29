@@ -2837,7 +2837,7 @@ describe("export → import roundtrip (US19)", () => {
   it("buildExportBundle captures MCP servers and sources from state", async () => {
     // Add servers and a source to state
     const log = captureLog();
-    await addMcpServer("export-srv", "node", ["srv.js"], { API_KEY: "test-key" });
+    await addMcpServer("export-srv", "node", ["srv.js"], { API_KEY: "${API_KEY}" });
     log.reset();
 
     const state = loadState()!;
@@ -2939,14 +2939,22 @@ describe("export → import roundtrip (US19)", () => {
     expect(importResult.sourcesAdded).toContain("https://github.com/test/repo");
   });
 
-  it("env vars are exported as-is (no sanitization)", async () => {
+  it("refuses to export a literal secret", async () => {
     const log = captureLog();
-    await addMcpServer("env-srv", "node", ["srv.js"], { SECRET: "real-value", DB_URL: "postgres://localhost" });
+    await addMcpServer("env-srv", "node", ["srv.js"], { SECRET: "real-value" });
+    log.reset();
+
+    expect(buildExportBundle).toThrow("Cannot export a literal secret");
+  });
+
+  it("exports ordinary environment values and secret references unchanged", async () => {
+    const log = captureLog();
+    await addMcpServer("env-srv", "node", ["srv.js"], { SECRET: "${NAME}", DB_URL: "postgres://localhost" });
     log.reset();
 
     const bundle = buildExportBundle();
     const server = bundle.mcpServers.find((s) => s.name === "env-srv");
-    expect(server?.env).toEqual({ SECRET: "real-value", DB_URL: "postgres://localhost" });
+    expect(server?.env).toEqual({ SECRET: "${NAME}", DB_URL: "postgres://localhost" });
   });
 });
 

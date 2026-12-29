@@ -372,10 +372,10 @@ class ResetCases(unittest.TestCase):
         midnight = reset.epoch("2027-01-14T08:00:00Z")
         yesterday = {"ready": midnight - 1, "seen": midnight - 3600}
         today = {"ready": midnight + 54000, "seen": midnight - 1200}
-        for delay, extra, expected in (
-            (600, {}, "seen 1.2h ahead"),
-            (600, {"2": today}, "seen 0.5h ahead"),
-            (3 * 3600, {}, "no matching announcement"),
+        for delay, extra, expected, unconfirmed in (
+            (600, {}, "seen 1.2h ahead", 0),
+            (600, {"2": today}, "seen 0.5h ahead", 1),
+            (3 * 3600, {}, "no matching announcement", 1),
         ):
             with self.subTest(delay=delay, expected=expected):
                 cache = {
@@ -386,7 +386,7 @@ class ResetCases(unittest.TestCase):
                 with patch("sys.stdout", new_callable=io.StringIO) as out:
                     reset.report(cache, midnight + reset.DAY)
                 self.assertIn(expected, out.getvalue())
-                self.assertEqual(out.getvalue().count("unconfirmed"), int(bool(extra) or delay >= 3 * 3600))
+                self.assertEqual(out.getvalue().count("unconfirmed"), unconfirmed)
 
     def test_report_tracks_moved_notice_from_first_sighting(self):
         with (

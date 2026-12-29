@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
-import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { addToAgentfile, globalAgentfileDir } from "../agentfile.js";
 import { assertAgentfileReadable } from "../agentfile-readable.js";
 import { cliError } from "../core/cli-error.js";
@@ -12,6 +11,7 @@ import { getSetupInstructions } from "../mcp/mcp-status.js";
 import { MEMORY_MANAGED_SERVER_NAME, MEMORY_STDIO_SPEC } from "../memory/constants.js";
 import { COMMANDS_DIR } from "../paths.js";
 import { requireState } from "../state.js";
+import { writeOwnedCommand } from "../sync/command-source-files.js";
 import { delegateMcpClientEdit, delegateMcpInstall, delegateMcpNew, readMcpmServer } from "../sync/mcp-delegate.js";
 import { addMcpServer } from "../sync/mcp-sync.js";
 import { loadSharedRules, saveSharedRules } from "../sync/rules-sync.js";
@@ -509,9 +509,15 @@ function copyCommandFiles(tool: CatalogCliTool, sourceDir: string, commandsDir: 
     const src = join(sourceDir, filename);
     if (existsSync(src)) {
       const content = readFileSync(src, "utf-8");
-      writeFileAtomicSync(join(commandsDir, filename), content, "utf-8");
-      console.log(`  ${ICON_SUCCESS} ${filename}`);
-      copied++;
+      const target = join(commandsDir, filename);
+      if (writeOwnedCommand(target, content)) {
+        console.log(`  ${ICON_SUCCESS} ${filename}`);
+        copied++;
+      } else {
+        cliError(
+          `  ${filename} already exists. Kept your command: ${target}. To replace it, move that file aside and retry.`,
+        );
+      }
     } else {
       console.error(`  ${ICON_WARNING} ${filename} not found in catalog`);
     }

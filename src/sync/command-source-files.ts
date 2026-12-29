@@ -1,6 +1,6 @@
-import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { contentHash, type Manifest } from "../manifest.js";
+import { contentHash, loadManifest, type Manifest, saveManifest, writeIfChanged } from "../manifest.js";
 
 /** Exact source selection: a Markdown file never widens to its sibling directory. */
 export function commandSourceFiles(source: string): string[] {
@@ -18,4 +18,14 @@ export function isUnchangedOwnedCommand(filePath: string, manifest: Manifest): b
   } catch {
     return false;
   }
+}
+
+/** Writes a command and records it. False: the file has other content and no matching record, so it stays. */
+export function writeOwnedCommand(target: string, content: string): boolean {
+  const manifest = loadManifest();
+  const other = existsSync(target) && readFileSync(target, "utf-8") !== content;
+  if (other && !isUnchangedOwnedCommand(target, manifest)) return false;
+  writeIfChanged(target, content, manifest);
+  saveManifest(manifest);
+  return true;
 }

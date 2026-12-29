@@ -53,6 +53,9 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Temporary focused tests for 3164
+        run: npx vitest run src/scripts/agent-perf.test.ts src/skills/run-goal-ci-fail-fast.test.ts
+
       - name: Check the prediction workflow on changes
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

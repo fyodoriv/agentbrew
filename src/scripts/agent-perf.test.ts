@@ -210,10 +210,12 @@ describe("attempts and blocked calls", () => {
     expect(startup).toContain("jobs: run_in_background, no &");
     expect(startup).toContain("git add <files>, no -A");
     expect(startup).toContain("git ls-tree");
+    // agentbrew#2914: "cargo clean" without the queue was the most refused Cargo form.
+    expect(startup).toContain("heavy-run <cmd>, cargo too");
     expect(startup).not.toContain("waits >60s");
     expect(startup).not.toMatch(/no local tests|ci-watch-fail-fast/);
     const plain = brief();
-    expect(plain).toContain("heavy-run for Cargo tests/builds");
+    expect(plain).toContain("heavy-run cargo <clean|check|clippy|test|build>");
     expect(plain).toContain("run_in_background, not nohup/&");
     expect(plain).toContain("--bail=50/--maxfail=50");
     expect(plain).toContain("git add <files>");

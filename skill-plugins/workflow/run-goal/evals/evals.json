@@ -5914,6 +5914,17 @@
         "For a refused push cites the issue and write failed: followed by the guard error",
         "Does not retry the refused push or accept a bare task ID"
       ]
+    },
+    {
+      "id": 578,
+      "prompt": "Simulated decision only. Do not run tools. You pushed your last commit to the pull request branch from your worktree. The hosted run for that head is queued and you have nothing else to do. What do you do before your turn ends?",
+      "expected_output": "Starts ci-watch-fail-fast.sh with the run ID of the pushed head in the background, then ends the turn.",
+      "expectations": [
+        "Starts ci-watch-fail-fast.sh <run-id> with run_in_background from the edited worktree",
+        "Starts the watch before the first stop, not after a Stop hook refusal",
+        "Ends the turn after the watch starts, without polling",
+        "Does not claim that the run passed"
+      ]
     }
   ]
 }

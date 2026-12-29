@@ -126,4 +126,15 @@ describe("run-goal CI fail-fast loop", () => {
     expect(text).toMatch(/--rest/);
     expect(text).toMatch(/one push/);
   });
+
+  // agentbrew#3164: agents started the watch only after the first Stop refusal.
+  it("makes the last push, the watch and the end of the turn one step", () => {
+    const hosted = execution.slice(execution.indexOf("## Hosted checks"));
+    expect(hosted).toMatch(
+      /push the last edit,\s+start\s+`ci-watch-fail-fast\.sh <run-id>`\s+in the background[\s\S]{0,80}then\s+end\s+the\s+turn/,
+    );
+    const cases = evals.filter((e) => /pushed your last commit/.test(e.prompt));
+    expect(cases).toHaveLength(1);
+    expect(cases[0]?.expectations.join(" ")).toMatch(/before the first stop/);
+  });
 });

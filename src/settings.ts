@@ -178,14 +178,32 @@ export function builtinCommandsOff(state: AgentBrewState | undefined = loadState
   return state?.builtinCommands === "off";
 }
 
-/** The installer reads this same choice through config --json. Only absence uses the default. */
+const repairAnswers = new Map<string, "on" | "off">([
+  ["on", "on"],
+  ["true", "on"],
+  ["yes", "on"],
+  ["off", "off"],
+  ["false", "off"],
+  ["no", "off"],
+]);
+
+// Module scope spans one CLI run, including any reloads of the settings file.
+let warnedUnknownRepair = false;
+
+/** The installer reads this same choice through config --json. */
 function savedAutoRepair(value: unknown): "on" | "off" | undefined {
-  if (value === undefined) return undefined;
-  const answer = typeof value === "string" ? value.trim().toLowerCase() : value;
-  if (answer === "on") return "on";
-  if (answer === false || answer === "off" || answer === "false" || answer === "no") return "off";
-  const label = value !== null && typeof value === "object" ? "non-scalar value" : JSON.stringify(value);
-  console.error(`Unknown autoRepair value ${label}. Using off. To save it, run agentbrew config set autoRepair off.`);
+  if (value == null) return undefined;
+  if (typeof value === "string" || typeof value === "boolean") {
+    const answer = String(value).trim().toLowerCase();
+    if (!answer) return undefined;
+    const choice = repairAnswers.get(answer);
+    if (choice) return choice;
+  }
+  if (!warnedUnknownRepair) {
+    warnedUnknownRepair = true;
+    const label = typeof value === "object" ? "non-scalar value" : JSON.stringify(value);
+    console.error(`Unknown autoRepair value ${label}. Using off. To save it, run agentbrew config set autoRepair off.`);
+  }
   return "off";
 }
 

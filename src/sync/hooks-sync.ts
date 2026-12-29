@@ -1051,8 +1051,15 @@ function availableHooks(
     if (!managed.some((hook) => hook.command === command)) continue;
     const path = join(deployDir, `${id}.sh`);
     // The writer refuses links. The agent can still run the regular file a link points to.
-    if (statSync(path, { throwIfNoEntry: false })?.isFile()) {
-      opts.log.warn(`Keeping the installed ${id}.sh. Fix the source and rerun agentbrew sync --only hooks.`);
+    try {
+      if (statSync(path, { throwIfNoEntry: false })?.isFile()) {
+        opts.log.warn(`Keeping the installed ${id}.sh. Fix the source and rerun agentbrew sync --only hooks.`);
+        continue;
+      }
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "ELOOP") throw cause;
+      missing.add(command);
+      opts.log.warn(`Skipped ${id}.sh because of a link loop. Fix the link and rerun agentbrew sync --only hooks.`);
       continue;
     }
     missing.add(command);

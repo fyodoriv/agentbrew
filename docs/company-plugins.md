@@ -32,6 +32,27 @@ registered name, including a matching source repo name.
 lookup for this check. It warns only when both tags are semantic versions
 and the saved tag is newer. A failed lookup keeps the last known hint.
 
+### Interrupted plugin changes
+
+Run `agentbrew plugin list` or retry the command. A live sync can also recover
+the checkout. Status, doctor and dry runs leave folders in place.
+Before comparing or changing
+checkouts, agentbrew checks the commit and tree in `agentbrew.lock`. If the
+lock still names the old checkout, agentbrew puts it back. If the lock names
+the new checkout, agentbrew keeps it active. Retry an interrupted first
+install to approve it again.
+
+Agentbrew saves displaced files in a `.recovered-<name>-…` folder beside the
+checkout. Inspect them before using the cleanup command from `agentbrew status`.
+If several backups exist and the active checkout matches the lock, agentbrew
+leaves those backups in place and continues.
+If the lock cannot identify a checkout, keep both folders. Compare their
+`git rev-parse HEAD HEAD^{tree}` output with the lock. Restore the matching
+checkout under the plugin name and move the other folders outside the plugin
+directory before retrying.
+
+### Checking a release
+
 In a newly scaffolded plugin, run `sh check-release.sh` from the plugin root
 before signing a tag. It runs `agentbrew plugin test .` and fails if a hook
 event or matcher lacks a matching capability.

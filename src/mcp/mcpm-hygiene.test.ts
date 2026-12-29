@@ -16,8 +16,6 @@ import {
   MAINTAINED_GITHUB_MCP_URL,
   migrateDeprecatedGithubServer,
   resolveGithubLauncherPath,
-  uninstallBrokenMcpmRegistryServers,
-  uninstallQuarantinedMcpmServers,
   withExtraBrokenRegistryServers,
 } from "./mcpm-hygiene.js";
 
@@ -95,23 +93,6 @@ describe("registry blocklist vs agentbrew state", () => {
   it("leaves unrelated servers alone", () => {
     expect(isBlocklistedRegistryServer("context7", new Set())).toBe(false);
   });
-
-  // Regression: the unguarded blocklist uninstalled `jira-mcp` from every mcpm
-  // intersection client on each sync, so Claude Code never received the working
-  // Agentfile-defined wrapper and reported a failed Jira MCP connection.
-  it("skips the mcpm uninstall entirely when state defines every blocklisted name", () => {
-    const stateNames = new Set(BROKEN_MCPM_REGISTRY_SERVERS as readonly string[]);
-    expect(uninstallBrokenMcpmRegistryServers(["claude-code"], true, stateNames)).toEqual([]);
-  });
-
-  it("still reports the unprotected blocklist entries on a dry run", () => {
-    expect(uninstallBrokenMcpmRegistryServers(["claude-code"], true, new Set(["jira-mcp"]))).not.toContain("jira-mcp");
-    expect(uninstallBrokenMcpmRegistryServers(["claude-code"], true, new Set(["jira-mcp"]))).toContain("ask-human");
-  });
-
-  it("does nothing when no intersection client is detected", () => {
-    expect(uninstallBrokenMcpmRegistryServers(["opencode"], true, new Set())).toEqual([]);
-  });
 });
 
 describe("broken registry names from a team overlay", () => {
@@ -138,29 +119,6 @@ describe("broken registry names from a team overlay", () => {
   it("still lets agentbrew state protect an overlay-listed server", () => {
     expect(isBlocklistedRegistryServer("example-remote", new Set(), withOverlay)).toBe(true);
     expect(isBlocklistedRegistryServer("example-remote", new Set(["example-remote"]), withOverlay)).toBe(false);
-  });
-
-  it("uninstalls overlay-listed servers from mcpm", () => {
-    expect(uninstallBrokenMcpmRegistryServers(["claude-code"], true, new Set(), withOverlay)).toContain(
-      "example-remote",
-    );
-    expect(uninstallBrokenMcpmRegistryServers(["claude-code"], true, new Set())).not.toContain("example-remote");
-  });
-});
-
-describe("uninstallQuarantinedMcpmServers", () => {
-  // Quarantined servers are defined in state, so the state guard that protects
-  // the blocklist would keep them installed. Quarantine has to override it.
-  it("targets a quarantined server even though state defines it", () => {
-    expect(uninstallQuarantinedMcpmServers(["claude-code"], ["blocked"], true)).toEqual(["blocked"]);
-  });
-
-  it("does nothing when nothing is quarantined", () => {
-    expect(uninstallQuarantinedMcpmServers(["claude-code"], [], true)).toEqual([]);
-  });
-
-  it("does nothing when no intersection client is detected", () => {
-    expect(uninstallQuarantinedMcpmServers(["opencode"], ["blocked"], true)).toEqual([]);
   });
 });
 

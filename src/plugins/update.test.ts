@@ -1,5 +1,6 @@
 /** `plugin update` with a semantic diff: step 11 of #208. */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import yaml from "js-yaml";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -33,7 +34,7 @@ vi.mock("./manifest.js", async (importOriginal) => {
 
 import { lockSource, readLock } from "../lock.js";
 import { fixtureKey, type PluginFixture, pluginFixture } from "../test-utils/plugin-fixture.js";
-import { addPlugin, pluginDir, pluginsRoot, removePlugin, rollbackPlugin } from "./store.js";
+import { addPlugin, listPlugins, pluginDir, pluginDrift, pluginsRoot, removePlugin, rollbackPlugin } from "./store.js";
 import { applyUpdate, planUpdate, updatePlugin } from "./update.js";
 
 const KEY = fixtureKey();
@@ -205,6 +206,134 @@ describe("two updates of one plugin overlap", () => {
 });
 
 describe("a folder that an interrupted swap set aside", () => {
+  it("keeps text and JSON status available when neither folder matches the pin", async () => {
+    const { saveState } = await import("../state.js");
+    const { status } = await import("../status.js");
+    saveState({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    mkdirSync(join(pluginsRoot(), ".replaced-acme-123-456"));
+    rmSync(join(pluginDir("acme"), ".git"), { recursive: true });
+    const log = vi.mocked(console.log);
+    log.mockClear();
+    await status({ json: false });
+    const text = log.mock.calls.flat().join("\n");
+    expect(text).toContain("Agents:");
+    expect(text).toContain("agentbrew plugin list");
+    expect(text).not.toContain("rm -r --");
+    log.mockClear();
+    await status({ json: true });
+    const data = JSON.parse(log.mock.calls.flat().join("\n"));
+    expect(data.agents).toBeDefined();
+    expect(data.pluginUpdateWarnings).toEqual([expect.stringContaining("agentbrew plugin list")]);
+  });
+
+  it("keeps a matching live checkout usable with multiple old backups", () => {
+    for (const id of [123, 456]) mkdirSync(join(pluginsRoot(), `.replaced-acme-${id}-789`));
+    expect(listPlugins().map(pluginDrift)).toEqual([undefined]);
+    expect(readFileSync(join(pluginDir("acme"), "rules", "style.md"), "utf8")).toBe("Use short sentences.\n");
+  });
+
+  it("reports recovery during sync --dry-run without moving any folders", async () => {
+    const { saveState } = await import("../state.js");
+    const { buildProgram } = await import("../cli.js");
+    saveState({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    renameSync(pluginDir("acme"), join(pluginsRoot(), ".replaced-acme-123-456"));
+    const before = readdirSync(pluginsRoot());
+    const previous = process.exitCode;
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubEnv("AGENTBREW_NO_AUTO_INIT", "1");
+    try {
+      await buildProgram().parseAsync(["node", "agentbrew", "sync", "--dry-run", "--only", "mcp"]);
+      expect(error.mock.calls.flat().join("\n")).toContain("agentbrew plugin list");
+      expect(readdirSync(pluginsRoot())).toEqual(before);
+    } finally {
+      process.exitCode = previous;
+      error.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("finishes restoring the locked copy even if recovery itself was interrupted", () => {
+    const saved = join(pluginsRoot(), ".replaced-acme-123-456");
+    const kept = join(pluginsRoot(), ".recovered-acme-123-456");
+    renameSync(pluginDir("acme"), saved);
+    mkdirSync(kept);
+    writeFileSync(join(kept, "only-copy"), "kept");
+    expect(listPlugins().map(pluginDrift)).toEqual([undefined]);
+    expect(readFileSync(join(kept, "only-copy"), "utf8")).toBe("kept");
+  });
+
+  it("lets an interrupted first install retry without adopting the unrecorded checkout", () => {
+    removePlugin("acme");
+    mkdirSync(join(pluginsRoot(), ".installing-acme-123-456"));
+    mkdirSync(pluginDir("acme"));
+    writeFileSync(join(pluginDir("acme"), "only-copy"), "kept");
+    expect(addPlugin(`${f.dir}@v1`, { yes: true, signer: KEY.pub }).ref).toBe("v1");
+    expect(readFileSync(join(pluginsRoot(), ".recovered-acme-123-456", "only-copy"), "utf8")).toBe("kept");
+    expect(listPlugins().map(pluginDrift)).toEqual([undefined]);
+  });
+
+  it("restores a missing checkout before calculating the next diff", () => {
+    const saved = join(pluginsRoot(), ".replaced-acme-123-456");
+    renameSync(pluginDir("acme"), saved);
+    f.release("v2", { "rules/style.md": "Second.\n" });
+    const plan = planUpdate("acme", "v2");
+    try {
+      expect(plan.diff).toContain("-Use short sentences.");
+      expect(existsSync(saved)).toBe(false);
+    } finally {
+      plan.discard();
+    }
+  });
+
+  it("keeps both folders and gives recovery steps when neither matches the lock", () => {
+    const saved = join(pluginsRoot(), ".replaced-acme-123-456");
+    const live = pluginDir("acme");
+    mkdirSync(saved);
+    writeFileSync(join(saved, "only-copy"), "kept");
+    rmSync(join(live, ".git"), { recursive: true });
+    expect(() => listPlugins()).toThrow(/restore.*acme/i);
+    expect(readFileSync(join(saved, "only-copy"), "utf8")).toBe("kept");
+    expect(readFileSync(join(live, "rules", "style.md"), "utf8")).toBe("Use short sentences.\n");
+  });
+
+  it.each(["before", "after"])("recovers when the process dies %s saving the lock", (when) => {
+    f.release("v2", { "rules/style.md": "Second.\n" });
+    const plan = planUpdate("acme", "v2");
+    const child = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "--input-type=module",
+        "-e",
+        `import { swapPluginDir } from "./src/plugins/store.ts";
+         import { readLock, withLockFile, writeLock } from "./src/lock.ts";
+         const [, dir, when, json] = process.argv;
+         withLockFile(() => swapPluginDir("acme", dir, () => {
+           const lock = readLock();
+           if (when === "after") {
+             lock.plugins = [{ ...JSON.parse(json), previous: lock.plugins[0] }];
+             writeLock(lock);
+           }
+           process.kill(process.pid, "SIGKILL");
+         }));`,
+        plan.staged.dir,
+        when,
+        JSON.stringify(plan.entry),
+      ],
+      { encoding: "utf8", timeout: 15_000, env: { ...process.env, HOME: home } },
+    );
+    expect(child.signal, child.stderr).toBe("SIGKILL");
+    const rule = join(pluginDir("acme"), "rules", "style.md");
+    expect(readFileSync(rule, "utf8")).toBe("Second.\n");
+    const locked = readLock().plugins?.[0];
+    expect(locked?.ref).toBe(when === "before" ? "v1" : "v2");
+    expect(listPlugins()).toEqual([locked]);
+    expect(readFileSync(rule, "utf8")).toBe(when === "before" ? "Use short sentences.\n" : "Second.\n");
+    expect(readdirSync(pluginsRoot()).filter((name) => name.startsWith(".replaced-"))).toEqual([]);
+    expect(listPlugins().map(pluginDrift)).toEqual([undefined]);
+  });
+
   it("is kept by the next update", () => {
     const left = join(pluginsRoot(), ".replaced-acme");
     mkdirSync(left, { recursive: true });

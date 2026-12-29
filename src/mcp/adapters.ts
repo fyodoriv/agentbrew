@@ -1,8 +1,9 @@
 // Pattern: Adapter (Gamma et al. 1994, Design Patterns). See VISION.md "Pattern conformance index".
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
+import { parse as parseToml } from "@iarna/toml";
 import { sync as writeFileSync } from "write-file-atomic";
-import { withCodexConfigLock } from "../core/codex-config-lock.js";
+import { withCodexConfigLock, withConfigLock } from "../core/codex-config-lock.js";
 import { contentHash } from "../manifest.js";
 import { missingMemoryToolRules } from "../memory/codex-tool-policy.js";
 import { MEMORY_MCP_URL } from "../memory/constants.js";
@@ -24,6 +25,7 @@ import {
   readToml,
   readTomlStrict,
   setServers,
+  writeGooseYaml,
   writeMcpJson,
 } from "./mcp.js";
 import { editTomlServers, readTomlHeaderReceipts, writeTomlHeaderReceipts } from "./toml-server-edits.js";
@@ -37,7 +39,7 @@ import { editTomlServers, readTomlHeaderReceipts, writeTomlHeaderReceipts } from
 // goose (yaml) and codex (toml) are in `MCP_INTERSECTION_AGENTS`, so their
 // stdio servers go through mcpm. The remote-HTTPS carve-out in
 // `syncMcpServers` still writes natively to every intersection client:
-// `TomlAdapter` supports that for codex; `YamlAdapter` stays read-only.
+// Goose supports guarded removal, but no native installation.
 
 // McpFormatAdapter is defined in types.ts — import it from there directly.
 type JsonEntry = Record<string, unknown>;
@@ -81,15 +83,33 @@ function toJsonRemoteEntry(server: McpServer, url: string, agentName: string): J
  * `mcpKey` (e.g. `mcpServers`).
  */
 export class JsonAdapter implements McpFormatAdapter {
-  readEntries(configPath: string, mcpKey: string): Record<string, Record<string, unknown>> {
-    const config = readMcpJson(configPath);
+  readEntries(configPath: string, mcpKey: string, strict = false): Record<string, Record<string, unknown>> {
+    const config = strict ? readMcpJsonStrict(configPath) : readMcpJson(configPath);
     return getServers(config, mcpKey) as Record<string, Record<string, unknown>>;
   }
 
-  writeEntries(configPath: string, entries: Record<string, Record<string, unknown>>, mcpKey: string): void {
-    const config = readMcpJsonStrict(configPath);
-    setServers(config, entries as Record<string, McpServerEntry>, mcpKey);
-    writeMcpJson(configPath, config);
+  writeEntries(
+    configPath: string,
+    entries: Record<string, JsonEntry>,
+    mcpKey: string,
+    before?: ReadonlyMap<string, JsonEntry | undefined>,
+  ): void {
+    withConfigLock(
+      configPath,
+      () => {
+        const config = readMcpJsonStrict(configPath);
+        const current = getServers(config, mcpKey);
+        for (const name of Object.keys(entries)) {
+          if (before && !isDeepStrictEqual(current[name], before.get(name))) {
+            throw new Error(`Kept "${name}" in ${configPath} because it changed during sync.`);
+          }
+        }
+        setServers(config, { ...current, ...entries } as Record<string, McpServerEntry>, mcpKey);
+        writeMcpJson(configPath, config);
+      },
+      "MCP settings",
+      3000,
+    );
   }
 
   toEntry(server: McpServer, agentName: string): Record<string, unknown> {
@@ -155,14 +175,27 @@ export class JsonAdapter implements McpFormatAdapter {
     return extractServersFromJson(config, mcpKey);
   }
 
-  removeServer(configPath: string, serverName: string, mcpKey: string): boolean {
-    const config = readMcpJsonStrict(configPath);
-    const servers = getServers(config, mcpKey);
-    if (!servers[serverName]) return false;
-    delete servers[serverName];
-    setServers(config, servers, mcpKey);
-    writeMcpJson(configPath, config);
-    return true;
+  removeServer(
+    configPath: string,
+    serverName: string,
+    mcpKey: string,
+    mayRemove: (entry: JsonEntry) => boolean,
+  ): boolean {
+    return withConfigLock(
+      configPath,
+      () => {
+        const config = readMcpJsonStrict(configPath);
+        const servers = getServers(config, mcpKey);
+        const entry = servers[serverName];
+        if (!entry || !mayRemove(entry as JsonEntry)) return false;
+        delete servers[serverName];
+        setServers(config, servers, mcpKey);
+        writeMcpJson(configPath, config);
+        return true;
+      },
+      "MCP settings",
+      3000,
+    );
   }
 }
 
@@ -295,22 +328,35 @@ export class OpenCodeAdapter extends JsonAdapter {
 
 // ── Yaml / Toml adapters (read-only) ────────────────────────────────────────
 
-/**
- * Goose-style yaml MCP config (`extensions:` record). Today goose is in
- * `MCP_INTERSECTION_AGENTS`, so the native write path is unreachable —
- * `getMcpTargetAgents` filters it out and writes go through `mcpm client edit`.
- * Only `discoverServers` runs against it (during `agentbrew init` and
- * `agentbrew import`), so write/match/update inherit from JsonAdapter where
- * they'd never be called; if they ever are, the surfaced error makes the
- * regression obvious instead of silently corrupting the yaml file with JSON.
- */
+/** Goose installs through mcpm. Removal checks the complete YAML extension under the file lock. */
 class YamlAdapter extends JsonAdapter {
   override discoverServers(configPath: string): McpServer[] {
     return extractServersFromGoose(readGooseYaml(configPath));
   }
 
-  override readEntries(): never {
-    throw new Error("YamlAdapter is read-only — write paths go through mcpm for goose-class agents");
+  override readEntries(configPath: string, mcpKey: string): Record<string, JsonEntry> {
+    return getServers(readGooseYaml(configPath, true), mcpKey) as Record<string, JsonEntry>;
+  }
+
+  override removeServer(
+    configPath: string,
+    name: string,
+    key: string,
+    mayRemove: (entry: JsonEntry) => boolean,
+  ): boolean {
+    return withConfigLock(
+      configPath,
+      () => {
+        const config = readGooseYaml(configPath, true);
+        const entries = getServers(config, key);
+        if (!Object.hasOwn(entries, name) || !mayRemove(entries[name] as JsonEntry)) return false;
+        delete entries[name];
+        writeGooseYaml(configPath, config);
+        return true;
+      },
+      "Goose settings",
+      3000,
+    );
   }
 
   override writeEntries(): never {
@@ -600,16 +646,25 @@ class TomlAdapter extends JsonAdapter {
     headerReceipts?: CodexHeaderReceipts,
   ): void {
     withCodexConfigLock(configPath, () => {
-      const text = this.readText(configPath);
-      const receipts = headerReceipts ?? readTomlHeaderReceipts(text);
-      for (const [name, entry] of changes) {
-        if (receipts && !entry?.url) delete receipts[name];
-      }
-      const edited = changes.size > 0 ? editTomlServers(text, mcpKey, changes) : text;
-      const next = receipts ? writeTomlHeaderReceipts(edited, receipts) : edited;
-      if (text === next) return;
-      writeFileSync(configPath, next, { encoding: "utf-8", mode: existsSync(configPath) ? undefined : 0o600 });
+      this.writeLocked(configPath, this.readText(configPath), mcpKey, changes, headerReceipts);
     });
+  }
+
+  private writeLocked(
+    configPath: string,
+    text: string,
+    mcpKey: string,
+    changes: Map<string, JsonEntry | undefined>,
+    headerReceipts?: CodexHeaderReceipts,
+  ): void {
+    const receipts = headerReceipts ?? readTomlHeaderReceipts(text);
+    for (const [name, entry] of changes) {
+      if (receipts && !entry?.url) delete receipts[name];
+    }
+    const edited = changes.size > 0 ? editTomlServers(text, mcpKey, changes) : text;
+    const next = receipts ? writeTomlHeaderReceipts(edited, receipts) : edited;
+    if (text === next) return;
+    writeFileSync(configPath, next, { encoding: "utf-8", mode: existsSync(configPath) ? undefined : 0o600 });
   }
 
   override toEntry(server: McpServer, agentName: string): Record<string, unknown> {
@@ -651,11 +706,19 @@ class TomlAdapter extends JsonAdapter {
     return extractServersFromToml(readToml(configPath), mcpKey);
   }
 
-  override removeServer(configPath: string, serverName: string, mcpKey: string): boolean {
-    const servers = this.readEntries(configPath, mcpKey);
-    if (!servers[serverName]) return false;
-    this.writeChanges(configPath, mcpKey, new Map([[serverName, undefined]]));
-    return true;
+  override removeServer(
+    configPath: string,
+    serverName: string,
+    mcpKey: string,
+    mayRemove: (entry: JsonEntry) => boolean,
+  ): boolean {
+    return withCodexConfigLock(configPath, () => {
+      const text = this.readText(configPath);
+      const entry = getServers(parseToml(text), mcpKey)[serverName];
+      if (!entry || !mayRemove(entry as JsonEntry)) return false;
+      this.writeLocked(configPath, text, mcpKey, new Map([[serverName, undefined]]));
+      return true;
+    });
   }
 }
 

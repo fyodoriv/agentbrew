@@ -18,8 +18,8 @@ vi.mock("./mcp-delegate.js", async (original) => ({
 }));
 vi.mock("../import.js", () => ({ discoverUnmanagedServers: vi.fn(() => []) }));
 
-import { launchOf } from "./mcp-ownership.js";
-import { syncMcpServers } from "./mcp-sync.js";
+import { entryRecord, launchOf } from "./mcp-ownership.js";
+import { removeMcpServer, syncMcpServers } from "./mcp-sync.js";
 
 const CONFIG = expandHome("~/.kiro/settings/mcp.json");
 
@@ -117,6 +117,28 @@ describe("the sweeps after a sync", () => {
 
     expect(JSON.parse(readFileSync(CONFIG, "utf-8")).projects).toEqual(projects);
     expect(warnings).toEqual([expect.stringContaining('MCP "playwright"')]);
+  });
+
+  it("keeps the updated top-level hash when a project has its own playwright launch", async () => {
+    const projects = { example: { mcpServers: { playwright: theirs } } };
+    const prior = { command: "npx", args: [...playwright.args, "--headless"] };
+    const key = "kiro/playwright";
+    const manifest = { hashes: {}, mcpEntryOwners: { [key]: entryRecord(prior) } };
+    writeFileSync(CONFIG, JSON.stringify({ mcpServers: { playwright: prior }, projects }));
+    await sync([playwright], manifest);
+    const written = readConfig().playwright as Record<string, unknown>;
+    expect(written).not.toEqual(prior);
+    expect.soft(manifest.mcpEntryOwners[key]).toBe(entryRecord(written));
+    const ctx = createTestContext({
+      agents: [makeMcpAgentDef("kiro")],
+      sources: [],
+      mcpServers: [playwright],
+      catalogVersion: "0",
+    });
+    ctx.manifest = manifest;
+    await removeMcpServer("playwright", ctx);
+    expect(readConfig()).not.toHaveProperty("playwright");
+    expect(JSON.parse(readFileSync(CONFIG, "utf8")).projects).toEqual(projects);
   });
 });
 

@@ -160,10 +160,15 @@ export type CodexHeaderReceipts = Record<string, Record<string, string>>;
  *  Each format (JSON map, YAML extensions, TOML, desktop array) gets its own adapter. */
 export interface McpFormatAdapter {
   /** Read deployed server entries keyed by name. */
-  readEntries(configPath: string, mcpKey: string): Record<string, Record<string, unknown>>;
+  readEntries(configPath: string, mcpKey: string, strict?: boolean): Record<string, Record<string, unknown>>;
 
-  /** Write the full entries record back to the config file. */
-  writeEntries(configPath: string, entries: Record<string, Record<string, unknown>>, mcpKey: string): void;
+  /** JSON writes merge just the requested entries and check their earlier values under the lock. */
+  writeEntries(
+    configPath: string,
+    entries: Record<string, Record<string, unknown>>,
+    mcpKey: string,
+    before?: ReadonlyMap<string, Record<string, unknown> | undefined>,
+  ): void;
   writeChanges?(
     configPath: string,
     mcpKey: string,
@@ -191,8 +196,13 @@ export interface McpFormatAdapter {
   /** Extract deployed servers as McpServer[] for discovery. */
   discoverServers(configPath: string, mcpKey: string): McpServer[];
 
-  /** Remove a single server from the config file. Returns true if found. */
-  removeServer(configPath: string, serverName: string, mcpKey: string): boolean;
+  /** Delete only when the caller approves the entry read under the writer lock. */
+  removeServer(
+    configPath: string,
+    serverName: string,
+    mcpKey: string,
+    mayRemove: (entry: Record<string, unknown>) => boolean,
+  ): boolean;
 }
 
 export interface McpJsonConfig {

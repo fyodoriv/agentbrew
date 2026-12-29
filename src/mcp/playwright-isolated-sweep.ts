@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { logSkipped } from "../core/logger.js";
 import { AGENT_DEFINITIONS, type AgentConfig } from "../types.js";
 import { expandHome } from "../utils.js";
-import { entryGate, type SweepGate } from "./catalog-pin-sweep.js";
+import { type EntryGate, entryGate, type SweepGate } from "./catalog-pin-sweep.js";
 import { readMcpJsonStrict, reportMcpConfigReadFailure, writeMcpJson } from "./mcp.js";
 
 /**
@@ -86,7 +86,7 @@ function isPlaywrightMcpEntry(entry: unknown): entry is { command: string; args:
 interface PlaywrightSlice {
   basePath: string;
   name: string;
-  nested: boolean;
+  project?: string;
   entry: Record<string, unknown>;
 }
 
@@ -106,7 +106,6 @@ function collectTopLevelSlices(config: Record<string, unknown>, mcpKey: string, 
       slices.push({
         basePath: `${mcpKey}.${serverName}`,
         name: serverName,
-        nested: false,
         entry: entry as Record<string, unknown>,
       });
     }
@@ -126,7 +125,7 @@ function collectProjectSlices(config: Record<string, unknown>, mcpKey: string, s
         slices.push({
           basePath: `projects.${projectPath}.${mcpKey}.${serverName}`,
           name: serverName,
-          nested: true,
+          project: projectPath,
           entry: entry as Record<string, unknown>,
         });
       }
@@ -145,7 +144,7 @@ export function sweepOneJsonConfigForPlaywrightIsolated(
   path: string,
   mcpKey: string,
   dryRun: boolean,
-  gate: (name: string, entry: unknown, nested: boolean) => boolean = () => true,
+  gate: EntryGate = () => true,
 ): { fixedCount: number; findings: PlaywrightIsolatedFinding[] } {
   if (!existsSync(path)) return { fixedCount: 0, findings: [] };
   let config: Record<string, unknown>;
@@ -156,7 +155,7 @@ export function sweepOneJsonConfigForPlaywrightIsolated(
     return { fixedCount: 0, findings: [] };
   }
   const slices = collectPlaywrightSlices(config, mcpKey).filter(
-    ({ name, entry, nested }) => !hasIsolatedFlag(entry.args as string[]) && gate(name, entry, nested),
+    ({ name, entry, project }) => !hasIsolatedFlag(entry.args as string[]) && gate(name, entry, project),
   );
   const findings: PlaywrightIsolatedFinding[] = slices.map(({ basePath }) => ({ path: basePath }));
   if (findings.length === 0 || dryRun) return { fixedCount: 0, findings };
@@ -164,6 +163,7 @@ export function sweepOneJsonConfigForPlaywrightIsolated(
   for (const { entry } of slices) entry.args = [...(entry.args as string[]), "--isolated"];
   try {
     writeMcpJson(path, config);
+    gate.written?.();
     return { fixedCount: findings.length, findings };
   } catch (e) {
     logSkipped("mcp/playwright-isolated-sweep/write", e);

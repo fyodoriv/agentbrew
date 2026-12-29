@@ -107,7 +107,36 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       agents.yaml
                                                                       `mcpPermissionsConfig` also writes permissions.allow
                                                                       for Claude Code. Pruning uses managedMcpServers
-                                                                      from the manifest to preserve untracked grants.
+                                                                      from the previous manifest to preserve untracked grants.
+                                                                      Quarantine alone permits a wrapper check but does
+                                                                      not put a server on the managed list.
+                                                                      An entry hash alone cannot authorize grant removal.
+                                                                      Removal checks the server and wrapper grants separately.
+                                                                      Sync checks permissions after wrapper cleanup. It treats
+                                                                      the wrapper grant as managed with its bare server name.
+                                                                      Sync and removal lock the permissions file before reading
+                                                                      the allow list and hold the lock through the write.
+                                                                      Remove, sync prune and handover use mayRemoveMcpEntry
+                                                                      in mcp-ownership.ts under the JSON, TOML or Goose YAML
+                                                                      writer lock. The current entry must match its saved hash
+                                                                      or, without a hash, the complete expected entry.
+                                                                      Removal uses lazyCatalogLaunches just like sync.
+                                                                      Old launch receipts can authorize updates only.
+                                                                      JSON writes merge changed entries under the lock.
+                                                                      Each app records the hash of the entry it wrote.
+                                                                      Placeholder, CA, GitHub launcher and memory repairs
+                                                                      update that hash after a successful write. Removal
+                                                                      checks a recorded native entry if its file still
+                                                                      exists, even if detection or mcpm availability
+                                                                      changed. Explicit app exclusions still apply.
+                                                                      Cleanup removes obsolete wrappers before CA repair.
+                                                                      A project using a wrapper keeps its existing grant.
+                                                                      Project paths have separate scopes. A project warning
+                                                                      leaves a top-level record alone. A refused write keeps
+                                                                      the previous hash. Wrapper checks include the settings
+                                                                      of blocked and quarantined servers.
+                                                                      Sync, removal and handover leave other clients alone.
+                                                                      The definition stays in mcpm. Run `mcpm uninstall <name>` when no app uses it.
                                                                       Post-sync endpoint and mcpm cleanup also use
                                                                       managedMcpServers and honor `--no-prune`.
 Agentfile rules                  →  agentfile-apply.ts           →  Merge and cleanup use the same whole-rule check in
@@ -243,7 +272,8 @@ changes only the lines of one key, and keeps the other bytes. `init` and
 sweep and the playwright `--isolated` sweep use the MCP ownership record, so
 they leave a person's own entries. Lint and drift use the same check before
 reporting either repair. They report an entry when its saved record matches
-or its launch matches the one in state. Only the launch can match for a project entry.
+or its launch matches the one in state. Project entries belong to the person.
+Both sweeps skip them.
 
 Run `npm run dev -- lint` after editing it to validate syntax and catalog shorthands. Use `agentbrew sync --dry-run --agentfile ./Agentfile.yaml` to preview state/skill changes without mutating `state.yaml`, then run `agentbrew sync --agentfile ./Agentfile.yaml` when you intentionally want those repo-local tools deployed. Use [`docs/agent-guide-baseline.md`](agent-guide-baseline.md) when refreshing agent-tool repo guides so Agentfile lifecycle, source ownership, task policy, and verification stay structurally aligned without copy/paste drift.
 

@@ -307,8 +307,12 @@ export function refuseLockDrift(sources: Source[]): boolean {
   if (violations.length === 0) return false;
   console.error(chalk.red("\n✗ Sync stopped: these items no longer match agentbrew.lock"));
   for (const v of violations) {
+    const current =
+      v.source.startsWith("plugin ") && !/^[a-f0-9]{40,64}$/.test(v.currentSha)
+        ? v.currentSha
+        : v.currentSha.slice(0, 8);
     console.error(
-      `  ${ICON_ERROR} ${redactUrlCredentials(v.source)} — locked ${v.lockedSha.slice(0, 8)}, now ${v.currentSha.slice(0, 8)}`,
+      `  ${ICON_ERROR} ${redactUrlCredentials(v.source)} — locked ${v.lockedSha.slice(0, 8)}, now ${current}`,
     );
   }
   for (const source of sources) {

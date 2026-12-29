@@ -312,9 +312,8 @@ async function runSyncCommand(options: SyncCommandOptions): Promise<boolean> {
     if (!readUpdateSkillRequests(options)) return false;
     const { readLock } = await import("./lock.js");
     readLock();
-  } else if (!options.rollback && (await refuseSyncOnLockDrift())) {
-    return false;
   }
+  if (!options.rollback && (await refuseSyncOnLockDrift(options))) return false;
   const compact = !options.verbose && !options.dryRun;
   const available = buildSyncModules({
     dryRun: options.dryRun,
@@ -483,7 +482,12 @@ async function warnMissingSkillsAfterPull(applied: AppliedAgentfile, options: Sy
 }
 
 /** Fail closed when a locked source or plugin drifted (issue #208, S1/S2). */
-async function refuseSyncOnLockDrift(): Promise<boolean> {
+async function refuseSyncOnLockDrift(options: SyncCommandOptions): Promise<boolean> {
+  if (!options.dryRun) {
+    const { recoverPluginsForSync } = await import("./plugins/store.js");
+    recoverPluginsForSync();
+  }
+  if (options.pull) return false;
   const { loadState } = await import("./state.js");
   const state = loadState();
   if (!state) return false;

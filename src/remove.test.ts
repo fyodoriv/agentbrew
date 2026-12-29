@@ -22,6 +22,7 @@ vi.mock("./state.js", () => {
 });
 
 vi.mock("./sync/mcp-sync.js", () => ({
+  previewMcpRemoval: vi.fn(),
   removeMcpServer: vi.fn(),
 }));
 
@@ -76,7 +77,7 @@ import { remove } from "./remove.js";
 import { setSetting } from "./settings.js";
 import { loadState, saveState } from "./state.js";
 import { userOverridesBuiltin } from "./sync/builtin-commands.js";
-import { removeMcpServer } from "./sync/mcp-sync.js";
+import { previewMcpRemoval, removeMcpServer } from "./sync/mcp-sync.js";
 
 import type { AgentBrewState } from "./types.js";
 
@@ -376,19 +377,12 @@ describe("remove", () => {
     expect(vi.mocked(setSetting)).not.toHaveBeenCalled();
   });
 
-  it("shows dry-run output with agent count for MCP servers", async () => {
-    mockLoadState.mockReturnValue(
-      makeState({
-        agents: [
-          { name: "claude-code", detected: true, mcpConfig: "/tmp/mcp.json" },
-          { name: "amp", detected: true, mcpConfig: "/tmp/amp.json" },
-        ] as AgentBrewState["agents"],
-      }),
-    );
+  it("previews ownership in each app for MCP servers", async () => {
+    mockLoadState.mockReturnValue(makeState());
     mockGetConfigServers.mockReturnValue([{ name: "my-server", command: "npx", args: [], env: {}, source: "user" }]);
     await remove("my-server", { dryRun: true });
-    const allOutput = vi.mocked(console.log).mock.calls.flat().join(" ");
-    expect(allOutput).toContain("2 agent config(s)");
+    expect(previewMcpRemoval).toHaveBeenCalledWith("my-server");
+    expect(mockRemoveMcpServer).not.toHaveBeenCalled();
   });
 
   // ── Catalog rule auto-detect (rules-remove-subcommand) ─────────────────────

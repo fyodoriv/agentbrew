@@ -651,6 +651,7 @@ GH_ERR="$(mktemp "${TMPDIR:-/tmp}/ci-watch-stderr.XXXXXX")" || { echo "ci-watch-
 # Only advertise a run of this origin. Keep concurrent watches independent.
 watch_dir=""
 watch_file=""
+registered=0
 clear_watch() {
   if [ -n "$watch_file" ]; then
     rm -f "$watch_file"
@@ -911,6 +912,11 @@ while :; do
        [[ "$run_status" =~ ^(requested|waiting|pending|queued|in_progress)$ ]]; then
       if [ -z "$watch_file" ]; then
         watch_file="$(mktemp "$watch_dir/agentbrew-ci-$run_head-$$.XXXXXX" 2>/dev/null)" || watch_file=""
+        # The Stop hook reads that file, so a chat may end its turn from here.
+        if [ -n "$watch_file" ] && [ "$registered" = 0 ]; then
+          registered=1
+          echo "Watch registered for ${run_head:0:12}."
+        fi
       fi
     else
       clear_watch

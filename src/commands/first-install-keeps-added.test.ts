@@ -98,6 +98,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("import with one config that cannot be read", () => {
+  it("syncs the others and exits with 1", async () => {
+    const broken = join(homedir(), ".claude.json");
+    writeFileSync(broken, "{");
+
+    await agentbrew("import");
+
+    expect(agentServers()["found-server"]).toBeDefined();
+    expect(process.exitCode).toBe(1);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("not read"));
+    expect(readFileSync(broken, "utf8")).toBe("{");
+    rmSync(broken);
+  });
+});
+
 describe("the first install keeps the servers a person added before", () => {
   it("keeps a server from `mcp add`, with its env", async () => {
     await agentbrew("mcp", "add", "added-server", "--command", "node", "--args", "server.js", "--env", "MODE=own");

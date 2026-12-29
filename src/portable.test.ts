@@ -186,6 +186,25 @@ describe("parseBundle", () => {
     expect(bundle.sources).toEqual([]);
   });
 
+  it("names the line of a JSON error and does not quote the file", () => {
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockReturnValue('{\n  "version": "1",\n  "token": secret-value\n}');
+
+    expect(() => parseBundle("export.json")).toThrow(/not valid JSON at line 3, column \d+/);
+    expect(() => parseBundle("export.json")).not.toThrow(/secret-value/);
+  });
+
+  it("shows the read error for a folder with a .json name", () => {
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockImplementation(() => {
+      throw new Error("EISDIR: illegal operation on a directory, read");
+    });
+
+    expect(() => parseBundle("x.json")).toThrow("EISDIR");
+    expect(() => parseBundle("x.json")).not.toThrow("not valid JSON");
+    mockReadFileSync.mockReset();
+  });
+
   it("parses valid JSON bundle", () => {
     mockExistsSync.mockReturnValue(true);
     const jsonContent = JSON.stringify({ version: "1", exportedAt: "2025-01-01", mcpServers: [], sources: [] });

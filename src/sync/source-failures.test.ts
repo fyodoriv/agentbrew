@@ -52,6 +52,38 @@ it("reports a missing source once per path in each invocation", () => {
   }
 });
 
+it("warns once when two runs of one invocation meet the same gone source", async () => {
+  const { source } = fixture();
+  const gone = join(source, "gone-source");
+  const state = loadState();
+  if (!state) throw new Error("Missing fixture state");
+  state.agentSourceDirs?.push({ label: "gone", path: gone });
+  saveState(state);
+  const spies = (["log", "warn", "error"] as const).map((name) => vi.spyOn(console, name).mockImplementation(() => {}));
+  try {
+    await withSourceWarnings(async () => {
+      await syncAgentDefs();
+      await syncAgentDefs();
+    });
+    const lines = spies.flatMap((spy) => spy.mock.calls.map((call) => call.join(" ")));
+    expect(lines.filter((line) => line.includes(gone) && line.includes("is gone"))).toHaveLength(1);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+});
+
+it("calls a Markdown source a file, not a folder", async () => {
+  const { source } = fixture();
+  const file = join(source, "review.md");
+  const state = loadState();
+  if (!state) throw new Error("Missing fixture state");
+  state.agentSourceDirs = [{ label: "fixture", path: file }];
+  saveState(state);
+
+  const error = await syncAgentDefs({ quiet: true }).catch(String);
+  expect(error).toMatch(/agent source file .*review\.md/);
+});
+
 it("#3202 keeps deployed agents when a source folder cannot be listed", async () => {
   const { source } = fixture();
   await syncAgentDefs({ quiet: true });

@@ -11,6 +11,7 @@ import { loadManifest, removeFromManifest, saveManifest } from "./manifest.js";
 import { COMMANDS_DIR, INSTALLED_SKILLS_DIR } from "./paths.js";
 import { loadState, saveState } from "./state.js";
 import { formatSuggestion } from "./suggest.js";
+import { isUnchangedOwnedCommand } from "./sync/command-source-files.js";
 import { AGENT_DEFINITIONS } from "./types.js";
 import { ICON_SUCCESS } from "./ui/output.js";
 import { expandHome } from "./utils.js";
@@ -29,6 +30,8 @@ interface CleanResult {
   sourceRemoved: boolean;
   /** Folders with the skill's name that agentbrew did not make. */
   keptFolders?: string[];
+  /** Command files with this name that are not an unchanged copy from agentbrew. */
+  keptFiles?: string[];
   /** A built-in skill that `skillsOff:` now keeps off. */
   turnedOff?: boolean;
 }
@@ -93,8 +96,13 @@ function reportKeptFolder(path: string): void {
 }
 
 /** Remove a command .md file from all agent command directories. */
-function cleanCommandFromAgents(name: string, dryRun: boolean, manifest: ReturnType<typeof loadManifest>): number {
+function cleanCommandFromAgents(
+  name: string,
+  dryRun: boolean,
+  manifest: ReturnType<typeof loadManifest>,
+): { removed: number; kept: string[] } {
   let removed = 0;
+  const kept: string[] = [];
   const fileName = name.endsWith(".md") ? name : `${name}.md`;
 
   for (const agent of AGENT_DEFINITIONS) {
@@ -103,6 +111,10 @@ function cleanCommandFromAgents(name: string, dryRun: boolean, manifest: ReturnT
     const commandPath = join(commandsDir, fileName);
 
     if (!existsSync(commandPath)) continue;
+    if (!isUnchangedOwnedCommand(commandPath, manifest)) {
+      kept.push(commandPath);
+      continue;
+    }
 
     try {
       if (!dryRun) {
@@ -116,7 +128,7 @@ function cleanCommandFromAgents(name: string, dryRun: boolean, manifest: ReturnT
     }
   }
 
-  return removed;
+  return { removed, kept };
 }
 
 /**
@@ -272,6 +284,12 @@ function cleanSkill(name: string, dryRun: boolean, result: CleanResult): void {
   result.turnedOff = turnedOff;
 }
 
+/** Why `clean` leaves this command file. */
+function keptReason(path: string, manifest: ReturnType<typeof loadManifest>): string {
+  if (lstatSync(path).isSymbolicLink()) return "It is a link";
+  return manifest.hashes[path] ? "It differs from what agentbrew wrote" : "agentbrew has no record of writing it";
+}
+
 /** Remove a command from all agents and print result. */
 function cleanCommand(
   name: string,
@@ -279,7 +297,11 @@ function cleanCommand(
   manifest: ReturnType<typeof loadManifest>,
   result: CleanResult,
 ): void {
-  const agentCount = cleanCommandFromAgents(name, dryRun, manifest);
+  const { removed: agentCount, kept } = cleanCommandFromAgents(name, dryRun, manifest);
+  result.keptFiles = kept;
+  for (const path of kept) {
+    console.log(`  ! Kept your file ${path}. ${keptReason(path, manifest)}. Delete it yourself if you want it gone.`);
+  }
   const sourceRemoved = cleanCommandSource(name, dryRun, manifest);
 
   if (agentCount > 0 || sourceRemoved) {
@@ -326,7 +348,8 @@ function printCleanSummary(result: CleanResult, dryRun: boolean): void {
     const verb = dryRun ? "Would remove" : "Done.";
     console.log(chalk.bold(`\n${verb}`), `${total} item(s) cleaned.\n`);
   } else {
-    const nothing = result.keptFolders?.length ? "Nothing was removed." : "Nothing found to clean.";
+    const kept = (result.keptFolders?.length ?? 0) + (result.keptFiles?.length ?? 0);
+    const nothing = kept > 0 ? "Nothing was removed." : "Nothing found to clean.";
     console.log(chalk.dim(`\n  ${nothing}\n`));
   }
 }

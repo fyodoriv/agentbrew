@@ -102,6 +102,8 @@ function readContext(run: Runner, cwdIn: string): RepoContext | string {
   const branch = run("git", ["branch", "--show-current"], cwd).stdout;
   if (!branch) return "Detached HEAD. Create a branch first: git switch -c fix/<short-name>";
   const login = run("gh", ["api", "user", "--jq", ".login"], cwd);
+  if (login.status !== 0 && login.stderr === "spawnSync gh ENOENT")
+    return "GitHub CLI (gh) is missing. Install it from https://cli.github.com/ and run: gh auth login";
   if (login.status !== 0 || !login.stdout) return "GitHub CLI is not signed in. Run: gh auth login";
   const remotes = readRemotes(run, cwd);
   const upstream = resolveUpstream(run, cwd, remotes);

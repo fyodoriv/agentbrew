@@ -176,11 +176,32 @@ async function recommendedInstallFailed(): Promise<boolean> {
   return failed;
 }
 
+type InitSummaryOptions = { skipInstall?: boolean; skipSync?: boolean; installFailed?: boolean; syncFailed?: boolean };
+
+/** Name the next commands, or say that the setup is done. */
+function printInitNextSteps(options: InitSummaryOptions = {}): void {
+  const { skipInstall = false, skipSync = false } = options;
+  if (skipInstall || skipSync) {
+    console.log(chalk.bold("\n── Next steps ──────────────────────────────\n"));
+    if (skipInstall) {
+      console.log(`  ${chalk.cyan("agentbrew install --recommended")}   Install curated skills + MCP servers`);
+      console.log(`  ${chalk.cyan("agentbrew sync")}                    Install the skills your Agentfiles list`);
+    }
+    if (skipSync && !skipInstall) {
+      console.log(`  ${chalk.cyan("agentbrew sync")}                    Deploy everything to all agents`);
+    }
+    console.log(`  ${chalk.cyan("agentbrew catalog")}                 Browse the full catalog`);
+    console.log(`  ${chalk.cyan("agentbrew status")}                  See what's configured`);
+  } else if (options.installFailed || options.syncFailed) {
+    const next = options.installFailed ? "agentbrew install --recommended" : "agentbrew sync";
+    console.log(chalk.bold(`\n  Setup is not complete. Fix the error above, then run \`${next}\`.\n`));
+  } else {
+    console.log(chalk.bold("\n  Done! Run `agentbrew status` to see what's configured.\n"));
+  }
+}
+
 /** Print post-init summary with discovered/installed counts. */
-function printInitSummary(
-  result: InitResult,
-  options?: { skipInstall?: boolean; skipSync?: boolean; installFailed?: boolean; syncFailed?: boolean },
-): void {
+function printInitSummary(result: InitResult, options?: InitSummaryOptions): void {
   const skipInstall = options?.skipInstall ?? false;
   const skipSync = options?.skipSync ?? false;
   console.log(chalk.bold("\n── Summary ─────────────────────────────────\n"));
@@ -205,20 +226,7 @@ function printInitSummary(
   });
   if (written) console.log(`  ${ICON_SUCCESS} Global Agentfile written to ${written}`);
 
-  if (skipInstall || skipSync) {
-    console.log(chalk.bold("\n── Next steps ──────────────────────────────\n"));
-    if (skipInstall) {
-      console.log(`  ${chalk.cyan("agentbrew install --recommended")}   Install curated skills + MCP servers`);
-      console.log(`  ${chalk.cyan("agentbrew sync")}                    Install the skills your Agentfiles list`);
-    }
-    if (skipSync && !skipInstall) {
-      console.log(`  ${chalk.cyan("agentbrew sync")}                    Deploy everything to all agents`);
-    }
-    console.log(`  ${chalk.cyan("agentbrew catalog")}                 Browse the full catalog`);
-    console.log(`  ${chalk.cyan("agentbrew status")}                  See what's configured`);
-  } else {
-    console.log(chalk.bold("\n  Done! Run `agentbrew status` to see what's configured.\n"));
-  }
+  printInitNextSteps(options);
 }
 
 async function postInit(result: InitResult, options?: { skipInstall?: boolean; skipSync?: boolean }): Promise<void> {

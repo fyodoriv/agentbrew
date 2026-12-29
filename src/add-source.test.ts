@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("node:fs", () => ({
-  copyFileSync: vi.fn(),
   existsSync: vi.fn(),
   mkdirSync: vi.fn(),
   readFileSync: vi.fn(),
@@ -37,6 +36,13 @@ vi.mock("./utils.js", async (importOriginal) => ({
   expandHome: vi.fn((path: string) => path.replace(/^~/, "/tmp/test-home")),
 }));
 
+vi.mock("./manifest.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./manifest.js")>()),
+  loadManifest: vi.fn(() => ({ hashes: {} })),
+  saveManifest: vi.fn(),
+  writeIfChanged: vi.fn(() => true),
+}));
+
 vi.mock("./lock.js", () => ({
   lockSource: vi.fn(() => undefined),
   readLock: vi.fn(() => ({ locked: [] })),
@@ -47,8 +53,9 @@ vi.mock("./skills/skill-versions.js", () => ({
 }));
 
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { getSourceCachePath, indexSource } from "./catalog/index-source.js";
+import { saveManifest, writeIfChanged } from "./manifest.js";
 import { loadState, saveState } from "./state.js";
 import { addMcpServer } from "./sync/mcp-sync.js";
 import { loadSharedRules, saveSharedRules } from "./sync/rules-sync.js";
@@ -64,7 +71,6 @@ const mockLoadState = vi.mocked(loadState);
 const mockSaveState = vi.mocked(saveState);
 const mockReadFileSync = vi.mocked(readFileSync);
 const mockReaddirSync = vi.mocked(readdirSync);
-const mockCopyFileSync = vi.mocked(copyFileSync);
 const mockMkdirSync = vi.mocked(mkdirSync);
 const mockAddMcpServer = vi.mocked(addMcpServer);
 const mockLoadSharedRules = vi.mocked(loadSharedRules);
@@ -749,7 +755,7 @@ describe("addSource", () => {
 
       expect(await addSource("/local/tools", { command: "demo" })).toBe(false);
       expect.soft(lockSource).not.toHaveBeenCalled();
-      expect(mockCopyFileSync).not.toHaveBeenCalled();
+      expect(writeIfChanged).not.toHaveBeenCalled();
     });
 
     beforeEach(() => {
@@ -765,16 +771,31 @@ describe("addSource", () => {
     });
 
     it("copies command file to target directory", async () => {
-      mockExistsSync.mockReturnValue(true);
+      // Everything is there but the target command.
+      mockExistsSync.mockImplementation((path) => !String(path).startsWith("/tmp/test-home"));
       mockMkdirSync.mockReturnValue(undefined as never);
-      mockCopyFileSync.mockReturnValue(undefined);
+      mockReadFileSync.mockReturnValue("# from the source");
       await addSource("user/repo", { command: "my-command" });
       expect(mockMkdirSync).toHaveBeenCalledWith(expect.stringContaining("commands"), { recursive: true });
-      expect(mockCopyFileSync).toHaveBeenCalledWith(
-        expect.stringContaining("my-command.md"),
-        expect.stringContaining("my-command.md"),
-      );
+      expect(writeIfChanged).toHaveBeenCalledWith(expect.stringContaining("my-command.md"), "# from the source");
+      expect(saveManifest).toHaveBeenCalled();
       expect(console.log).toHaveBeenCalledWith(expect.stringContaining("copied to commands/"));
+    });
+
+    it("keeps a command file with the same name that a person wrote", async () => {
+      mockExistsSync.mockReturnValue(true);
+      mockReadFileSync.mockImplementation(((path: string) => {
+        if (!path.endsWith("my-command.md")) return "{}";
+        return path.startsWith("/cache/") ? "# from the source" : "# written by hand";
+      }) as never);
+
+      await addSource("user/repo", { command: "my-command" });
+
+      expect(writeIfChanged).not.toHaveBeenCalled();
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Kept your command"));
+      expect(process.exitCode).toBe(1);
+      process.exitCode = 0;
+      mockReadFileSync.mockReset();
     });
   });
 });

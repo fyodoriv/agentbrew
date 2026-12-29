@@ -262,7 +262,7 @@ describe("installCliTool", () => {
     existsSpy.mockImplementation((path) => {
       const stringPath = String(path);
       if (stringPath.includes("cli-commands/fake-tool")) return true;
-      if (stringPath.endsWith("fake-cmd.md")) return true;
+      if (stringPath.includes("cli-commands") && stringPath.endsWith("fake-cmd.md")) return true;
       return false;
     });
     await install("fake-tool");
@@ -284,7 +284,7 @@ describe("installCliTool", () => {
     existsSpy.mockImplementation((path) => {
       const stringPath = String(path);
       if (stringPath.includes("cli-commands/fake-tool")) return true;
-      if (stringPath.endsWith("already.md")) return true;
+      if (stringPath.includes("cli-commands") && stringPath.endsWith("already.md")) return true;
       return false;
     });
     await install("fake-tool");
@@ -405,7 +405,7 @@ describe("installCliTool", () => {
       const stringPath = String(path);
       if (stringPath === sourceModeDir) return false;
       if (stringPath === bundledModeDir) return true;
-      if (stringPath.endsWith("fake-cmd.md")) return true;
+      if (stringPath.includes("cli-commands") && stringPath.endsWith("fake-cmd.md")) return true;
       return false;
     });
     await install("fake-tool");

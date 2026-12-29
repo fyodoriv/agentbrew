@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
 import chalk from "chalk";
 import { getStateSources } from "./agentfile.js";
@@ -9,6 +9,7 @@ import {
   AGENTBREW_ONLY_AGENTS_RATIONALE,
   buildSkillsCliAgentArgs,
 } from "./core/agent-name-map.js";
+import { cliError } from "./core/cli-error.js";
 import { logSkipped } from "./core/logger.js";
 import { redactUrlCredentials } from "./core/redact-url.js";
 import { isOwnTestFixture } from "./core/repo-root.js";
@@ -17,6 +18,7 @@ import { lockSource, readLock } from "./lock.js";
 import { COMMANDS_DIR } from "./paths.js";
 import { recordSourceSha } from "./skills/skill-versions.js";
 import { requireState, saveState } from "./state.js";
+import { writeOwnedCommand } from "./sync/command-source-files.js";
 import { addMcpServer } from "./sync/mcp-sync.js";
 import { loadSharedRules, saveSharedRules } from "./sync/rules-sync.js";
 import type { AgentBrewState, SkillSourceDir, Source, SourceItem } from "./types.js";
@@ -707,7 +709,14 @@ function installCommandFromSource(cachePath: string, commandName: string): void 
   mkdirSync(targetDir, { recursive: true });
   const targetFile = join(targetDir, `${commandName}.md`);
 
-  copyFileSync(commandFile, targetFile);
+  if (!writeOwnedCommand(targetFile, readFileSync(commandFile, "utf-8"))) {
+    cliError(
+      `${commandName}.md already exists. Kept your command: ${targetFile}. ` +
+        "To replace it, move that file aside and retry.",
+    );
+    return;
+  }
+
   console.log(`  ${ICON_SUCCESS} Command '${commandName}' — copied to commands/`);
   console.log(chalk.dim("  Run `agentbrew sync --only commands` to deploy to all agents."));
 }

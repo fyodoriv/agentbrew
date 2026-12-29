@@ -1,6 +1,6 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import TOML from "@iarna/toml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -110,6 +110,18 @@ describe("syncModels with settings it cannot parse", () => {
       "Invalid JSON in ~/.claude/settings.json, line 1.",
     );
     expect(readFileSync(path, "utf-8")).toBe("{");
+  });
+
+  it("fails when it cannot write the settings", async () => {
+    const path = writeClaudeSettings({ model: "claude-opus-4-8" });
+    chmodSync(dirname(path), 0o500);
+    vi.mocked(loadState).mockReturnValue(stateWith({ agents: [agent("claude-code")] }));
+
+    try {
+      await expect(syncModels({ quiet: true })).rejects.toThrow("claude-code: could not update its settings");
+    } finally {
+      chmodSync(dirname(path), 0o700);
+    }
   });
 
   it("only warns for an empty file", async () => {

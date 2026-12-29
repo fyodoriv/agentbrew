@@ -84,6 +84,15 @@ describe("HEAL_ACTIONS", () => {
     });
   });
 
+  it("says to install GitHub CLI when gh is missing", async () => {
+    vi.mocked(execFileSync).mockImplementation(() => {
+      throw Object.assign(new Error("spawnSync gh ENOENT"), { code: "ENOENT" });
+    });
+    const healed = await HEAL_ACTIONS.get("auth")?.(result({ error: "401 Unauthorized" }));
+
+    expect(healed?.followupTask).toContain("Install GitHub CLI (gh) from https://cli.github.com/");
+  });
+
   it("runs MCP sync for launcher/protocol repair", async () => {
     const action = HEAL_ACTIONS.get("sync");
     await action?.(result({ status: "launch_failed", error: "missing binary" }));

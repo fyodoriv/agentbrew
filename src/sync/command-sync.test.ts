@@ -16,6 +16,10 @@ vi.mock("../lock.js", async (importOriginal) => ({
   readLock: () => ({ locked: [] }),
 }));
 
+vi.mock("../core/codex-config-lock.js", () => ({
+  withConfigLock: vi.fn((_path: string, update: () => unknown) => update()),
+}));
+
 vi.mock("write-file-atomic", () => ({
   sync: vi.fn(),
 }));
@@ -62,6 +66,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "no
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { sync as writeFileSync } from "write-file-atomic";
+import { withConfigLock } from "../core/codex-config-lock.js";
 import { resolveTransform } from "../core/transforms.js";
 import { loadManifest, saveManifest, writeIfChanged } from "../manifest.js";
 import { loadState, saveState } from "../state.js";
@@ -769,6 +774,24 @@ describe("addCommand", () => {
     expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Command added"));
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("review.md already exists. Kept your command"));
     expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+  });
+
+  it("keeps the command that a second add wrote first", async () => {
+    let otherAddRan = false;
+    mockExistsSync.mockImplementation((path) => String(path).startsWith("/path/to/") || otherAddRan);
+    mockReadFileSync.mockImplementation((path) => (String(path).startsWith("/path/to/") ? "mine\n" : "theirs\n"));
+    mockWriteFileSync.mockClear();
+    // The other add finishes while this one waits for the lock.
+    vi.mocked(withConfigLock).mockImplementationOnce((_path, update) => {
+      otherAddRan = true;
+      return update();
+    });
+
+    await addCommand("/path/to/review.md");
+
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("review.md already exists. Kept your command"));
     process.exitCode = undefined;
   });
 

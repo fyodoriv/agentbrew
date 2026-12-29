@@ -68,10 +68,14 @@ async function rederiveAuth(result: ProbeResult): Promise<HealActionResult> {
     execFileSync("gh", args, { stdio: "pipe", timeout: 15_000 });
     return { healed: true, action: "gh-auth-token" };
   } catch (error) {
+    const login =
+      (error as NodeJS.ErrnoException).code === "ENOENT"
+        ? "Install GitHub CLI (gh) from https://cli.github.com/, run gh auth login"
+        : "Run gh auth login";
     return {
       healed: false,
       action: "gh-auth-token",
-      followupTask: "Run gh auth login, then agentbrew mcp probe github --deep",
+      followupTask: `${login}, then agentbrew mcp probe github --deep`,
       error: error instanceof Error ? error.message : String(error),
     };
   }

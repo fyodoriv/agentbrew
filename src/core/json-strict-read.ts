@@ -21,6 +21,13 @@ function position(text: string, offset: number): string {
   return `line ${line}, column ${column}`;
 }
 
+/** Where the first syntax error is; never the text there, which can hold a token. */
+export function jsonErrorPosition(text: string): string | undefined {
+  const errors: ParseError[] = [];
+  parse(text, errors, { allowTrailingComma: false, disallowComments: true });
+  return errors[0] ? position(text, errors[0].offset) : undefined;
+}
+
 /**
  * Parse a JSON config file for a write path. A missing or blank file is `{}`.
  * `allowComments` matches the lenient reader of the same file; trailing

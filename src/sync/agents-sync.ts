@@ -20,7 +20,7 @@ import { ICON_ERROR, ICON_SUCCESS } from "../ui/output.js";
 import { expandHome } from "../utils.js";
 import { agentNameClashes, warnNameClashes } from "./name-clashes.js";
 import { migrateLegacyShellPermissionMarkdown } from "./permission-patterns.js";
-import { isMissingTarget, readSource, reportSourceError } from "./source-read.js";
+import { isMissingTarget, readSource, reportSourceError, warnSourceGone } from "./source-read.js";
 
 interface AgentDefTarget {
   agentName: string;
@@ -88,7 +88,7 @@ export function collectAgentDefs(
 
   for (const source of sources) {
     const files = readSource(
-      `the agent source folder ${source.path}`,
+      `the agent source ${source.path.endsWith(".md") ? "file" : "folder"} ${source.path}`,
       () => {
         if (!statSync(source.path, { throwIfNoEntry: false })) {
           if (source.label !== "agentbrew") onGone?.(source.path);
@@ -179,7 +179,7 @@ function readAgentContent(agent: CollectedAgentDef, log: Logger): string | undef
     return migrateLegacyShellPermissionMarkdown(readFileSync(agent.sourcePath, "utf-8"));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-      log.warn(`Agent source ${agent.sourcePath} is gone. Skipping it.`);
+      warnSourceGone(agent.sourcePath, () => log.warn(`Agent source ${agent.sourcePath} is gone. Skipping it.`));
       return null;
     }
     logSkipped("sync/agents-sync/readFileSync", e);
@@ -369,7 +369,7 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
   const { agents: allAgents, bySource } = collectAgentDefs(
     sources,
     (error) => unreadable.push(error.message),
-    (path) => log.warn(`Agent source ${path} is gone. Skipping it.`),
+    (path) => warnSourceGone(path, () => log.warn(`Agent source ${path} is gone. Skipping it.`)),
     sourceNameSet,
   );
   warnNameClashes("agent", agentNameClashes(loadState()), quiet, log);

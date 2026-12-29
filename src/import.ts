@@ -41,7 +41,10 @@ function canReadConfig(
   } catch (error) {
     console.error(chalk.yellow(`${agentDef.name} config cannot be read: ${agentDef.mcpConfig}`));
     // Only ConfigError is safe to print: another parser message can quote the file.
-    const reason = error instanceof ConfigError ? error.message : "Fix the file, then retry.";
+    const reason =
+      error instanceof ConfigError
+        ? error.message.replaceAll(error.filePath, agentDef.mcpConfig ?? "the file")
+        : "Fix the file, then retry.";
     console.log(chalk.dim(`  ${reason}`));
     return false;
   }
@@ -150,13 +153,15 @@ function importAgentServers(
   agentDef: (typeof AGENT_DEFINITIONS)[number],
   state: AgentBrewState,
   existing: Set<string>,
-): { imported: number; skipped: number; total: number } | undefined {
+): { imported: number; skipped: number; total: number } | "unreadable" | undefined {
   if (!agentDef.mcpConfig) return undefined;
   const configPath = expandHome(agentDef.mcpConfig);
   if (!existsSync(configPath)) {
     console.log(chalk.dim(`  - ${agentDef.name} — no config found`));
     return undefined;
   }
+
+  if (!canReadConfig(agentDef, configPath)) return "unreadable";
 
   const discovered = readDiscoveredServers(agentDef, configPath);
   if (!state.mcpServers) state.mcpServers = [];
@@ -178,14 +183,15 @@ function importAgentServers(
   return { imported, skipped, total: discovered.length };
 }
 
-/** Import MCP servers from all detected agents. */
-export async function importAll(): Promise<void> {
+/** Import MCP servers from all detected agents, then sync what agentbrew could read. */
+export async function importAll(sync: () => Promise<unknown> = async () => {}): Promise<void> {
   const state = requireImportState();
   if (!state) return;
 
   const agentsWithConfig = AGENT_DEFINITIONS.filter((a) => a.mcpConfig);
   let totalImported = 0;
   let totalSkipped = 0;
+  let unreadable = 0;
 
   console.log(chalk.bold("\nImporting from all agents...\n"));
 
@@ -193,7 +199,9 @@ export async function importAll(): Promise<void> {
 
   for (const agentDef of agentsWithConfig) {
     const result = importAgentServers(agentDef, state, existing);
-    if (result) {
+    if (result === "unreadable") {
+      unreadable++;
+    } else if (result) {
       totalImported += result.imported;
       totalSkipped += result.skipped;
     }
@@ -201,11 +209,21 @@ export async function importAll(): Promise<void> {
 
   if (totalImported > 0) saveState(state);
 
+  // One config that agentbrew cannot read does not stop the sync of the others.
+  if (unreadable > 0) {
+    await sync();
+    console.log(chalk.bold(`\n${totalImported} imported, ${totalSkipped} skipped, ${unreadable} not read.`));
+    console.log(chalk.yellow("  Fix the files above, then run `agentbrew import` again.\n"));
+    process.exitCode = 1;
+    return;
+  }
+
   const summary =
     totalImported === 0 && totalSkipped > 0
       ? chalk.bold("\nAlready up to date.\n")
       : chalk.bold(`\n${totalImported} imported, ${totalSkipped} skipped.\n`);
   console.log(summary);
+  await sync();
 }
 
 /** Discover MCP servers in agent configs that are NOT in agentbrew state.

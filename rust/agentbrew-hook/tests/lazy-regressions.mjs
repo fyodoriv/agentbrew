@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -130,6 +130,7 @@ async function assertPromptStop(client, pid) {
   const server = Number(readFileSync(pid));
   const start = performance.now();
   await client.terminate();
+  assert(existsSync(join(dirname(pid), "child-term")), "the server child missed SIGTERM");
   assert(performance.now() - start < PROMPT_STOP_MS);
   assert.throws(() => process.kill(server, 0), { code: "ESRCH" });
 }

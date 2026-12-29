@@ -53,7 +53,7 @@ function isPlaceholder(value: string): boolean {
 /** Names of sensitive headers whose value is written out instead of a ${VAR} reference. */
 export function literalSensitiveHeaders(headers: Record<string, string>): string[] {
   return Object.entries(headers)
-    .filter(([name, value]) => /authorization|token|key|secret/i.test(name) && value !== "" && !isPlaceholder(value))
+    .filter(([name, value]) => HEADER_NAME.test(name) && value !== "" && !isPlaceholder(value))
     .map(([name]) => name);
 }
 
@@ -137,8 +137,12 @@ export function detectSecretsInServers(servers: McpServerLike[]): SecretFinding[
 }
 
 /** A name that marks the value beside it as a secret. */
-const SECRET_NAME =
-  /token|secret|passw(?:or)?d|pwd$|api[-_]?key|auth|credential|cookie|private[-_]?key|access[-_]?key|(?:^|[-_])(?:key|pat|sig)$/i;
+const COMMON_NAME =
+  /token|secret|passw(?:or)?d|pwd$|api[-_]?key|credential|cookie|private[-_]?key|access[-_]?key|(?:^|[-_])(?:key|pat|sig)$/i;
+const SECRET_NAME = new RegExp(`${COMMON_NAME.source}|auth`, "i");
+// Headers also accept "key" anywhere in the name, as in X-Key-Id.
+const HEADER_AUTH = /auth(?!or(?!i[sz]))/i;
+const HEADER_NAME = new RegExp(`${COMMON_NAME.source}|${HEADER_AUTH.source}|key`, "i");
 const HIDDEN = "***";
 
 /** A value that is only a `${NAME}` reference, with or without a scheme word. */
@@ -173,15 +177,15 @@ export function redactArgs(args: string[]): string[] {
 /** Names of a server's fields that hold a literal secret. Never the values. */
 export function literalSecretFields({ args = [], env = {}, headers = {}, url = "" }: McpServerLike): string[] {
   const shown = redactArgs(args);
-  const inRecord = (record: Record<string, string>, prefix: string): string[] =>
+  const inRecord = (record: Record<string, string>, prefix: string, sensitive: RegExp): string[] =>
     Object.entries(record)
       .filter(([, value]) => value !== "" && !isReference(value))
-      .filter(([name, value]) => SECRET_NAME.test(name) || redactValue(value) !== value)
+      .filter(([name, value]) => sensitive.test(name) || redactValue(value) !== value)
       .map(([name]) => `${prefix}${name}`);
   return [
     ...args.flatMap((arg, index) => (shown[index] === arg ? [] : [`args[${index}]`])),
-    ...inRecord(env, "env."),
-    ...inRecord(headers, "headers."),
+    ...inRecord(env, "env.", SECRET_NAME),
+    ...inRecord(headers, "headers.", HEADER_NAME),
     ...(redactValue(url) === url ? [] : ["url"]),
   ];
 }

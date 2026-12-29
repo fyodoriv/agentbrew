@@ -40,8 +40,15 @@ WebSearch                    Web search
 ## Add a Permission
 
 For MCP server permissions — let agentbrew handle it:
+
+For a catalog server, check its access scope before installing. For example,
+`agentbrew install filesystem` grants access to the user's home directory.
+
+For a custom remote server, replace the example name and URL with the
+approved server's details:
+
 ```bash
-agentbrew mcp add <server>   # permissions auto-added on sync
+agentbrew mcp add my-server --url https://example.com/mcp   # permissions auto-added on sync
 agentbrew sync
 ```
 

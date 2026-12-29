@@ -29,6 +29,10 @@ For the Linux gate, a new PR update or main push replaces the previous check for
 The full and changed-file lint commands include shipped skill scripts in
 `skill-plugins/*/*/scripts/`. Skill pages and eval data use their own checks.
 
+PR lint runs ShellCheck SC2251 on shell tests in `hooks/`, `scripts/` and
+`skill-plugins/`. A standalone `! grep` can fail without stopping Bash under
+`set -e`. Check the exit status explicitly so a later command cannot hide it.
+
 | Check | Hosted runner | Your machine |
 |---|---|---|
 | Full gate, `npm run verify` | Linux on pull requests, main pushes, nightly and manual runs. Hook fixtures run alongside the remaining steps, in their own job without the gate step cache, so every PR runs every hook `.test.sh` (`src/docs/ci-workflows.test.ts` pins this). Both jobs, `Linux verification` and `Linux hook fixtures`, must pass. macOS runs the full gate only in `macos-nightly.yml`, nightly and by hand | Optional: `bash scripts/local-gate.sh <pr>` posts the `local-gate` status. Iterate with `npm run verify:changed` |

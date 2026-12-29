@@ -386,6 +386,8 @@ If another gate runs a check, [set `deploy_only` in the machine hook overlay](do
 
 **Preview an install.** Add `--dry-run` to see what agentbrew would install without writing files or updating configuration. This also works for registered skills and MCP servers added with `install <name> -- <command>` or `@scope/package`.
 
+`agentbrew install user/repo --dry-run` shows which source would be added. Review the repo's `SKILL.md` files on GitHub to see its skills. Unknown install options such as `--list` and `--skill` stop the command before installation. Pass MCP server flags after `--`, as in `agentbrew install demo -- node server.js --quiet`.
+
 **Scopes.** `install` is global by default (applies to every agent). Use `--local` / `--project` to install into the current repo's `.agentbrew/skills/` — ideal for project-specific conventions or team-shared skills. Skills go to `.agentbrew/skills/`; MCP servers (including `install <name> -- <cmd>` and `@scope/pkg`) go to the project `Agentfile.yaml`. Rules, CLI tools, Claude Code plugins, skills found only in a registered source, source repos, `--from`, and `--recommended` have no project scope yet: with `--local` they exit 1 and install nothing.
 
 **A failed install saves nothing.** When a source cannot be added (a wrong name, no network, a folder that does not exist), `install` changes no file and exits 1. A relative folder such as `./local/skills` is saved as an absolute path, and `agentbrew remove ./local/skills` from the same folder finds it.
@@ -496,7 +498,7 @@ Drift-repair re-applies the default every 30 minutes, so a manually flipped mode
 
 **Work day.** `/work` lives in [careerbrew](https://github.com/fyodoriv/careerbrew), not in agentbrew (#610). Install careerbrew and run `agentbrew sync`: its Agentfile (`commands: [./commands]`) deploys careerbrew's `/work`. Add day steps with `careerbrew config set work_steps "/a, /b"`. An Agentfile `workSteps:` key is still accepted, but agentbrew ignores it, and the next sync removes old `workSteps` from `state.yaml`.
 
-**Agent exclusions.** List agent names in `excludeAgents` to skip sync for them. Remove the name, rename the Agentfile or delete it, then sync in that folder. If you delete the whole project folder, the next sync elsewhere releases its exclusions. Once the last exclusion ends, agentbrew restores the previous detection result. A custom `CODEX_HOME` receives skills even when the default Codex folder is absent, unless you exclude Codex. Older state files without an exclusion record cannot distinguish an excluded agent from an absent one.
+**Agent exclusions.** List agent names in `excludeAgents` to skip sync for them. Remove the name, rename the Agentfile or delete it, then sync in that folder. If you delete the whole project folder, the next sync elsewhere releases its exclusions. Running `agentbrew init` refreshes detection and keeps active exclusions. Once the last exclusion ends, agentbrew restores the latest detection result. A custom `CODEX_HOME` receives skills even when the default Codex folder is absent, unless you exclude Codex. Older state files without an exclusion record cannot distinguish an excluded agent from an absent one.
 
 **Merging overlays.** `agentbrew agentfile merge` builds one normalized Agentfile from multiple inputs. `skillsOff` entries merge by name. List-like fields (`mcp`, `skills`, `sources`, `commands`, `agents`, `hooks`, `excludeAgents`, `aiderReadSkills`, `workSteps`) merge in file order; duplicate MCP, hook, or `workSteps` entries (same step name) keep their original position but use the later definition. A hook is a duplicate when its `event`, `matcher`, and `agents:` list all match, so same-event hooks for different agents stay separate. A later file's hooks replace every earlier hook with the same key. Inside one file, hooks with the same key but different commands all stay, because agents run every hook that matches; an exact copy is dropped. `rules` are additive and path-based rules are expanded before writing the merged file. Scalar metadata fields (including `defaultModel` and `defaultEffort`) use the later file; `modelOverrides` merges per agent with the later file winning. `agentbrew agentfile merge-keys` prints the keys a merge keeps, one per line, so another checker can test its own copy. The merge drops `workCheckouts` and `workspaceRoots`. The keys are alone on stdout; the status banner goes to stderr. A script must check the exit code: an agentbrew without this command prints the banner on stdout and exits 1.
 
@@ -1291,6 +1293,8 @@ agentbrew plugin <subcommand>          Manage signed company plugins
 agentbrew hook install --shell         Install shell hook for project detection
 agentbrew hook uninstall --shell       Remove the shell hook lines agentbrew wrote
 agentbrew upgrade [--check]            Name the command that gets the newest release
+                                       Checks now, even if an automatic check failed.
+                                       Automatic checks wait 24 hours between attempts.
 agentbrew env {check|sanitize}         Review env vars that could leak across sessions
 agentbrew completions install [shell]  Install shell completions (bash, zsh, fish)
 agentbrew completions uninstall [shell] Remove the installed completion script

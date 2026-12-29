@@ -1,5 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { detectSecretsInServers, literalSecretFields, type McpServerLike, redactArgs } from "./secret-detector.js";
+import {
+  detectSecretsInServers,
+  literalSecretFields,
+  literalSensitiveHeaders,
+  type McpServerLike,
+  redactArgs,
+} from "./secret-detector.js";
+
+it("uses the same sensitive header names for both literal checks", () => {
+  const headers = { Cookie: "made-up-value", "X-Key-Id": "example", Authorization: "${AUTH}", Accept: "text/plain" };
+  expect(literalSensitiveHeaders(headers)).toEqual(["Cookie", "X-Key-Id"]);
+  expect(literalSecretFields({ name: "example", headers })).toEqual(["headers.Cookie", "headers.X-Key-Id"]);
+});
+
+it("distinguishes auth headers from X-Author without changing env checks", () => {
+  const clear = ["X-Author", "X-Author-Email", "X-Authority", "X-Co-Author"];
+  const auth = "X-Auth Authorization ServiceAuth MyAuth X-UserAuth AuthUser X.Auth Authorisation".split(" ");
+  const headers = Object.fromEntries([...clear, ...auth].map((name) => [name, "team"]));
+  expect(literalSensitiveHeaders(headers)).toEqual(auth);
+  expect(literalSecretFields({ name: "a", headers })).toEqual(auth.map((name) => `headers.${name}`));
+  expect(literalSecretFields({ name: "a", env: { AUTHOR: "team" } })).toEqual(["env.AUTHOR"]);
+});
 
 // All record/args edge cases ride through `detectSecretsInServers` so the
 // tests pin the public API surface that callers (src/lint.ts) actually use.
@@ -162,11 +183,13 @@ describe("detectSecretsInServers", () => {
         name: "test-server",
         env: { GITHUB_TOKEN: "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij" },
         args: ["--key", "sk-proj1234567890abcdefghij"],
+        url: `ghp_${"A".repeat(36)}`,
         headers: { Authorization: "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0" },
       },
     ];
     const findings = detectSecretsInServers(servers);
-    expect(findings).toHaveLength(3);
+    expect(findings).toHaveLength(4);
+    expect(findings).toContainEqual(expect.objectContaining({ location: "test-server", field: "url" }));
     const fields = findings.map((f) => f.field);
     expect(fields).toContain("env.GITHUB_TOKEN");
     expect(fields).toContain("args[1]");

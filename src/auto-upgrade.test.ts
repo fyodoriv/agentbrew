@@ -28,6 +28,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -49,9 +50,19 @@ describe("checkForAutoUpgrade", () => {
     expect(lines).toEqual([]);
   });
 
-  it("stays silent when GitHub cannot be reached", () => {
+  it("defers another lookup for a day after an expired cache and a timeout", () => {
+    const day = 24 * 60 * 60 * 1000;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    github("v3.0.0");
+    checkForAutoUpgrade(output, root);
+    vi.setSystemTime(Date.now() + day);
     github(undefined);
     checkForAutoUpgrade(output, root);
+    github("v3.1.5");
+    checkForAutoUpgrade(output, root);
     expect(lines).toEqual([]);
+    vi.setSystemTime(Date.now() + day);
+    checkForAutoUpgrade(output, root);
+    expect(lines[0]).toContain("3.0.0 → 3.1.5");
   });
 });

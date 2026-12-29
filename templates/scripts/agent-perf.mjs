@@ -350,7 +350,8 @@ const REFUSAL = new RegExp(
   "^(?:PreToolUse:[A-Za-z0-9_.-]+ hook error:" +
     "|Subagent spawn denied by a plugin:" +
     "|Permission for this (?:action|command|tool use) (?:was|has been) denied" +
-    "|Permission to use [A-Za-z_][A-Za-z0-9_.:-]*(?: with command [\\s\\S]*?)? has been denied" +
+    // A long command pushes " has been denied" past the text read, so its start is enough.
+    "|Permission to use [A-Za-z_][A-Za-z0-9_.:-]*(?: with command | has been denied)" +
     "|The user doesn.t want to (?:proceed|take this action)" +
     "|(?:<tool_use_error>)?(?:Error: )?No such tool available" +
     "|(?:<tool_use_error>)?Tool call skipped:" +

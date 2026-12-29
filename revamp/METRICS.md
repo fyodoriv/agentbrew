@@ -380,8 +380,18 @@ the session archive. The JSON object identifies the counter (`s29`), dates
 number (`pr`), integration `commit` and its first `parent`. Diff the parent
 against the commit for a merge, squash or closed train PR.
 
-If GitHub omits evidence or delivered PRs share a commit, the receipt has
-`complete: false`, `reason: "unreadable"` and an empty `changes` array.
+A joint branch can give several delivered PRs one integration commit. Each PR
+keeps its own entry, and every entry of that group has `shared_commit: true`.
+Other entries do not have the field. Group entries by `repo` and `commit`, and
+measure the diff of that commit once. `merged` still counts every PR.
+
+A reader that does not know `shared_commit` still counts PRs right. It must not
+measure each entry, because that counts a shared diff more than once. The
+careerbrew reader draft refused a repeated commit before it knew the field, and
+printed `no data`.
+
+If GitHub omits evidence or gives two first parents for one commit, the receipt
+has `complete: false`, `reason: "unreadable"` and an empty `changes` array.
 Treat this as no data even when the total is known.
 
 AgentsView supplies daily new input, cache writes, cache reads and output.

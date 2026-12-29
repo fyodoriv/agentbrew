@@ -132,7 +132,9 @@ function detectAndSave(previousState?: AgentBrewState): InitResult | undefined {
   const existingServers = previousState?.mcpServers ?? [];
   const discoveredNames = new Set(discoveredServers.map((s) => s.name));
   const preservedServers = existingServers.filter((s) => !discoveredNames.has(s.name));
-  state.mcpServers = [...discoveredServers, ...preservedServers];
+  // A deployed project override is a copy. Its owners and personal fallback live in state.
+  const owned = new Map(existingServers.filter((s) => s.declaredBy?.length).map((s) => [s.name, s]));
+  state.mcpServers = [...discoveredServers.map((s) => owned.get(s.name) ?? s), ...preservedServers];
 
   // Preserve user configuration that detection doesn't touch
   if (previousState) {

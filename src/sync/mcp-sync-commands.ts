@@ -60,6 +60,9 @@ function updateExistingServer(
     existing.headers = Object.keys(options.headers).length > 0 ? options.headers : undefined;
   if (options?.gitUrl !== undefined) existing.gitUrl = options.gitUrl;
   if (options?.gitRef !== undefined) existing.gitRef = options.gitRef;
+  if (existing.personalSettings) {
+    existing.personalSettings = { source: "user", command, args, env, url: options?.url, headers: options?.headers };
+  }
 }
 
 function createNewServer(

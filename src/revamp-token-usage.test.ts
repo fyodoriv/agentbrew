@@ -25,7 +25,9 @@ interface Github {
 
 // Answers the three GitHub reads: a merge search, the commit list and the pull request states.
 function fakeGh(mode: string, { merged = [1, 8, 14], commits = [], states = {}, squash = false }: Github = {}) {
-  const rows = commits.map(([ago, message]) => JSON.stringify([date(ago), message])).join("\n");
+  const rows = commits
+    .map(([ago, message]) => JSON.stringify([date(ago), message, "d".repeat(40), "e".repeat(40)]))
+    .join("\n");
   writeFileSync(
     join(dir, "gh"),
     `#!${process.execPath}
@@ -139,6 +141,26 @@ test("exports a squash on both inclusive boundaries of a historical day", () => 
     merged: 1,
     complete: true,
     changes: [{ repo, pr: 1, commit: "a".repeat(40), parent: "b".repeat(40) }],
+  });
+});
+
+test("exports only closed train PRs and rejects a shared integration diff", () => {
+  const github: Github = {
+    merged: [],
+    commits: [[2, "Takes #7 and #8"]],
+    states: { 7: "CLOSED", 8: "OPEN" },
+  };
+  const [week] = usageWith(github);
+  expect(receipt(github)).toMatchObject({
+    merged: week.merged,
+    complete: true,
+    changes: [{ repo, pr: 7, commit: "d".repeat(40), parent: "e".repeat(40) }],
+  });
+  expect(receipt({ ...github, states: { 7: "CLOSED", 8: "CLOSED" } })).toMatchObject({
+    merged: 2,
+    complete: false,
+    reason: "unreadable",
+    changes: [],
   });
 });
 

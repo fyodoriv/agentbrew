@@ -40,7 +40,7 @@ interface SyncRunnerOptions {
   dryRun?: boolean;
   agentfilePath?: string;
   agentfileBaseDir?: string;
-  /** False when `--no-prune` is set: the explicit Agentfile preview must not prune state. */
+  /** False when `--no-prune` is set, including previews. */
   authoritative?: boolean;
   syncModules?: readonly string[];
   /** Skills listed by an Agentfile the caller applied, to check after sync. */
@@ -188,6 +188,7 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
   const checksSkills = checksSkillsAfterSync(options);
   const virtualState = dryRun ? cloneStateForDryRun(loadState()) : undefined;
   const selection = options?.syncModules && { syncModules: options.syncModules, scopeAgentfileContent: true };
+  const authoritative = options?.authoritative !== false;
   // Apply global Agentfile (~/.config/agentbrew/Agentfile) — authoritative
   // Skipped when --agentfile was used (the explicit path already applied as the source of truth)
   const globalDir = expandHome("~/.config/agentbrew");
@@ -196,7 +197,7 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
     try {
       globalResult = applyAgentfile(options.agentfilePath, {
         quiet: true,
-        authoritative: options.authoritative ?? true,
+        authoritative,
         includeSkillInstallReport: installAgentfileItems,
         dryRun,
         stateOverride: virtualState,
@@ -212,7 +213,8 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
       globalResult = applyAgentfile(globalDir, {
         // A preview prints what the global Agentfile would change.
         quiet: !dryRun,
-        authoritative: true,
+        authoritative,
+        pruneOwnedDirs: authoritative,
         includeSkillInstallReport: installAgentfileItems,
         dryRun,
         stateOverride: virtualState,

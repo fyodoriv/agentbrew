@@ -937,7 +937,7 @@ describe("prepareSync and Agentfile handling", () => {
     const modules: SyncModule[] = [{ name: "ok", fn: async () => undefined }];
     await runSyncWithErrorCollection(modules, { authoritative: false, dryRun });
     const globalCall = mockApplyAgentfile.mock.calls.find(([dir]) => dir !== process.cwd());
-    expect(globalCall?.[1]).toMatchObject({ authoritative: false });
+    expect(globalCall?.[1]).toMatchObject({ authoritative: false, pruneOwnedDirs: false });
     const projectCall = mockApplyAgentfile.mock.calls.find(([dir]) => dir === process.cwd());
     expect(projectCall?.[1]).toMatchObject({ pruneOwnedDirs: false });
   });

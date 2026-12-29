@@ -377,8 +377,7 @@ describe("registerCoreCommands", () => {
     it("calls importAll when no options", async () => {
       const program = buildProgram();
       await program.parseAsync(["node", "test", "import"]);
-      expect(mockImportAll).toHaveBeenCalledOnce();
-      expect(mockAutoSync).toHaveBeenCalledOnce();
+      expect(mockImportAll).toHaveBeenCalledExactlyOnceWith(mockAutoSync);
     });
 
     it("skips auto-sync when ImportFromAgent fails", async () => {

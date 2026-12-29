@@ -183,8 +183,8 @@ function importAgentServers(
   return { imported, skipped, total: discovered.length };
 }
 
-/** Import MCP servers from all detected agents. */
-export async function importAll(): Promise<void> {
+/** Import MCP servers from all detected agents, then sync what agentbrew could read. */
+export async function importAll(sync: () => Promise<unknown> = async () => {}): Promise<void> {
   const state = requireImportState();
   if (!state) return;
 
@@ -209,9 +209,11 @@ export async function importAll(): Promise<void> {
 
   if (totalImported > 0) saveState(state);
 
+  // One config that agentbrew cannot read does not stop the sync of the others.
   if (unreadable > 0) {
+    await sync();
     console.log(chalk.bold(`\n${totalImported} imported, ${totalSkipped} skipped, ${unreadable} not read.`));
-    console.log(chalk.yellow("  Nothing was synced. Fix the files above, then run `agentbrew import` again.\n"));
+    console.log(chalk.yellow("  Fix the files above, then run `agentbrew import` again.\n"));
     process.exitCode = 1;
     return;
   }
@@ -221,6 +223,7 @@ export async function importAll(): Promise<void> {
       ? chalk.bold("\nAlready up to date.\n")
       : chalk.bold(`\n${totalImported} imported, ${totalSkipped} skipped.\n`);
   console.log(summary);
+  await sync();
 }
 
 /** Discover MCP servers in agent configs that are NOT in agentbrew state.

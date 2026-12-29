@@ -12,7 +12,6 @@ import {
 } from "./core/errors.js";
 import { recordEvent } from "./core/events.js";
 import { repairGain } from "./core/gains.js";
-import { logSkipped } from "./core/logger.js";
 import type { DriftItem } from "./drift.js";
 import { collectDrift, formatDriftSummary } from "./drift.js";
 import { classifyEnvHygiene } from "./drift-checks/env.js";
@@ -206,6 +205,14 @@ function recheckDrift(unknownJobs: string[]): { remainingItems: DriftItem[]; man
 async function runFix(started: number): Promise<void> {
   const state = requireState();
   if (!state) return;
+  try {
+    snapshotAgentConfigs();
+  } catch (e) {
+    throw new Error(
+      `Repair stopped. Cannot save the pre-repair snapshot. ${errorMessage(e)}. Check permissions and free space, then retry agentbrew status --fix.`,
+      { cause: e },
+    );
+  }
 
   // Trim cron.log to prevent unbounded growth — it has no rotation unlike auto-sync.log
   trimLogIfNeeded(join(getLogDir(), "cron.log"));
@@ -218,14 +225,6 @@ async function runFix(started: number): Promise<void> {
   // skill-validity, env vars, and organization-overlay mismatches are not things
   // fix() changes, so they must not appear in the "Fixed N issue(s)" breakdown.
   const driftBefore = collectDrift().filter((d) => AUTO_FIXABLE_TYPES.has(d.type));
-
-  // Snapshot agent config files before repair so rollback is possible
-  try {
-    snapshotAgentConfigs();
-  } catch (e) {
-    logSkipped("repair/snapshotAgentConfigs", e);
-    /* non-fatal */
-  }
 
   console.log(chalk.bold("\nFixing sync drift...\n"));
 

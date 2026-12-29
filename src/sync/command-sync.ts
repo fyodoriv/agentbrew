@@ -733,27 +733,29 @@ interface NativeCommandSkillOptions {
 function syncNativeCommandSkills(
   sources: Array<{ filename: string; content: string }>,
   options: NativeCommandSkillOptions,
-): void {
-  if (!loadState()?.agents?.some((agent) => agent.name === "codex" && agent.detected)) return;
+): string[] {
+  if (!loadState()?.agents?.some((agent) => agent.name === "codex" && agent.detected)) return [];
   const codex = AGENT_DEFINITIONS.find((agent) => agent.name === "codex");
-  if (!codex) return;
+  if (!codex) return [];
   const changes = syncCodexCommandSkills(sources, expandHome(codex.skillsDir), options);
   if (changes.updatedFiles > 0 || changes.prunedFiles > 0) {
     options.log.warn(
       `Codex native command skills: ${options.dryRun ? "would update" : "updated"} ${changes.updatedFiles} files, ${options.dryRun ? "would prune" : "pruned"} ${changes.prunedFiles} files.`,
     );
   }
+  return changes.errors ?? [];
 }
 
 function syncEmptyCommandSkills(options: NativeCommandSkillOptions, sharedManifest: boolean): void {
-  syncNativeCommandSkills([], options);
+  const errors = syncNativeCommandSkills([], options);
   if (!options.dryRun && !sharedManifest) saveManifest(options.manifest);
+  throwCommandErrors([], errors);
 }
 
-/** Fail the commands step, naming each command an agent could not convert. */
-function throwTransformErrors(diffs: CommandTargetDiff[]): void {
-  const errors = diffs.flatMap((diff) => diff.errors ?? []);
-  if (errors.length > 0) throw new SyncError("commands", errors.join("; "));
+/** Report native skill and conversion errors after saving successful work. */
+function throwCommandErrors(diffs: CommandTargetDiff[], nativeErrors: string[]): void {
+  const errors = nativeErrors.concat(diffs.flatMap((diff) => diff.errors ?? []));
+  if (errors.length > 0) throw new SyncError("commands", errors.join("\n"));
 }
 
 export async function syncCommands(options?: SyncOptions, ctx?: Partial<Context>): Promise<void> {
@@ -775,7 +777,7 @@ export async function syncCommands(options?: SyncOptions, ctx?: Partial<Context>
 
   for (const path of removedCopies) removeFromManifest(path, manifest);
   const sourceFiles = collectAllSourceCommands(sourceDirs, quiet, verbose, log, manifest);
-  syncNativeCommandSkills(sourceFiles, { manifest, dryRun, prune, log });
+  const nativeErrors = syncNativeCommandSkills(sourceFiles, { manifest, dryRun, prune, log });
   warnNameClashes("command", commandNameClashes(loadState(), manifest), quiet, log);
   const retiredBuiltins = retiredBuiltinFiles(options);
 
@@ -825,7 +827,7 @@ export async function syncCommands(options?: SyncOptions, ctx?: Partial<Context>
   if (!dryRun && !sharedManifest) saveManifest(manifest);
   if (!quiet) logCmdSyncSummary(totals, dryRun, log);
   // Raised last, so the other commands and agents are written and the manifest is saved first.
-  throwTransformErrors(diffs);
+  throwCommandErrors(diffs, nativeErrors);
 }
 
 export async function initCommands(): Promise<void> {

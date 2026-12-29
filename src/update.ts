@@ -542,6 +542,9 @@ async function refreshSourceBytesAndReceipts(
 ): Promise<{ skipped: number; checkoutIds: string[] }> {
   const { isDryRun, selectedModules } = selection;
   if (isDryRun) printSourcePullPlan(sources, prefix);
+  if (isDryRun && selectedModules.has("commands") && options?.prune !== false) {
+    console.log("Command removals are not shown. Use --no-prune to keep stale commands on pull.");
+  }
   const { shas: knownShas, outcomes } = await reindexSourcesIfNeeded(sources, state, isDryRun);
   const unavailableSources = new Set(outcomes.filter((outcome) => outcome.checkoutId).map((outcome) => outcome.source));
   const unavailablePaths = sources

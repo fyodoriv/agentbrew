@@ -46,15 +46,20 @@ or update take their own snapshot.
 The global Agentfile still controls `skillsOff` and declared MCP servers
 under `--no-prune`. The runner disables removal of dropped entries separately.
 
-If saving the pre-sync snapshot fails, sync stops before deployment.
+Sync, pull and repair stop before deployment if they cannot back up a config
+or a command or agent definition tracked in the manifest. For each unreadable
+untracked definition, the snapshot skips the file, warns and continues.
+Fix a required backup failure and retry. Rollback would use an older snapshot.
 A preview or a first install with no existing configs needs no snapshot.
 
 Agent and Codex command skill pruning requires a readable file that matches
-the deployed hash. A read error stops that prune and names the file. Normal
+the deployed hash. If a read fails during pruning, the engine keeps the item,
+continues with the others and reports the path after saving successful work. Normal
 updates can still refresh an unreadable file that agentbrew owns.
 
 Pull passes the prune policy to command sync. Both the mirror and the deployed
-copy must match their own recorded hash before removal.
+copy must match their own recorded hash before removal. A pull preview
+says that it does not list command removals.
 
 The sync runner reports refused instruction merges with the file and line.
 A failed module sets a nonzero exit status and suppresses the success summary.

@@ -3497,6 +3497,11 @@ it("old update keeps an unreadable deployed agent when its source disappears", a
   chmodSync(target, 0o200);
   try {
     const modules = buildSyncModules({ verbose: true, prune: true }).filter(({ name }) => name === "agents");
+    await expect(runSyncParallel(modules, { syncModules: ["agents"] })).rejects.toThrow(
+      /Cannot save the pre-sync snapshot.*review\.md/,
+    );
+    expect(existsSync(target)).toBe(true);
+    // Also cover a target that loses read access after the snapshot.
     await runSyncParallel(modules, { syncModules: ["agents"], snapshotHandled: true });
     expect(existsSync(target)).toBe(true);
     expect(process.exitCode).toBe(1);

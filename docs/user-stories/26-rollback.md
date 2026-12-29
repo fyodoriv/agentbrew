@@ -21,6 +21,14 @@ directory set through `CLAUDE_CONFIG_DIR` or `XDG_CONFIG_HOME`. `--dry-run`
 saves no snapshot. Use `agentbrew sync --rollback` to restore the latest
 snapshot after a bad deployment.
 
+Sync, pull and automatic repair must save existing configs and any command or
+agent definition tracked in the manifest before deployment. If that fails,
+fix the reported problem and retry. Do not roll back a stopped update.
+The latest snapshot could be from an earlier deployment.
+
+The snapshot also includes readable personal commands and agent definitions.
+If it cannot copy an untracked file, it names that file and continues.
+
 ### Files in a snapshot
 
 | Files | Examples |
@@ -61,7 +69,7 @@ AgentBrew keeps the last **10 sync snapshots** by default. Older ones are pruned
 
 3. **An Agentfile change produced unexpected results.** Roll back, edit the Agentfile, sync again. No need to reverse-engineer what sync did.
 
-4. **Auto-repair did something you didn't want.** The background scheduler runs `status --fix` every 30 minutes. If you come back to your machine and an auto-repair broke something, rollback the most recent snapshot (which was taken just before the auto-repair ran) and investigate with `agentbrew status --verbose`.
+4. **Auto-repair changed a setting.** Check `agentbrew status --verbose` and the time of the last snapshot. Use rollback only if the snapshot is from just before that repair. If a required backup failed, repair stopped before changing settings.
 
 ## What rollback looks like
 

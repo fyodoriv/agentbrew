@@ -17,6 +17,7 @@ import chalk from "chalk";
 import { sync as atomicWrite } from "write-file-atomic";
 import { withCodexConfigLock } from "./core/codex-config-lock.js";
 import { logSkipped } from "./core/logger.js";
+import { loadManifest } from "./manifest.js";
 import { AGENTS_DIR, BACKUPS_DIR, CANONICAL_INSTRUCTIONS_PATH, COMMANDS_DIR, SHARED_RULES_PATH } from "./paths.js";
 import { getOrcaCodexHomes } from "./sync/orca-codex-homes.js";
 import { AGENT_DEFINITIONS, type AgentConfig } from "./types.js";
@@ -30,6 +31,7 @@ const TREE_SUFFIX = "-tree";
 const SPLIT_SUFFIX = "-split";
 
 interface ConfigTarget {
+  definition?: boolean;
   path: string;
   root: string;
 }
@@ -55,7 +57,11 @@ function collectDefinitionTargets(directoryView = (path: string) => path): Confi
   function directoryTargets(dir: string, collect: (view: string) => string[]): ConfigTarget[] {
     const path = resolve(expandHome(dir));
     const view = directoryView(path);
-    return collect(view).map((file) => ({ path: join(path, relative(view, file)), root: dirname(path) }));
+    return collect(view).map((file) => ({
+      path: join(path, relative(view, file)),
+      root: dirname(path),
+      definition: true,
+    }));
   }
 
   return AGENT_DEFINITIONS.flatMap((agent) => {
@@ -88,18 +94,26 @@ function isSafeRelative(path: string): boolean {
 }
 
 /** Collect existing agent config files. Multiple sync modules can share a file. */
-function collectAgentConfigPaths(): string[] {
-  const paths = [
-    ...collectDefinitionTargets().map(({ path }) => path),
-    ...getOrcaCodexHomes().flatMap(({ path }) => [join(path, "config.toml"), join(path, "AGENTS.md")]),
-    expandHome(CANONICAL_INSTRUCTIONS_PATH),
-    expandHome(SHARED_RULES_PATH),
+function collectAgentConfigPaths() {
+  const targets = collectDefinitionTargets();
+  const configs = new Set(
+    [
+      ...targets.filter((target) => !target.definition).map(({ path }) => path),
+      ...getOrcaCodexHomes().flatMap(({ path }) => [join(path, "config.toml"), join(path, "AGENTS.md")]),
+      expandHome(CANONICAL_INSTRUCTIONS_PATH),
+      expandHome(SHARED_RULES_PATH),
+    ].map((path) => resolve(path)),
+  );
+  const paths = new Set([
+    ...configs,
+    ...targets.map(({ path }) => path),
     ...collectDirectoryFiles(expandHome(COMMANDS_DIR), ".md"),
     ...collectDirectoryFiles(expandHome(AGENTS_DIR), ".md"),
-  ];
-  return [...new Set(paths.map((path) => resolve(path)))].filter(
-    (path) => existsSync(path) && statSync(path, { throwIfNoEntry: false })?.isFile(),
-  );
+  ]);
+  const { hashes } = loadManifest();
+  return [...paths]
+    .filter((path) => existsSync(path) && statSync(path, { throwIfNoEntry: false })?.isFile())
+    .map((path) => ({ path, required: configs.has(path) || !!hashes[path] }));
 }
 
 function externalSnapshotPath(path: string): string {
@@ -169,26 +183,41 @@ function snapshotNames(backupDir: string): string[] {
     .sort();
 }
 
+function stageConfig(path: string, required: boolean, stagingDir: string, home: string, hasExternal: boolean): boolean {
+  const homePath = relative(home, path);
+  const storedPath = isSafeRelative(homePath) ? join(hasExternal ? "home" : "", homePath) : externalSnapshotPath(path);
+  const target = join(stagingDir, storedPath);
+  try {
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(path, target);
+    return true;
+  } catch (error) {
+    if (required) throw error;
+    console.warn(`Skipped personal file ${path} in snapshot. Check read access and backup space.`);
+    return false;
+  }
+}
+
 /** Save agent configs before sync, including declared configs outside the home directory. */
 export function snapshotAgentConfigs(): string | undefined {
   const home = expandHome("~");
   const paths = collectAgentConfigPaths();
   if (paths.length === 0) return undefined;
-  const hasExternal = paths.some((path) => !isSafeRelative(relative(home, path)));
+  const hasExternal = paths.some(({ path }) => !isSafeRelative(relative(home, path)));
 
   const backupDir = expandHome(BACKUPS_DIR);
-  mkdirSync(backupDir, { recursive: true });
-  const stagingDir = mkdtempSync(join(backupDir, STAGING_PREFIX));
+  let stagingDir: string | undefined;
   let snapshotDir: string;
   try {
-    for (const path of paths) {
-      const homePath = relative(home, path);
-      const storedPath = isSafeRelative(homePath)
-        ? join(hasExternal ? "home" : "", homePath)
-        : externalSnapshotPath(path);
-      const target = join(stagingDir, storedPath);
-      mkdirSync(dirname(target), { recursive: true });
-      copyFileSync(path, target);
+    mkdirSync(backupDir, { recursive: true });
+    stagingDir = mkdtempSync(join(backupDir, STAGING_PREFIX));
+    let saved = 0;
+    for (const { path, required } of paths) {
+      if (stageConfig(path, required, stagingDir, home, hasExternal)) saved++;
+    }
+    if (!saved) {
+      rmSync(stagingDir, { recursive: true, force: true });
+      return undefined;
     }
 
     // Stage outside the snapshot namespace so rollback never reads a partial copy.
@@ -197,8 +226,11 @@ export function snapshotAgentConfigs(): string | undefined {
     snapshotDir = join(backupDir, `${SNAPSHOT_PREFIX}${timestamp}-${id}${hasExternal ? SPLIT_SUFFIX : TREE_SUFFIX}`);
     renameSync(stagingDir, snapshotDir);
   } catch (error) {
-    rmSync(stagingDir, { recursive: true, force: true });
-    throw error;
+    if (stagingDir) rmSync(stagingDir, { recursive: true, force: true });
+    if (paths.some(({ required }) => required)) throw error;
+    for (const { path } of paths)
+      console.warn(`Cannot back up ${path} in ${backupDir}. Check permissions and free space.`);
+    return undefined;
   }
 
   pruneOldSnapshots(backupDir);

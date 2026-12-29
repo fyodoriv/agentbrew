@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, readFileSync, unlinkSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
+import { errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import { contentHash, isUserModified, type Manifest, removeFromManifest, writeIfChanged } from "../manifest.js";
 
@@ -101,6 +102,7 @@ export interface CommandSkillChanges {
   updatedFiles: number;
   prunedFiles: number;
   keptSkills: number;
+  errors?: string[];
 }
 
 function emptyChanges(): CommandSkillChanges {
@@ -190,17 +192,26 @@ export function syncCodexCommandSkills(
   const clashes = collidingSkillNames(sources);
   for (const name of clashes)
     options.log.warn(`Codex command skill name clash: ${name}; kept both sources without writing.`);
-  const results = sources.map((source) =>
-    clashes.has(codexCommandSkillName(source.filename))
-      ? { ...emptyChanges(), keptSkills: 1 }
-      : deployBridge(source, skillsDir, options),
-  );
-  if (options.prune) {
-    for (const name of ownedBridgeNames(skillsDir, options.manifest)) {
-      if (!desired.has(name)) results.push(pruneBridge(join(skillsDir, name), options));
+  const errors: string[] = [];
+  const results: CommandSkillChanges[] = [];
+  function attempt(name: string, change: () => CommandSkillChanges): void {
+    try {
+      results.push(change());
+    } catch (error) {
+      errors.push(`Codex command skill ${name}: ${errorMessage(error)}`);
     }
   }
-  return sumChanges(results);
+  for (const source of sources) {
+    const name = codexCommandSkillName(source.filename);
+    if (clashes.has(name)) results.push({ ...emptyChanges(), keptSkills: 1 });
+    else attempt(name, () => deployBridge(source, skillsDir, options));
+  }
+  if (options.prune) {
+    for (const name of ownedBridgeNames(skillsDir, options.manifest)) {
+      if (!desired.has(name)) attempt(name, () => pruneBridge(join(skillsDir, name), options));
+    }
+  }
+  return { ...sumChanges(results), errors };
 }
 
 /** Inspect every required native leaf, including explicit-invocation policy and the original command. */

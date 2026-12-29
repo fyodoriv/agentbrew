@@ -3508,3 +3508,30 @@ it("old update keeps an unreadable deployed agent when its source disappears", a
     process.exitCode = undefined;
   }
 });
+
+it("old update prunes only unchanged deployed commands on pull", async () => {
+  process.env.AGENTBREW_DIR = scratchRepoRoot();
+  const source = join(TEST_HOME, "team-commands");
+  mkdirSync(source, { recursive: true });
+  for (const file of ["review.md", "kept.md"]) writeFileSync(join(source, file), "# Review");
+  saveState(makeState({ commandSourceDirs: [{ label: "team", path: source }] }));
+  await syncCommands({ quiet: true });
+  const target = join(TEST_HOME, ".config", "opencode", "commands");
+  expect(existsSync(join(target, "review.md"))).toBe(true);
+  writeFileSync(join(target, "kept.md"), "# local edit");
+  writeFileSync(join(target, "mine.md"), "# personal");
+  saveState(makeState({ commandSourceDirs: [] }));
+  const log = captureLog();
+  try {
+    await update({ only: "commands", prune: false });
+    expect(existsSync(join(target, "review.md"))).toBe(true);
+    await update({ only: "commands" });
+    expect(existsSync(join(target, "review.md"))).toBe(false);
+    expect(existsSync(join(TEST_HOME, ".config", "agentbrew", "commands", "review.md"))).toBe(false);
+    expect(readFileSync(join(target, "kept.md"), "utf-8")).toBe("# local edit");
+    expect(readFileSync(join(target, "mine.md"), "utf-8")).toBe("# personal");
+    expect(log.calls()).toContain("Removed review.md");
+  } finally {
+    log.reset();
+  }
+});

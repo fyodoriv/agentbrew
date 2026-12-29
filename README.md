@@ -601,6 +601,7 @@ agentbrew sync --rollback       # restore from last pre-sync snapshot
 ```
 
 Sync takes a [rollback snapshot](docs/user-stories/26-rollback.md) before applying any Agentfile. Pruning only touches entries agentbrew deployed — user-added items are always preserved.
+On pull, command sync also removes unchanged deployed copies when you drop a command source. Use `--no-prune` to keep them.
 
 A `--only` run keeps the recorded errors of the modules it did not run. A full
 sync clears them. Sync reports a rules file that it cannot read as an error.

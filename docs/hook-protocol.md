@@ -70,11 +70,12 @@ when `package.json`, the manifest, or the template rules change.
 
 To opt into early Codex reset notices, install `quota-sprint` and add
 `reset-watch` to the machine overlay's `enabled` list. At Claude Code and
-Codex session start it shows a fresh cached announcement. When the cache
+Codex session start it shows a cached announcement less than 24 hours old. When the cache
 is missing or six hours old, it refreshes in the background for the next
 session. This sends public GET requests to codex-resets.com. Account
-readings stay local. Set `HOOK_BYPASS_RESET_WATCH=1` to skip it. Dispatched
-workers skip the check when the environment identifies them.
+readings stay local. Set `HOOK_BYPASS_RESET_WATCH=1` to skip it. Sessions with
+`ORCA_WORKER_ID` or `AGENTBREW_WORKER` skip it. Ordinary Orca sessions,
+including workers without a distinct marker, can receive the notice.
 See [Announced early resets](../skill-plugins/workflow/quota-sprint/SKILL.md#announced-early-resets).
 
 Sync enables `session-entry-context` by default for Claude Code and Codex.

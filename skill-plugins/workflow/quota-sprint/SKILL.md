@@ -21,11 +21,13 @@ among the five most recent regular resets.
 `pace` and `watch` use the earlier of that estimate and the weekly reset.
 Keep the weekly date for a hint, banked credit, missing date or unknown
 answer. Only the account confirms a reset. After six hours past the estimate
-without confirmation, return to the weekly date and say so.
+without confirmation, return to the weekly date. The notice ends after 24 hours.
 
 `--refresh` requests a new look. `--max-age` defaults to six hours.
 `--json` gives timestamps in seconds. `--line` reads the cached notice.
-`--report` shows checks and usage before resets over the last 14 days.
+A failed refresh keeps a good answer for up to 24 hours from its last check.
+For `unknown`, give the cause, next try and weekly date.
+`--report` shows successful checks, usage before resets and reading age over 14 days.
 The optional [reset-watch hook](../../../docs/hook-protocol.md#manifest-schema)
 refreshes stale answers in the background at session start.
 

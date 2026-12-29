@@ -118,6 +118,7 @@ def fetch(cache, now):
 
     def get(endpoint, headers):
         request = urllib.request.Request(BASE + endpoint, headers=headers)
+        request.add_header("User-Agent", "reset-check/1")
         with opener.open(request, timeout=5) as response:
             body = response.read(LIMIT + 1)
             if len(body) > LIMIT:
@@ -160,6 +161,7 @@ def refresh(cache, now):
     try:
         fetch(cache, now)
         cache.pop("failed", None)
+        cache.pop("error", None)
         cache.pop("retry", None)
     except (
         OSError,
@@ -171,8 +173,13 @@ def refresh(cache, now):
         OverflowError,
         RecursionError,
         http.client.HTTPException,
-    ):
-        cache["failed"] = True
+    ) as exc:
+        if isinstance(exc, urllib.error.HTTPError):
+            cache["error"] = f"HTTP {exc.code}"
+        elif isinstance(exc, (OSError, http.client.HTTPException)):
+            cache["error"] = "no network"
+        else:
+            cache["error"] = "wrong format"
         cache.setdefault("retry", now + 300)
     finally:
         if timed:
@@ -189,20 +196,31 @@ def observe(cache, rows, now):
     if not stamp or not 0 <= now - stamp <= 900 or old and stamp < old["stamp"]:
         return
     if old and (row["reset"] > old["reset"] + 3600 or old["used"] - row["used"] > 5):
-        cache.setdefault("events", []).append({"at": stamp, "used": old["used"]})
+        # A percentage drop alone can leave the previous window end in the meter.
+        start = row["reset"] - 7 * DAY
+        at = start if old["stamp"] <= start < stamp else stamp
+        cache.setdefault("events", []).append(
+            {
+                "at": at,
+                "used": old["used"],
+                "read_at": old["stamp"],
+                "age": at - old["stamp"],
+            }
+        )
     cache["window"] = {k: row[k] for k in ("stamp", "reset", "used")}
 
 
 def describe(cache, now):
     answer = cache.get("answer", {}).copy()
-    if (
-        not answer
-        or cache.get("failed")
-        or not 0 <= now - cache.get("checked", 0) <= DAY
-    ):
-        answer = {"state": "unknown"}
+    if not answer or not 0 <= now - cache.get("checked", 0) < DAY:
+        cause = "answer expired" if answer else "no cached answer"
+        answer = {"state": "unknown", "error": cause}
     elif answer.get("expires", now + 1) <= now:
         answer = {"state": "none"}
+    if cache.get("error"):
+        answer["error"] = cache["error"]
+    if "error" in answer:
+        answer["retry"] = max(now, cache.get("retry", now))
     window = cache.get("window", {})
     if not 0 <= now - window.get("stamp", 0) <= 900:
         window = {}
@@ -213,6 +231,8 @@ def describe(cache, now):
         ready = answer.get("ready")
         if any(e["at"] >= answer["announced_at"] for e in cache.get("events", [])):
             answer.update(state="none", confirmed=True)
+        elif ready and now >= ready + DAY:
+            answer["state"] = "none"
         elif ready and now >= ready + AGE:
             answer["fallback"] = True
         elif ready and weekly:
@@ -254,12 +274,24 @@ def save(file, cache):
 
 
 def check(rows, now, age=None, force=False, dry=False):
-    started = time.time_ns()
     file = path()
-    if dry:
-        cache = load(file)
-        observe(cache, rows, now)
-        return describe(cache, now)
+    if not dry:
+        try:
+            return update(file, rows, now, age, force)
+        except OSError:
+            pass
+    cache = load(file)
+    observe(cache, rows, now)
+    if not dry:
+        cache.update(
+            error="no write access to the state folder",
+            retry=max(now, cache.get("retry", 0)),
+        )
+    return describe(cache, now)
+
+
+def update(file, rows, now, age, force):
+    started = time.time_ns()
     file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with file.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -267,7 +299,12 @@ def check(rows, now, age=None, force=False, dry=False):
         observe(cache, rows, now)
         if age is not None:
             elapsed = now - cache.get("attempt", 0)
-            due = force or cache.get("failed") or elapsed >= min(age, DAY)
+            due = (
+                force
+                or cache.get("error")
+                or cache.get("failed")
+                or elapsed >= min(age, DAY)
+            )
             if (
                 due
                 and now >= cache.get("retry", 0)
@@ -275,7 +312,8 @@ def check(rows, now, age=None, force=False, dry=False):
             ):
                 refresh(cache, now)
                 cache["finished_ns"] = time.time_ns()
-            cache["looks"].append(now)
+                if not cache.get("error"):
+                    cache["looks"].append(now)
         answer = describe(cache, now)
         if answer.get("ready") and answer["state"] == "announced":
             cache.setdefault("notices", {}).setdefault(
@@ -322,8 +360,13 @@ def report(cache, now):
                 if match
                 else "no matching announcement"
             )
+            age = (
+                f"read {event['age'] / 3600:.1f} h before"
+                if "age" in event
+                else "reading age unknown"
+            )
             print(
-                f"{local(at).isoformat()} used before reset: {event['used']}% ({lead})"
+                f"{local(at).isoformat()} used before reset: {event['used']}% ({age}) ({lead})"
             )
     for v in notices.values():
         if first <= local(v["ready"]).date() <= today and v["ready"] + AGE <= now:
@@ -362,10 +405,7 @@ def main():
         accounts = usage.orca_accounts()
         now = int(time.time())
         rows = usage.read("codex", accounts, now)
-        try:
-            answer = check(rows, now, args.max_age * 3600, args.refresh)
-        except OSError:
-            answer = {"state": "unknown"}
+        answer = check(rows, now, args.max_age * 3600, args.refresh)
     if args.line:
         if line(answer):
             print(line(answer))
@@ -373,6 +413,11 @@ def main():
         print(json.dumps(answer))
     else:
         print(answer["state"], line(answer))
+        if answer.get("error"):
+            when = local(answer["retry"]).isoformat()
+            print(f"{answer['error']}. Next try on the first look at or after {when}.")
+        if answer["state"] == "unknown" and not answer.get("weekly"):
+            print("Use the weekly date. Account window unavailable.")
         if "text" in answer:
             print(
                 f'Feed data: "{answer["text"]}" — {answer["author"]}, '

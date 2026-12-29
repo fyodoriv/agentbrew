@@ -5,7 +5,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
 export HOME="$root"
-unset BASH_ENV ENV ORCA_AGENT_SESSION_SPAWN_TOKEN ORCA_WORKER_ID AGENTBREW_WORKER \
+unset BASH_ENV ENV ORCA_WORKER_ID AGENTBREW_WORKER \
   HOOK_BYPASS_RESET_WATCH CLAUDE_CODE_ENTRYPOINT
 skill="$HOME/.config/agentbrew/installed-skills/quota-sprint/scripts"
 state="$HOME/.local/state/agentbrew/quota-sprint"
@@ -22,8 +22,13 @@ printf '{"checked":%s,"line":"Codex reset announced.","answer":{"state":"announc
 run_hook | jq -e '.hookSpecificOutput.additionalContext == "Codex reset announced."' >/dev/null
 test ! -f "$HOME/started"
 test -z "$(HOOK_BYPASS_RESET_WATCH=1 run_hook)"
-test -z "$(ORCA_AGENT_SESSION_SPAWN_TOKEN=synthetic run_hook)"
+test -z "$(ORCA_WORKER_ID=synthetic run_hook)"
 test -z "$(HOOK_PYTHON="$root/missing" run_hook)"
+printf '{"checked":%s,"line":"expired","answer":{"state":"announced","ready":1}}\n' "$(date +%s)" > "$file"
+test -z "$(run_hook)"
+printf '{"checked":%s,"retry":%s,"error":"HTTP 429","line":"cached","answer":{"state":"announced"}}\n' \
+  "$(($(date +%s)-25000))" "$(($(date +%s)+300))" > "$file"
+run_hook | jq -e '.hookSpecificOutput.additionalContext == "cached"' >/dev/null
 printf '{"checked":%s,"line":"","answer":{"state":"none"}}\n' "$(date +%s)" > "$file"
 test -z "$(run_hook)"
 printf '{"checked":1,"line":"obsolete","answer":{"state":"announced"}}\n' > "$file"

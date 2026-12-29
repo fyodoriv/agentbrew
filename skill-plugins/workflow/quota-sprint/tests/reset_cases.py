@@ -85,7 +85,7 @@ class ResetCases(unittest.TestCase):
             if used == 60:
                 self.assertNotIn("events", copy)
                 continue
-            self.assertEqual(copy["events"], [{"at": passed, "used": 65}])
+            self.assertEqual(copy["events"][0]["at"], passed)
             self.assertEqual(reset.line(reset.describe(copy, passed)), "")
             with patch("sys.stdout", new_callable=io.StringIO) as out:
                 reset.report(copy, passed)
@@ -95,6 +95,94 @@ class ResetCases(unittest.TestCase):
         stream = io.BytesIO(json.dumps(data).encode())
         stream.headers = {"ETag": '"abc"'}
         return stream
+
+    def test_both_requests_identify_reader(self):
+        with patch.object(
+            reset.urllib.request.OpenerDirector,
+            "open",
+            side_effect=[self.response(self.status), self.response(self.history)],
+        ) as request:
+            reset.refresh({}, self.now)
+        self.assertEqual(
+            [c.args[0].get_header("User-agent") for c in request.call_args_list],
+            ["reset-check/1", "reset-check/1"],
+        )
+
+    def test_late_observation_reports_age_at_window_start(self):
+        cache = {"looks": []}
+        at = self.now + 9 * 3600
+        observed = at + 3 * 3600
+        reset.observe(cache, [self.row(40)], self.now)
+        reset.observe(
+            cache,
+            [dict(self.row(1), stamp=observed, reset=at + 7 * reset.DAY)],
+            observed,
+        )
+        self.assertEqual(cache["events"][0]["at"], at)
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            reset.report(cache, observed)
+        self.assertIn("40% (read 9.0 h before)", out.getvalue())
+
+    def test_failed_look_does_not_count(self):
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(reset, "path", return_value=Path(root) / "state"),
+            patch.object(
+                reset.urllib.request.OpenerDirector, "open", side_effect=OSError()
+            ),
+        ):
+            result = reset.check([self.row()], self.now, reset.AGE)
+            self.assertEqual(reset.load(reset.path())["looks"], [])
+            self.assertEqual(result["error"], "no network")
+            self.assertEqual(result["retry"], self.now + 300)
+
+    def test_read_only_cache_and_unknown_output(self):
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(reset, "path", return_value=Path(root) / "state"),
+            patch.object(reset.time, "time", return_value=self.now),
+            patch("usage.orca_accounts", return_value={}),
+            patch("usage.read", return_value=[self.row()]),
+            patch.object(Path, "mkdir", side_effect=PermissionError()),
+            patch.object(
+                reset.urllib.request.OpenerDirector, "open", side_effect=AssertionError
+            ),
+        ):
+            with (
+                patch("sys.argv", ["reader"]),
+                patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                self.assertEqual(reset.main(), 3)
+            for part in (
+                "no write access",
+                "Next try",
+                "Used 65%",
+                reset.local(self.row()["reset"]).isoformat(),
+            ):
+                self.assertIn(part, out.getvalue())
+            reset.save(
+                reset.path(),
+                {
+                    "looks": [],
+                    "checked": self.now,
+                    "answer": reset.parse(self.status, self.history, self.now),
+                },
+            )
+            with (
+                patch("sys.argv", ["reader", "--json"]),
+                patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                self.assertEqual(reset.main(), 0)
+            result = json.loads(out.getvalue())
+            self.assertEqual(result["state"], "announced")
+            self.assertIn("no write access", result["error"])
+
+    def test_unconfirmed_notice_expires(self):
+        answer = reset.parse(self.status, self.history, self.now)
+        now = answer["ready"] + reset.DAY
+        self.assertEqual(
+            reset.line(reset.describe({"checked": now, "answer": answer}, now)), ""
+        )
 
     def test_conditional_refresh_and_retry(self):
         cache = {}
@@ -118,7 +206,12 @@ class ResetCases(unittest.TestCase):
             self.assertEqual(cache["answer"]["state"], "announced")
             reset.refresh(cache, self.now + 61)
             self.assertEqual(cache["retry"], self.now + 181)
-            self.assertEqual(reset.describe(cache, self.now + 61)["state"], "unknown")
+            result = reset.describe(cache, self.now + 61)
+            self.assertEqual(result["state"], "announced")
+            self.assertEqual(result["error"], "HTTP 429")
+            self.assertEqual(
+                reset.describe(cache, self.now + 60 + reset.DAY)["state"], "unknown"
+            )
 
     def test_bad_feed(self):
         for bad in [OSError(), self.response({}), self.response("x" * 262144)]:
@@ -149,4 +242,4 @@ class ResetCases(unittest.TestCase):
                 )
             fetch.assert_called_once()
             self.assertEqual(reset.path().stat().st_mode & 0o777, 0o600)
-            self.assertEqual(len(reset.load(reset.path())["looks"]), 2)
+            self.assertEqual(len(reset.load(reset.path())["looks"]), 1)

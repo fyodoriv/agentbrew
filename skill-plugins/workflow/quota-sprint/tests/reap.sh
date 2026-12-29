@@ -136,6 +136,20 @@ output=$(run)
 rm "$WT/.env.local"
 build
 reaped
+# Each skill installs on its own: without wrap-up the shared rule still loads.
+real=$here
+mkdir -p "$temp/skills/quota-sprint" "$temp/skills/run-goal"
+cp -R "$real" "$temp/skills/quota-sprint/scripts"
+cp -R "$real/../../run-goal/scripts" "$temp/skills/run-goal/scripts"
+here=$temp/skills/quota-sprint/scripts
+build
+reaped
+# Without run-goal there is no rule, so any ignored file keeps the workspace.
+rm -rf "$temp/skills/run-goal"
+build
+output=$(run)
+[[ $output == *'ignored files present'* && ! -s $CALLS && ! -e $record/reaped ]]
+here=$real
 export FILE_TASK=1
 echo task-fix-example > "$record/task"
 printf 'example/project\trepo-id\ttask-fix-example\n' > "$SPRINT_DIR/queue"

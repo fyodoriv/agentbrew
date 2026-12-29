@@ -8,7 +8,8 @@ single place in the chat matches the decision.
 Chat text goes only to the vendor that already holds it: a Claude chat to
 Claude, a Codex chat to Codex, on the owner's own account, over stdin. That
 vendor gets the hook, its reason, the tool name and one or two tool results. The
-prompt, the assistant's text and the tool input are not sent.
+prompt, the assistant's text and the tool input are not sent as such, but a hook
+reason or a result can quote a part of them. The scans cover both.
 
 Only facts are sent (hook, tool name, exit status, whether the same call passed
 later, seconds until then) for Kimi, when the chat or
@@ -55,12 +56,19 @@ SYSTEM_PATH = re.compile(r"(^|[\s=(\[{<>,;:|&])([\"'`]?)/private/(?:tmp|var|etc)
 
 # An escape of JSON or a script, such as backslash and n: its letter must not join the next word.
 ESCAPE = re.compile(r"\\+(?:[bfnrt]|u[0-9a-fA-F]{4})")
+UNICODE = re.compile(r"\\+u([0-9a-fA-F]{4})")
+
+
+def forms(text):
+    """The text as written, with escapes as spaces, and with each \\uXXXX as its character."""
+    decoded = UNICODE.sub(lambda match: chr(int(match[1], 16)), text)
+    return list(dict.fromkeys((text, ESCAPE.sub(" ", text), ESCAPE.sub(" ", decoded))))
 
 
 def private_folder(text):
-    """True when the raw text or the text with its escapes as spaces names a private folder."""
+    """True when any form of the text names a private folder."""
     return any(PRIVATE_PATH.search(SYSTEM_PATH.sub(r"\1\2/system", form))
-               for form in (text, ESCAPE.sub(" ", text)))
+               for form in forms(text))
 
 
 def goal_judge():
@@ -377,6 +385,8 @@ def facts(hook, decision, epoch, tool, events=None, index=None, call=None):
             f"Same call passed later: {passed}\nSeconds until then: {until}\n")
 
 
+# The text goes only to the vendor whose program ran the chat. That vendor has it already.
+# Another vendor gets facts only.
 def decide(row):
     """(vendor, text or None, facts), or a `not-judged:` verdict as a string."""
     epoch, hook, session, decision, crowded, tool, logged = row
@@ -442,9 +452,8 @@ def clean(payload, pattern):
 
 def private_text(text, pattern):
     """The one check for a reason, a command or a result, before it is printed or sent."""
-    plain = ESCAPE.sub(" ", text)
-    both = text if plain == text else f"{text}\n{plain}"
-    return private_folder(text) or not clean(both.encode(), pattern)
+    every = "\n".join(forms(text)).encode(errors="replace")  # \\ud800 alone has no UTF-8 form
+    return private_folder(text) or not clean(every, pattern)
 
 
 def hidden_of(texts, pattern):

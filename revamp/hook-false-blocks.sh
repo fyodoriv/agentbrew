@@ -285,11 +285,13 @@ cmd_ready() {
   echo "$hook: $wrong false blocks in $of ($since to $till); $kind week, $range"
 }
 
-# The joined() rows of the sample of one hook's newest week.
-sample_of() {
-  local w j
-  w="$(weeks)" || return 1
-  w="$(awk -F'\t' -v h="$1" '$1 == h' <<<"$w")"
+# The joined() rows of the sample of one hook's newest week, or of the week given.
+sample_of() { # hook [week line]
+  local w="${2:-}" j
+  if [ -z "$w" ]; then
+    w="$(weeks)" || return 1
+    w="$(awk -F'\t' -v h="$1" '$1 == h' <<<"$w")"
+  fi
   [ -n "$w" ] || return 0
   j="$(joined)" || return 1
   placed "$w" "$j" | awk -F'\t' -v size="$SAMPLE" '$1 >= 1 && $1 <= size' | cut -f2-
@@ -342,7 +344,9 @@ cmd_judge() {
   done
   [[ "$limit" =~ ^[1-9][0-9]?$ ]] || die "--limit is 1 to 99" 64
   w="$(weeks)" || die "cannot read the weeks"
-  till="$(awk -F'\t' -v h="$hook" '$1 == h { print $3 }' <<<"$w")"
+  # Read once: a week started during the run does not change what is judged.
+  w="$(awk -F'\t' -v h="$hook" '$1 == h' <<<"$w")"
+  till="$(cut -f3 <<<"$w")"
   [ -n "$till" ] || { echo "$hook: no report-only or audit week yet"; return 1; }
   # A running week still gets rows, so its sample is not final.
   [[ "$till" < "$TODAY" ]] || { echo "$hook: its week has not ended (until $till)"; return 1; }
@@ -357,7 +361,7 @@ cmd_judge() {
   fi
   # A decision marked not-judged lets the next one into the sample, so go again.
   while [ "$calls" -lt "$limit" ]; do
-    s="$(sample_of "$hook")" || die "cannot read the weeks, the hook log or the marks"
+    s="$(sample_of "$hook" "$w")" || die "cannot read the weeks, the hook log or the marks"
     # id, epoch, hook, session, decision, crowded, tool, reason
     todo="$(awk -F'\t' -v OFS='\t' -v n="$((limit - calls))" -v tried="$tried" '
       $6 == "unmarked" && !index(tried, " " $1 " ") && c++ < n { print $1, $2, $4, $5, $8, $10, $11, $7 }' <<<"$s")"
@@ -387,7 +391,7 @@ cmd_judge() {
     calls=$((calls + $(grep -cvE 'not-judged, |held back|^$' <<<"$out")))
     grep -q 'not-judged, ' <<<"$out" || break
   done
-  s="$(sample_of "$hook")" || die "cannot read the weeks, the hook log or the marks"
+  s="$(sample_of "$hook" "$w")" || die "cannot read the weeks, the hook log or the marks"
   # Every decision left out is an incomplete result, in the words of `ready`.
   [ -n "$s" ] || { cmd_ready "$hook"; return; }
   left="$(awk -F'\t' '$6 == "unmarked" { n++ } END { print n + 0 }' <<<"$s")"

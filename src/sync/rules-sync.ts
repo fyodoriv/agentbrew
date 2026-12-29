@@ -438,8 +438,8 @@ export async function syncRules(options?: SyncOptions, ctx?: Partial<Context>): 
   if (!dryRun && !sharedManifest) saveManifest(manifest);
   if (!quiet) logRulesSyncSummary(log, diffResult.synced, diffResult.errors, dryRun, diffResult.missingFile);
   // Thrown last, so the other files are written. The runner records it.
-  const unreadable = targetInputs.flatMap((target) => (target.readError === undefined ? [] : [target.readError]));
-  if (unreadable.length > 0) throw new Error(unreadable.join("; "));
+  const failures = diffs.flatMap((diff) => (diff.error === undefined ? [] : [diff.error]));
+  if (failures.length > 0) throw new Error(failures.join("; "));
 }
 
 /** Carve-out: shared (one-time bootstrap — extracts existing rules content from

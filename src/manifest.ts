@@ -71,24 +71,30 @@ export function contentHash(content: string): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
+function unverifiableFile(path: string, cause: unknown): Error {
+  return new Error(`Kept ${path}. Cannot verify that it is unchanged. Check read permissions and sync again.`, {
+    cause,
+  });
+}
+
 /**
  * True when a file exists at `filePath` and agentbrew did not write its
  * current content: it is untracked (user-created) or its hash changed since
  * the last deploy. A normal update can refresh an unreadable owned file.
- * Prune needs proof that the deployed content is unchanged.
+ * Prune and command skill updates need proof that the deployed content is unchanged.
  */
-export function isUserModified(filePath: string, manifest: Manifest, action: "update" | "prune" = "update"): boolean {
+export function isUserModified(
+  filePath: string,
+  manifest: Manifest,
+  action: "update" | "prune" | "command-skill" = "update",
+): boolean {
   if (!existsSync(filePath)) return false;
   const lastDeployedHash = manifest.hashes[filePath];
   if (!lastDeployedHash) return true;
   try {
     return contentHash(readFileSync(filePath, "utf-8")) !== lastDeployedHash;
   } catch (e) {
-    if (action === "prune") {
-      throw new Error(`Kept ${filePath}. Cannot verify that it is unchanged. Check read permissions and sync again.`, {
-        cause: e,
-      });
-    }
+    if (action !== "update") throw unverifiableFile(filePath, e);
     logSkipped("manifest/isUserModified", e);
     return false;
   }
@@ -299,7 +305,12 @@ function joinHash(path: string, base: unknown, mine: unknown, theirs: unknown): 
  * content to detect external modifications. Returns true if the file was
  * written, false if skipped.
  */
-export function writeIfChanged(path: string, content: string, manifest?: Manifest): boolean {
+export function writeIfChanged(
+  path: string,
+  content: string,
+  manifest?: Manifest,
+  onReadError: "replace" | "keep" = "replace",
+): boolean {
   const hash = contentHash(content);
 
   if (existsSync(path)) {
@@ -310,6 +321,7 @@ export function writeIfChanged(path: string, content: string, manifest?: Manifes
         return false;
       }
     } catch (e) {
+      if (onReadError === "keep") throw unverifiableFile(path, e);
       logSkipped("manifest/readExisting", e);
       // Cannot compare — fall through to write
     }

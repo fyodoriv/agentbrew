@@ -326,6 +326,7 @@ function refreshCanonicalCommandSources(
 ): void {
   if (opts.dryRun) return;
   const canonicalDir = getCommandsDir();
+  if (!sourceFiles.length && !existsSync(canonicalDir)) return;
   mkdirSync(canonicalDir, { recursive: true });
   if (opts.prune) pruneCanonicalCommandMirrors(canonicalDir, sourceFiles, opts.manifest);
   for (const { filename, content } of canonicalCommandSources(sourceFiles)) {
@@ -746,10 +747,20 @@ function syncNativeCommandSkills(
   return changes.errors ?? [];
 }
 
-function syncEmptyCommandSkills(options: NativeCommandSkillOptions, sharedManifest: boolean): void {
+/** With pruning on, an empty source list still needs the ordinary target diff. */
+function skipMissingSources(
+  sourceDirs: string[],
+  options: NativeCommandSkillOptions,
+  sharedManifest: boolean,
+  quiet: boolean,
+): boolean {
+  if (sourceDirs.length) return false;
+  warnNoCommandsDir(quiet, options.log);
+  if (options.prune) return false;
   const errors = syncNativeCommandSkills([], options);
   if (!options.dryRun && !sharedManifest) saveManifest(options.manifest);
   throwCommandErrors([], errors);
+  return true;
 }
 
 /** Report native skill and conversion errors after saving successful work. */
@@ -769,11 +780,7 @@ export async function syncCommands(options?: SyncOptions, ctx?: Partial<Context>
   const sourceDirs = getAllCommandSourceDirs();
   const sharedManifest = ctx?.manifest !== undefined;
   const manifest = resolveManifest(ctx);
-  if (sourceDirs.length === 0) {
-    syncEmptyCommandSkills({ manifest, dryRun, prune, log }, sharedManifest);
-    warnNoCommandsDir(quiet, log);
-    return;
-  }
+  if (skipMissingSources(sourceDirs, { manifest, dryRun, prune, log }, sharedManifest, quiet)) return;
 
   for (const path of removedCopies) removeFromManifest(path, manifest);
   const sourceFiles = collectAllSourceCommands(sourceDirs, quiet, verbose, log, manifest);

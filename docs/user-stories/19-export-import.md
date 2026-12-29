@@ -30,6 +30,9 @@ Export stops before writing YAML or printing JSON if it detects a literal secret
 Replace the value with a `${VAR}` reference and try again. Review the whole bundle
 before sharing it. The detector can miss secrets, especially in rules and commands.
 For a match in shared rules or a command, the error gives the file and line.
+In shell commands and fenced shell or settings examples, a bare value with
+one dot can be a credential. Label code fences with the programming language
+so the check can recognize property access.
 Local sources and skill directories under your home directory use `~` in the bundle.
 Import expands `~` on the target and saves the full path so adding the folder again updates the same source.
 The Agentfile keeps the portable `~` spelling for local sources under your home directory.

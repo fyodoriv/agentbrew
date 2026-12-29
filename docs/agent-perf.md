@@ -238,7 +238,8 @@ per-project `blocked` count is never above the `--all` count.
 | Field | Meaning |
 |---|---|
 | `attempts` | Main-thread calls with an attempt or denied row. |
-| `blocked` | Main-thread attempts with no completion row (PostToolUse or PostToolUseFailure) of the same `sid` and `id`. The call never ran: a permission prompt, a hook block, or a denial. A denied call that later completes ran, and is not blocked. A call that is still running also counts until it ends. A background agent launch (`bg`) returns at once and its completion row comes when the worker ends, so it counts as ran unless a denied row names it. A hook-blocked background launch therefore does not count. |
+| `blocked` | Main-thread attempts with no completion row (PostToolUse or PostToolUseFailure) of the same `sid` and `id`. The call never ran: a permission prompt, a hook block, or a denial. A denied call that later completes ran, and is not blocked. A call that is still running also counts until it ends. The `report` command differs: see `unknown`. A background agent launch (`bg`) returns at once and its completion row comes when the worker ends, so it counts as ran unless a denied row names it. A hook-blocked background launch therefore does not count. |
+| `unknown` | Only from the `report` command. Calls with no end row whose result in the session viewer (`~/.agentsview/sessions.db`, read with `sqlite3`) is not a refusal. They are not in `blocked`. A call stays in `blocked` with a `denied` row, a refusal as its result, or no result in the viewer. `null` means the viewer was not read, and `blocked` then holds every call. The command also leaves out attempts younger than 10 minutes, which may still run. |
 | `subagentBlocked` | The same count for subagent calls, as one number. The time review never counts them. |
 | `blockedKeys` | `blocked` by step key, most first: `[{ "key", "count" }]`. |
 | `callsWithId` | Calls with any row that has an `id`. |
@@ -247,7 +248,7 @@ per-project `blocked` count is never above the `--all` count.
 **Old values differ.** Before 2026-12-25, `attempts`, `blocked` and
 `blockedKeys` counted subagent calls too. Do not compare a number saved
 before the day a machine synced this change with a later one. This holds for
-row G15 of `revamp/usage-gaps.sh` (`.blocked` ÷ `.attempts`), for
+row G15 of `revamp/usage-gaps.sh` (`.blocked` ÷ `.attempts`, unreadable while `unknown` is `null`), for
 `blockedCalls` of `agentbrew metrics` and for the session brief. Rows that an
 older recorder wrote for the main chat of an `--agent` session carry
 `agent`, so they count as subagent rows.

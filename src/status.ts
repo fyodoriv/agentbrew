@@ -175,7 +175,7 @@ function failedBudget(paths: string[], partial = false) {
   return {
     partial: true,
     unreadable: paths,
-    error: `Cannot read ${paths.join(", ")}. Restore missing files or check read access, then run agentbrew status.`,
+    error: `Cannot read ${paths.join(", ") || "skill sources"}. Restore missing files or check read access, then run agentbrew status.`,
     pluginSkillsExcluded: partial,
   };
 }
@@ -272,7 +272,7 @@ function collectSkillsData() {
     return {
       skills,
       skillInventoryStatus: "unavailable" as const,
-      skillDescriptionBudget: failedBudget(["skill sources"]),
+      skillDescriptionBudget: failedBudget([]),
     };
   }
 }
@@ -325,7 +325,7 @@ function countDeployedSkills() {
   } catch (e) {
     logSkipped("status/filter", e);
     return {
-      skillDescriptionBudget: failedBudget(["skill sources"]),
+      skillDescriptionBudget: failedBudget([]),
       unique: 0,
       sources: 0,
       skillInventoryStatus: "unavailable" as const,
@@ -665,7 +665,7 @@ function printVerboseSkillsSection(): void {
   } catch (e) {
     logSkipped("status/getSkillSources", e);
     console.log(`${chalk.bold("\nSkills")} (unavailable)`);
-    printDescriptionBudget(failedBudget(["skill sources"]));
+    printDescriptionBudget(failedBudget([]));
     printSkillsOff([], true);
     return;
   }

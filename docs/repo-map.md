@@ -98,6 +98,8 @@ Only a real sync refreshes canonical mirrors.
 
 Diagnostic scans report unreadable sources and continue with other folders.
 The source reader warns once per missing path in each CLI invocation.
+Status lists only known paths in `unreadable`. If the whole scan fails,
+the list is empty and the error names the skill sources.
 Cache repair skips a source when it cannot determine its full skill selection.
 
 A module's fetched-source memo is not a new explicit pull result. Test both

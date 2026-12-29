@@ -4,6 +4,7 @@ vi.mock("./core/agent-runtime.js", () => ({
 }));
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { driftFix } from "./drift-fixes.js";
 
 vi.mock("./mcp/catalog-pin-sweep.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./mcp/catalog-pin-sweep.js")>()),
@@ -537,6 +538,22 @@ describe("status skills section", () => {
       });
     } finally {
       vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps inventory labels out of paths and covers single file read failures", () => {
+    mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    mockGetSkillSources.mockImplementation(() => {
+      throw new Error("scan failed");
+    });
+    try {
+      expect.soft(collectStatusData()?.skillDescriptionBudget).toMatchObject({
+        unreadable: [],
+        error: expect.stringContaining("skill sources"),
+      });
+      expect(driftFix({ type: "commands", sourceRead: true })).toMatch(/read access.*file.*folder/);
+    } finally {
+      mockGetSkillSources.mockReturnValue([]);
     }
   });
 

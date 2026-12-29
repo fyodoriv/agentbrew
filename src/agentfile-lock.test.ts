@@ -116,7 +116,11 @@ describe("the Agentfile lock", () => {
   );
 
   it("init --from-state keeps an Agentfile that is already there (#3212)", async () => {
-    saveState({ ...defaultState(), mcpServers: [server("exported")] });
+    // A literal secret makes the generation change this server and save the state.
+    const secret = { ...server("exported"), env: { API_TOKEN: "not-a-real-value" } };
+    saveState({ ...defaultState(), mcpServers: [secret] });
+    const state = (): string => readFileSync(expandHome("~/.config/agentbrew/state.yaml"), "utf-8");
+    const stateBefore = state();
     vi.spyOn(process, "cwd").mockReturnValue(dir);
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const program = new Command();
@@ -127,6 +131,7 @@ describe("the Agentfile lock", () => {
     process.exitCode = undefined;
 
     expect(read()).toBe(BEFORE);
+    expect(state()).toBe(stateBefore);
     expect(code).toBe(1);
     expect(error.mock.calls.flat().join(" ")).toContain("already exists. Nothing was changed.");
   });

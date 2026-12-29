@@ -47,7 +47,7 @@ export function writeAgentfile(directory: string, content: string): string {
  * "discovered", which an apply never drops. Returns the servers to list and one
  * note, without any value, for each server left out.
  */
-export function leaveOutSecretServers(state: AgentBrewState, servers: McpServer[]) {
+export function leaveOutSecretServers(state: AgentBrewState, servers: McpServer[], { readOnly = false } = {}) {
   const listed: McpServer[] = [];
   const notes: string[] = [];
   let changed = false;
@@ -66,6 +66,8 @@ export function leaveOutSecretServers(state: AgentBrewState, servers: McpServer[
       changed = true;
     }
   }
+  // A read-only pass only builds the text: nothing is saved and nothing is printed.
+  if (readOnly) return { listed, notes };
   if (changed) saveState(state);
   for (const note of notes) console.warn(`  ${note}`);
   return { listed, notes };

@@ -57,12 +57,16 @@ export function registerCoreCommands(program: Command): void {
         const { withAgentfileLock } = await import("../agentfile-edit.js");
         // Read the state under the lock, so an install at the same moment is not written over.
         const { path, kept } = withAgentfileLock((): { path?: string; kept?: string } => {
+          // A project's Agentfile is hand-written work. Only an equal one passes.
+          // Compare before the real generation, which can save the state.
+          const existing = findAgentfilePath(process.cwd());
+          if (existing) {
+            const preview = generateAgentfile({ readOnly: true });
+            if (preview && preview !== readFileSync(existing, "utf-8")) return { kept: existing };
+          }
           const content = generateAgentfile();
           if (!content) return {};
-          // A project's Agentfile is hand-written work. Only an equal one passes.
-          const existing = findAgentfilePath(process.cwd());
-          if (!existing) return { path: writeAgentfile(process.cwd(), content) };
-          return readFileSync(existing, "utf-8") === content ? { path: existing } : { kept: existing };
+          return { path: existing ?? writeAgentfile(process.cwd(), content) };
         });
         if (kept) {
           console.error(

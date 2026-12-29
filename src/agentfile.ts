@@ -734,7 +734,7 @@ function generatedModelKeys(state: AgentBrewState): Record<string, unknown> {
   return keys;
 }
 
-export function generateAgentfile(): string | undefined {
+export function generateAgentfile(options: { readOnly?: boolean } = {}): string | undefined {
   const state = requireState();
   if (!state) return undefined;
 
@@ -769,6 +769,7 @@ export function generateAgentfile(): string | undefined {
     servers.filter(
       (server) => !(server.name === MEMORY_MANAGED_SERVER_NAME && server.source === MEMORY_MANAGED_SOURCE),
     ),
+    options,
   );
   if (listed.length > 0) agentfile.mcp = listed.map(buildEntry);
 

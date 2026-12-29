@@ -28,8 +28,16 @@ jobs:
             exit 1
           fi
           jq -e '[.testResults[].assertionResults[] | select(.status=="failed") | .title] | sort | length==2 and any(startswith("rejects one-dot")) and any(startswith("lists known modules"))' "$result"
+      - name: Confirm the pull diagnostic and workspace failures before PR 3194
+        run: |
+          git restore --source=4861c07af999e5ec56e15c8ccdf36deb6263ae5a -- src/sync/pull-source-caches.ts src/cli.ts
+          result="$RUNNER_TEMP/earlier.json"
+          if npx vitest run src/sync/pull-source-caches.test.ts src/cli-sync-build-health.test.ts -t 'refusal despite an earlier error|a failed workspace' --reporter=json --outputFile="$result"; then
+            exit 1
+          fi
+          jq -e '[.testResults[].assertionResults[] | select(.status=="failed") | .title] | length==2 and any(contains("Agentfile")) and any(startswith("a failed workspace"))' "$result"
       - name: Check the repairs and pull diagnostic
         if: success() || failure()
         run: |
-          git restore --source=HEAD -- src/portable.ts src/cli.ts
+          git restore --source=HEAD -- src/portable.ts src/cli.ts src/sync/pull-source-caches.ts
           npx vitest run src/portable.test.ts src/cli-sync-build-health.test.ts src/sync/pull-source-caches.test.ts --reporter=verbose

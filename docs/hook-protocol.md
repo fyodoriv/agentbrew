@@ -68,6 +68,15 @@ when `package.json`, the manifest, or the template rules change.
 
 ## Manifest schema
 
+To opt into early Codex reset notices, install `quota-sprint` and add
+`reset-watch` to the machine overlay's `enabled` list. At Claude Code and
+Codex session start it shows a fresh cached announcement. When the cache
+is missing or six hours old, it refreshes in the background for the next
+session. This sends public GET requests to codex-resets.com. Account
+readings stay local. Set `HOOK_BYPASS_RESET_WATCH=1` to skip it. Dispatched
+workers skip the check when the environment identifies them.
+See [Announced early resets](../skill-plugins/workflow/quota-sprint/SKILL.md#announced-early-resets).
+
 Sync enables `session-entry-context` by default for Claude Code and Codex.
 It runs as a separate command so it has its own startup budget.
 The hook runs the installed

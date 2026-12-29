@@ -53,6 +53,10 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Reproduce lifecycle cases on the draft
+        if: github.event.pull_request.draft
+        run: npx vitest run src/memory/pack-reconcile.test.ts src/memory/project-sync.test.ts src/agent-board-trial.test.ts src/scripts/perf-gate.test.ts src/scripts/agent-perf.test.ts -t 'lifecycle regression'
+
       - name: Check the prediction workflow on changes
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

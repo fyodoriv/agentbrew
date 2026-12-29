@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -58,6 +59,45 @@ describe("syncAgentBoard", () => {
     sync({});
     expect(existsSync(file(".local/bin/agent-board"))).toBe(false);
     expect(lines).toEqual(["  agent board would be on"]);
+  });
+
+  it("skips excluded Codex hooks and sandbox on the first board install", async () => {
+    // Use the real installer with an offline stand-in for the board download and database.
+    const python = execFileSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();
+    mkdirSync(file(".local/bin"), { recursive: true });
+    writeFileSync(
+      file(".local/bin/python3"),
+      `#!${python}
+import os, sys
+if not sys.argv[1].endswith("/trial.py"):
+    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+import trial
+trial.pin_ok = lambda: True
+trial.seed_threads = trial.purge = lambda: None
+trial.install_web = lambda source: None
+sys.exit(trial.main(sys.argv[2:]))
+`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${file(".local/bin")}:${process.env.PATH}`);
+    mkdirSync(file(".codex"), { recursive: true });
+    const config = 'sandbox_mode = "workspace-write"\n';
+    writeFileSync(file(".codex/config.toml"), config);
+    writeFileSync(file(".codex/hooks.json"), "{}");
+    const agents = [
+      { name: "claude-code", detected: true },
+      { name: "codex", detected: false },
+    ];
+    saveState({ ...defaultState(), agents } as AgentBrewState);
+    const { logger } = createContext({ quiet: false });
+    vi.spyOn(logger, "log").mockImplementation(log.log);
+    vi.spyOn(logger, "warn").mockImplementation(log.warn);
+    await syncHooks({ verbose: true }, { logger });
+    expect(readFileSync(file(".claude/settings.json"), "utf8"), lines.join("\n")).toContain("agent-board/trial.py");
+    expect.soft(readFileSync(file(".codex/hooks.json"), "utf8")).toBe("{}");
+    expect.soft(readFileSync(file(".codex/config.toml"), "utf8")).toBe(config);
+    expect(lines.join("\n")).toContain("Skipped codex (excluded).");
   });
 
   it("warns in a hook sync when it cannot remove the sandbox folder", async () => {

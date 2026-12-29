@@ -48,6 +48,36 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+it("refuses a missing overlay script and keeps a working installed hook", async () => {
+  const settings = join(homedir(), ".claude", "settings.json");
+  mkdirSync(dirname(settings), { recursive: true });
+  writeFileSync(settings, "{}");
+  writeFileSync(
+    overlay,
+    `version: 1
+enabled: [team-note]
+hooks:
+  - id: team-note
+    description: Show a note
+    event: SessionStart
+    script: checks/team-note.sh
+    tier: deterministic
+    verdict: warn
+`,
+  );
+  const source = join(dirname(overlay), "checks", "team-note.sh");
+  mkdirSync(dirname(source), { recursive: true });
+  const run = () => syncHooks({ quiet: true });
+  await expect.soft(run()).rejects.toThrow(/team-note\.sh.*missing/i);
+  expect.soft(readFileSync(settings, "utf8")).not.toContain("team-note");
+  writeFileSync(source, script);
+  await run();
+  rmSync(source);
+  await run();
+  expect(readFileSync(settings, "utf8")).toContain("team-note");
+  expect(readFileSync(join(defaultDeployDir(), "team-note.sh"), "utf8")).toBe(script);
+});
+
 it("removes the registration and keeps the script through repeated pruning", async () => {
   const settings = [join(homedir(), ".claude", "settings.json"), join(homedir(), ".codex", "hooks.json")];
   for (const path of settings) {

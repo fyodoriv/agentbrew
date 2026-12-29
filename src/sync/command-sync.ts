@@ -1040,7 +1040,9 @@ function writeNewCommand(commandsDir: string, target: string, content: string): 
       5000,
     );
   } catch (error) {
-    if (entered || (error as Error).cause === "busy") throw error;
+    if (entered) throw error;
+    const { message, cause } = error as Error;
+    if (cause === "busy") throw new Error(`${message} Retry in a moment.`, { cause });
     logSkipped("command-sync/lock", error);
     return write();
   }

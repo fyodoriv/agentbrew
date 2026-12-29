@@ -143,6 +143,9 @@ add the corresponding rules using the table. Restart Codex and run `agentbrew me
   another pin.
 - A database lock does not keep a reused process number: a process that
   started more than 10 seconds after the lock was made is not its holder.
+  A process that recovers a stale lock uses the same PID check for its own
+  recovery lock. An empty recovery directory from an older version expires
+  after 30 seconds.
 - The `memory` CLI is the pinned service. A `memory` program on `PATH` is not
   used. Set `AGENTBREW_MEMORY_BIN` to use another one.
 

@@ -164,22 +164,32 @@ function lockHolderAlive(path: string, holder: number): boolean {
   return taken === undefined || started === undefined || started <= taken + LOCK_START_SLACK_MS;
 }
 
-/** Serialize stale-lock removal and recheck the PID before removing the link. */
+/** Older releases used an empty directory with no owner. Give an active waiter time to finish. */
+function clearLegacyRecovery(path: string): boolean {
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  if (!entry?.isDirectory()) return true;
+  if (Date.now() - entry.mtimeMs < 30_000) return false;
+  try {
+    rmdirSync(path);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
+/** A recovery waiter owns a PID link too, so another waiter can recover it after a crash. */
 function recoverMemoryDbLock(path: string, holder: number): boolean {
   if (lockHolderAlive(path, holder)) return false;
   const recovery = `${path}.recovery`;
+  if (!clearLegacyRecovery(recovery)) return false;
+  const release = acquireDbLockPath(recovery);
+  if (!release) return false;
   try {
-    mkdirSync(recovery);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-    throw error;
-  }
-  try {
-    if (readlinkSync(path) === String(holder)) rmSync(path);
+    if (readlinkSync(path) === String(holder) && !lockHolderAlive(path, holder)) rmSync(path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   } finally {
-    rmdirSync(recovery);
+    release();
   }
   return true;
 }

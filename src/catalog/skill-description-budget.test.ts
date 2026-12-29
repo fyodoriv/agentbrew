@@ -95,9 +95,25 @@ describe("S29 skill descriptions", () => {
   it("keeps scope and permission boundaries visible", () => {
     expect(description("pre-register")).toContain("non-trivial");
     expect(description("agentbrew-manage-permissions")).toContain("add MCP server permissions");
-    for (const name of ["companion-task-groom", "companion-test-gaps", "companion-skill-curate"]) {
+    expect(description("load-project-context")).toContain("Don't use for read-only one-line questions");
+    expect(description("companion-docs-sync")).toContain("Edit only clean docs outside active work");
+    for (const name of [
+      "analyze",
+      "companion-researcher",
+      "companion-task-groom",
+      "companion-test-gaps",
+      "companion-skill-curate",
+    ]) {
       expect(description(name)).toMatch(/read-only/i);
     }
+  });
+
+  it.each([
+    [">-", "first line\nsecond"],
+    ["|-", "first\nline\n\nsecond"],
+  ])("reads both paragraphs of a %s description without the next field", (style, expected) => {
+    const text = `---\ndescription: ${style}\n  first\n  line\n\n  second\nrecommended: true\n---`;
+    expect(parseFrontmatter(text)).toEqual({ description: expected, recommended: true });
   });
 
   it("names the tools and contribution guide that trigger upstream reports", () => {

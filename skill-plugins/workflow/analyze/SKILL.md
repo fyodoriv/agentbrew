@@ -2,7 +2,7 @@
 name: analyze
 disallowed-tools: Write, Edit, MultiEdit, NotebookEdit
 description: >
-  Check a spec, plan and tasks for inconsistencies before implementation. Don't use for clarification, drafting or code review.
+  Read-only check for drift across spec, plan and tasks. Don't use for clarification, drafting or code review.
 ---
 
 # Analyze

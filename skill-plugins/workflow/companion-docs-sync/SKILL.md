@@ -1,7 +1,7 @@
 ---
 name: companion-docs-sync
 description: >
-  "are the docs in sync", "audit docs for drift", "refresh README claims". Check idle docs. Don't use for new docs (write-vision) or code.
+  "are the docs in sync", "audit docs for drift", "refresh README claims". Edit only clean docs outside active work. Don't use for new docs (write-vision) or code.
 argument-hint: "[--repo path] [--worker-active-file /tmp/companion-worker-active-<repo-slug>.txt]"
 triggers:
   - user

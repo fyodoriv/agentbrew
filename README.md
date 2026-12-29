@@ -849,7 +849,11 @@ when status could not load the plugin list. Status ignores dangling folder
 links. If a skill file or directory cannot be read, status marks the readable
 total as partial and still warns about overflow. JSON sets `partial` to true,
 lists the paths in `unreadable` and gives recovery advice in `error`.
-If the scan fails entirely, it omits the total. Check read access and rerun `agentbrew status`.
+If the scan fails entirely, it omits the total. The separate
+`skillInventoryStatus` field reports whether skill names are `complete`,
+`partial` or `unavailable`. When a source is unreadable, status marks the
+count as partial or unavailable and skips claims about unmatched disabled
+skills. Description totals include every paragraph in a YAML value. Check read access and rerun `agentbrew status`.
 
 Turn off unused built-ins with `agentbrew remove <skill>`. To keep a skill
 installed but inactive, add it under `skillsOff:` in the global Agentfile,

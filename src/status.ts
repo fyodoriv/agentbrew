@@ -86,6 +86,7 @@ interface StatusData {
   mcpServers: Array<{ name: string; source: string }>;
   sources: Array<{ url: string; type: string; installed: number; available: number; origin?: string }>;
   skillDescriptionBudget: ReturnType<typeof descriptionBudget>;
+  skillInventoryStatus: "complete" | "partial" | "unavailable";
   skills: Array<{ source: string; names: string[] }>;
   commands: { count: number; deployedTo: number; totalTargets: number };
   instructions: { targets: number; upToDate: number; outOfDate: number; notDeployed: number; kept: number } | undefined;
@@ -241,22 +242,34 @@ function scanStatusSkills() {
     const listed = onSkillPaths(paths, off);
     return { label: source.label, paths, listed, skillPaths: selectedSkillPaths(listed, source.installedSkillNames) };
   });
-  return { scanned, partial, skillDescriptionBudget: descriptionBudget(scanned, partial, failures) };
+  // Missing descriptions affect the character total. Missing source entries also
+  // make it impossible to rule out a skill name, including a disabled one.
+  const incomplete = partial || failures.size > 0;
+  const skillInventoryStatus: StatusData["skillInventoryStatus"] = !incomplete
+    ? "complete"
+    : scanned.some((source) => source.paths.length > 0)
+      ? "partial"
+      : "unavailable";
+  return { scanned, skillInventoryStatus, skillDescriptionBudget: descriptionBudget(scanned, partial, failures) };
 }
 
 function collectSkillsData() {
   const skills: StatusData["skills"] = [];
   try {
-    const { scanned, skillDescriptionBudget } = scanStatusSkills();
+    const { scanned, skillInventoryStatus, skillDescriptionBudget } = scanStatusSkills();
     for (const { label, listed } of scanned) {
       if (listed.length > 0) {
         skills.push({ source: label, names: listed.map((s) => basename(s)).sort() });
       }
     }
-    return { skills, skillDescriptionBudget };
+    return { skills, skillInventoryStatus, skillDescriptionBudget };
   } catch (e) {
     logSkipped("status/push", e);
-    return { skills, skillDescriptionBudget: failedBudget(["skill sources"]) };
+    return {
+      skills,
+      skillInventoryStatus: "unavailable" as const,
+      skillDescriptionBudget: failedBudget(["skill sources"]),
+    };
   }
 }
 
@@ -296,7 +309,7 @@ function collectCommandsInfo(): StatusData["commands"] {
  */
 function countDeployedSkills() {
   try {
-    const { scanned, partial, skillDescriptionBudget } = scanStatusSkills();
+    const { scanned, skillInventoryStatus, skillDescriptionBudget } = scanStatusSkills();
     const scannedSources = scanned.map(({ label, listed }) => ({ label, skillPaths: listed }));
     const { skills, bySource } = collectSkills(scannedSources);
     const unique = skills.size;
@@ -313,7 +326,7 @@ function countDeployedSkills() {
       sources,
       localCount,
       skillDescriptionBudget,
-      pluginSuffix: partial ? ", plugin skills not counted" : "",
+      skillInventoryStatus,
     };
   } catch (e) {
     logSkipped("status/filter", e);
@@ -322,7 +335,7 @@ function countDeployedSkills() {
       unique: 0,
       sources: 0,
       localCount: 0,
-      pluginSuffix: "",
+      skillInventoryStatus: "unavailable" as const,
     };
   }
 }
@@ -658,10 +671,12 @@ function printVerboseSkillsSection(): void {
     sources = scanStatusSkills();
   } catch (e) {
     logSkipped("status/getSkillSources", e);
+    console.log(`${chalk.bold("\nSkills")} (unavailable)`);
     printDescriptionBudget(failedBudget(["skill sources"]));
+    printSkillsOff([], true);
     return;
   }
-  const { scanned, partial, skillDescriptionBudget } = sources;
+  const { scanned, skillInventoryStatus, skillDescriptionBudget } = sources;
   const listed = scanned.map(({ label, listed }) => ({ label, paths: listed }));
   let totalSkills = 0;
   const sourceBreakdown: string[] = [];
@@ -672,10 +687,13 @@ function printVerboseSkillsSection(): void {
     }
   }
   const breakdown = sourceBreakdown.length > 0 ? chalk.dim(` — ${sourceBreakdown.join(", ")}`) : "";
-  const pluginSuffix = partial ? ", plugin skills not counted" : "";
-  console.log(`${chalk.bold("\nSkills")} (${totalSkills})${breakdown}${pluginSuffix}\n`);
+  const incomplete = skillInventoryStatus !== "complete";
+  const count = skillInventoryStatus === "unavailable" ? "unavailable" : totalSkills;
+  const partialSuffix = skillInventoryStatus === "partial" ? " (partial)" : "";
+  const pluginSuffix = skillDescriptionBudget.pluginSkillsExcluded ? ", plugin skills not counted" : "";
+  console.log(`${chalk.bold("\nSkills")} (${count})${breakdown}${pluginSuffix}${partialSuffix}\n`);
   printDescriptionBudget(skillDescriptionBudget);
-  if (totalSkills === 0) console.log("  (none)");
+  if (totalSkills === 0 && !incomplete) console.log("  (none)");
   for (const source of listed) {
     if (source.paths.length === 0) continue;
     const names = source.paths.map((s) => basename(s)).sort();
@@ -683,7 +701,7 @@ function printVerboseSkillsSection(): void {
   }
   printSkillsOff(
     scanned.flatMap((source) => source.paths.map((path) => basename(path))),
-    partial,
+    incomplete,
   );
 }
 
@@ -692,7 +710,7 @@ function printSkillsOff(skillNames: string[], partial: boolean): void {
   const off = Object.entries(loadState()?.skillsOff ?? {});
   if (off.length === 0) return;
   console.log(`\n  Off (${off.length}): ${chalk.dim("delete the line under skillsOff: in your Agentfile, then sync")}`);
-  // Without the plugin skills, a name with no match may still belong to a plugin.
+  // An unreadable source may contain any unmatched name.
   const unmatched = new Set(partial ? [] : matchOffNames(loadState(), skillNames).unmatched);
   for (const [name, reason] of off) {
     const note = unmatched.has(name) ? " (matches no skill)" : "";
@@ -858,7 +876,7 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
     origin: s.origin,
   }));
 
-  const { skills, skillDescriptionBudget } = collectSkillsData();
+  const { skills, skillInventoryStatus, skillDescriptionBudget } = collectSkillsData();
   const commands = collectCommandsInfo();
 
   let instructions: StatusData["instructions"];
@@ -897,6 +915,7 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
     mcpServers,
     sources,
     skills,
+    skillInventoryStatus,
     skillDescriptionBudget,
     commands,
     instructions,
@@ -996,6 +1015,30 @@ function printMcpReadiness(): void {
   );
 }
 
+function printCompactSkills(): void {
+  const {
+    unique: uniqueSkills,
+    sources: sourceCount,
+    localCount,
+    skillInventoryStatus,
+    skillDescriptionBudget,
+  } = countDeployedSkills();
+  const localSuffix = localCount > 0 ? `, ${localCount} local` : "";
+  // "in library" (not "deployed from") because this counts unique skill names
+  // across sources, not symlinks placed in agent dirs. The per-agent deploy
+  // counts are surfaced by `agentbrew sync`'s summary line — this same number
+  // is what sync prints, so the two displays now agree on a single quantity.
+  // See `countDeployedSkills`'s JSDoc for the canonical definitions.
+  const count =
+    skillInventoryStatus === "unavailable"
+      ? "unavailable"
+      : `${chalk.green(String(uniqueSkills))} in library across ${sourceCount} sources${skillInventoryStatus === "partial" ? " (partial)" : ""}`;
+  const pluginSuffix = skillDescriptionBudget.pluginSkillsExcluded ? ", plugin skills not counted" : "";
+  console.log(`  Skills:       ${count}${localSuffix}${pluginSuffix}`);
+
+  printDescriptionBudget(skillDescriptionBudget);
+}
+
 export async function status(options?: { json?: boolean; verbose?: boolean }): Promise<void> {
   if (options?.json) {
     const data = collectStatusData();
@@ -1043,24 +1086,7 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
     console.log(`  Mods:         ${chalk.yellow(item.detail)}`);
   }
 
-  const {
-    unique: uniqueSkills,
-    sources: sourceCount,
-    localCount,
-    pluginSuffix,
-    skillDescriptionBudget,
-  } = countDeployedSkills();
-  const localSuffix = localCount > 0 ? `, ${localCount} local` : "";
-  // "in library" (not "deployed from") because this counts unique skill names
-  // across sources, not symlinks placed in agent dirs. The per-agent deploy
-  // counts are surfaced by `agentbrew sync`'s summary line — this same number
-  // is what sync prints, so the two displays now agree on a single quantity.
-  // See `countDeployedSkills`'s JSDoc for the canonical definitions.
-  console.log(
-    `  Skills:       ${chalk.green(String(uniqueSkills))} in library across ${sourceCount} sources${localSuffix}${pluginSuffix}`,
-  );
-
-  printDescriptionBudget(skillDescriptionBudget);
+  printCompactSkills();
   const commandCount = getCommandFileCount();
   if (commandCount !== undefined) {
     console.log(`  Commands:     ${chalk.green(String(commandCount))} deployed`);

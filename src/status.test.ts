@@ -844,6 +844,49 @@ describe("status with skillsOff", () => {
     return stripVTControlCharacters(lines.join("\n"));
   }
 
+  it.each([true, false])("does not claim missing skills when a source fails (readable peer: %s)", async (peer) => {
+    arrange();
+    mockGetSkillSources.mockReturnValue([
+      {
+        label: "broken",
+        path: "/broken",
+        scanner: (path, report) => {
+          report?.(path);
+          return [];
+        },
+      },
+      ...(peer ? [{ label: "visible", path: "/visible", scanner: () => ["/visible/kept"] }] : []),
+    ]);
+    const state = peer ? "partial" : "unavailable";
+    expect(collectStatusData()?.skillInventoryStatus).toBe(state);
+    const compact = await output({ verbose: false });
+    expect(compact).toContain(peer ? "1 in library across 1 sources (partial)" : "Skills:       unavailable");
+    expect(compact).not.toContain("0 in library");
+    const verbose = await output({ verbose: true });
+    expect(verbose).toContain(peer ? "Skills (1) — 1 from visible (partial)" : "Skills (unavailable)");
+    expect(verbose).not.toContain("Skills (0)");
+    expect(verbose).toContain("typo-name — why");
+    expect(verbose).not.toContain("matches no skill");
+    expect(verbose.split("Skills (").at(-1)?.split("Off (")[0]).not.toContain("(none)");
+  });
+
+  it("counts both paragraphs when only the second pushes the list over budget", async () => {
+    arrange();
+    mockReadFileSync.mockImplementation((path) =>
+      String(path).endsWith("/kept-one/SKILL.md")
+        ? "---\ndescription: >-\n  first\n\n  second\nrecommended: true\n---\n"
+        : "",
+    );
+    vi.stubEnv("SLASH_COMMAND_TOOL_CHAR_BUDGET", "11");
+    try {
+      expect(collectStatusData()?.skillDescriptionBudget).toMatchObject({ characters: 12, limit: 11 });
+      expect(await output({ verbose: false })).toContain("12/11 characters");
+    } finally {
+      mockReadFileSync.mockReturnValue("");
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("does not count an off skill as installed", async () => {
     arrange();
     expect(await output({ verbose: false })).toContain("1 in library across 1 sources");

@@ -42,8 +42,8 @@ keyboard, or `claude -p`. Then:
 ## Run guards
 
 A long run needs preflight, sync, stuck-task, all-blocked,
-stall, empty-queue, and network checks. Their publish mode and public-write
-rules win over every push, PR, and merge step. Do them yourself: read
+stall, empty-queue, and network checks. Their publish mode binds every push.
+Do them yourself: read
 `references/run-guards.md` before the first task. To make a repo grind-ready (a committed
 grind prompt with skip rules), see `references/repo-setup.md`.
 Before each task, pick the route with the task rule in `run-goal` `references/orca-workers.md` (see loop step 4e).

@@ -17,6 +17,11 @@ export HOOK_DECISIONS_LOG="$FAKE_HOME/.cache/agentbrew/hook-decisions.jsonl"
 cat >"$STUB_DIR/agentbrew" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$*" >> "$AGENTBREW_LOG"
+# A test keeps the sync alive while this file exists (at most about 20 s).
+for _ in $(seq 1 400); do
+  [ -e "${AGENTBREW_STUB_HOLD:-}" ] || break
+  sleep 0.05
+done
 if [ -n "${AGENTBREW_MEMORY_SYNC_RECEIPT_PATH:-}" ]; then
   mkdir -p "$(dirname "$AGENTBREW_MEMORY_SYNC_RECEIPT_PATH")"
   cat >"$AGENTBREW_MEMORY_SYNC_RECEIPT_PATH" <<EOF
@@ -274,6 +279,64 @@ if wait_for_log_lines 2 && wait_for_success && wait_for_outcome "ok" && wait_for
 else
   FAIL=$((FAIL + 1))
   FAIL_DETAILS+=("Test 10: expected retry after a degraded child")
+fi
+
+reset_runtime
+lock="$FAKE_HOME/.cache/agentbrew/memory-sync-projects.lock"
+export AGENTBREW_STUB_HOLD="$TMP/hold"
+: >"$AGENTBREW_STUB_HOLD"
+run_hook '{"hook_event_name":"SessionEnd"}'
+wait_for_log_lines 1
+touch -t 202001010000 "$lock"
+run_hook '{"hook_event_name":"SessionEnd"}'
+if grep -q '"reason":"sync already running"' "$HOOK_DECISIONS_LOG" 2>/dev/null && wait_for_log_lines 1; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("#3144: an aged lock of a live sync was taken over")
+fi
+# A later run now holds the lock. The first run must leave it.
+rm -rf "$lock"
+mkdir -p "$lock"
+: >"$lock/owner.later"
+rm -f "$AGENTBREW_STUB_HOLD"
+wait_for_success
+sleep 0.5
+if [ -e "$lock/owner.later" ]; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("#3144: a finished sync removed the marker of a later run")
+fi
+# The same for a later run that has made its folder but not yet its marker.
+reset_runtime
+: >"$AGENTBREW_STUB_HOLD"
+run_hook '{"hook_event_name":"SessionEnd"}'
+wait_for_log_lines 1
+rm -rf "$lock"
+mkdir -p "$lock"
+rm -f "$AGENTBREW_STUB_HOLD"
+wait_for_success
+sleep 0.5
+if [ -d "$lock" ]; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("#3144: a finished sync removed the lock of a later run")
+fi
+unset AGENTBREW_STUB_HOLD
+
+# The process number of a killed sync can belong to another process later.
+reset_runtime
+mkdir -p "$lock"
+printf '%s\n' "$$" >"$lock/owner.killed"
+touch -t 202001010000 "$lock"
+run_hook '{"hook_event_name":"SessionEnd"}'
+if wait_for_sync && wait_for_success && wait_for_no_lock; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("#3144: expected sync when the process number was reused")
 fi
 
 echo ""

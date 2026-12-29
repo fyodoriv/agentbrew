@@ -44,7 +44,7 @@ import { MCP_AGENT_MATRIX } from "./agent-matrix.fixtures.js";
  * `YamlAdapter` (goose) is read-only by design — writes go through `mcpm
  * client edit` because goose is in `MCP_INTERSECTION_AGENTS`. Calling
  * `writeEntries` on it throws. The resilient-sweep tests already cover
- * goose's write path through `writeGooseYaml`; the adapter CRUD matrix
+ * Goose placeholder edits through `writeGoosePlaceholders`; the adapter CRUD matrix
  * tests only the formats with a live write path.
  */
 const ADAPTER_WRITABLE_MATRIX = MCP_AGENT_MATRIX.filter((f) => f.mcpFormat !== "yaml");

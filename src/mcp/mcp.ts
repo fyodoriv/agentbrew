@@ -180,20 +180,16 @@ function repairGooseText(text: string, config: GooseConfig): string {
   return text;
 }
 
-/**
- * Atomically rewrite a goose-style yaml config. The general MCP write path
- * for goose still goes through `mcpm client edit` (goose is in
- * `MCP_INTERSECTION_AGENTS`), so this writer is intentionally narrow — its
- * one live caller is `sweepOneYamlConfig` in `resilient-sweep.ts`, which
- * rewrites bare `${VAR}` placeholders to `${VAR:-}` after mcpm writes them.
- * Without this writer, goose's `extensions.<name>.envs.<KEY>: ${GITHUB_TOKEN}`
- * shape stays bare and crashes Devin's MCP loader on import.
- */
+/** The resilient sweep edits existing placeholders without rewriting the rest of the YAML. */
+export function writeGoosePlaceholders(path: string, config: GooseConfig): void {
+  writeFileSync(path, repairGooseText(readFileSync(path, "utf-8"), config), "utf-8");
+}
+
+/** Catalog pinning and mcpm hygiene atomically replace the Goose configuration after structural changes. */
 export function writeGooseYaml(path: string, config: GooseConfig): void {
   try {
     mkdirSync(dirname(path), { recursive: true });
-    const next = existsSync(path) ? repairGooseText(readFileSync(path, "utf-8"), config) : yaml.dump(config);
-    writeFileSync(path, next, "utf-8");
+    writeFileSync(path, yaml.dump(config), "utf-8");
   } catch (error) {
     throw new Error(`Failed to write goose yaml to ${path}: ${errorMessage(error)}`);
   }

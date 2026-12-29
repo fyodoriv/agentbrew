@@ -1,6 +1,6 @@
 /** `plugin update` with a semantic diff: step 11 of #208. */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import yaml from "js-yaml";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -206,6 +206,30 @@ describe("two updates of one plugin overlap", () => {
 });
 
 describe("a folder that an interrupted swap set aside", () => {
+  it("restores a missing checkout before calculating the next diff", () => {
+    const saved = join(pluginsRoot(), ".replaced-acme-123-456");
+    renameSync(pluginDir("acme"), saved);
+    f.release("v2", { "rules/style.md": "Second.\n" });
+    const plan = planUpdate("acme", "v2");
+    try {
+      expect(plan.diff).toContain("-Use short sentences.");
+      expect(existsSync(saved)).toBe(false);
+    } finally {
+      plan.discard();
+    }
+  });
+
+  it("keeps both folders and gives recovery steps when neither matches the lock", () => {
+    const saved = join(pluginsRoot(), ".replaced-acme-123-456");
+    const live = pluginDir("acme");
+    mkdirSync(saved);
+    writeFileSync(join(saved, "only-copy"), "kept");
+    rmSync(join(live, ".git"), { recursive: true });
+    expect(() => listPlugins()).toThrow(/restore.*acme/i);
+    expect(readFileSync(join(saved, "only-copy"), "utf8")).toBe("kept");
+    expect(readFileSync(join(live, "rules", "style.md"), "utf8")).toBe("Use short sentences.\n");
+  });
+
   it.each(["before", "after"])("recovers when the process dies %s saving the lock", (when) => {
     f.release("v2", { "rules/style.md": "Second.\n" });
     const plan = planUpdate("acme", "v2");

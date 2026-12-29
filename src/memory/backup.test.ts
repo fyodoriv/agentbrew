@@ -208,6 +208,8 @@ describe("writeMemoryBackup", () => {
       });
       expect(() => writeMemoryBackup(source, dir, now)).toThrow("reservation replaced");
       expect(readdirSync(dir)).toContain(basename(replacement));
+      utimesSync(first, 1_700_000_000, 1_700_000_000);
+      expect(newestBackupInDir(dir)).toBe(second);
       expect(verifySqliteBackup(first).activeCount).toBe(1);
       expect(verifySqliteBackup(second).activeCount).toBe(2);
     } finally {

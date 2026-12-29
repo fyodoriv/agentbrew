@@ -224,18 +224,26 @@ export function backupIsFresh(path: string, maxAgeSec: number, nowSec?: number):
   return age !== undefined && age <= maxAgeSec;
 }
 
+const MEMORY_BACKUP_NAME = /^agentbrew-memory_\d{8}_\d{6}(?:_[1-9]\d*)?\.db$/u;
+
+/** Empty reservations and symlinks are never snapshots. */
+function backupEntry(directory: string, name: string) {
+  if (!MEMORY_BACKUP_NAME.test(name)) return undefined;
+  const full = join(directory, name);
+  const file = lstatSync(full, { throwIfNoEntry: false });
+  return file?.isFile() && file.size > 0 ? { full, file } : undefined;
+}
+
 export function newestBackupInDir(backupsDir: string): string | undefined {
   if (!existsSync(backupsDir)) return undefined;
   let newest: string | undefined;
   let newestMtime = -1;
   for (const entry of readdirSync(backupsDir)) {
-    if (!entry.endsWith(".db")) continue;
-    const full = join(backupsDir, entry);
     try {
-      const mtime = statSync(full).mtimeMs;
-      if (mtime >= newestMtime) {
-        newestMtime = mtime;
-        newest = full;
+      const backup = backupEntry(backupsDir, entry);
+      if (backup && backup.file.mtimeMs >= newestMtime) {
+        newestMtime = backup.file.mtimeMs;
+        newest = backup.full;
       }
     } catch {
       // skip unreadable entries
@@ -309,11 +317,11 @@ export function pruneMemoryBackups(
   if (!existsSync(backupsDir)) return [];
   const source = options?.sourceDb ? statSync(options.sourceDb) : undefined;
   const readable = readdirSync(backupsDir)
-    .filter((entry) => /^agentbrew-memory_\d{8}_\d{6}(?:_[1-9]\d*)?\.db$/u.test(entry))
     .flatMap((entry) => {
-      const full = join(backupsDir, entry);
-      const file = lstatSync(full, { throwIfNoEntry: false });
-      if (!file?.isFile() || (file.dev === source?.dev && file.ino === source.ino)) return [];
+      const backup = backupEntry(backupsDir, entry);
+      if (!backup) return [];
+      const { full, file } = backup;
+      if (source && file.dev === source.dev && file.ino === source.ino) return [];
       return [{ full, mtime: file.mtimeMs }];
     })
     .sort((a, b) => b.mtime - a.mtime)

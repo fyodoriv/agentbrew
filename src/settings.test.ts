@@ -123,6 +123,25 @@ describe("settings table", () => {
     for (const key of ["issueOnly", "askFirst", "approve"]) expect(setSetting(key, "none").ok).toBe(false);
   });
 
+  it.each([
+    false,
+    "fAlSe",
+    "OFF",
+    "No",
+    "no",
+    "unexpected",
+    null,
+  ])("keeps saved %j off for both setup and config", (value) => {
+    mkdirSync(dirname(getStatePath()), { recursive: true });
+    writeFileSync(getStatePath(), yaml.dump({ ...defaultState(), autoRepair: value }));
+    expect(autoRepairOptedOut()).toBe(true);
+    expect(listSettings().find((row) => row.key === "autoRepair")).toMatchObject({
+      value: "off",
+      source: "state.yaml",
+    });
+    expect(readStateFile().autoRepair).toBe(value);
+  });
+
   it("persists a no to the repair job, so every later run honors it", () => {
     expect(autoRepairOptedOut()).toBe(false);
     expect(setSetting("autoRepair", "off").ok).toBe(true);

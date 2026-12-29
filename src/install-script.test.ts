@@ -39,13 +39,10 @@ function sandbox(failOn?: "init" | "lint" | "status --ci" | "config set claudePe
 echo "$* AUTO_SYNC=\${AGENTBREW_NO_AUTO_SYNC:-} HOOK=\${AGENTBREW_NO_SHELL_HOOK:-} TELEMETRY=\${AGENTBREW_TELEMETRY:-}" >> "${log}"
 [ "$*" = "telemetry ask" ] && echo "STUB CONSENT QUESTION"
 if [ "$*" = "config --json" ]; then
-  node -e '
-    const path = process.env.HOME + "/.config/agentbrew/state.yaml";
-    const fs = require("node:fs");
-    const saved = fs.existsSync(path) && require("js-yaml").load(fs.readFileSync(path, "utf8"))?.autoRepair;
-    console.log(JSON.stringify({ settings: [{ key: "autoRepair", source: saved ? "state.yaml" : "default", value: saved || "on" }] }));
+  exec node --import tsx --input-type=module -e '
+    import { listSettings } from "./src/settings.ts";
+    console.log(JSON.stringify({ settings: listSettings() }));
   '
-  exit $?
 fi
 if [ "$1" = init ]; then
   { echo "--- state.yaml at init:"; cat "$HOME/.config/agentbrew/state.yaml" 2>/dev/null; } >> "${log}"
@@ -331,6 +328,23 @@ esac
     expect(result.status, result.stdout + result.stderr).toBe(0);
     expect(readFileSync(log, "utf-8")).not.toContain("config set autoRepair");
     expect(result.stdout).toContain("Background repair: your saved answer (off) stays.");
+  });
+
+  it.each(["false", "OFF", "nO", "unexpected"])("keeps repair off and finishes setup for %s", (value) => {
+    const { home, log, run } = sandbox();
+    const state = join(home, ".config", "agentbrew", "state.yaml");
+    mkdirSync(dirname(state), { recursive: true });
+    writeFileSync(state, `autoRepair: ${value}\n`);
+    const result = run("run", "--yes");
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const calls = readFileSync(log, "utf8");
+    expect(calls).not.toContain("config set autoRepair");
+    expect(calls).toContain("init AUTO_SYNC=1");
+    const warnings = result.stderr.split("\n").filter((line) => line.includes("agentbrew config set autoRepair"));
+    if (value === "unexpected") {
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatch(/unexpected.*agentbrew config set autoRepair off/);
+    } else expect(warnings).toEqual([]);
   });
 
   it("a repeat run keeps an earlier no to the repair job, and --auto-repair undoes it", () => {

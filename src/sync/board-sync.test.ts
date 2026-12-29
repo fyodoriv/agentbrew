@@ -87,7 +87,7 @@ sys.exit(trial.main(sys.argv[2:]))
     writeFileSync(file(".codex/hooks.json"), "{}");
     const agents = [
       { name: "claude-code", detected: true },
-      { name: "codex", detected: false },
+      { name: "codex", detected: false, excludedByAgentfiles: ["Agentfile.yaml"] },
     ];
     saveState({ ...defaultState(), agents } as AgentBrewState);
     const { logger } = createContext({ quiet: false });
@@ -98,6 +98,10 @@ sys.exit(trial.main(sys.argv[2:]))
     expect.soft(readFileSync(file(".codex/hooks.json"), "utf8")).toBe("{}");
     expect.soft(readFileSync(file(".codex/config.toml"), "utf8")).toBe(config);
     expect(lines.join("\n")).toContain("Skipped codex (excluded).");
+    lines.length = 0;
+    sync({ agents: [{ name: "codex", detected: false }] } as AgentBrewState);
+    expect(lines.join("\n")).not.toContain("excluded");
+    expect(readFileSync(file(".codex/hooks.json"), "utf8")).toBe("{}");
   });
 
   it("warns in a hook sync when it cannot remove the sandbox folder", async () => {

@@ -207,8 +207,12 @@ def install_web(source: str) -> None:
     except (BoardError, OSError, http.client.HTTPException) as exc:
         # A local --source without a web folder is normal; say nothing then.
         if remote or isinstance(exc, BoardError):
-            # stdout: `agentbrew sync` drops the stderr of a run that succeeds.
-            print(f"agent-board trial: viewer files not installed: {exc}", flush=True)
+            # Compact sync forwards warning lines even when installation succeeds.
+            print(
+                "Warning: Board installed. Viewer download failed. Check connectivity and rerun "
+                f"agentbrew sync --only hooks (viewer files not installed: {exc}).",
+                flush=True,
+            )
 
 
 def wrapper_is_ours() -> bool:

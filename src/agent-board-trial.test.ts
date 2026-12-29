@@ -23,7 +23,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createLogger } from "./core/logger.js";
+import { syncAgentBoard } from "./sync/board-sync.js";
+import type { AgentBrewState } from "./types.js";
 
 const SKILL = join(import.meta.dirname, "..", "skill-plugins/workflow/agent-board/scripts");
 const WRAPPER = readFileSync(join(SKILL, "board.py"), "utf-8");
@@ -163,6 +166,28 @@ describe("agent board trial", () => {
     },
     DOWNLOAD_AND_INSTALL_LIMIT_MS,
   );
+
+  it("warns in compact sync when the viewer download times out and keeps the board on", () => {
+    expect(on().status).toBe(0);
+    writeFileSync(
+      join(home, "sitecustomize.py"),
+      "import urllib.request\ndef timeout(*args, **kwargs):\n    raise TimeoutError()\nurllib.request.urlopen = timeout\n",
+    );
+    const log = createLogger(false, true);
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    try {
+      vi.stubEnv("HOME", home);
+      vi.stubEnv("PYTHONPATH", home);
+      vi.stubEnv("AGENTBREW_NO_AGENT_BOARD", "");
+      vi.stubEnv("AGENT_BOARD_PINNED_FILE", "");
+      syncAgentBoard({ state: {} as AgentBrewState, dryRun: false, log });
+      expect(warn).toHaveBeenCalledOnce();
+      expect(warn.mock.calls[0][0]).toMatch(/viewer download failed.*connectivity.*agentbrew sync --only hooks/i);
+      expect(JSON.parse(board("reader", "status", "--json").stdout)).toMatchObject({ status: "on" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it("sets the hooks before a short viewer download, and survives a cut reply", () => {
     expect(on().status).toBe(0);

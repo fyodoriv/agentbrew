@@ -1244,6 +1244,29 @@ describe("applyAgentfile", () => {
   });
 
   describe("excludeAgents", () => {
+    it("restores only previously detected agents when their last exclusion is removed", () => {
+      const state = makeState({
+        agents: [
+          { name: "kimi-cli", detected: true, skillsDir: "kimi/skills" },
+          { name: "kiro", detected: false, skillsDir: "kiro/skills" },
+        ],
+      });
+      mockLoadState.mockReturnValue(state);
+      mockResolveAgentfileMcp.mockReturnValue([]);
+      mockLoadAgentfile.mockReturnValue({ excludeAgents: ["kimi-cli", "kiro"] });
+      applyAgentfile("/project");
+      expect(state.agents[0].detected).toBe(false);
+      const saved = structuredClone(state);
+      mockLoadState.mockReturnValue(saved);
+      mockLoadAgentfile.mockReturnValue({});
+      applyAgentfile("/other");
+      expect(saved.agents[0].detected).toBe(false);
+      mockSaveState.mockClear();
+      applyAgentfile("/project");
+      expect(saved.agents.map((a) => a.detected)).toEqual([true, false]);
+      expect(mockSaveState).toHaveBeenCalledWith(saved);
+    });
+
     it("flips detected: false on state.agents whose name appears in excludeAgents", () => {
       const state = makeState({
         agents: [

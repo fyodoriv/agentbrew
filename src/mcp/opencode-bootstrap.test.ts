@@ -24,6 +24,16 @@ describe("buildOpencodeProviderConfig", () => {
     expect(validate(buildOpencodeProviderConfig({}, "qwen3:32b"))).toEqual([]);
   });
 
+  it.each([1, 2] as const)("keeps sibling providers and models on V%i", (major) => {
+    const key = major === 1 ? "provider" : "providers";
+    const sibling = { limit: { output: 1024 } };
+    const existing = { [key]: { other: { name: "Other" }, ollama: { models: { "llama3.1:8b": sibling } } } };
+    const config = buildOpencodeProviderConfig(existing, "qwen3:14b", major);
+    expect(config).toMatchObject(existing);
+    expect(config[key]).toMatchObject({ ollama: { models: { "qwen3:14b": { name: "qwen3:14b" } } } });
+    expect(buildOpencodeProviderConfig(config, "qwen3:14b", major)).toEqual(config);
+  });
+
   it("pins the provider/model shape", () => {
     const config = buildOpencodeProviderConfig({}, "qwen3:32b");
     expect(config.model).toBe("ollama/qwen3:32b");

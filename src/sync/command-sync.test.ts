@@ -336,6 +336,22 @@ describe("syncCommands", () => {
     expect(calls).toMatch(/run: mkdir -p .*~\/\.[\w./-]+\/commands.* && agentbrew sync/);
   });
 
+  it("skips excluded Gemini before creating its commands directory", async () => {
+    const root = `${homedir()}/.gemini`;
+    mockLoadState.mockReturnValue({
+      agents: [{ name: "gemini-cli", detected: false, skillsDir: `${root}/skills` }],
+      catalogVersion: "test",
+    });
+    mockExistsSync.mockImplementation((p) => String(p).includes("agentbrew/commands") || String(p) === root);
+    mockReaddirSync.mockReturnValue(["hello.md"] as unknown as ReturnType<typeof readdirSync>);
+    mockReadFileSync.mockReturnValue("# Hello");
+
+    await syncCommands();
+
+    expect(mockMkdirSync).not.toHaveBeenCalledWith(`${root}/commands`, { recursive: true });
+    expect(mockWriteIfChanged.mock.calls.some(([path]) => String(path).startsWith(root))).toBe(false);
+  });
+
   it("creates a missing commands dir when the agent's config folder exists, then deploys", async () => {
     const opencodeRoot = `${homedir()}/.config/opencode`;
     const opencodeCommands = `${opencodeRoot}/commands`;

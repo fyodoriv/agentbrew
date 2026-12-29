@@ -77,3 +77,6 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit
+
+      - name: Check setup and sync regressions for issue 3127
+        run: npx vitest run src/mcp/{opencode-bootstrap,resilient-sweep}.test.ts src/agentfile-apply.test.ts src/sync/{command,skills}-sync.test.ts

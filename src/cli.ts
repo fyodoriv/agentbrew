@@ -52,6 +52,7 @@ import { MEMORY_PINNED_SPEC, MEMORY_UVX_ARGS } from "./memory/constants.js";
 import { printMotd } from "./motd.js";
 import { registerPluginCommands } from "./plugins/cli-plugin.js";
 import { warnInterruptedRefresh } from "./skills/refresh-admission.js";
+import { withSourceWarnings } from "./sync/source-read.js";
 import {
   autoSync,
   buildSyncModules,
@@ -884,5 +885,5 @@ if (isCliEntrypoint(import.meta.url)) {
   });
 
   // parseAsync waits for the async action and the async postAction hook.
-  void buildProgram().parseAsync();
+  void withSourceWarnings(() => buildProgram().parseAsync());
 }

@@ -97,6 +97,9 @@ and reports the failed paths. Drift checks reserve the same failed names.
 Only a real sync refreshes canonical mirrors.
 
 Diagnostic scans report unreadable sources and continue with other folders.
+The source reader warns once per missing path in each CLI invocation.
+Status lists only known paths in `unreadable`. If the whole scan fails,
+the list is empty and the error names the skill sources.
 Cache repair skips a source when it cannot determine its full skill selection.
 
 A module's fetched-source memo is not a new explicit pull result. Test both
@@ -342,7 +345,8 @@ Sync compares skill names without regard to case. The first-ranked source
 keeps its spelling, and sync reports a warning for each case-only clash.
 
 An incomplete skill scan protects recorded links and skips directory cleanup
-and the final sweep of broken links.
+and the final sweep of broken links. It still checks the Codex skill budget
+without writing settings or installing the finder.
 Skill sync counts failed links and target directory setup failures. The sync
 runner records one error for the skills module after it attempts all targets.
 

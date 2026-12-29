@@ -70,7 +70,7 @@ export function syncRepairs(type: DriftItem["type"]): boolean {
 
 /** The fix command or step for one drift item. */
 export function driftFix(item: Pick<DriftItem, "type" | "sourceRead">): string {
-  if (item.sourceRead) return "check read access to the source folder";
+  if (item.sourceRead) return "check read access to the source file or folder";
   return DRIFT_FIXES[item.type];
 }
 

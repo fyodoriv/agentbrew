@@ -11,6 +11,8 @@ import { syncAgentDefs } from "./agents-sync.js";
 import { codexCommandSkillName } from "./codex-command-skills.js";
 import { getAllSourceCommands, syncCommands } from "./command-sync.js";
 
+import { readSourceValue, withSourceWarnings } from "./source-read.js";
+
 vi.mock("./builtin-commands.js", () => ({ builtinCommandsDir: () => undefined, builtinCommandNames: () => [] }));
 
 function fixture() {
@@ -28,6 +30,27 @@ function fixture() {
   });
   return { source, file, command: join(commands, "review.md") };
 }
+
+it("reports a missing source once per path in each invocation", () => {
+  const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const scan = () =>
+      withSourceWarnings(() => {
+        for (const path of ["a.md", "a.md", "b.md"]) {
+          readSourceValue("definition", () => {
+            throw Object.assign(new Error(), { code: "ENOENT", path });
+          });
+        }
+      });
+    scan();
+    scan();
+    expect(warn.mock.calls).toEqual(
+      ["a.md", "b.md", "a.md", "b.md"].map((path) => [`Source ${path} is gone. Skipping it.`]),
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
 
 it("#3202 keeps deployed agents when a source folder cannot be listed", async () => {
   const { source } = fixture();

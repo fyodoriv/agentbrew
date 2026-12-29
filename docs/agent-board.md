@@ -95,7 +95,7 @@ Kinds: `finding`, `warning`, `decision`, `question`, `answer`.
 | Key | Value |
 |---|---|
 | `status` | `on` or `off` |
-| `reason` | Why it is off, or `null` |
+| `reason` | Why it is off, or `null`. A damaged trial record names `state.json` and gives recovery steps. |
 | `database` | `ok`, `missing`, `busy` (another process holds it; counts may be 0), or `broken` |
 | `python` | The Python version that runs the command |
 | `threads`, `posts`, `postsLastDay`, `reads` | Counts. Seeded thread rows are not posts. |

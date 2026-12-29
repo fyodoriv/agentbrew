@@ -1399,7 +1399,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     saveManifest(manifest);
   }
 
-  if (!partial) await syncCodexTargets(deployTargets, options, _state, dryRun, log);
+  await syncCodexTargets(deployTargets, options, _state, dryRun || partial, log);
   warnSkillClashes(plan.clashes, log, quiet, options?.warnOnSkillNameClashes === true);
   if (!quiet) {
     warnOffSkillNames(_state, knownSourcePaths, dryRun, log);

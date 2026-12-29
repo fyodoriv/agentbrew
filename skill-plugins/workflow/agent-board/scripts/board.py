@@ -128,10 +128,21 @@ def off_reason() -> str | None:
     """Why the board is off, or None when it is on."""
     try:
         state = json.loads((trial_dir() / "state.json").read_text())
-    except (OSError, ValueError):
+        if not isinstance(state, dict):
+            raise ValueError("invalid trial record")
+        for key in ("startedAt", "stoppedAt"):
+            if key == "stoppedAt" and key not in state:
+                continue
+            value = state.get(key)
+            if not isinstance(value, str):
+                raise ValueError("invalid trial timestamp")
+            dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except FileNotFoundError:
         return "not installed"
-    if "startedAt" not in state:
-        return "not installed"
+    except OSError:
+        return "cannot read the trial record state.json. Check read access and retry"
+    except ValueError:
+        return "damaged trial record state.json. Restore it from backup or move it aside and run agentbrew sync"
     if "stoppedAt" in state:
         return "turned off"
     if sys.version_info < MIN_PYTHON:

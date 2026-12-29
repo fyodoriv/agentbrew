@@ -1004,16 +1004,16 @@ When the [AgentsView](https://github.com/kenn-io/agentsview) archive and `sqlite
 
 ## Share config across a team
 
-Commit an `Agentfile.yaml` to a git repo; teammates clone it and symlink it as their global Agentfile.
+Commit `Agentfile.yaml` to a team repo. If you have a global Agentfile, clone only. Skip the link, merge team entries into your personal file, then sync. Repeat the merge after each pull. Keep private values out of git.
 
 ```bash
-# Each teammate:
 git clone https://github.com/acme/agent-config ~/.config/agentbrew/team
-ln -sf ~/.config/agentbrew/team/Agentfile.yaml ~/.config/agentbrew/Agentfile.yaml
+# Only without a global Agentfile:
+ln -s ~/.config/agentbrew/team/Agentfile.yaml ~/.config/agentbrew/Agentfile.yaml &&
 agentbrew sync
 ```
 
-Updates flow through git: `(cd ~/.config/agentbrew/team && git pull) && agentbrew sync`. CI-friendly verification: `agentbrew status --ci` (exit 1 on drift).
+Linked setup: `(cd ~/.config/agentbrew/team && git pull) && agentbrew sync`. Check with `agentbrew status --ci` (exit 1 on drift).
 
 Or share without git: `agentbrew export -o my-setup.yaml` → teammate runs `agentbrew import --bundle my-setup.yaml`.
 

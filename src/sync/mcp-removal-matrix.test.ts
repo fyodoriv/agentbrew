@@ -305,7 +305,8 @@ it.each(["kiro", "goose"])("keeps the placeholder spelling of a personal edit in
   const launch = app === "goose" ? { type: "stdio", cmd: "node" } : { command: "node" };
   const prior = { ...launch, [env]: { MODE: "${MODE:-}" } };
   const bare = { ...launch, [env]: { MODE: "${MODE}" } };
-  const edited = { ...bare, timeout: 42 };
+  // Separate env maps let Goose repair one entry without changing a shared YAML anchor.
+  const edited = { ...structuredClone(bare), timeout: 42 };
   const config = { [key]: { personal: edited, owned: bare } };
   writeFileSync(path, app === "goose" ? yaml.dump(config) : JSON.stringify(config));
   const ctx = createTestContext({ agents: [agent], sources: [], mcpServers: [server], catalogVersion: "0" });

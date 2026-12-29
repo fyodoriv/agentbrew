@@ -42,39 +42,37 @@ function getSkillPluginsDir(): string {
   return join(agentBrewDir, "skill-plugins", "dev");
 }
 
-/**
- * Remove a skill from all agent skill directories. agentbrew deploys links, and
- * older versions made folders marked `.agentbrew-filtered`. Every other folder
- * belongs to the owner, so it stays and is returned in `kept`.
- */
+/** agentbrew deploys links, and older versions made folders marked `.agentbrew-filtered`. */
+function removeDeployedSkill(path: string, dryRun: boolean): "removed" | "kept" | "none" {
+  if (!existsSync(path)) return "none";
+  try {
+    const stat = lstatSync(path);
+    if (!stat.isSymbolicLink()) {
+      if (!stat.isDirectory()) return "none";
+      if (!existsSync(join(path, ".agentbrew-filtered"))) return "kept";
+    }
+    if (!dryRun) {
+      if (stat.isSymbolicLink()) unlinkSync(path);
+      else rmSync(path, { recursive: true });
+    }
+    return "removed";
+  } catch (e) {
+    logSkipped("clean/rmSync", e);
+    // permission error or race — skip
+    return "none";
+  }
+}
+
+/** Remove a skill from all agent skill directories. Folders agentbrew did not make stay, in `kept`. */
 function cleanSkillFromAgents(name: string, dryRun: boolean): { removed: number; kept: string[] } {
   let removed = 0;
   const kept = new Set<string>();
 
   for (const agent of AGENT_DEFINITIONS) {
-    const skillsDir = expandHome(agent.skillsDir);
-    const skillPath = join(skillsDir, name);
-
-    if (!existsSync(skillPath)) continue;
-
-    try {
-      const stat = lstatSync(skillPath);
-      if (stat.isDirectory() && !existsSync(join(skillPath, ".agentbrew-filtered"))) {
-        kept.add(skillPath);
-      } else if (stat.isSymbolicLink() || stat.isDirectory()) {
-        if (!dryRun) {
-          if (stat.isSymbolicLink()) {
-            unlinkSync(skillPath);
-          } else {
-            rmSync(skillPath, { recursive: true });
-          }
-        }
-        removed++;
-      }
-    } catch (e) {
-      logSkipped("clean/rmSync", e);
-      // permission error or race — skip
-    }
+    const skillPath = join(expandHome(agent.skillsDir), name);
+    const outcome = removeDeployedSkill(skillPath, dryRun);
+    if (outcome === "removed") removed++;
+    if (outcome === "kept") kept.add(skillPath);
   }
 
   return { removed, kept: [...kept] };
@@ -89,7 +87,9 @@ function reportKeptFolder(path: string): void {
   } catch (e) {
     logSkipped("clean/readdirSync", e);
   }
-  console.log(`  ! Kept your folder ${path}${holds}. agentbrew did not make it. Delete it yourself if you want it gone.`);
+  console.log(
+    `  ! Kept your folder ${path}${holds}. agentbrew did not make it. Delete it yourself if you want it gone.`,
+  );
 }
 
 /** Remove a command .md file from all agent command directories. */

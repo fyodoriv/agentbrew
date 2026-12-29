@@ -7,6 +7,7 @@ import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileSync } from "write-file-atomic";
 import { mergeExclusionOwners } from "./agentfile-exclusions.js";
+import { keepNewMcpOwners, mergeMcpOwners } from "./agentfile-mcp-owners.js";
 import { withConfigLock } from "./core/codex-config-lock.js";
 import { errorMessage } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
@@ -88,26 +89,28 @@ function mergeEntries<T extends object>(
     | ((entry: T) => string)
     | {
         identity: (entry: T) => string;
-        afterRefresh: (item: T, base: T, local: T, latest: T) => void;
+        keepAfterDelete?: (item: T, base: T) => boolean;
+        afterRefresh: (item: T, base: T | undefined, local: T, latest: T) => boolean;
       },
 ): T[] | undefined {
   const identity = typeof strategy === "function" ? strategy : strategy.identity;
   if ((live && isDeepStrictEqual(before, local)) || isDeepStrictEqual(before, latest)) return;
   const original = new Map(before.map((item) => [identity(item), item]));
   const remote = new Map(latest.map((item) => [identity(item), item]));
+  const keep = (item: T, base?: T) =>
+    !base || (typeof strategy !== "function" && strategy.keepAfterDelete?.(item, base));
   const merged = (live ?? []).filter((item, index) => {
     const id = identity(item);
     const base = original.get(id);
     const next = remote.get(id);
     remote.delete(id);
-    if (!base) return true;
-    if (!next) return false;
-    refreshFields(item, base, local[index], next);
-    if (typeof strategy !== "function") strategy.afterRefresh(item, base, local[index], next);
-    return true;
+    if (!next) return keep(item, base);
+    if (base) refreshFields(item, base, local[index], next);
+    if (typeof strategy === "function") return true;
+    return strategy.afterRefresh(item, base, local[index], next);
   });
-  // An original entry absent locally was deleted here. Append only new remote entries.
-  for (const [id, item] of remote) if (!original.has(id)) merged.push(item);
+  // A deleted entry can still have an owner added by the other writer.
+  for (const [id, item] of remote) if (keep(item, original.get(id))) merged.push(item);
   if (!live) return merged.length > 0 ? merged : undefined;
   live.splice(0, live.length, ...merged);
 }
@@ -131,15 +134,16 @@ function mergeConcurrentEdits(state: AgentBrewState, baseline: string | null): v
   if (sources) state.sources = sources;
   mergeEntries(state.agents, before.agents, local.agents, latest.agents, {
     identity: (entry) => entry.name,
-    afterRefresh: mergeExclusionOwners,
+    afterRefresh(item, base, local, latest) {
+      if (base) mergeExclusionOwners(item, base, local, latest);
+      return true;
+    },
   });
-  const servers = mergeEntries(
-    state.mcpServers,
-    before.mcpServers,
-    local.mcpServers,
-    latest.mcpServers,
-    (entry) => entry.name,
-  );
+  const servers = mergeEntries(state.mcpServers, before.mcpServers, local.mcpServers, latest.mcpServers, {
+    identity: (entry) => entry.name,
+    afterRefresh: mergeMcpOwners,
+    keepAfterDelete: keepNewMcpOwners,
+  });
   if (servers) state.mcpServers = servers;
   for (const key of ["skillSourceDirs", "agentSourceDirs", "commandSourceDirs"] as const) {
     const added = mergeEntries(state[key], before[key], local[key], latest[key], (entry) =>

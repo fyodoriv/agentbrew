@@ -52,7 +52,7 @@ if [ "$wait_sec" -gt 0 ] && [ "${#done_items[@]}" -eq 0 ]; then
   while :; do
     t0="$(date +%s)"
     out="$(bash "$0" ${pass_args[@]+"${pass_args[@]}"} ${repos[@]+"${repos[@]}"})" || { printf '%s\n' "$out"; exit 1; }
-    if printf '%s\n' "$out" | grep -q '^new'; then printf '%s\n' "$out"; exit 0; fi
+    if grep -q '^new' <<<"$out"; then printf '%s\n' "$out"; exit 0; fi
     # Stop before a sleep plus one more pass (as long as this one) would pass SEC.
     now="$(date +%s)"
     if [ $(( now - start + interval + now - t0 )) -gt "$wait_sec" ]; then
@@ -75,8 +75,8 @@ if [ "${#done_items[@]}" -gt 0 ]; then
       *"$tab"*|*" ") ok=0 ;;
       "task "?*) ok=1 ;;
       *) ok=0
-         printf '%s\n' "$item" | grep -qE '^issue [^ /]+/[^ /]+#[0-9]+$' && ok=1
-         printf '%s\n' "$item" | grep -qE '^pr [^ /]+/[^ /]+#[0-9]+ (red|conflicting) [0-9a-f]{7}$' && ok=1 ;;
+         grep -qE '^issue [^ /]+/[^ /]+#[0-9]+$' <<<"$item" && ok=1
+         grep -qE '^pr [^ /]+/[^ /]+#[0-9]+ (red|conflicting) [0-9a-f]{7}$' <<<"$item" && ok=1 ;;
     esac
     if [ "$ok" -ne 1 ]; then
       echo "watch: not an item key: $item (use the second column of a pass line)" >&2; exit 1
@@ -145,7 +145,7 @@ ready_tasks() {
 
 me="$(gh api user --jq .login 2>/dev/null || true)"
 # gh --jq takes no --arg; a GitHub login is letters, digits, and dashes only.
-me_jq=""; printf '%s\n' "$me" | grep -qE '^[A-Za-z0-9-]+$' && me_jq="$me"
+me_jq=""; grep -qE '^[A-Za-z0-9-]+$' <<<"$me" && me_jq="$me"
 priority_query='def priority: ([.labels[]?.name | ascii_upcase | sub("^PRIORITY[:/][[:space:]]*"; "") | select(test("^P[0-3]$"))] | min) // "unranked";'
 issue_query='def task: any(.labels[]?; .name | ascii_downcase == "tasks.md");'
 scan_limit=1000
@@ -312,7 +312,7 @@ for repo in "${repos[@]}"; do
       scan_is_complete "$prs"; then
     while IFS="$(printf '\t')" read -r priority num head sha title why; do
       [ -n "$num" ] && [ -n "$why" ] || continue
-      printf '%s\n' "$busy" | grep -qxF "$head" && continue
+      grep -qxF "$head" <<<"$busy" && continue
       emit pr pr "$slug#$num $why $sha" "$title" "$priority"
     done <<<"${prs#*$'\n'}"
   else

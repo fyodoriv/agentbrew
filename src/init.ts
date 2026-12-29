@@ -1,6 +1,8 @@
 import chalk from "chalk";
 import { generateAgentfile, globalAgentfileDir, writeAgentfile } from "./agentfile.js";
 import { withAgentfileLock } from "./agentfile-edit.js";
+import { setExclusionOwners } from "./agentfile-exclusions.js";
+import { isLiveOwner } from "./agentfile-hooks.js";
 import { findAgentfilePath } from "./agentfile-mutate.js";
 import { detectAgents, discoverAllSkills } from "./agents.js";
 import { install } from "./catalog/install.js";
@@ -127,6 +129,11 @@ function detectAndSave(previousState?: AgentBrewState): InitResult | undefined {
   const state = defaultState();
   // Strip non-serializable fields (commandTransform is a function) before persisting
   state.agents = agents.map(({ commandTransform, ...rest }) => rest);
+  for (const agent of state.agents) {
+    const previous = previousState?.agents.find((entry) => entry.name === agent.name);
+    const owners = previous?.excludedByAgentfiles?.filter((file) => isLiveOwner(file));
+    if (owners?.length) setExclusionOwners(agent, owners);
+  }
 
   // Merge discovered MCP servers with any existing user-added servers
   const existingServers = previousState?.mcpServers ?? [];

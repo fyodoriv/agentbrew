@@ -397,6 +397,23 @@ describe("autoSync", () => {
     await autoSync();
     expect(mockSaveSyncErrors).toHaveBeenCalledOnce();
   });
+
+  it("says the sync is incomplete, with the reason, when a module fails", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockSyncCommands.mockRejectedValueOnce(new Error("Cannot read review.md"));
+    try {
+      await expect(autoSync()).resolves.toBe(false);
+      const printed = [...log.mock.calls, ...error.mock.calls].flat().join("\n");
+      expect(printed).toContain("Sync incomplete.");
+      expect(printed).toContain("Cannot read review.md");
+      expect(printed).not.toContain("✓ Synced");
+    } finally {
+      process.exitCode = undefined;
+      log.mockRestore();
+      error.mockRestore();
+    }
+  });
 });
 
 describe("reportPostSyncDrift", () => {

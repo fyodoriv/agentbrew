@@ -772,3 +772,18 @@ describe("init with a global Agentfile it cannot read", () => {
     expect(readFileSync(path, "utf-8")).toBe(broken);
   });
 });
+
+describe("init when the sync fails", () => {
+  it("does not report a sync to all agents", async () => {
+    mockDetectAgents.mockReturnValue([{ name: "claude-code", skillsDir: "x", detected: true }]);
+    mockDiscoverAllSkills.mockReturnValue(new Map());
+    mockDiscoverMcpServers.mockReturnValue([]);
+    mockAutoSync.mockResolvedValueOnce(false);
+
+    await init({ skipInstall: true });
+
+    const printed = vi.mocked(console.log).mock.calls.flat().join("\n");
+    expect(printed).toContain("Sync incomplete");
+    expect(printed).not.toContain("Synced to all agents");
+  });
+});

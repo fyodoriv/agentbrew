@@ -1600,3 +1600,24 @@ describe("agentbrew setup never prints a value", () => {
     for (const piece of ["pasted-secret", "second-secret"]) expect(printed).not.toContain(piece);
   });
 });
+
+describe("setupFromEnv when the shell file cannot be written", () => {
+  it("does not count the variable as saved", async () => {
+    const { setupFromEnv } = await import("./mcp-setup.js");
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(mkdirSync).mockImplementationOnce(() => {
+      throw new Error("EACCES: permission denied");
+    });
+    try {
+      setupFromEnv(["FIXTURE_TOKEN=fixture"]);
+      const printed = log.mock.calls.flat().join("\n");
+      expect(printed).toContain("0 of 1 var(s) saved");
+      expect(printed).not.toContain("1 var(s) saved to");
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = undefined;
+      delete process.env.FIXTURE_TOKEN;
+    }
+  });
+});

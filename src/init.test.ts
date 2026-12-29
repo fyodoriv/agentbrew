@@ -778,7 +778,7 @@ describe("init when the sync fails", () => {
     mockDetectAgents.mockReturnValue([{ name: "claude-code", skillsDir: "x", detected: true }]);
     mockDiscoverAllSkills.mockReturnValue(new Map());
     mockDiscoverMcpServers.mockReturnValue([]);
-    mockAutoSync.mockResolvedValueOnce(false);
+    mockAutoSync.mockResolvedValueOnce(false as never);
 
     await init({ skipInstall: true });
 

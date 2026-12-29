@@ -188,12 +188,25 @@ Otherwise the helper adds the line once to the shared Git directory's
 `info/exclude` and prints a notice. This covers sibling worktrees on this
 machine and leaves the parent config unchanged. Git never pushes the rule.
 
-- `"$worker_profile" on "$worker_folder"` sets the Claude Code
-  [compaction window](https://code.claude.com/docs/en/env-vars) to 200,000
-  and disables [claude.ai connectors](https://code.claude.com/docs/en/mcp).
-  This leaves local MCP servers available. No worker used those connectors
-  in the 14 days before the December 2026 trial. Use a normal session for a
-  task that needs one. Restart existing chats to pick up the settings.
+- `"$worker_profile" on "$worker_folder"` makes the Claude Code start
+  context small. It sets these [settings](https://code.claude.com/docs/en/settings):
+  - the [compaction window](https://code.claude.com/docs/en/env-vars) to 200,000;
+  - no [claude.ai connectors](https://code.claude.com/docs/en/mcp);
+  - `skillListingBudgetFraction: 0.003`, so skills show without long texts;
+  - `permissions.deny` for tools that no worker used.
+- Off: the Artifact tools, `AskUserQuestion`, the cron, plan mode, worktree
+  and project tools, `NotebookEdit`, `PushNotification`, `RemoteTrigger`,
+  `ReportFindings`, `SavePlugin`, `ScheduleWakeup`, `Workflow`, and the MCP
+  servers `claude-artifacts` and `playwright`. Bash, Read, Edit, Write, Skill,
+  Agent, SendMessage, ToolSearch, TaskStop, Monitor, WebFetch, WebSearch and
+  the memory server stay on.
+- A task that needs a browser tool, a published page, a question dialog or a
+  connector takes a normal session, or `off` before the chat starts.
+  Restart existing chats to pick up the settings.
+- Context before the first step, measured on 29 December 2026 in one worktree:
+  65.2k tokens without the profile, 52.6k without connectors, 39.4k with the
+  deny list too, and 33.5k with the short skill list too. Measure it with
+  `claude -p "/context" --model claude-sonnet-5-6` in the worker folder.
 - `"$worker_profile" codex "$worker_folder"` launches Codex with
   `-c` to set `model_auto_compact_token_limit` to `200000` while the profile is on.
   [CLI overrides](https://developers.openai.com/codex/config-basic/) work
@@ -205,7 +218,9 @@ machine and leaves the parent config unchanged. Git never pushes the rule.
 - Check `"$worker_profile" status "$worker_folder"`. After the last worker
   in that folder exits, run `"$worker_profile" off "$worker_folder"` before
   cleanup. The undo record lives in that worktree's Git directory until
-  restore. Repeated starts retain the original values. Other keys survive.
+  restore. Repeated starts retain the original values. Other keys and deny
+  entries survive. `status` prints `drift` when a managed value is gone, also
+  in a folder that an older helper turned on. Run `on` again.
 
 ### Launch
 

@@ -7350,7 +7350,7 @@ split_long_pr() {
 hfb() { run bash "$REAL_DIR/hook-false-blocks.sh" "$@"; }
 hfb_row() { # timestamp hook [session] [decision] [reason] [tool]: one decision-log row
   mkdir -p "$T/home/.cache/agentbrew"
-  jq -nc --arg t "$1" --arg h "$2" --arg s "${3-s1}" --arg d "${4:-would-block}" --arg r "${5:-blocked: rm -rf ~/private/x}" --arg n "${6-}" \
+  jq -nc --arg t "$1" --arg h "$2" --arg s "${3-s1}" --arg d "${4:-would-block}" --arg r "${5:-blocked: rm -rf ~/scratch/x}" --arg n "${6-}" \
     '{timestamp: $t, hookId: $h, decision: $d, reason: $r} + (if $s == "" then {} else {sessionId: $s} end) + (if $n == "" then {} else {toolName: $n} end)' \
     >>"$T/home/.cache/agentbrew/hook-decisions.jsonl"
 }
@@ -7369,9 +7369,9 @@ hfb_id() { bash "$REAL_DIR/hook-false-blocks.sh" list | awk -F'\t' -v n="$1" 'NR
   hfb_weeks "hook-a 2026-11-07 2026-11-13"
   hfb ready hook-a; [ "$status" -eq 2 ]; [[ "$output" == *"before 2026-11-08"* ]]
   REVAMP_NOW_EPOCH=1796601600 hfb ready hook-a # At midnight UTC, the cutoff day is kept in full.
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 1 ]; [[ "$output" == *"no data"* ]] # readable, and it holds nothing
   hfb_weeks "hook-a 2026-11-08 2026-11-14"
-  hfb ready hook-a; [ "$status" -eq 0 ]; [[ "$output" == "hook-a: 0 false blocks in 0 would-blocks"* ]]
+  hfb ready hook-a; [ "$status" -eq 1 ]; [[ "$output" == *"no data"* ]]
 }
 
 @test "hook false blocks: a report-only week turns a block into a logged would-block, then ends" {
@@ -7410,7 +7410,7 @@ hfb_id() { bash "$REAL_DIR/hook-false-blocks.sh" list | awk -F'\t' -v n="$1" 'NR
   hfb_row 2026-12-06T12:00:00.000Z hook-b s1 block # a real block is not a would-block
   hfb_row 2026-12-05T10:00:00.000Z hook-a # after hook-a's week: outside its count
   hfb list; [ "$status" -eq 0 ]; [ "$(wc -l <<<"$output" | tr -d ' ')" -eq 4 ]
-  [[ "$output" == *$'\ts1\tblocked: rm -rf ~/private/x'* ]]
+  [[ "$output" == *$'\ts1\tblocked: rm -rf ~/scratch/x'* ]]
   hfb list --hook hook-b; [ "$(wc -l <<<"$output" | tr -d ' ')" -eq 1 ]
   hfb ready hook-a; [ "$status" -eq 1 ]; [[ "$output" == *"2 of 2 would-blocks have no mark"* ]]
   local a1 a2 b1
@@ -7718,6 +7718,101 @@ hfb_quiet_chat() { # session, seconds of each call...
   # the user's own ~/.codex/config.toml is not a project file
   : >"$T/home/.codex/config.toml"; hfb_codex_chat codex-1 "$T/home/app"
   hfb judge detached-start-needs-watch --preview; [[ "$output" == "Would go to: codex (text)"* ]]
+}
+
+hfb_long() { # marker, start: 5000 characters with the marker at that place
+  python3 -I -c 'import sys; m, at = sys.argv[1], int(sys.argv[2]); print("x" * (at - 1) + " " + m + " " + "y" * (4998 - at - len(m)))' "$1" "$2"
+}
+hfb_facts_only() { # the judge preview holds no chat text
+  hfb judge detached-start-needs-watch --preview; [ "$status" -eq 0 ]
+  [[ "$output" == "Would go to: claude (facts)"* && "$output" != *"Nothing in this call"* ]]
+}
+
+@test "hook false blocks: the scans read the full text before any cut" {
+  hfb_judge_fixture; hfb_block s1
+  local marker=zzfake-0123456789-made-up-token
+  printf '#!/bin/sh\nif grep -q %s; then exit 1; fi\n' "$marker" >"$T/bin/gitleaks"
+  hfb_transcript "$(hfb_long "$marker" 980)"; hfb_facts_only
+  hfb_transcript "$(hfb_long fixture-private-word 990)"; hfb_facts_only
+  : >"$T/home/.cache/agentbrew/hook-decisions.jsonl"
+  hfb_weeks "detached-start-needs-watch 2026-11-28 2026-12-04"
+  rm "$T/home/.local/state/revamp/hook-audit-weeks.tsv"
+  hfb_row 2026-12-01T10:00:02.000Z detached-start-needs-watch good would-block "$(printf '%0190d' 0) $marker"
+  hfb_quiet_chat good 01
+  hfb judge detached-start-needs-watch --preview; [[ "$output" == "Would go to: claude (facts)"* ]]
+}
+
+@test "hook false blocks: a bare or capital private folder name means facts only" {
+  hfb_judge_fixture; hfb_block s1
+  local text
+  for text in '{"path": "private"}' 'ls private' 'git -C data log' 'cat Private/a.csv'; do
+    hfb_transcript "$text"; hfb_facts_only
+  done
+}
+
+@test "hook false blocks: an owner mark wins, also one made while the model answers" {
+  hfb_judge_fixture; hfb_block s1; hfb_transcript NEXT-RESULT
+  local marks="$T/home/.local/state/revamp/hook-block-marks.tsv" id
+  hfb sample detached-start-needs-watch; id="${output%%$'\t'*}"
+  cat >"$T/bin/claude" <<STUB
+#!/bin/sh
+if [ "\$1" = auth ]; then echo '{"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}'; exit 0; fi
+cat >/dev/null
+mkdir -p '$T/home/.local/state/revamp'
+printf 'id\thook\tmark\tby\tdate\n%s\tdetached-start-needs-watch\tright\towner\t2026-12-07\n' '$id' >'$marks'
+echo "Verdict: wrong"
+STUB
+  hfb judge detached-start-needs-watch; [ "$status" -eq 0 ]
+  run grep "judge:" "$marks"; [ "$status" -eq 1 ]
+  hfb mark "$id" wrong --by judge:later; hfb sample detached-start-needs-watch; [[ "$output" == *$'\tright\t'* ]]
+}
+
+@test "hook false blocks: one judge run at a time, and --limit counts model calls" {
+  hfb_judge_fixture; hfb_block s1; hfb_transcript NEXT-RESULT
+  local n
+  for n in 2 3; do hfb_block "s$n"; hfb_transcript NEXT-RESULT "s$n"; done
+  for n in 1 2 3; do hfb_block "lost$n"; done
+  mkdir -p "$T/home/.local/state/revamp"
+  exec 7>>"$T/home/.local/state/revamp/hook-judge.lock"
+  python3 -I -c 'import fcntl; fcntl.flock(7, fcntl.LOCK_EX)'
+  hfb judge detached-start-needs-watch; [ "$status" -eq 1 ]; [[ "$output" == *"another judge run"* ]]; [ ! -e "$T/sent-claude" ]
+  exec 7>&-
+  hfb judge detached-start-needs-watch --limit 2
+  [ "$(grep -c '^Hook:' "$T/sent-claude")" -eq 2 ]
+}
+
+@test "hook false blocks: a week with no rows is no data, not ready" {
+  hfb_judge_fixture; hfb_block s1
+  : >"$T/home/.cache/agentbrew/hook-decisions.jsonl"
+  hfb ready detached-start-needs-watch; [ "$status" -eq 1 ]; [[ "$output" == *"no data"* ]]
+  hfb report; [[ "$output" == *"no data"* ]]
+}
+
+@test "hook false blocks: an empty, garbled or late answer leaves no mark" {
+  hfb_judge_fixture; hfb_block s1; hfb_transcript NEXT-RESULT
+  local answer
+  for answer in ':' 'echo "Verdict: maybe"' 'exec sleep 20'; do
+    cat >"$T/bin/claude" <<STUB
+#!/bin/sh
+if [ "\$1" = auth ]; then echo '{"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}'; exit 0; fi
+cat >/dev/null
+$answer
+STUB
+    REVAMP_JUDGE_TIMEOUT=3 hfb judge detached-start-needs-watch; [ "$status" -eq 1 ]
+    [[ "$output" == *"no mark ("* ]]
+    [ ! -e "$T/home/.local/state/revamp/hook-block-marks.tsv" ]
+  done
+  [[ "$output" == *"timed out"* ]]
+}
+
+@test "hook false blocks: a scan hit or a missing scanner sends nothing" {
+  hfb_judge_fixture; hfb_block s1; hfb_transcript NEXT-RESULT
+  printf '#!/bin/sh\nexit 1\n' >"$T/bin/gitleaks"
+  hfb judge detached-start-needs-watch; [[ "$output" == *"held back"* ]]; [ ! -e "$T/sent-claude" ]
+  rm "$T/bin/gitleaks"
+  ln -s "$(command -v node)" "$T/bin/node"; ln -s "$(command -v python3)" "$T/bin/python3"
+  PATH="$T/bin:/usr/bin:/bin" hfb judge detached-start-needs-watch; [ "$status" -eq 2 ]
+  [[ "$output" == *"a tool is missing"* ]]; [ ! -e "$T/sent-claude" ]
 }
 
 @test "hook false blocks: a deleted worktree means facts only" {

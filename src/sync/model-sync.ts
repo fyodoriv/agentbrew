@@ -220,6 +220,15 @@ function logTargetOutcome(outcome: TargetOutcome, agentName: string, run: ModelS
 }
 
 /** Apply the run to every target and log outcomes. One failure does not stop the others. */
+/** Why the run must fail; undefined for an empty file, which only warns. Never quotes the settings. */
+function failureReason(error: unknown): string | undefined {
+  if (error instanceof ConfigParseError) return error.message;
+  if (error instanceof SyntaxError) return undefined;
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code) return `could not update its settings (${code}).`;
+  return "could not update its settings. Another program can hold the lock, so retry.";
+}
+
 function processModelTargets(targets: ModelTarget[], run: ModelSyncRun): { updates: number; failures: string[] } {
   let updates = 0;
   const failures: string[] = [];
@@ -231,7 +240,8 @@ function processModelTargets(targets: ModelTarget[], run: ModelSyncRun): { updat
     } catch (e) {
       logSkipped(`sync/model-sync/${target.agentName}`, e);
       run.log.warn(`  ⚠ ${target.agentName} — model sync failed (see debug log)`);
-      if (e instanceof ConfigParseError) failures.push(`${target.agentName}: ${e.message}`);
+      const reason = failureReason(e);
+      if (reason) failures.push(`${target.agentName}: ${reason}`);
     }
   }
   return { updates, failures };

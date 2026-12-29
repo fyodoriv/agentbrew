@@ -53,12 +53,20 @@ assert context["hookEventName"] == "SessionStart"
 text = context["additionalContext"]
 assert len(text) <= 384 and "load-project-context @" not in text
 assert "AGENTS.md" in text and "Agentfile.yaml" in text
+if sys.argv[4] in ("linked", "distinct"):
+    assert ("CLAUDE.md" in text) == (sys.argv[4] == "distinct")
 assert "memory_search" in text
 assert "memory_bootstrap_profile" not in text and "get_bootstrap_profile" not in text
 print(f"{sys.argv[4]} hook subprocess: {elapsed:.3f}s (not asserted: wall time depends on load)")
 PY
 }
 check_hook successful
+ln -s AGENTS.md "$fixture/repo/CLAUDE.md"
+check_hook linked
+unlink "$fixture/repo/CLAUDE.md"
+printf '# Other guide\n' > "$fixture/repo/CLAUDE.md"
+check_hook distinct
+rm "$fixture/repo/CLAUDE.md"
 
 plain="$(jq -nc --arg cwd "$fixture/plain" '{hook_event_name:"SessionStart",cwd:$cwd}')"
 [ -z "$(invoke "$plain")" ]

@@ -1,12 +1,12 @@
 ---
 name: sync-agent-config
 description: >
-  Syncs skills, MCP servers, rules, commands, and instructions across all agents
-  using agentbrew. Use after adding/removing skills, changing shared rules, or
-  when agent configs drift. Don't use for creating new skills (use Anthropic skill-creator or Superpowers writing-skills, if installed)
-  or adding MCP servers (use agentbrew-add-mcp). For a new skill without an authoring tool,
-  start with a SKILL.md and a trigger example.
+  Sync agent skills, MCP, rules and commands after skill or rule changes or config drift.
+  Don't use for creating new skills (use Anthropic skill-creator or Superpowers writing-skills, if installed)
+  or adding MCP servers (use agentbrew-add-mcp).
 ---
+
+Without a skill authoring tool, start with a SKILL.md and a trigger example.
 
 ## What You Do
 

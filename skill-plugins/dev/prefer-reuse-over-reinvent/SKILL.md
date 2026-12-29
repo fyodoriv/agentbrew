@@ -1,13 +1,14 @@
 ---
 name: prefer-reuse-over-reinvent
 description: >
-  Apply "GET, don't IMPLEMENT". Before any new tool, feature, script, lint, workflow, sync
-  engine, catalog or abstraction, ask "how do I GET this outcome?" before
-  "how do I implement this in our tool?" Use for "implement X",
-  "find an existing open-source tool that does X" or replacing a maintained repo by
-  adopting and contributing upstream with a thin mediator if needed. Don't use for bespoke
-  local fixes such as typos.
+  Apply "GET, don't IMPLEMENT" before new tools, features, scripts, lints, workflows, sync
+  engines, catalogs or abstractions. Use for "implement X", "find an existing open-source
+  tool that does X" or adopting an upstream repo. Don't use for bespoke local fixes such
+  as typos.
 ---
+
+Ask "how do I GET this outcome?" before "how do I implement this in our tool?" Prefer adopting
+and contributing upstream with a thin mediator if needed.
 
 ## When to invoke
 

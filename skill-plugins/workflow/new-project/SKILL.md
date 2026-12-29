@@ -1,14 +1,16 @@
 ---
 name: new-project
 description: >
-  Set up an agent-ready developer tool, personal AI assistant or side project. Interview,
-  scaffold and score the repo. Use for "new project", "start a repo", "bootstrap",
-  "scaffold", "set up a new assistant" or "create a side project". Don't use for existing
-  repo docs (docs/agent-guide-baseline.md), a single Agentfile (agentfile-init) or a
-  throwaway spike.
+  Set up an agent-ready tool, assistant or side project. Use for "new project", "start a
+  repo", "bootstrap", "scaffold", "set up a new assistant" or "create a side project".
+  Don't use for existing repo docs, a single Agentfile (agentfile-init) or a throwaway
+  spike.
 ---
 
 # New project
+
+Interview, scaffold and score the repo. For existing repo docs, see
+docs/agent-guide-baseline.md.
 
 Start a repo that agents can work in well from the first commit. The setup
 follows what Anthropic, OpenAI, Google, and the agents.md spec agree on: one

@@ -41,7 +41,9 @@ the next sync tries again.
 
 Turning the board on after a stop starts a fresh 14-day trial. Earlier
 uses and days off do not count. Syncing while the board is already on
-keeps the current trial start.
+keeps the current trial start. If sync cannot read the trial record, it
+warns and leaves the record alone. Restore `state.json` in the board
+configuration folder from backup before restarting the trial.
 
 ## The command
 

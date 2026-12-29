@@ -87,9 +87,19 @@ def parse_time(value: str) -> dt.datetime:
 
 def load_state() -> dict:
     try:
-        return json.loads((trial_dir() / "state.json").read_text())
-    except (OSError, ValueError):
+        state = json.loads((trial_dir() / "state.json").read_text())
+        if not isinstance(state, dict) or not isinstance(state.get("startedAt"), str):
+            raise ValueError("missing trial start")
+        parse_time(state["startedAt"])
+        if "stoppedAt" in state:
+            if not isinstance(state["stoppedAt"], str):
+                raise ValueError("invalid trial stop")
+            parse_time(state["stoppedAt"])
+        return state
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as exc:
+        raise BoardError("Cannot read the board trial record. Restore it from backup before restarting the trial.") from exc
 
 
 def write_atomic(path: Path, text: str, mode: int = 0o600) -> None:
@@ -260,6 +270,7 @@ def turn_on(source: str, sync: bool) -> list[str]:
     files = hook_files()
     if not files:
         return []
+    state = load_state()
     for path in files.values():
         read_json(path)
     install_command()
@@ -272,8 +283,7 @@ def turn_on(source: str, sync: bool) -> list[str]:
     seed_threads()
     purge()
 
-    state = load_state()
-    if "startedAt" not in state or "stoppedAt" in state:
+    if not state or "stoppedAt" in state:
         current = now()
         start = current.replace(microsecond=0)  # Board posts have whole-second timestamps.
         stopped_at = state.pop("stoppedAt", None)

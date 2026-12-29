@@ -116,6 +116,17 @@ function on() {
 const DOWNLOAD_AND_INSTALL_LIMIT_MS = 60_000;
 
 describe("agent board trial", () => {
+  it("preserves a damaged trial record on repeat sync", () => {
+    expect(on().status).toBe(0);
+    const state = join(home, ".config/agentbrew/agent-board/state.json");
+    const damaged = '{"startedAt":"2026-01-01","baseline":';
+    writeFileSync(state, damaged);
+    const result = trial("on", "--no-sync", "--source", pinned);
+    expect(readFileSync(state, "utf-8")).toBe(damaged);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/trial record.*restore.*backup/i);
+  });
+
   it("refuses a file that does not match the pinned hash and changes nothing", () => {
     const changed = join(home, "changed");
     writeFileSync(changed, `${readFileSync(pinned, "utf-8")}# changed\n`);

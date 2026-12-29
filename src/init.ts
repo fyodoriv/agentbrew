@@ -216,6 +216,9 @@ function printInitSummary(
     }
     console.log(`  ${chalk.cyan("agentbrew catalog")}                 Browse the full catalog`);
     console.log(`  ${chalk.cyan("agentbrew status")}                  See what's configured`);
+  } else if (options?.installFailed || options?.syncFailed) {
+    const next = options.installFailed ? "agentbrew install --recommended" : "agentbrew sync";
+    console.log(chalk.bold(`\n  Setup is not complete. Fix the error above, then run \`${next}\`.\n`));
   } else {
     console.log(chalk.bold("\n  Done! Run `agentbrew status` to see what's configured.\n"));
   }

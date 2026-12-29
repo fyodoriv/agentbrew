@@ -786,6 +786,19 @@ describe("init when the sync fails", () => {
     expect(printed).toContain("Sync incomplete");
     expect(printed).not.toContain("Synced to all agents");
   });
+
+  it("does not say Done, and names the next command", async () => {
+    mockDetectAgents.mockReturnValue([{ name: "claude-code", skillsDir: "x", detected: true }]);
+    mockDiscoverAllSkills.mockReturnValue(new Map());
+    mockDiscoverMcpServers.mockReturnValue([]);
+    mockAutoSync.mockResolvedValueOnce(false);
+
+    await init();
+
+    const printed = vi.mocked(console.log).mock.calls.flat().join("\n");
+    expect(printed).not.toContain("Done!");
+    expect(printed).toContain("Setup is not complete. Fix the error above, then run `agentbrew sync`.");
+  });
 });
 
 describe("init when a recommended item fails", () => {

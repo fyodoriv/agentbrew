@@ -22,6 +22,16 @@ to exercise the dotfiles hook in a scratch repository.
 
 ### Machine hook overlay
 
+If deployment fails, sync keeps an enabled hook registered when its
+installed path is a regular file or links to one. Sync warns and leaves
+the installed script and any link unchanged.
+If a link loops back on itself, sync skips that registration and finishes
+the other hooks. Both sync and `status --fix` report the configuration
+error and exit with failure. Fix the link and rerun `agentbrew sync --only hooks`.
+If an enabled hook has no installed script, sync skips its registration,
+continues with the other hooks and exits with an error. Restore the source
+script and rerun `agentbrew sync --only hooks`.
+
 If another gate runs a check, put its ID in `deploy_only` in the overlay.
 Replace `sample` with an ID from the canonical manifest or an overlay hook.
 
@@ -841,7 +851,9 @@ installing the skill (`agentbrew install run-goal`) is the only opt-in step.
 New to goals? The skill opens with a "Quick start" (see
 `skill-plugins/workflow/run-goal/SKILL.md`).
 The reminder stays below 1,000 bytes and refers to the configured run-goal
-judge rules. It names the contract and retro files and includes the skill
+judge rules. It gives the default minimum of 8 and the default slack of one
+point for one judge when at least three vote. Overrides still apply.
+It names the contract and retro files and includes the skill
 source for normal UUID sessions. IDs over 100 characters appear as
 `<session_id>` and do not create session files.
 Try the retro update first. If the write fails,

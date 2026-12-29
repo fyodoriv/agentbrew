@@ -218,6 +218,22 @@ beforeEach(() => {
 });
 
 describe("fix", () => {
+  it("#3202 reports a persistent source error once after repair", async () => {
+    const detail = "Cannot read fixture/review.md. Restore read access and retry.";
+    const item = { agent: "agentbrew", type: "commands", detail, sourceRead: true } as const;
+    mockLoadState.mockReturnValue(makeState());
+    mockCollectDrift.mockReturnValueOnce([item]).mockReturnValueOnce([item]);
+    mockSyncCommands.mockRejectedValueOnce(new Error(detail));
+    await fix();
+    expect(
+      vi
+        .mocked(console.error)
+        .mock.calls.flat()
+        .filter((line) => String(line).includes(detail)),
+    ).toHaveLength(1);
+    expect(process.exitCode).toBe(1);
+  });
+
   it("runs the work-machine pickup with the saved settings (issue 2682)", async () => {
     const state = makeState();
     mockLoadState.mockReturnValue(state as never);
@@ -779,16 +795,16 @@ describe("fix", () => {
     expect(logOutput).not.toContain("Fixed 3 issue(s)");
   });
 
-  it("snapshots agent configs before repair (non-fatal on failure)", async () => {
+  it("stops repair before any step if the snapshot fails", async () => {
     mockLoadState.mockReturnValue(makeState());
-    mockSnapshotAgentConfigs.mockImplementation(() => {
+    mockSnapshotAgentConfigs.mockImplementationOnce(() => {
       throw new Error("disk full");
     });
 
-    await fix(); // should not throw
+    await expect(fix()).rejects.toThrow(/Repair stopped.*disk full.*retry/);
 
     expect(mockSnapshotAgentConfigs).toHaveBeenCalledOnce();
-    expect(mockSyncMcpServers).toHaveBeenCalledOnce(); // repair continues
+    expect(mockSyncMcpServers).not.toHaveBeenCalled();
   });
 
   // Regression suite for sync-idempotent-and-complete issue 4: every drift type

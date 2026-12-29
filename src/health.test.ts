@@ -11,6 +11,8 @@ vi.mock("node:fs", () => ({
   readlinkSync: vi.fn(),
 }));
 
+vi.mock("./ops.js", () => ({ snapshotAgentConfigs: vi.fn() }));
+
 vi.mock("./state.js", () => {
   const loadState = vi.fn();
   return { loadState, requireState: loadState };
@@ -412,6 +414,20 @@ describe("healthCheck --ci mode", () => {
     await healthCheck({ autoFix: false, ci: true });
     expect(process.exitCode).toBe(0);
     expect(console.log).toHaveBeenCalledWith("drift=0 status=clean");
+  });
+
+  it("#3202 fails CI for an unreadable command source and points to folder access", async () => {
+    mockLoadState.mockReturnValue(makeState());
+    mockExistsSync.mockReturnValue(false);
+    vi.mocked(getAllSourceCommands).mockImplementationOnce((onError) => {
+      onError?.(new Error("Cannot read fixture/review.md. Restore read access and retry."), "fixture/review.md");
+      return [];
+    });
+    await healthCheck({ ci: true });
+    expect(process.exitCode).toBe(1);
+    const lines = [...vi.mocked(console.error).mock.calls, ...vi.mocked(console.log).mock.calls].flat().join("\n");
+    expect(lines).toMatch(/fixture\/review.md.*access/i);
+    expect(lines).not.toContain("agentbrew sync");
   });
 
   it("fails on a check that only sync ran before (#3112)", async () => {

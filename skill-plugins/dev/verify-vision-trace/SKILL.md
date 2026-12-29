@@ -1,9 +1,7 @@
 ---
 name: verify-vision-trace
 description: >
-  Validate a PR's vision-trace block against VISION.md goals. Use when checking a goal id
-  in a PR's `## Vision trace` against structured frontmatter. Don't use for repos whose
-  VISION.md lacks YAML frontmatter.
+  Check PR goal IDs against VISION.md for a vision trace. Don't use without YAML frontmatter.
 ---
 
 # verify-vision-trace

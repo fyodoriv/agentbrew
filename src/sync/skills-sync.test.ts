@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 // The vendor-neutral skills dir must be a real absolute path in tmpdir so the
 // sync code's `symlinkSync(..., expandHome(VENDOR_NEUTRAL_SKILLS_DIR))` calls
@@ -56,6 +56,8 @@ import {
   getSkillSources,
   missingAgentFeatures,
   type SkillsSyncResult,
+  scanSkillDirs,
+  scanTasksMdSkills,
   syncSkills,
 } from "./skills-sync.js";
 
@@ -131,6 +133,22 @@ function createTasksMdSkill(name: string): void {
   writeFileSync(join(skillDir, "SKILL.md"), `# ${name}`);
 }
 
+it.each(["standard", "tasks-md"])("ignores dangling %s entries but reports a link loop", (layout) => {
+  onTestFinished(() => rmSync(testDir, { recursive: true, force: true }));
+  const legacy = layout === "tasks-md";
+  const scan = legacy ? scanTasksMdSkills : scanSkillDirs;
+  const root = join(testDir, "source");
+  const folder = legacy ? join(root, "agent", "skills") : root;
+  createSkill(folder, "working");
+  symlinkSync("missing", join(folder, "stale"));
+  symlinkSync("loop", join(folder, "loop"));
+  const failed = vi.fn();
+  expect(scan(root, failed)).toEqual([join(folder, "working")]);
+  expect(failed).toHaveBeenCalledTimes(1);
+  expect(failed.mock.calls[0][0]).toBeInstanceOf(Error);
+  expect(failed.mock.calls[0][0].cause).toMatchObject({ code: "ELOOP", path: join(folder, "loop") });
+});
+
 describe("syncSkills", () => {
   it("deploys skills from all sources to all agents", async () => {
     createSkill(minskySkillsDir, "debug");
@@ -169,6 +187,120 @@ describe("syncSkills", () => {
     expect(readlinkSync(join(claudeSkillsDir, "Review"))).toBe(join(minskySkillsDir, "Review"));
     const warnings = vi.mocked(console.error).mock.calls.filter(([message]) => /Name clash/.test(String(message)));
     expect(warnings).toEqual([[expect.stringMatching(/Review.*minsky.*lower/)]]);
+  });
+
+  it("#3202 names the nested skills folder, keeps its link and lists healthy sources", async () => {
+    const root = join(testDir, "broken");
+    const nested = join(root, "skills");
+    const source = join(nested, "review");
+    const target = join(claudeSkillsDir, "review");
+    mkdirSync(root);
+    writeFileSync(nested, "Not a directory");
+    mkdirSync(claudeSkillsDir, { recursive: true });
+    symlinkSync(source, target);
+    const healthy = join(testDir, "healthy");
+    createSkill(healthy, "inspect");
+    createSkill(healthy, "review");
+    const stale = join(claudeSkillsDir, "stale");
+    symlinkSync(join(healthy, "stale"), stale);
+    mockLoadState.mockReturnValue({
+      agents: [],
+      catalogVersion: "fixture",
+      skillSourceDirs: [
+        { label: "broken", path: root },
+        { label: "healthy", path: healthy },
+      ],
+    });
+    const manifest = { hashes: {}, localSkillLinks: { [target]: source } };
+
+    await expect(syncSkills({ quiet: true, prune: true }, { manifest })).rejects.toThrow(nested);
+    expect(readlinkSync(target)).toBe(source);
+    expect(manifest.localSkillLinks[target]).toBe(source);
+    expect(readlinkSync(join(claudeSkillsDir, "inspect"))).toBe(join(healthy, "inspect"));
+    expect(readlinkSync(stale)).toBe(join(healthy, "stale"));
+    const paths = getSkillSources().flatMap((entry) => entry.scanner(entry.path));
+    expect(paths).toContain(join(healthy, "inspect"));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(nested));
+  });
+
+  it("#3202 keeps working links and folders when a partial scan exposes a higher priority skill", async () => {
+    const original = join(minskySkillsDir, "review");
+    createSkill(minskySkillsDir, "review");
+    const target = join(claudeSkillsDir, "review");
+    mkdirSync(claudeSkillsDir, { recursive: true });
+    symlinkSync(original, target);
+    const manifest = { hashes: {}, localSkillLinks: { [target]: original } };
+    createSkill(ampSkillsDir, "review");
+    const broken = join(tasksmdDir, "commands", "broken", "skills");
+    mkdirSync(join(tasksmdDir, "commands", "broken"), { recursive: true });
+    writeFileSync(broken, "Not a directory");
+    const higher = join(tasksmdDir, "commands", "healthy", "skills");
+    createSkill(higher, "review");
+    createSkill(higher, "inspect");
+
+    await expect(syncSkills({ quiet: true, prune: true }, { manifest })).rejects.toThrow(broken);
+    expect(readlinkSync(target)).toBe(original);
+    expect(manifest.localSkillLinks[target]).toBe(original);
+    expect(lstatSync(join(ampSkillsDir, "review")).isDirectory()).toBe(true);
+    expect(readlinkSync(join(claudeSkillsDir, "inspect"))).toBe(join(higher, "inspect"));
+  });
+
+  it("#3202 recreates a missing recorded link when a sibling scan fails", async () => {
+    createSkill(minskySkillsDir, "review");
+    const source = join(minskySkillsDir, "review");
+    const target = join(claudeSkillsDir, "review");
+    const manifest = { hashes: {}, localSkillLinks: { [target]: source } };
+    const broken = join(minskySkillsDir, "skills");
+    writeFileSync(broken, "Not a directory");
+
+    await expect(syncSkills({ quiet: true, prune: true }, { manifest })).rejects.toThrow(broken);
+    expect(readlinkSync(target)).toBe(source);
+    expect(manifest.localSkillLinks[target]).toBe(source);
+  });
+
+  it("#3202 repairs a moved skill link when another source cannot be scanned", async () => {
+    const healthy = join(testDir, "healthy");
+    const oldPath = join(healthy, "review");
+    const newPath = join(healthy, "skills", "review");
+    createSkill(join(healthy, "skills"), "review");
+    const target = join(claudeSkillsDir, "review");
+    mkdirSync(claudeSkillsDir, { recursive: true });
+    symlinkSync(oldPath, target);
+    const manifest = { hashes: {}, localSkillLinks: { [target]: oldPath } };
+    const broken = join(testDir, "broken");
+    writeFileSync(broken, "Not a directory");
+    mockLoadState.mockReturnValue({
+      agents: [],
+      catalogVersion: "fixture",
+      skillSourceDirs: [
+        { label: "healthy", path: healthy },
+        { label: "broken", path: broken },
+      ],
+    });
+
+    await expect(syncSkills({ quiet: true, prune: true }, { manifest })).rejects.toThrow(broken);
+    expect(readlinkSync(target)).toBe(newPath);
+    expect(manifest.localSkillLinks[target]).toBe(newPath);
+  });
+
+  it("#3202 keeps a recorded skill link after a failed source scan", async () => {
+    const root = join(testDir, "source");
+    const source = join(root, "review");
+    const target = join(claudeSkillsDir, "review");
+    mkdirSync(claudeSkillsDir, { recursive: true });
+    symlinkSync(source, target);
+    writeFileSync(root, "Not a directory");
+    mockLoadState.mockReturnValue({
+      agents: [],
+      catalogVersion: "fixture",
+      skillSourceDirs: [{ label: "fixture", path: root }],
+    });
+    const manifest = { hashes: {}, localSkillLinks: { [target]: source } };
+
+    const error = await syncSkills({ quiet: true, prune: true }, { manifest }).catch(String);
+    expect.soft(error).toMatch(/skill source.*read access.*retry/i);
+    expect(readlinkSync(target)).toBe(source);
+    expect(manifest.localSkillLinks[target]).toBe(source);
   });
 
   it("keeps a missing skipped-source link and installed copy while deploying healthy skills", async () => {

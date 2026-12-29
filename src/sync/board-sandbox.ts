@@ -130,12 +130,17 @@ export interface BoardSandboxTarget {
 }
 
 /** Claude Code's settings file, and config.toml of every Codex home on this machine. */
-export function boardSandboxTargets(claudeSettings: string | undefined): BoardSandboxTarget[] {
+export function boardSandboxTargets(
+  claudeSettings: string | undefined,
+  excluded: ReadonlySet<string>,
+): BoardSandboxTarget[] {
+  const targets: BoardSandboxTarget[] = claudeSettings ? [{ kind: "claude", path: claudeSettings }] : [];
+  if (excluded.has("codex")) return targets;
   const homes = [expandHome("~/.codex"), ...getOrcaCodexHomes().map((home) => home.path)];
   const codex = homes
     .filter((home) => lstatSync(home, { throwIfNoEntry: false })?.isDirectory())
     .map((home) => ({ kind: "codex" as const, path: join(home, "config.toml") }));
-  return [...(claudeSettings ? [{ kind: "claude" as const, path: claudeSettings }] : []), ...codex];
+  return [...targets, ...codex];
 }
 
 /** Bring one settings file in line with the board, and write it unless this is a dry run. */

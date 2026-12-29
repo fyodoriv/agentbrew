@@ -38,6 +38,7 @@ import { expandHome } from "./utils.js";
 
 interface UpdateOptions {
   snapshotHandled?: boolean;
+  prune?: boolean;
   dryRun?: boolean;
   only?: string;
   skillName?: string;
@@ -366,7 +367,7 @@ function printLockResults(
 const SYNC_ENGINES: ReadonlyArray<{
   name: string;
   label: string;
-  run: (requests: readonly string[]) => Promise<unknown>;
+  run: (requests: readonly string[], prune: boolean) => Promise<unknown>;
 }> = [
   { name: "mcp", label: "\nMCP Servers", run: () => syncMcpServers() },
   { name: "rules", label: "Rules", run: () => syncRules() },
@@ -375,7 +376,7 @@ const SYNC_ENGINES: ReadonlyArray<{
     label: "Skills",
     run: (requests) => (requests.length ? syncSkillsOrThrow({ requestedSkills: requests }) : syncSkillsOrThrow()),
   },
-  { name: "commands", label: "Commands", run: () => syncCommands() },
+  { name: "commands", label: "Commands", run: (_, prune) => syncCommands({ prune }) },
   { name: "agents", label: "Agents", run: () => syncAgentDefs() },
   // Keep in step with buildSyncModules (src/sync-runner.ts): a module left out
   // here is skipped by `sync --pull` (hook scripts once stayed stale this way).
@@ -385,13 +386,17 @@ const SYNC_ENGINES: ReadonlyArray<{
 ];
 
 /** Runs every engine even when one fails, and records the result for `agentbrew status`. */
-async function syncAllEngines(requests: readonly string[], engines: typeof SYNC_ENGINES): Promise<boolean> {
+async function syncAllEngines(
+  requests: readonly string[],
+  engines: typeof SYNC_ENGINES,
+  prune: boolean,
+): Promise<"deployed" | "partial"> {
   const collector = new SyncErrorCollector();
   const selected = engines.length < SYNC_ENGINES.length ? engines.map((engine) => engine.name) : undefined;
   for (const engine of engines) {
     console.log(chalk.bold(engine.label));
     try {
-      await engine.run(requests);
+      await engine.run(requests, prune);
     } catch (error) {
       collector.add(new SyncError(engine.name, errorMessage(error), { cause: error }));
     }
@@ -401,11 +406,11 @@ async function syncAllEngines(requests: readonly string[], engines: typeof SYNC_
     console.error(chalk.yellow(`\n  ⚠ ${collector.count} sync error(s):`));
     console.log(collector.summary());
     process.exitCode = 1;
-    return false;
+    return "partial";
   }
   if (selected) saveSyncErrors(collector, selected);
   else clearSyncErrors();
-  return true;
+  return "deployed";
 }
 
 function updateBuiltinSkillsIfNeeded(
@@ -489,14 +494,16 @@ function selectedSyncEngines(options: UpdateOptions | undefined): typeof SYNC_EN
   return options?.only === undefined ? SYNC_ENGINES : filterSyncModules(SYNC_ENGINES, options.only);
 }
 
-export async function update(options?: UpdateOptions): Promise<void> {
+export type UpdateResult = "deployed" | "partial" | "preview" | "stopped";
+
+export async function update(options?: UpdateOptions): Promise<UpdateResult> {
   const engines = selectedSyncEngines(options);
-  if (!engines) return;
+  if (!engines) return "stopped";
   const selectedModules = new Set(engines.map((engine) => engine.name));
   const state = requireState();
-  if (!state) return;
+  if (!state) return "stopped";
   const liveRequests = options?.skillName ? [] : readUpdateSkillRequests();
-  if (!liveRequests) return;
+  if (!liveRequests) return "stopped";
   snapshotBeforeSync(options);
   const requestedSkills = [...new Set([...liveRequests, ...(options?.requestedSkills ?? [])])];
 
@@ -538,9 +545,10 @@ export async function update(options?: UpdateOptions): Promise<void> {
   if (selectedModules.has("rules")) refreshCatalogRulesIfNeeded(isDryRun);
 
   // 7. Re-sync all engines to all agents (skip in dry-run)
-  const synced = isDryRun || (await syncAllEngines(requestedSkills, engines));
+  const result = isDryRun ? "preview" : await syncAllEngines(requestedSkills, engines, options?.prune !== false);
 
-  printUpdateCompletion(prefix, external, synced, refreshResult);
+  printUpdateCompletion(prefix, external, result !== "partial", refreshResult);
+  return result;
 }
 
 async function refreshSourceBytesAndReceipts(
@@ -552,6 +560,9 @@ async function refreshSourceBytesAndReceipts(
 ): Promise<{ skipped: number; checkoutIds: string[] }> {
   const { isDryRun, selectedModules } = selection;
   if (isDryRun) printSourcePullPlan(sources, prefix);
+  if (isDryRun && selectedModules.has("commands") && options?.prune !== false) {
+    console.log("Command removals are not shown. Use --no-prune to keep stale commands on pull.");
+  }
   const { shas: knownShas, outcomes } = await reindexSourcesIfNeeded(sources, state, isDryRun);
   const unavailableSources = new Set(outcomes.filter((outcome) => outcome.checkoutId).map((outcome) => outcome.source));
   const unavailablePaths = sources

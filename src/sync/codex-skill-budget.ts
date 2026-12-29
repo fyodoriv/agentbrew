@@ -3,6 +3,9 @@ import { parseTOML } from "toml-eslint-parser";
 
 export const CODEX_CORE_SKILLS = ["load-project-context", "task-command-center", "context-budget", "wrap-up"];
 export const FINDER = "agentbrew-find-skill";
+// Agentbrew sync policy, 2026-12-29 (planCodexBudget), not a Codex limit.
+// https://learn.chatgpt.com/docs/build-skills#context-budget-for-the-initial-skill-list
+// Codex uses 2% of known context, otherwise 8,000 characters. See status.ts.
 export const CHARACTER_LIMIT = 12000;
 
 export interface CodexSkill {

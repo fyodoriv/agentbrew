@@ -651,10 +651,10 @@ function ownershipCounts(cwd: string): { errors: number; warnings: number; ownCo
 }
 
 /** Fail when a rule names a built-in skill that sync would not deploy; warn for other skills. */
-function lintRuleSkillNames(): { errors: number; warnings: number } {
+function lintRuleSkillNames(onError: (error: Error) => void): { errors: number; warnings: number } {
   const catalogNames = loadCatalog().skills.map((skill) => skill.name);
   const state = loadState() ?? undefined;
-  const missing = findRuleSkillsNotDeployed(state, catalogNames);
+  const missing = findRuleSkillsNotDeployed(state, catalogNames, onError);
   const root = process.env.AGENTBREW_DIR ?? resolve(join(import.meta.dirname, ".."));
   let pointerWarnings = 0;
   try {
@@ -686,14 +686,19 @@ function lintBuiltInSkillsDir(): number {
 }
 
 /** Validate skill sources are accessible. */
-function lintSkillSources(): void {
+function lintSkillSources(onError: (error: Error) => void): void {
   console.log("");
   console.log(chalk.bold("Skill sources\n"));
   const sources = getSkillSources();
   for (const source of sources) {
     const sourcePath = source.path;
+    let failed = false;
+    const skills = source.scanner(sourcePath, (error) => {
+      failed = true;
+      onError(error);
+    });
+    if (failed) continue;
     if (existsSync(sourcePath)) {
-      const skills = source.scanner(sourcePath);
       console.log(`  ${ICON_SUCCESS} ${source.label} (${skills.length} skills)`);
     } else {
       console.log(`  ${chalk.dim("○")} ${source.label} — not found`);
@@ -901,9 +906,13 @@ function runLint(): { errors: number; warnings: number; ownContent: number } {
   errors += commandsResult.errors;
   warnings += commandsResult.warnings;
 
-  lintSkillSources();
+  const sourceErrors = new Set<string>();
+  const onError = (error: Error) => sourceErrors.add(error.message);
+  lintSkillSources(onError);
 
-  const ruleSkillResult = lintRuleSkillNames();
+  const ruleSkillResult = lintRuleSkillNames(onError);
+  for (const message of sourceErrors) console.error(message);
+  errors += sourceErrors.size;
   errors += ruleSkillResult.errors;
   warnings += ruleSkillResult.warnings;
 

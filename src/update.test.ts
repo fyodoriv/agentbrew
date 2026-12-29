@@ -208,14 +208,14 @@ describe("update", () => {
 
   it("returns early when not initialized", async () => {
     mockLoadState.mockReturnValue(undefined);
-    await update();
+    await expect(update()).resolves.toBe("stopped");
     expect(mockSaveState).not.toHaveBeenCalled();
   });
 
   it("runs skill check and sync", async () => {
     mockLoadState.mockReturnValue(makeState());
     mockExecFileSync.mockReturnValue("up to date" as never);
-    await update();
+    await expect(update()).resolves.toBe("deployed");
     expect(console.log).toHaveBeenCalled();
     expect(mockRefreshRecommendedCatalogRules).toHaveBeenCalled();
     expect(mockLoadCatalog).toHaveBeenCalled();
@@ -257,14 +257,14 @@ describe("update", () => {
     expect(vi.mocked(snapshotAgentConfigs)).not.toHaveBeenCalled();
   });
 
-  it("still deploys when the snapshot throws", async () => {
+  it("stops before deployment when the snapshot throws", async () => {
     mockLoadState.mockReturnValue(makeState());
     mockExecFileSync.mockReturnValue("up to date" as never);
     vi.mocked(snapshotAgentConfigs).mockImplementationOnce(() => {
       throw new Error("disk full");
     });
-    await update();
-    expect(mockSyncMcpServers).toHaveBeenCalledOnce();
+    await expect(update()).rejects.toThrow(/Cannot save the pre-sync snapshot.*disk full/);
+    expect(mockSyncMcpServers).not.toHaveBeenCalled();
   });
 
   it("records a clean sync so status shows the new last-sync time", async () => {
@@ -331,7 +331,7 @@ describe("update", () => {
     mockSyncRules.mockRejectedValueOnce(new Error("rules exploded"));
     const previousExitCode = process.exitCode;
     try {
-      await update();
+      await expect(update()).resolves.toBe("partial");
       expect(mockSyncInstructions).toHaveBeenCalledOnce();
       expect(vi.mocked(clearSyncErrors)).not.toHaveBeenCalled();
       const collector = vi.mocked(saveSyncErrors).mock.calls[0]?.[0];
@@ -629,6 +629,7 @@ describe("update", () => {
     expect(mockSyncSkills).not.toHaveBeenCalled();
     const logCalls = [...vi.mocked(console.log).mock.calls, ...vi.mocked(console.error).mock.calls].flat().join(" ");
     expect(logCalls).toMatch(/dry-run/);
+    expect(logCalls).toContain("Command removals are not shown");
     expect(logCalls).toContain(`Would pull ${source.url}`);
   });
 

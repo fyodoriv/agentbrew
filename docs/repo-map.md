@@ -43,8 +43,43 @@ keeps the previous rollback point. It passes `snapshotHandled` to the runner or 
 same sync cannot replace its rollback point. Direct calls to the runner
 or update take their own snapshot.
 
+Agent, command and skill sync deploy readable entries after a source error.
+Each affected module skips pruning, keeps deployed copies from failed sources
+and reports the failed paths after saving its work. An incomplete skill scan or
+an unreadable command or agent folder limits that module to adding missing targets.
+A recorded skill link can be recreated if the link itself is missing. A missing
+source or a dangling link counts as absent. A dangling agent definition lets a
+lower source supply the name and still protects the name from pruning. A link
+loop counts as a read error.
+
+Instruction sync reports failed agent, context and helper writes after trying
+all targets. Quiet repair records these errors even when drift looks clear.
+Separate owner instructions stay in place.
+
+Command and rules sync finish the remaining targets before reporting failed
+writes. The runner prints the failed paths and exits with status 1, including
+in compact mode. Failed command writes do not count as updates.
+
 The global Agentfile still controls `skillsOff` and declared MCP servers
 under `--no-prune`. The runner disables removal of dropped entries separately.
+
+Sync, pull and repair stop before deployment if they cannot back up a config
+or a command or agent definition tracked in the manifest. For each unreadable
+untracked definition, the snapshot skips the file, warns and continues.
+Fix a required backup failure and retry. Rollback would use an older snapshot.
+A preview or a first install with no existing configs needs no snapshot.
+
+Agent and Codex command skill pruning requires a readable file that matches
+the deployed hash. If a read fails during pruning, the engine keeps the item,
+continues with the others and reports the path after saving successful work. Normal
+updates can still refresh an unreadable file that agentbrew owns.
+
+Pull passes the prune policy to command sync. Both the mirror and the deployed
+copy must match their own recorded hash before removal. A pull preview
+says that it does not list command removals.
+
+The sync runner reports refused instruction merges with the file and line.
+A failed module sets a nonzero exit status and suppresses the success summary.
 
 When [local delivery history](observability.md#local-delivery-history) is enabled,
 `src/sync-runner.ts` and `src/update.ts` share the rule, hook and skill
@@ -55,7 +90,14 @@ to the private history. `src/measure/delivery-pr.ts` imports merged PR facts.
 
 `agentbrew sync --dry-run` previews each module without creating files or
 folders. Command discovery skips a missing canonical folder and reads the
-other sources. Only a real sync refreshes the canonical command mirrors.
+other sources. If a command file cannot be read, sync deploys readable commands
+and keeps every copy of the failed name, even when another source supplies it.
+It skips pruning copies, mirrors and native skills, saves successful writes
+and reports the failed paths. Drift checks reserve the same failed names.
+Only a real sync refreshes canonical mirrors.
+
+Diagnostic scans report unreadable sources and continue with other folders.
+Cache repair skips a source when it cannot determine its full skill selection.
 
 A module's fetched-source memo is not a new explicit pull result. Test both
   deployed cache bytes and recorded checkout SHA after an earlier same-process
@@ -198,6 +240,12 @@ These modules write `~/.claude/settings.json` through `src/core/json-text-edit.t
 It edits only the values that changed, so the person's own text keeps its exact bytes
 (escapes such as `\u000a`, one-line arrays, CRLF line ends).
 
+Hook sync passes the state's undetected agent names to the board installer
+and sandbox discovery. This keeps Agentfile exclusions in effect for both.
+
+After a script deployment error, hook sync keeps an installed script or
+omits its registration and reports the missing file.
+
 If a hook settings write fails, `agentbrew sync` records an error that names the
 file and exits with code 1. Other hook targets can still sync. The failed target
 keeps its previous managed hook keys and IDs so a retry can remove stale hooks.
@@ -293,6 +341,8 @@ Skills are collected from installed source selections plus opt-in `skillSourceDi
 Sync compares skill names without regard to case. The first-ranked source
 keeps its spelling, and sync reports a warning for each case-only clash.
 
+An incomplete skill scan protects recorded links and skips directory cleanup
+and the final sweep of broken links.
 Skill sync counts failed links and target directory setup failures. The sync
 runner records one error for the skills module after it attempts all targets.
 

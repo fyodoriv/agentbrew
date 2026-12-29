@@ -46,6 +46,8 @@ export interface DriftItem {
     /** Node drift on a memory LaunchAgent; `agentbrew memory fix` rewrites it. */
     | "memory-launchagent";
   detail: string;
+  /** The source needs read access before another sync can repair this item. */
+  sourceRead?: boolean;
   /** Structured diff data for display (optional — not all drift types populate this). */
   diff?: DriftDiff;
 }

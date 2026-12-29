@@ -392,9 +392,27 @@ describe("initialized sync root-hook ordering", () => {
     });
 
     it("a pull that deploys records the detected agents", async () => {
+      vi.mocked(update).mockResolvedValueOnce("deployed");
       await buildProgram().parseAsync(["node", "test", "sync", "--pull"]);
       expect(update).toHaveBeenCalledTimes(1);
       expect(syncEvent()).toMatchObject({ ok: true, agents: 2, secondsSaved: 6 });
+    });
+
+    it("reports a partial pull and its agents without publishing plugins", async () => {
+      const missing = vi.spyOn(await import("./sync/missing-skills.js"), "warnMissingSkills");
+      const changed = vi.spyOn(await import("./sync/owned-agentfile-rules.js"), "warnChangedAgentfileRules");
+      const copies = vi.spyOn(await import("./old-skill-copies.js"), "handleOldCopies").mockResolvedValue(undefined);
+      vi.mocked(update).mockImplementationOnce(async () => {
+        process.exitCode = 1;
+        return "partial" as const;
+      });
+      await buildProgram().parseAsync(["node", "test", "sync", "--pull"]);
+      expect(missing).toHaveBeenCalledOnce();
+      expect(changed).toHaveBeenCalledOnce();
+      expect(copies).toHaveBeenCalledOnce();
+      expect(syncEvent()).toMatchObject({ ok: false, agents: 2, secondsSaved: 0 });
+      expect(emitClaudeNative).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
     });
 
     it.each([false, true])("an unknown --only preserves the rollback point, pull %s", async (pull) => {

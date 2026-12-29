@@ -69,7 +69,7 @@ Something breaks silently: nobody notices until a tool stops working.
 - **Never destroys your data.** Manual edits, user-added servers, custom rules — all survive every sync, update, and auto-repair.
 - **Declarative.** Commit an `Agentfile.yaml` to your dotfiles; a fresh machine bootstraps in one command.
 - **Curated 200+-item catalog.** It holds skills from [Vercel][], [Anthropic][], [obra/superpowers][], [Every Compound Engineering][], [gstack][], [Supabase][], [Trail of Bits][], [slavingia/skills][], and [awesome-design-md][]. The team overlay adds more when enabled.
-- **Restore the last snapshot.** A real sync, `sync --pull` included, saves the previous configuration after workspace preparation succeeds. Run `sync --rollback` to restore it. Rollback ignores `--only`. If a module name is unknown, it lists the valid names and still restores the snapshot. The CLI rejects `--rollback` and `--dry-run` together.
+- **Restore the last snapshot.** Use [`agentbrew sync --rollback`](docs/user-stories/26-rollback.md) to undo a completed deployment.
 - **Repo verification.** [`/verify`](commands/verify.md) detects the repo type,
   runs its gate, and reports the actual result for each changed repo.
 - **Offline handoff.** [`/offline`](commands/offline.md) preserves active work
@@ -842,6 +842,8 @@ agentbrew status --ci          # exit 1 on drift (CI-friendly)
 agentbrew status --ci --ignore-session-env  # for health checks run by an agent
 ```
 
+Status warns about [skill list overflow](docs/skill-directories.md#skill-list-budget).
+
 If a command in the agentbrew commands folder differs from its winning source
 and sync cannot overwrite it, `agentbrew status --fix` names the copy and says
 it needs a merge. Back it up and preserve useful edits in the source or a
@@ -917,7 +919,8 @@ Sync reports the server, reason, and owner. Remove the block once the endpoint w
 
 ## Context budget measurement
 
-Static snapshots cover rules, skills, MCP, and [Codex instruction bytes](docs/measure-context-budget.md). Runtime snapshots show Claude usage. Both live in `~/.config/agentbrew/metrics/`.
+Measure how much context your rules, skills and MCP servers use. Run `agentbrew lint` to find what to trim.
+The [context budget guide](docs/measure-context-budget.md) explains the limits, snapshot fields and refresh schedule.
 
 ```bash
 agentbrew measure context          # refresh latest.json + dated history
@@ -926,53 +929,6 @@ bash scripts/measure-context-budget.sh   # cron/launchd wrapper
 agentbrew lint                     # actionable static failures (duplicate headings, section budgets)
 bunx ccusage claude daily --json   # optional Claude runtime (skipped gracefully if missing)
 ```
-
-`agentbrew lint` fails when the install lacks its built-in skills folder (`skill-plugins/dev`). Reinstall agentbrew then.
-
-`agentbrew lint` warns about instructions that rely on a skill disabled by [`skillsOff`](docs/skill-directories.md#turn-a-skill-off). It reports the file and line so you can remove the pointer or add an "if installed" fallback.
-
-In a packaged install, this check covers only the shipped hooks and rule templates. A source checkout also includes skill instructions, commands and `docs/shared-rules.md`.
-
-`agentbrew lint` fails when a deployed global instruction file exceeds 21,370 bytes, and warns above 8 KiB (8,192 bytes). It measures the whole file, including user text and managed rules. It also fails when agentbrew's own text in the file exceeds 12 KiB ([byte budgets](docs/rule-ownership.md#byte-budgets)). Move detailed procedures into on-demand files or skills, then sync.
-
-The error names the file that owns each part of the text, so you edit the source and not the generated copy:
-
-- **shared rules**: `~/.config/agentbrew/shared-rules.md` (the block between `<!-- agentbrew:start -->` and `<!-- agentbrew:end -->`).
-- **agentbrew template**: `templates/AGENTS.md` (the block between the `agentbrew:instructions` markers).
-- **your text outside the agentbrew markers**: the deployed file itself.
-
-If a start marker has no matching end marker (or the reverse, or the end comes first), sync leaves that file unchanged and reports an error with the file path and line. Add the missing marker or remove the stray one, then sync again.
-
-It also lists the three largest `##` sections. Move those into skills first. When two agents get the same text, the second one prints only `same text as <agent>`.
-
-**What gets captured:**
-
-- projected deployed rules tokens and soft-token headroom
-- `alerts[]` (low headroom / over-threshold)
-- top H2 sections from shared-rules, and the shared-rules byte count
-- agent/MCP/skill/command inventory from `agentbrew status`
-- optional ccusage daily JSON with `runtime.ccusage.today` rollup
-- optional openusage daily JSON with `runtime.openusage.today` rollup
-
- The `deployed` block splits the real Claude Code rules file (`~/.claude/CLAUDE.md`) by its agentbrew markers: agentbrew instructions, personal text outside the markers, shared rules, catalog rules, and team rules.
-
-It gives each source's share and lists any long line that appears in two sources, so you can see what to move into a skill or keep in one place. The `lintPassed`, `lintErrors`, and `lintWarnings` fields, like the `Config:` line in `agentbrew status`, use the same checks and counts as `agentbrew lint`, in every mode.
-
-**What stays native, and why.** Runtime usage comes from standard tools: ccusage (Claude) and openusage (multi-provider). agentbrew only runs them and keeps their JSON.
-
-The rest is agentbrew-specific, so no standard tool computes it. The projected size of the deployed rules file (`rules-hygiene.ts`), the top shared-rules sections, the agent/MCP/skill inventory from `agentbrew status`, headroom alerts, and the capture throttle.
-
-**Automatic refresh (throttled):**
-
-| Trigger | Min interval | Mode |
-|---------|--------------|------|
-| SessionStart hook (`context-budget-measure`, opt-in via hooks overlay `enabled:`) | 6h | background, `--quick` (static-only) |
-| `agentbrew sync --pull` post-sync | 24h | inline, static-only |
-| Cron/launchd (`scripts/measure-context-budget.sh`) | weekly | full (optional ccusage) |
-
-Skip a scheduled capture: `HOOK_BYPASS_CONTEXT_BUDGET_MEASURE=1`. Force refresh anytime: `agentbrew measure context`.
-
-**Agents:** load the `context-budget` skill (or `templates/rules/context-budget-hygiene.mdc` when deployed) and read `~/.config/agentbrew/metrics/latest.json` before trim work. Weekly cadence: `RECURRING.md` → `context-budget-weekly-audit`.
 
 ## Agent time measurement
 
@@ -1044,7 +1000,9 @@ agentbrew 1.0 removed `agentbrew team`. [Move an overlay to a plugin](docs/user-
 
 Offline or auth failures on plain `sync` print a one-line warning and fall back to the cached copy. `agentbrew status --verbose` labels managed sources as **always-fresh on sync**.
 
-Explicit `sync --pull` checks remote source caches again, even after an earlier read in the same process. It reports each refresh, skip or failure and records the accepted checkout's revision, never a newer remote revision over old files. Dirty or detached caches are retained with a reason. A pull copies no skill from a remote checkout with local edits, and says so. It exits nonzero when a source no longer ships an installed skill. A failed refresh exits nonzero. `sync --pull --dry-run` fetches and writes nothing.
+`sync --pull` rechecks remote caches on every call. It reports refreshes, skips and failures and records the checked-out revision. It explains why it keeps dirty or detached caches and skips skills from edited checkouts. A failed refresh or a source dropping an installed skill causes a nonzero exit. `sync --pull --dry-run` fetches and writes nothing.
+
+A successful pull [restores missing MCP launchers](docs/company-plugins.md#restoring-launchers).
 
 When a pull cannot re-lock a source, it names the source and the reason, such as a checkout lease, and still deploys. If that source no longer matches `agentbrew.lock`, plain `sync` stays stopped. Release the lease ([recovery steps](docs/source-lease-recovery.md)), then run `sync --pull` again.
 

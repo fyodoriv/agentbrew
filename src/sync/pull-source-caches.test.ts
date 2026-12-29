@@ -865,7 +865,7 @@ it("deploys healthy sources beside a retained source lease and retries after rel
   const lease = join(homedir(), ".cache", "agentbrew", "source-checkout-leases", leaseId);
   const installed = join(homedir(), ".config", "agentbrew", "installed-skills", "fixture", "SKILL.md");
   const gate = gatedGit();
-  let pending: Promise<void> | undefined;
+  let pending: ReturnType<typeof update> | undefined;
   try {
     let owner: string | undefined;
     for (const [index, label] of ["timeout", "retained", "released"].entries()) {

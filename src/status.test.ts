@@ -118,6 +118,7 @@ import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { catalogRuleDrift } from "./catalog/install-other.js";
 import { loadSyncErrors } from "./core/errors.js";
+import { UnreadableFileError } from "./core/unreadable-file.js";
 import { readDesktopMcpFailures } from "./drift-checks/claude-desktop-mcp.js";
 import { outdatedPinsInUnmanagedAgents } from "./mcp/catalog-pin-sweep.js";
 import { knownGitCheckoutLag } from "./mcp/git-checkout-lag.js";
@@ -520,6 +521,174 @@ function makeSource(overrides: Partial<Source> = {}): Source {
 }
 
 describe("status skills section", () => {
+  it("marks an estimated limit and an incomplete plugin inventory in JSON", () => {
+    mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    vi.stubEnv("SLASH_COMMAND_TOOL_CHAR_BUDGET", undefined);
+    mockGetSkillSources
+      .mockImplementationOnce(() => {
+        throw new UnreadableFileError("plugins.yaml", new Error("invalid file"));
+      })
+      .mockReturnValue([]);
+    try {
+      expect(collectStatusData()?.skillDescriptionBudget).toMatchObject({
+        estimated: true,
+        limit: 8000,
+        pluginSkillsExcluded: true,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each(["file", "folder", "inventory"])("reports a failed %s scan instead of zero characters", async (kind) => {
+    mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    const fail = () => {
+      throw new Error("private error detail");
+    };
+    mockGetSkillSources.mockImplementation(() =>
+      kind === "inventory"
+        ? fail()
+        : [
+            {
+              label: "demo",
+              path: "/skills/demo",
+              scanner: (path, report) => {
+                if (kind === "file") return [path];
+                report?.(new Error("private error detail"));
+                return [];
+              },
+            },
+          ],
+    );
+    mockExistsSync.mockImplementation((path) => String(path).endsWith("SKILL.md"));
+    mockReadFileSync.mockImplementation((path) => (String(path).endsWith("SKILL.md") ? fail() : ""));
+    try {
+      const path =
+        kind === "inventory" ? "skill sources" : kind === "folder" ? "/skills/demo" : "/skills/demo/SKILL.md";
+      const budget = collectStatusData()?.skillDescriptionBudget;
+      expect(budget).toMatchObject({ error: expect.stringContaining(path) });
+      expect(budget).not.toHaveProperty("characters");
+      for (const verbose of [false, true]) {
+        vi.mocked(console.log).mockClear();
+        await status({ verbose });
+        const output = vi.mocked(console.log).mock.calls.flat().join("\n");
+        expect(output).toContain(path);
+        expect(output).toContain("check read access");
+        expect(output).not.toContain("private error detail");
+      }
+    } finally {
+      mockGetSkillSources.mockReturnValue([]);
+      mockExistsSync.mockReturnValue(false);
+      mockReadFileSync.mockReturnValue("");
+    }
+  });
+
+  it.each([4, 10])("keeps a partial total and recovery advice at limit %i", async (limit) => {
+    mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    mockGetSkillSources.mockReturnValue([
+      { label: "demo", path: "/skills", scanner: () => ["/skills/readable", "/skills/denied"] },
+    ]);
+    mockExistsSync.mockImplementation((path) => String(path).endsWith("/SKILL.md"));
+    mockReadFileSync.mockImplementation((path) => {
+      if (String(path).endsWith("denied/SKILL.md")) throw new Error("private error detail");
+      return String(path).endsWith("readable/SKILL.md") ? "---\ndescription: hello\n---\n" : "";
+    });
+    vi.stubEnv("SLASH_COMMAND_TOOL_CHAR_BUDGET", String(limit));
+    try {
+      await status({ json: true });
+      const { skillDescriptionBudget: budget } = JSON.parse(String(vi.mocked(console.log).mock.lastCall?.[0]));
+      expect(budget).toMatchObject({
+        partial: true,
+        characters: 5,
+        limit,
+        topSources: [{ source: "demo", characters: 5 }],
+        unreadable: ["/skills/denied/SKILL.md"],
+        error: expect.stringContaining("check read access"),
+      });
+      for (const verbose of [false, true]) {
+        vi.mocked(console.log).mockClear();
+        await status({ verbose });
+        const line = vi
+          .mocked(console.log)
+          .mock.calls.flat()
+          .find((text) => String(text).includes("Skill descriptions"));
+        expect(line).toContain(`5/${limit} characters`);
+        expect(line).toContain("partial");
+        expect(line).toContain("/skills/denied/SKILL.md");
+        expect(line).toContain("check read access");
+        expect(line.includes("agentbrew remove")).toBe(limit < 5);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      mockGetSkillSources.mockReturnValue([]);
+      mockExistsSync.mockReturnValue(false);
+      mockReadFileSync.mockReturnValue("");
+    }
+  });
+
+  it("reports only overflowing descriptions, once per winner, with the largest sources", async () => {
+    mockLoadState.mockReturnValue({
+      agents: [{ name: "claude-code", detected: true, skillsDir: "x" }],
+      sources: [],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+      skillsOff: { hidden: "unused" },
+    });
+    mockGetSkillSources.mockReturnValue(
+      ["a", "b", "c", "d"].map((label) => ({
+        label,
+        path: "/skills",
+        installedSkillNames: new Set([label, "a", "hidden"]),
+        scanner: () => [`/skills/${label}`, "/skills/a", "/skills/hidden", "/skills/unused"],
+      })),
+    );
+    mockExistsSync.mockImplementation((path) => String(path).endsWith("/SKILL.md"));
+    mockReadFileSync.mockImplementation((path) => {
+      const name = String(path).split("/").at(-2) ?? "";
+      return `---\ndescription: >-\n  ${name.repeat(name.length > 1 ? 8 : "abcd".indexOf(name) + 1)}\n---\n`;
+    });
+    try {
+      vi.stubEnv("SLASH_COMMAND_TOOL_CHAR_BUDGET", "10");
+      await status();
+      expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Skill descriptions"));
+      vi.stubEnv("SLASH_COMMAND_TOOL_CHAR_BUDGET", "9");
+      for (const verbose of [false, true]) {
+        vi.mocked(console.log).mockClear();
+        await status({ verbose });
+        const lines = vi
+          .mocked(console.log)
+          .mock.calls.flat()
+          .filter((line) => String(line).includes("Skill descriptions"));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain("10/9 characters");
+        expect(lines[0]).toContain("agentbrew sync");
+        expect(lines[0]).toContain("agentbrew remove <skill>");
+        expect(lines[0]).toContain("d 4, c 3, b 2");
+      }
+      vi.mocked(console.log).mockClear();
+      await status({ json: true });
+      const data = JSON.parse(vi.mocked(console.log).mock.calls[0]?.[0] as string);
+      expect(data).toMatchObject({
+        skillDescriptionBudget: {
+          characters: 10,
+          limit: 9,
+          estimated: false,
+          pluginSkillsExcluded: false,
+          topSources: [
+            { source: "d", characters: 4 },
+            { source: "c", characters: 3 },
+            { source: "b", characters: 2 },
+          ],
+        },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      mockExistsSync.mockReturnValue(false);
+      mockReadFileSync.mockReturnValue("");
+      mockGetSkillSources.mockReturnValue([]);
+    }
+  });
+
   it("shows skills count from sources", async () => {
     mockLoadState.mockReturnValue({
       agents: [{ name: "claude-code", detected: true, skillsDir: "x" }],
@@ -674,6 +843,82 @@ describe("status with skillsOff", () => {
     }
     return stripVTControlCharacters(lines.join("\n"));
   }
+
+  it.each([true, false])("does not claim missing skills when a source fails (readable peer: %s)", async (peer) => {
+    arrange();
+    mockGetSkillSources.mockReturnValue([
+      {
+        label: "broken",
+        path: "/broken",
+        scanner: (path, report) => {
+          report?.(new Error("private error detail", { cause: { code: "EACCES", path: join(path, "locked") } }));
+          return [];
+        },
+      },
+      ...(peer ? [{ label: "visible", path: "/visible", scanner: () => ["/visible/kept"] }] : []),
+    ]);
+    const state = peer ? "partial" : "unavailable";
+    expect(collectStatusData()?.skillInventoryStatus).toBe(state);
+    const compact = await output({ verbose: false });
+    expect(compact).toContain(peer ? "1 in library across 1 sources (partial)" : "Skills:       unavailable");
+    expect(compact).not.toContain("0 in library");
+    expect(compact).toContain("/broken/locked");
+    const verbose = await output({ verbose: true });
+    expect(verbose).toContain(peer ? "Skills (1) — 1 from visible (partial)" : "Skills (unavailable)");
+    expect(verbose).not.toContain("Skills (0)");
+    expect(verbose).toContain("typo-name — why");
+    expect(verbose).not.toContain("matches no skill");
+    expect(verbose.split("Skills (").at(-1)?.split("Off (")[0]).not.toContain("(none)");
+  });
+
+  it("keeps failed source paths and the library count when project skills are unreadable", async () => {
+    arrange();
+    const local = join(process.cwd(), ".agentbrew", "skills");
+    mockGetSkillSources.mockReturnValue([
+      {
+        label: "fixture",
+        path: "/source",
+        scanner: (_, report) => {
+          for (const path of ["/source/first", "/source/second"]) {
+            report?.(new Error("read failed", { cause: { path } }));
+          }
+          return ["/source/visible"];
+        },
+      },
+    ]);
+    mockExistsSync.mockImplementation((path) => path === local);
+    mockReaddirSync.mockImplementation((path) => {
+      if (path === local) throw Object.assign(new Error("private detail"), { code: "EACCES" });
+      return [];
+    });
+    try {
+      const text = await output({ verbose: false });
+      expect(text).toContain("1 in library across 1 sources (partial)");
+      for (const path of [local, "/source/first", "/source/second"]) expect(text).toContain(path);
+      expect(text).not.toContain("private detail");
+    } finally {
+      mockReaddirSync.mockReturnValue([]);
+      mockExistsSync.mockReturnValue(false);
+      mockGetSkillSources.mockReturnValue([]);
+    }
+  });
+
+  it("counts both paragraphs when only the second pushes the list over budget", async () => {
+    arrange();
+    mockReadFileSync.mockImplementation((path) =>
+      String(path).endsWith("/kept-one/SKILL.md")
+        ? "---\ndescription: >-\n  first\n\n  second\nrecommended: true\n---\n"
+        : "",
+    );
+    vi.stubEnv("SLASH_COMMAND_TOOL_CHAR_BUDGET", "11");
+    try {
+      expect(collectStatusData()?.skillDescriptionBudget).toMatchObject({ characters: 12, limit: 11 });
+      expect(await output({ verbose: false })).toContain("12/11 characters");
+    } finally {
+      mockReadFileSync.mockReturnValue("");
+      vi.unstubAllEnvs();
+    }
+  });
 
   it("does not count an off skill as installed", async () => {
     arrange();

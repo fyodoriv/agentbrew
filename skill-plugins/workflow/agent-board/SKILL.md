@@ -1,9 +1,7 @@
 ---
 name: agent-board
 description: >
-  Read or post current machine facts on the agent message board. Use for "[agent-board]",
-  "message board", "board status", "board report" or "turn off the board". Don't use for
-  tasks (use GitHub Issues) or for lasting lessons (use shared memory).
+  "[agent-board]", "message board", "board status", "board report", "turn off the board". Share machine facts only.
 ---
 
 # Agent board

@@ -99,7 +99,12 @@ Map the answers to flags: No to 1 → `--no-recommended`, No to 2 →
 `--no-auto-repair`, No to 3 → `--no-shell-hook`, Yes to 4 →
 `--keep-claude-permissions` (it runs `agentbrew config set
 claudePermissions keep` before setup). Yes to 2 → `--auto-repair`: without
-either flag, a saved answer stays.
+either flag, the installer reads the saved answer with `agentbrew config --json`
+before setup. It accepts `on`, `true` and `yes` for on, and `off`, `false`
+and `no` for off, in any case. An empty or missing answer uses the default
+(on). An unknown value keeps repair off. The installer warns once per run
+and shows how to save a valid choice without printing the unknown value. If reading or saving fails, setup
+continues with repair off for this run.
 
 For question 5: No → `--no-telemetry`. Yes → after the install, run
 `agentbrew telemetry on` (it records the yes and prints the example and the

@@ -92,7 +92,7 @@ vi.mock("./core/events.js", async (original) => ({
   ...(await original<typeof import("./core/events.js")>()),
   recordEvent: () => record("event-write"),
 }));
-vi.mock("./manifest.js", () => ({ loadManifest: () => ({}), saveManifest: () => record("manifest-save") }));
+vi.mock("./manifest.js", () => ({ loadManifest: () => ({ hashes: {} }), saveManifest: () => record("manifest-save") }));
 vi.mock("./lock.js", async (original) => ({
   ...(await original<typeof import("./lock.js")>()),
   readLock: () => ({ locked: [] }),

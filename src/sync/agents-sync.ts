@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import TOML from "@iarna/toml";
 import chalk from "chalk";
@@ -7,6 +7,7 @@ import { undetectedAgentNames } from "../agents.js";
 import { filterReadsFromAgents } from "../core/agents.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
+import { errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import { logSkipped } from "../core/logger.js";
 import type { Manifest } from "../manifest.js";
@@ -19,6 +20,7 @@ import { ICON_ERROR, ICON_SUCCESS } from "../ui/output.js";
 import { expandHome } from "../utils.js";
 import { agentNameClashes, warnNameClashes } from "./name-clashes.js";
 import { migrateLegacyShellPermissionMarkdown } from "./permission-patterns.js";
+import { isMissingTarget, readSource, reportSourceError } from "./source-read.js";
 
 interface AgentDefTarget {
   agentName: string;
@@ -62,8 +64,22 @@ export function getAgentSources(state?: AgentBrewState): Array<{ label: string; 
   return [...userSources, builtIn];
 }
 
+function absentAgentCandidate(path: string): boolean {
+  try {
+    return !statSync(path, { throwIfNoEntry: false });
+  } catch {
+    // An inaccessible candidate still reserves its name. The file read reports the error.
+    return false;
+  }
+}
+
 /** Collect and deduplicate agent definitions from all sources (the source listed later wins). */
-export function collectAgentDefs(sources: Array<{ label: string; path: string }>): {
+export function collectAgentDefs(
+  sources: Array<{ label: string; path: string }>,
+  onError: (error: Error) => void = reportSourceError,
+  onGone?: (path: string) => void,
+  sourceNameSet?: Set<string>,
+): {
   agents: Map<string, CollectedAgentDef>;
   bySource: Record<string, number>;
 } {
@@ -71,20 +87,30 @@ export function collectAgentDefs(sources: Array<{ label: string; path: string }>
   const bySource: Record<string, number> = {};
 
   for (const source of sources) {
-    if (!existsSync(source.path)) continue;
-    let files: string[];
-    try {
-      files = readdirSync(source.path).filter((f) => f.endsWith(".md"));
-    } catch (e) {
-      logSkipped("sync/agents-sync/readdirSync", e);
-      continue;
-    }
+    const files = readSource(
+      `the agent source folder ${source.path}`,
+      () => {
+        if (!statSync(source.path, { throwIfNoEntry: false })) {
+          if (source.label !== "agentbrew") onGone?.(source.path);
+          return [];
+        }
+        return readdirSync(source.path).filter((f) => f.endsWith(".md"));
+      },
+      onError,
+    );
     for (const file of files) {
       const name = basename(file, ".md");
+      // A dangling entry prevents pruning but cannot shadow a readable definition.
+      sourceNameSet?.add(name);
+      const sourcePath = join(source.path, file);
+      if (absentAgentCandidate(sourcePath)) {
+        onGone?.(sourcePath);
+        continue;
+      }
       agents.set(name, {
         name,
         fileName: file,
-        sourcePath: join(source.path, file),
+        sourcePath,
         sourceLabel: source.label,
       });
     }
@@ -135,6 +161,8 @@ function warnNoAgents(quiet: boolean, verbose: boolean, log: Logger): void {
 }
 
 interface DeployAgentOpts {
+  missingOnly: boolean;
+  source: string;
   agent: CollectedAgentDef;
   targetDir: string;
   target: AgentDefTarget;
@@ -146,10 +174,14 @@ interface DeployAgentOpts {
 
 type DeployAgentResult = { synced: boolean; skipped: boolean };
 
-function readAgentContent(agent: CollectedAgentDef, log: Logger): string | undefined {
+function readAgentContent(agent: CollectedAgentDef, log: Logger): string | undefined | null {
   try {
     return migrateLegacyShellPermissionMarkdown(readFileSync(agent.sourcePath, "utf-8"));
   } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") {
+      log.warn(`Agent source ${agent.sourcePath} is gone. Skipping it.`);
+      return null;
+    }
     logSkipped("sync/agents-sync/readFileSync", e);
     log.warn(`agents-sync: ${agent.fileName} — unreadable, skipping`);
     return undefined;
@@ -194,10 +226,10 @@ export function toCodexAgent(name: string, content: string): string {
 
 function deployAgentToTarget(opts: DeployAgentOpts): DeployAgentResult {
   const { agent, targetDir, target, manifest, dryRun, quiet, log } = opts;
-  const source = readAgentContent(agent, log);
-  if (source === undefined) return { synced: false, skipped: false };
-  const content = target.format === "codex" ? toCodexAgent(agent.name, source) : source;
+  const { source } = opts;
   const targetPath = resolveTargetPath(targetDir, agent.fileName, target.format);
+  if (opts.missingOnly && !isMissingTarget(targetPath)) return { synced: false, skipped: false };
+  const content = target.format === "codex" ? toCodexAgent(agent.name, source) : source;
 
   if (dryRun) {
     const existing = existsSync(targetPath) ? readFileSync(targetPath, "utf-8") : undefined;
@@ -219,17 +251,19 @@ function deployAgentToTarget(opts: DeployAgentOpts): DeployAgentResult {
   return { synced: writeIfChanged(targetPath, content, manifest), skipped: false };
 }
 
-/** Called with the path of a stale file that prune keeps because the user edited it. */
-type OnKept = (filePath: string) => void;
+/** Called with the path of a stale file that prune keeps after an edit or read failure. */
+type OnKept = (filePath: string, failure?: string) => void;
 
 /** Prune may delete a stale file only when agentbrew deployed it and it still matches the deployed hash. */
 function canPrune(filePath: string, manifest: Manifest, onKept: OnKept): boolean {
   if (!manifest.hashes[filePath]) return false;
-  if (isUserModified(filePath, manifest)) {
+  try {
+    if (!isUserModified(filePath, manifest, "prune")) return true;
     onKept(filePath);
-    return false;
+  } catch (error) {
+    onKept(filePath, errorMessage(error));
   }
-  return true;
+  return false;
 }
 
 interface PruneOpts {
@@ -330,10 +364,17 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
   const log = ctx?.logger ?? createContext({ quiet, compact: options?.compact }).logger;
 
   const sources = getAgentSources();
-  const { agents: allAgents, bySource } = collectAgentDefs(sources);
+  const unreadable: string[] = [];
+  const sourceNameSet = new Set<string>();
+  const { agents: allAgents, bySource } = collectAgentDefs(
+    sources,
+    (error) => unreadable.push(error.message),
+    (path) => log.warn(`Agent source ${path} is gone. Skipping it.`),
+    sourceNameSet,
+  );
   warnNameClashes("agent", agentNameClashes(loadState()), quiet, log);
 
-  if (allAgents.size === 0 && !prune) {
+  if (allAgents.size === 0 && !prune && !unreadable.length) {
     warnNoAgents(quiet, verbose, log);
     return;
   }
@@ -345,10 +386,18 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
 
   // Never create an agents dir for an agent the state marks not detected.
   const targets = getAgentDefTargets(undetectedAgentNames(loadState()));
-  const sourceNameSet = new Set(allAgents.keys());
   const sharedManifest = ctx?.manifest !== undefined;
   const manifest = ctx?.manifest ?? loadManifest();
 
+  const pruneErrors: string[] = [];
+  const missingOnly = unreadable.length > 0;
+  const readable = [...allAgents.values()].flatMap((agent) => {
+    const source = readAgentContent(agent, log);
+    if (source === null) return [];
+    if (source !== undefined) return [{ agent, source }];
+    unreadable.push(`Cannot read ${agent.sourcePath}. Restore read access and retry.`);
+    return [];
+  });
   const targetResults = await Promise.all(
     targets.map(async (target) => {
       const targetDir = expandHome(target.dir);
@@ -357,16 +406,33 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
 
       let synced = 0;
       let skipped = 0;
-      for (const [, agent] of allAgents) {
-        const result = deployAgentToTarget({ agent, targetDir, target, manifest, dryRun, quiet, log });
+      for (const { agent, source } of readable) {
+        const result = deployAgentToTarget({
+          agent,
+          source,
+          targetDir,
+          target,
+          manifest,
+          dryRun,
+          quiet,
+          log,
+          missingOnly,
+        });
         if (result.synced) synced++;
         if (result.skipped) skipped++;
       }
 
-      const onKept: OnKept = (filePath) => {
+      const onKept: OnKept = (filePath, failure) => {
+        if (failure) {
+          pruneErrors.push(failure);
+          return;
+        }
         if (!quiet) log.log(`  ⚠ ${target.agentName}: keeping ${filePath} (user-modified, no longer in source)`);
       };
-      const pruned = prune ? pruneStaleAgents(target, targetDir, { sourceNameSet, manifest, dryRun, onKept }) : 0;
+      const pruned =
+        prune && !unreadable.length
+          ? pruneStaleAgents(target, targetDir, { sourceNameSet, manifest, dryRun, onKept })
+          : 0;
       return { agentName: target.agentName, synced, pruned, skipped };
     }),
   );
@@ -380,6 +446,8 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
   }
 
   if (!dryRun && !sharedManifest) saveManifest(manifest);
+  if (pruneErrors.length) throw new Error(pruneErrors.join("\n"));
+  if (unreadable.length) throw new Error(`${unreadable.join(" ")} Kept deployed definitions.`);
   if (!quiet) logSyncSummary(totals, bySource, dryRun, log);
 }
 

@@ -1,10 +1,7 @@
 ---
 name: agentbrew-add-catalog-source
 description: >
-  Add a skill, MCP server or rule to agentbrew's shipped catalog. Use for "add to the
-  catalog", "add a company plugin entry", "ship this skill to every company-plugin user"
-  or "PR a new source into agentbrew". Don't use for personal installs
-  (agentbrew-add-skill) or skill creation.
+  "add to the catalog", "add a company plugin entry", "PR a new source into agentbrew", "ship this skill to every company-plugin user". Publish shared entries. For installs use agentbrew-add-skill.
 ---
 
 Add a new skill, MCP server, or rule to agentbrew's shipped catalog so every

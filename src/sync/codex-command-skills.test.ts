@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -59,6 +60,28 @@ function nativeSource(name: string): string {
 }
 
 describe("native bridge integration", () => {
+  it("keeps an unreadable retired skill and records other deployments before reporting failure", async () => {
+    const retired = join(nativeSource("retired"), "SKILL.md");
+    await syncCommands({ quiet: true });
+    const next = join(nativeSource("next"), "SKILL.md");
+    const prompt = join(homedir(), ".codex/prompts/next.md");
+    chmodSync(retired, 0o200);
+    const save = vi.spyOn(manifestModule, "saveManifest");
+    try {
+      await expect(syncCommands({ prune: true })).rejects.toThrow(/retired.*SKILL.md.*read permissions/);
+      expect(existsSync(retired)).toBe(true);
+      expect(save).toHaveBeenCalledOnce();
+      const { hashes } = manifestModule.loadManifest();
+      expect(hashes[retired]).toBeDefined();
+      for (const path of [next, prompt]) {
+        expect(hashes[path]).toBe(contentHash(readFileSync(path, "utf-8")));
+      }
+    } finally {
+      save.mockRestore();
+      if (existsSync(retired)) chmodSync(retired, 0o600);
+    }
+  });
+
   it("does not label a hash-owned native bridge as a user-created skill", async () => {
     nativeSource("managed-native");
     await syncCommands({ quiet: true });

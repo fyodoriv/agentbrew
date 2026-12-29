@@ -28,9 +28,9 @@ function catalogSources(): Source[] {
     );
 }
 
-function selectedNames(dir: SkillSourceDir): string[] {
+function selectedNames(dir: SkillSourceDir, onError: (error: Error) => void): string[] {
   const scan = dir.format === "tasks-md" ? scanTasksMdSkills : scanSkillDirs;
-  return scan(expandHome(dir.path)).map((path) => basename(path));
+  return scan(expandHome(dir.path), onError).map((path) => basename(path));
 }
 
 async function approved(
@@ -83,7 +83,13 @@ export async function repairCacheDirs(
   for (const [source, entries] of groups) {
     const labels = entries.map((dir) => dir.label).join(", ");
     if (await approved(`Track ${redactUrlCredentials(source.url)} for '${labels}' and keep current skills?`, options)) {
-      source.skillsInstalled = [...new Set(entries.flatMap(selectedNames))];
+      const failures: Error[] = [];
+      const names = entries.flatMap((dir) => selectedNames(dir, (error) => failures.push(error)));
+      failures.forEach((error) => {
+        console.error(error.message);
+      });
+      if (failures.length) continue;
+      source.skillsInstalled = [...new Set(names)];
       track.push(source);
     }
   }

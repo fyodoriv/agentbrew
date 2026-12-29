@@ -2,9 +2,7 @@
 name: analyze
 disallowed-tools: Write, Edit, MultiEdit, NotebookEdit
 description: >
-  Read-only cross-artifact consistency checker. Use when spec, plan and tasks exist but
-  their consistency is in doubt. Report drift by severity. Don't use for clarifying
-  ambiguities, creating artifacts or reviewing code diffs.
+  Read-only check for drift across spec, plan and tasks. Don't use for clarification, drafting or code review.
 ---
 
 # Analyze

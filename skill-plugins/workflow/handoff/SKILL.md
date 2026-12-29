@@ -1,9 +1,7 @@
 ---
 name: handoff
 description: >
-  Compact the current conversation into a handoff document so a fresh agent
-  session can continue without losing context. Use when a long session is
-  ending, a context limit is close, or a coordinator chat is due for its handoff.
+  Write a handoff for the next agent when a session ends, context runs low or a coordinator handoff is due.
 argument-hint: "[what the next session will focus on]"
 ---
 

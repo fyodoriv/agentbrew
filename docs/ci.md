@@ -228,6 +228,13 @@ exclusions. It compares the combined groups with the full list, rejects
 duplicates and checks each runner's selection. A new path joins one
 group automatically.
 
+On GitHub-hosted Linux, each remainder job first runs files that build
+the checkout, use the npm cache or listen on a port in a serial batch.
+Add such files to the serial set in `scripts/verify-test-part.mjs`.
+The rest run in isolated forked processes with at most two workers.
+Vitest checks each batch against its file list. The runtime and skill
+suites still run separately. Local and macOS runs stay serial.
+
 Use `gh run view <id> --json jobs` for 20 green PR runs after merge.
 Measure from the first job start to the last job end. Sum job durations
 separately. Rebalance if median elapsed time exceeds 620 seconds or

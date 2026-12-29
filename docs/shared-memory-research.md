@@ -296,6 +296,8 @@ keeps the newest few (and older copies with more active rows), so copy the repai
 backup if you want to keep it. Rotation checks only regular files named
 `agentbrew-memory_YYYYMMDD_HHMMSS.db`. It skips the live database and any
 hard links to it, even when the backup directory contains the live store.
+If the name is taken, the writer adds `_1`, `_2`, and so on before `.db`.
+Rotation recognizes these copies too. The destination must support hard links.
 
 The scan covers every memory type. Upstream's profile reads only some types,
 so a record of another type is listed even when it cannot fail the profile.

@@ -189,6 +189,8 @@ describe("writeMemoryBackup", () => {
       expect(second).not.toBe(first);
       expect(verifySqliteBackup(first).activeCount).toBe(1);
       expect(verifySqliteBackup(second).activeCount).toBe(2);
+      utimesSync(first, 1_700_000_000, 1_700_000_000);
+      expect(pruneMemoryBackups(dir, 0, { sourceDb: source }).sort()).toEqual([first, second].sort());
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

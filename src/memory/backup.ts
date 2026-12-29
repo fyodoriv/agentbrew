@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -171,12 +172,21 @@ ROLLBACK;
 
 /** Safe online backup using sqlite3 `.backup` — mirrors dotfiles-memory.sh. */
 export function sqliteBackup(sourceDb: string, destDb: string, options?: SqliteBackupOptions): void {
+  stageBackup(sourceDb, dirname(destDb), options, (snapshot) => renameSync(snapshot, destDb));
+}
+
+function stageBackup<T>(
+  sourceDb: string,
+  directory: string,
+  options: SqliteBackupOptions | undefined,
+  publish: (snapshot: string) => T,
+): T {
   if (!existsSync(sourceDb)) {
     throw new Error(`source database not found: ${sourceDb}`);
   }
   const sqliteBin = options?.sqliteBin ?? defaultSqliteBin();
-  mkdirSync(dirname(destDb), { recursive: true });
-  const work = mkdtempSync(join(dirname(destDb), ".memory-backup-"));
+  mkdirSync(directory, { recursive: true });
+  const work = mkdtempSync(join(directory, ".memory-backup-"));
   const tempBackup = join(work, "snapshot");
   try {
     const backup = `.backup ${JSON.stringify(tempBackup)}`;
@@ -190,7 +200,7 @@ export function sqliteBackup(sourceDb: string, destDb: string, options?: SqliteB
       execFileSync(sqliteBin, [sourceDb, backup], { encoding: "utf-8" });
     }
     chmodSync(tempBackup, 0o600);
-    renameSync(tempBackup, destDb);
+    return publish(tempBackup);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -239,9 +249,19 @@ export function writeMemoryBackup(
   options?: SqliteBackupOptions,
 ): string {
   const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\..+/, "").replace("T", "_");
-  const dest = join(backupsDir, `agentbrew-memory_${stamp}.db`);
-  sqliteBackup(sourceDb, dest, options);
-  return dest;
+  return stageBackup(sourceDb, backupsDir, options, (snapshot) => {
+    // A hard link publishes the complete snapshot only if the name is free.
+    for (let index = 0; ; index++) {
+      const suffix = index === 0 ? "" : `_${index}`;
+      const dest = join(backupsDir, `agentbrew-memory_${stamp}${suffix}.db`);
+      try {
+        linkSync(snapshot, dest);
+        return dest;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
+  });
 }
 
 /**
@@ -258,7 +278,7 @@ export function pruneMemoryBackups(
   if (!existsSync(backupsDir)) return [];
   const source = options?.sourceDb ? statSync(options.sourceDb) : undefined;
   const readable = readdirSync(backupsDir)
-    .filter((entry) => /^agentbrew-memory_\d{8}_\d{6}\.db$/u.test(entry))
+    .filter((entry) => /^agentbrew-memory_\d{8}_\d{6}(?:_[1-9]\d*)?\.db$/u.test(entry))
     .flatMap((entry) => {
       const full = join(backupsDir, entry);
       const file = lstatSync(full, { throwIfNoEntry: false });

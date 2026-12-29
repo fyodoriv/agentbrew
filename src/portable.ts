@@ -136,9 +136,12 @@ function assignmentValue(operator: string, text: string): string | undefined {
   const quoted = value[1] ?? value[2];
   if (/\s=\s/.test(operator)) return quoted && /\d/.test(quoted) ? quoted : undefined;
   if (quoted !== undefined) return quoted;
-  // A bare call or property reads its value at runtime.
-  if (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:\([^)]*\)|\.[A-Za-z_$][\w$]*)$/.test(value[3])) return undefined;
-  return value[3];
+  const bare = value[3];
+  // Calls and environment lookups are references. A dotted value with digits can be a literal key.
+  if (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\([^)]*\)$/.test(bare)) return undefined;
+  if (/^process\.env\.[A-Za-z_$][\w$]*$/.test(bare)) return undefined;
+  if (/^[A-Za-z_$]+(?:\.[A-Za-z_$]+)+$/.test(bare)) return undefined;
+  return bare;
 }
 
 function hasLiteralAssignment(line: string): boolean {

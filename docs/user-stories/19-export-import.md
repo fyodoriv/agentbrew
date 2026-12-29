@@ -27,6 +27,8 @@ agentbrew import --bundle my-setup.yaml --replace  # overwrite matching servers,
 | **Credentials** | Use references | Set each `${VAR}` on the target machine |
 
 Export stops before writing YAML or printing JSON if it detects a literal secret.
+In rules and commands, a bare dotted value with digits can look like a key.
+Calls and `process.env` lookups still count as references.
 Replace the value with a `${VAR}` reference and try again. Review the whole bundle
 before sharing it. The detector can miss secrets, especially in rules and commands.
 For a match in shared rules or a command, the error gives the file and line.

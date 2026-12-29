@@ -669,6 +669,7 @@ describe("exportConfig", () => {
     ['"author": "Jane"', "pass"],
     ["API_KEY=${API_KEY:-real-value}", "refuse"],
     ['api_key = "abc123"', "refuse"],
+    ["api_key=abc.def123", "refuse"],
     ["API_KEY=${API_KEY}", "pass"],
     ["API_KEY=${API_KEY:-}", "pass"],
     ["--password-store=basic", "pass"],
@@ -682,6 +683,8 @@ describe("exportConfig", () => {
     ["token = await login()", "pass"],
     ["TOKEN=getToken()", "pass"],
     ["token=process.env.TOKEN", "pass"],
+    ["token=process.env.TOKEN2", "pass"],
+    ["token=client.getToken2()", "pass"],
   ])("checks assignments in Markdown and fenced code (case %#)", (text, expected) => {
     mockRequireState.mockReturnValue(makeState());
     mockExistsSync.mockImplementation((path) => String(path).includes("shared-rules.md"));

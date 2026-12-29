@@ -267,6 +267,8 @@ describe("appendToShellConfig", () => {
     'set -gx REGION (printf "1); west")\n',
     "export REGION=$(case $HOST in prod) echo west;; *) echo east;; esac)\n",
     "export REGION=$(a $(b))\n",
+    "export REGION=$'O\\'Brien West'\n",
+    "set -gx REGION 'a\\' ; b'\n",
   ])("leaves %j alone: the end of its value is not clear (#3212)", (before) => {
     expect(updateLine(before)).toEqual({ saved: false, written: undefined });
   });

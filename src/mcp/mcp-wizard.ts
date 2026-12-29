@@ -96,7 +96,10 @@ function replaceAssignment(
   if (rest !== "" && !/^[\s;&|]/.test(rest)) return null;
   // A fish group that the value pattern could not read is still part of the value.
   if (fish && /^[ \t]+\$?\(/.test(rest)) return null;
-  if (hasUnclearSubstitution(content.slice(start, value.lastIndex), fish)) return null;
+  const oldValue = content.slice(start, value.lastIndex);
+  // \' ends a plain sh quote, but not a $'…' or a fish '…' one.
+  if (oldValue.includes("\\'")) return null;
+  if (hasUnclearSubstitution(oldValue, fish)) return null;
   return {
     updated: content.slice(0, match.index) + exportLine + rest,
     keptRest: /^[ \t]*[^ \t\r\n]/.test(rest),

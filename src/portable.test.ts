@@ -383,7 +383,7 @@ describe("importConfig", () => {
     vi.clearAllMocks();
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
-    mockExistsSync.mockReturnValue(true);
+    mockExistsSync.mockImplementation((path) => path === "bundle.yaml");
     mockReadFileSync.mockReturnValue(validBundleYaml);
   });
 

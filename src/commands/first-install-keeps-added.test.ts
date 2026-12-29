@@ -167,6 +167,24 @@ describe("the first install keeps the servers a person added before", () => {
     expect(stateServer("demo")).toMatchObject({ args: ["demo.js"] });
     await syncTwice();
     expect(agentServers().demo).toMatchObject({ args: ["demo.js"] });
+
+    server.args = ["updated.js"];
+    writeFileSync(bundle, yaml.dump({ version: "1", mcpServers: [server], sources: [] }));
+    await agentbrew("import", "--bundle", bundle);
+    expect(stateServer("demo")).toMatchObject({ args: ["demo.js"] });
+    await agentbrew("import", "--bundle", bundle, "--replace");
+    expect(agentServers().demo).toMatchObject({ args: ["updated.js"] });
+  });
+
+  it("keeps credentials from older bundles out of the Agentfile", async () => {
+    writeFileSync(join(configDir(), "Agentfile.yaml"), "mcp: []\n");
+    const bundle = join(homedir(), "bundle.yaml");
+    const server = { name: "demo", command: "node", env: { API_KEY: "example-value" }, source: "user" };
+    writeFileSync(bundle, yaml.dump({ version: "1", mcpServers: [server], sources: [] }));
+    await agentbrew("import", "--bundle", bundle);
+
+    expect(agentfileText()).not.toContain("example-value");
+    expect(stateServer("demo")).toBeDefined();
   });
 
   it("lets only the owner read the new global Agentfile", async () => {

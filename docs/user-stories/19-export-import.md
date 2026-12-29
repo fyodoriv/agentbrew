@@ -21,7 +21,7 @@ agentbrew import --bundle my-setup.yaml --replace  # overwrite matching servers,
 | **MCP servers** | Yes | Name, command, arguments, environment values, URL and headers |
 | **Sources** | Yes | URLs and types (GitHub, local, URL) |
 | **Skill source directories** | Yes | Paths and labels only |
-| **Machine settings** | No | Includes `claudePermissions` on the machine only |
+| **Machine settings** | No | Set `claudePermissions` separately on each machine |
 | **Rules** | Yes | Shared rules content |
 | **Commands** | Yes | Markdown files from the commands directory |
 | **Credentials** | Use references | Set each `${VAR}` on the target machine |
@@ -33,6 +33,10 @@ before sharing it. The detector can miss secrets, especially in rules and comman
 ## Merge vs. replace
 
 By default, import **merges** — existing items on the target machine are preserved, and new items from the bundle are added. Duplicates (same server name, same source URL) are skipped.
+
+If a global Agentfile exists, import lists new managed servers there so sync keeps them.
+Servers discovered in agents and servers with detected secrets from old bundles stay in local state.
+Import does not create an Agentfile.
 
 `--replace` overwrites matching servers, shared rules and commands. It keeps unrelated items and skips duplicate sources.
 

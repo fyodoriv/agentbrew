@@ -3,7 +3,15 @@ import { basename, dirname, join } from "node:path";
 import chalk from "chalk";
 import yaml from "js-yaml";
 import { sync as writeFileSync } from "write-file-atomic";
-import { getStateServers, getStateSources } from "./agentfile.js";
+import {
+  addToAgentfile,
+  findAgentfilePath,
+  getStateServers,
+  getStateSources,
+  globalAgentfileDir,
+} from "./agentfile.js";
+import { leaveOutSecretServers } from "./agentfile-mutate.js";
+import { assertAgentfileReadable } from "./agentfile-readable.js";
 import { errorMessage } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
 import { literalSecretFields, redactArgs } from "./core/secret-detector.js";
@@ -213,7 +221,12 @@ function applyMcpServers(state: AgentBrewState, bundle: ExportBundle, merge: boo
   for (const imported of bundle.mcpServers) {
     // A server the person imports is theirs. `agentfile` names a file of the
     // other machine, and the first install lists only the person's servers.
-    const server = imported.source === "agentfile" ? { ...imported, source: "user" } : imported;
+    const server = {
+      ...imported,
+      args: imported.args ?? [],
+      env: imported.env ?? {},
+      source: imported.source === "agentfile" ? "user" : imported.source,
+    };
     if (existingServerNames.has(server.name)) {
       if (merge) {
         result.mcpServersSkipped.push(server.name);
@@ -363,7 +376,17 @@ export async function importConfig(options: ImportOptions): Promise<void> {
     return;
   }
 
+  const directory = globalAgentfileDir();
+  const updateManifest = bundle.mcpServers.length > 0 && findAgentfilePath(directory);
+  if (updateManifest) assertAgentfileReadable(directory);
   const result = applyBundle(state, bundle, options.merge ?? true);
+  if (updateManifest) {
+    // Auto-sync prunes unlisted servers. Keep credentials from older bundles out of the Agentfile.
+    const added = new Set(result.mcpServersAdded);
+    const servers = getStateServers(state).filter((server) => added.has(server.name) && server.source !== "discovered");
+    const { listed } = leaveOutSecretServers(state, servers);
+    for (const server of listed) addToAgentfile(directory, server, { replace: options.merge === false });
+  }
   saveState(state);
 
   console.log(`${ICON_SUCCESS} Imported from: ${options.file}\n`);

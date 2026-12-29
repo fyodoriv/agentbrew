@@ -927,9 +927,22 @@ describe("prepareSync and Agentfile handling", () => {
     expect(projectCall?.[1]?.authoritative).toBeFalsy();
   });
 
-  it("keeps owned dirs in the project Agentfile apply under --no-prune", async () => {
+  it("snapshots before the first Agentfile can rewrite shared rules", async () => {
+    await runSyncWithErrorCollection([]);
+    expect(mockSnapshotAgentConfigs).toHaveBeenCalledOnce();
+    expect(mockSnapshotAgentConfigs).toHaveBeenCalledBefore(mockApplyAgentfile);
+  });
+
+  it("preserves the CLI rollback point when it already handled the snapshot", async () => {
+    await runSyncWithErrorCollection([], { snapshotHandled: true });
+    expect(mockSnapshotAgentConfigs).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("keeps global skills and project dirs under --no-prune, dryRun %s", async (dryRun) => {
     const modules: SyncModule[] = [{ name: "ok", fn: async () => undefined }];
-    await runSyncWithErrorCollection(modules, { authoritative: false });
+    await runSyncWithErrorCollection(modules, { prune: false, dryRun });
+    const globalCall = mockApplyAgentfile.mock.calls.find(([dir]) => dir !== process.cwd());
+    expect(globalCall?.[1]).toMatchObject({ authoritative: true, pruneOwnedDirs: false });
     const projectCall = mockApplyAgentfile.mock.calls.find(([dir]) => dir === process.cwd());
     expect(projectCall?.[1]).toMatchObject({ pruneOwnedDirs: false });
   });

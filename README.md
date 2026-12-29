@@ -27,7 +27,7 @@ Requires Node.js 20.11+ and git. Shell hooks also require `jq`. Run
 `agentbrew init` and `agentbrew status` report a missing `jq`.
 `agentbrew status --ci` exits with status 1 until it is on PATH.
 
-**First run:** In an interactive terminal, `agentbrew` auto-runs `init` — detects agents, installs recommended items, schedules background drift repair. In CI, pipes, and agents, it changes nothing and prints the command to run (`agentbrew init`). Opt out with `AGENTBREW_NO_AUTO_INIT=1`. `agentbrew config set autoRepair off` turns the background repair job off for good (`AGENTBREW_NO_AUTO_SYNC=1` does it for one run), and `AGENTBREW_NO_SHELL_HOOK=1` leaves your shell rc file alone (the one-step installer applies your answers).
+**First run:** In a terminal, `agentbrew` runs `init` to detect agents, install recommendations and schedule drift repair. CI, pipes and agents only print `agentbrew init`. Skip setup with `AGENTBREW_NO_AUTO_INIT=1`. Run `agentbrew config set autoRepair off` to prevent installation, then `agentbrew auto-sync uninstall` to stop an existing job. `AGENTBREW_NO_AUTO_SYNC=1` skips installation once. `AGENTBREW_NO_SHELL_HOOK=1` leaves shell startup files alone. The installer applies your answers.
 
 **One command after that:** `agentbrew` (no arguments) in the shell, or `/agentbrew` in an agent ([`commands/agentbrew.md`](commands/agentbrew.md)). It ships in the package, and every `agentbrew sync` deploys it, to Claude Code too.
 
@@ -349,7 +349,7 @@ Catalog entries marked built-in must ship a `SKILL.md` under `skill-plugins/`. T
 
 **Upstream skill creator.** `agentbrew install skill-creator` selects the optional Anthropic `anthropics/skills` workflow. It preserves existing owner destinations and the native Codex creator. These are different skill bodies; see [creator selection and owner conflicts](docs/skill-directories.md#catalog-owner-conflicts) before replacing one.
 
-**Claude Code plugins from the catalog.** A `claude_plugins:` catalog entry names a repo, a full 40-character commit, and its `plugin@marketplace`. `agentbrew install <name>` clones the repo at that commit into `~/.local/share/agentbrew/claude-plugins/<name>`, registers the checkout as a directory marketplace, and enables the plugin, all through the `claude` CLI. (Claude Code itself can pin a marketplace only to a branch or tag, and both can move.) `agentbrew remove <name>` uninstalls the plugin, removes the marketplace and the checkout. `agentbrew status` reports drift: a checkout that moved, a plugin that is off, a marketplace that points elsewhere, or a catalog pin that changed. agentbrew records what it installed in `~/.config/agentbrew/claude-plugins.json` and touches only those plugins. `agentbrew catalog` (and `--search`, `--format json`) lists them with their repo and pinned commit, and `agentbrew install <name> --dry-run` previews one. A catalog Claude Code plugin is never recommended, so `install --recommended` never installs one.
+**Claude Code plugins from the catalog.** Each `claude_plugins:` entry gives a repo, a full 40-character commit and a `plugin@marketplace`. `agentbrew install <name>` clones that commit into `~/.local/share/agentbrew/claude-plugins/<name>`, registers a directory marketplace and enables the plugin via the `claude` CLI. Claude Code itself pins only to movable branches or tags. `agentbrew remove <name>` removes the plugin, marketplace and checkout. `agentbrew status` flags checkout drift, disabled plugins, redirected marketplaces and changed pins. Agentbrew manages only plugins it recorded in `~/.config/agentbrew/claude-plugins.json`. Use `agentbrew catalog`, `--search` or `agentbrew catalog --json` to see repos and commits. Preview with `agentbrew install <name> --dry-run`. `install --recommended` never installs these plugins.
 
 **Native Claude publication status.** Run `agentbrew status --verbose`
 to check owner record metadata. With `--json`, `nativePublication` is
@@ -467,7 +467,7 @@ Agentfile `commands:` directories are extra source dirs for the same command syn
 
 Sync never overwrites a command you created or edited in `~/.config/agentbrew/commands`; `agentbrew commands list` shows commands from all configured source dirs. Each `commands:` and `agents:` dir records the Agentfile that declared it. A declared command source stays registered while absent, so sync resumes when it returns. Remove its declaration and sync from the owning repo to unregister it.
 
-A sync removes dirs that the same Agentfile no longer declares. This covers the global Agentfile, `--agentfile`, and the project Agentfile in the current directory. `--no-prune` turns it off.
+A sync removes dirs that the same Agentfile no longer declares. This covers the global Agentfile, `--agentfile`, and the project Agentfile in the current directory. `--no-prune` keeps those dirs and skills dropped from the global Agentfile.
 
 Sync keeps dirs owned by other Agentfiles or added by hand. It also keeps dirs registered before ownership tracking and claims them if the declaration still exists. To clear an old command source after removing its declaration, run `agentbrew remove <registered-command-directory>` before the next sync. Add `--dry-run` to preview the exact path. The command keeps the source files. Old agent-directory registrations still need manual cleanup.
 
@@ -592,7 +592,7 @@ agentbrew sync --only mcp       # sync one surface; installs skills only with --
 agentbrew sync --rollback       # restore from last pre-sync snapshot
 ```
 
-Sync takes a [rollback snapshot](docs/user-stories/26-rollback.md) before deployment. Pruning only touches entries agentbrew deployed — user-added items are always preserved.
+Sync takes a [rollback snapshot](docs/user-stories/26-rollback.md) before applying any Agentfile. Pruning only touches entries agentbrew deployed — user-added items are always preserved.
 
 A `--only` run keeps the recorded errors of the modules it did not run. A full
 sync clears them. Sync reports a rules file that it cannot read as an error.
@@ -1007,16 +1007,16 @@ When the [AgentsView](https://github.com/kenn-io/agentsview) archive and `sqlite
 
 ## Share config across a team
 
-Commit an `Agentfile.yaml` to a git repo; teammates clone it and symlink it as their global Agentfile.
+Commit `Agentfile.yaml` to a team repo. If you have a global Agentfile, clone only. Skip the link, merge team entries into your personal file, then sync. Repeat the merge after each pull. Keep private values out of git.
 
 ```bash
-# Each teammate:
 git clone https://github.com/acme/agent-config ~/.config/agentbrew/team
-ln -sf ~/.config/agentbrew/team/Agentfile.yaml ~/.config/agentbrew/Agentfile.yaml
+# Only without a global Agentfile:
+ln -s ~/.config/agentbrew/team/Agentfile.yaml ~/.config/agentbrew/Agentfile.yaml &&
 agentbrew sync
 ```
 
-Updates flow through git: `(cd ~/.config/agentbrew/team && git pull) && agentbrew sync`. CI-friendly verification: `agentbrew status --ci` (exit 1 on drift).
+Linked setup: `(cd ~/.config/agentbrew/team && git pull) && agentbrew sync`. Check with `agentbrew status --ci` (exit 1 on drift).
 
 Or share without git: `agentbrew export -o my-setup.yaml` → teammate runs `agentbrew import --bundle my-setup.yaml`.
 
@@ -1287,7 +1287,7 @@ agentbrew setup --all [--yes] [--dry-run] [--force] [--dir <dir>]
 
 agentbrew plugin <subcommand>          Manage signed company plugins
 agentbrew hook install --shell         Install shell hook for project detection
-agentbrew hook uninstall --shell       Remove the shell hook lines agentbrew wrote
+agentbrew hook remove --shell          Remove the shell hook lines agentbrew wrote
 agentbrew upgrade [--check]            Name the command that gets the newest release
                                        Checks now, even if an automatic check failed.
                                        Automatic checks wait 24 hours between attempts.

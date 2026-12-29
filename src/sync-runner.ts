@@ -8,7 +8,6 @@ import { USER_ADDITION_TYPES } from "./drift-fixes.js";
 import type { Manifest } from "./manifest.js";
 import { loadManifest, saveManifest } from "./manifest.js";
 import { maybeMeasureContextBudgetAfterSync } from "./measure/context-budget.js";
-import { snapshotAgentConfigs } from "./ops.js";
 import { loadState, withStateOverride } from "./state.js";
 import { syncAgentDefs } from "./sync/agents-sync.js";
 import { syncCommands } from "./sync/command-sync.js";
@@ -24,6 +23,7 @@ import {
   isAgentbrewProvidedSkillSource,
   softUpdateStaleOverlaySources,
 } from "./sync/soft-update.js";
+import { snapshotBeforeSync } from "./sync-snapshot.js";
 import type { AgentBrewState, SyncOptions } from "./types.js";
 import { refreshInstalledSkills } from "./update.js";
 import { expandHome } from "./utils.js";
@@ -34,6 +34,7 @@ export type SyncModule = {
 };
 
 interface SyncRunnerOptions {
+  snapshotHandled?: boolean;
   skipGlobalAgentfile?: boolean;
   compact?: boolean;
   installAgentfileItems?: boolean;
@@ -41,8 +42,8 @@ interface SyncRunnerOptions {
   agentfilePath?: string;
   agentfileBaseDir?: string;
   workspaceInputs?: readonly string[];
-  /** False when `--no-prune` is set: the explicit Agentfile preview must not prune state. */
-  authoritative?: boolean;
+  /** False when `--no-prune` is set, including previews. */
+  prune?: boolean;
   syncModules?: readonly string[];
   /** Skills listed by an Agentfile the caller applied, to check after sync. */
   requestedSkills?: readonly string[];
@@ -84,16 +85,6 @@ function requestedSkillsOf(
   ...results: Array<{ requestedSkills?: readonly string[] } | undefined>
 ): string[] {
   return checks ? results.flatMap((result) => result?.requestedSkills ?? []) : [];
-}
-
-function snapshotBeforeSync(dryRun: boolean): void {
-  if (dryRun) return;
-  try {
-    snapshotAgentConfigs();
-  } catch (e) {
-    logSkipped("sync-runner/snapshotAgentConfigs", e);
-    /* non-fatal */
-  }
 }
 
 function softUpdateOverlaySourcesBeforeSync(dryRun: boolean): void {
@@ -163,7 +154,7 @@ function applyProjectAgentfile(
   try {
     return applyAgentfile(process.cwd(), {
       quiet: false,
-      pruneOwnedDirs: options?.authoritative ?? true,
+      pruneOwnedDirs: options?.prune ?? true,
       includeSkillInstallReport: installAgentfileItems,
       dryRun,
       stateOverride: virtualState,
@@ -182,13 +173,15 @@ function warnOtherAgentfileRules(options: SyncRunnerOptions | undefined, state: 
   warnChangedAgentfileRules(state ?? loadState());
 }
 
-/** Apply global and project Agentfiles, install requested skills, and snapshot configs. */
+/** Save the rollback point before applying Agentfiles and installing requested skills. */
 async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
+  snapshotBeforeSync(options);
   const installAgentfileItems = options?.installAgentfileItems ?? true;
   const dryRun = options?.dryRun ?? false;
   const checksSkills = checksSkillsAfterSync(options);
   const virtualState = dryRun ? cloneStateForDryRun(loadState()) : undefined;
   const selection = options?.syncModules && { syncModules: options.syncModules, scopeAgentfileContent: true };
+  const prune = options?.prune !== false;
   // Apply global Agentfile (~/.config/agentbrew/Agentfile) — authoritative
   // Skipped when --agentfile was used (the explicit path already applied as the source of truth)
   const globalDir = expandHome("~/.config/agentbrew");
@@ -197,7 +190,7 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
     try {
       globalResult = applyAgentfile(options.agentfilePath, {
         quiet: true,
-        authoritative: options.authoritative ?? true,
+        authoritative: prune,
         includeSkillInstallReport: installAgentfileItems,
         dryRun,
         stateOverride: virtualState,
@@ -215,6 +208,7 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
         // A preview prints what the global Agentfile would change.
         quiet: !dryRun,
         authoritative: true,
+        pruneOwnedDirs: prune,
         includeSkillInstallReport: installAgentfileItems,
         dryRun,
         stateOverride: virtualState,
@@ -240,9 +234,6 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
     logSkipped("sync-runner/handleAgentfileInstalls", e);
     /* non-fatal */
   }
-
-  // Snapshot agent config files before sync so rollback is possible
-  snapshotBeforeSync(dryRun);
 
   prepareSkillContentBeforeSync(options?.syncModules, dryRun);
 

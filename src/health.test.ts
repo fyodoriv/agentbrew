@@ -414,6 +414,20 @@ describe("healthCheck --ci mode", () => {
     expect(console.log).toHaveBeenCalledWith("drift=0 status=clean");
   });
 
+  it("#3202 fails CI for an unreadable command source and points to folder access", async () => {
+    mockLoadState.mockReturnValue(makeState());
+    mockExistsSync.mockReturnValue(false);
+    vi.mocked(getAllSourceCommands).mockImplementationOnce((onError) => {
+      onError?.(new Error("Cannot read fixture/review.md. Restore read access and retry."), "fixture/review.md");
+      return [];
+    });
+    await healthCheck({ ci: true });
+    expect(process.exitCode).toBe(1);
+    const lines = [...vi.mocked(console.error).mock.calls, ...vi.mocked(console.log).mock.calls].flat().join("\n");
+    expect(lines).toMatch(/fixture\/review.md.*access/i);
+    expect(lines).not.toContain("agentbrew sync");
+  });
+
   it("fails on a check that only sync ran before (#3112)", async () => {
     const stale = { agent: "kiro", type: "mcp-stale" as const, detail: "fixture has had no ok probe for 2d" };
     vi.mocked(checkMcpStaleDrift).mockReturnValueOnce([stale]);

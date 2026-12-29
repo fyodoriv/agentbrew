@@ -43,6 +43,23 @@ keeps the previous rollback point. It passes `snapshotHandled` to the runner or 
 same sync cannot replace its rollback point. Direct calls to the runner
 or update take their own snapshot.
 
+Agent, command and skill sync deploy readable entries after a source error.
+Each affected module skips pruning, keeps deployed copies from failed sources
+and reports the failed paths after saving its work. An incomplete skill scan or
+an unreadable command or agent folder limits that module to adding missing targets.
+A recorded skill link can be recreated if the link itself is missing. A missing
+source or a dangling link counts as absent. A dangling agent definition lets a
+lower source supply the name and still protects the name from pruning. A link
+loop counts as a read error.
+
+Instruction sync reports failed agent, context and helper writes after trying
+all targets. Quiet repair records these errors even when drift looks clear.
+Separate owner instructions stay in place.
+
+Command and rules sync finish the remaining targets before reporting failed
+writes. The runner prints the failed paths and exits with status 1, including
+in compact mode. Failed command writes do not count as updates.
+
 The global Agentfile still controls `skillsOff` and declared MCP servers
 under `--no-prune`. The runner disables removal of dropped entries separately.
 
@@ -55,7 +72,14 @@ to the private history. `src/measure/delivery-pr.ts` imports merged PR facts.
 
 `agentbrew sync --dry-run` previews each module without creating files or
 folders. Command discovery skips a missing canonical folder and reads the
-other sources. Only a real sync refreshes the canonical command mirrors.
+other sources. If a command file cannot be read, sync deploys readable commands
+and keeps every copy of the failed name, even when another source supplies it.
+It skips pruning copies, mirrors and native skills, saves successful writes
+and reports the failed paths. Drift checks reserve the same failed names.
+Only a real sync refreshes canonical mirrors.
+
+Diagnostic scans report unreadable sources and continue with other folders.
+Cache repair skips a source when it cannot determine its full skill selection.
 
 A module's fetched-source memo is not a new explicit pull result. Test both
   deployed cache bytes and recorded checkout SHA after an earlier same-process
@@ -293,6 +317,8 @@ Skills are collected from installed source selections plus opt-in `skillSourceDi
 Sync compares skill names without regard to case. The first-ranked source
 keeps its spelling, and sync reports a warning for each case-only clash.
 
+An incomplete skill scan protects recorded links and skips directory cleanup
+and the final sweep of broken links.
 Skill sync counts failed links and target directory setup failures. The sync
 runner records one error for the skills module after it attempts all targets.
 

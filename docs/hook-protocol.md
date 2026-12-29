@@ -153,6 +153,8 @@ Optional fields:
   reads `$0`, starts itself again, or must not share a process with other
   checks. `memory-sync-projects-session-end` does this. The ID `dispatch` is
   reserved for the dispatcher's own script.
+  On Linux and macOS the session-end sync can reclaim an empty lock directory
+  after 900 seconds if an interrupted sync left it behind.
 - `defaultEnabled`: set `false` to make the hook opt-in. Its script still
   deploys, but sync wires it into agent hooks files only on machines whose
   overlay lists the ID under `enabled:`. The PreToolUse:Bash hooks and

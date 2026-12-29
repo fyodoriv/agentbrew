@@ -236,7 +236,13 @@ error | degraded | scheduled)
 esac
 
 lock_mtime() {
-  stat -f %m "$LOCK_DIR" 2>/dev/null || stat -c %Y "$LOCK_DIR" 2>/dev/null || true
+  local mtime
+  # GNU stat -f can print filesystem details even when it fails.
+  if mtime="$(stat -c %Y "$LOCK_DIR" 2>/dev/null)"; then
+    printf '%s\n' "$mtime"
+  else
+    stat -f %m "$LOCK_DIR" 2>/dev/null || true
+  fi
 }
 
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then

@@ -65,7 +65,7 @@ scan_cluster() {
 
 scan_cluster fuzzing '(libfuzz|afl|cargo-fuzz|atheris|ruzzy|libafl|ossfuzz|harness-writing|fuzzing-dictionary)'
 scan_cluster security-scan '(codeql|semgrep|trailmark|substrate-vuln|solana-vuln|cosmos-vuln|cairo-vuln|algorand-vuln|ton-vuln)'
-scan_cluster skill-authoring '(skill-improver|designing-workflow-skills|skill-creator|writing-skills)'
+scan_cluster skill-authoring '(skill-improver|designing-workflow-skills|skill-creator|writing-skills)'  # match only if installed
 scan_cluster git-and-pr '(gh-cli|git-workflow|git-diagnose-codebase|pr-comments|second-opinion)'
 scan_cluster orchestration '(orchestrator-|minsky|pipeline-ops|run-healthy-pipelines)'
 scan_cluster crypto-protocol '(crypto-protocol-diagram|mermaid-to-proverif|constant-time|wycheproof|zeroize-audit)'

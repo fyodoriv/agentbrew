@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 vi.mock("node:fs", () => ({
   existsSync: vi.fn(),
@@ -36,7 +36,7 @@ vi.mock("./source-cache-origin.js", () => ({
   cacheOriginMatches: vi.fn(() => true),
 }));
 
-import { execFile, execFileSync, execSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { Source } from "../types.js";
 import { checkGitAvailable } from "../utils.js";
@@ -58,8 +58,17 @@ import { cacheOriginMatches } from "./source-cache-origin.js";
 const mockExistsSync = vi.mocked(existsSync);
 const mockReaddirSync = vi.mocked(readdirSync);
 const mockReadFileSync = vi.mocked(readFileSync);
-const mockExecSync = vi.mocked(execSync);
 const mockExecFileSync = vi.mocked(execFileSync);
+
+// Keep the real Git retry loop. Replace only its blocking wait for this case.
+function recordGitBackoff() {
+  const wait = vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
+  onTestFinished(() => wait.mockRestore());
+  return (command: "pull" | "clone") => {
+    expect(mockExecFileSync.mock.calls.filter((call) => call[1]?.includes(command))).toHaveLength(3);
+    expect(wait.mock.calls.map((call) => call[3])).toEqual([1000, 2000]);
+  };
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -467,11 +476,13 @@ describe("indexSource", () => {
     };
 
     mockExistsSync.mockReturnValue(false);
+    const checkBackoff = recordGitBackoff();
     mockExecFileSync.mockImplementation(() => {
       throw new Error("clone failed");
     });
 
     expect(() => indexSource(source)).toThrow("git clone failed for bad/repo: clone failed");
+    checkBackoff("clone");
   });
 
   it("throws instead of returning no items when a local folder is missing", () => {
@@ -517,11 +528,12 @@ describe("indexSource", () => {
       // .git exists (already cloned), cache dir exists, SKILL.md exists
       return true;
     });
-    mockExecSync.mockReturnValue("" as never);
+    mockExecFileSync.mockReturnValue("" as never);
     mockReaddirSync.mockReturnValue([{ name: "my-skill", isDirectory: () => true, isFile: () => false }] as never);
     mockReadFileSync.mockReturnValue("---\nname: my-skill\ndescription: Pulled\n---");
 
     const items = indexSource(source);
+    expect(mockExecFileSync).toHaveBeenCalledTimes(1);
     // Should have called git pull (via execFileSync), not git clone
     expect(mockExecFileSync).toHaveBeenCalledWith("git", expect.arrayContaining(["pull"]), expect.anything());
     expect(items).toHaveLength(1);
@@ -537,6 +549,7 @@ describe("indexSource", () => {
     };
 
     mockExistsSync.mockReturnValue(true);
+    const checkBackoff = recordGitBackoff();
     mockExecFileSync.mockImplementation(() => {
       throw new Error("network error");
     });
@@ -546,6 +559,7 @@ describe("indexSource", () => {
     const items = indexSource(source);
     expect(items).toHaveLength(1);
     expect(items[0].name).toBe("cached-skill");
+    checkBackoff("pull");
   });
 
   it("logs a warning when git pull fails and stale cache is returned", () => {
@@ -558,6 +572,7 @@ describe("indexSource", () => {
     };
 
     mockExistsSync.mockReturnValue(true);
+    const checkBackoff = recordGitBackoff();
     mockExecFileSync.mockImplementation(() => {
       throw new Error("network error");
     });
@@ -569,6 +584,7 @@ describe("indexSource", () => {
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("user/stale-repo"));
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("cached"));
     warnSpy.mockRestore();
+    checkBackoff("pull");
   });
 
   it("handles git type sources", () => {
@@ -1515,11 +1531,13 @@ describe("cloneOrPull error messages", () => {
     };
 
     mockExistsSync.mockReturnValue(false);
+    const checkBackoff = recordGitBackoff();
     mockExecFileSync.mockImplementation(() => {
       throw new Error("fatal: could not read Username for 'https://github.com': terminal prompts disabled");
     });
 
     expect(() => indexSource(source)).toThrow(/private/);
+    checkBackoff("clone");
   });
 
   it("includes GHE hint for enterprise URLs", () => {
@@ -1532,11 +1550,13 @@ describe("cloneOrPull error messages", () => {
     };
 
     mockExistsSync.mockReturnValue(false);
+    const checkBackoff = recordGitBackoff();
     mockExecFileSync.mockImplementation(() => {
       throw new Error("fatal: clone error");
     });
 
     expect(() => indexSource(source)).toThrow(/GHE/);
+    checkBackoff("clone");
   });
 
   it("caches clone failures so repeated calls skip network", () => {
@@ -1549,6 +1569,7 @@ describe("cloneOrPull error messages", () => {
     };
 
     mockExistsSync.mockReturnValue(false);
+    const checkBackoff = recordGitBackoff();
     mockExecFileSync.mockImplementation(() => {
       throw new Error("fatal: could not read Username");
     });
@@ -1557,6 +1578,7 @@ describe("cloneOrPull error messages", () => {
     const first = getSourceCachePath(source);
     expect(first).toBeUndefined();
 
+    checkBackoff("clone");
     // Second call should return undefined without attempting clone again
     mockExecFileSync.mockClear();
     const second = getSourceCachePath(source);
@@ -1574,6 +1596,7 @@ describe("cloneOrPull error messages", () => {
     };
 
     mockExistsSync.mockReturnValue(false);
+    const checkBackoff = recordGitBackoff();
     mockExecFileSync.mockImplementation(() => {
       throw new Error("fatal: could not read Username");
     });
@@ -1581,6 +1604,7 @@ describe("cloneOrPull error messages", () => {
     expect(isSourceFailed(source.url)).toBe(false);
     getSourceCachePath(source);
     expect(isSourceFailed(source.url)).toBe(true);
+    checkBackoff("clone");
   });
 
   it("isSourceFailed returns false after resetSessionCache", () => {
@@ -1593,6 +1617,7 @@ describe("cloneOrPull error messages", () => {
     };
 
     mockExistsSync.mockReturnValue(false);
+    const checkBackoff = recordGitBackoff();
     mockExecFileSync.mockImplementation(() => {
       throw new Error("fatal: could not read Username");
     });
@@ -1601,5 +1626,6 @@ describe("cloneOrPull error messages", () => {
     expect(isSourceFailed(source.url)).toBe(true);
     resetSessionCache();
     expect(isSourceFailed(source.url)).toBe(false);
+    checkBackoff("clone");
   });
 });

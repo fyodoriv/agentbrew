@@ -152,10 +152,19 @@ function onSkillPaths(paths: string[], off: ReadonlySet<string>): string[] {
   return paths.filter((path) => !off.has(basename(path).toLowerCase()));
 }
 
+function statusSkillSources() {
+  try {
+    return { skillSources: getSkillSources(), partial: false };
+  } catch (error) {
+    if (!(error instanceof UnreadableFileError)) throw error;
+    return { skillSources: getSkillSources([]), partial: true };
+  }
+}
+
 function collectSkillsData(): StatusData["skills"] {
   const skills: StatusData["skills"] = [];
   try {
-    const skillSources = getSkillSources();
+    const { skillSources } = statusSkillSources();
     const off = offSkillKeys(loadState());
     for (const source of skillSources) {
       const found = onSkillPaths(source.scanner(source.path), off);
@@ -204,9 +213,9 @@ function collectCommandsInfo(): StatusData["commands"] {
  * for tracked-source count, and the verbose `agentbrew status --verbose`
  * output for per-source breakdown.
  */
-function countDeployedSkills(): { unique: number; sources: number; localCount: number } {
+function countDeployedSkills() {
   try {
-    const skillSources = getSkillSources();
+    const { skillSources, partial } = statusSkillSources();
     const off = offSkillKeys(loadState());
     const scannedSources = skillSources.map((s) => ({
       label: s.label,
@@ -222,10 +231,10 @@ function countDeployedSkills(): { unique: number; sources: number; localCount: n
       const entries = readdirSync(projectSkillsDir, { withFileTypes: true });
       localCount = entries.filter((e) => e.isDirectory()).length;
     }
-    return { unique, sources, localCount };
+    return { unique, sources, localCount, pluginSuffix: partial ? ", plugin skills not counted" : "" };
   } catch (e) {
     logSkipped("status/filter", e);
-    return { unique: 0, sources: 0, localCount: 0 };
+    return { unique: 0, sources: 0, localCount: 0, pluginSuffix: "" };
   }
 }
 
@@ -773,7 +782,15 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
   const missingHooks = missingDeclaredHooks();
   const deployOnlyHooks = deployOnlyHookIds();
 
-  const pluginWarnings = pluginUpdateWarnings();
+  let pluginWarnings: string[];
+  let commandClashes: NameClash[] = [];
+  try {
+    pluginWarnings = pluginUpdateWarnings();
+    commandClashes = commandNameClashes(state);
+  } catch (error) {
+    if (!(error instanceof UnreadableFileError)) throw error;
+    pluginWarnings = [error.message];
+  }
   return {
     agents,
     ...(pluginWarnings.length ? { pluginUpdateWarnings: pluginWarnings } : {}),
@@ -790,7 +807,7 @@ export function collectStatusData(options?: { stderr?: boolean }): StatusData | 
     ...(deployOnlyHooks.length ? { deployOnlyHooks } : {}),
     mcpHealth: snapshot ? { failing: unhealthy.length, generatedAt: snapshot.generatedAt } : undefined,
     skillNameClashes: installedSkillClashes(getStateSources(state)),
-    commandNameClashes: commandNameClashes(state),
+    commandNameClashes: commandClashes,
     agentNameClashes: agentNameClashes(state),
     statePath: getStatePath(),
     nativePublication: inspectNativePublicationStatus(),
@@ -927,7 +944,7 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
     console.log(`  Mods:         ${chalk.yellow(item.detail)}`);
   }
 
-  const { unique: uniqueSkills, sources: sourceCount, localCount } = countDeployedSkills();
+  const { unique: uniqueSkills, sources: sourceCount, localCount, pluginSuffix } = countDeployedSkills();
   const localSuffix = localCount > 0 ? `, ${localCount} local` : "";
   // "in library" (not "deployed from") because this counts unique skill names
   // across sources, not symlinks placed in agent dirs. The per-agent deploy
@@ -935,7 +952,7 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
   // is what sync prints, so the two displays now agree on a single quantity.
   // See `countDeployedSkills`'s JSDoc for the canonical definitions.
   console.log(
-    `  Skills:       ${chalk.green(String(uniqueSkills))} in library across ${sourceCount} sources${localSuffix}`,
+    `  Skills:       ${chalk.green(String(uniqueSkills))} in library across ${sourceCount} sources${localSuffix}${pluginSuffix}`,
   );
 
   const commandCount = getCommandFileCount();

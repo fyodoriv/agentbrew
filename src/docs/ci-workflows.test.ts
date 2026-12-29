@@ -483,16 +483,34 @@ describe("hosted workflows", () => {
 
   it("runs fresh Mac fixtures before the full plan and keeps the timeout probe separate", () => {
     const text = workflows.find((w) => w.name === "macos-nightly.yml")?.text ?? "";
-    type Job = { if: string; "runs-on": string; steps: { run?: string; if?: string }[] };
+    type Job = { if: string; "runs-on": string; steps: { run?: string; if?: string; with?: { name?: string } }[] };
     const { jobs } = load(text) as { jobs: Record<string, Job> };
     const hooks = jobs["hook-fixtures"];
     expect(hooks?.["runs-on"]).toBe("macos-latest");
     expect(hooks.if).toBe("${{ !inputs.gate_timeout_probe }}");
     expect(hooks.steps).toEqual(jobs.verify.steps);
     const plan = hooks.steps.find((step) => step.if === "github.job == 'hook-fixtures'");
-    expect(plan?.run).toContain("hook-fixtures bash scripts/run-hook-fixtures.sh");
+    const gate = readFileSync(join(workflowsDir, "..", "..", "scripts", "verify.sh"), "utf8");
+    for (const step of ["build-pipeline", "hook-fixtures"]) {
+      const line = gate.split("\n").find((line) => line.startsWith(`${step} `));
+      expect(line).toBeDefined();
+      expect(plan?.run).toContain(`'${line}'`);
+    }
     expect(plan?.run).toContain("NO_CACHE=1");
-    expect(jobs.verify.steps).toContainEqual(expect.objectContaining({ run: "npm run verify" }));
+    expect(jobs.verify.steps.filter((s) => s.run?.includes("VERIFY_PLAN=")).map((s) => s.if)).toEqual([
+      "github.job == 'hook-fixtures'",
+      "inputs.gate_timeout_probe",
+    ]);
+    const verify = jobs.verify.steps.find((s) => s.run === "npm run verify");
+    expect(verify).toBeDefined();
+    expect(verify?.if).toBeUndefined();
+    const uploads = hooks.steps.filter((s) => s.with?.name?.includes("macos-latest-attempt-"));
+    expect(uploads.map((s) => s.with?.name)).toEqual([
+      "hook-fixtures-macos-latest-attempt-${{ github.run_attempt }}",
+      "gate-log-macos-latest-attempt-${{ github.run_attempt }}",
+    ]);
+    expect(uploads[0].if).toContain("github.job == 'hook-fixtures'");
+    expect(uploads[1].if).toContain("github.job != 'hook-fixtures'");
     expect(jobs["timeout-probe"].steps).toEqual(jobs.verify.steps);
   });
 
@@ -501,12 +519,19 @@ describe("hosted workflows", () => {
     type Step = { run?: string; uses?: string; if?: string; with: Record<string, string> };
     const { jobs } = load(text) as { jobs: { verify: { steps: Step[] } } };
     const steps = jobs.verify.steps;
-    const restore = steps.find((s) => s.uses?.startsWith("actions/cache/restore@"));
-    const save = steps.find((s) => s.uses?.startsWith("actions/cache/save@"));
+    const restoreIndex = steps.findIndex((s) => s.uses?.startsWith("actions/cache/restore@"));
+    const restore = steps[restoreIndex];
+    const saveIndex = steps.findIndex((s) => s.uses?.startsWith("actions/cache/save@"));
+    const save = steps[saveIndex];
     const gate = steps.findIndex((s) => s.run === "npm run verify");
-    expect(restore).toBeDefined();
-    expect(steps.indexOf(restore as Step)).toBeLessThan(gate);
-    expect(steps.indexOf(save as Step)).toBeGreaterThan(gate);
+    expect(restore?.with.key).toBe(
+      "${{ steps.gate-image.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}-hook-fixtures",
+    );
+    expect(restore?.with["restore-keys"]).toBe(
+      "${{ github.job == 'hook-fixtures' && format('{0}-', steps.gate-image.outputs.scope) || '' }}",
+    );
+    expect(restoreIndex).toBeLessThan(gate);
+    expect(saveIndex).toBeGreaterThan(gate);
     expect(save?.if).toContain("always() && steps.gate-image.outputs.scope != ''");
     expect(save?.with.path).toBe(restore?.with.path);
     expect(save?.with.key).toBe(

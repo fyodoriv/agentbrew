@@ -17,7 +17,7 @@ CI is Linux only; macOS coverage is the local gate and the nightly job.
 - A macOS job that a run cancelled before any step ran (no runner ever acquired it) is rerun once by `macos-rerun.yml`. It watches the nightly (and the release, which has had no macOS job since the Mac file builds on Linux) and reruns a job that is cancelled with 0 steps, whose check-run annotation says no runner acquired it (the signal `ci-watch-fail-fast.sh` trusts), on a run still at attempt 1 — and never reruns anything else. A deliberate cancel carries no such annotation, so work someone stopped is not restarted; an absent or unreadable annotation means no rerun, with the reason in the plan output. Several qualifying jobs in one run go through one `rerun-failed-jobs` call so the posts cannot stale each other; a run with another failed job gets per-job reruns only. A run already at attempt 2 or later is never retried (#1576). The job names the count of those in its `retry_cancelled` output field for the pivot check. The watcher's own check lands on main's head and never gates a release.
 - On a PR, the optional local gate on the Mac is the macOS coverage.
 - GitHub Free runs at most 5 macOS jobs at once for the whole account ([limits](https://docs.github.com/en/actions/reference/limits#job-concurrency-limits-for-github-hosted-runners)). agentbrew, careerbrew and dotfiles share them, and the owner chose no paid runners. So this repo holds at most 1 macOS slot (#2233):
-  - The nightly runs its macOS jobs one after another: the revamp controls wait for the full gate, pass or fail, and the hook run waits for both.
+  - The nightly runs hook fixtures first. Verification waits for them to pass. The revamp controls follow verification, pass or fail, and the Mac archive check runs last.
   - Scheduled runs, manual runs, and timeout probes queue in one shared group across refs. They use one Mac slot in turn.
   - Scheduled macOS runs start at 05:xx UTC on an odd minute. careerbrew uses 07:xx and dotfiles 09:xx.
   - `src/docs/ci-workflows.test.ts` pins each of these rules.
@@ -248,6 +248,14 @@ Only a successful command can write its pass back. If a later command
 stops, the earlier passes remain available. The timeout probe neither
 restores nor saves a snapshot.
 
+The fixture job restores the latest matching image snapshot and forces
+a fresh build and hook suite. Check `hook-fixtures-macos-latest-attempt-<number>`
+for the fixture result. Verification restores only that run attempt's
+fixture snapshot on the same image. It runs the default plan, so a missing
+snapshot or changed fixture inputs make the fixtures run again. Check
+`gate-log-macos-latest-attempt-<number>` for the matching `hook-fixtures`
+row and the final `install-e2e` result.
+
 The source-only artifact and task-stability lints can reuse a pass across an
 unrelated docs change. The artifact lint checks for a root artifact before
 using a cached pass. The task lint checks the queue and allowlist and declines
@@ -268,7 +276,7 @@ save it. The save key uses the runner image and a digest of the pass marker
 names. A run that restores the same marker set skips the save.
 
 Hosted CI allows 40 minutes for the verification step and 45 minutes for the
-verification job. The hook job has a 20-minute limit and uploads its test trace as `gate-log-ubuntu-latest-hooks-attempt-N`. Open the run's `gate-log-<runner>-attempt-<number>` artifact to see UTC
+verification job. The Linux hook job has a 20-minute limit and uploads its test trace as `gate-log-ubuntu-latest-hooks-attempt-N`. Open the run's `gate-log-<runner>-attempt-<number>` artifact to see UTC
 timestamps and outcomes for each gate step. If a step was interrupted, its
 end row gives the time the runner recorded the interruption. A runner that
 stops or uses the full job budget may be unable to upload the trace.
@@ -279,8 +287,8 @@ In `verify timeout probe (macos-latest)`, check that the gate hits its
 one-minute limit and `Upload the gate trace` succeeds. Download the
 `gate-log-macos-latest-attempt-<number>` artifact for that job attempt.
 The TSV must have a UTC `start` row and a later `end` row marked `interrupted`
-for `probe-sleep`. The standard macOS gate has 40 minutes within its
-45-minute job budget.
+for `probe-sleep`. The probe runs alone. Each normal Mac gate step has
+40 minutes within its own 45-minute job budget.
 
 To count macOS verification runs that exceeded 40 minutes without a matching
 attempt trace, run `SINCE=<merge date> bash scripts/count-macos-gate-overruns.sh`.

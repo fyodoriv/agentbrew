@@ -35,8 +35,8 @@ env:
   AGENTBREW_EVENTS: "0"
 
 jobs:
-  verify:
-    name: verify (macos-latest)
+  hook-fixtures:
+    name: Hook fixtures (macos-latest)
     if: ${{ !inputs.gate_timeout_probe }}
     runs-on: macos-latest
     timeout-minutes: 45
@@ -85,20 +85,27 @@ jobs:
           printf 'scope=gate-%s-%s-%s\n' "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
 
       - name: Restore the gate step cache
-        # scripts/verify.sh skips a step whose inputs passed before, like nx.
+        # Only the fixture job can start from a previous snapshot. Verification
+        # looks for this attempt's passes and runs the full plan on a miss.
         if: steps.gate-image.outputs.scope != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/gate-cache
-          key: ${{ steps.gate-image.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ${{ steps.gate-image.outputs.scope }}-
+          key: ${{ steps.gate-image.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}-hook-fixtures
+          restore-keys: ${{ github.job == 'hook-fixtures' && format('{0}-', steps.gate-image.outputs.scope) || '' }}
 
       - name: Prepare the gate trace and cache
         run: |
           printf 'AGENTBREW_GATE_TRACE=%s/gate-trace.tsv\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           printf 'AGENTBREW_GATE_CACHE_DIR=%s/gate-cache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           : > "$RUNNER_TEMP/gate-trace.tsv"
+
+      - name: Prepare fresh hook fixtures
+        if: github.job == 'hook-fixtures'
+        run: |
+          printf '%s\n' 'build-pipeline bash scripts/build-pipeline-guard.sh --full' \
+            'hook-fixtures bash scripts/run-hook-fixtures.sh' > "$RUNNER_TEMP/hooks.plan"
+          printf 'VERIFY_PLAN=%s/hooks.plan\nNO_CACHE=1\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Prepare the timeout probe
         if: inputs.gate_timeout_probe
@@ -125,13 +132,29 @@ jobs:
           path: ${{ runner.temp }}/gate-cache
           key: ${{ steps.gate-image.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
+      - name: Upload the fixture trace
+        if: always() && env.AGENTBREW_GATE_TRACE != '' && github.job == 'hook-fixtures'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hook-fixtures-macos-latest-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gate-trace.tsv
+          if-no-files-found: error
+
       - name: Upload the gate trace
-        if: always() && env.AGENTBREW_GATE_TRACE != ''
+        if: always() && env.AGENTBREW_GATE_TRACE != '' && github.job != 'hook-fixtures'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gate-log-macos-latest-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gate-trace.tsv
           if-no-files-found: error
+
+  verify:
+    name: verify (macos-latest)
+    needs: hook-fixtures
+    if: ${{ !inputs.gate_timeout_probe }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps: *verify-steps
 
   timeout-probe:
     name: verify timeout probe (macos-latest)

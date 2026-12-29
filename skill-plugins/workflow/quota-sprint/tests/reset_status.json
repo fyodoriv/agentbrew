@@ -1,0 +1,14 @@
+{
+  "data": {
+    "scheduled_reset": {
+      "id": "test-1",
+      "status": "scheduled",
+      "reset_type": "regular",
+      "announced_at": "2027-01-12T20:00:00Z",
+      "scheduled_for": "2027-01-14T08:00:00Z",
+      "text": "A fresh window tomorrow.",
+      "source": {"author": "Example", "url": "https://example.com/news"}
+    },
+    "active_watch": null
+  }
+}

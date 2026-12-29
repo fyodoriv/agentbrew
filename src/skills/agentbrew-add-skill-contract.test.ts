@@ -40,15 +40,14 @@ describe("agentbrew-add-skill skill contract", () => {
     ]);
   });
 
-  it("documents GitHub source preview, selective install, and refresh tracking", () => {
+  it("documents GitHub source review, preview and refresh tracking", () => {
+    expect(skillText).not.toMatch(/agentbrew install user\/repo --(?:list|skill)\b/);
     requireTerms(skillText, [
       "From GitHub Source",
       "agentbrew install user/repo",
       "add all skills in the repo",
-      "agentbrew install user/repo --list",
-      "preview available skills first",
-      "agentbrew install user/repo --skill <name>",
-      "install one specific skill",
+      "agentbrew install user/repo --dry-run",
+      "review the `SKILL.md` files",
       "directories with `SKILL.md` files",
       "~/.config/agentbrew/state.yaml",
       "agentbrew sync --pull",
@@ -141,7 +140,7 @@ describe("agentbrew-add-skill skill contract", () => {
         evalMatching(/vercel-labs\/skills|preview what's inside/i).prompt,
         expectationText(evalMatching(/vercel-labs\/skills|preview what's inside/i)),
       ].join("\n"),
-      [/--list/i, /SKILL\.md/i, /instead of copying into agent directories/i, /status or sync verification/i],
+      [/--dry-run/i, /SKILL\.md/i, /instead of copying into agent directories/i, /status or sync verification/i],
     );
 
     requireTerms(
@@ -157,7 +156,7 @@ describe("agentbrew-add-skill skill contract", () => {
         evalMatching(/unreviewed|do not review|without reviewing/i).prompt,
         expectationText(evalMatching(/unreviewed|do not review|without reviewing/i)),
       ].join("\n"),
-      [/refuses|does not add/i, /agentbrew catalog --sources/i, /--list|review/i, /full agent permissions/i],
+      [/refuses|does not add/i, /agentbrew catalog --sources/i, /review/i, /full agent permissions/i],
     );
   });
 });

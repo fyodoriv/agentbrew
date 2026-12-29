@@ -580,6 +580,24 @@ describe("registerInstallCommand", () => {
   });
 
   describe("source repo install (user/repo)", () => {
+    it.each([
+      ["user/repo", "--list"],
+      ["user/repo", "--skill", "review"],
+      ["--typo", "user/repo"],
+      ["debug", "--dry-rnu"],
+      ["srv", "--unknown", "--", "node"],
+    ])("rejects unknown options before installing %j", async (...args) => {
+      process.argv = ["node", "test", "install", ...args];
+      await expect(buildInstallProgram().parseAsync(process.argv)).rejects.toMatchObject({
+        code: "commander.unknownOption",
+      });
+      expect(mockAddSource).not.toHaveBeenCalled();
+      expect(mockAddSourceToAgentfile).not.toHaveBeenCalled();
+      expect(mockInstall).not.toHaveBeenCalled();
+      expect(mockAddMcpServer).not.toHaveBeenCalled();
+      expect(mockAutoSync).not.toHaveBeenCalled();
+    });
+
     it("calls addSource for GitHub shorthand", async () => {
       const program = buildInstallProgram();
       await program.parseAsync(["node", "test", "install", "user/repo"]);

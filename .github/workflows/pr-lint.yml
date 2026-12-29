@@ -77,3 +77,17 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit
+
+      - name: Reproduce the documented failures before the repairs
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/baseline" 75b3707a2b37e20490bcc8c49736e6d67c1e7780
+          ln -s "$PWD/node_modules" "$RUNNER_TEMP/baseline/node_modules"
+          cd "$RUNNER_TEMP/baseline"
+          if npx vitest run src/metrics/weekly.test.ts src/sync-runner.test.ts src/cli-sync-pull.test.ts src/cli-sync-build-health.test.ts src/docs/runnable-examples.test.ts; then
+            echo "Expected the regression cases to fail before the repairs"
+            exit 1
+          fi
+
+      - name: Verify the repaired cases
+        if: ${{ !cancelled() }}
+        run: npx vitest run src/metrics/weekly.test.ts src/sync-runner.test.ts src/cli-sync-pull.test.ts src/cli-sync-build-health.test.ts src/docs/runnable-examples.test.ts src/cli-sync-agentfile.test.ts src/update.test.ts

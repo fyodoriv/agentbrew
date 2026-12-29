@@ -205,6 +205,41 @@ describe("syncSkills", () => {
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining(nested));
   });
 
+  it("#3202 keeps working links and folders when a partial scan exposes a higher priority skill", async () => {
+    const original = join(minskySkillsDir, "review");
+    createSkill(minskySkillsDir, "review");
+    const target = join(claudeSkillsDir, "review");
+    mkdirSync(claudeSkillsDir, { recursive: true });
+    symlinkSync(original, target);
+    const manifest = { hashes: {}, localSkillLinks: { [target]: original } };
+    createSkill(ampSkillsDir, "review");
+    const broken = join(tasksmdDir, "commands", "broken", "skills");
+    mkdirSync(join(tasksmdDir, "commands", "broken"), { recursive: true });
+    writeFileSync(broken, "Not a directory");
+    const higher = join(tasksmdDir, "commands", "healthy", "skills");
+    createSkill(higher, "review");
+    createSkill(higher, "inspect");
+
+    await expect(syncSkills({ quiet: true, prune: true }, { manifest })).rejects.toThrow(broken);
+    expect(readlinkSync(target)).toBe(original);
+    expect(manifest.localSkillLinks[target]).toBe(original);
+    expect(lstatSync(join(ampSkillsDir, "review")).isDirectory()).toBe(true);
+    expect(readlinkSync(join(claudeSkillsDir, "inspect"))).toBe(join(higher, "inspect"));
+  });
+
+  it("#3202 recreates a missing recorded link when a sibling scan fails", async () => {
+    createSkill(minskySkillsDir, "review");
+    const source = join(minskySkillsDir, "review");
+    const target = join(claudeSkillsDir, "review");
+    const manifest = { hashes: {}, localSkillLinks: { [target]: source } };
+    const broken = join(minskySkillsDir, "skills");
+    writeFileSync(broken, "Not a directory");
+
+    await expect(syncSkills({ quiet: true, prune: true }, { manifest })).rejects.toThrow(broken);
+    expect(readlinkSync(target)).toBe(source);
+    expect(manifest.localSkillLinks[target]).toBe(source);
+  });
+
   it("#3202 keeps a recorded skill link after a failed source scan", async () => {
     const root = join(testDir, "source");
     const source = join(root, "review");

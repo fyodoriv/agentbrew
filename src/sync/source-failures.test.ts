@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { checkAgentDefsDrift } from "../drift-checks/agents.js";
 import { checkCommandsDrift } from "../drift-checks/commands.js";
 import * as manifest from "../manifest.js";
+import * as contributions from "../plugins/contributions.js";
 import { loadState, saveState } from "../state.js";
 import { syncAgentDefs } from "./agents-sync.js";
 import { codexCommandSkillName } from "./codex-command-skills.js";
@@ -164,4 +165,45 @@ it("#3202 only adds missing commands and agents when the winning folder cannot b
   await expect(syncAgentDefs({ quiet: true, prune: true })).rejects.toThrow(source);
   expect.soft(deployed("review.md")).toEqual(before);
   for (const text of deployed("fresh.md")) expect(text).toContain("New from lower");
+});
+
+it("#3202 skips dangling agent candidates and keeps deployed names without a fallback", async () => {
+  const { source, file } = fixture();
+  const lower = mkdtempSync(join(homedir(), "lower-"));
+  const state = loadState();
+  if (!state) throw new Error("Missing fixture state");
+  state.agentSourceDirs?.unshift({ label: "lower", path: lower });
+  saveState(state);
+  const retained = join(source, "retained.md");
+  writeFileSync(retained, "Keep this definition.");
+  await syncAgentDefs({ quiet: true });
+  for (const path of [file, retained]) {
+    unlinkSync(path);
+    symlinkSync(join(source, "absent"), path);
+  }
+  writeFileSync(join(lower, "review.md"), "Healthy lower definition.");
+
+  await syncAgentDefs({ quiet: true, prune: true });
+  const deployed = join(homedir(), ".claude/agents");
+  expect(readFileSync(join(deployed, "review.md"), "utf8")).toBe("Healthy lower definition.");
+  expect(readFileSync(join(deployed, "retained.md"), "utf8")).toBe("Keep this definition.");
+});
+
+it("#3202 deploys healthy commands after a plugin folder fails during mirror refresh", async () => {
+  const { source, command } = fixture();
+  const broken = join(source, "broken-plugin");
+  writeFileSync(broken, "Not a directory");
+  const plugin = mkdtempSync(join(homedir(), "plugin-"));
+  writeFileSync(join(plugin, "inspect-plugin.md"), "Inspect the change.");
+  writeFileSync(join(source, "local-command.md"), "Local command.");
+  const dirs = vi.spyOn(contributions, "pluginCommandDirs").mockReturnValue([broken, plugin]);
+  try {
+    await expect(syncCommands({ quiet: true, prune: true })).rejects.toThrow(/broken-plugin.*read access.*retry/i);
+    expect(readFileSync(join(dirname(command), "inspect-plugin.md"), "utf8")).toBe("Inspect the change.");
+    const mirror = join(homedir(), ".config/agentbrew/commands");
+    expect(readFileSync(join(mirror, "local-command.md"), "utf8")).toBe("Local command.");
+    expect(() => readFileSync(join(mirror, "inspect-plugin.md"))).toThrow(/ENOENT/);
+  } finally {
+    dirs.mockRestore();
+  }
 });

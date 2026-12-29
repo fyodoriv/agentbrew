@@ -30,7 +30,7 @@ interface CleanResult {
   sourceRemoved: boolean;
   /** Folders with the skill's name that agentbrew did not make. */
   keptFolders?: string[];
-  /** Command files with this name that agentbrew has no record of writing. */
+  /** Command files with this name that are not an unchanged copy from agentbrew. */
   keptFiles?: string[];
   /** A built-in skill that `skillsOff:` now keeps off. */
   turnedOff?: boolean;
@@ -294,9 +294,10 @@ function cleanCommand(
   const { removed: agentCount, kept } = cleanCommandFromAgents(name, dryRun, manifest);
   result.keptFiles = kept;
   for (const path of kept) {
-    console.log(
-      `  ! Kept your file ${path}. agentbrew has no record of writing it. Delete it yourself if you want it gone.`,
-    );
+    const why = manifest.hashes[path]
+      ? "It differs from what agentbrew wrote"
+      : "agentbrew has no record of writing it";
+    console.log(`  ! Kept your file ${path}. ${why}. Delete it yourself if you want it gone.`);
   }
   const sourceRemoved = cleanCommandSource(name, dryRun, manifest);
 

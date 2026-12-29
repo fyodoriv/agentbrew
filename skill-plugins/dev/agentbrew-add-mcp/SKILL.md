@@ -149,8 +149,10 @@ agentbrew remove <server> --dry-run
 agentbrew remove <server>
 ```
 
-Use the top-level command. Preview the native entries first. Report which
-apps keep a personal entry and which lose the managed copy.
+The top-level command auto-detects type. Preview the native entries first.
+Report which apps keep a personal entry and which lose the managed copy.
+For mcpm clients, agentbrew runs `mcpm client edit` with `--remove-server`
+for each client, then `mcpm uninstall` to clear the registration.
 
 ## Rules
 

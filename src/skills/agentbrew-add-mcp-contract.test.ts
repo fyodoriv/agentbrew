@@ -99,10 +99,10 @@ describe("agentbrew-add-mcp skill contract", () => {
   it("keeps removal on the top-level agentbrew command with mcpm cleanup", () => {
     requireTerms(skillText, [
       "Remove",
-      "agentbrew remove <name>",
+      "agentbrew remove <server>",
       "top-level",
       "auto-detects type",
-      "removes everywhere",
+      "keep a personal entry",
       "mcpm uninstall",
       "mcpm client edit",
       "--remove-server",
@@ -130,7 +130,7 @@ describe("agentbrew-add-mcp skill contract", () => {
 
   it("keeps eval metadata spec-valid and scenario-rich", () => {
     expect(evals.skill_name).toBe("agentbrew-add-mcp");
-    expect(evals.evals).toHaveLength(6);
+    expect(evals.evals).toHaveLength(7);
     expect(new Set(evals.evals.map((skillEval) => skillEval.id)).size).toBe(evals.evals.length);
 
     for (const skillEval of evals.evals) {
@@ -141,6 +141,16 @@ describe("agentbrew-add-mcp skill contract", () => {
         `eval ${skillEval.id} expectations`,
       ).toBeGreaterThanOrEqual(4);
     }
+  });
+
+  it("covers removal of a server with an edited entry in one app", () => {
+    const removal = evalMatching(/remove testsrv/i);
+    requireTerms([removal.prompt, expectationText(removal)].join("\n"), [
+      /agentbrew remove testsrv --dry-run/i,
+      /`agentbrew remove testsrv`/i,
+      /keeps the edited/i,
+      /saved record matches/i,
+    ]);
   });
 
   it("covers public install, internal-overlay refusal, git promotion, tag-pin move, and secret-refusal eval scenarios", () => {

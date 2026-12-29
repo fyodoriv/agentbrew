@@ -75,7 +75,8 @@
       "expectations": [
         "Previews with `agentbrew remove testsrv --dry-run`",
         "Uses `agentbrew remove testsrv` for removal",
-        "Keeps the edited entry and removes the Codex copy only if its saved record matches"
+        "Keeps the edited Claude Code entry",
+        "Removes the Codex copy only if its saved record matches"
       ]
     }
   ]

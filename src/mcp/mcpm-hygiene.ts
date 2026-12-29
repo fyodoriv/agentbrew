@@ -4,7 +4,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { logSkipped } from "../core/logger.js";
 import { MCP_INTERSECTION_AGENTS } from "../core/mcp-agent-map.js";
-import { delegateMcpUninstall, listMcpmServerNames } from "../sync/mcp-delegate.js";
 import type { AgentConfig, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 
@@ -377,64 +376,6 @@ export function sweepMcpmHygiene(options: McpmHygieneSweepOptions = {}): McpmHyg
   return results;
 }
 
-/** Remove broken mcpm registry servers from intersection clients and global mcpm state.
- *
- *  `stateServerNames` protects servers agentbrew itself defines: the bridge
- *  publishes those to mcpm with a known-good command, so uninstalling them
- *  would strip the only entry the intersection clients have. */
-export function uninstallBrokenMcpmRegistryServers(
-  detectedAgents: readonly string[],
-  dryRun: boolean,
-  stateServerNames: ReadonlySet<string> = new Set<string>(),
-  brokenNames: readonly string[] = BROKEN_MCPM_REGISTRY_SERVERS,
-): string[] {
-  const intersectionAgents = detectedAgents.filter((name) => MCP_INTERSECTION_AGENTS.has(name));
-  if (intersectionAgents.length === 0) return [];
-  const targets = brokenNames.filter((name) => isBlocklistedRegistryServer(name, stateServerNames, brokenNames));
-  if (targets.length === 0) return [];
-  if (dryRun) return [...targets];
-
-  return uninstallFromIntersectionClients(targets, intersectionAgents);
-}
-
-/** Remove quarantined servers from mcpm so the bridge cannot republish them.
- *
- *  Pruning the config keys alone is not enough for intersection clients: mcpm
- *  keeps its own registry, and the next `mcpm client edit` would write the
- *  entry straight back. Unlike the blocklist above this takes no account of
- *  agentbrew state — a quarantined server is defined in state by design. */
-export function uninstallQuarantinedMcpmServers(
-  detectedAgents: readonly string[],
-  quarantinedNames: readonly string[],
-  dryRun: boolean,
-): string[] {
-  if (quarantinedNames.length === 0) return [];
-  const intersectionAgents = detectedAgents.filter((name) => MCP_INTERSECTION_AGENTS.has(name));
-  if (intersectionAgents.length === 0) return [];
-  if (dryRun) return [...quarantinedNames];
-  return uninstallFromIntersectionClients(quarantinedNames, intersectionAgents);
-}
-
-/**
- * Remove mcpm wrappers for servers that must be reached natively.
- *
- * A remote HTTPS MCP proxied through `mcpm run <name>` can never authorize
- * (the OAuth token belongs to the client) and, behind a TLS-inspecting proxy,
- * cannot even complete the handshake. Sync writes those entries natively
- * instead, so a leftover `mcpm_<name>` is a permanently failing duplicate.
- */
-export function uninstallNativeOnlyMcpmServers(
-  detectedAgents: readonly string[],
-  nativeOnlyNames: readonly string[],
-  dryRun: boolean,
-): string[] {
-  if (nativeOnlyNames.length === 0) return [];
-  const intersectionAgents = detectedAgents.filter((name) => MCP_INTERSECTION_AGENTS.has(name));
-  if (intersectionAgents.length === 0) return [];
-  if (dryRun) return [...nativeOnlyNames];
-  return uninstallFromIntersectionClients(nativeOnlyNames, intersectionAgents);
-}
-
 function bareEntryMatches(entry: Record<string, unknown>, server: McpServer): boolean {
   if (server.url) return entry.url === server.url;
   return (
@@ -528,21 +469,4 @@ function pruneStaleBareEntries(
     logSkipped("mcp/mcpm-hygiene/reconcile/write", error);
   }
   return servers;
-}
-
-/** Each uninstall spawns one `mcpm` process per intersection client, so a
- *  server mcpm no longer registers must be skipped: otherwise every sync pays
- *  that cost again. `sweepMcpmHygiene` still prunes leftover client keys. */
-function uninstallFromIntersectionClients(
-  serverNames: readonly string[],
-  intersectionAgents: readonly string[],
-): string[] {
-  const registered = listMcpmServerNames();
-  const removed: string[] = [];
-  for (const serverName of serverNames) {
-    if (!registered.has(serverName)) continue;
-    const result = delegateMcpUninstall({ serverName, agents: [...intersectionAgents], registryOnly: true });
-    if (result.ok) removed.push(serverName);
-  }
-  return removed;
 }

@@ -59,12 +59,6 @@ vi.mock("../memory/sync-hooks.js", () => ({
 
 vi.mock("./mcp-delegate.js", () => ({
   delegateMcpClientEdit: vi.fn(() => ({ ok: false, carveOuts: [], perClient: [] })),
-  delegateMcpUninstall: vi.fn(() => ({
-    ok: false,
-    carveOuts: [],
-    perClient: [],
-    globalUninstall: { ok: false },
-  })),
   delegateMcpNew: vi.fn(() => ({ ok: false })),
   isMcpmAvailable: vi.fn(() => true),
   listMcpmServerNames: vi.fn(() => new Set()),
@@ -85,7 +79,6 @@ import { loadState, saveState } from "../state.js";
 import {
   delegateMcpClientEdit,
   delegateMcpNew,
-  delegateMcpUninstall,
   isMcpmAvailable,
   mcpServerConfigEquals,
   readMcpmServer,
@@ -1423,7 +1416,7 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     expect(JSON.parse(configFiles[json]).mcpServers).not.toHaveProperty("testsrv");
   });
 
-  it("protects a customized mcpm wrapper from preview and uninstall", async () => {
+  it("protects a customized wrapper in preview and removal", async () => {
     const { ctx, json, settings } = removalFixture();
     const wrapper = { command: "mcpm", args: ["run", "testsrv"], env: { MODE: "custom" } };
     configFiles[json] = JSON.stringify({ mcpServers: { mcpm_testsrv: wrapper } });
@@ -1433,7 +1426,6 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     const warn = vi.spyOn(ctx.logger, "warn");
     previewMcpRemoval("testsrv", ctx);
     await removeMcpServer("testsrv", ctx);
-    expect(delegateMcpUninstall).not.toHaveBeenCalled();
     expect(log).not.toHaveBeenCalledWith(expect.stringContaining("mcpm would remove"));
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("mcpm_testsrv"));
     expect(JSON.parse(configFiles[json]).mcpServers.mcpm_testsrv).toEqual(wrapper);
@@ -1448,7 +1440,6 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
     configFiles[settings] = JSON.stringify({ permissions: { allow } });
     mockIsMcpmAvailable.mockReturnValue(true);
     await removeMcpServer("testsrv", ctx);
-    expect(delegateMcpUninstall).not.toHaveBeenCalled();
     expect(JSON.parse(configFiles[settings]).permissions.allow).toEqual(["mcp__mcpm_other__*"]);
   });
 

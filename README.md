@@ -303,7 +303,7 @@ The first `agentbrew rules init` can seed shared rules from an existing agent’
 
 Use `agentbrew remove <server> --dry-run` to preview each app. Removal checks the entry against the hash saved for that app. Without a hash, the entire entry must match what agentbrew would write today, including the catalog version. A changed environment variable, header or timeout protects your copy. To remove a kept copy yourself, delete the named entry in the file shown.
 
-Removal and handover delete only unchanged wrappers in the apps they check. Other apps and project settings can still use the server. The definition stays in mcpm. Run `mcpm uninstall <name>` when no app uses it.
+Removal, handover and sync prune delete only unchanged wrappers in the apps they check. Other apps and project settings can still use the server. The definition stays in mcpm. Run `mcpm uninstall <name>` when no app uses it.
 
 For Claude Code, removal drops the managed wildcard grants for the server and its wrapper as each entry disappears. It leaves other permissions alone and respects `claudePermissions: keep`.
 A removal also clears the remote HTTPS entries that sync wrote into agent configs. An entry with another URL stays, and the output names it. A removal of a server with variables also keeps your own same-name entry in those apps, as sync does. If `mcpm` cannot set up a server, sync and `agentbrew status` name the server and the clients.

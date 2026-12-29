@@ -12,7 +12,7 @@ import { isManagedMemoryServer } from "../memory/enable.js";
 import { requireState, saveState } from "../state.js";
 import type { AgentConfig, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
-import { isMcpmAvailable } from "./mcp-delegate.js";
+import { isMcpmAvailable, readMcpmServer } from "./mcp-delegate.js";
 import { mcpmDefinitionHint } from "./mcp-handover.js";
 import { mayRemoveMcpEntry, wrapperEntry } from "./mcp-ownership.js";
 import {
@@ -211,7 +211,7 @@ function pruneRemovedServer(server: McpServer, agents: AgentConfig[], options: R
   const wrappers = pruneOwnEntries(`${MCPM_PREFIX}${server.name}`, clients, options, (agent) =>
     wrapperEntry(agent.name, server.name, server.env),
   );
-  if (!options.dryRun && (wrappers.length || (mcpmAvailable && clients.length))) {
+  if (!options.dryRun && (wrappers.found || readMcpmServer(server.name))) {
     options.log.log(mcpmDefinitionHint(server.name));
   }
   const targets = getMcpTargetAgents(agents, { mcpmAvailable });
@@ -227,7 +227,7 @@ function pruneRemovedServer(server: McpServer, agents: AgentConfig[], options: R
     launch ??= lazyCatalogLaunches([server])[0];
     return getAdapter(agent).toEntry(launch, agent.name);
   });
-  return [...wrappers, ...native];
+  return [...wrappers.deleted, ...native.deleted];
 }
 
 function pruneOwnEntries(
@@ -235,8 +235,9 @@ function pruneOwnEntries(
   agents: AgentConfig[],
   { log, dryRun, manifest }: RemovalOptions,
   expected: (agent: AgentConfig) => Record<string, unknown>,
-): string[] {
+): { deleted: string[]; found: boolean } {
   const deleted: string[] = [];
+  let found = false;
   const message = dryRun ? "would keep" : "kept";
   for (const agent of agents) {
     if (!agent.mcpConfig) continue;
@@ -246,6 +247,7 @@ function pruneOwnEntries(
       const key = agent.mcpKey ?? "mcpServers";
       const entries = adapter.readEntries(path, key, true);
       if (!Object.hasOwn(entries, name)) continue;
+      found = true;
       const record = `${agent.name}/${name}`;
       const approve = (current: Record<string, unknown>) =>
         mayRemoveMcpEntry(manifest, agent.name, name, current, () => expected(agent));
@@ -263,7 +265,7 @@ function pruneOwnEntries(
       log.warn(`  ${agent.name} — kept '${name}' in ${path}: ${errorMessage(err)}`);
     }
   }
-  return deleted;
+  return { deleted, found };
 }
 
 function retireEntryRecords(manifest: Manifest, keys: string[]): boolean {

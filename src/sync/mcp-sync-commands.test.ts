@@ -13,7 +13,7 @@ vi.mock("./mcp-sync.js", () => ({
   syncMcpServers: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("./mcp-delegate.js", () => ({ isMcpmAvailable: () => true }));
+vi.mock("./mcp-delegate.js", () => ({ isMcpmAvailable: () => true, readMcpmServer: () => undefined }));
 
 vi.mock("../mcp/adapters.js", () => ({
   getAdapter: vi.fn(),

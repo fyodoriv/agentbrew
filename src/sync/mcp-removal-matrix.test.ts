@@ -9,7 +9,7 @@ import { contentHash, type Manifest } from "../manifest.js";
 import { getAdapter } from "../mcp/adapters.js";
 import { AGENT_DEFINITIONS, type McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
-import { delegateMcpUninstall } from "./mcp-delegate.js";
+import { readMcpmServer } from "./mcp-delegate.js";
 import { handOverDirectServers } from "./mcp-handover.js";
 import { createMcpOwnership, entryRecord, launchOf } from "./mcp-ownership.js";
 import { previewMcpRemoval, removeMcpServer, syncWithAdapter } from "./mcp-sync.js";
@@ -17,8 +17,7 @@ import { previewMcpRemoval, removeMcpServer, syncWithAdapter } from "./mcp-sync.
 vi.mock("./mcp-delegate.js", async (original) => ({
   ...(await original<typeof import("./mcp-delegate.js")>()),
   isMcpmAvailable: () => true,
-  readMcpmServer: () => undefined,
-  delegateMcpUninstall: vi.fn(() => ({ ok: true, perClient: [], globalUninstall: { ok: true } })),
+  readMcpmServer: vi.fn(() => undefined),
 }));
 
 const server: McpServer = { name: "testsrv", command: "node", args: ["server.js"], env: {}, source: "user" };
@@ -74,7 +73,6 @@ it.each(cases)("$caller in $app with $form wrapper", async ({ caller, app, form 
     const removal = removeMcpServer(server.name, ctx);
     if (form === "unreadable" && app !== "goose") await expect(removal).rejects.toThrow(path);
     else await removal;
-    expect(delegateMcpUninstall).not.toHaveBeenCalled();
     if (form === "unreadable" && app === "goose") expect(warn).toHaveBeenCalledWith(expect.stringContaining(path));
   } else if (caller === "sync prune") {
     const result = syncWithAdapter(adapter, path, [], app, { mcpKey: key, prune: true, ownership, manifest });
@@ -91,7 +89,6 @@ it.each(cases)("$caller in $app with $form wrapper", async ({ caller, app, form 
     if (form === "unreadable" && app !== "goose") expect(result.error).toContain(path);
     if (form === "same" && app !== "goose")
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("mcpm uninstall testsrv"));
-    expect(delegateMcpUninstall).not.toHaveBeenCalled();
     if (form === "unreadable" && app === "goose") expect(warn).toHaveBeenCalledWith(expect.stringContaining(path));
   }
   // Goose cannot take a direct launch, so handover must keep its only working copy.
@@ -114,17 +111,35 @@ it("keeps the definition for project wrappers and gives one manual cleanup comma
   expect(log).not.toHaveBeenCalledWith(expect.stringMatching(/mcpm would remove|mcpm uninstall/));
   await removeMcpServer(server.name, ctx);
   expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ [key]: {}, projects });
-  expect(delegateMcpUninstall).not.toHaveBeenCalled();
   expect(log.mock.calls.filter(([line]) => String(line).includes("mcpm uninstall testsrv"))).toHaveLength(1);
 });
 
-it.each(["short", "matching envs", "edited envs"])("checks Goose %s against the registered server", async (form) => {
+it.each([true, false])("shows a cleanup hint without a wrapper only for a found definition (%s)", async (found) => {
+  const { agent, path } = fixture("claude-code", "same");
+  writeFileSync(path, "{}");
+  vi.mocked(readMcpmServer).mockReturnValueOnce(found ? server : undefined);
+  const ctx = createTestContext({ agents: [agent], sources: [], mcpServers: [server], catalogVersion: "0" });
+  ctx.manifest = { hashes: {} };
+  const log = vi.spyOn(ctx.logger, "log");
+  await removeMcpServer(server.name, ctx);
+  expect(log.mock.calls.some(([line]) => String(line).includes("mcpm uninstall testsrv"))).toBe(found);
+  vi.mocked(readMcpmServer).mockReset();
+});
+
+it.each([
+  "short",
+  "no envs",
+  "matching envs",
+  "edited envs",
+])("checks Goose %s against the registered server", async (form) => {
   const { agent, path, key, adapter, original } = fixture("goose", "same");
   const env = { MODE: "example" };
   const entry =
     form === "short"
       ? { type: "stdio", cmd: "mcpm", args: original.args }
-      : { ...original, envs: form === "matching envs" ? env : { MODE: "mine" } };
+      : form === "no envs"
+        ? original
+        : { ...original, envs: form === "matching envs" ? env : { MODE: "mine" } };
   writeFileSync(path, yaml.dump({ [key]: { [wrapper]: entry } }));
   const ctx = createTestContext({
     agents: [agent],
@@ -225,7 +240,30 @@ it("removes the untouched copy but keeps a changed Goose wrapper and its registr
   expect(first.adapter.readEntries(first.path, first.key)).not.toHaveProperty(wrapper);
   expect(second.adapter.readEntries(second.path, second.key, true)[wrapper]).toHaveProperty("timeout", 9);
   expect(warn).toHaveBeenCalledWith(expect.stringContaining("goose"));
-  expect(delegateMcpUninstall).not.toHaveBeenCalled();
+});
+
+it("keeps a command changed during a refused update through the next removal", async () => {
+  const { agent, path, key, adapter } = fixture("kiro", "same");
+  const prior = { command: "node", args: ["old.js"] };
+  const mine = { command: "personal", args: ["mine.js"] };
+  const save = (entry: typeof prior) => writeFileSync(path, JSON.stringify({ [key]: { testsrv: entry } }));
+  save(prior);
+  const manifest = { hashes: {}, mcpEntryOwners: { "kiro/testsrv": entryRecord(prior) } };
+  const ownership = createMcpOwnership(manifest, [agent], { managed: new Set([server.name]), persist: true });
+  const write = adapter.writeEntries.bind(adapter);
+  const spy = vi.spyOn(adapter, "writeEntries").mockImplementationOnce((...args) => {
+    save(mine);
+    write(...args);
+  });
+  const result = syncWithAdapter(adapter, path, [server], agent.name, { mcpKey: key, manifest, ownership });
+  spy.mockRestore();
+  expect(result.error).toContain("changed during sync");
+  ownership.commit();
+  expect.soft(manifest.mcpEntryOwners["kiro/testsrv"]).toBe(entryRecord(prior));
+  const ctx = createTestContext({ agents: [agent], sources: [], mcpServers: [server], catalogVersion: "0" });
+  ctx.manifest = manifest;
+  await removeMcpServer(server.name, ctx);
+  expect(adapter.readEntries(path, key).testsrv).toEqual(mine);
 });
 
 it("rejects an edit after the ownership snapshot and does not adopt it on commit", () => {

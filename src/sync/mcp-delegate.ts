@@ -32,15 +32,6 @@
  *     abort the loop. Each client's result surfaces in the return so
  *     the caller can log / audit independently.
  *
- * `bridge-mcp-sync-to-mcpm-for-intersection` slice 1 scope
- * (`delegateMcpUninstall`) — the symmetric remove path:
- *   - When `agentbrew remove <name>` runs, mirror the install flow on
- *     the remove side: `mcpm client edit <client> --remove-server
- *     <name>` per intersection client + `mcpm uninstall <name> --force`
- *     for global cleanup. Without this, `agentbrew remove` only ran the
- *     native prune path which (post-slice-4a) excludes the intersection
- *     — the intersection clients kept stale references.
- *
  * `bridge-mcp-sync-to-mcpm-for-intersection` slice 3 scope
  * (`delegateMcpNew`) — the custom-add path:
  *   - When `agentbrew mcp add <name> -c <cmd>` registers a server that
@@ -350,14 +341,9 @@ interface DelegateMcpClientEditResult {
 }
 
 // The helper process reads and replaces the registered client config itself.
-function runClientEdit(
-  bin: string,
-  client: string,
-  action: "--add-server" | "--remove-server",
-  serverName: string,
-): string {
+function runClientEdit(bin: string, client: string, serverName: string): string {
   const edit = () =>
-    execFileSync(bin, ["client", "edit", client, action, serverName, "--force"], {
+    execFileSync(bin, ["client", "edit", client, "--add-server", serverName, "--force"], {
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 60_000,
       encoding: "utf-8",
@@ -410,7 +396,7 @@ export function delegateMcpClientEdit(opts: DelegateMcpClientEditOptions): Deleg
   const perClient: McpClientEditPerClient[] = [];
   for (const client of clients) {
     try {
-      const stdout = runClientEdit(bin, client, "--add-server", serverName);
+      const stdout = runClientEdit(bin, client, serverName);
       perClient.push({ client, ok: true, stdout });
     } catch (e) {
       logSkipped(`sync/mcp-delegate/clientEdit(${bin} ${client}): ${errorMessage(e)}`, e);
@@ -426,44 +412,6 @@ export function delegateMcpClientEdit(opts: DelegateMcpClientEditOptions): Deleg
   return { ok: perClient.every((r) => r.ok), carveOuts, perClient };
 }
 
-interface DelegateMcpUninstallOptions {
-  /** Client files were already checked and edited under their own writer locks. */
-  registryOnly?: boolean;
-  /**
-   * Server name to remove. Maps to `mcpm client edit <client>
-   * --remove-server <serverName>` per intersection client + a final
-   * `mcpm uninstall <serverName> --force` for global cleanup.
-   */
-  serverName: string;
-  /**
-   * Agentbrew agent names to remove the server from per-client. Same
-   * shape as {@link DelegateMcpClientEditOptions.agents}: carve-outs
-   * are filtered by {@link buildMcpmClientList} and reported back so
-   * the caller can route them through the native prune path instead.
-   */
-  agents: readonly string[];
-}
-
-interface DelegateMcpUninstallResult {
-  /** True iff every per-client remove + the global uninstall exited 0. */
-  ok: boolean;
-  /** Carve-out agents that bypassed delegation per `mcp-agent-map.ts`. */
-  carveOuts: string[];
-  /** Per-client subprocess outcomes in the order clients were passed. */
-  perClient: McpClientEditPerClient[];
-  /**
-   * Outcome of the trailing `mcpm uninstall <name> --force` global
-   * cleanup. Run after every per-client remove succeeded; surfaces as
-   * `ok=false` so callers can re-run if the global registry update
-   * failed (e.g. mcpm changed a profile tag mid-flight).
-   */
-  globalUninstall: {
-    ok: boolean;
-    stdout?: string;
-    stderr?: string;
-  };
-}
-
 /** Helper: extract stdout/stderr from a thrown subprocess error.
  *  Centralizes the type-narrowing dance so callers stay flat. */
 function captureSubprocessError(e: unknown): { stdout: string; stderr: string } {
@@ -471,98 +419,6 @@ function captureSubprocessError(e: unknown): { stdout: string; stderr: string } 
   return {
     stdout: typeof err.stdout === "string" ? err.stdout : (err.stdout?.toString("utf-8") ?? ""),
     stderr: typeof err.stderr === "string" ? err.stderr : (err.stderr?.toString("utf-8") ?? ""),
-  };
-}
-
-/** Run `mcpm client edit <client> --remove-server <serverName> --force`
- *  for one intersection client. Failures resolve to `{ ok: false, ... }`
- *  so the caller's loop continues to the next client. Pulled out of
- *  {@link delegateMcpUninstall} so the orchestrator stays under
- *  biome's cognitive-complexity cap. */
-function runClientRemove(bin: string, client: string, serverName: string): McpClientEditPerClient {
-  try {
-    const stdout = runClientEdit(bin, client, "--remove-server", serverName);
-    return { client, ok: true, stdout };
-  } catch (e) {
-    logSkipped(`sync/mcp-delegate/clientEditRemove(${bin} ${client}): ${errorMessage(e)}`, e);
-    return { client, ok: false, ...captureSubprocessError(e) };
-  }
-}
-
-/** Run `mcpm uninstall <serverName> --force` for the global cleanup
- *  step. Returns the {@link DelegateMcpUninstallResult.globalUninstall}
- *  shape directly. Pulled out of {@link delegateMcpUninstall} so the
- *  orchestrator stays under biome's cognitive-complexity cap. */
-function runGlobalUninstall(bin: string, serverName: string): DelegateMcpUninstallResult["globalUninstall"] {
-  try {
-    const stdout = execFileSync(bin, ["uninstall", serverName, "--force"], {
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 60_000,
-      encoding: "utf-8",
-    });
-    return { ok: true, stdout };
-  } catch (e) {
-    logSkipped(`sync/mcp-delegate/uninstall(${bin} ${serverName}): ${errorMessage(e)}`, e);
-    return { ok: false, ...captureSubprocessError(e) };
-  }
-}
-
-/**
- * Run `mcpm client edit <client> --remove-server <serverName> --force`
- * for every intersection client + `mcpm uninstall <serverName> --force`
- * for global cleanup. The mirror image of
- * {@link delegateMcpClientEdit} on the remove side, used by
- * `removeMcpServer` so `agentbrew remove <name>` cleans up
- * intersection clients (claude-code, codex, etc.) in addition
- * to the carve-outs handled by `pruneServerFromAgents`.
- *
- * Per-client failures do NOT abort the loop — one client's missing
- * config shouldn't block the rest. The global uninstall step runs
- * even if some per-client steps failed (mcpm's global config is the
- * authoritative registry — orphan entries cause "server not found"
- * errors on the next install, so always best to clean it).
- *
- * Failure modes — every one resolves to a `{ ok: false, ... }` shape
- * so the caller falls through to the native prune path with no
- * user-visible breakage:
- *   - `mcpm` binary not on PATH (ENOENT),
- *   - subprocess exits non-zero,
- *   - subprocess exceeds 60s timeout.
- *
- * @example
- *   delegateMcpUninstall({ serverName: "time", agents: ["claude-code"] })
- *   // → { ok: true, carveOuts: [], perClient: [{ client: "claude-code", ok: true }],
- *   //     globalUninstall: { ok: true } }
- *
- *   delegateMcpUninstall({ serverName: "time", agents: ["copilot"] })
- *   // → { ok: false, carveOuts: ["copilot"], perClient: [],
- *   //     globalUninstall: { ok: false } }
- *   //   (short-circuit — every agent is a carve-out, no work to do)
- */
-export function delegateMcpUninstall(opts: DelegateMcpUninstallOptions): DelegateMcpUninstallResult {
-  const { serverName, agents } = opts;
-  const { clients, carveOuts } = buildMcpmClientList(agents);
-
-  // Every agent is a carve-out — caller's native prune path handles them.
-  // Wildcard guard — symmetry with delegateMcpInstall / delegateMcpClientEdit.
-  const isWildcard = clients.length === 1 && clients[0] === "*";
-  if (clients.length === 0 || isWildcard) {
-    return { ok: false, carveOuts, perClient: [], globalUninstall: { ok: false } };
-  }
-
-  const bin = mcpmBin();
-  const perClient = opts.registryOnly ? [] : clients.map((client) => runClientRemove(bin, client, serverName));
-
-  // Global cleanup runs even if some per-client steps failed; mcpm's
-  // global registry is authoritative and orphan entries cause
-  // "server not found" errors on the next install attempt.
-  const globalUninstall = runGlobalUninstall(bin, serverName);
-
-  return {
-    ok: perClient.every((r) => r.ok) && globalUninstall.ok,
-    carveOuts,
-    perClient,
-    globalUninstall,
   };
 }
 

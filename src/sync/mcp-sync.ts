@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { getStateServers } from "../agentfile.js";
 import { loadCatalog } from "../catalog/types.js";
 import { keepsClaudePermissions } from "../core/claude-permissions.js";
+import { withConfigLock } from "../core/codex-config-lock.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
 import { ConfigError, errorMessage } from "../core/errors.js";
@@ -33,9 +34,6 @@ import {
   mcpmBareName,
   reconcileIntersectionClientEntries,
   sweepMcpmHygiene,
-  uninstallBrokenMcpmRegistryServers,
-  uninstallNativeOnlyMcpmServers,
-  uninstallQuarantinedMcpmServers,
   withExtraBrokenRegistryServers,
 } from "../mcp/mcpm-hygiene.js";
 import { sweepPlaywrightIsolated } from "../mcp/playwright-isolated-sweep.js";
@@ -63,7 +61,13 @@ import {
   mcpServerConfigEquals,
   readMcpmServer,
 } from "./mcp-delegate.js";
-import { blockedForNativeSync, handOverDirectServers, skippedMcpLine, VARIABLE_SKIP_REASON } from "./mcp-handover.js";
+import {
+  blockedForNativeSync,
+  handOverDirectServers,
+  mcpmDefinitionHint,
+  skippedMcpLine,
+  VARIABLE_SKIP_REASON,
+} from "./mcp-handover.js";
 import { createMcpOwnership, holdsOnly, type McpOwnership, mayRemoveMcpEntry, sweepGate } from "./mcp-ownership.js";
 import { getOrcaMcpHomes, readOrcaBotTools, selectOrcaMcpServers } from "./orca-codex-homes.js";
 
@@ -699,6 +703,9 @@ export function syncWithAdapter(
     try {
       entries = writeSyncDiff(adapter, entries, diff, { expanded, mcpKey, headerReceipts, canPrune });
     } catch (err) {
+      diff.actions.forEach(({ serverName }) => {
+        ownership?.refuse(target, serverName);
+      });
       const unparsable = err instanceof ConfigError ? { unparsable: err } : {};
       return { added: 0, updated: 0, pruned: 0, error: `write failed: ${errorMessage(err)}`, ...unparsable };
     }
@@ -763,6 +770,11 @@ export function syncMcpPermissions(
   options: SyncMcpPermissionsOptions = {},
 ): number {
   const expanded = expandHome(configPath);
+  const update = () => updateMcpPermissions(expanded, servers, options);
+  return options.dryRun ? update() : withConfigLock(expanded, update, "MCP permissions", 3000);
+}
+
+function updateMcpPermissions(expanded: string, servers: McpServer[], options: SyncMcpPermissionsOptions): number {
   const config = readMcpJsonStrict(expanded);
   const existing = getPermissionAllowList(config);
   const deployedServerNames = options.deployedServerNames ?? [];
@@ -850,17 +862,27 @@ export function revokeRemovedMcpPermission(state: AgentBrewState, name: string, 
     if (agent.name === "claude-code" && keepsClaudePermissions(state)) continue;
     try {
       const path = expandHome(agent.mcpPermissionsConfig.file);
-      const config = readMcpJsonStrict(path);
-      const permissions = config.permissions;
-      if (!Array.isArray(permissions?.allow)) continue;
-      const key = agent.mcpKey ?? "mcpServers";
-      const deployed = getAdapter(agent).readEntries(expandHome(agent.mcpConfig), key, true);
-      const active = new Set([...Object.keys(deployed), ...getConfiguredServerNames(config, key)]);
-      const retired = names.filter((candidate) => !active.has(candidate)).map((candidate) => `mcp__${candidate}__*`);
-      const remaining = permissions.allow.filter((entry) => !retired.includes(entry));
-      if (remaining.length === permissions.allow.length) continue;
-      permissions.allow = remaining;
-      writeMcpJson(path, config);
+      const configPath = expandHome(agent.mcpConfig);
+      withConfigLock(
+        path,
+        () => {
+          const config = readMcpJsonStrict(path);
+          const permissions = config.permissions;
+          if (!Array.isArray(permissions?.allow)) return;
+          const key = agent.mcpKey ?? "mcpServers";
+          const deployed = getAdapter(agent).readEntries(configPath, key, true);
+          const active = new Set([...Object.keys(deployed), ...getConfiguredServerNames(config, key)]);
+          const retired = names
+            .filter((candidate) => !active.has(candidate))
+            .map((candidate) => `mcp__${candidate}__*`);
+          const remaining = permissions.allow.filter((entry) => !retired.includes(entry));
+          if (remaining.length === permissions.allow.length) return;
+          permissions.allow = remaining;
+          writeMcpJson(path, config);
+        },
+        "MCP permissions",
+        3000,
+      );
     } catch (error) {
       log.warn(`  ${agent.name} — could not revoke permissions for ${name}: ${errorMessage(error)}`);
     }
@@ -895,7 +917,9 @@ function syncDetectedMcpPermissions(
       syncMcpPermissions(agent.mcpPermissionsConfig.file, servers, {
         dryRun,
         managedNames,
-        deployedServerNames: readDeployedServerNames(agent),
+        get deployedServerNames() {
+          return readDeployedServerNames(agent);
+        },
         mcpKey: agent.mcpKey,
       });
     } catch (error) {
@@ -1532,7 +1556,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     runPostSyncPlaywrightIsolatedSweep(state.agents, log, quiet, mayChange);
     const cleanup = { managedNames, ownership, prune, quiet };
     runPostSyncEndpointRepairSweep(servers, quarantined, log, cleanup);
-    runPostSyncMcpmHygieneSweep(state.agents, servers, quarantined, log, cleanup);
+    runPostSyncMcpmHygieneSweep(servers, quarantined, log, cleanup);
     recordMcpmBridgeFingerprint(manifest, viaMcpm, state.agents, mcpmAvailable);
     releaseNamesAfterFanOut(managedNames, state, orca.targets, agentResults, unparsable);
   }
@@ -1762,7 +1786,6 @@ function loadBrokenMcpmRegistryServers(): readonly string[] {
 /** Post-sync sweep that removes redundant/broken mcpm wrappers and stale MCP entries.
  *  See `src/mcp/mcpm-hygiene.ts` for the full rationale. */
 function runPostSyncMcpmHygieneSweep(
-  agents: AgentConfig[],
   servers: McpServer[],
   quarantined: McpServer[],
   log: Logger,
@@ -1771,15 +1794,14 @@ function runPostSyncMcpmHygieneSweep(
   try {
     const stateServerNames = new Set(servers.map((server) => server.name));
     const brokenRegistryServers = loadBrokenMcpmRegistryServers();
-    const removedFromMcpm = prune
-      ? uninstallManagedMcpmServers(
-          agents,
+    const hints = prune
+      ? pruneManagedWrappers(
           servers,
           quarantined,
-          brokenRegistryServers.filter((name) => managedNames.has(name)),
+          brokenRegistryServers.filter((name) => managedNames.has(name) && !stateServerNames.has(name)),
           ownership,
         )
-      : [];
+      : new Set<string>();
     // The hand-over owns the wrappers of direct servers: it keeps the ones you changed.
     const handedOver = new Set(
       servers.filter((s) => !requiresNativeHttpTransport(s) && mcpSetupRoute(s) === "direct").map((s) => s.name),
@@ -1795,12 +1817,10 @@ function runPostSyncMcpmHygieneSweep(
     const removedKeys = results.reduce((sum, result) => sum + result.removedKeys.length, 0);
     const fixedGithub = results.filter((result) => result.fixedGithub).length;
     const fixedMemory = results.filter((result) => result.fixedMemory).length;
-    if (removedFromMcpm.length === 0 && removedKeys === 0 && fixedGithub === 0 && fixedMemory === 0) return;
     if (quiet) return;
+    reportRetainedDefinitions(log, hints, results);
+    if (removedKeys === 0 && fixedGithub === 0 && fixedMemory === 0) return;
     const parts: string[] = [];
-    if (removedFromMcpm.length > 0) {
-      parts.push(`uninstalled ${removedFromMcpm.length} broken mcpm registry server(s)`);
-    }
     if (removedKeys > 0) {
       parts.push(`removed ${removedKeys} redundant/stale MCP entr${removedKeys === 1 ? "y" : "ies"}`);
     }
@@ -1820,36 +1840,35 @@ function runPostSyncMcpmHygieneSweep(
   }
 }
 
-function uninstallManagedMcpmServers(
-  agents: AgentConfig[],
+function reportRetainedDefinitions(
+  log: Logger,
+  hints: Set<string>,
+  results: ReturnType<typeof sweepMcpmHygiene>,
+): void {
+  for (const key of results.flatMap((result) => result.removedKeys)) {
+    const name = mcpmBareName(key);
+    if (name) hints.add(name);
+  }
+  for (const name of hints) log.log(mcpmDefinitionHint(name));
+}
+
+/** A shared definition can serve projects outside the apps we can inspect. */
+function pruneManagedWrappers(
   servers: McpServer[],
   quarantined: McpServer[],
-  managedBrokenRegistryServers: readonly string[],
+  blocked: readonly string[],
   ownership: McpOwnership,
-): string[] {
-  const stateServerNames = new Set(servers.map((server) => server.name));
-  const detectedAgents = agents.filter((agent) => agent.detected).map((agent) => agent.name);
-  return [
-    ...uninstallBrokenMcpmRegistryServers(
-      detectedAgents,
-      false,
-      stateServerNames,
-      managedBrokenRegistryServers.filter((name) => !stateServerNames.has(name) && ownership.pruneWrappers(name)),
-    ),
-    ...uninstallQuarantinedMcpmServers(
-      detectedAgents,
-      quarantined.map((server) => server.name).filter(ownership.pruneWrappers),
-      false,
-    ),
-    ...uninstallNativeOnlyMcpmServers(
-      detectedAgents,
-      servers
-        .filter(requiresNativeHttpTransport)
-        .map((server) => server.name)
-        .filter(ownership.pruneWrappers),
-      false,
-    ),
-  ];
+): Set<string> {
+  const candidates = new Set([
+    ...blocked,
+    ...quarantined.map((server) => server.name),
+    ...servers.filter(requiresNativeHttpTransport).map((server) => server.name),
+  ]);
+  const found = new Set<string>();
+  for (const name of candidates) {
+    if (ownership.pruneWrappers(name) || readMcpmServer(name)) found.add(name);
+  }
+  return found;
 }
 
 // ── CLI mutation commands (extracted to mcp-sync-commands.ts) ────────────────

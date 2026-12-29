@@ -108,6 +108,8 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       for Claude Code. Pruning uses managedMcpServers
                                                                       from the manifest to preserve untracked grants.
                                                                       Removal checks the server and wrapper grants separately.
+                                                                      Sync and removal lock the permissions file before reading
+                                                                      the allow list and hold the lock through the write.
                                                                       Remove, sync prune and handover use mayRemoveMcpEntry
                                                                       in mcp-ownership.ts under the JSON, TOML or Goose YAML
                                                                       writer lock. The current entry must match its saved hash
@@ -115,7 +117,8 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       Removal uses lazyCatalogLaunches just like sync.
                                                                       Old launch receipts can authorize updates only.
                                                                       JSON writes merge changed entries under the lock.
-                                                                      Removal and handover leave other clients alone.
+                                                                      A refused write retains the previous ownership hash.
+                                                                      Sync, removal and handover leave other clients alone.
                                                                       The definition stays in mcpm. Run `mcpm uninstall <name>` when no app uses it.
                                                                       Post-sync endpoint and mcpm cleanup also use
                                                                       managedMcpServers and honor `--no-prune`.

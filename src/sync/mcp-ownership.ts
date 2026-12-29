@@ -5,8 +5,8 @@
  * there: the saved content hash of `<app>/<name>` equals the entry. An entry
  * that holds nothing beyond what agentbrew would write now is taken over.
  *
- * Limit: `commit()` hashes the file as the run leaves it, because the post-sync
- * sweeps rewrite entries. An edit saved during a sync gets agentbrew's record.
+ * Post-sync sweeps can rewrite owned entries. `commit()` hashes their final
+ * versions but keeps the old hash for any write refused during this run.
  */
 import { existsSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
@@ -29,11 +29,12 @@ export interface McpOwnership {
   recorded(target: string, name: string): boolean;
   /** agentbrew added this entry, or it holds nothing of a person's. */
   claim(target: string, name: string): void;
+  refuse(target: string, name: string): void;
   /** Notes an update left out, with the entry agentbrew would have written. */
   keep(target: string, name: string, wanted?: Entry): void;
   /** True when agentbrew may remove the entry. A refusal of a managed name is reported. */
   mayRemove(target: string, name: string, entry: unknown, expected?: Entry): boolean;
-  /** Remove each owned wrapper and allow registry cleanup only when none was kept. */
+  /** Prune each owned wrapper. Return whether any client had a wrapper. */
   pruneWrappers(name: string): boolean;
   /** Saves the hashes of the files as this run leaves them. */
   commit(): void;
@@ -112,8 +113,10 @@ export function mayRemoveMcpEntry(
   if (record !== undefined) return record === entryRecord(entry);
   const wrapped = name.startsWith(MCPM_PREFIX) ? name.slice(MCPM_PREFIX.length) : undefined;
   const desired = typeof expected === "function" ? expected() : expected;
-  if (target === "goose" && wrapped && isDeepStrictEqual(entry, { type: "stdio", cmd: "mcpm", args: ["run", wrapped] }))
-    return true;
+  if (target === "goose" && wrapped) {
+    if (isDeepStrictEqual(entry, { type: "stdio", cmd: "mcpm", args: ["run", wrapped] })) return true;
+    if (isDeepStrictEqual(entry, wrapperEntry(target, wrapped))) return true;
+  }
   return isDeepStrictEqual(entry, desired ?? (wrapped && wrapperEntry(target, wrapped)));
 }
 
@@ -144,13 +147,18 @@ function provenNames(target: Target, manifest: Manifest): Set<string> {
 }
 
 /** Records of one app follow its file: a rehash for our entries, none for a missing one. */
-function saveApp(records: Record<string, string>, target: Target, ours: ReadonlySet<string>): void {
+function saveApp(
+  records: Record<string, string>,
+  target: Target,
+  ours: ReadonlySet<string>,
+  refused: ReadonlySet<string>,
+): void {
   if (ours.size === 0 && !hasRecords(records, target)) return;
   const entries = readEntriesOf(target);
   if (!entries) return;
   const prefix = `${target.name}/`;
   for (const key of Object.keys(records)) {
-    if (key.startsWith(prefix) && !entries[key.slice(prefix.length)]) delete records[key];
+    if (key.startsWith(prefix) && !refused.has(key) && !entries[key.slice(prefix.length)]) delete records[key];
   }
   for (const name of ours) {
     const entry = entries[name];
@@ -171,6 +179,10 @@ export function createMcpOwnership(
   const ours = new Map(targets.map((target) => [target.name, provenNames(target, manifest)]));
   // Later sweeps in this sync must not adopt a version the writer refused to delete.
   const refused = new Set<string>();
+  const refuse = (target: string, name: string): void => {
+    refused.add(`${target}/${name}`);
+    ours.get(target)?.delete(name);
+  };
   /** Server name to app to the entry agentbrew wanted there. */
   const kept = new Map<string, Map<string, Entry | undefined>>();
   const claim = (target: string, name: string): void => {
@@ -178,6 +190,7 @@ export function createMcpOwnership(
     ours.set(target, (ours.get(target) ?? new Set()).add(name));
   };
   const keep = (target: string, name: string, wanted?: Entry): void => {
+    ours.get(target)?.delete(name);
     const apps = kept.get(name) ?? new Map<string, Entry | undefined>();
     kept.set(name, apps.set(target, wanted ?? apps.get(target)));
   };
@@ -204,8 +217,7 @@ export function createMcpOwnership(
         : undefined);
     const allowed = mayRemoveMcpEntry(manifest, target, name, entry, wanted);
     if (!allowed) {
-      refused.add(`${target}/${name}`);
-      ours.get(target)?.delete(name);
+      refuse(target, name);
       if (managed.has(wrapped ?? name)) keep(target, name);
     }
     return allowed;
@@ -215,33 +227,37 @@ export function createMcpOwnership(
     mayUpdate: (target, name, entry, desired) => mayUpdateMcpEntry(manifest, `${target}/${name}`, entry, desired),
     recorded: (target, name) => manifest.mcpEntryOwners?.[`${target}/${name}`] !== undefined,
     claim,
+    refuse,
     keep,
     mayRemove,
     pruneWrappers(name) {
       const wrapper = `${MCPM_PREFIX}${name}`;
       const prune = (target: Target): boolean => {
-        if (!target.mcpConfig) return true;
+        if (!target.mcpConfig) return false;
         const path = expandHome(target.mcpConfig);
         const key = target.mcpKey ?? "mcpServers";
         const approve = (current: Entry) => mayRemove(target.name, wrapper, current);
         try {
           const adapter = getAdapter(target);
           const entries = adapter.readEntries(path, key, true);
-          if (!Object.hasOwn(entries, wrapper)) return true;
-          return persist ? adapter.removeServer(path, wrapper, key, approve) : approve(entries[wrapper]);
+          if (!Object.hasOwn(entries, wrapper)) return false;
+          if (persist) adapter.removeServer(path, wrapper, key, approve);
+          else approve(entries[wrapper]);
+          return true;
         } catch (error) {
           logSkipped(`sync/mcp-ownership/prune(${target.name})`, error);
           keep(`${target.name} (${path})`, wrapper);
           return false;
         }
       };
-      return targets.map(prune).every(Boolean);
+      // Visit every app before checking whether any wrapper was found.
+      return targets.map(prune).some(Boolean);
     },
     commit() {
       const records = { ...manifest.mcpEntryOwners };
       for (const target of targets) {
         settle(target);
-        saveApp(records, target, ours.get(target.name) ?? new Set());
+        saveApp(records, target, ours.get(target.name) ?? new Set(), refused);
       }
       // No empty map in a manifest that had none: that alone would cause a save.
       if (persist && (manifest.mcpEntryOwners || Object.keys(records).length > 0)) manifest.mcpEntryOwners = records;

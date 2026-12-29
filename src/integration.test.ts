@@ -112,12 +112,6 @@ vi.mock("./sync/mcp-delegate.js", () => ({
   isMcpmAvailable: vi.fn(() => true),
   delegateMcpInstall: vi.fn(() => ({ ok: false, carveOuts: [] })),
   delegateMcpClientEdit: vi.fn(() => ({ ok: false, carveOuts: [], perClient: [] })),
-  delegateMcpUninstall: vi.fn(() => ({
-    ok: false,
-    carveOuts: [],
-    perClient: [],
-    globalUninstall: { ok: false },
-  })),
   delegateMcpNew: vi.fn(() => ({ ok: false })),
   mcpServerConfigEquals: vi.fn(() => true),
   readMcpmServer: vi.fn(() => undefined),
